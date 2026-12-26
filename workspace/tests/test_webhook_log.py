@@ -7,9 +7,10 @@ from __future__ import annotations
 import json
 
 import pytest
+from conftest import turn_on
 from test_relay_client import connect
 
-from orch import tickets
+from orch import net, tickets
 from orch import webhookcheck as wc
 from orch import webhooklog as wl
 
@@ -122,6 +123,21 @@ def test_view_joins_relay_lists_calls_checks_and_held(proj, run, rel, model):
     )
     assert "https://" not in json.dumps(v)  # outside links never come out clickable
     assert v["outgoing"][0]["name"] == "Team chat bot"
+
+
+def test_a_workspace_never_connected_is_not_an_unreached_relay(proj, run):
+    turn_on(proj, "relay")
+    v = json.loads(run("relay", "webhook", "view", "--json")[1])
+    assert v["relay"] == "not-connected" and v["incoming"] == [] and v["outgoing"] == []
+    assert "relay not connected" in run("relay", "webhook", "view")[1]
+
+
+def test_a_relay_setup_that_cannot_be_read_is_not_never_connected(proj, run):
+    turn_on(proj, "relay")
+    secrets = net.secrets_dir(proj)
+    secrets.mkdir(parents=True, exist_ok=True)
+    (secrets / "relay.json").write_text("{half")
+    assert json.loads(run("relay", "webhook", "view", "--json")[1])["relay"] == "offline"
 
 
 def test_an_older_relay_hides_going_out_and_offline_shows_the_last_lists(proj, run, rel):

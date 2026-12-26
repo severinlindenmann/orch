@@ -49,6 +49,14 @@ test('helpers: time and money words, totals, stuck lines, this week', () => {
   assert.equal(helpers.inThisWeek({done_at:new Date(2026, 10, 14).toISOString()}, 'done', wed), false);
 });
 
+test('ORCH-4802: with no due day and no time or cost loaded, those two columns are left out', () => {
+  const c = context([{id:'a', key:'D-1', title:'Plain', status:'open'}], '#tickets', {});
+  const table = c.ticketTable(c.filteredTickets());
+  assert.deepEqual(nodes(table, n => n.tag === 'th' && n.attrs?.scope === 'col').map(text).slice(1), ['Tasks', 'Last change', 'State', 'Actions']);
+  assert.equal(nodes(table, n => /due-cell|spend-cell/.test(n.attrs?.className || '')).length, 0);
+  assert.equal(nodes(table, n => n.attrs?.['data-key'] === 'group-open')[0].children[0].attrs.colSpan, 5);
+});
+
 test('tickets list: Due and Time · cost columns, stuck chip and line, This week and Stuck views with a total', t => {
   // the clock stands still at noon: over midnight "today" was yesterday by the time the page looked (ORCH-4837)
   t.mock.timers.enable({apis:['Date'], now:new Date().setHours(12, 0, 0, 0)});

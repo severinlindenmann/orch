@@ -42,8 +42,13 @@ const slRule = (settings, key) => array(settings?.setting_rules).find(r => r && 
 const slBusy = key => snapshot || settingsBusy.has('set:' + key);
 // The value shown: the one being saved, else the one in force.
 const slNow = (settings, key) => settingsPending.has('set:' + key) ? settingsPending.get('set:' + key) : slRule(settings, key)?.value;
+// ORCH-4802: a page that says once, at its top, who may change its rows (`slSaid`) repeats it on no row; a row with
+// another rule still says so.
+let slSaid = null;
+function slUnder(rule, build) { slSaid = rule; try { return build(); } finally { slSaid = null; } }
 function slWho(settings, key, isSwitch = false) {
   const r = slRule(settings, key);
+  if (r && r.rule === slSaid) return null;
   const words = isSwitch && SL_SWITCH_WHO[r?.rule] ? SL_SWITCH_WHO[r.rule] : SL_WHO[r?.rule] || '';
   return words ? settingsText('p', {className:'meta', 'data-key':'set-who-' + key}, words) : null;
 }
@@ -175,7 +180,7 @@ function settingsSafetyPage(settings) {
   // "already ask" is true only while Do risky things says Asks first
   const asks = settings?.permissions !== 'full';
   return [settingsText('p', {className:'meta'}, 'What no helper may ever touch, whatever else you allow.'),
-    h('p', {'data-key':'settings-safety-say'}, 'Nothing to set here for most workspaces. ', asks ? ['Helpers already ask before anything that cannot be undone (', h('a', {href:'#settings/rules'}, 'What helpers may do'), ').'] : null),
+    h('p', {'data-key':'settings-safety-say'}, 'Nothing to set here for most workspaces. ', asks ? 'Helpers already ask before anything that cannot be undone.' : null),
     slSoftwareFold(settings)];
 }
 
@@ -318,8 +323,12 @@ function quietRow(settings) {
       q ? settingsText('span', {className:'meta'}, 'to') : null, q ? sel('to', q[1], hours) : null));
 }
 function settingsNotifyPage(settings) {
+  return slUnder('person', () => slNotifyParts(settings));
+}
+function slNotifyParts(settings) {
   const rows = SL_NOTIFY_KEYS.map(k => slRow(settings, k)).filter(Boolean);
   return [
+    rows.length ? settingsText('p', {className:'meta', 'data-key':'set-notify-who'}, 'Only you change these.') : null,
     rows.length ? namedSection('notify-what', 'Tell me about', h('div', {className:'card'}, ...rows, notifyWhere(settings))) : null,
     slRule(settings, 'notify.quiet') ? h('div', {className:'stack', 'data-key':'settings-section-notify-quiet'}, h('div', {className:'card'}, quietRow(settings))) : null,
   ];

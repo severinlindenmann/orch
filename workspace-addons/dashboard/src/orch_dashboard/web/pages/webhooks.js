@@ -248,8 +248,15 @@ function webhooksPage() {
   const all = whItems(d), held = whArr(d.held).slice().sort((a, b) => whMs(b.at) - whMs(a.at));
   if (!whUi.opened) whUi.opened = new Set(all.slice(0, 2).map(it => it.id));
   const empty = !all.length && !held.length;
+  // ORCH-4802: a relay never connected is no error: one empty page with its one step (R1.1)
+  if (empty && d.relay === 'not-connected') return fragment(heading('Webhooks', 'Addresses other services call to start work here, and what this workspace sends out.'),
+    window.UI?.pageEmpty ? window.UI.pageEmpty({title:'Connect the relay to use webhooks', dataKey:'wh-connect',
+      text:'A webhook is an address another service calls to start work here, for example when a payment arrives or a form is sent.',
+      step:{label:'Connect the relay', href:'#addon/relay'}}) : h('p', {className:'muted'}, h('a', {href:'#addon/relay'}, 'Connect the relay to use webhooks')));
   const top = heading('Webhooks', 'Addresses other services call to start work here, and what this workspace sends out.', {actions:empty ? null : ask});
-  const notice = d.relay === 'offline' ? pageNotice({what:'The relay could not be reached.', still:'These are the last lists it gave.', dataKey:'wh-offline'}) : null;
+  const notice = d.relay === 'offline' ? pageNotice({what:'The relay could not be reached.', still:'These are the last lists it gave.', dataKey:'wh-offline'})
+    : d.relay === 'not-connected' ? pageNotice({what:'The relay is not connected.', still:'These calls arrived before.', dataKey:'wh-not-connected',
+      action:h('a', {className:'btn outline sm', href:'#addon/relay', 'data-key':'wh-notice-connect'}, 'Connect the relay')}) : null;
   if (empty) {
     return fragment(top, notice, window.UI?.pageEmpty ? window.UI.pageEmpty({title:'No webhooks yet', dataKey:'wh-empty',
       text:'A webhook is an address another service calls to start work here, for example when a payment arrives or a form is sent. Helpers make them, and every call shows up on this page.',

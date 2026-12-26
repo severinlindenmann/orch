@@ -82,7 +82,18 @@ function ticketFileChip(file, remove, label = file.name) {
 // typed: all the text in the box (for the title); short: what stays in the box (the note); long: the text kept as note.md.
 // ORCH-185: what was typed in New ticket survives Cancel, Esc, the backdrop and Back; the next New ticket brings it
 // back (with a Discard link) until the ticket is made. Pictures and files are not kept, only the text.
-let ticketDraft = null;
+// ORCH-4802: the text is also kept in this tab's sessionStorage, so a reload (orch reloads after an update) keeps it.
+const TICKET_DRAFT_AT = 'orch.draft.newticket';
+function ticketDraftStore(draft) {
+  try { if (draft) sessionStorage.setItem(TICKET_DRAFT_AT, JSON.stringify(draft)); else sessionStorage.removeItem(TICKET_DRAFT_AT); } catch (_) {}
+}
+function ticketDraftRead() {
+  try {
+    const d = JSON.parse(sessionStorage.getItem(TICKET_DRAFT_AT) || 'null');
+    return d && typeof d.text === 'string' && typeof d.pasted === 'string' && typeof d.done === 'string' && Array.isArray(d.steps) ? d : null;
+  } catch (_) { return null; }
+}
+let ticketDraft = ticketDraftRead();
 const TITLE_MAX = 200, TITLE_PLACEHOLDER = 80, WISH_MIN = 40;
 function ticketFromText(typed, short, longText, files) {
   // ORCH-185: a first line over 200 characters is never cut and dropped: it is a sentence, so the title is a short
@@ -243,13 +254,17 @@ function ticketForm(t, {host = null} = {}) {
   // ORCH-3022 (owner picked draft A): a refusal for one password or token carries "Keep it as a key and save".
   // keepName is the name sent with the next press; secretSeen keeps the refused text out of the unsent draft.
   let keepName = '', secretSeen = false, offer = null;
+  const unsent = () => {
+    const draft = {text:inputs.text.value, pasted:pastedText, done:inputs.done_when?.value || '', steps:steps.map(step => step.input.value)};
+    const has = draft.text.trim() || draft.pasted || draft.done.trim() || draft.steps.some(x => x.trim());
+    return !sent && !secretSeen && has ? draft : null;  // a refused password is never kept for later
+  };
+  const keepDraft = () => { if (!t && !closed) ticketDraftStore(unsent()); };
+  d.addEventListener('input', keepDraft);
+  d.addEventListener('paste', () => setTimeout(keepDraft, 0));  // a long paste goes to the text kept as a file, with no input event
   d.addEventListener('close', () => {
     closed = true;
-    if (!t) {
-      const draft = {text:inputs.text.value, pasted:pastedText, done:inputs.done_when?.value || '', steps:steps.map(step => step.input.value)};
-      const has = draft.text.trim() || draft.pasted || draft.done.trim() || draft.steps.some(x => x.trim());
-      ticketDraft = !sent && !secretSeen && has ? draft : null;  // a refused password is never kept for later
-    }
+    if (!t) { ticketDraft = unsent(); ticketDraftStore(ticketDraft); }
     for (const file of [...files, ...steps.flatMap(step => step.files)]) if (file.url) URL.revokeObjectURL(file.url);
   });
   if (!t) {
@@ -612,6 +627,7 @@ function ticketForm(t, {host = null} = {}) {
   form.addEventListener('keydown', event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.defaultPrevented) { event.preventDefault(); if (!created) startAfter = false; form.requestSubmit(); } });
   form.addEventListener('submit', async event => {
     event.preventDefault();
+    const hadFocus = !!document.activeElement && form.contains(document.activeElement);  // ORCH-4802
     await reading;
     if (closed) return;
     updateValidity();
@@ -730,12 +746,15 @@ function ticketForm(t, {host = null} = {}) {
     offer?.replaceChildren(); for (const step of steps) step.offer?.replaceChildren();
     if (!result.ok) {
       if (!t && !created && result.status === 422 && /nothing was saved/.test(result.text || '')) secretSeen = secretSeen || !!result.keepKey || /password|token|key|secret/i.test(result.text);
+      if (secretSeen) ticketDraftStore(null);
       const part = result.keepPart >= 0 ? sentParts[result.keepPart] : null;  // ORCH-4312: one part of the epic holds it
       if (!part) keepName = '';  // a part's refusal keeps what was chosen for the epic's own text
       if (!t && !created && result.keepKey && (part || result.keepPart === undefined)) { error.textContent = ''; keepOffer(result.text, result.keepKey, part); return; }
       error.textContent = window.DashHelpers.scrubText(result.text);
       reload.hidden = !(t && result.status === 409);
       if (created) { inputs.text.disabled = true; submit.textContent = steps.length ? 'Send the rest' : 'Save details'; if (startBtn) { startBtn.hidden = true; startCell.hidden = true; } }
+      // ORCH-4802: the buttons were off while saving, so the keyboard fell back to the page; it returns to the text
+      if (hadFocus && (!document.activeElement || document.activeElement === document.body)) (inputs.text.disabled ? submit : inputs.text).focus();
       return;
     }
     window.orch.toast(t ? 'Ticket updated' : 'Ticket created', 'ok');
@@ -750,7 +769,7 @@ function ticketForm(t, {host = null} = {}) {
     updateAttachments(); updateValidity(); grow();
     const note = el('p', 'meta new-ticket-draft', 'Your unsent text from before is back. ');
     note.append(button('Discard', 'new-ticket-link', () => {
-      ticketDraft = null; inputs.text.value = ''; inputs.done_when.value = ''; pastedText = ''; updateAttachments(); updateValidity(); grow(); note.remove();
+      ticketDraft = null; ticketDraftStore(null); inputs.text.value = ''; inputs.done_when.value = ''; pastedText = ''; updateAttachments(); updateValidity(); grow(); note.remove();
       for (const step of back) if (step.box.isConnected) step.remove.click();  // the parts that came back with it (ORCH-5239)
     }));
     fields.prepend(note);

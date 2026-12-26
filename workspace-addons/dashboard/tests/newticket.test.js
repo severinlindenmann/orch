@@ -1026,3 +1026,31 @@ test('ORCH-5239: Discard throws away the parts that came back too, and only thos
   await walk(d2).find(n => n.textContent === 'Discard').click();
   assert.deepEqual(parts(d2).map(n => n.value), ['A new part']);
 });
+
+test('ORCH-4802: after a failed save the keyboard focus goes back to the text box, only if it was in the form', async () => {
+  const run = async before => {
+    const s = setupWith(null);
+    // the buttons go off while saving: the focus falls to the page
+    s.c.act = async () => { s.c.document.activeElement = s.body; return {ok:false, status:500, text:'Disk full'}; };
+    s.c.document.body = s.body;
+    s.c.document.activeElement = before(s);
+    let focused = 0; s.input.focus = () => { focused++; };
+    s.input.value = 'Book the bus';
+    await s.form.fire('submit');
+    return focused;
+  };
+  assert.equal(await run(s => s.input), 1);
+  assert.equal(await run(s => s.body), 0, 'it was not in the form: nothing takes it');
+});
+
+test('ORCH-4802: the unsent text survives a reload (the tab store), and a made ticket drops it', async () => {
+  const m = new Map(), sessionStorage = {getItem:k => m.has(k) ? m.get(k) : null, setItem:(k, v) => m.set(k, v), removeItem:k => m.delete(k)};
+  const s = setupWith(null, {}, {sessionStorage});
+  s.input.value = 'Order the cake for Friday';
+  await s.d.fire('input');
+  assert.match(m.get('orch.draft.newticket'), /Order the cake/);
+  const reloaded = setupWith(null, {}, {sessionStorage});
+  assert.equal(reloaded.input.value, 'Order the cake for Friday');
+  await reloaded.form.fire('submit');
+  assert.equal(m.has('orch.draft.newticket'), false);
+});

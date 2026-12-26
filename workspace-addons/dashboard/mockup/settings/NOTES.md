@@ -2,7 +2,7 @@
 
 ## Only what applies (ORCH-4899, the owner's pick A)
 
-- Safety rules (`settings-safety.html`): one plain sentence, then the closed line **For software projects** with
+- Safety rules (the last card of `settings-rules.html`): one plain sentence, then the closed line **For software projects** with
   Protected machines and iPhone app builds; its small text names the rules and how many machines are protected.
 - Working copies: a folder with no saved earlier versions shows one sentence and no controls
   (`settings-copies-none.html`); every other folder keeps the choices (`settings-copies.html`).
@@ -67,6 +67,14 @@
 - Helpers at once (a hard limit on every start) shows only while one is set, so it can be taken off; the demo has
   none. "Helpers orch starts by itself" and "Helpers while on pace" are gone (one number now).
 
+## Three groups on the rail (ORCH-4802)
+
+- Under Add-ons: **Helpers** (What helpers may do, Limits, Your helper, Working copies), **Workspace and people** (This
+  workspace, People, Notifications) and **Connections and help** (Relay, Inbox, Sign-in, Report a problem, About &
+  updates). On the phone the tab row keeps the order and drops the headings.
+- **Safety rules** is the last card of What helpers may do; `#settings/safety` opens that page at it.
+- The add-on count line under the title shows on Add-ons only.
+
 - While Monitor holds new helpers because the processor or memory is full, one small line follows, here and beside Helpers
   at once on the Queue tab: "This computer is busy: new helpers wait." (ORCH-4737; not drawn in the demo, which is calm).
 
@@ -78,10 +86,10 @@
 
 ## Terminal-only settings on the page (ORCH-4150)
 
-- Two new tabs after What helpers may do: **Limits** (`settings-limits.html`: Helpers at once, moved here from Your
+- One new tab after What helpers may do: **Limits** (`settings-limits.html`: Helpers at once, moved here from Your
   helper; Tickets prepared per day; Helpers orch starts by itself; Background tasks; Close a quiet live session after;
   Start waiting tickets by budget with its helper count as one sentence while it is on; Writes to GitHub per hour
-  only with Pull requests on, not shown in this demo) and **Safety rules** (`settings-safety.html`: Protected
+  only with Pull requests on, not shown in this demo) and the **Safety rules** card (Protected
   machines as a list with Edit, iPhone app builds as a choice).
 - What helpers may do ends with **Finishing and review** (four switches); Report a problem gets **Problem reports
   become tickets**; Your helper keeps one line that leads to Limits.

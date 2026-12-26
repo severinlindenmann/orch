@@ -126,9 +126,10 @@ struct ConversationInfoView: View {
         } message: { Text(fileError ?? "Please try again.") }
     }
 
-    /// Pins the ticket to the top of the Tickets tab (ORCH-5923). A chat without a ticket has nothing to pin.
+    /// Pins the ticket to the top of the Tickets tab (ORCH-5923). A chat without a ticket has nothing to pin, and a
+    /// Space's chat is in its Space, never a ticket row (ORCH-4228).
     @ViewBuilder private var pinRow: some View {
-        if let id = conversation.ticket {
+        if let id = conversation.ticket, !model.isSpaceChat(conversation.workspace, id) {
             let pinned = model.isPinned(conversation.workspace, id)
             Button { model.togglePin(conversation.workspace, id) } label: {
                 HStack(spacing: 14) {

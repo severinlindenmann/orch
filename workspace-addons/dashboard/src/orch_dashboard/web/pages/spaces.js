@@ -93,11 +93,14 @@ const spAsks = sid => new Set(typeof needsToday === 'function' ? spArr(needsToda
 function spacesPage() {
   spacesLoad();
   if (spUi.list && Date.now() - spUi.listAt > 20000) spacesLoad(true);
-  const head = heading('Spaces', 'One place per bigger topic: all its open work in one list, and its files.',
-    {actions:h('button', {type:'button', className:'btn primary', 'data-sp-act':'new', 'data-key':'spaces-new'}, iconEl('plus'), 'New space')});
+  const make = () => h('button', {type:'button', className:'btn primary', 'data-sp-act':'new', 'data-key':'spaces-new'}, iconEl('plus'), 'New space');
+  // ORCH-4802: with no Space yet the page is one empty state with the one New space
+  const none = !!spUi.list && !spArr(spUi.list.spaces).length;
+  const head = heading('Spaces', 'One place per bigger topic: all its open work in one list, and its files.', {actions:none ? null : make()});
   if (spUi.listFailed && !spUi.list) return fragment(head, h('section', {className:'card error-state', 'data-key':'spaces-failed'}, h('strong', {}, 'The spaces could not be read.'),
     h('button', {type:'button', className:'btn outline sm', 'data-sp-act':'retry-list'}, 'Try again')));
   if (!spUi.list) return fragment(head, h('div', {'data-key':'spaces-loading', 'aria-busy':'true'}, typeof skeletonFor === 'function' ? skeletonFor('section') : null));
+  if (none) return fragment(head, window.UI.pageEmpty({title:'No spaces yet', text:'A name and one line about the goal is enough. For example: Summer camp 2027.', step:make(), dataKey:'spaces-empty'}));
   const all = spArr(spUi.list.spaces), open = all.filter(s => !s.finished_at), done = all.filter(s => s.finished_at);
   const card = sp => {
     const ids = new Set(spArr(sp.tickets)), c = sp.counts || {}, total = (c.tickets || 0) + (c.todos || 0), open = (c.tickets_open || 0) + (c.todos_open || 0);
