@@ -603,11 +603,14 @@ def parse_when(text: str) -> dict:
     if not m:
         raise RuleError('Write --when like "count>2 for 10m" or "free_gb<20 for 5m clear 25".')
     metric, op, num, dur, clear, trend = m.groups()
-    out: dict = {"metric": metric, "over" if op == ">" else "under": float(num) if "." in num else int(num)}
+    try:  # the pattern lets "1.2.3" and "." through: the sentence, never a traceback
+        out: dict = {"metric": metric, "over" if op == ">" else "under": float(num) if "." in num else int(num)}
+        if clear:
+            out["clear"] = float(clear) if "." in clear else int(clear)
+    except ValueError:
+        raise RuleError('Write --when like "count>2 for 10m" or "free_gb<20 for 5m clear 25".') from None
     if dur:
         out["for"] = dur
-    if clear:
-        out["clear"] = float(clear) if "." in clear else int(clear)
     if trend:
         out["trend"] = trend
     return out

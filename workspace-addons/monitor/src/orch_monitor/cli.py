@@ -344,7 +344,9 @@ def cmd_rule(args, root: Path) -> int:
             raise Refused(WHO_PERSON)
         if rules.kind_of(r["watch"]) != "programs" or r.get("builtin"):
             raise Refused("Only an added program rule can be allowed wider.")
-        nr = {**r, "wide": True, "watch": {**r["watch"], "started_by": "anyone"}, "state": "trying"}
+        # any program: also not only the one ticket's that a helper's stop rule watches by default
+        watch = {k: v for k, v in r["watch"].items() if k != "ticket"}
+        nr = {**r, "wide": True, "watch": {**watch, "started_by": "anyone"}, "state": "trying"}
         nr = rules.validate(nr)
         store.save_rule(root, nr)
         store.audit(root, {"rule": r["id"], "do": "wide", "by": who})
