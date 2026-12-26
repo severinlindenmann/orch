@@ -6,7 +6,7 @@ chat-groups.schema.json and the host rules in cg_rules), and the transcription A
 against transcription-api.schema.json, the relay's reading of each answer, the result-key HKDF). Every examples/<kind>/ folder needs at least one valid-* and one invalid-* file.
 
 Run: uv run --python ">=3.11" --with jsonschema --with rfc3339-validator --with cryptography python contracts/validate.py [<kind> ...]
-With kinds (message-standard, review-card, activity, secrets, jobs, blocks, phone-results, inventory, addon-manifest, screen, counts, human, proposal, diag, tool-alert, phone-discard, sorted-phone, inbox-phone) only those draft-02 checks run.
+With kinds (message-standard, review-card, activity, secrets, jobs, blocks, phone-results, inventory, addon-manifest, screen, counts, human, proposal, diag, tool-alert, phone-discard, sorted-phone, inbox-phone, phone-find) only those draft-02 checks run.
 """
 import base64
 import hashlib
@@ -1850,6 +1850,22 @@ def kind_inbox_phone():
             _expect(f"inbox-phone relay {c['name']} request", ok, c.get("error") != "invalid")
 
 
+def kind_phone_find():
+    """Find a ticket (ORCH-5923, vectors/phone-find-v1.json): every phone request, the body the relay stores for it and
+    every answer against the schemas."""
+    vm, vp, v2 = _w("message"), _w("phone-api", "send_request"), _w("message-v2")
+    vec = _vec("phone-find-v1.json")
+    for c in vec["requests"]:
+        _expect(f"phone-find request {c['name']}", not _msgs(vp, c["request"]), c["expect"] == 201)
+        if "stored_body" in c:
+            m = {"schema": "orch.msg/1", "id": "m_ff00000000000001", "from": "ph_iphone0001", "to": c["request"]["to"],
+                 "type": "text", "created_at": "2026-12-25T10:00:00Z", "body": c["stored_body"]}
+            _expect(f"phone-find stored {c['name']}", _msgs(vm, m), [])
+            _expect(f"phone-find from a workspace {c['name']}", bool(_msgs(vm, {**m, "from": "ws_pilatus001"})), True)
+    for c in vec["answers"]:
+        _expect(f"phone-find answer {c['name']}", not _msgs(v2, c["message"]), c["ok"])
+
+
 # --- message standard (message-standard.md, message-v2.schema.json, vectors/message-standard-v1.json; §12 below) -----
 # These functions are the contract's model of each rule (what must come out), not the relay's code: the relay and the
 # workspace keep the records durable and atomic (§6.4); the model says which answer each case must get.
@@ -1862,7 +1878,7 @@ MS_NEXT = {  # state value -> values it may move to (§6.2)
 }
 MS_WHERE_WORDS = {"workspace": "in the workspace", "phone": "on the phone", "browser": "in the browser", "other_workspace": "in another workspace", "orch": "by orch"}
 MS_PAIR = {"message": "text", "files": "files", "request": "text", "open_chat": "talk", "make_ticket": "delegate", "start_ticket": "start"}
-MS_COMMANDS = ("open_chat", "make_ticket", "start_ticket")
+MS_COMMANDS = ("open_chat", "make_ticket", "start_ticket", "stop_ticket")
 MS_CTRL = r"[\u0000-\u0009\u000b-\u001f\u007f-\u009f​-‏  ‪-‮⁦-⁩﻿]"
 
 
@@ -1913,7 +1929,7 @@ def ms_rest(text, summary):
 def ms_params_sha(m):
     c = m["command"]
     p = {"subtype": m["subtype"], "target": c["target"], "chat": m["chat"]}
-    for k in ("title", "task", "ticket", "members", "limits"):
+    for k in ("title", "task", "ticket", "members", "limits", "run"):
         if k in c:
             p[k] = c[k]
     return hashlib.sha256(json.dumps(p, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
@@ -1970,6 +1986,8 @@ def ms_authorize(c):
     if m.get("chat") and c.get("members") is not None and sender not in c["members"]:
         return "refused_not_member"
     kind = sender.split("_")[0] if not sender.startswith("webhook:") else "webhook"
+    if "stop_ticket" in acts and kind != "ph":
+        return "refused_pair"  # only a person's own device stops a helper (ORCH-5928)
     for a in acts:
         if kind == "ws":
             if MS_PAIR[a] not in c.get("pair", {}).get(f"{sender}>{m['to']}", []):
@@ -1993,6 +2011,9 @@ def ms_authorize(c):
         return "refused_params"
     if "expires_at" in cmd and cmd["expires_at"] <= now:
         return "refused_expired"
+    if m["subtype"] == "stop_ticket":
+        # never a card, never an Always: who may start work here may stop it (the relay does not know: may_start absent)
+        return "run" if c.get("may_start", True) else "refused_right"
     if any(ms_grant_fits(g, sender, m, now) for g in c.get("grants", [])):
         return "run"
     if kind == "ws":
@@ -2037,6 +2058,8 @@ def ms_state_writer(c):
         if not known:
             return "unknown_ticket"
         return "ok" if known["owner"] == who == m["ticket"]["owner"] else "not_owner"
+    if sub == "found":  # the workspace a phone asked answers about its own tickets
+        return "ok" if who == m["from"] and re.fullmatch(MS_WS, who) else "not_owner"
     return "unknown_subtype"
 
 
@@ -2426,8 +2449,8 @@ def ms_fanout_targets(c):
         if isinstance(r, str):
             return r
         inb, dev, sub = r
-        if m["kind"] == "state" and m["subtype"] == "grant":
-            sub = set()  # an Always is never told to another system
+        if m["kind"] == "state" and m["subtype"] in ("grant", "found"):
+            sub = set()  # an Always and a phone's search are never told to another system
     if not by_relay:
         inb = inb - {frm}
     return {"inboxes": sorted(inb),
@@ -3275,6 +3298,7 @@ KINDS = {
     "tool-alert": kind_tool_alert,
     "sorted-phone": kind_sorted_phone,
     "inbox-phone": kind_inbox_phone,
+    "phone-find": kind_phone_find,
     "phone-discard": kind_phone_discard,
     "message-standard": kind_message_standard,
     "relay-partners": kind_relay_partners,
@@ -3589,7 +3613,7 @@ def build_phone_text(phone, req):
     body = {"client_id": req["client_id"]} if "client_id" in req else {}
     if req.get("general") is True:
         body["general"] = True
-    for k in ("text", "attachments", "voice", "location", "feedback", "load", "join"):
+    for k in ("text", "attachments", "voice", "location", "feedback", "load", "load_file", "join"):
         if k in req:
             body[k] = req[k]
     m["body"] = body

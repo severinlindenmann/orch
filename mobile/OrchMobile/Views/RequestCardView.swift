@@ -13,6 +13,7 @@ struct RequestCardView: View {
     /// Files and links of the card's ticket: a file named in the question opens, a pull request number finds its address.
     var attachments: [TicketSnapshot.Attachment] = []
     @Environment(AppModel.self) private var model
+    @Environment(\.insideCard) private var insideCard
 
     private var pending: String? { model.v2Pending[card.id] }
     private var label: String? { V2Words.label(card) }
@@ -56,18 +57,18 @@ struct RequestCardView: View {
                 undoWindow(waiting)
             } else if card.isOpen && chosen == nil {
                 buttons
-                ownWaysOut
+                if insideCard {
+                    CardFootRow { ownWaysOut } end: { Text(ChatBuilder.timeText(card.message.createdAt)).themeFont(13).foregroundStyle(Theme.muted) }
+                } else { ownWaysOut }
             }
-        }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+        }
             // ORCH-5778: an address, a shared page or a file named in a question opens from the card, as in a message
             .environment(\.openURL, OpenURLAction { url in
-                guard let id = MessageLinks.viewerId(url) else { return .systemAction }
+                guard let id = MessageLinks.viewerId(url) else { return InAppLink.follow(url) }
                 onOpenArtifact(id)
                 return .handled
             })
-            .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous)
-                .stroke(card.isOpen && chosen == nil ? Theme.warn.opacity(0.35) : Theme.border))
+            .cardFrame(waits: card.isOpen && chosen == nil)
             .accessibilityElement(children: .contain).accessibilityIdentifier("request-\(card.id)")
     }
 
@@ -92,7 +93,7 @@ struct RequestCardView: View {
                 .background(Theme.surface3, in: RoundedRectangle(cornerRadius: Theme.Radius.s, style: .continuous))
                 .accessibilityElement(children: .ignore).accessibilityLabel(waiting.option.text).accessibilityValue("Selected")
                 .accessibilityIdentifier("request-chosen")
-            UndoCountdown(answer: waiting.option.text, seconds: model.undoSeconds, start: waiting.at,
+            UndoCountdown(answer: waiting.option.text, seconds: waiting.hold ?? model.undoSeconds, start: waiting.at,
                           undoId: "undo-\(card.id)") { model.undoRequest(card.id) }
         }
     }

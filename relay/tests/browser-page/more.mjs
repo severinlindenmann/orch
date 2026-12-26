@@ -269,6 +269,71 @@ try {
   const a2 = fb2.body.feedback.pins[0].anchor;
   must(a2.type === 'html' && a2.selector === '#intro' && /compared three laptops/.test(a2.quote) && a2.viewport_w > 0, 'a page pin names the element and its words: ' + JSON.stringify(a2));
 
+  // ---- files that are still on the computer: a tap on a name fetches that one file (ORCH-5924, ORCH-5925) ----
+  const rowsAt = ago(3), onPc = (name, why = 'local') => ({ name, why, at: rowsAt });
+  const names = ['start-page-390.png', 'offer.pdf', 'walk.mp4', 'prices.xlsx'];
+  const fileView = (attachments, away) => ({ title: 'New start page for the shop', status: 'active', running: true, checklist: [{ text: 'Draw it', done: false }], done: 0, total: 1, history_tail: [], attachments, away, files_total: attachments.length + away.length });
+  // a workspace sends the page as one text to `phones` (an older relay) or as the ticket's state to `person` (§12)
+  let state = false;
+  const sendPage = (attachments, away) => {
+    const ticket_view = fileView(attachments, away);
+    if (!state) return wsSend(dev, { to: 'phones', type: 'text', ticket: 't_files1', key: 'ORCH-4202', body: { text: 'Ticket on your workspace', update: { kind: 'note', title: 'New start page for the shop' }, ticket_view } });
+    return wsSend(dev, { schema: 'orch.msg/2', to: 'person', chat: 'c_' + crypto.createHash('sha256').update(dev.id + '/t_files1').digest('hex').slice(0, 16), ticket: { id: 't_files1', key: 'ORCH-4202', owner: dev.id }, kind: 'state', subtype: 'ticket', state: { ticket_view, rev: Date.now(), at: ago(0) } });
+  };
+  const loads = async (name) => (await inbox(dev)).filter((m) => m.body && m.body.load && m.ticket === 't_files1' && (name ? (m.body.load_file || {}).name === name : !m.body.load_file));
+  await sendPage([], [...names.map((n) => onPc(n)), onPc('keys.txt', 'secret')]);
+  await page.locator('.x-filter [data-tab=tickets]').click();
+  await page.locator('[data-open-ticket$="/t_files1"]').click();
+  const asked = await waitFor(async () => (await loads())[0], 'opening a ticket asks its computer for the page');
+  must(JSON.stringify(Object.keys(asked.body).sort()) === '["client_id","load"]' && !!asked.envelope, 'the ask carries nothing else and the browser key proof');
+  const rowOf = (n) => page.locator('[data-fetch]', { hasText: n });
+  await rowOf('offer.pdf').waitFor();
+  must(await rowOf('keys.txt').isDisabled() && /password or key/.test(await rowOf('keys.txt').textContent()), 'a file that may hold a password says why it stays');
+  await shot('files-1280');
+  await narrow(); await shot('files-390'); await page.setViewportSize({ width: 430, height: 932 }); await shot('files-430'); await wide();
+  const here = [];
+  // one tap: the ask names that one file, the page that answers brings it
+  const tap = async (n, bytes, kind = 'file') => {
+    await rowOf(n).click();
+    const m = await waitFor(async () => (await loads(n))[0], `the tap on ${n} reaches the computer`);
+    must(m.body.load_file.at === rowsAt && !!m.envelope, `${n}: the ask names the row, with the browser key proof`);
+    must(/Fetching/.test(await rowOf(n).textContent()), `${n}: the row says it is on its way`);
+    const b = await wsBlob(dev, bytes);
+    here.unshift({ kind, id: 'a_' + crypto.randomBytes(6).toString('hex'), rev: b.sha256, title: n, blob_id: b.blob_id, name: n, size: b.size, at: rowsAt });
+    await sendPage(here, [...names.filter((x) => !here.some((h) => h.name === x)).map((x) => onPc(x)), onPc('keys.txt', 'secret')]);
+  };
+  await tap('start-page-390.png', png, 'image');
+  await page.waitForFunction(() => { const i = document.querySelector('.x-view-pic'); return i && i.complete && i.naturalWidth > 0; });
+  must((await page.locator('#b-thread h1').textContent()) === 'start-page-390.png', 'the picture opens by itself');
+  // wide: the list beside it leads back to the ticket (the Close button is for the phone width, used after the video)
+  await page.locator('[data-open-ticket$="/t_files1"]').click();
+  await rowOf('walk.mp4').waitFor();
+  must((await page.locator('#b-thread .msg-row').count()) === 0, 'an ask and its answer are no messages in the chat');
+  await wsCall(dev, 'PATCH', '/v1/me', { msg: { versions: [1, 2], actions: ['message'] } });
+  state = true;
+  await tap('walk.mp4', Buffer.from('00000018667479706d703432000000006d7034326d703431', 'hex'));
+  await page.locator('video.x-view-pic[controls]').waitFor();
+  must((await page.locator('video.x-view-pic').getAttribute('src')).startsWith('blob:'), 'the video opens in the page with a player');
+  await shot('files-video-1280');
+  await narrow(); await shot('files-video-390'); await page.locator('[data-view-close]').click(); await wide();
+  await rowOf('offer.pdf').waitFor();
+  await tap('offer.pdf', Buffer.from('%PDF-1.4\n%%EOF\n'));
+  const pdfCard = page.locator('.result-card', { hasText: 'offer.pdf' });
+  await pdfCard.waitFor();
+  const [pdfTab] = await Promise.all([ctx.waitForEvent('page'), pdfCard.click()]);
+  await pdfTab.close();
+  await tap('prices.xlsx', Buffer.from('504b0506' + '00'.repeat(18), 'hex'));
+  const sheet = page.locator('.result-card', { hasText: 'prices.xlsx' });
+  await sheet.waitFor();
+  const [dl] = await Promise.all([page.waitForEvent('download'), sheet.click()]);
+  must(dl.suggestedFilename() === 'prices.xlsx', 'a spreadsheet is handed over as a file');
+  // an ordinary page of a result keeps what was fetched and the names
+  await wsSend(dev, { to: 'phones', type: 'text', ticket: 't_files1', key: 'ORCH-4202', body: { text: 'Half done.', update: { kind: 'result', title: 'New start page for the shop' }, ticket_view: { ...fileView([], []), files_total: undefined, away: undefined } } });
+  await page.locator('#b-thread .msg-row', { hasText: 'Half done.' }).first().waitFor();
+  must((await page.locator('.result-card').count()) === 4 && (await rowOf('keys.txt').count()) === 1, 'the fetched files stay on the ticket');
+  await shot('files-after-1280');
+  await narrow(); await shot('files-after-390'); await wide();
+
   // ---- Start: pins and the dashboard, a published file decrypted in the frame ----
   await page.locator('.x-filter [data-tab=start]').click();
   await page.locator('.x-start').first().waitFor();
@@ -296,6 +361,11 @@ try {
 } catch (e) {
   console.error('FAIL: ' + (e && e.stack || e));
   if (errors.length) console.error('page errors: ' + errors.join(' | '));
+  // what the page showed when it failed
+  for (const pg of browser ? browser.contexts().flatMap((x) => x.pages()) : []) {
+    await pg.screenshot({ path: OUT + '/failed.png' }).catch(() => {});
+    console.error('page said: ' + (await pg.locator('#b-thread').innerText({ timeout: 2000 }).catch(() => '')).replace(/\s+/g, ' ').slice(0, 900));
+  }
   process.exitCode = 1;
 } finally {
   if (browser) await browser.close();

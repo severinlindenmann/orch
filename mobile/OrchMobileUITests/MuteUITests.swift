@@ -9,7 +9,7 @@ final class MuteUITests: XCTestCase {
 
     func testMuteAllAndTurnOn() {
         let app = XCUIApplication()
-        app.launchArguments = ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES"]
+        app.launchArguments = ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES"]
         app.launch()
         XCTAssertTrue(app.buttons["settings-button"].waitForExistence(timeout: 15))
         app.buttons["settings-button"].tap()
@@ -30,7 +30,7 @@ final class MuteUITests: XCTestCase {
 
     func testWorkspaceMuteShowsOnRow() {
         let app = XCUIApplication()
-        app.launchArguments = ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-openChat", "ws_pilatus001"]
+        app.launchArguments = ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-openChat", "ws_pilatus001"]
         app.launch()
         let mute = app.buttons["chat-mute"]
         XCTAssertTrue(mute.waitForExistence(timeout: 15))
@@ -55,7 +55,7 @@ final class MuteUITests: XCTestCase {
 
     func testX8MuteOneWorkspaceOthersStillOn() {
         let app = XCUIApplication()
-        app.launchArguments = ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-openChat", "ws_reports001"]
+        app.launchArguments = ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-openChat", "ws_reports001"]
         app.launch()
         let mute = app.buttons["chat-mute"]
         XCTAssertTrue(mute.waitForExistence(timeout: 15))
@@ -84,7 +84,7 @@ final class MuteUITests: XCTestCase {
 
     func testMuteOneGroup() {
         let app = XCUIApplication()
-        app.launchArguments = ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-mockMuteGroupPair", "YES"]
+        app.launchArguments = ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-mockMuteGroupPair", "YES"]
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["chat-search"].firstMatch.waitForExistence(timeout: 15))
         // Existing group UI tests navigate via the list; there is no group launch route.
@@ -107,7 +107,7 @@ final class MuteUITests: XCTestCase {
 
     func testMuteAllShowsBannerAcrossScreens() {
         let app = XCUIApplication()
-        let arguments = ["-relayMode", "mock", "-seedPaired", "YES", "-mockPersistMuteAll", "YES"]
+        let arguments = ["-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-mockPersistMuteAll", "YES"]
         app.launchArguments = ["-resetState", "YES"] + arguments
         app.launch()
         XCTAssertTrue(app.buttons["settings-button"].waitForExistence(timeout: 15))

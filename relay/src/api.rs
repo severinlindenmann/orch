@@ -160,6 +160,7 @@ fn whoami_body(c: &rusqlite::Connection, id: &str) -> Res<Value> {
     o.insert("pending".into(), store::pending(c, id));
     o.insert("phones".into(), n.into());
     o.insert("msg".into(), crate::msgv2::caps_or_v1(c, id));
+    o.insert("phone_asks".into(), store::phone_asks(c, id).into());
     o.insert("serves".into(), crate::feed::serves(c)?);
     o.insert("signing_key".into(), crate::signkeys::info(c, id));
     // ORCH-4140: whether the relay admin turned the web app on for it, and its own veto
@@ -218,6 +219,28 @@ async fn patch_me(
         let mut out = whoami_body(&c, &me)?;
         out["msg"] = caps;
         return Ok((StatusCode::OK, Json(out)));
+    }
+    // what this workspace answers when a phone asks (ORCH-5923): applied at once, on its own
+    if let Some(asks) = v.get("phone_asks") {
+        if v.as_object().is_some_and(|o| o.len() != 1) {
+            return Err(invalid(
+                "Send `phone_asks` on its own, not with other fields.",
+            ));
+        }
+        let asks: Vec<&str> = asks
+            .as_array()
+            .and_then(|a| a.iter().map(Value::as_str).collect::<Option<Vec<_>>>())
+            .ok_or_else(|| invalid("`phone_asks` must be a list of words, like [\"find\"]."))?;
+        // a word this relay does not know is left out: a newer orch may answer more
+        let asks: Vec<&str> = store::PHONE_ASKS
+            .into_iter()
+            .filter(|a| asks.contains(a))
+            .collect();
+        c.execute(
+            "UPDATE workspaces SET phone_asks=?2 WHERE id=?1",
+            params![me, json!(asks).to_string()],
+        )?;
+        return Ok((StatusCode::OK, Json(whoami_body(&c, &me)?)));
     }
     if crate::look::is_look_body(&v) {
         // Icon and colour: applied at once, not pending (contracts/look.md).

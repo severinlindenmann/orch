@@ -16,7 +16,8 @@ const RUN: [&str; 3] = ["started", "finished", "failed"];
 /// What this relay serves beyond the base API (relay-api.md "What the relay serves"): §12 fan-out, sent in
 /// `GET /v1/whoami` and `GET /v1/refresh`. Always on since the cut-over (ORCH-2836): there is no switch.
 /// `chat_seq` (ORCH-3186, §12.11): an item to `person` may carry the host's `seq` on top of its signed bytes.
-pub const SERVES: [&str; 2] = ["fanout", "chat_seq"];
+/// `stop_ticket` (ORCH-5928, §5.7): a device may stop a helper, and a ticket view may name its `run`.
+pub const SERVES: [&str; 3] = ["fanout", "chat_seq", "stop_ticket"];
 
 fn s<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
@@ -264,8 +265,8 @@ pub fn fanout_targets(c: &Value, m: &Value) -> Result<Targets, &'static str> {
         }
     } else {
         (inb, dev, subs) = reach(c, m)?;
-        if kind == "state" && sub == "grant" {
-            subs = Set::new(); // an Always is never told to another system
+        if kind == "state" && (sub == "grant" || sub == "found") {
+            subs = Set::new(); // an Always and a phone's search are never told to another system
         }
     }
     if !by_relay {
