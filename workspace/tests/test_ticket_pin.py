@@ -22,7 +22,7 @@ def test_a_ticket_is_not_pinned_unless_asked(proj, run, new_ticket):
 
 
 def test_new_with_pin_changes_nothing_else(proj, run, validate):
-    code, out, err = run("ticket", "new", "Spring campaign", "--pin", "--json", "--by", ME)
+    code, out, err = run("ticket", "new", "Spring campaign", "--pinned", "--json", "--by", ME)
     assert code == 0, err
     t = read(proj, json.loads(out)["id"])
     validate(t)
@@ -34,13 +34,13 @@ def test_new_with_pin_changes_nothing_else(proj, run, validate):
 
 def test_pin_and_unpin_an_existing_ticket(proj, run, validate, new_ticket):
     tid = new_ticket("Board lanes")
-    assert run("ticket", "edit", tid, "--pin", "yes", "--by", ME)[0] == 0
+    assert run("ticket", "edit", tid, "--pinned", "yes", "--by", ME)[0] == 0
     validate(read(proj, tid))
     assert read(proj, tid)["pinned"] is True and texts(proj, tid)[-1] == "Pinned"
     rev = read(proj, tid)["revision"]
-    assert run("ticket", "edit", tid, "--pin", "yes", "--by", ME)[0] == 0
+    assert run("ticket", "edit", tid, "--pinned", "yes", "--by", ME)[0] == 0
     assert read(proj, tid)["revision"] == rev  # no change: no write, no second line
-    assert run("ticket", "edit", tid, "--pin", "no", "--by", ME)[0] == 0
+    assert run("ticket", "edit", tid, "--pinned", "no", "--by", ME)[0] == 0
     assert "pinned" not in read(proj, tid) and texts(proj, tid)[-1] == "Unpinned"
 
 
@@ -48,7 +48,7 @@ def test_a_stale_revision_is_refused(proj, run, new_ticket):
     tid = new_ticket("Board lanes")
     rev = read(proj, tid)["revision"]
     assert run("ticket", "edit", tid, "--due", "2027-01-05", "--by", ME)[0] == 0
-    assert run("ticket", "edit", tid, "--pin", "yes", "--if-revision", str(rev), "--by", ME)[0] != 0
+    assert run("ticket", "edit", tid, "--pinned", "yes", "--if-revision", str(rev), "--by", ME)[0] != 0
     assert "pinned" not in read(proj, tid)
 
 
@@ -67,3 +67,10 @@ def test_it_stays_pinned_and_listed_after_it_is_closed(proj, run, new_ticket):
     tickets.set_pinned(proj, keep, False, ME)  # a closed ticket can be unpinned too
     assert read(proj, keep)["status"] == "dropped"
     assert "No pinned tickets." in run("ticket", "list", "--pinned")[1]
+
+
+def test_a_note_can_say_how_to_pin():
+    """`--pin yes` reads as a PIN with its value, so orch would not save the text: the option is --pinned."""
+    from orch import secretscan
+
+    assert not secretscan.find("Pin it: orch ticket edit ORCH-12 --pinned yes, take it off: --pinned no")

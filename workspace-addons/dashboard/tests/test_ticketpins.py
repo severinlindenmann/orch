@@ -12,10 +12,10 @@ LATER = "2026-12-21T10:00:00Z"
 
 
 def test_new_ticket_and_the_ticket_page_pin():
-    assert "--pin" not in actions.build_argv("ticket.new", {"title": "Party"})
+    assert "--pinned" not in actions.build_argv("ticket.new", {"title": "Party"})
     argv = actions.build_argv("ticket.new", {"title": "Party", "pinned": True})
-    assert "--pin" in argv and not any("human-review" in x for x in argv)  # a pin never says who reviews
-    for on, flag in ((True, "--pin=yes"), (False, "--pin=no")):
+    assert "--pinned" in argv and not any("human-review" in x for x in argv)  # a pin never says who reviews
+    for on, flag in ((True, "--pinned=yes"), (False, "--pinned=no")):
         assert flag in actions.build_argv("ticket.edit", {"ticket": T1, "pinned": on})
     with pytest.raises(actions.BadRequest):
         actions.build_argv("ticket.edit", {"ticket": T1, "pinned": "yes"})

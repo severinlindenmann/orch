@@ -331,7 +331,7 @@ def _ticket_new(a):
             raise BadRequest("human_review is true or false.")
         flags.append(f"--human-review={'yes' if a['human_review'] else 'no'}")
     if _flag(a.get("pinned")):  # ORCH-6227: Pin this ticket on New ticket
-        flags.append("--pin")
+        flags.append("--pinned")
     if _flag(a.get("title_auto")):  # the title is a placeholder: the agent writes the real one
         flags.append("--title-auto")
     if _flag(a.get("plan_first")):
@@ -587,7 +587,7 @@ def _ticket_edit(a):
     if "pinned" in a:  # ORCH-6227: Pin / Unpin on the ticket and in Tickets > Pinned
         if not isinstance(a["pinned"], bool):
             raise BadRequest("pinned is true or false.")
-        flags.append(f"--pin={'yes' if a['pinned'] else 'no'}")
+        flags.append(f"--pinned={'yes' if a['pinned'] else 'no'}")
     if "human_review" in a:  # ORCH-424: the Human review needed switch on the ticket page
         if not isinstance(a["human_review"], bool):
             raise BadRequest("human_review is true or false.")

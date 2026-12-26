@@ -46,8 +46,8 @@ module.exports = {
     must(await button.getAttribute('aria-pressed') === 'true', 'Undo did not pin it again');
 
     // a helper works on it: Home says what is new, and nothing about a quiet one
-    const quiet = idOf(orchAsPerson('ticket', 'new', 'Pin walk: buy new chairs', '--pin'));
-    const asks = idOf(orchAsPerson('ticket', 'new', 'Pin walk: pick the music', '--pin'));
+    const quiet = idOf(orchAsPerson('ticket', 'new', 'Pin walk: buy new chairs', '--pinned'));
+    const asks = idOf(orchAsPerson('ticket', 'new', 'Pin walk: pick the music', '--pinned'));
     await open('#home');
     await page.waitForTimeout(1100);  // the times on a ticket are whole seconds: what comes now is after the last look
     orch('check', 'add', party, 'Write the guest list');

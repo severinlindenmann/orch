@@ -1061,7 +1061,7 @@ def _ticket_parsers(sub, common):
         help="I review the result (default yes; no while the Auto Reviewer is on); only a person says no",
     )
     x.add_argument(
-        "--pin", action="store_true", help="pin it: the person follows it, also after it is closed"
+        "--pinned", action="store_true", help="pin it: the person follows it, also after it is closed"
     )
     x.add_argument(
         "--bind",
@@ -1170,7 +1170,7 @@ def _ticket_parsers(sub, common):
         help="yes: it stays open for good and shows under Ongoing on the Tickets page; no takes the mark off",
     )
     x.add_argument(
-        "--pin",
+        "--pinned",
         choices=("yes", "no"),
         help="yes pins it: the person follows it, also after it is closed; no unpins it",
     )
@@ -2123,7 +2123,7 @@ def run(args: argparse.Namespace) -> None:
             human_review=None if args.human_review is None else args.human_review == "yes",
             waiting_on=start_when,
             space=args.space,
-            pinned=args.pin,
+            pinned=args.pinned,
             found_on=found_on,
         )
         if kept is not None:
@@ -2324,11 +2324,11 @@ def run(args: argparse.Namespace) -> None:
             and args.human_review is None
             and args.priority is None
             and args.keep_open is None
-            and args.pin is None
+            and args.pinned is None
         ):
             raise Refused(
                 "Say what to change: --title, --owner, --due, --note, --done-when, --parent, --release, "
-                "--human-review, --priority, --keep-open or --pin."
+                "--human-review, --priority, --keep-open or --pinned."
             )
         if args.human_review == "no":
             _person_only_review_off(args)
@@ -2352,8 +2352,8 @@ def run(args: argparse.Namespace) -> None:
             t = tickets.set_kept_open(root, args.id, args.keep_open == "yes", by(), args.if_revision)
             if args.if_revision is not None and t.get("revision") != args.if_revision:
                 args.if_revision = t.get("revision")  # our own write: the other changes follow it
-        if args.pin is not None:  # ORCH-6227
-            t = tickets.set_pinned(root, args.id, args.pin == "yes", by(), args.if_revision)
+        if args.pinned is not None:  # ORCH-6227
+            t = tickets.set_pinned(root, args.id, args.pinned == "yes", by(), args.if_revision)
             if args.if_revision is not None and t.get("revision") != args.if_revision:
                 args.if_revision = t.get("revision")  # our own write: the other changes follow it
         if args.title is not None or fields:
