@@ -189,6 +189,16 @@ def _run_status(data, args) -> str:
     return f"orch run start {n}"
 
 
+def _session(data) -> str:
+    """How the next command names the session the last one was on: `empty`, `empty 2` (ORCH-5536: never the
+    kind alone for number 2 and up, that is number 1)."""
+    d = data if isinstance(data, dict) else {}
+    kind, n = d.get("kind"), d.get("number")
+    if not isinstance(kind, str):
+        return "<kind>"
+    return f"{kind} {n}" if isinstance(n, int) and n > 1 else kind
+
+
 def _run_start(data, args) -> str:
     n = _one(args)
     if (data or {}).get("skipped"):
@@ -433,7 +443,7 @@ def _relay_names(args) -> list[str]:
     from orch import relay
 
     try:
-        return [w["name"] for w in relay._directory(args.orch_root) if w.get("name")]
+        return relay.shown_names(args.orch_root)
     except Exception:  # a hint must never break the command it follows
         return []
 
@@ -663,9 +673,11 @@ HINTS = {
     "manager status": "orch manager start",
     "session new": "open it from the bar in Focus, or: orch session list",
     "session list": "orch session new <empty|chat|terminal|manager>",
-    "session close": "start it again any time: orch session new <kind>",
-    "session end": "start it again any time: orch session new <kind>",
-    "session stop": "send it a message to go on, or end it: orch session end <kind>",
+    "session close": lambda data, args: f"start it again any time: orch session new {_session(data)}",
+    "session end": lambda data, args: f"start it again any time: orch session new {_session(data)}",
+    "session stop": lambda data, args: (
+        f"send it a message to go on, or end it: orch session end {_session(data)}"
+    ),
     "session bind": "the session works on that ticket now; see it: orch session list",
     "session unbind": "bind it again any time: orch session bind <ticket> --session <kind> [number]",
     "run start": _run_start,

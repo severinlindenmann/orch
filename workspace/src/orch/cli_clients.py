@@ -1863,7 +1863,7 @@ def _target_name(root: Path, to: str) -> str:
 
 def _connect_line(root: Path, line: str) -> str:
     """The refresh line, then who you can write to: nobody yet is the admin's step, said plainly."""
-    if any(w.get("name") for w in relay._directory(root)):
+    if relay.shown_names(root):
         return line
     return f"{line}\nYou can write to: nobody yet. Your admin chooses that on the admin page."
 

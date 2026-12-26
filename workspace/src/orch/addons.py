@@ -1380,18 +1380,21 @@ def _reinstall(
     consents: list[str] = (),
     restart: bool = True,
     start: list[str] = (),
+    swapped: bool = False,
 ) -> bool:
     """Reinstall orch with these add-ons, then (if `save`) store them as the registry and run the orch
     commands in `then` with the new code. Returns False when that happens later: on Windows orch can not
     replace its own files while it runs, so a finisher does it once this command has exited (winfinish.py).
     `consents`: add-ons whose consent (in `root`) this install recorded; the finisher drops them if it fails.
+    `swapped`: orch itself was already replaced before this command (the install script), so all that runs is
+    old code, whatever changes here.
     """
     from orch import addonjob, winfinish
 
     tool_env_change_ok()
     if not winfinish.needed():
         addonjob.progress("ready", "running")
-        files_before = _tool_files() if restart else None
+        files_before = _tool_files() if restart and not swapped else None  # None: restart everything
         # without add-ons the source turned out not to ship any more
         entries = _install_tool(entries, f"{done}; workspace {root}")
         only = _changed_addons(files_before, _tool_files()) if restart else None
@@ -4236,6 +4239,61 @@ def _restart_locked(
     return [label(n) for n in sorted(stopped - todo)], lines
 
 
+def _refresh_project(root: Path, quiet: bool = False) -> tuple[list[str], list[str], dict]:
+    """Put the installed orch's skills and AGENTS blocks into this workspace: orch's own and those of every
+    add-on that is on here. Returns (what was refreshed, the add-ons that are on, the add-ons found).
+    `quiet`: no line about an add-on that changed on disk (another workspace than the one being worked in)."""
+    done = []
+    if (root / ".orch" / "harness" / "skills" / "orch").is_dir():
+        from orch.init import init
+
+        init(root)
+        done.append("orch")
+    found = discover()
+    a = listed(root)
+    on = sorted(active(root))
+    for n in sorted(set(a) - set(on)):
+        if _stale_consent(root, n) and not quiet:
+            print(
+                f"Add-on {n} changed on disk since you turned it on, so it was not refreshed. "
+                f"Check it, then turn it on again: orch addon add <folder> --yes",
+                file=sys.stderr,
+            )
+    for n in on:
+        m = found.get(n)
+        if m is None:
+            continue
+        _apply_project(root, m)
+        a[n]["version"] = m["version"]
+        done.append(f"orch-{n}")
+    if a:
+        _save_active(root, a)
+    return done, on, found
+
+
+def _refresh_other_workspaces(root: Path) -> list[str]:
+    """ORCH-5317: one update replaces the code of every workspace on this computer (_restart_updated restarts
+    their services), so the skills of the other registered workspaces are refreshed with it; otherwise their
+    helpers work with the new code by the old instructions. Only a folder that still is an orch workspace
+    with the orch skill in place. Returns one line per workspace that could not be refreshed; one workspace
+    never stops the update or the others."""
+    here = root.resolve()
+    lines = []
+    for ws in sorted(_registered_workspaces(None) - {here}):
+        if not (ws / ".orch" / "harness" / "skills" / "orch").is_dir() or not _orch_dir_is_plain(ws):
+            continue
+        try:
+            _refresh_project(ws, quiet=True)
+        except Exception as e:  # noqa: BLE001 - see the docstring
+            from orch import services
+
+            lines.append(
+                f"The orch skills in {ws.name} are still the old ones ({services._printable(e)}). "
+                f"Run orch update in {ws}"
+            )
+    return lines
+
+
 def update(
     root: Path,
     project_only: bool = False,
@@ -4262,8 +4320,11 @@ def update(
         reg = _current_registry()
         if reg:
             names = ", ".join(e["name"] for e in reg)
-            if _reinstall(reg, save=True, then=[], root=root, done=f"add-ons installed again: {names}"):
+            done = f"add-ons installed again: {names}"
+            if _reinstall(reg, save=True, then=[], root=root, done=done, swapped=True):
                 print("Add-ons installed again: " + names)
+        elif lines := _restart_updated(root):  # no add-on to put back; a part of orch itself may run
+            _say("\n".join(lines))
         return []
     if not project_only:
         import time
@@ -4314,31 +4375,13 @@ def update(
     if notes is not None:
         notes.extend(gone_lines)
     before = _load_snapshot(root, nonce)
-    done = []
-    if (root / ".orch" / "harness" / "skills" / "orch").is_dir():
-        from orch.init import init
-
-        init(root)
-        done.append("orch")
-    found = discover()
-    a = listed(root)
-    on = sorted(active(root))
-    for n in sorted(set(a) - set(on)):
-        if _stale_consent(root, n):
-            print(
-                f"Add-on {n} changed on disk since you turned it on, so it was not refreshed. "
-                f"Check it, then turn it on again: orch addon add <folder> --yes",
-                file=sys.stderr,
-            )
-    for n in on:
-        m = found.get(n)
-        if m is None:
-            continue
-        _apply_project(root, m)
-        a[n]["version"] = m["version"]
-        done.append(f"orch-{n}")
-    if a:
-        _save_active(root, a)
+    done, on, found = _refresh_project(root)
+    # ORCH-5317: the new code runs in every workspace of this orch home, so their skills follow it too
+    other_lines = _refresh_other_workspaces(root)
+    if other_lines and not json_output:
+        _say("\n".join(other_lines))
+    if notes is not None:
+        notes.extend(other_lines)
     setup_lines = run_setup(root, [n for n in on if n in found])
     if setup_lines and not json_output:
         _say("\n".join(setup_lines))
