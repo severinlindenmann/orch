@@ -29,6 +29,8 @@ goes to the file named by ORCH_CHECK_FAILED when that is set.
 
 Usage: python3 scripts/ci_light.py --base origin/develop --plan   prints the steps as JSON, runs nothing
        python3 scripts/ci_light.py --base origin/develop          runs the steps in order, stops at the first red
+       python3 scripts/ci_light.py --base origin/develop --parts  the jobs CI splits the steps over: ["all"], or
+                                                                  ["core", "add-ons"] (ORCH-4872; --part <name> runs one)
        python3 scripts/ci_light.py --rules                        only the whole-tree rule checks (seconds; the
                                                                   merge queue's precheck on a group's tree)
        node scripts/spare_mac.cjs light --base origin/develop     the same steps on a spare Mac (--steps: the plan it
@@ -57,9 +59,11 @@ BROAD_PARTS = 4  # the sample is one part of this many (workspace/tests/ci_parts
 # picked test files bigger than one sample part (by text size): the sample instead. Measured 18 Nov: worktrees.py
 # picks 12 files, 13 % of the suite, 947 tests.
 MAX_SHARE = 1 / BROAD_PARTS
-# what every workspace test reads: a change here can break any of them
+# what every workspace test reads: a change here can break any of them. Every Python file of workspace/tests that
+# is not a test file is such a helper (conftest imports proc_guard, agent_guard and svc_guard; before ORCH-5140 a
+# change of one of them ran no workspace test at all).
 BROAD = re.compile(
-    r"^workspace/(pyproject\.toml|uv\.lock|tests/(conftest|fakes|ci_parts|_orch_test_guard)\.py|tests/fakes/.*"
+    r"^workspace/(pyproject\.toml|uv\.lock|tests/(?!test_)[^/]+\.py|tests/fakes/.*"
     r"|src/orch/__init__\.py)$"
 )
 TEST_FILE = re.compile(r"^workspace/tests/(test_[^/]+\.py)$")
@@ -120,7 +124,8 @@ E2E_SMOKE = re.compile(r"^(workspace/|workspace-addons/|e2e/|install\.sh$)")  # 
 # smoke-offline: e2e-smoke.yml's set without W0 (it installs GitHub's develop, not the group, and needs the internet)
 E2E_SMOKE_STEP = {"name": "e2e smoke", "cwd": ".", "cmd": "e2e/run.sh smoke-offline --mode local", "background": True}
 # What only GitHub's group run can check (ORCH-1124): the Rust servers and the phone app (relay.yml, publish.yml,
-# mobile.yml, and what those read: contracts, tokens.css, the page templates), the Windows installer, and the
+# mobile.yml, and what those read: contracts, tokens.css, the page templates, the relay admin page's demo data that
+# relay/tests/portal-polish.cjs runs on, ORCH-5337), the Windows installer, and the
 # services add-on, whose job also runs a real Linux service and its browser click-through (SVC-1); on this Mac that
 # would go through launchd, which is the real user's. Group 2445 of 22 Nov passed here and was red there in SVC-1.
 # A group that changes one of them ends with exit 2 = broken: the local check sends it to GitHub, unchecked here.
@@ -146,7 +151,7 @@ W2W = (
 GITHUB_ONLY = re.compile(
     r"^(relay/|publish/|mobile/|transcription/|install\.ps1$|workspace-addons/services/|e2e/walkthrough/"
     r"|e2e/scenarios_services\.py$|e2e/dash_services_tab\.cjs$|workspace/src/orch_ui/static/tokens\.css$"
-    r"|workspace/src/orch/templates/|" + W2W + "|" + SERVER_CONTRACTS + ")"
+    r"|workspace/src/orch/templates/|workspace-addons/dashboard/mockup/relay/portal-demo\.js$|" + W2W + "|" + SERVER_CONTRACTS + ")"
 )
 GITHUB_ONLY_EXIT = 2  # the local check's code for broken: the group is checked on GitHub as before
 # Focus or Insights, or a script the page smoke itself runs (group 2409 of 21 Nov: red in e2e/focus_d/ on GitHub),
@@ -154,7 +159,8 @@ GITHUB_ONLY_EXIT = 2  # the local check's code for broken: the group is checked 
 # 23 Nov changed only the dashboard's Chat data and was red on GitHub in the Focus Chat step
 GROUP_PAGE_SMOKE = re.compile(
     r"^(workspace-addons/(focus|insights)/|workspace-addons/dashboard/src/"
-    r"|e2e/(focus_insights|focus_d/|headless\.cjs$|dash_[^/]+\.cjs$))"
+    r"|e2e/(focus_insights|focus_d/|headless\.cjs$|dash_[^/]+\.cjs$)"
+    r"|docs/wording\.md$)"  # its plain words are banned on every page (dash_page_health, ORCH-6151)
 )
 # Playwright in a folder of the check's own home, never a global install on a shared Mac. The browser goes to
 # PLAYWRIGHT_BROWSERS_PATH when the runner sets it (then it is kept between checks); else it is downloaded into the
@@ -457,6 +463,28 @@ def plan(
     return steps
 
 
+# A broad core change that also touches the dashboard took about 12 minutes in one job (rule tests 1.4, sample 4-5,
+# dashboard 4, brand and set-up; ORCH-4872): only then CI runs the steps as two jobs side by side. Everything else
+# keeps its one machine.
+SAMPLE = "workspace: test sample"
+
+
+def in_addons_part(step: dict) -> bool:
+    """An add-on's suite, or a click-through with the browser it needs. All other steps are the core part."""
+    return step["cwd"].startswith("workspace-addons/") or step["name"].startswith(("dashboard: ", "headless Chromium"))
+
+
+def parts(steps: list[dict]) -> list[str]:
+    """The light jobs these steps run in."""
+    split = any(s["name"].startswith(SAMPLE) for s in steps) and any(s["name"] == "add-on dashboard" for s in steps)
+    return ["core", "add-ons"] if split else ["all"]
+
+
+def part_of(steps: list[dict], part: str) -> list[dict]:
+    """The steps of one light job. core and add-ons together are always every step."""
+    return steps if part == "all" else [s for s in steps if in_addons_part(s) == (part == "add-ons")]
+
+
 def rules_plan(texts: dict[str, str]) -> list[dict]:
     """--rules: the checks of the whole tree that take seconds and need no browser (words, style, generated files,
     ruff, every rule test), whatever changed. The merge queue runs them on a group's merged tree before it pushes
@@ -475,18 +503,24 @@ def rules_plan(texts: dict[str, str]) -> list[dict]:
 WORKERS = 8  # test workers at most when the host has no slots; else its worker budget (host_slot, ORCH-4863)
 ADDON_JOB = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$")
 ADDON_DIR = re.compile(r"^\s+working-directory:\s*workspace-addons/([A-Za-z0-9_-]+)\s*$")
+WINDOWS_JOB = re.compile(r"^    runs-on:\s*windows-")  # a job on GitHub's Windows machine: not this computer's set
 ADDON_PYTEST = re.compile(r"^\s+(?:- )?run:\s*uv run pytest\b.*?-n\s+(\S+)")  # a step line or a run: under a named step
 SHARED_ADDON_TEST = "workspace-addons/_orch_test_guard.py"  # every add-on's tests import it
 
 
 def ci_addons(text: str) -> dict[str, int]:
     """{add-on folder: test workers} for every add-on job of addons.yml: CI's own -n, at most WORKERS (auto =
-    WORKERS). Plain text over the block style of our workflow files, like check_ci_timeouts.py."""
+    WORKERS). A job on GitHub's Windows machine is left out. Plain text over the block style of our workflow files, like check_ci_timeouts.py."""
     found: dict[str, int] = {}
     name = None
+    windows = False  # factory-windows (-n auto) overwrote the Linux factory job's -n 2 (ORCH-5140)
     for line in text.splitlines():
         if ADDON_JOB.match(line):
-            name = None
+            name, windows = None, False
+        elif WINDOWS_JOB.match(line):
+            name, windows = None, True
+        elif windows:
+            continue
         elif d := ADDON_DIR.match(line):
             name = d.group(1)
             found.setdefault(name, WORKERS)
@@ -503,6 +537,24 @@ def _workers(n: int) -> int:
 def github_only(files: list[str]) -> list[str]:
     """The changed files only GitHub's group run can check (GITHUB_ONLY), in order."""
     return [f for f in files if GITHUB_ONLY.match(f)]
+
+
+def tell_queue(files: list[str]) -> None:
+    """Tell the merge queue (file ORCH_CHECK_GITHUB_ONLY, when it set one) which paths only GitHub can check and
+    which files of this group are the reason, so it keeps such pull requests in groups of their own: a phone or
+    server change held up to nine others at GitHub (ORCH-1124, 25 Dec: 8 of 8 groups). Extra: never fails."""
+    out = os.environ.get("ORCH_CHECK_GITHUB_ONLY")
+    if not out:
+        return
+    try:
+        Path(out).write_text(json.dumps({"pattern": GITHUB_ONLY.pattern, "files": files}), encoding="utf-8")
+    except OSError as e:
+        print(f"local check: the paths only GitHub checks were not written ({e})", flush=True)
+
+
+def windows_files(why: list[str]) -> list[str]:
+    """The files windows_parts' reasons name ("<path>: <line>" or "<path> changed")."""
+    return list(dict.fromkeys(r.split(": ", 1)[0].removesuffix(" changed") for r in why))
 
 
 def windows_parts(base: str) -> list[str]:
@@ -812,8 +864,10 @@ def main(argv: list[str] | None = None) -> int:
         "--all-tests", action="store_true", help="--group: every not-slow workspace test, not the picked ones"
     )
     ap.add_argument("--steps", type=json.loads, help="run these steps (the JSON of --plan) instead of working them out")
+    ap.add_argument("--parts", action="store_true", help="print the names of the jobs the steps run in, run nothing")
+    ap.add_argument("--part", choices=("all", "core", "add-ons"), default="all", help="only the steps of this job")
     a = ap.parse_args(argv)
-    slot = None if a.plan else host_slot(first=bool(a.group and os.environ.get("ORCH_CHECK_BASE")))
+    slot = None if a.plan or a.parts else host_slot(first=bool(a.group and os.environ.get("ORCH_CHECK_BASE")))
     try:
         return _main(a)
     finally:
@@ -847,11 +901,14 @@ def _main(a) -> int:
     if a.group:
         files = changed(a.base)
         only = github_only(files)
+        if not a.plan:
+            tell_queue(only)
         if only and not a.plan:  # first: nothing else is read or run for a group GitHub checks
             print(f"local check: GitHub only: the group changes {', '.join(only[:3])}", flush=True)
             return GITHUB_ONLY_EXIT
         win = [] if a.plan else windows_parts(a.base)
         if win:
+            tell_queue(windows_files(win))
             print(f"local check: GitHub only: the group runs the Windows parts ({win[0]})", flush=True)
             return GITHUB_ONLY_EXIT
         addons = ci_addons((ROOT / ".github/workflows/addons.yml").read_text(encoding="utf-8"))
@@ -868,6 +925,10 @@ def _main(a) -> int:
     else:
         files = changed(a.base)
         steps = plan(files, test_texts(), addons, addon_test_texts(addons), docs_only(files, a.base))
+    if a.parts:
+        print(json.dumps(parts(steps)))
+        return 0
+    steps = part_of(steps, a.part)
     if a.plan:
         print(json.dumps(steps, indent=1))
         return 0

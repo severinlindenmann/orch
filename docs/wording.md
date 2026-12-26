@@ -39,7 +39,9 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | an AI tool working | its adapter label (Claude, Codex, ...) | `agent:<tool>` | Bot, Agent, Agents (the screen word is helper; add-on texts are word-checked too) |
 | the person | You / first name | `human:<name>`; a password or relay sign-in `human:pw.p_…` / `human:relay.rp_…`, always shown as the current name | Human |
 | where it was done | dashboard, phone, terminal | `via` | CLI |
-| the phone's place with each workspace's pinned pages and dashboard (owner pick D1, ORCH-3542) | Start (bottom bar: Chats, Start); Dashboard | `pins`, `dashboard_url` (relay) | Launcher |
+| the phone's first place, what waits for the person in every workspace (owner pick A, ORCH-5922) | Needs you (bottom bar: Needs you, Tickets, Workspaces, Inbox); Holds up work; Results to check | `needsYou` | Start (as a bottom bar word), Chats (as a bottom bar word) |
+| the phone's tab with tickets of all workspaces, and a ticket kept on top there (owner pick A, ORCH-5923) | Tickets; Pinned, Recent; Pin this ticket, Unpin | `ticketPins` (kept on the phone) | Favourites (on the phone), Starred (on the phone), Bookmarks (on the phone) |
+| a workspace's pinned pages and dashboard on the phone (on its screen, ORCH-5922) | the page's title; Dashboard | `pins`, `dashboard_url` (relay) | Launcher |
 | another workspace | its name (landing-site) | `ws_...` | Peer, Node |
 | stop all automation | Pause automation / Paused | `orch pause`, `orch resume` | Stop all, Kill switch, Disable |
 | outside item | its tool's name + its own word ("GitHub issue", "Jira issue") | web reference | "Issue" alone |
@@ -72,6 +74,11 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | the most dollars an API credit or helper tool may spend | Limit ("Limit $100 a month", "No limit") | `orch usage limit <account> '$100'` | Stop |
 | private network | private network (VPN) | - | NetBird (any product name) |
 | the card for a ticket's result to look at (owner, 26 Nov, ORCH-2178) | Test results | `test_results` | Check result |
+| how many helpers work before orch starts no more by itself; a person's own Start still goes (owner pick A, ORCH-4530; one name on Settings and Queue, ORCH-5017) | Helpers working at once (Settings > Limits, Tickets > Queue) | `workspace.auto_max` | Helpers at once (it named this number on Queue and the hard limit on Settings) |
+| the hard limit for every start, a person's own too (ORCH-16, ORCH-5017) | Never more than (Settings > Limits, Queue > More settings); in a sentence "the helper limit" | `workspace.live_max` | Helpers at once |
+| orch starts To do tickets on its own (ORCH-5017) | Start tickets by themselves (Settings > Limits, Tickets > Queue) | `workflow.dispatcher` | Start waiting tickets by budget |
+| a helper writes title, description and first steps when a ticket is saved without starting it (ORCH-741, ORCH-5017) | Prepare new tickets when I save (Settings > Limits, Queue > More settings); its cap: Tickets prepared per day | `workflow.prepare_on_save`, `workflow.prepare_daily_limit` | Prepare tickets when I save, Prepare new tickets right away |
+| how much of the week's budget orch uses before it starts no new ticket by itself (ORCH-4520, ORCH-5017) | Use of the weekly budget ("up to 80 %"; Settings > Limits, Queue > More settings) | `workflow.budget_cap_percent` | Budget cap, Budget for this workspace |
 | the card for a finished ticket no check ran on (owner, 22 Dec, ORCH-4896) | Result; asks "You decide: Is <ticket> done?"; "All N steps are done, each with evidence." ("tested" only when a check ran) | `result` | Document (for a finished ticket) |
 | the card with ideas to sort (owner, 22 Dec, ORCH-4896) | Ideas | `ideas` (`orch ask --idea`) | Document (for ideas) |
 | the click that puts something live on Review (owner, 22 Dec, ORCH-4896) | Put it live (button, the strip after the click, Answered) | `put_live`, stored answer `Merge` | Merge (on a Review card that puts something live) |
@@ -83,3 +90,6 @@ Rules
 - Words are the same in sentences: "Needs you (2)", "Answered Yes · Marco · phone", "Evidence on this task".
 - The agent's own text (what it writes in a ticket) is not rewritten. Only words that orch itself puts on screen follow the table.
 - Add a word here first, then in the UI; the test list is in `brand/tests/test_wording.py`.
+- A plain word in the last column is banned on every dashboard page (`e2e/dash_page_health.cjs`), also when the row
+  is about the phone. To ban it in one place only, add a note in brackets: `Merge (on a Review card)`. A new plain
+  word also goes into `PAGE_WIDE` in `brand/tests/test_wording.py`.

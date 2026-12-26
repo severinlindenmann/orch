@@ -29,3 +29,17 @@ test('an empty list next to other blocks keeps its title', () => {
   const tree = draw({blocks: [{type: 'stat', label: 'Runs', value: '2'}, {type: 'list', title: 'Recent starts', items: [], empty}]});
   assert.match(texts(tree), /Recent starts/);
 });
+
+// ORCH-4802: an empty list next to other blocks is its title and one empty card, never a box in a box; a quiet link
+// there is an outlined button.
+test('an empty list block draws one card only', () => {
+  // the quiet link of the empty card (Services, "Ask the helper") looks like a button, not like text
+  assert.match(fs.readFileSync(blocks, 'utf8'), /\['link', 'btn outline sm'\]/);
+  const link = {label: 'Ask the helper', to: 'app:chat'};
+  for (const above of [true, false]) {
+    const tree = draw({blocks: [{type: 'footnote', text: 'x'}, {type: 'list', title: 'Repeating', above, items: [], empty: {...empty, link}}]});
+    const all = n => [n, ...n.kids.flatMap(all)];
+    const cards = all(tree).filter(n => n.cls.split(' ').some(c => c === 'card' || c === 'blk-empty'));
+    assert.equal(cards.length, 1, 'above=' + above);
+  }
+});

@@ -68,7 +68,7 @@ test('loadAddon asks nothing for a removed add-on or while an add-on change runs
   const ctx = settingsCtx({
     addonBusy: new Set(), addonAgain: new Set(), addonSkipped: new Set(), pendingRepeat: null, addonViews: {}, addonPageAt: {}, addonPageOf: () => 1, fetch: async u => { calls.push(u); return {ok: true, json: async () => ({})}; },
     addons: () => [{name: 'sync'}], state: {}, isPublish: () => false, shownAddon: () => null, main: {querySelector: () => null},
-    paintAddon: () => {}, loadSharedLinks: async () => {},
+    paintAddon: () => {}, loadSharedLinks: async () => {}, askAgainIfOld: () => {},
   });
   vm.runInContext(head + '\n' + slice(ssrc, 'async function loadAddon(', '\n}\n') + '\n}\nthis.loadAddon = loadAddon;', ctx);
   await ctx.loadAddon('factory');
@@ -165,6 +165,7 @@ test('the add-on page offers Remove, and says plainly when the add-on is part of
   assert.equal(text(find(fromPage, byKey('addon-detail-back'))), '← Back to Factory');
   const core = ctx.page({name: 'relay', active: false, description: 'd', removable: false});
   assert.equal(find(core, byKey('addon-detail-remove')), null);
+  assert.doesNotMatch(text(find(core, byKey('addon-detail-core'))), /Remove Relay/, 'no Remove title where nothing can be removed');
   assert.match(text(find(core, byKey('addon-detail-core'))), /Relay is part of orch\. You can turn it off, but not remove it\./);
 });
 

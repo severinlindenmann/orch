@@ -5,11 +5,12 @@ token variables are dropped, and only a person's click merges. A refused merge s
 import json
 import os
 import subprocess
+import time
 
 import pytest
 from conftest import ensure_keys
 
-from orch import ghmerge, history, review, tickets
+from orch import counts, ghmerge, history, review, stuck, tickets
 
 PR = "https://github.com/acme/app/pull/12"
 HEAD = "a" * 40
@@ -186,6 +187,65 @@ def test_person_click_merges_with_own_login_and_saves_the_answer(tk, run, gh):
     assert q["answer"] == "Merge" and q["answered_by"] == ME
     hist = [h["text"] for h in tickets.load(root, tid)["history"]]
     assert f"Merged the pull request on GitHub as pat-gh: {PR}" in hist
+
+
+def _ref_states(root, tid):
+    return [r.get("status") for r in tickets.load(root, tid)["refs"] if r.get("url") == PR]
+
+
+def test_the_click_records_the_pull_request_as_merged_on_the_ticket(tk, run, gh):
+    # ORCH-5734: as `orch ref merge` does; without it the ticket still counted as "pull request left open"
+    root, tid = tk
+    tickets.ref_add(root, tid, PR, "agent:x")
+    assert _ask(run, tid)[0] == 0
+    assert stuck.open_pulls(tickets.load(root, tid)) == [PR]
+    assert run("review", "answer", tid, "q1", "--verdict", "ok", "--by", ME)[0] == 0
+    assert _ref_states(root, tid) == ["merged"]
+    assert stuck.open_pulls(tickets.load(root, tid)) == []
+
+
+def test_after_the_click_the_finished_ticket_has_its_check_card_at_once(tk, run, gh, monkeypatch):
+    # ORCH-5734: the last look at GitHub (seconds old) still says open and green: the ticket was put on the
+    # quiet "waits to be merged" line and its Check card stayed away until the next look, minutes later
+    root, tid = tk
+    monkeypatch.setenv("ORCH_NO_PULL_LOOK", "1")
+    tickets.ref_add(root, tid, PR, "agent:x")
+    assert _ask(run, tid)[0] == 0
+    now = time.time()
+    seen = {"state": "OPEN", "green": True, "head": HEAD, "at": now, "green_since": now - 60}
+    stuck._write(root, {"pulls": {PR: seen}})
+    assert run("review", "answer", tid, "q1", "--verdict", "ok", "--by", ME)[0] == 0
+    tickets.set_summary(root, tid, "Finished.", "agent:x")
+    assert run("check", "add", tid, "Fix it", "--by", "agent:x")[0] == 0
+    assert run("check", "done", tid, "c1", "--command", "uv run pytest -q", "--by", "agent:x")[0] == 0
+    assert run("ticket", "status", tid, "done", "--by", "agent:x")[0] == 0
+    assert tickets.load(root, tid)["status"] == "review"
+    n = counts.now(root)["needs_you"]
+    assert n["queue"] == [] and tid in n["tickets"]
+    assert [c["ticket"] for c in review.stack(root)] == [tid]
+
+
+def test_the_click_records_it_on_the_asking_helpers_ticket_too(tk, run, gh):
+    # the card stands on another ticket than the one whose helper asked (from_ticket): its reference counts
+    root, tid = tk
+    other = json.loads(run("ticket", "new", "The work", "--json", "--by", "agent:x")[1])["id"]
+    tickets.ref_add(root, other, PR, "agent:x")
+    assert _ask(run, tid)[0] == 0
+    tickets.apply_op(root, tid, lambda t: t["questions"][0].update(from_ticket=other), by="agent:x")
+    assert run("review", "answer", tid, "q1", "--verdict", "ok", "--by", ME)[0] == 0
+    assert _ref_states(root, other) == ["merged"]
+    assert _q(root, tid)["answer"] == "Merge"  # the card's ticket has no such reference: nothing breaks
+
+
+def test_a_pull_request_merged_already_is_recorded_too_and_not_now_records_nothing(tk, run, gh):
+    root, tid = tk
+    tickets.ref_add(root, tid, PR, "agent:x")
+    assert _ask(run, tid)[0] == 0
+    assert run("review", "answer", tid, "q1", "--verdict", "no", "--by", ME)[0] == 0
+    assert _ref_states(root, tid) == [None]
+    gh.state = "MERGED"
+    assert run("review", "answer", tid, "q1", "--verdict", "ok", "--by", ME)[0] == 0
+    assert gh.merges == [] and _ref_states(root, tid) == ["merged"]
 
 
 def test_not_now_merges_nothing(tk, run, gh):

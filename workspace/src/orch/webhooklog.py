@@ -160,6 +160,11 @@ def _relay_lists(root: Path) -> tuple[str, list | None, list | None, bool]:
     """(relay state, incoming, outgoing, outgoing shown). Both lists are read at once with a short timeout."""
     from orch import relay
 
+    # no setup at all = never connected: nothing to reach, so not "offline". A setup that cannot be
+    # read is not that: the calls below refuse and it reads as "offline", with the last lists
+    if not (net.secrets_dir(root) / "relay.json").exists():
+        return "not-connected", [], [], False
+
     def subs():
         try:
             return net.items(relay._api(root, "GET", "/v1/subscribers", timeout=TIMEOUT)[1])

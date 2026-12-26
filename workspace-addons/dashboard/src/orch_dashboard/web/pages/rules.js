@@ -42,16 +42,19 @@ async function rulesLoad(force = false) {
   if (snapshot || rlUi.loading) return;
   if (!force && (rlUi.data || rlUi.failed)) return;
   rlUi.loading = true;
+  // the first look shows the answer the dashboard kept from the last one, then the fresh one (ORCH-5904)
+  const first = !rlUi.data && !rlUi.failed;
   try {
-    const res = await fetch('/api/rules', {cache:'no-store'});
+    const res = await fetch('/api/rules' + (first ? '?kept=1' : ''), {cache:'no-store'});
     if (!res.ok) throw new Error(String(res.status));
     const d = await res.json();
     if (!Array.isArray(d?.changes) || !Array.isArray(d?.areas)) throw new Error('shape');
     const all = rlJoin({changes:d.changes, more:rlFull(d.changes)}, {changes:rlArr(rlUi.data?.changes), more:rlUi.more});
     rlUi.data = {...d, changes:all.changes}; rlUi.more = all.more; rlUi.failed = false;
-  } catch (_) { rlUi.failed = true; }
+  } catch (_) { rlUi.failed = true; if (rlUi.data?.kept) rlUi.data = null; }  // a kept answer never stands as today's
   finally { rlUi.loading = false; rlUi.at = Date.now(); }  // a failed read waits as long as a good one
   if (route().kind === 'rules') render();
+  if (rlUi.data?.kept) await rulesLoad(true);
 }
 async function rulesMore() {
   const kinds = rlEarlier();
@@ -128,20 +131,18 @@ function rlShown(rows) {
 
 // ---- the page
 function rulesPage() {
-  const head = heading(RULES_PAGE_NAME, 'Every change to what helpers may do here, newest first, with who made it.');
+  const head = heading(RULES_PAGE_NAME, 'What helpers may do here, and who changed it');
   rulesLoad();
   if (rlUi.data && !rlUi.loading && Date.now() - rlUi.at > 20000) rulesLoad(true);
   if (rlUi.failed && !rlUi.data) return fragment(head, pageNotice({tone:'error', what:'The changes could not be read.', still:'Nothing was changed. Your rules work as before.',
     action:h('button', {type:'button', className:'btn primary sm', 'data-rl-act':'retry', 'data-key':'rules-retry'}, 'Try again'), dataKey:'rules-failed'}));
   if (!rlUi.data) return fragment(head, h('div', {'data-key':'rules-loading', 'aria-busy':'true'}, skeletonFor('section')));
   const d = rlUi.data, areas = rlArr(d.areas), rows = rlArr(d.changes);
-  const today = now(), weekStart = parse(d.week_start);
-  const weekRows = rows.filter(c => c.kind !== 'did' && parse(c.at) && weekStart && parse(c.at) >= weekStart);
-  const quiet = areas.filter(a => !a.last);
-  const n = areas.length;
-  const strip = h('div', {className:'banner slim info rlog-strip', 'data-key':'rules-strip'}, h('p', {className:'grow'},
-    h('strong', {}, n + (n === 1 ? ' area' : ' areas')), ' · ', h('strong', {}, weekRows.length + (weekRows.length === 1 ? ' change' : ' changes') + ' this week'),
-    quiet.length ? [' · ', h('a', {href:'#rules', 'data-rl-act':'nohist', 'data-key':'rules-to-nohist'}, h('strong', {}, quiet.length + (quiet.length === 1 ? ' area' : ' areas') + ' with no change recorded yet'))] : null));
+  const areaRow = (a, since) => h('div', {className:'list-row rlog-nohist-row', 'data-key':'rules-nohist-' + a.id},
+    h('span', {className:'rlog-nohist-ic', 'aria-hidden':'true'}, rlIcon(a.id)),
+    h('span', {className:'grow'}, h('strong', {}, clean(a.label)), a.now ? h('span', {className:'meta muted'}, clean(a.now)) : null, since ? h('span', {className:'meta muted'}, since) : null),
+    rlLink(a));
+  const nothingYet = !rows.some(c => c.kind !== 'did') && !(rlUi.did && rows.length);
   const seg = h('div', {className:'segmented', role:'group', 'aria-labelledby':'rlog-who-l', 'data-key':'rules-who'},
     [['all', 'Everyone'], ['people', 'People'], ['helpers', 'Helpers']].map(([v, w]) => h('button', {type:'button', className:'btn', 'data-rl-who':v, 'aria-pressed':String(rlUi.who === v)}, w)));
   const sel = h('select', {id:'rlog-area', 'aria-label':'Area', 'data-key':'rules-area'}, h('option', {value:'all'}, 'All areas'),
@@ -153,34 +154,37 @@ function rulesPage() {
     h('div', {className:'rlog-f'}, h('span', {className:'meta muted', id:'rlog-who-l'}, 'By'), seg),
     h('label', {className:'rlog-f rlog-f-area'}, h('span', {className:'meta muted'}, 'Area'), sel),
     h('label', {className:'row rlog-f-did'}, sw, h('span', {}, 'Show what the rules did')));
-
-  const nothingYet = !rows.some(c => c.kind !== 'did') && !(rlUi.did && rows.length);
-  let log;
-  if (nothingYet) {
-    log = window.UI.pageEmpty({title:'Nothing has changed yet', text:'When a person or a helper changes what helpers may do here, it shows up in this list.', dataKey:'rules-empty'});
-  } else {
-    const shown = rlShown(rows), kids = [];
-    let last = '';
-    for (const c of shown) {
-      const g = rlGroup(c, today, weekStart);
-      if (g !== last) { kids.push(h('h2', {className:'rlog-day'}, rlDayHead(g, today))); last = g; }
-      kids.push(rlItem(c, rlAreaOf(areas, c.area), g));
-    }
-    if (!shown.length) kids.push(h('p', {className:'rlog-none', 'data-key':'rules-nomatch'}, 'Nothing matches this filter.',
-      h('button', {type:'button', className:'btn outline sm', 'data-rl-act':'reset', 'data-key':'rules-reset'}, 'Show all')));
-    if (rlEarlier().length) kids.push(h('div', {className:'rlog-acts'}, h('button', {type:'button', className:'btn outline sm', 'data-rl-act':'more', 'data-key':'rules-more', disabled:rlUi.moreLoading ? '' : null}, rlUi.moreLoading ? 'Loading…' : 'Load earlier changes')));
-    log = h('section', {className:'card rlog', 'aria-label':'Rule changes', 'data-key':'rules-log'},
-      h('p', {className:'sr-only', role:'status', 'aria-live':'polite'}, shown.length + (shown.length === 1 ? ' line shown' : ' lines shown')), kids);
+  // ORCH-4802: nothing changed yet: the page is the rules themselves, and says so once; the filters only with rows of what the rules did (ORCH-5903)
+  if (nothingYet) return fragment(head, h('div', {className:'stack', 'data-key':'rules-body'},
+    rows.length ? filters : null,
+    h('section', {className:'card', 'aria-label':'What helpers may do here', 'data-key':'rules-nohist'},
+      h('div', {className:'card-h'}, h('h2', {}, 'What helpers may do here'), h('span', {className:'meta'}, 'No changes yet')),
+      areas.map(a => areaRow(a)))));
+  const today = now(), weekStart = parse(d.week_start);
+  const weekRows = rows.filter(c => c.kind !== 'did' && parse(c.at) && weekStart && parse(c.at) >= weekStart);
+  const quiet = areas.filter(a => !a.last);
+  const n = areas.length;
+  const strip = h('div', {className:'banner slim info rlog-strip', 'data-key':'rules-strip'}, h('p', {className:'grow'},
+    h('strong', {}, n + (n === 1 ? ' area' : ' areas')), ' · ', h('strong', {}, weekRows.length + (weekRows.length === 1 ? ' change' : ' changes') + ' this week'),
+    quiet.length ? [' · ', h('a', {href:'#rules', 'data-rl-act':'nohist', 'data-key':'rules-to-nohist'}, h('strong', {}, quiet.length + (quiet.length === 1 ? ' area' : ' areas') + ' with no change recorded yet'))] : null));
+  const shown = rlShown(rows), kids = [];
+  let last = '';
+  for (const c of shown) {
+    const g = rlGroup(c, today, weekStart);
+    if (g !== last) { kids.push(h('h2', {className:'rlog-day'}, rlDayHead(g, today))); last = g; }
+    kids.push(rlItem(c, rlAreaOf(areas, c.area), g));
   }
+  if (!shown.length) kids.push(h('p', {className:'rlog-none', 'data-key':'rules-nomatch'}, 'Nothing matches this filter.',
+    h('button', {type:'button', className:'btn outline sm', 'data-rl-act':'reset', 'data-key':'rules-reset'}, 'Show all')));
+  if (rlEarlier().length) kids.push(h('div', {className:'rlog-acts'}, h('button', {type:'button', className:'btn outline sm', 'data-rl-act':'more', 'data-key':'rules-more', disabled:rlUi.moreLoading ? '' : null}, rlUi.moreLoading ? 'Loading…' : 'Load earlier changes')));
+  const log = h('section', {className:'card rlog', 'aria-label':'Rule changes', 'data-key':'rules-log'},
+    h('p', {className:'sr-only', role:'status', 'aria-live':'polite'}, shown.length + (shown.length === 1 ? ' line shown' : ' lines shown')), kids);
   // the day the log started; on that very day "since today" says nothing, so it says not yet
   const since = d.started && date(d.started) !== date(new Date().toISOString()) ? 'Nothing changed since ' + date(d.started) : 'Nothing recorded yet';
   const nohist = quiet.length ? h('section', {className:'card', id:'rlog-nohist', 'aria-label':'No change recorded yet', 'data-key':'rules-nohist'},
     h('div', {className:'card-h'}, h('h2', {}, 'No change recorded yet'), h('span', {className:'meta'}, 'These areas have not changed since the list began.')),
-    quiet.map(a => h('div', {className:'list-row rlog-nohist-row', 'data-key':'rules-nohist-' + a.id},
-      h('span', {className:'rlog-nohist-ic', 'aria-hidden':'true'}, rlIcon(a.id)),
-      h('span', {className:'grow'}, h('strong', {}, clean(a.label)), a.now ? h('span', {className:'meta muted'}, clean(a.now)) : null, h('span', {className:'meta muted'}, since)),
-      rlLink(a)))) : null;
-  return fragment(head, h('div', {className:'stack', 'data-key':'rules-body'}, strip, nothingYet ? null : filters, log, nohist));
+    quiet.map(a => areaRow(a, since))) : null;
+  return fragment(head, h('div', {className:'stack', 'data-key':'rules-body'}, strip, filters, log, nohist));
 }
 
 document.addEventListener('click', e => {

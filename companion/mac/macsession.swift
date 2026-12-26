@@ -33,6 +33,9 @@ let macNeverListed: Set<String> = [
     "com.apple.scriptmenuapp", "com.apple.screensharing", "com.microsoft.rdc.macos", "com.teamviewer.teamviewer",
     "com.anydesk.anydeskapp", "com.vmware.fusion", "com.parallels.desktop.console", "com.utmapp.utm",
     "com.docker.docker", "com.apple.dt.instruments", "com.apple.applescript.utility",
+    // more editors and terminals, macro tools, a remote desktop, and AI apps that act for the person (ORCH-5174)
+    "org.gnu.emacs", "org.vim.macvim", "org.tabby", "com.termius-dmg.mac", "com.hammerspoon.hammerspoon",
+    "com.stairways.keyboardmaestro.editor", "com.apple.remotedesktop", "com.anthropic.claudefordesktop", "com.openai.chat",
     "com.apple.securityagent", "com.apple.coreautha", "com.apple.loginwindow",
 ]
 /// Whole families by prefix (JetBrains IDEs).
@@ -75,6 +78,28 @@ func macCleanHost(_ s: String) -> String? {
     return h
 }
 
+/// Endings under which anybody can have a site of their own: allowing one would allow every site under it.
+/// The well-known ones, not the whole public suffix list (about 10,000 lines that change every week).
+let macSharedEndings: Set<String> = [
+    "github.io", "gitlab.io", "pages.dev", "workers.dev", "vercel.app", "netlify.app", "herokuapp.com", "web.app",
+    "firebaseapp.com", "appspot.com", "run.app", "blogspot.com", "wordpress.com", "azurewebsites.net", "azurestaticapps.net",
+    "cloudapp.net", "core.windows.net", "web.core.windows.net", "blob.core.windows.net", "cloudfront.net", "amazonaws.com",
+    "s3.amazonaws.com", "amplifyapp.com", "fly.dev", "onrender.com", "railway.app", "up.railway.app", "surge.sh", "glitch.me",
+    "repl.co", "replit.app", "replit.dev", "ngrok.io", "ngrok.app", "ngrok.dev", "ngrok-free.app", "ngrok-free.dev",
+    "trycloudflare.com", "wixsite.com", "myshopify.com", "webflow.io", "framer.app", "framer.website", "notion.site",
+    "lovable.app", "streamlit.app", "hf.space", "deno.dev", "me.uk", "ltd.uk", "plc.uk", "sch.uk", "nhs.uk",
+]
+/// The second part of a country's shared ending ("co.uk", "com.au", "or.at").
+let macSharedSecond: Set<String> = ["ac", "co", "com", "edu", "go", "gob", "gouv", "gov", "gv", "mil", "ne", "net", "nom", "or", "org"]
+func macIsSharedEnding(_ host: String) -> Bool {
+    if macSharedEndings.contains(host) { return true }
+    let p = host.split(separator: ".")
+    return p.count == 2 && p[1].count == 2 && macSharedSecond.contains(String(p[0]))
+}
+
+/// A site a session may be allowed on: a clean host that is no shared ending.
+func macCleanSite(_ s: String) -> String? { macCleanHost(s).flatMap { macIsSharedEnding($0) ? nil : $0 } }
+
 /// True when `host` is one of `sites` or below one (docs.github.com is on github.com).
 func macHostAllowed(_ host: String, _ sites: [String]) -> Bool {
     guard let h = macCleanHost(host) else { return false }
@@ -102,7 +127,7 @@ func macSessionAsk(_ args: [String: MS.JSON]) -> Result<MacSessionAsk, MacSessio
     }
     var sites: [String] = []
     for s in args["sites"]?.array ?? [] {
-        guard let str = s.string, let h = macCleanHost(str) else { return .failure(.badSites) }
+        guard let str = s.string, let h = macCleanSite(str) else { return .failure(.badSites) }
         if !sites.contains(h) { sites.append(h) }
     }
     if sites.count > 5 { return .failure(.badSites) }
@@ -568,6 +593,16 @@ func macSessionSelftest(_ check: (Bool, String) -> Void) {
     check(ask(o) == .failure(.badApps), "session: at most 5 apps")
     o = ok; o["extra"] = .string("x")
     check(ask(o) == .failure(.badArgs), "session: unknown args refused")
+    for shared in ["co.uk", "github.io", "Vercel.app", "www.com.au"] {
+        o = ok; o["sites"] = .array([.string(shared)])
+        check(ask(o) == .failure(.badSites), "session: \(shared) is no site of its own")
+    }
+    o = ok; o["sites"] = .array(["orch.github.io", "bbc.co.uk", "t.co", "sbb.ch", "x.com"].map { .string($0) })
+    if case let .success(s) = ask(o) { check(s.sites.count == 5, "session: sites under a shared ending stay allowed") }
+    else { check(false, "session: sites under a shared ending stay allowed") }
+    check(["org.gnu.Emacs", "org.vim.MacVim", "org.tabby", "com.termius-dmg.mac", "com.hammerspoon.Hammerspoon",
+           "com.stairways.keyboardmaestro.editor", "com.apple.RemoteDesktop", "com.anthropic.claudefordesktop", "com.openai.chat"]
+          .allSatisfy(macIsNeverListed), "never-list: more editors, macro tools, a remote desktop, AI apps")
     check(macHostAllowed("docs.github.com", ["github.com"]) && !macHostAllowed("github.com.evil.io", ["github.com"])
           && !macHostAllowed("notgithub.com", ["github.com"]) && !macHostAllowed("", ["github.com"]), "session: site matching")
 

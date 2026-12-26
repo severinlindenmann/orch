@@ -2,8 +2,8 @@ import SwiftUI
 
 /// ORCH-4413 (Space Review 2, build plan of ORCH-4410): the open questions of a Space's tickets show on the workspace
 /// screen as ONE row per Space ("World Trip 2027", "3 waiting") that opens the Space's questions; each opens its card in
-/// its ticket chat. A question carries its Space in `body.space` (relay-api.md "Questions"). ORCH-4228 (Spaces on the
-/// phone) replaces this later.
+/// its ticket chat. A question carries its Space in `body.space` (relay-api.md "Questions"). Since ORCH-4228 only for a
+/// Space the workspace did not list (an older one, or one just made): a listed Space has its own screen (SpaceViews.swift).
 enum SpaceQuestionRules {
     struct Row: Equatable, Identifiable {
         let space: SpaceRef

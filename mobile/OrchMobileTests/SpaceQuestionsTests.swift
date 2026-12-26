@@ -63,6 +63,6 @@ final class SpaceQuestionsTests: XCTestCase {
     }
 
     func testTheSpaceScreenHasItsOwnRoute() {
-        XCTAssertEqual(PerfLog.screenName(tab: .chats, route: .space(workspace: "w1", id: "s_trip27")), "space questions")
+        XCTAssertEqual(PerfLog.screenName(tab: .chats, route: .space(workspace: "w1", id: "s_trip27")), "space")
     }
 }

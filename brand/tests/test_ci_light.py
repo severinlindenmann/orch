@@ -376,7 +376,9 @@ def test_the_browser_version_is_the_page_jobs_one():
     # the page jobs install Playwright through the shared action, at its default version (ORCH-2963)
     addons = (ROOT / ".github" / "workflows" / "addons.yml").read_text(encoding="utf-8")
     # services, browse and browse-wall too, so a slow Ubuntu mirror no longer loses them a run (ORCH-2974)
-    assert addons.count("uses: ./.github/actions/playwright-chromium") == 5
+    assert addons.count("uses: ./.github/actions/playwright-chromium") == 4
+    wall = (ROOT / ".github" / "workflows" / "browse-wall.yml").read_text(encoding="utf-8")  # its own file: ORCH-4971
+    assert wall.count("uses: ./.github/actions/playwright-chromium") == 1 and "install --with-deps" not in wall
     assert "playwright@" not in addons  # no job pins its own version beside the action's
     assert "install --with-deps" not in addons  # every browser job keeps its Ubuntu packages through the action
     # the relay's browser-page click-through as well (ORCH-2992), on the walkthrough's Playwright
@@ -541,6 +543,48 @@ def test_the_light_job_runs_only_on_light_pull_requests_and_the_final_check_wait
     assert "scripts/ci_light.py" in CI and "scripts/ci_proven.py" in CI
 
 
+BROAD_AND_DASHBOARD = ["workspace/uv.lock", "workspace-addons/dashboard/src/orch_dashboard/server.py"]
+
+
+def test_only_a_broad_change_that_touches_the_dashboard_takes_two_light_jobs():
+    """ORCH-4872: about 12 minutes in one job; any other pull request keeps its one machine."""
+    page_library = ["workspace/uv.lock", "workspace/src/orch_ui/static/x.js"]
+    for two in (BROAD_AND_DASHBOARD, page_library):
+        assert light.parts(light.plan(two, TEXTS, ADDONS)) == ["core", "add-ons"], two
+    for one in (
+        BROAD_AND_DASHBOARD[:1],
+        BROAD_AND_DASHBOARD[1:],
+        ["docs/x.md"],
+        ["workspace/src/orch/tickets.py", BROAD_AND_DASHBOARD[1]],
+        ["workspace/uv.lock", "workspace-addons/sync/src/orch_sync/x.py"],
+    ):
+        assert light.parts(light.plan(one, TEXTS, ADDONS)) == ["all"], one
+
+
+def test_the_two_light_jobs_together_run_every_step_once():
+    click = sorted((ROOT / "workspace-addons/dashboard/clickthrough/features").glob("*.cjs"))[0]
+    files = [*BROAD_AND_DASHBOARD, "workspace-addons/sync/src/orch_sync/x.py", click.relative_to(ROOT).as_posix()]
+    steps = light.plan([*files, "workspace/tests/test_store.py"], TEXTS, ADDONS)
+    core, addons = light.part_of(steps, "core"), light.part_of(steps, "add-ons")
+    assert sorted(names(core) + names(addons)) == sorted(names(steps)) and light.part_of(steps, "all") == steps
+    assert {"add-on sync", "add-on dashboard"} <= set(names(addons)) and len(addons) == 4  # and browser, click-through
+    assert "style rules" in names(core) and any(n.startswith(light.SAMPLE) for n in names(core))
+
+
+def test_ci_runs_the_parts_the_script_names(monkeypatch, capsys):
+    monkeypatch.setattr(light, "changed", lambda base: BROAD_AND_DASHBOARD)
+    monkeypatch.setattr(light, "docs_only", lambda files, base: frozenset())
+    assert light.main(["--parts"]) == 0
+    assert json.loads(capsys.readouterr().out) == ["core", "add-ons"]
+    for part in ("core", "add-ons"):  # the names in the matrix are names --part takes
+        assert light.main(["--part", part, "--plan"]) == 0
+        assert json.loads(capsys.readouterr().out)
+    job = CI[CI.index("\n  light:\n") : CI.index("\n  contracts:\n")]
+    assert "part: ${{ fromJSON(needs.changes.outputs.light_parts) }}" in job and "fail-fast: false" in job
+    assert '--part "${{ matrix.part }}"' in job
+    assert "steps.parts.outputs.parts || '[\"all\"]'" in CI  # never an empty matrix
+
+
 def test_steps_use_uv_s_own_python_not_the_shared_tool_folder_one():
     """#1566: the setup-python interpreter lives in a group-writable folder; orch secret exec refuses it."""
     env = light.step_env({"PATH": "/opt/hostedtoolcache/Python/3.12/x64/bin:/usr/bin"})
@@ -556,3 +600,16 @@ def test_steps_handed_over_run_in_order_and_stop_at_the_first_red(tmp_path, monk
     assert light.main(["--steps", json.dumps(steps)]) == 3
     out = capfd.readouterr().out
     assert "Light check red::two" in out and "\n3rd" not in out
+
+
+def test_the_relay_job_runs_the_admin_page_dom_checks():
+    # ORCH-5337: relay/tests/portal-polish.cjs ran in no workflow, so it stopped at a stale expectation for weeks
+    relay = (ROOT / ".github" / "workflows" / "relay.yml").read_text(encoding="utf-8")
+    assert 'NODE_PATH="$RUNNER_TEMP/jsdom/node_modules" node tests/portal-polish.cjs' in relay
+    assert '--prefix "$RUNNER_TEMP/jsdom" jsdom@31.0.1' in relay  # a fixed version, outside the working tree
+    assert relay.index("uses: actions/setup-node@v4") < relay.index("node tests/portal-polish.cjs")
+    # a change of the demo data the checks run on starts the relay job too (that is how the expectation went stale)
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    line = next(ln for ln in ci.splitlines() if ln.strip().startswith("relay: ["))
+    assert "'workspace-addons/dashboard/mockup/relay/portal-demo.js'" in line
+    assert "workspace-addons/dashboard/mockup/relay/portal-demo.js" in (ROOT / "relay/tests/portal-polish.cjs").read_text(encoding="utf-8")

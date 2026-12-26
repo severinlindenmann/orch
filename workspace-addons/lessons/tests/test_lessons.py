@@ -175,7 +175,7 @@ def test_view_validates(cli, ws):
     # the source ticket is a real link in the opened row (the accordion ignores `link`); plain text only
     assert item["tickets"] == [{"id": "t_abc123", "key": "DM1-12", "title": "Fix the web tests"}]
     assert view["blocks"][0]["title"] != "Lessons"  # the page heading already says Lessons
-    assert view["header"]["link"]["to"] == "app:settings/addons"  # no dead end: the way back to the add-ons
+    assert "header" not in view  # ORCH-4802: Settings leads to the add-on list; no second head link
     assert item["actions"][0]["action"]["op"] == "addon.prompt"
     jrun(cli, "rm", a["lesson"]["id"])
     _, empty = jrun(cli, "view")
