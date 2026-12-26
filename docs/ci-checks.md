@@ -323,7 +323,9 @@ a warning once a part passes 70 percent of it. Windows parts are split by measur
 `ci-times-windows-<K>` artifact. When a part nears its limit, refresh the file from one run's artifacts:
 `python tests/ci_parts.py merge tests/ci_times_windows.json <downloaded ci-times.json files>`. The release keeper runs
 a develop job that hit its time limit with no failed test once more before it blocks a release; a red release check
-already gets one more try (ORCH-1023).
+already gets one more try (ORCH-1023). So does a red test run of the release candidate (ORCH-6233): the failed jobs
+run once more before the candidate is dropped, red again opens the ticket as before, and the Merge card names what
+was green only on the second try.
 A job that GitHub keeps in progress past its own `timeout-minutes` + 15 minutes (a lost runner, 7 Dec) is not
 waited on: the release keeper cancels the run (force-cancels it when GitHub has not stopped it 10 minutes later),
 runs its failed jobs once more and writes both on its role ticket; a second hang of that run is cancelled and goes
