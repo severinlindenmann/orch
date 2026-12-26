@@ -376,7 +376,9 @@ def test_the_browser_version_is_the_page_jobs_one():
     # the page jobs install Playwright through the shared action, at its default version (ORCH-2963)
     addons = (ROOT / ".github" / "workflows" / "addons.yml").read_text(encoding="utf-8")
     # services, browse and browse-wall too, so a slow Ubuntu mirror no longer loses them a run (ORCH-2974)
-    assert addons.count("uses: ./.github/actions/playwright-chromium") == 5
+    assert addons.count("uses: ./.github/actions/playwright-chromium") == 4
+    wall = (ROOT / ".github" / "workflows" / "browse-wall.yml").read_text(encoding="utf-8")  # its own file: ORCH-4971
+    assert wall.count("uses: ./.github/actions/playwright-chromium") == 1 and "install --with-deps" not in wall
     assert "playwright@" not in addons  # no job pins its own version beside the action's
     assert "install --with-deps" not in addons  # every browser job keeps its Ubuntu packages through the action
     # the relay's browser-page click-through as well (ORCH-2992), on the walkthrough's Playwright
