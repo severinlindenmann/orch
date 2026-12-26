@@ -160,6 +160,47 @@ def test_on_without_any_key_waits_and_says_why(two):
     assert routing.decide(two["b"], req()) == {"go": True}  # the other workspace is not touched
 
 
+def test_on_a_subagent_that_asks_is_never_sent_to_a_subscription(two):
+    """`orch usage ask <kind>`: the same setting as a helper start. A helper on the key asks before its own subagent
+    spends; "Use Claude Max" would let it go on past the key's limit."""
+    run = two["run_a"]
+    add_keyed(run, "Claude API kunde-a", "--limit", "$5")
+    _sub(two["a"])
+    assert run("only-keys", "on")[0] == 0
+    code, out, _ = run("ask", "code", "--json")
+    assert code == 0 and json.loads(out)["account"] == "Claude API kunde-a"  # room on the key
+    _spend(two["a"], 5.2)
+    code, out, _ = run("ask", "code", "--json")
+    ans = json.loads(out)
+    assert code == 3 and "Claude API kunde-a reached $5 (month)" in ans["why"]
+    assert run("only-keys", "off")[0] == 0
+    code, out, _ = run("ask", "code", "--json")
+    assert code == 0 and json.loads(out)["account"] == "Claude Max"  # off: as before
+
+
+def test_on_without_any_key_a_subagent_waits_and_says_why(two):
+    _sub(two["a"])
+    assert two["run_a"]("only-keys", "on")[0] == 0
+    code, out, _ = two["run_a"]("ask", "code", "--json")
+    assert code == 3 and routing.ONLY_KEYS_WHY in json.loads(out)["why"]
+    assert (
+        two["run_a"]("ask", "code", "--provider", "openai")[0] == 0
+    )  # a credit skill: not a helper's own work
+
+
+def test_on_a_subagent_is_not_sent_to_a_key_this_workspace_no_longer_has(two):
+    """Room by its limit, but the key was removed from the key store: a helper start waits, so `ask` waits too."""
+    from orch import keystore
+
+    run = two["run_a"]
+    add_keyed(run, "Claude API kunde-a", "--limit", "$5")
+    assert run("only-keys", "on")[0] == 0
+    keystore.remove(two["a"], store.load(two["a"])["accounts"][0]["keyname"])
+    assert routing.decide(two["a"], req())["go"] is False
+    code, out, _ = run("ask", "code", "--json")
+    assert code == 3 and routing.ONLY_KEYS_WHY in json.loads(out)["why"]
+
+
 def test_off_again_and_only_a_person_turns_it(two, monkeypatch):
     run = two["run_a"]
     assert run("only-keys", "on")[0] == 0
@@ -214,3 +255,18 @@ def test_a_broken_config_that_names_only_keys_counts_as_on(two):
     assert routing.only_keys(two["a"]) is True
     (two["a"] / ".orch" / "config.toml").write_text("[workspace\nname = 'x'\n")
     assert routing.only_keys(two["a"]) is False
+
+
+def test_the_core_waits_when_usage_does_not_answer_while_only_keys_is_on(two):
+    """ORCH-5454: the switch held only while Usage answered; its manifest names it, so a crash waits too."""
+    from pathlib import Path
+
+    from orch import addons, startask
+
+    import orch_usage
+
+    m = addons.parse_manifest(Path(orch_usage.__file__).parent / addons.MANIFEST)
+    assert startask.must_answer(two["a"], "usage", m) is False
+    assert two["run_a"]("only-keys", "on")[0] == 0
+    assert startask.must_answer(two["a"], "usage", m) is True
+    assert startask.must_answer(two["b"], "usage", m) is False

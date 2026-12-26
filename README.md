@@ -174,7 +174,7 @@ published files are end-to-end encrypted.
 ```sh
 curl -fsSL https://raw.githubusercontent.com/severinlindenmann/orch/main/install.sh | sh   # macOS and Linux
 cd my-project
-orch init --recommended      # tickets, plus the dashboard, Live and automation (shows what it adds, asks first)
+orch init --recommended      # tickets, plus five add-ons such as the dashboard (shows what it adds, asks first)
 orch start                   # opens the dashboard in your browser
 ```
 
@@ -321,6 +321,8 @@ Turn one on with `orch addon add <name>`, off with `orch addon remove <name>`. `
 | 🔀 | **pull-requests** | Pull requests with their checks on each ticket; merge when green and the merge queue |
 | 📁 | **files** | Browse and search every file in the workspace |
 | 🧠 | **lessons** | Helpers remember what they learned here |
+| 📥 | **context** | Mails, notes and pasted text kept here, linked to tickets; you decide where each one goes (preview) |
+| 📈 | **monitor** | Watches this computer's processor, memory and disks and the programs helpers start ([guide](docs/monitor.md)) |
 | 📊 | **insights** | What your helpers used in the last 30 days |
 | 💳 | **usage** | The accounts your helpers spend on, their limits and order |
 | 🛠️ | **skills** | Everything your helpers get here, and what is turned off |
@@ -331,7 +333,7 @@ Turn one on with `orch addon add <name>`, off with `orch addon remove <name>`. `
 | 🔒 | **publish** (built in) | Share a file or a small app by private link |
 | 🔗 | **relay** (built in) | Messages and work between workspaces, phones and webhooks |
 
-`orch init --recommended` turns on the dashboard, Live and automation. Details: [docs/addons.md](docs/addons.md).
+`orch init --recommended` turns on five: dashboard, focus (Live), automation, lessons and monitor. Details: [docs/addons.md](docs/addons.md).
 
 ## 📚 Guides
 
@@ -347,7 +349,8 @@ Turn one on with `orch addon add <name>`, off with `orch addon remove <name>`. `
    orch needs                   # what waits for you
    ```
 4. **Optional, relay and phone**: your admin clicks **Add workspace** on the relay admin page and gives you a short
-   text: paste it to your agent. For your iPhone, the admin clicks **Add phone**; open the invitation on the phone.
+   text: paste it to your agent. For your iPhone, the admin adds you under **People**, then clicks **New phone code**
+   (**Phones and browsers**) and picks you; scan the code with the orch app.
    Are you your own admin? Set up your relay server first: [docs/relay.md, Deploy](docs/relay.md#deploy).
 
 <details>
@@ -355,7 +358,7 @@ Turn one on with `orch addon add <name>`, off with `orch addon remove <name>`. `
 
 <br>
 
-Every command takes `--json` for agents, and prints the next step.
+Almost every command takes `--json` for agents (a few, such as `orch dashboard serve`, do not), and prints the next step.
 
 | Command | What it does |
 |---|---|

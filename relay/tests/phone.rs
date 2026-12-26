@@ -418,7 +418,7 @@ async fn phone_reply_unpaired_workspace_or_phone_is_refused_plainly() {
     let (s, v) = ws_text(&t, &b, &p.0, "hi").await;
     assert_eq!(s, 403, "{v}");
     let msg = v["message"].as_str().unwrap();
-    assert!(msg.contains("Phones") && msg.contains("B"), "{msg}");
+    assert!(msg.contains("People") && msg.contains("B"), "{msg}");
     // B's "phones" message reaches no phone of A's
     ws_text(&t, &b, "phones", "b broadcast").await;
     let (_, m) = t.phone(&p, "GET", "/v1/phone/messages", None).await;
@@ -840,9 +840,12 @@ async fn phone_updates_push_only_result_question_failure_stopped() {
         assert_eq!(sent.len(), 1, "quiet kinds did not use up the budget");
         assert_eq!(sent[0].2["aps"]["alert"]["body"], "Invoice export: Done.");
     }
-    // a plain text keeps today's rule (second push within 10 s is over the budget, still stored)
+    // a finished ticket never uses up the budget of a plain text (ORCH-5808); a second plain text within 10 s is
+    // over that budget: stored, not pushed
     assert_eq!(ws_text(&t, &a, &p.0, "hello").await.0, 201);
-    assert_eq!(t.push.sent.lock().unwrap().len(), 1);
+    assert_eq!(t.push.sent.lock().unwrap().len(), 2);
+    assert_eq!(ws_text(&t, &a, &p.0, "again").await.0, 201);
+    assert_eq!(t.push.sent.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]

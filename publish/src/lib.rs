@@ -117,7 +117,14 @@ pub fn new_state(cfg: Config) -> std::io::Result<State> {
     std::fs::create_dir_all(&cfg.apps_dir)?;
     files::remove_parts(&cfg.blobs_dir());
     runner::set_roots(&[&cfg.data_dir, &cfg.apps_dir]);
-    let conn = db::open(&cfg.data_dir.join("publish.db")).map_err(std::io::Error::other)?;
+    let db_file = cfg.data_dir.join("publish.db");
+    // before open() adds anything: a newer program's file stays as it is
+    if db_file.exists() {
+        let seen = rusqlite::Connection::open(&db_file)
+            .map_err(|e| std::io::Error::other(db::start_error(e)))?;
+        db::check_schema(&seen).map_err(std::io::Error::other)?;
+    }
+    let conn = db::open(&db_file).map_err(|e| std::io::Error::other(db::start_error(e)))?;
     let http = hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
         .build_http();
     let app_key = util::load_or_create_key(&cfg.data_dir.join("app-cap.key"))?;
@@ -146,6 +153,7 @@ pub fn new_state(cfg: Config) -> std::io::Result<State> {
         Some(c) => Some(s3::Store::new(c.clone()).map_err(std::io::Error::other)?),
         None => None,
     };
+    db::write_schema(&conn).map_err(|e| std::io::Error::other(db::start_error(e)))?;
     let turns = cfg.uploads_at_once.max(1);
     Ok(Arc::new(Inner {
         cfg,
@@ -216,6 +224,7 @@ pub fn public_router(st: State) -> Router {
         .route("/_/ask-domain", get(domains::ask))
         .route("/v1/apps/:name/restart", post(api::apps_restart))
         .route("/v1/apps/:name/stop", post(api::apps_stop))
+        .route("/f/worker.js", get(web::worker_js))
         .route("/f/:id", get(files::page))
         .route("/f/:id/blob", get(files::blob))
         .route("/f/:id/meta", get(files::meta))
@@ -342,6 +351,7 @@ pub fn admin_router(st: State) -> Router {
 pub fn start_background(st: State) {
     let s = st.clone();
     tokio::spawn(async move {
+        apps::finish_deletes(&s).await;
         // a workspace delete cut off by the restart is finished first, so its apps are not started again
         sweep::purge_orphans(&s).await;
         apps::resume_all(&s).await;
@@ -381,6 +391,14 @@ pub fn start_background(st: State) {
             sweep::sweep(&st).await;
         }
     });
+}
+
+/// Call once before any request is served: removes what a restart mid-work left on disk, and says so.
+pub async fn sweep_leftovers_at_start(st: &State) {
+    let (count, bytes) = sweep::leftovers_at_start(st, std::time::SystemTime::now()).await;
+    if count > 0 {
+        tracing::info!("removed {count} leftover folders and files ({bytes} bytes)");
+    }
 }
 
 /// Call before the listeners bind (container mode: removes leftover containers of this instance).

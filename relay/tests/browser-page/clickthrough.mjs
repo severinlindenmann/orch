@@ -188,7 +188,8 @@ async function oneFilledPerPage(browser, stage) {
   await openW(page, ws.id);
   await page.getByRole('button', { name: 'Old ticket question?' }).count(); // render
   must((await page.locator('[data-composer] [name=text]').inputValue()) === '', 'draft did not follow into another conversation');
-  await page.getByText('Old ticket question?').waitFor();
+  // the card's heading: the chat list's preview can hold the same words by now
+  await page.getByRole('heading', { name: 'Old ticket question?' }).waitFor();
   must(true, 'question without a listed ticket shown in the workspace conversation');
   // Opening a long chat from another chat starts at its newest message; a redraw of the same chat keeps the scroll (ORCH-3424).
   for (let i = 1; i <= 30; i++) await wsSend(ws, { to: 'phones', type: 'text', ticket: 't_dddddd', key: 'ORCH-60', body: { text: 'Long chat line ' + i + ': ' + 'a note with enough words to take up a line or two in the thread. '.repeat(3), update: { kind: 'note', title: 'Long chat' }, ticket_view: view('Long chat', 'active', 1, 2) } });
@@ -317,6 +318,10 @@ async function oneFilledPerPage(browser, stage) {
   must(true, 'request card and ticket title arrived over the live stream');
   await card1.getByText('Details').click();
   must(await card1.getByText('Roll back if a check fails.').isVisible(), 'Details fold opens');
+  await pv.evaluate(() => { document.querySelector('.qcard details[data-fold]').dataset.before = '1'; });
+  await wsV2(ws3, { to: 'person', chat: chatB, ticket: tB, kind: 'state', subtype: 'ticket', state: { ticket_view: view('Second server test', 'active', 1, 3), rev: 2, at: nowZ() } });
+  await pv.waitForFunction(() => { const d = document.querySelector('.qcard details[data-fold]'); return d && !d.dataset.before; }); // drawn again
+  must(await card1.getByText('Roll back if a check fails.').isVisible(), 'and stays open when the page is drawn again');
   await pv.screenshot({ path: OUT + '/feed-request-1280.png' });
   await card1.getByRole('button', { name: /Start work/ }).click();
   await card1.locator('[data-settled=answered]').waitFor();
@@ -326,10 +331,10 @@ async function oneFilledPerPage(browser, stage) {
   const sAns = in3.find((m) => m.schema === 'orch.msg/2' && m.subtype === 'answer' && m.reply_to === rq1.id);
   must(sAns && sAns.from === dv.j.phone_id && sAns.envelope && sAns.envelope.sig && sAns.via.by === 'browser' && sAns.answer.option === 'start', 'the workspace got the answer signed by the browser key: ' + JSON.stringify(sAns && sAns.envelope).slice(0, 80));
   must(in3.some((m) => m.kind === 'state' && m.relay && m.state.of === rq1.id && m.state.where === 'browser'), 'the workspace got the relay state (where: browser)');
-  // the owner confirms with a higher rev: "from the relay" goes
-  await wsV2(ws3, { to: 'person', chat: chatB, ticket: tB, reply_to: rq1.id, kind: 'state', subtype: 'item', state: { of: rq1.id, value: 'answered', where: 'browser', by: 'human:' + dv.j.phone_id, rev: 2, at: nowZ() } });
+  // the owner confirms with a higher rev, by "orch" as onesend.owner_state sends it: "from the relay" goes, who and what stay
+  await wsV2(ws3, { to: 'person', chat: chatB, ticket: tB, reply_to: rq1.id, kind: 'state', subtype: 'item', state: { of: rq1.id, value: 'answered', where: 'browser', by: 'orch', rev: 2, at: nowZ() } });
   await card1.locator('[data-settled]', { hasText: /^Answered from this browser$/ }).waitFor();
-  must(true, 'the owner confirmed: label without "from the relay"');
+  must((await card1.locator('[data-chosen]').innerText()).trim() === 'Start work', 'the owner confirmed: label without "from the relay", the answer picked still shows');
   // a scripted phone with its own key answers the next request: the browser shows where
   const ph = await pairPhone([ws3.id], 'Kim phone');
   const rq2 = await wsV2(ws3, { to: 'person', chat: chatB, ticket: tB, seq: ++seqB, kind: 'request', subtype: 'question', summary: 'Send the report to the team?', request: { options: [{ id: 'yes', label: 'Yes' }, { id: 'no', label: 'Not yet' }], respondents: ['human:owner'], question_id: 'q2' } });
@@ -340,6 +345,32 @@ async function oneFilledPerPage(browser, stage) {
   await card2.locator('[data-settled]', { hasText: 'Answered on the phone · from the relay' }).waitFor();
   await card2.locator('[data-chosen]', { hasText: 'Yes' }).waitFor();
   must((await card2.getByRole('button', { name: 'Yes' }).count()) === 0, 'answered on the phone: shown in the browser with the phone\'s answer, buttons gone');
+  // ORCH-5816: a finished ticket's question names its ticket and result, says Accept / Ask for changes, opens the ticket
+  const rv = await wsV2(ws3, { to: 'person', chat: chatB, ticket: tB, seq: ++seqB, kind: 'request', subtype: 'review', summary: 'Is this done? Second server test', summary_source: 'orch', details: 'The second server took over in 40 seconds.', request: { options: [{ id: 'accept', label: 'accept' }, { id: 'changes', label: 'changes' }], respondents: ['human:owner'] }, body: { question_id: 'review-1', review: true } });
+  const card3 = pv.locator(`#b-thread .qcard[data-item="${rv.id}"]`);
+  await card3.getByRole('button', { name: 'Accept', exact: true }).waitFor();
+  must((await card3.getByRole('button', { name: 'Open ticket' }).count()) === 0, 'in the ticket itself the card has no Open ticket');
+  await TAB(pv, 'needs');
+  await openW(pv, ws3.id);
+  await TAB(pv, 'needs');
+  const inNeeds = pv.locator(`.x-needs .qcard[data-item="${rv.id}"]`);
+  await inNeeds.waitFor();
+  must((await inNeeds.locator('.qoption').allInnerTexts()).join('|') === 'Accept|Ask for changes', 'the buttons say Accept and Ask for changes');
+  must(await inNeeds.getByText('Is this done? Second server test').isVisible() && await inNeeds.getByText('The second server took over in 40 seconds.').isVisible(), 'the card names the ticket and its result, without a fold');
+  for (const w of [1920, 1280, 390]) {
+    await pv.setViewportSize({ width: w, height: w === 390 ? 844 : 900 });
+    if (w === 390 && await pv.locator('#b-thread [data-back]').isVisible()) { await pv.locator('#b-thread [data-back]').click(); await TAB(pv, 'needs'); }
+    await inNeeds.waitFor();
+    await pv.screenshot({ path: OUT + `/review-question-${w}.png` });
+  }
+  must(await pv.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll at 390');
+  await inNeeds.getByRole('button', { name: 'Open ticket' }).click();
+  await pv.locator('.b-thread-h h1', { hasText: 'Second server test' }).waitFor();
+  must(true, 'Open ticket opens the ticket');
+  await pv.setViewportSize({ width: 1280, height: 800 });
+  await card3.getByRole('button', { name: 'Accept', exact: true }).click();
+  await card3.locator('[data-chosen]', { hasText: 'Accept' }).waitFor();
+  must((await inboxOf(ws3)).some((m) => m.subtype === 'answer' && m.reply_to === rv.id && m.answer.option === 'accept'), 'the workspace still gets the wire word accept');
   // read marks: the browser sent its own (seen in the phone's feed); the dashboard's mark shows here
   let bm = [];
   for (let i = 0; i < 25 && !bm.some((m) => m.state.read_up_to === seqB); i++) {
@@ -396,6 +427,17 @@ async function oneFilledPerPage(browser, stage) {
   await TAB(pv, 'tickets');
   must(await pv.locator('.short-group[aria-label=Working] .short-row', { hasText: 'Second server test' }).isVisible(), 'the answered ticket moved from Needs you to Working in the list');
   await pv.setViewportSize({ width: 1280, height: 800 });
+  // a tie (ORCH-5371): the relay took this browser's Yes, the computer's answer stands: the card names that one only
+  await openT(pv, 'Second server test');
+  const rq3 = await wsV2(ws3, { to: 'person', chat: chatB, ticket: tB, seq: ++seqB, kind: 'request', subtype: 'question', summary: 'Which colour?', request: { options: [{ id: 'red', label: 'Red' }, { id: 'blue', label: 'Blue' }], respondents: ['human:owner'], question_id: 'q3' } });
+  const tieCard = pv.locator(`.qcard[data-item="${rq3.id}"]`);
+  await tieCard.getByRole('button', { name: 'Red' }).click();
+  await tieCard.locator('[data-chosen]', { hasText: 'Red' }).waitFor();
+  await wsV2(ws3, { to: 'person', chat: chatB, ticket: tB, reply_to: rq3.id, kind: 'state', subtype: 'item', state: { of: rq3.id, value: 'answered', where: 'workspace', by: 'orch', rev: 2, at: nowZ(), reason: 'The answer that counts: Blue' } });
+  await tieCard.getByText('The answer that counts: Blue').waitFor();
+  must((await tieCard.locator('[data-settled]').innerText()) === 'Answered in the workspace' && (await tieCard.locator('[data-chosen]').count()) === 0, 'a tie: the card names the answer that counts, no longer this browser\'s own');
+  await tieCard.scrollIntoViewIfNeeded(); // answered, it stands at its place in the ticket chat, no longer at the top
+  await pv.screenshot({ path: OUT + '/tie-1280.png' });
   // sign out: the stream closes, the key is gone
   await pv.locator('.b-me > summary').click();
   await pv.locator('[data-signout]').click();

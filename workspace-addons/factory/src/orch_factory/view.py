@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta
 
-from . import autopilot, flow, orchcli, service
+from . import authority, autopilot, flow, orchcli, service
 from .commands import listing
 from .store import Refused, Store, clock, now
 
@@ -14,7 +14,7 @@ def plain(text):
 def view(root):
     orders = listing(root)
     store = Store(root)
-    tickets = orchcli.tickets(root)
+    tickets = orchcli.own_tickets(root)
     by_id = {x["id"]: x for x in tickets}
     stops = []
     for t in orders:
@@ -37,12 +37,14 @@ def view(root):
         for r in journal
         if r["type"] == "shipped" and monday <= datetime.fromisoformat(r["at"]) <= local
     }
+    # an order a person closed (done or dropped) neither runs nor waits for anyone (#2739: the list says so too)
+    live = [t for t in orders if not authority.closed(by_id.get(t["order"]))]
     waiting = [
-        t for t in orders if not t["started"] and any(q["kind"] == "factory:start" for q in t["questions"])
+        t for t in live if not t["started"] and any(q["kind"] == "factory:start" for q in t["questions"])
     ]
-    running = [t for t in orders if t["started"] and t["stage"] not in ("shipped", "cancelled")]
+    running = [t for t in live if t["started"] and t["stage"] not in ("shipped", "cancelled")]
     finished = [t for t in orders if t["order"] in shipped]
-    needs = [t for t in orders if any(q["kind"] != "factory:start" for q in t["questions"])]
+    needs = [t for t in live if any(q["kind"] != "factory:start" for q in t["questions"])]
     blocks = [
         {"type": "stat", "label": label, "value": len(items)}
         for label, items in (
@@ -96,14 +98,14 @@ def view(root):
             }
         )
     out = {"schema": "orch.addon-view/1", "generated_at": now(), "blocks": blocks}
-    live = [g for g in autopilot.grants(store, tickets) if clock() < g["until"]]
-    if live:
+    granted = [g for g in autopilot.grants(store, tickets) if clock() < g["until"]]
+    if granted:
         today = sum(
             1
             for r in journal
             if r["type"] == "decided" and datetime.fromisoformat(r["at"]).astimezone().date() == local.date()
         )
-        until = max(g["until"] for g in live).astimezone().strftime("%d %b %H:%M")
+        until = max(g["until"] for g in granted).astimezone().strftime("%d %b %H:%M")
         out["notice"] = f"Autopilot is on until {until} · decided today: {today}"
         out["notice_tone"] = "good"
     warning = autopilot.day_warning(autopilot.day_status(root, store, tickets, journal))

@@ -9,6 +9,18 @@ module.exports = {
   async run({ page, open, reload, act, must, orchAsPerson, python, shot }) {
     const id = (...w) => { const out = orchAsPerson(...w, '--json'); try { return JSON.parse(out).id; } catch (e) { return (out.match(/t_[a-z0-9]+/) || [])[0]; } };
     const k = key => page.locator(`[data-key="${key}"]`);
+    // Next in line shows its first 8 rows and At a set time its first 3. Tickets that earlier click-throughs of the lane
+    // left there stand before a new one, so its row can be behind "Show N more": press that, as a person does
+    // (24 Dec, group 6495: the ticket was the 9th in line and never came into view).
+    const shown = async (row, secs = 15) => {
+      for (const end = Date.now() + secs * 1000; Date.now() < end;) {
+        if (await row.isVisible()) return row;
+        for (const list of ['line', 'timed']) if (await k('queue-rest-' + list).isVisible()) await k('queue-rest-' + list).click({ timeout: 2000 }).catch(() => {});   // drawn again meanwhile: look again
+        await page.waitForTimeout(200);
+      }
+      await row.waitFor({ timeout: 1000 });
+      return row;
+    };
     const first = id('ticket', 'new', 'Queue: write the welcome text');
     const after = id('ticket', 'new', 'Queue: check the welcome text');
     orchAsPerson('ticket', 'status', first, 'ready');
@@ -17,7 +29,7 @@ module.exports = {
     await open('#tickets?shelf=queue');
     await k('queue-page').waitFor({ timeout: 15000 });
     must((await k('shelf-queue').getAttribute('aria-current')) === 'page', 'the Queue tab is not marked');
-    await k('queue-chain-' + first).waitFor({ timeout: 15000 });
+    await shown(k('queue-chain-' + first));
     const chain = k('queue-chain-' + first);
     must(/Queue: check the welcome text/.test(await chain.innerText()), 'the waiting ticket is not under the one it starts after');
     must(/when in Review/.test(await chain.innerText()), 'the chain does not say when it starts');
@@ -54,7 +66,7 @@ module.exports = {
     await page.keyboard.press('Escape');
 
     // the row menu: High priority on the first ticket
-    const menu = async tid => { await k('queue-menu-btn-' + tid).click(); return k('queue-menu-' + tid); };
+    const menu = async tid => { await (await shown(k('queue-menu-btn-' + tid))).click(); return k('queue-menu-' + tid); };
     let m = await menu(first);
     await act('ticket.edit', () => m.getByRole('menuitemradio', { name: 'High' }).click());
     await reload();
@@ -67,10 +79,11 @@ module.exports = {
     m = await menu(after);
     await act('ticket.wait', () => m.getByRole('menuitem', { name: 'Don’t wait' }).click());
     await reload();
-    await k('queue-chain-' + after).waitFor({ timeout: 15000 });
+    await shown(k('queue-chain-' + after));
     must(!/Queue: check the welcome text/.test(await k('queue-chain-' + first).innerText()), 'after Don’t wait the ticket still hangs under the first one');
 
-    // ORCH-4959: the ticket another one waits for has its title when it is in Backlog, and a chain at a set time shows once
+    // ORCH-4959, ORCH-5291: the ticket another one waits for (by its id) has its key and title when it is in Backlog, no
+    // id anywhere on the tab at a desk or a phone width, and a chain at a set time shows once
     const parked = id('ticket', 'new', 'Queue: pick the greeting'), then = id('ticket', 'new', 'Queue: print the greeting');
     const later = id('ticket', 'new', 'Queue: open the shop'), last = id('ticket', 'new', 'Queue: greet the first guest');
     orchAsPerson('wait', then, '--on', 'ticket:' + parked, '--event', 'review');
@@ -78,16 +91,28 @@ module.exports = {
     orchAsPerson('wait', last, '--on', 'ticket:' + later, '--event', 'review');
     await reload();
     await k('queue-chain-' + parked).waitFor({ timeout: 15000 });
-    must(/Queue: pick the greeting[\s\S]*Queue: print the greeting/.test(await k('queue-chain-' + parked).innerText()), 'the followed ticket in Backlog has no title');
+    await shown(k('queue-chain-' + later));
+    const key = JSON.parse(orchAsPerson('ticket', 'show', parked, '--json')).key;
+    const chainText = await k('queue-chain-' + parked).innerText();
+    must(chainText.includes(key + ' Queue: pick the greeting') && /Queue: print the greeting/.test(chainText), 'the followed ticket in Backlog has no key and title: ' + chainText);
+    const size = page.viewportSize();
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      // what is read and what a pointer or a screen reader is told
+      const said = await page.locator('.queue-page').evaluate(el => [el.innerText, ...[...el.querySelectorAll('[title],[aria-label]')].map(n => n.title + ' ' + (n.getAttribute('aria-label') || ''))].join('\n'));
+      must(!/\bt_[a-z0-9]+\b/.test(said), 'the Queue tab shows an internal id at ' + width + ': ' + said.match(/.*\bt_[a-z0-9]+\b.*/)?.[0]);
+      must(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'the Queue tab scrolls sideways at ' + width);
+    }
+    await page.setViewportSize(size);
+    await shot('queue-followed', k('queue-card-wait'));
     const named = await page.locator('.queue-body .queue-t').allInnerTexts();
     must(!named.some(n => /^t_/.test(n)), 'the Queue tab shows an internal id: ' + named);
     must(named.filter(n => n === 'Queue: greet the first guest').length === 1 && named.filter(n => n === 'Queue: open the shop').length === 1, 'the chain at a set time is not listed once: ' + named);
-    await shot('queue-followed', k('queue-card-after'));
     // ORCH-4982: that chain cannot start: it says why and one click moves the ticket in Backlog to To do
     must(/is in Backlog · 1 ticket waits for it and cannot start/.test(await k('queue-chain-' + parked).innerText()), 'the chain does not say why it cannot start');
     await act('ticket.patch', () => k('queue-todo-' + parked).click());
     await reload();
-    await k('queue-card-next').locator(`[data-key="queue-chain-${parked}"]`).waitFor({ timeout: 15000 });
+    await shown(k('queue-card-next').locator(`[data-key="queue-chain-${parked}"]`));
     must(JSON.parse(orchAsPerson('ticket', 'show', parked, '--json')).status === 'ready', 'Move to To do did not move it');
     // a wait for something outside has its line on the Waiting card, open with Show
     const shop = id('ticket', 'new', 'Queue: order the paper');
@@ -114,7 +139,7 @@ module.exports = {
     const before = waits();
     must(before.status === 'waiting' && before.on.kind === 'time' && before.all.length === 2, 'the ticket does not wait for both at first: ' + JSON.stringify(before));
     await reload();
-    await k('queue-row-' + timed).waitFor({ timeout: 15000 });
+    await shown(k('queue-row-' + timed));
     m = await menu(timed);
     await act('ticket.patch', () => m.getByRole('menuitem', { name: 'Don’t start by itself' }).click());
     const undo = page.getByRole('button', { name: 'Undo' }).last();
@@ -123,7 +148,7 @@ module.exports = {
     await act('ticket.wait', () => undo.click());
     must(JSON.stringify(waits()) === JSON.stringify(before), 'Undo did not put both waits back: ' + JSON.stringify(waits()));
     await reload();
-    await k('queue-row-' + timed).waitFor({ timeout: 15000 });
+    await shown(k('queue-row-' + timed));
     await shot('queue-undo', k('queue-timed'));
     orchAsPerson('ticket', 'status', timed, 'open');
     orchAsPerson('ticket', 'status', first, 'open');

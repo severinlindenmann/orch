@@ -72,3 +72,16 @@ test('refusal history names devices, keeps newest first and has an empty state',
   assert.ok(text.indexOf('Cut off') < text.indexOf('Not tied'));
   assert.ok(!text.includes('ph_unknown'));
 });
+
+test('a login with an umlaut: lines under today\'s and the earlier spelling are the person\'s own (ORCH-5509)', () => {
+  H.setPersonNames(null);
+  const st = {login: 'jürg', login_before: 'j_rg', me: 'human:Jürg Müller', people: {me: 'Jürg Müller'}};
+  for (const by of ['human:jürg', 'human:j_rg']) {
+    assert.strictEqual(H.personName(by, st), 'Jürg Müller', by);
+    assert.strictEqual(H.isOwnLine(by, st), true, by);
+  }
+  assert.strictEqual(H.isOwnLine('human:', st), false);
+  assert.strictEqual(H.isOwnLine('human:anna', st), false);
+  assert.strictEqual(H.personName('human:anna', st), 'anna');
+  assert.strictEqual(H.isOwnLine('human:j_rg', {login: 'jürg', me: 'human:jürg'}), false);  // no earlier spelling
+});

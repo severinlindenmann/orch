@@ -24,6 +24,7 @@ switches back again, Usage stops switching away from that account and asks the p
 
 from __future__ import annotations
 
+import contextlib
 import subprocess
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -121,9 +122,10 @@ def budget(cands: list[Candidate], at: datetime) -> dict:
     return {"schema": "orch.budget/1", "at": _iso(at), "accounts": rows}
 
 
-def _beside(root: Path, accounts: list[dict]) -> dict:
+def _beside(root: Path, accounts: list[dict], at: datetime | None = None) -> dict:
     """ORCH-4784, for budget.json: "tools" = helper tools on their own login that the person has shown here, with
-    their fullest window; "more" = API credits and helper tools a helper can run on. Never raises."""
+    their fullest window; "more" = API credits and helper tools a helper can run on (not removed, off or past
+    their own end: the same check as a helper start, store.closed). Never raises."""
     from . import apikey, gateway, others
     from .readers import chatgpt
 
@@ -137,7 +139,7 @@ def _beside(root: Path, accounts: list[dict]) -> dict:
         more = [
             {"account": a["label"][:64]}
             for a in accounts
-            if a["on"]
+            if not store.closed(a, at or datetime.now(UTC))
             and a["type"] != "subscription"
             and a.get("tool")
             and (not a.get("gateway") or gateway.has_key(root, a))
@@ -900,8 +902,22 @@ def _switch_once(
 
 
 def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
-    """One pass: read, choose, switch (or say what it would do), write the history. Returns what happened."""
+    """One pass: read, choose, switch (or say what it would do), write the history, then end the waits that are over
+    (routing.settle). Returns what happened."""
     at = at or datetime.now(UTC)
+    done = _look(root, at, switch)
+    _settle(root, at)
+    return done
+
+
+def _settle(root: Path, at: datetime) -> None:
+    from . import routing  # routing reads this module
+
+    with contextlib.suppress(store.Refused, OSError):  # a busy file: the next look does it
+        routing.settle(root, at)
+
+
+def _look(root: Path, at: datetime, switch) -> dict:
     shared = computer.shared_dir(root)
     if shared is not None:
         computer.note_workspace(root, shared)
@@ -1179,7 +1195,7 @@ def look(root: Path, at: datetime | None = None, switch=_switch) -> dict:
         "why": why,
     }
     stop_row = next((h for h in hist if h["what"].startswith("stopped switching")), None)
-    beside = _beside(root, accounts)
+    beside = _beside(root, accounts, at)
     with store._lock(root):
         disk = _read(memory_path(root))  # a start may have written to the memory during this look
         now = disk.get("served")
@@ -1297,6 +1313,22 @@ def hold_rows(root: Path) -> list[dict]:
     ]
 
 
+def _all_at_limit_text(root: Path, memory: dict, at: datetime) -> str:
+    """ORCH-4918: when work goes on and a fix that is possible now, from what the last look read."""
+    from . import near
+
+    seen = memory.get("found") if isinstance(memory.get("found"), dict) else {}
+    by_key = {f.key: f for r in seen.get("accounts") or [] if (f := _from_row(r)) is not None}
+    rows = []
+    for a in store.load(root)["accounts"]:
+        if a["type"] != "subscription":
+            continue  # Usage switches between subscriptions only
+        f = by_key.get((a.get("source") or {}).get("key"))
+        use = {n: {"pct": w.pct, "resets_at": w.resets_at} for n, w in f.windows.items()} if f else {}
+        rows.append({**a, "use": use, "missing": f is None, "held_out": bool(f and f.disabled)})
+    return near.needs_text(rows, root, at)
+
+
 def warning_rows(root: Path, at: datetime | None = None) -> list[dict]:
     """One row per live warning. Its id carries the time the warning started, so a surface that remembers what it
     showed tells the person once; a warning that cleared and came back is a new row. Got it hides it until then."""
@@ -1320,10 +1352,7 @@ def warning_rows(root: Path, at: datetime | None = None) -> list[dict]:
             continue
         if k == "all-at-limit":
             title, tone = "Usage: every account is full or near its stop", "bad"
-            text = (
-                "Usage has no account to switch to, so helpers may stop "
-                "until one starts again. Raise a stop or turn on another account in Usage."
-            )
+            text = _all_at_limit_text(root, memory, at)
         elif k == "runs-out":
             from . import forecast
 
@@ -1421,6 +1450,7 @@ def run_forever(root: Path, once: bool = False, clock=None, sleep=None, log=prin
                         not mine
                     ):  # only the switcher's loop looks and switches; a follower only says it is here
                         computer.note_workspace(root, shared)
+                        _settle(root, clock())  # its own waits: the switcher's loop does not see them
                         if once:
                             return
                         sleep(config(root)["every_seconds"])

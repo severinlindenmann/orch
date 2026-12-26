@@ -3,7 +3,8 @@
 Python files (the CLI and the add-ons print what they hold) count every string literal except docstrings and
 lowercase keys, flags and patterns kept for data compatibility (`"proof"`, `"--proof-target"`, `"a|b|proof"`).
 "proof", "agent", "approval" and "stuck" are also caught in lowercase ("No proof yet"), and "phone link" (Relay) in any
-case, also as a whole string of its own (ORCH-4857).
+case, also as a whole string of its own (ORCH-4857). "nudge" (the word is Remind) is caught in any case and form
+("A nudge", "nudging"), also in the Documentation page's files (ORCH-5620).
 
 Today's hits are listed in wording_allowlist.json (file -> word -> count), so the test is green now and every new hit fails.
 `python brand/tests/test_wording.py` prints the todo list (all current hits) for the lanes that own those files.
@@ -22,7 +23,7 @@ ALLOWLIST = Path(__file__).with_name("wording_allowlist.json")
 NEVER = [
     "Request", "Requests", "Job", "Issue", "Todo", "Subtask", "Over to you", "Approval",
     "Sign-off", "Recommended", "Proof", "Artifact", "Scheduler", "Cron", "Schedule", "Bot", "NetBird",
-    "Peer", "Node", "Sign", "Signed", "Signature", "signed", "signature", "Agent", "Agents", "Projects", "Nudge",
+    "Peer", "Node", "Sign", "Signed", "Signature", "signed", "signature", "Agent", "Agents", "Projects",
     "Stuck", "On hold",
 ]  # fmt: skip
 # "Inbox" is the drop place's word since the owner approved draft M (ORCH-3997 q7, ORCH-4001); "Needs you" stays
@@ -43,6 +44,9 @@ WORD = re.compile(
 LOWER = re.compile(r"(?<![A-Za-z_.=-])(proofs?|agents?|approvals?|stuck)(?![A-Za-z_:-]|\.\w)")
 # the relay add-on is Relay on screen (ORCH-2166); two words, so any case is text and never a key
 PHONE_LINK = re.compile(r"(?<![A-Za-z-])phone links?(?![A-Za-z])", re.IGNORECASE)
+# asking a helper to go on is Remind (ORCH-2521): "nudge" in any case and form is text ("A nudge"), unless a
+# key-like neighbour makes it code (nudge-btn, nudged_at, swipe-nudge)
+NUDGE = re.compile(r"(?<![A-Za-z_.=-])nudg(?:e[sd]?|ing)(?![A-Za-z_:-]|\.\w)", re.IGNORECASE)
 # a string with no space made of lowercase key characters is a data key, flag, class or pattern, not text
 KEYLIKE = re.compile(r"[a-z0-9_.:/|\\-]*")
 
@@ -66,6 +70,10 @@ UI_GLOBS = [
     "workspace/src/orch_ui/static/*.js",
     "workspace/src/orch_ui/static/*.html",
     "workspace/src/orch_ui/static/*.css",
+    # the Documentation page's text (ORCH-5620): orch's own pages, each add-on's pages, the gallery's copy
+    "workspace/src/orch/docs.json",
+    "workspace-addons/*/src/**/docs.json",
+    "workspace/src/orch_ui/static/samples/*.js",
     "mobile/OrchMobile/Views/*.swift",
     "relay/web/*.html",
     "publish/web/*.html",
@@ -124,7 +132,8 @@ def never_words(text: str) -> list[str]:
     """The never-words in one piece of shown text (a string's content, quotes allowed around it)."""
     if KEYLIKE.fullmatch(text.strip("\"'`")):
         return []
-    return WORD.findall(text) + LOWER.findall(text) + [w.lower() for w in PHONE_LINK.findall(text)]
+    found = WORD.findall(text) + LOWER.findall(text) + [w.lower() for w in PHONE_LINK.findall(text)]
+    return found + ["nudge"] * len(NUDGE.findall(text))
 
 
 def py_strings(source: str) -> list[str]:
@@ -209,6 +218,31 @@ def todo() -> str:
     return "\n".join(lines) or "(none)"
 
 
+# ORCH-5420: docs/wording.md says Replace (never Rotate), Try again (never Retry) and Confirm (never Approve).
+# Quoted text only: a string of lowercase key characters (a test id, an address, an activity kind) is not on screen.
+OLD_ACTION = re.compile(r"\bRotat(?:e|ed|ing)\b|\b[Rr]etry(?:ing)?\b|\bApprove publishing\b|\byour approval\b")
+QUOTED = re.compile(r"'(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\"")
+
+
+def old_action_words(text: str) -> list[str]:
+    strings = (m.group()[1:-1] for m in QUOTED.finditer(text))
+    # a test id with a value in it ("sorted-retry-\\(id)") is a key too
+    return [s for s in strings if not KEYLIKE.fullmatch(re.sub(r"\\\([^)]*\)", "", s)) and OLD_ACTION.search(s)]
+
+
+def test_relay_feeds_and_phone_say_replace_try_again_and_confirm():
+    assert old_action_words("button('Rotate link') toast('Retry requested') Button(\"Retry\")") == ["Rotate link", "Retry requested", "Retry"]
+    assert old_action_words("'/push/retry' 'rotated' \"receipt-retry\" 'Try again'") == []
+    portal = (ROOT / "relay/web/portal.html").read_text(encoding="utf-8")
+    # the page about signatures themselves keeps its words
+    feeds = portal[portal.index("// ---------- subscribers ----------") :]
+    found = {"relay/web/portal.html": old_action_words(feeds)}
+    for p in sorted((ROOT / "mobile/OrchMobile").rglob("*.swift")):
+        code = "\n".join(line for line in p.read_text(encoding="utf-8").splitlines() if not line.lstrip().startswith("//"))
+        found[p.relative_to(ROOT).as_posix()] = old_action_words(code)
+    assert {f: w for f, w in found.items() if w} == {}
+
+
 if __name__ == "__main__":
     if "--write-allowlist" in sys.argv:
         ALLOWLIST.write_text(json.dumps({r: dict(c) for r, c in hits().items()}, indent=1, sort_keys=True) + "\n")
@@ -251,6 +285,26 @@ def test_phone_link_approval_and_stuck_are_caught_in_sentences():
     assert never_words("waiting_approval") == never_words("stuck") == never_words("#tickets?view=stuck") == []
 
 
+def test_nudge_is_caught_in_any_case_and_in_the_documentation_pages():
+    """ORCH-5620: the Documentation page still said "A nudge" after the action became Remind."""
+    assert never_words("A nudge") == never_words("Nudge") == never_words("NUDGE the helper") == ["nudge"]
+    assert never_words("starting, nudging or stopping helpers") == ["nudge"] == never_words("Nudged 2 helpers")
+    # keys, classes and state names are code, not text
+    assert never_words("nudge") == never_words("swipe-card nudge-on") == never_words("sets nudged_at") == []
+    assert never_words("A reminder") == [] and "nudge" in docs_table_never("ask a stopped or idle helper to go on")
+    checked = {rel for rel, _ in ui_files()}
+    assert {"workspace/src/orch/docs.json", "workspace/src/orch_ui/static/samples/docs-sample.js"} <= checked
+    assert any(rel.startswith("workspace-addons/") and rel.endswith("/docs.json") for rel in checked)
+
+
+def docs_table_never(what: str) -> str:
+    """The lowercase "never" cell of the docs/wording.md row that starts with these words."""
+    for line in (ROOT / "docs" / "wording.md").read_text(encoding="utf-8").splitlines():
+        if line.startswith(f"| {what}"):
+            return line.rstrip(" |").rsplit("|", 1)[-1].lower()
+    return ""
+
+
 def test_addon_texts_are_word_checked():
     files = [rel for rel, _ in manifest_files()]
     assert any(f.endswith("orch-addon.toml") for f in files) and "workspace/src/orch/shipped_addons.json" in files
@@ -267,3 +321,28 @@ def test_ready_status_is_to_do_in_the_cli_and_the_table():
     assert '"ready": "To do",' in source and '"ready": "Ready"' not in source
     table = (ROOT / "docs" / "wording.md").read_text(encoding="utf-8")
     assert re.search(r"\| status of a ticket[^|]*\| To do [^|]*\| `ready`", table)
+
+
+# Old names in the CLI's sentences that the word list above cannot ban alone ("Ready to merge" is fine).
+OLD_CLI = re.compile(
+    r"\b(?:in|to|from) Ready\b|\bReady tickets\b|\b(?:when|filling) Ready\b"
+    r"|\b(?:[Oo]nly a|[Aa]sk the) human\b"
+    r"|\b(?:[Aa]dded|[Rr]emoved|[Cc]hanged|no|web|a|invalid) references?\b"
+    r"|\brecommended answer\b(?! answered_by)"  # answered_by: a list of field names
+)
+OLD_HISTORY = {"Moved to Ready by the dispatcher:"}  # read, never written: lines saved before 24 Dec 2026
+
+
+def old_cli_words(source: str) -> list[str]:
+    return [m for s in py_strings(source) if s not in OLD_HISTORY for m in OLD_CLI.findall(s)]
+
+
+def test_the_cli_says_to_do_link_person_and_suggested():
+    found = [
+        f"{p.relative_to(ROOT).as_posix()}: {m}"
+        for p in sorted((ROOT / "workspace" / "src" / "orch").rglob("*.py"))
+        for m in old_cli_words(p.read_text(encoding="utf-8"))
+    ]
+    assert not found, "say To do, link, person, suggested (docs/wording.md):\n" + "\n".join(found)
+    assert sorted(old_cli_words('x = f"{n} in Ready"; y = "Ask the human to run it"')) == ["Ask the human", "in Ready"]
+    assert old_cli_words('x = "Ready to merge"; y = "Added link https://a.b"') == []

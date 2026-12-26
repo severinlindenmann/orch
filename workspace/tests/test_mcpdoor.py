@@ -489,6 +489,7 @@ def test_the_call_log_has_no_contents(ws, door, web, run):
     assert door.hash({"a": 1, "b": 2}) == door.hash({"b": 2, "a": 1})
     out = run("mcp", "log", "--server", "docs")[1]
     assert "docs delete_file: refused (blocked)" in out and "files" not in out
+    assert f"  {tickets.load(ws, door.tid)['key']}  docs" in out and door.tid not in out
     assert len(json.loads(run("mcp", "log", "--ticket", door.tid, "--last", "1", "--json")[1])["calls"]) == 1
 
 

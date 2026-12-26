@@ -2634,22 +2634,56 @@ MS_SUB_STATE = {"item": ("of", "value", "where", "rev", "at"), "read": ("reader"
 MS_SUB_RECEIVES = {"update": "updates", "receipt": "updates", "result": "results", "digest": "results"}
 
 
+def ms_secret_mark(text):
+    """Does `text` name a file key (`#k=`) or an app view token (`apv_`) in any spelling: any ASCII case, any `%XX`
+    escape decoded again and again? Still changing after 8 rounds of decoding counts as a mark (fail closed)."""
+    t = text.encode("utf-8")
+    for rnd in range(9):
+        low = t.lower()
+        if b"#k=" in low or b"apv_" in low:
+            return True
+        u = re.sub(rb"%([0-9A-Fa-f]{2})", lambda x: bytes([int(x.group(1), 16)]), t)
+        if u == t:
+            return False
+        t = u
+    return True
+
+
+def ms_sub_text(text):
+    """§12.7 (ORCH-5632): a text of a subscriber event never holds a file key or an app view token. Every word
+    (split at a space) with such a mark is cut at its first `?`, `#` or `%`: a link keeps its address. A word that is
+    no link up to there, or still holds a mark, reads "link". A text without a mark stays as it is."""
+    if not ms_secret_mark(text):
+        return text
+    words = []
+    for w in text.split(" "):
+        if ms_secret_mark(w):
+            cut = re.split(r"[?#%]", w, maxsplit=1)[0]
+            w = cut if "://" in cut and not ms_secret_mark(cut) else "link"
+        words.append(w)
+    return " ".join(words)
+
+
 def ms_sub_event(c):
     """§12.7 (D5): a subscriber event is the stored `orch.msg/2` item, reduced: ids, links, kind, subtype, summary and
     `via`; of state only the value line, the read mark, or the ticket's title and status. Never details, attachments,
-    options, a task, an answer's words, a grant or `body`. None = no event for this subscriber."""
+    options, a task, an answer's words, a grant or `body`, and never a file key or an app view token in the summary or
+    the title (`ms_sub_text`). None = no event for this subscriber."""
     m, rec = c["message"], c.get("receives", [])
     if ms_cutover(m) != "ok" or not re.fullmatch(MS_WS, m["from"]) or re.fullmatch(MS_WS, m["to"]):
         return None  # only what a workspace sent to its person or to a chat
     kind, sub = m["kind"], m["subtype"]
     out = {k: m[k] for k in MS_SUB_KEEP if k in m}
+    if isinstance(out.get("summary"), str):
+        out["summary"] = ms_sub_text(out["summary"])
     if kind == "state":
         st = m["state"]
         if sub == "ticket":
             if "updates" not in rec:
                 return None
             tv = st["ticket_view"]
-            out["state"] = {"ticket_view": {k: tv[k] for k in ("title", "status") if k in tv}, "rev": st["rev"], "at": st["at"]}
+            light = {k: ms_sub_text(tv[k]) if isinstance(tv[k], str) else tv[k] for k in ("title", "status") if k in tv}
+            out["state"] = {"ticket_view": light, "rev": st["rev"], "at": st["at"]}
         elif sub in MS_SUB_STATE:
             if sub == "item" and c.get("of_kind") == "request" and "questions" not in rec:
                 return None
@@ -3326,6 +3360,41 @@ for case in vec["must_fail"]:
         pass
 
 
+def open_pieces(key_b64, blob):
+    """Reader rules of crypto.md "Blob format v2"."""
+    key = base64.urlsafe_b64decode(key_b64 + "=" * (-len(key_b64) % 4))
+    if blob[:4] != b"OPF2":
+        raise ValueError("bad magic")
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    inner = AESGCM(AESGCM(key).decrypt(blob[4:16], blob[16:64], b"OPF2"))
+    at = 68 + struct.unpack(">I", blob[64:68])[0]
+    head = json.loads(inner.decrypt(bytes(12), blob[68:at], blob[:68]))
+    size, piece = head["size"], 1 << 20
+    if type(size) is not int or size < 0 or len(blob) != at + size + 16 * -(-size // piece):
+        raise ValueError("size mismatch")
+    bind = hashlib.sha256(blob[:at]).digest()
+    parts = range(at, len(blob), piece + 16)
+    return head, b"".join(inner.decrypt((i + 1).to_bytes(12, "big"), blob[a : a + piece + 16], bind) for i, a in enumerate(parts))
+
+
+vec2 = json.loads((HERE / "vectors" / "publish-blob-v2.json").read_text(encoding="utf-8"))
+for gname in ("good", "good_with_note", "good_empty"):
+    g = vec2[gname]
+    try:
+        h, body = open_pieces(g["key_b64url"], bytes.fromhex(g["blob_hex"]))
+        if body.decode() != g["content_utf8"] or json.dumps(h, ensure_ascii=False, separators=(",", ":")) != g["header_json"]:
+            fails.append(f"vector v2 {gname}: header or content differs")
+    except Exception as e:  # noqa: BLE001
+        fails.append(f"vector v2 {gname}: {e!r}")
+for case in vec2["must_fail"]:
+    try:
+        open_pieces(case["key_b64url"], bytes.fromhex(case["blob_hex"]))
+        fails.append(f"vector v2 {case['name']}: opened but must fail")
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def unbundle(raw):
     """Reader rules of crypto.md "Folder bundle". Returns {path: bytes}."""
     (m,) = struct.unpack(">I", raw[:4])
@@ -3573,6 +3642,34 @@ for case in mvec["cases"]:
 for case in mvec["patch"]:
     if (not phone_errors(case["def"], case["request"])) != case["ok"]:
         fails.append(f"mute vector patch {case['name']}: expected {'ok' if case['ok'] else 'refused'}")
+
+
+def news_push(case):
+    """relay-api.md, What rings: only "Done" (a result whose ticket page says done) needs the ticket's news on."""
+    m = case["message"]
+    b = m["body"]
+    status = m.get("status") or b.get("ticket_view", {}).get("status")
+    finished = m["type"] == "text" and b.get("update", {}).get("kind") == "result" and status == "done"
+    return case["news"] or not finished
+
+
+def news_words(push):
+    n, key = push.get("news"), push.get("key")
+    if type(n) is not int or n < 1 or not re.fullmatch(r"[A-Z0-9]{2,4}-[1-9][0-9]{0,8}", str(key or "")):
+        return None
+    return f"News in {key}" if n == 1 else f"{n} new lines in {key}"
+
+
+tnvec = json.loads((HERE / "vectors" / "ticket-news-v1.json").read_text(encoding="utf-8"))
+for case in tnvec["cases"]:
+    if news_push(case) != case["push"]:
+        fails.append(f"ticket-news vector {case['name']}: expected push={case['push']}")
+for case in tnvec["words"]:
+    if news_words(case["push"]) != case["body"]:
+        fails.append(f"ticket-news vector words {case['name']}: expected {case['body']!r}")
+for case in tnvec["patch"]:
+    if (not phone_errors("ticket_news_request", case["request"])) != case["ok"]:
+        fails.append(f"ticket-news vector patch {case['name']}: expected {'ok' if case['ok'] else 'refused'}")
 
 
 # Review question (relay-api.md, Review question): the question validates; the cases are fixed outcomes.

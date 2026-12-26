@@ -133,6 +133,32 @@ def test_notice_says_next_run_when_running(ws, monkeypatch):
     assert "button" not in v
 
 
+def test_a_paused_workspace_promises_no_next_run(ws, monkeypatch, capsys):
+    """R8.6: `orch pause` stops every repeat, so the page and `orch automation status` say that, not "On. Next: "."""
+    from orch_automation import cli, service
+
+    monkeypatch.setattr(service, "running_pid", lambda root, clean=False: 1)
+    add_ticket(ws, "t_hour0001", ext={"automation": {"recurring": True, "cron": "0 * * * *"}})
+    (ws / ".orch" / "run").mkdir(parents=True, exist_ok=True)
+    (ws / ".orch" / "run" / "paused.json").write_text('{"by": "human:anna"}')
+    v = build(ws, T(8))
+    check(v)
+    assert v["notice"].startswith("Automation is paused") and v["notice_tone"] == "warn"
+    (rep,) = blocks(v, "table")
+    assert rep["rows"][0]["cells"]["next"] == "Paused"
+    # ORCH-5387: the week of coming times is a promise too (it shows with two or more repeats)
+    add_ticket(ws, "t_day00001", ext={"automation": {"recurring": True, "cron": "30 6 * * *"}})
+    assert blocks(build(ws, T(8)), "calendar") == []
+    (empty,) = [x for x in blocks(build(ws, T(8)), "list") if x["title"] == "Recent starts"]
+    assert empty["empty"]["text"] == "Use Start now to run one sooner."
+    (ws / ".orch" / "run" / "paused.json").unlink()
+    assert len(blocks(build(ws, T(8)), "calendar")) == 1
+    (ws / ".orch" / "run" / "paused.json").write_text('{"by": "human:anna"}')
+    monkeypatch.chdir(ws)
+    assert cli.main(["status"]) == 0
+    assert "paused: nothing starts by itself" in capsys.readouterr().out
+
+
 def test_no_notice_row_when_running_with_nothing_planned(ws, monkeypatch):
     from orch_automation import service
 

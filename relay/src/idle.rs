@@ -8,6 +8,11 @@
 //! After removal nothing is stored or sent for it: a removed phone has no row (every `ph_…` send is refused
 //! with its name and why, from `removed_devices`), an unlinked workspace cannot sign in and every message to
 //! it is refused.
+//!
+//! ORCH-5605: an unlinked workspace that still calls with its old access key is told so (`401 unlinked`);
+//! a browser is warned by web push and one that cannot be warned is left to its web session; a silent Mac is
+//! signed out, not removed; contact that clears a warning tells the workspaces (`note_contact`); and after a
+//! downtime every warning starts again (`after_downtime`).
 use crate::crypto::Key;
 use crate::state::AppState;
 use crate::store;
@@ -31,7 +36,8 @@ const SETTING: &str = "idle_limits";
 pub fn init(c: &Connection) -> rusqlite::Result<()> {
     c.execute_batch(
         "CREATE TABLE IF NOT EXISTS removed_devices(id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL,
-            removed_at INTEGER NOT NULL, why TEXT NOT NULL, days INTEGER);",
+            removed_at INTEGER NOT NULL, why TEXT NOT NULL, days INTEGER);
+         CREATE TABLE IF NOT EXISTS idle_cleared(id TEXT PRIMARY KEY);",
     )
 }
 
@@ -49,29 +55,63 @@ impl Limits {
     }
 }
 
-pub fn limits(c: &Connection) -> Limits {
-    let v: Option<Vec<u8>> = c
-        .query_row("SELECT v FROM settings WHERE k=?1", [SETTING], |r| r.get(0))
-        .optional()
-        .ok()
-        .flatten();
-    let v: Value = v
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or(Value::Null);
-    let day = |k: &str, d: i64| {
-        v[k].as_i64()
-            .filter(|n| (1..=MAX_DAYS).contains(n))
-            .unwrap_or(d)
-    };
-    Limits {
-        phone_days: day("phone_days", PHONE_DAYS),
-        workspace_days: day("workspace_days", WORKSPACE_DAYS),
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            phone_days: PHONE_DAYS,
+            workspace_days: WORKSPACE_DAYS,
+        }
     }
 }
 
-/// Validate and save the admin's limits (each 1 to 365 days; a missing one keeps its value).
+/// The saved limits; the defaults only where the admin never saved one. An error when the setting cannot be read or
+/// is damaged: whoever removes by these limits must stop then, the admin may have set longer ones (ORCH-5033).
+pub fn read_limits(c: &Connection) -> Result<Limits, String> {
+    let v: Option<Vec<u8>> = c
+        .query_row("SELECT v FROM settings WHERE k=?1", [SETTING], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some(v) = v else {
+        return Ok(Limits::default());
+    };
+    let v: Value = serde_json::from_slice(&v).map_err(|e| e.to_string())?;
+    if !v.is_object() {
+        return Err("not an object".into());
+    }
+    let day = |k: &str, d: i64| match v.get(k) {
+        None => Ok(d),
+        Some(n) => n
+            .as_i64()
+            .filter(|n| (1..=MAX_DAYS).contains(n))
+            .ok_or_else(|| format!("`{k}` is not a number of days from 1 to {MAX_DAYS}")),
+    };
+    Ok(Limits {
+        phone_days: day("phone_days", PHONE_DAYS)?,
+        workspace_days: day("workspace_days", WORKSPACE_DAYS)?,
+    })
+}
+
+/// The limits to show (admin, cards): the defaults when the saved ones cannot be read. Nothing is removed by these
+/// then (`sweep_db` reads them with `read_limits`).
+pub fn limits(c: &Connection) -> Limits {
+    read_limits(c).unwrap_or_default()
+}
+
+/// Validate and save the admin's limits (each 1 to 365 days; a missing one keeps its value, so both are needed when
+/// the saved ones cannot be read).
 pub fn set_limits(c: &Connection, v: &Value) -> Result<Limits, String> {
-    let mut l = limits(c);
+    let mut l = match read_limits(c) {
+        Ok(l) => l,
+        Err(_) if v.get("phone_days").is_some() && v.get("workspace_days").is_some() => {
+            Limits::default()
+        }
+        Err(_) => {
+            return Err(
+                "The saved limits cannot be read. Send both `phone_days` and `workspace_days`."
+                    .into(),
+            )
+        }
+    };
     for (k, slot) in [
         ("phone_days", &mut l.phone_days),
         ("workspace_days", &mut l.workspace_days),
@@ -220,7 +260,11 @@ pub fn remember_removed(c: &Connection, pid: &str, why: &str, days: Option<i64>)
 /// one step that fixes it (ORCH-2797: the old text named no phone).
 pub fn phone_refusal(c: &Connection, pid: &str, sender: &str) -> String {
     let from = store::ws_name(c, sender).unwrap_or_default();
-    let word = |k: &str| if k == "browser" { "browser" } else { "phone" };
+    // a browser of the web app (kind "web") is a browser here too, as workspaces see it
+    let word = |k: &str| match crate::webapp::outward_kind(k) {
+        "browser" => "browser",
+        _ => "phone",
+    };
     let row: Option<(String, String, bool)> = c
         .query_row(
             "SELECT name,kind,token_hash IS NOT NULL FROM phones WHERE id=?1",
@@ -232,9 +276,31 @@ pub fn phone_refusal(c: &Connection, pid: &str, sender: &str) -> String {
         .flatten();
     if let Some((name, kind, paired)) = row {
         let w = word(&kind);
-        return if paired {
+        // ORCH-4504: the workspace was taken off this device's list (by the device or by the workspace). That stays
+        // whatever its person may, until the device is removed and comes back.
+        let dropped = c
+            .query_row(
+                "SELECT 1 FROM phone_drops WHERE phone=?1 AND ws=?2",
+                [pid, sender],
+                |_| Ok(()),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .is_some();
+        return if paired && dropped {
+            let again = if w == "browser" {
+                "let its person sign in again"
+            } else {
+                "pair it again with a new code"
+            };
             format!(
-                "The {w} \"{name}\" ({pid}) is not paired with {from}. In the relay admin, open Phones and tick {from} for this {w}, then run `orch relay refresh`."
+                "The {w} \"{name}\" ({pid}) is not paired with {from}: {from} was taken off its list. In the relay admin, open Phones and browsers, remove this {w} and {again}, then run `orch relay refresh`."
+            )
+        } else if paired {
+            // a device reaches what its person may: the admin gives access on People, there is no list to tick
+            format!(
+                "The {w} \"{name}\" ({pid}) is not paired with {from}. In the relay admin, open People and give its person a right on {from}, then run `orch relay refresh`."
             )
         } else {
             format!(
@@ -275,8 +341,17 @@ pub fn remove_phone(c: &Connection, pid: &str) -> rusqlite::Result<Vec<String>> 
     let old = store::phone_workspaces(c, pid);
     c.execute("DELETE FROM phones WHERE id=?1", [pid])?;
     store::forget_phone_mutes(c, pid);
+    crate::news::forget(c, pid)?;
+    c.execute("DELETE FROM phone_mutes WHERE phone=?1", [pid])?;
     c.execute("DELETE FROM pair_codes WHERE phone_id=?1", [pid])?;
     c.execute("DELETE FROM phone_drops WHERE phone=?1", [pid])?;
+    // its id is never used again: what it said it reads, its retry ids and its read marks would stay for good
+    crate::msgv2::clear_caps(c, pid)?;
+    c.execute("DELETE FROM phone_client_ids WHERE phone=?1", [pid])?;
+    c.execute(
+        "DELETE FROM read_marks WHERE reader=?1",
+        [format!("human:{pid}")],
+    )?;
     // ORCH-4940: the person's next browser still reads what this device could read
     c.execute(
         "UPDATE person_devices SET ended_at=?2 WHERE device=?1",
@@ -285,22 +360,156 @@ pub fn remove_phone(c: &Connection, pid: &str) -> rusqlite::Result<Vec<String>> 
     Ok(old)
 }
 
+/// ORCH-5605: the workspace's own answer once it was unlinked, for a call that still carries the access key
+/// it had then (kept as `unlinked_hash`; anyone else gets the plain 401).
+pub fn unlinked_caller(c: &Connection, ws: &str, token: &str) -> bool {
+    c.query_row(
+        "SELECT unlinked_hash FROM workspaces WHERE id=?1 AND unlinked_at IS NOT NULL",
+        [ws],
+        |r| r.get::<_, Option<String>>(0),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .flatten()
+    .is_some_and(|h| !h.is_empty() && ct_eq(&h, &token_hash(token)))
+}
+
+/// ORCH-5605: contact is about to clear a warning (`table` is `phones` or `workspaces`): remember it, so the
+/// workspaces that show the warning get a refresh-hint and stop showing it (`hint_cleared`).
+pub fn note_contact(c: &Connection, table: &str, id: &str) {
+    let _ = c.execute(
+        &format!(
+            "INSERT OR IGNORE INTO idle_cleared(id) SELECT id FROM {table} WHERE id=?1 AND idle_warned_at IS NOT NULL"
+        ),
+        [id],
+    );
+}
+
+/// Send the refresh-hints `note_contact` left (the sweep and a short loop of its own call this).
+pub fn hint_cleared(c: &Connection, key: &Key) -> rusqlite::Result<usize> {
+    let ids: Vec<String> = c
+        .prepare("SELECT id FROM idle_cleared")?
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    let mut hint: Vec<String> = vec![];
+    for id in &ids {
+        if id.starts_with("ph_") {
+            hint.extend(store::phone_workspaces(c, id));
+        } else {
+            hint.extend(store::related(c, id));
+        }
+    }
+    c.execute("DELETE FROM idle_cleared", [])?;
+    if !hint.is_empty() {
+        store::bump_and_hint(c, key, &hint)?;
+    }
+    Ok(ids.len())
+}
+
+/// A gap between two looks longer than this means the relay was down (a restart takes far less).
+pub const DOWN_SECS: i64 = 3 * SWEEP_SECS as i64;
+const LAST_LOOK: &str = "idle_last_look";
+
+/// The relay looked at `at` (kept, so the next start knows how long it was down).
+pub fn mark_look(c: &Connection, at: i64) {
+    let _ = c.execute(
+        "INSERT INTO settings(k,v) VALUES(?1,?2) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
+        params![LAST_LOOK, at.to_string().into_bytes()],
+    );
+}
+
+/// ORCH-5605: called once when the relay starts, before its first look. After a downtime (the last look is
+/// longer ago than `DOWN_SECS`, or unknown) every warning counts from now: a warned phone or workspace could
+/// not make contact while the relay was down, so it gets the full warning time again and nothing is removed
+/// in the first second. Returns how many warnings started again.
+pub fn after_downtime(c: &Connection, key: &Key, at: i64) -> rusqlite::Result<usize> {
+    let last: Option<i64> = c
+        .query_row("SELECT v FROM settings WHERE k=?1", [LAST_LOOK], |r| {
+            r.get::<_, Vec<u8>>(0)
+        })
+        .optional()?
+        .and_then(|b| String::from_utf8(b).ok())
+        .and_then(|s| s.parse().ok());
+    if last.is_some_and(|l| at - l <= DOWN_SECS) {
+        return Ok(0);
+    }
+    let mut hint: Vec<String> = vec![];
+    let mut n = 0;
+    for (table, more) in [("phones", ""), ("workspaces", " AND unlinked_at IS NULL")] {
+        let ids: Vec<String> = c
+            .prepare(&format!(
+                "SELECT id FROM {table} WHERE idle_warned_at IS NOT NULL AND idle_warned_at<?1{more}"
+            ))?
+            .query_map([at], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        for id in ids {
+            c.execute(
+                &format!("UPDATE {table} SET idle_warned_at=?2 WHERE id=?1"),
+                params![id, at],
+            )?;
+            if table == "phones" {
+                hint.extend(store::phone_workspaces(c, &id));
+            } else {
+                hint.extend(store::related(c, &id));
+            }
+            n += 1;
+        }
+    }
+    if !hint.is_empty() {
+        store::bump_and_hint(c, key, &hint)?; // the dashboards show the new day
+    }
+    Ok(n)
+}
+
 /// What one look found: pushes to send (outside the database lock).
 #[derive(Default, Debug)]
 pub struct Swept {
     pub warned_phones: Vec<String>,
     pub removed_phones: Vec<String>,
+    /// ORCH-5605: silent Macs that were signed out (their entry stays)
+    pub ended_macs: Vec<String>,
     pub warned_workspaces: Vec<String>,
     pub unlinked_workspaces: Vec<String>,
     pub pushes: Vec<(bool, String, Value)>,
+    /// ORCH-5605: the warning for a browser that turned notifications on (device id, its sealed address, payload)
+    pub web_pushes: Vec<(String, String, Value)>,
 }
 
-/// (id, name, last contact or added, warned at, push token, sandbox, paired)
-type PhoneRow = (String, String, i64, Option<i64>, Option<String>, bool, bool);
+/// (id, name, last contact or added, warned at, push token, sandbox, paired, kind, sealed web push address)
+type PhoneRow = (
+    String,
+    String,
+    i64,
+    Option<i64>,
+    Option<String>,
+    bool,
+    bool,
+    String,
+    Option<String>,
+);
 
-/// One look at `at`: warn what is close to its limit, remove what passed it after a full warning.
+/// One look at `at`: warn what is close to its limit, remove what passed it after a full warning. All of it or
+/// nothing (ORCH-5033): a warning time saved without its push would let the device go without a warning. With limits
+/// that cannot be read nothing is warned or removed.
 pub fn sweep_db(c: &Connection, key: &Key, at: i64) -> rusqlite::Result<Swept> {
-    let l = limits(c);
+    let l = match read_limits(c) {
+        Ok(l) => l,
+        Err(e) => {
+            tracing::warn!("the idle limits cannot be read, nothing is removed: {e}. Save both limits again in the relay admin (When unused).");
+            return Ok(Swept::default());
+        }
+    };
+    let tx = c.unchecked_transaction()?;
+    let out = sweep_with(&tx, key, at, l)?;
+    tx.commit()?;
+    Ok(out)
+}
+
+fn sweep_with(c: &Connection, key: &Key, at: i64, l: Limits) -> rusqlite::Result<Swept> {
     let mut out = Swept::default();
     let mut hint: Vec<String> = vec![];
     // phones and browsers
@@ -308,13 +517,45 @@ pub fn sweep_db(c: &Connection, key: &Key, at: i64) -> rusqlite::Result<Swept> {
     let rows: Vec<PhoneRow> = c
         .prepare(
             "SELECT id,name,MAX(COALESCE(last_seen,0),created_at),idle_warned_at,apns_token,sandbox<>0,
-                token_hash IS NOT NULL FROM phones",
+                token_hash IS NOT NULL,kind,web_push FROM phones",
         )?
         .query_map([], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+                r.get(7)?,
+                r.get(8)?,
+            ))
         })?
         .collect::<Result<_, _>>()?;
-    for (pid, name, base, warned, apns, sandbox, paired) in rows {
+    for (pid, name, base, warned, apns, sandbox, paired, kind, web_push) in rows {
+        let apns = apns.filter(|_| paired);
+        // ORCH-5605: a browser or Mac the relay has no way to warn is never removed here.
+        // - A browser is not marked warned either (a mark from before, when nothing was sent, goes): its web
+        //   session (or the end of the old links) still ends it.
+        // - A Mac has no other end, so its access key does not outlive the limit: its workspaces show the
+        //   warning, then the Mac is signed out (`mac::end_mac`). Its entry stays, and a new sign-in on
+        //   the Mac brings the same device back; nothing has to be set up again.
+        let quiet = kind != "phone" && apns.is_none() && web_push.is_none();
+        if quiet && (kind != "computer" || !paired) {
+            if warned.is_some() {
+                note_contact(c, "phones", &pid);
+                c.execute("UPDATE phones SET idle_warned_at=NULL WHERE id=?1", [&pid])?;
+            }
+            continue;
+        }
+        if quiet && warned.is_some_and(|w| at >= until(base, Some(w), plim, at)) {
+            crate::mac::end_mac(c, &pid)?;
+            c.execute("UPDATE phones SET idle_warned_at=NULL WHERE id=?1", [&pid])?;
+            hint.extend(store::phone_workspaces(c, &pid));
+            out.ended_macs.push(pid);
+            continue;
+        }
         match warned {
             None if at >= base + plim - warn_secs(plim) => {
                 c.execute(
@@ -322,13 +563,21 @@ pub fn sweep_db(c: &Connection, key: &Key, at: i64) -> rusqlite::Result<Swept> {
                     params![pid, at],
                 )?;
                 let u = until(base, Some(at), plim, at);
-                if let (Some(tok), true) = (apns, paired) {
+                if let Some(tok) = apns {
                     let body = format!(
                         "No contact for a while. Open orch before {} or this phone is removed and must be paired again.",
                         fmt_day(u)
                     );
                     out.pushes.push((sandbox, tok, json!({"aps": {"alert": {"title": name, "body": body},
                         "sound": "default"}, "type": "idle_warning", "phone": pid, "idle_until": fmt_time(u)})));
+                }
+                if let Some(sub) = web_push {
+                    // the browser's worker writes the words itself (relay/web/sw.js): only the day rides
+                    out.web_pushes.push((
+                        pid.clone(),
+                        sub,
+                        json!({"type": "idle_warning", "phone": pid, "idle_until": fmt_time(u)}),
+                    ));
                 }
                 hint.extend(store::phone_workspaces(c, &pid));
                 out.warned_phones.push(pid);
@@ -362,9 +611,11 @@ pub fn sweep_db(c: &Connection, key: &Key, at: i64) -> rusqlite::Result<Swept> {
             }
             Some(w) if at >= until(base, Some(w), wlim, at) => {
                 // the token stops working (an empty hash never matches); history, rules and name stay, so
-                // the admin's New token links it again as it was
+                // the admin's New token links it again as it was. The old hash is kept apart only to tell
+                // this very workspace why it is refused (ORCH-5605, `unlinked_caller`).
                 c.execute(
-                    "UPDATE workspaces SET token_hash='', unlinked_at=?2, idle_warned_at=NULL WHERE id=?1",
+                    "UPDATE workspaces SET unlinked_hash=token_hash, token_hash='', unlinked_at=?2,
+                     idle_warned_at=NULL WHERE id=?1",
                     params![ws, at],
                 )?;
                 hint.extend(store::related(c, &ws).into_iter().filter(|x| x != &ws));
@@ -380,6 +631,7 @@ pub fn sweep_db(c: &Connection, key: &Key, at: i64) -> rusqlite::Result<Swept> {
     if !hint.is_empty() {
         store::bump_and_hint(c, key, &hint)?;
     }
+    hint_cleared(c, key)?;
     Ok(out)
 }
 
@@ -406,8 +658,16 @@ pub async fn sweep(app: &AppState, at: i64) -> Swept {
             }
         }
     };
+    // the hint about a removed phone, a signed-out Mac or an unlinked workspace reaches a waiting inbox at once
+    if !s.removed_phones.is_empty() || !s.ended_macs.is_empty() || !s.unlinked_workspaces.is_empty()
+    {
+        app.notify.notify_waiters();
+    }
     for id in &s.removed_phones {
         tracing::info!("removed device {id}: no contact within the limit");
+    }
+    for id in &s.ended_macs {
+        tracing::info!("signed out Mac {id}: no contact within the limit");
     }
     for id in &s.unlinked_workspaces {
         tracing::info!("unlinked workspace {id}: no contact within the limit");
@@ -417,14 +677,41 @@ pub async fn sweep(app: &AppState, at: i64) -> Swept {
         crate::phone::send_pushes(app, vec![(*sandbox, token.clone())], payload).await;
     }
     s.pushes = pushes;
+    for (pid, sealed, payload) in &s.web_pushes {
+        if let Some(sub) = crate::webpush::open_sub(&app.key, pid, sealed) {
+            let plain = serde_json::to_vec(payload).unwrap_or_default();
+            crate::webpush::send_all(app, vec![(pid.clone(), sub)], &plain, false).await;
+        }
+    }
     s
 }
 
 /// Look every SWEEP_SECS (one loop for the process; started once from main).
 pub fn spawn(app: AppState) {
+    // ORCH-5605: a warning that contact cleared is told to the workspaces within half a minute
+    let quick = app.clone();
     tokio::spawn(async move {
         loop {
-            sweep(&app, now()).await;
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            let c = quick.db.lock().unwrap();
+            if let Err(e) = hint_cleared(&c, &quick.key) {
+                tracing::warn!("idle hint failed: {e}");
+            }
+        }
+    });
+    tokio::spawn(async move {
+        {
+            let c = app.db.lock().unwrap();
+            match after_downtime(&c, &app.key, now()) {
+                Ok(0) => {}
+                Ok(n) => tracing::info!("the relay was down: {n} idle warnings start again"),
+                Err(e) => tracing::warn!("idle start check failed: {e}"),
+            }
+        }
+        loop {
+            let at = now();
+            sweep(&app, at).await;
+            mark_look(&app.db.lock().unwrap(), at);
             crate::partners::retry_notes(&app).await; // ORCH-3728
             crate::fedlinks::retry(&app).await; // ORCH-3386
             tokio::time::sleep(std::time::Duration::from_secs(SWEEP_SECS)).await;

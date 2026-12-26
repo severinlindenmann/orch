@@ -171,6 +171,13 @@ def test_the_mode_is_settled_before_it_waits(proj, new_ticket, tool, went):
     assert _item(proj, tid)["start"]["mode"] == "oneshot"
 
 
+def test_the_model_the_start_named_waits_with_it(proj, new_ticket, tool, went):
+    """ORCH-5395: a start held for its tool keeps the model it asked for (the security review's)."""
+    tid = new_ticket("Go")
+    assert _start(proj, tid, model="opus") is not None
+    assert _item(proj, tid)["start"]["model"] == "opus"
+
+
 @pytest.mark.parametrize("broken", ["lock", "check"])
 def test_trouble_while_asking_never_loses_the_start(proj, new_ticket, tool, went, monkeypatch, broken):
     tid = new_ticket("Go")

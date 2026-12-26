@@ -133,14 +133,14 @@ def test_cron_busy_sets_last_run_no_pile_up(ws):
     assert tk(ws, "t_rec00002")["ext"]["automation"]["last_run"] == "2026-11-04T08:00:00Z"
 
 
-def test_fast_fail_asks_and_is_not_retried(ws):
+def test_fast_fail_asks_nothing_and_is_not_retried_at_once(ws):
     add_ticket(ws, "t_fail0001", waiting_on={"kind": "time", "until": "2026-11-04T08:00:00Z"})
     s = Scheduler(ws)
     assert s.tick(T(8)) == ["t_fail0001"]
     end_run(ws, "t_fail0001", age=2)  # ended after 2 s, wrote nothing on the ticket
     s.tick(T(8, 1))
-    (q,) = tk(ws, "t_fail0001")["questions"]
-    assert q["kind"] == "automation:failure" and "10 seconds" in q["text"]
+    t = tk(ws, "t_fail0001")
+    assert not t["questions"] and "10 seconds" in t["history"][-1]["text"]  # ORCH-4722: tried again by itself
     s.tick(T(8, 2))
     assert runs_started(ws) == ["t_fail0001"]  # not retried
     row = json.loads((ws / ".orch/addons/automation/runs.jsonl").read_text().splitlines()[0])
@@ -154,6 +154,83 @@ def test_slow_or_busy_run_is_not_a_failure(ws):
     end_run(ws, "t_fail0002", age=60)
     s.tick(T(8, 1))
     assert tk(ws, "t_fail0002").get("questions") == []
+
+
+def _core_ended(ws, tid, **kw):
+    """Core's own record of the run the fake `orch run start` made (tickets.run_started, run_ended)."""
+    t = tk(ws, tid)
+    run = {"id": "r_1", "agent": "claude", "started": "2026-11-04T08:00:05Z", "ended": "2026-11-04T08:01:05Z"}
+    t["runs"] = [*(t.get("runs") or []), {**run, "minutes": 1, **kw}]
+    t["history"].append({"at": run["ended"], "by": "agent:claude", "text": "The helper wrote a line"})
+    (ws / f".orch/tickets/{tid}.json").write_text(json.dumps(t))
+
+
+def _page(ws, now):
+    from orch_automation.view import build
+
+    tables = {b.get("title"): b["rows"] for b in build(ws, now)["blocks"] if b["type"] == "table"}
+    return tables["Repeating"][0], [r["cells"]["result"] for r in tables["Recent starts"]]
+
+
+def _repeat(ws, tid):
+    ext = {"automation": {"recurring": True, "cron": "0 8 * * *", "tz": "UTC", "agent": "claude"}}
+    add_ticket(ws, tid, ext=ext)
+    s = Scheduler(ws)
+    assert s.tick(T(8)) == [tid]
+    return s
+
+
+def test_a_repeats_helper_that_crashes_after_a_minute_is_shown_as_stopped(ws):
+    """ORCH-5458: it ran longer than 10 seconds and wrote on the ticket, so the page said Done."""
+    s = _repeat(ws, "t_crash001")
+    end_run(ws, "t_crash001", age=60)
+    _core_ended(ws, "t_crash001", failed=True)
+    s.tick(T(8, 1))
+    line = json.loads((ws / ".orch/addons/automation/runs.jsonl").read_text().splitlines()[0])
+    assert line["exit"] == 1 and 59 <= line["took"] <= 61
+    assert "worked" not in load_state(ws)["t_crash001"]  # a crash is no run that worked
+    row, recent = _page(ws, T(9))
+    assert recent == ["Stopped with an error"]
+    assert row["cells"]["last"].startswith("Stopped \u00b7 ")
+    assert row["subtitle"] == "Press Start now to try again. The helper stopped with an error."
+    assert "Start now" in [a["label"] for a in row["actions"]]
+    assert tk(ws, "t_crash001")["questions"] == []  # core's crash rule decides about a next start
+
+
+def test_a_repeats_helper_that_ends_well_after_a_minute_is_done(ws):
+    s = _repeat(ws, "t_crash002")
+    end_run(ws, "t_crash002", age=60)
+    _core_ended(ws, "t_crash002")
+    s.tick(T(8, 1))
+    row, recent = _page(ws, T(9))
+    assert recent == ["Done in 1 min"] and row["cells"]["last"].startswith("Done \u00b7 ")
+    assert row["subtitle"] == "claude"
+
+
+def test_a_crash_nobody_watched_stays_stopped_when_the_next_run_starts(ws):
+    """ORCH-5458: after a restart of the loop (or Start now) no line is written when the helper ends: the page reads
+    core's record, and the line the next start writes for that run says the same."""
+    from orch_automation import roles
+
+    _repeat(ws, "t_crash003")
+    _core_ended(ws, "t_crash003", failed=True)  # the loop that watched it is gone
+    row, recent = _page(ws, T(9))
+    assert recent == ["Stopped with an error"] and row["cells"]["last"].startswith("Stopped \u00b7 ")
+    assert roles.runs(ws, tk(ws, "t_crash003"))[-1]["words"] == "stopped early"
+    roles.begin(ws, "t_crash003", "2026-11-05T08:00:00Z")
+    (line,) = roles.run_lines(ws, "t_crash003")
+    assert line["run"] == 1 and line["exit"] == 1
+
+
+def test_a_crash_is_no_warning_any_more_once_a_later_run_worked(ws):
+    from orch_automation import needs
+    from orch_automation.runner import history
+
+    add_ticket(ws, "t_crash004")
+    history(ws, "t_crash004", "2026-11-04T08:00:00Z", 60, 1)
+    assert len(needs.rows(ws, T(9))) == 1
+    history(ws, "t_crash004", "2026-11-04T09:00:00Z", 60, 0)
+    assert needs.rows(ws, T(10)) == []
 
 
 def test_a_live_run_without_a_log_is_not_a_fast_fail(ws):
@@ -293,6 +370,41 @@ def test_a_wait_core_did_not_start_is_asked_about_again_only_after_ten_minutes(w
     assert len(_wakes_calls(ws)) == 1
     s.tick(T(8, 10))
     assert len(_wakes_calls(ws)) == 2
+
+
+def test_a_started_ticket_whose_helper_is_gone_with_tasks_open_asks_core_to_continue_it(ws):
+    """ORCH-5709: the helper ended with tasks open and the ticket stood in To do: the pass asks core, which
+    continues it once. A plain To do ticket, one that asks, one only just stopped and one that stopped over
+    a day ago ask nothing."""
+    step = {"id": "c1", "text": "write it", "done": False, "evidence": []}
+    gone = {"status": "ready", "started": True, "checklist": [step], "updated_at": "2026-11-04T07:58:00Z"}
+    add_ticket(ws, "t_plain001", status="ready", checklist=[step], updated_at="2026-11-04T07:58:00Z")
+    add_ticket(ws, "t_asked001", **{**gone, "questions": [{"id": "q1", "text": "?", "answer": None}]})
+    add_ticket(ws, "t_fresh001", **{**gone, "updated_at": "2026-11-04T07:59:50Z"})
+    add_ticket(ws, "t_old00001", **{**gone, "updated_at": "2026-11-02T07:00:00Z"})
+    add_ticket(ws, "t_done0001", **{**gone, "checklist": [{**step, "done": True}]})
+    add_ticket(ws, "t_work0001", **{**gone, "status": "active"})  # no dead helper on record: it works
+    s = Scheduler(ws)
+    assert s.tick(T(8)) == [] and _wakes_calls(ws) == []
+    add_ticket(ws, "t_gone0001", **gone)
+    (ws / "tend-wakes.json").write_text(
+        json.dumps(
+            {
+                "paused": False,
+                "queue": [],
+                "actions": [{"ticket": "t_gone0001", "action": "continue", "done": True}],
+            }
+        )
+    )
+    assert s.tick(T(8)) == ["t_gone0001"] and len(_wakes_calls(ws)) == 1
+    # core did nothing more (its row is for a person now): not a process every pass
+    (ws / "tend-wakes.json").write_text(json.dumps({"paused": False, "queue": [], "actions": []}))
+    s.tick(T(8, 1))
+    s.tick(T(8, 2))
+    assert len(_wakes_calls(ws)) == 2
+    add_ticket(ws, "t_gone0001", **{**gone, "updated_at": "2026-11-04T08:04:00Z"})  # it stopped again later
+    s.tick(T(8, 5))
+    assert len(_wakes_calls(ws)) == 3
 
 
 def _in_line(ws, tid, **more):
@@ -440,7 +552,7 @@ def test_own_history_entries_do_not_hide_a_fast_fail(ws):
     s.tick(T(8))
     end_run(ws, "t_fail0003", age=2)
     s.tick(T(8, 1))
-    assert len(tk(ws, "t_fail0003")["questions"]) == 1
+    assert load_state(ws)["t_fail0003"]["retry_start"]["n"] == 1
 
 
 def test_agent_note_makes_a_quick_run_fine(ws):
@@ -919,6 +1031,25 @@ def test_loop_looks_at_skill_review_dates_once_an_hour_without_an_agent(ws):
     assert runs_started(ws) == []
 
 
+def test_loop_asks_core_for_the_nightly_triage_once_an_hour_and_not_while_paused(ws):
+    """ORCH-4983: core tidies the ticket list by rule once a night and decides when; the loop only asks."""
+    s = Scheduler(ws)
+
+    def asked():
+        return [c for c in calls(ws) if c["args"][:2] == ["triage", "--nightly"]]
+
+    s.tick(T(10, 0))
+    s.tick(T(10, 30))
+    assert len(asked()) == 1 and asked()[0]["by"] is None
+    (ws / ".orch" / "run").mkdir(parents=True, exist_ok=True)
+    (ws / ".orch" / "run" / "paused.json").write_text("{}")
+    s.tick(T(11, 30))
+    assert len(asked()) == 1
+    (ws / ".orch" / "run" / "paused.json").unlink()
+    s.tick(T(11, 31))
+    assert len(asked()) == 2 and runs_started(ws) == []
+
+
 def test_failed_wake_start_is_retried_a_few_times_then_left(ws):
     """ORCH-255: a passed wake time must not leave the ticket without a helper after one failed start."""
     (ws / "noagent").write_text("")
@@ -955,7 +1086,8 @@ def test_limit_stop_waits_until_reset_then_starts_once(ws):
     assert s.tick(T(9)) == []
     t = tk(ws, "t_lim001")
     assert t["status"] == "waiting" and t["waiting_on"] == {"kind": "time", "until": "2026-11-04T10:02:00Z"}
-    assert any("usage limit" in h["text"] for h in t["history"])
+    # ORCH-5711: core said it as it noted the stop; the same news a second time, in UTC, is not written
+    assert not any("usage limit" in h["text"] for h in t["history"])
     assert s.tick(T(9, 30)) == [] and runs_started(ws) == []  # not before the reset
     assert s.tick(T(10, 3)) == ["t_lim001"]
     assert tk(ws, "t_lim001")["waiting_on"] is None
@@ -1078,3 +1210,32 @@ def test_every_pass_drops_kept_passwords_whose_time_is_over(ws, tmp_path, monkey
     s.tick(datetime(2099, 1, 2, tzinfo=UTC))
     assert pw not in (store / f"{ref}.json").read_text()
     assert pw in (store / f"{kept}.json").read_text()
+
+
+def test_a_full_disk_never_ends_the_loop(ws, monkeypatch):
+    """The pass fails and its line cannot be written to the log either (the same full disk): the loop ended there
+    and stayed ended after there was space again."""
+    import errno
+    import sys
+
+    class FullLog:
+        def write(self, text):
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        flush = write
+
+    passes = []
+
+    def tick(self, now):
+        passes.append(now)
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    def sleep(secs):
+        if len(passes) == 3:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(Scheduler, "tick", tick)
+    monkeypatch.setattr(sys, "stdout", FullLog())
+    with contextlib.suppress(KeyboardInterrupt):
+        Scheduler(ws).run_forever(sleep=sleep)
+    assert len(passes) == 3

@@ -390,13 +390,22 @@ def _still_there(folder: str, key: str | None) -> bool:
 
 
 def load(root: Path) -> dict:
-    """{"accounts": [...] (in order), "together": [...], "unreadable": n, "kept": [...], "others": [...]}. A bad
-    file or row is counted, never rewritten: "kept" holds the rows that could not be read, as they were, so a
-    change writes them back untouched. "others": the accounts of other workspaces on this computer (ORCH-2746),
-    never shown, offered or changed here; written back untouched too. "kept_together": the limits over all
-    accounts of a provider that could not be read, written back untouched as well."""
+    """{"accounts": [...] (in order), "together": [...], "unreadable": n, "kept": [...], "others": [...],
+    "damaged": bool}. A bad file or row is counted, never rewritten: "kept" holds the rows that could not be read,
+    as they were, so a change writes them back untouched. "damaged": the file as a whole could not be read, so
+    nothing of it can be written back (change_all refuses). "others": the accounts of other workspaces on this
+    computer (ORCH-2746), never shown, offered or changed here; written back untouched too. "kept_together": the
+    limits over all accounts of a provider that could not be read, written back untouched as well."""
     p = ensure(root) / "accounts.json"
-    out = {"accounts": [], "together": [], "unreadable": 0, "kept": [], "others": [], "kept_together": []}
+    out = {
+        "accounts": [],
+        "together": [],
+        "unreadable": 0,
+        "kept": [],
+        "others": [],
+        "kept_together": [],
+        "damaged": False,
+    }
     box = _DRY.get()
     if box is not None and box["data"] is not None:
         data = copy.deepcopy(box["data"])  # a dry run reads what it changed so far
@@ -406,14 +415,14 @@ def load(root: Path) -> dict:
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            out["unreadable"] = 1
+            out["unreadable"], out["damaged"] = 1, True
             return out
     if (
         not isinstance(data, dict)
         or data.get("schema") != SCHEMA
         or not isinstance(data.get("accounts"), list)
     ):
-        out["unreadable"] = 1
+        out["unreadable"], out["damaged"] = 1, True
         return out
     here, key = workspace_id(root), workspace_key(root)
     for a in data["accounts"]:
@@ -569,7 +578,13 @@ def change_all(root: Path):
     """Like change(), with the whole file: yields ({"accounts", "together"}, history_rows)."""
     with _lock(root):
         d = load(root)
-        if d["unreadable"] and (usage_dir(root) / "accounts.json").exists() and not d["accounts"]:
+        # Refused only when a write would lose something: the whole file cannot be read, or (with no account to
+        # show for it) something counted unreadable is not kept (a second limit of one provider). A row that
+        # cannot be read is written back as it was, so it never stops a change.
+        lost = d["damaged"] or (
+            not d["accounts"] and d["unreadable"] > len(d["kept"]) + len(d["kept_together"])
+        )
+        if lost and (usage_dir(root) / "accounts.json").exists():
             raise Refused(
                 f"The Usage accounts file could not be read. Fix or move {usage_dir(root) / 'accounts.json'}, then try again."
             )
@@ -1133,12 +1148,13 @@ def limits_words(rule: dict | None, subscription: bool = False, tz=None) -> str:
     return ", ".join(parts) or "no limit"
 
 
-def after_end(a: dict) -> str:
-    """What a temporary rule falls back to when it ends (expire), in words: 'then stops at 90% (week)' (ORCH-3852)."""
-    return f"then {limits_words(a.get('prev'), a['type'] == 'subscription')}"
+def after_end(a: dict, tz=None) -> str:
+    """What a temporary rule falls back to when it ends (expire), in words: 'then stops at 90% (week)' (ORCH-3852).
+    `tz`: the workspace's zone (when.zone), for the last day of a limit until a date."""
+    return f"then {limits_words(a.get('prev'), a['type'] == 'subscription', tz)}"
 
 
-def set_end(a: dict, rows: list[dict], who: str, end: str | None, said: str = "") -> None:
+def set_end(a: dict, rows: list[dict], who: str, end: str | None, said: str = "", tz=None) -> None:
     """End the current rule at a time; it then falls back to the rule before its last change (the history line says
     to what; the owner kept this on ORCH-3852). None: no end.
     `said`: the end in the workspace's words for the history line ('2026-11-19 08:00')."""
@@ -1154,7 +1170,7 @@ def set_end(a: dict, rows: list[dict], who: str, end: str | None, said: str = ""
         return
     a["rule"]["ends"] = end
     if a["rule"] != old:
-        what = f"rule ends {said or local_text(end)}, {after_end(a)}"
+        what = f"rule ends {said or local_text(end, tz)}, {after_end(a, tz)}"
         rows.append(_line(who, what, a, old, copy.deepcopy(a["rule"])))
 
 
@@ -1211,10 +1227,11 @@ def set_on(a: dict, rows: list[dict], who: str, on: bool) -> None:
 
 
 def set_order(
-    accounts: list[dict], a: dict, rows: list[dict], who: str, place: int, end: str | None = None
+    accounts: list[dict], a: dict, rows: list[dict], who: str, place: int, end: str | None = None, tz=None
 ) -> None:
     """Move an account to a place (1 = used first). With an end, or while its rule is temporary, the place is part
-    of that temporary rule: when the rule ends the account goes back to its place before (expire)."""
+    of that temporary rule: when the rule ends the account goes back to its place before (expire).
+    `tz`: the workspace's zone (when.zone), for the day the history line names."""
     _renumber(accounts)
     n = len(accounts) if a.get("removed") else sum(1 for x in accounts if not x.get("removed"))
     if not 1 <= place <= n:
@@ -1241,7 +1258,7 @@ def set_order(
         if end:
             rule["ends"] = end
         a["rule"] = rule
-        what += f" until {last_day(a['rule']['ends'])}"
+        what += f" until {last_day(a['rule']['ends'], tz)}"
     accounts.remove(a)
     accounts.insert(place - 1, a)
     for i, x in enumerate(accounts, 1):

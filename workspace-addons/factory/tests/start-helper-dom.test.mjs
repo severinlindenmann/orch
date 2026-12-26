@@ -69,5 +69,5 @@ test('a working or waiting helper has no button, and outside the dashboard the t
 });
 
 test('the home card, the order page and the draft page all use it', () => {
-  assert.equal(js.match(/draftState\(o, orderLink\(o\)\)|draftState\(order\)/g).length, 3);
+  assert.equal(js.match(/draftState\(o, orderLink\(o\)\)|draftState\(order[,)]/g).length, 3);
 });
