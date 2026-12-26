@@ -189,7 +189,7 @@ history. Switching is off until the person turns it on. Without the account swit
 
 **Order by pace** (subscriptions, on until a person turns it off)
 
-    orch usage pace                                # is it on?
+    orch usage pace                                # is it on? and the pace of each subscription
     orch usage pace on                             # a person only: Usage keeps the order by itself
     orch usage pace off                            # a person only: the order stays as it is now
 
@@ -198,6 +198,14 @@ weekly stop) per hour left to its own reset. The order moves only when another o
 when the first one has no room, and an account with 85 % or more of its 5 hours used is not moved up. API credits, gateways and
 helper tools keep their places, and a place set until a date wins until then. Every move is in the history with both
 numbers. While it is on, a place set by hand for a subscription (`orch usage order`) can move again at the next look.
+
+`orch usage pace` also shows, for each subscription: how much of its week is used, the time to its reset, what it needs
+per hour to be used up by then, what it really uses per hour, and what will lapse; beside it how many pull requests
+wait to merge. When 20 % or more of a week will lapse within its last 24 hours the warning "lapses" tells the person.
+
+While two or more subscriptions are behind that pace, helper starts take turns on them, each up to its own stop. This
+needs `route start`, order by pace on, no order set by a person, and none of orch's own work limits turned off
+(`orch config get workflow.findings_per_job`, `.findings_unstarted`, `.review_cards`, `.queue_builds`).
 
 **Each helper on its own account** (`[usage] route`, ORCH-4396)
 
@@ -210,6 +218,8 @@ only that helper on the first one that opens (the account switcher's per-start r
 running sessions keep their account, and Usage never switches (not before a start, not in its loop). Each run keeps
 its account for all its steps. `switch`: the login is switched as described above. A workspace that used Usage before
 keeps `switch`; a new one gets `start`, used only while the account switcher can run one helper alone.
+The person changes it with one click on the Usage page ("How helpers get an account") or with the command; a helper
+is refused both ways, so name the page when you ask for it.
 
 The warnings "every account is full or near its stop" and "could not switch to an account" reach the person once each
 as a row in `orch usage needs` (Home shows it). The same warning shows again only after it was gone for 10 minutes

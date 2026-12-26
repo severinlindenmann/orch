@@ -281,6 +281,14 @@ console.log(JSON.stringify([n, sent]));
     assert json.loads(out) == [1, ["Yes"]]
 
 
+def test_a_closed_dialog_sends_its_answer_in_the_undo_window_first():
+    """Closing a dialog took its question card down and the answer was dropped without a word; another route or a
+    redraw send it (leaveMount in pages/ticket.js), so every place that takes a card down goes through that."""
+    app = (WEB / "app.js").read_text(encoding="utf-8")
+    assert "mounted.destroy()" not in app
+    assert app.count("leaveMount(host, mounted)") == 3  # another route, a redraw, a closed dialog
+
+
 @node
 def test_agent_line_run_states_starting_background_stopped():
     now = 1793923200000

@@ -183,7 +183,10 @@ if (typeof module === 'object' && module.exports) {
     }
     function rows(a, all) {
       const q = bar.q.trim().toLowerCase();
-      const hit = o => !q || (o.key + ' ' + o.title + ' ' + o.name).toLowerCase().includes(q);
+      // a group row is found by any of its helpers too, as on the wall (liveGroupMatch)
+      const gs = groups(), inGroup = typeof liveGroupMatch === 'function' ? liveGroupMatch : null;
+      const hit = o => !q || (o.key + ' ' + o.title + ' ' + o.name).toLowerCase().includes(q)
+        || (!!o.group && !!inGroup && gs.some(g => g && g.id === o.group && inGroup(g, q)));
       const out = [];
       for (const x of liveBarGroups(all, needTotal())) {
         const list = x.rows.filter(hit), rest = x.g === 'wait' && !q ? waitRest(x) : null;

@@ -8,7 +8,7 @@ const vm = require('node:vm');
 
 const web = path.join(__dirname, '../src/orch_dashboard/web');
 const file = path.join(web, 'pages/owneronly.js');
-const {ownerMay, OWNER_CONTROLS} = require(file);
+const {ownerMay, OWNER_CONTROLS, OWNER_SETTINGS_OPEN} = require(file);
 const MAY = {ops:['ticket.edit', 'session.new'], acts:[['services', 'list']], why:'Only the owner can do this.'};
 
 test('the owner may do everything; another person only what the server lists', () => {
@@ -22,7 +22,7 @@ test('the owner may do everything; another person only what the server lists', (
 });
 
 function page(hits) {
-  const ctx = {seen:0, requestAnimationFrame:f => f(), shownAddon:() => 'services',
+  const ctx = {seen:0, requestAnimationFrame:f => f(), shownAddon:() => 'services', route:() => ({}),
     MutationObserver:class { constructor(f) { ctx.changed = f; } observe() { ctx.seen++; } disconnect() { ctx.seen--; } },
     document:{body:{}, querySelectorAll:sel => hits[sel] || []}};
   vm.createContext(ctx);
@@ -51,8 +51,30 @@ test('for another person the owner controls are greyed with why, again after a r
   assert.equal(start.disabled, true);
 });
 
+test('ORCH-5653: signed in while the page scripts still load (settings.js is there, app.js with route() is not)', () => {
+  const start = {disabled:false}, c = page({[OWNER_CONTROLS[0][0]]:[start]});
+  delete c.route;
+  c.shownAddon = () => c.route().id;  // as pages/settings.js: route() comes with app.js, the last script
+  c.ownerOnlySet(MAY);
+  assert.equal(start.disabled, true);
+  c.route = () => ({id:'services'});
+  const list = {disabled:false, dataset:{verb:'list'}}, stop = {disabled:false, dataset:{verb:'stop'}};
+  const all = c.document.querySelectorAll;
+  c.document.querySelectorAll = sel => sel.startsWith('[data-addon-act]') ? [list, stop] : all(sel);
+  c.changed();
+  assert.deepEqual([list.disabled, stop.disabled], [false, true]);
+});
+
 test('login.js hands the list over, before the dashboard draws who is signed in', () => {
   const src = fs.readFileSync(path.join(web, 'login.js'), 'utf8'), html = fs.readFileSync(path.join(web, 'index.html'), 'utf8');
   assert.ok(src.indexOf('ownerOnlySet?.(me.may)') > 0 && src.indexOf('ownerOnlySet?.(me.may)') < src.indexOf('if (me.own_name)'));
   assert.ok(html.indexOf('pages/owneronly.js') > 0 && html.indexOf('pages/owneronly.js') < html.indexOf('src="login.js"'));
+});
+
+test('Copy path and the Copy beside an address stay usable for a person who is not the owner', () => {
+  // ORCH-5143: these buttons copy their words with data-copy-text (data-copy is a link)
+  const open = OWNER_SETTINGS_OPEN.split(',').map(s => s.trim());
+  assert.ok(open.includes('[data-copy-text]') && open.includes('[data-copy]'));
+  const settings = fs.readFileSync(path.join(web, 'pages', 'settings.js'), 'utf8');
+  assert.match(settings, /'data-copy-text':String\(settings\.folder\)/);
 });

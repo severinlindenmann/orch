@@ -99,7 +99,7 @@
   waits for the person stays fixed (no editable list, R4.4). The mockup shows it turned on.
 
 - 19 Dec (ORCH-4564, owner): the Auto Reviewer card is gone from the rail; the page top shows one small button "Auto Review: On" (green dot) or "Auto Review: Off", always (not in a read-only copy), and a click opens the same three switches and the note in place (master `.state-menu`). Settings keeps its own card.
-- ORCH-1741: no Check card while the merge queue holds the ticket's pull request; one line "N in the merge queue, nothing to do" under All cards. One card per ticket (see home/NOTES.md).
+- ORCH-1741: no Check card while the merge queue holds the ticket's pull request; one line "N wait to be merged · longest 19 h" under All cards (ORCH-5734, ORCH-4920: the same words as on Home). One card per ticket (see home/NOTES.md).
 - 24 Nov (ORCH-1835, owner picked "one card, honest name"): the rail card "Accepted for you" is now "What the Reviewer did".
   It lists accepts, send-backs and answers of the Reviewer, the Auto Reviewer and Away mode; each row still says
   Accepted, Sent back to the helper or Answered.
@@ -232,7 +232,7 @@ master rule as the product. This preserves the 24 px clearance from the pinned a
   helper to work on" with the same cost words.
 - **One number (W-003):** the heading reads the menu badge's number.
 - **Waits to be merged (FX-04):** a pull request in the queue or whose checks only just passed has no card: the line
-  "N wait to be merged, nothing to do" under the list.
+  "N wait to be merged · longest 40 min" under the list (ORCH-4920: the same line as on Home).
 - **Paused (W-043):** `?paused=1` shows the one line on top with **Turn on**.
 - **Open ticket (W-039):** nothing is pushed in above the card; "Also waiting for you" (`?screen=1`) is listed after it.
 
@@ -306,7 +306,8 @@ progress row and card (FX-06), Compare in the kit's own phone list (O-06).
 - 23 Dec (ORCH-5059, owner picked A): Review in one look. The line under each number names what waits (`UI.review.waitsLine`). The list and the
   deck go by what really waits: Work waits, Look at the result, Can wait (`orch/attention.py` `waits_of`, facts only:
   the asking ticket has an open step, another ticket waits on it, or orch holds a release). The sentence under Review
-  reads "N answers get work moving again. The other M can wait.", and a wide page shows three numbers over the cards
+  reads "N answers get work moving again. K results to look at. The other M can wait." (only the parts that have a
+  card; the numbers of the three tiles, ORCH-5716), and a wide page shows three numbers over the cards
   (kit `.stat-row`, `UI.stat`); a phone keeps the sentence alone. A row under Work waits says what it holds. In the
   product's list the cards of one ticket are one row with Open (each card keeps its own answer).
 - 23 Dec (ORCH-5197, owner picked A on ORCH-5059): the questions of one ticket with the same words and the same answers

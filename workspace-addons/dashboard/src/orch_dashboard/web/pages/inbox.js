@@ -160,6 +160,15 @@ function inboxPage(at) {
       return h('a', {className:'btn', href:INBOX_HASH[id], 'aria-current':view === id ? 'true' : null, 'data-key':'inbox-view-' + id},
         label, typeof n === 'number' ? h('span', {className:'count'}, String(n)) : null);
     }));
+  // ORCH-4802: nothing waiting, put or in the bin: no tabs, search or hint, one empty state with the one step
+  if (view === 'waiting' && d && inboxUi.data.has('put') && !inboxUi.q.trim() && !counts.waiting && !counts.bin && !inboxGroups('mine').length) {
+    return fragment(h('div', {className:'inbox-page stack', 'data-key':'inbox-page', 'data-inbox-page':'', 'data-dragging':String(inboxUi.dragging)},
+      heading('Inbox', 'What you dropped waits here until you put it on a ticket.', {settings:'#settings/inbox'}),
+      h('section', {className:'card pad empty-state stack-sm', 'data-key':'inbox-empty-all'},
+        h('strong', {}, 'Drop a mail, file or link here, or share from your phone.'),
+        h('p', {className:'muted'}, 'Nothing here is read by a helper until you put it on a ticket.'),
+        snapshot ? null : h('button', {type:'button', className:'btn outline sm', 'data-inbox-act':'choose', 'data-key':'inbox-choose'}, 'Choose files'))));
+  }
   const search = h('input', {type:'search', className:'input inbox-search', placeholder:'Search', 'aria-label':'Search the Inbox', 'data-inbox-search':'', 'data-key':'inbox-search', value:inboxUi.q});
   const groups = inboxGroups(view);
   const body = !d && inboxUi.failed.has(inboxServerView(view))
@@ -399,6 +408,12 @@ document.addEventListener('click', e => {
   e.preventDefault();
   c.closest('details.menu')?.removeAttribute('open');
   if (a === 'view') { inboxShow(c.dataset.view); return; }
+  if (a === 'choose') {  // a picker of its own: a redraw of the page cannot take it away while it is open
+    const pick = document.createElement('input');
+    pick.type = 'file'; pick.multiple = true;
+    pick.onchange = () => inboxDropFiles([...pick.files], '');
+    pick.click(); return;
+  }
   if (a === 'retry') { inboxUi.failed.clear(); inboxLoad(inboxUi.view, true); return; }
   if (a === 'open') { e.stopPropagation(); inboxOpen(c.dataset.item); return; }
   if (a === 'put') { inboxPut(ids, c.dataset.ticket, c.dataset.label); return; }
@@ -470,7 +485,8 @@ function inboxSettingsPanel() {
   const dec = d.decisions || {}, on = new Set(inboxArr(d.sort_on)), sure = d.sure || {};
   const rows = INBOX_SOURCES.map(s => {
     const done = s.sources.reduce((a, x) => a + (dec[x]?.decided || 0), 0), ok = s.sources.reduce((a, x) => a + (dec[x]?.accepted || 0), 0);
-    const isOn = s.sources.every(x => on.has(x)), level = Number(sure.by_source?.[s.sources[0]] ?? sure.default ?? 80);
+    const own = s.sources.find(x => sure.by_source?.[x] != null);  // a row of two sources: the level is kept for one of them
+    const isOn = s.sources.every(x => on.has(x)), level = Number(own ? sure.by_source[own] : sure.default ?? 80);
     const busy = inboxUi.busy.has('sort-' + s.key);
     const count = done ? 'You accepted ' + ok + ' of ' + done + ' proposal' + (done === 1 ? '' : 's') : 'No decisions yet';
     const levels = h('span', {className:'segmented', role:'radiogroup', 'aria-label':'How sure for ' + s.name},

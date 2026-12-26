@@ -412,6 +412,23 @@ def test_text_is_cleaned_and_bad_times_dropped(added, reader):
     assert "\n" not in d["events"][0]["title"] and len(d["events"][0]["title"]) == 200
 
 
+def test_an_event_with_an_odd_calendar_field_is_dropped_not_a_crash(added, reader):
+    """A reader that names an event's calendar as a list or an object stopped the whole read with a TypeError."""
+    a = answer(events=[ev(WORK, "2026-11-18T09:00:00+01:00", "2026-11-18T10:00:00+01:00", "Kept")])
+    a["events"] += [{**a["events"][0], "cal": [WORK]}, {**a["events"][0], "cal": {"id": WORK}}]
+    reader(a)
+    d = api.calendar_week(added, person(), "2026-11-16", 7)
+    assert [e["title"] for e in d["events"]] == ["Kept"]
+
+
+def test_a_changed_add_or_move_rule_shows_at_once_on_the_persons_page(added):
+    """The week the page shows was kept for a minute with the old rule in it: after choosing Never the page
+    still showed Suggest."""
+    assert api.calendar_week(added, person(), "2026-11-16", 7)["moves"] == "suggest"
+    api.calendar_rule(added, person(), None, None, "never")
+    assert api.calendar_week(added, person(), "2026-11-16", 7)["moves"] == "never"
+
+
 def test_days_are_bounded(added):
     with pytest.raises(store.Refused, match="1 to 35"):
         api.calendar_week(added, person(), "2026-11-16", 36)

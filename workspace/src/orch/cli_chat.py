@@ -341,7 +341,7 @@ def dispatch(args, root: Path) -> bool:
     elif args.sub == "reply":
         # ORCH-2551: a helper in an orch run whose tool orch does not know is still the helper (R1.5): this
         # is the one way to answer in Chat, so it must work for any agent command
-        if not tickets._helper_tool():
+        if not tickets.helper_tool():
             raise Refused("Only the helper answers with this. Write in Chat from the dashboard.")
         refs = [
             {

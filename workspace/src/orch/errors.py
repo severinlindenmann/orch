@@ -1,4 +1,8 @@
+from __future__ import annotations
+
 import errno
+import json
+import sys
 
 
 class Refused(Exception):
@@ -19,6 +23,11 @@ class LockBusy(Refused):
     moment later, so a reader that retries later (the relay inbox, ORCH-3710) never drops the work."""
 
 
+class Taken(Refused):
+    """Another helper has a shared thing right now (`orch lock`): the answer is to wait, not a fault, so it
+    is not counted among the refusals that get reported (ORCH-6152)."""
+
+
 class SecretInTicket(Refused):
     """The secret check refused a ticket's own text (ORCH-3003). The message adds the way to keep the value as
     a key (the CLI words); `plain` is the refusal alone, for a page that offers Keep it as a key itself."""
@@ -37,9 +46,29 @@ def disk_full(e: BaseException) -> Refused | None:
     error. For the edges that answer a person: the writers just raise, their temp files and locks go first."""
     if not isinstance(e, OSError):
         return None
+    if str(e.strerror or "").startswith(
+        "No usable temporary directory"
+    ):  # Python found no folder to write in
+        return Refused(
+            "orch could not write a temporary file in any folder. The disk is probably full: free some space "
+            "(empty the trash, delete large files you no longer need), then try again."
+        )
     if e.errno not in _DISK_FULL and getattr(e, "winerror", None) not in _DISK_FULL_WINDOWS:
         return None
     return Refused(
         "The disk is full, so orch could not save this. Free some disk space (empty the trash, delete large "
         "files you no longer need), then try again."
     )
+
+
+def addon_failed(e: OSError) -> int:
+    """For an add-on's own program (its `__main__`), when a command ended in a file error: a full disk is the
+    core's plain sentence and exit 2, as `orch` itself answers. An add-on's command is its own program, so
+    the core's edge never sees its errors (ORCH-5423). Any other error goes on as before."""
+    full = disk_full(e)
+    if full is None:
+        raise e
+    print(f"Refused: {full}", file=sys.stderr)
+    if "--json" in sys.argv:
+        print(json.dumps({"error": str(full)}, ensure_ascii=False))
+    return 2

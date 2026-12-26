@@ -121,6 +121,9 @@
 @media(max-width:720px){
   .settings .card-row:has(>.set-label){flex-wrap:wrap}
   .settings .card-row>.set-label{flex-basis:100%}
+  /* ORCH-5019: a row whose control is a choice of words (Merge queue: Check each group) puts it under its text */
+  .settings .card-row:has(>.segmented){flex-wrap:wrap}
+  .settings .card-row:has(>.segmented)>.grow{flex-basis:100%}
   .settings .copies-max,.settings .copies-setup{min-height:44px}
   /* stacked on a narrow screen: one full-width choice per line */
   .settings .copies-choices{justify-self:stretch;flex-direction:column;align-items:stretch}
