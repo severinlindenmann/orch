@@ -783,6 +783,8 @@ p.ev-missing{padding:var(--s5);border:1px dashed var(--border-strong);border-rad
 .code-block{margin:0;padding:8px 12px;border:1px solid var(--border);border-radius:6px;background:var(--surface-2);font-size:12px;line-height:16px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto}
 .code-block.dim{opacity:.7}
 .disclosure summary{cursor:pointer;color:var(--text-muted);font-size:13px;padding:4px 0}
+/* ORCH-6262: someone else's whole message as they wrote it: plain text, line breaks kept, a long address wraps */
+.plain-message{margin-top:var(--s1);padding:var(--s3);border-radius:var(--r1);background:var(--bg);color:var(--text-muted);font-size:13px;line-height:20px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text;cursor:text}
 .actions-end{justify-content:flex-end;margin-top:16px}
 /* The scrollbar gutter is reserved on a wide screen, so a long page (Factory, Insights) ends at the same right edge as a
    short one. At phone width it is not: phones draw the scrollbar over the page, and a kept gutter showed as an empty

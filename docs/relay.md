@@ -109,7 +109,8 @@ Details and the event format: `contracts/relay-api.md` (Subscribers), `contracts
 `orch relay allow <message id> --once` or `--permanent`. An agent never allows by itself: orch refuses the command to a helper, with any `--by`. One handover makes one ticket.
 `orch relay always` lists every Always given here (who may open a chat, open new requests or start tickets without
 asking, phones included); `orch relay always add "<workspace name>" make_ticket` gives one (the name or id, and the
-action or its words), the dashboard's Relay page does the same with Always allow, and `orch relay always take-back <id>` takes one back, so the next one asks again. Only a person
+action or its words), the dashboard does the same in Settings > Relay (**Start by themselves**) and on the Relay page
+(Always allow), and `orch relay always take-back <id>` takes one back, so the next one asks again. Only a person
 gives or takes back.
 The Allow card of a waiting task, start request or command counts only with a person's answer (terminal, dashboard or
 phone): `orch answer` refuses a helper there, and an answer on the card that is not a person's is never applied.
@@ -123,7 +124,7 @@ ticket: those work as before.
 | | What it is | On the other side | Who decides about a ticket |
 |---|---|---|---|
 | **Chat line** | Words a person types in the Chat conversation with a workspace (or `orch chat send`), for no ticket | A line in their Chat conversation with you, unread until they open it. No ticket, no card, no helper | The person there: **Move** under the line makes a ticket of it, or puts it on one |
-| **Request** | A text a helper sends, a file with words, a task you hand over, or anything sent for a ticket | A ticket "From <workspace>: ..." with one card: Do it / Answer only / Decline (and Always start theirs) | The person there, on the card (or their Always) |
+| **Request** | A text a helper sends, a file with words, a task you hand over, or anything sent for a ticket | A ticket "From <workspace>: ..." with one card: Do it / Answer only / Decline | The person there, on the card (or their rule in Settings > Relay) |
 | **Answer** | A text that carries a reply link (a helper's `--reply-to`), or a typed line while one ticket waits for it | Where the question came from: the ticket that asked, or Chat when the question was sent for no ticket | Nobody: an answer never makes a ticket |
 
 In more words:
@@ -290,8 +291,7 @@ to Chat.
 Three choices, each a tile that says what happens, nothing preselected. Only a person's answer counts.
 
 - **Do it**: a helper here does the work; the other workspace gets the summary and files at Review. Their new
-  messages on this ticket go to the helper too. **Always start theirs** (a small button until Settings > Relay holds
-  that rule) is Do it and also puts "may open new requests" on the Always list.
+  messages on this ticket go to the helper too. After it one quiet line on the ticket links to the rule below.
 - **Answer only**: a helper starts on the ticket, takes on no work and hands its answer in with
   `orch relay draft <ticket> "<answer>"` (at most 1800 characters). That makes a second card (`relay:answer`) with
   the answer as it will go out: **Send** sends exactly that, **Change** sends the person's edited words, **Decline**
@@ -301,6 +301,21 @@ Three choices, each a tile that says what happens, nothing preselected. Only a p
   is refused. With Backup to another computer on, an answer given on another computer releases nothing here.
 - **Decline**: no helper. They get the text "Not taken on" and the ticket is closed. A reason can follow
   (`orch relay reason <ticket> "<one line>"`, a person's command).
+
+The card shows the sender's first line; **Their whole message** opens in place (dashboard, Review, phone) as plain text:
+no picture is loaded, no link is live, passwords and saved keys read [hidden]. It holds up to 19,000 characters (8,000
+on a phone) and says so when the message is longer.
+
+**The rule per workspace (ORCH-6262)**: Settings > Relay, Workspaces, has one row per workspace: **Ask me first** or
+**Start by themselves**. It is the "may open new requests" of the Always list (`make_ticket`, whole workspace), set and
+taken back by a signed-in person's click only; every older standing allow for tasks counts and shows as Start by
+themselves, and Ask me first ends all of them. A ticket the rule started says so, with a link to the setting. It covers
+tasks that workspace hands over too. What a ticket started this way may do is not limited further: this workspace's
+own rules apply. A card from before that still answers "Always start theirs" counts as Do it for this request only.
+
+Nobody answered yet? The request stays on the receiving side's Home and in Review until a person answers it. On the
+asking side, when the message was sent for a ticket that is still open, orch asks its person once after 3 days
+("No answer from ... What now?").
 
 Cards asked before this keep their words: Work on it = Do it; No, just answer them (and any typed words) = Answer
 only, so that answer also waits for Send. A phone's Discard from an older app still closes the question and tells

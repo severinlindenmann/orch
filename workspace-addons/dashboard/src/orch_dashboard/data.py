@@ -2237,7 +2237,8 @@ def _addon_detail(root: Path, name: str) -> dict | None:
         d.get("workspaces") if url and isinstance(d, dict) and isinstance(d.get("workspaces"), list) else []
     )[:50]:
         if isinstance(w, dict) and isinstance(w.get("name"), str):
-            out["workspaces"].append({"name": w["name"][:60], "online": w.get("online") is True})
+            row = {"name": w["name"][:60], "online": w.get("online") is True}
+            out["workspaces"].append(row | mobile.start_rule(root, name, w))
     refused = mobile.relay_refused(root, name) if url else ""
     if refused:  # ORCH-5547: saved, but the server takes it no more: every page reads "not connected"
         out["connected"], out["refused"] = False, refused

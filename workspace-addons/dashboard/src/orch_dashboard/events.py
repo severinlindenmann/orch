@@ -221,6 +221,10 @@ class Revisions:
             # written when the relay refuses this computer, gone when it accepts it again (ORCH-5547): Settings, Relay
             # and Home's row change at once
             self.root / ".orch" / "outbox" / ".key-refused",
+            # Settings, Relay: the workspaces and each one's rule (ORCH-6262), also changed in chat, on a phone or in
+            # the terminal (time and size only)
+            self.root / ".orch" / "secrets" / "allows.json",
+            self.root / ".agents" / "skills" / "orch-relay" / "workspaces.json",
         ]
         # no orch installed or no home: the workspace files still count
         with contextlib.suppress(Exception):
