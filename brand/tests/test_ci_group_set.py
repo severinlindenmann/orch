@@ -500,6 +500,26 @@ def test_a_group_whose_github_run_has_the_windows_parts_is_sent_there(capsys, mo
     assert light.main(["--group", "--plan"]) == 0  # the plan still shows what would run here
 
 
+def test_the_queue_is_told_what_only_github_checks(tmp_path, monkeypatch):
+    """ORCH-1124: the merge queue keeps those pull requests in groups of their own."""
+    import json
+
+    out = tmp_path / "told.json"
+    monkeypatch.setenv("ORCH_CHECK_GITHUB_ONLY", str(out))
+    monkeypatch.setattr(light, "run_group", lambda *a, **k: 0)
+    monkeypatch.setattr(light, "changed", lambda base: ["docs/x.md", "relay/src/main.rs"])
+    monkeypatch.setattr(light, "windows_parts", lambda base: [])
+    assert light.main(["--group"]) == 2
+    assert json.loads(out.read_text()) == {"pattern": light.GITHUB_ONLY.pattern, "files": ["relay/src/main.rs"]}
+    monkeypatch.setattr(light, "changed", lambda base: ["docs/x.md"])
+    assert light.main(["--group"]) == 0
+    assert json.loads(out.read_text())["files"] == []
+    why = ["workspace/src/orch/runs.py: x = {1: 2}", "workspace/src/orch/runs.py: y", "install.py changed"]
+    monkeypatch.setattr(light, "windows_parts", lambda base: why)
+    assert light.main(["--group"]) == 2
+    assert json.loads(out.read_text())["files"] == ["workspace/src/orch/runs.py", "install.py"]
+
+
 def test_the_short_add_on_suites_share_one_runner_and_light_still_finds_each():
     """ORCH-1118 (#2492): eight jobs of under a minute took eight runners and groups waited for free ones.
     Plain text over the block style of addons.yml (no yaml module in the brand tests)."""
