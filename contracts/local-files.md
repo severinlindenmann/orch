@@ -201,6 +201,7 @@ prompt = "stdin"            # optional: the task goes on stdin instead of the co
   ask = the tool's default mode (it asks), auto = `--permission-mode auto` when the installed tool's `--help` lists it, else
   `--permission-mode acceptEdits`, full = `--dangerously-skip-permissions`. The orch `--allowedTools` list stays in every mode.
   An agent without that data (generic, Codex) ignores the setting. Applies to oneshot and live starts. `orch init` prints the mode.
+- **The Manager and the watchdog**: `[manager]` (`on`, `limit_usd`, `task_<id>`, `always`) and `workflow.watchdog` in config.toml count only up to what a person set by command on this computer. That is kept in the orch home, `manager.json`, by the workspace's real path; without it nothing is wider than the start values. In `always` a line is off only as `-<line>`. What the Manager used today is in `manager-spend.json` beside it.
 - **Automation scripts** (`[automation.scripts.<name>] command = ["prog", "arg", ...]`, automation add-on): a repeat
   that names a script (`ext.automation.script`, a name, never a command) runs that argv without a shell instead of an
   agent. Same trust rule as agent commands: it runs only if a person approved exactly that entry (workspace path, name,

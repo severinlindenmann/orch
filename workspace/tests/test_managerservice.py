@@ -13,6 +13,13 @@ from orch.errors import Refused
 HOUR = 3600
 
 
+@pytest.fixture(autouse=True)
+def sample_only(monkeypatch):
+    """These tests are about the service itself, with its first task as the sample."""
+    for tid in [t for t in managerservice.TASKS if t != "questions"]:
+        monkeypatch.delitem(managerservice.TASKS, tid)
+
+
 @pytest.fixture
 def began(proj, monkeypatch):
     """The background starts, recorded instead of made."""
@@ -48,7 +55,9 @@ def test_it_is_off_until_a_person_turns_it_on(proj, began):
     assert not managerservice.is_on(proj)
     assert _on(proj)["changed"] is True and config.manager_on(proj)
     assert _on(proj)["changed"] is False
-    assert managerservice.switch(proj, False, "agent:claude")["changed"] is True  # anyone may turn it off
+    for job in ("git", "account"):  # on Alone, as they start: off gives no job more rights
+        config.set_by_person(proj, "manager", f"task_{job}", "alone")
+    assert managerservice.switch(proj, False, "agent:claude")["changed"] is True  # then anyone may
     assert managerservice.due(proj, now) == [] and managerservice.look(proj, "questions", "you") is None
 
 
@@ -66,6 +75,13 @@ def test_the_command_line_switches_it_and_refuses_a_helper(proj, run, monkeypatc
     assert run("manager", "off", "--by", "human:t")[0] == 0 and not config.manager_on(proj)
     code, _, err = run("manager", "check", "questions")
     assert code == 2 and "orch manager on" in err
+
+
+def test_a_helper_never_starts_a_look(proj, run, monkeypatch):
+    _on(proj)
+    monkeypatch.setattr(tickets, "agent_tool", lambda: "claude")
+    code, _, err = run("manager", "check", "questions", "--by", "human:t")
+    assert code == 2 and "Only a person" in err and _tried(managerservice.record(proj)) == []
 
 
 def test_the_sample_task_runs_by_the_clock(proj):
