@@ -316,6 +316,13 @@
   "name": "browse",
   "needs": false,
   "orch_api": 1,
+  "read_commands": [
+   "setup-check",
+   "sites list",
+   "rules now",
+   "rules past",
+   "view"
+  ],
   "recommended": false,
   "requires": [],
   "rule_area": {
@@ -454,6 +461,12 @@
   "name": "context",
   "needs": false,
   "orch_api": 1,
+  "read_commands": [
+   "list",
+   "find",
+   "show",
+   "view"
+  ],
   "recommended": false,
   "requires": [],
   "run": "orch_context",
@@ -697,6 +710,14 @@
    "label": "Open Factory",
    "path": "/"
   },
+  "read_commands": [
+   "status",
+   "list",
+   "needs",
+   "show",
+   "schema",
+   "view"
+  ],
   "recommended": false,
   "requires": [],
   "run": "orch_factory",
@@ -841,6 +862,9 @@
    "label": "Open Files",
    "path": "/"
   },
+  "read_commands": [
+   "status"
+  ],
   "recommended": false,
   "requires": [],
   "run": "orch_files",
@@ -956,6 +980,10 @@
    "live_session": true,
    "path": "/"
   },
+  "read_commands": [
+   "needs",
+   "setup"
+  ],
   "recommended": true,
   "requires": [],
   "run": "orch_focus",
@@ -1073,6 +1101,10 @@
    "label": "Open Insights",
    "path": "/"
   },
+  "read_commands": [
+   "status",
+   "needs"
+  ],
   "recommended": false,
   "requires": [],
   "run": "orch_insights",
@@ -1211,6 +1243,11 @@
   "name": "lessons",
   "needs": false,
   "orch_api": 1,
+  "read_commands": [
+   "for",
+   "list",
+   "view"
+  ],
   "recommended": true,
   "requires": [],
   "run": "orch_lessons",
@@ -1378,6 +1415,17 @@
    "label": "Open Monitor",
    "path": "/"
   },
+  "read_commands": [
+   "status",
+   "now",
+   "history",
+   "spikes",
+   "log",
+   "needs",
+   "rules",
+   "rule show",
+   "view"
+  ],
   "recommended": true,
   "requires": [],
   "rule_area": {
@@ -1516,6 +1564,10 @@
    "label": "Open Personal",
    "path": "/"
   },
+  "read_commands": [
+   "status",
+   "parts"
+  ],
   "recommended": false,
   "requires": [],
   "run": "orch_personal",
@@ -1733,6 +1785,14 @@
   "name": "pull-requests",
   "needs": true,
   "orch_api": 1,
+  "read_commands": [
+   "status",
+   "needs",
+   "view",
+   "queue list",
+   "queue snapshot",
+   "queue local-checks"
+  ],
   "recommended": false,
   "requires": [],
   "run": "orch_pull_requests",
@@ -1992,6 +2052,14 @@
   "name": "services",
   "needs": true,
   "orch_api": 1,
+  "read_commands": [
+   "status",
+   "list",
+   "found",
+   "log",
+   "needs",
+   "view"
+  ],
   "recommended": false,
   "requires": [],
   "run": "orch_services",
@@ -2210,6 +2278,13 @@
    "label": "Open Skills",
    "path": "/"
   },
+  "read_commands": [
+   "status",
+   "list",
+   "history",
+   "rules now",
+   "rules past"
+  ],
   "recommended": false,
   "requires": [],
   "rule_area": {
@@ -2594,6 +2669,13 @@
    "label": "Open Usage",
    "path": "/"
   },
+  "read_commands": [
+   "status",
+   "needs",
+   "history",
+   "rules now",
+   "rules past"
+  ],
   "recommended": false,
   "requires": [],
   "rule_area": {

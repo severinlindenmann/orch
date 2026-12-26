@@ -21,6 +21,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import store
+from .logrotate import rotate_log
 from .store import Refused
 
 EVERY_SECS = 60
@@ -167,6 +168,7 @@ def start(root: Path) -> int:
     argv = [sys.executable, "-I", "-P", "-m", "orch_services", "--dir", str(root), "watch"]
     from orch.procs import service_start  # ORCH-2409: the one door for a long-running start
 
+    rotate_log(log_path(root))
     with open(log_path(root), "a", encoding="utf-8") as log:
         proc = service_start(
             root,
@@ -226,6 +228,10 @@ def watch(
         while (rounds is None or n < rounds) and (root / ".orch").is_dir() and still_on(root):
             n += 1
             _touch_alive(root)
+            if (
+                os.name != "nt"
+            ):  # Windows: this process goes on writing at its old place, so only a start rotates
+                rotate_log(log_path(root))
             try:
                 with check_pass(root, wait=0):
                     check()

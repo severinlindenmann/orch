@@ -11,6 +11,8 @@ run = "orch_browse"
 skill = "skills/orch-browse"
 agents_block = "skills/orch-browse/AGENTS-block.md"
 gitignore = [".orch/addons/browse/"]
+# only these are open to a helper of another workspace (contracts/addon-manifest.md)
+read_commands = ["setup-check", "sites list", "rules now", "rules past", "view"]
 # Downloads the pinned browser when the add-on is turned on and after every update (ORCH-1774); in a helper's
 # shell it only says how a person does it.
 setup = ["setup"]

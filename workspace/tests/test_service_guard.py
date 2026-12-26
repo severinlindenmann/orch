@@ -654,7 +654,47 @@ def test_run_of_another_workspace_cannot_stop_or_set_an_addon_here(
 def test_run_of_another_workspace_may_still_read_an_addon_here(two, repeats, argv, how, monkeypatch):
     _in_b(two, how, monkeypatch)
     assert cli.main(["repeats", *argv(two)]) == 0
-    assert repeats == [argv(two)]
+    line = argv(two)
+    if line[0].startswith("--dir"):  # its program gets the full path that was checked (ORCH-5506)
+        line = ["--dir", str(two.b.resolve()), *line[1 if "=" in line[0] else 2 :]]
+    assert repeats == [line]
+
+
+@pytest.mark.parametrize("front", [["--dir", "ws/deep"], ["--dir=ws/deep"], ["--json", "--di", "ws/deep"]])
+def test_addon_gets_the_folder_that_was_checked(two, repeats, front, tmp_path, monkeypatch):
+    """A folder typed from where the person stands: the program runs in the workspace, where the same words
+    are another folder or none (ORCH-5506)."""
+    here = tmp_path / "here"
+    (here / "ws" / ".orch").mkdir(parents=True)
+    (here / "ws" / "deep").mkdir()
+    monkeypatch.chdir(here)
+    assert cli.main(["repeats", *front, "list"]) == 0
+    before = ["--json"] if front[0] == "--json" else []
+    assert repeats == [[*before, "--dir", str((here / "ws").resolve()), "list"]]
+
+
+def test_addon_folder_that_is_no_workspace_stays_that_folder(two, repeats, tmp_path, monkeypatch):
+    """The add-on says itself that no workspace is there; it never reads the words from another folder."""
+    (tmp_path / "plain").mkdir()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ORCH_ROOT", str(two.a))
+    assert cli.main(["repeats", "--dir", "plain", "list"]) == 0
+    assert repeats == [["--dir", str((tmp_path / "plain").resolve()), "list"]]
+
+
+@pytest.mark.parametrize("more", [["--dir", "x", "list"], ["list", "--dir=x"], ["list", "--di", "x"]])
+def test_addon_takes_one_folder_only(two, repeats, more, capsys):
+    assert cli.main(["repeats", "--dir", str(two.a), *more]) == 2
+    assert "Give --dir once" in capsys.readouterr().err
+    assert repeats == []
+
+
+def test_addon_command_keeps_its_own_folder_option_and_values(two, repeats, monkeypatch):
+    """Behind the command `--dir` is the command's own (export --dir out), after `--` it is a value."""
+    monkeypatch.chdir(two.a)
+    for line in (["export", "--dir", "out"], ["--dir", str(two.a.resolve()), "export", "--", "--dir", "x"]):
+        assert cli.main(["repeats", *line]) == 0
+        assert repeats.pop() == line
 
 
 @pytest.mark.parametrize(
@@ -693,8 +733,8 @@ def test_shipped_addons_that_name_read_commands_keep_changes_out_of_them(two, mo
     """Every shipped add-on with `read_commands`: what it names is open to a run of another workspace, and
     the words that start, stop or set something are not among them."""
     shipped = json.loads((Path(addons.__file__).parent / "shipped_addons.json").read_text(encoding="utf-8"))
-    catalog = {n: m for n, m in shipped.items() if m.get("read_commands")}
-    assert catalog  # the key is in use
+    catalog = {n: m for n, m in shipped.items() if n not in addons.CORE_ADDONS}
+    assert catalog and [n for n, m in catalog.items() if not m.get("read_commands")] == []  # ORCH-5506: all
     monkeypatch.setattr(addons, "discover", lambda: catalog)
     monkeypatch.setattr(addons, "active", lambda root: list(catalog))
     monkeypatch.setattr(service_guard, "run_from_elsewhere", lambda root: True)

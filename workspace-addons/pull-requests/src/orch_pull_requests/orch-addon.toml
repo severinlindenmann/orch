@@ -13,6 +13,8 @@ run = "orch_pull_requests"
 skill = "skills/orch-pull-requests"
 agents_block = "skills/orch-pull-requests/AGENTS-block.md"
 gitignore = [".orch/addons/pull-requests/"]
+# only these are open to a helper of another workspace (contracts/addon-manifest.md)
+read_commands = ["status", "needs", "view", "queue list", "queue snapshot", "queue local-checks"]
 ticket_ext = "ext.schema.json"             # byte-identical copy of contracts/addons/pull-requests/ext.schema.json
 background = true                          # orch pull-requests start|stop|status: the reader and Merge when green watcher
 needs = true                               # orch pull-requests needs --json: a check that blocks the merge queue (ORCH-3947)
