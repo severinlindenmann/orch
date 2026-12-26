@@ -38,7 +38,7 @@ def _draft(proj, t, text="Nothing is changed yet. Yes, single apps can be left o
 
 def test_the_card_offers_three_choices_and_nothing_is_suggested(proj, run, rel):
     t, q = _ask_us(proj, run, rel)
-    assert q["options"] == ["Do it", "Answer only", "Decline", "Always start theirs"]
+    assert q["options"] == ["Do it", "Answer only", "Decline"]
     assert q.get("recommended") is None
     assert q["request"]["said"] == "Can you leave four apps out?" and q["request"]["who"]
     assert "new messages on this ticket go to the helper too" in q["text"]
@@ -234,7 +234,8 @@ def test_a_group_is_no_way_round(proj, run, rel, monkeypatch):
 def test_the_cards_words_are_covered_by_its_digest_and_say_when_cut(proj, run, rel):
     t, q = _ask_us(proj, run, rel, text="Leave the apps out. " * 40)
     assert q["request"]["more"].startswith("(shortened, the whole message is in ")
-    assert q["request"]["more"] in relayask.card_words(q)[1]
+    assert relayask.card_words(q)[1].endswith('…"')  # the first line; the whole opens under it
+    assert relayask.whole_message(q) == ("Leave the apps out. " * 40).strip()
     changed = {**q, "request": {**q["request"], "said": "Something harmless"}}
     assert tickets.question_digest(changed) != tickets.question_digest(q)
 

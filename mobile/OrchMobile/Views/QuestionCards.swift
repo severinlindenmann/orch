@@ -79,10 +79,11 @@ struct QuestionCard: View, Equatable {
         // ORCH-6261: a request card says their words; what the choices do stands on the tiles
         let request = q.message.body.requestCard
         let text = request.map { card in
-            card.isAnswer ? q.message.body.text : [card.title, card.said.map { "\"\($0)\"" }, card.more].compactMap { $0 }.joined(separator: "\n\n")
+            card.isAnswer ? q.message.body.text : [card.title, card.theirWords].filter { !$0.isEmpty }.joined(separator: "\n\n")
         } ?? q.message.body.text
         let attachments = cardTicket(q)?.view?.attachments ?? []
-        let attributed = ArtifactMentions.attributed(text, attachments: attachments)
+        // ORCH-6262: another workspace's words stay text, their links too
+        let attributed = request?.isAnswer == false ? AttributedString(text) : ArtifactMentions.attributed(text, attachments: attachments)
         return Text(attributed).themeFont(17).fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("question-artifact-link")
             .environment(\.openURL, OpenURLAction { url in

@@ -2,6 +2,7 @@
 
 import ast
 import re
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -12,7 +13,18 @@ OWNERS = (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
 
 def _page_names() -> tuple[str, ...]:
     table = re.search(r"const SETTINGS_PAGE_NAMES = \{(.*?)\};", PAGE.read_text(encoding="utf-8"), re.DOTALL)
-    return tuple(re.findall(r"\w+:'([^']+)'", table.group(1)))
+    return tuple(re.findall(r"\w+:'([^']+)'", table.group(1))) + _addon_page_names()
+
+
+def _addon_page_names() -> tuple[str, ...]:
+    """The one Settings page an add-on brings (settings.js: the add-on whose panel is `phone`), under the name its
+    manifest gives it."""
+    found = [
+        *ROOT.glob("workspace/src/**/orch-addon.toml"),
+        *ROOT.glob("workspace-addons/*/**/orch-addon.toml"),
+    ]
+    pages = [tomllib.loads(p.read_text(encoding="utf-8")).get("dashboard") or {} for p in found]
+    return tuple(p["label"] for p in pages if p.get("panel") == "phone")
 
 
 def _texts(path: Path):
@@ -30,7 +42,7 @@ def _texts(path: Path):
 
 def test_every_settings_page_a_text_names_exists():
     names = _page_names()
-    assert "Limits" in names and "Your helper" in names
+    assert "Limits" in names and "Your helper" in names and "Relay" in names
     said, wrong = 0, []
     for path in [*ROOT.glob("workspace/src/**/*.py"), *ROOT.glob("workspace-addons/*/src/**/*.py")]:
         for line, text in _texts(path):
