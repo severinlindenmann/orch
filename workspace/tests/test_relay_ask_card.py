@@ -312,8 +312,7 @@ def test_a_failed_note_is_no_request_that_failed(proj, run, rel):
 
 
 def test_a_click_on_the_page_is_the_persons_and_a_helper_stays_a_helper(proj, run, rel, monkeypatch):
-    assert code == 0, err
-    assert _sent(rel, "declined")[-1]["body"]["text"].endswith("Reason: No room this week")
+    """The page has no terminal and names its person (--by); a helper that says so stays refused."""
     monkeypatch.setattr(tickets, "attended", lambda: False)
     t, q = _ask_us(proj, run, rel)
     say = ("relay", "send", PEER, "On my list.", "--ticket", t["id"])
