@@ -54,8 +54,8 @@ def woke(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def no_gh_logins(monkeypatch):
-    """No test reads the logins of the computer's real gh."""
+def no_stored_gh_logins(monkeypatch):
+    """No test reads the stored logins of the computer's real gh."""
     from orch_pull_requests import signin
 
     monkeypatch.setattr(signin, "stored_token", lambda login: None)
