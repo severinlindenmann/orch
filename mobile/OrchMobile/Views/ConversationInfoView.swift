@@ -314,7 +314,7 @@ struct ConversationInfoView: View {
                     HStack(spacing: 4) { ForEach(tabs) { tabButton($0, count: counts[$0] ?? 0, fill: false, current: current).id($0) } }
                 }
                 .onAppear { reader.scrollTo(current, anchor: .center) }   // the selected filter is always in view
-                .onChange(of: selection) { _, new in withAnimation { reader.scrollTo(new, anchor: .center) } }
+                .onChange(of: selection) { _, new in withAnimation(Motion.smooth) { reader.scrollTo(new, anchor: .center) } }
             }
         }
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
