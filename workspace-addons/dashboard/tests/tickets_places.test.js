@@ -29,7 +29,7 @@ function ctx(items, state = {}, hash = '#tickets') {
     shortGroup:o => { groups.push(o); return h('section', {'data-key':o.key}); }};
   const c = {h, fragment:(...k) => h('frag', {}, ...k), window:{DashHelpers:helpers, UI}, array:v => Array.isArray(v) ? v : [], clean:String, URLSearchParams,
     questions:t => (t.questions || []).filter(q => q.answer == null), shown:t => t, chip:t => h('span', {}, t), statusChip:() => null, state:{runs:{}, tickets:items, ...state},
-    starting:new Set(), needsList:() => [], tickets:() => items, ticketOf:id => items.find(t => t.id === id), sorted:v => v, name:v => String(v || ''), location:{hash}, snapshot:true,
+    starting:new Set(), needsList:() => [], tickets:() => items, ticketsAndDropped:() => items, ticketOf:id => items.find(t => t.id === id), sorted:v => v, name:v => String(v || ''), location:{hash}, snapshot:true,
     href:id => '#ticket/' + id, render() {}, iconEl:() => null, now:() => Date.now(), overdue:() => false, dueText:() => '', titleTag:() => null, localStorage:{getItem:() => null, setItem() {}}};
   vm.createContext(c); vm.runInContext(src, c); c.groups = groups; return c;
 }
