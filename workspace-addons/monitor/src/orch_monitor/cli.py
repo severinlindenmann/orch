@@ -323,6 +323,9 @@ def cmd_rule(args, root: Path) -> int:
                 f"Rule {r['id']} waits for the person (they turned it off, or it acted too often). {WHO_PERSON}"
             )
         store.remove_rule(root, r["id"])
+        from . import trycard
+
+        trycard.withdraw(root, store.state(root)["rules"].get(r["id"]))
         store.audit(root, {"rule": r["id"], "do": "removed", "by": who, "title": r.get("title")})
         return emit(args, {"removed": r["id"]}, f"Removed rule {r['id']}. Next: orch monitor rules")
     if sub == "off":
@@ -438,7 +441,7 @@ def rule_add(args, root: Path, who: str) -> int:
         raw["ticket"] = ticket
     if args.ends:
         raw["ends"] = args.ends
-    if args.per_hour:
+    if args.per_hour is not None:  # 0 is refused in plain words, not taken as "not given"
         raw["limits"] = {"per_hour": args.per_hour}
     try:
         r = rules.validate(raw)
@@ -479,7 +482,7 @@ def rule_add(args, root: Path, who: str) -> int:
 def cmd_dry_run(args, root: Path) -> int:
     """What each rule would do now if its threshold counted at once ('for' ignored). Stops, cleans and tells
     nothing; for one named rule it notes the try run."""
-    from . import loop, owned, sample, targets
+    from . import config, loop, owned, sample, targets
 
     smp = sample.take()
     st = store.state(root)
@@ -487,6 +490,7 @@ def cmd_dry_run(args, root: Path) -> int:
     ow = owned.update(st["owned"], runs_now, smp.procs, smp.t)
     od = sample.orch_disk(root, smp.disks)
     folders = loop.measure_folders(root, loop.Memory(), smp.t, force=True)
+    cfg, _ = config.read(root)
     ctx = targets.Ctx(
         sample=smp,
         now=smp.t,
@@ -496,6 +500,9 @@ def cmd_dry_run(args, root: Path) -> int:
         folders=folders,
         history=store.series(root, targets.TREND_WINDOW_S),
         orch_disk=od.id if od else None,
+        services=loop.services_now(cfg, smp),
+        computers=remote.load(root)[0],
+        looks=remote.recent(root, smp.t),  # the loop's last looks: a dry run never reaches out over the network
     )
     from .judge import met_all, readings
 
@@ -541,11 +548,11 @@ def cmd_dry_run(args, root: Path) -> int:
         tried = {"count": sum(1 for x in out if x["hit"])}
     if args.id and r_named and tried["count"]:
         # a dry run someone looked at counts as the rule's try run (the only thing this command writes)
+        from . import trycard
+
         with _state_locked(root):
             st2 = store.state(root)
             rs = st2["rules"].setdefault(args.id, {})
-            from . import trycard
-
             trycard.count_try(rs, r_named, smp.t)
             rs["last_try"] = {"at": smp.t, **tried, "dry_run": True}
             store.save_state(root, st2)
@@ -936,17 +943,11 @@ def before_start(root: Path, now: float | None = None, load_now=None, restart=No
     - a hold the loop did not confirm in 3 rounds does not hold;
     - a load hold whose load is now under the rule's clear value does not hold (read here, now).
     """
-    from . import config
-
     now = time.time() if now is None else now
     st = store.state(root)
-    cfg, _ = config.read(root)
-    from .loop import HEARTBEAT_S
-
-    stale = max(cfg["every_s"] * 3 + 30, 2 * HEARTBEAT_S + cfg["every_s"])  # state.json is saved every 30 s
+    stale = api.stale_after(root)
     busy = store.busy_at(root)  # a long clean keeps the holds on
-    checked = max(st.get("checked_at") or 0, busy)
-    if now - checked > stale:
+    if api.silent(root, st, now):
         (restart or _restart_loop)(root, now)
         return {"go": True}
     holds = [

@@ -4811,8 +4811,11 @@ def _phone_text_checked(root: Path, msg: dict, final: bool = False) -> tuple[str
     mid, frm = msg["id"], msg["from"]
     body = msg.get("body") if isinstance(msg.get("body"), dict) else {}
     who = _line(name_of(root, frm), 100) or _line(frm, 100)
+    # ORCH-5510: who the phone's own actions are recorded as, the same value its answers get (the person
+    # with the people list on, never a name that reads as an id); `who` is only the name shown
+    person = _phone_by(_paired_phone(root, frm) or {}, frm)
     if "move" in body:  # ORCH-3430: the person's Move on the phone, never a message in Chat
-        return _phone_move(root, msg, who), ""
+        return _phone_move(root, msg, person), ""
     if body.get("load") is True:  # ORCH-3541: Load on open, never a message in Chat; answered by sync_loads
         from orch import phone_view
 
@@ -4820,9 +4823,9 @@ def _phone_text_checked(root: Path, msg: dict, final: bool = False) -> tuple[str
     if "inbox" in body:  # ORCH-4005: the person's action in the phone's Inbox tab, never a message in Chat
         from orch import phone_inbox
 
-        return phone_inbox.act(root, msg, who), ""
+        return phone_inbox.act(root, msg, person), ""
     if body.get("drop") is True:  # ORCH-4001: a share into the Inbox: it waits there, no helper reads it
-        return _phone_drop(root, msg, who, final)
+        return _phone_drop(root, msg, who, person, final)
     by = _by_relay(frm)
     # A phone may address General by ticket id instead of body.general; both belong in the Chat day log.
     general = (body.get("general") is True and not msg.get("ticket")) or _is_general(root, msg.get("ticket"))
@@ -4861,9 +4864,7 @@ def _phone_text_checked(root: Path, msg: dict, final: bool = False) -> tuple[str
         # ORCH-1175: the person's Add from the ticket chat on the phone (body.team, set only on phone texts)
         added = False
         with contextlib.suppress(Refused, OSError, KeyError, TypeError, ValueError):
-            added = bool(
-                (chat_groups.phone_team(root, tid, msg, "human:" + (who or "phone")) or {}).get("added")
-            )
+            added = bool((chat_groups.phone_team(root, tid, msg, person) or {}).get("added"))
         with contextlib.suppress(Refused, OSError, KeyError, TypeError, ValueError):
             if chat_groups.phone_text(root, tid, msg):  # G8: only a reply to a group copy joins the group
                 return f"added to {tid} and the group", tid
@@ -4897,7 +4898,7 @@ def _phone_text_checked(root: Path, msg: dict, final: bool = False) -> tuple[str
     return f"new ticket {tid}", tid
 
 
-def _phone_drop(root: Path, msg: dict, who: str, final: bool) -> tuple[str, str]:
+def _phone_drop(root: Path, msg: dict, who: str, by: str, final: bool) -> tuple[str, str]:
     """ORCH-4001: a phone's share (body.drop) becomes Inbox items, never a text in Chat: no helper sees it
     until a person puts it on a ticket (or the person picked a ticket in the share sheet). Files are kept as
     they are. A file that cannot be fetched yet is tried again (Transient); the last try goes on without
@@ -4915,7 +4916,7 @@ def _phone_drop(root: Path, msg: dict, who: str, final: bool) -> tuple[str, str]
             return None
 
     try:
-        r = inbox_drop.from_phone(root, msg, who, fetch, final)
+        r = inbox_drop.from_phone(root, msg, who, fetch, final, by=by)
     except (Transient, LockBusy):  # the list is busy: the next pull saves it
         raise
     except Refused as e:  # e.g. the Inbox is full today: the phone hears why, nothing is kept
@@ -5008,11 +5009,12 @@ SORTED_MAX = 20  # newest items looked at per sync
 SORTED_KEEP = 300  # lines remembered as sent
 
 
-def _phone_move(root: Path, msg: dict, who: str) -> str:
+def _phone_move(root: Path, msg: dict, by: str) -> str:
     """ORCH-3430: a phone's Move (body.move {item, to}) of one of its own General texts, done as that
-    phone's person like `orch chat move` (R2: a person's move). The phone gets the new line at once.
-    Returns the note."""
-    from orch import inbox_chat, inbox_sorted
+    phone's person (`by`) like `orch chat move` (R2: a person's move). The phone gets the new line at once;
+    a Move that is refused (the ticket was closed meanwhile) gets its line again with the reason, so the
+    phone stops waiting and says why (ORCH-5510). Returns the note."""
+    from orch import inbox_chat, inbox_sorted, phone_inbox
 
     mv = msg["body"].get("move")
     item = mv.get("item") if isinstance(mv, dict) else None
@@ -5027,7 +5029,11 @@ def _phone_move(root: Path, msg: dict, who: str) -> str:
     row = next((e for e in inbox_sorted.items(root) if e["id"] == item), None)
     if row is None or row.get("from") != msg["from"] or not _sorted_general(row):
         return "refused: a move only of this phone's own texts in Chat"
-    r = inbox_chat.move(root, item, to, by="human:" + (who or "phone"), held=True)  # under relay.lock
+    try:
+        r = inbox_chat.move(root, item, to, by=by, held=True)  # under relay.lock
+    except Refused as e:
+        send_sorted(root, only={item}, why="Not moved: " + phone_inbox.plain_refusal(str(e)))
+        return f"refused: {e}"
     send_sorted(root, only={item})
     return inbox_chat.text(r)
 
@@ -5038,11 +5044,12 @@ def _sorted_general(row: dict) -> bool:
     return row.get("source") == "phone" and first.get("reason") == "chat"
 
 
-def send_sorted(root: Path, only: set[str] | None = None) -> list[str]:
+def send_sorted(root: Path, only: set[str] | None = None, why: str = "") -> list[str]:
     """ORCH-3430: under each General text a phone sent, the phone shows where it went and why (relay-api.md
     "Sorted for you on the phone"): the dashboard's Chat line (inbox_chat.view) goes to that phone as one
-    quiet General note whenever it changed. Once per change (marked before it goes out). Returns the item
-    ids sent."""
+    quiet General note whenever it changed. Once per change (marked before it goes out). `why` (with
+    `only`): the reason a Move was refused; the line as it is goes out again with it, every time, and stays
+    until the line itself changes. Returns the item ids sent."""
     from orch import inbox_chat, inbox_sorted
 
     st = _v3_state(root)
@@ -5067,13 +5074,18 @@ def send_sorted(root: Path, only: set[str] | None = None) -> list[str]:
             v = inbox_chat.view(root, e, gid=gid, cache=cache, every=every)
         except (Refused, OSError, ValueError, KeyError, TypeError):
             continue
-        wire = inbox_chat.phone_sorted(
-            v, lambda t: _phone_line(root, t, inbox_chat.PHONE_LINE), sent_before=mid in sent_map
-        )
+
+        def line(t):
+            return _phone_line(root, t, inbox_chat.PHONE_LINE)
+
+        # with a reason the phone has a line from now on, so the mark is of the line a later sync would send
+        wire = inbox_chat.phone_sorted(v, line, sent_before=bool(why) or mid in sent_map)
         if wire is None:
             continue
         mark = hashlib.sha256(json.dumps(wire, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
-        if sent_map.get(mid) == mark:
+        if why:
+            wire = inbox_chat.phone_sorted({**(v or {}), "why": why}, line, sent_before=True)
+        elif sent_map.get(mid) == mark:
             continue
         st = _v3_state(root)  # fresh: another writer may have changed the state meanwhile
         sent_map = st["sorted"] if isinstance(st.get("sorted"), dict) else {}
@@ -6640,7 +6652,9 @@ def _apply_not_delivered(root: Path, m: dict) -> str:
 
     named = m.get("body", {}).get("ids")
     ids = {str(i) for i in named} if isinstance(named, list) else {str(m.get("reply_to"))}
-    lost = {x["id"]: x for x in relay_view._sent(root) if x.get("id") in ids and not x.get("update")}
+    # ORCH-5409: also the short lines: the note comes long after the message left every conversation
+    sent = relay_view._sent(root, short=True)
+    lost = {x["id"]: x for x in sent if x.get("id") in ids and not x.get("update")}
     if not lost:
         return "a note about a message this workspace did not send"
     at = tickets.now()

@@ -604,7 +604,13 @@ def parse_watch(text: str) -> dict:
         raise RuleError(
             "Write --watch as kind:name, e.g. programs:Simulator, disk:orch, folders:test-homes or computer."
         )
-    return {kind: value.strip()}
+    value = value.strip()
+    if kind == "folders":
+        from . import catalogue
+
+        if value not in catalogue.ALL:
+            raise RuleError(f"Monitor does not know the folders '{value}'. It knows: {', '.join(catalogue.ALL)}.")
+    return {kind: value}
 
 
 def parse_when(text: str) -> dict:

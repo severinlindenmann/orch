@@ -5,6 +5,8 @@
 # Without --check (as root): download the newest version, compare its SHA-256 with the published one, keep the
 # old program as <program>.previous, swap, restart the service and wait for the new version to answer on
 # /health. When it does not answer, the old program is put back and started again.
+# When the installed program is the newest one, it also says when this server's service file or this command is not the
+# release's (the update replaces the program only), with the line that takes them; it never changes them itself.
 # The same file ships in relay/deploy and publish/deploy (relay/tests/deploy/test_update.py keeps them equal).
 set -eu
 umask 022
@@ -93,6 +95,43 @@ note_state() {
 # Note the answer; only root's notes count (a user's --check just looks).
 note_or_say() {
     note_state "$1" || [ "$ROOT" = 0 ] || say "Could not note the version in $STATE; the admin page catches up at the next daily look."
+}
+
+# True when file $2 is here and is not the one whose SHA-256 the versions file names as $1. A release made before
+# the versions file named it, and a file the admin keeps somewhere else, say nothing.
+differs() {
+    want=$(field "sha256_$1" "$WORK/latest.json")
+    printf '%s\n' "$want" | LC_ALL=C grep -Eq '^[0-9a-f]{64}$' || return 1
+    [ -f "$2" ] && [ -r "$2" ] || return 1
+    [ "$(sha256sum "$2" | cut -d ' ' -f 1)" != "$want" ]
+}
+
+# Say which of the two files beside the program is not the release's, and the line that takes them. Never fails.
+say_deploy_files() {
+    unit=/etc/systemd/system/$NAME.service
+    own=/opt/orch/bin/orch-server-update
+    old=''
+    take=''
+    shared=0
+    if differs update_command "$own"; then
+        old=" $own"
+        take=" && sudo install -m 0755 deploy/orch-server-update $own"
+        shared=1
+    fi
+    if differs service_file "$unit"; then
+        old="$old $unit"
+        take="$take && sudo install -m 0644 deploy/$NAME.service $unit && sudo systemctl daemon-reload && sudo systemctl restart $NAME"
+    fi
+    [ -n "$old" ] || return 0
+    tar=$SVC-deploy-$SVC-v$LATEST.tar.gz
+    from=$SOURCE/$SVC-v$LATEST/$tar
+    say "Not the same as in the $NAME $LATEST release:$old"
+    say "Take the release's with the line below. It replaces your own changes in them: move those to a drop-in first (systemctl edit $NAME)."
+    case "$SVC" in relay) other=orch-publish ;; *) other=orch-relay ;; esac
+    if [ "$shared" = 1 ] && [ -x "/opt/orch/bin/$other" ]; then
+        say "$other on this server uses the same update command: keep the one from the release published last."
+    fi
+    say "  cd \"\$(mktemp -d)\" && curl --fail --location --proto '=https' --remote-name $from --remote-name $from.sha256 && sha256sum --check $tar.sha256 && tar -xzf $tar$take"
 }
 
 health() {
@@ -188,6 +227,7 @@ printf '%s\n' "$SHA" | LC_ALL=C grep -Eq '^[0-9a-f]{64}$' \
 if ! newer "$LATEST" "$CURRENT"; then
     note_or_say "$LATEST"
     say "$NAME $CURRENT is the newest version. Nothing to do."
+    [ "$CURRENT" != "$LATEST" ] || say_deploy_files
     exit 0
 fi
 
@@ -234,6 +274,7 @@ if timeout 120 systemctl restart "$NAME" && wait_health "ok $COMMIT"; then
     SWAPPED=0
     note_state "$LATEST" || say "Could not note the new version in $STATE; the admin page catches up at the next daily look."
     say "$NAME is now $LATEST ($COMMIT) and answers. The old program is kept as $BIN.previous."
+    say_deploy_files
     exit 0
 fi
 exit 1

@@ -115,6 +115,28 @@ def test_a_broad_change_runs_no_changed_test_file_twice_and_no_sweep_over_the_su
     assert not any("this pull request changed" in n for n in names(steps)) and "--part" in steps[-1]["cmd"]
 
 
+def test_the_sample_of_a_broad_change_leaves_out_only_the_files_that_ran_whole_before_it():
+    """ORCH-4872: a quarter of the rule tests and of the changed test files ran a second time in the sample. A file of
+    which only one test ran by name stays in the sample whole: --deselect matches by prefix and could drop another."""
+    texts = {**TEXTS, "test_no_scan.py": "", "test_walks.py": "def test_tree():\n    list(ROOT.rglob('*'))\n"}
+    files = ["workspace/tests/conftest.py", "workspace/tests/test_cli.py"]
+    group = light.group_plan(files, {}, "origin/develop", texts=texts)
+    for steps in (light.plan(files, texts, ADDONS), group):
+        at = next(i for i, s in enumerate(steps) if "--part" in s["cmd"])
+        ran = {w for s in steps[:at] for w in s["cmd"].split() if w.startswith("tests/")}
+        out = {w.removeprefix("--ignore=") for w in steps[at]["cmd"].split() if w.startswith("--ignore=")}
+        assert "tests/test_no_scan.py" in out and "tests/test_cli.py" in out
+        assert out <= ran, "left out of the sample, but not run before it"
+        assert "tests/test_walks.py::test_tree" in ran and "tests/test_walks.py" not in out
+        assert "--deselect" not in steps[at]["cmd"]
+
+
+def test_the_brand_tests_run_on_every_processor():
+    """ORCH-4872: one after another they took 2.2 to 2.8 of the light job's minutes, most of it waiting."""
+    brand = light.plan(["docs/x.md"], TEXTS, ADDONS)[0]
+    assert "--with pytest-xdist" in brand["cmd"] and brand["cmd"].endswith(" -n auto -p no:cacheprovider brand/tests")
+
+
 def test_a_changed_addon_runs_its_own_suite_only():
     steps = light.plan(["workspace-addons/sync/src/orch_sync/x.py"], TEXTS, ADDONS)
     assert names(steps)[-1] == "add-on sync"
