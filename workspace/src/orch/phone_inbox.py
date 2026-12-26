@@ -444,8 +444,9 @@ def _done(root: Path, phone: str, row: dict) -> None:
     _save(root, st)
 
 
-def act(root: Path, msg: dict, who: str) -> str:
-    """A phone's `body.inbox` (the relay checked its shape; checked again here): done as that phone's person.
+def act(root: Path, msg: dict, by: str) -> str:
+    """A phone's `body.inbox` (the relay checked its shape; checked again here): done as that phone's person
+    (`by`, from relay._phone_by).
     The phone gets a fresh view at once, its `done` naming the client_id. Returns the note."""
     body = msg.get("body") if isinstance(msg.get("body"), dict) else {}
     a = body.get("inbox") if isinstance(body.get("inbox"), dict) else {}
@@ -468,7 +469,6 @@ def act(root: Path, msg: dict, who: str) -> str:
         return f"Inbox {do}: already done"
     if do == "load" and isinstance(mine, dict) and time.time() - mine.get("sent", 0) < LOAD_FLOOR:
         return "Inbox load: sent just now"
-    by = "human:" + (line(who, 100) or "phone")
     allowed = scope(root, phone)
     if allowed is not None and items:  # another person's phone acts only on drops of their own phones
         from orch import inbox_sorted
@@ -506,7 +506,7 @@ def act(root: Path, msg: dict, who: str) -> str:
         elif do == "restore":
             inbox_drop.restore(root, items, by=by)
     except Refused as e:
-        row = {"client_id": cid, "ok": False, "words": line(_plain_refusal(str(e)), 200) or "Not done."}
+        row = {"client_id": cid, "ok": False, "words": line(plain_refusal(str(e)), 200) or "Not done."}
     if do != "load":
         _done(root, phone, row)
     with contextlib.suppress(Refused, OSError, ValueError):
@@ -514,7 +514,7 @@ def act(root: Path, msg: dict, who: str) -> str:
     return f"Inbox {do}: " + ("done" if row["ok"] else "refused: " + row.get("words", ""))
 
 
-def _plain_refusal(text: str) -> str:
+def plain_refusal(text: str) -> str:
     """A refusal for the phone in its own words: never the command the computer's words point to."""
     if "doesn't exist" in text or text.startswith("No ticket "):
         return "That ticket is not here any more."
