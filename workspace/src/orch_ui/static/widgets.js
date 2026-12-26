@@ -577,7 +577,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
  const syncLater=it=>{const days=laterDaysOf(it);laterPick.hidden=!days.length;laterBtn.hidden=!!days.length;if(!days.length){laterPick.open=false;return}
   laterMenu.replaceChildren(laterItem('Later today','later-today',()=>fly('later')),...days.map((d,i)=>laterItem(d.label,'later-day-'+i,()=>{const x=items[idx];if(x!==it)return;d.onPick(it);if(!d.keep)fly('later')})))};
  const ownRow=el('div','swipe-own');ownRow.hidden=true;
- /* the line that says what an answer does is part of the pinned bar, so the bar never hides it (ORCH-477) */
+ /* the line that says what an answer does stands at the end of the card, not in the pinned bar (ORCH-4802, placeThen) */
  const thenEl=el('p','swipe-then swipe-bar-then');thenEl.hidden=true;
  const laterRow=el('div','swipe-later-row swipe-acts-row'),answersEl=el('div','swipe-answers');answersEl.append(talkBtn,noBtn,okBtn,ownRow);laterRow.append(laterBtn,laterPick,answersEl);acts.append(laterRow);
  host.replaceChildren(top,stage,acts,live);
