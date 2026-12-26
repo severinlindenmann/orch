@@ -227,7 +227,7 @@ function ticketForm(t, {host = null} = {}) {
   let helpers = [], helperBox = null, sayWhat = () => {}, spaceBox = null, spacePick = null;
   const helperRadios = [];
   const helperChoice = () => helperRadios.find(r => r.checked)?.value || helpers[0]?.name || '';
-  let planBox = null, planLabel = null, reviewBox = null;
+  let planBox = null, planLabel = null, reviewBox = null, pinBox = null;
   const reviewDefault = !(typeof state !== 'undefined' && state && state.settings?.auto_reviewer_on === true);
   let pastedText = '', files = [], reading = Promise.resolve(), closed = false;
   let updateAttachments = () => {}, grow = () => {}, readInto = null;
@@ -434,13 +434,23 @@ function ticketForm(t, {host = null} = {}) {
     // ORCH-424: ticked unless the Auto Reviewer is on (owner: it then checks every new ticket unless they tick it).
     const reviewLabel = el('label', 'new-ticket-check');
     reviewBox = el('input'); reviewBox.type = 'checkbox'; reviewBox.name = 'human_review'; reviewBox.checked = reviewDefault;
-    reviewLabel.append(reviewBox, el('span', '', 'I review the result'), el('span', 'meta', 'Nothing is accepted without you.'));
+    const reviewHint = el('span', 'meta', '');
+    reviewLabel.append(reviewBox, el('span', '', 'I review the result'), reviewHint);
+    // ORCH-6227 (owner picked D4): Pin this ticket, and the review choice right under it. A pin never ticks it.
+    const pinLabel = el('label', 'new-ticket-check');
+    pinBox = el('input'); pinBox.type = 'checkbox'; pinBox.name = 'pinned';
+    pinLabel.append(pinBox, el('span', '', 'Pin this ticket'), el('span', 'meta', 'Follow it on Home and in Tickets › Pinned, also after it is closed.'));
+    const underPin = () => {
+      reviewLabel.className = 'new-ticket-check' + (pinBox.checked ? ' pin-under' : '');
+      reviewHint.textContent = reviewBox.checked ? 'Nothing is accepted without you.' : 'Off: orch may accept the result without you.';
+    };
+    pinBox.addEventListener('change', underPin); reviewBox.addEventListener('change', underPin); underPin();
     // With a helper the plan choice sits under Start now (moved there below); with none it stays here, kept on the
     // ticket for when it starts.
     planLabel = el('label', 'new-ticket-check new-ticket-plan');
     planBox = el('input'); planBox.type = 'checkbox'; planBox.name = 'plan_first';
     planLabel.append(planBox, el('span', '', 'Show me the plan first'), el('span', 'meta', 'When it starts, the helper waits for your OK before work begins.'));
-    more.append(el('h2', 'new-ticket-side-title', 'Optional'), reviewLabel, planLabel, dueBox);
+    more.append(el('h2', 'new-ticket-side-title', 'Optional'), pinLabel, reviewLabel, planLabel, dueBox);
     const doneLabel = el('label', '', 'Done when');
     const done = el('textarea', 'input new-ticket-text'); done.name = 'done_when'; done.id = 'field-' + serial + '-done_when';
     done.rows = 2; done.maxLength = 2000; done.placeholder = 'What should be true when it is done?';
@@ -662,7 +672,7 @@ function ticketForm(t, {host = null} = {}) {
         const previous = new Set(tickets().map(t => t.id));
         const planFirst = (startAfter || !startBtn) && !!planBox?.checked;
         const epic = epicMade = steps.some(step => ticketStepArgs(step.input.value, step.files, 'x'));
-        const args = {...base, ...(keepName ? {keep_key:keepName} : {}), ...(planFirst ? {plan_first:true} : {}), ...(epic ? {epic:true} : {}), ...(reviewBox && reviewBox.checked !== reviewDefault ? {human_review:reviewBox.checked} : {}), ...(sw && !sw.now ? {start_when:{ref:sw.ref, on:sw.on}} : {}), ...Object.fromEntries(['owner', 'due', 'done_when'].filter(k => values[k]).map(k => [k, values[k]])), ...(spacePick?.value ? {space:spacePick.value} : {})};
+        const args = {...base, ...(keepName ? {keep_key:keepName} : {}), ...(planFirst ? {plan_first:true} : {}), ...(epic ? {epic:true} : {}), ...(pinBox?.checked ? {pinned:true} : {}), ...(reviewBox && reviewBox.checked !== reviewDefault ? {human_review:reviewBox.checked} : {}), ...(sw && !sw.now ? {start_when:{ref:sw.ref, on:sw.on}} : {}), ...Object.fromEntries(['owner', 'due', 'done_when'].filter(k => values[k]).map(k => [k, values[k]])), ...(spacePick?.value ? {space:spacePick.value} : {})};
         // ORCH-185: the epic and its tickets go in ONE request (all checked before anything is made) when they fit; a
         // bigger set (many pictures) still goes one ticket at a time, as before.
         const filled = epic ? steps.filter(step => ticketStepArgs(step.input.value, step.files, 'x')) : [];

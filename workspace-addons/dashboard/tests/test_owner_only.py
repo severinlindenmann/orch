@@ -79,7 +79,7 @@ def test_the_rule_covers_what_the_owner_named():
     assert named <= set(OWNERS)
     # nothing in the list that does not exist (a typo would silently be the owner's)
     assert actions.EVERYONE_OPS <= set(actions.OPS) | {
-        *("inbox.drop", "session.pin", "session.name", "person.set", "person.add"),
+        *("inbox.drop", "ticket.seen", "session.pin", "session.name", "person.set", "person.add"),
     }
 
 

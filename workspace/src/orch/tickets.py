@@ -1630,6 +1630,7 @@ def create(
     waiting_on: dict | None = None,
     ready: bool = False,
     space: str | None = None,
+    pinned: bool = False,
 ) -> dict:
     """`space` (ORCH-4222): the space it goes in (an id or a name); a sub-ticket is always in its parent's
     space, so it inherits that one and a different one is refused.
@@ -1639,6 +1640,7 @@ def create(
     in Backlog where Prepare would start on it.
     `human_review`: the Human review needed switch (ORCH-424); None = the workspace default (on, or off
     while the Auto Reviewer is on: config.auto_reviewer_on).
+    `pinned` (ORCH-6227): the person follows this ticket (see `pinned` below); it changes nothing else.
     `title_auto`: the title is only a placeholder (first words of what a person wrote); the agent
     writes the real one (`orch ticket title`). The flag clears when anyone sets the title.
     tid lets callers persist a reserved id before this write."""
@@ -1710,6 +1712,9 @@ def create(
         ticket["human_review"] = False
         history.created("review_off", ticket)  # ORCH-5835: said on this computer
         add_history(ticket, by, HUMAN_REVIEW_OFF, at=t)
+    if pinned:
+        ticket["pinned"] = True
+        add_history(ticket, by, PINNED_ON, at=t)
     for k, v in fields.items():  # owner, due, note, done_when: part of the one "Created" line
         _set_field(ticket, k, v)
     if ticket.get("note"):  # #1812: the first note stays as it was asked; the note itself is editable
@@ -3008,6 +3013,7 @@ PROTECTED_FIELDS = (
     "epic",
     "release",
     "human_review",
+    "pinned",
     "description",
     "description_by",
     "model",
@@ -3403,6 +3409,34 @@ def set_kept_open(root: Path, tid: str, on: bool, by: str, if_revision: int | No
         else:
             ticket.pop("kept_open", None)
         add_history(ticket, by, KEPT_OPEN_ON if on else KEPT_OPEN_OFF)
+
+    return apply_op(root, tid, op, if_revision=if_revision, by=by)[0]
+
+
+PINNED_ON = "Pinned"
+PINNED_OFF = "Unpinned"
+
+
+def pinned(ticket: dict) -> bool:
+    """ORCH-6227: a ticket the person follows. It is listed with the pinned ones until it is unpinned, also
+    after it is closed. A pin never changes how the ticket runs or who accepts its result. No field = off."""
+    return ticket.get("pinned") is True
+
+
+def set_pinned(root: Path, tid: str, on: bool, by: str, if_revision: int | None = None) -> dict:
+    """ORCH-6227: pin a ticket or unpin it, whatever its status. Off is stored as no field."""
+    me = load(root, tid)
+    if pinned(me) == on and (if_revision is None or me.get("revision") == if_revision):
+        return me  # nothing changes: no write, no history line (a stale revision is still refused below)
+
+    def op(ticket):
+        if pinned(ticket) == on:
+            return
+        if on:
+            ticket["pinned"] = True
+        else:
+            ticket.pop("pinned", None)
+        add_history(ticket, by, PINNED_ON if on else PINNED_OFF)
 
     return apply_op(root, tid, op, if_revision=if_revision, by=by)[0]
 

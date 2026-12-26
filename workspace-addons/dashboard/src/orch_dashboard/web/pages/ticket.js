@@ -2746,6 +2746,7 @@ function ticketProperties(t, parent) {
       show('partOf', !!parent) ? field('Part of', snapshot ? h('a', {href:href(parent.id)}, partName(parent)) : partOfField(t, parent), 'part-of') : null,
       show('release', !!t.release) ? field('Release', releaseField(t), 'release', '') : null,
       field('I review the result', humanReviewField(t), 'human-review', ''),
+      t.human_review === false && !done && t.status !== 'dropped' ? h('div', {className:'rail-hint', 'data-key':'prop-human-review-hint-' + t.id}, h('dt', {className:'sr-only'}, 'I review the result is off'), h('dd', {className:'meta'}, 'Off: orch may accept the result without you.')) : null,
       show('owner', hasValue(t, 'owner')) ? field('Owner', inlineField(t, 'owner'), 'owner') : null,
       show('due', hasValue(t, 'due')) ? field('Due', inlineField(t, 'due'), 'due') : null,
       show('done_when', hasValue(t, 'done_when')) ? field('Done when', inlineField(t, 'done_when'), 'done-when') : null,
@@ -3098,7 +3099,8 @@ function ticketBar(t, run, main, menu, filled) {
     first = ticketButton([iconEl('target'), 'Open in ' + liveLayerName()], (filled || yourTurn || ticketNoHelperTool() ? 'outline' : 'primary') + ' sm', () => window.LiveLayer.open(t.id, true), {'data-key':'ticket-open-layer'});
   }
   const chat = typeof ticketChatButton === 'function' ? ticketChatButton(t) : null;
-  const cells = [first, ...main, chat, menu].filter(Boolean);
+  const pin = typeof pinnedButton === 'function' ? pinnedButton(t) : null;  // ORCH-6227
+  const cells = [first, ...main, chat, pin, menu].filter(Boolean);
   return cells.length ? h('div', {className:'btn-bar ticket-bar', role:'group', 'aria-label':'Ticket actions', 'data-key':'ticket-actions'}, cells) : null;
 }
 // ORCH-4281 (owner picked draft A, 16 Dec): the drop place. A slim box under the ticket's buttons, on every tab and in
@@ -3446,6 +3448,7 @@ function detail(t) {
     t = ticketLastWhole.get(t.id);
   } else if (!t.slim && !snapshot) ticketLastWhole.set(t.id, t);
   ticketLookups.delete(t.id);
+  if (typeof pinnedOpened === 'function' && t.pinned === true) setTimeout(() => pinnedOpened(t), 0);  // ORCH-6227: looked at now
   const openQuestions = questions(t), selected = ticketSelectedTab(t);
   const run = state.runs?.[t.id], sessions = array(t.sessions);
   const parent = window.DashHelpers.parentOf(tickets(), t), children = window.DashHelpers.childrenOf(tickets(), t);

@@ -427,6 +427,8 @@ def _show(t: dict, root: Path, fresh: frozenset = frozenset()) -> str:
         extra.append(f"Priority: {tickets.priority(t)}")  # ORCH-813
     if tickets.kept_open(t):
         extra.append("Kept open")  # ORCH-2581
+    if tickets.pinned(t):
+        extra.append("Pinned")  # ORCH-6227
     if t.get("due"):
         extra.append(tickets.due_label(t["due"], t["status"]) or f"Due: {t['due']}")
     from orch import modelpick
@@ -984,6 +986,9 @@ def _ticket_parsers(sub, common):
         help="I review the result (default yes; no while the Auto Reviewer is on); only a person says no",
     )
     x.add_argument(
+        "--pin", action="store_true", help="pin it: the person follows it, also after it is closed"
+    )
+    x.add_argument(
         "--bind",
         action="store_true",
         help="inside an empty helper: bind this session to the new ticket (it works on it from here)",
@@ -1005,6 +1010,7 @@ def _ticket_parsers(sub, common):
         help="only tickets with this status (Working = active, Backlog = open)",
     )
     x.add_argument("--all", action="store_true", help="include done and dropped tickets")
+    x.add_argument("--pinned", action="store_true", help="only the pinned tickets, also the closed ones")
     x.add_argument(
         "--ext",
         metavar="ADDON",
@@ -1087,6 +1093,11 @@ def _ticket_parsers(sub, common):
         "--keep-open",
         choices=("yes", "no"),
         help="yes: it stays open for good and shows under Ongoing on the Tickets page; no takes the mark off",
+    )
+    x.add_argument(
+        "--pin",
+        choices=("yes", "no"),
+        help="yes pins it: the person follows it, also after it is closed; no unpins it",
     )
     x.add_argument("--if-revision", type=int, metavar="N", help="refused when the ticket changed meanwhile")
     x = t.add_parser("order", parents=[common], help="the order of the tickets in one board lane")
@@ -2030,6 +2041,7 @@ def run(args: argparse.Namespace) -> None:
             human_review=None if args.human_review is None else args.human_review == "yes",
             waiting_on=start_when,
             space=args.space,
+            pinned=args.pin,
         )
         if kept is not None:
             keepkey.store(root, args.keep_key, kept, t, by())
@@ -2080,22 +2092,25 @@ def run(args: argparse.Namespace) -> None:
         from orch import reads, ticketindex, ticketsearch
 
         search = ticketsearch.needle(args.search)
+        every = args.all or args.pinned  # ORCH-6227: a pinned ticket stays listed after it is closed
         picked = bool(search or args.waiting or args.blocked)
         if args.ext:  # an add-on's own tickets, read once (ORCH-603)
-            ts, everything = reads.ticket_rows(root, args.status, args.all, args.ext), []
+            ts, everything = reads.ticket_rows(root, args.status, every, args.ext), []
         elif args.json or search:  # the dashboard reads these rows in-process; a search needs the full texts
-            ts = reads.ticket_rows(root, args.status, args.all)
+            ts = reads.ticket_rows(root, args.status, every)
             everything = ticketindex.rows(root)
         else:  # the text list needs only the index rows (ORCH-521), and the broken files from the same look
             with ticketindex.reuse():
-                ts, everything = reads.index_list(root, args.status, args.all)
+                ts, everything = reads.index_list(root, args.status, every)
                 args._broken_tickets = ticketindex.broken(root)
+        if args.pinned:
+            ts = [t for t in ts if tickets.pinned(t)]
         if picked:  # the dashboard's own search and waiting split (R4.3)
             ts = ticketsearch.pick(ts, search, only_blocked=args.blocked, only_waiting=args.waiting)
         ids = {x["id"] for x in everything}
         hidden = (
             0
-            if args.status or args.all or args.ext or picked
+            if args.status or every or args.ext or picked
             else sum(1 for t in everything if t["status"] in ("done", "dropped"))
         )
         txt = "\n".join(
@@ -2106,6 +2121,8 @@ def run(args: argparse.Namespace) -> None:
             "No orch workspace here yet."
             if _needs_setup(root)
             # an empty pick is not "no open tickets": the open ones are just not in it
+            else "No pinned tickets."
+            if args.pinned
             else f"No tickets in {tickets.STATUS_WORDS[args.status]}."
             if args.status
             else "No tickets yet."
@@ -2215,10 +2232,11 @@ def run(args: argparse.Namespace) -> None:
             and args.human_review is None
             and args.priority is None
             and args.keep_open is None
+            and args.pin is None
         ):
             raise Refused(
                 "Say what to change: --title, --owner, --due, --note, --done-when, --parent, --release, "
-                "--human-review, --priority or --keep-open."
+                "--human-review, --priority, --keep-open or --pin."
             )
         if args.human_review == "no":
             _person_only_review_off(args)
@@ -2240,6 +2258,10 @@ def run(args: argparse.Namespace) -> None:
                 args.if_revision = t.get("revision")  # our own write: the other changes follow it
         if args.keep_open is not None:  # ORCH-2581
             t = tickets.set_kept_open(root, args.id, args.keep_open == "yes", by(), args.if_revision)
+            if args.if_revision is not None and t.get("revision") != args.if_revision:
+                args.if_revision = t.get("revision")  # our own write: the other changes follow it
+        if args.pin is not None:  # ORCH-6227
+            t = tickets.set_pinned(root, args.id, args.pin == "yes", by(), args.if_revision)
             if args.if_revision is not None and t.get("revision") != args.if_revision:
                 args.if_revision = t.get("revision")  # our own write: the other changes follow it
         if args.title is not None or fields:
