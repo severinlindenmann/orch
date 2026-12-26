@@ -400,7 +400,7 @@ async fn store_down_keeps_files_local_and_answers_temporarily_unavailable() {
     let r = call(&t.public, "GET", &format!("/f/{moved}/blob"), &[], vec![]).await;
     assert_eq!(r.status, 503);
     assert_eq!(r.headers["retry-after"], "60");
-    assert_eq!(r.json()["error"]["code"], "temporarily_unavailable");
+    assert_eq!(r.json()["error"], "temporarily_unavailable");
     // back on: after the short pause the file is served and the waiting one moves
     f.lock().unwrap().down = false;
     t.st.s3.as_ref().unwrap().reset_down();
@@ -527,6 +527,27 @@ async fn static_app_files_move_and_are_served_under_the_same_address() {
     assert!(loc.starts_with("https://files.test/bkt/"), "{loc}");
     assert!(loc.contains("X-Amz-Expires=60") && loc.contains("X-Amz-Credential=testkey"));
     assert_eq!(r.headers["cache-control"], "no-store");
+    let r = call(
+        &t.public,
+        "GET",
+        "/a/site/pic.png",
+        &[("sec-fetch-mode", "no-cors")],
+        vec![],
+    )
+    .await;
+    assert_eq!(r.status, 302, "a plain <img> load still goes to the store");
+    // ORCH-5481: what the page's script reads (fetch, a crossorigin picture, Web Audio) needs the allow
+    // header, which the store does not send: it streams through publish, as before the file moved
+    for h in [
+        &[("origin", "null"), ("sec-fetch-mode", "cors")][..],
+        &[("origin", "null")][..], // a browser without Sec-Fetch-Mode
+    ] {
+        let r = call(&t.public, "GET", "/a/site/pic.png", h, vec![]).await;
+        assert_eq!(r.status, 200, "{h:?}");
+        assert_eq!(r.body, big.as_bytes());
+        assert_eq!(r.headers["access-control-allow-origin"], "null");
+        assert_eq!(r.headers["content-type"], "image/png");
+    }
     // the page and small files stay where they were
     assert!(call(&t.public, "GET", "/a/site/", &[], vec![])
         .await

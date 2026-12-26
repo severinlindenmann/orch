@@ -2,7 +2,7 @@
   // /v1/feed, then the live stream /v1/feed/live (resumed with Last-Event-ID). Request and command cards, every
   // state of them as the relay keeps it, read marks. Nothing lives only in this tab: a card's label comes from the
   // state items in the feed. It runs next to the old /v1/phone/* view until the cut-over (ORCH-2836).
-  const F = { epoch: 0, rows: [], ids: new Set(), cursor: null, states: new Map(), marks: new Map(), tview: new Map(), conn: 'off', retryAt: 0, tries: 0, ctl: null, timer: null, dog: null, gen: 0, busy: {}, pend: {}, sentMark: {}, marking: {}, moreOpen: null };
+  const F = { epoch: 0, rows: [], ids: new Set(), cursor: null, states: new Map(), marks: new Map(), tview: new Map(), conn: 'off', retryAt: 0, tries: 0, ctl: null, timer: null, dog: null, gen: 0, busy: {}, pend: {}, sentMark: {}, marking: {}, moreOpen: null, reach: null, widening: false };
   const RANK = { open: 0, read: 1, answered: 2, allowed: 2, refused: 2, expired: 2, taken_back: 2, started: 3, finished: 4, failed: 4 };
   const SETTLED = new Set(['answered', 'allowed', 'refused', 'expired', 'taken_back']);
   const isWs = (a) => /^ws_/.test(a || ''), isDev = (a) => /^ph_/.test(a || '');
@@ -11,10 +11,11 @@
   // a ticket another workspace owns (a command's sender's own ticket) never shows under this item's workspace
   const tidOf = (m) => (m.ticket && m.ticket.id && (!m.ticket.owner || m.ticket.owner === wsOfItem(m)) ? m.ticket.id : null);
 
-  function feedTake(it) {
+  // `again`: an item of a second read from the start (feedWiden), which does not move the kept place back
+  function feedTake(it, again) {
     const m = it && it.message;
     if (!m || typeof m !== 'object' || m.schema !== 'orch.msg/2' || typeof m.id !== 'string') return;
-    if (it.cursor) F.cursor = it.cursor;
+    if (it.cursor && !again) F.cursor = it.cursor;
     if (F.ids.has(m.id)) return;
     F.ids.add(m.id);
     m.workspace_name = it.workspace_name;
@@ -35,8 +36,12 @@
       return;
     }
     if (m.kind === 'state' && m.subtype === 'ticket' && tidOf(m) && s.ticket_view) {
-      const k = wsOfItem(m) + '/' + tidOf(m), old = F.tview.get(k);
-      if (!old || (s.rev || 0) >= old.rev) F.tview.set(k, { rev: s.rev || 0, view: { ...(s.light && old ? old.view : {}), ...s.ticket_view }, at: s.at });
+      // the newest full page and the newest light one, in any order of arrival (ORCH-5602)
+      const k = wsOfItem(m) + '/' + tidOf(m), t = F.tview.get(k) || {}, slot = s.ticket_view.light === true ? 'light' : 'full', rev = s.rev || 0;
+      if (t[slot] && rev < t[slot].rev) return;
+      t[slot] = { rev, view: s.ticket_view };
+      t.view = t.full ? (t.light && t.light.rev > t.full.rev ? R.ticketView(t.full.view, t.light.view) : t.full.view) : t.light.view;
+      F.tview.set(k, t);
       return;
     }
     if (m.kind === 'state') return; // grants are the workspace's; not shown here
@@ -45,17 +50,22 @@
 
   // §12.4: events in rev order, the owner's after the relay's at the same rev. The relay only moves a value forward
   // and never over a settled one; the owner moves forward, confirms or overrides a settled value, never back.
+  // `ignored` = events that changed nothing; `gap` = a rev is missing (as on the phone: the owner's next state fills it).
   function itemState(id) {
     const evs = (F.states.get(id) || []).slice().sort((a, b) => (a.state.rev || 0) - (b.state.rev || 0) || (a.relay ? 0 : 1) - (b.relay ? 0 : 1));
-    let cur = { value: 'open', rev: 0, relay: false };
+    const revs = [...new Set(evs.map((m) => m.state.rev || 0))].filter((n) => n > 0);
+    const gap = revs.length > 0 && revs[revs.length - 1] - revs[0] + 1 !== revs.length;
+    let cur = { value: 'open', rev: 0, relay: false }, ignored = 0;
     for (const m of evs) {
       const s = m.state, v = s.value;
       if (!(v in RANK)) continue;
-      if (m.relay) { if (RANK[cur.value] >= 2 || RANK[v] <= RANK[cur.value]) continue; }
-      else if (RANK[v] < RANK[cur.value] || (RANK[v] === RANK[cur.value] && !SETTLED.has(v) && v !== cur.value)) continue;
-      cur = { value: v, rev: s.rev || cur.rev, where: s.where, by: s.by, at: s.at, reason: s.reason, relay: !!m.relay };
+      if (m.relay) { if (RANK[cur.value] >= 2 || RANK[v] <= RANK[cur.value]) { ignored += 1; continue; } }
+      else if (RANK[v] < RANK[cur.value] || (RANK[v] === RANK[cur.value] && !SETTLED.has(v) && v !== cur.value)) { ignored += 1; continue; }
+      // orch confirms an answer as "orch": who gave it stays the person the relay named
+      const by = s.by === 'orch' && cur.by && v === cur.value && s.where === cur.where ? cur.by : s.by;
+      cur = { value: v, rev: s.rev || cur.rev, where: s.where, by, at: s.at, reason: s.reason, relay: !!m.relay };
     }
-    return cur;
+    return { ...cur, ignored, gap };
   }
   const PLACE = { workspace: 'in the workspace', phone: 'on the phone', browser: 'in the browser', other_workspace: 'in another workspace', orch: 'by orch' };
   function stateLabel(st) {
@@ -76,7 +86,8 @@
   // §12.6 view rule: "read" for the person = the highest mark of any of the person's devices and dashboard.
   function personMark(chat) { let n = 0; for (const x of (F.marks.get(chat) || new Map()).values()) n = Math.max(n, x.upto); return n; }
   // While the feed is still read from the start the read marks are not all in yet: no count until they are.
-  const unreadOf = (ws, tid) => F.filling && !F.kept ? 0 : v2Of(ws, tid).filter((m) => !isDev(m.from) && Number.isInteger(m.seq) && m.chat && m.seq > personMark(m.chat)).length;
+  // The same for a workspace that came later, until its items are read (feedWiden).
+  const unreadOf = (ws, tid) => (F.filling && !F.kept) || (F.reach && !F.reach.has(ws)) ? 0 : Math.max((newsOf(ws, tid) || {}).unseen || 0, v2Of(ws, tid).filter((m) => !isDev(m.from) && Number.isInteger(m.seq) && m.chat && m.seq > personMark(m.chat)).length);
   // Tickets that so far reach this browser only as orch.msg/2 items join the list next to the old ones.
   function mergeV2Tickets() {
     for (const m of F.rows) {
@@ -123,10 +134,34 @@
     })().finally(() => { if (F.catching === p) F.catching = null; }));
     return p;
   }
+  // F.reach = the workspaces whose items this browser has read from the start (ORCH-5602). One that came later (a new
+  // right, or its web app was switched on) has items older than the kept place: the feed is read once more from the
+  // start, items already here are skipped. Called after each load of the list; a read that failed runs again then.
+  async function feedWiden() {
+    const now = D.ws.map((w) => w.id);
+    if (!F.reach || now.every((id) => F.reach.has(id))) {
+      if (!F.reach || F.reach.size !== now.length) { F.reach = new Set(now); feedSaveSoon(); }
+      return;
+    }
+    if (F.widening) return;
+    const epoch = F.epoch;
+    F.widening = true;
+    try {
+      for (let after = ''; ;) {
+        const r = await api('GET', '/v1/feed?limit=200' + (after ? '&after=' + encodeURIComponent(after) : ''));
+        if (epoch !== F.epoch) return; // signed out or started again meanwhile
+        for (const it of r.items || []) feedTake(it, true);
+        redraw();
+        if (!r.more || !r.next || r.next === after) break;
+        after = r.next;
+      }
+      F.reach = new Set(now); feedSaveSoon(); redraw();
+    } catch (e) { if (e instanceof Cut && epoch === F.epoch) cut(); } finally { if (epoch === F.epoch) F.widening = false; }
+  }
   // ---- the feed kept in this browser (ORCH-3341) ----
   // What this browser read of its feed, and where it stopped, waits in IndexedDB under the device id: the next open
   // draws it at once and asks the relay only for what came after. Signing out (or a cut) deletes it.
-  const FEEDDB = 'orch.relay.feed', FEED_V = 1;
+  const FEEDDB = 'orch.relay.feed', FEED_V = 2; // 2 (ORCH-5602): with `reach`; an older copy is read again once
   const feedDb = (mode, fn) => dbStore(FEEDDB, mode, fn);
   async function feedLoad(id) {
     try {
@@ -135,18 +170,18 @@
     } catch (_) { return null; }
   }
   // kept = the whole feed was read once; a place saved halfway through still shows the loading state
-  function feedRestore(s) { Object.assign(F, { rows: s.rows, ids: s.ids, cursor: s.cursor, states: s.states, marks: s.marks, tview: s.tview, kept: s.done === true }); }
+  function feedRestore(s) { Object.assign(F, { rows: s.rows, ids: s.ids, cursor: s.cursor, states: s.states, marks: s.marks, tview: s.tview, kept: s.done === true, reach: s.reach || new Set() }); }
   function feedSave() {
     clearTimeout(F.saveT); F.saveT = null;
     if (!DEV || !F.cursor) return;
     if (DEV.web) { if (SHARED) return; } else { const kept = loadDev(); if (!kept || kept.id !== DEV.id) return; } // signed out in another tab: write nothing back
-    const id = DEV.id, snap = { v: FEED_V, done: !F.filling || F.kept, cursor: F.cursor, rows: F.rows, ids: F.ids, states: F.states, marks: F.marks, tview: F.tview };
+    const id = DEV.id, snap = { v: FEED_V, done: !F.filling || F.kept, cursor: F.cursor, rows: F.rows, ids: F.ids, states: F.states, marks: F.marks, tview: F.tview, reach: F.reach };
     feedDb('readwrite', (st) => st.put(snap, id)).catch(() => { /* private window or full: read again next time */ });
   }
   function feedSaveSoon() { if (!F.saveT) F.saveT = setTimeout(feedSave, 3000); }
   const feedForget = () => feedDb('readwrite', (st) => { st.clear(); }).catch(() => {});
   function feedStop() { F.gen += 1; if (F.ctl) F.ctl.abort(); F.ctl = null; clearTimeout(F.timer); clearTimeout(F.dog); F.conn = 'off'; }
-  function feedReset() { feedStop(); clearTimeout(F.saveT); Object.assign(F, { rows: [], ids: new Set(), cursor: null, states: new Map(), marks: new Map(), tview: new Map(), tries: 0, busy: {}, pend: {}, sentMark: {}, marking: {}, filling: false, kept: false, catching: null, saveT: null, epoch: F.epoch + 1 }); }
+  function feedReset() { feedStop(); clearTimeout(F.saveT); Object.assign(F, { rows: [], ids: new Set(), cursor: null, states: new Map(), marks: new Map(), tview: new Map(), tries: 0, busy: {}, pend: {}, sentMark: {}, marking: {}, filling: false, kept: false, reach: null, widening: false, catching: null, saveT: null, epoch: F.epoch + 1 }); }
   // Read the rest of the feed behind the drawn list, then go live. A kept place the relay no longer knows starts
   // over from the beginning.
   async function feedFill(dev) {
@@ -257,8 +292,44 @@
       return v2msg(wsOfItem(m), m.chat, 'message', 'decision', { reply_to: m.id, summary: words, decision: d });
     });
   }
+  // ---- news of a ticket (ORCH-5921, relay-api.md What rings): a ticket the person wrote in or started rings until it
+  // is done and seen, or 7 days after their last line. The relay keeps the list, this page shows and ends it. ----
+  const newsOf = (ws, tid) => (tid && V.settings && Array.isArray(V.settings.ticket_news) ? V.settings.ticket_news.find((n) => n.workspace === ws && n.ticket === tid) : null) || null;
+  // the row under the ticket's title: only while the news are on; after the tap it stays until the ticket is left
+  function newsRow(t) {
+    const on = !!newsOf(t.ws, t.ticket);
+    if (!on && V.newsOff !== t.id) return '';
+    return `<div class="x-team" data-news><span class="x-team-ic" aria-hidden="true">${ic('bell', 16)}</span><span class="grow meta" id="news-line">${on ? 'Until it is done and you have seen it, or 7 days after your last line.' : 'This ticket no longer rings. Questions and results to check still do.'}</span><button type="button" class="btn outline sm" data-news-set="${on ? 'off' : 'on'}" aria-describedby="news-line">${on ? 'News on' : 'News off'}</button></div>`;
+  }
+  async function newsPatch(t, body) {
+    const r = await api('PATCH', '/v1/phone/tickets/' + encodeURIComponent(t.ws) + '/' + encodeURIComponent(t.ticket), body);
+    if (V.settings) V.settings.ticket_news = r.ticket_news;
+  }
+  async function newsSet(on) {
+    const t = tById(V.id); if (!t || V.newsBusy) return;
+    V.newsBusy = true;
+    try { await newsPatch(t, { news: on }); V.newsOff = on ? null : t.id; } catch (x) { if (x instanceof Cut) return cut(); toast('News of this ticket did not change. Try again.', true); } finally { V.newsBusy = false; }
+    render();
+  }
+  // the open ticket is on screen: read here is read on every device of the person; without a connection the next draw tells it
+  function newsSeen() {
+    if (document.hidden || document.body.dataset.state !== 'app' || V.kind !== 'ticket' || V.newsBusy) return;
+    if (matchMedia('(max-width:720px)').matches && document.body.dataset.pane !== 'thread') return;
+    const t = tById(V.id), n = t && newsOf(t.ws, t.ticket); if (!n || !n.unseen) return;
+    V.newsBusy = true;
+    newsPatch(t, { seen: true }).then(() => { V.newsBusy = false; redraw(); }, (x) => { V.newsBusy = false; if (x instanceof Cut) cut(); });
+  }
+  // the list again with every read of the page: an own line turned a ticket on, or it got something new
+  async function newsLoad() {
+    if (!V.settings || !Array.isArray(V.settings.ticket_news) || V.newsBusy) return;
+    let s; try { s = await api('GET', '/v1/phone/settings'); } catch (x) { if (x instanceof Cut) cut(); return; }
+    if (V.newsBusy || !V.settings || !Array.isArray(s.ticket_news) || JSON.stringify(s.ticket_news) === JSON.stringify(V.settings.ticket_news)) return;
+    V.settings.ticket_news = s.ticket_news; redraw();
+  }
+
   // This browser's own read mark (§12.6): sent when an open conversation shows a line no device of this person and
-  // no dashboard has read yet. Once per chat and line; a refusal is not retried until a newer line comes.
+  // no dashboard has read yet. Once per chat and line; a refusal is not retried until a newer line comes, a send that
+  // did not get through (no connection, the relay busy) goes out again with the next draw.
   function sendReadMarks() {
     if (F.filling || !DKEY || document.hidden || document.body.dataset.state !== 'app') return;
     if (matchMedia('(max-width:720px)').matches && document.body.dataset.pane !== 'thread') return;
@@ -270,7 +341,7 @@
       F.marking[chat] = true; F.sentMark[chat] = upto;
       const msg = v2msg(ws, chat, 'state', 'read', { state: { reader: 'human:' + DEV.id, read_up_to: upto, at: nowZ() } });
       signedBody(msg).then((b) => api('POST', '/v1/feed/messages', b)).then(() => { feedTake({ message: { ...msg, via: { by: 'browser' } } }); redraw(); })
-        .catch((x) => { if (x instanceof Cut) cut(); }).finally(() => { delete F.marking[chat]; });
+        .catch((x) => { if (x instanceof Cut) return cut(); if ((!x.status || x.status >= 500 || x.status === 429) && F.sentMark[chat] === upto) delete F.sentMark[chat]; }).finally(() => { delete F.marking[chat]; });
     }
   }
 

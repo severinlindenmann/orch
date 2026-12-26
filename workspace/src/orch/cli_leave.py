@@ -119,6 +119,16 @@ def _launcher_row() -> dict:
     )
 
 
+def settings_checks(root: Path) -> list[dict]:
+    """One problem row when .orch/config.toml cannot be read, else one per value orch does not use."""
+    from orch import settingsfile
+
+    bad = settingsfile.problem(root)
+    if bad:
+        return [_row("settings file", False, bad["text"], bad["fix"])]
+    return [_row(f"setting {v['key']}", False, v["text"], v["fix"]) for v in settingsfile.ignored(root)]
+
+
 def install_checks(root: Path) -> list[dict]:
     rows = [_launcher_row()]
     if (root / ".git").exists():
@@ -160,7 +170,11 @@ def install_checks(root: Path) -> list[dict]:
             "Run: orch init",
         )
     )
-    agents = skills.detected_agents(root)
+    rows += settings_checks(root)
+    try:
+        agents = skills.detected_agents(root)
+    except (Refused, OSError):  # the settings file cannot be read (its own row): the other checks still run
+        agents = skills.detected_agents(None)
     if linked:  # ORCH-3309: every skill that is on reaches every agent kind, the workspace's own too
         try:
             missing = skills.missing_links(root, agents)
@@ -383,9 +397,15 @@ def background_checks(root: Path) -> list[dict]:
 
 def login_checks(root: Path) -> list[dict]:
     """ORCH-3403: a helper login (or another check of `orch logins`) that stopped working, from the same saved
-    result dashboard Home shows. Doctor runs no tool here; `orch logins` checks again."""
+    result dashboard Home shows. Only the chosen helper's login is asked again, when it is saved as signed out
+    or was never asked: doctor says "sign in, then run orch doctor again", so the second run must see it."""
     from orch import health, phone_alerts
 
+    try:
+        if chosen := adapters.chosen(root):
+            health.ask_again(root, chosen)
+    except Exception:  # noqa: BLE001  no usable helper chosen: the saved result is all there is
+        pass
     try:
         items = phone_alerts.known(root, (health.last(root) or {}).get("items") or [])
     except Exception:  # noqa: BLE001  no guarded home or no saved result: nothing to say
@@ -412,6 +432,16 @@ def login_checks(root: Path) -> list[dict]:
     return rows
 
 
+def _page_on(root: Path) -> bool:
+    """The page people sign in to is turned on in this workspace (as nextstep and orch login ask)."""
+    from orch import pagelaunch
+
+    try:
+        return pagelaunch.LAUNCH_SERVERS[0] in addons.active(root)
+    except (Refused, OSError, ValueError):
+        return False
+
+
 def _login_fix(root: Path, it: dict) -> str:
     """The one next step for a failing login: the check's own words, its sign-in command, the tool's own
     sign-in (renew.spec), else check again."""
@@ -422,6 +452,8 @@ def _login_fix(root: Path, it: dict) -> str:
     if health.sign_in_ok(it.get("sign_in")):
         return f"Open a terminal and run: {it['sign_in']}"
     sp = renew.spec(root, it["name"]) if it.get("helper") else None
+    if sp and not _page_on(root):  # ORCH-5353: no dashboard here, so no button to press: the terminal only
+        return f"Open a terminal and run: {shlex.join(sp['argv'])}"
     if sp:
         button = "Sign in" if health.never_signed_in(it) else "Renew"  # the button's own words (renew.js)
         return f"Press {button} on dashboard Home, or open a terminal and run: {shlex.join(sp['argv'])}"
@@ -576,7 +608,10 @@ def doctor(root: Path) -> dict:
         from orch import init as init_mod
 
         # what orch init no longer prints (ORCH-4900); its label column becomes "Label: fact"
-        rows += [_row("setup", True, re.sub(r" {2,}", ": ", f)) for f in init_mod.setup_facts(root)]
+        try:
+            rows += [_row("setup", True, re.sub(r" {2,}", ": ", f)) for f in init_mod.setup_facts(root)]
+        except (Refused, OSError):
+            pass  # they come from the settings file, which has its own problem row (ORCH-5110)
         rows.append(_row("background work", True, procs.power_words(root)))  # ORCH-2407: the limits, in words
     mac = folder_row(root)  # report r-1119-1255-ws-6: launchd jobs die in Documents
     if mac:
@@ -644,8 +679,10 @@ def _home_keys(root: Path) -> list[str]:
     except Refused:
         return []
     done = []
+    from orch.workspace_move import FOLDER_KEYED
+
     key = config._perm_key(root)
-    for fn in ("permissions.json", "copies.json"):
+    for fn in FOLDER_KEYED:
         if adapters._drop_json_key(home / fn, [], key):
             done.append(fn)
     ports = home / "ports.json"
@@ -876,14 +913,16 @@ def _uninstall_text(root: Path, res: dict) -> str:
     return "\n".join(out)
 
 
-def _pass_text(res: dict) -> str:
+def _pass_text(res: dict, dry_run: bool = False) -> str:
     out = [*res["cleaned"]]
     for o in res["opened"]:
         out.append(f"opened {o['ticket']}: {o['title']}" if o["ticket"] else f"would open: {o['title']}")
     if res["hold"]:
         out.append(f"automatic helper starts {res['hold']} (disk {res['disk_free_gb']} GB free)")
+    count = f"{len(res['opened'])} ticket(s)"
+    tickets_part = f"{count} would open" if dry_run else f"{count} opened"
     out.append(
-        f"{len(res['problems'])} problem(s), {len(res['opened'])} ticket(s) opened, "
+        f"{len(res['problems'])} problem(s), {tickets_part}, "
         f"{len(res['kept'])} already open; disk {res['disk_free_gb']} GB free"
     )
     return "\n".join(out)
@@ -898,7 +937,7 @@ def _doctor_sub(args, root: Path) -> None:
         if args.simulate:
             sim = json.loads(Path(args.simulate).read_text(encoding="utf-8"))
         res = doctorpass.run_pass(root, sim=sim, apply=not args.dry_run, cleanup=not args.no_cleanup)
-        _out(args, res, _pass_text(res))
+        _out(args, res, _pass_text(res, args.dry_run))
     elif cmd == "soon":
         from orch import toolhold
 

@@ -9,7 +9,7 @@ module.exports = {
   name: 'Skills: sign in to an MCP server, see the account, use it',
   covers: ['page:home', 'mcp.signin.start', 'mcp.signin.status', 'mcp.signin.paste', 'mcp.signin.keep', 'mcp.signin.cancel'],
   async run({ page, open, reload, act, must, orch, python, workspace, until, standins, addonOn, addonOff, shot }) {
-    addonOn('skills');
+    await addonOn('skills');
     orch('mcp', 'add', 'shop', '--url', standins.mcp + '/mcp', '--label', 'Shop');
     // the person's OK at a terminal, played as in the workspace tests (fixture `person`): this demo workspace only
     python('import sys; from pathlib import Path; from orch import mcplist, msgtrust; msgtrust._is_tty = lambda: True; mcplist.approve(Path(sys.argv[1]), "shop")', workspace);
@@ -35,6 +35,7 @@ module.exports = {
     comesBack = false;
     await act('mcp.signin.start', () => signIn.click());
     await dlg.getByText('Waiting for you to sign in').waitFor({ timeout: 20000 });
+    await dlg.getByText('You sign in at ' + new URL(standins.mcp).host).waitFor({ timeout: 5000 });  // ORCH-5830
     await shot('waiting', dlg);
     await act('mcp.signin.cancel', () => dlg.getByRole('button', { name: 'Cancel' }).click());
     // 1b. ORCH-4621: the dashboard is open at its https name: the browser comes back there, nothing to paste. The page

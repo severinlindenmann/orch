@@ -17,7 +17,7 @@ const nodes = n => n && typeof n === 'object' ? [n, ...(n.children || []).flatMa
 function listCtx(extra = {}) {
   const c = {h, window:{DashHelpers:helpers, UI:{...kitWindow(), ...require('./kit_state.js')}}, array:v => Array.isArray(v) ? v : [], clean:String, questions:t => (t.questions || []).filter(q => q.answer == null),
     shown:t => t, chip:(t, cls) => h('span', {className:'chip ' + cls}, t), statusChip:t => h('span', {className:'chip'}, t.status), state:{runs:{}}, starting:new Set(),
-    needsList:() => [], tickets:() => [], name:v => String(v || ''), location:{hash:'#tickets'}, URLSearchParams, snapshot:false, href:id => '#t/' + id, render(){}, localStorage:{getItem:() => null}, iconEl:() => null,
+    needsList:() => [], tickets:() => [], ticketsAndDropped:extra.tickets || (() => []), name:v => String(v || ''), location:{hash:'#tickets'}, URLSearchParams, snapshot:false, href:id => '#t/' + id, render(){}, localStorage:{getItem:() => null}, iconEl:() => null,
     button:(label, cls, fn) => { const b = h('button', {className:'btn ' + cls}, label); b.onclick = fn; return b; }, ...extra};
   vm.createContext(c); vm.runInContext(listSrc, c); return c;
 }
@@ -305,6 +305,22 @@ test('ORCH-4615: with open sub-tickets the page says how many and the closing bu
   assert.equal(moves[0][1], 'done'); assert.equal(moves[0][3].kids_ok, true);
   list[1].status = 'done'; list[2].status = 'dropped';
   assert.ok(nodes(c.ticketChangesEditor(list[0])).some(n => n.tag === 'button' && text(n) === 'Close it'));
+});
+
+test('ORCH-5893: a pull request not merged yet is said beside Close it, which is not the filled button; one click, no second ask', () => {
+  const hh = (...a) => Object.assign(h(...a), {append(...k) { this.children.push(...k); }});
+  const moves = [];
+  const c = {h:hh, document:{addEventListener(){}}, addEventListener(){}, array:v => Array.isArray(v) ? v : [], locks:new Set(), snapshot:false, render(){}, iconEl:n => n, tickets:() => [],
+    window:{DashHelpers:helpers, orch:{toast(){}}}, moveTicket:(...x) => moves.push(x)};
+  vm.createContext(c); vm.runInContext(ticketSrc, c); vm.runInContext(startSrc, c);
+  const view = nodes(c.ticketChangesEditor({id:'a', status:'review', unmerged:{count:1, text:'pull request #12 is not merged yet'}}));
+  assert.equal(text(view.find(n => n.attrs?.['data-key'] === 'ticket-review-unmerged')), '! Pull request #12 is not merged yet. Nobody looks after the merge once the ticket is Done.');
+  assert.ok(!view.some(n => n.tag === 'button' && /primary/.test(n.attrs.className)));
+  view.find(n => n.tag === 'button' && text(n) === 'Close it').onclick();
+  assert.equal(moves[0][1], 'done'); assert.equal(moves[0][3].kids_ok, true);
+  const merged = nodes(c.ticketChangesEditor({id:'a', status:'review'}));
+  assert.ok(!merged.some(n => n.attrs?.['data-key'] === 'ticket-review-unmerged'));
+  assert.match(merged.find(n => n.tag === 'button' && text(n) === 'Close it').attrs.className, /primary/);
 });
 
 // ---- ORCH-236 (bug hunt round 2 on the Tickets page and the ticket page)

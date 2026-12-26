@@ -476,6 +476,16 @@ def test_view_matches_the_addon_view_contract(root, capsys):
     assert "t_abc123" in rows["items"][0]["title"]
 
 
+def test_view_first_row_before_the_first_backup_worked(root, capsys):
+    """ORCH-5656: nothing is backed up there yet, so the row does not say 'Backed up to ..., last time never'."""
+    assert run(root, "set", "--mode", "local") == 0
+    capsys.readouterr()
+    assert run(root, "view") == 0
+    view = json.loads(capsys.readouterr().out)
+    first = next(b for b in view["blocks"] if b["type"] == "settings")["rows"][0]
+    assert first == {"label": "Backs up to", "value": "this computer only, not yet"}
+
+
 def test_view_keeps_the_saved_setting_when_the_status_cannot_be_read(root, capsys, monkeypatch):
     from orch_sync import act as sync_act
 
@@ -556,3 +566,18 @@ def test_needs_rows_survive_a_pause_without_a_readable_start_time(root, since):
     (root / ".orch/run/sync/state.json").write_text(json.dumps({"paused": paused}))
     rows = needs.rows(root)
     assert rows and all(isinstance(r.get("since"), str) and r["since"].endswith("Z") for r in rows)
+
+
+def test_needs_speaks_plain_words_without_json(root, monkeypatch, capsys):
+    """docs/addons.md names `orch sync needs` for a person (ORCH-5386): it printed []."""
+    from orch_sync import needs
+
+    def say(*args):
+        capsys.readouterr()
+        code = cli.main(["--dir", str(root), *args])
+        return code, capsys.readouterr().out.strip()
+
+    assert say("needs") == (0, "Nothing waits for you in sync.")
+    one = needs.row("history", "state", "Choose a copy.", None, "orch sync send-mine", ["Send my copy"])
+    monkeypatch.setattr(needs, "rows", lambda root: [one])
+    assert say("needs") == (0, "Sync needs you: Choose a copy.\n  orch sync send-mine")

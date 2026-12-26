@@ -4,7 +4,7 @@
 
   function go(kind, id) {
     if (V.sending) return;
-    if (kind !== V.kind || id !== V.id) { V.staged = []; V.sendId = null; V.mentions = []; stopRec(true); }
+    if (kind !== V.kind || id !== V.id) { V.staged = []; V.sendId = null; V.mentions = []; V.newsOff = null; stopRec(true); }
     V.kind = kind; V.id = id || null; V.gen += 1;
     if (kind === 'ticket') { D.thread = []; render(); loadThread().then(render).catch((x) => { if (x instanceof Cut) cut(); }); return; }
     if (kind === 'settings') loadSettings();
@@ -68,8 +68,11 @@
   let rec = null;
   async function startRec(where) {
     if (V.rec) return stopRec(false);
+    if (startRec.asking) return; // a second press while the browser still asks for the microphone: one recording
+    startRec.asking = true;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const dev = DEV, stream = await navigator.mediaDevices.getUserMedia({ audio: true }).finally(() => { startRec.asking = false; });
+      if (DEV !== dev) { stream.getTracks().forEach((t) => t.stop()); return; } // signed out while the browser asked
       const type = ['audio/webm', 'audio/mp4'].find((t) => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || '';
       const mr = new MediaRecorder(stream, type ? { mimeType: type } : undefined), parts = [];
       rec = { mr, stream, parts, where, drop: false, timer: setTimeout(() => stopRec(false), 115000) };
@@ -81,10 +84,15 @@
   }
   function stopRec(drop) {
     if (!rec) return;
-    rec.drop = drop; clearTimeout(rec.timer);
+    if (drop) { recDrop(); return render(); }
+    rec.drop = false; clearTimeout(rec.timer);
     try { rec.mr.stop(); } catch (_) { finishRec(rec); }
     rec.stream.getTracks().forEach((t) => t.stop());
-    if (drop) { rec = null; V.rec = null; V.recBusy = false; render(); }
+  }
+  // The recording is thrown away and the microphone let go, with nothing drawn (also at sign-out, signin.js).
+  function recDrop() {
+    if (rec) { rec.drop = true; clearTimeout(rec.timer); try { rec.mr.stop(); } catch (_) { /* not started */ } rec.stream.getTracks().forEach((t) => t.stop()); }
+    rec = null; V.rec = null; V.recBusy = false;
   }
   async function finishRec(r) {
     if (!r || r.drop) return;
@@ -119,7 +127,7 @@
       await api('POST', '/app/shared', { on });
     } catch (x) { if (x instanceof Cut) return cut(); toast(x.message, true); return render(); }
     SHARED = on;
-    if (on) { MEMKEY = DKEY; webMark(false); clearTimeout(F.saveT); F.saveT = null; await feedForget(); await keysDrop(); await offlineForget(); try { localStorage.removeItem(INSTALL_NO); } catch (_) { /* nothing kept */ } toast('Nothing is kept on this computer now. You are signed out when the browser closes.'); }
+    if (on) { const me = P.me; MEMKEY = DKEY; webMark(false); clearTimeout(F.saveT); F.saveT = null; await feedForget(); await keysDrop(); await offlineForget(); P.me = me; /* still signed in: notifications can be turned on again once this is off */ try { localStorage.removeItem(INSTALL_NO); } catch (_) { /* nothing kept */ } toast('Nothing is kept on this computer now. You are signed out when the browser closes.'); }
     else { webMark(true); if (DKEY && await keyPut(DEV.id, DKEY).then(() => true, () => false)) MEMKEY = null; feedSave(); await swStart(); toast('This browser keeps your messages again, so the next start is quick.'); }
     render();
   }
@@ -132,6 +140,7 @@
     if (moreClick(e, el, d)) return; // step 4's parts (more.js)
     if (d.signin !== undefined) return signIn();
     if (d.connRetry !== undefined) { F.tries = 0; return feedLive(); }
+    if (d.older !== undefined) return loadOlder();
     if (d.tab) return setTab(d.tab);
     if (d.go) { $$('details[open]').forEach((x) => { x.open = false; }); if (d.go === 'settings' && matchMedia('(max-width:720px)').matches) return setTab('settings'); return go(d.go); }
     if (d.openChat) return go('chat', d.openChat);
@@ -165,6 +174,7 @@
     if (d.notifySet !== undefined) return el.getAttribute('aria-checked') === 'true' ? notifyOff(false) : notifyOn();
     if (d.set === 'mute_all') return patchSettings({ mute_all_until: el.getAttribute('aria-checked') === 'true' ? null : 'forever' });
     if (d.set === 'swiss_german') return patchSettings({ swiss_german: el.getAttribute('aria-checked') !== 'true' });
+    if (d.newsSet) return newsSet(d.newsSet === 'on');
     if (d.sharedSet !== undefined) return setShared(el.getAttribute('aria-checked') !== 'true');
     if (d.picture) {
       const u = blobUrl(d.picture); if (!u) return;
@@ -280,6 +290,8 @@
       if (how === 'queued') { V.sending = false; toast(QUEUED_WORDS); render(); }
       V.staged = V.staged.filter((x) => !staged.includes(x));
       const box = V.kind + ':' + V.id === convo ? $('[data-composer] [name=text]') : null; if (box) { box.value = ''; box.readOnly = false; growBox(); }
+      // what I sent shows: a high message box had pushed the end of the chat out of view (or I was reading further up)
+      const sc = box && $('#b-thread .b-scroll'); if (sc) sc.scrollTop = sc.scrollHeight;
       V.sending = false;
       await refresh();
       const inp = $('[data-composer] [name=text]'); if (inp) inp.focus();
@@ -302,7 +314,7 @@
     openFromHash();
     const me = await meWeb();
     if (me && me.kind === 'web') return startWeb(me, false);
-    if (me === OFFLINE && hadWeb()) return startOffline();
+    if (me === OFFLINE && keptWeb()) return startOffline();
     if (DEV && !DEV.web) { await startApp(false); return oldLinkNote(); }
     if (hadWeb()) return cut();
     setState(hadInvite ? 'used' : 'signin');

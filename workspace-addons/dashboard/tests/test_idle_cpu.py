@@ -209,6 +209,28 @@ def test_builds_get_a_quarter_of_the_time_once_the_burst_is_used(tmp_path, monke
     assert min(gaps) >= 0.2 / state_cache.BUILD_SHARE - 0.1, f"builds {gaps} apart"
 
 
+def test_a_build_that_keeps_two_processors_busy_costs_both(tmp_path, monkeypatch):
+    """ORCH-5741: the budget counted a build's time, but it reads side by side: at 10,000 tickets the dashboard used
+    more than half a processor where its budget says a quarter."""
+    cpu = [0.0]
+
+    def build(*a, **kw):
+        time.sleep(0.05)
+        cpu[0] += 0.4
+        return {"tickets": [], "rev": "r"}
+
+    monkeypatch.setattr(state_cache, "load_state", build)
+    monkeypatch.setattr(state_cache.time, "process_time", lambda: cpu[0])
+    cache = state_cache.StateCache(_ws(tmp_path), None, None)
+    cache.get()
+    cache.kick()
+    try:
+        assert _until(lambda: not cache.busy, 5)
+        assert cache.credit <= state_cache.BUILD_BURST - 0.35
+    finally:
+        cache.close()
+
+
 def test_a_burst_of_changes_builds_as_fast_as_before(tmp_path, monkeypatch):
     """A few changes in a row after a quiet time (commands in the terminal, a helper finishing a step) do not
     wait for the budget: the page lagged seconds behind them otherwise (click-throughs a-ticket-tasks-manage and

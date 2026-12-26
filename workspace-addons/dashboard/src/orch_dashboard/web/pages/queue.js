@@ -71,6 +71,28 @@ function autoIdle(say, key, look = 'primary') {  // look 'outline': the page has
   return pageNotice({what:say + ' until Automation runs.', still:on ? 'It is stopped here.' : 'It is off here.', dataKey:key, action:step});
 }
 
+// ORCH-5821: a switch that is on only because it came with the files does nothing on this computer. `keys`: the switches
+// this place shows; null when none of them waits. The same press turns them on here as their own switch does.
+const SWITCH_ON = {'workflow.reviewer':['reviewer.set', {on:true}], 'workflow.auto_reviewer':['auto_reviewer.set', {on:true}], 'workflow.away':['away.set', {on:true}]};
+const switchOnActs = keys => keys.map(k => SWITCH_ON[k] || ['setting.set', {key:k, value:'on'}]);
+function switchHere(settings, keys, say, key, look = 'outline') {
+  const wait = array(settings?.not_here).filter(k => keys.includes(k));
+  if (snapshot || !wait.length) return null;
+  return pageNotice({what:say + ' on this computer until you turn it on here.', still:'It came turned on with this workspace.', dataKey:key,
+    action:h('button', {type:'button', className:'btn ' + look + ' sm', 'data-action':'switch-here', 'data-keys':wait.join(' '), 'data-key':key + '-here'}, 'Turn on here')});
+}
+// One line under a switch that is on and does nothing: Automation is off, or the switch only came with the files.
+const switchIdle = (settings, runs, keys, say, key, look) => runs === false ? autoIdle(say, key, look) : switchHere(settings, keys, say, key, look);
+async function turnOnHere(keys, control) {
+  if (!keys.length || control?.disabled) return;
+  if (control) control.disabled = true;
+  let r = {ok:true};
+  for (const [op, args] of switchOnActs(keys)) if (r.ok) r = await act(op, args);
+  if (control) control.disabled = false;
+  window.orch.toast(r.ok ? 'Turned on here.' : r.text || 'That did not work. Try again.', r.ok ? 'ok' : 'error');
+  if (qUi.data) queueLoad(true);
+}
+
 // ---- settings: one bar, the rest under More settings
 const Q_MOST = 20;  // the most helpers a person can choose, as orch.config.HELPERS_MOST
 const Q_LIVE = [...Array.from({length:Q_MOST - 1}, (_, i) => i + 2), null];  // Never more than: null is no limit
@@ -139,8 +161,10 @@ const qOn = a => a.on || a.on_key;
 const qKids = (d, id) => qArr(d.after).filter(a => qOn(a) === id);
 const qBelow = (d, id, seen = new Set()) => qKids(d, id).reduce((all, a) => { if (seen.has(a.id)) return all; seen.add(a.id); return all.concat(a.id, qBelow(d, a.id, seen)); }, []);
 // The ticket a waiting one follows when it has no row on this page (in Backlog or Review, waits itself): its name comes
-// with the waiting row, never its id (ORCH-4959)
-const qFollowed = a => ({id:qOn(a), title:a.on_title || 'Another ticket', nolink:!a.on});
+// with the waiting row, never its id (ORCH-4959), with its key in front (ORCH-5291)
+const qKeyed = (key, title) => key && key !== title ? key + ' ' + title : title;
+const qFollowed = a => ({id:qOn(a), title:qKeyed(a.on_ticket, a.on_title || 'Another ticket'), nolink:!a.on});
+const Q_STATE = {open:'is in Backlog', ready:'is in To do', active:'is Working', waiting:'is Waiting', review:'is in Review', done:'is Done', dropped:'is marked Won’t do'};
 function qTree(d, id, depth = 0) {
   const kids = qKids(d, id);
   if (!kids.length || depth > 20) return null;
@@ -201,6 +225,7 @@ function qLineSays(x, d) {
 function qLineWhen(x, d) {
   if (x.off === 'auto_off') return 'waits while Start tickets by themselves is off';
   if (x.off === 'idle') return 'waits until Automation runs';
+  if (x.off === 'here') return 'waits until you turn it on here';
   if (x.off === 'held') return 'waits: ' + (d.target?.held || 'no new start now');
   return x.at != null ? 'starts in about ' + qDur(x.at) : x.source === 'line' ? 'starts when a helper is free' : '';
 }
@@ -258,10 +283,10 @@ function qChains(d, g, heads, wontRow) {
   const stands = a => {
     const n = qBelow(d, qOn(a)).length, stuck = ' · ' + (n === 1 ? '1 ticket waits for it and cannot start' : n + ' tickets wait for it and cannot start');
     const own = qArr(d.wont).find(x => x.id === a.on);
-    if (own) return {stuck:own.kind === 'stopped', row:wontRow(own, own.kind === 'stopped' ? stuck : ''), on:own};
+    if (own) return {stuck:own.kind === 'stopped', row:wontRow({...own, title:qKeyed(a.on_ticket, qName(own))}, own.kind === 'stopped' ? stuck : ''), on:own};
     const on = qFollowed(a);
     return a.on_backlog ? {stuck:true, on, row:qRow(on, {st:'is in Backlog' + stuck, warn:true, end:h('button', {type:'button', className:'btn outline sm', 'data-action':'queue-act', 'data-act':'todo', 'data-ticket':on.id, 'aria-label':'Move to To do: ' + qName(on), 'data-key':'queue-todo-' + on.id, disabled:snapshot}, 'Move to To do')})}
-      : {stuck:false, on, row:qRow(on)};
+      : {stuck:false, on, row:qRow(on, {st:Q_STATE[a.on_status] || ''})};
   };
   const all = heads.map(stands), draw = list => list.length ? h('div', {className:'queue-sub', role:'list'}, list.map(x => qChain(d, x.on, x.row))) : null;
   const going = all.filter(x => !x.stuck);
@@ -283,9 +308,9 @@ function queuePage() {
     empty ? null : queueSay(d),
     chains ? h('p', {className:'meta muted queue-legend', 'data-key':'queue-legend'}, h('span', {'aria-hidden':'true'}, '↳'), ' starts by itself when the ticket above is in Review or Done') : null,
     queueSettings(d),
-    d.settings?.dispatcher && d.settings.runs === false ? autoIdle('Nothing starts by itself', 'queue-idle') : null,
+    d.settings?.dispatcher ? switchIdle(d.settings, d.settings.runs, ['workflow.dispatcher'], 'Nothing starts by itself', 'queue-idle') : null,
     empty ? h('section', {className:'card page-empty', 'data-key':'queue-empty'}, h('h2', {}, 'Nothing is working and nothing is waiting.'),
-      h('p', {}, d.settings?.dispatcher ? (d.settings.runs === false ? 'A To do ticket starts when you press Start on it.' : 'orch starts the next To do ticket by itself.') : 'orch does not start tickets by itself right now. Turn it on, or press Start on a ticket.'),
+      h('p', {}, d.settings?.dispatcher ? (d.settings.runs === false || array(d.settings.not_here).length ? 'A To do ticket starts when you press Start on it.' : 'orch starts the next To do ticket by itself.') : 'orch does not start tickets by itself right now. Turn it on, or press Start on a ticket.'),
       h('div', {className:'page-empty-step'}, d.settings?.dispatcher ? h('a', {className:'btn outline', href:'#new'}, 'New ticket')
         : h('button', {type:'button', className:'btn primary', 'data-action':'queue-switch', 'data-set':'dispatcher', 'data-key':'queue-auto-on', disabled:snapshot}, 'Start tickets by themselves')))
       : queueBody(d));
@@ -306,7 +331,7 @@ async function queueStart(args, said) {
   if (r.told) { queueLoad(true); return null; }
   return tell(r);
 }
-const qRev = id => ticketOf(id)?.revision ?? queueFind(qUi.data || {}, id)?.revision;
+const qRev = id => ticketOf(id)?.revision ?? queueFind(qUi.data || {}, id)?.revision ?? qArr(qUi.data?.after).find(a => a.on === id)?.on_revision;
 const qPatch = (id, data) => actRetry('ticket.patch', () => ({ticket:id, data, if_revision:qRev(id)}), () => !!ticketOf(id));
 const qPrio = (id, p) => actRetry('ticket.edit', () => ({ticket:id, priority:p, if_revision:qRev(id)}), () => !!ticketOf(id));
 async function queueSet(id, value) {

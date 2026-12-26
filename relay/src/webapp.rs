@@ -536,7 +536,11 @@ pub fn cut_old_links(c: &Connection, key: &crate::crypto::Key, by: &str) -> rusq
             c,
             "old_links",
             by,
-            &format!("{} old browser links stopped", ids.len()),
+            &format!(
+                "{} old browser link{} stopped",
+                ids.len(),
+                if ids.len() == 1 { "" } else { "s" }
+            ),
         );
     }
     Ok(ids.len() as i64)
@@ -1392,8 +1396,10 @@ async fn me(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
         .iter()
         .filter_map(|w| store::ws_name(&c, w).map(|n| json!({"id": w, "name": n})))
         .collect();
+    // the person's own devices, this one included, so the page tells their lines from another person's (ORCH-5459)
+    let own = reads(&c, &dev)?.ids;
     Ok(Json(
-        json!({"kind": "web", "device": dev, "name": dname, "person": pname, "shared": shared,
+        json!({"kind": "web", "device": dev, "devices": own, "name": dname, "person": pname, "shared": shared,
         "has_key": key.is_some(), "stepped_up": stepped_up(&c, &dev), "workspaces": ws,
         "push_key": crate::webpush::vapid_public(&app.key), "push_on": push_on_for(&c, &dev)}),
     ))
@@ -1477,6 +1483,8 @@ async fn step_up(State(app): State<AppState>, h: HeaderMap, body: Bytes) -> Res<
             message: "That code is not right. Use the newest code in your app, or one of your recovery codes.".into(),
         });
     }
+    // a right code starts the count of wrong ones again, as at the sign-in (signin_pages::code_step)
+    si::clear_failures(&c, &k);
     c.execute(
         "UPDATE web_sessions SET stepup_at=?2 WHERE device=?1",
         params![dev, now()],

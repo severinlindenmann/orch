@@ -32,12 +32,13 @@ DROPPED = frozenset(
 SWITCHES = frozenset({"enabled", "disabled"})
 ENV_KEYS = frozenset({"env", "env_vars"})
 HEADER_KEYS = frozenset({"headers", "http_headers", "env_http_headers", "bearer_token_env_var"})
-VAR = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}\Z")
+VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")  # anywhere in a value
 KEY_NAME = re.compile(
     r"(?i)(?:^|[^a-z])(?:[a-z]*key|[a-z]*token|[a-z]*secret|password|passwd|pwd|pat|auth|authorization|"
     r"bearer|credentials?|sig[a-z]*)\Z"
 )
 ADDRESS = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://\S+")  # also inside an argument
+UUID = re.compile(r"(?i)(?<![0-9a-z])[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![0-9a-z])")
 RANDOM = re.compile(r"[A-Za-z0-9_+=~-]{16,}\Z")
 
 
@@ -98,15 +99,26 @@ def slug(name: str) -> str:
 
 
 def _fill(value: str, env: dict) -> str | None:
-    """The value a tool would use: `${VAR}` and `${VAR:-default}` from the environment; None = not set."""
-    m = VAR.match(value.strip())
-    return (env.get(m[1]) or m[2] or None) if m else value
+    """The value a tool would use: every `${VAR}` and `${VAR:-default}` in it from the environment; None =
+    one of them is not set (the text with the variable's name in it is never the value)."""
+    if not VAR.search(value):
+        return value
+    parts = [(env.get(m[1]) or m[2]) for m in VAR.finditer(value)]
+    if not all(parts):
+        return None
+    return VAR.sub(lambda m: env.get(m[1]) or m[2], value.strip())
 
 
 def _names(words) -> str:
     """Names from a tool's file in a message: printable, short, never a value."""
     clean = ["".join(c for c in str(w) if c.isprintable())[:40] for w in sorted(words, key=str)]
     return ", ".join(clean[:4]) + (f" and {len(clean) - 4} more" if len(clean) > 4 else "")
+
+
+def _is_address(raw: dict) -> bool:
+    """Whether a tool's entry names an address. An empty value says nothing (plan drops it), so a program
+    with `"url": []` beside it is a program."""
+    return raw.get("url") not in (None, {}, [], "")
 
 
 def plan(root: Path, name: str, raw: dict, env: dict) -> dict:
@@ -123,7 +135,7 @@ def plan(root: Path, name: str, raw: dict, env: dict) -> dict:
         "dropped": sorted(k for k in raw if k in DROPPED),
         "why": None,
     }
-    http = raw.get("url") is not None
+    http = _is_address(raw)
     skip = DROPPED | SWITCHES | (HEADER_KEYS if http else ENV_KEYS)
     if raw.get("tools") == ["*"]:
         skip = skip | {"tools"}
@@ -275,15 +287,18 @@ def _address_holds_key(url: str) -> bool:
     )
 
 
-def holds_key(root: Path, shape: dict) -> bool:
-    """Whether the arguments or the address carry a key. Rather once too often: the person can still add
-    such a server by hand (orch mcp add)."""
+def holds_key(root: Path, shape: dict, *, ids_ok: bool = False) -> bool:
+    """Whether the arguments or the address carry a key. Rather once too often. ids_ok (orch mcp add): a plain
+    UUID, as in the address of one company's tenant, is no key unless its name says so; a server a move
+    refuses only for that can still be added by hand."""
     from orch import secretscan
 
     url = shape.get("url")
     words = [url] if url else [shape["command"], *shape["args"]]
     if secretscan.find("\n".join([*words, " ".join(words)]), root, strict=False):
         return True
+    if ids_ok:
+        words = [UUID.sub("id", w) for w in words]
     if any(_address_holds_key(u) for w in words for u in ADDRESS.findall(w)):
         return True
     if url:
@@ -307,7 +322,7 @@ def public(row: dict) -> dict:
     from orch import inventory
 
     raw = row["raw"]
-    http = raw.get("url") is not None
+    http = _is_address(raw)
     k = row["key"]
     return {
         "name": row["name"],

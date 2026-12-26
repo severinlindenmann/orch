@@ -8,7 +8,7 @@ module.exports = {
   name: 'Role page: runs, schedule, chat and pause on a ticket that runs by itself',
   covers: ['addon.act', 'log'],
   async run({ page, open, reload, act, must, text, orchAsPerson, addonOn, addonOff, until, shot }) {
-    addonOn('automation');
+    await addonOn('automation');
     const title = 'Check the wine cellar';
     const tid = JSON.parse(orchAsPerson('ticket', 'new', title, '--json')).id;
     orchAsPerson('ticket', 'edit', tid, '--note', 'Every month it counts the bottles in the cellar and compares them with the list. What is missing becomes a ticket for you. It changes nothing itself.');
@@ -112,7 +112,7 @@ module.exports = {
     await open('#addon/automation');
     const found = page.locator('tr', { hasText: title }).filter({ hasText: 'open' });
     await found.first().waitFor({ timeout: 30000 }).catch(async () => { throw new Error('What the roles found has no row:\n' + (await text()).slice(0, 800)); });
-    must(/0 fixed · 1 open · 0 dropped/.test(await found.first().innerText()), 'the Automation page totals differ: ' + await found.first().innerText());
+    must(/tickets: 0 fixed, 1 open, 0 dropped/.test(await found.first().innerText()), 'the Automation page totals differ: ' + await found.first().innerText());
     await shot('automation', found.first());
 
     orchAsPerson('automation', 'repeat', tid, '--off');

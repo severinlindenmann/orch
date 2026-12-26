@@ -1,7 +1,7 @@
 """Runs of a repeating ticket (a role) and what came of them (ORCH-827, ORCH-814).
 
 Three local files next to runs.jsonl in .orch/addons/automation/ (gitignored like it):
-- runs.jsonl      one line per finished or skipped run: {ticket, at, took, exit, run?, script?, skipped?};
+- runs.jsonl      one line per finished or skipped run: {ticket, at, took, exit, run?, script?, skipped?, crashed?};
                   kept for RUN_DAYS days (trim_runs)
 - outcomes.jsonl  the result a helper wrote for one run: {ticket, run, outcome, text, checked[], files[], cost?, at};
                   a second result for the same run replaces the first (newest line wins)
@@ -24,7 +24,7 @@ import unicodedata
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import runfiles
+from . import orchcli, runfiles, scripts
 from .cron import fmt, parse
 from .runner import _replace, append_run, file_lock, load_state, sdir, update_state
 
@@ -142,6 +142,19 @@ def trim_runs(root: Path, now: datetime) -> int:
     return gone
 
 
+def crashed(t: dict | None, at: str | None) -> bool:
+    """The newest helper run that ended since `at` ended with an error (core's run record on the ticket, ORCH-5458).
+    A minute early counts: Start now notes its time just after core started the run."""
+    since = parse(at)
+    ended = [
+        r
+        for r in (t or {}).get("runs") or []
+        if isinstance(r, dict) and r.get("ended") and since and (start := parse(r.get("started")))
+        and start >= since - timedelta(minutes=1)
+    ]  # fmt: skip
+    return bool(ended) and ended[-1].get("failed") is True
+
+
 def begin(root: Path, tid: str, at: str | None = None, limit: int | None = None) -> int:
     """A run starts now: give it the next number and remember it as the ticket's current run, with the time limit
     that holds for it (a change counts from the next run)."""
@@ -154,7 +167,9 @@ def begin(root: Path, tid: str, at: str | None = None, limit: int | None = None)
         and all(x["run"] != prev["run"] for x in done)
     ):
         # a run nobody watched to its end (Run now on a helper): keep it in the list before the next one starts
-        append_run(root, {"ticket": tid, "at": prev["at"], "took": None, "exit": 0, "run": prev["run"]})
+        bad = crashed(orchcli.ticket(root, tid), prev["at"])
+        line = {"ticket": tid, "at": prev["at"], "took": None, "exit": 1 if bad else 0, "run": prev["run"]}
+        append_run(root, {**line, **({"crashed": True} if bad else {})})
         done.append({"run": prev["run"]})
     n = max([x["run"] for x in done] + [int(st.get("run_count") or 0)]) + 1
     cur = {"run": n, "at": at or fmt(datetime.now(UTC)), **({"limit": limit} if limit else {})}
@@ -329,6 +344,37 @@ def _file_kind(root: Path, tid: str, name: str) -> str:
     )
 
 
+def _script_name(t: dict) -> str | None:
+    """The one script this repeat runs instead of a helper (ext.automation.script), or None."""
+    name = ((t.get("ext") or {}).get("automation") or {}).get("script")
+    return name if isinstance(name, str) and scripts.NAME_RE.match(name) else None
+
+
+def _script_output(root: Path, tid: str, name: str, line: dict) -> str | None:
+    """The file that holds what a failed script run printed (scripts._attach_log keeps it with the ticket's files
+    as <name>-output.txt, a later one as "<name>-output (2).txt"): the one written when this run ended."""
+    start = parse(line.get("at"))
+    took = line.get("took") if isinstance(line.get("took"), int) else 0
+    if not start:
+        return None
+    own = re.compile(re.escape(name) + r"-output(?: \(\d+\))?\.txt")
+    try:
+        found = [
+            p for p in (root / ".orch" / "tickets" / tid / "artifacts").iterdir() if own.fullmatch(p.name)
+        ]
+    except OSError:
+        return None
+    best = None
+    for p in found:
+        try:
+            late = p.stat().st_mtime - start.timestamp() - took
+        except OSError:
+            continue
+        if -2 <= late <= 120 and (best is None or late < best[0]):
+            best = (late, p.name)
+    return best[1] if best else None
+
+
 def runs(root: Path, t: dict, running: bool = False) -> list[dict]:
     """Every run of a role, newest first: number, when, how long, outcome (words and tone), what it checked, its
     files with their open state, its findings, cost when one was recorded."""
@@ -343,6 +389,7 @@ def runs(root: Path, t: dict, running: bool = False) -> list[dict]:
         if isinstance(f.get("run"), int):
             found.setdefault(f["run"], []).append(f)
     opens = _opens(root)
+    script = _script_name(t)
     out = []
     for x in lines:
         n = x["run"]
@@ -354,6 +401,22 @@ def runs(root: Path, t: dict, running: bool = False) -> list[dict]:
         else:
             kind = "none" if x.get("exit") == 0 else "stopped"
         files = list((o or {}).get("files") or [])
+        words, text = OUTCOME_WORDS[kind], (o or {}).get("text") or ""
+        name = x.get("script") or script
+        if name and not o and not x.get("skipped"):
+            # a script's run, no helper: say what the script did and lead to what it printed (ORCH-5369)
+            code = x.get("exit")
+            if code == 0:
+                words, text = "finished", f"The script {name} ran and ended without an error."
+            else:
+                kind, words = "failed", "the script failed"
+                printed = _script_output(root, tid, name, x)
+                files += [printed] if printed and printed not in files else []
+                text = (
+                    f"The script {name} was stopped at its time limit."
+                    if code == scripts.TIMED_OUT
+                    else f"The script {name} failed (exit code {code})."
+                ) + (" Open what it printed to see why." if printed else "")
         for f in found.get(n, []):
             files += [name for name in f.get("files") or [] if name not in files]
         out.append(
@@ -362,9 +425,9 @@ def runs(root: Path, t: dict, running: bool = False) -> list[dict]:
                 "at": x["at"],
                 "took": x.get("took") if isinstance(x.get("took"), int) else None,
                 "outcome": kind,
-                "words": OUTCOME_WORDS[kind],
+                "words": words,
                 "tone": OUTCOME_TONE[kind],
-                "text": (o or {}).get("text") or "",
+                "text": text,
                 "checked": (o or {}).get("checked") or [],
                 "cost": 0 if kind == "skipped" else (o or {}).get("cost"),
                 "files": [
@@ -382,7 +445,8 @@ def runs(root: Path, t: dict, running: bool = False) -> list[dict]:
     cur = (load_state(root).get(tid) or {}).get("current_run") or {}
     if isinstance(cur.get("run"), int) and not any(r["run"] == cur["run"] for r in out):
         o = outcomes.get(cur["run"])
-        kind = "running" if running else o["outcome"] if o else "none"
+        ended = "stopped" if crashed(t, cur.get("at")) else "none"
+        kind = "running" if running else o["outcome"] if o else ended
         out.append(
             {
                 "run": cur["run"],

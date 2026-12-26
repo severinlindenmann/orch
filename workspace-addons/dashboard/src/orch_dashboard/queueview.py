@@ -222,13 +222,23 @@ def gather(root: Path, now: float | None = None) -> dict | None:
         from orch import ownpasses
 
         runs_here = ownpasses.runs_here(root)
+    came = (
+        False  # ORCH-5821: the switch came with the files: it starts nothing until a person turns it on here
+    )
+    with contextlib.suppress(Exception):
+        came = "workflow.dispatcher" in ownpasses.not_here(root)
     merges = False
     with contextlib.suppress(Exception):  # two queues at once: no word about who merges
         merges = mergequeue.Queue(root).provider is not None
-    # a Done or Dropped ticket that a listed one waits for: only its name is needed (ORCH-4959)
+    # a Done or Dropped ticket that a listed one waits for: only its name and state are needed (ORCH-4959, ORCH-5291)
     waited = {str((r["waiting_on"] or {}).get("ref") or "").lower() for r in rows}
     others = [
-        {"id": t["id"], "key": t.get("key") or t["id"], "title": str(t.get("title") or "")[:300]}
+        {
+            "id": t["id"],
+            "key": t.get("key") or t["id"],
+            "title": str(t.get("title") or "")[:300],
+            "status": t.get("status"),
+        }
         for t in unlisted
         if isinstance(t.get("id"), str) and {t["id"], str(t.get("key")).lower()} & waited
     ]
@@ -241,6 +251,7 @@ def gather(root: Path, now: float | None = None) -> dict | None:
             "budget_cap": config.budget_cap_percent(root),
             "prepare_on_save": config.prepare_on_save_on(root),
             "runs": runs_here,
+            **({"not_here": ["workflow.dispatcher"]} if came else {}),
         },
         "target": target,
         "budget": budget,
@@ -344,7 +355,8 @@ def build(f: dict) -> dict:
     # ---- the waiting line (starts that wait for a place), then the dispatcher's picks
     st_on = bool(s.get("dispatcher"))
     held = tg.get("held")
-    idle = st_on and s.get("runs") is False  # on, but nothing here looks for the next ticket (ORCH-5761)
+    # on, but nothing here looks for the next ticket (ORCH-5761), or no person turned it on here (ORCH-5821)
+    idle = ("idle" if s.get("runs") is False else "here" if s.get("not_here") else "") if st_on else ""
     aim = tg.get("target") if st_on and not held and not idle else 0
     line_rows = []
     for x in f.get("line") or []:
@@ -452,7 +464,11 @@ def build(f: dict) -> dict:
             a["on"] = on if on in named else id_of.get(on.lower())
         t = named.get(a["on"]) or {}
         a["on_backlog"] = t.get("status") == "open"  # nothing starts it, so nothing after it starts either
-        a["on_title"] = t.get("title") or t.get("key") or ("" if ID.fullmatch(on) else on)
+        a["on_revision"] = t.get("revision")  # for its Move to To do, also before the state lists it
+        key = str(t.get("key") or "")
+        a["on_ticket"] = None if not key or ID.fullmatch(key) else key  # the key a person knows, never the id
+        a["on_title"] = t.get("title") or a["on_ticket"] or ("" if ID.fullmatch(on) else on)
+        a["on_status"] = t.get("status")
 
     # ---- one schedule for every start
     limit = s.get("live_max") or math.inf
@@ -460,7 +476,7 @@ def build(f: dict) -> dict:
     pend, first_auto_normal = [], None
     for i, x in enumerate(line_rows):
         if x["source"] == "pick" and not aim:
-            x["off"] = "auto_off" if not st_on else "idle" if idle else "held"
+            x["off"] = "auto_off" if not st_on else idle or "held"
             continue
         if first_auto_normal is None and not x["by_hand"] and _rank(x.get("priority")) >= 1:
             first_auto_normal = i

@@ -67,3 +67,115 @@ def test_a_wait_that_sync_puts_on_this_computers_own_ticket_starts_no_helper(mac
     started = _starts(monkeypatch)
     tend.wakes(b)
     assert started == []
+
+
+def test_a_review_switch_turned_off_on_the_other_computer_does_not_let_the_auto_reviewer_in(
+    machines,  # noqa: F811
+):
+    """ORCH-5835: "I review the result" is off here only when a person turned it off on this computer. The value
+    itself still syncs as it is, so nothing goes back and forth."""
+    import pytest
+    from orch import autoreview, ownerpick, tickets
+    from orch.errors import Refused
+
+    a, b, _bare = machines
+    save(b, value=ticket())
+    success(b)
+    success(a)
+    tid = ticket()["id"]
+    tickets.set_human_review(a, tid, False, "human:other")
+    ownerpick.refuse_auto(tickets.load(a, tid), a)  # turned off there: it may look there
+    success(a)
+    success(b)
+    got = tickets.load(b, tid)
+    assert got["human_review"] is False  # it arrived as it is, and stays so
+    with pytest.raises(Refused, match="on another computer"):
+        ownerpick.refuse_auto(got, b)
+    assert autoreview.decide(b, {**got, "status": "review"}, []) is None
+
+    tickets.set_human_review(b, tid, False, "human:me")  # the person says it here too: one step
+    ownerpick.refuse_auto(tickets.load(b, tid), b)
+    success(b)
+    ownerpick.refuse_auto(tickets.load(b, tid), b)  # and it stays said after the next sync
+    tickets.set_human_review(b, tid, True, "human:me")
+    success(b)
+    success(a)
+    tickets.set_human_review(a, tid, False, "human:other")
+    success(a)
+    success(b)
+    with pytest.raises(Refused, match="on another computer"):  # the older Off from here does not count again
+        ownerpick.refuse_auto(tickets.load(b, tid), b)
+
+
+def test_words_in_the_history_or_an_undo_never_keep_an_old_off(machines):  # noqa: F811
+    """ORCH-5835 (review): only the switch itself counts, and every way it goes on again ends an Off from here."""
+    import pytest
+    from orch import ownerpick, tickets
+    from orch.errors import Refused
+
+    a, b, _bare = machines
+    save(b, value=ticket())
+    success(b)
+    success(a)
+    tid = ticket()["id"]
+
+    def off_there():
+        success(b)
+        success(a)
+        tickets.set_human_review(a, tid, True, "human:other")
+        tickets.set_human_review(a, tid, False, "human:other")
+        success(a)
+        success(b)
+        assert tickets.load(b, tid)["human_review"] is False
+
+    def held():
+        with pytest.raises(Refused, match="on another computer"):
+            ownerpick.refuse_auto(tickets.load(b, tid), b)
+
+    tickets.log(b, tid, tickets.HUMAN_REVIEW_OFF, "agent:claude")
+    off_there()
+    held()
+
+    tickets.set_human_review(b, tid, False, "human:me")
+    ownerpick.refuse_auto(tickets.load(b, tid), b)
+    tickets.apply_op(
+        b, tid, lambda t: t.pop("human_review"), by="human:me"
+    )  # as the undo of its verdict does
+    off_there()
+    held()
+
+    tickets.set_human_review(b, tid, False, "human:me")
+    success(b)
+    success(a)
+    tickets.set_human_review(a, tid, True, "human:other")  # on there; the person here presses On as well
+    success(a)
+    success(b)
+    tickets.set_human_review(b, tid, True, "human:me")
+    off_there()
+    held()
+
+
+def test_on_and_off_again_there_ends_an_off_from_here(machines):  # noqa: F811
+    """ORCH-5835 (review): this computer writes nothing in between; both changes may even come in one sync."""
+    import pytest
+    from orch import ownerpick, tickets
+    from orch.errors import Refused
+
+    a, b, _bare = machines
+    save(b, value=ticket())
+    tid = ticket()["id"]
+    for in_one_sync in (False, True):
+        tickets.set_human_review(b, tid, False, "human:me")
+        success(b)
+        success(a)
+        ownerpick.refuse_auto(tickets.load(b, tid), b)  # said here, also after a sync
+        tickets.set_human_review(a, tid, True, "human:other")
+        if not in_one_sync:
+            success(a)
+            success(b)
+        tickets.set_human_review(a, tid, False, "human:other")
+        success(a)
+        success(b)
+        assert tickets.load(b, tid)["human_review"] is False
+        with pytest.raises(Refused, match="on another computer"):
+            ownerpick.refuse_auto(tickets.load(b, tid), b)

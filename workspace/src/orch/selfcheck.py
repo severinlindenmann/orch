@@ -80,16 +80,18 @@ def _json(out: str):
 
 
 def _http(url: str, body: dict | None = None, origin: str | None = None) -> int:
-    """The answer code of a GET (or a JSON POST) to this computer; 0 when nothing answers."""
+    """The answer code of a GET (or a JSON POST) to this computer; 0 when nothing answers. Never through
+    HTTP_PROXY: a company proxy cannot reach a page on this computer."""
     from urllib.error import HTTPError
-    from urllib.request import Request, urlopen
+    from urllib.request import ProxyHandler, Request, build_opener
 
     headers = {"Content-Type": "application/json", **({"Origin": origin} if origin else {})}
     if body is not None:  # like the page's own fetch: a page server may refuse a POST without it (Insights)
         headers["Sec-Fetch-Site"] = "same-origin"
     data = json.dumps(body).encode() if body is not None else None
+    opener = build_opener(ProxyHandler({}))
     try:
-        with urlopen(Request(url, data=data, headers=headers), timeout=15) as r:  # noqa: S310 - loopback only
+        with opener.open(Request(url, data=data, headers=headers), timeout=15) as r:  # loopback only
             return r.status
     except HTTPError as e:
         return e.code

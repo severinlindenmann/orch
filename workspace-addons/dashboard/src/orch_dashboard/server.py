@@ -13,6 +13,7 @@ import secrets
 import sys
 import threading
 import time
+from collections.abc import Callable
 from functools import partial
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -48,7 +49,6 @@ from .data import (
     load_services,
     load_state,
     patch_settings,
-    patch_ticket,
 )
 from .events import Revisions
 from .state_cache import StateCache
@@ -893,12 +893,13 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             body = packed
         return self._send(200, body, ctype, hdr, csp=csp)
 
-    def _send_json_tagged(self, body: bytes):
+    def _send_json_tagged(self, body: bytes, seen: bytes | None = None):
         """JSON the page reads again and again (ORCH-3977): tagged by its content hash, so an unchanged answer is a 304
-        with no body; gzip-compressed when accepted (its own tag, as _send_static). Never kept without asking."""
+        with no body; gzip-compressed when accepted (its own tag, as _send_static). Never kept without asking.
+        seen: what the tag is taken over instead, when the answer also holds values that move by themselves."""
         import gzip
 
-        tag = content_tag(body)
+        tag = content_tag(body if seen is None else seen)
         packed = (
             gzip.compress(body, compresslevel=5)
             if len(body) > GZIP_MIN and _accepts_gzip(self.headers.get("Accept-Encoding"))
@@ -1140,6 +1141,24 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if getattr(self, "session", None) is None:  # a server without a page session: nobody signs in
             return False
         return self.session.cookie_ok(self.headers, self._page_port())
+
+    def _sign_in_watch(self) -> Callable[[], bool]:
+        """For a stream that stays open: a question "has the sign-in it was opened with ended?" it asks again and
+        again. The answer of _signed_in() is kept for the whole request, which here goes on for hours (ORCH-6113), so
+        a session record is looked up anew: this one only (another device or person keeps theirs), at most once a
+        second, and without counting as a use of the sign-in."""
+        tok = None if self._frame else tokenlogin.current(self, need_page=False)
+        asked, over = 0.0, False
+
+        def signed_out() -> bool:
+            nonlocal asked, over
+            if tok is None:
+                return not (self._frame or self._signed_in())
+            if not over and time.monotonic() - asked >= 1:
+                asked, over = time.monotonic(), tokenlogin.alive(self, tok["sid"]) is None
+            return over
+
+        return signed_out
 
     def _can_act(self) -> bool:
         """The person's session (cookie + page secret), wherever the browser is; or a frame pass that may act,
@@ -1827,15 +1846,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 {k: (v // 60 if k.endswith("_seconds") and isinstance(v, int) else v) for k, v in x.items()}
                 for x in body["sessions"]
             ]
-            tag = (
-                '"'
-                + hashlib.blake2b(json.dumps(stable, sort_keys=True).encode(), digest_size=12).hexdigest()
-                + '"'
+            return self._send_json_tagged(
+                json.dumps(body).encode(), json.dumps(stable, sort_keys=True).encode()
             )
-            hdr = {"ETag": tag, "Cache-Control": "private, no-cache"}
-            if tag in [t.strip() for t in (self.headers.get("If-None-Match") or "").split(",")]:
-                return self._send(304, b"", "application/json", hdr)
-            return self._send(200, json.dumps(body).encode(), "application/json", hdr)
         if path == "/api/events":
             return self._events()
         if path == "/api/activity":  # the workspace's activity since a time, and live (ORCH-4231)
@@ -1879,7 +1892,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if (
             m_ticket
         ):  # one whole ticket (ORCH-522): a cut-short live row or a finished ticket not in the live state
-            from .data import read_ticket, ticket_id
+            from .data import broken_ticket, read_ticket, ticket_id
 
             ref = m_ticket.group(1)
             held = getattr(self.server, "state_cache", None)
@@ -1899,7 +1912,10 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if t is None:
                 # 200 with no ticket, not 404: a 404 is a console error in the page, and a bad address on the
                 # ticket page is an ordinary "not found" there, not a failure
-                return self._send(200, b'{"ticket":null}', "application/json", {"Cache-Control": "no-store"})
+                # (ORCH-5108: with the reason when its file is broken)
+                why = broken_ticket(self.root, ref)
+                gone = json.dumps({"ticket": None, **({"broken": why} if why else {})}, separators=(",", ":"))
+                return self._send(200, gone.encode(), "application/json", {"Cache-Control": "no-store"})
             body = json.dumps({"ticket": t}).encode()
             hdr = {"Cache-Control": "no-store"}
             if len(body) > 1024 and "gzip" in (self.headers.get("Accept-Encoding") or ""):
@@ -1917,6 +1933,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             st = self.server.act_ids.status(act_id, self._act_caller(self._can_act()))
             return self._send(200, json.dumps(st).encode(), "application/json")
         if path == "/api/state":
+            self.puller.page_seen = time.monotonic()  # a page is open (relaypull.py)
             fresh = "fresh=1" in query.split(
                 "&"
             )  # the question card: the ticket as it is now, not a cached copy
@@ -2014,6 +2031,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if d is None:
                 return self._send(404, b"not found", "text/plain")
             return self._send(200, json.dumps(d).encode(), "application/json")
+        m = re.fullmatch(r"/api/chat/file/(m_[a-z0-9]{10,64})", path)
+        if m:  # ORCH-5126: the file another workspace sent in a conversation, saved with one click
+            return self._chat_peer_file(m.group(1))
         m = re.fullmatch(r"/api/inbox/file/(m_[a-z0-9]{16})/([^/]{1,200})", path)
         if m:  # one item's file: pictures inline, everything else only as a download (safe previews)
             return self._inbox_file(m.group(1), unquote(m.group(2)))
@@ -2085,7 +2105,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             # waited 0.4-1.5 s for them on GitHub's runners
             ids = (parse_qs(query).get("ids") or [""])[0].split(",")
             got = sessionlist.listings(self.root, self.orch_bin, ids)
-            return self._send(200, json.dumps({"lists": got}).encode(), "application/json")
+            return self._send_json_tagged(json.dumps({"lists": got}).encode())
         m = re.fullmatch(r"/api/sessions/(t_[a-z0-9]{6,16})", path)
         if m:  # the ticket's earlier sessions for a History tab (orch lists them); no conversation text here
             return self._send(
@@ -2095,10 +2115,15 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             )
         m = re.fullmatch(r"/api/mcp-app/([0-9a-f]{64})", path)
         if m:  # ORCH-4671: an MCP server's app page, only inside the Chat page's sandboxed frame (mcpapps.py)
-            if not mcpapps.frame_request_ok(self.headers):
+            if not mcpapps.frame_request_ok(self.headers) or not mcpapps.browser_ok(self.headers):
                 return self._send(403, b"forbidden", "text/plain")
             code, body, ctype, extra, csp = mcpapps.page(self.root, m.group(1))
             return self._send(code, body, ctype, extra, csp=csp or "default-src 'none'; sandbox")
+        m = re.fullmatch(r"/api/chat/app/(t_[a-z0-9]{6,16})/([0-9]{20}-[0-9a-f]{8})", path)
+        if m:  # ORCH-4673: what one app in Chat starts with, only after the person's yes
+            code, doc = mcpapps.answer(self.root, m.group(1), m.group(2), self.headers)
+            body = json.dumps(doc, ensure_ascii=False).encode()
+            return self._send(code, body, "application/json", {"Cache-Control": "no-store"})
         m = re.fullmatch(r"/api/own-page/([a-z][a-z0-9-]{1,31})/([a-z0-9][a-z0-9_-]{0,40}\.html)", path)
         if m:  # ORCH-4744: an own page or piece of an add-on made in this workspace, in the same locked frame
             if not mcpapps.frame_request_ok(self.headers):
@@ -2372,7 +2397,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             static = name == "kit/gallery.html" or name.startswith("kit/samples/")
             return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None, query=query)
         if re.fullmatch(
-            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|serversignin|start|ticketchat|helperchats|chatwork|chatlive|chatfiles|chatapp|chatat|onechat|chatfollow|inbox|webhooks|spaces|spacechat|pulse|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|addon-places|addon-own|queue|owneronly|livebrowse|liveterm)\.js",
+            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|serversignin|start|ticketchat|helperchats|chatwork|chatlive|chatfiles|chatapp|chatappcard|chatat|onechat|chatfollow|inbox|webhooks|spaces|spacechat|pulse|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|addon-places|addon-own|queue|owneronly|livebrowse|liveterm)\.js",
             name,
         ):  # the page modules
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
@@ -2503,8 +2528,10 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             self.wfile.write(b)
             self.wfile.flush()
 
+        signed_out = self._sign_in_watch()
+
         def gone() -> bool:  # the page closed, or its sign-in ended
-            return _client_gone(getattr(self, "connection", None)) or not (self._frame or self._signed_in())
+            return _client_gone(getattr(self, "connection", None)) or signed_out()
 
         sock = getattr(self, "connection", None)
         if (
@@ -2716,8 +2743,10 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             elif not told and b.startswith(b"event: end\n"):
                 opened(w if isinstance(w, str) else "ended")
 
+        signed_out = self._sign_in_watch()
+
         def gone() -> bool:  # the page closed, or its sign-in ended (Sign out everywhere, a link used twice)
-            return _client_gone(getattr(self, "connection", None)) or not (self._frame or self._signed_in())
+            return _client_gone(getattr(self, "connection", None)) or signed_out()
 
         try:  # from here on the watch is given back whatever happens, also when the page left before the headers
             self.send_response(200)
@@ -2762,8 +2791,10 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             self.wfile.write(b)
             self.wfile.flush()
 
+        signed_out = self._sign_in_watch()
+
         def gone() -> bool:
-            return _client_gone(sock) or not (self._frame or self._signed_in())
+            return _client_gone(sock) or signed_out()
 
         try:
             self.send_response(200)
@@ -3068,8 +3099,12 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 else DEVICE_LINK_SIGN_IN
             )
             return self._send(403, said.encode(), "text/plain; charset=utf-8")
-        from orch import pagelaunch
+        from orch import pagelaunch, services
 
+        base = pagelaunch.remote_base(self.root, "dashboard")
+        closed = services.network_problems(self.root, "dashboard", os.getpid())
+        if closed:  # no link to an address that did not open (ORCH-5419); the page shows a 403's sentence
+            return self._send(403, " ".join(closed).encode(), "text/plain; charset=utf-8")
         token = pagelaunch.write_launch_token(self.root, "dashboard", life=pagelaunch.PRINTED_LIFE)
         if not token:
             return self._send(503, b"The link could not be made. Try again.", "text/plain")
@@ -3078,7 +3113,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             json.dumps(
                 {
                     "fragment": "#launch=" + token,
-                    "base": pagelaunch.remote_base(self.root, "dashboard"),
+                    "base": base,
                     "valid_seconds": pagelaunch.PRINTED_LIFE,
                 }
             ).encode(),
@@ -3147,6 +3182,24 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             "Cache-Control": "private, no-store",
         }
         return self._send(200, raw, mime if inline else "application/octet-stream", hdr)
+
+    def _chat_peer_file(self, mid: str):
+        """ORCH-5126: the file another workspace sent with a message of a conversation, for the chip in Chat.
+        Always a download, never shown or run on the page: it is data from outside."""
+        from .mobile import peer_file
+
+        got = peer_file(self.root, mid)
+        if got is None:
+            gone = "This file can no longer be fetched. Ask the workspace to send it again."
+            return self._send(404, gone.encode(), "text/plain; charset=utf-8", {"Cache-Control": "no-store"})
+        name, raw = got
+        hdr = {
+            "Content-Disposition": ticketfiles.download_disposition(name),
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "sandbox; default-src 'none'",
+            "Cache-Control": "private, no-store",
+        }
+        return self._send(200, raw, "application/octet-stream", hdr)
 
     def _space_file(self, sid: str, name: str, download: bool = False):
         """ORCH-4224: a to-do's file in its space's folder, byte for byte. Only a picture is shown inline (sandboxed,
@@ -3353,7 +3406,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             person = self._frame is None and tokenlogin.current(self, need_page=False)
             said = SIGNIN_MSG if person else self._refused_text(SIGNIN_MSG)
             return self._send(403, said.encode(), "text/plain; charset=utf-8")
-        with _update.click():  # no automatic update starts during a person's click (or right after it)
+        # no automatic update starts during a person's click (or right after it), and no full build of the state
+        with _update.click(), self.server.state_cache.clicking():
             return self._act_run(body, op_name, session)
 
     def _token_person(self, body):
@@ -3545,9 +3599,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         ):
             # A click on one ticket (accept, answer, save, a task ...): the cached state with that ticket read again,
             # at once; the full build runs in the background (ORCH-102: a click waited seconds for it).
-            state = self.server.state_cache.patch(
-                lambda held: patch_ticket(self.root, self.orch_bin, held, tid)
-            )
+            state = self.server.state_cache.patch_click(tid)
         if state is None:
             look = self.server.state_cache.look()  # before the read: a change during it makes the copy stale
             state = load_state(self.root, orch_bin=self.orch_bin, fresh=True, with_settings=True)
@@ -3821,6 +3873,9 @@ def _signin_answer(extra) -> dict:
     link = extra.get("link")
     if isinstance(link, str) and link.startswith("https://") and len(link) <= 8192:
         out["link"] = link
+        host = extra.get("host")
+        if isinstance(host, str) and len(host) <= 260:  # whose page it opens, never a cut name (ORCH-5830)
+            out["host"] = host
     for k, most in (("name", 64), ("id", 16), ("account", 120), ("error", 300)):
         if isinstance(extra.get(k), str):
             out[k] = extra[k][:most]
@@ -3973,4 +4028,7 @@ def make_server(
         from . import update
 
         update.start_ticker(root, orch_bin, lambda: actions.human_env(root, orch_bin))
+        from . import relaypull
+
+        relaypull.start(root, orch_bin, lambda: puller.page_seen, puller.forget)
     return srv

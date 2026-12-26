@@ -198,6 +198,8 @@ final class FeedTests: XCTestCase {
         XCTAssertEqual(r(pending: true, V2ItemState(value: "read", rev: 1)), .queued, "read is no answer yet")
         XCTAssertEqual(r(failed: true), .failed(NotSentNote.generic))
         XCTAssertNil(r(pending: true, V2ItemState(value: "expired", rev: 2)), "the card's own words say it")
+        XCTAssertNil(r(accepted: true, V2ItemState(value: "answered", rev: 2, where_: "workspace", reason: "The answer that counts: Blue")),
+                     "ORCH-5371: the computer's answer counts, not the one tapped here")
         // the relay settles the card at once and the fold clears the pending choice: the taken answer stays in sight
         XCTAssertEqual(RequestAnswerRules.chosen(pending: nil, accepted: "start", failed: nil, isOpen: false), "start")
         XCTAssertEqual(RequestAnswerRules.chosen(pending: "wait", accepted: nil, failed: nil, isOpen: true), "wait")

@@ -142,6 +142,64 @@ def test_add_before_after_file_link_and_plan(tk, run):
     assert "signs" not in json.loads(out)["card"]
 
 
+def _md_card(root, run, tid, name, text):
+    (root / name).write_text(text)
+    code, out, err = _add(run, tid, "--plan", f"Plan {name}", "--file", name, "--then", "x")
+    assert code == 0, out + err
+    return json.loads(out)["card"]["preview"]["paras"]
+
+
+def _md_blocks(paras):
+    """The card's text as the dashboard shows it (widgets.js docBox joins the parts with an empty line,
+    fileviewer.js renderMd: a line that starts with ``` opens or closes a code block): (is code, lines)."""
+    blocks, code = [], False
+    for line in "\n\n".join(paras).split("\n"):
+        if line.startswith("```"):
+            code = not code
+            blocks.append((code, []))
+        elif blocks:
+            blocks[-1][1].append(line)
+    return [b for b in blocks if b[1]], code
+
+
+def test_md_file_card_keeps_code_indentation_after_an_empty_line(tk, run):
+    """ORCH-5493: the card keeps a .md file as its empty-line parts and shows them joined again as Markdown.
+    Each part was stripped, so the line after an empty line in a code block lost its spaces: wrong Python."""
+    root, tid = tk
+    text = "# Notes\n\n  \n```python\ndef a():\n    x = 1\n\n    return x\n```\n\n\nDone.  \n"
+    paras = _md_card(root, run, tid, "notes.md", text)
+    assert paras == ["# Notes", "```python\ndef a():\n    x = 1", "    return x\n```", "Done."]
+    code_lines = ["def a():", "    x = 1", "", "    return x"]
+    assert _md_blocks(paras) == ([(True, code_lines), (False, ["", "Done."])], False)
+    # a .txt file is shown as plain paragraphs: its parts stay stripped
+    (root / "notes.txt").write_text("One.\n\n    two\n")
+    code, out, err = _add(run, tid, "--plan", "Text", "--file", "notes.txt", "--then", "x")
+    assert code == 0 and json.loads(out)["card"]["preview"]["paras"] == ["One.", "two"], out + err
+
+
+def test_md_file_card_closes_a_code_block_cut_at_the_limit(tk, run):
+    """ORCH-5493: a part of over 2000 characters is cut; cut inside a code block it lost the closing line and
+    everything after it on the card showed as code. The cut part is closed, a block that goes on in the
+    next part is opened again, and no part is over the limit a card allows."""
+    root, tid = tk
+    long = "\n".join(f"    line {i:04}" for i in range(300))  # one part of about 4000 characters
+    paras = _md_card(root, run, tid, "cut.md", f"Intro.\n\n```\n{long}\n```\n\nAfter the code.\n")
+    assert all(len(p) <= 2000 for p in paras)
+    assert paras[0] == "Intro." and paras[1].endswith("\n```") and paras[2:] == ["After the code."]
+    blocks, open_at_end = _md_blocks(paras)
+    assert not open_at_end and blocks[0][0] and blocks[0][1][0] == "    line 0000"
+    assert blocks[1:] == [(False, ["", "After the code."])]
+    # the block goes on after the cut part: its next part is code again, and what follows it is not
+    text = f"```\n{long}\n\n    tail = 1\n```\n\nAfter.\n\n```\n{long}\n\n```\n\nEnd.\n"
+    paras = _md_card(root, run, tid, "on.md", text)
+    assert all(len(p) <= 2000 for p in paras)
+    assert paras[1:3] == ["```\n    tail = 1\n```", "After."] and paras[4:] == ["End."]
+    blocks, open_at_end = _md_blocks(paras)
+    assert [c for c, _ in blocks] == [True, False, True, False, True, False] and not open_at_end
+    assert blocks[2][1] == ["    tail = 1"] and blocks[3][1] == ["", "After.", ""]
+    assert blocks[5][1] == ["", "End."]
+
+
 def test_text_card_reads_the_tickets_own_artifact(tk, run):
     """#2326, #1062: --file artifacts/plan.md was always refused; it reads the ticket's own file, as images
     and pages do. A missing or too large one is still refused."""
@@ -273,6 +331,27 @@ def test_option_splits_title_from_a_windows_full_path(tk):
         cli_review._option(root, "A=First look:C:\\shots\\a.png", tid)
     assert "'C:\\shots\\a.png' is outside this workspace" in str(e.value)
     assert cli_review._option(root, "B=Time: 9:30", tid) == {"id": "B", "title": "Time: 9:30"}
+
+
+def test_option_picture_with_a_space_in_its_path(tk):
+    """ORCH-3399: a space in the path (a workspace in "OneDrive - Firma") made the whole text the title: no
+    picture and no error. A title that only ends in a file name stays a title."""
+    from orch import cli_review
+
+    root, tid = tk
+    folder = root / "My Files"
+    folder.mkdir()
+    own = tickets.artifacts_path(root, tid)
+    own.mkdir(parents=True, exist_ok=True)
+    for f in (folder / "a b.png", own / "c d.png"):
+        f.write_bytes(b"\x89PNG\r\n\x1a\nA")
+    for path in ("My Files/a b.png", str(folder / "a b.png"), "artifacts/c d.png", str(own / "c d.png")):
+        got = cli_review._option(root, f"A=First look:{path}", tid)
+        assert got["title"] == "First look" and got["preview"]["type"] == "img", path
+    with pytest.raises(review.Refused, match="is outside this workspace"):
+        cli_review._option(root, "A=First look:C:\\My shots\\a.png", tid)
+    title = "Keep both: the old one and new.png"
+    assert cli_review._option(root, f"B={title}", tid) == {"id": "B", "title": title}
 
 
 @pytest.mark.parametrize(
@@ -775,7 +854,8 @@ def test_an_unmerged_pull_request_and_a_second_look_only_say_so(tk, run):
     for r in t["refs"]:  # as the pull-requests add-on keeps them
         r.update(kind="github-pr", status="ready to merge")
     assert review.check_card(t, root)["then"] == (
-        "The ticket is done, although pull request #12 is not merged yet. Nothing else starts."
+        "The ticket is done, although pull request #12 is not merged yet. Nothing else starts. "
+        "Nobody looks after the merge then."
     )
     lookreview.queue(root, tid, "the look of a page changed")
     t = tickets.load(root, tid)
@@ -1112,3 +1192,41 @@ def test_a_carded_ticket_is_not_also_waiting(tk, run):
     text = run("review", "list")[1]
     assert text.startswith("1 thing waits on you.") and "Also waiting" not in text
     assert json.loads(run("counts", "--json")[1])["needs_you"]["count"] == 1
+
+
+def test_a_result_the_reviewer_left_is_a_result_not_stopped_work(tk, run, monkeypatch):
+    """ORCH-5711: 26 results the Reviewer left for the person were listed as "Work stopped."."""
+    from orch import counts
+
+    root, tid = tk
+    items = [{"ticket": tid, "question": None, "stopped": counts.UNSURE, "row": f"core:unsure:{tid}"}]
+    monkeypatch.setattr(counts, "now", lambda r: {"needs_you": {"items": items}})
+    text = run("review", "list")[1]
+    assert "A result to review." in text and "Work stopped" not in text
+    items[0]["stopped"] = "helper:idle"
+    assert "Work stopped." in run("review", "list")[1]
+
+
+def test_a_card_belongs_to_a_step_and_stays_open_when_the_step_is_finished(tk, run):
+    """ORCH-5881: helpers tie a card to its step with --check, as a plain question; it was refused."""
+    root, tid = tk
+    assert run("check", "add", tid, "Build the block", "--by", "agent:x")[0] == 0
+    code, out, err = _add(run, tid, "--draft", "Block", "--then", "I build it.", "--check", "c1")
+    assert code == 0, out + err
+    assert tickets.checks_of(json.loads(out)) == ["c1"]
+    assert run("check", "done", tid, "c1", "--note", "built", "--by", "agent:x")[0] == 0
+    (q,) = tickets.load(root, tid)["questions"]
+    assert q["answer"] is None, "a card the person has not looked at is never taken back by a finished step"
+
+
+def test_a_card_never_marks_its_step_wont_do(tk, run):
+    """ORCH-5881: only the plain won't-do question does that; a card's buttons carry a helper's own words."""
+    root, tid = tk
+    assert run("check", "add", tid, "Build the block", "--by", "agent:x")[0] == 0
+    code, out, err = run(
+        "ask", tid, "Mark step c1 as won't do?", "--choose", "Step", "--option", "yes=Yes",
+        "--option", "keep=No, keep the step", "--then", "I go on.",
+        "--check", "c1", "--json", "--by", "agent:x",
+    )  # fmt: skip
+    assert code == 0, out + err
+    assert not tickets._wont_do_yes(json.loads(out), "yes")

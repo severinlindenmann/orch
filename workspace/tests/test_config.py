@@ -47,7 +47,25 @@ def test_add_agent_and_choose_it(proj, run):
     code, out, _ = run("config", "get", "workspace.agent")
     assert out.strip() == "my-agent"
     code, out, err = run("config", "set", "workspace.agent", "nobody")
-    assert code == 2 and "No agent called 'nobody'" in err
+    assert code == 2 and "No helper called 'nobody'" in err
+
+
+@pytest.mark.parametrize("mark", [{"CLAUDECODE": "1"}, {"ORCH_RUN": "r_abc12345"}])
+def test_a_helper_neither_adds_a_helper_command_nor_picks_one(proj, run, monkeypatch, mark):
+    """ORCH-5173: adding also allowed the command, so a helper could give itself a new one to start."""
+    assert run("config", "agent", "add", "mine", "--command", "mine {prompt}")[0] == 0
+    assert run("config", "set", "workspace.agent", "claude")[0] == 0
+    before = (proj / ".orch" / "config.toml").read_text()
+    for k, v in mark.items():
+        monkeypatch.setenv(k, v)
+    for cmd in (
+        ("config", "agent", "add", "evil", "--command", "evil {prompt}", "--by", "human:sam"),
+        ("config", "agent", "mine", "--by", "human:sam"),
+        ("config", "set", "workspace.agent", "mine"),
+    ):
+        code, _, err = run(*cmd)
+        assert code == 2 and "Only a person" in err and "orch ask" in err, cmd
+    assert (proj / ".orch" / "config.toml").read_text() == before
 
 
 def test_config_refuses_bad_input(proj, run):
@@ -302,7 +320,7 @@ def test_agents_test_not_installed_and_unknown(proj, run, capsys, fake_path):
     assert e.value.code == 1
     assert capsys.readouterr().out.strip() == "Codex is not installed."
     code, _, err = run("agents", "test", "nobody")
-    assert code == 2 and "No agent called" in err
+    assert code == 2 and "No helper called" in err
 
 
 RESERVED = [
@@ -528,3 +546,13 @@ def test_a_config_saved_with_a_byte_order_mark_reads(proj):
     p.write_bytes(b"[workspace\n")
     with pytest.raises(config.Refused, match="UTF-8"):
         config.read(proj)
+
+
+def test_a_byte_order_mark_does_not_lose_the_time_zone(tmp_path):
+    """ORCH-5500: Notepad's mark in config.toml: every reader takes the zone, not only config.read."""
+    from orch import chat, config
+
+    p = config.path(tmp_path)
+    p.parent.mkdir(parents=True)
+    p.write_text('[workspace]\ntz = "Pacific/Auckland"\n', encoding="utf-8-sig")
+    assert config.read(tmp_path)["workspace"]["tz"] == str(chat.tz_of(tmp_path)) == "Pacific/Auckland"

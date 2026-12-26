@@ -23,8 +23,9 @@ NOT_STATE = frozenset({"logs", "pending", "own-lines"})
 # The watcher rests at least this many times as long as one look took: a big workspace is looked at less often
 # instead of keeping a processor busy. After QUIET_LOOKS looks that found nothing new it rests QUIET_FACTOR times
 # as long, until the next change (ORCH-2507: with 11,000 files in .orch/run the looks alone were a fifth of a
-# processor for as long as a tab stayed open).
-REST_FACTOR = 8
+# processor for as long as a tab stayed open). 16, not 8 (ORCH-5741): at 10,000 tickets a look of 0.1 s still sees a
+# change within 1.6 s, for half the processor; a small workspace looks 4 times a second as before.
+REST_FACTOR = 16
 QUIET_FACTOR = 24
 QUIET_LOOKS = 3
 # Nobody asked for the state this long (a hidden tab keeps its stream open but does not poll, a shown one asks
@@ -60,7 +61,8 @@ class Revisions:
         # one level of .json files (ticket artifacts are not state): one scandir pass, a few dozen ms at 10,000
         # tickets where a walk with a stat per path took a quarter second (ORCH-522)
         # checks: the workspace's own login checks (`orch logins add|remove`), shown on Home and Settings > Helper
-        for name in ("tickets", "chat", "inbox", "checks"):
+        # chat/dm: the conversations with other workspaces (the state's dm_mark, ORCH-5724)
+        for name in ("tickets", "chat", "chat/dm", "inbox", "checks"):
             try:
                 with os.scandir(self.root / ".orch" / name) as it:
                     for e in it:

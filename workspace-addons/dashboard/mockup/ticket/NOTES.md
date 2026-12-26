@@ -226,6 +226,13 @@ preview controls (`?state=running|question|paused`), tabs by `?tab=role-runs|rol
 About this role shows the same totals as the Automation page block "What the roles found": runs, findings, their
 tickets fixed / open / dropped, files nobody opened (unknown where nothing was measured). The look is in the master
 (`widgets.css`, "Role page"). Demo data is invented.
+`?state=stopped` (ORCH-5369): the repeat is on but Automation is stopped. The page promises no next run then: the
+header says "Automation is stopped", Next run and Next runs read "None while Automation is stopped", each with
+Start Automation. A failed script run reads "the script failed" with a button "What it printed"; a repeat of
+scripts only has no Helper strength and no Time limit row.
+
+`?state=held` (ORCH-5369): the whole workspace is paused (`orch pause`). Same places, "Automation is paused", each
+with **Turn on Automation** (the Turn on of the paused line on Review).
 
 ## ORCH-415: one status, one ask heading, starts never filled (18 Nov)
 
@@ -259,6 +266,8 @@ tickets fixed / open / dropped, files nobody opened (unknown where nothing was m
 - ticket-question.html (ORCH-2388): the choices of a question are the answer tiles of Home (master `.answer-option`,
   Suggested on its tile, "Write your own…" under them): one look on Home and on the ticket page. With no helper tool
   set up the bar holds "Set up a helper" where Start was; no greyed Start in any state.
+- ticket-start.html?start=badsettings (ORCH-5110): `.orch/config.toml` cannot be read. One card names the file, the
+  line and the fix; no "No helper is set up yet" and no "Set up a helper". It goes by itself once the file is right.
 - ticket-review.html (W4): one Result card. The result first, then "What was done" with its evidence, then Looks good
   and Send back under it. No verdict buttons in the header and no Continue in Review.
 - Every ticket page (W5): the step is called Review (pill, stepper, history) and the switch reads "I review the result".
@@ -370,6 +379,8 @@ and the toast offers Undo (`ticket-keys.js`), as `pages/ticket.js` does with `ti
 `?s=waiting`: status line "Starts when ORCH-12 is in Review.", the card "Claude starts by itself when ORCH-12 · … is in
 Review. It gets that ticket's summary and results.", "ORCH-12 is Working now.", Start now and Remove the wait.
 `?s=waiting&ref=ORCH-24` (ORCH-5104): the other ticket itself only waits: "ORCH-24 is Waiting now.", never Needs you.
+`?s=waiting&ref=ORCH-27`: the other ticket was dropped and orch has not asked yet: "ORCH-27 · … was dropped. Start this
+ticket anyway, or remove the wait.", and the status line "Waits for ORCH-27, which was dropped."
 `?s=other`: the other ticket, "Next: ORCH-61 · … starts when this is in Review." `?s=dropped`: the core's one question
 "ORCH-12 was dropped. Start ORCH-61 anyway, or drop it too?" in the question card. Looks: kit `.wait-card` (`.next`);
 product `pages/ticket.js` ticketStartWhenCard (`starts-when.js` here).
@@ -378,6 +389,9 @@ in Review.", the card "Claude starts by itself when ORCH-12 of Marketing is in R
 status." and "That ticket is in Marketing, not in this one. Marketing tells this workspace only when its person allowed
 it.": no link, no status of a ticket here with the same key, no "not found", no summary promised. A board tile says
 "Waits for: ORCH-12 of Marketing". Product: `pages/ticket.js` ticketStartWhenAwayCard, `helpers.js` waitOf.
+
+ORCH-5105 (23 Dec): `?s=byhand` and `?s=ready` are the same card while no add-on here starts waiting tickets: it says
+that the ticket waits and to press Start now, then "This ticket can start now." New ticket: `new.html?after=ORCH-12&auto=off`.
 
 ## Drop place (ORCH-4281, owner picked draft A on 16 Dec)
 
@@ -391,8 +405,19 @@ it.": no link, no status of a ticket here with the same key, no "not found", no 
   (the box again with what was typed, the line selected), "Change name", "Cancel" (the old text stays). After the press the text says
   [key shop-admin] and the Keys row shows the key. Product: `pages/ticket.js` (`keepInline`), core `orch ticket edit
   --keep-key`.
+- 24 Dec 2026 (ORCH-5705): on a phone the Actions menu opens wholly inside the screen: it is a kit `menu-layer` menu, as
+  the Review card's More and Files › What is included. A long word (a file name, a link) wraps inside the answer card. A
+  ticket with two waits names both in its status line: "Waits until 1 May 2031, 08:00, or starts when ORCH-12 is Done."
+  Click-throughs: `l-phone-menus`, `a-files-about-menu`, `a-ticket-answer-long-word`, `a-ticket-two-waits`.
 
 ## One chat (ORCH-4701, owner picked draft C)
 
 - `ticket-chat.html`: the ticket with its chat beside it; the line under the panel's head says it follows the page.
 - `ticket-chat-others.html`: Other chats with the filter. `ticket-chat-held.html`: words not sent yet hold the chat. `ticket-chat-question.html`: the card asks, the chat only says so.
+
+## A hand-over and its result on the asking ticket (ORCH-5126, 24 Dec 2026)
+
+- ticket-review.html (Conversation tab): a task handed to another workspace is one event line ("Claude handed a task
+  to Fernscout"); what that workspace sent back is its message, with its name and a Workspace tag (master
+  `.history-msg`, `.tag`). A file it sent is a file row inside that message and a row on the Files tab. Product:
+  `pages/ticket.js` (`convPeer`); core puts the file on the ticket (`relay._route_peer_text`).

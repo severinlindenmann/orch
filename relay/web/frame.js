@@ -10,7 +10,7 @@
   var mode = false, pins = [], urls = [], layer = null;
   function post(m) { parent.postMessage(m, parentOrigin); }
 
-  // ---- OPF1, the published file format (publish/README, PublishPage.swift) ----
+  // ---- OPF1 and OPF2, the published file formats (contracts/crypto.md, PublishPage.swift) ----
   function b64u(s) {
     s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '=';
     var b = atob(s), out = new Uint8Array(b.length);
@@ -29,6 +29,23 @@
     var head = JSON.parse(new TextDecoder().decode(plain.subarray(4, 4 + n)));
     if (typeof head.name !== 'string' || typeof head.type !== 'string' || head.size !== plain.length - 4 - n) throw new Error('broken');
     return { name: head.name, type: head.type, bytes: plain.subarray(4 + n) };
+  }
+  // OPF2: in pieces of 1 MB, each locked on its own (ORCH-5321). The link's key opens the inner key, that the rest.
+  async function opf2(blob, keyBytes) {
+    var P = 1048576, aes = { name: 'AES-GCM' };
+    if (blob.length < 68 || keyBytes.length !== 32) throw new Error('broken');
+    var iv = function (k) { var b = new Uint8Array(12); new DataView(b.buffer).setUint32(8, k); return b; };
+    var open = async function (key, n, aad, data) { return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: n, additionalData: aad }, key, data)); };
+    var link = await crypto.subtle.importKey('raw', keyBytes, aes, false, ['decrypt']);
+    var key = await crypto.subtle.importKey('raw', await open(link, blob.subarray(4, 16), blob.subarray(0, 4), blob.subarray(16, 64)), aes, false, ['decrypt']);
+    var h = u32(blob, 64), at = 68 + h;
+    if (h < 17 || h > 65552 || blob.length < at) throw new Error('broken');
+    var head = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await open(key, iv(0), blob.subarray(0, 68), blob.subarray(68, at))));
+    var n = Math.ceil(head.size / P);
+    if (typeof head.name !== 'string' || typeof head.type !== 'string' || !Number.isSafeInteger(head.size) || head.size < 0 || blob.length !== at + head.size + 16 * n) throw new Error('broken');
+    var bind = new Uint8Array(await crypto.subtle.digest('SHA-256', blob.subarray(0, at))), bytes = new Uint8Array(head.size);
+    for (var i = 0; i < n; i++) bytes.set(await open(key, iv(i + 1), bind, blob.subarray(at + i * (P + 16), at + (i + 1) * (P + 16))), i * P);
+    return { name: head.name, type: head.type, bytes: bytes };
   }
   function bundle(data) {
     var m = u32(data, 0);
@@ -91,7 +108,9 @@
     if (r.status === 404 || r.status === 410) return showText('This page is no longer available.');
     if (!r.ok) return showText('This page could not be opened. The link may be wrong or the file broken.');
     try {
-      var f = await opf1(new Uint8Array(await r.arrayBuffer()), b64u(key));
+      var blob = new Uint8Array(await r.arrayBuffer());
+      var f = await (blob[3] === 0x32 ? opf2 : opf1)(blob, b64u(key)); // "OPF2" or "OPF1"
+      blob = null;
       if (f.type === 'application/vnd.orch.bundle') {
         var b = bundle(f.bytes), dir = b.entry.split('/').slice(0, -1).join('/');
         return show(new TextDecoder().decode(b.files[b.entry].data), b.files, dir);

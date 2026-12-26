@@ -18,7 +18,7 @@ function ctx(extra = {}) {
     array:v => Array.isArray(v) ? v : [], iconEl:n => n, clean:v => String(v ?? ''), name:v => String(v || '').replace(/^(human|agent):/, ''),
     el:(tag, cls, t) => h(tag, {className:cls}, t), fragment:(...children) => h('fragment', {}, children),
     card:(key, title, suffix, children) => h('section', {'data-key':key}, title, suffix, children), emptyRow:t => h('p', {}, t),
-    questions:t => (t.questions || []).filter(q => q.answer == null), capitalise:v => v, date:v => String(v || ''), dueText:t => String(t.due || ''), time:v => kit.UI.stamp(v), ticketTabs:new Map(), addons:() => [], tickets:() => [], ticketOf:() => null,
+    questions:t => (t.questions || []).filter(q => q.answer == null), capitalise:v => v, date:v => String(v || ''), dueText:t => String(t.due || ''), time:v => kit.UI.stamp(v), ticketTabs:new Map(), addons:() => [], tickets:() => [], ticketsAndDropped:extra.tickets || (() => []), ticketOf:() => null,
     statusChip:() => h('span', {}, 'x'), chip:t => h('span', {}, t), href:id => '#ticket/' + id, MOVE_CHOICES:[], moveTicket(){}, button:label => h('button', {}, label), loadArtifacts(){}, ticketArtifactPreview:() => null, agentBar:() => null,
     surface:v => v, inlineField:(t, f) => h('span', {}, String(t[f] ?? '')), ticketHistoryPanel:() => null, artifactsPanel:() => null, ticketParts:() => null, taskRows:() => null, addTaskRow:() => null, artifactCount:() => 0,
     linksCard:() => null, fieldSections:() => null, selectTicketTab(){}, ticketLinks:() => null, addonRows:() => null, mountQuestion(){}, state:{runs:{}}, snapshot:false, repeatsAddon:() => null, act:async () => ({ok:true}),
@@ -511,6 +511,22 @@ test('ORCH-2140 W2: a saved ticket with no helper tool set up shows Two ways to 
   const tool = page([{name:'claude', label:'Claude', chosen:true}]);
   assert.ok(!tool.some(n => /two-ways/.test(n.attrs?.className || '')));
   assert.ok(tool.some(n => n.attrs?.['data-key'] === 'ticket-start'));
+});
+
+test('ORCH-5110: a settings file that cannot be read is named with its fix, never "No helper is set up yet"', () => {
+  const StartChoiceState = require('../../../workspace/src/orch_ui/static/start-choice-state.js');
+  const file_problem = {file:'.orch/config.toml', line:1, text:'The settings file .orch/config.toml cannot be read: line 1 is not valid.', fix:'Correct line 1, or remove the line you added last.'};
+  const installed = [{name:'claude', label:'Claude', found:true, status:'ready'}];  // a tool can be there: still no start
+  for (const t of [{status:'open'}, {status:'open', agents:installed}, {status:'active', checklist:[{id:'c1', text:'Book', done:true, at:'2026-11-14T11:00:00Z'}]}]) {
+    const c = ctx({state:{runs:{}, settings:{agents:t.agents || [], file_problem}}}); c.window.StartChoiceState = StartChoiceState;
+    const all = nodes(c.detail({...base, key:'ORCH-7', ...t}));
+    const card = all.find(n => n.attrs?.['data-key'] === 'settings-file-problem');
+    assert.match(text(card), /config\.toml cannot be read: line 1 is not valid\..*Correct line 1/);
+    assert.ok(!all.some(n => /No helper is set up yet|Set up a helper/.test(text(n))), t.status);
+    assert.ok(!all.some(n => n.attrs?.['data-key'] === 'ticket-start'), 'no Start that would be refused');
+  }
+  const done = ctx({state:{runs:{}, settings:{agents:[], file_problem}}}); done.window.StartChoiceState = StartChoiceState;
+  assert.ok(!nodes(done.detail({...base, key:'ORCH-7', status:'done'})).some(n => n.attrs?.['data-key'] === 'settings-file-problem'));
 });
 
 // ORCH-2388: with no helper tool the page drew a greyed Start squeezed beside its reason (a question open, or work

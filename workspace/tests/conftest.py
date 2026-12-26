@@ -238,6 +238,25 @@ def _no_own_terminal_host(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _helpers_end_with_their_test(monkeypatch):
+    """A helper's program goes on for a moment after its ticket is free (its output, its session). A test that
+    waits for the ticket only left it running, and at the end of a session the leftover check then failed the
+    whole run (ORCH-6169). Every helper this test started here is waited for, and stopped if it stays."""
+    from orch import runs
+
+    started = []
+    real = runs.set_process
+
+    def noted(root, tid, run, pid, **fields):
+        started.append(pid)
+        return real(root, tid, run, pid, **fields)
+
+    monkeypatch.setattr(runs, "set_process", noted)
+    yield
+    proc_guard.end_own(started)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_background_band(request, monkeypatch):
     """normalprio.low reads the kernel priority of a pid. Tests fake running services with made-up pids
     (100, 4242): on a Mac one of them can be a real process in the background band, and the update would then
@@ -565,7 +584,10 @@ def child_trust(proj, tmp_path_factory, monkeypatch):  # after proj, which clear
 
 @pytest.fixture
 def run(capsys):
+    from orch import ticketindex
+
     def _run(*argv):
+        ticketindex._KEPT.clear()  # a command is its own process: it knows only what the files say
         code = cli.main(list(argv))
         cap = capsys.readouterr()
         return code, cap.out, cap.err

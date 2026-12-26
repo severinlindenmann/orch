@@ -11,11 +11,11 @@
 .ticket-page .btn.icon{min-width:44px}
 .ticket-page .tabs{overflow-x:auto;flex-wrap:nowrap}
 .ticket-page .tabs button{white-space:nowrap}
-.ticket-page .next-step{padding:20px;border-left:3px solid var(--warning);display:grid;gap:16px}
+.ticket-page .next-step{padding:20px;border-left:3px solid var(--warning);display:grid;grid-template-columns:minmax(0,1fr);gap:16px;overflow-wrap:anywhere}  /* ORCH-5705: one long word (a file name, a link) wraps; it never widens the card past the screen */
 .ticket-page .next-step h2{font-size:20px;line-height:28px;margin:0}
 .ticket-page .next-step>.btn{justify-self:start}
 .ticket-eyeline{display:flex;gap:8px;align-items:center}
-.ticket-question{padding:16px 0;display:grid;gap:12px}
+.ticket-question{padding:16px 0;display:grid;grid-template-columns:minmax(0,1fr);gap:12px;overflow-wrap:anywhere}
 .ticket-phone{display:inline-flex;color:var(--text-muted);margin-left:6px;vertical-align:middle}
 .ticket-phone .ic-wrap,.ticket-phone svg{width:14px;height:14px}
 .ticket-warmth{display:inline-flex;align-items:center;gap:4px;color:var(--text-muted);font-size:12px;white-space:nowrap}
@@ -250,9 +250,9 @@
 .ticket-page .result-frame .preview-body .ticket-preview{max-height:152px}
 /* 28 Nov re-check (owner: the ticket page "does not fit on a screen anymore"; O-10: "big preview"). */
 /* the extra result rows show two and a half rows: the half row says there is more to scroll (116 px left a 10 px sliver) */
-/* a short window (1440x900 and lower): the one preview keeps its smallest size (96 px), one extra row shows whole (the rest scrolls; the card says how many files), and the line that explains
+/* a short window (1440x900 and lower): the one preview keeps its smallest size (96 px), one extra row shows whole, also one with the file name under its title (ORCH-6132; the rest scrolls; the card says how many files), a lone row is never cut, and the line that explains
    the two buttons is left out (their own words say it), so the result, Looks good and what was asked stay on the screen */
-@media(min-width:1100px) and (max-height:940px){.ticket-page .result-frame .preview-body{max-height:96px}.ticket-page .result-rows{max-height:53px}.ticket-page .review-card [data-key^="review-actions-"]>p.meta{display:none}}
+@media(min-width:1100px) and (max-height:940px){.ticket-page .result-frame .preview-body{max-height:96px}.ticket-page .result-rows:has(>.file-row+.file-row){max-height:53px}.ticket-page .result-rows:has(>.file-row+.file-row):has(.file-real-name){max-height:69px}.ticket-page .review-card [data-key^="review-actions-"]>p.meta{display:none}}
 /* Files > Big preview: the list and the picked file each scroll inside the window, above the Live bar; the page itself stays still */
 @media(min-width:721px){body:not([data-live-narrow]) .ticket-page .files-pair>.files-list,body:not([data-live-narrow]) .ticket-page .files-pair>.files-preview{max-height:max(360px,calc(100dvh - var(--files-pair-top,384px) - var(--live-pad,0px) - 28px));overflow:auto;overscroll-behavior:contain}}
 /* the ticket inside Review's panel is narrow: its buttons keep their words on one line (three fit, a fourth wraps under) */

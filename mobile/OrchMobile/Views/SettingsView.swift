@@ -101,7 +101,7 @@ struct SettingsView: View {
                                         WorkspaceBadge(name: WorkspaceAlias.name(for: summary.workspace), icon: summary.workspace.icon, color: summary.workspace.color, size: 42)
                                         VStack(alignment: .leading, spacing: 6) {
                                             Text(WorkspaceAlias.name(for: summary.workspace)).themeFont(17)
-                                            TimelineView(.everyMinute) { context in Text(model.status(lastSeen: summary.workspace.lastSeen, now: context.date).text(now: context.date)) }.themeFont(13).foregroundStyle(Theme.muted)
+                                            TimelineView(.everyMinute) { context in Text(model.status(of: summary.id, now: context.date).text(now: context.date)) }.themeFont(13).foregroundStyle(Theme.muted)
                                         }
                                         Spacer(); ShellChevron()
                                     }.padding(16).frame(minHeight: 64).contentShape(Rectangle())
@@ -210,7 +210,7 @@ struct SettingsView: View {
             }.onChange(of: confirmSignOut) { _, shown in
                 guard shown else { return }
                 if reduceMotion { proxy.scrollTo("signout-card", anchor: .bottom) }
-                else { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("signout-card", anchor: .bottom) } }
+                else { withAnimation(Motion.smooth) { proxy.scrollTo("signout-card", anchor: .bottom) } }
             }
         }.background(Theme.bg.ignoresSafeArea()).foregroundStyle(Theme.text)
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline).toolbar(.visible, for: .navigationBar)

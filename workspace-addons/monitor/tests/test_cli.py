@@ -237,3 +237,11 @@ def test_start_answer_is_one_line_orch_reads(person, capsys, monkeypatch):
     rc, out, _ = run(capsys, "start", "--json")
     assert rc == 0 and len(out.strip().splitlines()) == 1
     assert services._answer(rc, out, "", "start") == {"running": True, "pid": 4242, "url": "http://127.0.0.1:8441"}
+
+
+def test_adding_a_disk_rule_answers_in_words(person, capsys):
+    rc, out, _ = run(
+        capsys, "rule", "add", "--watch", "disk:orch", "--when", "free_gb<30 for 5m", "--then", "hold_starts"
+    )
+    assert rc == 0, out
+    assert "free_gb" not in out and "less than 30 GB is free on the disk" in out

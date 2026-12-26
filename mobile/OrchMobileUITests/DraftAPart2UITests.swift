@@ -33,7 +33,7 @@ final class DraftAPart2UITests: XCTestCase {
     /// at once and says so until the workspace checks it.
     func testRequestFromTheFeedAnsweredOnThePhone() {
         let app = launch(["-mockFeed", "YES", "-open", "general:ws_pilatus001"])
-        let card = app.descendants(matching: .any)["request-m_mockrequest0001"]
+        let card = app.descendants(matching: .any)["request-m_mockrequest00001"]
         XCTAssertTrue(card.waitForExistence(timeout: 15))
         app.revealWhole(card)
         XCTAssertEqual(app.staticTexts["request-title"].label, "Plan ready. Start work?")
@@ -53,7 +53,7 @@ final class DraftAPart2UITests: XCTestCase {
     /// ORCH-5792: an address in a question is a link, and a ticket key named in it opens that ticket.
     func testAQuestionsLinkAndTicketKeyOpen() {
         let app = launch(["-mockFeed", "YES", "-open", "general:ws_pilatus001"])
-        let card = app.descendants(matching: .any)["request-m_mockrequest0001"]
+        let card = app.descendants(matching: .any)["request-m_mockrequest00001"]
         XCTAssertTrue(card.waitForExistence(timeout: 15))
         app.revealWhole(card)
         let a = XCTAttachment(screenshot: app.screenshot()); a.name = "feed-request-links"; a.lifetime = .keepAlways; add(a)

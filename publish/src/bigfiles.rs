@@ -514,9 +514,7 @@ pub fn unavailable(json_body: bool) -> Response {
     let mut r = if json_body {
         (
             StatusCode::SERVICE_UNAVAILABLE,
-            axum::Json(
-                json!({"error": {"code": "temporarily_unavailable", "message": UNAVAILABLE}}),
-            ),
+            axum::Json(json!({"error": "temporarily_unavailable", "message": UNAVAILABLE})),
         )
             .into_response()
     } else {
@@ -540,7 +538,8 @@ fn redirectable(ctype: &str) -> bool {
         || ctype.starts_with("audio/")
 }
 
-/// Answers a request for a file that lives in S3. `redirect`: the caller allows a presigned redirect (public apps).
+/// Answers a request for a file that lives in S3. `redirect`: the caller allows a presigned redirect (public apps,
+/// and only for a load the browser does not check against CORS: the store sends no CORS headers).
 pub async fn serve_object(
     st: &State,
     o: &S3Object,

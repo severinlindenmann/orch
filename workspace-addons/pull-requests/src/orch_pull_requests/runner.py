@@ -32,7 +32,8 @@ branch, in line order:
 - a red group is closed and split by what failed (blame.py, ORCH-558, ORCH-1377): the members that change a
   failing test file or a module the failing suites import are the suspects, else those whose files share the most
   words with the failed tests and checks; the suspects are checked first (one alone), the others after. When
-  that tells nobody apart it is split in halves. A member waiting for its part may leave with `queue remove`. So one bad pull request in a
+  that tells nobody apart it is split in halves. A member waiting for its part leaves at once with
+  `queue remove`. So one bad pull request in a
   group of 10 that touches the failing area costs two more runs, not about four. A red group of one leaves the
   queue. A member left alone by the split is never merged on its own light checks, whatever `merge_alone` says
   (ORCH-909): it runs in a group of its own on top of the base, so the check that failed runs on it.
@@ -49,6 +50,11 @@ branch, in line order:
   has come, the oldest lone one that is ready takes the round, also past ordinary ones ahead of it in line (never
   past a fix); the turn is used only once its group is opened, so one that leaves before any check ran (a
   conflict with the base branch) hands the turn to the next lone one (ORCH-5215).
+- a person's Merge click goes next (ORCH-6107): one whose Merge card a person answered Merge at its newest commit
+  (their own pull request, so GitHub refused the review) stands behind the fixes and ahead of everything else, and
+  its ticket says so. The one-round-in-three rule holds it back once at most. When its own queue group was green on
+  that very commit and the base branch changed none of its files since it took the base in (the merge_alone rule),
+  the queue approves and merges it without a second round; else it runs once more on top of the base.
 - a pull request from a fork is never put on a branch of the repository: it leaves the queue, a person merges it.
 - fixes go first (`--first`, or a red-run ticket of the release keeper, ORCH-1023), on a green base branch too:
   a red release waits for its fix, so the fix must not wait behind the whole line.
@@ -76,6 +82,11 @@ Every member is looked at again before its group is built, just before the group
 right before the merge (the waiter asks before_merge): one that was closed, made a draft, moved to another base
 branch, got a new commit, got changes requested or a Merge card is taken out and never merged with the group.
 Only the allowed base branches are merged into (settings.bases; never main).
+
+A group that can no longer merge ends at once: its members are looked at while its checks run too (stop_for), and
+when one got a new commit, was closed, made a draft, moved to another base branch or asked out (`queue remove`),
+the rest of its checks is cancelled and the others go back to the front without a try used. The failed jobs of a
+group run again once: a group the wait ran again already gets no second rerun for its flaky checks.
 
 Trouble that is neither green nor red (GitHub did not answer, no checks or no verdict in time, no room in the
 write limit, a failed fetch or push) sends the entries back to the front with a pause; after MAX_TRIES such
@@ -130,6 +141,7 @@ FIX_FIRST = "a fix added with --first runs first; checked again after it"
 BLOCKED = "the merge queue is stopped"  # the start of the why of entries held back by a blocking check
 LONE_EVERY = 3  # a pull request that runs alone takes at most one round in this many while groups wait
 LONE_TURN = "runs alone: waits for its turn (at most one round in three), the groups behind it go on"
+CLICK_TURN = "a person said Merge: it runs alone, right after the group that is checked now"
 BY = "agent:merge-queue"
 LABEL = "owner-approved"  # lifts the banned-words check (scripts/check_banned_words.py)
 LABEL_LINE = (
@@ -139,6 +151,7 @@ LABEL_LINE = (
 NO_ROOM = "this computer's GitHub write limit had no room for the group"
 # what a look at one pull request found
 OK, GONE_MERGED, LEAVE, AGAIN, UNKNOWN = "ok", "merged", "out", "again", "unknown"
+ASKED = "asked"  # `queue remove` while its group was checked
 HOLD = (
     "hold"  # waits in its place for something outside the queue (its security review, ORCH-4287); no try used
 )
@@ -147,6 +160,7 @@ LOOK_SECS = (
     60  # how often the entries that wait for something outside the queue are looked at while a group runs
 )
 START_AGAIN_SECS = 1800  # a security review that could not be started now is tried again after this
+MEMBER_LOOK_SECS = 120  # how often the members of a group being checked are listed (one GitHub read)
 IN_LINE = "waiting in line"  # store.add's why: not looked at yet
 CARRIES = "contains commits of"
 NOT_COMPARED = "its own commits could not be compared with the other open pull requests yet"
@@ -228,9 +242,15 @@ class Runner:
         self.clock, self.sleep = clock, sleep
         self.waiter = waiter or (
             lambda url, before_merge, merge=True, stop=None: prwait.run_one(
-                url, merge, before_merge=before_merge, queue=True, stop=stop, own_mark=MARK
+                url,
+                merge,
+                before_merge=before_merge,
+                queue=True,
+                stop=self.stop_for(url, stop),
+                own_mark=MARK,
             )
         )
+        self._watched: dict[str, tuple[str, list[dict]]] = {}  # group being checked -> its base and members
         self._take = take
         self._limit_take = ghlimit.take
         self.wake = wake or _wake
@@ -562,6 +582,7 @@ class Runner:
             if not r.get("login"):
                 self.finish(r, OUT, f"{r['url']} was queued without a login; add it again.", "")
         now = self.clock()
+        move_clicked_up(self.root, self.gh, self.log)
         mine = self.mine()
         rows = self.held_back([r for r in mine if float(r.get("not_before") or 0) <= now])
         if follow is not None:
@@ -584,7 +605,8 @@ class Runner:
         most = 1 if red else size  # the base branch itself is red: no groups, one at a time
         # fixes first (--first, or a red-run ticket of the release keeper): also while the base branch is green, so a
         # fix for a red release does not wait behind the whole line while develop moves on (ORCH-1023)
-        rows = sorted(rows, key=lambda r: not self.is_fix(r))
+        # then what a person said Merge on (ORCH-6107), also past ordinary ones that came back to the front
+        rows = sorted(rows, key=lambda r: 0 if self.is_fix(r) else 1 if r.get("clicked") else 2)
         if any(self.is_release_fix(r) for r in rows):  # a fix for a release: first, and alone
             rows = sorted(rows, key=lambda r: not self.is_release_fix(r))
             most = 1
@@ -598,7 +620,8 @@ class Runner:
         for r in rows:
             if r["repo"] != repo or (batch and batch[0].get("lone")):
                 continue
-            ahead = bool(batch) and turn and not self.is_fix(batch[0])  # a lone one found now takes the round
+            # a lone one found now takes the round
+            ahead = bool(batch) and turn and not (self.is_fix(batch[0]) or batch[0].get("clicked"))
             # the batch is full: the entries after it are read only to find that lone one, and nothing else is
             # done with them (settling, tries and their own checks wait for their round)
             full = len(batch) >= most
@@ -616,6 +639,9 @@ class Runner:
             if kind != OK:
                 self.settle(r, kind, line, status)
                 continue
+            if r.get("clicked") and r["clicked"] != v.get("headRefOid"):  # a commit nobody said yes to
+                store.set_state(self.root, r["url"], WAITING, r.get("why") or IN_LINE, clicked=None)
+                continue
             b = v.get("baseRefName") or ""
             proof = carded or owner_change(v)
             lone = self.lone_reason(v, proof)
@@ -632,11 +658,17 @@ class Runner:
             behind = follow is not None and (lone or v.get("isCrossRepository") or b != follow.base)
             if not behind and not self.own_checks_ready(r, v, repo, b):
                 continue
-            if lone and not (self.is_fix(r) or self._since_lone >= LONE_EVERY - 1):
+            clicked = bool(r.get("clicked"))
+            due = self._since_lone >= LONE_EVERY - 1 or (
+                clicked and (self._since_lone >= 1 or r.get("waited_turn"))  # held back once at most
+            )
+            if lone and not (self.is_fix(r) or due):
                 # not its turn (ORCH-1377): the groups behind it go on; it is taken when nothing else can run
                 if follow is None and held is None:
                     held = (r, v, b, proof, lone)
-                if r.get("why") != LONE_TURN:
+                if clicked:
+                    store.set_state(self.root, r["url"], WAITING, CLICK_TURN, waited_turn=True)
+                elif r.get("why") != LONE_TURN:
                     store.set_state(self.root, r["url"], WAITING, LONE_TURN)
                 continue
             if follow is not None and (lone or v.get("isCrossRepository") or b != follow.base):
@@ -773,10 +805,12 @@ class Runner:
         it, or it changes CI or the merge queue itself, so its own green group run is the proof."""
         if proof:
             return "a person merges it, so it is checked alone in a queue group first"
+        from .github import files_cut
+
         files = v.get("files")
         if not isinstance(files, list):
             return ""
-        if len(files) >= 100:  # GitHub lists at most 100 files: what it left out could be CI
+        if files_cut(v):  # what GitHub left out could be CI
             return "it changes too many files to tell whether CI is among them"
         changed = changed_paths(files)
         if changed is None:
@@ -812,6 +846,8 @@ class Runner:
         """(view, kind, line, status) for one entry as GitHub and the tickets show it now. With base, it must
         still go into that base; with e['head'], its head must not have moved."""
         u = e["url"]
+        if self.asked_out(u):
+            return None, ASKED, f"{u} was taken out of the merge queue", ""
         card = cards.get(pr_key(u))
         if card and not e.get("proof"):  # a proof run only checks it; the person still merges it
             return (
@@ -945,6 +981,9 @@ class Runner:
             self.finish(e, OUT, line, status)
         elif kind == HOLD:
             self.hold_for(e, line, status)
+        elif kind == ASKED:
+            store.back_to_front(self.root, [e["url"]], line)  # leaves there (store._left)
+            self.log(f"{line} while its group was checked.")
         elif kind == AGAIN:  # a pause, so the members that did not change go on without it
             if _state(self.root, e["url"]) == RUNNING:
                 store.back_to_front(
@@ -972,6 +1011,97 @@ class Runner:
             self.send_fixer(e, line, finding_text(e, why), "has a security finding")
         else:
             _tell_ticket(self.root, e["ticket"], u, line, "", False)
+
+    def asked_out(self, url: str) -> bool:
+        return bool((store.find(store.read(self.root), url) or {}).get("leave"))
+
+    # -- a group that can no longer merge ----------------------------------------------------------------
+    @contextlib.contextmanager
+    def watching(self, url: str, base: str, inside: list[dict]):
+        """While the group url is checked, a member that changes ends the wait (stop_for)."""
+        self._watched[url] = (base, inside)
+        try:
+            yield
+        finally:
+            self._watched.pop(url, None)
+
+    def stop_for(self, url: str, stop=None):
+        """What the waiter asks before every look at the checks of url: a reason to end the wait. The caller's
+        own (the group before it was not merged), or that a member of this group changed."""
+        if url not in self._watched:
+            return stop
+        base, inside = self._watched[url]
+        last: list[float] = []
+
+        def ask() -> str | None:
+            why = stop() if stop is not None else None
+            if why:
+                return why
+            try:
+                return changed()
+            except Exception:  # noqa: BLE001 - a look that broke ends no wait; the merge asks again (why_not)
+                return None
+
+        def changed() -> str | None:
+            asked = {
+                r.get("url") for r in store.read(self.root) if r.get("state") == RUNNING and r.get("leave")
+            }
+            for e in inside:
+                if e["url"] in asked:
+                    return f"#{e['number']} was taken out of the merge queue"
+            now = self.clock()
+            if last and now - last[0] < MEMBER_LOOK_SECS:
+                return None
+            last[:] = [now]
+            return self.changed_member(inside, base)
+
+        return ask
+
+    def changed_member(self, inside: list[dict], base: str) -> str | None:
+        """The first member that is not what was put in the group any more. One list of the open pull requests
+        names who may have changed; only what GitHub then says of that one counts. No answer: None."""
+        look = getattr(self.gh, "open_prs", None)
+        listed = look(inside[0]["repo"], base) if look is not None else None
+        if listed is None:
+            return None
+        rows = {r["number"]: r for r in listed}
+        for e in inside:
+            r = rows.get(e["number"]) or {}
+            if not e.get("head") or (r.get("headRefOid") == e["head"] and not r.get("isDraft")):
+                continue
+            v = self.gh.pr(e["url"])
+            if v is None:
+                continue
+            for changed, what in (
+                (v.get("state") != "OPEN", "is not open any more"),
+                (v.get("isDraft"), "was made a draft"),
+                (v.get("headRefOid") != e["head"], "got a new commit"),
+                (v.get("baseRefName") != base, "was moved to another base branch"),
+            ):
+                if changed:
+                    return f"#{e['number']} {what}"
+        return None
+
+    def cancel_rest(self, repo: str, url: str) -> None:
+        """The checks of a group nobody waits for any more give their machines back."""
+        cancel = getattr(self.gh, "cancel_runs", None)
+        if cancel is None or not self.take("other", f"{url} cancel the rest of its checks"):
+            return
+        v = self.gh.pr(url)
+        if v is not None and cancel(repo, str(v.get("headRefOid") or "")):
+            self.log(f"Cancelled the rest of the checks of {url}: it can no longer merge.")
+        else:
+            self.log(f"GitHub did not cancel the rest of the checks of {url}; they run to their end.")
+
+    def ended(self, url: str, base: str, inside: list[dict], o) -> None:
+        """A group whose wait ended because a member changed: that one is settled, the others go on, no try used.
+        Its verdict is not known, so none of them is merged on its own light checks later (recheck, alone())."""
+        why = f"its group {url} ended early ({o.line[-160:]}); waits again"
+        self.log(f"The group {url} ended early: {o.line}")
+        for e in inside:  # before any is settled: the changed one keeps the mark too
+            store.set_state(self.root, e["url"], RUNNING, why, recheck=True)
+        good = self.check_members(inside, base)
+        store.back_to_front(self.root, [e["url"] for e in good], why)
 
     def check_members(self, entries: list[dict], base: str) -> list[dict]:
         """Look at each entry again; those still mergeable come back, the others are settled."""
@@ -1180,8 +1310,17 @@ class Runner:
         helper's branch never takes the base in. A fork is never put on a branch of the repository: merged
         directly when it may be, else it leaves the queue and a person merges it."""
         base = e.get("base") or ""
-        if e.get("lone") or e.get("proof") or e.get("red") or not settings.merge_alone(self.root):
-            # merge_alone off, or its group was red (ORCH-909): its light checks never ran what failed
+        if self.merge_proved(e, base):
+            return
+        if (
+            e.get("lone")
+            or e.get("proof")
+            or e.get("red")
+            or e.get("recheck")
+            or not settings.merge_alone(self.root)
+        ):
+            # merge_alone off, or its group was red (ORCH-909) or ended before its verdict: its light checks never
+            # ran what failed there
             self.on_base(e, why)
             return
         stopped = self.pr_run_stopped(e)
@@ -1218,6 +1357,45 @@ class Runner:
             return
         else:
             self.finish(e, OUT, line, o.status)
+
+    def merge_proved(self, e: dict, base: str) -> bool:
+        """ORCH-6107: a person said Merge on this very commit, its own queue group was green on it, and the base
+        branch changed none of its files since it took the base in: the rule of merge_alone, with a full green round
+        of its own in place of the light checks. Then the queue approves and merges it now. True when it was dealt
+        with here; False: checked once more on top of the base branch, as before. Its own checks, its reviews, its
+        security review and the Merge itself are read again right before the merge."""
+        head = str(e.get("head") or "")
+        if not head or e.get("proved") != _proof_key(base, head) or e.get("clicked") != head:
+            return False
+        if e.get("red") or e.get("recheck") or e.get("fork") or not settings.merge_alone(self.root):
+            return False
+        stopped = self.pr_run_stopped(e)
+        if stopped and stopped != "on_base":
+            return True
+        ended: list[tuple[str, str, str] | None] = []
+
+        def before(now: str) -> str:
+            why = self.why_not([dict(e, head=head)], base)
+            said = (approved_merges(self.root) or {}).get(pr_key(e["url"]))
+            if why or now != head or not said or said["head"] != head:
+                return why or "the Merge on its card no longer stands for this commit"
+            line = (
+                f"{e['url']} was checked green in its own queue group and {base} changed none of its files since, "
+                "so it needed no second round; "
+            )
+            ended.append(self.merge_said(e, said, line))
+            return "the merge queue merges it itself"  # never the waiter: the review goes first
+
+        o = None if stopped else self.waiter(e["url"], before)
+        if not ended and o is not None and o.status == "held" and not self.check_members([e], base):
+            return True  # it waits for its security review, or it changed: settled there, the proof stays
+        if not ended:  # the round that follows decides
+            return False
+        if ended[0] is None:
+            self.retry([e], "the write limit had no room for the review", count=False)
+        else:
+            self.finish(e, *ended[0])
+        return True
 
     def pr_run_stopped(self, e: dict) -> str:
         """Before a direct merge (ORCH-3396): the required checks of a pull request count only its own
@@ -1323,6 +1501,9 @@ class Runner:
         """Check and merge batch as one group; every entry is finished or back in line, except those of a red
         group, which are returned (still running) so the caller checks them in smaller groups. alone: a group
         of one (alone()): built on top of the base branch even for one pull request."""
+        for e in batch:  # a new round decides anew: an older green one proves nothing now (ORCH-6107)
+            if e.pop("proved", None):
+                store.set_state(self.root, e["url"], RUNNING, "in the group being checked", proved=None)
         ahead = self._ahead
         least = 1 if alone or ahead is not None else 2  # on top of a running group, one is a group too
         forks = [e for e in batch if e.get("fork")]
@@ -1530,6 +1711,9 @@ class Runner:
                              github=o.status)  # fmt: skip
         if shadow is not None:
             shadow.done(url, o)
+        if o.status == "stopped" and not (self._ahead is not None and self._ahead.failed()):
+            self.ended(url, base, inside, o)  # one of its own members changed
+            return []
         if self._ahead is not None and not (o.ok and o.status == "merged"):
             return self._not_followed(url, base, inside, o)
         if o.ok and o.status == "merged":
@@ -1725,17 +1909,22 @@ class Runner:
         def call():
             return self.waiter(url, before) if stop is None else self.waiter(url, before, stop=stop)
 
-        o = call()
-        if not self.flaky_rerun(repo, url, o, inside, stop):
-            return o
-        return call()
+        with self.watching(url, inside[0]["base"], inside):
+            o = call()
+            if self.flaky_rerun(repo, url, o, inside, self.stop_for(url, stop)):
+                o = call()
+        if o.status == "stopped":
+            self.cancel_rest(repo, url)
+        return o
 
     def flaky_rerun(self, repo: str, url: str, o, inside: list[dict], stop=None) -> bool:
-        """A red group whose failed checks are all known flaky ones (summary checks aside): wait until its other
-        checks ended, run its failed jobs again once. True when a rerun started and the checks are waited for
+        """A red group whose failed checks are all known flaky ones (summary checks aside) and which the wait did
+        not run again yet: wait until its other checks ended, run its failed jobs again once. True when a rerun started and the checks are waited for
         again."""
         unknown = bool(getattr(getattr(o, "verdict", None), "unknown", False))
         if getattr(o, "status", "") != "checks failed" or unknown or not settings.flaky_checks(self.root):
+            return False
+        if getattr(getattr(o, "verdict", None), "retried", None):  # the wait ran them again: once is enough
             return False
         look = getattr(self.gh, "own_checks", None)
         if look is None:
@@ -1836,7 +2025,10 @@ class Runner:
         checked once in its own group on top of the base branch and never merged by the queue. On green its head
         gets the queue's mark (so the develop rule lets the person's merge in) and the Merge card is made when
         the ticket has none. Red: returned (still running) for the caller, like any red group."""
-        o = self.waiter(url, None, merge=False)
+        with self.watching(url, base, [e]):
+            o = self.waiter(url, None, merge=False)
+        if o.status == "stopped":
+            self.cancel_rest(repo, url)
         self.tidy()  # never merged here: the group pull request is closed, its branch deleted
         unknown = bool(getattr(getattr(o, "verdict", None), "unknown", False))
         if o.ok and o.status == "checks passed":
@@ -1845,6 +2037,9 @@ class Runner:
             if not self.mark(repo, e["head"], f"Checked green in a queue group on top of {base}", url):
                 self.retry([e], f"its group {url} was green, but the queue's mark was not set on it")
                 return []
+            store.set_state(
+                self.root, e["url"], RUNNING, f"its group {url} was green", proved=_proof_key(base, e["head"])
+            )
             line = f"{e['url']} was checked green in its own queue group {url} on top of {base}; "
             said = (approved_merges(self.root) or {}).get(pr_key(e["url"]))
             if said and said["head"] == e["head"]:  # the person said Merge on this commit (ORCH-1118)
@@ -1865,6 +2060,9 @@ class Runner:
                 return []
             store.set_state(self.root, e["url"], RUNNING, f"its group {url} was red", group=None, split=True)
             return [e]
+        if o.status == "stopped":
+            self.ended(url, base, [e], o)
+            return []
         self.retry([e], f"the group {url} gave no verdict: {o.line}")
         return []
 
@@ -1993,6 +2191,9 @@ class Runner:
 
     # -- the ticket --------------------------------------------------------------------------------------
     def finish(self, e: dict, state: str, line: str, status: str) -> None:
+        if state == OUT and self.asked_out(e["url"]):  # it leaves as asked: no helper is woken for it
+            self.settle(e, ASKED, f"{e['url']} was taken out of the merge queue", "")
+            return
         extra = (
             {"red_head": e["head"]} if state == OUT and status == "checks failed" and e.get("head") else {}
         )
@@ -2202,6 +2403,11 @@ def rerun_seen(row: dict, head: str) -> tuple[set[str], dict[str, int]]:
     return set(row.get("rerun_runs") or []), dict(row.get("rerun_attempts") or {})
 
 
+def _proof_key(base: str, head: str) -> str:
+    """What a green queue group of its own proved: this commit, for this base branch."""
+    return f"{base}:{head}"
+
+
 def _taken(r: dict, v: dict, b: str, proof: bool, lone: str) -> dict:
     """The entry as the batch takes it: what GitHub showed now."""
     r.update(
@@ -2288,16 +2494,21 @@ OWNERS_FILES = ("CODEOWNERS", ".github/CODEOWNERS", "docs/CODEOWNERS")  # where 
 
 
 def owner_change(v: dict) -> bool:
-    """The pull request changes a CI workflow or the code owners file (or more files than GitHub lists, so one
-    could be among them): GitHub holds it for the code owner, so a person merges it (ORCH-305) and the queue
-    only checks it."""
-    from orch.ghmerge import WORKFLOW_DIR
+    """The pull request changes a CI workflow or the code owners file (or its file list could not be read whole,
+    so one could be among them): GitHub holds it for the code owner, so a person merges it (ORCH-305) and the
+    queue only checks it. In one with more files than gh lists, a changed action asks a person too, as it did
+    when every such pull request went to a person (ORCH-6186)."""
+    from orch.ghmerge import WORKFLOW_DIR, is_action
+
+    from .github import FILES_SHOWN, files_cut
 
     files = v.get("files")
-    if not isinstance(files, list) or len(files) >= 100:  # not listed, or a workflow could be in the rest
+    if not isinstance(files, list) or files_cut(v):  # not listed, or a workflow could be in the rest
         return True
     changed = changed_paths(files)
     if changed is None:  # a file was renamed from a path GitHub did not say: it could have been a workflow
+        return True
+    if len(files) >= FILES_SHOWN and any(is_action(p) for p in changed):
         return True
     return any(p.startswith(WORKFLOW_DIR) or p in OWNERS_FILES for p in changed)  # the folder is code-owned
 
@@ -2617,7 +2828,7 @@ def pr_key(url: str) -> str | None:
 
 
 def approved_merges(root: Path) -> dict[str, dict] | None:
-    """{pull request key: {card, head, by}} for every pull request whose Merge card a person on this machine
+    """{pull request key: {card, head, by, ticket}} for every pull request whose Merge card a person on this machine
     answered Merge that did not merge it (ORCH-1118: their own pull request, which GitHub wants another login to
     approve): the queue may merge exactly that commit. The newest answer on a pull request's Merge cards decides:
     a later "send back" (or any other answer) on a card of the same pull request ends an earlier Merge. None when
@@ -2630,6 +2841,8 @@ def approved_merges(root: Path) -> dict[str, dict] | None:
     except Exception:  # noqa: BLE001 - unreadable tickets: nothing counts as said
         return None
     for raw in rows:
+        if not any(isinstance(q, dict) and review.merge_url(q) for q in raw.get("questions") or []):
+            continue  # no Merge card: nothing to prove (read every round now, ORCH-6107)
         t = history.shown_ticket(root, raw)  # answered_by: as proven on this machine
         for q in t.get("questions") or []:
             if not isinstance(q, dict) or q.get("answer") is None:
@@ -2647,21 +2860,55 @@ def approved_merges(root: Path) -> dict[str, dict] | None:
                 and (q.get("decision") or {}).get("action") == "approve"
                 and head
             ):
-                said = {"card": f"{t.get('key') or t.get('id')} {q.get('id')}", "head": str(head), "by": by}
+                said = {
+                    "card": f"{t.get('key') or t.get('id')} {q.get('id')}",
+                    "head": str(head),
+                    "by": by,
+                    "ticket": str(t.get("id") or ""),
+                }
             at = str(q.get("answered_at") or "")
             if k not in newest or at >= newest[k][0]:
                 newest[k] = (at, said)
     return {k: said for k, (_, said) in newest.items() if said}
 
 
+def move_clicked_up(root: Path, gh, log=lambda s: None) -> None:
+    """ORCH-6107: every waiting entry a person said Merge on, at its newest commit, goes to the front of the line
+    (store.clicked) and its ticket says it is next. Once per click; a Merge taken back loses its place's mark."""
+    rows = store.waiting(root)
+    said = approved_merges(root) if rows else None
+    if said is None:  # nothing waits, or the tickets cannot be read now: the next round looks again
+        return
+    for r in rows:
+        u = r["url"]
+        yes = said.get(pr_key(u))
+        if yes is None:
+            if r.get("click_seen"):
+                store.clicked(root, u, None, None)
+            continue
+        if r.get("click_seen") == yes["head"]:
+            continue
+        v = gh.pr(u)  # one read per click: a commit pushed after the card is not what they said yes to
+        if v is None:
+            continue
+        now = v.get("headRefOid") == yes["head"]
+        got = store.clicked(root, u, yes["head"], yes["head"] if now else None)
+        if got is None or not now:
+            continue
+        ahead = f", right after the {got[1]} in front of it" if got[1] else ""
+        text = f"{u} is next in the merge queue{ahead}: a person said Merge on {yes['card']}."
+        log(text)
+        _tell_ticket(root, r.get("ticket") or yes["ticket"], u, text, "next to merge", merged=False)
+
+
 def merge_cards(root: Path) -> dict[str, str] | None:
     """{pull request key: ticket key} for every unanswered Merge card in the workspace: a person merges those.
     None when the tickets cannot be read (the caller then merges nothing)."""
-    from orch import review, tickets
+    from orch import review, ticketindex
 
     out = {}
     try:
-        rows = tickets.list_all(root)
+        rows = ticketindex.load_where(root, lambda r: r["questions_open"])  # only their files (ORCH-5741)
     except Exception:  # noqa: BLE001 - unreadable tickets: fail closed
         return None
     for t in rows:

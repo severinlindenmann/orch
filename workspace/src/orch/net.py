@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import email.utils
 import functools
 import http.client
 import io
@@ -38,6 +39,30 @@ def one_wait_per_host():
         yield
     finally:
         _NO_ANSWER.reset(tok)
+
+
+# The server's own time (HTTP Date) of the answers read inside server_time(); None outside it.
+_SERVER_TIME: contextvars.ContextVar[list | None] = contextvars.ContextVar("orch_net_time", default=None)
+
+
+@contextlib.contextmanager
+def server_time():
+    """Collects the time each answer read inside says the server had, in ms (ORCH-5840: a computer that just
+    woke can have an old clock). An answer without a readable Date adds nothing."""
+    got: list[int] = []
+    tok = _SERVER_TIME.set(got)
+    try:
+        yield got
+    finally:
+        _SERVER_TIME.reset(tok)
+
+
+def _note_time(answer) -> None:
+    got = _SERVER_TIME.get()
+    if got is None:
+        return
+    with contextlib.suppress(AttributeError, TypeError, ValueError, OverflowError):
+        got.append(int(email.utils.parsedate_to_datetime(answer.headers.get("Date")).timestamp() * 1000))
 
 
 @functools.cache
@@ -163,6 +188,7 @@ def _send(req, timeout, limit=None, redirects: bool = True, retry: bool = True):
             time.sleep(delays.pop(0))
             continue
         with r:
+            _note_time(r)
             if limit is None:
                 return r.status, r.read()
             raw = r.read(limit + 1)  # never buffers more than limit + 1 bytes
@@ -230,15 +256,17 @@ def call(
             raw = e.read(min(limit, 64 * 1024) + 1 if limit is not None else 64 * 1024 + 1)
         if len(raw) > (min(limit, 64 * 1024) if limit is not None else 64 * 1024):
             raw = b""  # oversized error bodies cannot supply a useful server message
-        msg, out = _status_text(url, e.code), ""
+        msg, out, why = _status_text(url, e.code), "", None
         try:
             obj = json.loads(raw)
             msg = obj.get("message") or obj.get("error") or msg
             out = obj.get("output") or ""
+            why = obj.get("error") if isinstance(obj.get("error"), str) else None
         except (ValueError, AttributeError):
             pass
         err = Refused(msg + (f"\n{out}" if out else ""))
         err.status = e.code  # callers decide what is worth a retry
+        err.code = why  # the server's own word for it ("unlinked", "not_allowed"), when it gave one
         raise err from None
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         reason = e.reason if isinstance(e, urllib.error.URLError) else e  # as _safe_to_retry
@@ -350,7 +378,9 @@ def replace_private(src: Path, dst: Path) -> None:
             break
     else:
         raise Refused(f"{dst} is not inside .orch; orch will not store private files there.")
-    os.replace(src, dst)
+    from orch import procs
+
+    procs.replace(src, dst)  # waits out a reader holding it on Windows
 
 
 def write_json(path: Path, obj, private: bool = False) -> None:
@@ -538,17 +568,19 @@ def _now():
     return dt.datetime.now().astimezone()
 
 
-def when(iso: str | None) -> str:
-    """A time in plain words and local time: 'today 21:48', 'tomorrow 21:48', 'Sat 7 Nov 21:48'."""
+def when(iso: str | None, now=None) -> str:
+    """A time in plain words and local time: 'today 21:48', 'tomorrow 21:48', 'Sat 7 Nov 21:48'.
+    now: the local time it was said at, when that is not this moment."""
     import datetime as dt
 
     try:
         t = dt.datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone()
     except (ValueError, AttributeError):
         return str(iso)
-    d = (t.date() - _now().date()).days
+    now = now or _now()
+    d = (t.date() - now.date()).days
     form = "%a %-d %b" if sys.platform != "win32" else "%a %d %b"
-    if t.year != _now().year:  # ORCH-4802: last year's date must not read like the coming one
+    if t.year != now.year:  # ORCH-4802: last year's date must not read like the coming one
         form += " %Y"
     day = {0: "today", 1: "tomorrow", -1: "yesterday"}.get(d) or t.strftime(form)
     return f"{day} {t:%H:%M}"

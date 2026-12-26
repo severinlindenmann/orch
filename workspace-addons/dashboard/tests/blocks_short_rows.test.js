@@ -91,6 +91,35 @@ test('W-051: Show more works in the narrow form and stays open over a repaint; a
   assert.equal(draw({...repeating(), filter: 'repeats'}).find('table').length, 1);
 });
 
+// ORCH-5656: contracts/addon-manifest.md promises a link of its own per cell (`links`); the wide table draws them,
+// and the narrow form must not lose them.
+test('ORCH-5656: the narrow form of a table keeps the link of each cell', () => {
+  const pulls = {type: 'table', title: 'Open work', compact: true, columns: [
+    {key: 'pr', label: 'Pull request', type: 'text'}, {key: 'name', label: 'Ticket', type: 'text'}, {key: 'state', label: 'Checks', type: 'text'}],
+    rows: [{cells: {pr: '#12', name: 'Invoice export', state: 'Failed'}, link: 't_repeat0001', links: {pr: 'https://github.com/acme/app/pull/12', state: 'https://github.com/acme/app/actions/runs/7'},
+      tones: {state: 'bad'}, actions: [{label: 'Start now', action: act('run', 't_repeat0001')}]},
+    {cells: {pr: '#13', name: 'Docs', state: 'Passed'}, links: {pr: 'https://github.com/acme/app/pull/13', name: 't_repeat0002', state: 'javascript:alert(1)'},
+      actions: [{label: 'Start now', action: act('run', 't_repeat0002')}]}]};
+  at(1440, 1208);
+  const words = a => a.textContent.replace(' (opens in a new tab)', '');  // the note for screen readers on a link that leaves the app
+  const hrefs = n => n.find('a').map(a => [words(a), a.attrs.href]);
+  const wide = draw(pulls).find('tr').filter(tr => tr.find('td').length).map(hrefs);
+  at(1440, 617);
+  const rows = draw(pulls).cls('short-row');
+  assert.equal(rows.length, 2);
+  // the row's link sits on the first cell with no link of its own (the name), the other cells keep theirs
+  assert.deepEqual([rows[0].cls('short-title')[0].textContent, rows[0].cls('short-title')[0].attrs.href], ['Invoice export', '#ticket/t_repeat0001']);
+  assert.deepEqual(rows[0].cls('short-fact')[0].find('a').map(a => [words(a), a.attrs.href, a.className]),
+    [['#12', 'https://github.com/acme/app/pull/12', 'cell-ref'], ['Checks: Failed', 'https://github.com/acme/app/actions/runs/7', 'cell-ref']]);
+  assert.equal(rows[0].cls('short-fact')[0].title, '#12 · Checks: Failed', 'the quiet line says the same words on hover as before');
+  assert.equal(rows[0].cls('short-fact')[0].find('a')[1].cls('chip').length, 1, 'a cell with a tone keeps its chip inside its link');
+  // every shown link is a cell's own: the name keeps its own too, and a link that is not allowed is not drawn
+  assert.equal(rows[1].cls('short-title')[0].attrs.href, undefined, 'no row link, and "Checks" has no allowed link: it is the name, unlinked');
+  assert.deepEqual(rows[1].cls('short-fact')[0].find('a').map(a => [words(a), a.attrs.href]), [['#13', 'https://github.com/acme/app/pull/13'], ['Ticket: Docs', '#ticket/t_repeat0002']]);
+  // the same places as the wide table links to
+  for (const [i, row] of rows.entries()) assert.deepEqual(hrefs(row).map(x => x[1]).sort(), wide[i].map(x => x[1]).sort());
+});
+
 const shared = {type: 'list', title: 'Shared now', meta: '1 link', compact: true, more: 0, items: [{
   title: 'ace-report', subtitle: 'No note', meta: [' ', 'Ends in 23 days'],
   actions: [{label: 'Copy link', action: {op: 'link.copy', args: {id: 'f_abc123'}}}, {label: 'Extend', action: {op: 'link.extend', args: {id: 'f_abc123'}}}, {label: 'Stop sharing', tone: 'bad', action: {op: 'link.stop', args: {id: 'f_abc123'}}}],

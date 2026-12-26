@@ -148,7 +148,7 @@ Accept does; "send back" works like Ask for changes.
 
 ```sh
 $ orch ref add DM1-12 https://github.com/acme/billing/pull/418
-Added reference to DM1-12: https://github.com/acme/billing/pull/418
+Added link to DM1-12: https://github.com/acme/billing/pull/418
 $ orch ref add DM1-12 https://www.figma.com/design/k2Lq9/Billing --title "Export button states"
 $ orch ref list DM1-12
   1  Pull request  github.com/acme/billing/pull/418  open
@@ -162,7 +162,7 @@ Every change is written to the ticket's history with who did it and where (`via`
 
 ## Separate copies
 
-When two agents work in the same project at once, orch gives each ticket its own copy of the project (a git worktree under `~/.orch-work/<workspace>/<ticket>`, next to orch's own folder `~/.orch-tool`, so an agent in a copy can read its instructions and skills but never orch's keys), so they do not edit the same files. Settings: Off, When helpers work together (default), Every time.
+When two agents work in the same project at once, orch gives each ticket its own copy of the project (a git worktree under `~/.orch-work/<workspace>/<ticket>`, next to orch's own folder `~/.orch-tool`, so an agent in a copy can read its instructions and skills but never orch's keys), so they do not edit the same files. Settings > Working copies: off, When helpers work at the same time (the default), or Every time, even for one helper.
 
 A copy is removed when its ticket is Done, closed or cancelled and no agent is working in it any more, and a start also checks for copies nobody needs. Before a copy goes, everything in it that git tracks or sees as new is saved on the branch `orch/<ticket>` of your project; the branch is deleted once it is merged, or after 14 days when it is not (counted from its last change). What is not kept: files git ignores (such as `.env` or build folders), and the inside of nested repositories and submodules (only the link is saved). Large new files are saved to the branch like any other. A removed copy waits a day in a trash folder first, and stays there for you to look at if something wrote into it after it was saved. If a copy cannot be saved (git is missing, the copy is on another branch, git was interrupted) it is kept and the dashboard says why; "Try again" or `orch copy retry <ticket>` clears an old lock left by an interrupted git.
 
@@ -230,7 +230,9 @@ of the day adds one history line to the ticket. Person starts are never counted.
 ## What a helper is refused
 - **Another workspace:** a helper that orch started in one workspace can read another workspace on the same computer
   and write tickets there, but it cannot claim or start work, use keys, start sessions, change settings, add-ons or
-  services, or turn automation back on there. `orch pause` works from anywhere: it is the brake.
+  services, or turn automation back on there. `orch pause` works from anywhere: it is the brake. An add-on names
+  the commands of its own that only show (`read_commands` in its manifest); its other commands are refused there
+  too, wherever the word stands (`orch automation --dir . stop`, `orch automation repeat …`).
 - **While helpers work** in any workspace orch knows on this computer, `orch update`, `orch addon add` and
   `orch addon remove` from a helper are refused. A helper's `orch uninstall` is refused while helpers work here.
 - **A full disk:** every command that writes answers in one sentence with exit code 2 ("The disk is full, so orch

@@ -38,6 +38,17 @@ test('a ticket that is gone or in another workspace has words and no link, never
   assert.deepEqual(once(tree), ['Another ticket', 'Ticket b', 'MKT-7', 'Ticket c']);
   assert.deepEqual(nodes(tree).filter(n => n.tag === 'a').map(n => n.attrs.href), ['#ticket/t_b', '#ticket/t_c']);
 });
+test('the followed ticket is named by key and title with its state, in Backlog, Review or Done (ORCH-5291)', () => {
+  const tree = body({after:[after('b', 'park', {on_ticket:'PIL-12', on_status:'open', on_backlog:true}),
+    after('c', 'read', {on_ticket:'PIL-13', on_status:'review'}), after('d', 'sent', {on_ticket:'PIL-14', on_status:'done'})]});
+  assert.deepEqual(names(tree).filter(x => x.startsWith('PIL-')), ['PIL-12 Ticket park', 'PIL-13 Ticket read', 'PIL-14 Ticket sent']);
+  for (const said of [/is in Backlog · 1 ticket waits for it/, /is in Review/, /is Done/]) assert.match(text(tree), said);
+});
+test('a followed ticket with its own row in the group has its key too, and a title that is only the key is not doubled', () => {
+  const tree = body({wont:[t('s', {kind:'stopped'})], after:[after('b', 's', {on_ticket:'K-s'}), after('c', 'x', {on_ticket:'K-x', on_title:'K-x', on_status:'done'})]});
+  assert.ok(names(tree).includes('K-s Ticket s'), names(tree).join());
+  assert.ok(names(tree).includes('K-x'), names(tree).join());
+});
 test('a chain at a set time, or after a ticket with a question, is not listed a second time', () => {
   const tree = body({timed:[t('a', {at:null, repeat:null})], needs:[t('q', {why:'question'})], after:[after('b', 'a'), after('c', 'b'), after('d', 'q')]});
   assert.deepEqual(once(tree), ['Ticket q', 'Ticket d', 'Ticket a', 'Ticket b', 'Ticket c']);
@@ -121,4 +132,12 @@ test('another ticket to wait for replaces only the wait shown: the other waits s
   assert.deepEqual(await change(far, {waitTo:'K-new'}), [{ticket:'t_b', on:'K-new', event:'done', also:true}, {ticket:'t_b', clear:true, on:'WEB-9', workspace:'ws_other'}]);
   assert.deepEqual(await change(after('b', 'run', {more:0}), {waitTo:'K-new'}), [{ticket:'t_b', on:'K-new', event:'review'}]);
   assert.deepEqual(await change(after('b', 'new', {more:1}), {waitTo:'K-new'}), [], 'the ticket it waits for already: nothing is sent, nothing is cleared');
+});
+test('Move to To do on a followed ticket the state does not list yet sends the revision the Queue read (ORCH-5740)', async () => {
+  const sent = [];
+  const c = {h, snapshot:false, window:{DashHelpers:helpers}, ticketOf:() => null, actRetry:async (op, args) => { sent.push([op, args()]); return {ok:true}; }};
+  vm.createContext(c); vm.runInContext(fs.readFileSync(path.join(WEB, 'pages/queue.js'), 'utf8'), c);
+  vm.runInContext('qUi.data = ' + JSON.stringify({after:[after('b', 'a', {on_revision:3})]}), c);
+  await vm.runInContext("qPatch('t_a', {status:'ready'})", c);
+  assert.deepEqual(JSON.parse(JSON.stringify(sent)), [['ticket.patch', {ticket:'t_a', data:{status:'ready'}, if_revision:3}]]);
 });

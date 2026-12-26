@@ -273,7 +273,8 @@ const OrchBlocks = (() => {
     const room = window.UI && window.UI.pageRoom;
     return room && typeof room.under === 'function' ? !!room.under(ROOM_NARROW) : !!w && w < ROOM_NARROW;
   }
-  // One short row: {title, link, hover, facts: [text | node], side: [node], below: [node]}. `side` stays at the right of
+  // One short row: {title, link, hover, facts: [text | node], said: [text], side: [node], below: [node]}. `said` is the
+  // quiet line's hover text when a fact's node holds more than its words (a link's hidden note). `side` stays at the right of
   // the name (a switch, one or two buttons); `below` is a line of whole buttons under the quiet line (never squeezed
   // beside the name, never broken inside a word).
   function shortRow(o) {
@@ -285,7 +286,7 @@ const OrchBlocks = (() => {
     if (facts.length) {
       const f = el('span', 'short-fact');
       facts.forEach((x, i) => { if (i) f.append(' · '); f.append(x); });
-      f.title = facts.map(x => typeof x === 'string' ? x : x.textContent).join(' · ');
+      f.title = (o.said || facts.map(x => typeof x === 'string' ? x : x.textContent)).join(' · ');
       grow.append(f);
     }
     if (arr(o.below).length) { const acts = el('div', 'row'); acts.append(...o.below); grow.append(acts); }
@@ -612,6 +613,15 @@ const OrchBlocks = (() => {
     return p;
   }
   const WSC_MSG = {both: 'Messages and files: both ways', out: 'Messages and files: only from here', in: 'Messages and files: only to here', none: 'No messages or files yet'};
+  const WSC_WAY = {both: 'both ways', out: 'only from here', in: 'only to here'};
+  // ORCH-5368: `files` is sent only when files go another way than messages
+  function wscMsg(w) {
+    const m = WSC_WAY[w.messages] ? w.messages : 'none', f = w.files === undefined ? m : WSC_WAY[w.files] ? w.files : 'none';
+    if (m === f) return WSC_MSG[m];
+    if (f === 'none') return 'Messages: ' + WSC_WAY[m] + ' · No files';
+    if (m === 'none') return 'Files: ' + WSC_WAY[f] + ' · No messages';
+    return 'Messages: ' + WSC_WAY[m] + ' · Files: ' + WSC_WAY[f];
+  }
   function drawWorkspaces(b) {
     const s = el('section', 'blk blk-wsc panel-stack'), items = arr(b.items), phones = arr(b.phones), key = String(b.title || 'workspaces');
     if (b.own && b.own.name) {
@@ -641,15 +651,19 @@ const OrchBlocks = (() => {
         const card = el('article', 'card wsc-card'); card.setAttribute('aria-label', w.name); card.dataset.tags = arr(w.tags).join(' ');
         const c = wscColor(w); if (c) card.dataset.c = c;
         const hd = el('header', 'wsc-card-h'), nm = el('div', 'grow');
-        nm.append(el('h3', '', w.name), wscOnline(w.online, w.seen));
+        nm.append(el('h3', '', w.name));
+        if (!b.unreachable) nm.append(wscOnline(w.online, w.seen));
         hd.append(wscBadge(w, 46, 'wsc-tile'), nm);
         const body = el('div', 'wsc-card-b');
         body.append(el('p', w.description ? 'wsc-desc' : 'wsc-desc muted', w.description || 'No description yet. The admin sets it.'));
         const tg = el('div', 'wsc-tags');
         if (arr(w.tags).length) for (const x of w.tags) { const t = el('button', 'chip wsc-tag', x); t.type = 'button'; t.dataset.tag = x; t.setAttribute('aria-label', 'Show workspaces with the tag ' + x); tg.append(t); }
         else tg.append(el('span', 'badge dashed', 'No tags yet'));
-        const both = el('p', 'wsc-both' + (w.messages === 'both' ? '' : ' is-not'));
-        both.append(icon('send'), icon('file'), el('span', '', WSC_MSG[w.messages] || WSC_MSG.none));
+        const all2 = w.messages === 'both' && (w.files === undefined || w.files === 'both');
+        const both = el('p', 'wsc-both' + (all2 ? '' : ' is-not'));
+        if (!(w.messages === 'none' && w.files && w.files !== 'none')) both.append(icon('send'));
+        if (w.files !== 'none') both.append(icon('file'));
+        both.append(el('span', '', wscMsg(w)));
         const two = el('div', 'wsc-rights2'); two.append(wscRights('You may', w.you), wscRights(w.name + ' may', w.they));
         body.append(tg, both, two);
         if (w.last) { const p = el('p', 'meta wsc-last'); p.append(shownLink2(w.link) ? linked('', w.link, ['Last message ' + w.last]) : 'Last message ' + w.last); body.append(p); }
@@ -688,7 +702,8 @@ const OrchBlocks = (() => {
       for (const p of phones) {
         const card = el('article', 'card pad wsc-phone'); card.setAttribute('aria-label', p.name);
         const badge = el('span', 'wsb s46'); badge.setAttribute('aria-hidden', 'true'); badge.append(icon(p.kind === 'browser' ? 'monitor' : 'phone'));
-        const g = el('div', 'grow'); g.append(el('h3', '', p.name), wscOnline(p.online, p.seen, p.kind === 'browser' ? 'A browser' : 'Phone'));
+        const g = el('div', 'grow'); g.append(el('h3', '', p.name));
+        if (!b.unreachable) g.append(wscOnline(p.online, p.seen, p.kind === 'browser' ? 'A browser' : 'Phone'));
         if (Number.isInteger(p.days_left)) g.append(el('p', 'meta', p.days_left === 1 ? 'Ends in 1 day unless used' : 'Ends in ' + p.days_left + ' days unless used'));
         card.append(badge, g, linked('btn outline sm', 'app:chat', [icon('chat'), 'Open in Chat']));
         pg.append(card);
@@ -1176,22 +1191,28 @@ const OrchBlocks = (() => {
     const later = [];
     rowsList.forEach((r, n) => {
       const links = r.links && typeof r.links === 'object' ? r.links : {}, tones = r.tones && typeof r.tones === 'object' ? r.tones : {};
-      const main = cols.find(c => !(Object.prototype.hasOwnProperty.call(links, c.key) && shownLink2(links[c.key]))) || cols[0] || {};
-      const facts = [];
+      const ownLink = c => Object.prototype.hasOwnProperty.call(links, c.key) && shownLink2(links[c.key]);
+      const main = cols.find(c => !ownLink(c)) || cols[0] || {};
+      const facts = [], saids = [];
       for (const c of cols) {
         if (c.key === main.key) continue;
         const td = cell(c, (r.cells || {})[c.key]), text = td.textContent;
         if (!text || /cell-none/.test(td.className)) continue;
         const said = facts.length ? c.label + ': ' + text : text;
-        facts.push(c.type === 'text' && TONES.includes(tones[c.key]) ? toneChip(tones[c.key], said) : said);
+        const fact = c.type === 'text' && TONES.includes(tones[c.key]) ? toneChip(tones[c.key], said) : said;
+        // ORCH-5656: a cell keeps its own link here too (contracts/addon-manifest.md: a link of its own per cell)
+        facts.push(ownLink(c) ? linked('cell-ref', links[c.key], [fact]) : fact);
+        saids.push(said);
       }
-      if (r.subtitle) facts.push(String(r.subtitle));
+      if (r.subtitle) { facts.push(String(r.subtitle)); saids.push(String(r.subtitle)); }
       const side = [];
       for (const a of arr(r.actions)) { const btn = rowButton(a); if (btn) side.push(...openFirst(btn)); }
       const sw = r.toggle ? toggleEl(r.toggle) : null;
       if (sw) side.push(sw);
       const title = String((r.cells || {})[main.key] ?? '');
-      const row = shortRow({title, link: typeof r.link === 'string' && (TICKET.test(r.link) || HTTPS.test(r.link)) ? r.link : null, hover: title + (r.subtitle ? ' · ' + r.subtitle : ''), facts, side});
+      // every cell has a link of its own: the name keeps its own, as in the wide table
+      const rowLink = ownLink(main) ? links[main.key] : typeof r.link === 'string' && (TICKET.test(r.link) || HTTPS.test(r.link)) ? r.link : null;
+      const row = shortRow({title, link: rowLink, hover: title + (r.subtitle ? ' · ' + r.subtitle : ''), facts, said: saids, side});
       if (n >= show) { row.hidden = true; later.push(row); }
       list.append(row);
     });
@@ -1249,6 +1270,10 @@ const OrchBlocks = (() => {
     });
     return b;
   }
+  // What each row's menu is about now, by the key on its "…" button. A redraw keeps the row nodes on screen and gives them
+  // new texts and attributes, also when the order changed, but never new handlers: a handler asks here by the button's
+  // key of now, so "More for A" never opens the menu of the row that stood there before (ORCH-5476).
+  const menuItems = new Map();
   function menuRow(it, menuFor) {
     const acts = arr(it.actions), pinA = acts.find(isPin), first = acts.find(a => !isPin(a));
     const li = el('li', 'mrow' + (pinA && /unpin$/.test(pinA.action.op) ? ' is-pinned' : ''));
@@ -1274,11 +1299,13 @@ const OrchBlocks = (() => {
     const more = el('button', 'btn ghost icon sm mrow-more'); more.type = 'button';
     const mi = iconNode('more'); if (mi) more.append(mi); else more.textContent = '…';
     more.setAttribute('aria-haspopup', 'dialog'); more.setAttribute('aria-label', 'More for ' + it.title); more.title = 'More';
-    more.dataset.fkey = 'more:' + (pin ? pin.dataset.fkey.slice(4) : String(it.title));
-    more.onclick = () => menuFor(it, more);
+    more.dataset.fkey = 'more:' + (pin ? pin.dataset.fkey.slice(4) : vis && keyOf(vis, '') !== ':' ? keyOf(vis, '') : String(it.title));
+    menuItems.set(more.dataset.fkey, it);
+    const openMenu = () => menuFor(menuItems.get(more.dataset.fkey) || it, more);
+    more.onclick = openMenu;
     box.append(more); li.append(box);
     // a narrow page: a tap on the row (not on a button) opens its menu, the thumb's way in
-    li.onclick = e => { if (tight() && !e.target.closest('button,a,select,input')) menuFor(it, more); };
+    li.onclick = e => { if (tight() && !e.target.closest('button,a,select,input')) openMenu(); };
     return li;
   }
   // The row menu: a modal dialog (focus goes in, Esc and a click beside it close, focus goes back to "…").

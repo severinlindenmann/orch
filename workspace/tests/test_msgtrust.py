@@ -562,6 +562,72 @@ def test_expired_and_future_messages_are_refused(ws, run, rel, person):
     assert [r["code"] for r in msgtrust.refused(ws)] == ["expired", "future", "too_old"]
 
 
+def _accepted_phone(ws):
+    p = ws / ".agents/skills/orch-relay/workspaces.json"
+    d = json.loads(p.read_text())
+    d["phones"] = [{**_dir_entry(PHONE, SEED_PHONE, "Severin's iPhone"), "id": PHONE}]
+    p.write_text(json.dumps(d))
+    accept(ws, PHONE)
+
+
+def test_a_text_from_a_phone_whose_clock_is_ahead_is_taken_with_our_time(ws, run, rel, person):
+    """ORCH-5840: it was refused as "future" and acked, so the phone said Delivered for a lost text."""
+    _accepted_phone(ws)
+    now = int(time.time() * 1000)
+    m = signed_msg(SEED_PHONE, frm=PHONE, origin="person", created_ms=now + 3600_000)
+    rel.inbox.append(m)
+    inbox(run)
+    assert m["id"] in handled_ids(ws) and msgtrust.refused(ws) == []
+    kept = json.loads((ws / ".orch" / "inbox" / f"{m['id']}.json").read_text())
+    assert abs(msgtrust._ms_of(kept["created_at"]) - now) < 60_000  # never a line from the future in the chat
+    # once: the same bytes again are a duplicate also when the phone's own time has come
+    assert msgtrust.check_incoming(ws, m, now + 3600_000).kind == "duplicate"
+
+
+def test_a_phones_message_that_runs_out_still_has_to_be_from_now(ws, run, rel, person):
+    _accepted_phone(ws)
+    m = signed_msg(
+        SEED_PHONE,
+        frm=PHONE,
+        type_="start",
+        body={"key": "k", "text": "go"},
+        origin="person",
+        created_ms=int(time.time() * 1000) + 3600_000,
+    )
+    assert msgtrust.check_incoming(ws, m).code == "future"  # its hour would start later than now
+
+
+@pytest.mark.parametrize("kind", ["text", "delegate", "v2"])
+def test_a_computer_whose_clock_is_behind_loses_nothing(ws, run, rel, person, monkeypatch, kind):
+    """ORCH-5840: a laptop that just woke reads its mail once with an old clock. The relay's own time on the
+    answer (HTTP Date) says that the messages are not from the future."""
+    accept(ws, PEER)
+    m = (
+        _seal(SEED_PEER, _v2(created_at=msgtrust._iso(int(time.time() * 1000))))
+        if kind == "v2"
+        else signed_msg(
+            SEED_PEER, type_=kind, body={"key": "k", "text": "go"} if kind == "delegate" else None
+        )
+    )
+    rel.inbox.append(m)
+    real = msgtrust._now_ms
+    monkeypatch.setattr(msgtrust, "_now_ms", lambda: real() - 3600_000)
+    inbox(run)
+    assert m["id"] in handled_ids(ws) and msgtrust.refused(ws) == []
+
+
+def test_the_relays_time_never_shortens_the_replay_list(ws, person):
+    """The relay's time only judges the message: one that says 2099 must not empty the list of seen ids."""
+    accept(ws, PEER)
+    first, second = signed_msg(SEED_PEER), signed_msg(SEED_PEER)
+    assert msgtrust.check_incoming(ws, first).kind == "ok"
+    far = int(time.time() * 1000) + 29 * 24 * 3600_000  # still fresh by that clock
+    assert msgtrust.check_incoming(ws, second, relay_ms=far).kind == "ok"
+    far += 10 * 24 * 3600_000
+    assert msgtrust.check_incoming(ws, signed_msg(SEED_PEER, created_ms=far), relay_ms=far).kind == "ok"
+    assert msgtrust.check_incoming(ws, first).kind == "duplicate"
+
+
 def test_an_allow_signed_as_a_helper_is_refused(ws, run, rel, person):
     accept(ws, PEER)
     m = signed_msg(
@@ -648,12 +714,15 @@ def test_an_allow_given_at_a_terminal_is_signed_as_the_persons(ws, run, rel, per
     assert sent["type"] == "allow" and s["origin"] == "person"
 
 
-def test_an_allow_without_a_terminal_is_signed_as_a_helpers(ws, run, rel):
-    pub, _ = signkey.ensure(ws)
+def test_an_allow_without_a_terminal_is_refused(ws, run, rel, monkeypatch):
+    # ORCH-5162: it used to be stored here and sent marked as a helper's; now nothing is given at all
+    from orch import tickets
+
     mid = _delegate_waiting(ws, run, rel)
-    assert run("relay", "allow", mid, "--once", "--by", "human:tester")[0] == 0  # --by alone proves nothing
-    _, s = msgsig.verify(rel.sent[-1]["envelope"], "msg", [(WS, pub)])
-    assert s["origin"] == "helper"
+    monkeypatch.setattr(tickets, "attended", lambda: False)
+    code, _, err = run("relay", "allow", mid, "--once", "--by", "human:tester")  # --by alone proves nothing
+    assert code == 2 and "Only a person" in err
+    assert [m for m in rel.sent if m["type"] == "allow"] == []
 
 
 def _allow_card(ws) -> str:

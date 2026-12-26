@@ -6,13 +6,13 @@ const vm = require('node:vm');
 const path = require('node:path');
 const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/ticket.js'), 'utf8');
 const block = src.slice(src.indexOf('const ticketLookups'), src.indexOf('function detail(t)'));
-function setup(responses, alone = {}) {
+function setup(responses, alone = {}, broken = {}) {
   const log = {fetches:0, renders:0, alone:0};
   const full = new Map();
   // app.js's one-ticket read (ORCH-522): GET /api/ticket/<id>; `alone` holds the tickets it finds
   const c = vm.createContext({snapshot:false, log, mutation:0, setTimeout, Date, fullMissing:new Set(),
     loadFullTicket: async id => { log.alone++; const t = alone[id] || null; if (t) full.set(id, t); else c.fullMissing.add(id); return t; },
-    skeletonFor: k => ({loading:k}), ticketNotFound: () => ({notFound:true}),
+    skeletonFor: k => ({loading:k}), ticketNotFound: why => why ? {notFound:true, why:why.text} : {notFound:true}, brokenTickets:new Map(Object.entries(broken)),
     ticketOf: id => (c.state.tickets || []).find(t => t.id === id) || full.get(id), state:{tickets:[]},
     accept: next => { c.state = next; },
     render: () => { log.renders++; },
@@ -49,6 +49,22 @@ test('a finished ticket not in the live state loads alone, without a fresh state
   assert.equal(c.log.fetches, 0);
   assert.equal(vm.runInContext("ticketLookups.has('t_old')", c), false);
   assert.equal(c.ticketOf('t_old').status, 'done');
+});
+// ORCH-5108: the ticket's file is cut in half: the reason at once, never 5 s of loading boxes and "not here"
+test('a broken ticket file: the reason shows at once, without a fresh state read', async () => {
+  const c = setup([{tickets:[]}], {}, {'MB-2': {text:'The file is broken.', sure:true}});
+  c.missingTicket('MB-2');
+  await idle(20);
+  assert.equal(c.log.fetches, 0);
+  assert.deepEqual({...c.missingTicket('MB-2')}, {notFound:true, why:'The file is broken.'});
+});
+test('a file that may be the one: looks as long as before, then says so', async () => {
+  const c = setup([{tickets:[]}], {}, {'MB-9': {text:'Or it is in a broken file.', sure:false}});
+  vm.runInContext('ticketLookupLimit = 20', c);
+  c.missingTicket('MB-9');
+  await idle(100);
+  assert.ok(c.log.fetches >= 1);
+  assert.deepEqual({...c.missingTicket('MB-9')}, {notFound:true, why:'Or it is in a broken file.'});
 });
 test('a shared copy never reads', () => {
   const c = setup([{tickets:[]}]); c.snapshot = true;

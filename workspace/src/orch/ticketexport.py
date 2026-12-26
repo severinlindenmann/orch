@@ -64,7 +64,9 @@ def markdown(root: Path, t: dict) -> str:
     if t.get("parent"):
         out.append(f"- Sub-ticket of: {t['parent']}")
     if t.get("waiting_on"):
-        out.append(f"- Waiting on: {_waiting(t['waiting_on'])}")
+        head = t["waiting_on"]  # every wait (`orch wait --also` keeps several), the one shown first
+        also = [w for w in tickets.waits_of(t) if w != head]
+        out.append(f"- Waiting on: {'; '.join(_waiting(w) for w in (head, *also))}")
     out.append(f"- Ticket id: {t['id']} (continue there with: orch ticket show {name})")
 
     def section(title: str, lines: list[str]) -> None:

@@ -132,7 +132,7 @@ workspace whose ticket pages say `keeps_keys` (message.schema.json `ticket_view`
 | 4 | strict reading `bad_json`, fields `bad_field` | same |
 | 5 | signed `from` = the caller, else `wrong_sender` | signed `from` = the contact whose key verified, else `wrong_sender` |
 | 6 | the same id stored with the same signed bytes → `200 duplicate`; with other bytes → `replayed` (409 conflict) | `from` = itself → `from_self`; `to` must be itself, `phones` (on a phone) or a group it is in, else `wrong_to` |
-| 7 | (no clock or `to` check, so a phone that was offline can still send) | `created_ms` more than 5 minutes ahead → `future`; `expires_ms` reached → `expired`; no `expires_ms` and older than 30 days → `too_old` |
+| 7 | (no clock or `to` check, so a phone that was offline can still send) | `created_ms` more than 5 minutes ahead → `future` (a workspace: not for a phone's message without `expires_ms`, see **Wrong clocks**); `expires_ms` reached → `expired`; no `expires_ms` and older than 30 days → `too_old` |
 | 8 | | (from, id) seen → `replayed`; else mark it seen atomically before acting. Seen ids are kept 31 days (longer than a message can stay fresh: 30 days plus the 5 minutes of clock skew) |
 
 Over HTTP the relay answers `422` with the code above (`bad_envelope`, `missing_signature`, `unknown_key`,
@@ -142,6 +142,14 @@ missing_signature` for a message without an envelope (the key and switch rules a
 come with the relay ticket). A group message
 is never an allow, an answer to a permission question or a start. A held person action is never run by itself on
 Accept.
+
+**Wrong clocks** (ORCH-5840; nothing on the wire changes). A refused message is acknowledged, so the sender reads
+Delivered: a wrong clock must not lose a text.
+- A workspace judges the time of a message by the later of its own clock and the relay's (`Date` of the inbox answer).
+  What it writes down (the seen ids) keeps its own clock.
+- A phone's message without `expires_ms` (its texts and answers) is never `future` for a workspace: it is taken, once
+  as ever, and shown at the time it came. Its id stays on the seen list until 31 days after its own `created_ms`.
+- Everything with `expires_ms`, and every workspace's message, more than 5 minutes ahead of that time stays `future`.
 
 **Late `allow`, `delegate`, `start`** (ORCH-3711). The hour runs from sealing, and a message is sealed when it is
 saved in the outbox. When it goes out later (the relay was away), the sender signs it again first: its own key, the
@@ -177,6 +185,13 @@ itself, then `to`, freshness and replay. Three things differ from a v1 `msg`:
 - The delivered message must equal the signed one in every field and type (`signed_mismatch`); only what the relay
   adds on delivery may come on top (`envelope`, `via`, `seq`, `relay`). What goes on is the signed message plus
   `via` and `seq`; `relay` is never taken from a signed message.
+
+**A phone that reads the feed** (ORCH-5779) checks every message, request and ticket page (`state` `ticket`) a workspace
+sent to `person` or a chat: envelope, key, signature, strict reading, `schema`, `id`, signed `from`. It shows the signed
+message (plus the relay's `seq` and `via`), never the relay's copy. From a workspace the person has not accepted yet it is
+held and counted, and read again after Accept. Any other message or request that fails is not shown and is named as changed
+(one without an envelope from a workspace not accepted yet is only not shown); a ticket page that fails is not used. Age is
+no reason to refuse here: the feed is the chat's history and a question may stay open longer than 30 days (a push keeps the freshness rule).
 
 A state the relay wrote itself (`relay`, no envelope) about another workspace's item is the relay's, not that
 workspace's unsigned message: it is never counted against that workspace. A held v2 command is dropped on Accept
