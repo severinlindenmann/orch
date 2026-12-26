@@ -1942,3 +1942,30 @@ def test_an_installed_manifest_is_checked_once_while_its_files_stay_the_same(tmp
     assert addons.discover()["hello"]["dashboard"]["label"] == "Hello there" and len(checked) == 1
     (folder / "src" / "orch_hello" / "skills" / "orch-hello" / "SKILL.md").unlink()
     assert "hello" not in addons.discover()  # its skill is gone: no manifest of an earlier look
+
+
+def test_an_option_in_front_does_not_skip_the_start_and_people_checks(proj, monkeypatch):
+    """ORCH-5414: dispatch read only the first word, so `orch x --dir . start` ran in the terminal's
+    environment and `orch x --dir . act on` skipped the check that only a person runs it."""
+    m = {"run": "orch_x", "acts": {"on": {"who": "people"}}}
+    monkeypatch.setattr(addons, "active", lambda root: ["x"])
+    monkeypatch.setattr(addons, "discover", lambda: {"x": m})
+    monkeypatch.setattr(addons, "_outside", lambda name: False)
+    ran = []
+    monkeypatch.setattr(addons, "_start_detached", lambda root, name, cmd, env: ran.append(cmd[-3:]) or 0)
+    monkeypatch.setattr(addons.subprocess, "run", lambda cmd, **k: pytest.fail(f"ran in the terminal: {cmd}"))
+    for front in (["--dir", "."], ["--dir=."]):
+        assert addons.dispatch(proj, "x", [*front, "start"]) == 0
+        with pytest.raises(Refused, match="Only a person"):
+            addons.dispatch(proj, "x", [*front, "act", "on", "--by", "agent:a"])
+    with pytest.raises(Refused, match="Only a person"):
+        addons.dispatch(proj, "x", ["act", "--json", "on", "--by", "agent:a"])
+    assert ran == [["--dir", ".", "start"], ["orch_x", "--dir=.", "start"]]
+
+
+def test_read_commands_of_a_manifest_are_checked(tmp_path):
+    folder = make_addon(tmp_path / "a", extra='read_commands = ["list", "script list"]\n')
+    assert addons.folder_manifest(folder)["read_commands"] == ["list", "script list"]
+    for i, bad in enumerate(('"list"', '["list  twice"]', '["a b c d e f g"]', '[""]', "[1]")):
+        with pytest.raises(Refused, match="read_commands"):
+            addons.folder_manifest(make_addon(tmp_path / f"b{i}", extra=f"read_commands = {bad}\n"))
