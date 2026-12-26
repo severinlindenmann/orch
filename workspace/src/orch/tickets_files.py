@@ -67,7 +67,7 @@ def attach_file(
     *,
     by: str,
 ) -> dict:
-    """Copy a workspace file into the ticket's evidence/ folder (gate -> ticket lock held for the copy).
+    """Copy a workspace file into the ticket's evidence/ folder (syncgate -> ticket lock held for the copy).
     An agent actor is refused on a closed ticket before anything is written (#542)."""
     tickets.ticket_path(root, tid)
     with tickets.locked(root, tid):
@@ -359,7 +359,7 @@ def files_dir(root: Path, tid: str) -> Path:
 
 @contextlib.contextmanager
 def files_dir_locked(root: Path, tid: str):
-    """The files folder for one write: the gate check and the ticket lock are held for the whole `with`."""
+    """The files folder for one write: the syncgate check and the ticket lock held for the whole `with`."""
     tickets.ticket_path(root, tid)
     with tickets.locked(root, tid):
         yield _files_dir_raw(root, tid)
@@ -380,7 +380,7 @@ def _files_dir_raw(root: Path, tid: str) -> Path:
 
 
 def artifacts_dir(root: Path, tid: str) -> Path:
-    """The ticket's artifacts folder, created (guarded by the sync gate). A link anywhere on the way is
+    """The ticket's artifacts folder, created (guarded by syncgate). A link anywhere on the way is
     refused. Agents write files there with plain file I/O: not gated (a merge skips a changed path)."""
     tickets.ticket_path(root, tid)
     with tickets.locked(root, tid):
@@ -603,10 +603,10 @@ def attach(
     outside: bool = False,
     line_by: str | None = None,
 ) -> dict:
-    """The file is written under gate -> ticket lock; the history line (its own lock) comes after.
+    """The file is written under syncgate -> ticket lock; the history line (its own lock) comes after.
     Keep `data` as a file in .orch/tickets/<id>/artifacts/ (name picked by attach_name; a clash gets
     ' (2)', ' (3)' ...; created with O_EXCL, no link followed on the file or any folder). Text must be UTF-8
-    without NUL bytes, a picture must start with its type's signature. One history line says what was
+    without NUL bytes, a picture must start with its type's first bytes. One history line says what was
     attached. `exact` (an allowed file name made by orch itself): that name or nothing, an existing file
     means it was done before (returned with existed=True, nothing written). `request`: the file came with the
     request (a new ticket's files): its name is kept in the ticket's `request.files`. `outside`: the file came

@@ -123,8 +123,8 @@ def proof_state(ticket: dict, root: Path | None = None, cache: bool = False) -> 
     failed = the newest recorded run (`orch check record`) has exit != 0 (also on a task not done);
     done + any proof that is not a note = passed; done + note proof only = note; not done = missing.
     changed (done, needs `root`): the newest recorded run has a files_sig and files_sig(root) is different now
-    (a stored flag is never trusted). The current signature is computed at most once per call, only when a
-    recorded signature exists; `cache` reuses it for a few seconds (polled pages).
+    (a stored flag is never trusted). The current fingerprint is computed at most once per call, only when a
+    recorded fingerprint exists; `cache` reuses it for a few seconds (polled pages).
     uncovered: the parts of done_when that no task `covers` (Won't do tasks cover nothing, as on the Review
     card; a part is covered when a task's covers text
     and the part contain one another, ignoring case and punctuation, or when one task's own text holds
