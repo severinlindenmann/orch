@@ -885,6 +885,8 @@ def _run_publish(args, root: Path, out) -> None:
             where = "  in S3" if f.get("stored") == "s3" else ""
             where += "  plain link, not encrypted" if f.get("raw") else ""
             lines.append(f"file  {nm}  {_size(f['size'])}  {_exp(f['expires_at'])}  [{f['id']}]{where}{pin}")
+            if f.get("link"):
+                lines.append(f"      {f['link']}")
         for a in r["apps"]:
             vis = publish.describe(a)
             link = a.get("link") or a["url"]
@@ -1974,7 +1976,9 @@ def _inbox_line(i: dict, root: Path) -> str:
         return f"{head}: {clean_untrusted(str(b.get('text') or ''), 300)} - {i['note']}{tail}"
     if i["note"]:
         return f"{head}: {i['note']}{tail}"
-    reply = f' - reply: orch relay send {m["from"]} "<text>"' if m["from"].startswith("ph_") else ""
+    reply = ""
+    if m["from"].startswith("ph_"):  # ORCH-6243: the limit comes with the command, on the same line
+        reply = f' - reply: orch relay send {m["from"]} "<text>" {msgsummary.reply_hint().strip()}'
 
     def c(v, n=2000):
         return clean_untrusted(str(v or ""), n)
