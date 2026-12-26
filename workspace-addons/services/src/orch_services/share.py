@@ -284,6 +284,8 @@ def cmd_share(args, root: Path) -> int:
                 f"Start it (orch services start {old['id']}) or remove it (orch services remove {old['id']})."
             )
         # ORCH-5305: another program took its port, so starting it can never work: move it to a free port
+        if not cli._own(root, old):  # ORCH-6228: moving stops it and hands it to --ticket
+            cli._may_end(root, f"the share {old['id']} of this folder is not one of them")
         moved = {"port": old["port"], "holder": watch.port_holder(old["port"])}
         try:
             drv.stop(spec)
