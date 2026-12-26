@@ -13,6 +13,8 @@ from _orch_test_guard import check_real_home, isolated_orch_home  # noqa: F401
 # The add-on runs inside orch's own Python: the page server asks the core whether the dashboard vouches (ORCH-4975).
 CORE_SRC = str(Path(__file__).resolve().parents[3] / "workspace" / "src")
 sys.path.insert(0, CORE_SRC)
+# a started `python -m orch_factory` finds it the same way (orch.runfiles, ORCH-4756)
+os.environ["PYTHONPATH"] = os.pathsep.join(p for p in (CORE_SRC, os.environ.get("PYTHONPATH")) if p)
 
 CONTRACTS = Path(__file__).resolve().parents[3] / "contracts"
 
@@ -72,8 +74,6 @@ def ws(tmp_path, monkeypatch):
     root = tmp_path / "workspace"
     (root / ".orch").mkdir(parents=True)
     monkeypatch.setenv("ORCH_ROOT", str(root))
-    # a started `python -m orch_factory` finds the core like this test does (orch.runfiles, ORCH-4756)
-    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(p for p in (CORE_SRC, os.environ.get("PYTHONPATH")) if p))
     script = executable(
         tmp_path / "orch", Path(__file__).with_name("fake_orch.py").read_text(encoding="utf-8")
     )
