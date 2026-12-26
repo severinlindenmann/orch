@@ -35,6 +35,10 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-23 (ORCH-5080, owner pick A): **a ticket's live chat keeps one fixed line under its header**: step n of m with
   its task, what the helper waits on when that is not the person, and the ticket's newest link. No time left: orch has
   no honest number for it.
+- 2026-12-23 (ORCH-5017, owner picked A): **every limit has one name, and Settings > Limits holds every cap** (cards
+  Helpers, Money, This computer). Tickets > Queue keeps its quick controls under the same names. "Prepare new
+  tickets when I save" moved there from Your helper; where an account stops is a row there that opens Usage, the one
+  place it is set (ORCH-4914).
 - 2026-12-23 (ORCH-5204, owner pick on ORCH-5077 q2): **a shared file may be up to 500 MB on the live publish server**
   (`ORCH_PUBLISH_MAX_FILE_MB`; the default for other servers stays 100). Uploads go to the disk as they come in, sent
   and stored as one file: no upload in parts straight to S3.
