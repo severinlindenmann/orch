@@ -463,6 +463,9 @@ def test_a_list_from_elsewhere_carries_no_address_of_a_plain_file(two, monkeypat
     cfg.parent.mkdir(parents=True, exist_ok=True)
     cfg.write_text(json.dumps({"url": "https://pub.example", "workspace": "b", "token": "t"}))
     publish._remember(two.b, "f_abc", name="book.pdf", size=3, raw=True)
+    pins = publish._pins_path(two.b)
+    pins.parent.mkdir(parents=True, exist_ok=True)
+    pins.write_text(json.dumps({"pins": [{"kind": "file", "id": "f_abc"}]}))
     there = True
 
     def api(root, method, path, body=None, **kw):
@@ -479,11 +482,16 @@ def test_a_list_from_elsewhere_carries_no_address_of_a_plain_file(two, monkeypat
         listed = publish.list_all(two.b, quick=True)
         assert ("unreachable" in listed) is not there
         assert [f["name"] for f in listed["files"]] == ["book.pdf"]  # it still sees what is shared
-        assert "pub.example" not in json.dumps(listed)
+        # the address is made of the server, the id and the name: without the id it can't be put together
+        view = publish.view(two.b)
+        seen = json.dumps([listed, view, publish.pins(two.b)])
+        assert "pub.example" not in seen and "f_abc" not in seen
+        assert "book.pdf" in json.dumps(view)
     monkeypatch.delenv("ORCH_RUN")  # the person there gets the address, both ways
     for there in (True, False):  # noqa: B007 - api() reads it
         files = publish.list_all(two.b, quick=True)["files"]
         assert [f["link"] for f in files] == ["https://pub.example/d/f_abc/book.pdf"]
+        assert [p["id"] for p in publish.pins(two.b)] == ["f_abc"]
 
 
 @pytest.mark.parametrize("how", ["ORCH_ROOT", "cd"])

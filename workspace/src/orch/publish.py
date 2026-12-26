@@ -479,6 +479,12 @@ def pins(root: Path, to_change: bool = False) -> list[dict]:
         ) not in seen:
             seen.add((p["kind"], p["id"]))
             out.append({"kind": p["kind"], "id": p["id"], "at": p.get("at")})
+    from orch import service_guard
+
+    if not to_change and service_guard.visiting(root):
+        # a plain file's id is part of its address (ORCH-6296): only files known to be encrypted
+        files = _ledger(root)["files"]
+        out = [p for p in out if p["kind"] != "file" or (p["id"] in files and not files[p["id"]].get("raw"))]
     return out
 
 
@@ -1191,13 +1197,16 @@ def list_all(root: Path, timeout: float = 120, quick: bool = False) -> dict:
 
 def _file_links(root: Path, files: list) -> list:
     """A file whose key is on this computer gets its whole link ("link"), so it can be given again
-    (ORCH-6244). A plain link (no key) gets its address, which alone opens the file: a helper run of another
-    workspace gets neither that nor the one the server's list sends (ORCH-6296)."""
+    (ORCH-6244). A plain link (no key) gets its address, which alone opens the file. A helper run of another
+    workspace gets neither that, nor the one the server's list sends, nor the plain file's id: the server,
+    the id and the name make the address (ORCH-6296)."""
     from orch import service_guard
 
     if service_guard.visiting(root):
-        for f in files:
+        for n, f in enumerate(files):
             f.pop("url", None)  # every row, whether or not it says it is plain
+            if f.get("raw"):
+                f["id"] = f"f_hidden{n}"  # still an id for the list and the page, of no file
         return files
     cfg = net.read_json(net.secrets_dir(root) / "publish.json", {})
     base = str(cfg.get("url") or "").rstrip("/")
