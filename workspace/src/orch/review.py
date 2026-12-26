@@ -2674,7 +2674,7 @@ def _lets_answer_them(q: dict) -> bool:
     from orch import relay
 
     if q.get("kind") == "relay:request":
-        return q.get("answer") in relay.REQUEST_GO
+        return q.get("answer") in relay.REQUEST_GO  # Answer only is not: its answer leaves after Send
     return q.get("kind") == "relay:allow" and relay.allow_choice(q.get("answer")) in ("once", "always")
 
 

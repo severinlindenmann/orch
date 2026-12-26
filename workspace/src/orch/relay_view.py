@@ -717,6 +717,8 @@ def _peer_items(
     ORCH-2348: once the other workspace's orch said so, "Delivered" or "Passed on to <ticket>"; "No answer for
     N days" when nothing came back; "Declined" when their person declined a task (ORCH-2189). `full` is the
     text as it was written (O-19); `text` its one line."""
+    from orch import relayask
+
     waiting: dict[str, list[dict]] = {}
     for m in relay.outbox_list(root):
         waiting.setdefault(str(m.get("to")), []).append(m)
@@ -837,6 +839,10 @@ def _peer_items(
             }
         elif st == "undelivered":  # ORCH-3386: it never reached the other company
             item["state"] = {"label": relay.NOT_DELIVERED, "tone": "warn"}
+        elif asked := relayask.state_label(receipts["request"].get(e["id"]), name):  # ORCH-6261
+            item["state"] = {"label": plain(asked[0], 60), "tone": asked[1]}
+            if answer:
+                item["answer"] = answer[0]
         elif answer:  # ORCH-3017: their reply names this message; the conversation links to it
             item["state"] = {"label": ANSWERED, "tone": "good"}
             item["answer"] = answer[0]

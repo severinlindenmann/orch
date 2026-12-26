@@ -2762,6 +2762,8 @@ def run(args: argparse.Namespace) -> None:
         who = tickets.acting_by(args)
         if who.startswith("agent:") and relay.asked_to_phones(root, args.id, args.question):
             raise Refused("This question was sent to the phones. Only a person answers it.")
+        if who.startswith("agent:") and (shown_q or {}).get("kind") == "relay:answer":
+            raise Refused("Only your person presses Send on this answer to another workspace.")
         if who.startswith("agent:") and (shown_q or {}).get("kind") == "relay:request":
             # ORCH-2575: whether a workspace's new request is worked on here is the person's call
             raise Refused(
@@ -2795,6 +2797,11 @@ def run(args: argparse.Namespace) -> None:
             Refused
         ):  # the answer is saved; a busy run only delays it reaching the agent
             runs_live.pass_answer(root, t["id"], q, who, wait=False)
+        if q.get("kind") == "relay:answer" or (
+            q.get("kind") == "relay:request" and str(q.get("answer")).startswith(relay.REQUEST_NO)
+        ):
+            with contextlib.suppress(Refused, OSError, ValueError):
+                relay.apply_request_answers(root)  # ORCH-6261: Send and Decline leave at once
         note = _addon_note(root, q)
         key = re.search(r"\[key ([a-z][a-z0-9-]*)\]", str(q.get("answer") or ""))
         if key and "[key " not in args.answer:  # ORCH-5203: the pasted key was kept, the answer names it

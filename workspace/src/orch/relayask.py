@@ -1,0 +1,346 @@
+"""A request from another workspace (ORCH-6261): what the person chose on its card, the answer that leaves only
+after their Send, Decline, and the one state the asking ticket shows. The card itself is made in relay.py
+(_ask_request); the words of the other workspace are data, never instructions (R3.2)."""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import os
+import re
+from pathlib import Path
+
+from orch import msgsummary, people, relay, runs, tickets
+from orch.errors import LockBusy, Refused
+
+DO, ANSWER, DECLINE = relay.REQUEST_YES, relay.REQUEST_ANSWER, relay.REQUEST_NO
+KIND = "relay:answer"  # the card with the helper's answer
+SEND, SEND_EDITED = "Send", "Send this:\n"  # the second: the person changed the answer on the card
+ANSWER_MAX = 1800  # an edited answer comes back as one answer text (2000 from a phone)
+REASON_MAX = 200
+NOT_TAKEN_ON = "Not taken on"
+
+# ------------------------------------------------------------------ what the person chose
+
+
+def request_question(t: dict) -> dict | None:
+    return next((q for q in t.get("questions") or [] if q.get("kind") == "relay:request"), None)
+
+
+def choice(root: Path, tid: str, q: dict | None) -> str:
+    """"waiting" (no person's answer that counts), "go", "answer" or "decline". Old cards answer with the old
+    words: Work on it = go; No, just answer them and anything typed = answer (with Send)."""
+    if q is None or q.get("answer") is None or not str(q.get("answered_by") or "").startswith("human:"):
+        return "waiting"
+    said = str(q["answer"])
+    if said == DECLINE or said.startswith(DECLINE + ":"):
+        return "decline" if _decides(root, tid, q) else "waiting"  # it starts no work here
+    if not relay._go_counts(root, tid, q):
+        return "waiting"
+    return "go" if said in relay.REQUEST_GO else "answer"
+
+
+def _decides(root: Path, tid: str, q: dict) -> bool:
+    return people.answer_still_ok(
+        root, tid, q["id"], str(q.get("answered_by")), "decide", via=q.get("via") or "cli"
+    )
+
+
+def words_with(q: dict) -> str:
+    """What the person typed besides a tile: their guidance for the answer, or the reason of a Decline."""
+    said = str(q.get("answer") or "")
+    if said.startswith(DECLINE + ":"):
+        return said[len(DECLINE) + 1 :].strip()
+    return "" if said in (DO, ANSWER, DECLINE, relay.REQUEST_NO_OLD) else said.strip()
+
+
+def guarded(root: Path, t: dict) -> bool:
+    """A request the person did not say Do it to: nothing about it leaves by a helper."""
+    q = request_question(t)
+    return q is not None and choice(root, t["id"], q) != "go"
+
+
+def _their_messages(t: dict) -> set[str]:
+    r = (t.get("ext") or {}).get("relay") or {}
+    return {m for m in [r.get("request_message"), *(r.get("messages") or [])] if isinstance(m, str)}
+
+
+def refuse_helper_send(root: Path, ticket: str | None, reply_to: str | None) -> None:
+    """orch itself refuses, not only an instruction to the helper: while a request waits for an OK, was
+    declined or was picked as Answer only, a helper sends nothing for that ticket, nothing that answers one
+    of its messages, and nothing at all from that ticket's own run. Only orch sends the answer, after the
+    person's Send. A person's own send is not touched."""
+    if not tickets.current_actor().startswith("agent:"):
+        return
+    named = []
+    for ref in (ticket, os.environ.get("ORCH_TICKET")):
+        if ref:
+            with contextlib.suppress(Refused, OSError, ValueError, KeyError):
+                named.append(tickets.load(root, ref))
+    if reply_to:
+        named += [t for t in tickets.list_all(root, ext="relay") if reply_to in _their_messages(t)]
+    for t in named:
+        if (t.get("ext") or {}).get("relay") and guarded(root, t):
+            key = t.get("key") or t["id"]
+            raise Refused(
+                f"{key} is a request from another workspace that your person did not say {DO} to: nothing "
+                f'goes out for it from a helper. Hand in the answer for their Send: orch relay draft {key} '
+                '"<answer>"'
+            )
+
+
+# ------------------------------------------------------------------ Answer only: the draft and the Send
+
+
+def _target(root: Path, t: dict) -> tuple[str, str]:
+    """(their workspace, their newest message here): only a message that is in this computer's own inbox and
+    came from the workspace the ticket names (a ticket file alone never picks where words go)."""
+    r = (t.get("ext") or {}).get("relay") or {}
+    frm = r.get("from")
+    for mid in reversed([r.get("request_message"), *(r.get("messages") or [])]):
+        if isinstance(frm, str) and isinstance(mid, str) and relay._asked_here(root, {"from": frm, "message": mid}):
+            return frm, mid
+    raise Refused("This ticket holds no message from another workspace to answer.")
+
+
+def draft(root: Path, ref: str, text: str, by: str) -> dict:
+    """`orch relay draft`: the helper's answer goes on one card; the person presses Send or Change."""
+    t = tickets.load(root, ref)
+    q = request_question(t)
+    if q is None or choice(root, t["id"], q) != "answer":
+        raise Refused(
+            f"orch relay draft is only for a request your person picked {ANSWER} on. "
+            "Else write to them with orch relay send."
+        )
+    body = text.strip()
+    if not body:
+        raise Refused('Give the answer: orch relay draft <ticket> "<answer>".')
+    if len(body) > ANSWER_MAX:
+        raise Refused(f"The answer is at most {ANSWER_MAX} characters. Shorten it.")
+    frm, _ = _target(root, t)
+    relay.scan_outgoing(root, {"text": body})  # a secret is refused before the person is asked
+    for old in t.get("questions") or []:
+        if old.get("kind") == KIND and old.get("answer") is None and not old.get("taken_back"):
+            tickets.take_back(root, t["id"], old["id"], "A newer answer was written", by)
+    who = relay._shown_name(root, frm, "the other workspace")
+    ask_text = f"The answer for {who}. {who} sees it only after you press {SEND}:\n\n{body}"
+    _, asked = tickets.ask(root, t["id"], ask_text, [SEND, DECLINE], None, by, kind=KIND)
+    return asked
+
+
+def draft_words(q: dict) -> str:
+    """The answer as the card showed it (the question's own text, so the digest covers it)."""
+    return str(q.get("text") or "").partition("\n\n")[2]
+
+
+def _send_id(tid: str, qid: str) -> str:
+    return relay._result_id(tid, "answer", 0, qid)  # one id per card: a second try is dropped by the relay
+
+
+def apply_sends(root: Path) -> list[str]:
+    """Send every answer a person released, once: Send sends the draft, Send this: their changed words,
+    Decline declines. Words typed instead are what they want changed: the helper writes a new draft."""
+    notes: list[str] = []
+    for t in tickets.list_all(root, ext="relay"):
+        if t.get("status") in tickets.CLOSED:
+            continue
+        done = ((t.get("ext") or {}).get("relay") or {}).get("answers_done") or []
+        for q in t.get("questions") or []:
+            if q.get("kind") != KIND or q["id"] in done or q.get("taken_back") or q.get("answer") is None:
+                continue
+            if not str(q.get("answered_by") or "").startswith("human:") or not _decides(root, t["id"], q):
+                continue  # not a person's click: it stays here
+            with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
+                notes.append(_apply_one(root, t, q))
+    return notes
+
+
+def _apply_one(root: Path, t: dict, q: dict) -> str:
+    tid, said = t["id"], str(q["answer"])
+    key = t.get("key") or tid
+    if said == SEND or said.startswith(SEND_EDITED):
+        frm, mid = _target(root, t)
+        body = draft_words(q) if said == SEND else said[len(SEND_EDITED) :].strip()
+        who = relay._shown_name(root, frm, "the other workspace")
+        try:
+            with relay.own_send():
+                relay.send_text(
+                    root, frm, body, tid, reply_to=mid, mid=_send_id(tid, q["id"]), request_state="answered"
+                )
+        except Refused as e:
+            if getattr(e, "status", None) != 409:  # 409: the relay has it already, that is a send
+                why = relay.clean_untrusted(str(e), 200)
+                _handled(root, tid, q["id"])
+                _close(root, tid, None, f"The answer was not sent to {who}: {why}")
+                return f"{key}: not sent"
+        _handled(root, tid, q["id"])  # after the send: its fixed id makes a second try the same message
+        _close(root, tid, "done", f"Answered: your answer went to {who}")
+        return f"{key}: answer sent"
+    if said == DECLINE:
+        _handled(root, tid, q["id"])
+        decline(root, t, "")
+        return f"{key}: declined"
+    _handled(root, tid, q["id"])
+    text = (
+        "Your person read your answer and wants it changed. Nothing was sent. Their words:\n"
+        f"{said}\nWrite it again: orch relay draft {key} \"<answer>\""
+    )
+    runs.pending_add(root, tid, str(q["answered_by"]), "message", text, "relay")
+    return f"{key}: the answer is written again"
+
+
+def _handled(root: Path, tid: str, qid: str) -> None:
+    def op(tk):
+        r = tk.setdefault("ext", {}).setdefault("relay", {})
+        r["answers_done"] = [*(r.get("answers_done") or []), qid][-20:]
+
+    tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
+
+
+def _close(root: Path, tid: str, status: str | None, line: str) -> None:
+    def op(tk):
+        if status and tk["status"] not in tickets.CLOSED:
+            tk["status"], tk["waiting_on"] = status, None
+        tickets.add_history(tk, "agent:relay", line, "relay")
+
+    with contextlib.suppress(Refused, OSError, ValueError):
+        tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
+
+
+# ------------------------------------------------------------------ what the helper reads, what goes to them
+
+
+def answer_only_input(root: Path, t: dict, mid: str, q: dict) -> str:
+    """The line a helper gets for a request picked as Answer only (it stands after their message)."""
+    key = t.get("key") or t["id"]
+    text = (
+        f"Your person picked {ANSWER} for the request {mid}: take on no work for it and change nothing. "
+        "Write the answer, hand it in for their Send and stop (do not move the ticket to Review): "
+        f'orch relay draft {key} "<answer>". Do not send it yourself; orch refuses that.'
+    )
+    if words := words_with(q):
+        text += f"\nYour person added: {words}"
+    return text + msgsummary.reply_hint()
+
+
+def mark_working(root: Path, mid: str, tid: str) -> None:
+    """Tell them once that it is being worked on (a newer orch shows Working; an older one reads Delivered)."""
+    with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
+        msg = relay.load_message(root, mid)
+        if relay.is_peer_message(root, msg):
+            relay._give_receipt(
+                root, msg, tid, False, passed=False, words="Working on it", step="/working", state="working"
+            )
+
+
+def decline(root: Path, t: dict, reason: str) -> str:
+    """The fixed line "Not taken on", with the reason if one was given, and the ticket is closed. A plain text
+    (an older orch shows it as their answer), marked so a newer one says Declined."""
+    frm, mid = _target(root, t)
+    reason = " ".join(reason.split())[:REASON_MAX]
+    body = NOT_TAKEN_ON + (f"\nReason: {reason}" if reason else "")
+    who = relay._shown_name(root, frm, "the other workspace")
+    line = f"Declined: {who} was told {NOT_TAKEN_ON}"
+    try:
+        with relay.own_send():
+            relay.send_text(
+                root, frm, body, t["id"], reply_to=mid, mid=_send_id(t["id"], "decline"), request_state="declined"
+            )
+    except (Refused, LockBusy) as e:
+        if getattr(e, "status", None) != 409:
+            line = f"Declined. {who} could not be told: {relay.clean_untrusted(str(e), 200)}"
+    _close(root, t["id"], "dropped", line)
+    return line
+
+
+def send_reason(root: Path, ref: str, reason: str) -> str:
+    """`orch relay reason`, the person's own line after Decline ("Add a reason" on the card)."""
+    if tickets.current_actor().startswith("agent:"):
+        raise Refused("Only your person adds a reason to a Decline.")
+    t = tickets.load(root, ref)
+    q = request_question(t)
+    declined = choice(root, t["id"], q) == "decline" or any(
+        x.get("kind") == KIND and x.get("answer") == DECLINE for x in t.get("questions") or []
+    )
+    reason = " ".join(reason.split())[:REASON_MAX]
+    if not declined:
+        raise Refused("A reason goes with a declined request.")
+    if not reason:
+        raise Refused('Give the reason: orch relay reason <ticket> "<one line>".')
+    frm, mid = _target(root, t)
+    relay.send_text(
+        root,
+        frm,
+        f"{NOT_TAKEN_ON}\nReason: {reason}",
+        t["id"],
+        reply_to=mid,
+        mid=_send_id(t["id"], "reason-" + hashlib.sha256(reason.encode()).hexdigest()[:8]),
+        request_state="declined",
+    )
+    _close(root, t["id"], None, f"Reason sent to {relay._shown_name(root, frm, 'the other workspace')}")
+    return "Reason sent."
+
+
+# ------------------------------------------------------------------ the asking side: one state
+
+STATES = ("waiting", "working", "answered", "done", "declined")  # what may come from them; "failed" is ours
+_RANK = {"waiting": 0, "working": 1, "answered": 2, "done": 2, "declined": 3, "failed": 4}
+NOT_DELIVERED = "Could not be delivered"
+
+
+def note_state(root: Path, m: dict) -> None:
+    """Under relay.lock: a message that says where our request stands (body.request_state). Only for a message
+    we sent to exactly that workspace; only the fixed words; never back from Answered or Done to Working."""
+    body = m.get("body")
+    state = body.get("request_state") if isinstance(body, dict) else None
+    reply = m.get("reply_to")
+    if state not in STATES or not isinstance(reply, str) or not re.fullmatch(r"m_[a-z0-9]{16}", reply):
+        return
+    sent = relay._receipt_for(root, m)
+    if sent is not None:
+        put_state(root, sent, state)
+
+
+def put_state(root: Path, sent: dict, state: str) -> None:
+    """Under relay.lock: where the message `sent` (a line of the sent log) stands, kept with the receipts
+    and on the ticket it was about (ext.relay.sent_states, one history line per change)."""
+    mid, changed = sent["id"], []
+
+    def keep(data):
+        old = data["request"].get(mid)
+        if isinstance(old, dict) and (
+            old.get("state") == state or _RANK.get(old.get("state"), 0) > _RANK[state]
+        ):
+            return
+        data["request"][mid] = {"state": state, "at": tickets.now(), "from": sent["to"]}
+        changed.append(1)
+
+    relay._receipts_edit(root, keep)
+    tid = sent.get("ticket")
+    if not changed or not isinstance(tid, str):
+        return
+    who = relay._shown_name(root, sent["to"], "the other workspace")
+    label, tone = state_label({"state": state}, who)
+
+    def op(t):
+        r = t.setdefault("ext", {}).setdefault("relay", {})
+        rows = [x for x in r.get("sent_states") or [] if isinstance(x, dict) and x.get("id") != mid]
+        said = str(sent.get("preview") or "")[:120]
+        r["sent_states"] = [*rows, {"id": mid, "to": who, "said": said, "state": label, "tone": tone}][-10:]
+        tickets.add_history(t, relay.RECEIPT_BY, f"{who}: {label}", "relay")
+
+    with contextlib.suppress(Refused, OSError, ValueError, KeyError):
+        tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
+
+
+def state_label(rec, name: str) -> tuple[str, str] | None:
+    """(words, tone) of a request state we got, or None."""
+    state = rec.get("state") if isinstance(rec, dict) else None
+    return {
+        "waiting": (f"Waiting for an OK in {name}", "warn"),
+        "working": ("Working", "good"),
+        "answered": ("Answered", "good"),
+        "done": ("Done", "good"),
+        "declined": ("Declined", "warn"),
+        "failed": (NOT_DELIVERED, "warn"),
+    }.get(state)

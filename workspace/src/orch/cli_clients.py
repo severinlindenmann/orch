@@ -320,6 +320,14 @@ def add_parsers(sub, common) -> None:
     )
     x.add_argument("id")
     x = rel.add_parser(
+        "draft", parents=[common], help="Answer only: hand in the answer; your person presses Send"
+    )
+    x.add_argument("ticket")
+    x.add_argument("text", nargs="?", help="the answer (left out: read from standard input)")
+    x = rel.add_parser("reason", parents=[common], help="a person adds a reason to a declined request")
+    x.add_argument("ticket")
+    x.add_argument("text")
+    x = rel.add_parser(
         "pickups", parents=[common], help="texts from other workspaces passed on to a ticket, and their runs"
     )
     x.add_argument("--waiting", action="store_true", help="only those no helper run has taken yet")
@@ -1502,6 +1510,16 @@ def _run_relay(args, root: Path, out) -> None:
         if r["ticket"]:
             txt += f" Ticket: {r['ticket']}"
         out(args, r, txt)
+    elif sub == "draft":
+        from orch import relayask
+
+        text = args.text if args.text is not None else sys.stdin.read()
+        q = relayask.draft(root, args.ticket, text, tickets.current_actor())
+        out(args, q, "The answer waits for your person's Send. Stop here.")
+    elif sub == "reason":
+        from orch import relayask
+
+        out(args, {"sent": True}, relayask.send_reason(root, args.ticket, args.text))
     elif sub == "pickups" and args.started:
         if not args.run and not args.not_started:
             raise Refused("Say which run took it (--run <id>) or why none could (--not-started <why>).")

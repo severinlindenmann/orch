@@ -1,0 +1,205 @@
+"""ORCH-6261: a request from another workspace is Do it, Answer only or Decline, an answer leaves only after
+the person's Send (orch refuses a helper's own send), Decline tells them, and the asking ticket shows one
+state."""
+
+from __future__ import annotations
+
+import pytest
+from test_relay_client import PEER, connect, msg
+
+from orch import relay, relay_view, relayask, runs, tickets
+from orch.errors import Refused
+
+MID = "m_card000000000001"
+
+
+def _ask_us(proj, run, rel, mid=MID, text="Can you leave four apps out?"):
+    connect(run, rel)
+    rel.inbox.append(msg(mid, "text", {"text": text}))
+    run("relay", "inbox")
+    (row,) = relay.pickups(proj)
+    t = tickets.load(proj, row["ticket"])
+    return t, t["questions"][0]
+
+
+def _pick(proj, t, q, answer, by="human:me"):
+    tickets.answer(proj, t["id"], q["id"], answer, by, "dashboard")
+    return relay.apply_request_answers(proj)
+
+
+def _sent(rel, state=None):
+    return [m for m in rel.sent if state is None or m["body"].get("request_state") == state]
+
+
+def _draft(proj, t, text="Nothing is changed yet. Yes, single apps can be left out."):
+    q = relayask.draft(proj, t["id"], text, "agent:claude")
+    return q, text
+
+
+def test_the_card_offers_three_choices_and_nothing_is_suggested(proj, run, rel):
+    t, q = _ask_us(proj, run, rel)
+    assert q["options"] == ["Do it", "Answer only", "Decline", "Always start theirs"]
+    assert q.get("recommended") is None
+    assert q["request"]["said"] == "Can you leave four apps out?" and q["request"]["who"]
+    assert "new messages on this ticket go to the helper too" in q["text"]
+    assert [m["body"]["request_state"] for m in _sent(rel) if "request_state" in m["body"]] == ["waiting"]
+
+
+@pytest.mark.parametrize("word", ["Do it", "Work on it"])
+def test_do_it_starts_the_helper_and_says_working(proj, run, rel, word):
+    t, q = _ask_us(proj, run, rel)
+    if word not in q["options"]:  # an open card from before
+        tickets.apply_op(
+            proj,
+            t["id"],
+            lambda tk: tk["questions"][0].update(options=["Work on it", "No, just answer them"]),
+            by=tickets.SYSTEM,
+        )
+    _pick(proj, t, q, word)
+    assert len(relay.pickups(proj, waiting=True)) == 1
+    assert len(_sent(rel, "working")) == 1
+    assert not relayask.guarded(proj, tickets.load(proj, t["id"]))
+
+
+@pytest.mark.parametrize("word", ["Answer only", "No, just answer them", "only say which disks"])
+def test_answer_only_starts_a_writer_that_may_not_send(proj, run, rel, monkeypatch, word):
+    t, q = _ask_us(proj, run, rel)
+    if word not in q["options"] and word.startswith("No,"):
+        tickets.apply_op(
+            proj,
+            t["id"],
+            lambda tk: tk["questions"][0].update(options=["Work on it", "No, just answer them"]),
+            by=tickets.SYSTEM,
+        )
+    _pick(proj, t, q, word)
+    (row,) = relay.pickups(proj, waiting=True)
+    assert row["ticket"] == t["id"] and tickets.load(proj, t["id"])["status"] != "dropped"
+    told = "\n".join(i["text"] for i in runs.undelivered(proj, t["id"]))
+    assert "orch relay draft" in told and "take on no work" in told
+    assert ("only say which disks" in told) == (word == "only say which disks")
+    before = len(rel.sent)
+    monkeypatch.setenv("CLAUDECODE", "1")
+    for args in (
+        ("--ticket", t["id"]),
+        ("--reply-to", MID),
+        ("--ticket", t["id"], "--reply-to", MID),
+        ("--ticket", t["id"], "--update", "result"),
+    ):
+        code, _, err = run("relay", "send", PEER, "Here is the answer", *args)
+        assert code == 2 and "orch relay draft" in err, args
+    monkeypatch.setenv("ORCH_TICKET", t["id"])  # from its own run: not even for no ticket
+    code, _, err = run("relay", "send", PEER, "Here is the answer", "--no-ticket")
+    assert code == 2 and "orch relay draft" in err
+    with pytest.raises(Refused):
+        relay.send_delegate(proj, PEER, "Sneak", "Here is the answer", None, t["id"])
+    assert len(rel.sent) == before, "nothing left this computer"
+
+
+def test_nothing_leaves_while_the_card_waits(proj, run, rel, monkeypatch):
+    t, _ = _ask_us(proj, run, rel)
+    monkeypatch.setenv("CLAUDECODE", "1")
+    code, _, err = run("relay", "send", PEER, "Early", "--reply-to", MID)
+    assert code == 2 and "did not say Do it" in err
+    code, _, err = run("relay", "draft", t["id"], "Early")
+    assert code == 2 and "Answer only" in err
+
+
+def test_the_answer_leaves_only_after_the_persons_send(proj, run, rel, monkeypatch):
+    t, q = _ask_us(proj, run, rel)
+    _pick(proj, t, q, "Answer only")
+    card, text = _draft(proj, t)
+    assert card["kind"] == "relay:answer" and card["options"] == ["Send", "Decline"]
+    assert relayask.draft_words(card) == text and not _sent(rel, "answered")
+
+    monkeypatch.setenv("CLAUDECODE", "1")
+    code, _, err = run("answer", t["id"], card["id"], "Send")
+    assert code == 2 and "Only your person" in err
+    monkeypatch.delenv("CLAUDECODE")
+    tickets.answer(proj, t["id"], card["id"], "Send", "agent:claude", "cli")  # a ticket file edited by hand
+    relay.apply_request_answers(proj)
+    assert not _sent(rel, "answered")
+
+
+def test_send_sends_exactly_what_was_shown_once(proj, run, rel):
+    t, q = _ask_us(proj, run, rel)
+    _pick(proj, t, q, "Answer only")
+    card, text = _draft(proj, t)
+    _pick(proj, t, card, "Send")
+    relay.apply_request_answers(proj)
+    (out,) = _sent(rel, "answered")
+    assert out["body"]["text"] == text and out["reply_to"] == MID and out["to"] == PEER
+    t = tickets.load(proj, t["id"])
+    assert t["status"] == "done" and any("Answered" in h["text"] for h in t["history"])
+
+
+def test_change_sends_the_persons_own_words(proj, run, rel):
+    t, q = _ask_us(proj, run, rel)
+    _pick(proj, t, q, "Answer only")
+    card, _ = _draft(proj, t)
+    _pick(proj, t, card, "Send this:\nNo, from January only.")
+    (out,) = _sent(rel, "answered")
+    assert out["body"]["text"] == "No, from January only."
+
+
+def test_typed_words_on_the_answer_ask_for_a_new_draft(proj, run, rel):
+    t, q = _ask_us(proj, run, rel)
+    _pick(proj, t, q, "Answer only")
+    card, _ = _draft(proj, t)
+    _pick(proj, t, card, "shorter please")
+    assert not _sent(rel, "answered")
+    assert any("shorter please" in i["text"] for i in runs.undelivered(proj, t["id"]))
+
+
+def test_decline_tells_them_closes_the_ticket_and_takes_a_reason(proj, run, rel, monkeypatch):
+    t, q = _ask_us(proj, run, rel)
+    _pick(proj, t, q, "Decline")
+    (out,) = _sent(rel, "declined")
+    assert out["body"]["text"] == "Not taken on" and out["reply_to"] == MID
+    assert tickets.load(proj, t["id"])["status"] == "dropped"
+    assert relay.pickups(proj, waiting=True) == [], "no helper"
+    code, out_, err = run("relay", "reason", t["id"], "We are full this month")
+    assert code == 0, out_ + err
+    assert _sent(rel, "declined")[-1]["body"]["text"] == "Not taken on\nReason: We are full this month"
+    monkeypatch.setenv("CLAUDECODE", "1")
+    code, _, err = run("relay", "reason", t["id"], "A helper's words")
+    assert code == 2 and "Only your person" in err
+
+
+def test_the_asking_ticket_shows_one_state(proj, run, rel):
+    connect(run, rel)
+    mine = tickets.create(proj, "Ask them about the backups", "human:me")["id"]
+    sent = relay.send_text(proj, PEER, "Can you leave four apps out?", mine)
+
+    def state():
+        (line,) = relay_view.sent_lines(proj, mine)
+        return line
+
+    n = 0
+
+    def they(body, type_="text"):
+        nonlocal n
+        n += 1
+        rel.inbox.append(msg(f"m_back0000000000{n:02d}", type_, body, reply_to=sent["id"]))
+        run("relay", "inbox")
+
+    ack = {"update": {"kind": "ack"}, "general": True, "day": "2026-12-26"}
+    they({"text": "Passed on to RPT-3", "request_state": "waiting", **ack})
+    assert "Waiting for an OK in " in state()
+    they({"text": "Working on it", "request_state": "working", **ack})
+    assert ": Working" in state()
+    they({"text": "Not taken on", "request_state": "declined"})
+    assert ": Declined" in state()
+    they({"text": "Working on it", "request_state": "working", **ack})
+    assert ": Declined" in state(), "a late Working never takes it back"
+
+
+def test_an_unknown_state_or_a_strangers_one_changes_nothing(proj, run, rel):
+    connect(run, rel)
+    mine = tickets.create(proj, "Ask them", "human:me")["id"]
+    sent = relay.send_text(proj, PEER, "Hello?", mine)
+    bad = {"text": "x", "request_state": "<script>"}
+    rel.inbox.append(msg("m_back000000000091", "text", bad, reply_to=sent["id"]))
+    other = {"text": "Not taken on", "request_state": "declined"}
+    rel.inbox.append(msg("m_back000000000092", "text", other, frm="ws_other00001", reply_to=sent["id"]))
+    run("relay", "inbox")
+    assert relay.receipts(proj)["request"] == {}
