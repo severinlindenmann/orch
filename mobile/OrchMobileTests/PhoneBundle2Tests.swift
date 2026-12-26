@@ -139,4 +139,50 @@ final class PhoneBundle2Tests: XCTestCase {
         let there = await m.arrived(item.clientId)
         XCTAssertNil(there)
     }
+
+    // MARK: Pictures for the pull request (sample data)
+
+    private func picture(_ name: String, _ height: Double, _ view: some View) async throws {
+        // a window without the app's scene is never drawn: its picture is black
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let w = UIWindow(windowScene: scene); w.frame = CGRect(x: 0, y: 0, width: 390, height: height)
+        w.overrideUserInterfaceStyle = .dark
+        w.rootViewController = UIHostingController(rootView: view.background(Theme.bg).foregroundStyle(Theme.text).preferredColorScheme(.dark))
+        w.makeKeyAndVisible(); defer { w.isHidden = true }
+        try await Task.sleep(for: .milliseconds(900))
+        let image = UIGraphicsImageRenderer(bounds: w.bounds).image { _ in w.drawHierarchy(in: w.bounds, afterScreenUpdates: true) }
+        let a = XCTAttachment(image: image); a.name = "bundle2-" + name; a.lifetime = .keepAlways; add(a)
+    }
+
+    func testPictures() async throws {
+        let (m, _) = try await paired([MockV2.ticketQuestion()])
+        func rows(_ waits: TopicStatus) -> some View {
+            VStack(spacing: 18) {
+                ForEach([("Which name for the new column?", "PIL-12", TopicStatus.waitingOnYou), ("Price list for dealers", "PIL-14", waits), ("Monthly numbers", "PIL-9", .working)], id: \.0) { title, key, status in
+                    ChatRowLabel(badgeName: title, title: title, status: .init(key: key, words: status.chip, tone: status == .waitingOnYou ? .needsYou : status == .working ? .working : .muted),
+                                 preview: "The offer comes on Monday.", at: "2026-12-26T10:00:00Z", unread: 0)
+                }
+            }.padding(16)
+        }
+        try await picture("waiting-before", 300, rows(.waitingOnYou)); try await picture("waiting-after", 300, rows(.waiting))
+        let c = try XCTUnwrap(m.v2.requests[MockV2.ticketQuestionId])
+        let target = SendTarget.topic(workspace: c.owner, ticket: try XCTUnwrap(c.message.ticketId))
+        let reply = ReplyPreview(messageId: c.id, title: "Answer:", quote: c.title, request: c)
+        let file = try picture()
+        try await picture("answer-with-file", 260, VStack { Spacer(); Composer(target: target, reply: .constant(reply), answerFiles: [file]) }.environment(m))
+        var sound = ArtifactItem(id: "s", title: "Voice note", kind: .file, url: nil, blobId: "b_sound", name: "note.wav", mime: "audio/wav",
+                                 conversation: .topic(workspace: c.owner, ticket: "t_7k3f9q"))
+        sound.artifactId = "a_bbbbbbbbbbbb"; sound.rev = "1"
+        let wav = Self.silence
+        try await picture("sound-looks-good", 844, ArtifactViewer(item: sound).environment(m).environment(\.artifactLoader, ArtifactLoader(blob: { _ in wav })))
+    }
+    /// One second of nothing, as a WAV file.
+    private static let silence: Data = {
+        func le(_ v: UInt32, _ n: Int) -> Data { Data((0..<n).map { UInt8((v >> (8 * UInt32($0))) & 255) }) }
+        var d = Data("RIFF".utf8)
+        d += le(36 + 8000, 4); d += Data("WAVEfmt ".utf8); d += le(16, 4); d += le(1, 2); d += le(1, 2)
+        d += le(8000, 4); d += le(8000, 4); d += le(1, 2); d += le(8, 2)
+        d += Data("data".utf8); d += le(8000, 4); d += Data(repeating: 128, count: 8000)
+        return d
+    }()
 }

@@ -729,6 +729,7 @@ struct ConversationView: View {
                     }
                     if items.isEmpty { emptyState }
                     ForEach(Array(rows.enumerated()), id: \.element.id) { n, row in
+                        let _ = PerfCount.add(.chatRow)
                         // One view per row, always (ORCH-6217): with the day line beside it a row was one view or two, and the
                         // lazy list built every row of a long chat only to count them (0.6 s before 400 messages showed).
                         VStack(spacing: 8) {

@@ -54,7 +54,7 @@ struct Composer: View {
     /// The attach sheet waits for the keyboard to be gone.
     @State private var attachWaiting = false
     /// Pictures and files that go with an answer in own words (ORCH-6291), and those the relay may have already.
-    @State private var answerFiles: [DraftFile] = []
+    @State private var answerFiles: [DraftFile]
     @State private var sentFiles: [AnswerFiles.Sent] = []
     /// How far left the finger has slid while holding the microphone (0 ... -90, the point that cancels).
     @State private var slide: CGFloat = 0
@@ -84,7 +84,9 @@ struct Composer: View {
     init(target: SendTarget?, placeholder: String = "Message…", note: String? = nil, autoFocus: Bool = false,
          reply: Binding<ReplyPreview?>, currentReviewId: String? = nil, onSent: (() -> Void)? = nil,
          fieldId: String = "composer-field", sendId: String = "composer-send", groupKey: GroupKey? = nil,
-         unavailableText: String = "Starting ticket…", humanReview: Bool? = nil, mentionables: [Mentionable] = []) {
+         unavailableText: String = "Starting ticket…", humanReview: Bool? = nil, mentionables: [Mentionable] = [],
+         answerFiles: [DraftFile] = []) {
+        _answerFiles = State(initialValue: answerFiles)
         self.humanReview = humanReview; self.mentionables = mentionables
         self.groupKey = groupKey; self.unavailableText = unavailableText
         self.fieldId = fieldId; self.sendId = sendId
