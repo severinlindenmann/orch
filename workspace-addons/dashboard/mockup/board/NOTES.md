@@ -131,6 +131,7 @@ Save ticket (then "Save without starting") shows "Saving…" on the button at on
 - 22 Dec (ORCH-4959): the menu is a kit `menu-layer`, so on a phone it stays inside the screen.
 - `queue.html` (ORCH-4959): a ticket others wait for that is not in line shows by its title, once, with all that wait for it under it.
 - `queue.html` (ORCH-4982, owner picked A on ORCH-4962, 22 Dec): every open ticket has one place. The sentence counts them all; Built, waits for the merge is folded; Next in line shows 8 rows and At a set time 3, then Show N more; one Waiting card has a line and a number per reason, and a chain that cannot start stands open with its reason and Move to To do.
+- `list.html` (ORCH-4985, owner picked A on ORCH-4961, 22 Dec): what is built, not started and waiting. The view chips follow the work and carry the number of tickets a click shows; Built, waits for the merge is folded (its number is the Queue tab's); Pull request needs work stands apart; To do holds only what is not started; Waiting is one folded line per reason, and a wait that cannot end stands open and says so in the warning colour. This week and Blocked are no chips any more: Home's link to the blocked tickets still opens them.
 
 
 ## Manager view (ORCH-189, owner approved 17 Nov)

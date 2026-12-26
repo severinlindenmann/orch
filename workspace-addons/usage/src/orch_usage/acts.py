@@ -24,7 +24,7 @@ the rules, refusals and history lines are the CLI's own:
     switching  on | off
     show       <tool>:on | <tool>:off | copilot:on | copilot:off   (a subscription shown only, ORCH-4398)
     switcher   follow | take-over   (another workspace switches the accounts: follow it, or switch from here)
-    seen       all-at-limit|switch-failed|runs-out:<since>   (Got it on a warning card; since = its start time)
+    seen       all-at-limit|switch-failed|runs-out|lapses:<since>   (Got it on a warning card; since = its start time)
     share      preset:<save|even|sub> | week:<10-100>:<weekday> | api:<none|kind,kind> | tool:<0-20>
                | ahead:<api|tool|both|none>:<dollars> | clear      (how helper work is spread, ORCH-657)
 """
@@ -91,7 +91,7 @@ PATTERNS = {
     "check": re.compile(rf"({_ACC})"),
     "switcher": re.compile(r"(follow|take-over)"),
     "show": re.compile(r"([a-z][a-z0-9-]{0,31}):(on|off)"),  # a name of others.readers()
-    "seen": re.compile(r"(all-at-limit|switch-failed|runs-out):(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)"),
+    "seen": re.compile(r"(all-at-limit|switch-failed|runs-out|lapses):(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)"),
     "share": re.compile(
         r"(preset):(save|even|sub)|(week):(\d{2,3}):(monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
         rf"|(api):(none|(?:{_KIND})(?:,(?:{_KIND})){{0,5}})|(tool):(\d{{1,2}})"

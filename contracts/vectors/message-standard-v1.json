@@ -447,6 +447,32 @@
     },
     "summary": "Pull request #3595 was merged."
    }
+  },
+  {
+   "name": "command stop_ticket names the ticket and its run",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000stop1",
+    "from": "ph_iphone0001",
+    "to": "ws_mgmtwks001",
+    "chat": "c_ad2972c98bf1c083",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "stop_ticket",
+    "summary": "Stop the helper",
+    "command": {
+     "target": "ws_mgmtwks001",
+     "title": "Stop the helper",
+     "task": "",
+     "ticket": {
+      "id": "t_mgmt24",
+      "key": "MGMT-24",
+      "owner": "ws_mgmtwks001"
+     },
+     "run": "r_ab12cd34",
+     "params_sha256": "fca37abcca8eec67186a6ccc36744048f340c96584a31b6c6b7ef9aaf618699a"
+    }
+   }
   }
  ],
  "invalid": [
@@ -812,6 +838,57 @@
     "summary": "3 things need you; the rest is done.",
     "details": "- ORCH-2509 merged\n- ORCH-2511 merged",
     "lang": "en"
+   }
+  },
+  {
+   "name": "stop_ticket without the run it stops",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000stop1",
+    "from": "ph_iphone0001",
+    "to": "ws_mgmtwks001",
+    "chat": "c_ad2972c98bf1c083",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "stop_ticket",
+    "summary": "Stop the helper",
+    "command": {
+     "target": "ws_mgmtwks001",
+     "title": "Stop the helper",
+     "task": "",
+     "ticket": {
+      "id": "t_mgmt24",
+      "key": "MGMT-24",
+      "owner": "ws_mgmtwks001"
+     },
+     "params_sha256": "fca37abcca8eec67186a6ccc36744048f340c96584a31b6c6b7ef9aaf618699a"
+    }
+   }
+  },
+  {
+   "name": "start_ticket with a run",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000stop1",
+    "from": "ph_iphone0001",
+    "to": "ws_mgmtwks001",
+    "chat": "c_ad2972c98bf1c083",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "start_ticket",
+    "summary": "Stop the helper",
+    "command": {
+     "target": "ws_mgmtwks001",
+     "title": "Stop the helper",
+     "task": "",
+     "ticket": {
+      "id": "t_mgmt24",
+      "key": "MGMT-24",
+      "owner": "ws_mgmtwks001"
+     },
+     "run": "r_ab12cd34",
+     "params_sha256": "fca37abcca8eec67186a6ccc36744048f340c96584a31b6c6b7ef9aaf618699a"
+    }
    }
   }
  ],
@@ -2307,6 +2384,218 @@
     ],
     "ws_orchdev001>ws_mgmtwks001": [
      "text"
+    ]
+   },
+   "now": "2026-11-30T10:00:00Z",
+   "result": "refused_pair"
+  },
+  {
+   "name": "stop_ticket from a phone whose person may start work runs without a question",
+   "signed_in": "ph_iphone0001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000stop1",
+    "from": "ph_iphone0001",
+    "to": "ws_mgmtwks001",
+    "chat": "c_ad2972c98bf1c083",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "stop_ticket",
+    "summary": "Stop the helper",
+    "command": {
+     "target": "ws_mgmtwks001",
+     "title": "Stop the helper",
+     "task": "",
+     "ticket": {
+      "id": "t_mgmt24",
+      "key": "MGMT-24",
+      "owner": "ws_mgmtwks001"
+     },
+     "run": "r_ab12cd34",
+     "params_sha256": "fca37abcca8eec67186a6ccc36744048f340c96584a31b6c6b7ef9aaf618699a"
+    }
+   },
+   "phone_list": [
+    "ws_mgmtwks001"
+   ],
+   "may_start": true,
+   "now": "2026-11-30T10:00:00Z",
+   "result": "run"
+  },
+  {
+   "name": "stop_ticket from a phone whose person may not start work is refused, also with an Always for start",
+   "signed_in": "ph_iphone0001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000stop1",
+    "from": "ph_iphone0001",
+    "to": "ws_mgmtwks001",
+    "chat": "c_ad2972c98bf1c083",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "stop_ticket",
+    "summary": "Stop the helper",
+    "command": {
+     "target": "ws_mgmtwks001",
+     "title": "Stop the helper",
+     "task": "",
+     "ticket": {
+      "id": "t_mgmt24",
+      "key": "MGMT-24",
+      "owner": "ws_mgmtwks001"
+     },
+     "run": "r_ab12cd34",
+     "params_sha256": "fca37abcca8eec67186a6ccc36744048f340c96584a31b6c6b7ef9aaf618699a"
+    }
+   },
+   "phone_list": [
+    "ws_mgmtwks001"
+   ],
+   "may_start": false,
+   "grants": [
+    {
+     "id": "g_00000000stop1",
+     "sender": "ph_iphone0001",
+     "receiver": "ws_mgmtwks001",
+     "action": "start_ticket",
+     "scope": {
+      "of": "workspace"
+     },
+     "created_by": "human:owner",
+     "created_at": "2026-11-30T09:00:00Z"
+    }
+   ],
+   "now": "2026-11-30T10:00:00Z",
+   "result": "refused_right"
+  },
+  {
+   "name": "stop_ticket at the relay, which does not know who may start",
+   "signed_in": "ph_iphone0001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000stop1",
+    "from": "ph_iphone0001",
+    "to": "ws_mgmtwks001",
+    "chat": "c_ad2972c98bf1c083",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "stop_ticket",
+    "summary": "Stop the helper",
+    "command": {
+     "target": "ws_mgmtwks001",
+     "title": "Stop the helper",
+     "task": "",
+     "ticket": {
+      "id": "t_mgmt24",
+      "key": "MGMT-24",
+      "owner": "ws_mgmtwks001"
+     },
+     "run": "r_ab12cd34",
+     "params_sha256": "fca37abcca8eec67186a6ccc36744048f340c96584a31b6c6b7ef9aaf618699a"
+    }
+   },
+   "phone_list": [
+    "ws_mgmtwks001"
+   ],
+   "now": "2026-11-30T10:00:00Z",
+   "result": "run"
+  },
+  {
+   "name": "stop_ticket from a phone without that workspace on its list",
+   "signed_in": "ph_iphone0001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000stop1",
+    "from": "ph_iphone0001",
+    "to": "ws_mgmtwks001",
+    "chat": "c_ad2972c98bf1c083",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "stop_ticket",
+    "summary": "Stop the helper",
+    "command": {
+     "target": "ws_mgmtwks001",
+     "title": "Stop the helper",
+     "task": "",
+     "ticket": {
+      "id": "t_mgmt24",
+      "key": "MGMT-24",
+      "owner": "ws_mgmtwks001"
+     },
+     "run": "r_ab12cd34",
+     "params_sha256": "fca37abcca8eec67186a6ccc36744048f340c96584a31b6c6b7ef9aaf618699a"
+    }
+   },
+   "phone_list": [],
+   "now": "2026-11-30T10:00:00Z",
+   "result": "refused_pair"
+  },
+  {
+   "name": "stop_ticket with another run than the one its check covers",
+   "signed_in": "ph_iphone0001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000stop1",
+    "from": "ph_iphone0001",
+    "to": "ws_mgmtwks001",
+    "chat": "c_ad2972c98bf1c083",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "stop_ticket",
+    "summary": "Stop the helper",
+    "command": {
+     "target": "ws_mgmtwks001",
+     "title": "Stop the helper",
+     "task": "",
+     "ticket": {
+      "id": "t_mgmt24",
+      "key": "MGMT-24",
+      "owner": "ws_mgmtwks001"
+     },
+     "run": "r_zz99zz99",
+     "params_sha256": "fca37abcca8eec67186a6ccc36744048f340c96584a31b6c6b7ef9aaf618699a"
+    }
+   },
+   "phone_list": [
+    "ws_mgmtwks001"
+   ],
+   "may_start": true,
+   "now": "2026-11-30T10:00:00Z",
+   "result": "refused_params"
+  },
+  {
+   "name": "stop_ticket from a workspace, whatever its pair rules",
+   "signed_in": "ws_orchdev001",
+   "message": {
+    "schema": "orch.msg/2",
+    "id": "m_00000000000stop1",
+    "from": "ws_orchdev001",
+    "to": "ws_mgmtwks001",
+    "chat": "c_ad2972c98bf1c083",
+    "created_at": "2026-11-30T09:00:00Z",
+    "kind": "command",
+    "subtype": "stop_ticket",
+    "summary": "Stop the helper",
+    "command": {
+     "target": "ws_mgmtwks001",
+     "title": "Stop the helper",
+     "task": "",
+     "ticket": {
+      "id": "t_mgmt24",
+      "key": "MGMT-24",
+      "owner": "ws_mgmtwks001"
+     },
+     "run": "r_ab12cd34",
+     "params_sha256": "fca37abcca8eec67186a6ccc36744048f340c96584a31b6c6b7ef9aaf618699a"
+    }
+   },
+   "pair": {
+    "ws_orchdev001>ws_mgmtwks001": [
+     "text",
+     "files",
+     "delegate",
+     "start",
+     "talk"
     ]
    },
    "now": "2026-11-30T10:00:00Z",

@@ -5,6 +5,7 @@ share|pick|switching|pace|act|run|start|stop|status|before-start|gateway|gateway
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import math
 import os
@@ -1172,6 +1173,15 @@ def _route_cmd(args, root: Path, who: str) -> int:
     return _emit(args, {"route": value, "per_start": value == "start" and works}, f"{text}\n{nxt}")
 
 
+def _setting_line(root: Path, who: str, what: str, before: str, after: str) -> None:
+    """One history line for a setting of how helpers start that really changed: Usage's history and, through it,
+    the workspace's rules log (ORCH-4334)."""
+    if before == after:
+        return
+    row = {"at": store.now(), "who": who, "what": what, "account": None, "label": "Usage"}
+    store._append_history(root, [{**row, "before": before, "after": after}])
+
+
 def _only_keys_cmd(args, root: Path, who: str) -> int:
     """`orch usage only-keys [on|off]` (ORCH-4314): helpers here never start on a subscription login; when no API
     credit has room their starts wait. A person's choice; without on or off it only says how it is set."""
@@ -1179,7 +1189,9 @@ def _only_keys_cmd(args, root: Path, who: str) -> int:
         _person_only(who)
         from orch import config
 
+        before = "on" if routing.only_keys(root) else "off"
         config.set_key(root, "usage", "only_keys", True if args.state == "on" else None)
+        _setting_line(root, who, f"start only on API keys: {args.state}", before, args.state)
     on = routing.only_keys(root)
     keyed = [a for a in store.load(root)["accounts"] if a.get("keyname") or a.get("gateway")]
     if on:
@@ -1208,7 +1220,9 @@ def _gateway_policy_cmd(args, root: Path, who: str) -> int:
         _person_only(who)
         from orch import config
 
+        before = routing.gateway_policy(root) or "off"
         config.set_key(root, "usage", "gateway_policy", None if args.state == "off" else args.state)
+        _setting_line(root, who, f"gateway policy: {args.state}", before, args.state)
     policy = routing.gateway_policy(root)
     return _emit(args, {"gateway_policy": policy}, POLICY_WORDS[policy])
 
@@ -1320,7 +1334,8 @@ def _check_cmd(args, root: Path) -> int:
 
 def _pace_cmd(args, root: Path, who: str) -> int:
     """`orch usage pace [on|off]` (ORCH-4653): the subscription that loses more at its weekly reset is used first. A
-    person's choice, on until they turn it off; without a value it only says how it is set."""
+    person's choice, on until they turn it off; without a value it says how it is set and the pace of each
+    subscription, with the pull requests that wait to merge beside it (ORCH-5930). No AI call."""
     from . import evenpace
 
     changed = False
@@ -1338,7 +1353,47 @@ def _pace_cmd(args, root: Path, who: str) -> int:
     text += " This setting counts for every workspace on this computer."
     nxt = "Next: orch usage list" if on else "Next: orch usage order <account> <place>"
     said = "" if args.state is None else SAVED + " " if changed else "Already like that. "
-    return _emit(args, {"pace_order": on, "changed": changed, "next": nxt}, f"{said}{text}\n{nxt}")
+    data = {"pace_order": on, "changed": changed}
+    if args.state is None:
+        data |= _pace_lines(root)
+        text = "\n".join([*_pace_text(data, root), text])
+    return _emit(args, {**data, "next": nxt}, f"{said}{text}\n{nxt}")
+
+
+def _pace_lines(root: Path) -> dict:
+    from . import evenpace
+
+    at = _now()
+    found = switching.last_found(root, at)
+    if found is None:
+        with contextlib.suppress(cswap.ReaderError):
+            found = cswap.read()
+    memory = switching._read(switching.memory_path(root))
+    return {
+        "subscriptions": evenpace.lines(store.load(root)["accounts"], found or [], memory, at),
+        "waiting_to_merge": evenpace.queue_waiting(root),
+    }
+
+
+def _pace_text(data: dict, root: Path) -> list[str]:
+    from . import forecast
+
+    at, tz = _now(), when.zone(root)
+    out = []
+    for r in data["subscriptions"]:
+        lapse = f"about {r['will_lapse']:.0f}% will lapse" if r["will_lapse"] >= 1 else "nothing will lapse"
+        out.append(
+            f"{r['account']}: {r['used']:.0f}% of the week used, starts again in "
+            f"{forecast.span_words(r['hours_left'])} ({forecast.short_when(r['resets_at'], at, tz)}); needs "
+            f"{r['needed_per_hour']:.1f}% per hour, uses {r['real_per_hour']:.1f}% per hour"
+            f"{'' if r['measured'] else ' (average of this week)'}; {lapse}."
+        )
+    if not out:
+        out.append("The pace of the subscriptions cannot be told now: their numbers are missing or old.")
+    n = data["waiting_to_merge"]
+    if n is not None:
+        out.append(f"Waiting to merge: {n} pull request{'' if n == 1 else 's'}.")
+    return out
 
 
 def _loop_cmd(args, root: Path) -> int:

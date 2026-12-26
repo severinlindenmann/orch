@@ -2,6 +2,7 @@ import Foundation
 import Observation
 #if canImport(UIKit)
 import UIKit
+import UserNotifications
 #endif
 
 enum Tab: Hashable { case chats, settings }
@@ -102,6 +103,9 @@ final class AppModel {
     var path: [ChatRoute] = [] { didSet { PerfLog.shared.show(tab: tab, route: path.last) } }
     /// Push tap: the question the open chat scrolls to.
     var focusedQuestion: String?
+    /// "Write your own" on Needs you (ORCH-5922): the answer the chat puts in its message box when it opens.
+    struct ReplyOnOpen: Equatable { let chat: ConversationID; let preview: ReplyPreview }
+    var replyOnOpen: ReplyOnOpen?
     /// Every question seen since launch, so an answered one stays in its chat.
     private(set) var questionLog: [String: Question] = [:] { didSet { contentRevision &+= 1 } }
     /// Read state per chat (client only, kept in UserDefaults): its own store (ReadMarks.swift).
@@ -120,6 +124,8 @@ final class AppModel {
     private(set) var v2 = V2Fold() { didSet { contentRevision &+= 1 } }
     /// Load on open (ORCH-3541, AppModel+Load.swift): per "<workspace>|<ticket>", a load on its way or one that failed.
     var ticketLoads: [String: TicketLoad] = [:]
+    /// Files of a ticket that are on their way after a tap (ORCH-5924, AppModel+File.swift), by `FileFetch.key`.
+    var fileFetches: Set<String> = []
     /// When each ticket's full page was last asked for (not shown; one ask per ticket per `TicketLoad.again`).
     @ObservationIgnored var ticketLoadAsked: [String: Date] = [:]
     /// An ask whose wait was cut off (the screen closed before the page came): the full page's revision it started
@@ -186,7 +192,14 @@ final class AppModel {
     }
     /// ORCH-5780: a request's answer in its undo window (card id -> choice), and the own words last sent per card, so the
     /// card can show them (memory only; the relay and the ticket keep them).
-    struct ChosenRequest { let card: RequestCard; let option: RequestCard.Option; var at = Date() }
+    struct ChosenRequest { let card: RequestCard; let option: RequestCard.Option; var at = Date()
+        /// Seconds an answer tapped on a notification waits (ORCH-5927); nil = the card's own undo window.
+        var hold: Double? = nil
+    }
+    /// How long a tap on "Answered: ..." takes an answer back. Longer than on a card: the person has to read the notification first.
+    @ObservationIgnored var heldDelay: Duration = .seconds(8)
+    /// Says on the notification what became of the answer (tests listen here).
+    @ObservationIgnored var noticeSaid: (String, String, AnswerNotice) async -> Void = { id, ws, n in await n.post(messageId: id, workspace: ws) }
     private(set) var v2Chosen: [String: ChosenRequest] = [:]
     func setV2Chosen(_ id: String, _ c: ChosenRequest?) { v2Chosen[id] = c }
     @ObservationIgnored var v2ChosenTimers: [String: Task<Void, Never>] = [:]
@@ -1962,7 +1975,7 @@ final class AppModel {
         liveFlushTask?.cancel(); liveFlushTask = nil; livePending = []; feedPulling = false
         v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; feedReread = false; v2CapsTold = false; v2Pending = [:]; v2Accepted = [:]; v2Failed = [:]; v2ChosenTimers.values.forEach { $0.cancel() }; v2ChosenTimers = [:]; v2Chosen = [:]; v2OwnWords = [:]; v2ClientIds = [:]; v2Choices = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
         UserDefaults.standard.removeObject(forKey: "v2ReadSent"); UserDefaults.standard.removeObject(forKey: "v2ClientIds")
-        UserDefaults.standard.removeObject(forKey: "v2KeptCommands")
+        UserDefaults.standard.removeObject(forKey: "v2KeptCommands"); HeldAnswer.all = [:]
         UserDefaults.standard.removeObject(forKey: "chatOutbox")
         reads.clear(); blobCache.empty(); BlobDiskCache.delete(blobDirectory); verifiedCardFiles = [:]
         archive = ArchiveStore(); UserDefaults.standard.removeObject(forKey: ArchiveStore.defaultsKey)
@@ -1979,7 +1992,7 @@ final class AppModel {
     private func forgetWaiting() {
         for t in inboxTimers.values { t.cancel() }
         inboxTimers = [:]; inboxPending = []; inboxLoadAsked = [:]
-        ticketLoads = [:]; ticketLoadAsked = [:]; ticketLoadCut = [:]; teamAsked = [:]; teamAddClientIds = [:]; tapProblem = nil
+        ticketLoads = [:]; fileFetches = []; ticketLoadAsked = [:]; ticketLoadCut = [:]; teamAsked = [:]; teamAddClientIds = [:]; tapProblem = nil
         UserDefaults.standard.removeObject(forKey: Self.shareLastOpenKey)
         UserDefaults.standard.removeObject(forKey: NewTopicRules.lastWorkspaceKey)
     }
@@ -2003,6 +2016,32 @@ final class AppModel {
         errorTick += 1; announcement = message
     }
 
+    #if DEBUG
+    /// Picture hook (PushWordsUITests, ORCH-5809): the Simulator starts no notification extension for a test push, so
+    /// the app runs the extension's own check (PushCheck) on the payload and shows the result as a notification.
+    private static func showPush(_ raw: String) {
+        guard let info = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any],
+              let alert = (info["aps"] as? [String: Any])?["alert"] as? [String: String] else { return }
+        let store = TrustStore.appKeychain
+        let shown = PushCheck.decide(info, title: alert["title"] ?? "", body: alert["body"] ?? "", me: TrustStore.phoneId(),
+                                     accepted: store.accepted(), names: store.names(),
+                                     nowMs: Int64(Date().timeIntervalSince1970 * 1000))
+        let content = UNMutableNotificationContent()
+        content.title = shown.title
+        content.body = shown.body
+        Task {
+            // Shown once the test has left the app: a banner over the open app would be gone before the picture.
+            for await _ in NotificationCenter.default.notifications(named: UIApplication.didEnterBackgroundNotification)
+                .map({ _ in () }) {
+                let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 2, repeats: false)
+                try? await UNUserNotificationCenter.current().add(
+                    UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: trigger))
+                break
+            }
+        }
+    }
+    #endif
+
     /// Test and screenshot hook: `-seedPaired YES` skips onboarding against the mock.
     func seedIfRequested() async {
         let d = UserDefaults.standard
@@ -2015,6 +2054,7 @@ final class AppModel {
             TrustStore.appKeychain.accept(String(t[..<i]), key: String(t[t.index(after: i)...]), name: "Pilatus Workspace")
             TrustStore.savePhoneId(d.string(forKey: "seedPushPhone"))
         }
+        if let raw = ProcessInfo.processInfo.environment["ORCH_SHOW_PUSH"] { Self.showPush(raw) }
         #endif
         if d.bool(forKey: "seedPaired"), credentials == nil, useMock {
             openSampleInvite(); await connect(phoneName: "Severin's iPhone"); await finishSetup(allowNotifications: false)
@@ -2046,6 +2086,9 @@ final class AppModel {
             default: break
             }
         }
+        #endif
+        #if DEBUG
+        if phase == .ready, d.bool(forKey: "demoAnswerPush") { await AnswerDemo.post(to: self) }
         #endif
         if phase == .ready { if !useMock { await PushPermission.registerIfAuthorized() } }
     }

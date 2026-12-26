@@ -688,6 +688,7 @@ async function liveHereRun(wrap) {
   const key = wrap.dataset.liveHere, tid = wrap.dataset.ticket, cmd = wrap.dataset.cmd;
   if (liveHereClicked.get(key)?.state === 'opening') return;
   liveHereClicked.set(key, {state:'opening', at:Date.now()});
+  liveHereAt.set(tid, key);
   liveHereDraw(wrap);
   const fail = text => { liveHereClicked.set(key, {state:'error', error:String(text || 'The terminal did not open. Try again.').slice(0, 300), at:Date.now()}); liveHereDraw(wrap); };
   if (state?.settings?.terminal_typing_on !== true) {
@@ -1130,9 +1131,28 @@ function liveChatFill(box) {
   if (opened.size) setTimeout(() => { for (const d of box.querySelectorAll('details[data-key]')) if (opened.has(d.dataset.key) && !d.open) d.open = true; }, 0);
   if (typeof resultsFillAll === 'function') resultsFillAll(box);
   liveHereSync(box, id);
-  if (end) box.scrollTop = box.scrollHeight;
+  if (end) liveChatToEnd(box);
   liveChatFollow(box);
 }
+// ORCH-5303: Run here opens a session, so the panel is drawn again with a new chat box, and a new box starts at its end:
+// the plain line above the terminal went out of view when messages follow the command. After Run here a chat goes to its
+// end only as far as that line stays in view, while the command waits or runs, or until the person scrolls by hand.
+const liveHereAt = new Map();        // ticket id -> the block key of the last Run here in its chat
+function liveHereHand(box) {
+  const id = box.dataset.liveChat;
+  for (const type of ['wheel', 'touchmove', 'pointerdown', 'keydown']) box.addEventListener(type, e => {
+    // a click in the chat is no scrolling (its scrollbar is the box itself); keys typed in the terminal are the command's
+    if (type === 'pointerdown' ? e.target === box : type !== 'keydown' || !e.target.closest?.('[data-live-here]')) liveHereAt.delete(id);
+  }, {passive:true});
+}
+function liveHereTop(box) {
+  const key = liveHereAt.get(box.dataset.liveChat);
+  const wrap = key ? [...box.querySelectorAll('[data-live-here]')].find(b => b.dataset.liveHere === key) : null;
+  const say = wrap?.querySelector('.live-here-say');  // gone once the command ended
+  if (!say) return Infinity;
+  return Math.max(0, box.scrollTop + say.getBoundingClientRect().top - box.getBoundingClientRect().top - (parseFloat(getComputedStyle(say).scrollMarginTop) || 0));
+}
+function liveChatToEnd(box) { box.scrollTop = Math.min(box.scrollHeight, liveHereTop(box)); }
 // ORCH-3977: text the person selected in this chat (to copy it): a redraw then waits, see liveChatFill
 const LIVE_CHAT_HOLD = 30000;
 function liveChatSelecting(box) {
@@ -1162,7 +1182,7 @@ const liveChatAtEnd = el => el.scrollHeight - el.scrollTop - el.clientHeight < 8
 function liveChatEnd(box) {
   const f = box.liveFollow, pb = box.closest('.live-pb');
   if (!f || box.hidden) return;
-  if (f.chat) box.scrollTop = box.scrollHeight;
+  if (f.chat) liveChatToEnd(box);
   if (!f.pane || !pb || pb.scrollHeight <= pb.clientHeight) return;
   // ORCH-3274: what waits for you is pinned above the message box, at the end: the pane follows its end; a stack taller
   // than the pane starts with its newest ask, whole
@@ -1175,6 +1195,7 @@ function liveChatFollow(box) {
   if (!box.liveFollow) {
     box.liveFollow = {chat:liveChatAtEnd(box), pane:true};
     box.addEventListener('scroll', () => { box.liveFollow.chat = liveChatAtEnd(box); }, {passive:true});
+    liveHereHand(box);
     if (pb) {
       // only the person's own scrolling (wheel, touch, keys) stops it: a focus or a click that scrolls the body does not
       let byHand = 0;

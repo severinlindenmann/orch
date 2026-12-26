@@ -106,6 +106,9 @@ lookreview.queue(root, tid, "the look of a page changed")`, pr);
     await shot('review-pull-request-open');
     await open('#tickets');
     await page.getByRole('button', { name:'List' }).first().click();
+    // ORCH-4985: with an open pull request it stands under Built, "Your look first": both are folded at first
+    await page.locator('[data-key="group-toggle-built"][aria-expanded="false"]').click();
+    await page.locator('[data-key="part-toggle-built:look"][aria-expanded="false"]').click();
     await page.getByRole('checkbox', { name:'Select Looks good walk: pull request open' }).check();
     await page.locator('[data-key="bulk-status"] > summary').click();
     await page.locator('[data-key="bulk-status-done"]').click();

@@ -8,6 +8,7 @@ struct WorkspaceView: View {
     @State private var deleting: ConversationID?
     @State private var toast: ArchiveToast?
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var summary: WorkspaceSummary? { model.workspaceSummaries.first { $0.id == workspaceId } }
     private var name: String { summary.map { WorkspaceAlias.name(for: $0.workspace) } ?? "Workspace" }
 
@@ -36,6 +37,11 @@ struct WorkspaceView: View {
                 MobileModeBanner(workspaceId: workspaceId)
                 ToolAlertBanner(workspaceId: workspaceId)
             }.listRowBackground(Color.clear).listRowSeparator(.hidden).listRowInsets(EdgeInsets(top: 9, leading: 16, bottom: 9, trailing: 16))
+            if let pinned = StartRules.shown(StartRules.rows(model.workspaces.filter { $0.id == workspaceId })).first {
+                PinnedPages(row: pinned)
+                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+            }
             Section {
                 if parts?.general ?? true { generalRow }
                 ForEach(SpaceQuestionRules.rows(model.questions, answers: model.answers, workspace: workspaceId)) {
@@ -83,6 +89,7 @@ struct WorkspaceView: View {
                 }
             }
         }.listStyle(.plain).scrollContentBackground(.hidden)
+        .bannerMotion(workspaceId: workspaceId)
         .background(Theme.bg.ignoresSafeArea())
         .navigationTitle(name).navigationBarTitleDisplayMode(.large)
         .toolbar(.visible, for: .navigationBar)
@@ -110,13 +117,13 @@ struct WorkspaceView: View {
             NewTopicScreen(workspaceId: workspaceId, asSheet: true).presentationDetents([.large])
         }
         .refreshable { await model.refresh() }
-        .confirmDelete($deleting) { id in model.deleteChat(id) }
+        .confirmDelete($deleting) { id in withAnimation(Motion.smooth(reduceMotion)) { model.deleteChat(id) } }
         .archiveToast($toast, bottom: 24)
     }
 
     private func archive(_ id: ConversationID) {
-        model.archiveChat(id)
-        toast = ArchiveToast(text: "Chat archived") { model.moveBack(id) }
+        withAnimation(Motion.smooth(reduceMotion)) { model.archiveChat(id) }
+        toast = ArchiveToast(text: "Chat archived") { withAnimation(Motion.smooth(reduceMotion)) { model.moveBack(id) } }
     }
     @ViewBuilder private func chatMenu(_ id: ConversationID, status: TopicStatus?) -> some View {
         // A long swipe only shows the two buttons: it never archives or deletes on its own.

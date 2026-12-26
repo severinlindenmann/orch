@@ -50,3 +50,26 @@ def test_now_and_past_print_valid_json(cli, fake_switcher, ws):
     rows = json.loads(out)
     assert code == 0 and rows and all(r["at"].endswith("Z") and r["what"] and r["by"] for r in rows)
     assert any(r["by"] == "human:Anna" and r["kind"] == "change" for r in rows)
+
+
+def test_how_helpers_start_is_a_rule_change_with_its_person(cli, ws, monkeypatch):
+    """only-keys and gateway-policy are a person's rules for helper starts: each real change is one line."""
+    from orch import rulelog
+
+    monkeypatch.setattr("orch.tickets.agent_tool", lambda: None)  # a person in a terminal, not a helper
+    anna = ("--by", "human:Anna")
+    for args in (
+        ("only-keys", "on"),
+        ("only-keys", "on"),
+        ("gateway-policy", "direct"),
+        ("gateway-policy", "off"),
+    ):
+        assert cli(*args, *anna)[0] == 0
+    assert cli("gateway-policy")[0] == 0  # only reading it writes nothing
+    rows = rulelog.read(ws, area="spending")
+    assert {r["by"] for r in rows} == {"human:Anna"} and {r["kind"] for r in rows} == {"change"}
+    assert [(r["before"], r["after"]) for r in reversed(rows)] == [
+        ("off", "on"),
+        ("off", "direct"),
+        ("direct", "off"),
+    ]

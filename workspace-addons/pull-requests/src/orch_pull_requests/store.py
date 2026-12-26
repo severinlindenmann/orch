@@ -218,6 +218,13 @@ def find(rows: list[dict], url: str) -> dict | None:
     return next((r for r in mine if r.get("state") not in FINISHED), mine[-1] if mine else None)
 
 
+def red_for(rows: list[dict], url: str, sha: str) -> dict | None:
+    """The newest entry of this pull request when the queue sent it back as red on the commit `sha`: it stays
+    failed until a new commit or a new add, however green its own checks are (ORCH-910)."""
+    mine = find(rows, canonical(url))
+    return mine if mine and sha and mine.get("state") == OUT and mine.get("red_head") == sha else None
+
+
 def _to_front(rows: list[dict], row: dict) -> None:
     """Insert row before every waiting entry not marked first (running entries keep their place)."""
     at = next((i for i, r in enumerate(rows) if r.get("state") == WAITING and not r.get("first")), len(rows))

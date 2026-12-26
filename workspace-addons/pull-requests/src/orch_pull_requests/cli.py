@@ -1,4 +1,4 @@
-"""orch pull-requests queue add|list|remove|run, needs, tend, failed-checks, helper-stopped, start|stop|status (contract: contracts/addons/pull-requests/README.md)."""
+"""orch pull-requests queue add|list|remove|run, needs, health, tend, failed-checks, helper-stopped, start|stop|status (contract: contracts/addons/pull-requests/README.md)."""
 
 from __future__ import annotations
 
@@ -83,6 +83,12 @@ def runner_alive(root: Path) -> bool:
         except OSError:
             return False
     return not procs.owner_dead(holder)
+
+
+def without_runner(root: Path) -> int:
+    """How many pull requests are in line while no runner is alive (0: the queue is fine)."""
+    n = sum(1 for x in store.read(root) if x.get("state") in (store.WAITING, store.RUNNING))
+    return 0 if n and runner_alive(root) else n
 
 
 def _hold_runner(root: Path) -> bool:
@@ -195,7 +201,31 @@ def needs_rows(root: Path) -> list[dict]:
             "since": since if re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", since) else store.now(),
             "cli": "orch pull-requests queue add <url of the fix> --first",
         })  # fmt: skip
-    return out
+    return out + _signin_rows(root)
+
+
+def _signin_rows(root: Path) -> list[dict]:
+    """Pull requests wait, no runner is alive and gh has no sign-in for the set login: a person signs in."""
+    from . import signin
+
+    waiting = store.waiting(root)
+    if not waiting or runner_alive(root):
+        return []
+    want = signin.missing(root)
+    if want is None:
+        return []
+    since = str(waiting[0].get("added") or "")
+    return [{
+        "id": "pull-requests:signin:queue",
+        "source": "pull-requests",
+        "kind": "pull-requests:signin",
+        "ticket": None,
+        "title": f"The merge queue needs the GitHub sign-in of {want}"[:200],
+        "text": signin.missing_text(want)[:500],
+        "tone": "bad",
+        "since": since if re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", since) else store.now(),
+        "cli": "gh auth login",
+    }]  # fmt: skip
 
 
 # -- commands ----------------------------------------------------------------------------------------------
@@ -270,16 +300,27 @@ def _tend(root: Path) -> dict:
 
 def _round(root: Path) -> None:
     """One round of the background watcher: read the linked pull requests (the Pull requests page and the live
-    state on tickets), then the Merge when green and failed-checks round. A failed read never stops that round."""
-    from . import poll
+    state on tickets), then the Merge when green and failed-checks round, then the Health card's checks. A failed
+    read never stops that round."""
+    from . import health, poll, signin
 
+    try:
+        signin.use(root, _github)  # after a restart gh may use another login than the set one (ORCH-6159)
+    except Exception as e:  # noqa: BLE001 - no gh: the parts below say so
+        print(f"Merge queue sign-in: {e.__class__.__name__}: {str(e)[:200]}", flush=True)
     try:
         got = poll.once(root)
         if got["refreshed"] or got["errors"] or got.get("skipped"):
             print(f"Pull requests: {json.dumps(got)}", flush=True)
     except Exception as e:  # noqa: BLE001 - one bad read never ends the round
         print(f"Pull requests: {e.__class__.__name__}: {str(e)[:200]}", flush=True)
-    _watch_round(root)
+    try:
+        _watch_round(root)
+    finally:  # last: a slow server never holds up a merge
+        try:
+            health.tend(root, _github)
+        except Exception as e:  # noqa: BLE001 - the Health card never ends the round
+            print(f"Health: {e.__class__.__name__}: {str(e)[:200]}", flush=True)
 
 
 def _page_cmd(args, root: Path) -> int:
@@ -435,6 +476,8 @@ def main(argv: list[str] | None = None) -> int:
     ls.add_argument("--json", action="store_true")
     ne = sub.add_parser("needs", help="what needs a person: a check that blocks the merge queue")
     ne.add_argument("--json", action="store_true")
+    he = sub.add_parser("health", help="the Health card on Home: relay, publish, the checks and the queue")
+    he.add_argument("--json", action="store_true")
     q.add_parser("snapshot", help="read the queue and its base branches without contacting GitHub")
     au = q.add_parser(
         "audit",
@@ -499,14 +542,28 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(got) if args.json else "\n".join(f"{r['title']}: {r['text']}" for r in got)
                   or "Nothing in the merge queue needs you.")  # fmt: skip
             return 0
+        if args.cmd == "health":
+            from . import health
+
+            got = health.view(root)
+            text = "\n".join(
+                [*(c["label"] for c in got["blocks"][0]["items"]), *filter(None, [got.get("notice")])]
+            )
+            print(json.dumps(got) if args.json else text)
+            return 0
         if args.cmd != "queue":
             return _switch_cmd(args, root)
         if args.sub == "run":
             return _run(root)
         if args.sub == "check":
-            waiting = [x for x in store.read(root) if x.get("state") in (store.WAITING, store.RUNNING)]
-            if waiting and not runner_alive(root):
-                print(f"{len(waiting)} pull requests wait and no merge queue runner is running.")
+            waiting = without_runner(root)
+            if waiting:
+                print(f"{waiting} pull requests wait and no merge queue runner is running.")
+                from . import signin
+
+                want = signin.missing(root)
+                if want:
+                    print(signin.missing_text(want))
                 return 1
             print("The merge queue runner is fine.")
             return 0

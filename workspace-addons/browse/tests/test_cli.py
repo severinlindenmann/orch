@@ -525,3 +525,28 @@ def test_no_command_reaches_the_persons_own_browser(ws, capsys, monkeypatch):
     monkeypatch.delenv("ORCH_TICKET")
     code, out = run(capsys, "look", "--ticket", "ORCH-1")
     assert code == 2 and "person's own browser" in out
+
+
+def test_remove_of_a_site_that_is_not_on_that_list_does_not_say_removed(ws, capsys):
+    # ORCH-5664: the list was saved unchanged and the answer was "Removed: ..."; the site still opened
+    run(capsys, "sites", "--workspace", "add", "example.com")
+    run(capsys, "sites", "add", "t_abc123", "docs.python.org", "sbb.ch")
+    code, out = run(capsys, "sites", "remove", "t_abc123", "example.com")  # only on the workspace's list
+    assert code == 2 and "Removed" not in out
+    assert out.strip() == (
+        "Not removed: example.com is on the list for every ticket: orch browse sites --workspace remove example.com"
+    )
+    assert paths.load_sites(ws, "t_abc123") == ["docs.python.org", "example.com", "sbb.ch"]
+    code, out = run(capsys, "sites", "remove", "t_abc123", "nowhere.org")  # on no list
+    assert code == 2 and out.strip() == "Not removed: nowhere.org is not on the list."
+    code, out = run(capsys, "sites", "--workspace", "remove", "sbb.ch")  # the other way: only on a ticket
+    assert code == 2 and out.strip() == (
+        "Not removed: sbb.ch is on the list of ticket t_abc123: orch browse sites remove t_abc123 sbb.ch"
+    )
+    assert paths.load_ticket_sites(ws, "t_abc123") == ["docs.python.org", "sbb.ch"]
+    # a mixed call names what was removed and what was not
+    code, out = run(capsys, "sites", "remove", "t_abc123", "sbb.ch", "example.com")
+    first, second = out.strip().splitlines()
+    assert code == 0 and first.startswith("Removed: sbb.ch.") and "example.com" not in first
+    assert second.startswith("Not removed: example.com is on the list for every ticket")
+    assert paths.load_ticket_sites(ws, "t_abc123") == ["docs.python.org"]

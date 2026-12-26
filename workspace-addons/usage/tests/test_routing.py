@@ -178,6 +178,33 @@ def test_switching_off_only_says_it(cli, fake_switcher, ws):
     assert ans["account"] == "first" and "second has room" in ans["say"] and "switching is off" in ans["say"]
 
 
+def test_a_persons_start_with_no_room_is_not_a_ticket_that_waits(cli, fake_switcher, ws, monkeypatch):
+    """ORCH-5370: every account full and a person presses Start: the core starts it anyway, so Usage must not
+    count it as waiting. An automatic start that is held still counts; a helper's `human:` name is no person."""
+    from orch import tickets
+
+    fake_switcher.answer(switcher_data(first=(97.0, 80.0), second=(95.0, 78.0), third=(96.0, 44.0)))
+    jrun(cli, "list")
+    for acc in ("first", "second", "TEAMCO"):
+        jrun(cli, "limit", acc, "90%", "--period", "5h")
+    monkeypatch.setattr(tickets, "agent_tool", lambda: None)  # a person at the keyboard, no agent tool
+    ans = routing.decide(ws, req(ticket="t_aaaaaa", by="human:sam"))
+    assert ans["go"] is False and ans["why"].startswith("No room for Helpers")  # the same answer
+    assert routing.held(ws)["helpers"]["tickets"] == []
+    (row,) = routing.needs_rows(ws)
+    assert _needs_ok(row) and "wait" not in row["text"].replace("Waits until", "")
+    routing.decide(ws, req(ticket="t_cccccc"))  # an automatic start: held, and counted
+    routing.decide(ws, req(ticket="t_dddddd"))
+    assert routing.held(ws)["helpers"]["tickets"] == ["t_cccccc", "t_dddddd"]
+    assert "2 tickets wait." in routing.needs_rows(ws)[0]["text"]
+    routing.decide(ws, req(ticket="t_cccccc", by="human:sam"))  # the person starts a held one: it works now
+    assert routing.held(ws)["helpers"]["tickets"] == ["t_dddddd"]
+    assert "1 ticket waits." in routing.needs_rows(ws)[0]["text"]
+    monkeypatch.setattr(tickets, "agent_tool", lambda: "main-tool")  # an agent under a person's name is held
+    routing.decide(ws, req(ticket="t_eeeeee", by="human:sam"))
+    assert routing.held(ws)["helpers"]["tickets"] == ["t_dddddd", "t_eeeeee"]
+
+
 def test_no_room_waits_with_one_warning_and_one_needs_row(cli, fake_switcher, ws):
     fake_switcher.answer(switcher_data(first=(97.0, 80.0), second=(95.0, 78.0), third=(96.0, 44.0)))
     jrun(cli, "list")

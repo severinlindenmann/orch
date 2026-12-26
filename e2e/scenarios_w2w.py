@@ -355,8 +355,8 @@ def flow_o(e):
     # the line of the helper start names no message id (a page takes ids out: it read "(..., )"). Management's
     # helper starts in this pass; when its automation holds the start back (another scenario's leftovers), the
     # line is checked where it stands on any of Management's tickets
-    lines = [h for x in n.tickets(M) for h in _hist(x) if h.startswith("Automation started an agent run (a message from")]
-    check(all(h == "Automation started an agent run (a message from another workspace)." for h in lines),
+    lines = [h for x in n.tickets(M) for h in _hist(x) if h.startswith("Automation started a helper (a message from")]
+    check(all(h == "Automation started a helper (a message from another workspace)." for h in lines),
           f"the helper-start line: {lines}")
     if not find_pw_dir() or not find_node(e.path):
         return "result file on the asking ticket, hand-over names its helper; dashboard not checked (no browser here)"
@@ -742,6 +742,10 @@ def flow_g(e):
     e.orch(M, "check", "add", t, "Read the result", by="agent:e2e")
     m1 = e.orchj(M, "relay", "send", i[F], "G1 the first message", "--ticket", t, by="agent:e2e")["id"]
     n.tick(F)
+    if any(q.get("kind") == "relay:request" and q.get("answer") is None for x in n.tickets(F) if x["status"] == "waiting"
+           for q in x.get("questions") or []):  # run on its own: no earlier flow said Always start theirs (ORCH-5760)
+        _work_on_it(n, F)
+        n.tick(F)
     n.tick(M)
     f = e.ws(M) / "g-list.md"
     f.write_text("# List\n\n- fern\n- moss\n")
