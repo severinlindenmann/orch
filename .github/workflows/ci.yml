@@ -134,8 +134,10 @@ jobs:
             # each server: also the files its program holds from other folders (brand/tests/test_ci_server_files.py)
             relay: ['relay/**', 'contracts/**', 'workspace/src/orch_ui/static/tokens.css', 'workspace/src/orch_ui/static/components.css', 'workspace/src/orch_ui/static/widgets.css', 'workspace/src/orch_ui/static/motion.css', 'workspace/src/orch_ui/static/icons.js', '.github/workflows/relay.yml']
             transcription: ['transcription/**', 'contracts/transcription*', 'contracts/vectors/transcription*', 'contracts/vectors/publish-blob*', '.github/workflows/transcription.yml']
-            # only the contracts the phone tests read (blocks, crypto, look, relay-api, message, chat-groups, vectors, examples, review)
-            mobile: ['mobile/**', 'contracts/blocks*', 'contracts/crypto.md', 'contracts/look*/**', 'contracts/look*', 'contracts/relay-api*', 'contracts/message.schema.json', 'contracts/chat-groups*', 'contracts/vectors/**', 'contracts/examples/**', 'contracts/review/**', '.github/workflows/mobile.yml']
+            # only what the phone's code and tests read: named examples, no .md. In the week of 18 to 25 Dec the whole of
+            # contracts/examples/ stood here: 124 of 181 phone runs of single pull requests tested files the phone never opens.
+            # brand/tests/test_ci_phone_filter.py finds a phone test that reads a contract file missing here.
+            mobile: ['mobile/**', 'contracts/blocks*.json', 'contracts/look*.json', 'contracts/look/**', 'contracts/message.schema.json', 'contracts/chat-groups*.json', 'contracts/vectors/**', 'contracts/examples/message/**', 'contracts/examples/ticket/**', 'contracts/review/*.json', '.github/workflows/mobile.yml']
             # the dashboard's pages and what takes their pictures (ORCH-312)
             dashshots: ['workspace-addons/dashboard/src/**', 'workspace/src/orch_ui/static/**', 'workspace/src/orch/cli_shot.py', 'workspace/src/orch/dashshots.py', 'e2e/dash_ci_shots.py', '.github/workflows/dash-shots.yml']
             # orch at 10,000 tickets against develop (ORCH-1609): the CLI, the add-on pages it measures, its scripts
