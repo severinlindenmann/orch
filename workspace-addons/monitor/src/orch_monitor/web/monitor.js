@@ -260,10 +260,11 @@
       show('loaded');
     } catch (e) {
       if (model) return;  // keep the last good page; the next look tries again
-      $('error').replaceChildren(UI.pageError('Monitor', () => { show('loading'); load(true); }));
+      $('error-text').textContent = (e.message || 'No answer.') + ' Try again in a moment; Monitor keeps checking meanwhile.';
       show('error');
     }
   }
+  $('retry').addEventListener('click', () => { show('loading'); load(true); });
   load(false);
   // a fresh look every 10 s (the checks run every 10 s), never while a click is on its way or the page is hidden
   setInterval(() => { if (!busy && !document.hidden && Date.now() - seenAt > 9000) load(false); }, 10000);

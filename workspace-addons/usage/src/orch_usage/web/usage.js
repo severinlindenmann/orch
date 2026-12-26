@@ -1244,7 +1244,7 @@
       show('loaded');
     } catch (e) {
       if (model) return;  // keep the last good page; the next look tries again
-      $('error').replaceChildren(UI.pageError('Usage', () => { show('loading'); load(true); }));
+      $('error-text').textContent = e.message || 'No answer.';
       show('error');
     }
   }
@@ -1253,6 +1253,7 @@
   const pen = ic('pencil', 14);
   if (pen) $('edit').prepend(pen, ' ');
   $('edit').addEventListener('click', startEditing);
+  $('retry').addEventListener('click', () => { show('loading'); load(true); });
   // Esc leaves Change rules when nothing is changed; with changes it asks first (in the Save bar)
   addEventListener('keydown', e => {
     if (e.key !== 'Escape' || !editing || saving || document.querySelector('dialog[open]')) return;

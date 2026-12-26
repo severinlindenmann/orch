@@ -502,10 +502,11 @@
       show('loaded');
       draw();
     } catch (e) {
-      $('error').replaceChildren(UI.pageError('Skills', () => { show('loading'); load(true); }));
+      $('error-text').textContent = e.message || 'No answer.';
       show('error');
     }
   }
+  $('retry').addEventListener('click', () => { show('loading'); load(true); });
   // the list is drawn again only when the room crosses into or out of the narrow form (never on every resize step)
   addEventListener('resize', () => { if (model && tab !== 'bin' && formNow() !== drawnForm && $('list')) $('list').replaceWith(drawList()); });
   load();

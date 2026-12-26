@@ -98,8 +98,6 @@ function loadingKit() {
   const follow = js.slice(js.indexOf('  async function follow()'), js.indexOf('  setInterval(follow,'));
   const make = new Function('env', `
     const {view, notices, said, node, group, read} = env;
-    // the kit's one error line of an add-on page: its button
-    const UI = {pageError:(name, retry) => { const b = node('button', 'Try again'); b.addEventListener('click', retry); return group('page-notice', node('p', 'Can’t show ' + name + ' right now.'), b); }};
     const location = {hash:'#/'}, document = {visibilityState:'visible'};
     let request = 0, controller, lastHome = null;
     const array = x => x || [], validId = () => true, busy = () => false;

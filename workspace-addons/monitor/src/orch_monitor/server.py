@@ -13,7 +13,6 @@ secret besides the start nonce it proves itself with (GET /ready).
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import hmac
 import json
@@ -66,18 +65,6 @@ def _kit(name: str) -> bytes | None:
         return (Path(orch_ui.__file__).parent / "static" / name).read_bytes()
     except (ImportError, OSError, TypeError):
         return None
-
-
-NO_ANSWER = "It did not answer."  # never the server's own words: they can carry a path or a key
-
-
-def _page_failed(root: Path, e: Exception) -> None:
-    """The page gets one fixed sentence (NO_ANSWER); what went wrong goes only to the problem log, keys hidden there."""
-    with contextlib.suppress(Exception):  # the log must never turn the 503 into a dropped connection
-        from orch import diag
-
-        # the whole text: diag hides keys first and cuts after
-        diag.error("addon.page_failed", e, root=root, addon="monitor", why=str(e))
 
 
 def answer(root: Path, path: str, query: str) -> tuple[int, dict]:
@@ -181,8 +168,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 code, body = answer(self.root, path, query)
             except (RuntimeError, OSError) as e:
-                _page_failed(self.root, e)
-                code, body = 503, {"error": NO_ANSWER}
+                code, body = 503, {"error": str(e)[:300]}
             return self._send(code, _json(body), JSON)
         if path == "/":
             page = _web("index.html")

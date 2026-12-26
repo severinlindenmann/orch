@@ -5,7 +5,6 @@ besides the start nonce it proves itself with (GET /ready)."""
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import hmac
 import json
@@ -53,18 +52,6 @@ def _kit(name: str) -> bytes | None:
         return (Path(orch_ui.__file__).parent / "static" / name).read_bytes()
     except (ImportError, OSError, TypeError):
         return None
-
-
-NO_ANSWER = "It did not answer."  # never the server's own words: they can carry a path or a key
-
-
-def _page_failed(root: Path, e: Exception) -> None:
-    """The page gets one fixed sentence (NO_ANSWER); what went wrong goes only to the problem log, keys hidden there."""
-    with contextlib.suppress(Exception):  # the log must never turn the 503 into a dropped connection
-        from orch import diag
-
-        # the whole text: diag hides keys first and cuts after
-        diag.error("addon.page_failed", e, root=root, addon="usage", why=str(e))
 
 
 class PageData:
@@ -134,8 +121,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 body = self.data.get(fresh=query == "fresh=1")
             except (Refused, RuntimeError, OSError) as e:
-                _page_failed(self.data.root, e)
-                return self._send(503, NO_ANSWER.encode())
+                return self._send(503, str(e).encode())
             return self._send(200, json.dumps(body, ensure_ascii=False).encode(), "application/json")
         # ORCH-3065: a change tried on a copy before the person saves it; writes nothing
         if path == "/api/whatif":
@@ -152,8 +138,7 @@ class Handler(BaseHTTPRequestHandler):
             except Refused as e:
                 return self._send(400, json.dumps({"error": str(e)[:300]}).encode(), "application/json")
             except (RuntimeError, OSError, ValueError) as e:
-                _page_failed(self.data.root, e)
-                return self._send(503, NO_ANSWER.encode())
+                return self._send(503, str(e).encode())
             return self._send(200, json.dumps(body, ensure_ascii=False).encode(), "application/json")
         if path == "/":
             prefix = self.headers.get("X-Forwarded-Prefix") or ""

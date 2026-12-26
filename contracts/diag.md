@@ -98,7 +98,6 @@ helpers per pass on the new tickets.
 | `ticket.op_applied` | `actor`, `op`, `status_from`, `status_to`, `revision_from`, `revision_to`, `written` |
 | `ticket.op_refused` | `actor`, `op`, `guard` (`closed_ticket`, `conflict`, or the refusal's class), `status`, `expected_revision`, `actual_revision` |
 | `relay.send_failed` | `what`, `reason` (the exception class), `why` (its message, cut at 300, key values hidden) |
-| `addon.page_failed` | an error event: `addon`, the exception's type, fingerprint and code places, and `why` (the whole text goes to diag, which hides key values and then cuts at 300). The page and the 503 answer carry one fixed sentence, never this text |
 | `run.live_submit` | `what` (a live run's input hand-over step; `ticket` and `run` are the event fields) |
 | `copies.clean` | `line` (one step of the clean-up of separate copies) |
 | `diag.report_pruned` | `ref`, `why` (a report or incident folder removed for the budget) |

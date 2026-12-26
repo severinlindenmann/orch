@@ -1084,8 +1084,9 @@
     } catch (error) {
       if (serial !== request) return;
       if (quiet) { keepWhileUpdating(); return; }
-      console.error(error);
-      view.replaceChildren(UI.pageError('Factory', render));
+      const retry = node('button', 'Try again', 'btn primary'); retry.type = 'button'; retry.addEventListener('click', render);
+      const box = card('Factory could not load this page', p('Factory did not answer in time, or this page no longer exists. Try again.'), group('actions', retry)); box.setAttribute('role','alert');
+      view.replaceChildren(box);
     } finally {
       clearTimeout(timeout);
       if (serial === request) { view.setAttribute('aria-busy','false'); following = false; }

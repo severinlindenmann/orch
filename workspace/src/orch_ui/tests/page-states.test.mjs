@@ -60,13 +60,3 @@ test('settingsButton: gear and the word Settings, outline, to the add-on setting
   assert.equal(b.textContent.trim(), 'Settings');
   assert.equal(b.dataset.key, 'addon-settings');
 });
-
-test('pageError: the one line of an add-on page that cannot load, without the server\'s own words', () => {
-  const UI = load();
-  let tried = 0;
-  const box = UI.pageError('Monitor', () => tried++);
-  assert.equal(box.className, 'banner page-notice error');
-  assert.equal(box.textContent, 'Can’t show Monitor right now. It did not answer. Nothing here was changed.Try again');
-  box.children[1].onclick();
-  assert.equal(tried, 1);
-});
