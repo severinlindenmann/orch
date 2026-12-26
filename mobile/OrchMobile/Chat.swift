@@ -147,7 +147,7 @@ enum ChatBuilder {
                 let key = msg.key ?? msg.ticket.flatMap { keyOf[$0]?.key }
                 let title = u.title ?? msg.body.text
                 out.append(ChatItem(id: "sys-" + m.id, at: msg.createdAt,
-                                    kind: .system("Topic started: " + [key, title].compactMap { $0 }.joined(separator: " · "))))
+                                    kind: .system("Ticket started: " + [key, title].compactMap { $0 }.joined(separator: " · "))))
             } else if msg.ticket == nil {
                 out.append(ChatItem(id: m.id, at: msg.createdAt, kind: m.fromPhone ? .mine(msg.body.text, queued: false) : .theirs(msg.body.text, label: nil)))
             }
@@ -230,7 +230,7 @@ enum ChatBuilder {
             guard m.message.body.text.lowercased().contains(q) else { continue }
             if let ix, let id = ConversationBuilder.conversation(of: m, ix, inputs), let cut = d.erased[ReadState.key(id)], m.message.createdAt <= cut { continue }
             let who = (m.fromPhone ? "You" : m.workspaceName)
-            let route: ChatRoute = m.message.ticket.map { .ticket(workspace: m.workspaceId, ticket: $0) } ?? .workspace(m.workspaceId)
+            let route: ChatRoute = m.message.ticket.map { .ticket(workspace: m.workspaceId, ticket: $0) } ?? .general(m.workspaceId)
             r.messages.append(SearchHit(id: m.id, route: route, who: who, text: m.message.body.text, at: m.message.createdAt))
         }
         r.messages.sort { $0.at > $1.at }

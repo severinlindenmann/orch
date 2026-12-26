@@ -153,7 +153,7 @@ enum ConversationRules {
             guard pm.message.body.update?.kind == "ack", let t = pm.message.ticket, let r = pm.message.replyTo, general.contains(r),
                   seen.insert(pm.id).inserted else { continue }
             // After the message it answers (clocks of phone and workspace may differ): never above it.
-            out.append(StartedChip(id: pm.id, at: max(pm.message.createdAt, generalAt[r] ?? ""), workspace: workspace, ticket: t, label: "Topic started"))
+            out.append(StartedChip(id: pm.id, at: max(pm.message.createdAt, generalAt[r] ?? ""), workspace: workspace, ticket: t, label: "Ticket started"))
         }
         return out
     }
@@ -195,6 +195,7 @@ struct ConversationView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openRoute) private var openRoute
     @State private var viewing: ArtifactItem?
     @State private var reply: ReplyPreview?
     @State private var tasksShown = false
@@ -247,8 +248,8 @@ struct ConversationView: View {
         switch resolved {
         // The workspace name is the chat title (owner feedback, e2e P10.12p); "helper" only in body text and labels.
         case .general: historyDay.map { ChatDay.label(forDay: $0, today: today) + " · you can read, not reply" } ?? workspaceName
-        case .starting: "New topic"
-        case .topic: space?.name ?? ticket.map { $0.displayTitle } ?? "Topic"
+        case .starting: "New ticket"
+        case .topic: space?.name ?? ticket.map { $0.displayTitle } ?? "Ticket"
         }
     }
     /// A Space's chat has no status of its own: its page only says whether the lead helper runs now.
@@ -755,13 +756,14 @@ struct ConversationView: View {
     private func chipView(_ chip: StartedChip) -> some View {
         Button {
             if historyDay != nil { goToToday?() }
-            model.path.append(.ticket(workspace: chip.workspace, ticket: chip.ticket))
+            let route = ChatRoute.ticket(workspace: chip.workspace, ticket: chip.ticket)
+            if let openRoute { openRoute(route) } else { model.path.append(route) }
         } label: {
             HStack(spacing: 4) { Text(chip.label); Image(systemName: "chevron.right").themeFont(11, .semibold) }
                 .themeFont(13, .semibold).foregroundStyle(Theme.brand).padding(.horizontal, 14).frame(minHeight: 44)
                 .background(Theme.surface2, in: Capsule(style: .continuous))
         }.buttonStyle(PressStyle()).frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityLabel("\(chip.label). Open topic").accessibilityIdentifier("started-chip-\(chip.ticket)")
+            .accessibilityLabel("\(chip.label). Open ticket").accessibilityIdentifier("started-chip-\(chip.ticket)")
     }
     /// The bubble, and under this phone's own General text where it went (ORCH-3430, "Sorted for you").
     @ViewBuilder private func row(_ item: ConvItem, index: Int, items: [ConvItem], language: String, waiting: [String: String]) -> some View {
@@ -873,8 +875,10 @@ struct ConversationView: View {
             // before the first page came nothing is known yet: the strip above says Loading…
             if let view = ticket?.view, view.light != true { SpaceNothingSaid() }
         } else if topicSummary != nil {
-            Text("Updates and results show up in this topic.").themeFont(13).foregroundStyle(Theme.muted)
+            Text("Updates and results show up in this ticket.").themeFont(13).foregroundStyle(Theme.muted)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 8)
+        } else if let t = resolved.ticket, model.ticketLoadWords(workspace: resolved.workspace, ticket: t) != nil {
+            EmptyView()   // its page is still on the way, or its computer is off: the strip above says so, nothing is known here
         } else {
             VStack(spacing: 12) {
                 Image(systemName: "bubble.left.and.bubble.right").themeFont(32).foregroundStyle(Theme.brand)

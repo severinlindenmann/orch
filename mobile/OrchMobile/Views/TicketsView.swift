@@ -10,6 +10,7 @@ struct TicketsView: View {
     @State private var query = ""
     /// `query` once typing paused, as the Workspaces search does (ORCH-4236).
     @State private var searched = ""
+    @State private var limit = TicketTabRules.recentStep
 
     var body: some View {
         let _ = aliasRevision
@@ -30,7 +31,7 @@ struct TicketsView: View {
                 try? await Task.sleep(for: WorkspacesListRules.searchWait)
                 if !Task.isCancelled { searched = query }
             }
-            .chatDestinations()
+            .chatDestinations($path)
         }
     }
 
@@ -38,7 +39,7 @@ struct TicketsView: View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass").foregroundStyle(Theme.muted).accessibilityHidden(true)
             TextField(TicketTabRules.searchPlaceholder, text: $query).themeFont(15)
-                .textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityIdentifier("ticket-search")
+                .textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.search).accessibilityIdentifier("ticket-search")
             if !query.isEmpty {
                 Button { query = "" } label: { Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44) }
                     .foregroundStyle(Theme.muted).accessibilityLabel("Clear search")
@@ -48,10 +49,10 @@ struct TicketsView: View {
 
     @ViewBuilder private var lists: some View {
         let pins = model.ticketPins
-        let recent = model.recentTickets
+        let recent = model.recentTickets(limit)
         if pins.isEmpty && recent.isEmpty {
-            if model.showsLoadingPlaceholder && model.message == nil {
-                ProgressView().frame(maxWidth: .infinity).padding(.vertical, 40)
+            if model.showsLoadingPlaceholder {   // nothing is known yet: with a message above there is nothing more to say
+                if model.message == nil { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 40) }
             } else {
                 Text(TicketTabRules.empty).themeFont(17).foregroundStyle(Theme.muted)
                     .frame(maxWidth: .infinity).padding(.vertical, 40).accessibilityIdentifier("tickets-empty")
@@ -70,6 +71,8 @@ struct TicketsView: View {
             Eyebrow(text: TicketTabRules.recent).padding(.top, pins.isEmpty ? 0 : 8)
             ForEach(recent, id: \.id) { t in
                 row(t.workspace, t.ticket ?? "", title: t.displayTitle, key: t.key, state: TicketTabRules.state(t), section: "recent")
+                    // the end of the list came on screen: the next ones follow, down to the oldest (ORCH-6217)
+                    .onAppear { if t.id == recent.last?.id, recent.count == limit { limit += TicketTabRules.recentStep } }
             }
         }
     }

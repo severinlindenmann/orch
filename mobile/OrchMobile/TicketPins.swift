@@ -18,7 +18,8 @@ enum TicketTabRules {
     static let pinned = "Pinned", recent = "Recent", onThisPhone = "On this phone"
     static let empty = "No tickets yet."
     static let pin = "Pin this ticket", unpin = "Unpin"
-    static let recentLimit = 20
+    /// How many recent tickets are listed at once; the next ones come when the end of the list is reached.
+    static let recentStep = 30
 
     static let defaultsKey = "ticketPins"
     static func load(_ defaults: UserDefaults = .standard) -> [PinnedTicket] {
@@ -31,10 +32,10 @@ enum TicketTabRules {
 
     /// Newest first, across all workspaces: no pinned one (it is above), no chat without a ticket, none twice and none the
     /// person deleted on this phone since its last change.
-    static func recentTickets(_ tickets: [Ticket], pins: [PinnedTicket], erased: [String: String]) -> [Ticket] {
+    static func recentTickets(_ tickets: [Ticket], pins: [PinnedTicket], erased: [String: String], limit: Int = recentStep) -> [Ticket] {
         var seen = Set(pins.map(\.id)), out: [Ticket] = []
         // a plain loop: a lazy filter runs its test more than once, and this one remembers what it saw
-        for t in tickets.sorted(by: { ($0.at, $1.id) > ($1.at, $0.id) }) where out.count < recentLimit {
+        for t in tickets.sorted(by: { ($0.at, $1.id) > ($1.at, $0.id) }) where out.count < limit {
             guard let id = t.ticket, t.at > (erased[ReadState.ticketKey(t.workspace, id)] ?? "") else { continue }
             if seen.insert(t.workspace + "|" + id).inserted { out.append(t) }
         }
@@ -54,8 +55,8 @@ enum TicketTabRules {
 }
 
 extension AppModel {
-    var recentTickets: [Ticket] {
-        TicketTabRules.recentTickets(chatRooms.flatMap(\.tickets).map(\.ticket), pins: ticketPins, erased: chatData.erased)
+    func recentTickets(_ limit: Int = TicketTabRules.recentStep) -> [Ticket] {
+        TicketTabRules.recentTickets(chatRooms.flatMap(\.tickets).map(\.ticket), pins: ticketPins, erased: chatData.erased, limit: limit)
     }
 
     func isPinned(_ workspaceId: String, _ ticketId: String) -> Bool {
@@ -72,6 +73,6 @@ extension AppModel {
     func togglePin(_ workspaceId: String, _ ticketId: String) {
         if isPinned(workspaceId, ticketId) { ticketPins.removeAll { $0.workspace == workspaceId && $0.ticket == ticketId }; return }
         let t = ticket(workspaceId, ticketId)
-        ticketPins.insert(PinnedTicket(workspace: workspaceId, ticket: ticketId, key: t?.key, title: t?.displayTitle ?? "Topic"), at: 0)
+        ticketPins.insert(PinnedTicket(workspace: workspaceId, ticket: ticketId, key: t?.key, title: t?.displayTitle ?? "Ticket"), at: 0)
     }
 }

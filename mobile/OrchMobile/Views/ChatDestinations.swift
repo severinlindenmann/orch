@@ -1,8 +1,14 @@
 import SwiftUI
 
+extension EnvironmentValues {
+    /// Opens a chat screen on top of the one the person is on (ORCH-6217): a link to another ticket stays in its own tab,
+    /// and Back returns to where it was tapped. Set by the stack; nil outside of one (then the Workspaces stack opens it).
+    @Entry var openRoute: (@MainActor (ChatRoute) -> Void)?
+}
+
 extension View {
-    /// The screens a `ChatRoute` opens: the same in the Workspaces stack and in the Needs you stack.
-    func chatDestinations() -> some View {
+    /// The screens a `ChatRoute` opens: the same in the stacks of Workspaces, Tickets and Needs you. `path`: that stack's.
+    func chatDestinations(_ path: Binding<[ChatRoute]>) -> some View {
         navigationDestination(for: ChatRoute.self) { route in
             Group {
                 switch route {
@@ -19,6 +25,7 @@ extension View {
                 case .space(let ws, let id): SpaceView(workspaceId: ws, spaceId: id)
                 }
             }.toolbar({ if case .group = route { return Visibility.hidden }; return Visibility.visible }(), for: .navigationBar)
+            .environment(\.openRoute) { path.wrappedValue.append($0) }
             .toolbar(.hidden, for: .tabBar)  // ORCH-3542: inside a chat the composer has the whole bottom
         }
     }

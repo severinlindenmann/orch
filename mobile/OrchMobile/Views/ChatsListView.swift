@@ -44,7 +44,7 @@ struct ChatsListView: View {
             // `-startTab settings` (tests, screenshots) and old callers that set `model.tab = .settings`.
             .task(id: model.tab) { if model.tab == .settings { model.tab = .chats; showSettings = true } }
             .navigationDestination(isPresented: $showSettings) { SettingsView().toolbar(.visible, for: .navigationBar).toolbar(.hidden, for: .tabBar) }
-            .chatDestinations()
+            .chatDestinations($model.path)
             // An invitation opened while paired (ORCH-2127): the Add workspace confirmation, after an open New topic closes.
             .onChange(of: model.incomingInvite, initial: true) { _, _ in showIncomingInvite() }
             .onChange(of: sheet) { _, _ in showIncomingInvite() }
@@ -83,7 +83,7 @@ struct ChatsListView: View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass").foregroundStyle(Theme.muted).accessibilityHidden(true)
             TextField(WorkspacesListRules.searchPlaceholder, text: $query).themeFont(15)
-                .textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityIdentifier("chat-search")
+                .textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.search).accessibilityIdentifier("chat-search")
             if !query.isEmpty {
                 Button { query = "" } label: { Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44) }
                     .foregroundStyle(Theme.muted).accessibilityLabel("Clear search")
@@ -94,8 +94,9 @@ struct ChatsListView: View {
     @ViewBuilder private var content: some View {
         if !WorkspacesListRules.isBlank(query), !WorkspacesListRules.isBlank(searched) {
             searchResults(ChatBuilder.search(searched, model.chatData, rows: model.chatRooms))
-        } else if model.showsLoadingPlaceholder && model.message == nil {
-            VStack(spacing: 0) {
+        } else if model.showsLoadingPlaceholder {
+            // nothing is known yet: with a message above there is nothing more to say
+            if model.message == nil { VStack(spacing: 0) {
                 ForEach(0..<3, id: \.self) { _ in
                     HStack(spacing: 12) {
                         WorkspaceBadge(name: "Workspace")
@@ -103,7 +104,7 @@ struct ChatsListView: View {
                     }.padding(16)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading).background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
-                .skeleton(true).accessibilityHidden(true)
+                .skeleton(true).accessibilityHidden(true) }
         } else if model.workspaceSummaries.isEmpty {
             VStack(spacing: 14) {
                 Image(systemName: "bubble.left").themeFont(32).foregroundStyle(Theme.brand)
@@ -175,8 +176,8 @@ struct ChatsListView: View {
             ForEach(rooms) { summary in workspaceRow(summary, slim: WorkspacesListRules.isMany(model.workspaceSummaries.count)) }
         }
         if !result.chats.isEmpty {
-            Eyebrow(text: "Topics")
-            ForEach(result.chats) { row in
+            Eyebrow(text: "Tickets")
+            LazyVStack(alignment: .leading, spacing: 12) { ForEach(result.chats) { row in
                 NavigationLink(value: ChatRoute.ticket(workspace: row.ticket.workspace, ticket: row.ticket.ticket ?? "")) {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
@@ -187,19 +188,20 @@ struct ChatsListView: View {
                     }.orchCard()
                 }.buttonStyle(PressStyle()).foregroundStyle(Theme.text)
                     .accessibilityIdentifier("ticket-\(row.ticket.workspace)|\(row.ticket.ticket ?? "")")
-            }
+            } }
         }
         OlderTicketsSection(query: searched, hits: elsewhere)
         if !result.messages.isEmpty {
             Eyebrow(text: "Messages")
-            ForEach(result.messages) { hit in
+            // Lazy (ORCH-6217): a common word is in thousands of messages; only the rows on screen are built
+            LazyVStack(alignment: .leading, spacing: 12) { ForEach(result.messages) { hit in
                 NavigationLink(value: hit.route) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(hit.who).themeFont(12, .semibold).foregroundStyle(Theme.brand)
+                        Text([hit.who, ShellTime.short(hit.at)].filter { !$0.isEmpty }.joined(separator: " · ")).themeFont(12, .semibold).foregroundStyle(Theme.brand)
                         Text(hit.text).themeFont(14).lineLimit(2)
                     }.orchCard()
                 }.buttonStyle(PressStyle()).foregroundStyle(Theme.text)
-            }
+            } }
         }
     }
 }
