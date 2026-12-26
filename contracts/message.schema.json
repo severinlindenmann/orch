@@ -708,7 +708,16 @@
         "name": { "type": "string", "minLength": 1, "maxLength": 255 },
         "size": { "type": "integer", "minimum": 0, "maximum": 104857600 },
         "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
-        "text": { "type": "string", "description": "Optional note" }
+        "text": { "type": "string", "description": "Optional note" },
+        "forward": {
+          "type": "object", "required": ["id"],
+          "description": "Optional (ORCH-6211): this file is a part of a forward from the sender's Inbox. The receiver keeps all parts of one id as one group in its Inbox (no ticket, no helper). An older receiver ignores it.",
+          "properties": {
+            "id": { "type": "string", "pattern": "^f_[a-z0-9]{6,32}$" },
+            "part": { "type": "integer", "minimum": 1 },
+            "parts": { "type": "integer", "minimum": 1 }
+          }
+        }
       }
     },
     "question": {

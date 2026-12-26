@@ -6,6 +6,7 @@ contracts/local-files.md "Inbox".
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -56,6 +57,24 @@ def add_parsers(sub, common) -> None:
     x.add_argument(
         "--title", default="", help="the new ticket's title (default: the words of the first item)"
     )
+    # no help line: listed nowhere while the relay is off (R1.1); the relay skill teaches it
+    x = s.add_parser(
+        "forward",
+        parents=[common],
+        help=argparse.SUPPRESS,
+        description="Send items to other workspaces with their full words and every file (ORCH-6211).",
+    )
+    x.add_argument("items", nargs="+", help="item ids (m_...) or group ids (b_...)")
+    x.add_argument("--to", action="append", default=[], help="a connected workspace (repeat)")
+    x.add_argument("--note", default="", help="one line: why they get it")
+    x.add_argument(
+        "--context-file",
+        help="the whole original as text (a full mail): they may not be able to open the source",
+    )
+    x.add_argument("--file", action="append", default=[], help="one more file to send along (repeat)")
+    x.add_argument("--complete", action="store_true", help="a mail item holds the whole mail already")
+    x.add_argument("--delete", action="store_true", help="then move the items to the bin here")
+    x.add_argument("--dry-run", action="store_true", help="show what would leave; send nothing")
     x = s.add_parser("delete", parents=[common], help="move items to the bin (gone after 7 days)")
     x.add_argument("items", nargs="+", help="item ids (m_...) or group ids (b_...)")
     x = s.add_parser("restore", parents=[common], help="take items out of the bin again (Undo of delete)")
@@ -145,6 +164,30 @@ def dispatch(args, root: Path) -> bool:
     elif args.sub == "new":
         r = inbox_drop.new(root, args.items, title=args.title, by=who)
         _out(args, r, inbox_drop.text_put(r))
+    elif args.sub == "forward":
+        from orch import inbox_forward
+
+        context = ""
+        if args.context_file:
+            _, raw = _read(args.context_file)
+            if len(raw) > inbox_forward.CONTEXT_MAX:
+                raise Refused("The context is over 2 MB. Send it with --file instead.")
+            context = raw.decode("utf-8", "replace")
+        r = inbox_forward.forward(
+            root,
+            args.items,
+            args.to,
+            note=args.note,
+            context=context,
+            extra=[_read(f) for f in args.file],
+            complete=args.complete,
+            delete=args.delete,
+            dry_run=args.dry_run,
+            by=who,
+        )
+        _out(args, r, inbox_forward.text(r))
+        if any(t["state"] == "failed" for t in r["targets"]):
+            raise Refused("Not every workspace got it. Run the same command again for the rest.")
     elif args.sub == "delete":
         r = inbox_drop.delete(root, args.items, by=who)
         n = len(r["deleted"])
