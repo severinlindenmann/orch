@@ -277,6 +277,8 @@ struct ConversationView: View {
         return ConversationRules.generalLoadsOlder(hasOlder: model.hasOlderMessages, failed: model.olderFailed, moreHere: s.more,
                                                    archived: s.archived, hole: model.messagesWholeTo != nil)
     }
+    /// Whose older messages this chat reads: a ticket its own (ORCH-6290); General and a Space the list of all.
+    private var olderIn: ConversationID { space == nil ? resolved : .general(workspace: resolved.workspace) }
     private var workspaceName: String {
         let _ = aliasRevision
         return model.workspace(resolved.workspace).map { WorkspaceAlias.name(for: $0) } ?? "Workspace"
@@ -716,7 +718,7 @@ struct ConversationView: View {
                         if slice.more { moreRow(proxy) }
                         else if generalLoadsOlder { olderRow }
                         else if slice.archived > 0 { archiveRow(slice.archived) }
-                    } else if historyDay == nil && model.hasOlderMessages && !model.olderFailed { olderRow }
+                    } else if historyDay == nil && model.hasOlderMessages(in: olderIn) && !model.olderFailed(in: olderIn) { olderRow }
                     if let topicSummary, !ConversationRules.summaryRepeatsResult(topicSummary, in: items) {
                         NavigationLink(value: ChatRoute.info(workspace: resolved.workspace, ticket: resolved.ticket)) {
                             Text(topicSummary).themeFont(15).foregroundStyle(Theme.muted).lineLimit(3)
@@ -956,7 +958,7 @@ struct ConversationView: View {
             // before the first page came nothing is known yet: the strip above says Loading…
             if let view = ticket?.view, view.light != true { SpaceNothingSaid() }
         } else if historyDay == nil && ConversationRules.emptyWaits(general: isGeneral, loadsOlder: isGeneral && generalLoadsOlder,
-                                                                    hasOlder: model.hasOlderMessages, failed: model.olderFailed) {
+                                                                    hasOlder: model.hasOlderMessages(in: olderIn), failed: model.olderFailed(in: olderIn)) {
             EmptyView()   // earlier messages are still on their way (the row above says so): nobody knows yet that there are none
         } else if topicSummary != nil {
             Text("Updates and results show up in this ticket.").themeFont(13).foregroundStyle(Theme.muted)
@@ -992,11 +994,11 @@ struct ConversationView: View {
             .frame(maxWidth: .infinity).padding(.vertical, 8).accessibilityIdentifier("older-messages")
             .onScrollVisibilityChange(threshold: 0.01) { olderOnScreen = $0 }
             .onDisappear { olderOnScreen = false }
-            .task(id: OlderFetch(onScreen: olderOnScreen, cursor: model.messagesNext)) {
+            .task(id: OlderFetch(onScreen: olderOnScreen, cursor: model.olderCursor(in: olderIn))) {
                 guard olderOnScreen else { return }
                 // A fetch cancelled a moment ago may still be winding down: wait for it, else this one is dropped.
-                while model.loadingOlder && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
-                if !Task.isCancelled { await model.loadOlderMessages() }
+                while model.loadingOlder(in: olderIn) && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
+                if !Task.isCancelled { await model.loadOlderMessages(in: olderIn) }
             }
     }
     /// General: older messages are on this phone already. They join as soon as the row shows; what was on screen stays.

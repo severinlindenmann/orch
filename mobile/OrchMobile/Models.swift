@@ -356,6 +356,14 @@ struct ItemMove: Codable, Sendable, Equatable {
     let to: String
 }
 
+/// `GET /v1/phone/messages?workspace=&ticket=` (ORCH-6290): one ticket's page. `ticket` is missing when the relay is
+/// too old to know the filter; the items are then the newest of all messages.
+struct TicketMessagesPage: Decodable, Sendable {
+    let items: [PhoneMessage]
+    let next: String?
+    var ticket: String? = nil
+}
+
 /// `GET /v1/phone/messages`: a text between this phone and a workspace (either direction).
 struct TextBody: Codable, Sendable, Equatable {
     var proposalResult: ProposalResult? = nil
