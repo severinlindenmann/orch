@@ -344,7 +344,8 @@ def hold(root: Path) -> dict | None:
     stopped = []
     for tid, h in d["helpers"].items():
         chat = h.get("task") == CHAT
-        if not runs.running(root, tid) or not (full if chat else h.get("alone")):
+        alone = h.get("alone") or h.get("asked") is False  # a yes to an earlier start does not cover this one
+        if not runs.running(root, tid) or not (full if chat else alone):
             continue
         if not chat and _person_started(root, tid):
             continue  # a person started it again: theirs

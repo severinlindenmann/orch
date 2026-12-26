@@ -28,7 +28,7 @@ def holds(root: Path, task: str) -> bool:
     """The Manager is on and this job is not on Alone: the part that would do it by itself leaves it."""
     from orch import managerrights, managerservice
 
-    return managerservice.is_on(root) and managerrights.level(root, task) != "alone"
+    return managerservice.turned_on(root) and managerrights.level(root, task) != "alone"
 
 
 def looser_when_off(root: Path) -> bool:

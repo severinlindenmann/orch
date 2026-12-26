@@ -91,7 +91,7 @@ def _low_facts(root: Path) -> list[str]:
 
 
 def _low_may(root: Path) -> str:
-    """The owner set workflow.ready_low: it moves tickets by itself today, and keeps that right (job: ready)."""
+    """The owner set workflow.ready_low: it moves tickets by itself today and keeps that (job: ready)."""
     return "alone" if config.ready_low(root) else "ask"
 
 
@@ -289,6 +289,12 @@ def is_on(root: Path) -> bool:
     return config.manager_on(root)
 
 
+def turned_on(root: Path) -> bool:
+    """A person turned it on and no command turned it off since. With `on = false` written into the file by
+    hand it does nothing, but what it holds back stays held: off gives some jobs more rights."""
+    return config.person_set(root, "manager", "on") is True
+
+
 def switch(root: Path, value: bool, by: str, now: float | None = None) -> dict:
     """Turn the Manager on or off here. Only a person turns it on, or off where that
     lets a job do more by itself. Turning it off also ends its session."""
@@ -346,19 +352,20 @@ def over(root: Path, task: object) -> str | None:
 
 
 def start_over(root: Path, tid: str, by: str) -> str | None:
-    """Why a helper the Manager (or the watchdog, one of its tasks) wanted on this ticket may not begin now, or
-    None. Asked when it would begin: a start can wait in line for hours."""
+    """Why a helper the Manager (or the watchdog, one of its tasks) wanted on this ticket may not begin now,
+    or None. Asked when it would begin: a start can wait in line for hours."""
     from orch import managercost, managerrights, watchdog
 
-    if by == watchdog.BY and not is_on(root):  # then it goes by its own switch
-        if brake.paused(root) is not None:
-            return "automation is paused"
-        return None if config.watchdog_on(root) else "the watchdog is off"
+    own = by == watchdog.BY and not is_on(root)  # it goes by its own switch
+    if own and (brake.paused(root) is not None or not config.watchdog_on(root)):
+        return "the watchdog is off or automation is paused"
+    if own and not turned_on(root):
+        return None
     row = (managercost._read(root) or {"helpers": {}})["helpers"].get(tid)
     if row is None:
         return "its cost cannot be counted"
     task = row.get("for") or row.get("task")
-    if (why := over(root, task)) is not None:
+    if not own and (why := over(root, task)) is not None:
         return why
     state = managercost.today(root)["state"]
     asked = row.get("asked") is True  # a person said yes to this very start, not to one before it
@@ -637,6 +644,8 @@ def status(root: Path, now: float | None = None) -> dict:
         words = "The Manager is off."
         if config.file_switch(root, "manager", "on", False):  # written by hand, or it came with the folder
             words += " Its settings file says on, but only a person turns it on here: orch manager on"
+        elif turned_on(root):
+            words += " Only its settings file says so: what it holds back stays so until orch manager off"
         return {"on": False, "state": "off", "since": None, "words": words}
     state = _state(root)
     on_since = _since(root, state, now)

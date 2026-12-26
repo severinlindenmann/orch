@@ -20,9 +20,9 @@ A task of the Manager hands in what it wants (a list of wishes); it never acts i
   itself when its facts no longer hold, its task may no longer ask, or the Manager is turned off. A no holds
   for NO_HOLDS.
 
-The levels and the list are in [manager] of .orch/config.toml: task_<id> = "ask", always = "money,-del" (a line
-with - is off). They hold only up to what the owner set by command (config.person_set): a line written into the
-file by hand can make them stricter, never wider."""
+The levels and the list are in [manager] of .orch/config.toml: task_<id> = "ask", always = "money,-del" (a
+line with - is off). They hold only up to what the owner set by command (config.person_set): a
+line written into the file by hand can make them stricter, never wider."""
 
 from __future__ import annotations
 
@@ -127,14 +127,14 @@ def level(root: Path, task) -> str:
 
 
 def given_alone(root: Path, task) -> bool:
-    """The owner set this very task to Alone. Else its Alone comes from an older switch or its start value, and
-    covers only the job that one always did (Task.job)."""
+    """The owner set this very task to Alone. Else its Alone comes from an older switch or its start value,
+    and covers only the job that one always did (Task.job)."""
     key = f"task_{task.id}"
     return _table(root).get(key) == "alone" and config.person_set(root, "manager", key) == "alone"
 
 
 def _off(v: object) -> set[str]:
-    """The lines a value turns off: those it names with a -. Empty, broken or with a word nobody knows: none."""
+    """The lines a value turns off: those it names with a -. Empty, broken or with an unknown word: none."""
     named = [x.strip() for x in v.split(",")] if isinstance(v, str) else []
     if any(x.removeprefix("-") not in ALWAYS for x in named):
         return set()
@@ -142,7 +142,7 @@ def _off(v: object) -> set[str]:
 
 
 def always(root: Path) -> set[str]:
-    """The lines of the list that are on: all but those the owner turned off and the file still says are off."""
+    """The lines of the list that are on: all but those the owner turned off and the file still has off."""
     return set(ALWAYS) - (
         _off(_table(root).get("always")) & _off(config.person_set(root, "manager", "always"))
     )
@@ -201,8 +201,8 @@ def set_level(root: Path, task: str, value: str, by: str) -> list[str]:
 
 
 def _said(root: Path, task, to: str) -> bool:
-    """What the owner set before says `to` as well, not only the file or a start value: else it is written, so
-    that a wider word from before does not come back through the file."""
+    """What the owner set before says `to` as well, not only the file or a start value: else it is written,
+    so that a wider word from before does not come back through the file."""
     if task.id == "watchdog" and config.person_set(root, "workflow", "watchdog") is True:
         return to == "alone"
     if to == "alone":  # an AI run can want more than the job its start value covers
@@ -309,7 +309,7 @@ def _remind_no(root: Path, t: dict, wish: dict) -> str | None:
 def _remind_do(root: Path, t: dict, wish: dict) -> str:
     from orch import tend
 
-    runs_live.send(root, t["id"], BY, tend.nudge_text(root, t, None, None), kind="event")
+    runs_live.send(root, t["id"], BY, tend.nudge_text(root, t, None, None), kind="event", starts=False)
     return "Helper reminded"
 
 

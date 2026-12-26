@@ -141,6 +141,18 @@ def test_a_file_written_by_hand_counts_where_it_is_stricter(on):
     assert not managerservice.is_on(on)
 
 
+def test_off_written_by_hand_does_not_free_what_the_manager_holds_back(on):
+    """Off gives some jobs more rights again, so only a person's command does that."""
+    from orch import managerparts
+
+    managerrights.set_level(on, "git", "tell", ME)
+    _by_hand(on, '[manager]\non = false\ntask_git = "tell"\n')
+    assert not managerservice.is_on(on) and managerparts.holds(on, "git")
+    assert "orch manager off" in managerservice.status(on)["words"]
+    managerservice.switch(on, False, ME)
+    assert not managerparts.holds(on, "git")
+
+
 def test_a_line_taken_out_of_the_file_does_not_widen(on):
     managerrights.set_level(on, "git", "off", ME)
     _by_hand(on, "[manager]\non = true\n")
@@ -257,6 +269,18 @@ def test_a_yes_while_the_day_is_full_starts_nothing(room, starts, monkeypatch):
     _yes(room, t)
     assert starts == [] and "Raise the limit" in tickets.load(room, t["id"])["history"][-1]["text"]
     assert managercost.today(room)["held"] == 0
+
+
+def test_a_later_start_nobody_said_yes_to_stops_at_the_limit(room, monkeypatch):
+    t = _todo(room)["id"]
+    managercost.follow(room, t, "low", alone=False)
+    managercost.follow(room, t, "low", alone=True)
+    up = {t}
+    monkeypatch.setattr(runs, "running", lambda root, tid: tid in up)
+    monkeypatch.setattr(runs_live, "stop", lambda root, tid, **k: up.discard(tid) or True)
+    managercost.reserve(room, "low", 97.0)
+    monkeypatch.setattr(managercost, "_costs", lambda root, tids: dict.fromkeys(tids, 5.0))
+    assert managercost.hold(room)["stopped"] and up == set()
 
 
 def test_a_start_that_fails_gives_back_only_its_own_room(room, monkeypatch):

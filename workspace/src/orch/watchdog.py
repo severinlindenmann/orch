@@ -229,7 +229,7 @@ def _start(root: Path, tid: str, yes: bool) -> str | None:
     limit set only a start the person said `yes` to goes."""
     from orch import managercost, managerservice
 
-    counted = managerservice.is_on(root)
+    counted = managerservice.turned_on(root)
     held = None
     try:
         if counted:
