@@ -1072,6 +1072,47 @@ async function relayWebApp(control) {
   render();
   window.orch.toast(off ? 'Web app is off for this workspace.' : 'Web app is on again.', 'ok');
 }
+// ORCH-6262: whether a workspace's requests wait for the person or start by themselves. The one place the rule is set;
+// both choices are the Always list's own ops (contact.give_always / contact.take_back), a signed-in person's click only.
+const relayRuleUi = {busy:''};
+const relayRuleRows = () => { const a = addons().find(x => x.dashboard?.panel === 'phone'); return a ? relayInfo(a).workspaces : []; };
+function relayRuleRow(w) {
+  const about = w.starts || w.may_ask;
+  const pick = (label, on, start) => h('button', {type:'button', className:'btn', 'aria-pressed':String(on), 'data-action':'relay-rule', 'data-ws':w.id, 'data-start':String(start), 'data-key':'phone-rule-' + (start ? 'start-' : 'ask-') + w.id, disabled:relayRuleUi.busy === w.id}, label);
+  const say = !w.id ? '' : !about ? 'Can’t ask this workspace. Your admin decides.' : snapshot ? (w.starts ? 'Start by themselves' : 'Ask me first') : '';
+  const choice = !w.id || say ? null
+      : h('div', {className:'segmented', role:'group', 'aria-label':'When ' + w.name + ' asks for something'}, pick('Ask me first', !w.starts, false), pick('Start by themselves', !!w.starts, true));
+  return h('div', {className:'card-row row-split', 'data-key':'phone-ws-' + (w.id || w.name)},
+    h('div', {className:'grow'}, h('span', {className:w.online ? 'on-dot' : 'off-dot', title:w.online ? 'online' : 'offline'}, settingsText('span', {}, w.name)), say ? settingsText('p', {className:'meta'}, say) : null), choice);
+}
+async function relayRule(control) {
+  const id = control.dataset.ws, start = control.dataset.start === 'true';
+  const row = () => relayRuleRows().find(w => w.id === id), w = row();
+  if (!w || relayRuleUi.busy || !!w.starts === start) return;
+  relayRuleUi.busy = id; render();
+  const calls = start ? [['contact.give_always', {peer:id, action:'make_ticket'}]] : array(w.grants).map(grant => ['contact.take_back', {grant}]);
+  let why = calls.length ? '' : 'Could not change it. Load the page again.';
+  for (const [op, args] of calls) {
+    const result = await act(op, args);
+    if (!result.ok) why = result.text || 'Could not change it. Try again.';
+  }
+  await refresh();
+  relayRuleUi.busy = '';
+  render();
+  const now = row();
+  if (!why && now && !!now.starts !== start) why = 'Could not change it. Try again.';   // the saved rule decides what is said
+  window.orch.toast(why || (start ? w.name + ' does not ask you first any more.' : w.name + ' asks you first again.'), why ? 'error' : 'ok');
+}
+// The quiet link of a ticket ("Settings"): this tab, at the list of workspaces.
+function relayRuleLink(text = 'Settings') {
+  const a = h('a', {href:'#settings/contacts', 'data-key':'relay-rule-link'}, text);
+  a.addEventListener('click', event => {
+    event.preventDefault();
+    location.hash = '#settings/contacts';
+    setTimeout(() => document.querySelector('[data-key="phone-allowed"]')?.scrollIntoView({block:'start'}), 60);
+  });
+  return a;
+}
 function phonePanel(phoneAddon, settings) {
   const {connected, refused, address, workspaces, webApp} = relayInfo(phoneAddon);
   const rowOf = (label, value, action, key) => h('div', {className:'card-row name-row', 'data-key':key}, h('span', {className:'set-label'}, label), h('div', {className:'grow set-ctl'}, ...asList(value)), action);
@@ -1100,7 +1141,8 @@ function phonePanel(phoneAddon, settings) {
     phoneRows);
   const allowed = h('div', {className:'stack', 'data-key':'phone-allowed'}, h('div', {className:'row between'}, h('h2', {className:'set-sub'}, 'Workspaces'),
     settingsText('span', {className:'meta'}, (connected ? workspaces.length : 0) + ' allowed')),
-    connected && workspaces.length ? h('div', {className:'card'}, workspaces.map(w => h('div', {className:'card-row', 'data-key':'phone-ws-' + w.name}, h('span', {className:w.online ? 'on-dot' : 'off-dot', title:w.online ? 'online' : 'offline'}, settingsText('span', {}, w.name)))))
+    connected && workspaces.length ? settingsText('p', {className:'meta', 'data-key':'phone-rule-say'}, 'When one of them asks this workspace to do something: you decide each time, or a helper starts without asking you.') : null,
+    connected && workspaces.length ? h('div', {className:'card'}, workspaces.map(relayRuleRow))
       : h('div', {className:'card pad empty-note', 'data-key':'phone-allowed-empty'}, settingsText('h3', {}, refused ? 'Relay is not connected' : 'No other workspaces yet'), settingsText('p', {className:'meta'}, refused ? 'The workspaces your admin connects to you show here once Relay is connected.' : 'Your admin chooses who you can write to.')));
   // W-059 (owner 28 Nov): this tab is the add-on's one Settings page: its on/off and Remove rows sit here too, last
   // (rare), so no second page holds a part of its settings.

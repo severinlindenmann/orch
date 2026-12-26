@@ -131,7 +131,8 @@ test('ORCH-49: Properties shows the Model with Sonnet / Opus / Auto, and a chang
   const more = field.children[1];
   assert.equal(more.tag, 'p');
   assert.match(text(more), /^Model: Opus \(picked by orch: it mentions design\)\. Fastest is Haiku, Faster is Sonnet, Stronger is Opus/);
-  assert.doesNotMatch(ticketSrc, /h\('summary', \{\}, 'More'\)|className:'disclosure'/, 'no fold in Properties');
+  // the one fold of the page is another workspace's whole message on its card (ORCH-6262)
+  assert.doesNotMatch(ticketSrc.replace(ctx.requestWhole.toString(), ''), /h\('summary', \{\}, 'More'\)|className:'disclosure'/, 'no fold in Properties');
   const mine = pick(ctx.modelField({id:'t1', model:{name:'sonnet', by:'human:severin'}}));
   assert.equal(mine.value, 'sonnet');
   mine.value = 'opus'; await mine.onchange();

@@ -37,17 +37,19 @@ struct RequestCardView: View {
                 Text(ConversationRules.needsYouText(position: position.n, of: position.of)).themeFont(13, .semibold)
                     .foregroundStyle(Theme.warn).accessibilityIdentifier("request-needs-ok")
             }
-            Text(MarkdownBlocks.inline(request?.title ?? card.title, attachments: attachments)).themeFont(17, .semibold).fixedSize(horizontal: false, vertical: true)
+            // the title names another workspace: its name is plain text, never a link
+            (request.map { Text(verbatim: $0.title) } ?? Text(MarkdownBlocks.inline(card.title, attachments: attachments))).themeFont(17, .semibold).fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("request-title")
-            if let said = request?.said, !said.isEmpty {
-                Text(verbatim: "\"\(said)\"" + (request?.more.map { "\n" + $0 } ?? "")).themeFont(15).fixedSize(horizontal: false, vertical: true)
+            if let theirs = request?.theirWords, !theirs.isEmpty {
+                Text(verbatim: theirs).themeFont(15).fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("request-said")
             }
             if !card.details.isEmpty, request?.isAnswer != false {
                 MarkdownView(text: card.details, size: 15, attachments: attachments).foregroundStyle(Theme.text)
                     .accessibilityElement(children: .contain).accessibilityIdentifier("request-details")
             }
-            if !MessageChips.find(words).isEmpty { MessageChipRow(text: words, workspace: card.owner, attachments: attachments) }
+            // ORCH-6262: another workspace's words stay text, their links too
+            if request?.isAnswer != false, !MessageChips.find(words).isEmpty { MessageChipRow(text: words, workspace: card.owner, attachments: attachments) }
             if let chosen, let receipt {
                 answerLine(chosen, receipt)
             }

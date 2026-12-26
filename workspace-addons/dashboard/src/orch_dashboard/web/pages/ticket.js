@@ -2029,6 +2029,23 @@ function ticketDeclined(t) {
       : snapshot ? null : reasonOpen.has(t.id) ? h('div', {className:'row', 'data-key':'decline-reason-row'}, field, send)
         : h('div', {className:'row'}, ticketButton('Add a reason', 'ghost sm', () => { reasonOpen.add(t.id); render(); }, {'data-key':'decline-reason-add'})));
 }
+// ORCH-6262: where the rule for a workspace's requests is: on a ticket the rule started, and after Do it. One quiet line.
+function ticketStartRule(t) {
+  const r = t.ext?.relay;
+  if (!r || snapshot || typeof relayRuleRows !== 'function') return null;
+  const row = relayRuleRows().find(w => w.id && w.id === r.from);
+  if (!row) return null;
+  const line = (...words) => h('p', {className:'meta', 'data-key':'request-rule'}, ...words);
+  if (r.started_by_rule === true) return line('Started by itself: requests from ' + row.name + (row.starts ? ' start by themselves here. ' : ' started by themselves then. Now they ask you first. '), relayRuleLink());
+  const q = array(t.questions).filter(x => requestInfo(x)?.notes && x.kind === 'relay:request' && !x.taken_back).at(-1);
+  if (q?.answer !== 'Do it' || row.starts || ['done', 'dropped'].includes(t.status)) return null;
+  return line('Start requests from ' + row.name + ' by themselves? ', relayRuleLink());
+}
+// Another workspace's whole message, opened in place: plain text as written, no picture is loaded and no link is live.
+function requestWhole(q) {
+  const whole = q.kind === 'relay:request' && q.request?.first && typeof q.request.whole === 'string' ? q.request.whole : '';
+  return whole ? h('details', {className:'disclosure', 'data-key':'request-whole-' + q.id}, h('summary', {}, 'Their whole message'), h('p', {className:'plain-message', 'data-plain':''}, whole), q.request.cut ? h('p', {className:'meta'}, q.request.cut) : null) : null;
+}
 function ticketQuestion(t, q, next = false) {
   const card = q.card && typeof q.card === 'object' ? q.card : null;
   const words = clean(window.DashHelpers.questionWords ? window.DashHelpers.questionWords(q.text) : q.text);
@@ -2036,7 +2053,7 @@ function ticketQuestion(t, q, next = false) {
   const request = requestInfo(q), theirs = request ? requestWords(q) : '';
   return h('section', {className:next ? 'card next-step next-question' : 'ticket-question'},
     h('div', {className:'meta ticket-eyeline'}, ticketEyeline(clean((card && card.title) || q.title || ''), words, next), ticketPhone(q)),
-    h('h2', {}, request ? clean(request.title) : words), theirs ? h('p', {className:'preserve-lines', 'data-key':'request-words-' + q.id}, clean(theirs)) : null, typeof questionCommandRows === 'function' ? questionCommandRows(q.text, 'question-' + q.id) : null, typeof q.arrived === 'string' && q.arrived ? h('p', {className:'meta', 'data-key':'arrived-' + q.id}, q.arrived) : null, card || ideas.length ? null : ticketQuestionFacts(q), card ? ticketCardShown(t, q, card) : ideas.length ? ticketIdeasShown(t, q, ideas) : snapshot ? h('p', {className:'meta'}, 'Waiting for an answer') : h('div', {'data-key':'question-' + q.id, 'data-question':q.id, 'data-ticket':t.id}),
+    h('h2', {}, request ? clean(request.title) : words), theirs ? h('p', {className:'preserve-lines', 'data-plain':q.kind === 'relay:answer' ? null : '', 'data-key':'request-words-' + q.id}, clean(theirs)) : null, request ? requestWhole(q) : null, typeof questionCommandRows === 'function' && !request ? questionCommandRows(q.text, 'question-' + q.id) : null, typeof q.arrived === 'string' && q.arrived ? h('p', {className:'meta', 'data-key':'arrived-' + q.id}, q.arrived) : null, card || ideas.length ? null : ticketQuestionFacts(q), card ? ticketCardShown(t, q, card) : ideas.length ? ticketIdeasShown(t, q, ideas) : snapshot ? h('p', {className:'meta'}, 'Waiting for an answer') : h('div', {'data-key':'question-' + q.id, 'data-question':q.id, 'data-ticket':t.id}),
     card || ideas.length || snapshot || request ? null : ticketAfterAnswer(t));
 }
 // ORCH-4722: what the person should know for the answer (`orch ask --fact`; the names of the tasks a won't-do
@@ -3432,6 +3449,7 @@ function detail(t) {
     typeof serverSigninNotices === 'function' ? serverSigninNotices(t) : null,
     ticketBringBackRow(t),
     ticketDeclined(t),
+    ticketStartRule(t),
     ticketAskedThere(t),
     ticketPreviewServices(t),
     t.status === 'done' ? null : settingsFileCard(),
@@ -3807,8 +3825,8 @@ function leaveMount(host, mounted) {
   mounts.delete(host);
 }
 // ORCH-6261: a request from another workspace, or the answer to one that waits for Send: tiles that say what
-// each choice does (core stores the words on the question), "Always start theirs" as a small button, Change on
-// the answer. Any other question, and a card asked before this, is unchanged.
+// each choice does (core stores the words on the question), Change on the answer. "Always start theirs" of a card
+// from before ORCH-6262 is not offered any more: that rule is in Settings > Relay. Any other question, and a card asked before this, is unchanged.
 const requestInfo = q => /^relay:(request|answer)$/.test(q?.kind || '') && q.request && typeof q.request === 'object' ? q.request : null;
 function requestCard(q) {
   const info = requestInfo(q);
@@ -3816,11 +3834,12 @@ function requestCard(q) {
   const notes = info.notes || {}, answer = q.kind === 'relay:answer';
   return {tiles:true, oneTap:false,
     ...(answer ? {change:{prefix:'Send this:\n', text:requestWords(q)}} : {}),
-    options:array(q.options).map(o => ({text:o, note:clean(notes[o] || ''), quiet:o === 'Always start theirs', primary:answer && o === 'Send'}))};
+    options:array(q.options).filter(o => o !== 'Always start theirs').map(o => ({text:o, note:clean(notes[o] || ''), primary:answer && o === 'Send'}))};
 }
 // Their words, or the answer as it will go out: shown above the tiles.
 function requestWords(q) {
   if (q.kind === 'relay:answer') { const s = String(q.text || ''), at = s.indexOf('\n\n'); return at < 0 ? '' : s.slice(at + 2); }
+  if (q.request?.first && q.request.whole) return '“' + q.request.first + '”';  // the rest opens under it
   return [q.request?.said ? '“' + q.request.said + '”' : '', q.request?.more].filter(Boolean).join('\n');
 }
 function mountQuestion(host, q, context = {}) {

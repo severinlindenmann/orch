@@ -701,6 +701,10 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   request. Decline sends "Not taken on" and replaces Discard on this card. The sender cannot mark, preselect or
   change anything on the card. The asking ticket shows where the request stands (`docs/relay.md`, "The request
   card").
+- 2026-12-26 (ORCH-6262, owner picked draft A on ORCH-6257; replaces "Always start theirs" on the card of ORCH-4702):
+  **whether a workspace's requests start by themselves is set in Settings > Relay, never on a card.** One row per
+  workspace: Ask me first or Start by themselves, by a signed-in person's click; older standing allows for tasks count
+  and show there. A ticket the rule started says so. The card opens the sender's whole message as plain text.
 - 2026-12-26 (ORCH-6227, owner picked draft D4): **a ticket can be pinned** when it is made or opened, to follow it. Home
   shows only what is new on pinned tickets; the tab Pinned of Tickets keeps all of them, also closed ones with what came
   out, until they are unpinned. A pin never changes how a ticket runs or "I review the result".

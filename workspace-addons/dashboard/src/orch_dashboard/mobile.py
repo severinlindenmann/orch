@@ -239,6 +239,27 @@ def relay_refused(root: Path, name: str) -> str:
         return ""
 
 
+def start_rule(root: Path, name: str, w: dict) -> dict:
+    """Settings > Relay, one workspace's row (ORCH-6262): its id, whether it may ask this workspace at all, whether
+    its requests start by themselves, and the ids Take back ends. {} when that cannot be read: a row with no choice."""
+    ws = w.get("id")
+    if name != "relay" or not (isinstance(ws, str) and PEER.fullmatch(ws)):
+        return {}
+    try:
+        from orch import grants
+
+        rule = grants.start_rule(root, ws)
+    except Exception:  # noqa: BLE001 - an older orch core or an unreadable list
+        return {}
+    may = w.get("accepts_from") if isinstance(w.get("accepts_from"), dict) else {}
+    return {
+        "id": ws,
+        "may_ask": any(may.get(k) for k in ("text", "files", "delegate")),
+        "starts": rule["starts"] is True,
+        "grants": [g for g in rule["grants"] if GRANT_ID.fullmatch(g)],
+    }
+
+
 def peer_file(root: Path, mid: str) -> tuple[str, bytes] | None:
     """ORCH-5126: the file another workspace sent with message `mid`: (the name to save it under, its bytes),
     or None when it cannot be had (not a file, gone from the relay, not what the message says). Core's one

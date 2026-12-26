@@ -284,6 +284,18 @@ def may_open_requests(root: Path, sender: str, chat: str | None = None) -> bool:
     return fits(root, sender, "make_ticket", chat) is not None
 
 
+def start_rule(root: Path, sender: str) -> dict:
+    """Settings > Relay (ORCH-6262): {"starts": requests of this workspace start here without asking,
+    "grants": [the id of every live Always that lets them]}. An older standing allow for tasks counts too.
+    Take back ends all of them, so the next request asks again."""
+    ids = [
+        str(g["id"])
+        for g in listing(root, sender)
+        if g.get("action") == "make_ticket" and (g.get("scope") or {}).get("of") == "workspace"
+    ]
+    return {"starts": relay.may_give_tasks(root, sender), "grants": ids}
+
+
 def line(root: Path, g: dict) -> str:
     """One plain line for the list: 'Management may start tickets here (whole workspace). Taken back …'"""
     who = relay._shown_name(root, str(g.get("sender")), str(g.get("sender")))
