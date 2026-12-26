@@ -982,3 +982,57 @@ def test_run_stop_takes_a_waiting_start_out_of_the_line(proj, new_ticket, run):
     assert [i["id"] for i in runs.undelivered(proj, tid)] == [msg["id"]]
     code, out, _ = run("run", "stop", tid, "--by", "human:tester", "--json")
     assert json.loads(out) == {"stopped": False, "left_line": False}
+
+
+@pytest.mark.parametrize("by", ["human:t", "agent:claude"])
+def test_start_with_a_missing_program_is_refused_at_once(proj, new_ticket, run, by):
+    """ORCH-5111: it said 'Started fresh from the ticket' and failed a moment later."""
+    tid = new_ticket()
+    gone = proj / "gone" / "fake-agent.sh"
+    config.add_agent(proj, "fake", f'"{gone.as_posix()}" {{prompt}}', approve=True)
+    code, out, err = run("run", "start", tid, "--agent", "fake", "--mode", "oneshot", "--by", by)
+    assert code == 2 and "Started" not in out
+    assert "fake-agent.sh" in err and "was not found" in err and "workspace.agent <name>" in err
+    assert runs.read(proj, tid) is None and runs.undelivered(proj, tid) == []
+
+
+def test_a_busy_ticket_is_named_by_its_key_with_the_way_out(proj, new_ticket, monkeypatch):
+    """ORCH-5111: 'Ticket t_00yr24 is busy ... Try again.' for good, when nobody holds the lock."""
+    tid = new_ticket()
+    key = tickets.load(proj, tid)["key"]
+    run_lock = runs.run_dir(proj) / "tickets" / f"{tid}.lock"
+    run_lock.parent.mkdir(parents=True, exist_ok=True)
+    for lock, hold in (
+        (tickets.tickets_dir(proj) / f".lock-{tid}", tickets._locked),
+        (run_lock, runs.locked),
+    ):
+        lock.write_text("not a holder", encoding="utf-8")
+        with pytest.raises(Refused) as e, hold(proj, tid, wait=0.05):
+            pass
+        assert f"Ticket {key} is busy" in str(e.value) and "orch doctor" in str(e.value)
+        assert tid not in str(e.value)
+        lock.unlink()
+
+
+def test_a_quiet_pending_folder_is_not_looked_through_again(proj, new_ticket, monkeypatch):
+    """ORCH-5790: at rest every look at the line took the time and size of all 4,500 pending files, once
+    per waiting ticket. A settled folder whose own time did not move holds the files it held."""
+    a, b, quiet = new_ticket("a"), new_ticket("b"), new_ticket("quiet")
+    runs.pending_add(proj, quiet, "human:tester", "message", "hello")
+    _in_line(proj, a)
+    folder = runs.run_dir(proj) / "pending"
+    old = time.time() - 60
+    for f in [*folder.glob("t_*.jsonl"), folder]:
+        os.utime(f, (old, old))
+    assert [t for t, _ in runs_live.waiting_line(proj)] == [a]
+    looks = []
+    real = runs_live._pending_files
+    monkeypatch.setattr(runs_live, "_pending_files", lambda root: looks.append(1) or real(root))
+    assert [t for t, _ in runs_live.waiting_line(proj)] == [a]
+    assert looks == ([] if os.name != "nt" else [1])
+    _in_line(proj, b)  # a write moves the folder's time: looked through again
+    assert [t for t, _ in runs_live.waiting_line(proj)] == [a, b]
+    runs_live.leave_line(proj, a)
+    assert [t for t, _ in runs_live.waiting_line(proj)] == [b]
+    tickets.set_status(proj, b, "done", "human:tester")  # the ticket itself is read each time
+    assert runs_live.waiting_line(proj) == []

@@ -10,7 +10,6 @@ set_recorder() replaces the writer (tests).
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -67,7 +66,7 @@ def check_live_run(root, run, ticket) -> dict:
 
     try:
         rec = runs.read(root, ticket)
-        ok = bool(rec) and rec.get("run") == run and runs.state(rec) in ("alive", "maybe-stale")
+        ok = bool(rec) and rec.get("run") == run and runs.snapshot(root, rec=rec).held
     except Exception:
         ok = False
     if not ok:
@@ -600,12 +599,6 @@ def check_arguments(root, arguments, kind=None, files=()) -> None:
         _check_chain(real, ws)
         if not os.path.isfile(real):
             raise Refused("Refused: a path in the command must be a regular file.")
-
-
-def use_target(profile: str, mode: str, argv) -> str:
-    """The target of a person's proof for one call: the profile, the mode and the exact command words."""
-    digest = hashlib.sha256("\0".join([mode, *argv]).encode("utf-8", "surrogateescape")).hexdigest()
-    return f"{profile}:use:{digest}"
 
 
 def safe_path_dirs(root):

@@ -13,7 +13,7 @@ def _starts(monkeypatch):
     from orch import runs, spaces_work
 
     started = []
-    monkeypatch.setattr(spaces_work, "start_or_line", lambda root, tid, by: None)
+    monkeypatch.setattr(spaces_work, "start_or_line", lambda root, tid, by, agent=None: None)
     monkeypatch.setattr(runs, "start", lambda root, tid, by, **k: started.append(tid) or {"run": "r_x"})
     return started
 

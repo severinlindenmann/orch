@@ -11,7 +11,7 @@ import time
 
 import pytest
 
-from orch import adapters, config, procs, runs, runs_live, runwatch, startask, tend, tickets
+from orch import adapters, config, runs, runs_live, runwatch, startask, tend, tickets
 
 AUTO = runs_live.AUTOMATION_BY
 PULL = "https://github.com/o/r/pull/9"
@@ -133,7 +133,8 @@ def test_a_busy_computer_ends_no_finished_session(proj, new_ticket, starts, ende
     _set(proj, tid, status="review")
     _live(proj, tid, "idle", 300)
     _queue(proj, other)
-    monkeypatch.setattr(procs, "helpers_busy", lambda root: 3.7)
+    monkeypatch.delenv("ORCH_NO_LOAD_HOLD", raising=False)
+    monkeypatch.setattr(runs_live, "_load", lambda: (20.0, 10))  # over orch's own limit, not a person's
     tend.wakes(proj)
     assert ended == [] and starts == []
 
@@ -244,17 +245,31 @@ def test_a_start_that_would_wait_says_the_ticket_is_closed(proj, run, new_ticket
     assert runs.undelivered(proj, tid) == []
 
 
+@pytest.mark.parametrize("status,word", [("done", "Done"), ("dropped", "Won't do")])
+def test_a_start_with_a_free_place_says_the_ticket_is_closed(
+    proj, run, new_ticket, monkeypatch, status, word
+):
+    tid = new_ticket()
+    _set(proj, tid, status=status)
+    monkeypatch.setattr(adapters, "chosen", lambda root: "generic")
+    code, out, err = run("run", "start", tid, "--mode", "oneshot")
+    said = out + err
+    key = runs_live.ref(proj, tid)
+    assert code == 2 and "Started" not in said, said
+    assert f"{key} is closed ({word})" in said and f"orch ticket status {key} ready" in said
+    assert runs.read(proj, tid) is None and runs.undelivered(proj, tid) == []
+
+
 # ---------------------------------------------------------------- 5: the end of an overload
 
 
 def test_the_load_hold_ends_when_the_last_minute_is_calm(proj, monkeypatch):
-    """The 5-minute average stays high for minutes after the load is gone; the 1-minute one says it ended."""
+    """The one rule looks at the last minute (ORCH-4929), so a load that is over holds nothing."""
     monkeypatch.delenv("ORCH_NO_LOAD_HOLD", raising=False)
-    monkeypatch.setattr(procs, "_load5_per_core", lambda: 3.7)
-    monkeypatch.setattr(procs, "_load_per_core", lambda: 2.0)
-    assert procs.helpers_busy(proj) == 3.7
-    monkeypatch.setattr(procs, "_load_per_core", lambda: 0.6)
-    assert procs.helpers_busy(proj) is None
+    monkeypatch.setattr(runs_live, "_load", lambda: (20.0, 10))
+    assert runs_live.busy_words(own=True)
+    monkeypatch.setattr(runs_live, "_load", lambda: (6.0, 10))
+    assert runs_live.busy_words(own=True) is None
 
 
 def test_the_line_of_a_ticket_an_add_on_held_starts_once_it_says_go(proj, new_ticket, starts):

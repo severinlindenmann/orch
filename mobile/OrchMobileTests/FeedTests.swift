@@ -310,8 +310,14 @@ final class FeedTests: XCTestCase {
         XCTAssertEqual(card.options.filter(\.recommended).map(\.label), ["accept"], "Accept is the one main button")
         let msg = V2Build.answer(card, option: card.options[1], phone: "ph_iphone0001", clientId: "0b7c1f6e-1d2a-4c3b-9a8e-111111111112")
         XCTAssertEqual(msg["answer"]?["label"]?.string, "changes", "the workspace still gets its wire word")
+        // ORCH-5666: Ask for changes goes with the person's words, beside the choice
+        XCTAssertEqual(card.changesOption?.id, "changes")
+        let words = V2Build.answer(card, option: .own("Use the new price."), phone: "ph_iphone0001", clientId: "c1")
+        XCTAssertEqual(words["answer"], .object(["option": .string("changes"), "label": .string("changes"),
+                                                 "text": .string("Use the new price."), "client_id": .string("c1")]))
         let plain = RequestCard(message: V2Message(MockV2.request())!)
         XCTAssertEqual(plain.options.map(\.text), ["Start work", "Wait"])
+        XCTAssertNil(plain.changesOption)
     }
 
     func testSignedBodySaysExactlyTheMessage() throws {

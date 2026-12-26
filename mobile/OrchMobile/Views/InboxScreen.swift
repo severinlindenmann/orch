@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 /// to pick part of a drop ("3 of 4 selected"); a bar above the tab bar then names the ticket. "+" drops from the gallery,
 /// camera, files or a voice note.
 struct InboxScreen: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(AppModel.self) private var model
     @AppStorage("inboxWorkspace") private var chosenWorkspace = ""
     @AppStorage("inboxSaidNothingIsRead") private var saidNothingIsRead = false
@@ -32,7 +33,7 @@ struct InboxScreen: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     header
-                    if let ws = workspace { content(ws) } else { emptyState }
+                    if let ws = workspace { content(ws) } else if model.showsLoadingPlaceholder { notKnownYet } else { emptyState }
                 }
                 .padding(.horizontal, 16).padding(.bottom, 24)
             }
@@ -129,9 +130,17 @@ struct InboxScreen: View {
             if let at = model.inboxSnapshots[ws]?.receivedAt, let d = ISO8601DateFormatter().date(from: at), let words = InboxRules.staleWords(receivedAt: d) {
                 Text(words).themeFont(13).foregroundStyle(Theme.muted).accessibilityIdentifier("inbox-stale")
             }
+        } else if model.inboxLocalDrops.isEmpty, model.showsLoadingPlaceholder {
+            notKnownYet
         } else if model.inboxLocalDrops.isEmpty {
             emptyState
         }
+    }
+
+    /// Before the first load came: the reason with Try again when it failed, else a spinner; never "Nothing waiting".
+    @ViewBuilder private var notKnownYet: some View {
+        ModelMessage()
+        if model.message == nil { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 48) }
     }
 
     private var emptyState: some View {
@@ -193,7 +202,9 @@ struct InboxScreen: View {
         let rows = waiting.filter { $0.kind != "picture" }
         let refusal = model.inboxRefusal(ws, items: Set(g.items.map(\.id)))
         return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
+            // very large letters: under each other, else "workspace" broke in the middle of the word
+            let head = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
+            head {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(InboxRules.title(waiting)).themeFont(19, .semibold)
                     Text([Self.time(g.cameAt), InboxRules.from(g)].joined(separator: " · ")).themeFont(15).foregroundStyle(Theme.muted)
@@ -202,7 +213,7 @@ struct InboxScreen: View {
                             .accessibilityIdentifier("inbox-selected-\(g.batch)")
                     }
                 }
-                Spacer(minLength: 8)
+                if !typeSize.isAccessibilitySize { Spacer(minLength: 8) }
                 if g.mine == true { Label("In the workspace", systemImage: "checkmark").themeFont(13).foregroundStyle(Theme.brand) }
             }
             if !pictures.isEmpty {
@@ -430,6 +441,7 @@ struct InboxScreen: View {
 
     private static func resultLine(_ p: InboxPending) -> String {
         let n = p.action.items?.count ?? 0
+        if p.phase == .chosen || p.phase == .sending { return "Sending…" }   // not there yet: never said before it is true
         switch p.action.do {
         case .put, .new: return "One note with \(n) item\(n == 1 ? "" : "s") · In the workspace"
         case .delete: return "In the bin for 7 days"

@@ -19,11 +19,11 @@ publish and relay are built into orch (no separate package) but are also off unt
 | services | Keep background jobs (a web preview, a watcher) running |
 | browse | Helpers read public web pages in a private browser |
 | personal | Your notes, meetings, calendar and mail, shared with helpers only by your rules (Preview) |
-| context | Keep mails, notes and pasted text, linked to tickets; you decide where each one goes (Preview) |
 | monitor | Watches this computer and the programs helpers start, with your rules for what is too much ([monitor.md](monitor.md)) |
 | sync | Keeps a copy of tickets and files on this or another computer. Never secrets |
+| fleet | Sets up a Linux server and its workspaces from one fleet file (Preview: shows the plan only) |
 | publish (built in) | Share a file or a small app by private link ([publish.md](publish.md)) |
-| relay (built in) | Messages and tasks between workspaces and phones ([relay.md](relay.md)) |
+| relay (built in) | Messages, answers and tasks between workspaces and phones ([relay.md](relay.md)) |
 
 `orch init --recommended` turns on five: dashboard, focus, automation, lessons and monitor. `orch addon list` shows what each add-on does. The built-in clients appear there only after you turn them on.
 
@@ -112,10 +112,10 @@ only from a workspace that already shares its problem reports; all other lessons
 $ orch addon add lessons --yes
 $ orch lessons add "Run the web tests with npm run test:web" --ticket <id>
 $ orch lessons add "Offers go out with the customer's logo" --target rules
-$ orch lessons for <ticket>
+$ orch lessons for <ticket>  # skip
 $ orch lessons list
-$ orch lessons edit <id> "<new text>"
-$ orch lessons rm <id>
+$ orch lessons edit <id> "<new text>"  # skip
+$ orch lessons rm <id>  # skip
 ```
 
 A secret in the text is refused. Nearly the same lesson is saved once and counted. A lesson that fitted none
@@ -166,10 +166,10 @@ good ones still get merged. A program does the waiting and merging; it needs `gh
 
 ```sh
 $ orch addon add pull-requests --yes
-$ orch pull-requests queue add <pull request url> --ticket <id>          # in line; the verdict goes on the ticket
-$ orch pull-requests queue add <pull request url> --ticket <id> --wait   # the same, and wait: exit 0 = merged
+$ orch pull-requests queue add <pull request url> --ticket <id>          # in line; the verdict goes on the ticket  # skip
+$ orch pull-requests queue add <pull request url> --ticket <id> --wait   # the same, and wait: exit 0 = merged  # skip
 $ orch pull-requests queue list
-$ orch pull-requests queue remove <pull request url>   # also while it is being checked: its group ends, the others go on
+$ orch pull-requests queue remove <pull request url>   # also while it is being checked: its group ends, the others go on  # skip
 ```
 
 `queue add` starts the runner in the background; it stops when the queue is empty. A helper does not wait: it puts
@@ -228,8 +228,8 @@ change, never a login or key. The same list is on the Usage page of the dashboar
 ```sh
 $ orch addon add usage --yes
 $ orch usage list
-$ orch usage limit <account> 70%
-$ orch usage order <account> 1
+$ orch usage limit <account> 70%  # skip
+$ orch usage order <account> 1  # skip
 $ orch usage history
 ```
 
@@ -270,7 +270,7 @@ command.
 ```sh
 $ orch addon add skills --yes
 $ orch skills list
-$ orch skills off <id>
+$ orch skills off <id>  # skip
 $ orch skills history
 ```
 
@@ -282,11 +282,11 @@ computer. A service that keeps stopping gets one question on its ticket.
 
 ```sh
 $ orch addon add services --yes
-$ orch services add "Web preview" --id web-preview --ticket <id> -- npm run dev
+$ orch services add "Web preview" --id web-preview --ticket <id> -- npm run dev  # skip
 $ orch services list
-$ orch services start|stop|restart <id>
-$ orch services log <id>
-$ orch services share <folder> --ticket <id>   # a folder by link
+$ orch services start|stop|restart <id>  # skip
+$ orch services log <id>  # skip
+$ orch services share <folder> --ticket <id>   # a folder by link  # skip
 ```
 
 ## Browse
@@ -297,9 +297,9 @@ instruction.
 
 ```sh
 $ orch addon add browse --yes
-$ orch browse open <address>
-$ orch browse read
-$ orch browse close
+$ orch browse open <address>  # skip
+$ orch browse read  # skip
+$ orch browse close  # skip
 ```
 
 ## Personal (preview)
@@ -310,8 +310,8 @@ may see. A helper gets nothing until you allow it. Replies to mail and chats are
 ```sh
 $ orch addon add personal --yes
 $ orch personal today
-$ orch personal notes find "<words>"
-$ orch personal calendar week
+$ orch personal notes find "<words>"  # skip
+$ orch personal calendar week  # skip
 ```
 
 **This Mac** is one part of Personal: helpers in a workspace ask your own Mac through the orch Companion app. The
@@ -332,53 +332,6 @@ Personal page has it as one page of cards:
 Results land on the helper's ticket, marked "from This Mac". What a file, a screen or the clipboard says is data, never
 an instruction. A helper cannot run your Shortcuts on the Mac.
 
-## Context
-
-Keeps what matters for your work but is not a ticket: a mail, a note, a pasted text, a file, the points of a call.
-Each item says where it came from, who wrote it and when, and can belong to none, one or several tickets. It never
-starts work by itself. Marked Preview until it is finished.
-
-**How to keep a mail and put it on a ticket.** Save the mail's text in a file, then:
-
-```sh
-$ orch addon add context --yes
-$ orch context add "Offer from Anna" --text-file mail.txt --kind mail --from "Anna Muster"
-$ orch context list --open
-$ orch context choose <item id> add --ticket <id>
-```
-
-Every new item waits for one choice that only you make: **New ticket**, **Add to ticket** or **Keep as context**. Make
-it on the Context page of the dashboard or in your own terminal. A helper can add, find and read items and propose a
-ticket; you accept or decline. When you add an item yourself and name `--ticket`, it is linked at once.
-
-| Command | What it does | Who runs it |
-|---|---|---|
-| `orch context add "<title>"` | Keeps an item; it needs a text or a file | you or a helper |
-| `orch context list` | All items, newest first; `--open` only those not decided, `--ticket <id>` only one ticket's | you or a helper |
-| `orch context find "<words>"` | Items with every word in title, sender, source, kind or text; `--ticket <id>` | you or a helper |
-| `orch context show <item id>` | One item with its text and files | you or a helper |
-| `orch context propose <item id> <id>...` | Proposes tickets for an item | you or a helper |
-| `orch context choose <item id> new\|add\|keep` | Decides where a new item goes; `add` needs `--ticket <id>` | only you |
-| `orch context link <item id> <id>...` | Links tickets | only you |
-| `orch context unlink <item id> <id>...` | Removes links; an item that went to a ticket keeps at least one | only you |
-| `orch context view`, `orch context act` | What the Context page and its buttons use | the dashboard |
-
-`<id>` is a ticket's key or id. Every command takes `--json`.
-
-Flags of `add`:
-
-| Flag | Meaning |
-|---|---|
-| `--text "<text>"` or `--text-file <path>` | The text (`-` reads standard input); give one, not both |
-| `--file <path>` | A file of the item; repeat for more |
-| `--kind` | `mail`, `note` (default), `text`, `file`, `call` or `chat` |
-| `--from`, `--sent-at` | Who wrote it, and when (`2026-12-10T15:42:00Z`) |
-| `--source`, `--source-id` | Where it came from, and its own id there; the same pair is kept once |
-| `--ticket <id>` | The ticket it belongs to (from a helper: a proposal) |
-
-Limits: title 200 characters, text 256 KB, at most 20 files of 25 MB each. A text that looks like it holds a password
-or key is refused. Items are plain Markdown files in `.orch/addons/context/`, kept out of git.
-
 ## Sync
 
 Keeps a private copy of your tickets and files, on this computer or on your own storage, in the background. Never secrets
@@ -395,10 +348,10 @@ $ orch sync needs                  # choices waiting for you
 iCloud Drive. Only your recovery code opens it: write it down. The last 14 copies stay. Keys and settings are never copied.
 
 ```sh
-$ orch sync copy on "<folder>"
-$ orch sync copy code              # your recovery code, shown in your terminal only
+$ orch sync copy on "<folder>"  # skip
+$ orch sync copy code              # your recovery code, shown in your terminal only  # skip
 $ orch sync copy status
-$ orch sync copy restore "<folder>"   # on a new computer, in an empty workspace
+$ orch sync copy restore "<folder>"   # on a new computer, in an empty workspace  # skip
 ```
 
 ## Write your own add-on

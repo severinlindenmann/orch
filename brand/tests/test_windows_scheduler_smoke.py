@@ -114,7 +114,7 @@ def test_the_helper_start_waits_longer_than_orch_waits_for_the_copies_lock():
     limit = int(re.search(r"^RUN_START_TIMEOUT = (\d+)$", cli, re.M).group(1))
     lock_wait = float(re.search(r"^LOCK_WAIT = ([\d.]+)", core, re.M).group(1))
     assert limit >= lock_wait + 30
-    assert cli.count("timeout=RUN_START_TIMEOUT") == 1 and cli.count("timeout=120") == 1
+    assert cli.count("timeout=RUN_START_TIMEOUT") == 1 and cli.count("timeout: int = 120") == 1
 
 
 @pytest.mark.skipif(not POWERSHELL, reason="PowerShell is needed (available on Windows CI)")

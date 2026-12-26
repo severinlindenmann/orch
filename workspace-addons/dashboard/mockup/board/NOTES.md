@@ -131,6 +131,7 @@ Save ticket (then "Save without starting") shows "Saving…" on the button at on
 - 22 Dec (ORCH-4959): the menu is a kit `menu-layer`, so on a phone it stays inside the screen.
 - `queue.html` (ORCH-4959): a ticket others wait for that is not in line shows by its title, once, with all that wait for it under it.
 - `queue.html` (ORCH-4982, owner picked A on ORCH-4962, 22 Dec): every open ticket has one place. The sentence counts them all; Built, waits for the merge is folded; Next in line shows 8 rows and At a set time 3, then Show N more; one Waiting card has a line and a number per reason, and a chain that cannot start stands open with its reason and Move to To do.
+- `list.html` (ORCH-4985, owner picked A on ORCH-4961, 22 Dec): what is built, not started and waiting. The view chips follow the work and carry the number of tickets a click shows; Built, waits for the merge is folded (its number is the Queue tab's); Pull request needs work stands apart; To do holds only what is not started; Waiting is one folded line per reason, and a wait that cannot end stands open and says so in the warning colour. This week and Blocked are no chips any more: Home's link to the blocked tickets still opens them.
 
 
 ## Manager view (ORCH-189, owner approved 17 Nov)
@@ -257,5 +258,10 @@ so the CLI, the page and the phone say the same thing.
   first, "ORCH-12 · title · status"), When it (is in Review / is Done), Remove, one line what happens; Save ticket
   becomes Save and wait ("Nothing starts now. When it starts it may cost money.") and Start now steps aside. The other
   ticket already in Review: the line warns and Save reads Save and start. Looks: kit `.start-when`.
+
+## ORCH-4802
+- Triage menu: says a start uses paid helper time; with a signed-out helper it says why and Start triage is off (uxcore-17).
+- List: Due and Time · cost show only when some loaded ticket has one (`list.html?columns=plain`, uxcore-19).
+- Phone list: no second heading line, Triage beside the title, search plus one Filter menu (view, Person, Part of, Show), the view chips on one scrolling row (uxcore-10).
 - 24 Dec 2026 (ORCH-5705): a ticket with two waits names both in the list; on a phone the line wraps (kit short row
   `factWrap`) and is never cut.

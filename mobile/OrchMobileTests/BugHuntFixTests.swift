@@ -169,7 +169,7 @@ final class BugHuntFixTests: XCTestCase {
         }
         XCTAssertEqual(ticket(title: "", viewTitle: "", key: "PIL-12").displayTitle, "PIL-12")
         XCTAssertEqual(ticket(title: "Fish", viewTitle: " \n", key: "PIL-12").displayTitle, "Fish")
-        XCTAssertEqual(ticket(title: " ", viewTitle: nil, key: nil).displayTitle, "Topic")
+        XCTAssertEqual(ticket(title: " ", viewTitle: nil, key: nil).displayTitle, "Ticket")
         XCTAssertEqual(ticket(title: "Fish", viewTitle: "Fish soup", key: "PIL-12").displayTitle, "Fish soup")
     }
 }

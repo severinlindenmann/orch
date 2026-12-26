@@ -28,6 +28,8 @@ import time
 import urllib.request
 from pathlib import Path
 
+from . import paths
+
 # Keychain-safe on a Mac, and no password window on a Linux desktop (scripts/check_headless_launch.py).
 FLAGS = (
     "--use-mock-keychain",
@@ -41,6 +43,11 @@ FLAGS = (
     "--window-size=1280,800",
 )
 SCREEN = "1280x800x24"
+# Pages that reach into this computer or change the browser (ORCH-4536 c6). They are off for a person at the live view
+# too, by the browser's own settings in its own folder: a policy file needs admin rights and would also change the
+# person's own Chromium. "devtools.availability" stays alone: it locks the helpers out as well.
+BLOCKED = ("file://*", "chrome://*", "view-source:*", "devtools://*")
+STILL_OPEN = ("chrome://newtab", "chrome://new-tab-page", "chrome://new-tab-page-third-party")
 START_SECONDS = 30
 CLOSE_SECONDS = 10
 # What the browser gets of orch's environment: never a key or a token.
@@ -206,6 +213,25 @@ class Browser:
         for name in ("SingletonLock", "SingletonSocket", "SingletonCookie"):
             (self.profile / name).unlink(missing_ok=True)
 
+    def block_pages(self) -> None:
+        """No files, no settings pages, no window that lists this computer's folders. Before every start: the
+        browser writes these files when it closes."""
+        prefs, state = self.profile / "Default" / "Preferences", self.profile / "Local State"
+        for f, area, values in (
+            (prefs, "policy", {"url_blocklist": list(BLOCKED), "url_allowlist": list(STILL_OPEN)}),
+            (state, "select_file_dialogs", {"allowed": False}),
+        ):
+            f.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            try:
+                doc = json.loads(f.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                doc = None  # none yet, or broken: the browser would start afresh with it as well
+            if not isinstance(doc, dict):
+                doc = {}
+            old = doc.get(area)
+            doc[area] = {**(old if isinstance(old, dict) else {}), **values}
+            paths._replace_text(f, json.dumps(doc))
+
     def _start_screen(self) -> None:
         self.display = ""
         if not shutil.which("Xvfb"):
@@ -292,6 +318,7 @@ class Browser:
             p.mkdir(parents=True, exist_ok=True)
             os.chmod(p, 0o700)
         self.clear_leftovers()
+        self.block_pages()
         try:
             self._start_screen()
             for _ in range(3):  # another program may take the port between picking it and the browser's start

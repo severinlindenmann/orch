@@ -22,7 +22,7 @@ const OrchBlocks = (() => {
   const openLogs = new Set();   // ids whose whole log is open: kept when the page refreshes (ORCH-1130)
   const VERB = /^[a-z][a-z-]{0,20}$/;
   const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
-  const ITEM = /^[a-z]{1,2}_[a-z0-9]{6,16}$/;   // the id of one thing an add-on keeps (a ticket t_…, a lesson l_…, a context item cx_…)
+  const ITEM = /^[a-z]{1,2}_[a-z0-9]{6,16}$/;   // the id of one thing an add-on keeps (a ticket t_…, a lesson l_…); one or two letters
 
   function el(tag, cls, text) {
     const e = document.createElement(tag);
@@ -177,13 +177,13 @@ const OrchBlocks = (() => {
     let d;
     if (typeof window !== 'undefined' && window.UI && window.UI.pageEmpty) {
       d = window.UI.pageEmpty({title: e.title, text: e.text}); d.classList.add('blk-empty');
-      const x = e.button && shownLink(e.button.to) ? ['button', 'btn primary sm'] : e.link && shownLink(e.link.to) ? ['link', 'btn ghost sm'] : null;
+      const x = e.button && shownLink(e.button.to) ? ['button', 'btn primary sm'] : e.link && shownLink(e.link.to) ? ['link', 'btn outline sm'] : null;
       if (x) { const a = linked(x[1], e[x[0]].to, [e[x[0]].label]); a.className = x[1]; const step = el('div', 'page-empty-step'); step.append(a); d.append(step); }
       return d;
     }
     if (typeof window !== 'undefined' && window.UI && window.UI.state) { d = window.UI.state({kind: 'empty', title: e.title, text: e.text}); d.classList.add('blk-empty'); }
     else { d = el('div', 'empty blk-empty'); const mark = el('span', 'empty-mark', MARKS[e.mark] || MARKS.arrow); mark.setAttribute('aria-hidden', 'true'); d.append(mark, el('h3', '', e.title)); if (e.text) d.append(el('p', '', e.text)); }
-    for (const [key, cls] of [['button', 'btn primary sm'], ['link', 'btn ghost sm']]) {
+    for (const [key, cls] of [['button', 'btn primary sm'], ['link', 'btn outline sm']]) {
       const x = e[key]; if (!x || !shownLink(x.to)) continue;
       const a = linked(cls, x.to, [x.label + (key === 'link' ? ' \u2192' : '')]);
       a.className = cls; d.append(a);
@@ -213,7 +213,7 @@ const OrchBlocks = (() => {
       if (arr(r.lines).length) arr(r.lines).forEach(l => dd.append(el('p', 'acc-line', l)));
       else dd.append(String(r.value ?? ''));  // Copy only exists for the value that is shown
       if (r.copy && r.value && !arr(r.lines).length) {
-        const c = el('button', 'btn ghost xs', 'Copy'); c.type = 'button'; c.dataset.copy = String(r.value);
+        const c = el('button', 'btn ghost xs', 'Copy'); c.type = 'button'; c.dataset.copyText = String(r.value);
         c.setAttribute('aria-label', 'Copy ' + r.label); dd.append(' ', c);
       }
       d.append(dt, dd); dl.append(d);
@@ -437,7 +437,11 @@ const OrchBlocks = (() => {
     s.dataset.splitParam = param;
     const groups = arr(b.groups).map(g => ({...g, items: arr(g.items).filter(it => it && SPLIT_ID.test(String(it.id)) && it.state && typeof it.title === 'string')})).filter(g => g.items.length);
     const all = groups.flatMap(g => g.items);
-    if (!all.length) { const c = el('div', 'card'); c.append(b.empty ? emptyState(b.empty) : el('p', 'blk-none', 'Nothing here.')); s.append(c); return s; }
+    if (!all.length) {   // the empty state is its own card (D4): never a second one around it
+      if (b.empty) s.append(emptyState(b.empty));
+      else { const c = el('div', 'card'); c.append(el('p', 'blk-none', 'Nothing here.')); s.append(c); }
+      return s;
+    }
     const asked = all.filter(it => it.question && arr(it.question.buttons).length);
     asked.forEach(it => s.append(splitQuestion(it)));
     const want = splitChosen(param), picked = all.some(it => it.id === want) ? want : null, shown = picked || all[0].id;
@@ -595,12 +599,43 @@ const OrchBlocks = (() => {
     s.append(icon(ic), long && k === 'no' ? word + ' (your admin decides)' : word);
     return s;
   }
-  function wscRights(title, set) {
+  // ORCH-4462: on "<name> may" the person gives or takes back the Always for one right. The server takes these two
+  // only with the signed-in person's grant; the block's ids are checked here and again there.
+  const WSC_ACTION = {tasks: 'make_ticket', work: 'start_ticket'};
+  async function wscAlways(btn, w, k, ids) {
+    btn.disabled = true;
+    let ok = true, why = '';
+    try {
+      const calls = ids.length ? ids.map(g => ['contact.take_back', {grant: g}]) : [['contact.give_always', {peer: w.id, action: WSC_ACTION[k]}]];
+      for (const [op, args] of calls) {
+        const r = await window.orchAct(op, args);
+        if (r?.ok) continue;
+        ok = false;
+        try { why = String(JSON.parse(r?.text || '{}').error || ''); } catch { why = ''; }  // the server's own reason
+      }
+    } catch { ok = false; }
+    if (!ok) { btn.disabled = false; window.orch.toast(why && why.length <= 160 ? why : 'Could not change it. Try again.', 'error'); return; }
+    window.orch.toast(ids.length ? w.name + ' asks you again.' : w.name + ' no longer asks you for this.', 'ok');
+  }
+  function wscAlwaysButton(w, k, label) {
+    if (typeof window.ORCH_SNAPSHOT !== 'undefined') return null;   // a read-only copy changes nothing
+    const ids = arr((w.always || {})[k]).filter(g => /^g_[a-z0-9]{16}$/.test(String(g)));
+    const state = (w.they || {})[k];
+    if (!ids.length && state !== 'ask' && state !== 'yes') return null;
+    const btn = el('button', 'btn outline sm', ids.length ? 'Take back' : 'Always allow'); btn.type = 'button';
+    btn.setAttribute('aria-label', (ids.length ? 'Take back: ' : 'Always allow: ') + label + ' by ' + w.name);
+    on(btn, 'click', () => wscAlways(btn, w, k, ids));
+    return btn;
+  }
+  function wscRights(title, set, w) {
     const box = el('div', 'wsc-rights'), ul = el('ul');
     box.append(el('h4', 'eyebrow', title));
     for (const [k, label, ic] of WSC_RIGHTS) {
       const li = el('li', 'wsc-right'), l = el('span', 'wsc-right-l');
-      l.append(icon(ic), label); li.append(l, wscState((set || {})[k])); ul.append(li);
+      l.append(icon(ic), label); li.append(l, wscState((set || {})[k]));
+      const act = w && wscAlwaysButton(w, k, label);
+      if (act) li.append(act);
+      ul.append(li);
     }
     box.append(ul);
     if (WSC_RIGHTS.every(([k]) => (set || {})[k] === 'no')) box.append(el('p', 'meta wsc-admin', 'Your admin decides.'));
@@ -664,7 +699,7 @@ const OrchBlocks = (() => {
         if (!(w.messages === 'none' && w.files && w.files !== 'none')) both.append(icon('send'));
         if (w.files !== 'none') both.append(icon('file'));
         both.append(el('span', '', wscMsg(w)));
-        const two = el('div', 'wsc-rights2'); two.append(wscRights('You may', w.you), wscRights(w.name + ' may', w.they));
+        const two = el('div', 'wsc-rights2'); two.append(wscRights('You may', w.you), wscRights(w.name + ' may', w.they, w));
         body.append(tg, both, two);
         if (w.last) { const p = el('p', 'meta wsc-last'); p.append(shownLink2(w.link) ? linked('', w.link, ['Last message ' + w.last]) : 'Last message ' + w.last); body.append(p); }
         const foot = el('footer', 'wsc-card-f');
@@ -857,11 +892,12 @@ const OrchBlocks = (() => {
       return d;
     },
     list(b) {
-      const s = el('section', 'blk' + (b.compact ? ' blk-compact' : '') + (b.above ? ' blk-above' : '')), head = blkHead(b), ul = el('ul', 'blk-list');
+      const bare = !arr(b.items).length && b.empty;   // the empty state is the card: the title sits above it, no box in a box
+      const s = el('section', 'blk' + (b.compact ? ' blk-compact' : '') + (b.above || bare ? ' blk-above' : '')), head = blkHead(b), ul = el('ul', 'blk-list');
       if (head) s.append(head);
+      if (bare) { s.append(emptyState(b.empty)); return s; }
       const host = b.above ? el('div', 'blk-card card') : s;
       if (b.above) s.append(host);
-      if (!arr(b.items).length && b.empty) { host.append(emptyState(b.empty)); return s; }
       if (!arr(b.items).length) ul.append(el('li', 'blk-none', 'Nothing here.'));
       if (b.compact && arr(b.items).length && roomNarrow()) {
         const box = el('div', 'blk-short cal-list'); box.setAttribute('role', 'list');   // kit .cal-list: no line above the first short row
@@ -1364,6 +1400,7 @@ const OrchBlocks = (() => {
   // One list of a `menu`/`fold` list's joined pages.
   function menuList(b, items, isFound) {
     const s = el('section', 'blk blk-compact blk-menu card'), title = String(b.title || '');
+    s.dataset.key = 'mlist:' + title;   // its fold and sort handlers are for this list, also when a list above it goes (ORCH-5074)
     const head = el('div', 'blk-head');
     const h = el('h2', 'blk-title', b.title); head.append(h);
     head.append(el('span', 'blk-count meta', String(Number.isInteger(b.count) && !isFound ? b.count : items.length)));

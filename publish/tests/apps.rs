@@ -71,6 +71,20 @@ async fn apps_static_private_token_flow() {
         nav.headers["location"].to_str().unwrap(),
         format!("{cap_base}?x=1")
     );
+    // a `token` parameter that is not the view link is the app's own: the cookie still counts (ORCH-5616)
+    let nav = call(
+        &t.public,
+        "GET",
+        "/a/site/?token=abc",
+        &[("cookie", &c)],
+        vec![],
+    )
+    .await;
+    assert_eq!(nav.status, 302);
+    assert_eq!(
+        nav.headers["location"].to_str().unwrap(),
+        format!("{cap_base}?token=abc")
+    );
     // the capability path serves without any cookie
     let ok = call(&t.public, "GET", &cap_base, &[], vec![]).await;
     assert_eq!(ok.status, 200);

@@ -986,7 +986,8 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
-    "The rounds come from the Automation add-on; without it, orch only does what you start."
+    "The rounds come from the Automation add-on; without it, orch only does what you start.",
+    "With the watchdog on, a failure (a server down, checks red twice) opens one ticket and a helper starts on it."
    ],
    "related": [
     "line",
@@ -2138,57 +2139,71 @@ window.DOCS_SAMPLE = {
    "background": false
   },
   {
-   "id": "context",
-   "icon": "box",
-   "title": "Context",
-   "one": "Mails, notes and pasted text the workspace keeps, linked to tickets.",
+   "id": "browse-shared",
+   "icon": "eye",
+   "title": "Shared browser: watch or control",
+   "one": "On Linux a workspace can keep one browser that stays signed in; you watch it in the dashboard, or take control.",
    "steps": [
     {
      "who": "helper",
-     "text": "Keeps a mail, note or text as a context item",
-     "detail": "Keys are refused, the same mail is kept once."
-    },
-    {
-     "who": "helper",
-     "text": "Proposes the ticket it belongs to"
-    },
-    {
-     "who": "you",
-     "text": "You decide: New ticket, Add to ticket or Keep as context"
+     "text": "A helper opens a page in the workspace's one browser",
+     "detail": "All tickets share this browser and every sign-in in it. It runs on a screen of its own that nothing outside this computer can reach."
     },
     {
      "who": "orch",
-     "text": "The ticket gets one line; its helper reads the item",
+     "text": "Shows it live on that ticket and on the Browser page",
+     "detail": "The picture comes through the dashboard and its sign-in. It opens to watch: orch drops every key and click of a watcher. Only the owner sees it, and the view ends when they sign out."
+    },
+    {
+     "who": "you",
+     "text": "You press Control",
+     "detail": "For example to sign in to a site. One page controls at a time; Control here moves it from another page of yours."
+    },
+    {
+     "who": "orch",
+     "text": "Lets the helper's step finish, then keeps helpers out",
+     "detail": "A step under way gets up to 10 seconds. You get the page in a window of your own; the helpers' pages stay as they are."
+    },
+    {
+     "who": "you",
+     "text": "You use the browser, then press Give back",
+     "detail": "What you type goes to the site, not to orch. When your page closes or the connection drops, helpers go on waiting until you give back or stop the browser."
+    },
+    {
+     "who": "orch",
+     "text": "Closes your pages, lets helpers in and notes it on the ticket",
+     "detail": "Your sign-in stays, and helpers can use it. The ticket says who controlled the browser from when to when, never what was typed.",
      "end": true
     }
    ],
    "good": [
-    "Items stay in this workspace as Markdown files. Their text is data for helpers, never an order."
+    "On a Mac the browser is a window on that computer; watch and control in the dashboard work on Linux.",
+    "Files of the computer and the browser's settings pages do not open in it, for you or a helper.",
+    "No AI call in any of this: a program decides who has the browser."
    ],
-   "related": [],
+   "related": [
+    "browse",
+    "safety"
+   ],
    "tech": {
     "cmds": [
      [
-      "orch context add \"<title>\" --text-file <file>",
-      "keep a text as an item"
+      "orch browse real status",
+      "whether the shared browser runs and can be shown"
      ],
      [
-      "orch context find \"<words>\"",
-      "find items by words"
-     ],
-     [
-      "orch context show <id>",
-      "read one item"
-     ],
-     [
-      "orch context propose <id> <ticket>",
-      "propose a ticket; a person decides"
+      "orch browse real stop",
+      "close it; every sign-in stays"
      ]
     ],
     "files": [
      [
-      ".orch/addons/context/",
-      "one Markdown file per item"
+      "<orch home>/browse/<workspace>/profile/",
+      "every sign-in of the shared browser, as sensitive as a password"
+     ],
+     [
+      "<orch home>/browse/<workspace>/state.json",
+      "open or closed, the tickets in it, who has control"
      ]
     ],
     "live": [
@@ -2196,7 +2211,7 @@ window.DOCS_SAMPLE = {
     ]
    },
    "group": "addon",
-   "addon": "context",
+   "addon": "browse",
    "on": true,
    "running": false,
    "background": false
@@ -2407,6 +2422,115 @@ window.DOCS_SAMPLE = {
    "on": true,
    "running": true,
    "background": true
+  },
+  {
+   "id": "fleet",
+   "icon": "cloud",
+   "title": "Fleet",
+   "one": "A whole orch installation on a Linux server from one fleet file: relay, publish, customer workspaces and their dashboards.",
+   "steps": [
+    {
+     "who": "you",
+     "text": "You give a new server the fleet file",
+     "detail": "One server per file, on its first boot (the add-on's cloud-init template). Secrets are never in it, only the names of the items in your store."
+    },
+    {
+     "who": "orch",
+     "text": "Sets up the server",
+     "detail": "orch at the file's commit, then relay, publish, Kiri and the web server; each release checked by checksum against two sources. Server keys go to your store."
+    },
+    {
+     "who": "orch",
+     "text": "Turns the firewall on",
+     "detail": "A timer puts the old firewall back after 10 minutes, unless the private network answered after the change or the change is confirmed."
+    },
+    {
+     "who": "orch",
+     "text": "Sets up workspaces",
+     "detail": "Users, add-ons, model keys and budgets, relay, publish, dashboards. A second run changes only what differs; a rebuild gives each workspace a new token."
+    },
+    {
+     "who": "orch",
+     "text": "Checks from outside",
+     "decision": true,
+     "detail": "Messages, a file, an app, the dashboards and a model call per workspace. Its test items carry the run id and are removed.",
+     "branch": [
+      {
+       "if": "All pass",
+       "then": "Firewall confirmed, report written"
+      },
+      {
+       "if": "One fails",
+       "then": "Fix it and check again",
+       "stop": true
+      }
+     ]
+    },
+    {
+     "who": "orch",
+     "text": "Checks again daily",
+     "end": true,
+     "detail": "The server checks (isolation, admin, other users) run every day and before publish starts."
+    }
+   ],
+   "good": [
+    "Linux servers with systemd only. orch fleet runs as root; each workspace's steps run as its own user.",
+    "Apps run in Kiri, never Docker.",
+    "The store is a folder on the server (it warns on every run) or your own vault through a small recipe.",
+    "Given a ticket, the check puts its report there and records each check.",
+    "A rebuilt server gets its server keys back from the store, not the relay's messages: move those as relay/deploy/MOVE.md says."
+   ],
+   "related": [],
+   "tech": {
+    "cmds": [
+     [
+      "cloud-init status --wait",
+      "on the new server: waits for the first boot to end"
+     ],
+     [
+      "orch fleet apply <file> --plan",
+      "what a run would change, nothing done"
+     ],
+     [
+      "orch fleet server setup <file>",
+      "relay, publish, Kiri, web server and firewall"
+     ],
+     [
+      "orch fleet apply <file>",
+      "workspaces, users and dashboards"
+     ],
+     [
+      "orch fleet check <file> --server <host> --ticket <id>",
+      "the whole installation, from outside"
+     ],
+     [
+      "orch fleet server confirm",
+      "keep the new firewall by hand"
+     ]
+    ],
+    "files": [
+     [
+      "/etc/orch-fleet/fleet.yaml",
+      "the file on the server"
+     ],
+     [
+      "/var/lib/orch-fleet",
+      "run journal, firewall record and check reports"
+     ],
+     [
+      "/var/lib/orch-fleet/result.json",
+      "how the last run ended: the failed step and the line to run again"
+     ]
+    ],
+    "live": [
+     "self"
+    ]
+   },
+   "group": "addon",
+   "addon": "fleet",
+   "on": true,
+   "running": false,
+   "background": false
   },
   {
    "id": "focus",
@@ -2663,7 +2787,8 @@ window.DOCS_SAMPLE = {
     "A helper's rule for its own run acts at once and is written on its ticket; a wider rule only tries until you turn it on.",
     "Only programs helpers started are ever stopped, unless you allow one rule wider.",
     "orch pause stops every stop and clean.",
-    "Other computers you add (SSH or a Windows VM) are only read; rules there only warn."
+    "Other computers you add (SSH or a Windows VM) are only read; rules there only warn.",
+    "One that gives no answer for 3 minutes has its own line on Home, and Health says how many answer."
    ],
    "related": [
     "helper-run"
@@ -2829,7 +2954,9 @@ window.DOCS_SAMPLE = {
    "good": [
     "Changes to the checks themselves, and merges you press on a card, run alone.",
     "A pull request that fell behind is checked once on top of develop; nobody updates it by hand.",
-    "One built on another that has an open security finding waits until that one is fixed."
+    "One built on another that has an open security finding waits until that one is fixed.",
+    "Home shows a Health card: the checks of the branch and the merge queue, and each connected server that is turned on.",
+    "The daily summary, when you turn it on, puts one card a day on Review after 07:00: merges, open tickets and health."
    ],
    "related": [
     "review"

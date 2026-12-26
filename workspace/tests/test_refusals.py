@@ -232,6 +232,16 @@ def test_a_value_a_module_holds_and_a_bare_word_are_not_the_programs_text(monkey
     assert refusals.template(e.value) == "… is at most … characters; this one has …. Shorten it."
 
 
+def test_the_words_of_a_module_imported_inside_the_function_are_counted(proj, run, tid, helper, home):
+    # the evidence check's text comes from proofcheck, which tickets imports only where used (ORCH-6082)
+    run("ticket", "edit", tid, "--done-when", "The owner's invoices open again")
+    assert run("check", "done", tid, "c1", "--note", "did it")[0] == 0
+    assert run("ticket", "status", tid, "done", "--summary", "Fixed.")[0] == 2
+    text = _rows()[-1]["text"]
+    assert text.startswith("Not done yet: the evidence check ("), text
+    assert "invoices" not in text
+
+
 def test_a_file_that_cannot_turn_over_is_written_on(proj, run, tid, helper, home, monkeypatch):
     monkeypatch.setattr(refusals, "ROTATE_BYTES", 10)
 
@@ -299,25 +309,78 @@ def test_the_same_refusal_twice_on_one_ticket_is_known_without_its_name(proj, ru
     assert refusals.here(proj, 7) == 2 and refusals.here(proj / "elsewhere", 7) == 0
 
 
-def test_a_repeated_refusal_is_due_once_and_again_when_it_doubled(proj):
-    _lines(*[("Often.", f"t{i % 3}") for i in range(5)], *[("One ticket only.", "t1")] * 9, ("Rare.", "t1"))
-    _lines(*[(None, f"t{i}") for i in range(9)])  # an add-on's own refusal has no words to report
-    assert [(r["text"], r["times"], r["tickets"]) for r in refusals.due()] == [("Often.", 5, 3)]
+SECRET = (  # what the log held on 24 and 25 Dec: one refusal, a report and a ticket for each wording
+    "The text has … on line … at column …, after the name …. Remove it and try again.",
+    "The text has … on line … at column …. Remove it and try again.",
+    "The … has … in … at column …, after the name …, so nothing was …. Remove it and try again.",
+    "The evidence file '…' has … on line … at column …, after the name … (and … more), so nothing was …. "
+    "Remove it and try again.",
+    "The … has … in … (its …), so nothing was …. Remove it and send again.",
+)
+
+
+def test_every_wording_of_the_secret_check_is_one_refusal(proj):
+    # each ticket met it twice, in two wordings (once per ticket is no report, ORCH-6067)
+    _lines(*[(SECRET[0], f"t{i}") for i in range(3)], *[(SECRET[1 + i % 2], f"t{i}") for i in range(3)])
+    assert [(r["times"], r["tickets"]) for r in refusals.due()] == [(6, 3)]
+    _lines(*[(SECRET[3], f"t{i}") for i in range(3)], (SECRET[4], "t1"))
+    assert refusals.due() == []  # 10 in all: told at 6, so not before 12
+    assert refusals.summary()["different"] == 1
+
+
+def test_a_refusal_told_in_an_older_wording_is_not_told_again(proj):
+    _lines(*[(SECRET[1], f"t{i % 3}") for i in range(6)])
+    path = addons.home() / refusals.TOLD
+    path.write_text(json.dumps({SECRET[0]: 4, SECRET[1]: 5}), encoding="utf-8")
     assert refusals.due() == []
-    _lines(*[("Often.", "t1")] * 4)
+
+
+def test_the_advice_to_keep_a_key_is_the_same_refusal():
+    # the log cuts a long refusal, so the advice may end anywhere
+    text = SECRET[2] + " To give a helper a password or token, keep it as a key: save the ticket with…"
+    assert refusals.same(text) == refusals.SECRET_CHECK
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Ticket … has no copy folder yet: it is made when its helper starts. Start the helper again.",
+        "… is a link; orch will not use it. Remove it and try again.",
+        "The summary has … characters. Make it shorter.",
+    ],
+)
+def test_other_refusals_keep_their_own_words(text):
+    assert refusals.same(text) == text
+
+
+def test_a_repeated_refusal_is_due_once_and_again_when_it_doubled(proj):
+    _lines(*[("Often.", f"t{i % 3}") for i in range(6)], *[("One ticket only.", "t1")] * 9, ("Rare.", "t1"))
+    _lines(*[(None, f"t{i}") for i in range(9)])  # an add-on's own refusal has no words to report
+    assert [(r["text"], r["times"], r["tickets"]) for r in refusals.due()] == [("Often.", 6, 3)]
+    assert refusals.due() == []
+    _lines(*[("Often.", "t1")] * 5)
     assert refusals.due() == []
     _lines(("Often.", "t1"))
     again = refusals.due()
-    assert [r["times"] for r in again] == [10]
-    refusals.untold(again)  # as before: told at 5, so 10 is due again
-    assert json.loads((addons.home() / refusals.TOLD).read_text(encoding="utf-8")) == {"Often.": 5}
-    assert [r["times"] for r in refusals.due()] == [10]
+    assert [r["times"] for r in again] == [12]
+    refusals.untold(again)  # as before: told at 6, so 12 is due again
+    assert json.loads((addons.home() / refusals.TOLD).read_text(encoding="utf-8")) == {"Often.": 6}
+    assert [r["times"] for r in refusals.due()] == [12]
+
+
+def test_single_refusals_on_many_tickets_are_no_report(proj):
+    # ORCH-6067: 16 lines without a ticket and one each on 5 tickets were reported as "again and again"
+    _lines(*[("Guard.", f"t{i}") for i in range(5)], *[("Guard.", None)] * 16)
+    _lines(("Guard.", "t0"), ("Guard.", "t1"))
+    assert refusals.due() == []
+    _lines(("Guard.", "t2"))
+    assert [(r["text"], r["times"], r["tickets"]) for r in refusals.due()] == [("Guard.", 24, 5)]
 
 
 def test_a_loop_outside_helpers_is_not_counted_as_theirs(proj):
-    _lines(*[("Often.", f"t{i}") for i in range(3)], *[("Often.", None)] * 40)
+    _lines(*[("Often.", f"t{i % 3}") for i in range(6)], *[("Often.", None)] * 40)
     (row,) = refusals.due()
-    assert (row["times"], row["by_helpers"], row["tickets"]) == (43, 3, 3)
+    assert (row["times"], row["by_helpers"], row["tickets"]) == (46, 6, 3)
 
 
 def test_a_ticket_that_is_not_found_is_in_the_debug_log(proj, run, tid):
