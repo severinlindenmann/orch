@@ -982,9 +982,8 @@ class World:
 
     # ---- ORCH-1591: what a new head changed since its reviewed head (secdelta.py), in the keeper's clone
     def _secgit(self, *args) -> tuple[int, str]:
-        r = self._run(
-            ["env", "GIT_NO_REPLACE_OBJECTS=1", "git", "-C", str(self.cfg.clone), *args], timeout=120
-        )
+        # git's own option for GIT_NO_REPLACE_OBJECTS=1; through `env` Windows lost the braces of ^{commit}
+        r = self._run(["git", "--no-replace-objects", "-C", str(self.cfg.clone), *args], timeout=120)
         return r.returncode, r.stdout
 
     def _dev_tips(self) -> set[str] | None:
