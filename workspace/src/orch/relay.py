@@ -3814,9 +3814,10 @@ def _apply_discard(root: Path, msg: dict, asked: dict) -> tuple[str, str | None]
     by, via = _phone_by(phone, frm), "phone"
     tid = str(asked["ticket"])
     try:
-        q = next((x for x in tickets.load(root, tid)["questions"] if x.get("id") == qid), None)
+        t = tickets.load(root, tid)
+        q = next((x for x in t["questions"] if x.get("id") == qid), None)
         if q is None:
-            raise Refused(f"Ticket {tid} has no question {qid}.")
+            raise Refused(f"Ticket {tickets.called(t)} has no question {qid}.")
         digest = asked.get("question_digest")
         reply_to = str(msg.get("reply_to") or "")
         if not isinstance(digest, str) or not digest or tickets.question_digest(q) != digest:

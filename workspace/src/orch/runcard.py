@@ -824,9 +824,10 @@ def _checked(
     """Every check before a run, read fresh under the lock. Returns the card's spec, or Refused."""
     from orch import tickets
 
-    q = next((x for x in tickets.load(root, tid).get("questions") or [] if x.get("id") == qid), None)
+    t = tickets.load(root, tid)
+    q = next((x for x in t.get("questions") or [] if x.get("id") == qid), None)
     if q is None:
-        _refuse(f"Ticket {tid} has no question {qid}.")
+        _refuse(f"Ticket {tickets.called(t)} has no question {qid}.")
     tickets.refuse_if_taken_back(q)
     card = card_of(q)
     if card is None:

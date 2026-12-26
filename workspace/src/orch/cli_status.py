@@ -300,6 +300,8 @@ def _services_cmd(args, root: Path) -> None:
             from orch import cli_config
 
             lines += cli_config.private_lines(root)
+        if not args.json and (bad := addons.consent_problem(root if (root / ".orch").is_dir() else None)):
+            lines.append(f"{bad['text']} {bad['fix']}")  # ORCH-5696
         from orch import updateinfo
 
         if (root / ".orch").is_dir() and not args.json:

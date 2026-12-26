@@ -539,6 +539,18 @@ function lineBanner() {
     h('p', {className:'grow'}, h('strong', {}, lineWords(line))),
     line.limit || /the most (?:it|orch) starts/i.test(clean(line.why)) ? h('a', {className:'btn outline sm', href:'#settings/limits', 'data-key':'start-line-limit'}, 'Allow more helpers') : null);
 }
+// ORCH-5696: the computer's record of which add-ons are on was damaged. Said here, with what went off in this workspace.
+function addonRecordBanner() {
+  const r = snapshot ? null : state.addon_record;
+  if (!r) return null;
+  const off = array(r.off).map(n => addonName(n));
+  const [head, rest] = r.kind === 'closed' ? ['orch cannot open its record of your add-ons, so they show as off.', 'Close the program that uses the file, then look again.']
+    : off.length ? ['The record of your add-ons was damaged.', (off.length === 1 ? 'This one is off now: ' : 'These are off now: ') + off.join(', ') + '.']
+    : ['The record of your add-ons is damaged.', 'All add-ons of this workspace are still on. Turning one on again repairs it.'];
+  return h('div', {className:'banner attn', role:'status', 'data-key':'addon-record'},
+    h('p', {className:'grow'}, h('strong', {}, head), ' ' + rest),
+    h('a', {className:'btn outline sm', href:'#settings/addons', 'data-key':'addon-record-open'}, off.length ? 'Turn on again' : 'Open add-ons'));
+}
 // Home A (ORCH-3902, owner picked A on ORCH-3699, 11 Dec; replaces O-01 D's one Review line): a calm page. The heading
 // says the day and how many things need the person; Blocked now stays first while anything stops work; then Needs you
 // (the core's one list, at most three rows: a plain question answers in one click with 5 s Undo, anything that costs
@@ -731,7 +743,7 @@ function home() {
   const also = [...own.map(ownLineRow), ...logins.soon.map(loginSoonRow), ...other.map(g => noteRow(g.row)), ...changes.map(changeRow),
     ...(notes.length ? [notesLine(notes), ...(notesOpen ? notes.map(noteRow) : [])] : []), queueLine(queued),
     ...(parked.length ? [parkedLine(parked), ...(parkedOpen ? parked.map(parkedRow) : [])] : [])].filter(Boolean);
-  const banner = [typeof brokenFilesBanner === 'function' ? brokenFilesBanner() : null, lineBanner(), typeof reviewPausedLine === 'function' ? reviewPausedLine() : null, typeof browseAskBanner === 'function' ? browseAskBanner() : null, updateCheckCard(), autoUpdateNote()];
+  const banner = [addonRecordBanner(), typeof brokenFilesBanner === 'function' ? brokenFilesBanner() : null, lineBanner(), typeof reviewPausedLine === 'function' ? reviewPausedLine() : null, typeof browseAskBanner === 'function' ? browseAskBanner() : null, updateCheckCard(), autoUpdateNote()];
   const day = now().toLocaleDateString('en-GB', {weekday:'long', day:'numeric', month:'long'});
   const said = day + (needCount ? ' · ' + needCount + (needCount === 1 ? ' thing needs you' : ' things need you') : '');
   // ORCH-3904: the phone keeps the top bar with New ticket, so Home has no second one (it had, ORCH-1698)

@@ -2453,7 +2453,7 @@ def ask(root: Path, tid: str, ws: str, qid: str, by: str = "agent:relay") -> dic
     t = tickets.load(root, tid)
     q = next((x for x in t.get("questions", []) if x["id"] == qid), None)
     if q is None:
-        raise Refused(f"Ticket {tid} has no question {qid}.")
+        raise Refused(f"Ticket {tickets.called(t)} has no question {qid}.")
     if q.get("answer") is not None:
         raise Refused(f"{qid} is already answered.")
     if q.get("kind") is not None or _PERMISSION_WORDS.search(q["text"] + " " + " ".join(q["options"])):

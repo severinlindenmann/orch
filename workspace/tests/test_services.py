@@ -858,3 +858,120 @@ def test_answer_reads_an_answer_over_several_lines():
     two = 'starting\n{"running": true, "pid": 7}\n'
     assert services._answer(0, two, "", "start") == {"running": True, "pid": 7}
     assert services._answer(1, "not json\n", "Refused: no", "start") == {"error": "no"}
+
+
+def _damage_consents(how: str = "half") -> tuple[bytes, bytes]:
+    """The record of the add-ons turned on on this computer, damaged: cut in its last entry, or empty."""
+    p = addons.consent_path()
+    whole = p.read_bytes()
+    p.write_bytes(whole[: whole.rindex(b'"name"')] if how == "half" else b"")
+    return whole, p.read_bytes()
+
+
+def test_a_damaged_consent_file_keeps_what_can_still_be_read(svc, proj, run, tmp_path, monkeypatch):
+    """ORCH-5696: one half written file turned every add-on off in every workspace, without a word."""
+    ws2 = _second(run, monkeypatch, tmp_path, svc)
+    assert run("addon", "list")[2] == ""
+    _damage_consents()  # the cut entry is the second workspace's hello
+    assert sorted(addons.active(proj)) == ["hello", "quiet"]  # whole entries still count
+    assert addons.active(ws2) == {}
+    for cmd in (("addon", "list"), ("status",)):
+        code, out, err = run(*cmd)
+        said = out + err
+        assert code == 0 and "consent.json" in said and "damaged" in said, (cmd, said)
+        assert "Off here because of it: hello." in said and "orch addon add hello" in said, (cmd, said)
+    bad = [r for r in json.loads(run("doctor", "--json")[1])["checks"] if r["name"] == "add-on record"]
+    assert bad and not bad[0]["ok"] and "consent.json" in bad[0]["fact"]
+    assert "orch addon add hello" in bad[0]["next"]
+    assert "consent.json" in addons.not_on_message(ws2, "hello")
+    assert isinstance(json.loads(run("status", "--json")[1]), list)
+
+
+def test_turning_an_add_on_on_never_loses_the_other_answers(svc, proj, run, tmp_path, monkeypatch):
+    """ORCH-5696: `orch addon add` saved one entry over the damaged file; all the others were gone."""
+    ws2 = _second(run, monkeypatch, tmp_path, svc)
+    _, cut = _damage_consents()
+    addons.record_consent(ws2, "hello")
+    assert sorted(addons.active(proj)) == ["hello", "quiet"] and sorted(addons.active(ws2)) == ["hello"]
+    kept = addons.consent_path().with_name("consent.json.damaged")
+    assert kept.read_bytes() == cut
+    assert addons.consent_problem(ws2) is None and addons.consent_problem(proj) is None  # all is on again
+    addons.consent_path().write_bytes(b"[")  # damaged a second time: the first copy stays as it is
+    addons.record_consent(ws2, "hello")
+    assert kept.read_bytes() == cut
+    assert kept.with_name("consent.json.damaged-2").read_bytes() == b"["
+
+
+def test_after_the_repair_a_workspace_still_says_what_went_off(svc, proj, run, tmp_path, monkeypatch):
+    ws2 = _second(run, monkeypatch, tmp_path, svc)
+    _damage_consents("empty")
+    addons.record_consent(ws2, "hello")
+    bad = addons.consent_problem(proj)
+    assert bad["off"] == ["hello", "quiet"] and "consent.json.damaged" in bad["text"]
+    assert "orch addon add hello quiet" in bad["fix"]
+    monkeypatch.chdir(proj)
+    assert run("addon", "remove", "quiet")[0] == 0  # not needed any more: no longer named
+    assert addons.consent_problem(proj)["off"] == ["hello"]
+    addons.record_consent(proj, "hello")
+    assert addons.consent_problem(proj) is None
+
+
+def test_a_consent_file_that_cannot_be_opened_is_not_written_over(svc, proj, monkeypatch):
+    p = addons.consent_path()
+    whole = p.read_bytes()
+    real = type(p).read_bytes
+
+    def held(self):
+        if self == p:
+            raise PermissionError(13, "Permission denied")
+        return real(self)
+
+    with monkeypatch.context() as m:
+        m.setattr(type(p), "read_bytes", held)
+        assert "Permission denied" in addons.consent_problem(proj)["text"]
+        for change in (addons.record_consent, addons.drop_consent, addons.remove):
+            with pytest.raises(addons.Refused, match="Nothing was changed"):
+                change(proj, "hello")
+    assert p.read_bytes() == whole and sorted(addons.active(proj)) == ["hello", "quiet"]
+
+
+def test_a_damaged_consent_file_stops_no_running_process(svc, proj, run, monkeypatch):
+    assert run("start")[0] == 0
+    _damage_consents("empty")
+
+    def no_kill(pid, sig=None, *a, **k):
+        assert sig == 0, "a running process was stopped"  # 0 only looks whether it runs
+
+    monkeypatch.setattr(
+        services, "_command_line", lambda pid: f"python -m orch_hello --dir {proj.resolve()} serve"
+    )
+    monkeypatch.setattr(services.os, "kill", no_kill)
+    monkeypatch.setattr(services.subprocess, "run", no_kill)
+    assert services._retire(proj) == []
+
+
+def test_no_consent_file_is_no_problem(svc, proj):
+    addons.consent_path().unlink()
+    assert addons.consent_problem(proj) is None
+
+
+def test_a_consent_file_held_for_a_moment_costs_no_answer(svc, proj, monkeypatch):
+    """Another program holds the file only for the first read: that read must not count as "no entries"."""
+    p = addons.consent_path()
+    whole = p.read_bytes()
+    real, reads = type(p).read_bytes, []
+
+    def held_once(self):
+        if self == p:
+            reads.append(1)
+            if len(reads) == 1:
+                raise PermissionError(13, "Permission denied")
+        return real(self)
+
+    for change in (addons.record_consent, addons.drop_consent):
+        reads.clear()
+        with monkeypatch.context() as m:
+            m.setattr(type(p), "read_bytes", held_once)
+            with pytest.raises(addons.Refused, match="Nothing was changed"):
+                change(proj, "hello")
+        assert p.read_bytes() == whole
