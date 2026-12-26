@@ -1283,7 +1283,8 @@ def _pass_on_lines(root: Path) -> list[str]:
         'orch relay send <workspace> "<text>" --ticket <ticket it is for> (or --no-ticket for a quick '
         "question with no ticket; --reply-to <message id> when it answers a message of theirs). Their answer "
         "lands on that ticket. It is a plain text and works for the workspaces your admin connected; when "
-        "orch refuses one, tell the person in plain words that this workspace cannot be written to.",
+        "orch refuses one, tell the person in plain words that this workspace cannot be written to. "
+        f"{msgsummary.reply_hint().strip()}",
         "An answer from another workspace that landed here but belongs to a ticket: move it there before you "
         "work on it: orch relay move <message id> --ticket <ticket>. A question you sent without a ticket: "
         "orch relay link <sent message id> --ticket <ticket>.",
