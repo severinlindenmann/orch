@@ -191,7 +191,17 @@ def _resource_ok(resource, server_url: str) -> bool:
     if not isinstance(resource, str):
         return False
     r, s = canonical(resource), canonical(server_url)
-    return _origin(r) == _origin(s) and (_path(s) + "/").startswith(_path(r) + "/")
+    return _same_origin(r, s) and (_path(s) + "/").startswith(_path(r) + "/")
+
+
+def _same_origin(a: str, b: str) -> bool:
+    """One origin, with or without the usual https port written out."""
+
+    def plain(url: str) -> str:
+        o = _origin(url)
+        return o.removesuffix(":443") if o.startswith("https://") else o
+
+    return plain(a) == plain(b)
 
 
 def resource_metadata(server_url: str, hint: str | None) -> dict | None:
@@ -293,10 +303,14 @@ def discover(server_url: str) -> dict:
         "pkce": bool(methods),
         "client_document": meta.get("client_id_metadata_document_supported") is True,
         "iss_param": bool(meta.get("authorization_response_iss_parameter_supported")),
-        "auth_methods": [
-            m for m in (meta.get("token_endpoint_auth_methods_supported") or []) if isinstance(m, str)
-        ],
+        "auth_methods": [m for m in methods_of(meta) if isinstance(m, str)],
     }
+
+
+def methods_of(meta: dict) -> list:
+    """How the token endpoint knows a client, as its metadata lists it; anything but a list: nothing said."""
+    got = meta.get("token_endpoint_auth_methods_supported")
+    return got if isinstance(got, list) else []
 
 
 # ------------------------------------------------------------------------------------------- client
@@ -332,7 +346,10 @@ def kept_client(root: Path, issuer: str, redirect: str | None = None) -> dict | 
     from orch import mcpsignin
 
     p = _client_file(root, issuer, create=False, redirect=redirect)
-    doc = mcpsignin._read_file(p) if p is not None else None
+    try:
+        doc = mcpsignin._read_file(p) if p is not None else None
+    except Refused:  # an unreadable file is no registration: the sign-in registers again and writes it anew
+        doc = None
     if not doc or doc.get("issuer") != issuer or not isinstance(doc.get("client_id"), str):
         return None
     if _is_https(redirect) and doc.get("redirect_uri") != redirect:
@@ -350,7 +367,10 @@ def forget_client(root: Path, issuer, client_id) -> None:
 
     d = _clients_dir(root, create=False)
     for p in d.glob("*.json") if d is not None and client_id else ():
-        doc = mcpsignin._read_file(p) or {}
+        try:
+            doc = mcpsignin._read_file(p) or {}
+        except Refused:  # another server's unreadable file: not this registration
+            continue
         if doc.get("issuer") == issuer and doc.get("client_id") == client_id:
             with contextlib.suppress(OSError):
                 p.unlink()
@@ -572,7 +592,12 @@ def finish(root: Path, name: str, address: str, *, hold: bool = False) -> dict:
     want = pend["client"]["redirect_uri"]
     if _is_https(want) and came.partition("?")[0] != want:  # one address per sign-in server (mix-up)
         raise Refused("This address does not belong to the sign-in orch started. Start again.")
-    q = urllib.parse.parse_qs(urllib.parse.urlsplit(came).query)
+    try:
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(came).query)
+    except ValueError:  # cut off in the middle, or no address at all
+        raise Refused(
+            "This address holds no sign-in answer. Paste the whole address the browser shows."
+        ) from None
     if any(len(v) > 1 for v in q.values()):  # two readers could take two different ones
         raise Refused("This address does not belong to the sign-in orch started. Start again.")
     one = {k: v[0] for k, v in q.items() if v}
@@ -584,7 +609,9 @@ def finish(root: Path, name: str, address: str, *, hold: bool = False) -> dict:
         raise Refused("The answer came from another sign-in server. orch did not sign in.")
     if one.get("error"):
         mcpsignin.pending_drop(root, name, pend["state"])
-        raise Refused(f"The sign-in was not allowed ({one['error'][:60]}).")
+        # the sign-in server's own word: never its control characters on the person's terminal
+        word = "".join(c for c in one["error"] if c.isprintable())[:60]
+        raise Refused(f"The sign-in was not allowed ({word}).")
     if not one.get("code"):
         raise Refused("This address holds no sign-in answer. Paste the whole address the browser shows.")
     t = mcpsignin.target(root, name)
@@ -720,6 +747,9 @@ def _token_call(endpoint: str, client: dict, methods: list, form: dict) -> dict:
     if form.get("grant_type") == "authorization_code":
         out["account"] = _id_account(doc.get("id_token"))
     exp = doc.get("expires_in")
+    # some servers send the number as text (a very long one is no lifetime, and int() refuses it)
+    if isinstance(exp, str) and exp.isascii() and exp.isdigit() and len(exp) <= 12:
+        exp = int(exp)
     if isinstance(exp, (int, float)) and not isinstance(exp, bool) and 0 < exp < 10 * 365 * 86400:
         out["expires_at"] = int(time.time() + exp)
     return out
@@ -780,7 +810,10 @@ def wait_callback(sock, deadline: float, state: str, stop=None, page: bytes = DO
                 except OSError:
                     continue
                 line = head.split("\r\n", 1)[0].split(" ")
-                parts = urllib.parse.urlsplit(line[1]) if len(line) >= 2 else None
+                try:
+                    parts = urllib.parse.urlsplit(line[1]) if len(line) >= 2 else None
+                except ValueError:  # an address that cannot be read is a wrong request, not the end
+                    parts = None
                 got = urllib.parse.parse_qs(parts.query).get("state", [""])[0] if parts else ""
                 if (
                     parts is None

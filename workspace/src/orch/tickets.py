@@ -175,6 +175,11 @@ def _helper_tool() -> str | None:
     return agent_tool() or ("unknown" if os.environ.get("ORCH_RUN") else None)
 
 
+def acting_by_helper() -> bool:
+    """This process runs under an agent tool or inside an orch run, whatever a --by says."""
+    return _helper_tool() is not None
+
+
 def current_actor_login() -> str:
     try:
         user = getpass.getuser()
@@ -260,13 +265,41 @@ BROKEN_FIX = "fix the JSON by hand, or delete the file to drop the ticket"
 
 
 def broken_file(name: str) -> str:
-    """The one sentence for a ticket file that holds no valid JSON (ORCH-2019): list, show and doctor."""
+    """The one sentence for a ticket file that holds no valid JSON (ORCH-2019): list, show, doctor, counts,
+    needs and the dashboard (ORCH-5108)."""
     return f"The ticket file .orch/tickets/{name} is broken (not valid JSON): {BROKEN_FIX}."
 
 
-def _broken_with_key(root: Path, want: str) -> Refused | None:
-    """Why a key was not found when some ticket files are broken: the file that still names the key, else
-    the broken files it may be in. Only the broken files are read, and only on this miss."""
+def broken_files(root: Path) -> list[dict]:
+    """[{file, text}] of every ticket file that holds no valid JSON, text = broken_file: what a listing
+    leaves out and has to say (ORCH-5108)."""
+    from orch import ticketindex
+
+    return [{"file": name, "text": broken_file(name)} for name in ticketindex.broken(root)]
+
+
+def broken_ticket(root: Path, ref: str) -> dict | None:
+    """Why the ticket a page asked for (an id or a key) was not found, when a broken ticket file is the
+    reason: {text, sure}, in the words of `orch ticket show` (less its "can't be read": the page's title says
+    that). sure is False when no broken file names the key, so it may also be a key that never existed. None
+    when no ticket file is broken (ORCH-5108)."""
+    from orch import ticketindex
+
+    if _KEY_RE.match(ref):
+        found = _broken_with_key(root, ref.upper())
+        if found is None:
+            return None
+        why, name = found
+        return {"text": broken_file(name) if name else str(why), "sure": name is not None}
+    if f"{ref}.json" in ticketindex.broken(root):
+        return {"text": broken_file(f"{ref}.json"), "sure": True}
+    return None
+
+
+def _broken_with_key(root: Path, want: str) -> tuple[Refused, str | None] | None:
+    """Why a key was not found when some ticket files are broken: (the refusal, the file that still names the
+    key), or (the refusal naming the broken files it may be in, None). Only the broken files are read, and
+    only on this miss."""
     from orch import ticketindex
 
     bad = ticketindex.broken(root)
@@ -279,11 +312,11 @@ def _broken_with_key(root: Path, want: str) -> Refused | None:
         except OSError:
             continue
         if rx.search(text):
-            return Refused(f"Ticket {want} can't be read. " + broken_file(name))
+            return Refused(f"Ticket {want} can't be read. " + broken_file(name)), name
     files = ", ".join(bad[:3]) + (f" and {len(bad) - 3} more" if len(bad) > 3 else "")
     return Refused(
         f"Ticket {want} doesn't exist here, or it is in a broken ticket file ({files}): {BROKEN_FIX}."
-    )
+    ), None
 
 
 def resolve(root: Path, ref, *, follow_moved: bool = False, notice=None):
@@ -305,7 +338,7 @@ def resolve(root: Path, ref, *, follow_moved: bool = False, notice=None):
             return t["id"]
     broken = _broken_with_key(root, want)
     if broken is not None:
-        raise broken
+        raise broken[0]
     raise Refused(f"Ticket {ref} doesn't exist. Run `orch ticket list` to see your tickets.")
 
 
@@ -817,6 +850,7 @@ def _write(root: Path, ticket: dict) -> None:
             f.write("\n")
             f.flush()
             os.fsync(f.fileno())  # a crash right after the replace never leaves an empty ticket file
+        history.take_over(root, ticket["id"])  # ORCH-5391: what an older orch's record proves, once
         try:
             procs.replace(tmp, p)
             # the lines/evidence/refs core made for it (only once sync is on): recorded only after the file
@@ -2771,7 +2805,7 @@ def agent_stopped(
         left = waits_of(ticket)
         if left:  # ORCH-4656: one of several waits woke it; the run ended, it waits on the others again
             ticket["status"], ticket["waiting_on"] = "waiting", wait_head(left)
-            add_history(ticket, by, "Waiting again " + "; ".join(wait_words(w) for w in left))
+            add_history(ticket, by, "Waiting again " + "; ".join(wait_words(w, root) for w in left))
             return True
         if ticket.get("checklist") and children_wait(root, ticket):
             # ORCH-4615: its own steps are done and only its sub-tickets are open: it waits for them. As Ready
@@ -5048,7 +5082,7 @@ def _wont_do_yes(q: dict, ans: str) -> bool:
     wording counts, so a helper cannot word another question so that its yes also drops a step. A yes option
     is "yes" or "Yes: <why>"; the answer is that option (or a plain yes)."""
     cids, text = checks_of(q), q.get("text")
-    if not cids or not isinstance(text, str):
+    if not cids or not isinstance(text, str) or q.get("card") is not None:  # ORCH-5881: never a card
         return False
     canon = _wont_do_canon(cids)
     yeses = [
@@ -6304,10 +6338,10 @@ def _release_wait(root: Path, tid: str, ticket: dict, qid: str) -> None:
             if ticket["status"] == "waiting":  # Working only while an agent runs; else Ready to go on
                 chat = hidden_kind(ticket) is not None  # the Chat and Manager tickets are never Working
                 ticket["status"] = "ready" if chat or not runs.running(root, tid) else "active"
-                _keep_waits_after_question(ticket, qid)
+                _keep_waits_after_question(ticket, qid, root)
 
 
-def _keep_waits_after_question(ticket: dict, qid: str) -> None:
+def _keep_waits_after_question(ticket: dict, qid: str, root: Path) -> None:
     """ORCH-5473: the settled question woke the ticket like any one of its waits (wake_wait): the other
     waits stay, said in the history, and count again when the run ends. A start-when question was about
     its own wait on the other ticket: that one ends with the answer, as it always did."""
@@ -6323,7 +6357,8 @@ def _keep_waits_after_question(ticket: dict, qid: str) -> None:
         ticket.pop("waits", None)
         return
     ticket["waits"], ticket[AFTER_RUN] = left, True
-    add_history(ticket, SYSTEM, f"{qid} is settled; it still waits {'; '.join(wait_words(w) for w in left)}")
+    still = "; ".join(wait_words(w, root) for w in left)
+    add_history(ticket, SYSTEM, f"{qid} is settled; it still waits {still}")
 
 
 def _start_when_again(ticket: dict, q: dict) -> str | None:
@@ -7049,7 +7084,7 @@ def wait(
             ticket["waits"] = ws
             ticket["waiting_on"] = wait_head(ws)
             ticket["status"] = "waiting"
-            line = note + (f", and {'; '.join(wait_words(x) for x in keep)}" if keep else "")
+            line = note + (f", and {'; '.join(wait_words(x, root) for x in keep)}" if keep else "")
             if gone:
                 replaced["words"] = "; ".join(wait_words(x, root) for x in gone)
                 line += f" (it replaced the wait {replaced['words']}: a ticket keeps one time)"
@@ -7149,7 +7184,7 @@ def _clear_one(
     if not any(match(x) for x in ws):
         raise Refused(
             f"{t.get('key') or t['id']} does not wait on that. It waits "
-            + ("; ".join(wait_words(x) for x in ws) if ws else "on nothing")
+            + ("; ".join(wait_words(x, root) for x in ws) if ws else "on nothing")
             + "."
         )
 
@@ -7176,8 +7211,8 @@ def _clear_one(
         add_history(
             ticket,
             by,
-            f"Wait {'; '.join(wait_words(x) for x in gone)} removed; it still waits "
-            + "; ".join(wait_words(x) for x in (left or [cur])),
+            f"Wait {'; '.join(wait_words(x, root) for x in gone)} removed; it still waits "
+            + "; ".join(wait_words(x, root) for x in (left or [cur])),
         )
 
     return apply_op(root, tid, op, by=by)[0]
@@ -7292,9 +7327,8 @@ def clear_wait_if(root: Path, tid: str, expected: dict, by: str, line: str = "Wa
             ticket.pop("waits", None)
         ticket["waiting_on"] = None
         ticket["status"] = back
-        add_history(
-            ticket, by, line + (f" (it still waits {'; '.join(wait_words(x) for x in left)})" if left else "")
-        )
+        still = "; ".join(wait_words(x, root) for x in left)
+        add_history(ticket, by, line + (f" (it still waits {still})" if left else ""))
         return True
 
     return apply_op(root, tid, op, by=by)[1] is True
@@ -7583,10 +7617,11 @@ def run_started(root: Path, tid: str, run: str, agent: str) -> None:
     apply_op(root, tid, op, by=SYSTEM, keep_revision=True)
 
 
-def run_ended(root: Path, tid: str, run: str) -> None:
+def run_ended(root: Path, tid: str, run: str, failed: bool = False) -> None:
     """The run ended: its record gets the end time and its whole working minutes (ORCH-4717: a live session
     that stood open over night is not work); the time from start to end where the agent tool keeps no
-    conversation. A run with no record (it never got going) or one that ended already is left alone."""
+    conversation. `failed`: it ended with an error (ORCH-5458). A run with no record (it never got going) or
+    one that ended already is left alone."""
     ended, minutes = now(), None
     with contextlib.suppress(Exception):  # read before the ticket's lock is taken: a long file takes a moment
         from orch import usage
@@ -7610,6 +7645,8 @@ def run_ended(root: Path, tid: str, run: str) -> None:
         r["ended"] = ended
         if minutes is not None:
             r["minutes"] = minutes
+        if failed:
+            r["failed"] = True
 
     apply_op(root, tid, op, by=SYSTEM, keep_revision=True)
 

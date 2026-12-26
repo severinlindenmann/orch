@@ -2944,9 +2944,23 @@ OPS = {
 def computer_user() -> str:
     """The computer's login name (what an action is recorded under when nobody picked a name in "You: ...")."""
     try:
-        return re.sub(r"[^A-Za-z0-9_.@ -]", "_", getpass.getuser())[:64]
+        user = getpass.getuser()
     except (OSError, KeyError, ImportError):
         return ""
+    from orch import personid
+
+    # the terminal's spelling (personid.login_actor): the login jürg is human:jürg from both (ORCH-5509)
+    return personid.login_actor(user).removeprefix("human:") if user else ""
+
+
+def computer_user_before() -> str:
+    """The login as the dashboard spelled it before ORCH-5509 (A-Z only: jürg was j_rg), "" when it is the same:
+    lines already stored under it are still the person's own."""
+    try:
+        old = re.sub(r"[^A-Za-z0-9_.@ -]", "_", getpass.getuser())[:64]
+    except (OSError, KeyError, ImportError):
+        return ""
+    return old if old != computer_user() else ""
 
 
 # The profile a browser picked after a token login (ORCH-1035): set by the server for one request (each request
@@ -3156,7 +3170,7 @@ def actor_name(root: Path | None = None) -> str:
 
 # Ops whose orch command ends in an optional text after its ids, with the number of command words before the ids
 # (ORCH-3378): these put their flags before the ids, see build_argv.
-OPTIONAL_TAIL = {"answer": 1, "check.edit": 2, "space.todo": 2}
+OPTIONAL_TAIL = {"answer": 1, "check.edit": 2, "space.todo": 2, "run.local": 2, "chat.term": 2}
 
 
 UNSENDABLE = "A text holds a character that cannot be used here. Remove it and try again."
@@ -3233,13 +3247,18 @@ def _agent_exists(root: Path, orch_bin: str, name: str) -> bool:
     )
 
 
+# What a line of the actions log says of a change: which setting and what it is now. Never a free text (a
+# description, a list of words). `value` only for setting.set, whose values are numbers, choices, times and machine
+# names: anywhere else a value can be a password (an app's variable).
+AUDIT_KEYS = frozenset(
+    {"name", "command", "prompt_via", "on", "mode", "id", "days", "var"}
+    | {"key", "max", "field", "kinds", "domain", "do"}
+)
+
+
 def _audit(root: Path, op: str, args: dict) -> None:
     """One line per settings change in .orch/run/dashboard/actions.log (local, gitignored): who, what, the exact command."""
-    keep = {
-        k: v
-        for k, v in args.items()
-        if k in ("name", "command", "prompt_via", "on", "mode", "id", "days", "var")
-    }
+    keep = {k: v for k, v in args.items() if k in AUDIT_KEYS or (k == "value" and op == "setting.set")}
     line = json.dumps(
         {
             "at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -3736,10 +3755,27 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
                 args.get("arguments"),
                 yes=args.get("yes") is True,
                 by=actor(root),
+                of=(args.get("ticket"), args.get("answer")),
             )
         except mcpapps.Refused as e:
             raise BadRequest(str(e)) from None
         return 200, "", got
+    if op == "mcp-app.choose":  # Show once, Always for this server, Not now, Show it (ORCH-4673)
+        from orch import mcpapps
+
+        if not isinstance(args, dict):
+            raise BadRequest("The arguments must be an object.")
+        _only(args, ("ticket", "id", "choice"))
+        if not session:  # only a person allows an app
+            raise NeedsPerson(SIGNIN)
+        tid = args.get("ticket")
+        if not isinstance(tid, str) or not re.fullmatch(r"t_[a-z0-9]{6,16}", tid):
+            raise BadRequest("This app is not kept here any more.")
+        try:
+            mcpapps.choose(root, tid, args.get("id"), args.get("choice"), actor(root))
+        except mcpapps.Refused as e:
+            raise BadRequest(str(e)) from None
+        return 200, "", None
     if op == "update.note.dismiss":  # Home: "Got it" on the note after an automatic update; nothing runs
         if not session:
             raise NeedsPerson(SIGNIN)

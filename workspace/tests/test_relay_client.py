@@ -2851,6 +2851,7 @@ def test_cards_show_look_messages_and_what_each_side_may_do(proj, run, rel):
     assert first["they"] == {"tasks": "always", "work": "no"}  # our Always; the admin does not allow work
     assert second["icon"] is None and second["color"] is None and second["online"] is False
     assert second["messages"] == "out" and second["you"] == {"tasks": "no", "work": "yes"}  # allowed once
+    assert "files" not in first and "files" not in second  # files go the same way as messages
     assert second["they"] == {"tasks": "no", "work": "no"}
     assert cards["phones"] == [{"name": "My iPhone", "kind": "phone", "online": True, "days_left": 12}]
     import jsonschema
@@ -3713,6 +3714,23 @@ def test_needs_new_contact_on_home(proj, run, rel, monkeypatch):
     assert txt.startswith("Nothing new.") and rel.sent == []  # no network, nothing sent
 
 
+def test_relay_status_names_only_who_this_workspace_can_write_to(proj, run, rel):
+    """The relay lists a workspace when either side may write; one that may only write to us is not named as
+    one we can write to (orch relay send refuses it)."""
+    no = {"text": False, "files": False, "delegate": False, "start": False}
+    only_in = {"id": PEER, "name": "Reports", "can_send": no, "accepts_from": {**no, "text": True}}
+    rel.snapshot["workspaces"]["workspaces"] = [only_in]
+    code, out, _ = run("relay", "connect", rel.url, "--workspace", WS, "--token", rel.token)
+    assert code == 0 and "You can write to: nobody yet." in out
+    code, out, _ = run("relay", "status")
+    assert "You can write to: nobody yet." in out and "relay send" not in out
+    both_ways = {"id": "ws_finance001", "name": "Finance", "can_send": {**no, "text": True}}
+    rel.snapshot["workspaces"]["workspaces"] = [only_in, both_ways]
+    assert run("relay", "refresh")[0] == 0
+    code, out, _ = run("relay", "status")
+    assert "You can write to: Finance." in out and 'orch relay send "Finance"' in out
+
+
 def test_relay_status_prints_the_names_the_relay_sent_as_data(proj, run, rel):
     """Security review of the 27 Nov train (R3.2): a name comes from the relay, so `relay status` and the
     "not in your list" line print it cleaned: no control characters, no line of its own, cut to 60."""
@@ -4139,3 +4157,27 @@ def test_a_locked_seen_list_keeps_the_message_unseen_and_handles_it_once_later(p
     assert "m_text000000003985" in relay.seen(proj)
     rows = [r for r in relay.pickups(proj) if r["id"] == "m_text000000003985"]
     assert len(rows) == 1 and len(runs.undelivered(proj, rows[0]["ticket"])) == 1
+
+
+@pytest.mark.parametrize(
+    "can_send, accepts_from, messages, files",
+    [
+        ({"text": True}, {"text": True}, "both", "none"),
+        ({"text": True}, {}, "out", "none"),
+        ({}, {"text": True}, "in", "none"),
+        ({"text": True, "files": True}, {"text": True}, "both", "out"),
+        ({"files": True}, {}, "none", "out"),
+        ({}, {}, "none", None),
+    ],
+)
+def test_a_workspace_card_says_texts_apart_from_files(proj, can_send, accepts_from, messages, files):
+    """ORCH-5368: with texts only the card said "No messages or files yet"."""
+    from orch import cli_clients, relay_view
+
+    row = {"id": "ws_textonly01", "name": "Office", "can_send": can_send, "accepts_from": accepts_from}
+    path = proj / ".agents" / "skills" / "orch-relay" / "workspaces.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"workspaces": [row]}), encoding="utf-8")
+    (card,) = relay_view._cards(proj, [], [])["items"]
+    assert (card["messages"], card.get("files")) == (messages, files)
+    assert (cli_clients._card_words(card) == "no messages or files") is (messages == "none" and files is None)

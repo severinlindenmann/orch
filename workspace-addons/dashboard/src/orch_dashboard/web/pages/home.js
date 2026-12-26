@@ -653,6 +653,8 @@ function greeting() {
 // The helper step reads the last sign-in check: the chosen tool's own login, or a helper that needs none.
 function helperStep() {
   const H = window.DashHelpers, out = H.helperSignedOut(state.logins), title = 'Sign in your helper';
+  const bad = state.settings?.file_problem;  // ORCH-5110: the list of helpers is empty then, but one may be set up
+  if (bad) return {title:'orch cannot read its settings file', text:clean(bad.text) + ' ' + clean(bad.fix)};
   if (out) {
     const never = H.needNever(out);
     return {title, text:never ? H.SIGN_IN_WHY : H.helperStartReason(state.logins), item:out,
@@ -718,7 +720,7 @@ function home() {
   const also = [...logins.soon.map(loginSoonRow), ...other.map(g => noteRow(g.row)), ...changes.map(changeRow),
     ...(notices.length ? [notesLine(notices), ...(notesOpen ? notices.map(noteRow) : [])] : []), queueLine(queued),
     ...(parked.length ? [parkedLine(parked), ...(parkedOpen ? parked.map(parkedRow) : [])] : [])].filter(Boolean);
-  const banner = [lineBanner(), typeof reviewPausedLine === 'function' ? reviewPausedLine() : null, typeof browseAskBanner === 'function' ? browseAskBanner() : null, updateCheckCard(), autoUpdateNote()];
+  const banner = [typeof brokenFilesBanner === 'function' ? brokenFilesBanner() : null, lineBanner(), typeof reviewPausedLine === 'function' ? reviewPausedLine() : null, typeof browseAskBanner === 'function' ? browseAskBanner() : null, updateCheckCard(), autoUpdateNote()];
   const day = now().toLocaleDateString('en-GB', {weekday:'long', day:'numeric', month:'long'});
   const said = day + (needCount ? ' · ' + needCount + (needCount === 1 ? ' thing needs you' : ' things need you') : '');
   // ORCH-3904: the phone keeps the top bar with New ticket, so Home has no second one (it had, ORCH-1698)

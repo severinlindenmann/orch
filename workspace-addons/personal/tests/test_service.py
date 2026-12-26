@@ -362,7 +362,7 @@ def test_start_records_the_checked_server(odd, spawn, monkeypatch):
 
 
 def test_start_returns_the_running_one(odd, spawn, monkeypatch):
-    monkeypatch.setattr(service, "running", lambda root: {"pid": 4242, "port": 8433})
+    monkeypatch.setattr(service, "running", lambda root, **kw: {"pid": 4242, "port": 8433})
     child = spawn(FakeChild({"pid": 1, "port": 1}))
     assert service.start(odd) == {"pid": 4242, "port": 8433} and child.cmd is None
 
@@ -433,10 +433,10 @@ def test_cli_start_open_status_stop(odd, monkeypatch, capsys):
     assert cli.main(["--dir", str(odd), "open", "--no-browser"]) == 0 and opened == []
     assert cli.main(["--dir", str(odd), "open"]) == 0 and opened == ["http://127.0.0.1:8433"]
     capsys.readouterr()
-    monkeypatch.setattr(service, "running", lambda root: None)
+    monkeypatch.setattr(service, "running", lambda root, **kw: None)
     assert cli.main(["--dir", str(odd), "status"]) == 1
     assert "Personal is not running." in capsys.readouterr().out
-    monkeypatch.setattr(service, "running", lambda root: {"pid": 4242, "port": 8433})
+    monkeypatch.setattr(service, "running", lambda root, **kw: {"pid": 4242, "port": 8433})
     assert cli.main(["--dir", str(odd), "status", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["url"] == "http://127.0.0.1:8433"
     monkeypatch.setattr(service, "stop", lambda root: "not verified")
@@ -448,7 +448,7 @@ def test_cli_start_open_status_stop(odd, monkeypatch, capsys):
 def test_cli_lifecycle_errors_are_plain(odd, monkeypatch, capsys, cmd):
     """A run folder that is a file, a taskkill that fails, a child that never answers: one plain sentence."""
 
-    def boom(root):
+    def boom(root, **kw):
         raise RuntimeError("The service could not be stopped. Try again in a moment.")
 
     monkeypatch.setattr(service, cmd if cmd != "status" else "running", boom)
@@ -572,3 +572,19 @@ def test_stop_works_on_a_full_disk(tmp_path, monkeypatch):
     monkeypatch.setattr(service, "_one_at_a_time", full)
     monkeypatch.setattr(service, "_stop", lambda root: "stopped")
     assert service.stop(tmp_path) == "stopped"
+
+
+def test_status_of_a_busy_server_says_busy_not_stopped(tmp_path, capsys, monkeypatch):
+    """Our own process is alive but does not answer (ORCH-5413): status must agree with start."""
+    (tmp_path / ".orch").mkdir(exist_ok=True)
+    rec = {"pid": os.getpid(), "port": 8999, "nonce": "ab" * 16, "started": "x"}
+    monkeypatch.setattr(service, "_record", lambda root: rec)
+    monkeypatch.setattr(service, "_check", lambda *a: service.SLOW)
+    monkeypatch.setattr(service, "ANSWER_WAIT", 0.0)
+    assert cli.main(["--dir", str(tmp_path), "status"]) == 0
+    out = capsys.readouterr().out
+    assert "Personal is busy and does not answer" in out and "not running" not in out
+    assert cli.main(["--dir", str(tmp_path), "status", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["running"] is True and data["busy"] is True and data["url"] == service.url(8999)
+    assert service.running(tmp_path) is None  # still never handed out as proven

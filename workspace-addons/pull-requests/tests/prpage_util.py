@@ -24,7 +24,12 @@ tdir = root / ".orch" / "tickets"
 if args[:2] == ["ticket", "list"]:  # ticket-list-fails: the list times out or errors (a busy machine)
     if (root / "ticket-list-fails").exists():
         sys.exit(1)
-    print(json.dumps([json.loads(p.read_text()) for p in sorted(tdir.glob("t_*.json"))]))
+    ts = [json.loads(p.read_text()) for p in sorted(tdir.glob("t_*.json"))]
+    if "--all" not in args: ts = [t for t in ts if t.get("status") not in ("done", "dropped")]
+    if "--ext" in args: ts = [t for t in ts if args[args.index("--ext") + 1] in (t.get("ext") or {{}})]
+    print(json.dumps(ts))
+elif args[:2] == ["ticket", "show"] and (tdir / (args[2] + ".json")).exists():
+    print((tdir / (args[2] + ".json")).read_text())
 elif args[:2] == ["addon", "list"]:
     print(json.dumps([{{"name": "pull-requests", "active": not (root / "inactive").exists()}}]))
 elif args[:2] == ["run", "list"]:  # the helper runs: runs.json when a test writes one; run-list-fails: no answer

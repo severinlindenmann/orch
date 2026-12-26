@@ -536,7 +536,11 @@ pub fn cut_old_links(c: &Connection, key: &crate::crypto::Key, by: &str) -> rusq
             c,
             "old_links",
             by,
-            &format!("{} old browser links stopped", ids.len()),
+            &format!(
+                "{} old browser link{} stopped",
+                ids.len(),
+                if ids.len() == 1 { "" } else { "s" }
+            ),
         );
     }
     Ok(ids.len() as i64)

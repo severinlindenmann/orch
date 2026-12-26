@@ -181,8 +181,11 @@ def _services_cmd(args, root: Path) -> None:
     if args.cmd == "restart":  # this workspace only: stop, then the same start as orch start (no page opened)
         if not (root / ".orch").is_dir():
             raise Refused("No orch workspace here. Run orch restart inside a workspace folder.")
-        from orch import runs_live
+        from orch import runs_live, settingsfile
 
+        bad = settingsfile.problem(root)  # the start would refuse: then everything stays down (ORCH-5110)
+        if bad:
+            raise Refused(f"{bad['text']} Nothing was stopped. {bad['fix']} Then run orch restart again.")
         stopped = services.stop(root.resolve())
         runs_live.stop_hidden(root.resolve())
         if not args.json:
@@ -291,7 +294,7 @@ def _services_cmd(args, root: Path) -> None:
             if rec is not None:
                 lines.append(brake.paused_words(rec))
             elif (back := brake.resumed(root)) is not None:  # ORCH-2556: a lifted pause names who lifted it
-                lines.append(brake.resumed_words(back))
+                lines.append(brake.resumed_words(back, root))
         _out(
             args,
             ws,
@@ -634,6 +637,9 @@ def _login(args, root: Path) -> None:
         None,
     )
     if row is None:
+        page = pagelaunch.LAUNCH_SERVERS[0]
+        if page not in addons.active(root):  # orch status and orch start know of no page either: a circle
+            raise Refused(f"The {page} is not turned on in this workspace. Turn it on: orch addon add {page}")
         raise Refused(
             "No page runs in this workspace, so there is nothing to sign in to. See why: orch status"
         )

@@ -14,7 +14,7 @@ def plain(text):
 def view(root):
     orders = listing(root)
     store = Store(root)
-    tickets = orchcli.tickets(root)
+    tickets = orchcli.own_tickets(root)
     by_id = {x["id"]: x for x in tickets}
     stops = []
     for t in orders:

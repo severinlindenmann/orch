@@ -1391,6 +1391,10 @@ def test_workflow_state_defaults_off_and_reads_core_config(tmp_path, monkeypatch
     config.set_agents_may_finish(ws, True, "human:tester")
     assert load_settings(ws, None)["agents_may_finish"] is True
     assert load_settings(ws, None)["reviewer_on"] is False
+    assert load_settings(ws, None)["file_problem"] is None
+    (ws / ".orch" / "config.toml").write_text("[workspace\n", encoding="utf-8")  # ORCH-5110
+    bad = load_settings(ws, None)["file_problem"]
+    assert bad["file"] == ".orch/config.toml" and bad["line"] == 1 and "Correct line 1" in bad["fix"]
 
 
 def test_human_env_drops_the_agent_variables(ws, monkeypatch):
@@ -2599,7 +2603,7 @@ def test_a_bang_command_needs_the_page_session(ws, monkeypatch):
             actions.run_op(ws, SELF, op, args)
     assert seen == {}
     argv = actions.build_argv("run.local", {"ticket": "t_abcdef", "text": "git status"})
-    assert argv[:3] == ["run", "local", "t_abcdef"] and argv[-2:] == ["--", "git status"]
+    assert argv[:2] == ["run", "local"] and argv[-2:] == ["t_abcdef", "git status"]
     with pytest.raises(actions.BadRequest):
         actions.build_argv("run.continue", {"ticket": "t_abcdef", "text": "go", "id": "x"})
 
@@ -2703,6 +2707,25 @@ def test_check_edit_argv_puts_the_text_last_and_parses_in_the_real_cli():
         assert (ns.id, ns.check, ns.text) == ("t_abcdef", "c1", text)
 
 
+@pytest.mark.parametrize("op, sub", [("run.local", "local"), ("chat.term", "here")])
+def test_a_shell_line_from_the_page_comes_last_and_parses_in_the_real_cli(op, sub):
+    """`orch run local|here <t> [command]` end in an optional command, which Python 3.11 refuses after a flag
+    ("unrecognized arguments"): the same rule as an answer and a check edit (ORCH-3378)."""
+    built = []
+    for text, marker in (("git status", False), ("-x then y", True)):
+        argv = actions.build_argv(op, {"ticket": "t_abcdef", "text": text})
+        assert argv[:2] == ["run", sub]
+        assert argv[argv.index("t_abcdef") :] == ["t_abcdef", *(["--"] if marker else []), text]
+        built.append((argv, text))
+    # The order above is checked everywhere; this add-on's own test env has no cryptography.
+    pytest.importorskip("cryptography")  # the real CLI imports it
+    from orch import cli
+
+    for argv, text in built:
+        ns = cli.build_parser().parse_args(argv)
+        assert (ns.ticket, ns.command) == ("t_abcdef", text)
+
+
 def test_settings_say_what_one_preparation_costs(tmp_path):
     """ORCH-3411: the fair guess on a new workspace, this workspace's own middle cost after three preparations."""
     from orch import prepare
@@ -2802,6 +2825,10 @@ def test_session_numbers_and_bind_argv_and_refusals():
     ]  # fmt: skip
     assert b("session.new", {"kind": "terminal", "session": "t_abcdef"}) == [
         "session", "new", "t_abcdef", *common,
+    ]  # fmt: skip
+    # ORCH-5536: a new permission mode on Empty helper 2 goes to that one, not to the kind (= number 1)
+    assert b("session.new", {"kind": "empty", "session": "t_abcdef", "permissions": "edits"}) == [
+        "session", "new", "t_abcdef", "--permission-mode", "edits", *common,
     ]  # fmt: skip
     assert b("session.end", {"kind": "terminal", "session": "t_abcdef"}) == [
         "session", "end", "t_abcdef", *common,

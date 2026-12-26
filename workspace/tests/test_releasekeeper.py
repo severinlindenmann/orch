@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from orch import brake, tickets
+from orch import brake, secreview, tickets
 from orch import releasekeeper as rk
 from orch.errors import Refused
 
@@ -2781,6 +2781,36 @@ def test_open_prs_reads_every_open_pull_request_not_just_the_newest_60(tmp_path)
     w = rk.World(None, cfg(tmp_path))
     w._run = fake_run
     assert len(w.open_prs()) == 106
+
+
+def test_open_prs_gives_each_renamed_file_its_old_path(tmp_path):
+    # ORCH-5490: gh's list names only the new path; the security check needs the one the file came from
+    prs = [
+        {"number": 5, "files": [{"path": "attic/auth.rs", "changeType": "RENAMED"},
+                                {"path": "docs/a.md", "changeType": "MODIFIED"}]},
+        {"number": 6, "files": [{"path": "docs/a.md", "changeType": "MODIFIED"}]},
+        {"number": 7, "isDraft": True, "files": [{"path": "x.rs", "changeType": "RENAMED"}]},
+        {"number": 8, "files": [{"path": "y.rs", "changeType": "RENAMED"}]},
+    ]  # fmt: skip
+    asked = []
+
+    def fake_run(argv, cwd=None, timeout=120):
+        if "list" in argv:
+            return subprocess.CompletedProcess(argv, 0, json.dumps(prs), "")
+        asked.append(argv[argv.index("--paginate") + 1])
+        if "/pulls/8/" in asked[-1]:
+            return subprocess.CompletedProcess(argv, 1, "", "HTTP 502")
+        return subprocess.CompletedProcess(argv, 0, '["attic/auth.rs","relay/src/auth.rs"]\nnot json\n', "")
+
+    w = rk.World(None, cfg(tmp_path))
+    w._run = fake_run
+    got = {p["number"]: p["files"] for p in w.open_prs()}
+    assert got[5][0]["previousPath"] == "relay/src/auth.rs" and "previousPath" not in got[5][1]
+    # asked only for a pull request with a renamed file that is not a draft
+    assert [a.split("/pulls/")[1].split("/")[0] for a in asked] == ["5", "8"]
+    pats = secreview.patterns(None)
+    assert secreview.open_hits({"files": got[5]}, pats) == ["relay/src/auth.rs"]
+    assert secreview.open_hits({"files": got[8]}, pats)  # GitHub did not answer: counted as matched
 
 
 # ---- ORCH-2363: quarantined checks (quarantine.yml) never count; a red nightly run opens a later ticket

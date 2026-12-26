@@ -975,17 +975,19 @@ def run(args) -> int:
     rule_cmd = cmd in ("limit", "period", "end", "for", "model", "order")
     if changed and rule_cmd and not credit_end and result["rule"].get("ends"):
         nxt = SAVED + f" When it ends it falls back to the rule before it, {store.after_end(result, tz)}."
+    hint = None  # for the Usage page, which shows no "next" line (ORCH-5411)
     if cmd == "order" and changed and result["type"] == "subscription" and not result["rule"].get("ends"):
         from . import evenpace
 
         if evenpace.is_on(root):  # else the next look moves it back and nobody knows why
-            nxt += " Usage orders subscriptions by itself. To keep your order: orch usage pace off"
+            hint = evenpace.KEEP_ORDER
+            nxt += " " + hint
     ends = f", ends {_local(result['credit_ends'], root)}" if result.get("credit_ends") else ""
     if credit_end and changed:
         nxt = SAVED + (" From then on it is not used." if ends else "")
     return _emit(
         args,
-        {"account": result, "changed": changed, "next": nxt},
+        {"account": result, "changed": changed, "next": nxt, **({"hint": hint} if hint else {})},
         f"{result['label']}: {_rule_text(result['rule'], tz, result['type'] == 'subscription')}, {'on' if result['on'] else 'off'}{ends}, "
         f"place {result['order']}.\n{nxt}",
     )
@@ -1095,6 +1097,7 @@ def _add_keyed(args, root: Path, who: str, value: float | None) -> int:
         since=parse_resets_day(args.resets) if args.resets else None,
         tool=args.tool,
         notes=notes,
+        no_limit=bool(args.limit) and value is None,  # a typed `--limit none`
     )
     if args.left is not None:
         with store.change(root) as (accounts, rows):

@@ -568,6 +568,16 @@ test('#2385: with the core counting the stopped work, Home adds nothing of its o
   assert.deepEqual(n.review.map(t => t.id), ['t_aaaa01'], 'a stopped item is never a result to check');
   assert.ok(!c.reviewExtraRows().some(r => r.what === 'result'), 'Review lists no stopped item as "A result to check"');
 });
+test('ORCH-5711: a result the Reviewer left is listed and counted as a result to review, never as stopped work', () => {
+  const tickets = [{id:'t_aaaa05', key:'DT-5', title:'Report', status:'review', questions:[]}, {id:'t_aaaa02', key:'DT-2', title:'Docs', status:'active', questions:[]}];
+  const items = [{ticket:'t_aaaa05', question:null, stopped:'reviewer:unsure', row:'core:unsure:t_aaaa05'}, {ticket:'t_aaaa02', question:null, stopped:'helper:odd', row:'core:odd:t_aaaa02'}];
+  const c = home({settings:{}, runs:{}, services:[], review:{cards:[], answered:[]}, counts:{needs_you:{count:2, questions:0, results:1, failed:0, stopped:1, items}}}, tickets, []);
+  assert.equal(JSON.stringify(c.reviewExtraRows().map(r => [r.t.id, r.what, r.text])),
+    JSON.stringify([['t_aaaa05', 'result', 'A result to review.'], ['t_aaaa02', 'stopped', 'Work stopped. Open the ticket to see where.']]));
+  const n = helpers.needsYouFrom(c.state.counts, []);
+  assert.deepEqual([n.count, n.results, n.stopped], [2, 1, 1]);
+  assert.equal(c.needsToday().results, 1); assert.equal(c.needsToday().count, 2, 'the number itself stays');
+});
 test('ORCH-1108: a stuck card\'s buttons do what Home\'s do; a row that is gone, changed or without that button does nothing', async () => {
   const c = stuckHome(), api = c.reviewApi(), stuck = (await api.stack()).filter(x => x.card.kind === 'stuck');
   const card = t => stuck.find(x => x.ticket === t), press = (t, picked, extra = {}) => api.answer({id:card(t).id, digest:card(t).digest, verdict:'ok', picked, ...extra});
@@ -916,6 +926,28 @@ test('W-003: a card answered on Review leaves the one count at once (badge, head
   // saved: nothing more to hide
   await api.answer({id:'core:review:t_aaaa01', digest:ID, verdict:'no'});
   assert.equal(c.acceptOverlay({counts:{needs_you:{items:[{ticket:'t_aaaa01', question:null}]}}}).counts.needs_you.items.length, 1);
+});
+// ORCH-5656: for a ticket in Check that the Reviewer left for the person the core sends ONLY the item with
+// stopped: reviewer:unsure (orch/counts.py: "that row is its Check card"), never a plain result item beside it.
+test('ORCH-5656: answering the Check card of a result the Reviewer was not sure about lowers the number at once, and Undo brings it back', () => {
+  const c = stuckHome();
+  let refreshed = 0;
+  vm.runInContext('var wantFull = false;', c); c.refresh = () => { refreshed++; };
+  const unsure = {ticket:'t_aaaa05', question:null, stopped:'reviewer:unsure', row:'core:unsure:t_aaaa05'};
+  const idle = {ticket:'t_aaaa02', question:null, stopped:'helper:idle', row:'core:idle:t_aaaa02'};
+  c.state.counts = {needs_you:{count:3, questions:1, results:0, failed:0, stopped:2, tickets:[], queue:[], items:[{ticket:'t_abcdef', question:'q3'}, unsure, idle]}};
+  c.state.tickets = [{id:'t_aaaa05', status:'review'}, {id:'t_aaaa02', status:'active'}];
+  const before = c.needsYouTotal(), api = c.reviewApi();
+  api.hold({id:'core:review:t_aaaa05'}, 'ok');
+  assert.equal(c.needsYouTotal(), before - 1, 'Close it takes the card out of the one count while its answer waits');
+  assert.match(c.reviewSubtitle(), new RegExp('^' + (before - 1) + ' things need you'));
+  // a new state from the server while the answer waits: still left out; other stopped work stays counted
+  assert.deepEqual(c.acceptOverlay({counts:{needs_you:{items:[unsure, idle]}}}).counts.needs_you.items.map(i => i.ticket), ['t_aaaa02']);
+  api.hold({id:'core:review:t_aaaa02'}, 'no');
+  assert.equal(c.needsYouTotal(), before - 1, 'work that stopped for another reason is not answered by a Check card');
+  api.release({id:'core:review:t_aaaa05'});  // Undo: the whole state is read again
+  assert.ok(refreshed >= 1); assert.equal(c.state.rev, '');
+  assert.deepEqual(c.acceptOverlay({counts:{needs_you:{items:[unsure]}}}).counts.needs_you.items.map(i => i.ticket), ['t_aaaa05']);
 });
 test('O-04: the layout watcher draws the page again only when the layout really changed (the shell writes its marks at every paint)', () => {
   let renders = 0;

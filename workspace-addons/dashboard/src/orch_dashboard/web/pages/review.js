@@ -293,12 +293,13 @@ function acceptTicketOf(it) {
 // its answer is saved a few seconds later (the Undo time), so the menu badge and the heading still counted it. The
 // answered card's item is taken out of the state's one count (counts.needs_you.items, what needsToday() adds up) while
 // its answer waits or is being saved; Undo or a refusal puts it back. Work that stopped and a Factory draft are not
-// answers: they stay counted.
+// answers: they stay counted. ORCH-5656: a result the Reviewer left for the person is its Check card (the core sends
+// only that item for the ticket, stopped: reviewer:unsure, counts.py), so its answer takes it out like any result.
 const reviewHeld = new Set();  // review card ids answered here whose answer is not in the server's state yet
 function reviewHeldItem(i) {
   if (!i || typeof i.ticket !== 'string') return false;
   if (i.question) return reviewHeld.has('core:q:' + i.ticket + ':' + i.question);
-  return !i.stopped && !i.start && reviewHeld.has('core:review:' + i.ticket);
+  return !window.DashHelpers.workStopped(i) && !i.start && reviewHeld.has('core:review:' + i.ticket);
 }
 function reviewHeldOverlay(next) {
   const items = next?.counts?.needs_you?.items;
@@ -1100,7 +1101,7 @@ function reviewExtraRows() {
     if (!it.question && it.start) continue;  // listed above as a helper that could not start (n.failed)
     // work that stopped is Home's row (#2385), never "A result to check"; its stuck card is the card (carded above). The core
     // can count a stop Home has no row for (ORCH-2339): that one is listed here, so the badge and the heading still add up
-    if (!it.question && it.stopped) { add(t, 'stopped', 'Work stopped. Open the ticket to see where.'); continue; }
+    if (window.DashHelpers.workStopped(it)) { add(t, 'stopped', 'Work stopped. Open the ticket to see where.'); continue; }
     if (!it.question && n.fromCore) add(t, 'result', 'A result to review.');
     else add(t, 'question', q ? clean(q.text) : 'Waits for your answer.');
   }
