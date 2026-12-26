@@ -23,8 +23,12 @@ SUPPORTED = {("ubuntu", "24.04"), ("debian", "12"), ("debian", "13")}
 SERVICE_PORT = {"relay": 8103, "publish": 8102}
 SECRETS = {  # files install.sh makes; kept in the store so a rebuilt server keeps its keys
     "relay": ("master.key", "admin-token"),
-    "publish": ("admin-token", "app-env.key"),
+    "publish": ("admin-token", "app-env.key", "app-backup.key"),
 }
+# Made here, as 32 raw bytes, when neither the server nor the store has them: install.sh keeps a key that is there.
+# It comes from the pinned orch and may be newer than the pinned publish, which then cannot read the text form the
+# script writes (publish 0.3.2 did not start, seen on the test VMs); every publish release reads the raw form.
+RAW_KEYS = {"publish": ("app-env.key", "app-backup.key")}
 CADDY_IMPORT = "import /etc/caddy/orch/*.caddy"
 # Caddy's own unit gives up after one slow start (90 s, seen after a reboot of a slow VM) and never restarts:
 # the public side of relay and publish would stay down until someone came
@@ -170,6 +174,19 @@ def restore_keys(ff: FleetFile, role: str, store, paths: Paths) -> int:
     return n
 
 
+def make_keys(role: str, paths: Paths) -> None:
+    """The role's RAW_KEYS the server lacks (after restore_keys); install.sh sets owner and mode."""
+    etc = paths(f"/etc/orch-{role}")
+    for name in RAW_KEYS.get(role, ()):
+        f = etc / name
+        if os.path.lexists(f):
+            continue
+        etc.mkdir(mode=0o750, parents=True, exist_ok=True)
+        fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as h:
+            h.write(os.urandom(32))
+
+
 def save_keys(ff: FleetFile, role: str, store, paths: Paths) -> int:
     """The server's keys into the store (same value: nothing written; another value: refused, never replaced)."""
     n = 0
@@ -283,6 +300,7 @@ def install_role(ff: FleetFile, role: str, private_ip: str, source: Path, sysm, 
     if not script.is_file():
         raise Refused(f"The pinned orch has no {role} install script ({script}). Check releases.orch.commit.")
     host = ff.server[role]["host"]
+    make_keys(role, paths)
     sysm.run(["sh", str(script), str(binary), ff.server["private_if"], f"https://{host}"])
     _root_owned(role, sysm, paths)
     if upgrade:  # install.sh starts a stopped service but leaves a running one on the old program

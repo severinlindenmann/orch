@@ -13,6 +13,7 @@ import pytest
 from test_serversetup import _ff, _setup, server  # noqa: F401 - the fake server fixture
 
 from orch_fleet import store
+from orch_fleet.serversetup import key_bytes
 from orch_fleet.store import Bootstrap, CommandStore, StoreError
 
 RECIPES = Path(store.__file__).parent / "recipes"
@@ -82,9 +83,10 @@ def test_setup_stores_server_keys_through_a_recipe_with_nothing_secret_shown(
     st = CommandStore([str(fake), "get", "{name}"], [str(fake), "put", "{name}"], _boot(tmp_path))
     lines = _setup(_ff(tmp_path), server, st, state_dir)
     assert st.get("kunde-x/relay/master.key") == "new-relay-master.key"
-    assert st.get("kunde-x/publish/app-env.key") == "new-publish-app-env.key"
+    app_key = st.get("kunde-x/publish/app-env.key")  # made by setup itself, raw bytes
+    assert len(key_bytes(app_key)) == 32
     shown = json.dumps(lines) + capsys.readouterr().out + json.dumps([a for a in server.ran])
-    for v in ("new-relay-master.key", "new-publish-admin-token", "letmein-0123456789"):
+    for v in ("new-relay-master.key", "new-publish-admin-token", app_key, "letmein-0123456789"):
         assert v not in shown
     assert not secretscan.find(shown)
 
