@@ -279,6 +279,8 @@ def _run_orch(orch_bin: str, args: list[str], root: Path, timeout: float):
             cwd=root,
             capture_output=True,
             text=True,
+            encoding="utf-8",  # the core writes UTF-8; Windows would read it in its code page
+            errors="replace",
             timeout=timeout,
             env=_child_env(env, orch_bin),
         )
