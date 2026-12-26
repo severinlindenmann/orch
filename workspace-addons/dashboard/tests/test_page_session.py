@@ -627,6 +627,7 @@ ACT_ARGS = {
     "space.reopen": {"space": "s_abc123"},
     "space.lead": {"space": "s_abc123", "cmd": "start"},
     "inbox.new": {"items": ["b_0123456789abcdef"]},
+    "inbox.forward": {"items": ["m_0123456789abcdef"], "to": ["ws_0123456789"]},  # ORCH-6211
     "inbox.delete": {"items": ["m_0123456789abcdef"]},
     "inbox.restore": {"items": ["m_0123456789abcdef"]},
     "inbox.back": {"items": ["m_0123456789abcdef"]},  # ORCH-4002: the Inbox page and Settings > Inbox

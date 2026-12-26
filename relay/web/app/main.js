@@ -165,7 +165,7 @@
     if (d.v2Answer || d.v2Decide) {
       const m = findRow(d.item); if (!m || el.disabled) return;
       const det = el.closest('details'); if (det) det.open = false;
-      return d.v2Answer ? answer(m, d.v2Answer) : decide(m, d.v2Decide, d.scope);
+      return d.v2Answer ? answer(m, d.v2Answer, el) : decide(m, d.v2Decide, d.scope);
     }
     if (d.stopRun) { const t = tById(d.stopRun); if (t && !el.disabled) return stopRun(t); return; }
     if (d.continueRun) {
@@ -175,10 +175,10 @@
       V.sending = false; try { await refresh(); } catch (x) { if (x instanceof Cut) return cut(); }
       return redraw();
     }
-    if (d.verdict) return answerVerdict(d.q, d.verdict);
+    if (d.verdict) return answerVerdict(d.q, d.verdict, el);
     if (d.answer !== undefined && d.q) {
       const q = D.questions.find((x) => x.message.id === d.q); const qb = q ? qbOf(q) : {};
-      const box = $(`[data-comment="${CSS.escape(d.q)}"]`), note = box ? box.value.trim() : '';
+      const box = wordsBox(d.q, el), note = box ? box.value.trim() : '';
       const shown = QWORD[d.answer] || d.answer;
       await answerQ(d.q, { answer: d.answer }, shown);
       // an old review question has no place for words: the comment goes to the ticket's chat, so it is not lost

@@ -70,7 +70,6 @@ def dev_change(r, files, msg="dev"):
     return sha
 
 
-@pytest.mark.skipif(os.name == "nt", reason="the release keeper runs git through env: Mac and Linux only")
 def test_a_newer_commit_builds_on_the_older_one_only_when_git_says_so(repo, tmp_path):
     cfg = rk.Cfg(None, keeper="ORCH-79", repo="x/y", clone=str(repo.path), run_dir=tmp_path)
     w = rk.World(None, cfg)
