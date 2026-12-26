@@ -8,7 +8,7 @@ import json
 import sys
 from pathlib import Path
 
-from orch import manager, managerservice, nextstep, tickets
+from orch import manager, managerrights, managerservice, nextstep, tickets
 
 
 def add_parsers(sub, common) -> None:
@@ -22,6 +22,14 @@ def add_parsers(sub, common) -> None:
     x.add_argument("task", choices=list(managerservice.TASKS))
     x = s.add_parser("record", parents=[common], help="what it saw and did")
     x.add_argument("--limit", type=int, default=20, help="the last N entries (default 20)")
+    x = s.add_parser("may", parents=[common], help="what a task may do by itself (the owner only)")
+    x.add_argument("task", choices=[*managerservice.TASKS, "all"])
+    x.add_argument("level", choices=list(managerrights.LEVELS))
+    x = s.add_parser("always", parents=[common], help="what it always asks you first (the owner only)")
+    x.add_argument("line", choices=list(managerrights.ALWAYS))
+    x.add_argument("value", choices=["on", "off"])
+    x = s.add_parser("undo", parents=[common], help="take back something it did")
+    x.add_argument("id", help="the id orch manager record shows, m_...")
     x = s.add_parser("start", parents=[common], help="start the Manager (made the first time); it stays on")
     x.add_argument("--fresh", action="store_true", help="end its conversation and start an empty one")
     s.add_parser("stop", parents=[common], help="end the Manager's session (its conversation is kept)")
@@ -48,15 +56,38 @@ def dispatch(args, root: Path) -> bool:
         _out(args, d, text)
     elif args.sub == "tasks":
         rows = [
-            {"id": t.id, "title": t.title, "every_minutes": t.every, "on": list(t.on)}
+            {
+                "id": t.id,
+                "title": t.title,
+                "every_minutes": t.every,
+                "on": list(t.on),
+                "may": managerrights.level(root, t.id),
+            }
             for t in managerservice.TASKS.values()
         ]
         text = "\n".join(
-            f"{r['id']}  {r['title']}: every {r['every_minutes']} minutes"
+            f"{r['id']}  {r['title']}: {managerrights.LEVELS[r['may']]}, every {r['every_minutes']} minutes"
             + (f", and when there is a new {' or '.join(r['on'])}" if r["on"] else "")
             for r in rows
         )
-        _out(args, {"tasks": rows}, text)
+        on = managerrights.always(root)
+        text += "\nAlways asks you first:" + "".join(
+            f"\n  {k}  {words}{'' if k in on else ' (off)'}" for k, words in managerrights.ALWAYS.items()
+        )
+        _out(args, {"tasks": rows, "always": {k: k in on for k in managerrights.ALWAYS}}, text)
+    elif args.sub == "may":
+        changed = managerrights.set_level(root, args.task, args.level, _who(args))
+        words = managerrights.LEVELS[args.level]
+        names = ", ".join(managerservice.TASKS[t].title for t in changed)
+        _out(args, {"changed": changed, "may": args.level}, f"{names}: {words}." if changed else "No change.")
+    elif args.sub == "always":
+        changed = managerrights.set_always(root, args.line, args.value == "on", _who(args))
+        words = managerrights.ALWAYS[args.line]
+        text = f"{words}: it {'always asks you first' if args.value == 'on' else 'no longer always asks'}."
+        _out(args, {"line": args.line, "on": args.value == "on", "changed": changed}, text)
+    elif args.sub == "undo":
+        row = managerrights.undo(root, args.id, _who(args))
+        _out(args, row, f"Undone: {row['text']} ({row['key']}).")
     elif args.sub == "check":
         if not managerservice.is_on(root):
             raise tickets.Refused("The Manager is off here. Turn it on: orch manager on")
@@ -112,6 +143,16 @@ def _entry_text(r: dict) -> str:
         return f"{at}  Turned {r['switch']} by {r.get('by')}"
     if "gap_from" in r:
         return f"{at}  Nothing was looked at from {r['gap_from']} to {r['gap_to']}"
+    if "undone" in r:
+        return f"{at}  Undone by {r.get('by')}: {r.get('text')}"
+    if "may" in r:
+        return f"{at}  {', '.join(r['tasks'])}: {managerrights.LEVELS.get(r['may'])}, set by {r.get('by')}"
+    if "always" in r:
+        words = managerrights.ALWAYS.get(r["always"])
+        return f"{at}  {words}: always asks {'on' if r.get('on') else 'off'}, set by {r.get('by')}"
+    did = "".join(f"\n    {_did_text(d)}" for d in r.get("did") or [])
+    if r.get("why") == "yes":
+        return f"{at}  {r.get('by')} said yes{did}"
     task = managerservice.TASKS.get(r.get("task"))
     head = f"{at}  {task.title if task else r.get('task')} ({r.get('why')})"
     if not r.get("ok"):
@@ -119,4 +160,12 @@ def _entry_text(r: dict) -> str:
     found = r.get("found") or []
     if not found:
         return f"{head}: nothing found"
-    return f"{head}: {r.get('count', len(found))} found" + "".join(f"\n    {line}" for line in found)
+    return f"{head}: {r.get('count', len(found))} found" + "".join(f"\n    {line}" for line in found) + did
+
+
+HOW = {"told": "Would do", "asked": "Asked you", "alone": "Did", "yes": "Did", "failed": "Could not do"}
+
+
+def _did_text(d: dict) -> str:
+    tail = f" ({d['error']})" if d.get("error") else f" [{d['id']}]" if d.get("undo") else ""
+    return f"{HOW.get(d.get('how'), '')}: {d.get('text')} {d.get('key') or ''}".rstrip() + tail

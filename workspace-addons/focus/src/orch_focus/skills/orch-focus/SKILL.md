@@ -54,6 +54,9 @@ The Manager also looks after its tasks by itself, without AI, once it is on. Onl
     orch manager tasks              # what it looks after, and when
     orch manager check questions    # look at one task now
     orch manager record             # what it saw and did, and when nothing was looked at
+    orch manager may <task> off|tell|ask|alone    # what a task may do by itself; the owner only
+    orch manager always <line> on|off             # what it always asks first; the owner only
+    orch manager undo <id>          # take back something it did; a person only
     orch manager off                # its tasks stop and its session ends; only when the person asks
 
 **Sessions without a ticket**: the bar's New menu starts an empty helper, the chat helper, a plain terminal or the
