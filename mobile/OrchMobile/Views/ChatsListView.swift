@@ -35,7 +35,7 @@ struct ChatsListView: View {
                     .bannerMotion()
             }
             .background(Theme.bg.ignoresSafeArea())
-            .toolbar(.hidden, for: .navigationBar)
+            .toolbar(UserDefaults.standard.string(forKey: "tryLook") == "bar" ? .visible : .hidden, for: .navigationBar)   // TRY75
             .refreshable { await model.refresh() }
             .task(id: query) {
                 if WorkspacesListRules.isBlank(query) { searched = ""; return }
