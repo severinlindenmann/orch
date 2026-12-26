@@ -80,7 +80,9 @@ dashboard add-on's code, the master library, the story's own files) also runs th
 dashboard page, at 1280 and at 390 wide. It is **shown**: its story step is `continue-on-error`, a red story is a
 warning with the report and the pictures (artifact `story-run`), and the final ci check does not need the job. It
 never runs in a queue group, so a group gets no job more. The nightly full e2e runs it in part `long`, and there a
-red story is a red run. Making it required on pull requests, or running it in queue groups, is the owner's choice.
+red story is a red run. Only a story that says PASS counts as green: skipped, a known bug or missing is red. By hand,
+`gh workflow run e2e-story.yml --ref <branch> -f times=5` runs it 5 times in a row. Making it required on pull
+requests, or running it in queue groups, is the owner's choice.
 The heavy jobs run once in the queue group only: the workspace parts (Linux, and Windows for file,
 process or path code), the page smoke, the add-on suites and click-throughs, the browser wall (when its files change), clock, relay, publish and transcription.
 
