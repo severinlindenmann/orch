@@ -73,7 +73,7 @@ struct ChatsListView: View {
                 Spacer(minLength: 0)
                 Button { sheet = .newTopic } label: {
                     Image(systemName: "square.and.pencil").themeFont(22).foregroundStyle(Theme.brand).frame(width: 44, height: 44).contentShape(Rectangle())
-                }.accessibilityIdentifier("new-chat").accessibilityLabel("New chat")
+                }.accessibilityIdentifier("new-chat").accessibilityLabel("New ticket")
             }.buttonStyle(PressStyle())
             Text("Workspaces").themeFont(34, .bold).accessibilityAddTraits(.isHeader)
         }
