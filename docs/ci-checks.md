@@ -157,7 +157,7 @@ Increasing `max_group` does not help a PR that must run alone.
 | publish, relay (with the relay browser page click-through, #2495), transcription | (ORCH-1118 q6) | required | runs unless proven | | required |
 | mobile | required (smoke set) | not run (owner, 20 Nov: ORCH-1118) | runs, full suite, also when proven | runs, with phone UI tests | required |
 | brand (words, tokens, CI time limits, Windows-safe paths: ORCH-872) | in light | required, always | runs unless proven | runs | required |
-| full e2e (`e2e` workflow, 03:17 UTC in winter, started by orch: see below; two jobs, `e2e (1/2)` = `rest` and `e2e (2/2)` = `long`, each under the 60-minute limit: `e2e/parts.py`, ORCH-2399) | | | | runs | |
+| full e2e (`e2e` workflow, 03:17 UTC in winter, started by orch: see below; two jobs, `e2e (1/2)` = `rest` and `e2e (2/2)` = `long`, each under the 60-minute limit and about as long as the other: `e2e/parts.py`, ORCH-2399, ORCH-4972) | | | | runs | |
 | perf at 10,000 seeded tickets (`perf` workflow: commands, pages, idle minute with the dashboard's share of one processor, ORCH-2507; nightly 02:41 UTC (started by orch, ORCH-3137) against the owner's limits in `e2e/perf/limits.json`, ORCH-525; a queue group that touches `workspace/`, `workspace-addons/` or `e2e/perf/` fails only on more than 30% slower than develop's numbers, R8.3, ORCH-1609: per row the slowest of develop's three newest perf runs, because one develop run is one machine: against develop's newest run from a fast one the same group measured Search at +36% (red) and then +26% (green) on 4 Dec, ORCH-3112; develop's times are first rewritten for the speed of the runner at hand, measured by a fixed piece of work on every perf run: `scripts/perf_calibrate.py`, ORCH-2399; its `own-load` job, nightly and by hand only, measures the processor and memory of all of orch's own processes while stand-in helpers work and while nothing goes on, `e2e/perf/own_load.py`, and fails on more than 30% above develop's three newest good runs, ORCH-5741) | | required, when it touches orch | | runs | |
 
 On a pull request and a release, a check runs only when the change touches files it reads (paths filter in
@@ -311,6 +311,10 @@ The macOS workspace part, the dashboard click-throughs, the page smoke, the dash
 checks can run on a GitHub runner on the development Mac instead of GitHub's machines.
 ci.yml's `route` job (`scripts/mac_route.py`) decides once per run:
 
+- **The full phone suite is two jobs** (ORCH-4972): `mobile / test (1/2)` and `mobile / test (2/2)`, each on a Mac
+  of its own, each with its own build. Part 2 runs the UI classes listed as `PART2` in `mobile.yml`; part 1 runs
+  everything else (the unit tests and every other UI class, a new one too). A red run keeps `mobile-red-run-1` or
+  `-2`. The pull request smoke set, a hunt and the w2w walk stay one job (`mobile / test (1/1)`).
 - **The phone suite stays on GitHub's Mac** (owner 23 Nov, after the trial): on this Mac's runner the phone build
   and UI tests did not finish in 75 minutes (GitHub: 45-48) and held the one runner and the xcodebuild lock that
   helpers' phone builds need, so the `mobile` job never follows the route.
