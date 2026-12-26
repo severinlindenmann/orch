@@ -159,11 +159,16 @@ actor MockRelay: RelayAPI {
         }
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "mockSpaces") { all += SpaceMock.questions; updateLog += SpaceMock.updates }
+        if UserDefaults.standard.bool(forKey: "mockBig") {   // ORCH-6217: a phone after months of use, in place of the small demo
+            names = Dictionary(uniqueKeysWithValues: MockBig.names.map { ($0.id, $0.name) })
+            all = MockBig.questions(); updateLog = MockBig.updates(); received = MockBig.messages(); sentMessages = []
+        }
         #endif
         if UserDefaults.standard.bool(forKey: "mockMemo") { received.append(Self.memo) }
         if UserDefaults.standard.bool(forKey: "mockLong") { received.append(Self.longReport) }   // draft A Details shots (ORCH-2537)
         if let state = UserDefaults.standard.string(forKey: "mockToolAlert") { received.append(Self.toolAlert(state)) }
         if UserDefaults.standard.bool(forKey: "mockChatDays") { let d = Self.chatDays(); sentMessages += d.sent; received += d.received }
+        if UserDefaults.standard.bool(forKey: "mockGeneral") { let d = Self.generalDays(); sentMessages += d.sent; received += d.received }
         if UserDefaults.standard.bool(forKey: "mockEarlier") {
             for (id, name) in GroupMock.names where names[id] == nil { names[id] = name }
             received += Self.earlierDays()
@@ -417,7 +422,7 @@ actor MockRelay: RelayAPI {
         Question(message: QuestionMessage(schema: "orch.msg/1", id: "m_maketicket00001", from: pilatus,
             to: "phones", type: "question", createdAt: now(), ticket: nil,
             body: QuestionBody(questionId: "proposal-m_maketicket00001", title: "Check the backups",
-                text: "Here is a topic for Friday 13 Nov.", options: ["make", "not_now"], recommended: nil,
+                text: "Here is a ticket for Friday 13 Nov.", options: ["make", "not_now"], recommended: nil,
                 proposal: "make_ticket", when: "2026-11-13")), workspaceName: "Pilatus Workspace")
     }
 
@@ -661,6 +666,36 @@ actor MockRelay: RelayAPI {
                  text("m_cd_t2", 540, mine: false, "Your car tax is due on 30 Nov.", by: Self.pilatus, day: today)])
     }
 
+    /// Test and screenshot hook `-mockGeneral YES` (ORCH-6216): a General chat of ten days with Pilatus, 104 messages; `-mockGeneralLong YES`: 392.
+    static func generalDays(now: Date = Date()) -> (sent: [PhoneMessage], received: [PhoneMessage]) {
+        let f = ISO8601DateFormatter()
+        var sent: [PhoneMessage] = [], received: [PhoneMessage] = []
+        func add(_ id: String, _ ago: TimeInterval, mine: Bool, _ t: String) {
+            var body = TextBody(text: t, general: true); body.by = mine ? "you" : Self.pilatus; body.via = mine ? "phone" : "helper"
+            let m = PhoneMessage(message: TextMessage(id: id, from: mine ? "ph_iphone0001" : Self.pilatus, to: mine ? Self.pilatus : "ph_iphone0001", type: "text",
+                                                      createdAt: f.string(from: now.addingTimeInterval(-ago)), ticket: nil, body: body),
+                                 workspaceName: "Pilatus Workspace", deliveredAt: mine ? f.string(from: now.addingTimeInterval(-ago + 1)) : nil)
+            if mine { sent.append(m) } else { received.append(m) }
+        }
+        let talk = [("What is still open for the spring fair?", "Two things: the stand plan and the flyer."),
+                    ("Who prints the flyer?", "The print shop in Lucerne, by Friday."),
+                    ("Please remind me on Thursday.", "I will. The stand plan is with the organiser."),
+                    ("How many people signed up?", "48 so far, 6 more than last year.")]
+        let perDay = UserDefaults.standard.bool(forKey: "mockGeneralLong") ? 32 : 8
+        for day in [10, 8, 6, 5, 2, 1] {
+            for n in 0..<perDay {
+                let t = talk[n % talk.count], at = Double(day) * 86_400 + Double(perDay - n) * 600
+                add("m_gd\(day)q\(n)", at, mine: true, n < 4 ? t.0 : "And then? (\(n))")
+                add("m_gd\(day)a\(n)", at - 60, mine: false, n < 4 ? t.1 : "Done, step \(n) of day \(day) is saved." + (n == 7 ? " See PIL-12." : ""))
+            }
+        }
+        for (n, t) in talk.enumerated() {
+            add("m_gd0q\(n)", Double(4 - n) * 180, mine: true, t.0)
+            add("m_gd0a\(n)", Double(4 - n) * 180 - 60, mine: false, t.1)
+        }
+        return (sent, received)
+    }
+
     /// Test hook `-mockEarlier YES` (with `-mockGroups YES`): Finance's Chat has three earlier days; "car tax" is only in a
     /// finished group's title, never in these messages.
     static func earlierDays(now: Date = Date()) -> [PhoneMessage] {
@@ -735,6 +770,7 @@ actor MockRelay: RelayAPI {
             list.append(Workspace(id: id, name: name, description: "", tags: [], online: true, lastSeen: Self.now(), openQuestions: open(id)))
         }
         #if DEBUG
+        if UserDefaults.standard.bool(forKey: "mockBig") { list = MockBig.workspaces(open: open) }
         if UserDefaults.standard.bool(forKey: "mockSpaces") { list[0].spaces = SpaceMock.spaces; list[0].lastSeen = Self.now() }
         #endif
         if let run = UserDefaults.standard.string(forKey: "mockRun") {
@@ -897,7 +933,7 @@ actor MockRelay: RelayAPI {
         let result = refused ? ProposalResult(result: "refused", reason: "unavailable") : ProposalResult(result: "made", key: "PIL-15")
         received.append(PhoneMessage(message: TextMessage(id: "m_maketicketres01", from: Self.pilatus,
             to: refused ? "ph_iphone0001" : "phones", type: "text", createdAt: Self.now(), ticket: nil,
-            body: TextBody(text: refused ? "Couldn't make the topic" : "Topic made: PIL-15", proposalResult: result),
+            body: TextBody(text: refused ? "Couldn't make the ticket" : "Ticket made: PIL-15", proposalResult: result),
             replyTo: "m_maketicket00001"), workspaceName: "Pilatus Workspace"))
     }
 

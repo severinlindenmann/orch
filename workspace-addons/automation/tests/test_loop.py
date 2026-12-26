@@ -779,8 +779,9 @@ def test_a_text_in_chat_starts_the_helper_once(ws):
     (ws / "pending-t_chat0001").write_text(json.dumps(["p_phone00001"]))
     (ws / "ended-t_chat0001").write_text("")
     assert Scheduler(ws).tick(T(8)) == ["t_chat0001"]
+    (ws / "pending-t_chat0001").write_text(json.dumps([]))  # the helper read it
     assert Scheduler(ws).tick(T(8, 1)) == []  # same item: never again
-    (ws / "pending-t_chat0001").write_text(json.dumps(["p_phone00001", "p_phone00002"]))
+    (ws / "pending-t_chat0001").write_text(json.dumps(["p_phone00002"]))
     assert Scheduler(ws).tick(T(8, 2)) == ["t_chat0001"]  # a new text: one more run
     (ws / "pending-t_chat0001").write_text(json.dumps(["p_phone00001", "p_phone00002", "p_phone00003"]))
     (ws / "ended-t_chat0001").unlink()  # the helper is running: it reads the text itself
@@ -788,6 +789,20 @@ def test_a_text_in_chat_starts_the_helper_once(ws):
     (ws / "pending-t_chat0001").write_text(json.dumps([]))  # only agent input (core lists none): nothing
     (ws / "ended-t_chat0001").write_text("")
     assert Scheduler(ws).tick(T(8, 4)) == []
+
+
+def test_a_chat_text_its_helper_never_read_gets_another_start_and_then_an_end(ws):
+    """ORCH-6216: the helper started for a text ended before it read it (the computer restarted, the start hung).
+    The text stayed marked as started, so Chat was silent for hours. It is tried again, 3 starts in all; one a
+    person stopped is left alone; other tickets keep their one start per item."""
+    (ws / "chat-ticket").write_text("t_chat0001")
+    (ws / "pending-t_chat0001").write_text(json.dumps(["p_phone00001"]))
+    (ws / "ended-t_chat0001").write_text("")
+    assert [Scheduler(ws).tick(T(8, m)) for m in range(6)] == [["t_chat0001"]] * 3 + [[]] * 3
+    (ws / "pending-t_chat0001").write_text(json.dumps(["p_phone00001", "p_phone00002"]))
+    assert Scheduler(ws).tick(T(9)) == ["t_chat0001"]  # the next text is answered (its helper reads both)
+    (ws / "stop-held-t_chat0001").write_text(json.dumps(["p_phone00001", "p_phone00002"]))
+    assert Scheduler(ws).tick(T(9, 1)) == []
 
 
 def poke(ws):
@@ -806,6 +821,7 @@ def test_a_new_chat_text_starts_the_helper_without_waiting_for_a_pass(ws):
     assert s.quick_chat() is True
     assert len(runs_started(ws)) == 1
     assert s.quick_chat() is False  # the poke is used up
+    (ws / "pending-t_chat0001").write_text(json.dumps([]))  # the helper read it
     assert Scheduler(ws).tick(T(8)) == [] and len(runs_started(ws)) == 1
 
 
@@ -846,6 +862,7 @@ def test_a_phone_text_in_a_space_chat_starts_its_lead_once(ws):
     (ws / "pending-t_lead0001").write_text(json.dumps(["p_phone00001"]))
     (ws / "ended-t_lead0001").write_text("")
     assert Scheduler(ws).tick(T(8)) == ["t_lead0001"]
+    (ws / "pending-t_lead0001").write_text(json.dumps([]))  # the lead read it
     assert Scheduler(ws).tick(T(8, 1)) == []
 
 

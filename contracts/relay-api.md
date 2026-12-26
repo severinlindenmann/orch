@@ -585,7 +585,10 @@ call that waits for the relay (`orch relay inbox --since`), not in its next auto
 **In General** the same receipts work without a
 ticket: a workspace text with `body.general: true`, no `ticket`, `reply_to` = the phone's General text and `body.update.kind`
 `ack` or `working` (only those two; no `title` needed, no `ticket_view`). These are stored and listed in
-`/v1/phone/messages`, never pushed, and not part of `/v1/phone/updates` (that view is per ticket).
+`/v1/phone/messages`, never pushed, and not part of `/v1/phone/updates` (that view is per ticket). In General they mean two
+different things (ORCH-6216): `ack` = the computer has the text (the app says **Delivered**), `working` = a helper has read it
+(**Read**, and "is thinking…" until it answers, at most 10 minutes). A workspace text with `reply_to` = the text also counts as
+read. A workspace that only acks shows Delivered.
 
 **Speech** (`GET /v1/phone/speech/<message_id>`). A workspace marks a text worth hearing with
 `body.speak = {lang: de|en, summary?: ≤ 600}`. Spoken text = `summary` if set, else `text`; a word that holds `://`, `token=` or `#k=` anywhere (any case, after dropping `*` and `` ` ``; also a link in brackets, quotes or `<…>`) becomes "link", so a whole link with its view token or file key does not reach the speech provider; so does a word with an app view token (`apv_`) or a file key (`#k=`) and no link around it, in any spelling (any case, `%XX` escapes decoded up to 8 rounds, the word as written and without `#`): the check that keeps them out of a push (vectors/push-text-v1.json, ORCH-5472); `*`, `` ` `` and

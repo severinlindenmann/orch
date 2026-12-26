@@ -1397,6 +1397,18 @@ def test_persistent_chat_write_failure_finishes_phone_intake(proj, run, conn, mo
     assert f"Chat message {pv3.GEN} could not be saved" in log and str(error) in log
 
 
+def test_a_text_from_the_phone_starts_the_helper_at_once_too(proj, run, conn):
+    """ORCH-6216: only a text from the dashboard poked the background service (ORCH-6110); one from the phone waited
+    for the next whole pass."""
+    _general(proj, conn, run, "Are you there?")
+    poke = runs.chat_poke_path(proj)
+    assert poke.exists()
+    poke.unlink()
+    conn.acked.clear()  # the relay replays it: taken already, no second start
+    run("relay", "inbox")
+    assert not poke.exists()
+
+
 def test_legacy_wakeup_is_absent_from_chat_and_phone(proj, run, conn):
     from orch import net, phone_view
 

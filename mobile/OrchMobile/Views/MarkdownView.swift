@@ -136,6 +136,19 @@ enum MarkdownBlocks {
         return out
     }
 
+    /// The person's own words (ORCH-6217): exactly as typed, only a web address in them can be tapped.
+    static func ownWords(_ s: String) -> AttributedString {
+        guard s.contains(".") else { return AttributedString(s) }
+        return keptOwn.value(s) {
+            var out = linkified(AttributedString(s))
+            for run in out.runs where run.link != nil {   // on the bubble's own colour: underlined, in the colour of the text
+                out[run.range].foregroundColor = Theme.text; out[run.range].underlineStyle = .single
+            }
+            return out
+        }
+    }
+    private static let keptOwn = TextMemo<String, AttributedString>()
+
     private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
     /// Bare web addresses ("pages.example.com/p/8fk2", "https://…") become links; code and existing links stay as they are.
     static func linkified(_ text: AttributedString) -> AttributedString {

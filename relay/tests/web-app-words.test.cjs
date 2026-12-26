@@ -242,7 +242,7 @@ test('sent and delivered read differently, as on the iPhone', async () => {
   assert.match(word({ delivered: '2026-12-25T00:00:00Z' }), / Delivered /);
 });
 
-test('Start topic promises no helper before the workspace has the text', async () => {
+test('Start ticket promises no helper before the workspace has the text', async () => {
   const r = relay(), page = await start({ net: r.net });
   page.app.go('new');
   await page.submit('[data-new]', { text: { value: 'three laptops', focus() {} } }, { querySelector: (s) => (s.includes('ws') ? { value: 'ws_a' } : { value: '1' }) });
