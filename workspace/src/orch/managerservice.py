@@ -103,6 +103,8 @@ def set_watchdog(root: Path, on: bool, by: str) -> None:
     if on:
         managerrights.owner_only(root, by)
     config.set_watchdog(root, on)
+    if not on:
+        drop_waiting(root)
 
 
 TASKS = {
@@ -302,6 +304,8 @@ def switch(root: Path, value: bool, by: str, now: float | None = None) -> dict:
             "Stop all automation instead: orch pause"
         )
     was = is_on(root)
+    if not value and not was and config.person_set(root, "manager", "on") is True:
+        config.set_manager(root, False)  # off by hand in the file before: now a person's on is over too
     session = False
     if value != was:
         if not value:  # first: whatever happens to the files below, its session is not left open
@@ -341,11 +345,15 @@ def over(root: Path, task: object) -> str | None:
     return "this task is off" if managerrights.level(root, task) == "off" else None
 
 
-def start_over(root: Path, tid: str) -> str | None:
-    """Why a helper the Manager wanted on this ticket may not begin now, or None. Asked when it would begin:
-    a start can wait in line for hours."""
-    from orch import managercost, managerrights
+def start_over(root: Path, tid: str, by: str) -> str | None:
+    """Why a helper the Manager (or the watchdog, one of its tasks) wanted on this ticket may not begin now, or
+    None. Asked when it would begin: a start can wait in line for hours."""
+    from orch import managercost, managerrights, watchdog
 
+    if by == watchdog.BY and not is_on(root):  # then it goes by its own switch
+        if brake.paused(root) is not None:
+            return "automation is paused"
+        return None if config.watchdog_on(root) else "the watchdog is off"
     row = (managercost._read(root) or {"helpers": {}})["helpers"].get(tid)
     if row is None:
         return "its cost cannot be counted"
@@ -353,9 +361,14 @@ def start_over(root: Path, tid: str) -> str | None:
     if (why := over(root, task)) is not None:
         return why
     state = managercost.today(root)["state"]
-    if state == "full" or (state == "off" and row.get("alone")):
-        return "the Manager's limit for today is reached" if state == "full" else "the Manager has no limit a day"
-    if row.get("alone") and managerrights.level(root, task) != "alone":
+    asked = row.get("asked") is True  # a person said yes to this very start, not to one before it
+    if state == "full" or (state == "off" and not asked):
+        return (
+            "the Manager's limit for today is reached"
+            if state == "full"
+            else "the Manager has no limit a day"
+        )
+    if not asked and managerrights.level(root, task) != "alone":
         return "this task no longer acts by itself"
     return None
 
@@ -366,9 +379,9 @@ def leave_if_over(root: Path, tid: str) -> bool:
     from orch import managercost, runs_live
 
     items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
-    if not items or any(i.get("by") != runs_live.MANAGER_BY for i in items):
+    if not items or not all(i.get("own") in runs_live.MANAGED for i in items):
         return False
-    if (why := start_over(root, tid)) is None or not runs_live.leave_line(root, tid):
+    if (why := start_over(root, tid, items[0]["own"])) is None or not runs_live.leave_line(root, tid):
         return False
     managercost.release(root, tid)
     with contextlib.suppress(tickets.Refused, OSError):

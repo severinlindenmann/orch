@@ -155,6 +155,23 @@ def test_what_the_owner_lowered_does_not_come_back_through_the_file(on):
     assert managercost.limit(on) == 5
 
 
+def test_off_after_an_off_by_hand_ends_the_persons_on(on):
+    managerrights.set_level(on, "watchdog", "alone", ME)
+    _by_hand(on, "[manager]\non = true\n[workflow]\nwatchdog = false\n")
+    managerrights.set_level(on, "watchdog", "tell", ME)
+    _by_hand(on, "[manager]\non = false\n[workflow]\nwatchdog = true\n")
+    assert not config.watchdog_on(on)
+    managerservice.switch(on, False, ME)
+    _by_hand(on, "[manager]\non = true\n")
+    assert not managerservice.is_on(on)
+
+
+def test_the_record_is_forgotten_with_the_workspace():
+    from orch import workspace_move
+
+    assert config._by_person_file().name in workspace_move.FOLDER_KEYED
+
+
 def test_another_workspace_or_no_record_gives_nothing(on, tmp_path):
     config._by_person_file().write_text("{broken", encoding="utf-8")
     assert not managerservice.is_on(on) and managercost.limit(on) == 0
@@ -181,7 +198,9 @@ def test_only_the_owner_turns_the_watchdog_on(proj, monkeypatch, run, manager):
 # ---- 3: the always-ask list --------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("bad", ["", ",", " ", "-", "money,del", "-nothing", "-money,,", "money,-money", 5, True])
+@pytest.mark.parametrize(
+    "bad", ["", ",", " ", "-", "money,del", "-nothing", "-money,,", "money,-money", 5, True]
+)
 def test_only_a_line_named_as_off_is_off(on, bad):
     config.set_by_person(on, "manager", "always", bad)
     assert managerrights.always(on) == set(managerrights.ALWAYS)
@@ -318,6 +337,49 @@ def test_a_start_a_person_asked_for_too_stays_in_line(room, waits):
         runs.start(room, waits["id"], ME)
     managerservice.switch(room, False, ME)
     assert [x for x, _ in runs_live.waiting_line(room)] == [waits["id"]]
+
+
+def test_the_persons_start_takes_the_place_with_their_phone(room, waits, monkeypatch):
+    monkeypatch.setattr(people, "acting_phone", lambda: "ph_1")
+    with pytest.raises(runs.Busy):
+        runs.start(room, waits["id"], ME)
+    (i,) = runs.undelivered(room, waits["id"])
+    assert i["by"] == ME and i["phone"] == "ph_1" and "own" not in i
+
+
+def test_it_leaves_the_line_too_when_a_tool_named_the_start(room, monkeypatch):
+    """The background service can run inside an agent tool: the line then names the tool."""
+    monkeypatch.setattr(runs_live, "refuse_managed", lambda *a: None)
+    t = _todo(room)
+    managercost.follow(room, t["id"], "low", alone=True)
+    monkeypatch.setattr(tickets, "agent_tool", lambda: "claude")
+    runs_live._queue_for_slot(room, t["id"], runs_live.MANAGER_BY, "Work")
+    assert runs.undelivered(room, t["id"])[0]["by"] == "agent:claude"
+    monkeypatch.setattr(tickets, "agent_tool", lambda: None)
+    managerservice.switch(room, False, ME)
+    assert runs_live.waiting_line(room) == []
+
+
+def test_a_yes_to_an_earlier_start_does_not_carry_a_later_one(room, waits):
+    managercost.follow(room, waits["id"], "low", alone=False)  # said yes once
+    managercost.follow(room, waits["id"], "low", alone=True)
+    managerrights.set_level(room, "low", "ask", ME)
+    assert runs_live.waiting_line(room) == []
+
+
+@pytest.mark.parametrize("manager", [True, False])
+def test_the_watchdogs_start_leaves_the_line_with_its_switch(room, manager):
+    managerservice.set_watchdog(room, True, ME)
+    t = _todo(room)
+    managercost.follow(room, t["id"], "watchdog", alone=True)
+    if not manager:
+        managerservice.switch(room, False, ME)
+    runs_live._queue_for_slot(room, t["id"], watchdog.BY, "Work")
+    assert managerservice.drop_waiting(room) == []
+    managerservice.set_watchdog(room, False, ME)
+    assert runs_live.waiting_line(room) == []
+    with pytest.raises(Refused, match="No helper started"):
+        runs.start(room, t["id"], watchdog.BY)
 
 
 def test_turned_off_in_the_moment_it_acts_does_nothing(room, monkeypatch):

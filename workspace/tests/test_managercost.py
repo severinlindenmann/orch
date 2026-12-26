@@ -130,7 +130,8 @@ def test_a_yes_of_a_person_keeps_the_helper(on, costs):
 
 
 def test_a_reminder_of_its_own_is_nobodys_yes(on, costs, monkeypatch):
-    managercost.set_limit(on, 5, ME)
+    monkeypatch.setattr(managercost, "countable", lambda root, agent=None: True)
+    managercost.set_limit(on, 50, ME)
     act = managerrights.ACTIONS
     t, u = (tickets.create(on, n, ME) for n in ("Price list", "Opening hours"))
     managerrights._follow(on, act["start"], t, "low", "alone")

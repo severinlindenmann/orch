@@ -174,6 +174,8 @@ def follow(
             _need_room(root, d, tid, most, blind, yes=alone is False)
         row = d["helpers"].setdefault(tid, {"base": base, "task": task})
         row["for"] = task  # the task that starts it now; "task" is where the first cost was put
+        if alone is not None:
+            row["asked"] = alone is False  # of this start alone; "yes" stands for all of them
         row["yes"] = bool(row.get("yes")) or alone is False  # a person's yes stands
         row["alone"] = not row["yes"] and (bool(row.get("alone")) or alone is True)
         # on top of what the ticket's helpers cost since the first start: a second one needs its own room

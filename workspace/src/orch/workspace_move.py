@@ -35,6 +35,7 @@ FOLDER_KEYED = (
     "session-modes.json",
     "people.json",
     "spare-signin.json",
+    "manager.json",
 )
 
 

@@ -104,7 +104,8 @@ def test_spending_above_the_limit_always_asks(proj, task, starts):
     assert got["how"] == "asked" and got["always"] == ["money"] and starts == []
 
 
-def test_never_more_than_the_workspace_allows_helpers(proj, task, starts):
+def test_never_more_than_the_workspace_allows_helpers(proj, task, starts, monkeypatch):
+    monkeypatch.setattr(managercost, "countable", lambda root, agent=None: True)
     managerrights.set_level(proj, task, "alone", ME)
     managerrights.set_always(proj, "money", False, ME)
     config.set_by_person(proj, "manager", "limit_usd", 5)

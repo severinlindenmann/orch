@@ -112,13 +112,14 @@ def level(root: Path, task) -> str:
     from orch import managerservice
 
     known = managerservice.find(root, task) if isinstance(task, str) else task
-    if known is None:  # an add-on that is off: nothing of it runs
-        return "tell"
-    if known.own is not None and known.own(root):
+    if known is not None and known.own is not None and known.own(root):
         return "alone"
-    key, start = f"task_{known.id}", known.may(root) if callable(known.may) else known.may
+    start, levels = "tell", LEVELS
+    if known is not None:
+        start, levels = known.may(root) if callable(known.may) else known.may, known.levels or LEVELS
+    key = f"task_{task if isinstance(task, str) else task.id}"
     v, most = _table(root).get(key, start), config.person_set(root, "manager", key)
-    if not isinstance(v, str) or v not in (known.levels or LEVELS) or (v == "alone" and known.own):
+    if not isinstance(v, str) or v not in levels or (v == "alone" and known is not None and known.own):
         v = "tell"
     if not isinstance(most, str) or most not in LEVELS:
         most = start
@@ -142,7 +143,9 @@ def _off(v: object) -> set[str]:
 
 def always(root: Path) -> set[str]:
     """The lines of the list that are on: all but those the owner turned off and the file still says are off."""
-    return set(ALWAYS) - (_off(_table(root).get("always")) & _off(config.person_set(root, "manager", "always")))
+    return set(ALWAYS) - (
+        _off(_table(root).get("always")) & _off(config.person_set(root, "manager", "always"))
+    )
 
 
 def owner_only(root: Path, by: str) -> None:
@@ -180,9 +183,7 @@ def set_level(root: Path, task: str, value: str, by: str) -> list[str]:
     for t in ids:
         # with `all`, a task that cannot have this level only tells
         to = value if value in (every[t].levels or LEVELS) else "tell"
-        said = config.person_set(root, "manager", f"task_{t}")
-        full = to != "alone" or not every[t].judge or given_alone(root, every[t])  # not only its old job
-        if level(root, every[t]) == to and full and (every[t].own or said in (None, to)):
+        if level(root, every[t]) == to and _said(root, every[t], to):
             continue
         try:
             _set_one(root, every[t], to, by)
@@ -199,9 +200,19 @@ def set_level(root: Path, task: str, value: str, by: str) -> list[str]:
     return changed
 
 
+def _said(root: Path, task, to: str) -> bool:
+    """What the owner set before says `to` as well, not only the file or a start value: else it is written, so
+    that a wider word from before does not come back through the file."""
+    if task.id == "watchdog" and config.person_set(root, "workflow", "watchdog") is True:
+        return to == "alone"
+    if to == "alone":  # an AI run can want more than the job its start value covers
+        return not task.judge or given_alone(root, task)
+    return config.person_set(root, "manager", f"task_{task.id}") in (None, to)
+
+
 def _set_one(root: Path, task, to: str, by: str) -> None:
     if task.own is not None:
-        if task.own(root) != (to == "alone"):
+        if task.own(root) != (to == "alone") or not _said(root, task, to):
             task.set_own(root, on=to == "alone", by=by)
         if to == "alone":
             return  # its switch says it
@@ -219,9 +230,7 @@ def set_always(root: Path, line: str, on: bool, by: str) -> bool:
     said = config.person_set(root, "manager", "always")
     if want == now and (said is None or set(ALWAYS) - _off(said) == want):
         return False
-    config.set_by_person(
-        root, "manager", "always", ",".join(k if k in want else f"-{k}" for k in ALWAYS)
-    )
+    config.set_by_person(root, "manager", "always", ",".join(k if k in want else f"-{k}" for k in ALWAYS))
     managerservice.note(root, {"why": "you", "always": line, "on": on, "by": by})
     return True
 

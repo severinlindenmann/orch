@@ -775,11 +775,11 @@ def line_hold(root: Path, tid: str) -> str | None:
     return None
 
 
-def refuse_manager(root: Path, tid: str) -> None:
-    """A start of the Manager's looks at its switch, the pause, its task and the day's limit when it begins."""
+def refuse_managed(root: Path, tid: str, by: str) -> None:
+    """When it begins, its switch, the pause, its task and the day's limit are looked at again."""
     from orch import managerservice
 
-    if (why := managerservice.start_over(root, tid)) is not None:
+    if (why := managerservice.start_over(root, tid, by)) is not None:
         raise Refused(f"No helper started: {why}.")
 
 
@@ -793,8 +793,8 @@ def auto_place(root: Path, tid: str, by: str, queue, skip: bool = False):
         yield
         return
     with procs.file_lock(runs.run_dir(root) / "auto.lock") as got:
-        if by == MANAGER_BY:
-            refuse_manager(root, tid)  # off or paused since the start was asked for
+        if by in MANAGED:
+            refuse_managed(root, tid, by)  # off or paused since the start was asked for
         why = (
             auto_hold(root, tid, by) if got else "another helper that orch started by itself is just starting"
         )
@@ -886,6 +886,12 @@ def _queue_for_slot(
         mine = [i for i in items if i.get("via") == "slots" and not i.get("delivered_at")]
         want = PRIORITIES.index(priority)
         made = False
+        if by not in MANAGED and any(i.get("own") for i in mine):
+            # someone else asks for it too: it is theirs from now on, with their phone and time, and stays
+            # in line when the Manager is turned off
+            want = min([_rank(i) for i in mine] + [want])
+            runs._pending_write(root, tid, [i for i in items if i not in mine])
+            mine = []
         if mine:
             want = min([_rank(i) for i in mine] + [want])  # queued again: never lower
         else:
@@ -899,8 +905,8 @@ def _queue_for_slot(
         kept_now = history.is_person_line(by) and _waits_for_later(root, tid, mine)
         changed = False
         for i in mine:
-            if i.get("by") == MANAGER_BY and by != MANAGER_BY:  # no longer only the Manager's: it stays
-                i["by"], changed = by, True
+            if made and by in MANAGED:  # `by` names the tool when this process runs inside one
+                i["own"], changed = by, True
             if history.is_person_line(by):  # also on a place it already had (_waits_for_later)
                 i["person_at"], changed = runs._iso(time.time()), True
             if made:
@@ -2865,7 +2871,8 @@ def _held_path(root: Path, tid: str) -> Path:
 
 HELD_MAX = 64 * 1024  # a hold file larger than this is no hold
 AUTOMATION_BY = "agent:automation"  # the automation host's own starts (orch_automation.orchcli.BY)
-MANAGER_BY = "agent:manager"  # the Manager's starts (managerrights): they begin only while it may start them
+MANAGER_BY = "agent:manager"  # the Manager's starts (managerrights)
+MANAGED = (MANAGER_BY, "agent:watchdog")  # they begin only while the Manager may start them (refuse_managed)
 
 
 def _held_dir_ok(path: Path) -> bool:
@@ -3622,12 +3629,13 @@ def start_waiting(root: Path, quick: bool = False) -> list[str]:
         items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
         if not items or runs.held(root, tid):
             continue
-        if items[0]["by"] == MANAGER_BY:
+        by = items[0].get("own") or items[0]["by"]
+        if by in MANAGED:
             from orch import managerservice
 
             if managerservice.leave_if_over(root, tid):
                 continue
-        if tid not in chats and auto_hold(root, tid, items[0]["by"]):
+        if tid not in chats and auto_hold(root, tid, by):
             continue  # ORCH-2502: a start no person made keeps waiting; a person's own behind it may go
         if _status(root, tid) in ("done", "dropped"):
             continue  # a Done ticket never gets a run by itself (ORCH-247); the person starts it by hand
@@ -3645,9 +3653,9 @@ def start_waiting(root: Path, quick: bool = False) -> list[str]:
             if prepare:
                 answered = any(isinstance(i.get("start"), dict) and i["start"].get("answered") for i in items)
                 if (
-                    runs.start_prepare(root, tid, items[0]["by"], answered=True)
+                    runs.start_prepare(root, tid, by, answered=True)
                     if answered  # ORCH-4155: Prepare goes on with the person's answer
-                    else runs.start(root, tid, items[0]["by"], prepare=True)
+                    else runs.start(root, tid, by, prepare=True)
                 ).get("skipped"):
                     continue  # a guard said no (ORCH-741); its place in line is gone
             else:
@@ -3667,7 +3675,7 @@ def start_waiting(root: Path, quick: bool = False) -> list[str]:
                     kw["take_over"] = True  # ORCH-5661: the take-over it was asked with
                 if isinstance(s.get("retry_of"), str):
                     kw["_retry_of"] = s["retry_of"]  # ORCH-5512: the one retry stays the only one
-                runs.start(root, tid, items[0]["by"], **kw)
+                runs.start(root, tid, by, **kw)
             started.append(tid)
         if quick and tid not in started and (name := _start_held_by(root, tid)):
             said_no.add(name)
