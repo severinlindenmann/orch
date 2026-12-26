@@ -61,3 +61,54 @@ def test_services_save_raises_but_leaves_no_temp(tmp_path, monkeypatch):
     with pytest.raises(PermissionError):
         services._save([])
     assert _tmps(tmp_path) == []
+
+
+def _unguarded_temp_writers():
+    """Functions that make a temp file to swap in (mkstemp, NamedTemporaryFile(delete=False)) with no try
+    whose except or finally removes it: a failed replace would leave the temp file behind."""
+    import ast
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[2]
+    files = [*(repo / "workspace" / "src").rglob("*.py"), *(repo / "workspace-addons").glob("*/src/**/*.py")]
+    found = []
+    for path in files:
+        text = path.read_text(encoding="utf-8")
+        if "mkstemp" not in text and "NamedTemporaryFile" not in text:
+            continue
+        for fn in ast.walk(ast.parse(text)):
+            if not isinstance(fn, ast.FunctionDef):
+                continue
+            calls = [
+                n
+                for n in ast.walk(fn)
+                if isinstance(n, ast.Call)
+                and isinstance(n.func, ast.Attribute)
+                and (
+                    n.func.attr == "mkstemp"
+                    or n.func.attr == "NamedTemporaryFile"
+                    and any(
+                        k.arg == "delete" and getattr(k.value, "value", None) is False for k in n.keywords
+                    )
+                )
+            ]
+            if not calls:
+                continue
+            cleans = any(
+                isinstance(t, ast.Try)
+                and any(
+                    isinstance(c, ast.Call)
+                    and getattr(c.func, "attr", getattr(c.func, "id", "")) in ("unlink", "remove")
+                    for part in (*t.handlers, *t.finalbody)
+                    for c in ast.walk(part)
+                )
+                for t in ast.walk(fn)
+            )
+            if not cleans:
+                found.append(f"{path.relative_to(repo).as_posix()}:{calls[0].lineno} {fn.name}")
+    return sorted(found)
+
+
+def test_every_temp_file_writer_cleans_up_after_a_failed_replace():
+    """ORCH-5596: use procs.write_text_atomic, or remove the temp file in an except or a finally."""
+    assert _unguarded_temp_writers() == []

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import errno
 import json
 import os
@@ -211,6 +212,10 @@ def main(argv: list[str] | None = None) -> int:
                 print("Other computers: listening on all addresses, also the local network", flush=True)
         if note := _older_note(root):
             print(f"Other computers: {note}", flush=True)
+    with contextlib.suppress(ImportError, AttributeError):  # no orch in this Python, an older core
+        from orch import ticketindex
+
+        ticketindex.rest_between_full_looks()  # ORCH-5790: this process stays on
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

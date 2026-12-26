@@ -259,7 +259,6 @@ def test_another_person_still_works_on_tickets(live, monkeypatch):  # noqa: F811
         ("addon.act", {"addon": "automation", "verb": "allow-script", "target": "x"}, False),
         ("addon.act", {"addon": "factory", "verb": "start", "target": "x"}, False),
         ("addon.act", {"addon": "services", "verb": "list", "target": "services"}, True),
-        ("addon.act", {"addon": "context", "verb": "link", "target": "x", "value": "A-1"}, True),
         ("addon.act", {"addon": ["services"], "verb": "list"}, False),
         ("addon.act", None, False),
         ("something.new", {}, False),

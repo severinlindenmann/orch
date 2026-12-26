@@ -17,8 +17,8 @@ Not here yet (later Spaces tickets): the lead helper card and its first plan, "+
 - An empty plan says "Write the first task above, or make a new ticket in this space."
 
 ## Space Review (ORCH-4412, owner picked option A and draft D on ORCH-4410, 17 Dec 2026)
-- `space-review.html`: a Space's Review tab, the same review page (list and card) under the head folded to one line
-  (`.space-fold`); the tab carries the Space's number.
+- `space-review.html`: a Space's Review tab, the same review page (list and card) under the same head as every tab
+  (since ORCH-4506; first it was folded to one line); the tab carries the Space's number.
 - `space.html`: the Work tab without its Needs you list; the head says "3 questions wait for you" (link to the
   Review tab), a waiting ticket's row says "Asks you".
 - `review-in-spaces.html`: the main Review with only the questions outside Spaces and the "In Spaces" block under
@@ -43,3 +43,16 @@ Not here yet (later Spaces tickets): the lead helper card and its first plan, "+
   a column head orders by it ("Sorted by … · Back to newest first"), a phone has a Sort menu; Links: every link of the
   space's tickets (on a ticket, evidence of a step, in a note), one row per address with "also on"; Copy link per row.
   Space notes fold to one line with their first words. The drafts A, B and C of that round are deleted.
+
+## One head and gliding tabs (ORCH-4506, owner picked draft A "Glide" of three, 25 Dec 2026)
+- Work, Review, Files, Links and Chat have the same head; the head and the tabs do not move on a switch.
+- The line under the picked tab slides to the new one (`--dur-slow`), the old page leaves (`--dur-fast`) and the new one
+  comes from the side of the tab order, 24 px (`--dur-base`, 50 ms later). Kit: `.tabs.glide`, `orch.tabsFrom`,
+  `orch.tabsGlide`. Far down a page the new tab starts at its top. The mockup pages are separate files, so the motion
+  itself shows in the dashboard and in the gallery.
+- After a click of the person: rows glide to their place, a new one comes in from the left, a removed one leaves to the
+  right, an opened row's panel comes in. A routine refresh moves nothing. Reduced motion: everything at once.
+- `--s5` from head to tabs to page, `--s4` between the blocks of a page. Files and Links: count, words and search in one line.
+
+## ORCH-4802
+- `index.html?spaces=none`: no Space yet is one empty page with one New space; the dashed card comes once a Space exists.

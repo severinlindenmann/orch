@@ -2,7 +2,7 @@
 
 ## Only what applies (ORCH-4899, the owner's pick A)
 
-- Safety rules (`settings-safety.html`): one plain sentence, then the closed line **For software projects** with
+- Safety rules (the last card of `settings-rules.html`): one plain sentence, then the closed line **For software projects** with
   Protected machines and iPhone app builds; its small text names the rules and how many machines are protected.
 - Working copies: a folder with no saved earlier versions shows one sentence and no controls
   (`settings-copies-none.html`); every other folder keeps the choices (`settings-copies.html`).
@@ -40,7 +40,23 @@
 - No Can do now / Cannot do any more (owner, q4: "this big wall of text we don't want").
 - What helpers may do (`settings-rules.html`) is draft C's table; the other pages keep what they held.
 - Every page here is the product as it renders (click-through demo, 15 Dec) put into the mockup shell, with the
-  workspace called Demo; the drafts that led here are in `draft-4146/`.
+  workspace called Demo; the drafts that led here are in git history (ORCH-4146).
+
+## Limits: one name per setting, every cap in three cards (ORCH-5017, option A)
+
+- `settings-limits.html` has three cards under one line ("Every cap in one place. A helper may lower these; only you
+  raise them." said once, no "who may change it" line under each row): **Helpers** (Helpers working at once with its
+  "Now:" line, Never more than, Start tickets by themselves), **Money** (Use of the weekly budget with the week's use,
+  Where each account stops with Open Usage, Prepare new tickets when I save, Tickets prepared per day) and **This
+  computer** (Background tasks, Close a quiet live session after; Writes to GitHub per hour only with Pull requests
+  on, not in this demo). This replaces the layout notes of ORCH-4530 and ORCH-4150 below for the Limits page.
+- "Where each account stops" is a row with one line and the button Open Usage: the stops are set in one place, Change
+  rules on the Usage page (owner, ORCH-4914), so Limits holds no field for them. The prepare switch left Your helper
+  (`settings-helper.html`), which now ends with one line that points to Limits.
+- The five names are the same on Tickets > Queue (`board/queue.js`), in the core's refusals and in `docs/wording.md`:
+  Helpers working at once, Never more than, Start tickets by themselves, Prepare new tickets when I save, Use of the
+  weekly budget. "Helpers at once", "Start waiting tickets by budget", "Prepare tickets when I save" and "Prepare new
+  tickets right away" are gone.
 
 ## Helpers working at once (ORCH-4530, the owner's pick A)
 
@@ -50,6 +66,14 @@
   to the number above, fewer while the week runs ahead of pace).
 - Helpers at once (a hard limit on every start) shows only while one is set, so it can be taken off; the demo has
   none. "Helpers orch starts by itself" and "Helpers while on pace" are gone (one number now).
+
+## Three groups on the rail (ORCH-4802)
+
+- Under Add-ons: **Helpers** (What helpers may do, Limits, Your helper, Working copies), **Workspace and people** (This
+  workspace, People, Notifications) and **Connections and help** (Relay, Inbox, Sign-in, Report a problem, About &
+  updates). On the phone the tab row keeps the order and drops the headings.
+- **Safety rules** is the last card of What helpers may do; `#settings/safety` opens that page at it.
+- The add-on count line under the title shows on Add-ons only.
 
 - While Monitor holds new helpers because the processor or memory is full, one small line follows, here and beside Helpers
   at once on the Queue tab: "This computer is busy: new helpers wait." (ORCH-4737; not drawn in the demo, which is calm).
@@ -62,10 +86,10 @@
 
 ## Terminal-only settings on the page (ORCH-4150)
 
-- Two new tabs after What helpers may do: **Limits** (`settings-limits.html`: Helpers at once, moved here from Your
+- One new tab after What helpers may do: **Limits** (`settings-limits.html`: Helpers at once, moved here from Your
   helper; Tickets prepared per day; Helpers orch starts by itself; Background tasks; Close a quiet live session after;
   Start waiting tickets by budget with its helper count as one sentence while it is on; Writes to GitHub per hour
-  only with Pull requests on, not shown in this demo) and **Safety rules** (`settings-safety.html`: Protected
+  only with Pull requests on, not shown in this demo) and the **Safety rules** card (Protected
   machines as a list with Edit, iPhone app builds as a choice).
 - What helpers may do ends with **Finishing and review** (four switches); Report a problem gets **Problem reports
   become tickets**; Your helper keeps one line that leads to Limits.
@@ -211,6 +235,7 @@ Shared-system fix requested: `input.switch` needs explicit 36 × 24 px dimension
 - Pairing stays in Settings and uses the relay connection; it does not open the relay server.
 - Relay status, address, Set up relay and Reconnect now come before the phone controls, with “Your phone talks to this workspace through your phone link.”
 - Empty shows no relay, a disabled Pair a phone button and “Connect to your relay first”; `?relay=disconnected` shows the reconnect case.
+- `?relay=refused` (ORCH-5547): the relay accepts this computer no more: the reason and the paste box, never “Connected”. Home shows its row with `?relay-refused`, and `?workspace-key` for messages that wait for a workspace’s new key.
 - Setup and reconnect demonstrate enabling pairing locally; no real connection is made.
 
 ### settings-phone-pair.html
@@ -428,6 +453,8 @@ a connection address to show.
   "Shared pages: show workspace name and icon").
 - addon-detail-backup.html (new, Backup settings): the on/off list, the line "Backed up to …", then the card "Where to
   keep a copy" with the address, Check connection and Sync now. This is the only place the choice is edited.
+  With no place picked its first row reads "Backup add-on · Choose below where to keep a copy.", never "Backup is on"
+  (ORCH-5699).
 - The add-on with the phone tab (Relay) has one Settings page, that tab: its on/off and Remove rows sit at the end of
   the tab and every link to its settings leads there.
 

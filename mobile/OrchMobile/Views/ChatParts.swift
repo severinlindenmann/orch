@@ -425,7 +425,7 @@ struct MessageBubble: View {
                         }.fixedSize(horizontal: false, vertical: true)
                     }
                     if let label = item.label {
-                        Text(label).themeFont(12, .semibold).foregroundStyle(label == "DID NOT WORK" ? Theme.danger : Theme.brand)
+                        Text(ChatBuilder.shownLabel(label)).themeFont(12, .semibold).foregroundStyle(label == "DID NOT WORK" ? Theme.danger : Theme.brand)
                     }
                     if !item.text.isEmpty {
                         if inlineStamp { InlineStampLayout { textView; stamp(onMedia: false) } } else { textView }
@@ -497,14 +497,14 @@ struct MessageBubble: View {
                     if let feedback = item.feedback {
                         VStack(alignment: .leading, spacing: 4) {
                             Label(feedback.verdict == .approve ? "Looks good" : "Changes asked", systemImage: feedback.verdict == .approve ? "checkmark.circle" : "pencil")
-                            Text("\(feedback.pins.count) comments").foregroundStyle(mine ? Theme.mineStamp : Theme.muted)
+                            Text(feedback.pins.count == 1 ? "1 comment" : "\(feedback.pins.count) comments").foregroundStyle(mine ? Theme.mineStamp : Theme.muted)
                         }.themeFont(15)
                     }
                     if !chips.isEmpty { MessageChipRow(text: item.text, workspace: conversationId.workspace, attachments: attachments) }
                     if footerStamp {
                         if mine {
                             ReceiptView(receipt: item.receipt ?? .sent, time: ChatBuilder.timeText(item.at), note: waitNote, onRetry: onRetry, onDiscard: onDiscard,
-                                        tint: Theme.mineStamp, waitingWord: waitingWord)
+                                        tint: Theme.mineStamp, waitingWord: waitingWord, word: item.receiptWord)
                                 .frame(maxWidth: .infinity, alignment: .trailing)
                         } else {
                             Text(ChatBuilder.timeText(item.at)).themeFont(12).foregroundStyle(Theme.muted).frame(maxWidth: .infinity, alignment: .trailing)
@@ -515,6 +515,9 @@ struct MessageBubble: View {
                     .overlay(alignment: .bottomTrailing) { if mediaOnly && !footerStamp { stamp(onMedia: true).padding(8) } }
                     .background(mediaOnly ? Color.clear : (mine ? Theme.mineFill : Theme.surface2), in: RoundedRectangle(cornerRadius: Theme.Radius.l, style: .continuous))
                     .contextMenu {
+                        if let onReply {
+                            Button(action: onReply) { Label("Reply", systemImage: "arrowshape.turn.up.left") }.accessibilityIdentifier("reply-\(item.id)")
+                        }
                         Button { UIPasteboard.general.string = item.text } label: { Label("Copy", systemImage: "doc.on.doc") }.accessibilityIdentifier("copy-\(item.id)")
                         if !mine && item.canPlay {
                             Button { model.play(item, in: conversationId) } label: { Label("Listen", systemImage: "speaker.wave.2") }.accessibilityIdentifier("listen-\(item.id)")
@@ -532,7 +535,7 @@ struct MessageBubble: View {
     /// What you wrote stays as you wrote it; helper text is formatted like the workspace chat (bold, code, links that
     /// show where they go, a named file of the ticket opens in the viewer).
     private var messageText: Text {
-        if mine { return Text(item.text) }
+        if mine { return Text(MarkdownBlocks.ownWords(item.text)) }
         return Text(MarkdownBlocks.inline(shownText, attachments: mentionable))
     }
     private var mentionable: [TicketSnapshot.Attachment] { conversationId.ticket != nil ? attachments : [] }
@@ -564,7 +567,7 @@ struct MessageBubble: View {
             else { messageText.themeFont(17).fixedSize(horizontal: false, vertical: true) }
         }.textSelection(.enabled)
             .environment(\.openURL, OpenURLAction { url in
-                guard let id = MessageLinks.viewerId(url) else { return .systemAction }
+                guard let id = MessageLinks.viewerId(url) else { return InAppLink.follow(url) }
                 onOpenArtifact(id)
                 return .handled
             })
@@ -595,7 +598,7 @@ struct MessageBubble: View {
     private var footerStamp: Bool { needsOwnLine || !(inlineStamp || mediaOnly || filesOnly) }
     @ViewBuilder private func stamp(onMedia: Bool) -> some View {
         Group {
-            if mine { ReceiptView(receipt: item.receipt ?? .sent, time: ChatBuilder.timeText(item.at), inline: true, tint: onMedia ? .white : Theme.mineStamp, waitingWord: waitingWord) }
+            if mine { ReceiptView(receipt: item.receipt ?? .sent, time: ChatBuilder.timeText(item.at), inline: true, tint: onMedia ? .white : Theme.mineStamp, waitingWord: waitingWord, word: item.receiptWord) }
             else { Text(ChatBuilder.timeText(item.at)).themeFont(12).foregroundStyle(onMedia ? .white : Theme.muted) }
         }.padding(.horizontal, onMedia ? 8 : 0).padding(.vertical, onMedia ? 3 : 0)
             .background(onMedia ? Color.black.opacity(0.6) : Color.clear, in: Capsule())

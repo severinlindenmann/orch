@@ -26,10 +26,10 @@ enum GroupRoomRules {
         -> (workspace: String, ticket: String, label: String, title: String?)? {
         guard workspaces.contains(where: { $0.id == task.ws }), let ticket = task.ticket else { return nil }
         if let local = tickets.first(where: { $0.workspace == task.ws && $0.ticket == ticket }) {
-            return (task.ws, ticket, local.key ?? "topic", local.title)
+            return (task.ws, ticket, local.key ?? "ticket", local.title)
         }
         if let local = updates.first(where: { $0.workspace == task.ws && $0.ticket == ticket }) {
-            return (task.ws, ticket, local.key ?? "topic", local.title)
+            return (task.ws, ticket, local.key ?? "ticket", local.title)
         }
         return nil
     }
@@ -109,7 +109,7 @@ enum GroupRoomRules {
     static func subtitle(_ group: PhoneGroup) -> String { group.members.map { group.name(of: $0.ws) }.joined(separator: ", ") }
 
     static func membersNote(_ group: PhoneGroup) -> String {
-        "Members see the group's messages from when they joined. They do not see the rest of the \(group.hostName) topic. People removed keep the files they already fetched."
+        "Members see the group's messages from when they joined. They do not see the rest of the \(group.hostName) ticket. People removed keep the files they already fetched."
     }
 
     /// The row id ("m-" + message id) of the newest approval card this phone can still answer; the room opens there.
@@ -289,15 +289,15 @@ struct GroupHistoryView: View {
                     }
                 }
                 Text("Finished groups").themeFont(15, .semibold).frame(maxWidth: .infinity, alignment: .leading)
-                let groups = GroupRoomRules.rows(model.groups, closed: true)
+                let groups = GroupRoomRules.rows(model.groups, closed: true).filter { !model.isHiddenHere($0.key.host) }
                 if groups.isEmpty { Text("No finished groups yet.").foregroundStyle(Theme.muted) }
                 ForEach(groups, id: \.key) { GroupListRow(group: $0, history: true) }
             }.padding(16)
-        }.background(Theme.bg).navigationTitle("Earlier").navigationBarTitleDisplayMode(.inline)
+        }.background(Theme.bg).navigationTitle("Older messages").navigationBarTitleDisplayMode(.inline)
     }
 }
 
-/// A past General day pushed from Earlier: "Back to today" leaves it (like ChatHistoryView's dismiss).
+/// A past General day pushed from Older messages: "Back to chat" leaves it (like ChatHistoryView's dismiss).
 private struct HistoryDayView: View {
     let workspaceId: String
     let day: String

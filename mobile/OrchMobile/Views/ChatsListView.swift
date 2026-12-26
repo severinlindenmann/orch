@@ -15,8 +15,8 @@ struct ChatsListView: View {
     @State private var searched = ""
     @State private var sheet: ShellSheet?
     @State private var showSettings = false
-    /// Many workspaces (ORCH-3434 pick B): All / Needs your OK / Unread above the one list by time.
-    @State private var filter: WorkspaceFilter = .all
+    @State private var toast: ArchiveToast?
+    @State private var hiddenOpen = false
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -43,27 +43,11 @@ struct ChatsListView: View {
                 if !Task.isCancelled { searched = query }
             }
             .confirmDelete($deleting) { id in model.deleteChat(id) }
+            .archiveToast($toast)
             // `-startTab settings` (tests, screenshots) and old callers that set `model.tab = .settings`.
             .task(id: model.tab) { if model.tab == .settings { model.tab = .chats; showSettings = true } }
             .navigationDestination(isPresented: $showSettings) { SettingsView().toolbar(.visible, for: .navigationBar).toolbar(.hidden, for: .tabBar) }
-            .navigationDestination(for: ChatRoute.self) { route in
-                Group {
-                    switch route {
-                    case .workspace(let id): WorkspaceView(workspaceId: id)
-                    case .general(let id): ChatRoomView(workspaceId: id)
-                    case .ticket(let ws, let ticket): TicketChatView(workspaceId: ws, ticketId: ticket)
-                    case .starting(let ws, let id): ConversationView(id: .starting(workspace: ws, id: id))
-                    case .info(let ws, let ticket):
-                        ConversationInfoView(conversation: ticket.map { .topic(workspace: ws, ticket: $0) } ?? .general(workspace: ws))
-                    case .group(let host, let id): GroupRoomView(key: GroupKey(host: host, id: id))
-                    case .groupHistory: GroupHistoryView()
-                    case .newChat: NewTopicScreen(workspaceId: nil)
-                    case .newTopic(let ws): NewTopicScreen(workspaceId: ws)
-                    case .space(let ws, let id): SpaceQuestionsView(workspaceId: ws, spaceId: id)
-                    }
-                }.toolbar({ if case .group = route { return Visibility.hidden }; return Visibility.visible }(), for: .navigationBar)
-                .toolbar(.hidden, for: .tabBar)  // ORCH-3542: inside a chat the composer has the whole bottom
-            }
+            .chatDestinations($model.path, tab: .chats)
             // An invitation opened while paired (ORCH-2127): the Add workspace confirmation, after an open New topic closes.
             .onChange(of: model.incomingInvite, initial: true) { _, _ in showIncomingInvite() }
             .onChange(of: sheet) { _, _ in showIncomingInvite() }
@@ -92,7 +76,7 @@ struct ChatsListView: View {
                 Spacer(minLength: 0)
                 Button { sheet = .newTopic } label: {
                     Image(systemName: "square.and.pencil").themeFont(22).foregroundStyle(Theme.brand).frame(width: 44, height: 44).contentShape(Rectangle())
-                }.accessibilityIdentifier("new-chat").accessibilityLabel("New chat")
+                }.accessibilityIdentifier("new-chat").accessibilityLabel("New ticket")
             }.buttonStyle(PressStyle())
             Text("Workspaces").themeFont(34, .bold).accessibilityAddTraits(.isHeader)
         }
@@ -102,7 +86,7 @@ struct ChatsListView: View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass").foregroundStyle(Theme.muted).accessibilityHidden(true)
             TextField(WorkspacesListRules.searchPlaceholder, text: $query).themeFont(15)
-                .textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityIdentifier("chat-search")
+                .textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.search).accessibilityIdentifier("chat-search")
             if !query.isEmpty {
                 Button { query = "" } label: { Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44) }
                     .foregroundStyle(Theme.muted).accessibilityLabel("Clear search")
@@ -112,9 +96,11 @@ struct ChatsListView: View {
 
     @ViewBuilder private var content: some View {
         if !WorkspacesListRules.isBlank(query), !WorkspacesListRules.isBlank(searched) {
-            searchResults(ChatBuilder.search(searched, model.chatData, rows: model.chatRooms))
-        } else if model.showsLoadingPlaceholder && model.message == nil {
-            VStack(spacing: 0) {
+            searchResults(ChatBuilder.search(searched, model.searchData, rows: model.chatRooms,
+                                             generalCutoff: GeneralArchive.cutoff(days: model.archive.autoDays, now: Date())))
+        } else if model.showsLoadingPlaceholder {
+            // nothing is known yet: with a message above there is nothing more to say
+            if model.message == nil { VStack(spacing: 0) {
                 ForEach(0..<3, id: \.self) { _ in
                     HStack(spacing: 12) {
                         WorkspaceBadge(name: "Workspace")
@@ -122,7 +108,11 @@ struct ChatsListView: View {
                     }.padding(16)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading).background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
-                .skeleton(true).accessibilityHidden(true)
+                .skeleton(true).accessibilityHidden(true) }
+        } else if model.workspaceSummaries.isEmpty && !model.hiddenWorkspaces.isEmpty {
+            Text(WorkspaceSwipeRules.allHidden).themeFont(17).foregroundStyle(Theme.muted).frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 12).accessibilityIdentifier("workspaces-all-hidden")
+            hiddenLine(open: true)
         } else if model.workspaceSummaries.isEmpty {
             VStack(spacing: 14) {
                 Image(systemName: "bubble.left").themeFont(32).foregroundStyle(Theme.brand)
@@ -133,21 +123,16 @@ struct ChatsListView: View {
         } else {
             let all = model.workspaceSummaries
             let slim = WorkspacesListRules.isMany(all.count)
-            let active = slim ? filter : .all
-            let shown = WorkspacesListRules.ordered(WorkspacesListRules.filtered(all, active))
-            if slim { filterBar(all) }
-            if shown.isEmpty {
-                filterEmpty(active)
-            } else {
-                // Lazy (ORCH-3434): with 30 workspaces only the rows on screen are built and redrawn
-                LazyVStack(spacing: 0) {
-                    ForEach(shown) { summary in
-                        workspaceRow(summary, slim: slim)
-                        if summary.id != shown.last?.id { ShellDivider().padding(.leading, slim ? 64 : 76) }
-                    }
-                }.animation(Motion.smooth(reduceMotion), value: shown.map(\.id))
-            }
+            let shown = WorkspacesListRules.ordered(all)
+            // Lazy (ORCH-3434): with 30 workspaces only the rows on screen are built and redrawn
+            LazyVStack(spacing: 0) {
+                ForEach(shown) { summary in
+                    workspaceRow(summary, slim: slim)
+                    if summary.id != shown.last?.id { ShellDivider().padding(.leading, slim ? 64 : 76) }
+                }
+            }.animation(Motion.smooth(reduceMotion), value: shown.map(\.id))
             otherGroups
+            hiddenLine(open: hiddenOpen)
             HStack(spacing: 6) {
                 Image(systemName: "lock").themeFont(13).accessibilityHidden(true)
                 Text("Your chats stay on your own computers.").themeFont(13)
@@ -158,7 +143,7 @@ struct ChatsListView: View {
 
     /// Groups of a workspace that is not in the list above (they have no workspace screen to sit on).
     @ViewBuilder private var otherGroups: some View {
-        let listed = Set(model.workspaceSummaries.map(\.id))
+        let listed = Set(model.allWorkspaceSummaries.map(\.id))   // a hidden workspace's groups are hidden with it
         let open = GroupRoomRules.withoutWorkspace(model.groups, workspaces: listed)
         let finished = GroupRoomRules.withoutWorkspace(model.groups, workspaces: listed, closed: true).count
         if !open.isEmpty {
@@ -178,42 +163,6 @@ struct ChatsListView: View {
         }
     }
 
-    /// All 20 · Needs your OK 2 · Unread 3 (ORCH-3434 pick B): one tap filters the list, the count says what each holds.
-    private func filterBar(_ all: [WorkspaceSummary]) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(WorkspaceFilter.allCases) { f in
-                    let on = filter == f
-                    Button {
-                        guard filter != f else { return }
-                        model.haptic(.tick); filter = f
-                    } label: {
-                        Text(WorkspacesListRules.filterLabel(f, count: WorkspacesListRules.filtered(all, f).count))
-                            .themeFont(15, on ? .semibold : .regular).lineLimit(1)
-                            .foregroundStyle(on ? Theme.onBrand : Theme.text)
-                            .padding(.horizontal, 14).frame(minHeight: 36)
-                            .background(on ? Theme.brand : Color.clear, in: Capsule())
-                            .overlay(Capsule().stroke(on ? Color.clear : Theme.borderStrong))
-                            .frame(minHeight: 44).contentShape(Rectangle())
-                    }.buttonStyle(PressStyle())
-                        .accessibilityLabel(WorkspacesListRules.filterLabel(f, count: WorkspacesListRules.filtered(all, f).count))
-                        .accessibilityAddTraits(on ? .isSelected : [])
-                        .accessibilityIdentifier("workspace-filter-\(f.rawValue)")
-                }
-            }
-        }.accessibilityElement(children: .contain).accessibilityIdentifier("workspace-filters")
-    }
-
-    /// A filter with nothing in it: one line and the way back to all (no dead end).
-    private func filterEmpty(_ f: WorkspaceFilter) -> some View {
-        VStack(spacing: 12) {
-            Text(WorkspacesListRules.emptyText(f)).themeFont(15).foregroundStyle(Theme.muted)
-            Button("Show all") { model.haptic(.tick); filter = .all }.themeFont(15, .semibold).frame(minHeight: 44)
-                .accessibilityIdentifier("workspace-filter-show-all")
-        }.frame(maxWidth: .infinity).padding(.vertical, 32).accessibilityElement(children: .contain)
-            .accessibilityIdentifier("workspace-filter-empty")
-    }
-
     /// The row's values are worked out here; the row itself is built again only when one of them changed.
     private func workspaceRow(_ summary: WorkspaceSummary, slim: Bool = false) -> some View {
         let now = MinuteClock.shared.now   // one shared clock, not one TimelineView per row (perf step 4)
@@ -221,22 +170,72 @@ struct ChatsListView: View {
                                 time: ShellTime.short(summary.lastAt),
                                 unreachable: WorkspacesListRules.unreachable(model.presence(of: summary.id, now: now), now: now),
                                 muted: model.notificationsMuted(workspace: summary.id, now: now),
-                                menuMuted: summary.workspace.isMuted(now: now))
+                                menuMuted: summary.workspace.isMuted(now: now),
+                                readAll: { readAll(summary) }, hide: { hide(summary) })
             .steady()
+    }
+
+    private func readAll(_ summary: WorkspaceSummary) {
+        guard model.readAll(summary.id) else { return }
+        say(WorkspaceSwipeRules.readDone(WorkspaceAlias.name(for: summary.workspace))) { model.undoReadAll() }
+    }
+    private func hide(_ summary: WorkspaceSummary) {
+        withAnimation(Motion.smooth(reduceMotion)) { model.hideHere(summary.id) }
+        say(WorkspaceSwipeRules.hideDone(WorkspaceAlias.name(for: summary.workspace))) { show(summary.id) }
+    }
+    private func show(_ id: String) { withAnimation(Motion.smooth(reduceMotion)) { model.showHere(id) } }
+    private func say(_ text: String, undo: @escaping () -> Void) {
+        toast = ArchiveToast(text: text, undo: undo, kind: "workspace")
+        model.showAnnouncement(text)
+    }
+
+    /// The way back: a quiet line at the end of the list, with the hidden ones and what hiding does behind a tap.
+    @ViewBuilder private func hiddenLine(open: Bool) -> some View {
+        let hidden = model.hiddenWorkspaces
+        if !hidden.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                if !model.workspaceSummaries.isEmpty {
+                    Button { withAnimation(Motion.smooth(reduceMotion)) { hiddenOpen.toggle() } } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "eye.slash").themeFont(17).frame(width: 24).accessibilityHidden(true)
+                            Text(WorkspaceSwipeRules.line(hidden.count)).themeFont(15)
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.down").themeFont(13, .semibold).rotationEffect(.degrees(open ? 180 : 0)).accessibilityHidden(true)
+                        }.foregroundStyle(Theme.muted).frame(minHeight: 44).contentShape(Rectangle())
+                    }.buttonStyle(PressStyle()).accessibilityIdentifier("hidden-line").accessibilityValue(open ? "Open" : "Closed")
+                }
+                if open {
+                    ForEach(hidden) { w in
+                        let name = WorkspaceAlias.name(for: w)
+                        HStack(spacing: 14) {
+                            WorkspaceBadge(name: name, icon: w.icon, color: w.color, size: 40)
+                            Text(name).themeFont(17).lineLimit(ChatsRowRules.titleLines(typeSize.isAccessibilitySize)).frame(maxWidth: .infinity, alignment: .leading)
+                            Button { show(w.id) } label: {
+                                Text(WorkspaceSwipeRules.show).themeFont(15, .semibold).foregroundStyle(Theme.brand)
+                                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                            }.buttonStyle(PressStyle()).accessibilityLabel("\(WorkspaceSwipeRules.show) \(name)").accessibilityIdentifier("show-\(w.id)")
+                        }.padding(.vertical, 6)
+                    }
+                    Text(WorkspaceSwipeRules.explain).themeFont(13).foregroundStyle(Theme.muted).padding(.top, 6)
+                        .accessibilityIdentifier("hidden-explain")
+                }
+            }.padding(.top, 8)
+        }
     }
 
     @ViewBuilder private func searchResults(_ result: ChatSearchResult) -> some View {
         // Workspaces by the name shown here (the phone's own name for it, else the workspace's), ORCH-3434
         let named = WorkspacesListRules.named(searched, model.workspaceSummaries) { WorkspaceAlias.name(for: $0.workspace) }
         let rooms = named + model.workspaceSummaries.filter { s in result.rooms.contains { $0.id == s.id } && !named.contains { $0.id == s.id } }
-        if result.isEmpty && rooms.isEmpty { Text("No match on this phone.").themeFont(14).foregroundStyle(Theme.muted).padding(.top, 20) }
+        let elsewhere = model.foundElsewhere(searched, shown: result)
+        if result.isEmpty && rooms.isEmpty && elsewhere.isEmpty { Text(model.nothingFound(searched)).themeFont(14).foregroundStyle(Theme.muted).padding(.top, 20) }
         if !rooms.isEmpty {
             Eyebrow(text: "Workspaces")
             ForEach(rooms) { summary in workspaceRow(summary, slim: WorkspacesListRules.isMany(model.workspaceSummaries.count)) }
         }
         if !result.chats.isEmpty {
-            Eyebrow(text: "Topics")
-            ForEach(result.chats) { row in
+            Eyebrow(text: "Tickets")
+            LazyVStack(alignment: .leading, spacing: 12) { ForEach(result.chats) { row in
                 NavigationLink(value: ChatRoute.ticket(workspace: row.ticket.workspace, ticket: row.ticket.ticket ?? "")) {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
@@ -247,18 +246,20 @@ struct ChatsListView: View {
                     }.orchCard()
                 }.buttonStyle(PressStyle()).foregroundStyle(Theme.text)
                     .accessibilityIdentifier("ticket-\(row.ticket.workspace)|\(row.ticket.ticket ?? "")")
-            }
+            } }
         }
+        OlderTicketsSection(query: searched, hits: elsewhere)
         if !result.messages.isEmpty {
             Eyebrow(text: "Messages")
-            ForEach(result.messages) { hit in
+            // Lazy (ORCH-6217): a common word is in thousands of messages; only the rows on screen are built
+            LazyVStack(alignment: .leading, spacing: 12) { ForEach(result.messages) { hit in
                 NavigationLink(value: hit.route) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(hit.who).themeFont(12, .semibold).foregroundStyle(Theme.brand)
+                        Text([hit.who, ShellTime.short(hit.at)].filter { !$0.isEmpty }.joined(separator: " · ")).themeFont(12, .semibold).foregroundStyle(Theme.brand)
                         Text(hit.text).themeFont(14).lineLimit(2)
                     }.orchCard()
                 }.buttonStyle(PressStyle()).foregroundStyle(Theme.text)
-            }
+            } }
         }
     }
 }
@@ -305,22 +306,13 @@ enum ChatsRowRules {
     }
 }
 
-/// The filters above a long Workspaces list (ORCH-3434 pick B, owner 8 Dec): one list by time, narrowed with one tap.
-enum WorkspaceFilter: String, CaseIterable, Identifiable {
-    case all, needsYou = "needs", unread
-    var id: String { rawValue }
-    var title: String {
-        switch self { case .all: "All"; case .needsYou: "Needs your OK"; case .unread: "Unread" }
-    }
-}
-
 /// The Workspaces list (draft A, owner 29 Nov): one row per workspace, newest activity first; the chats sit one tap
-/// further, under the workspace. No Review rows, no ticket list here. From six workspaces on: slim rows and the
-/// filters All / Needs your OK / Unread (ORCH-3434 pick B, owner 8 Dec).
+/// further, under the workspace. No Review rows, no ticket list here. From six workspaces on: slim rows (ORCH-3434);
+/// what waits for the person is on Needs you (ORCH-5922, which replaced the filters).
 enum WorkspacesListRules {
     struct Preview: Equatable { let title: String?; let text: String; let working: Bool }
 
-    /// More than this many workspaces: slim one-line rows (10 fit on a screen) and the filters (ORCH-3434 pick B).
+    /// More than this many workspaces: slim one-line rows (10 fit on a screen).
     /// With five or fewer the list looks as before.
     static let manyFrom = 6
     static func isMany(_ count: Int) -> Bool { count >= manyFrom }
@@ -341,21 +333,6 @@ enum WorkspacesListRules {
         return out
     }
 
-    static func filtered(_ summaries: [WorkspaceSummary], _ filter: WorkspaceFilter) -> [WorkspaceSummary] {
-        switch filter {
-        case .all: summaries
-        case .needsYou: summaries.filter { $0.openQuestions > 0 }
-        case .unread: summaries.filter { $0.unread > 0 }
-        }
-    }
-    static func filterLabel(_ filter: WorkspaceFilter, count: Int) -> String { "\(filter.title) \(count)" }
-    static func emptyText(_ filter: WorkspaceFilter) -> String {
-        switch filter {
-        case .all: "No workspaces yet."
-        case .needsYou: "Nothing needs your OK."
-        case .unread: "Everything is read."
-        }
-    }
     /// Search by the name the list shows (`name`), case and accent blind.
     static func named(_ query: String, _ summaries: [WorkspaceSummary], name: (WorkspaceSummary) -> String) -> [WorkspaceSummary] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -368,6 +345,13 @@ enum WorkspacesListRules {
             let la = a.element.lastAt ?? "", lb = b.element.lastAt ?? ""
             return la != lb ? la > lb : a.offset < b.offset
         }.map(\.element)
+    }
+
+    /// The chat the words "Needs your OK" are about (ORCH-6217): the newest one that waits. Before, they stood in front of
+    /// the newest chat of all, and named a ticket that asked nothing. nil = the question is not in a ticket's chat.
+    static func waiting(_ summary: WorkspaceSummary) -> Preview? {
+        summary.topics.filter { $0.status == .waitingOnYou }.max { ($0.lastAt ?? "") < ($1.lastAt ?? "") }
+            .map { Preview(title: $0.title, text: ChatsRowRules.preview($0.lastLine), working: false) }
     }
 
     /// The newest chat of the workspace: its title, then its last line ("working…" while the helper is busy and

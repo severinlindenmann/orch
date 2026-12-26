@@ -16,12 +16,12 @@ def test_the_finished_tickets_own_cost_and_time_are_in_the_answer(proj, env):  #
     done = make(proj, "Small and done", [SID])
     raw = tickets.load(proj, done["id"])
     raw["status"] = "done"
-    tickets._write(proj, raw)
+    tickets.write(proj, raw)
     make(proj, "Big and still open", [SID2])
     by_hand = tickets.create(proj, "Done by hand, no helper", "human:t")
     raw = tickets.load(proj, by_hand["id"])
     raw["status"] = "done"
-    tickets._write(proj, raw)
+    tickets.write(proj, raw)
     write(
         projects(env) / "-x" / f"{SID}.jsonl",
         dated("claude-opus-5-5", "m1", 1_000_000, 0, "2026-11-17T10:00:00Z"),

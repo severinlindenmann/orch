@@ -29,6 +29,7 @@ pub mod partners;
 pub mod phone;
 pub mod phonegate;
 pub mod phonekeys;
+pub mod phonespaces;
 pub mod pins;
 pub mod places;
 pub mod problems;

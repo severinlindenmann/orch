@@ -75,7 +75,7 @@ struct Composer: View {
     init(target: SendTarget?, placeholder: String = "Message…", note: String? = nil, autoFocus: Bool = false,
          reply: Binding<ReplyPreview?>, currentReviewId: String? = nil, onSent: (() -> Void)? = nil,
          fieldId: String = "composer-field", sendId: String = "composer-send", groupKey: GroupKey? = nil,
-         unavailableText: String = "Starting topic…", humanReview: Bool? = nil, mentionables: [Mentionable] = []) {
+         unavailableText: String = "Starting ticket…", humanReview: Bool? = nil, mentionables: [Mentionable] = []) {
         self.humanReview = humanReview; self.mentionables = mentionables
         self.groupKey = groupKey; self.unavailableText = unavailableText
         self.fieldId = fieldId; self.sendId = sendId
@@ -216,7 +216,7 @@ struct Composer: View {
     private var composeRow: some View {
         HStack(alignment: .bottom, spacing: 8) {
             control("plus", "Attach", "composer-attach") { openAttach() }.disabled(target == nil || busy || isAnswering)
-            TextField(target == nil ? unavailableText : (reply?.answering?.isReview == true ? "What should change?" : placeholder), text: $text, axis: .vertical)
+            TextField(target == nil ? unavailableText : (reply?.answering?.isReview == true || reply?.request?.isReview == true ? "What should change?" : placeholder), text: $text, axis: .vertical)
                 .themeFont(17).lineLimit(1...5).padding(.horizontal, 12).padding(.vertical, 10)
                 .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.xl - 8, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: Theme.Radius.xl - 8, style: .continuous).stroke(Theme.borderStrong))
@@ -237,7 +237,7 @@ struct Composer: View {
         }
     }
     private var mic: some View {
-        Image(systemName: "mic").themeFont(20).foregroundStyle(Theme.onBrand).frame(width: 44, height: 44)
+        Image(systemName: "mic").themeFont(20).dynamicTypeSize(...DynamicTypeSize.xxxLarge).foregroundStyle(Theme.onBrand).frame(width: 44, height: 44)
             .background(Theme.brand, in: Circle()).contentShape(Circle()).opacity(target == nil ? 0.4 : 1)
             // ORCH-4236 (owner q2, 15 Dec): recording starts on the touch, no wait. A short tap keeps it going hands-free
             // (the recording row's Send, where the mic was, stops and sends it); a hold sends on release; slide left
@@ -310,7 +310,7 @@ struct Composer: View {
         }.frame(maxWidth: .infinity, minHeight: 28).animation(reduceMotion ? nil : .linear(duration: 0.08), value: recorder?.levels).accessibilityHidden(true)
     }
     private func control(_ symbol: String, _ label: String, _ id: String, filled: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: symbol).themeFont(20).frame(width: 44, height: 44)
+        Button(action: action) { Image(systemName: symbol).themeFont(20).dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: 44, height: 44)
             .foregroundStyle(filled ? Theme.onBrand : Theme.brand).background(filled ? Theme.brand : .clear, in: Circle()) }
             .buttonStyle(PressStyle()).accessibilityLabel(label).accessibilityIdentifier(id)
     }

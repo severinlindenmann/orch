@@ -20,14 +20,15 @@ enum FeedCheck {
         case refused(String)
     }
 
-    /// An item that carries a workspace's words to the person: a message, a request, or a ticket's page. State the relay
+    /// An item that carries a workspace's words to the person: a message, a request, a ticket's page or the
+    /// tickets a search found. State the relay
     /// wrote itself, cards and read marks have their own rules in the fold.
     static func isChecked(_ m: V2Message) -> Bool {
         guard V2Fold.toPerson(m) else { return false }
         switch m.kind {
         case "request": return true
         case "message": return !["answer", "decision"].contains(m.subtype)
-        case "state": return m.subtype == "ticket"
+        case "state": return m.subtype == "ticket" || m.subtype == "found"
         default: return false
         }
     }

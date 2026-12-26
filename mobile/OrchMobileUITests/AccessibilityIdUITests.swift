@@ -68,7 +68,7 @@ final class AccessibilityIdUITests: XCTestCase {
     @MainActor
     private func launch(_ arguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES"] + arguments
+        app.launchArguments = ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES"] + arguments
         app.launch()
         return app
     }

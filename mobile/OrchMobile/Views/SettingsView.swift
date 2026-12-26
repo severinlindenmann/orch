@@ -147,7 +147,7 @@ struct SettingsView: View {
                                 }.buttonStyle(PressStyle()).accessibilityIdentifier("auto-archive-days")
                                     .accessibilityLabel("Archive after").accessibilityValue("\(model.archive.autoDays) days")
                             }
-                            Text("Finished chats move to Archived after a while. A new message brings them back.")
+                            Text("Finished chats move to Archived after a while. A new message brings them back. General chat stays: only its old messages move to Older messages.")
                                 .themeFont(13).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                                 .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 16)
                         }
@@ -326,7 +326,7 @@ struct VoiceSettingsView: View {
                             Toggle("Start recording right away", isOn: $autoMic).themeFont(17).tint(Theme.brand)
                                 .onChange(of: autoMic) { _, _ in model.haptic(.tick) }
                                 .accessibilityIdentifier("auto-mic")
-                            Text("New topic opens with the microphone on").themeFont(13).foregroundStyle(Theme.muted)
+                            Text("New ticket opens with the microphone on").themeFont(13).foregroundStyle(Theme.muted)
                         }.padding(16).frame(minHeight: 52)
                     }.background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
                     Text("Defaults for all chats").themeFont(13).foregroundStyle(Theme.muted).padding(.horizontal, 16)

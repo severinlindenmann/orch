@@ -15,7 +15,7 @@ final class SignedPushUITests: XCTestCase {
         let pub = key.publicKey.rawRepresentation.base64EncodedString()
             .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedNotify", "YES",
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedNotify", "YES",
                                 "-seedPushTrust", "ws_pilatus001:\(pub)", "-seedPushPhone", "ph_mock000000"]
         app.launch()
         let allow = app.buttons["Allow notifications"]

@@ -41,10 +41,12 @@
     { "if": { "required": ["body"], "properties": { "body": { "type": "object", "required": ["tool_alert"] } } }, "then": { "properties": { "type": { "const": "text" }, "to": { "const": "phones" }, "body": { "additionalProperties": false, "required": ["text"], "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 500, "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200b-\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u2069\\ufeff]*\\S[^\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200b-\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u2069\\ufeff]*$" }, "tool_alert": {} } } }, "not": { "anyOf": [{ "required": ["ticket"] }, { "required": ["key"] }, { "required": ["reply_to"] }] } } },
     { "if": { "required": ["body"], "properties": { "body": { "type": "object", "required": ["sorted"] } } }, "then": { "required": ["reply_to"], "not": { "anyOf": [{ "required": ["ticket"] }, { "required": ["key"] }] }, "properties": { "type": { "const": "text" }, "to": { "pattern": "^ph_[a-z0-9]{10}$" }, "body": { "additionalProperties": false, "required": ["text", "general", "update"], "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200b-\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u2069\\ufeff]+$" }, "general": { "const": true }, "day": {}, "update": { "const": { "kind": "note" } }, "sorted": {} } } } } },
     { "if": { "required": ["body"], "properties": { "body": { "type": "object", "required": ["inbox"] } } }, "then": { "not": { "anyOf": [{ "required": ["ticket"] }, { "required": ["key"] }, { "required": ["reply_to"] }] }, "properties": { "type": { "const": "text" }, "from": { "pattern": "^ph_[a-z0-9]{10}$" }, "to": { "pattern": "^ws_[a-z0-9]{10}$" }, "body": { "additionalProperties": false, "required": ["client_id", "general", "inbox"], "properties": { "client_id": {}, "general": { "const": true }, "inbox": {} } } } } },
+    { "if": { "required": ["body"], "properties": { "body": { "type": "object", "required": ["find"] } } }, "then": { "not": { "anyOf": [{ "required": ["ticket"] }, { "required": ["key"] }, { "required": ["reply_to"] }] }, "properties": { "type": { "const": "text" }, "from": { "pattern": "^ph_[a-z0-9]{10}$" }, "to": { "pattern": "^ws_[a-z0-9]{10}$" }, "body": { "additionalProperties": false, "required": ["client_id", "general", "find"], "properties": { "client_id": {}, "general": { "const": true }, "find": {} } } } } },
     { "if": { "required": ["body"], "properties": { "body": { "type": "object", "required": ["inbox_view"] } } }, "then": { "not": { "anyOf": [{ "required": ["ticket"] }, { "required": ["key"] }, { "required": ["reply_to"] }] }, "properties": { "type": { "const": "text" }, "to": { "pattern": "^ph_[a-z0-9]{10}$" }, "body": { "additionalProperties": false, "required": ["text", "general", "update", "inbox_view"], "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u061c\\u200b-\\u200f\\u2028\\u2029\\u202a-\\u202e\\u2060-\\u2064\\u2066-\\u2069\\ufeff]+$" }, "general": { "const": true }, "update": { "const": { "kind": "note" } }, "inbox_view": {} } } } } },
     { "if": { "required": ["body"], "properties": { "body": { "type": "object", "required": ["move"] } } }, "then": { "not": { "anyOf": [{ "required": ["ticket"] }, { "required": ["key"] }, { "required": ["reply_to"] }] }, "properties": { "type": { "const": "text" }, "from": { "pattern": "^ph_[a-z0-9]{10}$" }, "to": { "pattern": "^ws_[a-z0-9]{10}$" }, "body": { "additionalProperties": false, "required": ["general", "move"], "properties": { "client_id": {}, "general": { "const": true }, "move": {} } } } } },
     { "if": { "required": ["body"], "properties": { "body": { "type": "object", "required": ["join"] } } }, "then": { "required": ["reply_to"], "not": { "anyOf": [{ "required": ["ticket"] }, { "required": ["key"] }] }, "properties": { "type": { "const": "text" }, "from": { "pattern": "^ph_[a-z0-9]{10}$" }, "to": { "pattern": "^ws_[a-z0-9]{10}$" }, "body": { "not": { "anyOf": [{ "required": ["general"] }, { "required": ["move"] }, { "required": ["load"] }, { "required": ["inbox"] }, { "required": ["feedback"] }, { "required": ["team"] }, { "required": ["human_review"] }] } } } } },
-    { "if": { "required": ["body"], "properties": { "body": { "type": "object", "required": ["load"] } } }, "then": { "required": ["ticket"], "not": { "anyOf": [{ "required": ["key"] }, { "required": ["reply_to"] }] }, "properties": { "type": { "const": "text" }, "from": { "pattern": "^ph_[a-z0-9]{10}$" }, "to": { "pattern": "^ws_[a-z0-9]{10}$" }, "body": { "additionalProperties": false, "required": ["load"], "properties": { "client_id": {}, "load": {} } } } } },
+    { "if": { "required": ["body"], "properties": { "body": { "type": "object", "required": ["load_file"] } } }, "then": { "properties": { "body": { "required": ["load"] } } } },
+    { "if": { "required": ["body"], "properties": { "body": { "type": "object", "required": ["load"] } } }, "then": { "required": ["ticket"], "not": { "anyOf": [{ "required": ["key"] }, { "required": ["reply_to"] }] }, "properties": { "type": { "const": "text" }, "from": { "pattern": "^ph_[a-z0-9]{10}$" }, "to": { "pattern": "^ws_[a-z0-9]{10}$" }, "body": { "additionalProperties": false, "required": ["load"], "properties": { "client_id": {}, "load": {}, "load_file": {} } } } } },
     { "if": { "properties": { "type": { "const": "control" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/control" } } } },
     { "if": { "properties": { "type": { "const": "file" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/file" } } } },
     { "if": { "properties": { "type": { "const": "question" } } }, "then": { "properties": { "body": { "$ref": "#/$defs/question" } }, "if": { "required": ["body"], "properties": { "body": { "type": "object", "required": ["proposal"] } } }, "then": { "not": { "required": ["ticket"] } }, "else": { "required": ["ticket"] } } },
@@ -134,7 +136,7 @@
     },
     "text": {
       "type": "object",
-      "anyOf": [{ "required": ["text"] }, { "required": ["attachments"] }, { "required": ["voice"] }, { "required": ["location"] }, { "required": ["feedback"] }, { "required": ["proposal_result"] }, { "required": ["review_result"] }, { "required": ["taken_back"] }, { "required": ["move"] }, { "required": ["load"] }, { "required": ["inbox"] }],
+      "anyOf": [{ "required": ["text"] }, { "required": ["attachments"] }, { "required": ["voice"] }, { "required": ["location"] }, { "required": ["feedback"] }, { "required": ["proposal_result"] }, { "required": ["review_result"] }, { "required": ["taken_back"] }, { "required": ["move"] }, { "required": ["load"] }, { "required": ["inbox"] }, { "required": ["find"] }],
       "description": "A text needs at least one of text, attachments, voice, location, feedback, proposal_result, review_result, taken_back, move. Only the relay sets client_id, attachments, voice, location and feedback (on the text it builds for POST /v1/phone/send); a workspace message with any of them is refused (422 invalid).",
       "properties": {
         "text": { "type": "string", "minLength": 1, "maxLength": 20000 },
@@ -201,8 +203,10 @@
         "sorted": { "$ref": "#/$defs/sorted" },
         "move": { "$ref": "#/$defs/move" },
         "load": { "$ref": "#/$defs/load" },
+        "load_file": { "$ref": "#/$defs/load_file" },
         "inbox": { "$ref": "#/$defs/inbox" },
         "inbox_view": { "$ref": "#/$defs/inbox_view" },
+        "find": { "$ref": "#/$defs/find" },
         "join": { "$ref": "#/$defs/join" },
         "update": {
           "type": "object", "required": ["kind"], "additionalProperties": false,
@@ -378,9 +382,19 @@
       "description": "Phone texts only (ORCH-3546, relay-api.md Extra takes of a new topic): this text is one more take (a photo, a file, a voice memo, words) of the new topic its reply_to started, sent before the workspace acked that topic. Needs reply_to = a new topic this phone sent to the same workspace (no ticket, not General, a Move, a Load or another take); no ticket, no general, no move, load, feedback, team or human_review. The workspace puts it on the ticket that text started and acks it with that ticket; a workspace message with `join` is refused (422).",
       "const": true
     },
+    "find": {
+      "description": "Phone texts only (ORCH-5923, relay-api.md Find a ticket): the person searches for a ticket and the phone asks the receiving workspace, which looks at all its tickets, also those the phone does not hold. `words` = what was typed, one plain line. Body only {client_id, general true, find}; client_id required (the answer names it); no ticket, no reply_to, no text. The relay takes it only for a workspace that said it answers it (`phone_asks`), else 422 needs_update; a workspace message with `find` is refused (422). Never a bubble. The answer is an orch.msg/2 `state` `found` to `person`.",
+      "type": "object", "additionalProperties": false, "required": ["words"],
+      "properties": { "words": { "allOf": [{ "$ref": "#/$defs/inbox_line" }], "maxLength": 200, "pattern": "\\S" } }
+    },
     "load": {
       "description": "Phone texts only (ORCH-3541, relay-api.md Load on open): the person opened a ticket on the phone and the phone asks the receiving workspace for its full page now. Body only {client_id?, load true}, with the message `ticket`; no text, no reply_to. A workspace message with `load` is refused (422). Never a bubble. The workspace answers with the full ticket_view (with every file it may send and the others as computer_only rows) as a text with reply_to = this request (to the person, so every device gets the newest page). A ticket it does not have gets no answer; the phone stops waiting after a while and says it could not load it.",
       "const": true
+    },
+    "load_file": {
+      "description": "Phone texts only, only next to load (ORCH-5924, relay-api.md Load on open): the person tapped the name of this file in ticket_view.away. name and at are the row's own; the workspace finds the file among the ticket's files by them, never as a path. The full ticket_view that answers has the file among its attachments, or names it in away with the reason it may not go. A workspace that does not know the field answers with the plain page.",
+      "type": "object", "additionalProperties": false, "required": ["name"],
+      "properties": { "name": { "type": "string", "minLength": 1, "maxLength": 255 }, "at": { "type": "string", "format": "date-time", "pattern": "Z$" } }
     },
     "tool_alert": {
       "description": "Not chat. The workspace warns the phones that a tool login, connection or key a helper needs runs out soon or stopped working (tool-alert.md): one text to `phones`, no ticket, no reply_to, no update, body only {text, tool_alert}. The relay pushes it like any workspace text. Never a bubble, never unread; the phone keeps one row per name until state works. Never a secret, account or ticket title.",
@@ -578,6 +592,15 @@
           }
         },
         "running": { "type": "boolean", "description": "An agent runs on the ticket now (the phone says \"Goes in after this step\"), else \"Saved for the next run\"." },
+        "run": {
+          "type": "object", "additionalProperties": false, "required": ["id", "since"],
+          "description": "Optional, full and light (ORCH-5928): the run a phone may stop with the command stop_ticket. Only while running is true, and only to a relay whose serves has stop_ticket. since = when the helper started; doing = the task it is on. No run = no Stop button.",
+          "properties": {
+            "id": { "type": "string", "pattern": "^r_[a-z0-9]{6,16}$" },
+            "since": { "type": "string", "format": "date-time", "pattern": "Z$" },
+            "doing": { "type": "string", "minLength": 1, "maxLength": 120 }
+          }
+        },
         "checklist": {
           "type": "array", "maxItems": 200,
           "items": {
@@ -627,11 +650,11 @@
             }
           }
         },
-        "away": { "type": "array", "maxItems": 50, "description": "Optional (ORCH-3541), full views only: files of the ticket the workspace did not send to the phone (a PDF, an Office or zip file, a file the secret check cannot read, over the size budget, or a file not meant for the phone: proof without role result/check, an artifact the ticket text does not name). The phone lists each as On the computer only and never downloads it.", "items": { "type": "object", "additionalProperties": false, "required": ["name", "why"], "properties": { "name": { "type": "string", "minLength": 1, "maxLength": 255 }, "size": { "type": "integer", "minimum": 0 }, "at": { "type": "string", "format": "date-time", "pattern": "Z$" }, "why": { "enum": ["kind", "unreadable", "secret", "size", "count", "local"] } } } },
+        "away": { "type": "array", "maxItems": 50, "description": "Optional (ORCH-3541), full views only: files of the ticket the workspace did not send to the phone (a file not meant for the phone: proof without role result/check, an artifact the ticket text does not name; over the size budget; or one the secret check refuses). The phone lists each by name; a tap asks for that one file (body.load_file, ORCH-5924). An older workspace also lists PDF, Office and zip files here (kind).", "items": { "type": "object", "additionalProperties": false, "required": ["name", "why"], "properties": { "name": { "type": "string", "minLength": 1, "maxLength": 255 }, "size": { "type": "integer", "minimum": 0 }, "at": { "type": "string", "format": "date-time", "pattern": "Z$" }, "why": { "enum": ["kind", "unreadable", "secret", "size", "count", "local"] } } } },
         "keeps_keys": { "const": true, "description": "Optional (ORCH-3550): this workspace keeps a key sent from the person's own phone (ext.keep_key) out of its files; only then the phone offers Keep it as a key. Absent from an older workspace: the phone offers only Remove it." },
         "files_total": { "type": "integer", "minimum": 0, "description": "Optional (ORCH-3541), full views only: how many files the ticket has; more than attachments + away means the list was cut to fit." },
         "attachments": {
-          "type": "array", "maxItems": 50, "description": "Newest first. image/file: proof files the agent marked as result or check, uploaded with POST /v1/blobs (fetched by the phone with GET /v1/phone/blobs/<blob_id>). link: proof URLs and ticket references (ticket references carry label, icon, mono and status when known). html: a published page or app (the phone opens it in its viewer). pr / commit: a pull request or a commit (title, url, status). Every url kind (link, html, pr, commit) needs url and no blob_id; image/file need blob_id, name, size and no url. id + rev name the artifact for feedback (body.feedback).",
+          "type": "array", "maxItems": 50, "description": "Newest first; on a full page the files the person fetched by a tap (load_file) come before them. image/file: proof files the agent marked as result or check, uploaded with POST /v1/blobs (fetched by the phone with GET /v1/phone/blobs/<blob_id>). link: proof URLs and ticket references (ticket references carry label, icon, mono and status when known). html: a published page or app (the phone opens it in its viewer). pr / commit: a pull request or a commit (title, url, status). Every url kind (link, html, pr, commit) needs url and no blob_id; image/file need blob_id, name, size and no url. id + rev name the artifact for feedback (body.feedback).",
           "items": {
             "type": "object", "additionalProperties": false, "required": ["kind", "title", "at"],
             "properties": {

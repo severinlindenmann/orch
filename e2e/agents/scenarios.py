@@ -321,7 +321,7 @@ def ag_a45(e):
     rc, out, err = e.sh(["orch", "automation", "start"], cwd=ws)
     check(rc == 0, f"automation start: {err or out}")
     def started(t):  # automation writes one history entry per run it started
-        return [h for h in tload(ws, t)["history"] if h["by"] == "agent:automation" and "started an agent run" in h["text"]]
+        return [h for h in tload(ws, t)["history"] if h["by"] == "agent:automation" and "Automation started a helper (" in h["text"]]
 
     def running(t):
         rc, out, err = e.sh(["orch", "run", "status", t, "--json"], cwd=ws)

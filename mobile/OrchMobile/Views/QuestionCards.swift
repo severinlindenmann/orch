@@ -10,6 +10,9 @@ struct QuestionCard: View, Equatable {
     var position: (n: Int, of: Int)? = nil
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Inside a Needs you card, which already names the kind, the workspace and the ticket.
+    @Environment(\.insideCard) private var insideCard
+    @Environment(\.ticketNamedAbove) private var ticketNamedAbove
     @State private var showOther = false
     /// The closures do the same for the same question, so they are left out (ORCH-4238). What the card reads from the
     /// model (pending answer, ticks, undo) redraws it by itself.
@@ -30,9 +33,9 @@ struct QuestionCard: View, Equatable {
                 if chosen != nil {
                     HStack(spacing: 4) {
                         Text("Answered")
-                        if let at = model.answerTime(for: q.id) ?? model.pendingAnswerAt[q.id] { Text(at.formatted(date: .omitted, time: .shortened)) }
+                        if let at = model.answerTime(for: q.id) ?? model.pendingAnswerAt[q.id] { Text(ShellTime.clock(at)) }
                     }.themeFont(13).foregroundStyle(Theme.muted).accessibilityIdentifier("question-answered-\(q.id)")
-                } else {
+                } else if !insideCard {
                     HStack(spacing: 6) {
                         if q.isAllow {
                             Image(systemName: "lock").accessibilityLabel("Permission")
@@ -40,7 +43,7 @@ struct QuestionCard: View, Equatable {
                         Text(position.map { ConversationRules.needsYouText(position: $0.n, of: $0.of) } ?? "Needs your OK")
                     }.themeFont(13, .semibold).foregroundStyle(isStale ? Theme.muted : Theme.warn)
                 }
-                if let context = QuestionCardRules.context(q) {
+                if let context = QuestionCardRules.context(q), !(insideCard || ticketNamedAbove) || context != cardTicket(q)?.displayTitle {
                     Text(context).themeFont(13).foregroundStyle(Theme.muted).lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("question-context")
@@ -62,14 +65,11 @@ struct QuestionCard: View, Equatable {
                     options(q)
                     if let refused { notSentLine(refused) }
                 }
-                if chosen == nil {
-                    Text(ChatBuilder.timeText(item.at)).themeFont(13).foregroundStyle(Theme.muted)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
+                if chosen == nil && !insideCard {
+                    timeText.frame(maxWidth: .infinity, alignment: .trailing)
                 }
-            }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-                .foregroundStyle(isStale ? Theme.muted : Theme.text)
-                .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous).stroke(chosen != nil || isStale ? Theme.border : Theme.warn.opacity(0.35)))
+            }.foregroundStyle(isStale ? Theme.muted : Theme.text)
+                .cardFrame(waits: chosen == nil && !isStale)
                 .buttonStyle(PressStyle()).accessibilityElement(children: .contain)
                 .accessibilityIdentifier("question-\(q.id)")
         }
@@ -82,7 +82,7 @@ struct QuestionCard: View, Equatable {
         return Text(attributed).themeFont(17).fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("question-artifact-link")
             .environment(\.openURL, OpenURLAction { url in
-                guard let id = ArtifactMentions.attachmentId(from: url) else { return .systemAction }
+                guard let id = ArtifactMentions.attachmentId(from: url) else { return InAppLink.follow(url) }
                 onOpenArtifact(id)
                 return .handled
             })
@@ -130,6 +130,16 @@ struct QuestionCard: View, Equatable {
                 ForEach(q.message.body.options, id: \.self) { option in choiceButton(q, option: option, primary: option == primary) }
             }
         }
+        if insideCard {
+            CardFootRow { ownWaysOut(q) } end: { timeText }
+        } else {
+            ownWaysOut(q)
+        }
+    }
+
+    private var timeText: some View { Text(ChatBuilder.timeText(item.at)).themeFont(13).foregroundStyle(Theme.muted) }
+
+    @ViewBuilder private func ownWaysOut(_ q: Question) -> some View {
         if !isStale, item.answer == nil, ConversationRules.showsWriteOwn(q) {
             Button { onWriteOwn(q) } label: {
                 Text("Write your own").themeFont(15).foregroundStyle(Theme.brand)
@@ -236,7 +246,7 @@ struct QuestionCard: View, Equatable {
             if model.answeredElsewhere.contains(q.id) {
                 HStack(spacing: 4) {
                     Text("Answered on your computer")
-                    if let at = model.answeredElsewhereAt[q.id] { Text(at.formatted(date: .omitted, time: .shortened)) }
+                    if let at = model.answeredElsewhereAt[q.id] { Text(ShellTime.clock(at)) }
                 }.themeFont(13).foregroundStyle(Theme.muted).frame(minHeight: 44, alignment: .leading)
             }
         }.accessibilityElement(children: .contain).accessibilityIdentifier("answered-\(q.id)")
@@ -268,6 +278,14 @@ struct OptionPreview: View {
     let id: String
     let suggested: Bool
     var onOpen: (String) -> Void
+    static func kindWords(_ a: TicketSnapshot.Attachment?) -> String {
+        switch a?.kind {
+        case "image": "Picture"
+        case "file": a?.name?.lowercased().hasSuffix(".pdf") == true ? "PDF" : "File"
+        case "link", "pr", "commit": "Link"
+        default: "Web page preview"
+        }
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // on top of a clear box: a wide picture fills its column and never makes it wider (it covered the next option)
@@ -280,7 +298,7 @@ struct OptionPreview: View {
             }.clipped().accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(artifact?.label ?? "Preview").themeFont(15, .semibold)
-                Text("Web page preview").themeFont(13).foregroundStyle(Theme.muted)
+                Text(Self.kindWords(artifact)).themeFont(13).foregroundStyle(Theme.muted)
                 Button { onOpen(id) } label: {
                     Text("Open ↗").themeFont(13, .semibold).foregroundStyle(Theme.brand)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
