@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 
 import pytest
 from test_relay_client import PEER, connect, msg
 from test_relay_requests import _may_give_tasks
 
-from orch import adapters, grants, inbox_drop, net, people, relay, runs, tickets
+from orch import adapters, grants, inbox_drop, inbox_sorted, net, people, relay, runs, tickets
 
 DATA = b"\xff\xfea,b\n1,2\n"
 
@@ -306,6 +307,24 @@ def test_over_todays_room_the_request_starts_and_the_file_is_named(proj, run, re
     run("relay", "inbox")
     assert sorted(len(_on_ticket(proj, t["id"])) for t in _made(proj)) == [0, 1]
     assert len(relay.pickups(proj, waiting=True)) == 2
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="the zone of a running test is set with tzset")
+def test_todays_room_is_the_day_on_this_computer_as_in_the_inbox(proj, monkeypatch):
+    monkeypatch.setenv("TZ", "Europe/Zurich")
+    time.tzset()
+    try:
+        # 23:30 UTC on the 22nd is 00:30 on the 23rd in Zurich
+        monkeypatch.setattr(tickets, "now", lambda: "2026-12-22T23:30:00Z")
+        monkeypatch.setitem(inbox_drop.LIMITS, "workspace", (1, 10**9))
+        came = {"from": PEER, "files": [{"size": 5}]}
+        monkeypatch.setattr(inbox_sorted, "items", lambda root: [{**came, "came_at": "2026-12-22T20:00:00Z"}])
+        assert relay._files_room(proj, PEER, 5)  # yesterday evening's file takes none of today's room
+        monkeypatch.setattr(inbox_sorted, "items", lambda root: [{**came, "came_at": "2026-12-22T23:10:00Z"}])
+        assert not relay._files_room(proj, PEER, 5)
+    finally:
+        monkeypatch.undo()
+        time.tzset()
 
 
 # ---- files that run when opened, or are not what they say (security review ORCH-4818, ORCH-4967)
