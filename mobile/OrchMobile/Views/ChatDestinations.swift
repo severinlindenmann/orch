@@ -1,12 +1,14 @@
 import SwiftUI
 
 /// Puts a chat screen on top of one tab's stack. Equal when it is the same tab: a new closure of the same stack never
-/// redraws the messages that read it (ORCH-4238).
+/// redraws the messages that read it (ORCH-4238). A sheet over the tab has its own stack and must say so: SwiftUI keeps
+/// the outer value where an equal one is set inside, and a link in the sheet then opened unseen under it (ORCH-6217).
 struct OpenRoute: Equatable, Sendable {
     let tab: MainTab
+    var inSheet = false
     let push: @MainActor @Sendable (ChatRoute) -> Void
     @MainActor func callAsFunction(_ route: ChatRoute) { push(route) }
-    static func == (a: OpenRoute, b: OpenRoute) -> Bool { a.tab == b.tab }
+    static func == (a: OpenRoute, b: OpenRoute) -> Bool { a.tab == b.tab && a.inSheet == b.inSheet }
 }
 
 extension EnvironmentValues {

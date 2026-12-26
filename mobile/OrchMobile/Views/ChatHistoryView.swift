@@ -104,7 +104,7 @@ struct ChatHistoryView: View {
                 default: EmptyView()
                 }
             }
-        }.tint(Theme.brand).environment(\.openRoute, OpenRoute(tab: .chats) { path.append($0) })
+        }.tint(Theme.brand).environment(\.openRoute, OpenRoute(tab: .chats, inSheet: true) { path.append($0) })
     }
 
     /// What this phone does not hold yet comes page by page while the end of the list shows, so a search ends only at the

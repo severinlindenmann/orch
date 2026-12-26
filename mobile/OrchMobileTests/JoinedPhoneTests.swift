@@ -127,4 +127,11 @@ final class JoinedPhoneTests: XCTestCase {
             XCTAssertEqual(R.reachedEnd(R.nearEnd(d)), R.reachedEnd(d)); XCTAssertEqual(R.leftEnd(R.nearEnd(d)), R.leftEnd(d))
         }
     }
+
+    /// SwiftUI drops an inner value that equals the outer one: the sheet's way to open a link must differ from its tab's.
+    func testALinkInASheetIsNotTheTabsOwn() {
+        let tab = OpenRoute(tab: .chats) { _ in }, sheet = OpenRoute(tab: .chats, inSheet: true) { _ in }
+        XCTAssertNotEqual(tab, sheet)
+        XCTAssertEqual(tab, OpenRoute(tab: .chats) { _ in }, "a new closure of the same stack redraws nothing")
+    }
 }

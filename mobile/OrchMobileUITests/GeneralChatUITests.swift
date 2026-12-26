@@ -68,7 +68,8 @@ import XCTest
         let list = el(app, "conversation-view")
         XCTAssertTrue(list.waitForExistence(timeout: 10))
         let archive = el(app, "older-archive")
-        for _ in 0..<15 where !(archive.exists && archive.isHittable) { list.swipeDown() }
+        // whole and below the header: half under it counts as hittable, but the tap then lands on the header
+        for _ in 0..<20 where !(archive.exists && archive.frame.minY > 116) { list.swipeDown() }
         XCTAssertTrue(archive.isHittable, "Older messages stands at the top")
         shot(app, "general-older-row")
         archive.tap()
