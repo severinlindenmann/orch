@@ -474,3 +474,52 @@ def test_a_manifest_entry_is_checked(bad):
     addons._check_manager_task({"manager_task": [good]})
     with pytest.raises(Refused, match="manager_task"):
         addons._check_manager_task({"manager_task": [{**good, **bad}]})
+
+
+# ---- found in the last read of the rights ------------------------------------------------------------------
+
+
+def test_a_helper_cannot_loosen_a_job_by_turning_the_manager_off(proj):
+    managerrights.set_level(proj, "git", "off", ME)
+    with pytest.raises(Refused, match="Only a person"):
+        managerservice.switch(proj, False, "agent:claude")
+    assert managerservice.is_on(proj)
+    managerrights.set_level(proj, "git", "alone", ME)  # nothing gets more rights by it: anyone may
+    assert managerservice.switch(proj, False, "agent:claude")["changed"] is True
+
+
+def test_what_waited_while_it_asked_starts_nothing_above_the_limit_on_alone(proj, broken, monkeypatch):
+    managerrights.set_level(proj, "watchdog", "ask", ME)
+    monkeypatch.setattr(managercost, "countable", lambda root, agent=None: True)
+    _look(proj, "watchdog"), _look(proj, "watchdog")
+    managerrights.set_level(proj, "watchdog", "alone", ME)
+    monkeypatch.setattr(watchdog, "MIN_GAP", 10_000)  # the next pass comes too soon to look itself
+    _look(proj, "watchdog"), _look(proj, "watchdog")
+    assert len(_watchdog_tickets(proj)) == 1 and broken[1] == []
+
+
+def test_a_yes_to_the_watchdog_covers_only_the_problems_it_was_asked_about(proj, broken):
+    managerrights.set_level(proj, "watchdog", "ask", ME)
+    _look(proj, "watchdog"), _look(proj, "watchdog")
+    (_, q), *_ = managerrights.questions(proj)
+    broken[0].append({"addon": "gamma", "running": False})
+    watchdog.run_pass(proj), watchdog.run_pass(proj)
+    tickets.answer(proj, tickets.manager_id(proj), q["id"], "Open the ticket", ME, "dashboard", person=True)
+    (t,) = _watchdog_tickets(proj)
+    assert "gamma" not in t["note"] and list(watchdog.load_state(proj)["pending"]) == ["background:gamma"]
+
+
+def test_a_yes_whose_problem_went_away_starts_nothing_later(proj, broken, monkeypatch):
+    def refuse(*a, **k):
+        raise Refused("No agent here.")
+
+    monkeypatch.setattr(runs, "start", refuse)
+    managerrights.set_level(proj, "watchdog", "ask", ME)
+    _look(proj, "watchdog"), _look(proj, "watchdog")
+    (_, q), *_ = managerrights.questions(proj)
+    tickets.answer(proj, tickets.manager_id(proj), q["id"], "Open the ticket", ME, "dashboard", person=True)
+    late = []
+    monkeypatch.setattr(runs, "start", lambda root, tid, by, **k: late.append(tid) or {})
+    broken[0].clear()
+    watchdog.run_pass(proj), watchdog.run_pass(proj)
+    assert late == []

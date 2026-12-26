@@ -352,7 +352,8 @@ def _pass(root: Path, crashed: list[str], dry_run: bool, now: float, run: selfch
     }
     if not enabled(root):  # the Manager says or asks (only_looks): nothing is opened
         st["pending"] = pending | {p["key"]: {"title": p["title"], "at": now} for p in new}
-        if st.get("yes") is True:  # the helper the person said yes to may still have to start
+        still = any(v.get("ticket") == tid for v in known.values())
+        if st.get("yes") is True and still:  # the helper the person said yes to may still have to start
             _hand_over(root, st, [], now, is_open, res)
         else:
             net.write_json(_path(root), st)
@@ -362,16 +363,18 @@ def _pass(root: Path, crashed: list[str], dry_run: bool, now: float, run: selfch
     return res
 
 
-def open_pending(root: Path, now: float | None = None) -> dict:
-    """The person said yes: what waits goes on the open ticket, or on a new one with a helper."""
+def open_pending(root: Path, keys: list[str], *, yes: bool, now: float | None = None) -> dict:
+    """These of the problems that wait go on the open ticket, or on a new one with a helper. `yes`: the person
+    said so; else (Alone) the helper needs room under the Manager's limit."""
     root = Path(root)
     res: dict = {"ticket": None, "opened": False, "started": False, "why": None}
     with relay.locked(root, wait=2.0, name=LOCK):
         st = load_state(root)
-        new = [{"key": k, "title": plain(v.get("title"))} for k, v in st["pending"].items()]
+        new = [{"key": k, "title": plain(v.get("title"))} for k, v in st["pending"].items() if k in keys]
         if new:
             status = _status(root, st.get("ticket"))
-            st["pending"], st["yes"] = {}, True
+            st["pending"] = {k: v for k, v in st["pending"].items() if k not in keys}
+            st["yes"] = yes
             is_open = status is not None and status not in CLOSED
             _hand_over(root, st, new, time.time() if now is None else now, is_open, res)
     return res

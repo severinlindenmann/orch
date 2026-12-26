@@ -55,7 +55,11 @@ def test_it_is_off_until_a_person_turns_it_on(proj, began):
     assert not managerservice.is_on(proj)
     assert _on(proj)["changed"] is True and config.manager_on(proj)
     assert _on(proj)["changed"] is False
-    assert managerservice.switch(proj, False, "agent:claude")["changed"] is True  # anyone may turn it off
+    for job in ("git", "account"):  # on Alone, as they start: off gives no job more rights
+        config.set_key(proj, "manager", f"task_{job}", "alone")
+    assert (
+        managerservice.switch(proj, False, "agent:claude")["changed"] is True
+    )  # then anyone may turn it off
     assert managerservice.due(proj, now) == [] and managerservice.look(proj, "questions", "you") is None
 
 

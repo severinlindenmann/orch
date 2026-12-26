@@ -86,9 +86,22 @@ def _read(root: Path) -> dict | None:
                 kept[tid] = h
     costs = _costs(root, list(kept))
     for tid, h in kept.items():
-        most = h.get("most", 0) if runs.running(root, tid) else 0  # nothing runs: no room is held for it
-        new["helpers"][tid] = {**h, "base": costs.get(tid, 0.0), "most": most}
+        base, most = costs.get(tid, 0.0), 0.0  # nothing runs or waits to start: no room is held for it
+        if runs.running(root, tid):
+            most = h.get("most", 0)
+        elif _will_start(root, tid):
+            most = max(0.0, h.get("most", 0) - max(0.0, base - h["base"]))
+        new["helpers"][tid] = {**h, "base": base, "most": most}
     return new
+
+
+def _will_start(root: Path, tid: str) -> bool:
+    """No helper runs on it yet, but orch starts one by itself: it waits in line, or in To do."""
+    with contextlib.suppress(Refused, OSError, ValueError):
+        if tid in {x for x, _ in runs_live.waiting_line(root)}:
+            return True
+        return config.dispatcher_on(root) and tickets.load(root, tid).get("status") == "ready"
+    return True
 
 
 def _roll(root: Path) -> None:
@@ -138,7 +151,9 @@ def follow(root: Path, tid: str, task: str, alone: bool | None = False, agent: s
         row = d["helpers"].setdefault(tid, {"base": base, "task": task})
         row["yes"] = bool(row.get("yes")) or alone is False  # a person's yes stands
         row["alone"] = not row["yes"] and (bool(row.get("alone")) or alone is True)
-        row["most"], row["blind"] = most, blind
+        # on top of what the ticket's helpers cost since the first start: a second one needs its own room
+        row["most"] = max(0.0, base - row["base"]) + most if most else 0.0
+        row["blind"] = blind
 
 
 def release(root: Path, tid: str) -> None:

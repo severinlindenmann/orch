@@ -129,7 +129,7 @@ TASKS = {
         ),
         Task(
             "account",
-            "Helpers stuck at the account question",
+            "Helpers held up by the account question",
             10,
             (),
             managerparts.account_check,
@@ -279,12 +279,18 @@ def is_on(root: Path) -> bool:
 
 
 def switch(root: Path, value: bool, by: str, now: float | None = None) -> dict:
-    """Turn the Manager on or off here. Only a person turns it on. Turning it off also ends its session."""
+    """Turn the Manager on or off here. Only a person turns it on, or off where that
+    lets a job do more by itself. Turning it off also ends its session."""
     now = time.time() if now is None else now
     if value and not brake.is_person(by):
         raise tickets.Refused(
             "Only a person turns the Manager on. Ask them with a card they run in one click: "
             'orch ask <ticket> "Turn on the Manager?" --run "orch manager on"'
+        )
+    if not value and not brake.is_person(by) and managerparts.looser_when_off(root):
+        raise tickets.Refused(
+            "Only a person turns the Manager off here: a job it holds back would run by itself again. "
+            "Stop all automation instead: orch pause"
         )
     was = is_on(root)
     session = False

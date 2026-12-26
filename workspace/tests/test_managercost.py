@@ -8,6 +8,7 @@ import pytest
 from orch import (
     adapters,
     config,
+    manager,
     managercost,
     managerrights,
     managerservice,
@@ -317,3 +318,42 @@ def test_no_helper_starts_above_the_limit_with_the_money_line_off(on, costs, sta
     wish = {"action": "start", "ticket": t["key"], "why": "ready"}
     assert managerrights.handle(on, "low", [wish], outside=False)[0]["how"] == "asked"
     assert starts_ok == []
+
+
+def test_a_second_start_on_a_ticket_holds_its_own_room(on, costs, monkeypatch):
+    monkeypatch.setattr(managercost, "_helper_most", lambda root: 3.0)
+    managercost.set_limit(on, 20, ME)
+    t = tickets.create(on, "Price list", ME)["id"]
+    managercost.follow(on, t, "low", alone=True)
+    costs[t] = 5.0
+    managercost.follow(on, t, "low", alone=True)
+    now = managercost.today(on)
+    assert (now["used"], now["held"]) == (5.0, 3.0)
+
+
+def test_a_ticket_that_still_waits_to_start_keeps_its_room_overnight(on, costs, monkeypatch):
+    monkeypatch.setattr(managercost, "_helper_most", lambda root: 3.0)
+    managercost.set_limit(on, 20, ME)
+    config.set_dispatcher(on, True)
+    t, u = (tickets.create(on, n, ME)["id"] for n in ("Price list", "Opening hours"))
+    tickets.set_status(on, t, "ready", ME)
+    for x in (t, u):
+        managercost.follow(on, x, "low", alone=True)
+    monkeypatch.setattr(tickets, "local_day", lambda at=None: "2099-01-01")
+    assert managercost.today(on)["held"] == 3.0  # the one in Backlog starts nothing
+
+
+def test_a_helper_starts_the_chat_only_with_room_under_the_limit(on, costs, monkeypatch):
+    mid = tickets.ensure_manager(on, ME)
+    monkeypatch.setattr(managercost, "_helper_most", lambda root: 3.0)
+    monkeypatch.setattr(managercost, "countable", lambda root, agent=None: True)
+    monkeypatch.setattr(tickets, "acting_by_helper", lambda: True)
+    with pytest.raises(Refused, match="Only a person"):
+        manager.before_start(on, mid)
+    managercost.set_limit(on, 5, ME)
+    manager.before_start(on, mid)
+    managercost.reserve(on, "low", 3.0)
+    with pytest.raises(Refused, match="Only a person"):
+        manager.before_start(on, mid)
+    monkeypatch.setattr(tickets, "acting_by_helper", lambda: False)
+    manager.before_start(on, mid)

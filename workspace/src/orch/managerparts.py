@@ -31,6 +31,13 @@ def holds(root: Path, task: str) -> bool:
     return managerservice.is_on(root) and managerrights.level(root, task) != "alone"
 
 
+def looser_when_off(root: Path) -> bool:
+    """Turning the Manager off gives a part more rights: it goes by its own switch again, or its helper no
+    longer counts under the limit a day."""
+    low = bool(config.ready_low(root)) and holds(root, "low")
+    return low or holds(root, "git") or holds(root, "account") or config.watchdog_on(root)
+
+
 def did(root: Path, task: str, text: str, tid: str | None = None, why: str = "") -> None:
     """A part did its job by itself: on the Manager's record while the Manager is on. Never stops the part."""
     from orch import managerservice
@@ -183,12 +190,13 @@ def watchdog_want(root: Path, now: float, found: list[tuple[str, str]]) -> list[
     from orch import watchdog
 
     new = watchdog.load_state(root)["pending"]
+    keys = "\n".join(new)  # a yes covers these, none that comes later
     if not new:
         return []
     key, first = next((k, str(v.get("title") or "")) for k, v in new.items())
     more = f" (and {len(new) - 1} more)" if len(new) > 1 else ""
     why = "Something orch depends on failed."
-    return [{"action": "watchdog", "key": key, "say": first[:120] + more, "why": why}]
+    return [{"action": "watchdog", "key": key, "keys": keys, "say": first[:120] + more, "why": why}]
 
 
 def watchdog_no(root: Path, t: dict | None, wish: dict) -> str | None:
@@ -204,7 +212,7 @@ def watchdog_no(root: Path, t: dict | None, wish: dict) -> str | None:
 def watchdog_do(root: Path, t: dict | None, wish: dict) -> str:
     from orch import watchdog
 
-    res = watchdog.open_pending(root)
+    res = watchdog.open_pending(root, str(wish.get("keys") or "").split("\n"), yes=wish.get("yes") is True)
     if not res.get("ticket"):
         raise Refused("The problem is gone, or it is being looked at right now.")
     key = tickets.load(root, res["ticket"]).get("key") or res["ticket"]

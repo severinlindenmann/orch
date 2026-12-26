@@ -56,6 +56,7 @@ ALWAYS = {
     "self": "Change its own rights or limit",
 }
 KIND = "manager:ask"
+JOB_KEYS = ("part", "key", "keys")  # what a job of orch's own names in its wish (managerparts)
 WISHES_MAX = 5  # of one run
 OPEN_MAX = 3  # questions of one task that wait on one ticket
 NO_HOLDS = 7 * 24 * 3600
@@ -542,7 +543,7 @@ def handle(root: Path, task: str, wishes: list, *, outside: bool) -> list[dict]:
         if act.needs_ticket and t is None:
             continue
         wish = {"say": _say(raw), "why": _line(raw.get("why")), "outside": outside and not act.own}
-        wish |= {k: str(raw[k]) for k in ("part", "key") if act.own and k in raw}
+        wish |= {k: str(raw[k]) for k in JOB_KEYS if act.own and k in raw}
         if t is not None and not act.own and from_outside(root, t):
             wish["outside"] = True
         if _blocked(root, act, t, wish) is not None:
@@ -580,7 +581,7 @@ def _row(task: str, act: Action, t: dict | None, wish: dict, held: list[str]) ->
 
 def _act(root: Path, act: Action, t: dict | None, wish: dict, row: dict, how: str, seen: str) -> None:
     try:
-        wish["seen"] = seen
+        wish["seen"], wish["yes"] = seen, how == "yes"
         _follow(root, act, t, row["task"], how)
         row["text"], row["how"] = act.do(root, t, wish), how
         if "made" in wish:
@@ -613,7 +614,7 @@ def _ask(root: Path, task: str, act: Action, t: dict | None, wish: dict, wid: st
     if t is None:  # about no ticket: on the Manager's own, which its page and Home show
         t = tickets.load(root, tickets.ensure_manager(root, BY))
     about = {"task": task, "action": act.id, "say": wish["say"]}
-    about |= {k: wish[k] for k in ("part", "key") if k in wish}
+    about |= {k: wish[k] for k in JOB_KEYS if k in wish}
     # about a ticket the same action is the same question, however it is worded; else the words count
     same = ("task", "action") if not tickets.is_hidden(t) else ("task", "action", "say")
     if "key" in about:  # a job of orch's own says itself what is the same thing
@@ -658,7 +659,7 @@ def _age(at: object) -> float:
 def _of(q: dict) -> tuple[Action, dict]:
     m = q["action"]["manager"]
     wish = {"say": _line(m.get("say")), "why": _line(m.get("why")), "outside": m.get("outside") is not False}
-    wish |= {k: str(m[k]) for k in ("part", "key") if k in m}
+    wish |= {k: str(m[k]) for k in JOB_KEYS if k in m}
     return ACTIONS.get(m.get("action"), OTHER), wish
 
 
