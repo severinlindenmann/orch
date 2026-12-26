@@ -99,7 +99,9 @@ def parse_forward(text: str, places: list[dict]) -> list[dict]:
         names = json.loads(m.group(0)).get("forward") if m else None
     except (ValueError, AttributeError):
         return []
-    by_name = {p["name"].casefold(): p for p in places}
+    names_of = [p["name"].casefold() for p in places]
+    # two with one name: the answer cannot say which, so neither is proposed
+    by_name = {p["name"].casefold(): p for p in places if names_of.count(p["name"].casefold()) == 1}
     out: dict[str, dict] = {}
     for n in names if isinstance(names, list) else []:
         if p := by_name.get(str(n).strip().casefold()):

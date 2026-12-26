@@ -377,7 +377,7 @@ function inboxForwardDialog(ids) {
     return {box, row:h('label', {className:'check-label'}, box, h('span', {}, clean(w.name), extra ? h('span', {className:'meta'}, extra) : null))};
   });
   const why = h('input', {type:'text', className:'input', maxLength:500, 'data-key':'forward-why'});
-  const more = h('textarea', {className:'input', rows:4, 'data-key':'forward-more'});
+  const more = h('textarea', {className:'input', rows:4, maxLength:200000, 'data-key':'forward-more'});  // actions.INBOX_CONTEXT_MAX
   const bin = h('input', {type:'checkbox', 'data-key':'forward-delete'});
   const files = items.flatMap(it => inboxArr(it.files).map(f => clean(f.name)));
   const field = (label, input) => h('label', {className:'field'}, h('span', {}, h('span', {}, label), ' ', h('span', {className:'meta'}, '(optional)')), input);
@@ -385,8 +385,9 @@ function inboxForwardDialog(ids) {
     const to = boxes.filter(b => b.box.checked).map(b => b.box.value);
     if (!to.length) return;
     send.disabled = true;
-    await window.orch.close(d);
-    inboxSend(ids, to, {...(why.value.trim() ? {note:why.value.trim()} : {}), ...(more.value.trim() ? {context:more.value.trim()} : {}), ...(bin.checked ? {delete:true} : {})});
+    // the window stays until it went out: what was pasted into it is never lost by a send that failed
+    if (await inboxSend(ids, to, {...(why.value.trim() ? {note:why.value.trim()} : {}), ...(more.value.trim() ? {context:more.value.trim()} : {}), ...(bin.checked ? {delete:true} : {})})) await window.orch.close(d);
+    else send.disabled = false;
   });
   const ready = () => { send.disabled = !boxes.some(b => b.box.checked); };
   for (const b of boxes) b.box.addEventListener('change', ready);

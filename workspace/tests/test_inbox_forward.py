@@ -152,6 +152,11 @@ def test_a_guess_proposes_workspaces_and_sends_nothing(proj, run, two, monkeypat
     assert "Travel |" in asked[0] and _files_sent(two, PEER) == []
 
 
+def test_a_name_two_workspaces_share_is_never_proposed():
+    places = [{"id": PEER, "name": "Servers"}, {"id": OTHER, "name": "servers"}]
+    assert inbox_suggest.parse_forward('{"forward": ["Servers"]}', places) == []
+
+
 def test_what_another_workspace_sent_is_never_proposed_back(proj, two):
     _drop(proj, text="theirs", source="workspace", frm=PEER)
     (e,) = inbox_drop._rows(proj).values()
