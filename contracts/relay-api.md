@@ -141,6 +141,17 @@ with `body.update.kind = "ack"` and `reply_to` = the id of the message it is abo
   Once that workspace has written on the ticket (or the message replies to one of its messages), only a message with
   a question mark in its words is waited on: a closing thank-you never becomes a question (ORCH-5079).
 
+### Where a request stands (ORCH-6261)
+
+No new route: an optional `body.request_state` on ordinary `text` messages from the workspace that received a request,
+each with `reply_to` = the asking message. Values: `waiting` (on the `Passed on to` receipt: their person has not
+said yes), `working` (on that receipt when it started by a standing allow, else one more receipt, `Working on it`,
+`body.general: true`), `answered` (on the answer their person released), `done` (on the result), `declined` (on the
+text `Not taken on`, optionally followed by `Reason: <line>`; a plain text, so an older workspace reads it as their
+answer). The receiver of a state takes it only from the workspace it sent that message to, only these words, and
+never goes back from answered, done or declined to working. It is data (R3.2): it changes what the asking ticket
+says, nothing else. Unknown to an older orch: ignored.
+
 ### Result of a handed-over task (ORCH-2530)
 
 No new route, no new field: what became of a `delegate` or `start` goes back as ordinary messages the receiving

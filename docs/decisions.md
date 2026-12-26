@@ -595,3 +595,8 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-25 (ORCH-5921, owner): **the phone rings only for what needs the person, and for tickets they wrote in or
   started on the phone.** Those stay unread until seen; news end when the ticket is done and seen, 7 days after the last
   own line, or with one tap. Opening a ticket turns nothing on. Another finished ticket waits silently in the list.
+- 2026-12-26 (ORCH-6261, owner picked draft A on ORCH-6257): **a request from another workspace is Do it, Answer
+  only or Decline.** An answer leaves only after the person's Send, and orch refuses a helper's own send for such a
+  request. Decline sends "Not taken on" and replaces Discard on this card. The sender cannot mark, preselect or
+  change anything on the card. The asking ticket shows where the request stands (`docs/relay.md`, "The request
+  card").
