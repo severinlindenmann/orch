@@ -82,7 +82,7 @@ def test_a_short_message_stays_as_it_was(proj, run, rel):
     (row,) = relay.pickups(proj)
     t = tickets.load(proj, row["ticket"])
     assert "x" * 300 in _line(proj, t["id"]) and "shortened" not in _line(proj, t["id"])
-    assert f'"{"x" * 300}"\n\nIf you say' in t["questions"][0]["text"]
+    assert f'"{"x" * 300}"\n\n{relay.REQUEST_YES}: a helper' in t["questions"][0]["text"]
     assert not list(tickets.artifacts_dir(proj, t["id"]).glob("message-*"))
     (told,) = runs.undelivered(proj, t["id"])
     assert "whole message" not in told["text"]

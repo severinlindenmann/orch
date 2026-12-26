@@ -297,6 +297,10 @@ no add-on may take these names (schema; `screen` and `type` are reserved too so 
   `write_json` / `write_text` (new file + rename; on Windows a reader holding the file is waited out) and
   `locked(path, wait=, busy=, error=)` (a lock file naming its holder: a holder that died frees it at once, a holder
   removes only its own lock). Additive: add-ons that still carry their own code keep working.
+- **Files of a running service: `orch.runfiles`** (ORCH-4756). An add-on with a background process keeps its record and
+  log in `.orch/run/<name>/` through the core's one helper, never a copy of its own: `run_dir` (private folder, links
+  refused), `read_json` / `write_json`, `open_append`, `remove`, and the process checks `valid_pid`, `alive`,
+  `proc_start`, `command`, `runs_args` (a pid from a file counts only when the process is proven to be the add-on's).
 
 ## Merge queue (`[merge_queue]`)
 

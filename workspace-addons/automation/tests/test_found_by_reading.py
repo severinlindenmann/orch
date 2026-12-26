@@ -8,9 +8,10 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from conftest import T, add_ticket
+from orch import runfiles
 from test_when_changed import gated, repo  # noqa: F401  (repo: the git project fixture)
 
-from orch_automation import needs, roles, runfiles, scripts, service
+from orch_automation import needs, roles, scripts, service
 from orch_automation.cli import describe, main
 from orch_automation.cron import fmt, parse
 from orch_automation.loop import Scheduler

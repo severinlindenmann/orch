@@ -185,3 +185,20 @@ def test_a_yes_to_work_on_it_is_not_lost_when_the_start_was_refused(ws):
     assert s.tick(T(8)) == [] and asks(ws) == []
     (ws / f"capped-{TID}").unlink()
     assert s.tick(T(8, 5)) == [TID]
+
+
+@pytest.mark.parametrize("ref, again", [("wh_order00001", 1), ("Mr Meier calls back", 0)])
+def test_a_start_for_a_webhook_is_tried_again_while_the_ticket_still_waits_for_it(ws, ref, again):
+    """ORCH-6226: a webhook call starts a ticket that goes on waiting for the webhook. When that start failed the
+    ticket said it is tried again, but the wait dropped the plan. A new wait for something else still drops it."""
+    add_ticket(ws, TID, status="waiting", waiting_on={"kind": "external", "ref": "wh_order00001"})
+    (ws / f"capped-{TID}").write_text("")
+    (ws / f"ended-{TID}").write_text("")
+    s = Scheduler(ws)
+    s.now = T(8)
+    assert s.start_run(TID, "relay webhook m_1", T(8), "the order") == "failed"
+    n = len(runs_started(ws))
+    (ws / f"capped-{TID}").unlink()
+    put(ws, waiting_on={"kind": "external", "ref": ref})
+    s.retry_starts(T(8) + timedelta(minutes=loop.RETRY_MINUTES[0]), [])
+    assert len(runs_started(ws)) == n + again

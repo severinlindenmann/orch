@@ -175,7 +175,7 @@ struct ArtifactViewer: View {
     /// "Looks good" only once the content is on screen: never approve something that was not seen.
     private var canApprove: Bool {
         guard case .ready(let content) = loadState else { return false }
-        switch content { case .quickLook, .shareOnly, .link: return false; default: return true }
+        switch content { case .quickLook, .webVideo, .shareOnly, .link: return false; default: return true }
     }
 
     private var canComment: Bool {
@@ -184,7 +184,7 @@ struct ArtifactViewer: View {
         case .publish(.page), .publish(.bundle): return true
         case .data(_, _, let mime): return mime == "application/pdf" || mime.hasPrefix("image/")
         case .publish(.file(let file)): return file.type == "application/pdf" || file.type.hasPrefix("image/")
-        case .quickLook, .shareOnly, .link, .text: return false
+        case .quickLook, .webVideo, .shareOnly, .link, .text: return false
         }
     }
 
@@ -224,6 +224,7 @@ struct ArtifactViewer: View {
             if file.type == "application/pdf" { PDFSurface(data: file.bytes, commentMode: commentMode, store: store) }
             else if file.type.hasPrefix("image/") { ImageSurface(data: file.bytes, commentMode: commentMode, store: store) }
         case .quickLook(let url): QuickLookPreview(url: url)
+        case .webVideo(let url): WebVideoPlayer(url: url).accessibilityIdentifier("artifact-video")
         case .text(let text, _): TextFileSurface(text: text)
         case .shareOnly(let url, let name, let size):
             VStack(spacing: 14) {
@@ -295,6 +296,7 @@ struct ArtifactViewer: View {
         }
         if mime.hasPrefix("image/") { return .data(bytes, name: name, mime: mime) }
         if FileFace.opensAsText(name: safe, mime: mime), let text = FileFace.text(of: bytes) { return .text(text, name: name) }
+        if FileFace.isWebVideo(safe) { return .webVideo(url) }
         return ArtifactItem.canPreview(fileName: url.lastPathComponent) ? .quickLook(url) : .shareOnly(url, name: name, size: bytes.count)
     }
 

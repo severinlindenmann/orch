@@ -12,6 +12,7 @@ from pathlib import Path
 import jsonschema
 import pytest
 from conftest import CONTRACTS, needs_links, posix_only
+from orch import runfiles
 from test_flow import (
     ask_stop,
     autopilot_order,
@@ -22,7 +23,7 @@ from test_flow import (
 )
 from test_handover import directory, handed, set_status  # noqa: F401
 
-from orch_factory import pageapi, runfiles, server, service
+from orch_factory import pageapi, server, service
 from orch_factory.store import Store
 
 PNG = b"\x89PNG\r\n\x1a\nfake"

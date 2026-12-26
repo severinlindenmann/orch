@@ -8,9 +8,10 @@ import time
 
 import pytest
 from conftest import executable, needs_links
+from orch import runfiles
 from test_flow import ask_stop, autopilot_order, core, edit, finish_crew, run_proposal, started, waiting_stop
 
-from orch_factory import flow, orchcli, runfiles, service, watch
+from orch_factory import flow, orchcli, service, watch
 from orch_factory.store import Refused, Store
 
 

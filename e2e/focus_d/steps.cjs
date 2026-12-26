@@ -2234,6 +2234,10 @@ async function focusButton(page, dash, width) {
   const start = `${head} [data-key="ticket-open-layer"]`;
   await page.waitForSelector(start, { timeout: 5000 });
   if ((await page.textContent(start)).trim() !== 'Open in Focus') throw new Error('the ⋯ menu of a ticket with no helper has no Open in Focus');
+  // Open in Focus is in the bar, not in the menu: on a phone Pin (ORCH-6227) puts Actions on a second row and its open
+  // menu lies over the bar, so the menu is closed first, as a person does
+  await page.keyboard.press('Escape');
+  await page.waitForSelector(`${head} [data-key="ticket-menu-${id('ORCH-192')}"]:not([open])`, { timeout: 5000 });
   await page.click(start);
   await page.waitForSelector(`#live-dock .live-pane[data-session="${id('ORCH-192')}"]`, { timeout: 5000 });
   // the picture: the working ticket's page with its session open, as in draft D

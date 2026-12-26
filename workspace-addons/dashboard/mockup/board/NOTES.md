@@ -265,3 +265,6 @@ so the CLI, the page and the phone say the same thing.
 - Phone list: no second heading line, Triage beside the title, search plus one Filter menu (view, Person, Part of, Show), the view chips on one scrolling row (uxcore-10).
 - 24 Dec 2026 (ORCH-5705): a ticket with two waits names both in the list; on a phone the line wraps (kit short row
   `factWrap`) and is never cut.
+- 26 Dec 2026 (ORCH-6227, owner picked draft D4): the tab Pinned (`pinned.html`, `?state=empty`): every pinned ticket as one thin
+  line, Open and Closed; a click opens its story. New ticket has `Pin this ticket` (off) with `I review the result` under
+  it, indented while the pin is ticked; the pin never changes that choice.

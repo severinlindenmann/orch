@@ -1,11 +1,12 @@
-"""Windows: a run folder made by an elevated process stays usable for the same user without elevation (#168)."""
+"""Windows: a run folder made by an elevated process stays usable for the same user without elevation
+(#168)."""
 
 import os
 import subprocess
 
 import pytest
 
-from orch_automation import runfiles
+from orch import runfiles
 
 SID = "S-1-5-21-111-222-333-1001"
 
@@ -27,7 +28,8 @@ def test_new_folders_grant_the_current_user_only(tmp_path, win):
     assert [c[2:] for c in win] == [["/grant", f"*{SID}:(OI)(CI)F", "/L"]] * 2  # .orch/run and .orch/run/x
     assert [c[1] for c in win] == [str(tmp_path / ".orch" / "run"), str(d)]
     assert all(c[0].lower().endswith("icacls.exe") and "system32" in c[0].lower() for c in win)
-    assert not any("Everyone" in " ".join(c) or "Users" in " ".join(c) for c in win)
+    # what is granted, without the folder's own path: on Windows that is below C:\Users
+    assert not any("Everyone" in " ".join(c[2:]) or "Users" in " ".join(c[2:]) for c in win)
 
 
 def test_existing_folders_are_not_touched(tmp_path, win):
@@ -221,7 +223,7 @@ def test_pid_checks_never_trust_odd_values():
 
 
 def test_runs_args_matches_whole_words_with_spaces_in_the_path():
-    cmd = "/usr/bin/python3 -P -m orch_automation --dir /Users/jürg/Mein Ordner run"
+    cmd = "/usr/bin/python3 -P -m orch_demo --dir /Users/jürg/Mein Ordner run"
     assert runfiles.runs_args(cmd, ["--dir", "/Users/jürg/Mein Ordner", "run"])
     assert not runfiles.runs_args(cmd, ["--dir", "/Users/jürg/Mein", "run"])
     assert not runfiles.runs_args(cmd + "2", ["--dir", "/Users/jürg/Mein Ordner", "run"])
