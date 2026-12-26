@@ -52,6 +52,15 @@ def add_parsers(sub, common) -> None:
         "clean", parents=[common], help="list (or with --apply remove) finished copies and old test folders"
     )
     p.add_argument("--apply", action="store_true")
+    p = dsub.add_parser(
+        "data",
+        parents=[common],
+        help="how big orch's own data is here, and its limits (--clean: apply them now)",
+    )
+    p.add_argument(
+        "--clean", action="store_true", help="remove old run logs and other data past its limit now"
+    )
+    p.add_argument("--due", action="store_true", help=argparse.SUPPRESS)  # only when today's pass is not done
     p = dsub.add_parser("remove-temp", parents=[common], help="delete temp folders your own mktemp made")
     p.add_argument("paths", nargs="+")
     p = dsub.add_parser(
@@ -942,6 +951,9 @@ def _doctor_sub(args, root: Path) -> None:
         from orch import toolhold
 
         toolhold.release(root, look=True)  # ORCH-4729: once a minute, only while a start waits for the tool
+        from orch import datalimits
+
+        datalimits.soon(root)  # ORCH-5937: once a day
         started = doctorpass.soon(root)
         _out(
             args, {"started": started}, "A pass started in the background." if started else "No pass is due."
@@ -992,6 +1004,15 @@ def _doctor_sub(args, root: Path) -> None:
             )
         lines = doctorpass.clean(cfg, apply=args.apply)
         _out(args, {"cleaned": lines, "applied": args.apply}, "\n".join(lines) or "Nothing to clean up.")
+    elif cmd == "data":
+        from orch import datalimits
+
+        if args.clean:
+            res = datalimits.clean(root, only_due=args.due)
+            _out(args, res or {"busy": True}, datalimits.clean_text(res))
+            return
+        res = datalimits.show(root)
+        _out(args, res, datalimits.text(res))
     elif cmd == "remove-temp":
         res = doctorpass.remove_temp(root, args.paths)
         _out(

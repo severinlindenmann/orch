@@ -348,6 +348,9 @@ def core_rows(root: Path, now: str | None = None, only: str | None = None) -> li
     from orch import doctorpass
 
     doctorpass.soon(root)  # the machine's health checks, when set up here and due (ORCH-104)
+    from orch import datalimits
+
+    datalimits.soon(root)  # once a day: old run logs and other data of orch's own go (ORCH-5937)
     for r in services.workspace_rows(root):
         if not r["running"] and not r.get("idle"):
             # ORCH-2149: the add-on by the name a person reads (its dashboard label), never its package name

@@ -3934,6 +3934,9 @@ def _wrap(
                 from orch import runs_live
 
                 runs_live.start_waiting(root)
+            from orch import datalimits
+
+            datalimits.soon(root)  # a workspace nobody looks at is cleaned too (ORCH-5937)
             return 0 if rc == 0 else rc
         with contextlib.suppress(Exception):
             tickets.resume_after_start_wait(root, tid, f"agent:{name}")  # the extra turn is work again
