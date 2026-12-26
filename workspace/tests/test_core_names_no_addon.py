@@ -38,8 +38,6 @@ EVERYWHERE = {
     "files": "plain data key 'files' (lists of files in tickets, evidence, diffs), not the add-on",
     "skills": "the skills folders and data key (.agents/skills, harness skills, inventory 'skills'); "
     "the Skills add-on (ORCH-834) only took the plain word as its name",
-    "context": "GitHub's check key 'context' (merge queue, pull request waits); the Context add-on "
-    "(ALTY-67) only took the plain word as its name",
 }
 ALLOW = {
     "orch/addons.py": {"skills": _SKILLS, "dashboard": _MANIFEST, "services": _KEY},
@@ -60,7 +58,7 @@ ALLOW = {
     "orch/settingsfile.py": {"focus": _FOLLOW_UP, "insights": _FOLLOW_UP},  # config.toml section names
     "orch/history.py": {"sync": _FOLLOW_UP},
     "orch/chat.py": {"automation": _FOLLOW_UP},
-    "orch/people.py": {"dashboard": "LOCAL_VIA: via value of a dashboard line (tickets._env_via)"},
+    "orch/people.py": {"dashboard": "LOCAL_VIA: via value of a dashboard line (tickets.env_via)"},
     "orch/runonce.py": {
         "dashboard": "via value of a Run once answer: the person clicked it in the dashboard "
         "(like people.LOCAL_VIA)"
@@ -198,7 +196,6 @@ def test_fresh_init_has_no_relay_or_publish_trace(proj, run, capsys):
 
 def test_core_skills_name_no_addon():
     # ordinary words that are also an add-on name; the Factory run state is a core ticket term
-    # context: the core's own rule "task-based, evidence-based, context-based" (R2.3), not the Context add-on
     plain = set(EVERYWHERE) | {"services", "usage", "personal", "automation", "factory"}
     words = {n for n in ADDONS if n not in plain}
     bad = []

@@ -37,7 +37,12 @@ jobs:
       # parallel) runs 50 times so such a race shows up here, not on a release head
       - name: cli tests 50 times in a row
         run: for i in $(seq 50); do cargo test -q --test cli || { echo "failed on run $i"; exit 1; }; done
-      - run: node --test web/file.test.js
+      - run: node --test web/file.test.js web/frame.test.js
+      # The admin page in a DOM without a browser, on the mockup's demo data (ORCH-5358: it ran nowhere)
+      - name: Admin page DOM checks
+        run: |
+          npm install --no-save --no-audit --no-fund --ignore-scripts --prefix "$RUNNER_TEMP/jsdom" jsdom@31.0.1
+          NODE_PATH="$RUNNER_TEMP/jsdom/node_modules" node --test web/portal.test.cjs
       # the release binary only after a merge (push) or on a manual run; PRs run cargo test only
       - run: ORCH_RELEASE="$(git rev-parse --short=8 HEAD)" cargo build --release  # /health names it (#1208)
         if: github.event_name != 'pull_request'

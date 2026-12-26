@@ -223,7 +223,7 @@ def mark_read(
             raise Refused("A time looks like 2026-11-21T08:00:00Z.")
         seen = len(lines) if not at else sum(1 for e in lines if _when(e["at"]) <= when)
     mark = {"at": when.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ"), "lines": seen}
-    with tickets._locked(root, "chat-reads"):
+    with tickets.locked(root, "chat-reads"):
         d = net.read_json(_reads_path(root), {})
         d = d if isinstance(d, dict) else {}
         mine = d.get(r) if isinstance(d.get(r), dict) else {}

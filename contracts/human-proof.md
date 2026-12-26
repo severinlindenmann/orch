@@ -327,7 +327,7 @@ deletion carries no proof; a person's removal is proven where it is made). Anyth
 **Invariant V1:** on a machine a ticket counts as Done only when it carries a verdict entry whose MAC is THIS core's own `verdict1` MAC over the
 ticket's current state AND is the CURRENT entry of this core's verdict ledger; every other raw `done` (an agent wrote it into the file, a peer
 brought it in through sync) is **Review** there. It is decided in one function (`humanproof.verdict_ok`, reference `verdict_is_human`, vectors
-`verdict`), applied in ONE read path (`tickets._effective`, called by `load` and `list_all`) and ONE write guard (`tickets._write`). The record
+`verdict`), applied in ONE read path (`tickets._effective`, called by `load` and `list_all`) and ONE write guard (`tickets.write`). The record
 is HMAC-SHA256(`human.key`, `"verdict1." + workspace id + "." + ticket id + "." + canonical JSON of {status, kind, checks, nonce[, person, at, line]}`), base64url:
 `status` is always `"done"`; `kind` is `"person"` (a proven verdict: page or terminal proof, the phone through the relay channel, the dev test
 human) or `"agent"` (an agent finished while the recorded grant was effective); `checks` is the sha256 hex of canonical JSON

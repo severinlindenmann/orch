@@ -64,9 +64,14 @@ struct Workspace: Codable, Sendable, Equatable, Identifiable {
     /// pinned in Publish (relay `dashboard_url`, `pins`). nil from an older relay = none.
     var dashboardUrl: String? = nil
     var pins: [WorkspacePin]? = nil
+    /// ORCH-4228: the workspace's open Spaces (relay `spaces`), oldest first. nil from an older relay = none.
+    var spaces: [WorkspaceSpace]? = nil
     /// ORCH-4525: the person hid this workspace from their lists (kept on the relay, the same on every surface).
     /// nil from an older relay = shown, and Hide is not offered.
     var hidden: Bool? = nil
+    /// ORCH-5923: its computer answers a search from the phone (relay `ticket_search`). false = its orch is too old;
+    /// nil = the relay is too old.
+    var ticketSearch: Bool? = nil
     var displayName: String { OrchMobile.displayName(name) }
     func isMuted(now: Date = Date()) -> Bool {
         MuteRules.isMuted(mutedUntil, now: now)
@@ -102,7 +107,9 @@ extension Workspace {
         outdated = try? c.decodeIfPresent(Bool.self, forKey: .outdated)
         dashboardUrl = try? c.decodeIfPresent(String.self, forKey: .dashboardUrl)
         pins = try? c.decodeIfPresent([WorkspacePin].self, forKey: .pins)
+        spaces = (try? c.decodeIfPresent([WorkspaceSpace.Lossy].self, forKey: .spaces)).map(WorkspaceSpace.usable)
         hidden = try? c.decodeIfPresent(Bool.self, forKey: .hidden)
+        ticketSearch = try? c.decodeIfPresent(Bool.self, forKey: .ticketSearch)
     }
 }
 
@@ -141,7 +148,7 @@ struct QuestionBody: Codable, Sendable, Equatable {
     var ifWait: String? = nil
     var facts: [String]? = nil
     /// ORCH-4413 (relay-api.md "Questions"): the Space the question's ticket is in. The workspace screen shows the open
-    /// questions of one Space as one row (`SpaceQuestionRules`). Until ORCH-4228 (Spaces on the phone) replaces it.
+    /// questions of a Space inside it (Spaces.swift), or as one row when the workspace sends no Space list (`SpaceQuestionRules`).
     var space: SpaceRef? = nil
 }
 
@@ -382,7 +389,9 @@ struct TextBody: Codable, Sendable, Equatable {
     var inbox: InboxAction? = nil
     /// The text carried `inbox` or `inbox_view` at all (a malformed one is ignored, but still never a bubble).
     var isInbox: Bool = false
-    var isSilentResult: Bool { isProposalResult || isReviewResult || isTakenBack || isToolAlert || isSorting || isLoad || isDrop || isInbox }
+    /// This phone's search over the tickets (`body.find`, ORCH-5923): never a bubble.
+    var isFind: Bool = false
+    var isSilentResult: Bool { isProposalResult || isReviewResult || isTakenBack || isToolAlert || isSorting || isLoad || isDrop || isInbox || isFind }
     /// Empty when the text only carries attachments, a voice memo, a location or feedback.
     var text: String = ""
     /// Work update about the message's ticket; nil on a plain text.
@@ -425,7 +434,7 @@ struct TextBody: Codable, Sendable, Equatable {
     private enum CodingKeys: String, CodingKey {
         case text, update, clientId, general, speak, attachments, voice, location, feedback, ticketView, proposalResult, reviewResult, takenBack, toolAlert
         case sorted, move, load, join, drop, inbox, inboxView
-        case group, groupEvent, by, via, phone, day, origin, echoOf, toPerson, task, sharedFiles
+        case group, groupEvent, by, via, phone, day, origin, echoOf, toPerson, task, sharedFiles, find
     }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -444,6 +453,7 @@ struct TextBody: Codable, Sendable, Equatable {
         isLoad = c.contains(.load)
         isDrop = c.contains(.drop)
         isInbox = c.contains(.inbox) || c.contains(.inboxView)
+        isFind = c.contains(.find)
         inboxView = try? c.decodeIfPresent(InboxSnapshot.self, forKey: .inboxView)
         inbox = try? c.decodeIfPresent(InboxAction.self, forKey: .inbox)
         join = try? c.decodeIfPresent(Bool.self, forKey: .join)
@@ -477,6 +487,7 @@ struct TextBody: Codable, Sendable, Equatable {
         try c.encodeIfPresent(toolAlert, forKey: .toolAlert)
         try c.encodeIfPresent(sorted, forKey: .sorted); try c.encodeIfPresent(move, forKey: .move)
         if isLoad { try c.encode(true, forKey: .load) }
+        if isFind { try c.encode(true, forKey: .find) }
         if isDrop { try c.encode(true, forKey: .drop) }
         try c.encodeIfPresent(inboxView, forKey: .inboxView); try c.encodeIfPresent(inbox, forKey: .inbox)
         try c.encodeIfPresent(join, forKey: .join)
@@ -829,6 +840,16 @@ struct TicketSnapshot: Codable, Sendable, Equatable {
     var wontDo: Int? = nil
     var running: Bool? = nil
     var started: Bool? = nil
+    /// The helper at work that this person may stop (ORCH-5928, message-standard.md §5.7); nil = nothing to stop, or an
+    /// older workspace or server.
+    var run: Run? = nil
+    /// Kept on the phone: the last run this ticket named, so a Stop of an earlier one is over when it ends.
+    var ran: String? = nil
+    struct Run: Codable, Sendable, Equatable {
+        let id: String
+        var since: String? = nil
+        var doing: String? = nil
+    }
     var attachments: [Attachment] = []
     var historyTail: [Line] = []
     /// What the ticket points at (web addresses, other tickets, files it produced, project files). Unknown kinds are left out.
@@ -855,7 +876,16 @@ struct TicketSnapshot: Codable, Sendable, Equatable {
         var size: Int? = nil
         var at: String? = nil
         var why: String = "kind"
+
+        /// ORCH-5924/5925: a tap fetches it from the computer. One the check of the computer keeps back (it may hold a
+        /// password, nothing can read it) stays there; the row says why.
+        var canFetch: Bool { why != "secret" && why != "unreadable" && (size ?? 0) <= SendRequest.maxBlobBytes }
+        /// The name in a message as something to tap (`ArtifactMentions`), like the files that are here.
+        var mention: Attachment { Attachment(kind: "away", name: name, size: size, at: at) }
+        var id: String { mention.id }
     }
+    /// The files a message may name: the ones that are here first, then the ones a tap fetches.
+    var tappable: [Attachment] { attachments + away.filter(\.canFetch).map(\.mention) }
 
     init(title: String? = nil, status: String? = nil, agent: String? = nil, summary: String? = nil, checklist: [Task] = [],
          running: Bool? = nil, started: Bool? = nil, attachments: [Attachment] = [], historyTail: [Line] = [], refs: [TicketRef] = [], results: [TicketResult] = [], light: Bool? = nil,
@@ -879,6 +909,8 @@ struct TicketSnapshot: Codable, Sendable, Equatable {
         wontDo = (try? c.decodeIfPresent(Int.self, forKey: .wontDo)).flatMap { $0 >= 0 ? $0 : nil }
         running = try? c.decodeIfPresent(Bool.self, forKey: .running)
         started = try? c.decodeIfPresent(Bool.self, forKey: .started)
+        run = try? c.decodeIfPresent(Run.self, forKey: .run)
+        ran = try? c.decodeIfPresent(String.self, forKey: .ran)
         attachments = (try? c.decodeIfPresent([Attachment].self, forKey: .attachments)) ?? []
         historyTail = (try? c.decodeIfPresent([Line].self, forKey: .historyTail)) ?? []
         refs = TicketRef.decodeList(c, forKey: .refs)
@@ -896,7 +928,7 @@ struct TicketSnapshot: Codable, Sendable, Equatable {
             filesTotal = (try? c.decodeIfPresent(Int.self, forKey: .filesTotal)).flatMap { $0 >= 0 ? $0 : nil }
         }
     }
-    enum CodingKeys: String, CodingKey { case title, status, agent, summary, checklist, done, total, wontDo, running, started, attachments, historyTail, refs, results, light, due, prepare, found, away, filesTotal, keepsKeys }
+    enum CodingKeys: String, CodingKey { case title, status, agent, summary, checklist, done, total, wontDo, running, started, run, ran, attachments, historyTail, refs, results, light, due, prepare, found, away, filesTotal, keepsKeys }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encodeIfPresent(title, forKey: .title)
@@ -908,6 +940,8 @@ struct TicketSnapshot: Codable, Sendable, Equatable {
         try c.encodeIfPresent(wontDo, forKey: .wontDo)
         try c.encodeIfPresent(running, forKey: .running)
         try c.encodeIfPresent(started, forKey: .started)
+        try c.encodeIfPresent(run, forKey: .run)
+        try c.encodeIfPresent(ran, forKey: .ran)
         try c.encodeIfPresent(light, forKey: .light)
         try c.encodeIfPresent(due, forKey: .due)
         try c.encodeIfPresent(prepare, forKey: .prepare)
@@ -947,6 +981,7 @@ struct TicketSnapshot: Codable, Sendable, Equatable {
         result.summary = nonempty(summary) ?? result.summary
         result.running = running ?? result.running
         result.started = started ?? result.started
+        result.run = run   // no run named = no helper to stop
         result.light = nil
         return result
     }
@@ -1222,6 +1257,9 @@ struct SendRequest: Codable, Sendable, Equatable {
     var move: ItemMove? = nil
     /// Load on open (ORCH-3541): the person opened this ticket; the workspace sends its full page. Only with a ticket.
     var load: Bool? = nil
+    /// The one file of that ticket the person tapped (ORCH-5924): its name as the ticket's page wrote it. Only with `load`.
+    var loadFile: LoadFile? = nil
+    struct LoadFile: Codable, Sendable, Equatable { let name: String; var at: String? = nil }
     /// An extra take of the new topic `replyTo` started, sent before its ack (ORCH-3546). Only with replyTo, no ticket, no general.
     var join: Bool? = nil
     /// Send to orch (ORCH-4004): what the person shared from another app goes to the workspace's Inbox, never to a helper
@@ -1229,8 +1267,10 @@ struct SendRequest: Codable, Sendable, Equatable {
     var drop: Bool? = nil
     /// The person's action in the phone's Inbox tab (ORCH-4005): general true, a client_id and nothing else.
     var inbox: InboxAction? = nil
+    /// A search over the workspace's tickets (ORCH-5923): general true, a client_id and nothing else.
+    var find: FindWords? = nil
 
-    enum Problem: Error, Equatable { case nothingToSend, badTarget, badLocation, generalWithTicket, feedbackNeedsTicket, badClientId, tooManyAttachments, attachmentTooBig, badFeedback, badTeam, badMove, badLoad, badJoin, badDrop, badInbox }
+    enum Problem: Error, Equatable { case nothingToSend, badTarget, badLocation, generalWithTicket, feedbackNeedsTicket, badClientId, tooManyAttachments, attachmentTooBig, badFeedback, badTeam, badMove, badLoad, badJoin, badDrop, badInbox, badFind }
     static let maxBlobBytes = 25 * 1024 * 1024
     static func isClientId(_ s: String) -> Bool { s.range(of: "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", options: .regularExpression) != nil }
 
@@ -1238,6 +1278,12 @@ struct SendRequest: Codable, Sendable, Equatable {
         guard Self.isClientId(clientId) else { throw Problem.badClientId }
         guard to.range(of: "^ws_[a-z0-9]{10}$", options: .regularExpression) != nil else { throw Problem.badTarget }
         if let l = location, !(-90...90).contains(l.lat) || !(-180...180).contains(l.lon) { throw Problem.badLocation }
+        if let f = find {
+            guard f.isValid, general == true, ticket == nil, replyTo == nil, text == nil, attachments == nil, voice == nil,
+                  location == nil, feedback == nil, team == nil, humanReview == nil, move == nil, load == nil, join == nil,
+                  drop == nil, inbox == nil else { throw Problem.badFind }
+            return
+        }
         if let a = inbox {   // the workspace checks every item and ticket again
             guard a.isValid, general == true, ticket == nil, replyTo == nil, text == nil, attachments == nil, voice == nil,
                   location == nil, feedback == nil, team == nil, humanReview == nil, move == nil, load == nil, join == nil,
@@ -1254,6 +1300,7 @@ struct SendRequest: Codable, Sendable, Equatable {
             guard j, ticket == nil, general != true, let r = replyTo, r.range(of: "^m_[a-z0-9]{1,32}$", options: .regularExpression) != nil,
                   move == nil, load == nil, feedback == nil, team == nil, humanReview == nil else { throw Problem.badJoin }
         }
+        if let f = loadFile, load != true || f.name.isEmpty || f.name.count > 255 { throw Problem.badLoad }
         if let l = load {
             guard l, let t = ticket, t.range(of: "^t_[a-z0-9]{6,16}$", options: .regularExpression) != nil, general != true,
                   replyTo == nil, text == nil, attachments == nil, voice == nil, location == nil, feedback == nil, team == nil,
@@ -1287,6 +1334,22 @@ struct SendRequest: Codable, Sendable, Equatable {
                 if !inRange { throw Problem.badFeedback }
             }
         }
+    }
+}
+extension SendRequest.LoadFile {
+    /// Only `name` and `at`, nothing else (contract vector load-file-with-a-path): a path is refused, not dropped.
+    init(from decoder: Decoder) throws {
+        struct AnyKey: CodingKey {
+            let stringValue: String; var intValue: Int? { nil }
+            init?(stringValue: String) { self.stringValue = stringValue }
+            init?(intValue: Int) { nil }
+        }
+        let known: Set<String> = ["name", "at"]
+        if let extra = try decoder.container(keyedBy: AnyKey.self).allKeys.first(where: { !known.contains($0.stringValue) }) {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath + [extra], debugDescription: "load_file takes only name and at"))
+        }
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(name: try c.decode(String.self, forKey: .name), at: try c.decodeIfPresent(String.self, forKey: .at))
     }
 }
 /// `POST /v1/phone/answer`.

@@ -116,9 +116,9 @@
   // The live card (ORCH-3681, owner 10 Dec: charts on the live numbers, challenged once): per number a big value, one
   // state word and an area chart on a fixed scale with the rule's limit dashed; Hour, Day or Month redraws the charts
   // (the big numbers stay "now"). Disk in the Hour view is a capacity bar: it hardly moves in an hour.
-  const hhmm = t => new Date(t * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
-  const dayName = t => new Date(t * 1000).toLocaleDateString([], {day: 'numeric', month: 'short'});
-  const tfmt = t => (span === 'month' ? dayName(t) : span === 'day' ? dayName(t) + ' ' + hhmm(t) : hhmm(t));
+  // ORCH-4802: the kit's one date and time format (24 h), never the browser language's
+  const dayName = t => window.UI.stamp(new Date(t * 1000), {time: false});
+  const tfmt = t => (span === 'month' ? dayName(t) : span === 'day' ? window.UI.stamp(new Date(t * 1000)) : window.UI.clock(new Date(t * 1000)));
   function unitFmt(n) {
     if (n.chart.key === 'disk_free_gb') return v => (v < 10 ? v.toFixed(1) : Math.round(v)) + ' GB free';
     if (n.chart.key === 'helpers') return v => Math.round(v) + ' running';
@@ -151,7 +151,7 @@
     const startWord = span === 'hour' ? '60 min ago' : span === 'day' ? '24 hours ago' : '30 days ago';
     const late = r.first && r.first - r.start > (span === 'hour' ? 120 : span === 'day' ? 3600 : 86400);
     return h('div', {className: 'mon-axis'},
-      h('span', {text: late ? 'History starts ' + (span === 'month' ? dayName(r.first) : dayName(r.first) + ' ' + hhmm(r.first)) : startWord}),
+      h('span', {text: late ? 'History starts ' + (span === 'month' ? dayName(r.first) : window.UI.stamp(new Date(r.first * 1000))) : startWord}),
       h('span', {text: 'now'}));
   }
   function numbersCard(v) {

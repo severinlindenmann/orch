@@ -29,7 +29,7 @@ test('busy computer: one short line, no list of the waiting tickets (ORCH-1100)'
 test('the helper limit: a short line and one click to allow more', () => {
   const v = banner({waiting:['t_aaaaaa', 't_bbbbbb'], why:'10 helpers are working at once, the most you allowed', limit:10});
   assert.equal(text(v), 'Helper limit reached. Allow more helpers');
-  assert.deepEqual(all(v, n => n.tag === 'a').map(n => n.attrs.href), ['#settings/limits']);  // Helpers at once sits on Limits
+  assert.deepEqual(all(v, n => n.tag === 'a').map(n => n.attrs.href), ['#settings/limits']);  // Never more than sits on Limits
   assert.doesNotMatch(text(v), /ORCH-2/);
 });
 
@@ -55,4 +55,9 @@ test('no reason, nothing waiting, an unknown ticket or a snapshot: no banner', (
   assert.equal(banner({waiting:[], why:'the computer is very busy', limit:null}), null);
   assert.equal(banner({waiting:['t_zzzzzz'], why:'the computer is very busy', limit:null}), null);
   assert.equal(banner({waiting:['t_aaaaaa'], why:'the computer is very busy', limit:null}, true), null);
+});
+
+test('a line that stands still is its row in Blocked now, never a banner beside it (ORCH-4920)', () => {
+  const stands = {next:'t_aaaaaa', title:'No helper has started for 20 min.', text:'1 ticket waits in line'};
+  assert.equal(banner({waiting:['t_aaaaaa'], why:'the computer is very busy', limit:null, stands}), null);
 });

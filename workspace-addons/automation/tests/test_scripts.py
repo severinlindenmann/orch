@@ -164,6 +164,25 @@ def test_other_settings_survive_add_and_remove(ws, person):
     assert list(t["automation"]["scripts"]) == ["two"]
 
 
+def test_a_settings_file_saved_with_a_byte_order_mark_keeps_its_scripts(ws, person):
+    """Notepad and Windows PowerShell 5 (`Set-Content -Encoding utf8`) put a byte order mark first. The core
+    reads the settings file with it (ORCH-3724); here every script vanished ("there is no script named ..."),
+    the interval went back to its default without a word and `script add` said the file cannot be read."""
+    from orch_automation.runner import load_config
+
+    cfg = ws / ".orch/config.toml"
+    cfg.write_bytes(
+        b"\xef\xbb\xbf[automation]\r\ninterval = 300\r\n"
+        b'[automation.scripts.backup]\r\ncommand = ["backup.cmd"]\r\n'
+    )
+    assert scripts.load(ws) == {"backup": ["backup.cmd"]}
+    assert load_config(ws)["interval"] == 300
+    scripts.add(ws, "two", ["true"])  # was: "The settings file cannot be read"
+    assert scripts.load(ws) == {"backup": ["backup.cmd"], "two": ["true"]}
+    assert scripts.remove(ws, "backup") is True
+    assert scripts.load(ws) == {"two": ["true"]} and load_config(ws)["interval"] == 300
+
+
 # ---- the scheduler runs a script instead of an agent ----------------------------------------------------
 
 
@@ -434,9 +453,9 @@ def test_the_allow_line_goes_on_a_run_card_and_a_person_runs_it(ws, agent, monke
     # what the card runs: the same words plus the person, outside any helper
     argv = ["--dir", str(ws), *shlex.split(line)[2:]]
     monkeypatch.setattr(scripts, "an_agent", REAL_AN_AGENT)
-    monkeypatch.setattr(tickets, "_helper_tool", lambda: "claude")
+    monkeypatch.setattr(tickets, "helper_tool", lambda: "claude")
     assert cli.main([*argv, "--by", "human:Pat"]) == 2 and scripts.command(ws, "watch") is None
-    monkeypatch.setattr(tickets, "_helper_tool", lambda: None)
+    monkeypatch.setattr(tickets, "helper_tool", lambda: None)
     lie = [*argv[:-1], "echo hello", "--by", "human:Pat"]  # the card said another command than the script's
     assert cli.main(lie) == 2 and scripts.command(ws, "watch") is None
     assert cli.main([*argv, "--by", "human:Pat"]) == 0

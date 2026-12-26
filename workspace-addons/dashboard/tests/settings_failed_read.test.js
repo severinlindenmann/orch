@@ -87,3 +87,12 @@ test('Sign-in: only the people did not load: their part says so with its own Try
   assert.equal(p.retries().length, 0);
   assert.equal(p.calls.length, 3);
 });
+
+test('ORCH-4924: a person who is not the owner reads whose list it is, never "None yet"', async () => {
+  const p = page('allowedCard()', async () => json({allowed: [], owner_only: true}));
+  await p.render();
+  assert.match(p.text(), /Only the owner sees this list/);
+  assert.doesNotMatch(p.text(), /None yet|could not be loaded/);
+  await p.render();
+  assert.equal(p.calls.length, 1);
+});

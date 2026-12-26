@@ -71,7 +71,7 @@ def _age(proj, tid, seconds):
     """The ticket was last written this long ago (the stop is that old)."""
     t = tickets.load(proj, tid)
     t["updated_at"] = _since(seconds)
-    tickets._write(proj, t)
+    tickets.write(proj, t)
     p = tickets.ticket_path(proj, tid)
     data = json.loads(p.read_text(encoding="utf-8"))
     data["updated_at"] = _since(seconds)
@@ -81,7 +81,7 @@ def _age(proj, tid, seconds):
 def _plant(proj, tid, **fields):
     t = tickets.load(proj, tid)
     t.update(fields)
-    tickets._write(proj, t)
+    tickets.write(proj, t)
 
 
 def _gone_rows(proj):

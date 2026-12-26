@@ -280,8 +280,12 @@ async fn workspaces(State(app): State<AppState>, h: HeaderMap) -> Res<Packed> {
             crate::phonekeys::add_workspace_key(&c, &mut card);
             // ORCH-3183: too old for the one feed: the phone names it instead of showing stale chats
             card["outdated"] = store::phone_outdated(&c, w).into();
+            // ORCH-5923: does its orch answer a search from the phone
+            card["ticket_search"] = store::answers(&c, w, "find").into();
             // ORCH-3542: the Start tab: its dashboard address and what it pinned in Publish
             crate::pins::add_to_phone_card(&c, &app.key, &mut card);
+            // ORCH-4228: its open Spaces (name, goal, counts, chat)
+            crate::phonespaces::add_to_phone_card(&c, &app.key, &mut card);
             card["hidden"] = hidden.contains(w).into();
             items.push(card);
         }
@@ -654,6 +658,8 @@ async fn updates(
 
 /// `GET /v1/phone/blobs/<id>`: a proof file named in a `body.ticket_view` of a text that a workspace on this phone's
 /// list sent to it or to `phones` (same filter as `/v1/phone/messages`), uploaded by that workspace. Else 404.
+/// A file of a ticket's page (`person`) stays readable when a newer page without it hides that one (ORCH-5924): the
+/// app keeps the file on the ticket.
 async fn blob(
     State(app): State<AppState>,
     h: HeaderMap,
@@ -676,7 +682,8 @@ async fn blob(
                  AND ((m.to_addr='phones' AND m.stored_at>=?3) OR m.to_addr IN (SELECT value FROM json_each(?4))))
              OR EXISTS(SELECT 1 FROM view_blobs v JOIN messages m ON m.id=v.msg_id JOIN blobs b ON b.id=v.blob_id
                WHERE v.blob_id=?1 AND m.type LIKE 'm2:%' AND b.uploader=m.from_addr AND m.stored_at>=?3
-                 AND m.seq IN (SELECT f.seq FROM fan_rows f JOIN json_each(?2) j ON f.ws=j.value WHERE f.dev=1))",
+                 AND m.seq IN (SELECT f.seq FROM fan_rows f JOIN json_each(?2) j ON f.ws=j.value
+                   WHERE f.dev=1 OR EXISTS(SELECT 1 FROM ticket_snaps t WHERE t.seq=f.seq AND t.to_addr='person')))",
             params![id, serde_json::to_string(&ws).unwrap_or("[]".into()), reads.since, reads.ids_json()],
             |r| r.get(0),
         )?;
@@ -1102,6 +1109,13 @@ async fn send(
         if !store::phone_may_send(&c, &ws, to) {
             return Err(not_allowed("This phone may not send to that workspace."));
         }
+        // ORCH-5923: an older orch would take a search for a chat text, so it only goes to one that answers it.
+        if !v["find"].is_null() && !store::answers(&c, to, "find") {
+            return Err(needs_update(format!(
+                "{} needs an orch update before its tickets can be searched from the phone.",
+                store::ws_name(&c, to).unwrap_or_else(|| "That workspace".into())
+            )));
+        }
         let ticket = v["ticket"].as_str();
         let reply_to = v["reply_to"].as_str();
         if let Some(r) = reply_to {
@@ -1135,7 +1149,7 @@ async fn send(
                 let own = first.is_some_and(|m| {
                     let body = store::open_payload(&app.key, &m).0;
                     body["general"] != true
-                        && ["move", "load", "join", "inbox"]
+                        && ["move", "load", "join", "inbox", "find"]
                             .iter()
                             .all(|k| body.get(*k).is_none())
                 });
@@ -1196,9 +1210,11 @@ async fn send(
             "feedback",
             "move",
             "load",
+            "load_file",
             "join",
             "drop",
             "inbox",
+            "find",
         ] {
             if !v[k].is_null() {
                 b.insert(k.into(), v[k].clone());
@@ -1659,6 +1675,7 @@ async fn patch_workspace(
         .into();
     card["muted_until"] = store::muted_until(&c, &pid, &wsid);
     card["can"] = store::phone_can(&c, &pid, &wsid);
+    card["ticket_search"] = store::answers(&c, &wsid, "find").into();
     card["hidden"] = match phone_person(&c, &pid)? {
         Some(p) => crate::places::hidden_of(&c, &p)?.contains(&wsid),
         None => false,
@@ -2121,6 +2138,7 @@ pub fn push_words(text: &str) -> String {
 
 /// Does `s` name an app view token or a file key in any spelling: any (ASCII) case, any `%XX` escape decoded
 /// again and again (`%2523k%253D`, `%61pv_`)? Still changing after 8 rounds of decoding counts as a mark (fail closed).
+/// The one check for the push and for the text read aloud (`speech::spoken_text`, ORCH-5472).
 pub(crate) fn holds_secret_mark(s: &str) -> bool {
     let mut t = s.as_bytes().to_vec();
     for round in 0..=8 {

@@ -62,7 +62,10 @@ def first_failure(log: str, most: int = 160) -> str:
 
 
 _PY_FROM = re.compile(r"^[ \t]*from[ \t]+([\w.]+)[ \t]+import[ \t]+(\([^)]*\)|[\w \t,]+)", re.MULTILINE)
-_PY_IMPORT = re.compile(r"^[ \t]*import[ \t]+([\w.]+(?:[ \t]*,[ \t]*[\w.]+)*)[ \t]*(?:#.*)?$", re.MULTILINE)
+_PY_NAME = r"[\w.]+(?:[ \t]+as[ \t]+\w+)?"  # a.b, or a.b as c
+_PY_IMPORT = re.compile(
+    rf"^[ \t]*import[ \t]+({_PY_NAME}(?:[ \t]*,[ \t]*{_PY_NAME})*)[ \t]*(?:#.*)?$", re.MULTILINE
+)
 _JS_FROM = re.compile(r"""(?:require\(\s*|\bfrom\s+|\bimport\s*\(?\s*)['"]([^'"]+)['"]""")
 
 

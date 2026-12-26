@@ -59,6 +59,57 @@ SETTING = "tool_mcp"  # workspace.tool_mcp = "on": the tools' own servers stay i
 TOOL_MCP = ("off", "on")
 
 
+class OwnServersStay(Refused):
+    """The tool's own servers cannot be turned off for this run: the one case hand_over stops a start."""
+
+
+# --------------------------------------------------------------------------------- what a person reads
+
+_WORD = re.compile(r"\w+")
+# letters and marks that show nothing although Python counts them as printable (fillers, variation selectors)
+_BLANK = re.compile(
+    "[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef]"
+)
+
+
+def _code(c: str) -> str:
+    n = ord(c)
+    return f"\\x{n:02x}" if n < 0x100 else f"\\u{n:04x}" if n < 0x10000 else f"\\U{n:08x}"
+
+
+def _word(m: re.Match) -> str:
+    """A word with a-z in it keeps only Latin letters (accents too): a letter of another alphabet among them
+    is a look-alike. A word wholly in another alphabet stays readable."""
+    w = m.group()
+    if w.isascii() or not re.search(r"[A-Za-z]", w):
+        return w
+    return "".join(c if ord(c) < 0x250 or 0x1E00 <= ord(c) < 0x1F00 else _code(c) for c in w)
+
+
+def plain(text: str) -> str:
+    """Text of a server entry as a person reads it before the OK (ORCH-5176): characters that show nothing or
+    turn the direction, and look-alike letters, come as their code."""
+    text = _BLANK.sub(lambda m: _code(m.group()), _WORD.sub(_word, str(text)))
+    return "".join(c if c.isprintable() else _code(c) for c in text)
+
+
+def plain_url(url: str) -> str:
+    """An address the same way, its host as the network knows it: xn--... when it has letters beyond a-z."""
+    try:
+        parts = urlsplit(url)
+        user, at, place = parts.netloc.rpartition("@")
+        if not place.isascii():
+            host, colon, port = place.partition(":")
+            labels = [
+                x if x.isascii() else "xn--" + x.lower().encode("punycode").decode("ascii")
+                for x in host.split(".")
+            ]
+            url = parts._replace(netloc=f"{user}{at}{'.'.join(labels)}{colon}{port}").geturl()
+    except ValueError:  # no address at all: every letter beyond a-z as its code
+        return "".join(c if c.isascii() and c.isprintable() else _code(c) for c in url)
+    return plain(url)
+
+
 # ------------------------------------------------------------------------------------------ the list
 
 
@@ -94,9 +145,10 @@ def admin_servers(root: Path) -> dict[str, dict]:
 def record_admin(root: Path, table: dict) -> None:
     """Called by `orch relay refresh` when it writes .orch/secrets/mcp.json: the hash of the admin's server
     table, kept in the key store (outside the folder). Only a file that matches it counts."""
-    rec = _record(root)
-    rec["admin"] = version(table if isinstance(table, dict) else {})
-    _write_record(root, rec)
+    with _record_lock(root):  # read and write as one step: an OK given at the same moment stays
+        rec = _record(root)
+        rec["admin"] = version(table if isinstance(table, dict) else {})
+        _write_record(root, rec)
 
 
 def _record(root: Path) -> dict:
@@ -113,6 +165,16 @@ def _write_record(root: Path, rec: dict) -> None:
     from orch import keystore
 
     keystore.record_write(root, RECORD, rec)
+
+
+@contextlib.contextmanager
+def _record_lock(root: Path):
+    """Around every read-then-write of the record: the OKs and the admin's hash share one file, so two
+    writers (orch mcp ok, orch relay refresh) would else write back what the other just changed."""
+    from orch import home as orch_home
+
+    with orch_home._key_lock(orch_home.key_dir(root)):
+        yield
 
 
 def workspace_servers(root: Path) -> dict[str, dict]:
@@ -414,21 +476,31 @@ def add(
 
 def put(root: Path, name: str, server: dict) -> dict:
     """Write one checked entry into the workspace list (add, and orch mcp import)."""
+    from orch import mcpsignin
+
     doc = _ws_doc(root)
     if name not in doc["servers"] and len(doc["servers"]) >= MAX_SERVERS:
         raise Refused(f"The workspace list holds at most {MAX_SERVERS} servers.")
+    if name not in doc["servers"]:  # a new server starts signed out, also after an older orch's remove
+        mcpsignin.forget(root, name, source="workspace")
     doc["servers"][name] = server
     _ws_write(root, doc)
     return {"name": name, "version": version(server), "blocked_tools": blocked(server) or []}
 
 
 def remove(root: Path, name: str) -> bool:
+    """Take a workspace server off the list, with its OK and its sign-in. False when it was not there."""
+    from orch import mcpsignin
+
     name = (name or "").strip()
     doc = _ws_doc(root)
     if name not in doc["servers"]:
         if name in admin_servers(root):
             raise Refused(f"{name} is shared by the relay admin; only the admin removes it.")
         return False
+    if NAME_RE.match(name):  # a name written by hand that orch never uses has no sign-in
+        # first: when the key store is busy, the server is still listed and remove can run again
+        mcpsignin.forget(root, name, source="workspace")
     del doc["servers"][name]
     if isinstance(doc.get("allow"), dict):
         doc["allow"].pop(name, None)
@@ -475,16 +547,23 @@ def approve(
     program = shape(admin)[0] if admin is not None else None
     if admin is not None and not (program and program.get("command")):
         raise Refused(f"{name} is shared by the relay admin and needs no OK here. See it with: orch mcp list")
+    why = shape(raw)[1]
+    if admin is None and why:  # an OK changes nothing for it: say so instead of "helpers get it"
+        raise Refused(f"{name} cannot be handed to helpers as it is: {why}. Change it, then give it its OK.")
     try:
         v = version(raw)
     except UnicodeEncodeError:
         where = "The relay admin can fix it" if admin is not None else "Fix it in .orch/mcp.json"
         raise Refused(f"{name} cannot get an OK: {UNREADABLE}. {where}.") from None
     digest = v.removeprefix("sha256:")
-    if seen is not None and not (
-        len(seen) >= SHORT and hmac.compare_digest(digest[: len(seen)], seen.lower()[: len(digest)])
-    ):
-        raise Refused(f"{name} changed since you looked at it. See it again with: orch mcp list")
+    if seen is not None:
+        # as any view shows it: the short version, or the whole one with its "sha256:" in front
+        looked = seen.strip().lower().removeprefix("sha256:")
+        if not (
+            len(looked) >= SHORT
+            and hmac.compare_digest(digest[: len(looked)].encode(), looked[: len(digest)].encode())
+        ):
+            raise Refused(f"{name} changed since you looked at it. See it again with: orch mcp list")
     if program:
         _set_ok(root, name, program_version(program), "admin_ok")
     else:
@@ -498,16 +577,17 @@ def short(v: str | None) -> str | None:
 
 
 def _set_ok(root: Path, name: str, v: str | None, key: str = "ok") -> None:
-    rec = _record(root)
-    ok = rec.get(key) if isinstance(rec.get(key), dict) else {}
-    if v is None:
-        if name not in ok:
-            return
-        ok.pop(name, None)
-    else:
-        ok[name] = v
-    rec[key] = ok
-    _write_record(root, rec)
+    if v is None and name not in (_record(root).get(key) or {}):
+        return  # nothing to take back: no write, no key folder made for it
+    with _record_lock(root):  # read and write as one step: a relay refresh at the same moment stays
+        rec = _record(root)
+        ok = rec.get(key) if isinstance(rec.get(key), dict) else {}
+        if v is None:
+            ok.pop(name, None)
+        else:
+            ok[name] = v
+        rec[key] = ok
+        _write_record(root, rec)
 
 
 # ----------------------------------------------------------------------------------- the setting
@@ -839,7 +919,8 @@ def hand_over(
 ) -> tuple[list[str] | None, str | None]:
     """The argv of one helper start with orch's server list in it, and a note (None when everything went).
     A tool without `mcp_handover` (or whose installed version lacks the start option it needs) is left as it
-    is, with a note. Never raises: a start is never blocked by this."""
+    is, with a note. A start is never blocked by this, but for one case (OwnServersStay, ORCH-5176): the
+    tool's own servers must stay out (workspace.tool_mcp off) and are too many to turn off."""
     from orch import adapters
 
     if not argv:
@@ -892,10 +973,18 @@ def hand_over(
                 return argv, waits
             text = _toml(table)
             if len(text) > MAX_TABLE:
-                return (
-                    argv,
-                    f"{label} did not get the workspace's MCP servers: the list is too long to hand over.",
-                )
+                note = f"{label} did not get the workspace's MCP servers: the list is too long to hand over."
+                if not strict or not own:
+                    return argv, note
+                # the tool's own servers stay off all the same (a cloned project's file can hold many)
+                text = _toml({n: _off(server) for n, server in own.items()})
+                if len(text) > MAX_TABLE:
+                    raise OwnServersStay(
+                        f"{label} has too many MCP servers of its own here to turn them off, so it was not "
+                        "started. Remove some from its config file (also the one in this folder), or let "
+                        "helpers use them: orch config set workspace.tool_mcp on"
+                    )
+                return _insert(argv, [x.replace("{mcp_table}", text) for x in spec.get("args") or []]), note
             extra += [x.replace("{mcp_table}", text) for x in spec.get("args") or []]
         else:
             return argv, None
@@ -909,5 +998,7 @@ def hand_over(
         )
         notes.append(waits)
         return out, " ".join(n for n in notes if n) or None
+    except OwnServersStay:
+        raise
     except Exception as e:  # noqa: BLE001 - a start is never blocked by the server list
         return argv, f"The workspace's MCP servers were not handed over: {str(e)[:200]}"

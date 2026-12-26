@@ -164,7 +164,7 @@ def _file_event(root: Path, name: str) -> float | None:
         t = json.loads(tickets.read_text(tickets.tickets_dir(root) / name))
         if not isinstance(t, dict) or f"{t.get('id')}.json" != name:
             return None
-        if tickets._newer_format(t) or tickets.shape_problem(t):
+        if tickets.newer_format(t) or tickets.shape_problem(t):
             return None
         return ticketindex.event_at(tickets.fill_missing(t))
     except (OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError):
@@ -207,7 +207,7 @@ def covered(root: Path) -> bool:
             continue
         try:
             rec = runs.read(root, t["id"])
-            if rec and runs.state(rec) in ("alive", "maybe-stale"):
+            if runs.snapshot(root, rec=rec).held:
                 return True
         except Exception:
             continue

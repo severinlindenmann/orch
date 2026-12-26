@@ -76,10 +76,6 @@ def _source_tree() -> bool:
 INSTALL_KINDS = ("normal", "dev", "test")
 
 
-def install_record_path() -> Path:
-    return Path(os.path.realpath(sys.prefix)) / "orch-install.json"
-
-
 def read_install_record() -> str | None:
     """The kind the installer wrote into orch's own tool environment, or None. The record counts only when
     it sits in the running interpreter's environment AND its "root" is that environment's real path (an
@@ -446,12 +442,6 @@ def check_dir(root: Path) -> Path:
     _check_dir(home)
     _private_dir(home / CHECK_DIR, home)
     return home / CHECK_DIR
-
-
-def _healed_id(root: Path, create: bool) -> str:
-    """The workspace id as healed and bound by key_dir (the name of its key folder). A MAC uses this id, never
-    the raw .local-id read before healing. Refused when there is none."""
-    return key_dir(root, create=create).name
 
 
 BINDING_MISMATCH = (
