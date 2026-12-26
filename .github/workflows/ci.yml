@@ -73,6 +73,7 @@ jobs:
       wall: ${{ steps.f.outputs.wall }}
       publish: ${{ steps.f.outputs.publish }}
       relay: ${{ steps.f.outputs.relay }}
+      pages: ${{ steps.f.outputs.pages }}
       transcription: ${{ steps.f.outputs.transcription }}
       mobile: ${{ steps.f.outputs.mobile }}
       brand: ${{ steps.f.outputs.brand }}
@@ -134,6 +135,8 @@ jobs:
             publish: ['publish/**', 'contracts/**', 'workspace/src/orch_ui/static/tokens.css', 'workspace/src/orch/templates/**', 'workspace-addons/dashboard/mockup/publish/portal-demo.js', 'workspace/src/orch_ui/static/date.js', '.github/workflows/publish.yml']
             # each server: also the files its program holds from other folders (brand/tests/test_ci_server_files.py)
             relay: ['relay/**', 'contracts/**', 'workspace/src/orch_ui/static/tokens.css', 'workspace/src/orch_ui/static/components.css', 'workspace/src/orch_ui/static/widgets.css', 'workspace/src/orch_ui/static/motion.css', 'workspace/src/orch_ui/static/icons.js', 'workspace-addons/dashboard/mockup/relay/portal-demo.js', '.github/workflows/relay.yml']
+            # what the page checks load in a browser (page-smoke): those pull requests run it before the queue
+            pages: ['workspace-addons/*/src/**/web/**', 'workspace-addons/dashboard/src/**', 'workspace-addons/*/clickthrough/**', 'workspace/src/orch_ui/static/**', 'e2e/focus_insights*', 'e2e/focus_d/**', '.github/workflows/addons.yml']
             transcription: ['transcription/**', 'contracts/transcription*', 'contracts/vectors/transcription*', 'contracts/vectors/publish-blob*', '.github/workflows/transcription.yml']
             # only what the phone's code and tests read: named examples, no .md. In the week of 18 to 25 Dec the whole of
             # contracts/examples/ stood here: 124 of 181 phone runs of single pull requests tested files the phone never opens.
@@ -415,15 +418,16 @@ jobs:
     # A push to develop that a green group proved runs only page-smoke (it runs the Focus click-through, ORCH-1457);
     # the click-throughs ran in the group (ORCH-1107). Every other place runs the suites and the click-throughs.
     # The nightly (inputs.nightly, ORCH-3132) runs them as little as the scheduled run did: not on the Mac route.
-    if: ${{ !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.proven == 'true' || (needs.changes.outputs.light != 'true' && (needs.changes.outputs.addons == 'true' || needs.changes.outputs.queue == 'true')) || needs.route.outputs.edge_where == 'edge' || needs.route.outputs.edge_where == 'both' || (github.event_name == 'workflow_dispatch' && !inputs.nightly && needs.route.outputs.where == 'mac')) }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.proven == 'true' || (needs.changes.outputs.light != 'true' && (needs.changes.outputs.addons == 'true' || needs.changes.outputs.queue == 'true')) || (needs.changes.outputs.light == 'true' && needs.changes.outputs.pages == 'true') || needs.route.outputs.edge_where == 'edge' || needs.route.outputs.edge_where == 'both' || (github.event_name == 'workflow_dispatch' && !inputs.nightly && needs.route.outputs.where == 'mac')) }}
     uses: ./.github/workflows/addons.yml
     with:
-      suites: ${{ needs.changes.outputs.proven != 'true' }}
+      # suites false: only page-smoke (a develop push a group proved, or a light pull request, filter `pages`)
+      suites: ${{ needs.changes.outputs.proven != 'true' && (needs.changes.outputs.light != 'true' || needs.route.outputs.edge_where == 'edge' || needs.route.outputs.edge_where == 'both') }}
       checks: ${{ needs.route.outputs.checks || '"ubuntu-latest"' }}
       # the Services add-on with its real Linux run (ORCH-1126): with the suites, and always when it goes to orch edge
-      services: ${{ needs.changes.outputs.proven != 'true' || needs.route.outputs.edge_where == 'edge' || needs.route.outputs.edge_where == 'both' }}
+      services: ${{ (needs.changes.outputs.proven != 'true' && needs.changes.outputs.light != 'true') || needs.route.outputs.edge_where == 'edge' || needs.route.outputs.edge_where == 'both' }}
       linux_runs_on: ${{ needs.route.outputs.edge || '["ubuntu-latest"]' }}
-      clickthroughs: ${{ needs.changes.outputs.proven != 'true' }}
+      clickthroughs: ${{ needs.changes.outputs.proven != 'true' && (needs.changes.outputs.light != 'true' || needs.route.outputs.edge_where == 'edge' || needs.route.outputs.edge_where == 'both') }}
       mac_jobs_runs_on: ${{ needs.route.outputs.linux || '"ubuntu-latest"' }}
   # The browser add-on's network wall (ORCH-4971): a queue group or an unproven push runs it only when it changes what
   # the wall reads (filter `wall`). The nightly, the release check (the keeper's manual run) and a pull request into
@@ -432,7 +436,8 @@ jobs:
     needs: changes
     if: (github.event_name == 'schedule' || inputs.nightly) || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main') || (needs.changes.outputs.wall == 'true' && needs.changes.outputs.light != 'true' && needs.changes.outputs.proven != 'true')
     uses: ./.github/workflows/browse-wall.yml
-  # publish, relay and transcription: in the queue group (by path), not on a light pull request (ORCH-1118 q6)
+  # publish and transcription: in the queue group (by path), not on a light pull request (ORCH-1118 q6). relay runs on
+  # the pull request too: it went red only in groups (23-26 Dec, 3 red groups from one pull request), for 11 job-minutes.
   publish:
     needs: [changes, route]
     if: ${{ !cancelled() && needs.changes.result == 'success' && ((needs.changes.outputs.proven != 'true' && needs.changes.outputs.light != 'true' && needs.changes.outputs.publish == 'true') || needs.route.outputs.edge_where == 'edge' || needs.route.outputs.edge_where == 'both') }}
@@ -441,7 +446,7 @@ jobs:
       runs_on: ${{ needs.route.outputs.edge || '["ubuntu-latest"]' }}
   relay:
     needs: [changes, route]
-    if: ${{ !cancelled() && needs.changes.result == 'success' && ((needs.changes.outputs.proven != 'true' && needs.changes.outputs.light != 'true' && needs.changes.outputs.relay == 'true') || needs.route.outputs.edge_where == 'edge' || needs.route.outputs.edge_where == 'both') }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && ((needs.changes.outputs.proven != 'true' && needs.changes.outputs.relay == 'true') || needs.route.outputs.edge_where == 'edge' || needs.route.outputs.edge_where == 'both') }}
     uses: ./.github/workflows/relay.yml
     with:
       runs_on: ${{ needs.route.outputs.edge || '["ubuntu-latest"]' }}

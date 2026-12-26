@@ -90,7 +90,15 @@ request that adds or changes a test file runs exactly those files in one Windows
 (`scripts/ci_windows_tests.py`), and the final ci check waits for it, so a red one never joins a group. Only files a
 Windows job runs later too count (`SUITES`: the workspace tests, Factory, and the two Backup files of `sync-windows`).
 A file too long for the job (`BUDGET_S`, by the measured times in `workspace/tests/ci_times_windows.json`) runs only
-its changed tests; the log names it. Code that breaks an old, unchanged test on Windows is still found in the group.
+its changed tests; the log names it. The same job also runs the workspace test files the light job picks for the changed modules (every file that imports
+one; not the hash sample of a broad change): 23-26 Dec, 8 of the 18 Windows red groups with a real fault were in such a
+file. Code that breaks another test on Windows is still found in the group.
+
+**Queue-only checks on the pull request (23-26 Dec: all 89 red groups were red in a job their pull requests had not
+run).** A pull request into develop also runs `relay` (both jobs) when it touches the relay paths, and `page-smoke`
+alone when it changes what a browser loads (filter `pages` in `ci.yml`). Not added: the dashboard click-throughs (red
+in 8 groups, none of them from a fault one pull request was taken out for), the clock runs (16,000 machine-minutes for
+3 groups).
 
 The merge queue can run `python scripts/ci_light.py --rules` (the whole-tree checks above that take seconds) on a
 group's merged tree on this computer before it pushes the group. It is **off** in the orch workspace (22 Dec: its
@@ -146,7 +154,7 @@ Increasing `max_group` does not help a PR that must run alone.
 |---|---|---|---|---|---|
 | final ci check (last job of `ci.yml`) | required | required | runs | runs | required |
 | light (words, style, ruff, tests of the changed code and add-ons) | required | | | | |
-| windows-tests (the new and changed test files, once on Windows, one job of about 10 minutes at most; ORCH-4807) | required when it adds or changes a test file that a Windows job runs, not while known red | | | | |
+| windows-tests (the new and changed test files and those picked for a changed module, once on Windows, one job of about 10 minutes at most; ORCH-4807) | required when such a file is there, not while known red | | | | |
 | banned-words (rules) | required | required | | | skipped for `release/*` (already checked) |
 | headless-launch (rules): every browser start goes through `e2e/headless.cjs` / `.py` (ORCH-615) | runs (the queue stops on it) | required | | | runs |
 | contract-vectors (rules): every vector in `contracts/vectors` has a consumer replay test; changed examples that are not additive are warnings (R9.4, `scripts/check_contracts.py`) | runs (the queue stops on it) | required | | | runs |
@@ -160,12 +168,12 @@ Increasing `max_group` does not help a PR that must run alone.
 | story run MSG-STORY: one ticket from New ticket to Done across two workspaces, by clicks in both dashboards, at 1280 and 390 (`e2e-story` workflow, one job, about 6 minutes, 11 when the build cache is gone; ORCH-5736) | shown when it touches the relay path or the dashboard | not run | | in the full e2e (part `long`) | shown |
 | add-on suites (with `sync-windows`: the Backup add-on's Windows tests on a GitHub Windows runner, ORCH-3869) | in light (changed add-ons only) | required, always | runs unless proven | | required |
 | browser wall (the browser add-on's network wall in a closed Linux test world, `browse-wall` workflow, ORCH-4971) | | required, when it touches what the wall reads ⁴ | runs when it touches what the wall reads, unless proven | runs, always | required, always |
-| page smoke (Focus and Insights pages, Focus click-through with axe-core: a serious or critical finding fails, #2420) | (ORCH-1118 q6) | required, always | runs, also when proven (ORCH-1457) | | required |
+| page smoke (Focus and Insights pages, Focus click-through with axe-core: a serious or critical finding fails, #2420) | required when it changes what a browser loads (filter `pages`) | required, always | runs, also when proven (ORCH-1457) | | required |
 | dashboard click-throughs | in light (changed add-ons only) | required, always | runs unless proven | | required |
 | clock (suites at a fake hour, 4 parts per hour: ORCH-1118; a queue group runs 23:59:40 UTC only, every other run 22:30 and 23:59:40: ORCH-4970; quarantined 27 Nov to 4 Dec: ORCH-2363, ORCH-2427) | | required, always | runs unless proven (both hours) | runs (both hours) | required (both hours) |
 | quarantined click-throughs (`QUARANTINED` in `clickthrough/run.cjs`; what is on it now: [Quarantine](#quarantine-orch-2363)), `quarantine` workflow (ORCH-2363) | | | | shown (02:23 UTC) | shown (push to `release/*`) |
 | contracts | required | required, always |
-| publish, relay (two jobs at once: the tests, and the relay browser page click-through, #2495, with the admin page DOM checks `relay/tests/portal-polish.cjs`, ORCH-5337), transcription | (ORCH-1118 q6) | required | runs unless proven | | required |
+| publish, relay (two jobs at once: the tests, and the relay browser page click-through, #2495, with the admin page DOM checks `relay/tests/portal-polish.cjs`, ORCH-5337), transcription | relay: required when it touches the relay paths; publish, transcription: (ORCH-1118 q6) | required | runs unless proven | | required |
 | real parts (`real-parts` workflow, ORCH-5030): app containers on a real container engine (publish) and the built orch Companion against the relay | | | | runs | |
 | mobile | required (smoke set) | not run (owner, 20 Nov: ORCH-1118) | runs, full suite, also when proven | runs, with phone UI tests | required |
 | brand (words, tokens, CI time limits, Windows-safe paths: ORCH-872) | in light | required, always | runs unless proven | runs | required |

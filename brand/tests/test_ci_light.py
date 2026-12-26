@@ -361,8 +361,17 @@ def test_a_ready_pull_request_runs_the_quick_set_and_keeps_the_r34_checks():
     for job in ("cli-smoke", "e2e-smoke"):
         assert "light != 'true'" not in _job_if(job), job
         assert "github.event_name == 'pull_request'" in _job_if(job), job
-    for job in ("publish", "relay", "transcription"):
+    for job in ("publish", "transcription"):
         assert "needs.changes.outputs.light != 'true'" in _job_if(job), job
+    # red groups caught before the queue (23-26 Dec): relay runs on the pull request too, and page-smoke alone (no
+    # suites, no click-throughs) when it changes what a browser loads
+    assert "light" not in _job_if("relay")
+    addons = _job_if("addons")
+    assert "(needs.changes.outputs.light == 'true' && needs.changes.outputs.pages == 'true')" in addons
+    ci_text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    for key in ("suites", "clickthroughs"):
+        value = re.search(rf"^      {key}: (.+)$", ci_text, re.MULTILINE).group(1)
+        assert "needs.changes.outputs.light != 'true'" in value, key
     # file, process or path code: Windows in the queue group (and a pull request into main), not on the light one
     ws = _job_if("workspace")
     assert "(needs.changes.outputs.oscode == 'true' && needs.changes.outputs.light != 'true')" in ws

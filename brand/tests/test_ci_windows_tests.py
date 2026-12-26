@@ -140,3 +140,17 @@ def test_the_suites_are_the_ones_windows_runs_later():
     sync = ROOT / "workspace-addons" / "sync"
     ours = {f"tests/{p.name}" for p in (sync / "tests").glob("test_*.py") if w.SUITES["workspace-addons/sync"].match(f"tests/{p.name}")}
     assert ours == named
+
+
+def test_the_tests_of_a_changed_module_run_too_and_never_push_out_the_changed_files():
+    texts = {"test_store.py": "from orch import store\n", "test_other.py": "x = 1\n" * 50}
+    assert w.picked_for(["workspace/src/orch/store.py"], texts) == ["workspace/tests/test_store.py"]
+    assert w.picked_for(["workspace/tests/conftest.py"], texts) == []  # broad: the sample rule is the light job's
+    assert w.picked_for(["docs/x.md"], texts) == []
+    picked = "workspace/tests/test_store.py"
+    times = {"tests/test_resident.py::test_one": w.BUDGET_S}
+    steps, left = w.plan({NEW: {5}}, {NEW: TEXT, picked: ""}, times, frozenset([picked]))
+    assert steps == [{"cwd": "workspace", "tests": ["tests/test_resident.py", "tests/test_store.py"]}] and left == []
+    # a picked file that does not fit stays in the group, without a warning on every pull request
+    steps, left = w.plan({}, {picked: ""}, {"tests/test_store.py::test_a": w.BUDGET_S + 1}, frozenset([picked]))
+    assert steps == [] and left == []

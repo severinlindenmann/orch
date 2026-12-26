@@ -55,8 +55,11 @@ def test_the_note_at_the_top_says_groups_run_the_click_throughs_again():
 def test_queue_groups_run_the_click_throughs_and_a_proven_push_does_not():
     addons = CI_JOBS["addons"]
     # the click-throughs run everywhere the suites run: in queue groups too, never again on a proven push
-    assert line(addons, "clickthroughs") == "${{ needs.changes.outputs.proven != 'true' }}"
-    assert line(addons, "suites") == "${{ needs.changes.outputs.proven != 'true' }}"
+    # a light pull request that calls the add-on workflow (filter `pages`) gets page-smoke alone
+    run = ("${{ needs.changes.outputs.proven != 'true' && (needs.changes.outputs.light != 'true'"
+           " || needs.route.outputs.edge_where == 'edge' || needs.route.outputs.edge_where == 'both') }}")
+    assert line(addons, "clickthroughs") == run
+    assert line(addons, "suites") == run
     assert "queue != 'true'" not in addons
     # a push to develop that a green group proved still calls the add-on workflow (for page-smoke, ORCH-1457)
     assert unwrap(line(addons, "if")).startswith("needs.changes.outputs.proven == 'true' ||")

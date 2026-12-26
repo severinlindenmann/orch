@@ -5,6 +5,10 @@ A pull request into develop runs no Windows part (ORCH-1118 q6): a new test that
 in the merge queue group and stopped everyone in it (15-22 Dec: 45 groups; group 5768 of 22 Dec with eight pull
 requests, one new test each from #5755 and #5760). ci.yml's job windows-tests runs only those files, in one job.
 
+Also the workspace test files the light job picks for the changed modules (ci_light.pick_tests; its sample rule for a
+broad change is left out): 23-26 Dec, 8 of 18 real Windows red groups were in such a file, which no pull request had
+run on Windows.
+
 Which files: SUITES, the test files some Windows job runs after the light check too (the workspace parts, and the
 add-on jobs of addons.yml). A test no Windows job ever runs is left out: it could stop a pull request for nothing.
 The job stays short (BUDGET_S, by the measured Windows times of workspace/tests/ci_times_windows.json): of a file that
@@ -30,6 +34,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ci_light  # noqa: E402
 # folder -> its test files that a Windows job runs (brand/tests/test_ci_windows_tests.py checks it against addons.yml)
 SUITES = {
     "workspace": re.compile(r"^tests/test_[^/]+\.py$"),
@@ -90,9 +95,11 @@ def seconds(times: dict[str, float], name: str, test: str = "") -> float:
     return sum(s for t, s in times.items() if t.startswith(want) and (not test or t[len(want) :][:1] in ("", "[")))
 
 
-def plan(lines: dict[str, set[int]], texts: dict[str, str], times: dict[str, float]) -> tuple[list[dict], list[str]]:
+def plan(
+    lines: dict[str, set[int]], texts: dict[str, str], times: dict[str, float], extra: frozenset[str] = frozenset()
+) -> tuple[list[dict], list[str]]:
     """([{cwd, tests}], what is left to the group). Pure. lines: touched_lines; texts: the files' text; times:
-    {test of the workspace suite: seconds}. The quickest files first, so one long file never pushes out the rest."""
+    {test of the workspace suite: seconds}; extra: files picked for a changed module, not changed themselves. The quickest files first, so one long file never pushes out the rest."""
     picked: dict[str, list[str]] = {}
     left: list[str] = []
     room = float(BUDGET_S)
@@ -101,11 +108,14 @@ def plan(lines: dict[str, set[int]], texts: dict[str, str], times: dict[str, flo
         return seconds(times, name, test) if folder == "workspace" else 0.0
 
     files = [(*s, p) for p in texts if (s := suite_of(p))]
-    for folder, name, path in sorted(files, key=lambda f: (cost(f[0], f[1]), f[2])):
+    # the new and changed files first, then the ones picked for a changed module: these never push out those
+    for folder, name, path in sorted(files, key=lambda f: (f[2] in extra, cost(f[0], f[1]), f[2])):
         need = cost(folder, name)
         if need <= room:
             room -= need
             picked.setdefault(folder, []).append(name)
+            continue
+        if path in extra:  # picked for a changed module and too long: it runs in the group, as before
             continue
         ran = 0
         for test in sorted(touched_tests(texts[path], lines.get(path, set())), key=lambda t: cost(folder, name, t)):
@@ -129,7 +139,22 @@ def read(base: str) -> tuple[list[dict], list[str]]:
     lines = touched_lines(git("diff", "--no-color", "--no-ext-diff", "-U0", "--diff-filter=AMR", f"{base}...HEAD"))
     texts = {p: (ROOT / p).read_text(encoding="utf-8", errors="replace") for p in lines if suite_of(p)}
     times = json.loads((ROOT / TIMES).read_text(encoding="utf-8"))["tests"]
-    return plan(lines, texts, times)
+    changed = git("diff", "--name-only", "--no-renames", f"{base}...HEAD").split()
+    extra = frozenset(picked_for(changed, workspace_tests())) - set(texts)
+    return plan(lines, {**texts, **dict.fromkeys(extra, "")}, times, extra)
+
+
+def workspace_tests() -> dict[str, str]:
+    """{file name: text} of the workspace suite's test files."""
+    return {p.name: p.read_text(encoding="utf-8", errors="replace") for p in (ROOT / "workspace/tests").glob("test_*.py")}
+
+
+def picked_for(changed: list[str], texts: dict[str, str]) -> list[str]:
+    """The test files the light job picks for the changed files, as paths in the repository. A broad change (its
+    hash sample) adds none: the changed test files are in the list already."""
+    files = [f for f in changed if f.startswith("workspace/")]
+    tests, broad = ci_light.pick_tests(files, texts) if files else ([], False)
+    return [] if broad else [f"workspace/tests/{t}" for t in tests]
 
 
 def command(suite: str, tests: list[str]) -> list[str]:
