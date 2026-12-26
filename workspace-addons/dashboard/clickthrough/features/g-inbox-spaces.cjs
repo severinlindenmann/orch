@@ -22,7 +22,7 @@ module.exports = {
       'def mail(text, frm, verdict="safe", why=()):',
       '    d = inbox_drop.drop(root, text=text, source="mail", frm=frm)',
       '    mid = d["items"][0]["id"]',
-      '    inbox_sorted.gate(root, row(mid), verdict, list(why), by="orch")',
+      '    inbox_sorted.keeper(root, row(mid), verdict, list(why), by="orch")',
       '    return {"batch": d["batch"], "id": mid}',
       'def give(m, sid, state, why, **more):',
       '    e = {**row(m["id"]), "space": {"id": sid}}',
@@ -36,11 +36,11 @@ module.exports = {
       'give(new, cu, "suggested", "no open ticket names Amstutz", title="Kitchen enquiry Amstutz")',
       'print(json.dumps({"mk": mk, "cu": cu, "fly": fly["key"], "bad": bad, "fits": fits, "names": names, "two": two, "new": new}))',
     ].join('\n')).trim().split('\n').pop());
-    const row = x => page.locator(`article[data-drop="${x.batch}"]`), gate = page.locator('.gate-card');
+    const row = x => page.locator(`article[data-drop="${x.batch}"]`), keeper = page.locator('.keeper-card');
     await open('#inbox');
     await reload();
     await row(s.bad).waitFor();
-    must(/Blocked by Gatekeeper/.test(await gate.innerText()) && /Words aimed at an AI helper/.test(await gate.innerText()), 'the blocked mail does not say why it is blocked');
+    must(/Blocked by Gatekeeper/.test(await keeper.innerText()) && /Words aimed at an AI helper/.test(await keeper.innerText()), 'the blocked mail does not say why it is blocked');
     must(/Put in Marketing/.test(await row(s.fits).innerText()), 'the mail about flyers proposes no space');
     must(await row(s.two).getByRole('button', { name: /Newspaper advert/ }).count() === 1, 'a space that is not sure does not offer its two tickets');
     await shot('inbox-spaces');
@@ -52,7 +52,7 @@ module.exports = {
     await act('inbox.through', () => row(s.bad).getByRole('button', { name: 'Let it through' }).click());
     await reload();
     await row(s.bad).waitFor();
-    must(await gate.locator('.ib-row').count() === 0, 'it is still blocked after Let it through');
+    must(await keeper.locator('.ib-row').count() === 0, 'it is still blocked after Let it through');
 
     // Somewhere else: find the space by name, give it the mail; the space puts it on the ticket it names
     await row(s.names).getByText('Somewhere else', { exact: true }).click();
@@ -86,10 +86,10 @@ module.exports = {
     // the space's level and the Gatekeeper stay as set
     const level = v => page.locator(`[data-key="level-${s.mk}-${v}"]`);
     await act('inbox.level', () => level('suggest').click());
-    await act('inbox.gatekeeper', () => gate.getByRole('switch').click());
+    await act('inbox.gatekeeper', () => keeper.getByRole('switch').click());
     await reload();
     must(await level('suggest').getAttribute('aria-checked') === 'true', 'Suggest is not kept');
-    must(await gate.getByRole('switch').getAttribute('aria-checked') === 'false', 'the Gatekeeper is still on');
+    must(await keeper.getByRole('switch').getAttribute('aria-checked') === 'false', 'the Gatekeeper is still on');
     await shot('inbox-gatekeeper-off');
 
     // Settings > Inbox lists the rule, with its way back

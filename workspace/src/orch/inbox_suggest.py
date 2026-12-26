@@ -122,9 +122,9 @@ def waiting(root: Path, rows: list[dict] | None = None) -> list[dict]:
 
     since = (datetime.now(UTC) - timedelta(days=DAYS_BACK)).strftime("%Y-%m-%dT%H:%M:%SZ")
     rows = inbox_sorted.items(root) if rows is None else rows
-    from orch import inbox_gate, inbox_space
+    from orch import inbox_keeper, inbox_space
 
-    gate = inbox_space.settings(root)["gatekeeper"]
+    keeper = inbox_space.settings(root)["gatekeeper"]
     out = [
         e
         for e in rows
@@ -132,8 +132,8 @@ def waiting(root: Path, rows: list[dict] | None = None) -> list[dict]:
         and not e.get("guess")
         and e["came_at"] >= since
         and not e.get("space")  # ORCH-6223: its space sorts it
-        and not inbox_gate.blocked(e)
-        and (not gate or e.get("reason") != "drop" or inbox_gate.cleared(e))
+        and not inbox_keeper.blocked(e)
+        and (not keeper or e.get("reason") != "drop" or inbox_keeper.cleared(e))
     ]
     return sorted(out, key=lambda e: (e["came_at"], e["id"]))
 

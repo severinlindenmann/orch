@@ -591,7 +591,7 @@ def put(
     {ticket, key, put: [ids], skipped: [ids], files: [names], failed: [names], started, why_not}.
     to_closed (ORCH-4281, the drop place on a ticket page): a person may add to a closed ticket too; it stays
     closed and nothing starts or wakes for it. `made`: the ticket was made for these items just now."""
-    from orch import inbox_gate, inbox_place, inbox_space, inbox_suggest
+    from orch import inbox_keeper, inbox_place, inbox_space, inbox_suggest
 
     if how not in HOW:
         raise ValueError(f"unknown way {how!r}")
@@ -609,8 +609,8 @@ def put(
         raise Refused(f"{key} is closed. Open it again first, or pick another ticket: orch ticket list")
     rows = _rows(root)
     items = _expand(root, refs, rows)
-    inbox_gate.refuse_blocked(items)
-    inbox_gate.refuse_unchecked(root, items, by)
+    inbox_keeper.refuse_blocked(items)
+    inbox_keeper.refuse_unchecked(root, items, by)
     todo, skipped = [], []
     for e in items:
         on = (e.get("ticket") or {}).get("id")
@@ -758,9 +758,9 @@ def new(root: Path, refs: list[str], *, title: str = "", by: str) -> dict:
         raise Refused("Only a person makes a new ticket from Inbox items. Propose it on your ticket instead.")
     rows = _rows(root)
     items = _expand(root, refs, rows)
-    from orch import inbox_gate
+    from orch import inbox_keeper
 
-    inbox_gate.refuse_blocked(items)
+    inbox_keeper.refuse_blocked(items)
     for e in items:
         if (e.get("ticket") or {}).get("id"):
             raise Refused(f"{e['id']} is on {(e.get('ticket') or {}).get('key')} already: orch chat move")
@@ -1071,12 +1071,12 @@ def _view_item(root: Path, e: dict, now: datetime, sent: dict) -> dict:
     }
     if e.get("secret"):
         out["secret"] = True
-    from orch import inbox_gate
+    from orch import inbox_keeper
 
-    if g := e.get("gate"):  # ORCH-6223: blocked, with the reason in plain words
-        out["gate"] = {
+    if g := e.get("keeper"):  # ORCH-6223: blocked, with the reason in plain words
+        out["keeper"] = {
             "verdict": g.get("verdict"),
-            "words": inbox_gate.words(g.get("reasons") or []) if g.get("verdict") == "blocked" else "",
+            "words": inbox_keeper.words(g.get("reasons") or []) if g.get("verdict") == "blocked" else "",
         }
     if to := sent.get(e["id"]):
         out["forwarded"] = to  # ORCH-6211: the workspaces it was forwarded to
@@ -1223,7 +1223,7 @@ def file_path(root: Path, mid: str, name: str) -> Path:
 def hide_blocked(d: dict) -> dict:
     """ORCH-6223: a listing for a helper: of an item that is blocked, or not checked yet while the Gatekeeper
     is on, only fixed fields (nothing it says, nor its files, sender or a title made from it)."""
-    from orch import inbox_gate
+    from orch import inbox_keeper
 
     keep = (
         "id",
@@ -1236,17 +1236,17 @@ def hide_blocked(d: dict) -> dict:
         "leaves_at",
         "leaves_soon",
         "bin_until",
-        "gate",
+        "keeper",
     )
     d.pop("rules", None)  # the senders are words from outside too
     for g in d["groups"]:
         hit = False
         for n, it in enumerate(g["items"]):
-            if not inbox_gate.withheld({**it, "batch": g["batch"]}, d["gatekeeper"]):
+            if not inbox_keeper.withheld({**it, "batch": g["batch"]}, d["gatekeeper"]):
                 continue
             hit = True
-            gate = it.get("gate") or {}
-            said = f"Blocked by Gatekeeper: {gate['words']}" if gate else "Waits for the Gatekeeper"
+            keeper = it.get("keeper") or {}
+            said = f"Blocked by Gatekeeper: {keeper['words']}" if keeper else "Waits for the Gatekeeper"
             g["items"][n] = {**{k: it[k] for k in keep if k in it}, "summary": said, "files": []}
         if hit:
             g["from"], g["from_name"] = "", "a sender not let through"
@@ -1270,9 +1270,9 @@ def text_list(d: dict) -> str:
         lines.append(f"{g['came_at'][:16].replace('T', ' ')}  {g['source']}  {who}  [{g['batch']}]")
         for it in g["items"]:
             ln = f"  {it['id']}  {it['summary']}"
-            if (gate := it.get("gate")) and gate["verdict"] == "blocked":
+            if (keeper := it.get("keeper")) and keeper["verdict"] == "blocked":
                 # its words stay off this list: a helper reads it, and they may be aimed at one
-                ln = f"  {it['id']}  Blocked by Gatekeeper: {gate['words']}"
+                ln = f"  {it['id']}  Blocked by Gatekeeper: {keeper['words']}"
             if it.get("secret"):
                 ln += "  (a secret is hidden)"
             if sp := it.get("space"):

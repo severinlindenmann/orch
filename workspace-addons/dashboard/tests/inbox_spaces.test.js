@@ -26,7 +26,7 @@ const drop = (id, ...items) => ({batch:id, source:'mail', from:'anna@example.com
 const row = (c, g) => c.inboxRow(c.inboxByState({...g})[0]);
 
 test('a blocked item has only Let it through and Delete, and says why', () => {
-  const g = drop('b_one111', item(1, {gate:{verdict:'blocked', words:'commands to run'}})), c = ctx([g]);
+  const g = drop('b_one111', item(1, {keeper:{verdict:'blocked', words:'commands to run'}})), c = ctx([g]);
   const r = row(c, g);
   assert.match(text(r), /Blocked by Gatekeeper.*Commands to run\. Nothing was done with it\./);
   assert.deepEqual(all(r, n => n.attrs['data-inbox-act'] && n.attrs['data-inbox-act'] !== 'open').map(text), ['Let it through', 'Delete']);
@@ -34,7 +34,7 @@ test('a blocked item has only Let it through and Delete, and says why', () => {
 });
 
 test('a drop with one blocked part is two rows, so the rest can go on', () => {
-  const c = ctx([]), rows = c.inboxByState(drop('b_one111', item(1), item(2, {gate:{verdict:'blocked'}})));
+  const c = ctx([]), rows = c.inboxByState(drop('b_one111', item(1), item(2, {keeper:{verdict:'blocked'}})));
   assert.equal(rows.map(g => c.inboxState(g.items[0])).sort().join(' '), 'blocked click');
   assert.equal(new Set(rows.map(g => g.batch)).size, 2);
 });
@@ -63,7 +63,7 @@ test('Somewhere else takes an item back from a space that is not sure', () => {
 });
 
 test('an item blocked after it was picked is not in the bar', () => {
-  const c = ctx([drop('b_one111', item(1)), drop('b_two222', item(2, {gate:{verdict:'blocked'}}))]);
+  const c = ctx([drop('b_one111', item(1)), drop('b_two222', item(2, {keeper:{verdict:'blocked'}}))]);
   c.inboxUi.picked.add(item(1).id); c.inboxUi.picked.add(item(2).id);
   assert.equal(c.inboxBar().count, 1);
 });

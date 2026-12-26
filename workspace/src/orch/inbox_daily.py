@@ -20,7 +20,7 @@ import datetime as dt
 import json
 from pathlib import Path
 
-from orch import config, inbox_gate, inbox_sorted, net, procs
+from orch import config, inbox_keeper, inbox_sorted, net, procs
 
 SHOWN = 8  # item lines on the card; the rest are one `orch chat sorted --since` away
 MIN_CHECKED = 10  # checked guesses of a source before the card proposes sorting it by itself
@@ -134,7 +134,7 @@ def card(root: Path, day: str, rows: list[dict] | None = None) -> dict:
     by_source = counts_by_source(rows)
     # ORCH-6223: the card goes into Chat, where a helper reads it: nothing an unchecked or blocked item says
     shown = mine[:SHOWN]
-    lines = {e["id"]: _item_line(e) for e in inbox_gate.for_helper(root, shown)}
+    lines = {e["id"]: _item_line(e) for e in inbox_keeper.for_helper(root, shown)}
     return {
         "day": day,
         "came": len(mine),

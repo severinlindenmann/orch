@@ -4406,7 +4406,7 @@ body[data-live-narrow] .drop-wall{grid-template-columns:minmax(0,1fr)}
 @media(max-width:720px){.inbox-page .bulk-bar{bottom:calc(var(--touch) + var(--s6) + env(safe-area-inset-bottom));flex-wrap:nowrap;gap:var(--s2)}.inbox-page .bulk-bar .bulk-actions{flex-wrap:nowrap;min-width:0}.inbox-page .bulk-bar .bar-wide{display:none}.inbox-page .bulk-bar .bar-narrow{display:block}.inbox-page .bulk-bar .bulk-actions>.btn{white-space:nowrap}.inbox-page:has(.bulk-bar) .drop-wall{padding-bottom:var(--s9)}}
 /* Inbox list (ORCH-6223, the owner picked look B): one .ib-card per group, a .ib-row per drop in three columns: what came
    (.ib-lead: pick box, thumb, title, words), where it goes and why (.ib-where), the buttons (.ib-acts); .ib-under spans
-   the row (tiles of a drop with several items, .sp-offer after a give to a space). .gate-card: the Gatekeeper's switch and
+   the row (tiles of a drop with several items, .sp-offer after a give to a space). .keeper-card: the Gatekeeper's switch and
    what it blocked. .came-row: where a space put an item, with Undo. .sp-name: a space named where a ticket is named. */
 .ib-list{display:grid;gap:var(--s3)}
 .ib-list>.section-title{margin-top:var(--s1)}
@@ -4448,11 +4448,11 @@ button.ib-title:hover{text-decoration:underline}
 .sp-offer>.grow{flex:1 1 calc(var(--s9)*2);margin:0}
 .sp-offer strong{color:var(--text)}
 .sp-offer.is-done>.ic-wrap{color:var(--success)}
-.gate-head{flex-wrap:nowrap;padding-block:var(--s3)}
-.gate-head h2{margin:0;font-size:var(--fs-body);line-height:20px}
-.gate-ic{display:inline-flex;color:var(--success)}
-.gate-card[data-on=false] .gate-ic{color:var(--text-faint)}
-.gate-card:not([data-blocked="0"]){border-left:2px solid var(--warning)}
+.keeper-head{flex-wrap:nowrap;padding-block:var(--s3)}
+.keeper-head h2{margin:0;font-size:var(--fs-body);line-height:20px}
+.keeper-ic{display:inline-flex;color:var(--success)}
+.keeper-card[data-on=false] .keeper-ic{color:var(--text-faint)}
+.keeper-card:not([data-blocked="0"]){border-left:2px solid var(--warning)}
 .came-h{gap:var(--s3)}
 .came-to{color:var(--text);font-weight:500;text-decoration:none;overflow-wrap:anywhere}
 .came-to:hover{text-decoration:underline}

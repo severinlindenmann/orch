@@ -259,7 +259,7 @@ def dispatch(args, root: Path) -> bool:
 
 def _spaces(args, root: Path, who: str) -> None:
     """ORCH-6223: the Gatekeeper and spaces as a target."""
-    from orch import inbox_gate, inbox_space, spaces
+    from orch import inbox_keeper, inbox_space, spaces
 
     if args.sub == "space":
         items = list(args.items)
@@ -274,7 +274,7 @@ def _spaces(args, root: Path, who: str) -> None:
         if r["rules"]:
             text += " Always for this sender from now on."
     elif args.sub == "through":
-        r = inbox_gate.let_through(root, args.items, by=who)
+        r = inbox_keeper.let_through(root, args.items, by=who)
         n = len(r["let_through"])
         text = f"{n} item{'s' if n != 1 else ''} let through."
     elif args.sub == "gatekeeper":

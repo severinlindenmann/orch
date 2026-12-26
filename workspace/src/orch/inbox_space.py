@@ -3,7 +3,7 @@
 - **Which space:** a person picks it, or a person's rule fits (this webhook, this sender, this workspace). A
   word match (spacefit) is only ever shown as a proposal. No rule editor: the rule is made by "Always for
   this sender".
-- **Gatekeeper first** (inbox_gate): with it on, nothing from outside is taken by itself unless it is clean
+- **Gatekeeper first** (inbox_keeper): with it on, nothing from outside is taken by itself unless it is clean
   or a person let it through. With it off, a space only proposes for what came from outside.
 - **Sort inside the space:** a small model without tools sees the item, the space's goal and its open tickets
   and answers one of: a ticket of this list, a new ticket with a title, nothing to do, not sure. A program
@@ -25,7 +25,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from orch import inbox_codes, inbox_drop, inbox_gate, inbox_sorted, net, procs, spacefit, spaces, tickets
+from orch import inbox_codes, inbox_drop, inbox_keeper, inbox_sorted, net, procs, spacefit, spaces, tickets
 from orch.errors import Refused
 
 LEVELS = ("sort", "suggest")
@@ -277,7 +277,7 @@ def may_put(root: Path, item: dict, tid: str) -> bool:
     sp = item.get("space") or {}
     if sp.get("via") not in ("person", "rule") or item.get("secret"):
         return False
-    if inbox_gate.applies(item) and not (settings(root)["gatekeeper"] and inbox_gate.cleared(item)):
+    if inbox_keeper.applies(item) and not (settings(root)["gatekeeper"] and inbox_keeper.cleared(item)):
         return False
     t = tickets.load(root, tid)
     if t.get("space") != sp.get("id") or tickets.is_hidden(t):
@@ -401,7 +401,7 @@ def _sort_group(root: Path, sid: str, group: list[dict], cfg: dict) -> str:
         return end("error", "the space is finished")
     if any(e.get("secret") for e in group):
         return end("unsure", "it holds a secret: put it on a ticket yourself")
-    outside = any(inbox_gate.applies(e) for e in group)
+    outside = any(inbox_keeper.applies(e) for e in group)
     suggest = level(root, sid, cfg) == "suggest" or (outside and not cfg["gatekeeper"])
     if _used(root, sid, "sort") >= SORT_PER_DAY or _spent(root)["usd"] >= USD_PER_DAY:
         return end("limit", "today's limit for sorting is used up")
@@ -451,7 +451,7 @@ def waiting(root: Path, rows: list[dict], cfg: dict) -> dict[tuple[str, str], li
         if e.get("reason") != "drop":
             continue
         batch = str(e.get("batch") or e["id"])
-        if inbox_gate.blocked(e) or (cfg["gatekeeper"] and not inbox_gate.cleared(e)):
+        if inbox_keeper.blocked(e) or (cfg["gatekeeper"] and not inbox_keeper.cleared(e)):
             held.add(batch)
         if not isinstance(sp, dict) or sp.get("state") not in OPEN:
             continue
@@ -472,7 +472,7 @@ def run(root: Path, limit: int = PASS_MAX) -> dict:
         if cfg["rules"]:
             res["ruled"] = apply_rules(root, inbox_sorted.items(root), cfg)
         if cfg["gatekeeper"]:
-            res.update(inbox_gate.run(root, limit))
+            res.update(inbox_keeper.run(root, limit))
         for n, ((sid, _batch), group) in enumerate(waiting(root, inbox_sorted.items(root), cfg).items()):
             if n >= limit:
                 break

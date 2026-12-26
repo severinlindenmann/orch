@@ -14,6 +14,8 @@ verdict never covers other words.
 from __future__ import annotations
 
 import json
+import re
+import unicodedata
 from pathlib import Path
 
 from orch import inbox_drop, inbox_sorted, net, phone_view, procs, tickets, webhookcheck
@@ -54,7 +56,7 @@ def applies(item: dict) -> bool:
 
 
 def verdict(item: dict) -> str | None:
-    g = item.get("gate")
+    g = item.get("keeper")
     return g.get("verdict") if isinstance(g, dict) else None
 
 
@@ -91,9 +93,28 @@ def for_helper(root: Path, rows: list[dict]) -> list[dict]:
     ]
 
 
+def relay_for_helper(root: Path, items: list[dict]) -> list[dict]:
+    """What `orch relay inbox` gives a helper: a message that went to the Inbox and is withheld there comes
+    without its words."""
+    from orch import inbox_space
+
+    on = inbox_space.settings(root)["gatekeeper"]
+    held = {
+        e["relay_message"]: hidden_words(e)
+        for e in inbox_sorted.items(root)
+        if isinstance(e.get("relay_message"), str) and withheld(e, on)
+    }
+    return [
+        {**i, "message": {**i["message"], "body": {"text": held[i["message"]["id"]]}}}
+        if i["message"].get("id") in held
+        else i
+        for i in items
+    ]
+
+
 def hidden_words(item: dict) -> str:
     if blocked(item):
-        return f"Blocked by Gatekeeper: {words((item.get('gate') or {}).get('reasons') or [])}"
+        return f"Blocked by Gatekeeper: {words((item.get('keeper') or {}).get('reasons') or [])}"
     return "Waits for the Gatekeeper"
 
 
@@ -114,7 +135,7 @@ def refuse_blocked(items: list[dict]) -> None:
     for e in items:
         if blocked(e):
             raise Refused(
-                f"{e['id']} is blocked by the Gatekeeper ({words(e['gate'].get('reasons') or [])}). "
+                f"{e['id']} is blocked by the Gatekeeper ({words(e['keeper'].get('reasons') or [])}). "
                 f"A person lets it through (orch inbox through {e['id']}) or deletes it."
             )
 
@@ -148,7 +169,7 @@ def text_of(root: Path, item: dict) -> tuple[str, bool]:
 
 
 def _day_file(root: Path) -> Path:
-    return root.joinpath(".orch", "inbox", "gate-day.json")
+    return root.joinpath(".orch", "inbox", "keeper-day.json")
 
 
 def _day(root: Path) -> dict:
@@ -173,22 +194,39 @@ def _count(root: Path, usd: float | None) -> None:
     net.write_atomic(p, json.dumps(d).encode("utf-8"))
 
 
+_PLAIN = re.compile("[\r\ufe0e\ufe0f]")  # a Windows line end and an emoji's look: nothing to read in them
+
+
+def seen_whole(raw: str) -> tuple[str, bool]:
+    """(the text the model sees, cleaned; whether that is all of it). Cleaning takes invisible characters and
+    comments out and could cut: a helper reads the file as it came, so what was taken out was not checked."""
+    whole = _PLAIN.sub("", unicodedata.normalize("NFC", raw)).replace("\u2028", "\n").replace("\u2029", "\n")
+    shown = clean_untrusted(
+        whole, len(whole) * 4 + 1
+    )  # a letter can grow when it is normalized: never cut here
+    return shown, shown == unicodedata.normalize("NFC", whole)
+
+
 def rate(root: Path, item: dict) -> list[str]:
     """[] when the item is clean, else the reasons (fixed codes) it is blocked for."""
     raw, unreadable = text_of(root, item)
-    found = webhookcheck.program_reasons(raw)
+    text, whole = seen_whole(raw)
+    hints = {*webhookcheck.program_reasons(raw), *webhookcheck.program_reasons(text)}
+    if not whole:
+        hints.add("hidden_text")
+    found = [k for k in webhookcheck.WORDS if k in hints]
     if unreadable:
         found.append("unreadable")
-    if len(raw) > CHUNK * CHUNKS_MAX:
+    if max(len(raw), len(text)) > CHUNK * CHUNKS_MAX:
         found.append("too_long")
     if found:
         return found
-    for start in range(0, max(len(raw), 1), CHUNK):
+    for start in range(0, max(len(text), 1), CHUNK):
         d = _day(root)
         if int(d.get("calls") or 0) >= MODEL_MAX_DAY or float(d.get("usd") or 0) >= USD_MAX_DAY:
             return ["check_cap"]
         # overlap: an order cut in two by the chunk edge is still read whole once
-        piece = clean_untrusted(raw[max(0, start - 200) : start + CHUNK], CHUNK + 200)
+        piece = text[max(0, start - 200) : start + CHUNK]
         if phone_view.redact(piece) != piece:
             # a key never goes to the model, and what the model did not see is not checked: a person decides
             return ["holds_secret"]
@@ -209,7 +247,7 @@ def waiting(root: Path, rows: list[dict] | None = None) -> list[dict]:
 def run(root: Path, limit: int = PASS_MAX) -> dict:
     """Check the items that wait for the Gatekeeper. Returns {checked, blocked: [ids]}."""
     res: dict = {"checked": 0, "blocked": []}
-    with procs.file_lock(root / ".orch" / "inbox" / ".gate.lock", wait=0) as got:
+    with procs.file_lock(root / ".orch" / "inbox" / ".keeper.lock", wait=0) as got:
         if not got:
             return res
         for item in waiting(root)[:limit]:
@@ -217,7 +255,7 @@ def run(root: Path, limit: int = PASS_MAX) -> dict:
                 reasons = rate(root, item)
             except (OSError, ValueError, Refused):
                 reasons = ["check_failed"]
-            inbox_sorted.gate(root, item, "blocked" if reasons else "safe", reasons, by="orch")
+            inbox_sorted.keeper(root, item, "blocked" if reasons else "safe", reasons, by="orch")
             res["checked"] += 1
             if reasons:
                 res["blocked"].append(item["id"])
@@ -230,7 +268,7 @@ def let_through(root: Path, refs: list[str], *, by: str) -> dict:
         raise Refused("Only a person lets a blocked item through.")
     rows = inbox_drop._rows(root)
     items = inbox_drop._expand(root, refs, rows)
-    done = [e["id"] for e in items if blocked(e) and inbox_sorted.gate(root, e, "let_through", [], by=by)]
+    done = [e["id"] for e in items if blocked(e) and inbox_sorted.keeper(root, e, "let_through", [], by=by)]
     if not done:
         raise Refused("None of these is blocked by the Gatekeeper. See them: orch inbox list")
     return {"let_through": done}

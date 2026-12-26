@@ -56,9 +56,9 @@ DECISIONS = ("route", "place")  # how: the router on arrival, or put on a ticket
 # ORCH-3059: lines ABOUT an item that never move it: a guess where it belongs (a small model, or the program
 # when it already knows) and a person's "right" / "wrong" for that guess. items() reads them as `guess`.
 GUESS_LINES = ("suggest", "mark")
-# ORCH-6223: what the Gatekeeper (inbox_gate) found, or that a person let it through; it never moves the item
-GATE_LINES = ("gate",)
-ABOUT_LINES = GUESS_LINES + GATE_LINES
+# ORCH-6223: what the Gatekeeper (inbox_keeper) found, or that a person let it through; it moves nothing
+KEEPER_LINES = ("keeper",)
+ABOUT_LINES = GUESS_LINES + KEEPER_LINES
 GUESS_WHY_MAX = 120
 
 # ORCH-4001: a Delete, its Undo or the 14-day clean-up says nothing about whether a guess was right
@@ -344,20 +344,20 @@ def _append(root: Path, entry: dict, same: tuple[str, ...]) -> dict | None:
 
 def _kind(e: dict) -> str:
     d = e.get("decision")
-    return "guess" if d in GUESS_LINES else "gate" if d in GATE_LINES else "move"
+    return "guess" if d in GUESS_LINES else "keeper" if d in KEEPER_LINES else "move"
 
 
-def gate(root: Path, item: dict, verdict: str, reasons: list[str], *, by: str) -> dict | None:
+def keeper(root: Path, item: dict, verdict: str, reasons: list[str], *, by: str) -> dict | None:
     """ORCH-6223: keep what the Gatekeeper found for one item (safe, blocked), or a person's let_through."""
     entry = {
         "schema": SCHEMA,
         "id": item["id"],
         "at": tickets.now(),
-        "decision": "gate",
-        "gate": {"verdict": verdict, "reasons": list(reasons)},
+        "decision": "keeper",
+        "keeper": {"verdict": verdict, "reasons": list(reasons)},
         "by": _line(by, 80),
     }
-    return _append(root, entry, ("decision", "gate"))
+    return _append(root, entry, ("decision", "keeper"))
 
 
 def _last_byte(path: Path) -> bytes:
@@ -393,8 +393,8 @@ def items(root: Path) -> list[dict]:
         if g := _guess_of(lines):
             cur["guess"] = g
         for e in lines:  # the newest wins
-            if e.get("decision") == "gate" and isinstance(e.get("gate"), dict):
-                cur["gate"] = e["gate"]
+            if e.get("decision") == "keeper" and isinstance(e.get("keeper"), dict):
+                cur["keeper"] = e["keeper"]
         out.append(cur)
     out.sort(key=lambda e: (e["came_at"], e["id"]), reverse=True)
     return out

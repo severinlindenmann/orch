@@ -253,7 +253,7 @@ const inboxSay = v => { const t = clean(v || '').trim(); return t ? t.charAt(0).
 const inboxSpaceName = sp => h('span', {className:'sp-name'}, h('span', {className:'space-icon sm', 'aria-hidden':'true'}, clean(sp.icon || '') || iconEl('space')), clean(sp.name || ''));
 // which group of the list an item is in
 function inboxState(it) {
-  if (it.gate?.verdict === 'blocked') return 'blocked';
+  if (it.keeper?.verdict === 'blocked') return 'blocked';
   return it.space && ['waiting', 'limit'].includes(it.space.state) ? 'space' : 'click';
 }
 // one drop can be in several states (one file blocked, the rest not): a row per state and space
@@ -294,7 +294,7 @@ function inboxPlan(g, items, k, busy) {
   const chip = (t, cls = '') => h('span', {className:'chip' + (cls ? ' ' + cls : '')}, t);
   const first = items[0], state = inboxState(first), sp = first.space, blocked = state === 'blocked' || sp?.state === 'waiting', other = blocked ? null : inboxElse(ids, k, busy);
   if (state === 'blocked') {
-    const why = [...new Set(items.map(it => clean(it.gate?.words || '')).filter(Boolean))].join(', '), may = inboxMay('inbox.through');
+    const why = [...new Set(items.map(it => clean(it.keeper?.words || '')).filter(Boolean))].join(', '), may = inboxMay('inbox.through');
     return {line:[h('span', {className:'chip warning'}, iconEl('shield'), 'Blocked by Gatekeeper')], why:[inboxSay(why), 'Nothing was done with it.', may ? '' : 'Only the owner lets it through.'].filter(Boolean).join(' '),
       acts:[may ? btn('outline', 'through', 'Let it through') : null, btn('outline', 'delete', 'Delete')]};
   }
@@ -376,11 +376,11 @@ function inboxRow(g) {
 }
 function inboxGate(rows) {
   const on = inboxUi.data.get('waiting')?.gatekeeper === true, may = inboxMay('inbox.gatekeeper');
-  return h('section', {className:'card ib-card gate-card', 'aria-label':'Gatekeeper', 'data-on':String(on), 'data-blocked':String(rows.length), 'data-key':'gatekeeper'},
-    h('div', {className:'card-row gate-head'}, h('span', {className:'gate-ic'}, iconEl('shield')),
+  return h('section', {className:'card ib-card keeper-card', 'aria-label':'Gatekeeper', 'data-on':String(on), 'data-blocked':String(rows.length), 'data-key':'gatekeeper'},
+    h('div', {className:'card-row keeper-head'}, h('span', {className:'keeper-ic'}, iconEl('shield')),
       h('div', {className:'grow'}, h('h2', {}, 'Gatekeeper'), h('p', {className:'meta'}, on ? 'Checks everything from outside before a space or a helper takes it.' : 'Off: a space only suggests where things from outside go. You click.')),
       h('span', {className:'switch-text', 'aria-hidden':'true'}, on ? 'On' : 'Off'),
-      h('button', {type:'button', className:'switch', role:'switch', 'aria-label':'Gatekeeper', 'aria-checked':String(on), disabled:!may || inboxUi.busy.has('gate'), title:may ? null : 'Only the owner changes this.', 'data-inbox-act':'gate', 'data-on':String(!on), 'data-key':'gate-switch'})),
+      h('button', {type:'button', className:'switch', role:'switch', 'aria-label':'Gatekeeper', 'aria-checked':String(on), disabled:!may || inboxUi.busy.has('keeper'), title:may ? null : 'Only the owner changes this.', 'data-inbox-act':'keeper', 'data-on':String(!on), 'data-key':'keeper-switch'})),
     rows.map(inboxRow));
 }
 const INBOX_CAME_MAX = 8;
@@ -418,7 +418,7 @@ function inboxList(groups) {
 }
 // while a space sorts, the page asks again until it is done (the menu's number does not change when it only suggests)
 function inboxWatch() {
-  if (inboxUi.follow || !inboxArr(inboxUi.data.get('waiting')?.groups).some(g => inboxArr(g.items).some(it => it.space?.state === 'waiting' && it.gate?.verdict !== 'blocked'))) return;
+  if (inboxUi.follow || !inboxArr(inboxUi.data.get('waiting')?.groups).some(g => inboxArr(g.items).some(it => it.space?.state === 'waiting' && it.keeper?.verdict !== 'blocked'))) return;
   inboxUi.follow = setTimeout(() => { inboxUi.follow = 0; if (route().kind === 'inbox' && inboxUi.view === 'waiting') { inboxLoad('waiting', true); inboxLoad('came', true); } }, 4000);
 }
 // one item's window: the same line and buttons
@@ -660,7 +660,7 @@ document.addEventListener('click', e => {
   if (a === 'new') { inboxNew(ids, c.dataset.title); return; }
   if (a === 'space') { inboxGive(ids, c.dataset.space || ''); return; }
   if (a === 'through') { inboxDo('inbox.through', {items:ids}, ids, 'Let through. It waits like any other item.'); return; }
-  if (a === 'gate') { inboxSet('gate', 'inbox.gatekeeper', {on:c.dataset.on === 'true'}, 'Gatekeeper ' + (c.dataset.on === 'true' ? 'on' : 'off')); return; }
+  if (a === 'keeper') { inboxSet('keeper', 'inbox.gatekeeper', {on:c.dataset.on === 'true'}, 'Gatekeeper ' + (c.dataset.on === 'true' ? 'on' : 'off')); return; }
   if (a === 'level') { inboxSet('level-' + c.dataset.space, 'inbox.level', {space:c.dataset.space, level:c.dataset.level}); return; }
   if (a === 'always' || a === 'not-always') { inboxAlways(a === 'always'); return; }
   if (a === 'offer-close') { inboxUi.offer = null; render(); return; }

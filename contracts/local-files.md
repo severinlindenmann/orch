@@ -547,8 +547,8 @@ phone text, ORCH-4003 sends it), the dashboard's Inbox page (drag and drop, op `
   same model call; never for source `workspace` or a partner. orch never sends it: a person does.
 - **Gatekeeper** (ORCH-6223, off until a person turns it on): items from outside are checked before anything takes
   them by itself: program hints, then a small model without tools on all the text (words, sender, file names, text
-  files), at most 200 calls or 1 dollar a day (`.orch/inbox/gate-day.json`). The finding is a line about the item that
-  never moves it: `{"decision": "gate", "gate": {"verdict": "safe|blocked|let_through", "reasons": ["command", …]}}`.
+  files), at most 200 calls or 1 dollar a day (`.orch/inbox/keeper-day.json`). The finding is a line about the item that
+  never moves it: `{"decision": "keeper", "keeper": {"verdict": "safe|blocked|let_through", "reasons": ["command", …]}}`.
   Blocked: a hint, a failed check, the day's limit, a file it cannot read (every picture and PDF), what looks like a key, more than 48000
   characters. A blocked item is refused by every put, new, forward and move until a person runs `orch inbox through`;
   a helper's listing shows none of its words, nor those of an item not checked yet.
