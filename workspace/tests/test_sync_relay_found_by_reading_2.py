@@ -70,7 +70,7 @@ def test_a_move_to_the_ticket_it_is_on_still_says_already(proj, run, rel, new_ti
     assert len(runs.undelivered(proj, right)) == 1
 
 
-# -- 2. relay.apply_request_answers: "No, just answer them" that could not reach Chat --------------
+# -- 2. relay.apply_request_answers: an Answer only or a Decline that could not go on -------------
 
 
 def _declined_request(proj, run, rel, mid):
@@ -82,11 +82,11 @@ def _declined_request(proj, run, rel, mid):
     return row, q
 
 
-def test_a_no_whose_chat_delivery_fails_is_tried_again(proj, run, rel, monkeypatch):
-    """_to_chat_after_no swallowed every error; the caller still took the hold away, dropped the ticket and
-    noted "passed on to Chat". Chat never got the request and nothing tried again."""
+def test_answer_only_that_cannot_be_handed_on_is_tried_again(proj, run, rel, monkeypatch):
+    """The hold went away although the helper's input could not be saved: nobody got the request and nothing
+    tried again. (Until ORCH-6261 a No went to Chat; the same care for Answer only.)"""
     row, q = _declined_request(proj, run, rel, "m_declined0000001a")
-    tickets.answer(proj, row["ticket"], q["id"], relay.REQUEST_NO, "human:me", "dashboard")
+    tickets.answer(proj, row["ticket"], q["id"], relay.REQUEST_ANSWER, "human:me", "dashboard")
     real = runs.pending_add
 
     def full(*a, **k):
@@ -94,22 +94,18 @@ def test_a_no_whose_chat_delivery_fails_is_tried_again(proj, run, rel, monkeypat
 
     monkeypatch.setattr(runs, "pending_add", full)
     notes = relay.apply_request_answers(proj)
-    assert not any("passed on to Chat" in n for n in notes), notes
-    assert tickets.load(proj, row["ticket"])["status"] != "dropped"
+    assert not any("writes the answer" in n for n in notes), notes
     assert relay.pickups(proj)[0].get("hold") == q["id"]  # still held: the next look tries again
     monkeypatch.setattr(runs, "pending_add", real)
     notes = relay.apply_request_answers(proj)
-    gid = tickets.general_id(proj)
-    (item,) = runs.undelivered(proj, gid)
-    assert "Please check our invoice" in item["text"]
-    assert any("passed on to Chat" in n for n in notes), notes
-    assert tickets.load(proj, row["ticket"])["status"] == "dropped"
+    assert any("writes the answer" in n for n in notes), notes
+    assert any("orch relay draft" in i["text"] for i in runs.undelivered(proj, row["ticket"]))
     assert not relay.pickups(proj)[0].get("hold")
 
 
 def test_a_request_that_waits_for_the_person_is_not_pruned(proj, run, rel):
     """prune_inbox removed the file of a message handled 30 days ago, also while its request still waited
-    for the person's answer; their late No then had no words to pass on."""
+    for the person's answer; their late answer then had no message to answer."""
     mid = "m_declined0000002a"
     row, q = _declined_request(proj, run, rel, mid)
     p = relay._seen_path(proj)
@@ -121,19 +117,19 @@ def test_a_request_that_waits_for_the_person_is_not_pruned(proj, run, rel):
     assert any(k.endswith(mid) for k in relay.seen(proj))
     tickets.answer(proj, row["ticket"], q["id"], relay.REQUEST_NO, "human:me", "dashboard")
     relay.apply_request_answers(proj)
-    (item,) = runs.undelivered(proj, tickets.general_id(proj))
-    assert "Please check our invoice" in item["text"]
+    assert [m["reply_to"] for m in rel.sent if m["body"].get("request_state") == "declined"] == [mid]
 
 
-def test_a_no_for_a_message_whose_file_is_gone_still_reaches_chat(proj, run, rel):
+def test_a_decline_whose_message_is_gone_still_closes_the_ticket(proj, run, rel):
     mid = "m_declined0000003a"
     row, q = _declined_request(proj, run, rel, mid)
     (proj / ".orch" / "inbox" / f"{mid}.json").unlink()
     tickets.answer(proj, row["ticket"], q["id"], relay.REQUEST_NO, "human:me", "dashboard")
     relay.apply_request_answers(proj)
-    (item,) = runs.undelivered(proj, tickets.general_id(proj))
-    assert mid in item["text"] and "no longer kept" in item["text"]
-    assert f"orch relay send {row['from']}" in item["text"]
+    t = tickets.load(proj, row["ticket"])
+    assert t["status"] == "dropped" and t["ext"]["relay"]["declined_untold"] is True
+    assert any("so they were not told" in str(h.get("text")) for h in t["history"])
+    assert not [m for m in rel.sent if m["body"].get("request_state") == "declined"]
 
 
 # -- 3. relay.ask_no_answer: two workspaces on one ticket ------------------------------------------

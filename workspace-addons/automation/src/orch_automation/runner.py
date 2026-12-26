@@ -11,7 +11,7 @@ import time
 import tomllib
 from pathlib import Path
 
-from . import runfiles
+from orch import runfiles
 
 GITIGNORE = "state.json\nstate.lock\nruns.jsonl\nlisten.json\noutcomes.jsonl\nfindings.jsonl\n"
 

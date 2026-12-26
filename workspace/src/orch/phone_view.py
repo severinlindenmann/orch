@@ -1327,7 +1327,8 @@ EAGER_MAX = 4 * 1024 * 1024
 # the owner accepted it on 25 Dec). Any other unreadable file (a key store, a database, a program) stays here.
 _OWN_FILE_EXT = {
     *(".pdf", ".zip", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".key", ".numbers", ".pages"),
-    *(".odt", ".ods", ".odp", ".mp4", ".mov", ".m4v", ".mp3", ".m4a", ".aac", ".wav", ".caf", ".aiff"),
+    *(".odt", ".ods", ".odp", ".mp4", ".mov", ".m4v", ".webm"),
+    *(".mp3", ".m4a", ".aac", ".wav", ".caf", ".aiff"),
 }  # fmt: skip
 _ZIPPED = {".zip", ".docx", ".xlsx", ".pptx", ".key", ".numbers", ".pages", ".odt", ".ods", ".odp"}
 _MP4_BOXES = {b"ftyp", b"moov", b"mdat", b"wide", b"free", b"skip"}
@@ -1372,6 +1373,8 @@ def _own_kind(data: bytes, name: str) -> bool:
         return data.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")
     if ext in (".mp4", ".m4v", ".m4a", ".mov"):
         return data[4:8] in _MP4_BOXES
+    if ext == ".webm":  # EBML with the webm document type: a Matroska file under this name stays
+        return data.startswith(b"\x1a\x45\xdf\xa3") and b"\x42\x82\x84webm" in data[:64]
     if ext in (".mp3", ".aac"):
         return data.startswith(b"ID3") or (data[:1] == b"\xff" and data[1:2] >= b"\xe0")
     head = {".wav": b"RIFF", ".caf": b"caff", ".aiff": b"FORM"}[ext]
@@ -3754,7 +3757,8 @@ def sync_cards(root: Path) -> list[str]:
     return sent
 
 
-REQUEST_KINDS = ("relay:request", "relay:allow")  # another workspace asks to have work done here
+# another workspace asks to have work done here, or an answer to one waits for Send
+REQUEST_KINDS = ("relay:request", "relay:allow", "relay:answer")
 
 
 def sync_requests(root: Path) -> list[str]:

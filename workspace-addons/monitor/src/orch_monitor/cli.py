@@ -690,7 +690,9 @@ def _mb(n: int) -> str:
 
 def cmd_doctor(args, root: Path) -> int:
     """Why Monitor looks wrong: is the loop running, the last look that failed, and how big its files are."""
-    from . import runfiles, service
+    from orch import runfiles
+
+    from . import service
 
     st = store.state(root)
     err = st.get("last_error") if isinstance(st.get("last_error"), dict) else None
@@ -992,7 +994,9 @@ def _load_cleared(root: Path, hold: dict, load_now=None) -> bool:
 def _restart_loop(root: Path, now: float) -> None:
     """Start a loop that died (once in RESTART_EVERY_S, a marker in Monitor's run folder); never fails the start."""
     with contextlib.suppress(Exception):  # the start goes on either way
-        from . import runfiles, service
+        from orch import runfiles
+
+        from . import service
 
         if service.stopped_on_purpose(root):  # a person (or orch stop) stopped it: it stays stopped
             return

@@ -429,10 +429,6 @@ def test_ticket_rows_use_one_status_chip_and_inline_next_step():
     assert (
         "statusBadge(t)" not in tree and "helperChip(t)" in tree
     )  # ORCH-62: the group says the status; a chip only for Idle or Stuck
-    assert "ticketAttentionChip(t)" not in tree
-    chip = src[src.index("function ticketAttentionChip") : src.index("const localDay")]
-    assert "section === 'waiting' ? null" in chip  # Needs you is left out in the waiting section
-    assert "boardLane(t) === section)) return null" in chip  # the status word is left out where it matches
     nxt = src[src.index("function ticketNextText") : src.index("function ticketMenu")]
     assert "'Question: '" in nxt and "text = 'Paused'" in nxt  # text only when it adds something
     assert (

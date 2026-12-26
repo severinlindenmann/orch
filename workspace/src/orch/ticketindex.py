@@ -33,7 +33,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-VERSION = 15  # a changed row or entry shape rebuilds the index (15: stands and conversations)
+VERSION = 16  # a changed row or entry shape rebuilds the index (16: pinned)
 NOTE_HEAD = 200
 _STAMP_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")  # as orch writes times
 _FILE_RE = re.compile(r"^(t_.*)\.json$", re.S)  # as tickets.list_all globs: t_*.json
@@ -229,6 +229,7 @@ def _row(t: dict) -> dict:
         "updated_at": t.get("updated_at"),
         "due": t.get("due"),
         "priority": t.get("priority"),  # ORCH-813: the list shows high and low
+        "pinned": tickets.pinned(t),  # ORCH-6227: listed as pinned, also when it is closed
         "revision": t.get("revision"),
         "hidden": _hidden(t),
         "questions_open": sum(

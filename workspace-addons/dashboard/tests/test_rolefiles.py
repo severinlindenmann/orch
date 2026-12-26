@@ -104,7 +104,7 @@ def test_note_open_leaves_no_temp_file_when_the_replace_fails(tmp_path, monkeypa
     def busy(*a, **k):
         raise PermissionError(5, "Access is denied")
 
-    monkeypatch.setattr(rolefiles.runfiles, "_replace", busy)
+    monkeypatch.setattr(rolefiles.procs, "replace", busy)
     with pytest.raises(PermissionError):
         rolefiles.note_open(tmp_path, "t_abcdef", "files", "log.txt")
     assert [p.name for p in (tmp_path / ".orch" / "addons" / "dashboard").iterdir()] == []

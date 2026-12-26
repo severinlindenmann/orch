@@ -12,8 +12,8 @@ import sys
 import time
 from pathlib import Path
 
-from . import runfiles
-from .runfiles import alive, proc_start, valid_pid  # noqa: F401  (proc_start: tests)
+from orch import runfiles
+from orch.runfiles import alive, proc_start, valid_pid  # noqa: F401  (proc_start: tests)
 
 NONCE_ENV = "ORCH_USAGE_NONCE"
 

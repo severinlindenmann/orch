@@ -3,8 +3,9 @@
 import os
 
 from conftest import needs_links, posix_only
+from orch import runfiles
 
-from orch_factory import runfiles, service
+from orch_factory import service
 
 
 @posix_only

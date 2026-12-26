@@ -24,7 +24,9 @@ import unicodedata
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from . import orchcli, runfiles, scripts
+from orch import runfiles
+
+from . import orchcli, scripts
 from .cron import fmt, parse
 from .runner import _replace, append_run, file_lock, load_state, sdir, update_state
 

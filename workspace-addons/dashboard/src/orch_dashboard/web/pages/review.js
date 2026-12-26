@@ -555,6 +555,11 @@ function runCardNode(ticketId, q, o = {}) {
 }
 // One answer to a Review card (op review.answer, a stuck card's own button, a Factory draft's words): the deck's answer and
 // Home's Close it (ORCH-3902) send it here, so there is one path.
+function reviewIsRequest(id) {
+  const m = REVIEW_ID.exec(String(id || ''));
+  const q = m && array(ticketOf(m[1])?.questions).find(x => x.id === m[2]);
+  return !!q && !!requestInfo(q);
+}
 async function reviewSendAnswer({id, digest, verdict, picked, note}) {
   if (STUCK_CARD.test(String(id || ''))) return snapshot ? {ok:false, error:{code:'refused', message:'Nothing can be changed here.'}} : reviewStuckAnswer(id, digest, picked);
   const draft = REVIEW_DRAFT_ID.exec(String(id || ''));
@@ -667,7 +672,8 @@ function reviewApi() {
     release: it => { reviewUnhold(it, true); acceptRelease(it, false); },
     // ORCH-3443 (owner, 8 Dec): Discard on a question card closes a question that no longer matters (superseded, old)
     // through the one Discard of ORCH-3069; no helper starts for it. Not on a ticket's Review card or a page's own card.
-    canDiscard: it => !snapshot && !!REVIEW_ID.exec(String(it?.id || ''))?.[2],
+    // ORCH-6261: on a request from another workspace Decline is the way to say no, not Discard
+    canDiscard: it => !snapshot && !!REVIEW_ID.exec(String(it?.id || ''))?.[2] && !reviewIsRequest(it.id),
     discard: async ({id, digest}) => {
       const m = REVIEW_ID.exec(String(id || ''));
       if (!m || !m[2]) return {ok:false, error:{code:'not_found', message:'That card is not here any more.'}};

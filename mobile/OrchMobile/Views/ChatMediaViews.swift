@@ -183,6 +183,8 @@ struct InlineVideo: View {
     let size: Int
     var duration: Double? = nil
     @State private var player: AVPlayer?
+    /// A .webm video plays in WebKit instead.
+    @State private var web: URL?
     @State private var job: Task<Void, Never>?
     @State private var failed = false
     /// The played copy: a temp file of this bubble only, removed when the bubble goes (never kept across sessions).
@@ -192,6 +194,8 @@ struct InlineVideo: View {
         ZStack {
             if let player {
                 VideoPlayer(player: player).accessibilityIdentifier("video-player")
+            } else if let web {
+                WebVideoPlayer(url: web).accessibilityIdentifier("video-player")
             } else {
                 Button(action: tap) { poster }.buttonStyle(PressStyle())
                     .accessibilityLabel(job != nil ? "Stop loading \(name)" : (failed ? "Video couldn't load. Try again" : "Play video \(name)"))
@@ -201,7 +205,7 @@ struct InlineVideo: View {
         }.frame(maxWidth: .infinity).frame(height: 200)
             .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.s, style: .continuous))
             .onDisappear {
-                player?.pause(); player = nil; job?.cancel(); job = nil
+                player?.pause(); player = nil; web = nil; job?.cancel(); job = nil
                 if let played { try? FileManager.default.removeItem(at: played.deletingLastPathComponent()); self.played = nil }
             }
     }
@@ -239,6 +243,7 @@ struct InlineVideo: View {
             defer { job = nil }
             guard let url = await file() else { if !Task.isCancelled { failed = true }; return }
             guard !Task.isCancelled else { return }
+            if FileFace.isWebVideo(url.lastPathComponent) { web = url; return }
             AudioSession.playback()
             let p = AVPlayer(url: url)
             player = p
@@ -246,7 +251,7 @@ struct InlineVideo: View {
         }
     }
 
-    /// The video on disk to play: tmp/orch-video-<uuid>/<blob id>.<mp4|mov|m4v> (FileFace.videoFileName: the name from
+    /// The video on disk to play: tmp/orch-video-<uuid>/<blob id>.<mp4|mov|m4v|webm> (FileFace.videoFileName: the name from
     /// the workspace never picks the folder or the type). Removed when the bubble goes.
     private func file() async -> URL? {
         if let played, FileManager.default.fileExists(atPath: played.path) { return played }
