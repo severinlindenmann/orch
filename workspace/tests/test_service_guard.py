@@ -7,7 +7,21 @@ from types import SimpleNamespace
 
 import pytest
 
-from orch import addons, cli, home, inbox_forward, pagelaunch, procs, runs, service_guard, services, worktrees
+from orch import (
+    addons,
+    cli,
+    home,
+    inbox_forward,
+    inbox_keeper,
+    inbox_space,
+    inbox_suggest,
+    pagelaunch,
+    procs,
+    runs,
+    service_guard,
+    services,
+    worktrees,
+)
 
 COMMANDS = [
     ["start", "--no-open"],
@@ -323,6 +337,17 @@ OTHER = [
     # ORCH-6211: forward sends items and files with that workspace's own keys too
     lambda w: ["inbox", "forward", "m_abc", "--to", "Demo"],
     lambda w: ["inbox", "forward", "m_abc", "--to", "Demo", "--dry-run"],  # shows what the items hold
+    # ORCH-6223: they sort with that workspace's AI, make tickets there and are a person's settings
+    lambda w: ["inbox", "space", "m_abc", "S"],
+    lambda w: ["inbox", "space", "m_abc", "S", "--always"],
+    lambda w: ["inbox", "through", "m_abc"],
+    lambda w: ["inbox", "gatekeeper", "off"],
+    lambda w: ["inbox", "level", "S", "sort"],
+    lambda w: ["inbox", "rules", "--always", "m_abc", "S"],
+    lambda w: ["inbox", "rules", "--not-always", "m_abc"],
+    lambda w: ["inbox", "rules", "--forget", "mail", "anna@example.com"],
+    lambda w: ["chat", "sort"],
+    lambda w: ["chat", "sort", "--spaces"],
 ]
 
 
@@ -370,6 +395,8 @@ def test_run_of_another_workspace_may_still_read_what_the_other_parsers_show(two
         ["share", "status"],
         ["private"],
         ["private", "status"],
+        ["inbox", "list"],
+        ["inbox", "rules"],  # ORCH-6223: without a switch it only shows
     ):
         assert cli.main(command) == 0, command
     assert not list(runs.run_dir(two.b).glob("tickets/*.json"))
@@ -518,6 +545,21 @@ def test_no_claim_and_no_start_reaches_another_workspace_below_the_commands(two,
     with pytest.raises(Refused, match="belongs to another workspace"):
         inbox_forward.forward(two.b, ["m_abc"], ["Demo"], by="agent:claude")
     assert read == []
+    # ORCH-6223: nor a space or the Gatekeeper there, whatever name the caller gives itself
+    me = "human:tester"
+    for act in (
+        lambda: inbox_space.run(two.b),
+        lambda: inbox_keeper.run(two.b),
+        lambda: inbox_suggest.run(two.b),
+        lambda: inbox_space.assign(two.b, ["m_abc"], "S", by=me),
+        lambda: inbox_space.set_gatekeeper(two.b, False, by=me),
+        lambda: inbox_space.set_level(two.b, "S", "sort", by=me),
+        lambda: inbox_space.set_rule(two.b, "mail", "anna@example.com", None, by=me),
+        lambda: inbox_keeper.let_through(two.b, ["m_abc"], by=me),
+    ):
+        with pytest.raises(Refused, match="belongs to another workspace"):
+            act()
+    assert not (two.b / ".orch" / "inbox" / "spaces.json").exists()
     assert not list(runs.run_dir(two.b).glob("tickets/*.json"))
 
 

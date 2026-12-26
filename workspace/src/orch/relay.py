@@ -30,6 +30,7 @@ from orch import (
     net,
     people,
     personid,
+    relay_space,
     review,
     runs,
     secretscan,
@@ -2061,9 +2062,11 @@ def send_text(
     wire: str | None = None,
     request_state: str | None = None,
     by: str | None = None,
+    hops: int = 0,
 ) -> dict:
     """wire: the words that leave this computer when not `text` (chat_wire); the History keeps `text`.
     by: the caller's --by, for who wrote a text to another workspace (the dashboard names its person so).
+    hops: how often it was passed on by itself (body.hops, ORCH-6223).
     view: add the ticket snapshot for the phone (body.ticket_view); default for result, failure,
     stopped and question updates to a phone. A snapshot the relay refuses never blocks the text:
     it goes again without one. general (or a General ticket): the text goes to the General conversation
@@ -2113,6 +2116,8 @@ def send_text(
         body["via"] = via or ("helper" if helper else tickets.PERSON_VIA)
     if speak:
         body["speak"] = speak
+    if hops:
+        body["hops"] = hops
     if update:
         if update not in UPDATE_KINDS:
             raise Refused(f"--update is one of: {', '.join(UPDATE_KINDS)}.")
@@ -5807,7 +5812,8 @@ def _send_peer_result(root: Path, t: dict, r: dict, n: int, asked: bool = False)
     mid = _result_id(tid, hand_over, n)
     try:
         state = "done" if asked and (t.get("ext") or {}).get("relay", {}).get("request_message") else None
-        send_text(root, to, text, tid, "result", reply_to=hand_over, view=False, mid=mid, request_state=state)
+        more = {"request_state": state, "hops": relay_space.hops(r) + 1}  # it is passed on by itself
+        send_text(root, to, text, tid, "result", reply_to=hand_over, view=False, mid=mid, **more)
     except Refused as e:
         if getattr(e, "status", None) != 409:  # 409: the relay has it already, that is a send
             raise
@@ -7953,6 +7959,8 @@ def _route_peer_text(
     if hit is not None:
         tid, general, rule = hit
         hold = None if general else _waiting_request(root, tid)  # still waits for the person's OK
+    elif not force and (spaced := relay_space.drop(root, msg, who, words)):
+        return spaced
     else:  # ORCH-2575: a new request gets a ticket of its own, never the Chat ticket
         try:
             tid, hold = _request_ticket(root, msg, who, words, by)
@@ -8366,6 +8374,8 @@ def _request_ticket(root: Path, msg: dict, who: str, words: str, by: str) -> tup
     title = title if len(title) <= 120 else title[:119].rstrip() + "…"
     ext: dict = {"origin": "workspace", "from": frm, "request_message": mid}
     add_ask(ext, frm, mid)
+    if hops := relay_space.hops(msg["body"]):
+        ext["hops"] = hops
     if named := _shown_name(root, frm, ""):
         ext["from_name"] = named  # shown as who asked; a label only, never checked
     if pt := _peer_ticket(msg):

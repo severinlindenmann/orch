@@ -2052,7 +2052,7 @@ async function noTicket(page, dash, width) {
   const first = await menu();
   const words = first.map(x => x[1]).join(' | ');
   for (const [kind, title] of NO_TICKET) if (!first.some(x => x[0] === kind && x[1].startsWith(title))) throw new Error(`the New menu has no ${title}: ${words}`);
-  if (!/A helper with no ticket and no task yet/.test(words) || !/Looks after all helpers/.test(words)) throw new Error(`the New menu does not say what each one does: ${words}`);
+  if (!/A helper with no ticket and no task yet/.test(words) || !/Talk to it about your tickets and helpers/.test(words)) throw new Error(`the New menu does not say what each one does: ${words}`);
   await page.keyboard.press('Escape');
   await page.waitForSelector('#live-bar [data-key="lbar-new-menu"]', { state: 'detached', timeout: 5000 });
   // start each one from the menu: it opens in the layer and is pinned by itself

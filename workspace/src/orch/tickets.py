@@ -1234,9 +1234,8 @@ def manager_id(root: Path) -> str | None:
 
 
 MANAGER_NOTE = (
-    "The Manager: an always-on helper the person talks to in Focus or joins in a terminal. It looks after "
-    "the workspace's tickets and helpers with the full rights of a normal helper. Nothing ends its session "
-    "by itself."
+    "The Manager's chat: a helper the person talks to in Focus or joins in a terminal. It looks after "
+    "the workspace's tickets and helpers with the full rights of a normal helper. It closes when it is quiet."
 )
 
 
@@ -5914,7 +5913,7 @@ _REQUEST_RES = (
 )
 
 
-def _labels(value, key: str = "") -> list[str]:
+def labels(value, key: str = "") -> list[str]:
     """Every text of an add-on action (keys too), except the machine-only fields."""
     if isinstance(value, str):
         return [value]
@@ -5923,10 +5922,10 @@ def _labels(value, key: str = "") -> list[str]:
         for k, v in value.items():
             if str(k).lower() in _MACHINE_KEYS and isinstance(v, str) and _MACHINE_VALUE_RE.fullmatch(v):
                 continue  # a machine-only token; natural language and nested data are still scanned
-            out += [str(k), *_labels(v, str(k))]
+            out += [str(k), *labels(v, str(k))]
         return out
     if isinstance(value, list):
-        return [x for v in value for x in _labels(v, key)]
+        return [x for v in value for x in labels(v, key)]
     return []
 
 
@@ -5968,6 +5967,7 @@ def ask(
     start_when: dict | None = None,
     idea_words: list[list[str]] | None = None,
     triage: list[dict] | None = None,
+    manager: dict | None = None,
     reuse_answer: bool = False,
     previewed: bool = False,
     instead_of: tuple[str, str, str] | None = None,
@@ -5976,6 +5976,8 @@ def ask(
 ) -> tuple[dict, dict]:
     """idea_words, triage (ORCH-4983): only from triagerules (its one card): each idea's own answers in
     place of Keep, Later and No, the last one changes nothing; a caller's --action can never carry them.
+    manager (ORCH-4695): only from managerrights (the Manager asks before it does something); the ticket
+    stays where it is while the question waits, and a caller's --action can never carry it.
     reuse_answer (ORCH-4722, only the CLI for a helper's plain question): the same question the person
     answered a short while ago is not asked again; the answered question is returned (standing_answer).
     previewed (ORCH-4792, only the CLI for --preview and --scope): the phone shows more than the question
@@ -6074,6 +6076,8 @@ def ask(
             raise Refused("Only the helper watcher asks about a ticket that waits on another ticket.")
         if "triage" in act:
             raise Refused("Only triage makes its card: orch triage.")
+        if "manager" in act:
+            raise Refused("Only the Manager itself makes its questions.")
         if "merge" in act and card is None:  # a merge is only ever the --merge link card's
             raise Refused(
                 "A merge goes with a link card: orch ask --link TITLE --open <pull request> --merge."
@@ -6088,6 +6092,8 @@ def ask(
         act = {**(act or {}), "start_when": start_when}
     if triage is not None:
         act = {**(act or {}), "triage": triage}
+    if manager is not None:
+        act = {**(act or {}), "manager": manager}
     cids = list(dict.fromkeys([check] if isinstance(check, str) else check or []))
     _guard_question(root, text, options, recommended, cids or None)
     # ORCH-4718 (owner, 22 Dec): a question and its answer are saved with no password check
@@ -6099,7 +6105,7 @@ def ask(
         *([if_wait] if if_wait else []),
         *(facts or []),
         *(ideas or []),
-        *_labels(act),
+        *labels(act),
     ):
         if asks_for_secret(part):
             with contextlib.suppress(Exception):  # the attempt stays visible in the history
@@ -6250,6 +6256,9 @@ def ask(
         ticket["questions"].append(q)
         history.created("asked", q)  # ORCH-5298: asked on this computer (history.asked_here)
         if preparing and ticket["status"] == "open":  # Prepare's one question: the ticket stays in Backlog
+            add_history(ticket, by, f"Asked {q['id']}")
+            return q
+        if manager is not None:  # ORCH-4695: about the ticket, not a stop of its work
             add_history(ticket, by, f"Asked {q['id']}")
             return q
         kept = waits_of(ticket)
@@ -6700,6 +6709,25 @@ def take_back(
     return t, q, True
 
 
+def end_manager_question(root: Path, tid: str, qid: str, reason: str, by: str) -> bool:
+    """ORCH-4695: the Manager's own open question ends by itself (managerrights.settle), and no other one can
+    end here. False when it is answered or settled already."""
+
+    def ours(q) -> bool:
+        act = q.get("action") if isinstance(q, dict) else None
+        return isinstance(act, dict) and "manager" in act and q.get("id") == qid and q.get("answer") is None
+
+    def op(ticket):
+        q = next((x for x in ticket["questions"] if ours(x)), None)
+        if q is None:
+            return NO_WRITE
+        _settle_taken_back(ticket, q, reason, by, None)
+        return True
+
+    closed_ok = lambda ticket: any(ours(q) for q in ticket.get("questions") or [])  # noqa: E731
+    return apply_op(root, tid, op, by=by, closed_ok=closed_ok)[1] is True
+
+
 def reopen_question(root: Path, tid: str, qid: str, by: str, line: str) -> bool:
     """ORCH-3470: Undo of the person's discard that came with a Chat move off the ticket made for an item: the
     question is open again, unanswered, and the ticket waits on it. Returns False when there was nothing to
@@ -6894,6 +6922,8 @@ def answer(
             raise Refused(f"{qid} adds a workspace to the chat: only the person answers it (Add or Not now).")
         if isinstance(q.get("action"), dict) and "triage" in q["action"] and not person_click:
             raise Refused(f"{qid} is the person's own pick for each ticket: only the person answers it.")
+        if isinstance(q.get("action"), dict) and "manager" in q["action"] and not person_click:
+            raise Refused(f"{qid} lets the Manager do something: only the person answers it.")
         if expected_question_digest is not None and (
             expected_question_digest == QUESTION_UNENCODABLE or question_digest(q) != expected_question_digest
         ):
@@ -6985,6 +7015,12 @@ def answer(
         from orch import triagerules  # ORCH-4983: the person's pick for each line of triage's card
 
         triagerules.after_answer(root, tid, q, by)
+    if isinstance(q, dict) and isinstance(q.get("action"), dict) and "manager" in q["action"]:
+        from orch import managerrights  # ORCH-4695: on a yes the facts are checked again, then it is done
+
+        managerrights.after_answer(root, tid, q, by)
+        if isinstance(res, tuple):
+            res = (load(root, tid), q)
     return res
 
 

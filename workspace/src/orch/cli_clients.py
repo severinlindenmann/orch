@@ -1474,6 +1474,10 @@ def _run_relay(args, root: Path, out) -> None:
         out(args, r, "\n".join(lines) or "Nothing new since then.")
     elif sub == "inbox":
         items = relay.inbox(root, args.wait)
+        if not tickets.acting_by(args).startswith("human:"):  # ORCH-6223: as `inbox list`, any tool
+            from orch import inbox_keeper
+
+            items = inbox_keeper.relay_for_helper(root, items)
         data = [
             {
                 **i["message"],
