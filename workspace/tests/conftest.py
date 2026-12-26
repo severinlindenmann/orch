@@ -603,7 +603,7 @@ def plant_raw(proj):
     def _plant(tid, **fields):
         t = tickets.load(proj, tid)
         t.update(fields)
-        tickets._write(proj, t)
+        tickets.write(proj, t)
 
     return _plant
 

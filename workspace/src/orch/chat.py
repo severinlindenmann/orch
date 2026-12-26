@@ -337,7 +337,7 @@ def record(
         entry["refs"] = uniq[:10]
     from orch import chatlist
 
-    with tickets._locked(root, "chat"):
+    with tickets.locked(root, "chat"):
         d = _read_day(root, day)
         if any(m.get("id") == mid for m in d["messages"]):  # kept once; the caller sees it was there
             return {**next(m for m in d["messages"] if m.get("id") == mid), "existing": True}
@@ -579,7 +579,7 @@ def say(
     # the phones get the words and the file names, never a folder on this computer
     shown = "\n\n".join(x for x in (text, ", ".join(f["name"] for f in kept)) if x)
     if mid is not None:
-        with tickets._locked(root, "chat"):
+        with tickets.locked(root, "chat"):
             seen = next((m for m in _read_day(root, day_key(root))["messages"] if m.get("id") == mid), None)
         if seen is not None:  # the same send again (the page tried twice): kept once
             return {"id": mid, "ticket": gid, "day": seen["day"], "sent": False, "chat": seen.get("chat")}
@@ -679,7 +679,7 @@ def _ask_model(root: Path, gid: str, cid: str | None, text: str, files: int) -> 
 
 def _set_fields(root: Path, mid: str, fields: dict) -> None:
     """Put fields on a Chat text already recorded (the two newest days, under the Chat lock)."""
-    with tickets._locked(root, "chat"):
+    with tickets.locked(root, "chat"):
         for row in days(root)[:2]:
             d = _read_day(root, row["day"])
             hit = next((m for m in d["messages"] if m.get("id") == mid), None)
@@ -721,7 +721,7 @@ def _two_chats_line(waiting: dict | None, mid: str) -> str:
 def _set_summary(root: Path, mid: str, summary: str | None, follow: list[str] | None = None) -> None:
     """Put the helper's short line (and its follow-up questions) on a Chat text the relay path already
     recorded (same day file, same lock)."""
-    with tickets._locked(root, "chat"):
+    with tickets.locked(root, "chat"):
         for row in days(root)[:2]:
             d = _read_day(root, row["day"])
             hit = next((m for m in d["messages"] if m.get("id") == mid), None)
@@ -1020,7 +1020,7 @@ def _make_ticket(root: Path, mid: str, title: str | None = None, by: str | None 
     who = tickets.current_actor(by)
     if tickets.agent_tool() or not who.startswith("human:"):
         raise Refused("Only a person makes a ticket from Chat.")
-    with tickets._locked(root, "chat"):
+    with tickets.locked(root, "chat"):
         today = dt.date.fromisoformat(day_key(root))
         documents = [_read_day(root, (today - dt.timedelta(days=n)).isoformat()) for n in range(3, -1, -1)]
         entries = [m for d in documents for m in d["messages"]]
@@ -1184,7 +1184,7 @@ def chat_id(root: Path) -> dict:
     # ORCH-4228: the chats of open Spaces where a text from a phone waits for the lead: its automation start
     leads = [
         t["id"]
-        for t in tickets._hidden_tickets(root)
+        for t in tickets.hidden_tickets(root)
         if phone_spaces.lead_space(root, t)
         and ((t.get("ext") or {}).get("automation") or {}).get("paused") is not True
         and any(i.get("phone") for i in runs.human_waiting(root, t["id"]))
@@ -1365,7 +1365,7 @@ def last_moved(root: Path) -> dict | None:
             moved = m.get("moved_to")
             if (
                 isinstance(moved, dict)
-                and tickets._ID_RE.fullmatch(str(moved.get("id") or ""))
+                and tickets.ID_RE.fullmatch(str(moved.get("id") or ""))
                 and moved.get("key")
             ):
                 title = re.sub(r"[\x00-\x1f\x7f\s]+", " ", str(moved.get("title") or "")).strip()
@@ -1529,7 +1529,7 @@ def guard(root: Path, args) -> None:
             rid = tickets.resolve(root, v)
         except Refused:
             raise no from None
-        if not isinstance(rid, str) or not tickets._ID_RE.fullmatch(rid):
+        if not isinstance(rid, str) or not tickets.ID_RE.fullmatch(rid):
             raise no  # not a ticket we can name: refused, never skipped
         if kind in ("run", "relay", "reply") and rid != gid or kind == "write" and rid == gid:
             raise no
@@ -1897,7 +1897,7 @@ def dm_send(
         "text": text,
         "state": "sending",
     }
-    with tickets._locked(root, "chat"):
+    with tickets.locked(root, "chat"):
         data = _dm_read(root, ws)
         existing = next((m for m in data["messages"] if m.get("id") == entry["id"]), None)
         if existing is not None:
@@ -1934,7 +1934,7 @@ def dm_send(
             )
     _dm_read_told(root, ws, tell)
     with contextlib.suppress(Exception):
-        with tickets._locked(root, "chat"):
+        with tickets.locked(root, "chat"):
             data = _dm_read(root, ws)
             data["messages"] = [entry if m.get("id") == entry["id"] else m for m in data["messages"]]
             _dm_write(root, ws, data)
@@ -2044,7 +2044,7 @@ def dm_mark_read(root: Path, ws: str, by: str | None = None) -> dict:
     _dm_person(by)
     gone = _dm_contact(root, ws, by).get("gone")
     tell = None
-    with tickets._locked(root, "chat"):
+    with tickets.locked(root, "chat"):
         data = _dm_read(root, ws)
         last = next((m["id"] for m in reversed(data["messages"]) if isinstance(m.get("id"), str)), "")
         moved = data.get("read") != last and bool(last or _dm_path(root, ws).exists())
@@ -2111,7 +2111,7 @@ def _dm_sync_contacts(root: Path, peers: list[dict], wait: float = 5.0) -> None:
         _dm_path(root, contact["ws"])
     if (root / ".orch").is_symlink():
         raise Refused("Chat storage must not be a link.")
-    with tickets._locked(root, "chat", wait=wait):
+    with tickets.locked(root, "chat", wait=wait):
         data = {}
         for c in peers:
             try:

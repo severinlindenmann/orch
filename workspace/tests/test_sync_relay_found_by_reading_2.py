@@ -349,7 +349,7 @@ def test_a_phone_decision_is_not_lost_when_the_ticket_is_busy(proj, run, conn): 
     _pull(proj, conn, cmd)
     tid = _allow_ticket(proj, cmd)["id"]
     dec = decision("m_decide00000000b1", cmd, "allow_once")
-    with tickets._locked(proj, tid):  # a helper writes the ticket just now
+    with tickets.locked(proj, tid):  # a helper writes the ticket just now
         _pull(proj, conn, dec)
     assert dec["id"] not in relay.seen(proj)
     relay.inbox(proj)  # the next pull, the ticket is free again

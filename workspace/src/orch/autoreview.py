@@ -212,7 +212,7 @@ def decide(root: Path, ticket: dict, facts: list[dict | None], sent_back: int = 
         return None
     kind = kind_of_work(ticket, facts)
     res = {"kind": kind, "points": []}
-    if tickets._open_questions(ticket):
+    if tickets.open_questions(ticket):
         return {**res, "verdict": "leave", "why": "a question on this ticket waits for your answer."}
     if any(f is None for f in facts):
         return {**res, "verdict": "wait", "why": "GitHub could not be read; looked at again next time."}

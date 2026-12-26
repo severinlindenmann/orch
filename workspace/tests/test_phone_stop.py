@@ -68,7 +68,7 @@ def test_stop_ends_the_run_the_phone_saw_and_says_so(proj, ready, helper):
     commands.sync(proj)
     assert _values(ready, m) == ["allowed", "started", "finished"]
     assert runs_live.person_stopped(proj, tid)  # nothing starts it again by itself
-    assert not tickets._open_questions(tickets.load(proj, tid))  # it never asks
+    assert not tickets.open_questions(tickets.load(proj, tid))  # it never asks
 
 
 def test_a_slow_relay_never_holds_the_stop_back(proj, ready, helper, monkeypatch):

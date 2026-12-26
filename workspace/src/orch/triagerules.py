@@ -354,7 +354,7 @@ def run(root: Path, by: str, at: datetime | None = None) -> dict:
     """One pass: the three rules act, the rest goes on one card. {"moved", "kept" (with why), "card",
     "asked" (lines put on a new card), "more" (lines for a later card)}."""
     at = at or datetime.now(UTC)
-    with tickets._locked(root, "triage", wait=15.0):  # one pass at a time: never two cards
+    with tickets.locked(root, "triage", wait=15.0):  # one pass at a time: never two cards
         found = look(root, at)
         stamp = at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         moved, kept = [], []
@@ -390,7 +390,7 @@ def _ask(root: Path, lines: list[dict], at: datetime) -> dict:
     said = [x["line"] for x in lines]
     try:
         tickets.no_secret(root, {"ideas": said}, "question")
-        bad = {i for i, s in enumerate(said) if tickets._asks_for_secret(s)}
+        bad = {i for i, s in enumerate(said) if tickets.asks_for_secret(s)}
     except Refused:
         bad = set(range(len(said)))
     if bad:  # a ticket's own title reads like a secret or asks for one: the card names the number only
@@ -469,7 +469,7 @@ def undo(root: Path, by: str, tid: str | None = None, at: datetime | None = None
     """Take back the last pass's changes, or the last change of one ticket. The rule leaves that ticket alone
     until something about it changes. {"undone": [keys], "kept": [{key, why}]}."""
     at = at or datetime.now(UTC)
-    with tickets._locked(root, "triage", wait=15.0):
+    with tickets.locked(root, "triage", wait=15.0):
         state = triage.read_state(root)
         rows = [m for m in _moves(state) if m["id"] == tid][-1:] if tid else _last_moves(root, state)
         if not rows:
@@ -604,7 +604,7 @@ def after_answer(root: Path, tid: str, q: dict, by: str) -> None:
         except _ERRORS as e:
             failed.append(f"line {i + 1} ({words[i][k]}): {triage._flat(e, 160)}")
     if sigs:
-        with tickets._locked(root, "triage", wait=15.0):
+        with tickets.locked(root, "triage", wait=15.0):
             now = datetime.now(UTC)
             triage._write_state(root, _remember(triage.read_state(root), sigs, now))
     for f in failed:

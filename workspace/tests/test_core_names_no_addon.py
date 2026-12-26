@@ -58,7 +58,7 @@ ALLOW = {
     "orch/settingsfile.py": {"focus": _FOLLOW_UP, "insights": _FOLLOW_UP},  # config.toml section names
     "orch/history.py": {"sync": _FOLLOW_UP},
     "orch/chat.py": {"automation": _FOLLOW_UP},
-    "orch/people.py": {"dashboard": "LOCAL_VIA: via value of a dashboard line (tickets._env_via)"},
+    "orch/people.py": {"dashboard": "LOCAL_VIA: via value of a dashboard line (tickets.env_via)"},
     "orch/runonce.py": {
         "dashboard": "via value of a Run once answer: the person clicked it in the dashboard "
         "(like people.LOCAL_VIA)"

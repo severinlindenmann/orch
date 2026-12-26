@@ -432,7 +432,7 @@ def test_own_copy_file_accepted_other_refused(proj, run, tid, tmp_path, monkeypa
         (d / "result.csv").write_text("a,b\n")
     (copy / ".git").mkdir()
     (copy / ".git" / "config").write_text("x")
-    monkeypatch.setattr(tickets, "_own_copy", lambda root, t: Path(os.path.realpath(copy)))
+    monkeypatch.setattr(tickets, "own_copy", lambda root, t: Path(os.path.realpath(copy)))
     code, text, _ = run("check", "done", tid, "c1", "--file", str(copy / "result.csv"))
     assert code == 0 and "Evidence copied" in text
     ev = read(proj, tid)["checklist"][0]["evidence"][0]
@@ -446,7 +446,7 @@ def test_own_copy_file_accepted_other_refused(proj, run, tid, tmp_path, monkeypa
 
 
 def test_own_copy_resolves_none_without_copy(proj, tid):
-    assert tickets._own_copy(proj, tid) is None
+    assert tickets.own_copy(proj, tid) is None
 
 
 def test_a_pipe_where_the_copy_would_go_is_never_opened(proj, run, tid):

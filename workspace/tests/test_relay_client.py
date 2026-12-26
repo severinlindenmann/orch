@@ -1803,7 +1803,7 @@ def test_a_busy_ticket_keeps_the_peer_text_for_the_next_pull(proj, run, rel, new
     connect(run, rel)
     tid = new_ticket("Move the server")
     _link(run, tid)
-    monkeypatch.setattr(tickets._locked.__wrapped__, "__defaults__", (0.2,))  # no 5 s wait in a test
+    monkeypatch.setattr(tickets.locked.__wrapped__, "__defaults__", (0.2,))  # no 5 s wait in a test
     lock = tickets.tickets_dir(proj) / f".lock-{tid}"
     lock.write_text(procs.own_token(), encoding="utf-8")  # a live holder: this very process
     m = msg("m_text000000000031", "text", {"text": "DNS is switched"}, ticket=tid)

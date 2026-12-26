@@ -3152,7 +3152,7 @@ def _helper_asked(root: Path, by) -> bool:
     if not isinstance(by, str) or not by.startswith("agent:"):
         return True
     name = by.removeprefix("agent:")
-    if name == "unknown":  # a helper whose tool orch does not recognise (tickets._helper_tool)
+    if name == "unknown":  # a helper whose tool orch does not recognise (tickets.helper_tool)
         return True
     try:
         from orch import adapters

@@ -314,11 +314,11 @@ def _phone_name(value, fallback: str) -> str:
 # ------------------------------------------------------------------ stamping new history lines
 
 
-LOCAL_VIA = ("cli", "dashboard")  # where a line made at this computer comes from (tickets._env_via)
+LOCAL_VIA = ("cli", "dashboard")  # where a line made at this computer comes from (tickets.env_via)
 
 
 def stamp(root: Path, line: dict) -> None:
-    """A NEW history line core made in this process (tickets._write calls it before the digest is recorded):
+    """A NEW history line core made in this process (tickets.write calls it before the digest is recorded):
     once the list is on, a person's action at this machine records the owner's person id and device `machine`.
     Allowlist only: a human line made at this machine's CLI or dashboard (via cli / dashboard), not from a
     helper's environment and not a phone (`human:ph_...`). A person id typed in `--by` still stamps the owner
@@ -392,7 +392,7 @@ def _owner_only(doc: dict | None, by: str | None) -> None:
 def _locked(root: Path):
     from orch import tickets
 
-    with tickets._locked(Path(root), "people-list"):
+    with tickets.locked(Path(root), "people-list"):
         yield
 
 

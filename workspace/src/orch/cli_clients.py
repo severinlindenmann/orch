@@ -650,7 +650,7 @@ def run_group(args, root: Path, out) -> None:
     elif sub == "ask":
         m = cg.ask(root, tid, ws, args.question, by)
         line = "Question sent to {}."
-        if tickets._helper_tool():  # ORCH-5171: the person did not choose this workspace for their question
+        if tickets.helper_tool():  # ORCH-5171: the person did not choose this workspace for their question
             line += " Its answer is kept as a note on the ticket; the question stays open for the person."
         out(args, m, _sent_line(root, m, line))
     elif sub == "share":
@@ -1653,7 +1653,7 @@ def _run_relay(args, root: Path, out) -> None:
                 text += " (relay not connected)"
             out(args, v, text + ".")
         elif args.wsub in ("check", "released") and (
-            tickets._helper_tool() or (getattr(args, "by", None) or "").startswith("agent:")
+            tickets.helper_tool() or (getattr(args, "by", None) or "").startswith("agent:")
         ):
             raise Refused(
                 "Only the automation checks webhook calls and starts released ones; a helper does not."

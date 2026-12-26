@@ -1,7 +1,7 @@
 """The core write gate `.orch/run/sync.gate`: held by the sync step while it applies a merge to the live tree.
 
 Lock order is GATE -> ticket lock. A writer of synced files waits for the gate BEFORE it takes the ticket lock
-and checks again after taking it (tickets._locked); the sync step, while holding the gate, takes each ticket's
+and checks again after taking it (tickets.locked); the sync step, while holding the gate, takes each ticket's
 lock for every file it writes (its own thread passes the gate). So a writer is either finished before the step
 touches the file, or refused/waiting: nothing is written into a merge.
 

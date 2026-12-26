@@ -2082,7 +2082,7 @@ def run(args: argparse.Namespace) -> None:
             short = {k: fields[k] for k in ("note", "done_when") if k in fields}
             tickets.no_secret(root, {"title": title, **short, tickets.LONG_TEXT_FIELD: long_text}, "ticket")
         found_on = None
-        if tickets._agent_actor(by()):  # ORCH-5931: a ticket a helper makes beside its own work is a finding
+        if tickets.agent_actor(by()):  # ORCH-5931: a ticket a helper makes beside its own work is a finding
             from orch import worklimits
 
             found_on = worklimits.finding_of(root, _asking_ticket(root), args.parent)
@@ -2353,10 +2353,10 @@ def run(args: argparse.Namespace) -> None:
 
         copyfiles.gather(root, args.id)  # ORCH-4726: also what a helper made in a working copy
         rows = tickets.artifacts_list(root, args.id)
-        lines = [f"{r['name']}  {tickets._size_text(r['size'])}  {r['mtime']}  {r['path']}" for r in rows]
+        lines = [f"{r['name']}  {tickets.size_text(r['size'])}  {r['mtime']}  {r['path']}" for r in rows]
         words = {"proof": "evidence of a task", "phone": "from the phone"}
         lines += [
-            f"{r['name']}  {tickets._size_text(r['size'])}  {words[r['from']]}  {r['path']}"
+            f"{r['name']}  {tickets.size_text(r['size'])}  {words[r['from']]}  {r['path']}"
             for r in tickets.other_files(root, args.id)
         ]
         _out(
@@ -2480,7 +2480,7 @@ def run(args: argparse.Namespace) -> None:
                 originals=True,
                 any_type=True,  # ORCH-3941: a helper's result or the person's own file, any type
             )
-            _out(args, r, f"Attached {r['name']} ({tickets._size_text(r['size'])}): {r['path']}")
+            _out(args, r, f"Attached {r['name']} ({tickets.size_text(r['size'])}): {r['path']}")
     elif cmd == "ticket" and sub == "artifacts-dir":
         d = tickets.artifacts_dir(root, args.id)
         # the short form only where it resolves: a helper in its ticket copy (or a sub-folder) gets the full
@@ -2708,7 +2708,7 @@ def run(args: argparse.Namespace) -> None:
             raise Refused("--release goes with --merge.")
         if not args.kind and not args.action:  # an add-on's or orch's own question words itself
             cardkinds.refuse_bad_question(args.text or "", list(args.option or []), bool(card))
-            if tickets._agent_actor(by()):  # ORCH-5931: Review never fills up without end
+            if tickets.agent_actor(by()):  # ORCH-5931: Review never fills up without end
                 from orch import worklimits
 
                 worklimits.refuse_card(root, tickets.resolve(root, args.id), args.text or "")
@@ -2740,10 +2740,10 @@ def run(args: argparse.Namespace) -> None:
                 # a helper's plain question brings answers to pick (ORCH-2177); an add-on's or orch's own
                 # question (--kind, --action) words itself, and a person's own question gets the hint
                 needs_answers=cardkinds.ASK_NEEDS_ANSWERS
-                if not args.kind and not args.action and tickets._agent_actor(by())
+                if not args.kind and not args.action and tickets.agent_actor(by())
                 else None,
                 from_ticket=_asking_ticket(root),
-                reuse_answer=not args.kind and not args.action and tickets._agent_actor(by()),
+                reuse_answer=not args.kind and not args.action and tickets.agent_actor(by()),
                 previewed=bool(args.preview or args.scope),
             )
             if q.get("answer") is not None:  # ORCH-4722: the person said it already: no second card
@@ -3346,7 +3346,7 @@ def _changed_hint(root, t: dict, q: dict, by: str) -> str:
     outdated question is taken back before it is looked at. Only the helper sees this line."""
     from orch import runs
 
-    if not tickets._agent_actor(by):
+    if not tickets.agent_actor(by):
         return ""
     with contextlib.suppress(Refused, OSError, ValueError):
         if any(str(i.get("by") or "").startswith("human:") for i in runs.unread_for_finish(root, t["id"])):

@@ -144,7 +144,7 @@ def quiet(root, tickets: list[dict]) -> dict:
             out["queue"].append(t["id"])
             since = [queue.added[u.lower()] for u in pulls if u.lower() in queue.added] if held else []
             out["queue_since"] = min([*since, *filter(None, [out["queue_since"]])], default=None)
-        elif t["id"] in ready or core._open_questions(t):
+        elif t["id"] in ready or core.open_questions(t):
             out["folded"].append(t["id"])
     return out
 

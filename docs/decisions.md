@@ -24,6 +24,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   for one kind: lessons about orch, and refusals repeated 5 times on 3 tickets (orch's own words only), go out as
   problem reports, only from a workspace that already shares them. Suggested changes wait on the Lessons page alone: no
   question, no card on Review, Home or the phone.
+- 2026-12-22 (ORCH-4927, owner): **the big core files are split by topic with pure moves.** First the names other
+  modules use become public (no module uses `tickets._x` of another), then one topic per pull request at quiet hours.
+  A core file has at most 2500 lines; larger ones are listed with a ceiling that only goes down (lint test).
 - 2026-12-22 (ORCH-4980, owner pick on q1): **a person who signs in to the dashboard under their own name works on
   tickets; the owner runs the computer.** Everything that runs a command or changes helpers, add-ons, relay, publish,
   updates and settings is owner only. One rule with one list of what everyone may do, not rights per action (R4.1).

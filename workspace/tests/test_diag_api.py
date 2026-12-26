@@ -89,7 +89,7 @@ def stuck(root: Path) -> str:
     tickets.set_status(root, t["id"], "active", "human:t")
     raw = tickets.load(root, t["id"])
     raw["updated_at"] = runs._iso(time.time() - 1800)
-    tickets._write(root, raw)
+    tickets.write(root, raw)
     return t["id"]
 
 

@@ -1566,7 +1566,7 @@ def _still_open(root: Path, tid: str, items: list[dict]) -> str:
         return ""
     with contextlib.suppress(Refused, OSError, ValueError, KeyError):
         t = tickets.load(root, tid)
-        ids = set(tickets._open_questions(t))
+        ids = set(tickets.open_questions(t))
         old = [q for q in t["questions"] if q["id"] in ids and str(q.get("asked_at") or "") < max(times)]
         if old:
             rows = "\n".join(f"- {q['id']}: {clean(' '.join(str(q['text']).split()))}" for q in old)
@@ -2727,7 +2727,7 @@ def _resume_asker(root: Path, tid: str, q: dict) -> str | None:
     """The agent to start again after this answer, or None when the answer starts nothing."""
     ticket = history.shown_ticket(root, tickets.load(root, tid))  # every person field as proven here
     asker = _asker(root, ticket, q["id"]) if q.get("kind") in (None, "plain") else None
-    if not asker or ticket.get("status") in ("done", "dropped") or tickets._open_questions(ticket):
+    if not asker or ticket.get("status") in ("done", "dropped") or tickets.open_questions(ticket):
         return None  # tickets.answer left it Ready (not Working): nobody works on it
     return asker
 

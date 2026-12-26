@@ -395,7 +395,7 @@ def _reserve(root: Path, kind: str, by: str, number: int | None, another: bool) 
         n = number or 1
         made = tickets.session_id(root, kind, n) is None
         return n, tickets.ensure_session(root, kind, by, n), made
-    with tickets._locked(root, f"pick-{kind}"):
+    with tickets.locked(root, f"pick-{kind}"):
         n = free_number(root, kind)
         tid = tickets.ensure_session(root, kind, by, n)
         if kind == "terminal":

@@ -212,7 +212,7 @@ def sync(root: Path, now: float | None = None) -> list[str]:
         return []
     sent: list[str] = []
     tried = 0  # sends tried this pull, refused ones too: SEND_MAX bounds the calls, not only the successes
-    with tickets._locked(root, "chat-state"):
+    with tickets.locked(root, "chat-state"):
         st = _load(root)
         try:
             # before the phone check (ORCH-3076): another workspace's orch.msg/2 command needs this too, and a
@@ -337,7 +337,7 @@ def apply(root: Path, m: dict) -> str:
     from orch import ticketchats
 
     phone = min(up, len(ticketchats._chat_lines(root, t)))
-    with tickets._locked(root, "chat-state"):  # read on the phone: not sent back to the phones
+    with tickets.locked(root, "chat-state"):  # read on the phone: not sent back to the phones
         s = _load(root)
         done = s.get("sent") if isinstance(s.get("sent"), dict) else {}
         # only what the phone read counts as known there; a further dashboard mark still goes out
