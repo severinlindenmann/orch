@@ -605,6 +605,11 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   start on Alone, as today. On Off, Tells me and Asks first the part leaves the job. With the Manager off nothing
   changes. These jobs use no AI, and an AI run cannot hand them in. While the Manager is on, the watchdog's helper
   starts by itself only with room under its limit a day (0: only the ticket opens); a person's yes starts it.
+- 2026-12-26 (ORCH-4695, manager, technical, after an outside security review): **the Manager never has more than a
+  person gave it by command.** On, its limit, the levels, the always-asks list and `workflow.watchdog` are kept a
+  second time in the orch home (as the permission mode is); the settings file can only make them stricter. An older
+  switch gives Alone for its own job only. A start holds its room under the day's limit in one step, a yes too; with
+  no limit set a yes is enough. Off, pause or a lower level takes its starts out of the line.
 - 2026-12-25 (ORCH-4829, owner pick A; ORCH-5930 to ORCH-5933): **orch paces its own work.** Four limits, each
   changeable and only a person widens them: 8 findings per job in a day, no new finding while more than 50 are
   unstarted, 30 cards on Review, and with more than 30 pull requests in the merge queue no build starts by itself
