@@ -110,7 +110,7 @@ def items(root: Path) -> list[dict]:
             "name": _one_line(sp.get("name"), 80, h) or "Space",
             "open": len(still) + len(todos) - ticked,
             "done": len(mine) - len(still) + ticked,
-            "working": sum(1 for r in still if runs.running(root, r["id"])),
+            "working": sum(1 for r in still if runs.snapshot(root, r["id"]).held),
             # the chat exists from now on, so the person can write first (a lead is only started by a message)
             "chat": spacelead.ensure(root, sp["id"], spacelead.BY),
         }
@@ -272,7 +272,7 @@ def view(root: Path, ticket: dict) -> dict | None:
     out = {
         "title": _one_line(sp["name"], 80, h) or "Space",
         "status": "open",
-        "running": runs.running(root, ticket["id"]),
+        "running": runs.snapshot(root, ticket["id"]).held,
         "checklist": [],
         "done": 0,
         "total": 0,
@@ -291,7 +291,7 @@ def _mark(root: Path, ticket: dict) -> str:
     """Changes when the chat may have: the ticket, the lead running, its saved conversation, its input."""
     from orch import adapters
 
-    parts: list = [ticket.get("updated_at"), ticket.get("revision"), runs.running(root, ticket["id"])]
+    parts: list = [ticket.get("updated_at"), ticket.get("revision"), runs.snapshot(root, ticket["id"]).held]
     parts.append(len(runs.human_sent(root, ticket["id"])))
     if s := _session(ticket):
         hit = adapters.history_file(str(s.get("agent")), s["id"], root)
