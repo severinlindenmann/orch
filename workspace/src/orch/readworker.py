@@ -42,6 +42,9 @@ from orch import procs
 RETIRE_AFTER = 2000  # answers per worker
 RETIRE_SECONDS = 1800  # seconds a worker lives at most
 IDLE_SECONDS = 600  # an idle worker (of any environment) is ended after this long without a read
+# ORCH-5790: the second and third worker of an environment help while reads come side by side. At rest one
+# answers, and each of the others only held 60 to 100 MB.
+SPARE_SECONDS = 60
 STARTS = {
     "worker": 0,
     "answers": 0,
@@ -166,6 +169,19 @@ def end_idle() -> None:
             for w in [w for w in ws if w.idle_too_long() or not w.alive()]:
                 ws.remove(w)
                 w.stop()
+            # the last one is the one used last (_give_back, _take): it stays
+            for w in [w for w in ws[:-1] if time.monotonic() - w.used > SPARE_SECONDS]:
+                ws.remove(w)
+                w.stop()
+
+
+def _end_unasked() -> None:
+    """The permanent process answers now: end this process's own workers that nobody asked for a while."""
+    with _COND:
+        for ws in _IDLE.values():
+            for w in [w for w in ws if time.monotonic() - w.used > SPARE_SECONDS]:
+                ws.remove(w)
+                w.stop()
 
 
 def _take(key: tuple, env: dict, timeout: float, most: int = MAX_WORKERS) -> _Worker | None:
@@ -215,6 +231,7 @@ def run(root: Path, argv: list[str], *, timeout: float = 10.0, environ=None) -> 
 
     got = resident.ask(root, argv, timeout=timeout, environ=environ)
     if got is not None:
+        _end_unasked()
         return got
     return run_here(root, argv, timeout=timeout, environ=environ)
 
@@ -286,9 +303,11 @@ def _answer(request: dict) -> dict:
         os.chdir(root)
         os.environ["ORCH_ROOT"] = root
         sys.argv = ["orch", *argv]
-        from orch import cli
+        from orch import cli, resident, ticketindex
 
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        # a read is one pass: it looks at the ticket files once (ORCH-5790). A poll may save something
+        one_look = contextlib.nullcontext() if resident.is_poll(argv) else ticketindex.reuse()
+        with one_look, contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = cli.main(argv)
     except SystemExit as e:
         code = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
@@ -312,6 +331,9 @@ def serve() -> int:
     """The worker: read one request per line until stdin closes."""
     global IN_WORKER
     IN_WORKER = True
+    from orch import ticketindex
+
+    ticketindex.rest_between_full_looks()  # ORCH-5790: this process stays on
     proto_in = os.fdopen(os.dup(0), "r", encoding="utf-8")
     proto_out = os.fdopen(os.dup(1), "w", encoding="utf-8")
     null = os.open(os.devnull, os.O_RDWR)

@@ -26,7 +26,7 @@ import os
 import time
 from pathlib import Path
 
-from orch import adapters, manager, runs, runs_live, sessionmode, tickets
+from orch import adapters, manager, runs, runs_live, sessionmode, termserver, tickets
 from orch.errors import Refused
 
 KINDS = ("empty", "chat", "terminal", "manager")
@@ -105,7 +105,7 @@ def find(root: Path, ref: str, number: int | None = None) -> tuple[str, int]:
 
 
 def _is_open(root: Path, kind: str, tid: str) -> bool:
-    return (not _closed(root, tid)) if kind == "terminal" else runs.running(root, tid)
+    return (not _closed(root, tid)) if kind == "terminal" else runs.snapshot(root, tid).held
 
 
 def free_number(root: Path, kind: str) -> int:
@@ -185,7 +185,7 @@ def start_shell(root: Path, tid: str) -> bool:
         return True
     r = runs_live.tmux(
         root, "new-session", "-d", "-x", "200", "-y", "50", "-s", tid, "-c", str(root),
-        "-e", f"ORCH_ROOT={root}", "--", *shell_argv(),
+        "-e", f"ORCH_ROOT={root}", "--", *shell_argv(), server=termserver.ready(root),
     )  # fmt: skip
     return r.returncode == 0
 
@@ -222,7 +222,7 @@ def one(root: Path, kind: str, number: int = 1) -> dict | None:
     tid = _id(root, kind, number)
     if tid is None:
         return None
-    on = runs.running(root, tid) if kind != "terminal" else False
+    on = runs.snapshot(root, tid).held if kind != "terminal" else False
     is_open = on if kind != "terminal" else not _closed(root, tid)
     out = {
         "id": tid,
@@ -239,7 +239,7 @@ def one(root: Path, kind: str, number: int = 1) -> dict | None:
         sh = is_open and shell_on(root, tid)
         out["shell"] = sh
         if sh:
-            out["tmux"] = {"socket": runs_live.socket_name(root), "session": tid}
+            out["tmux"] = {"socket": termserver.where(root, tid), "session": tid}
             if _signin_shown(root, tid):  # a sign-in card's window is in front (ORCH-865)
                 out["title"], out["signin"] = SIGNIN_TITLE, True
     if kind != "terminal":  # the model it starts on (or runs on): the New menu's Runs on row (ORCH-1660)
@@ -334,7 +334,7 @@ def new(
         number, tid = 1, _id(root, kind)
     if chosen is not None:
         sessionmode.remember(root, kind, chosen)
-        if tid and runs.running(root, tid):
+        if tid and runs.snapshot(root, tid).held:
             name = (runs.read(root, tid) or {}).get("agent") or adapters.chosen(root)
             want = sessionmode.tool_mode(name, chosen, root)
             if _running_mode(root, tid) != want:  # restart in the new mode, same conversation
@@ -342,7 +342,7 @@ def new(
                 notes.append(f"The {_title(kind, number)} goes on in {sessionmode.label(name, want, root)}.")
     if kind == "manager":
         tid = tickets.ensure_manager(root, by)
-        if model and not runs.running(root, tid) and model != start_model(root, tid):
+        if model and not runs.snapshot(root, tid).held and model != start_model(root, tid):
             tickets.set_model(root, tid, model, by)
         d = manager.start(root, by, agent=agent)
         started, notes = bool(d.get("started")), notes + list(d.get("notes") or [])
@@ -356,7 +356,7 @@ def new(
     else:
         tid = tickets.ensure_general(root, by) if kind == "chat" else tid
         assert tid is not None
-        on = runs.running(root, tid)
+        on = runs.snapshot(root, tid).held
         # the pick is for the start; a running one keeps its model (its pane's model line switches it)
         if model and not on and model != start_model(root, tid):
             tickets.set_model(root, tid, model, by)
@@ -420,7 +420,7 @@ def close(root: Path, kind: str, by: str, number: int | None = None) -> dict:
             tickets.apply_op(root, tid, lambda t: t.__setitem__("closed_at", tickets.now()), by=by)
             closed = True
         closed = stop_shell(root, tid) or closed
-    elif tid and runs.running(root, tid):
+    elif tid and runs.snapshot(root, tid).held:
         closed = bool(runs_live.stop(root, tid, hold=True))
     gone = {"kind": kind, "number": number, "title": _title(kind, number)}
     return {**(one(root, kind, number) or gone), "closed": closed}
@@ -436,7 +436,7 @@ def interrupt(root: Path, kind: str, number: int | None = None) -> dict:
         )
     number = number or 1
     tid = _id(root, kind, number)
-    done = bool(tid and runs.running(root, tid) and runs_live.interrupt(root, tid))
+    done = bool(tid and runs.snapshot(root, tid).held and runs_live.interrupt(root, tid))
     gone = {"kind": kind, "number": number, "title": _title(kind, number)}
     return {**(one(root, kind, number) or gone), "interrupted": done}
 
@@ -447,7 +447,7 @@ def interrupt(root: Path, kind: str, number: int | None = None) -> dict:
 def _claim_of(root: Path, tid: str, hidden: str) -> dict | None:
     """The claim on ticket tid that the session on hidden holds, alive; None otherwise."""
     rec = runs.read(root, tid)
-    if rec and rec.get("via_session") == hidden and runs.state(rec) == "alive":
+    if rec and rec.get("via_session") == hidden and runs.snapshot(root, rec=rec).alive:
         return rec
     return None
 
@@ -506,7 +506,7 @@ def bind(root: Path, kind: str, number: int | None, ticket: str, by: str) -> dic
         return {**(one(root, kind, number) or {}), "changed": False}
     if kind == "empty":
         rec = runs.read(root, hidden) or {}
-        if not isinstance(rec.get("pid"), int) or runs.state(rec) != "alive":
+        if not isinstance(rec.get("pid"), int) or not runs.snapshot(root, rec=rec).alive:
             raise Refused(f"The {name} is still starting. Bind it once it runs.")
         agent = str(rec.get("agent") or adapters.chosen(root))
         # one atomic claim: refused (Busy) while another helper works on the ticket

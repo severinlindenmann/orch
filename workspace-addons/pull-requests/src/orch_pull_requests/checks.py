@@ -22,9 +22,7 @@ from __future__ import annotations
 
 import contextlib
 import json
-import os
 import re
-import tempfile
 import time
 from pathlib import Path
 
@@ -83,14 +81,7 @@ def _read(root: Path) -> dict:
 
 
 def _write(root: Path, data: dict) -> None:
-    d = store.folder(root)
-    d.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=d, prefix=".checks-", suffix=".json")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=1)
-    from orch import procs
-
-    procs.replace(tmp, _file(root))
+    store._write_file(_file(root), data, ".checks-")
 
 
 # -- what GitHub shows -----------------------------------------------------------------------------------------
@@ -170,7 +161,7 @@ def log_end(text: str, root: Path | None = None, lines: int = LOG_LINES) -> str:
     when `root` is given); backticks are replaced so the text cannot leave its quoted block."""
     rows = []
     for raw in (text or "").splitlines()[-SCAN_LINES:]:
-        line = raw.split("\t")[-1] if "\t" in raw else raw  # gh: job, step, then the line
+        line = raw.split("\t", 2)[-1]  # gh: job, step, then the line (which may hold tabs of its own)
         line = STAMP.sub("", ANSI.sub("", line)).rstrip()
         if line.strip():
             rows.append(line)
@@ -229,6 +220,35 @@ def wake_text(gh, url: str, head: str, failed: list[dict], reran: list[str], roo
 
 
 # -- waking the helper -----------------------------------------------------------------------------------------
+NOT_HERE = "no helper started: its status was not set on this computer (start it, or set its status again)"
+
+
+def _status_here(root: Path, t) -> bool:
+    """ORCH-5338: with Backup to another computer on, only a ticket this computer put where it is gets a
+    helper started by the watcher (core's history.status_here, the dispatcher's rule of ORCH-5298): a ticket
+    file that arrived or was moved through sync waits for a person. `t` is the ticket or its id. An unreadable
+    ticket is not this computer's; an older orch without the record acts as before."""
+    from orch import history, tickets
+
+    here = getattr(history, "status_here", None)
+    if here is None:
+        return True
+    try:
+        return bool(here(root, t if isinstance(t, dict) else tickets.load(root, t)))
+    except Exception:  # noqa: BLE001 - no proof, no start
+        return False
+
+
+def _helper_here(root: Path, tid: str) -> bool:
+    from orch import runs
+
+    try:
+        rec = runs.read(root, tid)
+        return bool(rec and runs.snapshot(root, rec=rec).alive)
+    except Exception:  # noqa: BLE001 - an unreadable record is no helper
+        return False
+
+
 def wake(root: Path, tid: str, text: str) -> str:
     """Give the text to the ticket's helper: a live one gets it as input, otherwise the helper is started with
     it. Returns what came of it in plain words. With no free slot the ticket waits in line at high priority: a
@@ -237,9 +257,11 @@ def wake(root: Path, tid: str, text: str) -> str:
     from orch import runs, runs_live
 
     rec = runs.read(root, tid)
-    if rec and runs.state(rec) == "alive":
+    if runs.snapshot(root, rec=rec).alive:
         r = runs_live.send(root, tid, BY, text, "event")
         return "told the helper" if r.get("delivered") else "the helper gets it after its current step"
+    if not _status_here(root, tid):
+        return NOT_HERE
     runs.pending_add(root, tid, BY, "event", text, VIA)
     try:
         r = runs.start(
@@ -308,6 +330,11 @@ def tend(root: Path, gh, take=None, wake_fn=None, clock=time.time, log=print, ro
         if t.get("status") not in ACTIVE:
             continue
         tid, key = t["id"], t.get("key") or t["id"]
+        if not _status_here(root, t) and not _helper_here(root, tid):
+            # ORCH-5338: it came or was moved through sync and no helper works on it here: the computer
+            # that put it there tends its checks (no rerun, no wake, and it takes no pull request from a
+            # ticket of this computer that links the same one)
+            continue
         for url in stuck.open_pulls(t):
             k = pr_key(url)
             if not k or k in keep:
@@ -415,7 +442,7 @@ def tend(root: Path, gh, take=None, wake_fn=None, clock=time.time, log=print, ro
                 out["told"].append(url)
                 line = f"Checks of {url} failed at {head[:7]} ({names}), only in a broken test, not its change: {how}."
             else:
-                text = wake_text(gh, url, head, [r for r, _ in mine], list(mem["reran"]), root, logs=not fork,
+                text = wake_text(gh, url, head, [r for r, _ in mine], _reran(mem), root, logs=not fork,
                                  read=read, broken_=[(r, t) for r, t in theirs if not t.get("aside")])  # fmt: skip
                 how = wake_fn(root, tid, text)
                 out["woke"].append(url)
@@ -437,6 +464,12 @@ def tend(root: Path, gh, take=None, wake_fn=None, clock=time.time, log=print, ro
         _publish(gh, take, bdata, repo, log, out)
     broken.write(root, bdata)
     return out
+
+
+def _reran(mem: dict) -> list[str]:
+    """The checks that really ran again at this commit: a rerun GitHub refused never ran, so the wake does not
+    call its failure "again after one rerun"."""
+    return [n for n, x in (mem.get("reran") or {}).items() if isinstance(x, dict) and x.get("ok")]
 
 
 def _nothing_new(c: dict | None, mem: dict | None) -> bool:

@@ -1,7 +1,7 @@
 """Focused midnight and time-zone tests on the shared test clock (ORCH-451).
 
-The two whole-suite runs at a fake hour (CI job clock, 22:30 and 23:59:40 UTC) now run on merge queue groups,
-at night and on pull requests that change time code. These few tests run everywhere, every time: the clock and
+The suite runs at a fake hour (CI job clock) happen on merge queue groups (23:59:40 UTC), at night and in the
+release check (22:30 and 23:59:40 UTC). These few tests run everywhere, every time: the clock and
 the day the unattributed record run is filed under. The "today / yesterday" labels have theirs where they live
 (services add-on: tests/test_clock_edges.py; page labels: workspace/src/orch_ui/tests/clock_edges.test.mjs).
 """

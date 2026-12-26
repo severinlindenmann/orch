@@ -6,7 +6,7 @@ final class NewTopicVoiceUITests: XCTestCase {
 
     func testReviewStartsOnAndSwitchingItKeepsTypedText() {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES"]
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES"]
         app.launch()
         XCTAssertTrue(app.buttons["new-chat"].waitForExistence(timeout: 15))
         app.buttons["new-chat"].tap()
@@ -28,7 +28,7 @@ final class NewTopicVoiceUITests: XCTestCase {
 
     func testTalkDoneTranscriptSend() {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-fakeVoice", "YES"]
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-fakeVoice", "YES"]
         app.launch()
         // "+" then New topic (current compose path; lane abd may open New topic straight from "+").
         XCTAssertTrue(app.buttons["new-chat"].waitForExistence(timeout: 15)); app.buttons["new-chat"].tap()

@@ -5,7 +5,7 @@ import SwiftUI
 /// Details do the same.
 enum MessageLinks {
     /// What the app opens itself for a tapped address: a file of the ticket (its attachment id) or a shared page that came
-    /// with its key (the address). nil: any other web page, the system opens it.
+    /// with its key (the address). nil: any other web page, it opens over the app (`InAppLink`).
     static func viewerId(_ url: URL) -> String? {
         ArtifactMentions.attachmentId(from: url) ?? (PublishLink(url) != nil ? url.absoluteString : nil)
     }

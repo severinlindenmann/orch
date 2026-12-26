@@ -1,0 +1,43 @@
+name: release-programs
+# The relay and publish programs of one release commit, for the deploy the release keeper prepares (ORCH-5297). The
+# keeper starts it on its release-test/<n>-<commit> branch beside the test runs, and takes a hand-started program
+# only from the run of this workflow it started itself (workspace/src/orch/releasekeeper.py, built_run).
+# Nothing but the build: no build cache, no kept browser or packages, no tests, no setup step that keeps files.
+# GitHub keeps caches per branch NAME, so whoever may push could fill one under that name first, and code from a
+# restored cache can replace an artifact of any job in the same run. That is why the programs are not built in ci.yml's
+# test run, and why no job that restores a cache may ever be added here (brand/tests/test_ci_action_pins.py).
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [relay, publish]
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-24.04  # GitHub's own fresh machine, never orch edge
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca  # stable branch, 5 Dec 2026
+        with:
+          toolchain: stable
+      - name: Build and check the program names its commit
+        working-directory: ${{ matrix.part }}
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          ORCH_RELEASE="$(git rev-parse --short=8 HEAD)"  # /health and --version name it (#1208)
+          export ORCH_RELEASE
+          cargo build --locked --release
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          test "$("target/release/orch-$PART" --version)" = "orch-$PART $version ($ORCH_RELEASE)"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: orch-${{ matrix.part }}-linux-x86_64
+          path: ${{ matrix.part }}/target/release/orch-${{ matrix.part }}
+          if-no-files-found: error

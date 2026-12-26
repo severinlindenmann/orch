@@ -8,7 +8,7 @@ final class PushTapUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
     private func launchPaired(_ app: XCUIApplication) {
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedNotify", "YES"]
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedNotify", "YES"]
         app.launch()
         let allow = app.buttons["Allow notifications"]
         XCTAssertTrue(allow.waitForExistence(timeout: 15))

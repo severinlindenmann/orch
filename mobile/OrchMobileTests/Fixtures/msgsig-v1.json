@@ -5,6 +5,7 @@
   "tag": "orch-sig-v1",
   "purposes": [
    "msg",
+   "push",
    "report",
    "key-rotate",
    "key-withdraw"

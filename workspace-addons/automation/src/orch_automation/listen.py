@@ -3,6 +3,7 @@ something new arrived; the loop then handles it. The cursor and the "listening" 
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import tempfile
@@ -11,7 +12,7 @@ import time
 from pathlib import Path
 
 from . import orchcli
-from .runner import sdir
+from .runner import _replace, sdir
 
 NOT_LISTENING = "Not listening: the relay is not set up here"
 PAUSE_OFF = 60  # seconds to sleep when the relay is off
@@ -36,9 +37,13 @@ def _write(root: Path, **kw) -> None:
     cur.update(kw)
     d = sdir(root)
     fd, tmp = tempfile.mkstemp(dir=d, prefix=".listen-")
-    with os.fdopen(fd, "w") as f:
-        json.dump(cur, f)
-    os.replace(tmp, d / "listen.json")
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(cur, f)
+        _replace(tmp, d / "listen.json")  # Windows: tries again while a reader holds the file
+    finally:  # a replace that still fails must not leave the temp file behind (ORCH-5596)
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
 
 
 class Listener:

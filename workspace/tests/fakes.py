@@ -394,11 +394,13 @@ def make_relay() -> Fake:
         req = json.loads(body)
         if set(req) != {"off"} or not isinstance(req["off"], bool):
             return 422, {"error": "invalid", "message": "Send off: true or false."}
-        web_app = {
-            "on": not req["off"],
+        web_app = {  # as the relay's switch_json: `on` is the admin's switch and stays on
+            "on": True,
             "by": "admin",
             "at": "2026-12-14T09:30:00Z",
             "off_here": req["off"],
+            "workspace_off": req["off"],
+            "workspace_off_at": "2026-12-14T10:00:00Z",
             "url": f.url + "/app",
         }
         if hasattr(f, "me"):  # like the real relay: whoami says the same from now on
@@ -559,3 +561,20 @@ def make_admin(token: str, ws: str = WS, redirect: str | None = None) -> Fake:
 
     f.server.RequestHandlerClass = H
     return f.start()
+
+
+def helper_on(monkeypatch, who) -> None:
+    """runs.snapshot() says a helper holds a ticket when who(root, tid) does. A record the caller passes in
+    (rec=) is still judged as it is."""
+    from orch import runs
+
+    real = runs.snapshot
+
+    def snapshot(root, tid=None, **kw):
+        snap = real(root, tid, **kw)
+        if "rec" not in kw:
+            snap.held = snap.alive = bool(who(root, tid))
+            snap.state = "alive" if snap.held else None
+        return snap
+
+    monkeypatch.setattr(runs, "snapshot", snapshot)

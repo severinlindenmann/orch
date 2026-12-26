@@ -107,7 +107,8 @@ test('the list is read and the page painted again only when it changed', async (
   on = true;
 });
 
-test('the Browser page: live ones with their preview, ended today as links, else one empty state', () => {
+test('the Browser page: live ones with their preview, ended today as links, else one empty state', t => {
+  t.mock.timers.enable({apis:['Date'], now:new Date(2026, 11, 25, 12).getTime()});  // noon: a minute ago is today (ORCH-5814)
   const now = Date.now() / 1000, a = {name: 'browse', dashboard: {label: 'Browser'}};
   lb.browseList.doc = {on: true, browsers: [
     {ticket: 't_abc123', open: true, generation: '0123456789abcdef', started: now},
@@ -251,6 +252,55 @@ test('O-21: Remove names the list it came from; a refusal is said next to the li
   reset(sitesDoc(['sbb.ch'])); lb.browseSites.draft = 'x.example.org';
   await lb.browseSitesAdd(false);
   assert.match(words(lb.browseSitesCard()), /A list holds at most 5000 sites\. Remove some first\./);
+});
+
+test('ORCH-5654: a refused Undo of a removed site is said next to the list', async () => {
+  const toasts = [];
+  global.window.orch = {toast: (...a) => toasts.push(a)};
+  global.window.DashHelpers = undefined;
+  let refuse = false;
+  global.fetch = async (url, o) => {
+    if (!o) return {ok: true, json: async () => sitesDoc([])};
+    return refuse ? {ok: false, status: 409, text: async () => 'A list holds at most 5000 sites. Remove some first.'} : {ok: true, status: 200, text: async () => '{"saved":true,"removed":1}'};
+  };
+  reset(sitesDoc(['sbb.ch']));
+  await lb.browseSitesRemove('sbb.ch', 'workspace', null);
+  assert.equal(toasts.at(-1)[0], 'Removed sbb.ch.');
+  refuse = true;
+  await toasts.at(-1)[2]();                                  // Undo
+  assert.equal(lb.browseSites.error, 'A list holds at most 5000 sites. Remove some first.');
+  assert.match(words(find(lb.browseSitesCard(), n => n.props?.['data-key'] === 'browse-sites-error')), /at most 5000 sites/);
+  refuse = false; lb.browseSites.error = '';
+  await lb.browseSitesRemove('sbb.ch', 'workspace', null);
+  await toasts.at(-1)[2]();
+  assert.equal(lb.browseSites.error, '', 'an Undo that worked says nothing more');
+});
+
+test('ORCH-5654: the Allowed sites are read again when the Browser page is opened again', async () => {
+  const reads = [];
+  let list = ['sbb.ch'];
+  global.fetch = async (url, o) => { reads.push(url); return {ok: true, json: async () => url.endsWith('/sites') ? sitesDoc(list) : {on: true, browsers: []}}; };
+  const timers = [], keepTimeout = global.setTimeout, keepQuery = global.document.querySelector;
+  global.setTimeout = fn => { timers.push(fn); return timers.length; };
+  const runTimers = async () => { for (const fn of timers.splice(0)) await fn(); };
+  let onPage = true;
+  global.document.querySelector = sel => onPage && /data-browse-page/.test(sel) ? {} : null;
+  try {
+    reset(null); lb.browseSites.tried = false;
+    lb.browseSitesCard(); await runTimers(); lb.mountLiveBrowse();
+    assert.deepEqual(lb.browseSites.doc.workspace, ['sbb.ch']);
+    const first = reads.filter(u => u.endsWith('/sites')).length;
+    assert.equal(first, 1);
+    lb.browseSitesCard(); lb.mountLiveBrowse(); await runTimers();
+    assert.equal(reads.filter(u => u.endsWith('/sites')).length, first, 'a repaint of the open page reads nothing');
+    onPage = false; lb.mountLiveBrowse(); await runTimers();   // another page is painted
+    list = ['sbb.ch', 'example.com'];                           // the list changes meanwhile (another tab, the CLI)
+    onPage = true;
+    assert.match(words(lb.browseSitesCard()), /sbb\.ch/, 'the list read before shows until the new one is there');
+    await runTimers(); lb.mountLiveBrowse();
+    assert.equal(reads.filter(u => u.endsWith('/sites')).length, first + 1);
+    assert.deepEqual(lb.browseSites.doc.workspace, ['sbb.ch', 'example.com']);
+  } finally { global.setTimeout = keepTimeout; global.document.querySelector = keepQuery; }
 });
 
 test('O-20: Open a browser is the page\'s action, only with an allowed site; a refusal says what to do', async () => {

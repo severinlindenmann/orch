@@ -3,10 +3,15 @@ import SwiftUI
 @main
 struct OrchMobileApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @State private var model = AppModel()
+    @State private var model: AppModel
     @State private var hiddenQuestions = HiddenQuestions()
 
-    init() { Theme.applyBarAppearance() }
+    init() {
+        let model = AppModel()
+        _model = State(initialValue: model)
+        AppDelegate.launched = model
+        Theme.applyBarAppearance()
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -14,7 +19,7 @@ struct OrchMobileApp: App {
                 .environment(model)
                 .environment(hiddenQuestions)
                 .preferredColorScheme(.dark)
-                .task { AppDelegate.model = model; await model.seedIfRequested() }
+                .task { AppDelegate.model = model; await model.seedIfRequested(); await model.sendLeftHeld() }
                 .onOpenURL { url in model.openInvite(url.absoluteString) }
         }
     }

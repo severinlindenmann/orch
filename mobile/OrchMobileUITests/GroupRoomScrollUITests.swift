@@ -19,7 +19,7 @@ final class GroupRoomScrollUITests: XCTestCase {
 
     @MainActor private func launch() -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES",
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES",
                                 "-mockGroups", "YES", "-mockLongGroup", "YES"]
         app.launch()
         XCTAssertTrue(element(app, "chat-search").waitForExistence(timeout: Self.slow))
