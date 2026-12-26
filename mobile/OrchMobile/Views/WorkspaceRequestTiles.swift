@@ -14,6 +14,17 @@ struct WorkspaceRequestCard: Codable, Sendable, Equatable {
     /// The answer card: own words ask for a change. The request card has its own "Answer only" instead.
     var isAnswer: Bool { notes["Send"] != nil }
     static let quiet = "Always start theirs"
+    /// "Change": the edited answer goes out as it stands in the field, after this mark (relayask.py SEND_EDITED).
+    static let edited = "Send this:\n"
+
+    /// The drafted answer in a card's text: what stands after its first line.
+    static func draft(in text: String) -> String {
+        text.range(of: "\n\n").map { String(text[$0.upperBound...]) } ?? ""
+    }
+    /// What own words on a card send: an answer card's words are the changed answer, any other card's stay as typed.
+    static func ownWords(_ words: String, card: WorkspaceRequestCard?) -> String {
+        card?.isAnswer == true ? edited + words : words
+    }
 
     init(title: String, said: String? = nil, more: String? = nil, notes: [String: String]) {
         self.title = title; self.said = said; self.more = more; self.notes = notes

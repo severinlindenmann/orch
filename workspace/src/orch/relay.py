@@ -1914,11 +1914,12 @@ def _question_wire(root: Path, body: dict) -> tuple[str, dict]:
     def hide(v):
         if isinstance(v, str):
             return chat_wire(root, "phones", v)[1]
-        if isinstance(v, dict):
-            return {k: hide(x) for k, x in v.items()}
         return [hide(x) for x in v] if isinstance(v, list) else v
 
     out = {k: v if k in ("card", "card_files") else hide(v) for k, v in body.items()}
+    if isinstance(body.get("request_card"), dict):  # ORCH-6261: their words in it, as in the text
+        rc = body["request_card"]
+        out["request_card"] = {k: v if isinstance(v, dict) else hide(v) for k, v in rc.items()}
     seen: list[str] = []
     for shown in out["options"]:
         n, name = 2, shown
@@ -6736,10 +6737,10 @@ def _request_state(root: Path, tid: str, rec: dict) -> str | None:
 
 
 def _request_failed(root: Path, e: dict) -> None:
-    """ORCH-6261: a message whose request state was known did not get there: the ticket shows that."""
+    """ORCH-6261: a request (or a message that waits for an answer) did not get there: the ticket shows it."""
     from orch import relayask
 
-    if e.get("id") in receipts(root)["request"] or e.get("ticket"):
+    if e.get("id") in receipts(root)["request"] or e.get("watch"):
         relayask.put_state(root, e, "failed")
 
 
@@ -8230,7 +8231,8 @@ def apply_request_answers(root: Path) -> list[str]:
         if what == "answer":  # before the hold goes: the helper never starts without this line
             t, q = cards[mid]
             text = relayask.answer_only_input(root, t, mid, q)
-            runs.pending_add(root, t["id"], str(q["answered_by"]), "message", text, "relay")
+            pid = "p_" + _result_id(t["id"], "answer-only", 0, mid)[2:]  # two passes at once: one line
+            runs.pending_add(root, t["id"], str(q["answered_by"]), "message", text, "relay", pid)
 
     def fn(data):
         for mid, (what, why) in decided.items():

@@ -17,7 +17,7 @@ struct RequestCardView: View {
     private var pending: String? { model.v2Pending[card.id] }
     private var label: String? { V2Words.label(card) }
     private var words: String { card.title + "\n" + card.details }
-    private var request: WorkspaceRequestCard? { WorkspaceRequestCard(card.message.raw["body"]?["request_card"]) }
+    private var request: WorkspaceRequestCard? { card.workspaceRequest }
 
     /// The option this phone chose (on its way, taken, or not sent); nil when it was answered elsewhere or not yet.
     private var chosen: RequestCard.Option? {

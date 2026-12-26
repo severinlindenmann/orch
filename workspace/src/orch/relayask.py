@@ -123,7 +123,9 @@ def draft(root: Path, ref: str, text: str, by: str) -> dict:
         raise Refused('Give the answer: orch relay draft <ticket> "<answer>".')
     if len(body) > ANSWER_MAX:
         raise Refused(f"The answer is at most {ANSWER_MAX} characters. Shorten it.")
-    frm, _ = _target(root, t)
+    frm, mid = _target(root, t)
+    if t["ext"]["relay"].get("answered_message") == mid:
+        raise Refused("Your person's answer to this message is sent already. Nothing more to hand in.")
     relay.scan_outgoing(root, {"text": body})  # a secret is refused before the person is asked
     for old in t.get("questions") or []:
         if old.get("kind") == KIND and old.get("answer") is None and not old.get("taken_back"):
@@ -168,7 +170,7 @@ def apply_sends(root: Path) -> list[str]:
     Decline declines. Words typed instead are what they want changed: the helper writes a new draft."""
     notes: list[str] = []
     for t in tickets.list_all(root, ext="relay"):
-        if t.get("status") in tickets.CLOSED:
+        if not any(q.get("kind") == KIND and q.get("answer") is not None for q in t.get("questions") or []):
             continue
         t = history.shown_ticket(root, t)  # a synced answer nobody gave here is no click
         done = ((t.get("ext") or {}).get("relay") or {}).get("answers_done") or []
@@ -185,22 +187,24 @@ def apply_sends(root: Path) -> list[str]:
 def _apply_one(root: Path, t: dict, q: dict) -> str:
     tid, said = t["id"], str(q["answer"])
     key = t.get("key") or tid
-    if said == SEND or said.startswith(SEND_EDITED):
+    if said == SEND or said.startswith(SEND_EDITED.strip()):
         frm, mid = _target(root, t)
-        body = draft_words(q) if said == SEND else said[len(SEND_EDITED) :].strip()
+        body = draft_words(q) if said == SEND else said[len(SEND_EDITED.strip()) :].strip()
         who = relay._shown_name(root, frm, "the other workspace")
         try:
             with relay.own_send():
                 relay.send_text(
                     root, frm, body, tid, reply_to=mid, mid=_send_id(tid, q["id"]), request_state="answered"
                 )
+        except LockBusy:
+            raise  # nothing left yet: the next pass sends it
         except Refused as e:
             if getattr(e, "status", None) != 409:  # 409: the relay has it already, that is a send
                 why = relay.clean_untrusted(str(e), 200)
                 _handled(root, tid, q["id"])
                 _close(root, tid, None, f"The answer was not sent to {who}: {why}")
                 return f"{key}: not sent"
-        _handled(root, tid, q["id"])  # after the send: its fixed id makes a second try the same message
+        _handled(root, tid, q["id"], mid)  # after the send: its fixed id makes a second try the same message
         _close(root, tid, "done", f"Answered: your answer went to {who}")
         return f"{key}: answer sent"
     if said == DECLINE:
@@ -216,9 +220,11 @@ def _apply_one(root: Path, t: dict, q: dict) -> str:
     return f"{key}: the answer is written again"
 
 
-def _handled(root: Path, tid: str, qid: str) -> None:
+def _handled(root: Path, tid: str, qid: str, answered: str | None = None) -> None:
     def op(tk):
         r = tk.setdefault("ext", {}).setdefault("relay", {})
+        if answered:  # their message this answer went to: a late second draft for it is refused
+            r["answered_message"] = answered
         r["answers_done"] = [*(r.get("answers_done") or []), qid][-20:]
 
     tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
@@ -322,7 +328,7 @@ def send_reason(root: Path, ref: str, reason: str) -> str:
 # ------------------------------------------------------------------ the asking side: one state
 
 STATES = ("waiting", "working", "answered", "done", "declined")  # what may come from them; "failed" is ours
-_RANK = {"waiting": 0, "working": 1, "answered": 2, "done": 2, "declined": 3, "failed": 4}
+_RANK = {"waiting": 0, "working": 1, "answered": 2, "done": 2, "declined": 3, "failed": 0}
 NOT_DELIVERED = "Could not be delivered"
 
 

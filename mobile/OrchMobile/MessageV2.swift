@@ -390,6 +390,8 @@ struct RequestCard: Codable, Equatable, Sendable, Identifiable {
     }
     /// The ticket file that shows an option (`body.previews`, as on the older card).
     func previewId(for option: Option) -> String? { message.raw["body"]?["previews"]?[option.label]?.string }
+    /// Another workspace's request, or the answer to one, drawn as tiles (ORCH-6261).
+    var workspaceRequest: WorkspaceRequestCard? { WorkspaceRequestCard(message.raw["body"]?["request_card"]) }
     /// Counts as a question that needs the person's OK (ORCH-5781): open, and no review round (the Review bar has those)
     /// or offer to make a ticket.
     var needsOK: Bool { !isReview && message.raw["body"]?["proposal"] == nil && isOpen }

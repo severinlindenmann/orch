@@ -8,7 +8,7 @@ import pytest
 from test_relay_client import PEER, connect, msg
 
 from orch import chat_groups, history, relay, relay_view, relayask, runs, tickets
-from orch.errors import Refused
+from orch.errors import LockBusy, Refused
 
 MID = "m_card000000000001"
 
@@ -264,3 +264,48 @@ def test_a_sent_answer_is_not_changed_and_sent_again(proj, run, rel):
     assert code != 0, err
     relay.apply_request_answers(proj)
     assert len(_sent(rel, "answered")) == n == 1
+
+
+def test_send_after_the_ticket_was_closed_still_leaves(proj, run, rel):
+    t, q = _ask_us(proj, run, rel)
+    _pick(proj, t, q, "Answer only")
+    a, _ = _draft(proj, t)
+    tickets.apply_op(proj, t["id"], lambda tk: tk.update(status="done"), by=tickets.SYSTEM)
+    _pick(proj, t, a, "Send")
+    assert len(_sent(rel, "answered")) == 1
+
+
+def test_a_busy_lock_keeps_the_answer_for_the_next_pass(proj, run, rel, monkeypatch):
+    t, q = _ask_us(proj, run, rel)
+    _pick(proj, t, q, "Answer only")
+    a, _ = _draft(proj, t)
+    real = relay.send_text
+
+    def busy(*_, **__):
+        raise LockBusy("busy")
+
+    monkeypatch.setattr(relay, "send_text", busy)
+    _pick(proj, t, a, "Send")
+    assert not _sent(rel, "answered")
+    monkeypatch.setattr(relay, "send_text", real)
+    relay.apply_request_answers(proj)
+    assert len(_sent(rel, "answered")) == 1
+
+
+def test_no_second_draft_for_a_message_that_is_answered(proj, run, rel):
+    t, q = _ask_us(proj, run, rel)
+    _pick(proj, t, q, "Answer only")
+    a, _ = _draft(proj, t)
+    _pick(proj, t, a, "Send")
+    with pytest.raises(Refused, match="sent already"):
+        _draft(proj, t)
+
+
+def test_a_failed_note_is_no_request_that_failed(proj, run, rel):
+    e = {"id": "m_" + "a" * 16, "to": PEER, "ticket": tickets.create(proj, "Ours", "human:me")["id"]}
+    relay._request_failed(proj, e)
+    assert not relay.receipts(proj)["request"]
+    relay._request_failed(proj, {**e, "watch": True})
+    assert relay.receipts(proj)["request"][e["id"]]["state"] == "failed"
+    relayask.put_state(proj, e, "answered")  # it got there after all
+    assert relay.receipts(proj)["request"][e["id"]]["state"] == "answered"

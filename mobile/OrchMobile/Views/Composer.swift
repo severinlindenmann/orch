@@ -11,6 +11,12 @@ struct ReplyPreview: Equatable {
     var request: RequestCard? = nil
     /// The question this text answers, on either card; nil = a plain message or reply.
     var answersId: String? { answering?.id ?? request?.id }
+    /// "Change" on an answer to another workspace opens with the drafted answer in the field (ORCH-6261).
+    var startText: String {
+        if let q = answering, q.message.body.requestCard?.isAnswer == true { return WorkspaceRequestCard.draft(in: q.message.body.text) }
+        if let r = request, r.workspaceRequest?.isAnswer == true { return r.details }
+        return ""
+    }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.messageId == rhs.messageId && lhs.title == rhs.title && lhs.quote == rhs.quote
@@ -144,7 +150,7 @@ struct Composer: View {
             .onChange(of: reply?.answersId) { _, id in
                 if id != nil {
                     if savedDraft == nil { savedDraft = text }
-                    text = ""
+                    text = reply?.startText ?? ""
                     holding = false; holdTask?.cancel(); hintTask?.cancel(); hint = false
                     if recording || starting { discard() }
                     attaching = false; focused = true
@@ -372,7 +378,8 @@ struct Composer: View {
                     endAnsweringClosed(sending: model.pendingAnswers[q.id] != nil || model.queuedAnswers[q.id] != nil); return
                 }
                 let typed = text
-                await model.answer(q, with: String(String.UnicodeScalarView(trimmedText.unicodeScalars.prefix(2000))))
+                await model.answer(q, with: String(String.UnicodeScalarView(
+                    WorkspaceRequestCard.ownWords(trimmedText, card: q.message.body.requestCard).unicodeScalars.prefix(2000))))
                 if model.answers[q.id] == nil && model.queuedAnswers[q.id] == nil {
                     error = "Your answer was not sent. Try again."
                     return
@@ -409,7 +416,8 @@ struct Composer: View {
         let sending = model.v2Chosen[card.id] != nil || model.v2Pending[card.id] != nil
         guard Self.isOpen(card, in: model), !sending else { endAnsweringClosed(sending: sending); return }
         let typed = text
-        await model.answerRequest(card, option: .own(String(String.UnicodeScalarView(words.unicodeScalars.prefix(2000)))))
+        await model.answerRequest(card, option: .own(String(String.UnicodeScalarView(
+            WorkspaceRequestCard.ownWords(words, card: card.workspaceRequest).unicodeScalars.prefix(2000)))))
         guard model.v2Accepted[card.id] != nil else {
             guard Self.isOpen(card, in: model) else { endAnsweringClosed(); return }
             model.setV2Answer(card.id, failed: .some(nil))   // the words are here in the field, not on the card
