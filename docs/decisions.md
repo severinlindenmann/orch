@@ -422,7 +422,7 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-08 (ORCH-3434, phone media accepted on the 8 Dec decision page): **a phone video is a file, not a new
   kind.** It goes out as `kind: file`, `mime: video/mp4` with `duration`, made smaller on the phone (medium quality,
   no location metadata) and kept under the relay's 25 MB phone upload limit, which stays as it is. The phone plays a
-  `video/*` or `.mp4/.mov/.m4v` file and an audio file or `voice` attachment in the chat; older workspaces see a file.
+  `video/*` or `.mp4/.mov/.m4v/.webm` file (webm in WebKit, not converted: ORCH-6271) and an audio file or `voice` attachment in the chat; older workspaces see a file.
 - 2026-12-09 (ORCH-3473, from ORCH-3472, owner's answer of 8 Dec): **people are stored by a stable sign-in id and
   shown by their current name.** A password sign-in acts as `human:pw.p_<id>`, a relay sign-in as
   `human:relay.rp_<id>` (the id comes from the server's session record, never from the request); pages and the
