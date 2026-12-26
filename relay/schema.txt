@@ -490,6 +490,8 @@ subscribers.push_state
 subscribers.push_url
 subscribers.token_hash
 subscribers.workspaces
+talk_limits.a
+talk_limits.b
 ticket_news.at
 ticket_news.done
 ticket_news.line

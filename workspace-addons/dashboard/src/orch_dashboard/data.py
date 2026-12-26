@@ -1943,7 +1943,7 @@ def _place_title(v) -> str | None:
 
 
 def _home_cards(v) -> list:
-    """`home_card` of `orch addon list --json`: [{title, args, size, refresh}], at most 3 (ORCH-4320)."""
+    """`home_card` of `orch addon list --json`: [{title, args, size, refresh, optional}], at most 3 (ORCH-4320)."""
     out = []
     for c in v[:3] if isinstance(v, list) else []:
         if not isinstance(c, dict):
@@ -1961,6 +1961,7 @@ def _home_cards(v) -> list:
                     "args": args,
                     "size": "wide" if c.get("size") == "wide" else "small",
                     "refresh": r if ok_r else 300,
+                    **({"optional": True} if c.get("optional") is True else {}),
                 }
             )
     return out

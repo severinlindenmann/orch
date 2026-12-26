@@ -1,6 +1,7 @@
 import contextlib
 import json
 import os
+import threading
 import time
 from datetime import UTC, datetime
 
@@ -728,6 +729,54 @@ def test_a_text_in_chat_starts_the_helper_once(ws):
     (ws / "pending-t_chat0001").write_text(json.dumps([]))  # only agent input (core lists none): nothing
     (ws / "ended-t_chat0001").write_text("")
     assert Scheduler(ws).tick(T(8, 4)) == []
+
+
+def poke(ws):
+    (ws / ".orch" / "run").mkdir(parents=True, exist_ok=True)
+    (ws / ".orch" / "run" / "chat.poke").touch()
+
+
+def test_a_new_chat_text_starts_the_helper_without_waiting_for_a_pass(ws):
+    """ORCH-6110: core touches the poke file; the quick start takes the text, and no pass takes it again."""
+    (ws / "chat-ticket").write_text("t_chat0001")
+    (ws / "pending-t_chat0001").write_text(json.dumps(["p_dash000001"]))
+    (ws / "ended-t_chat0001").write_text("")
+    s = Scheduler(ws)
+    assert s.quick_chat() is False and runs_started(ws) == []  # nothing poked
+    poke(ws)
+    assert s.quick_chat() is True
+    assert len(runs_started(ws)) == 1
+    assert s.quick_chat() is False  # the poke is used up
+    assert Scheduler(ws).tick(T(8)) == [] and len(runs_started(ws)) == 1
+
+
+def test_the_running_loop_starts_a_poked_chat(ws):
+    (ws / "chat-ticket").write_text("t_chat0001")
+    (ws / "pending-t_chat0001").write_text(json.dumps(["p_dash000001"]))
+    (ws / "ended-t_chat0001").write_text("")
+    poke(ws)
+    stop = threading.Event()
+    thread = threading.Thread(target=Scheduler(ws).watch_chat, args=(stop,))
+    thread.start()
+    try:
+        end = time.monotonic() + 30
+        while not runs_started(ws) and time.monotonic() < end:
+            time.sleep(0.05)
+    finally:
+        stop.set()
+        thread.join(30)
+    assert len(runs_started(ws)) == 1
+
+
+def test_a_poke_starts_nothing_in_a_paused_chat_or_next_to_a_running_helper(ws):
+    (ws / "chat-ticket").write_text("t_chat0002")
+    (ws / "pending-t_chat0002").write_text(json.dumps(["p_dash000001"]))
+    poke(ws)
+    assert Scheduler(ws).quick_chat() is False  # a run holds it: it reads the text itself
+    (ws / "ended-t_chat0002").write_text("")
+    (ws / "chat-paused").write_text("")
+    poke(ws)
+    assert Scheduler(ws).quick_chat() is False and runs_started(ws) == []
 
 
 def test_a_paused_chat_starts_no_helper(ws):

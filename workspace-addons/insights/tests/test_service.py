@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import socket
+import subprocess
 import sys
 import time
 import urllib.request
@@ -242,3 +243,14 @@ def test_stop_works_on_a_full_disk(tmp_path, monkeypatch):
     monkeypatch.setattr(service, "_one_at_a_time", full)
     monkeypatch.setattr(service, "_stop", lambda root: "stopped")
     assert service.stop(tmp_path) == "stopped"
+
+
+def test_stop_of_a_crashed_page_says_it_was_not_running(spaced, kills, capsys):
+    """ORCH-5249: the recorded process is gone (crash, restart of the computer); stop said 'not verified'."""
+    p = subprocess.Popen([sys.executable, "-c", "pass"])
+    p.wait()
+    rec = {"pid": p.pid, "port": _free_port(), "nonce": "a" * 32, "started": "gone"}
+    service.runfiles.write_json(service._dir(spaced) / "server.json", rec)
+    assert cli.main(["--dir", str(spaced), "stop"]) == 0
+    assert capsys.readouterr().out.strip() == "Insights: not running."
+    assert kills == [] and not (_rundir(spaced) / "server.json").exists()

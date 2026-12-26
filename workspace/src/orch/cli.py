@@ -125,6 +125,11 @@ def _config_writes(args) -> bool:
     return args.sub in ("set", "agent") or (args.sub == "ask-when" and args.action != "show")
 
 
+def _makes_space(args) -> bool:
+    """`orch space new`: a space made before `orch init` left half a workspace too (ORCH-4984)."""
+    return args.cmd == "space" and getattr(args, "space_cmd", None) == "new"
+
+
 def _find_root() -> Path:
     """The workspace root, always resolved (parent and child must agree on the string): ORCH_ROOT when set,
     else the nearest folder upwards with .orch/, else the current folder."""
@@ -1911,8 +1916,8 @@ def run(args: argparse.Namespace) -> None:
             data = {"ok": True, "refreshed": done, **({"notes": notes} if args.json and notes else {})}
             _out(args, data, "Refreshed: " + ", ".join(done or ["nothing"]))
     elif _module_runs(cmd):  # ORCH-2929: only the module that runs this command is imported
-        if _config_writes(args) and _needs_setup(root):
-            raise Refused(nextstep.NOT_SET_UP)  # before .orch/config.toml is written (ORCH-5341)
+        if (_config_writes(args) or _makes_space(args)) and _needs_setup(root):
+            raise Refused(nextstep.NOT_SET_UP)  # before .orch/ is written (ORCH-5341)
         _module(_OWNER[cmd]).dispatch(args, root)
     elif cmd == "job":
         from orch import cli_job
@@ -2412,27 +2417,24 @@ def run(args: argparse.Namespace) -> None:
             getattr(args, "workspace", None),
             getattr(args, "also", False),
         )
-        _out(
-            args,
-            t,
-            (
-                _wait_said(root, t, args)
-                if args.clear or len(tickets.waits_of(t)) > 1
-                else f"{t.get('key') or t['id']} is waiting"
-                + (
-                    f" until {net.when(t['waiting_on']['until'])} (local time)"
-                    if args.until
-                    else f" {tickets.wait_words(t['waiting_on'], root)}"
-                )
-                + (f". {t['watch_note']}" if t.get("watch_note") else "")
-                + (
-                    f". Note: this replaced the wait {t['replaced_wait']}; to keep it too, add --also"
-                    if t.get("replaced_wait")
-                    else ""
-                )
+        said = (
+            _wait_said(root, t, args)
+            if args.clear or len(tickets.waits_of(t)) > 1
+            else f"{t.get('key') or t['id']} is waiting"
+            + (
+                f" until {net.when(t['waiting_on']['until'])} (local time)"
+                if args.until
+                else f" {tickets.wait_words(t['waiting_on'], root)}"
             )
-            + _wait_start(root, t, args),
+            + (f". {t['watch_note']}" if t.get("watch_note") else "")
+            + (
+                f". Note: this replaced the wait {t['replaced_wait']}; to keep it too, add --also"
+                if t.get("replaced_wait")
+                else ""
+            )
         )
+        later = _wait_start(root, t, args)
+        _out(args, t, said.rstrip(".") + later if later else said)  # `later` starts with its own full stop
     elif cmd == "check" and sub == "add":
         t, c = tickets.check_add(root, args.id, args.text, by(), args.covers)
         c = history.shown_item(root, t, "checklist", c)

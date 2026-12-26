@@ -151,7 +151,7 @@ def test_an_unknown_old_name_is_refused_plainly(proj, run, uv_calls, tmp_path, m
     monkeypatch.setenv("ORCH_REPO", str(tmp_path / "repo"))
     assert addons.active(proj) == {}
     code, _, err = run("addon", "add", "scheduler", "--yes")
-    assert code == 2 and "no built-in add-on 'scheduler'" in err and "Traceback" not in err, err
+    assert code == 2 and "There is no add-on 'scheduler'" in err and "Traceback" not in err, err
 
 
 def test_install_script_puts_addons_back():

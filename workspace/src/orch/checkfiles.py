@@ -169,7 +169,8 @@ def show(root: Path, name: str) -> dict:
 
 
 def skipped(root: Path) -> list[str]:
-    """Check files that are ignored because their name is not small letters, digits and dashes."""
+    """Check files that are ignored because their name is not small letters, digits and dashes. orch's own
+    template is no such file: every workspace has it."""
     try:
         files = sorted(folder(root).glob("*.json"))
     except OSError:

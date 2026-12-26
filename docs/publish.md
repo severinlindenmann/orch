@@ -261,6 +261,8 @@ On its host name the app gets every path (nothing of publish itself answers ther
   `orch_app` cookie (HttpOnly, SameSite=Lax, Secure on https) and the browser moves to the clean address; a new view
   link logs everyone out. orch cookies never reach the app; `Authorization` passes as before (Bearer only, no orch keys);
 - `/a/<name>/...` on the shared address answers `307` to `https://<host>/...` (path and query kept, not cached).
+- The server's own notice pages there (private, paused, expired, offline) take their style from
+  `<public address>/_/style.css`; that path on the app's host belongs to the app.
 
 Outside the server: a DNS record for the name pointing at the publish server, and a Caddy site that proxies it to the
 same port as the main site (Caddy sets up https itself and keeps the `Host` header), see `deploy/publish.caddy`.

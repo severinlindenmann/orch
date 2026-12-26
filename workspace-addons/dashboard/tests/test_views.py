@@ -479,6 +479,8 @@ def test_page_has_no_inline_code_and_loads_the_kit():
 
 def test_page_code_names_no_addon_and_has_no_blinking_needs():
     js = (webjs.all_js() + (WEBDIR / "style.css").read_text()).replace(".focus(", ".(").replace(":focus", ":")
+    # ORCH-5935: the browser's own event for "this window was picked again", not the add-on
+    js = js.replace("window.addEventListener?.('focus',", "window.addEventListener?.('',")
     # the one named exception: shared-link controls are for the built-in publish add-on only (security review)
     js = re.sub(r"const isPublish = .*\n", "", js)
     # W-043 (owner, 28 Nov): the core's brake (`orch pause`, AGENTS R8.6 "stops all automation") is shown in those plain
@@ -1046,3 +1048,17 @@ def test_an_unknown_look_is_the_default_and_bad_data_leaves_the_blocks():
 def test_at_most_four_own_pieces():
     own = [{"type": "own", "file": f"p{i}.html"} for i in range(5)]
     assert check_view({**example(), "blocks": own[:4]}) and check_view({**example(), "blocks": own}) is None
+
+
+def test_a_workspace_card_with_an_always_passes_the_view_check():  # ORCH-4462
+    from orch_dashboard import views
+
+    right = {"tasks": "always", "work": "ask"}
+    card = {"id": "ws_abcdefghij", "name": "Finance", "online": True, "tags": [], "messages": "both"}
+    card |= {"you": right, "they": right, "always": {"tasks": ["g_0123456789abcdef"]}}
+    view = {"schema": "orch.addon-view/1", "generated_at": "2026-12-25T10:00:00Z"}
+    ok = views.check_view(view | {"blocks": [{"type": "workspaces", "items": [card]}]})
+    assert ok and ok["blocks"][0]["items"][0]["always"] == {"tasks": ["g_0123456789abcdef"]}
+    for bad in ({"tasks": ["--all"]}, {"other": []}, ["g_0123456789abcdef"]):
+        out = views.check_view(view | {"blocks": [{"type": "workspaces", "items": [card | {"always": bad}]}]})
+        assert not (out or {}).get("blocks"), bad

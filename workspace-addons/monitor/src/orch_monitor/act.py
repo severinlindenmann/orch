@@ -505,6 +505,7 @@ def handle(root: Path, rule: dict, target: dict, event: str | None, ep: dict, st
             "target": target["key"],
             "label": target["label"],
             "do": do,
+            "metric": rule["when"]["metric"],
             "value": value,
             "text": f"{target['label']}: {value_text(rule['when']['metric'], value)}",
             "since": alerts.get(key, {}).get("since", now),

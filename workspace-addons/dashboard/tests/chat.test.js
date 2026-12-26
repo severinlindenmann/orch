@@ -32,6 +32,14 @@ test('proposal offers a person Make ticket, then the same ticket card as every o
   c.snapshot = true;
   assert.equal(c.chatRefs([{kind:'proposal',title:'Fish'}], 'x')[0].attrs.disabled, true);
 });
+// ORCH-5393: docs/wording.md says Link, never Reference: a link card without a title says Link.
+test('a link card without a title says Link', () => {
+  const c = context(); c.URL = URL;
+  const card = c.chatRefs([{kind:'reference', url:'https://example.org/a'}], 'x')[0];
+  assert.equal(card.tag, 'a');
+  assert.match(card.textContent, /^Link/);
+  assert.doesNotMatch(card.textContent, /Reference/);
+});
 // ORCH-1812: Make ticket only makes a Backlog ticket; its card has the one Start (pages/start.js) until a helper ran.
 test('a made ticket card offers Start helper until a helper ran', () => {
   const c = context(), real = require('../src/orch_dashboard/web/helpers.js');

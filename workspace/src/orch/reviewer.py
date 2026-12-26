@@ -1144,8 +1144,8 @@ def routine(root: Path, ticket: dict, q: dict, now: float | None = None) -> tupl
         return False, "a Chat question"
     if q.get("answer") is not None or q.get("taken_back") is not None:
         return False, "already settled"
-    if q.get("owner_only"):  # ORCH-425: the owner undid the Reviewer's answer
-        return False, "you took it back from the Reviewer"
+    if q.get("owner_only"):  # ORCH-425: the owner undid the Reviewer's answer; ORCH-5363: asked so
+        return False, "only you answer it"
     if ownerpick.is_draft_card(q):  # ORCH-582
         return False, "a draft for you to pick"
     if q.get("card") is not None or q.get("action") is not None:

@@ -28,6 +28,7 @@ from pathlib import Path
 
 from orch import relay, tickets
 from orch.errors import Refused
+from orch.text import clean_untrusted
 
 ACTIONS = ("open_chat", "make_ticket", "start_ticket", "update_orch", "watch_ticket")
 ACTION_WORDS = {
@@ -36,6 +37,17 @@ ACTION_WORDS = {
     "start_ticket": "start tickets",
     "update_orch": "have orch updated",
     "watch_ticket": "watch tickets",
+}
+# what a person may type for an action besides its id and its words (`orch relay always add`)
+ACTION_ALIASES = {
+    "chat": "open_chat",
+    "task": "make_ticket",
+    "tasks": "make_ticket",
+    "request": "make_ticket",
+    "requests": "make_ticket",
+    "start": "start_ticket",
+    "work": "start_ticket",
+    "watch": "watch_ticket",
 }
 # update_orch (ORCH-3016, orch.updaterequest): an update request of that workspace runs without asking; this
 # workspace's own rule, never told to the phones (message-v2.schema.json knows the command actions only)
@@ -46,6 +58,11 @@ V1_ACTION = {"delegate": "make_ticket", "start": "start_ticket"}
 SENDER = re.compile(r"(ws_[a-z0-9]{10}|ph_[a-z0-9]{10}|webhook:wh_[a-z0-9]{10})")
 CHAT = re.compile(r"c_[a-z0-9]{16}")
 TICKET = re.compile(r"t_[a-z0-9]{4,16}")
+
+
+def plain(value, limit: int) -> str:
+    """A name from the relay, or typed text, as one cleaned line for a sentence."""
+    return " ".join(clean_untrusted(str(value or ""), limit).split())
 
 
 def _me(root: Path) -> str:
@@ -107,7 +124,10 @@ def _person(by: str | None) -> str:
 
     who = tickets.current_actor(by)
     if not str(who).startswith("human:") or msgtrust.current_origin() != "person":
-        raise Refused("Only a person gives or takes back an Always, at this computer.")
+        raise Refused(
+            "Only a person gives or takes back an Always: at a terminal on this computer, or on the "
+            "dashboard's Relay page."
+        )
     return who
 
 
@@ -122,14 +142,54 @@ def _scope(scope: str) -> dict:
     raise Refused("Scope is workspace, chat:c_… or ticket:t_….")
 
 
+def action_id(typed: str) -> str:
+    """The action id for what a person typed: the id, its words ("open new requests") or a short word."""
+    t = " ".join(str(typed).split()).casefold()
+    words = {w: a for a, w in ACTION_WORDS.items()}
+    act = t if t in ACTIONS else words.get(t) or ACTION_ALIASES.get(t)
+    if act:
+        return act
+    known = "; ".join(f"{a} ({ACTION_WORDS[a]})" for a in ACTIONS)
+    raise Refused(f"There is no action '{plain(typed, 40)}'. Type one of: {known}.")
+
+
+def sender_id(root: Path, typed: str) -> str:
+    """The sender's id for what a person typed: the id, or the name of one workspace or phone in the list."""
+    if SENDER.fullmatch(typed):
+        return typed
+    d = relay._read_dir(root)
+    rows = [
+        w
+        for kind in ("workspaces", "phones")
+        for w in (d.get(kind) if isinstance(d.get(kind), list) else [])
+        if isinstance(w, dict) and SENDER.fullmatch(str(w.get("id") or ""))
+    ]
+    wanted = typed.strip().casefold()
+    hits = [w for w in rows if str(w.get("name") or "").strip().casefold() == wanted]
+    # unlike `orch relay send`, a workspace never wins over a phone of the same name: an Always is a standing
+    # right, and a workspace can be named like the person's phone
+    if len(hits) == 1:
+        return hits[0]["id"]
+    if hits:
+        ids = ", ".join(w["id"] for w in hits)
+        raise Refused(f"More than one is called {plain(typed, 40)}. Type the id instead: {ids}.")
+    known = ", ".join(f'"{plain(w.get("name"), 40)}" ({w["id"]})' for w in rows[:20])
+    raise Refused(
+        f"No workspace or phone is called {plain(typed, 40)}. "
+        + (
+            f"Type a name or id from this list: {known}."
+            if known
+            else "The list is empty: orch relay refresh."
+        )
+        + " A webhook is typed as webhook:wh_…."
+    )
+
+
 def give(root: Path, sender: str, action: str, scope: str = "workspace", by: str | None = None) -> dict:
-    """Store one Always (a person's choice). The same live grant again changes nothing and returns it."""
+    """Store one Always (a person's choice). `sender` and `action` may be names (sender_id, action_id). The
+    same live grant again changes nothing and returns it."""
     who = _person(by)
-    if not SENDER.fullmatch(sender):
-        raise Refused("The sender is a workspace (ws_…), a phone (ph_…) or a webhook (webhook:wh_…).")
-    if action not in ACTIONS:
-        raise Refused(f"The action is one of {', '.join(ACTIONS)}.")
-    return record(root, sender, action, _scope(scope), who)
+    return record(root, sender_id(root, sender), action_id(action), _scope(scope), who)
 
 
 def record(root: Path, sender: str, action: str, sc: dict, who: str) -> dict:
