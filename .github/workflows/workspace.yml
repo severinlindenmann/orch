@@ -10,6 +10,10 @@ on:
         description: "also run Windows (push to develop, PRs that change file, process or path code, nightly, manual)"
         type: boolean
         default: false
+      windows_pick:
+        description: "the Windows tests of a merge queue group, as JSON {parts, tests} from scripts/ci_windows_group.py; empty = the whole suite (ORCH-6235)"
+        type: string
+        default: ""
       mac_runs_on:
         description: "where the macOS parts run, as JSON: \"macos-latest\" or this Mac's runner labels (ci.yml job route, ORCH-1125)"
         type: string
@@ -45,6 +49,7 @@ jobs:
         env:
           FULL: ${{ inputs.full }}
           WINDOWS: ${{ inputs.windows }}
+          WINDOWS_PICK: ${{ inputs.windows_pick }}
           MAC_RUNS_ON: ${{ inputs.mac_runs_on }}
           LINUX: ${{ inputs.linux }}
         run: |
@@ -64,7 +69,8 @@ jobs:
           if os.environ["FULL"] == "true":
               parts["macos-latest"] = 1 if own_mac else 5
           if os.environ["WINDOWS"] == "true":
-              parts["windows-latest"] = 16
+              pick = os.environ.get("WINDOWS_PICK")  # a queue group: fewer tests, so fewer parts (ORCH-6235)
+              parts["windows-latest"] = json.loads(pick)["parts"] if pick else 16
           LIMIT = {"windows-latest": 20}  # minutes per part; 15 elsewhere (the Time used step reads it too)
           if own_mac:
               LIMIT["macos-latest"] = 45  # the one macOS part on this Mac's own runner
@@ -137,8 +143,24 @@ jobs:
       # then kills the whole worker, and the 100 s bring-back tests crossed it on a loaded runner (ORCH-32).
       # Split by measured time (tests/ci_times_windows.json); --times-out keeps this part's seconds as an artifact
       # so the file can be refreshed: python tests/ci_parts.py merge tests/ci_times_windows.json <files...>
+      # A queue group runs only the picked files (ORCH-6235): their names go to pytest in a file, one per line.
+      - name: Picked tests (Windows)
+        id: picked
+        if: runner.os == 'Windows' && inputs.windows_pick != ''
+        shell: python
+        env:
+          WINDOWS_PICK: ${{ inputs.windows_pick }}
+        run: |
+          import json, os
+          path = os.path.join(os.environ["RUNNER_TEMP"], "picked-tests.txt")
+          tests = json.loads(os.environ["WINDOWS_PICK"])["tests"]
+          with open(path, "w", encoding="utf-8", newline="\n") as f:
+              f.write("\n".join(tests) + "\n")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              f.write(f"arg='@{path}'\n")
+          print("\n".join(tests))
       - id: tests-windows
-        run: uv run pytest -q -n auto --part ${{ matrix.part }}/${{ matrix.parts }} --part-times tests/ci_times_windows.json --times-out "${{ runner.temp }}/ci-times.json" --budget 180 --timeout-method thread
+        run: uv run pytest ${{ steps.picked.outputs.arg }} -q -n auto --part ${{ matrix.part }}/${{ matrix.parts }} --part-times tests/ci_times_windows.json --times-out "${{ runner.temp }}/ci-times.json" --budget 180 --timeout-method thread
         if: runner.os == 'Windows'
         continue-on-error: ${{ matrix.known_red }}
       - name: Installed wheel smoke (orch init, junction on Windows)

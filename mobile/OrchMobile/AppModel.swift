@@ -464,8 +464,9 @@ final class AppModel {
         // while the kept lists are still being read, writing would replace them with empty ones
         guard restoring == nil, let phone = credentials?.phoneId, contentRevision != snapshotRevision else { return }
         snapshotRevision = contentRevision
-        let kept = LocalSnapshot.kept(messages, wholeTo: messagesWholeTo)
-        let cut = messages.count > kept.count
+        let listed = ticketOnly.isEmpty ? messages : messages.filter { !ticketOnly.contains($0.id) }
+        let kept = LocalSnapshot.kept(listed, wholeTo: messagesWholeTo)
+        let cut = listed.count > kept.count
         LocalSnapshotStore.save(LocalSnapshot(phoneId: phone, savedAt: lastUpdated ?? Date(), workspaces: workspaces.map(current), questions: questions,
             questionLog: questionLog, messages: kept, updates: updates, answers: answers,
             messagesNext: cut ? nil : messagesNext, feed: feedCursor.map { KeptFeed(cursor: $0, fold: v2) },
@@ -1018,13 +1019,16 @@ final class AppModel {
         catch RelayError.unauthorized { handle(RelayError.unauthorized); return }
         catch { return }
         await warmVerdicts(messages: page.items)
-        let known = Set(messages.map(\.id))
+        let known = Set(messages.map(\.id)).subtracting(ticketOnly)
         merge(page.items)
         let hadHole = await closeGap(after: page, known: known)
         // the relay answers again: the earlier-messages row may try again, at most once a minute
         if olderFailed, Date().timeIntervalSince(olderFailedAt ?? .distantPast) >= olderRetryAfter { olderFailed = false }
+        if ticketPages.values.contains(where: { $0.mayRetry(after: olderRetryAfter) }) {
+            ticketPages = ticketPages.mapValues { var p = $0; if p.mayRetry(after: olderRetryAfter) { p.failedAt = nil }; return p }
+        }
         // (a list read to its beginning stays read: the first page's cursor would walk it all again)
-        if !hadHole, (messagesNext == nil && !readToTheStart) || page.next == nil || messages.count <= page.items.count { messagesNext = page.next }
+        if !hadHole, (messagesNext == nil && !readToTheStart) || page.next == nil || messages.count - ticketOnly.count <= page.items.count { messagesNext = page.next }
         // A message we sent can be beyond the first page (lots of other traffic): page on until it is listed, at most 5 more pages.
         var cursor = page.next, extra = 0
         while extra < 5, let c = cursor, !unlistedSentClientIds().isEmpty {
@@ -1049,6 +1053,7 @@ final class AppModel {
     private func closeGap(after page: ListResponse<PhoneMessage>, known: Set<String>) async -> Bool {
         guard !known.isEmpty, page.next != nil, let end = page.items.last, !page.items.contains(where: { known.contains($0.id) }) else { return false }
         messagesWholeTo = end.message.createdAt; messagesNext = page.next; readToTheStart = false
+        ticketPages = [:]   // a ticket read to its beginning may have new texts in the hole
         for _ in 0..<Self.gapPages where messagesWholeTo != nil {
             guard messagesNext != nil, !loadingOlder else { return true }
             await loadOlderMessages()
@@ -1219,17 +1224,19 @@ final class AppModel {
     func testCheckQuestions(_ items: [Question]) -> [Question] { checkedQuestions(items) }
     #endif
 
-    private func merge(_ items: [PhoneMessage]) {
+    private func merge(_ items: [PhoneMessage], ofTicket: Bool = false) {
         let sp = PerfSignpost.begin("AppModel.merge"); defer { PerfSignpost.end(sp) }
         // The page's last second may go on in the next page: there a place already known stays.
         var places: [String: Int] = [:], moved = false
         for m in items.reversed() {
             let at = m.message.createdAt, n = places[at, default: 0]
             places[at] = n + 1
-            if let old = placeInSecond[m.id], old == n || at == items.last?.message.createdAt { continue }
+            // one ticket's page holds only some of a second's texts: a place already known stays
+            if let old = placeInSecond[m.id], ofTicket || old == n || at == items.last?.message.createdAt { continue }
             if placeInSecond.updateValue(n, forKey: m.id) != nil { moved = true }
         }
         let items = checked(items)
+        for m in items { if !ofTicket { ticketOnly.remove(m.id) } else if arrival[m.id] == nil { ticketOnly.insert(m.id) } }
         for m in items.reversed() where arrival[m.id] == nil {
             arrival[m.id] = arrivalCounter
             arrivalCounter += 1
@@ -1295,7 +1302,7 @@ final class AppModel {
         do {
             let page = try await client.messages(after: cursor, limit: pageSize)
             await warmVerdicts(messages: page.items)
-            let met = messagesWholeTo != nil && (page.next == nil || page.items.contains { arrival[$0.id] != nil })
+            let met = messagesWholeTo != nil && (page.next == nil || page.items.contains { arrival[$0.id] != nil && !ticketOnly.contains($0.id) })
             merge(page.items); messagesNext = page.next
             readToTheStart = page.next == nil
             if met { messagesWholeTo = nil } else if messagesWholeTo != nil, let end = page.items.last { messagesWholeTo = end.message.createdAt }
@@ -1305,6 +1312,70 @@ final class AppModel {
         }
     }
     var hasOlderMessages: Bool { messagesNext != nil }
+
+    // MARK: one ticket's own older messages (ORCH-6290)
+
+    /// How far one ticket's chat was read by its own pages, apart from the list of all messages.
+    struct TicketPage: Equatable {
+        var next: String? = nil
+        var end = false
+        var loading = false
+        var failedAt: Date? = nil
+        func mayRetry(after: TimeInterval) -> Bool { failedAt.map { Date().timeIntervalSince($0) >= after } ?? false }
+    }
+    private(set) var ticketPages: [String: TicketPage] = [:]
+    /// The relay ignored the ticket filter (an older one): ticket chats page through all messages, as before.
+    private var relayLacksTicketPages = false
+    /// Messages only a ticket's page brought: older than the list of all messages reaches. They say nothing about how
+    /// far that list is whole, and are not kept for the next start.
+    private var ticketOnly: Set<String> = []
+    /// The ticket whose own pages this chat reads; nil = the chat goes by the list of all messages.
+    private func pagedTicket(_ id: ConversationID) -> (key: String, workspace: String, ticket: String)? {
+        guard !relayLacksTicketPages, case .topic(let w, let t) = id else { return nil }
+        return ("\(w)|\(t)", w, t)
+    }
+    func hasOlderMessages(in id: ConversationID) -> Bool {
+        guard let t = pagedTicket(id) else { return hasOlderMessages }
+        // the list of all messages read to its beginning holds this ticket's too
+        return hasOlderMessages && ticketPages[t.key]?.end != true
+    }
+    func olderFailed(in id: ConversationID) -> Bool {
+        guard let t = pagedTicket(id) else { return olderFailed }
+        return ticketPages[t.key]?.failedAt != nil
+    }
+    func loadingOlder(in id: ConversationID) -> Bool {
+        guard let t = pagedTicket(id) else { return loadingOlder }
+        return ticketPages[t.key]?.loading == true
+    }
+    /// Changes with every page read, so the row that is still on screen asks for the next one.
+    func olderCursor(in id: ConversationID) -> String? {
+        guard let t = pagedTicket(id) else { return messagesNext }
+        return ticketPages[t.key]?.next
+    }
+    func loadOlderMessages(in id: ConversationID) async {
+        guard let t = pagedTicket(id) else { return await loadOlderMessages() }
+        guard hasOlderMessages(in: id), !loadingOlder(in: id) else { return }
+        var state = ticketPages[t.key] ?? TicketPage()
+        state.loading = true; state.failedAt = nil
+        ticketPages[t.key] = state
+        do {
+            let page = try await client.ticketMessages(workspace: t.workspace, ticket: t.ticket, after: state.next, limit: pageSize)
+            await warmVerdicts(messages: page.items)
+            // signed out or a hole found meanwhile: this page belongs to nothing any more
+            guard ticketPages[t.key]?.loading == true else { return }
+            if page.ticket == nil {
+                relayLacksTicketPages = true; ticketPages = [:]
+                return await loadOlderMessages()
+            }
+            merge(page.items, ofTicket: true)
+            ticketPages[t.key] = TicketPage(next: page.next, end: page.next == nil)
+            scheduleSnapshot()
+        } catch RelayError.unauthorized { handle(RelayError.unauthorized) } catch {
+            guard ticketPages[t.key] != nil else { return }
+            ticketPages[t.key]?.loading = false
+            if !Task.isCancelled && !(error is CancellationError) { ticketPages[t.key]?.failedAt = Date() }
+        }
+    }
 
     /// Discard (ORCH-3336): close a question that no longer matters, with the same undo as an answer.
     func chooseDiscard(_ q: Question) {
@@ -2062,7 +2133,7 @@ final class AppModel {
         for t in undoTimers.values { t.cancel() }
         undoTimers = [:]; pendingAnswers = [:]; pendingAnswerAt = [:]; chosenAnswers = [:]; moves = [:]; moveTimers.values.forEach { $0.cancel() }; moveTimers = [:]; sendingAnswers = []; reconcileTask?.cancel(); reconcileTask = nil; summaryMemo = [:]
         outbox.wipe(); drafts.wipe(); contacts = [:]; contactsUnsaved = false; NotificationCenter.default.post(name: .orchTextMemoEmpty, object: nil)
-        speech.reset(); settings = PhoneSettings(); messagesNext = nil; messagesWholeTo = nil; readToTheStart = false; olderFailed = false
+        speech.reset(); settings = PhoneSettings(); messagesNext = nil; messagesWholeTo = nil; readToTheStart = false; olderFailed = false; ticketPages = [:]; ticketOnly = []; relayLacksTicketPages = false
         SharedDropStore.shared()?.removeAll(); ShareUploadPass.save(nil)   // shared drops of this pairing never go up under the next one (ORCH-4003)
         liveFlushTask?.cancel(); liveFlushTask = nil; livePending = []; feedPulling = false
         v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; feedReread = false; v2CapsTold = false; v2Pending = [:]; v2Accepted = [:]; v2Failed = [:]; v2ChosenTimers.values.forEach { $0.cancel() }; v2ChosenTimers = [:]; v2Chosen = [:]; v2OwnWords = [:]; v2ClientIds = [:]; v2Choices = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
