@@ -2103,6 +2103,8 @@ def _rest_of(z, info, start: int) -> bytes:
             f.MIN_READ_SIZE = 1
             while len(rest) < 65536 and (one := f.read(1)):
                 rest += one
+    except MemoryError:  # could not look inside: never a pass
+        raise
     except Exception:  # noqa: BLE001 - locked, or the break itself
         pass
     return bytes(rest)
@@ -2146,7 +2148,7 @@ def _unpacked(data: bytes, budget: list[int], depth: int = 0):
                                 inside += piece
                                 if len(inside) > budget[0]:
                                     raise OverflowError("container too large")
-                    except OverflowError:
+                    except (OverflowError, MemoryError):
                         raise
                     except Exception:  # noqa: BLE001 - one locked or broken file never hides the ones after it
                         inside += _rest_of(z, info, len(inside))  # up to the place it breaks at
