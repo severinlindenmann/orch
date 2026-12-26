@@ -2207,9 +2207,9 @@ def _wrap(
                 key,
             )
         )
-        if flags.get("hung"):  # no sign of life: stop it and start fresh once (its session was never saved)
+        if flags.get("hung"):  # hung: stop it and start fresh once (its session was never saved)
             with contextlib.suppress(Exception):
-                said = f"The helper showed no sign of life for {round(watch)} seconds. orch stopped it and "
+                said = f"The helper showed nothing for {round(watch)} seconds. orch stopped it and "
                 tickets.log(root, tid, said + "started it again fresh.", "orch")
             p = runs.plan(
                 root, tid, fresh=True, mode=mode, allow=allow, agent=name, items=turn_items,
