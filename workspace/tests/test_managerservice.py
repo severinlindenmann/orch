@@ -13,6 +13,12 @@ from orch.errors import Refused
 HOUR = 3600
 
 
+@pytest.fixture(autouse=True)
+def sample_only(monkeypatch):
+    """These tests are about the service itself, with its first task as the sample."""
+    monkeypatch.delitem(managerservice.TASKS, "low")
+
+
 @pytest.fixture
 def began(proj, monkeypatch):
     """The background starts, recorded instead of made."""

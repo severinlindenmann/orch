@@ -107,6 +107,7 @@ def test_spending_above_the_limit_always_asks(proj, task, starts):
 def test_never_more_than_the_workspace_allows_helpers(proj, task, starts):
     managerrights.set_level(proj, task, "alone", ME)
     managerrights.set_always(proj, "money", False, ME)
+    config.set_key(proj, "manager", "limit_usd", 5)
     t = tickets.create(proj, "Price list", ME, ready=True)
     assert not config.dispatcher_on(proj)  # nothing starts by itself here
     assert _do(proj, task, _wish(t, "start"))[0]["how"] == "asked" and starts == []

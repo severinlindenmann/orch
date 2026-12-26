@@ -293,8 +293,32 @@ OTHER = Action("other", "Do something else", MAKE, "Leave it", _make_no, _make_d
 
 
 def over_limit(root: Path) -> bool:
-    """No limit is set and nothing is counted yet, so any spending is above the limit: it asks."""
-    return True
+    """Work that costs money does not fit under the day's limit (managercost); with no limit nothing fits."""
+    from orch import managercost
+
+    return managercost.no_room_for_helper(root)
+
+
+def _no_money(root: Path) -> bool:
+    from orch import managercost
+
+    return managercost.today(root)["state"] in ("off", "full")
+
+
+def _above(root: Path) -> bool:
+    from orch import managercost
+
+    return managercost.above_limit(root)
+
+
+def _follow(root: Path, act: Action, t: dict | None, task: str, how: str) -> None:
+    """What the ticket's helper costs from now on is the Manager's. Before it starts, so nothing is missed; if
+    it cannot be counted, it is not done."""
+    from orch import managercost
+
+    if t is not None and act.spends(root):
+        alone = None if act.id == "remind" else True  # a reminder of its own is nobody's yes to the helper
+        managercost.follow(root, t["id"], task, alone=False if how == "yes" else alone)
 
 
 # ---- deciding ---------------------------------------------------------------------------------------------
@@ -403,6 +427,9 @@ def _holds(root: Path, act: Action, t: dict | None, wish: dict) -> list[str]:
     if act.spends(root) and over_limit(root):
         hit.add("money")
     on = always(root)
+    # no limit set, it is reached, or this would not fit under it: that holds, whatever the list says
+    if "money" in hit and (_no_money(root) or (act.spends(root) and _above(root))):
+        on = {*on, "money"}
     return [k for k in ALWAYS if k in hit and k in on]
 
 
@@ -478,6 +505,7 @@ def _row(task: str, act: Action, t: dict | None, wish: dict, held: list[str]) ->
 def _act(root: Path, act: Action, t: dict | None, wish: dict, row: dict, how: str, seen: str) -> None:
     try:
         wish["seen"] = seen
+        _follow(root, act, t, row["task"], how)
         row["text"], row["how"] = act.do(root, t, wish), how
         if "made" in wish:
             made = tickets.load(root, wish["made"])
@@ -487,6 +515,10 @@ def _act(root: Path, act: Action, t: dict | None, wish: dict, row: dict, how: st
             row["undo"] = True
     except Exception as e:  # noqa: BLE001 - it goes on record with the reason
         row["how"], row["error"] = "failed", _line(e, 300)
+        if t is not None:
+            from orch import managercost
+
+            managercost.release(root, t["id"])
 
 
 # ---- the question -----------------------------------------------------------------------------------------

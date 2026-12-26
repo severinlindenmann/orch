@@ -79,7 +79,11 @@ def wanted(root: Path, name: str) -> bool:
     if name == "watcher":
         return config.dispatcher_on(root)
     if name == "manager":
-        return config.manager_on(root)
+        if config.manager_on(root):
+            return True
+        from orch import managercost  # switched off: what it started still counts against the limit
+
+        return managercost.at_work(root)
     from orch import autoreview
 
     return config.reviewer_on(root) or config.reviewer_answers_on(root) or autoreview.active(root)
@@ -149,7 +153,7 @@ def ask(root: Path, source: str, repeats: tuple[str, ...] = (), now: float | Non
             row: dict = {"at": now}
             if name == "manager":  # its tasks have their own times and events
                 try:
-                    due = bool(_manager().due(root, now))
+                    due = _manager().wants_pass(root, now)
                 except Exception:  # noqa: BLE001 - one broken look never stops the other passes
                     due = False
             if name == "watcher":

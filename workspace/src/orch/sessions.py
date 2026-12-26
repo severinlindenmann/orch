@@ -3,7 +3,7 @@
 One start path for all four (`orch session new <kind>`, the dashboard's New menu): each lives on a hidden
 ticket, so runs, slots, the idle close and `orch run attach` treat it like any helper session.
 - chat: the workspace's Chat helper (chat.py, the hidden General ticket), started live when it is not on.
-- manager: the always-on Manager (manager.py), started when it is not on.
+- manager: the Manager's chat (manager.py), started when it is not on.
 - empty: a helper with no ticket and no task yet (tickets.ensure_session "empty"). A normal helper for
   slots and the idle close; it works in the workspace folder and waits for the person's first message.
 - terminal: a plain terminal (tickets.ensure_session "terminal"): the person's login shell in the workspace

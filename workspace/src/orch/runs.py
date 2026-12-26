@@ -2489,7 +2489,8 @@ def plan(
     person = adapters.person_for(name, root, perm)  # the person's own tool config, read once for this start
     adapters.check_start_folder(name, root)
     items = undelivered(root, tid) if items is None else items
-    fresh = fresh or prepare
+    # ORCH-4696: the Manager's chat starts from its memory page, never from the long conversation it had
+    fresh = fresh or prepare or ticket.get("manager") is True
     sid = None if fresh else tickets.sessions_for(root, tid, ticket, name, host())
     cold_note = None
     folder = workdir_for(root, read(root, tid), tid)
@@ -2505,7 +2506,7 @@ def plan(
                     f"{subscription.get('account')}."
                 )
             sid = None  # the tool never saved that conversation: resuming it can only fail, start fresh
-    # the Chat and the Manager keep their conversation: a fresh start there is the person's choice (ORCH-147)
+    # the Chat keeps its conversation: a fresh start there is the person's choice (ORCH-147)
     if sid and tickets.hidden_kind(ticket) is None:
         cold_note = _session_over(root, name, sid, folder, tickets.session_row(ticket, name, host()))
         sid = None if cold_note else sid
@@ -2958,6 +2959,10 @@ def start(
     if prepare and not _prepare:
         return start_prepare(root, tid, by, agent=agent)
     tickets.load(root, tid)  # an unknown ticket is refused before anything is planned or spawned
+    if tickets.is_manager(root, tid):  # ORCH-4696: every way its chat starts is under the day's limit
+        from orch import manager
+
+        manager.before_start(root, tid, agent)
     over_limit = over_limit or tickets.is_general(root, tid)
     ok, why = people.start_allowed(root, tid, by)  # ORCH-1161: the Start work tick, at the moment of starting
     if not ok:
