@@ -2487,12 +2487,57 @@ def listed(root: Path) -> dict[str, dict]:
     return {k: v for k, v in a.items() if isinstance(k, str) and NAME_RE.match(k) and isinstance(v, dict)}
 
 
+LIST_FILE = ".orch/addons.json"
+
+
+def list_problem(root: Path) -> dict | None:
+    """{"file", "text", "fix"} when .orch/addons.json is there but cannot be read (cut in half by a sync, a
+    git conflict, held by another program), else None. listed() answers {} for such a file, which reads as
+    "every add-on is off": whoever would then write the list, stop a process or end its own loop asks here
+    first (ORCH-5552)."""
+    try:
+        data = json.loads(activation_path(root).read_text(encoding="utf-8"))
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError as e:
+        why = e.strerror or type(e).__name__
+    except ValueError:  # not JSON, or not UTF-8
+        why = "it is cut off or not complete"
+    else:
+        if isinstance(data, dict) and isinstance(data.get("active", {}), dict):
+            return None
+        why = "it does not hold a list of add-ons"
+    return {
+        "file": LIST_FILE,
+        "text": f"The add-on list {LIST_FILE} cannot be read: {why}.",
+        "fix": (
+            "Bring back a good copy of it (from git or a backup), or delete it and turn your add-ons on "
+            "again: orch addon add <name>"
+        ),
+    }
+
+
+def list_readable(root: Path, done: str = "Nothing was changed.") -> None:
+    """Refuse, with the file and the way back, when the add-on list cannot be read: before a command that
+    would save the list (and lose the entries it could not read) or act on "nothing is on"."""
+    bad = list_problem(root)
+    if bad:
+        raise Refused(f"{bad['text']} {done} {bad['fix']}")
+
+
+def still_on(root: Path, name: str) -> bool:
+    """For an add-on's background process: is it still turned on here? Also yes while the add-on list
+    cannot be read, so a damaged file ends no running process."""
+    return name in active(root) or list_problem(root) is not None
+
+
 def active(root: Path) -> dict[str, dict]:
     """The switch: listed in .orch/addons.json AND turned on by the user on this machine (consent record)."""
     return {k: v for k, v in listed(root).items() if consented(root, k)}
 
 
 def _save_active(root: Path, a: dict[str, dict]) -> None:
+    list_readable(root)  # never over a list that could not be read: `a` would lack its entries
     p = activation_path(root)
     p.parent.mkdir(parents=True, exist_ok=True)
     procs.write_text_atomic(p, json.dumps({"active": a}, indent=2) + "\n")
@@ -3458,6 +3503,7 @@ def _activate(root: Path, name: str) -> None:
     if m is None:
         raise Refused(f"The add-on '{name}' is not installed or its {MANIFEST} is not valid.")
     _check_requires(root, m)
+    list_readable(root)  # before the skill and the instruction files change
     _apply_project(root, m)
     _set_gitignore(root, name, m["gitignore"])
     a = listed(root)
@@ -3574,6 +3620,7 @@ def leave(root: Path, name: str) -> str | None:
 def remove(root: Path, name: str, purge: bool = False) -> None:
     if not NAME_RE.match(name):
         raise Refused(f"'{name}' is not an add-on name.")
+    list_readable(root)
     a = listed(root)
     if name not in a:
         raise Refused(f"The {name} add-on is not turned on in this workspace.")

@@ -270,6 +270,9 @@ def dispatch(args, root: Path) -> bool:
             text += "\n\nAvailable (not installed yet; add one with: orch addon add <name>)\n" + "\n".join(
                 f"  {r['name']:<{w}}{where(r):<{tw}}{r['description']}" for r in avail
             )
+        bad = addons.list_problem(root)
+        if bad:  # every row reads "off": say why, the rows stay for whoever reads the JSON (ORCH-5552)
+            print(f"{bad['text']} So every add-on shows as off. {bad['fix']}", file=sys.stderr)
         _out(args, rows, text)
     elif sub == "check":
         from orch import addoncheck
@@ -279,6 +282,7 @@ def dispatch(args, root: Path) -> bool:
             args._exit = 1
         _out(args, res, addoncheck.text(res))
     elif sub == "add":
+        addons.list_readable(root)  # before anything is installed or asked
         _add(args, root)
     elif sub == "new":
         base = addonown.scaffold(root, args.name, args.from_skill, args.title, args.template)
@@ -317,6 +321,7 @@ def dispatch(args, root: Path) -> bool:
             c = addongit.back(root, args.name, yes=args.yes)
         _out(args, {"ok": True, **c}, f"{c['name']} went back to {c['version']} ({c['short']}).")
     elif sub == "remove":
+        addons.list_readable(root)  # "not listed" reads as off and would uninstall it
         if args.name not in addons.listed(root) and addons.installed_here(args.name):
             # off here but still installed on this computer (e.g. an add-on orch no longer ships): the person
             # wants it gone, so uninstall it instead of refusing (ORCH-1369)

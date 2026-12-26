@@ -171,6 +171,9 @@ def install_checks(root: Path) -> list[dict]:
         )
     )
     rows += settings_checks(root)
+    bad = addons.list_problem(root)
+    if bad:  # every add-on reads as off then, and nothing else says why (ORCH-5552)
+        rows.append(_row("add-on list", False, bad["text"], bad["fix"]))
     try:
         agents = skills.detected_agents(root)
     except (Refused, OSError):  # the settings file cannot be read (its own row): the other checks still run

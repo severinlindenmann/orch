@@ -826,3 +826,73 @@ def test_answer_reads_an_answer_over_several_lines():
     two = 'starting\n{"running": true, "pid": 7}\n'
     assert services._answer(0, two, "", "start") == {"running": True, "pid": 7}
     assert services._answer(1, "not json\n", "Refused: no", "start") == {"error": "no"}
+
+
+def _cut_the_list(proj) -> bytes:
+    """.orch/addons.json cut in half, as a half synced file or a git conflict leaves it."""
+    p = proj / ".orch" / "addons.json"
+    whole = p.read_bytes()
+    p.write_bytes(whole[: len(whole) // 2])
+    return whole
+
+
+LIST_BAD = "The add-on list .orch/addons.json cannot be read: it is cut off or not complete."
+LIST_FIX = "Bring back a good copy of it (from git or a backup), or delete it and turn your add-ons on again"
+
+
+def test_a_damaged_add_on_list_is_named_and_never_saved_over(svc, proj, run):
+    """ORCH-5552: every add-on read as off without a word, and `orch addon add` saved the list with only
+    the one add-on, so the others were gone."""
+    p = proj / ".orch" / "addons.json"
+    whole = _cut_the_list(proj)
+    cut = p.read_bytes()
+    code, out, err = run("addon", "list")
+    assert code == 0 and LIST_BAD in err and "every add-on shows as off" in err and LIST_FIX in err
+    for cmd in (("addon", "add", "quiet", "--yes"), ("addon", "add", str(svc), "--yes")):
+        code, out, err = run(*cmd)
+        assert code == 2 and f"{LIST_BAD} Nothing was changed. {LIST_FIX}" in err, (cmd, err)
+    code, out, err = run("addon", "remove", "hello")  # "not listed" must not uninstall it either
+    assert code == 2 and LIST_BAD in err and "uninstalled" not in out
+    with pytest.raises(addons.Refused, match="cannot be read"):
+        addons._save_active(proj, {})
+    assert p.read_bytes() == cut  # nothing wrote over it
+    assert any(e["name"] == "hello" for e in addons.registry())
+    code, out, _ = run("doctor", "--json")
+    bad = [r for r in json.loads(out)["checks"] if not r["ok"] and r["name"] == "add-on list"]
+    assert code == 0 and bad and bad[0]["fact"] == LIST_BAD and bad[0]["next"].startswith(LIST_FIX)
+    p.write_bytes(whole)  # the way back the message names
+    assert sorted(addons.active(proj)) == ["hello", "quiet"]
+    assert addons.list_problem(proj) is None and "cannot be read" not in run("addon", "list")[2]
+    assert not [r for r in json.loads(run("doctor", "--json")[1])["checks"] if r["name"] == "add-on list"]
+
+
+def test_a_damaged_add_on_list_stops_no_running_process(svc, proj, run, monkeypatch):
+    """ORCH-5552: `orch start` said 'Nothing to start', took every running process for one of an add-on that
+    is off and stopped it, and the add-ons' own loops ended because they read 'turned off'."""
+    assert run("start")[0] == 0
+    whole = _cut_the_list(proj)
+    for cmd, word in (("start", "Nothing was started."), ("restart", "Nothing was stopped.")):
+        code, out, err = run(cmd)
+        assert code == 2 and f"{LIST_BAD} {word} {LIST_FIX}" in err, (cmd, out, err)
+        assert "Nothing to start" not in out and "Stopped" not in out
+    code, out, _ = run("stop")  # it stopped none, said "nothing was running" and forgot all of them
+    assert code == 1 and f"Could not stop hello in {proj.name}: {LIST_BAD} {LIST_FIX}" in out
+    with pytest.raises(addons.Refused, match="Nothing was stopped"):
+        services.stop(proj)
+    assert (proj / "svc.txt").exists()
+    assert [a["addon"] for w in services.status() for a in w["addons"]] == ["hello"]
+    with monkeypatch.context() as m:  # a process whose command line says it is this add-on's: still not ended
+
+        def no_kill(*a, **k):
+            raise AssertionError("a running process was stopped")
+
+        m.setattr(services, "_command_line", lambda pid: f"python -m orch_hello --dir {proj.resolve()} serve")
+        m.setattr(services.os, "kill", no_kill)
+        m.setattr(services.subprocess, "run", no_kill)
+        assert services._retire(proj) == []
+    assert addons.still_on(proj, "hello")  # what an add-on's own loop asks: not known is not "off"
+    (proj / ".orch" / "addons.json").write_bytes(whole)
+    assert addons.still_on(proj, "hello") and not addons.still_on(proj, "nope")
+    assert run("restart")[0] == 0 and (proj / "svc.txt").exists()
+    assert run("addon", "remove", "hello")[0] == 0
+    assert not addons.still_on(proj, "hello")
