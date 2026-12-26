@@ -59,3 +59,32 @@ def test_the_ci_nightly_starts_the_other_nightlies_without_a_cron():
         on = wf[wf.index("\non:\n") :]
         assert "cron:" not in on.split("\njobs:")[0]
         assert re.search(r"^      nightly:\n", on, re.MULTILINE), name
+
+
+def test_the_ignored_real_engine_and_companion_tests_run_in_the_nightly():
+    # ORCH-5030: they were skipped without a word everywhere; every ignored Rust test of publish and relay runs here,
+    # but for the two that need an outside account (a Deepgram key, an S3 store; those stop with an error without it)
+    # and the delivery time measurement, which prints numbers and checks nothing (ORCH-5031)
+    start = CI.index("\n  real-parts:\n") + 1
+    job = CI[start : start + re.search(r"\n  [a-z-]+:\n", CI[start:]).start()]
+    assert "uses: ./.github/workflows/real-parts.yml" in job
+    assert "(github.event_name == 'schedule' || inputs.nightly)" in job
+    # the final check of the run: the one job that needs every other job
+    assert "real-parts" in max(re.findall(r"^    needs: \[(.*)\]$", CI, re.MULTILINE), key=len)
+    wf = (ROOT / ".github" / "workflows" / "real-parts.yml").read_text()
+    runs = {
+        "publish/src/runner.rs": "cargo test --lib make_deletable -- --ignored",
+        "publish/tests/container.rs": "cargo test --test container -- --ignored",
+        "relay/tests/mac_companion.rs": "cargo test --test mac_companion -- --ignored",
+    }
+    by_hand = {"relay/tests/speech.rs", "publish/tests/bigfiles.rs", "relay/tests/delivery_time.rs"}
+    found = {
+        p.relative_to(ROOT).as_posix()
+        for part in ("publish", "relay")
+        for d in ("src", "tests")
+        for p in (ROOT / part / d).rglob("*.rs")
+        if "#[ignore" in p.read_text(encoding="utf-8")
+    }
+    assert found == set(runs) | by_hand
+    for command in runs.values():
+        assert command in wf

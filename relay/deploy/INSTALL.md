@@ -114,6 +114,11 @@ workflow builds Linux x86_64 and ARM64 binaries and publishes checksums plus thi
 never changes afterwards. It then writes `relay-latest.json` (version, commit, one SHA-256 per CPU, of the
 service file and of the update command; made by
 `deploy/versions-file.sh`) to the fixed `relay-latest` release: that file is what servers read, as a plain download.
-An older tag never replaces a newer entry, and a tag on a commit that is not on develop or main is refused before anything is published (`deploy/release-source.sh`). A manual workflow run tests the build and packaging without publishing
+An older tag never replaces a newer entry, and a tag on a commit that is not on develop or main is refused before
+anything is published; that check (`deploy/release-source.sh`) is read from the develop branch, not from the tagged
+commit. What really guards a release is the right to write to the GitHub repository: the workflow file runs as the
+tagged commit has it, and an account with write access can push a release tag or replace a release's files by hand.
+Limiting that to the owner is a GitHub setting (a tag rule for the release tags, releases that cannot be changed), not
+something this folder can do. A manual workflow run tests the build and packaging without publishing
 from a branch. Relay releases do not replace the repository's latest app release. Publish works the same way with
 `publish-vVERSION` tags (`publish-release` workflow, `publish-latest.json`).
