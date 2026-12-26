@@ -452,7 +452,7 @@ function ticketForm(t, {host = null} = {}) {
     // ORCH-6227 (owner picked D4): Pin this ticket, and the review choice right under it. A pin never ticks it.
     const pinLabel = el('label', 'new-ticket-check');
     pinBox = el('input'); pinBox.type = 'checkbox'; pinBox.name = 'pinned';
-    pinLabel.append(pinBox, el('span', '', 'Pin this ticket'), el('span', 'meta', 'Follow it on Home and in Tickets › Pinned, also after it is closed.'));
+    pinLabel.append(pinBox, el('span', '', 'Pin this ticket'), el('span', 'meta', 'See it on Home and in Tickets › Pinned, also after it is closed.'));
     const underPin = () => {
       reviewLabel.className = 'new-ticket-check' + (pinBox.checked ? ' pin-under' : '');
       reviewHint.textContent = reviewBox.checked ? 'Nothing is accepted without you.' : 'Off: orch may accept the result without you.';
