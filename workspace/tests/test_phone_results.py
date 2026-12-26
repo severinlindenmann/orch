@@ -449,14 +449,27 @@ def test_authorization_header_loses_scheme_and_token():
     )
 
 
+def _best_of_three(fn):
+    """Seconds of the fastest of up to three runs of fn, and its result: one stall of a busy runner does not
+    fail a time bound (a Windows runner took 6 s for a 0.05 s scan), a quadratic scan is slow every time."""
+    import time
+
+    best = float("inf")
+    for _ in range(3):
+        t0 = time.perf_counter()
+        out = fn()
+        best = min(best, time.perf_counter() - t0)
+        if best < 5:
+            break
+    return best, out
+
+
 @pytest.mark.parametrize(
     "unit", ["token-", "auth-", "pass-", "secret_", "x", '"token": ', "token'] = ", "a'] "]
 )
 def test_kv_pattern_is_linear_on_long_names(unit, monkeypatch):
     """Structural, not a wall-clock race: every head search starts after the last one, at most one per
     separator (also with quoted and subscripted names). The 5 s bound only catches a quadratic blow-up."""
-    import time
-
     text = unit * (65536 // len(unit))
     real, starts = phone_view._KV_HEAD, []
 
@@ -470,10 +483,8 @@ def test_kv_pattern_is_linear_on_long_names(unit, monkeypatch):
     assert starts == sorted(set(starts))  # strictly increasing: nothing is scanned twice
     assert len(starts) <= text.count(":") + text.count("=") + 1
     monkeypatch.undo()
-    t0 = time.perf_counter()
-    phone_view.redact(text)
-    phone_view._has_secret(text.encode())
-    assert time.perf_counter() - t0 < 5
+    took, _ = _best_of_three(lambda: (phone_view.redact(text), phone_view._has_secret(text.encode())))
+    assert took < 5
 
 
 def test_very_long_string_is_hidden_whole():
@@ -582,8 +593,6 @@ def test_a_test_count_never_lets_the_next_line_out(text):
 def test_kv_pattern_is_linear_on_long_plain_pairs(unit, monkeypatch):
     """Structural, not a wall-clock race: the scan is one pass (every head search starts after the last
     one, at most one search per separator). The 5 s bound only catches a quadratic blow-up (minutes here)."""
-    import time
-
     text = unit * (65536 // len(unit)) + "password=hunter2"
     real, starts = phone_view._KV_HEAD, []
 
@@ -593,16 +602,15 @@ def test_kv_pattern_is_linear_on_long_plain_pairs(unit, monkeypatch):
             return real.search(s, pos)
 
     monkeypatch.setattr(phone_view, "_KV_HEAD", CountingHead())
-    t0 = time.perf_counter()
     m = phone_view._SECRET_KV.search(text)
-    assert time.perf_counter() - t0 < 5
     assert m and m.group(1) == "password" and m.group(3) == "hunter2"
     assert starts == sorted(set(starts))  # strictly increasing: nothing is scanned twice
     assert len(starts) <= text.count(":") + text.count("=") + 1
     monkeypatch.undo()
-    t0 = time.perf_counter()
-    phone_view.redact(text)
-    assert time.perf_counter() - t0 < 5
+    took, _ = _best_of_three(lambda: phone_view._SECRET_KV.search(text))
+    assert took < 5
+    took, _ = _best_of_three(lambda: phone_view.redact(text))
+    assert took < 5
     short = unit * (16000 // len(unit)) + "password=hunter2"  # under the 20000 cut of clean_untrusted
     assert "hunter2" not in phone_view.redact(short)
 
