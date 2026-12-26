@@ -5766,7 +5766,8 @@ def _tell_dropped(root: Path, t: dict, r: dict, n: int, who: str) -> bool:
         if _unreachable(e):
             return False
         if getattr(e, "status", None) != 409:
-            mid, line = NOT_SENT, f"{who} was not told that the task was closed: {clean_untrusted(str(e), 200)}"
+            why = clean_untrusted(str(e), 200)
+            mid, line = NOT_SENT, f"{who} was not told that the task was closed: {why}"
 
     def op(tk):
         rr = tk["ext"]["relay"]

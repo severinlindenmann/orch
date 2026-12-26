@@ -101,5 +101,5 @@ def test_undo_of_one_item_keeps_the_rest_for_the_helper(proj, starts):
     inbox_drop.back_to_inbox(proj, [pic], by=ME)
     assert any("paint it green" in i["text"] for i in runs._pending_read(proj, tid))
     words = next(x["id"] for x in r["items"] if not x.get("name"))
-    inbox_drop.back_to_inbox(proj, [words], by=ME)  # the last one of the group: nothing is left for the helper
+    inbox_drop.back_to_inbox(proj, [words], by=ME)  # the last one: nothing is left
     assert not any("paint it green" in i["text"] for i in runs._pending_read(proj, tid))

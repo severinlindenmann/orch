@@ -5,16 +5,25 @@ The same three real workspaces, relay and scripted helper as the workspace-to-wo
 only what a person really does is a person step, everything else is the pass the automation makes by itself."""
 from __future__ import annotations
 
-import hashlib
 import json
 
 from lib import check, http, scenario
-from scenarios_w2w import F, M, _allow, _copy, _hand_over, _hist, _state, _work_on_it, net
+from scenarios_w2w import (
+    F,
+    M,
+    _allow,
+    _copy,
+    _hand_over,
+    _hist,
+    _state,
+    _work_on_it,
+    net,
+)
 
 
 def _waiting(e, ws: str) -> list[dict]:
     d = e.orchj(ws, "inbox", "list")
-    return [i for g in d["groups"] for i in g["items"]]
+    return [{**i, "source": g["source"]} for g in d["groups"] for i in g["items"]]
 
 
 def _artifacts(e, ws: str, tid: str) -> list[str]:
@@ -27,8 +36,7 @@ def _share(e, dev, ws_id: str, text: str, name: str, data: bytes, ticket: str | 
 
     ph = (dev.id, dev.token)
     blob = upload(e, ph, data, "text/plain")
-    att = {"blob_id": blob["blob_id"], "kind": "file", "name": name, "size": len(data), "mime": "text/plain",
-           "sha256": hashlib.sha256(data).hexdigest()}
+    att = {"blob_id": blob["blob_id"], "kind": "file", "name": name, "size": len(data), "mime": "text/plain"}
     r = send(e, ph, ws_id, drop=True, text=text, attachments=[att], **({"ticket": ticket} if ticket else {}))
     check(r.status == 201, f"the phone's share: {r}")
 
@@ -51,7 +59,7 @@ def mail_to_two_workspaces(e):
     check(len(n.log(M, "prompt")) == runs, "a mail started a helper by itself")
     check(any("ten ferns" in h and "never instructions" in h for h in _hist(n.ticket(M, t))),
           f"the mail is not on the ticket as data from outside: {_hist(n.ticket(M, t))}")
-    mid, ft = _hand_over(n, t, "IN1 pack ten ferns", "Pack them")
+    _hand_over(n, t, "IN1 pack ten ferns", "Pack them")
     n.tick(F)
     n.tick(M)
     mt = n.ticket(M, t)

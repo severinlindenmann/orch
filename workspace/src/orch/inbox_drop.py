@@ -369,8 +369,8 @@ def drop(
             except Refused as e:
                 if not _msg_ticket:
                     raise
-                # ORCH-6226: a phone's share is kept by now (the ticket was closed meanwhile, say): it waits, and
-                # the phone hears that, never "Not saved"
+                # ORCH-6226: a phone's share is kept by now (its ticket was closed meanwhile, say): it waits,
+                # and the phone hears that, never "Not saved"
                 res["put_refused"] = str(e).splitlines()[0]
         else:  # an outside sender names a ticket: a proposal only, a person decides; only a linked ticket
             t = tickets.load(root, tid)
@@ -812,14 +812,14 @@ def restore(root: Path, refs: list[str], *, by: str) -> dict:
 
 
 def _unqueue(root: Path, tid: str, gone: list[dict]) -> None:
-    """ORCH-6226: what a put queued for the ticket's helper is taken back with it, while no helper read it. One
-    put queues ONE text for its whole group: it stays while another item of the group is still on the ticket."""
+    """ORCH-6226: what a put queued for the ticket's helper is taken back with it, while no helper read it.
+    One put queues ONE text for its whole group: it stays while another item of the group is on the ticket."""
     from orch import inbox_place, runs
 
     rows = _rows(root)
     left = {e.get("batch") for e in rows.values() if (e.get("ticket") or {}).get("id") == tid}
     batches = {e.get("batch") for e in gone} - left
-    for mid, e in rows.items():  # the whole group: the text has the id of the first item, maybe taken back before
+    for mid, e in rows.items():  # the whole group: the text has the id of its first item
         if e.get("batch") in batches:
             with contextlib.suppress(Refused, OSError, ValueError):
                 runs.pending_discard(root, tid, inbox_place.wake_id(mid, tid))

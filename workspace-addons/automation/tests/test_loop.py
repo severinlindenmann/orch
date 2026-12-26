@@ -819,7 +819,9 @@ def test_a_phone_text_another_reader_took_still_gets_its_helper(ws, status):
 
 
 def test_other_queued_input_on_a_ticket_in_review_starts_nothing(ws):
-    add_ticket(ws, "t_queue007", status="review", ext={"relay": {"phone": True, "messages": ["m_ph0ne00001"]}})
+    add_ticket(
+        ws, "t_queue007", status="review", ext={"relay": {"phone": True, "messages": ["m_ph0ne00001"]}}
+    )
     (ws / "ended-t_queue007").write_text("")
     (ws / "pending-t_queue007").write_text(json.dumps(["p_other00001"]))
     assert Scheduler(ws).tick(T(8)) == [] and runs_started(ws) == []

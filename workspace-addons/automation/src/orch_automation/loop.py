@@ -542,7 +542,9 @@ class Scheduler:
         }
         w = (t or {}).get("waiting_on") or {}
         if (t or {}).get("status") == "waiting" and w.get("kind") == "external":
-            plan["wait"] = w.get("ref")  # ORCH-6226: a webhook call starts a ticket that goes on waiting for it
+            plan["wait"] = w.get(
+                "ref"
+            )  # ORCH-6226: a webhook call starts a ticket that goes on waiting for it
         update_state(self.root, tid, **{RETRY: plan})
         if n == 0:  # said once, not for every try
             orchcli.log(self.root, tid, f"{text} {AGAIN_LINE}")

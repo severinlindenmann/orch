@@ -82,8 +82,8 @@ def _words(item: dict, msg: dict) -> str:
 
 
 def _saved_files(root: Path, mid: str) -> list[Path]:
-    """The item's files already saved on this computer: a drop's in the Inbox (ORCH-6226: they went missing when
-    the item took the Chat list's way to a ticket), a phone's where the item first went."""
+    """The item's files already saved on this computer: a drop's in the Inbox (ORCH-6226: they went missing
+    when the item took the Chat list's way to a ticket), a phone's where the item first went."""
     from orch import inbox_drop, relay
 
     out: list[Path] = []
