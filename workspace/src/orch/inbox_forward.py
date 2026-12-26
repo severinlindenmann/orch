@@ -1,9 +1,10 @@
 """ORCH-6211: forward Inbox items to other workspaces, with everything they need to read them.
 
-The receiver may not be able to open the original source (a mail box, a tool), so one document carries the full
-words of every item (never the 2000 characters of a ticket note) and the context the sender adds, and every file
-goes along unchanged. Each part is one file message with `body.forward` (contracts/message.schema.json); the
-receiver keeps the parts as one group in its Inbox, from outside: no ticket, no helper.
+The receiver may not be able to open the original source (a mail box, a tool), so one document carries the
+full words of every item (never the 2000 characters of a ticket note) and the context the sender adds, and
+every file goes along unchanged. Each part is one file message with `body.forward`
+(contracts/message.schema.json); the receiver keeps the parts as one group in its Inbox, from outside: no
+ticket, no helper.
 
 Needs the relay. Sends are remembered in `.orch/inbox/forwards.json` by message id (made from the content), so
 running the same forward again sends nothing twice.
@@ -150,14 +151,18 @@ def _resolve(root: Path, names: list[str], person: bool) -> list[dict]:
         if not t["ok"]:
             raise Refused(f"{t['name']} {t['why_not']}. The relay admin changes that.")
         if t.get("partner") and not person:
-            raise Refused(f"{t['name']} belongs to {t['partner']}: only a person forwards to another company.")
+            raise Refused(
+                f"{t['name']} belongs to {t['partner']}: only a person forwards to another company."
+            )
         out[wid] = t
     return list(out.values())
 
 
 def _title(items: list[dict]) -> str:
     words = str(items[0].get("summary") or "").removeprefix("File: ")
-    words = re.sub(r"\s+", " ", re.sub(r'[\\/<>:"|?*\x00-\x1f]', " ", clean_untrusted(words, 200))).strip(" .")
+    words = re.sub(r"\s+", " ", re.sub(r'[\\/<>:"|?*\x00-\x1f]', " ", clean_untrusted(words, 200))).strip(
+        " ."
+    )
     return words.encode("utf-8")[:60].decode("utf-8", "ignore").strip(" .") or "Inbox item"
 
 
@@ -298,7 +303,14 @@ def forward(
                 _remember(
                     root,
                     mid,
-                    {"items": ids, "to": t["id"], "name": t["name"], "at": tickets.now(), "state": state, "by": by},
+                    {
+                        "items": ids,
+                        "to": t["id"],
+                        "name": t["name"],
+                        "at": tickets.now(),
+                        "state": state,
+                        "by": by,
+                    },
                 )
             res["targets"].append(line)
     if delete and all(x["state"] != "failed" for x in res["targets"]):

@@ -1,5 +1,5 @@
-"""ORCH-6211: Inbox items forwarded to other workspaces, with their full words, context and files; on the other
-side they wait in the Inbox from outside and never make a ticket or start a helper."""
+"""ORCH-6211: Inbox items forwarded to other workspaces, with their full words, context and files; on the
+other side they wait in the Inbox from outside and never make a ticket or start a helper."""
 
 from __future__ import annotations
 
