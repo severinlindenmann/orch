@@ -874,9 +874,12 @@ class Scheduler:
                 or now - made > timedelta(days=1)
             ):
                 continue
+            if not startrule.ask("phone_ticket", t, sender=True):
+                continue  # not open
+            if not orchcli.set_ext(self.root, t, phone_started=True):
+                continue  # the ticket changed: look again next pass
+            # the person only after the mark: a crash while core is asked never starts it later
             may = startrule.ask("phone_ticket", t, sender=lambda tid=t["id"]: self._phone_person_may(tid))
-            if may.code == startrule.STATUS or not orchcli.set_ext(self.root, t, phone_started=True):
-                continue  # not open, or the ticket changed: look again next pass
             if not may:
                 orchcli.log(
                     self.root,
@@ -1320,7 +1323,9 @@ class Scheduler:
                 )
             return
         over = until is not None and until <= now and (fresh or again)
-        if over and startrule.ask("wait_over", t, status=scheduled(t)):
+        if over:
+            if not startrule.ask("wait_over", t, status=scheduled(t)):
+                return  # nor may the repeat below start it instead
             res = self.start_due(tid, "wait time reached", now)
             update_state(
                 self.root,

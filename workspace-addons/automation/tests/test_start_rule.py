@@ -154,6 +154,32 @@ def test_a_phone_ticket_whose_person_may_not_start_work_says_so_once(ws):
     assert said == [line] and t["ext"]["automation"]["phone_started"] is True
 
 
+def test_a_phone_ticket_is_marked_before_its_person_is_asked(ws, monkeypatch):
+    """A crash while core is asked leaves the mark, so the ticket never starts later on its own (as before)."""
+    phone_ticket(ws)
+    seen = []
+
+    def asked(self, tid):
+        t = json.loads((ws / f".orch/tickets/{tid}.json").read_text())
+        seen.append(((t.get("ext") or {}).get("automation") or {}).get("phone_started"))
+        return True, ""
+
+    monkeypatch.setattr(Scheduler, "_phone_person_may", asked)
+    assert Scheduler(ws).tick(T(8)) == [TID] and seen == [True]
+
+
+def test_a_wait_the_rule_holds_is_not_started_by_the_repeat_instead(ws, monkeypatch):
+    monkeypatch.setitem(startrule.RULES, "wait_over", startrule.Rule("x", never="switched off by the test"))
+    add_ticket(
+        ws,
+        TID,
+        status="waiting",
+        waiting_on={"kind": "time", "until": "2026-11-04T08:00:00Z"},
+        ext={"automation": {"recurring": True, "cron": "0 8 * * *"}},
+    )
+    assert Scheduler(ws).tick(T(8)) == [] and runs_started(ws) == []
+
+
 def test_fix_now_and_try_again_stay_with_an_open_ticket(ws):
     """try_again covers both answers: on a finished ticket neither starts anything."""
     add_ticket(
