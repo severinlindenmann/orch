@@ -386,7 +386,9 @@ def _edit_texts(a) -> dict:
 
 def new_ticket_input(op, a) -> str | None:
     """The JSON of a ticket's texts for stdin (ticket.new, ticket.paste, ticket.edit), or None for any other op
-    (and for an edit that changes no text)."""
+    (and for an edit that changes no text). inbox.forward: the added text itself (ORCH-6211)."""
+    if op == "inbox.forward":
+        return _inbox_context(a) or None
     if op == "ticket.edit":
         return json.dumps(_edit_texts(a), ensure_ascii=False) if _edit_texts(a) else None
     if op == "ticket.paste":
@@ -1522,6 +1524,34 @@ def _inbox_back(a):
     """ORCH-4002: Undo of a put (the strip's Undo, the toast after Put on): back to waiting in the Inbox."""
     _only(a, ("items",))
     return ["inbox", "back"], [], _inbox_items(a)
+
+
+INBOX_WS = re.compile(r"ws_[a-z0-9]{10}")
+INBOX_CONTEXT_MAX = 200_000  # a pasted mail
+
+
+def _inbox_context(a) -> str:
+    v = a.get("context")
+    return "" if v is None else _text(v, "text", empty=True, limit=INBOX_CONTEXT_MAX)
+
+
+def _inbox_forward(a):
+    """ORCH-6211: the person sends items to other workspaces (the window, or Send on a proposal). The added
+    text goes on stdin, never in the argv."""
+    _only(a, ("items", "to", "note", "context", "delete"))
+    to = a.get("to")
+    if not isinstance(to, list) or not to or len(to) > 20:
+        raise BadRequest("Pick a workspace.")
+    if any(not isinstance(x, str) or not INBOX_WS.fullmatch(x) for x in to):
+        raise BadRequest("That is not a workspace.")
+    flags = [f"--to={x}" for x in dict.fromkeys(to)]
+    if a.get("note") is not None:
+        flags.append(f"--note={_text(a.get('note'), 'note', empty=True, limit=500)}")
+    if _inbox_context(a):  # checked here, sent on stdin (new_ticket_input)
+        flags.append("--context-stdin")
+    if a.get("delete") is True:
+        flags.append("--delete")
+    return ["inbox", "forward"], flags, _inbox_items(a)
 
 
 INBOX_SORT_SOURCES = ("phone", "computer", "mail", "webhook", "tool", "workspace")
@@ -2853,6 +2883,7 @@ OPS = {
     "inbox.restore": _inbox_restore,
     "inbox.back": _inbox_back,
     "inbox.sort": _inbox_sort,
+    "inbox.forward": _inbox_forward,
     "space.new": _space_new,
     "space.edit": _space_edit,
     "space.todo": _space_todo,
@@ -3564,6 +3595,8 @@ def _op_timeout(op, args) -> int:
     if op in ("run.start", "space.run"):
         # a slow computer: the copy step may wait for its lock (worktrees.LOCK_WAIT, 150 s); cutting the start
         # off sooner kills it half way (ORCH-2362), so it must end by itself first
+        return 180
+    if op == "inbox.forward":  # files are uploaded to each workspace
         return 180
     return 75 if op == "config.agent.test" else 60
 

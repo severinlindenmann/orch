@@ -243,6 +243,8 @@ def forward(
     context = clean_untrusted(str(context or ""), CONTEXT_MAX).strip()
     items = _items(root, refs)
     if not person:
+        if any(e.get("secret") for e in items):  # as with put: a person decides where a secret goes
+            raise Refused("It holds a secret: only a person forwards it.")
         if any(e.get("source") == "workspace" for e in items):
             raise Refused("It came from another workspace: only a person forwards it on.")
         if any(e.get("source") == "mail" for e in items) and not (context or complete):

@@ -3,12 +3,13 @@ side they wait in the Inbox from outside and never make a ticket or start a help
 
 from __future__ import annotations
 
+import io
 import json
 
 import pytest
 from test_relay_client import PEER, connect, msg
 
-from orch import config, inbox_drop, inbox_forward, inbox_suggest, tickets
+from orch import config, inbox_drop, inbox_forward, inbox_suggest, macheld, tickets
 from orch.errors import Refused
 
 OTHER = "ws_other00002"
@@ -80,6 +81,35 @@ def test_a_helper_never_passes_on_what_another_workspace_sent(proj, two):
     batch, _ = _drop(proj, text="theirs", source="workspace", frm=PEER)
     with pytest.raises(Refused, match="only a person"):
         inbox_forward.forward(proj, [batch], ["Travel"], by="agent:claude")
+
+
+def test_a_helper_never_forwards_an_item_marked_as_holding_a_secret(proj, two):
+    batch, _ = _drop(proj, files=[("deploy.py", b'API_KEY = "ghp_' + b"a1B2" * 9 + b'"\n')])
+    (e,) = inbox_drop._rows(proj).values()
+    assert e["secret"], "the Inbox marked it"
+    with pytest.raises(Refused, match="only a person"):
+        inbox_forward.forward(proj, [batch], ["Servers"], by="agent:claude")
+    assert _files_sent(two, PEER) == []
+
+
+@pytest.mark.parametrize("way", ["--context-file", "--context-stdin"])
+def test_a_file_from_this_mac_never_leaves_as_context(proj, run, two, tmp_path, monkeypatch, way):
+    held = tmp_path / "from-mac.txt"
+    held.write_bytes(b"words from the Mac\n")
+
+    def refuse(root, data, name=None):
+        if b"words from the Mac" in data:
+            raise Refused("That file is from This Mac: it stays here.")
+
+    monkeypatch.setattr(macheld, "refuse_if_held", refuse)
+    batch, _ = _drop(proj, text="hello")
+    argv = ["inbox", "forward", batch, "--to", "Servers", way]
+    if way == "--context-file":
+        argv.append(str(held))
+    else:
+        monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(held.read_bytes())))
+    code, out, err = run(*argv)
+    assert code == 2 and "This Mac" in out + err and _files_sent(two, PEER) == []
 
 
 def test_delete_here_after_sending(proj, two):

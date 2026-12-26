@@ -6,7 +6,9 @@
 // today · See · Undo" strip; Waiting / Put on tickets / Bin (ORCH-4548, owner picked A: every item put on a ticket in
 // the last 7 days, by you or by itself, with its ticket; before, items put by hand showed nowhere). Only pictures
 // show on the page; every other file is a download (server: /api/inbox/file). Nothing here is read by a helper until it is on a ticket.
-// Data: /api/inbox?view=waiting|put|bin (`orch inbox list --json`); clicks: ops inbox.put/new/delete/restore/back/drop.
+// Data: /api/inbox?view=waiting|put|bin (`orch inbox list --json`); clicks: ops inbox.put/new/delete/restore/back/drop/forward.
+// Forward (ORCH-6211, relay on): the workspaces in `forward_to`; a proposed one (guess.forward) sends with one click
+// ("Send to …", owner 26 Dec), Forward opens the window to pick, say why and add the whole mail. Nothing goes by itself.
 // Settings › Inbox (inboxSettingsPanel, drawn by pages/settings.js): one switch and level per source (op inbox.sort).
 const INBOX_VIEWS = [['waiting', 'Waiting'], ['mine', 'Put on tickets'], ['bin', 'Bin']];
 const INBOX_START = 'Make ticket and start';
@@ -136,6 +138,16 @@ function inboxProposal(items) {
   if (gs.length) return {kind:'none', why:clean(gs[0].why || 'No open ticket is about this.')};
   return {kind:'empty', why:items.every(it => inboxKind(it) === 'photo') ? 'A picture without words gives orch nothing to go on.' : 'orch has not proposed a ticket for this yet.'};
 }
+// the workspaces that can take a forward (none while the relay is off), and the proposed ones these items did not go to
+const inboxForwardTo = () => inboxArr(inboxUi.data.get('waiting')?.forward_to).filter(w => w.ok);
+const inboxSentNames = items => [...new Set(items.flatMap(it => inboxArr(it.forwarded).filter(f => f.state !== 'failed').map(f => clean(f.name) + (f.state === 'waiting' ? ' (waits to be sent)' : ''))))];
+function inboxSuggested(items) {
+  const open = new Map(inboxForwardTo().map(w => [w.id, w]));
+  const gone = new Set(items.flatMap(it => inboxArr(it.forwarded).filter(f => f.state !== 'failed').map(f => f.to)));
+  const ids = [...new Set(items.flatMap(it => inboxArr(it.guess?.forward).map(w => w.id)))];
+  return ids.filter(id => open.has(id) && !gone.has(id)).map(id => open.get(id));
+}
+const inboxAnd = names => names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
 const inboxTicketWords = p => [p.key, p.title].filter(Boolean).join(' ');
 const inboxPickedOf = g => g.items.filter(it => inboxUi.picked.has(it.id));
 const inboxTargets = g => { const p = inboxPickedOf(g); return p.length ? p : g.items; };
@@ -240,16 +252,21 @@ function inboxDecide(g, items, busy, one) {
     : p.kind === 'none' ? h('div', {className:'drop-proposal-line'}, h('span', {className:'eyebrow'}, 'Proposed'), h('span', {className:'drop-target'}, 'New ticket'))
     : h('div', {className:'drop-proposal-line'}, h('span', {className:'eyebrow'}, 'No proposal'));
   const count = one ? '' : n > 1 ? (all ? 'all ' + n + ' ' : n + ' ') : '';
+  const to = inboxSuggested(items), toNames = inboxAnd(to.map(w => clean(w.name))), sent = inboxSentNames(items);
+  const send = to.length ? h('button', {type:'button', className:'btn ' + (p.kind === 'ticket' ? 'outline' : 'primary') + ' sm', 'data-inbox-act':'send', 'data-items':ids, 'data-to':to.map(w => w.id).join(' '), disabled:busy, 'data-key':'send-' + k}, 'Send to ' + toNames) : null;
+  const forward = inboxForwardTo().length ? h('button', {type:'button', className:'btn outline sm', 'data-inbox-act':'forward', 'data-items':ids, disabled:busy, 'data-key':'forward-' + k}, 'Forward') : null;
   const main = p.kind === 'ticket'
     ? h('button', {type:'button', className:'btn primary sm', 'data-inbox-act':'put', 'data-items':ids, 'data-ticket':p.id, 'data-label':p.key, disabled:busy, 'data-key':'put-' + k}, h('span', {}, 'Put ' + count + 'on ' + inboxTicketWords(p)))
     : null;
   // ORCH-4702 (owner picked F, 22 Dec): one click makes the ticket and starts it; New ticket (made, not started) is in the … menu
-  const start = h('button', {type:'button', className:'btn ' + (main ? 'outline' : 'primary') + ' sm', 'data-inbox-act':'start', 'data-items':ids, disabled:busy, 'data-key':'start-' + k}, INBOX_START);
+  const start = h('button', {type:'button', className:'btn ' + (main || send ? 'outline' : 'primary') + ' sm', 'data-inbox-act':'start', 'data-items':ids, disabled:busy, 'data-key':'start-' + k}, INBOX_START);
   const other = h('button', {type:'button', className:'btn outline sm', 'data-inbox-act':'other', 'data-items':ids, disabled:busy, 'data-key':'other-' + k}, p.kind === 'empty' ? 'Put on…' : 'Other ticket');
   const fresh = one ? h('button', {type:'button', className:'btn outline sm', 'data-inbox-act':'new', 'data-items':ids, disabled:busy, 'data-key':'new-' + k}, 'New ticket') : null;
   return h('div', {className:'drop-decide'},
-    h('div', {className:'drop-proposal'}, line, h('p', {className:'drop-why'}, p.why)),
-    h('div', {className:'drop-actions'}, ...(main ? [main, other, start] : [start, other]), fresh));
+    h('div', {className:'drop-proposal'}, line, h('p', {className:'drop-why'}, p.why),
+      to.length ? h('p', {className:'drop-why'}, 'It may be for ' + toNames + '. Send sends what is shown here.') : null,
+      sent.length ? h('p', {className:'drop-state'}, 'Forwarded to ' + inboxAnd(sent)) : null),
+    h('div', {className:'drop-actions'}, ...(main ? [main, send, other, start] : send ? [send, start, other] : [start, other]), forward, fresh));
 }
 function inboxMeter(value, label) {
   const bar = h('span', {className:'progress', role:'img', 'aria-label':label}, h('span'));
@@ -294,6 +311,7 @@ function inboxBar() {
   const ids = items.map(it => it.id).join(' '), p = aims.size > 1 ? {kind:'mixed'} : inboxProposal(items), n = items.length;
   const actions = [
     p.kind === 'ticket' ? h('button', {type:'button', className:'btn primary sm', 'data-inbox-act':'put', 'data-items':ids, 'data-ticket':p.id, 'data-label':p.key, 'data-key':'bar-put'}, 'Put ' + n + ' on ' + p.key) : null,
+    inboxForwardTo().length ? h('button', {type:'button', className:'btn outline sm bar-wide', 'data-inbox-act':'forward', 'data-items':ids, 'data-key':'bar-forward'}, 'Forward') : null,
     h('button', {type:'button', className:'btn ' + (p.kind === 'ticket' ? 'outline bar-wide' : 'primary') + ' sm', 'data-inbox-act':'other', 'data-items':ids, 'data-key':'bar-other'}, p.kind === 'ticket' ? 'Other ticket' : 'Put on…'),
     h('button', {type:'button', className:'btn outline sm bar-wide', 'data-inbox-act':'start', 'data-items':ids, 'data-key':'bar-start'}, INBOX_START),
     h('button', {type:'button', className:'btn outline sm bar-wide', 'data-inbox-act':'new', 'data-items':ids, 'data-key':'bar-new'}, 'New ticket'),
@@ -302,6 +320,7 @@ function inboxBar() {
     h('details', {className:'menu bar-narrow', 'data-key':'bar-more'}, h('summary', {className:'btn icon sm ghost', 'aria-label':'More for the selected items'}, iconEl('more')),
       h('div', {className:'menu-pop', role:'menu'},
         p.kind === 'ticket' ? h('button', {type:'button', className:'menu-item', role:'menuitem', 'data-inbox-act':'other', 'data-items':ids, 'data-key':'bar-more-other'}, 'Other ticket') : null,
+        inboxForwardTo().length ? h('button', {type:'button', className:'menu-item', role:'menuitem', 'data-inbox-act':'forward', 'data-items':ids, 'data-key':'bar-more-forward'}, 'Forward') : null,
         h('button', {type:'button', className:'menu-item', role:'menuitem', 'data-inbox-act':'start', 'data-items':ids, 'data-key':'bar-more-start'}, INBOX_START),
         h('button', {type:'button', className:'menu-item', role:'menuitem', 'data-inbox-act':'new', 'data-items':ids, 'data-key':'bar-more-new'}, 'New ticket'),
         h('button', {type:'button', className:'menu-item', role:'menuitem', 'data-inbox-act':'delete', 'data-items':ids, 'data-key':'bar-more-delete'}, 'Delete')))].filter(Boolean);
@@ -340,6 +359,47 @@ const inboxStart = ids => inboxDo('inbox.new', {items:ids}, ids, '', null, async
   else window.orch.toast('Made ' + key + ', but it did not start. ' + (run.text || 'Open it and press Start.'), 'error');
 });
 const inboxDelete = ids => inboxDo('inbox.delete', {items:ids}, ids, (ids.length > 1 ? ids.length + ' items' : 'It') + ' moved to the bin for 7 days', () => inboxDo('inbox.restore', {items:ids}, ids, 'Back in the Inbox'));
+// Forward: the one-click Send of a proposal, and the window behind the Forward button
+async function inboxSend(ids, to, more = {}) {
+  const names = inboxAnd(to.map(id => clean(inboxForwardTo().find(w => w.id === id)?.name || id)));
+  const ok = await inboxDo('inbox.forward', {items:ids, to, ...more}, ids, 'Sent to ' + names + (more.delete ? '. Moved to the bin here.' : ''));
+  if (!ok) inboxReload();  // a part may have gone out: the card says which workspace has it
+  return ok;
+}
+function inboxForwardDialog(ids) {
+  const items = inboxGroups('waiting').flatMap(g => g.items).filter(it => ids.includes(it.id));
+  const {d, actions} = dialog('Forward', 'dialog sheet-phone');
+  const all = inboxArr(inboxUi.data.get('waiting')?.forward_to), proposed = new Set(inboxSuggested(items).map(w => w.id));
+  const boxes = all.map(w => {
+    const box = h('input', {type:'checkbox', value:w.id, disabled:!w.ok, 'data-key':'forward-to-' + w.id});
+    box.checked = w.ok && proposed.has(w.id);
+    const extra = !w.ok ? ' (' + clean(w.why_not || 'takes no files') + ')' : w.partner ? ' (another company: ' + clean(w.partner) + ')' : '';
+    return {box, row:h('label', {className:'check-label'}, box, h('span', {}, clean(w.name), extra ? h('span', {className:'meta'}, extra) : null))};
+  });
+  const why = h('input', {type:'text', className:'input', maxLength:500, 'data-key':'forward-why'});
+  const more = h('textarea', {className:'input', rows:4, 'data-key':'forward-more'});
+  const bin = h('input', {type:'checkbox', 'data-key':'forward-delete'});
+  const files = items.flatMap(it => inboxArr(it.files).map(f => clean(f.name)));
+  const field = (label, input) => h('label', {className:'field'}, h('span', {}, h('span', {}, label), ' ', h('span', {className:'meta'}, '(optional)')), input);
+  const send = button('Send', 'primary', async () => {
+    const to = boxes.filter(b => b.box.checked).map(b => b.box.value);
+    if (!to.length) return;
+    send.disabled = true;
+    await window.orch.close(d);
+    inboxSend(ids, to, {...(why.value.trim() ? {note:why.value.trim()} : {}), ...(more.value.trim() ? {context:more.value.trim()} : {}), ...(bin.checked ? {delete:true} : {})});
+  });
+  const ready = () => { send.disabled = !boxes.some(b => b.box.checked); };
+  for (const b of boxes) b.box.addEventListener('change', ready);
+  ready();
+  actions.append(send);
+  d.append(h('div', {className:'stack-sm dialog-body'},
+    h('fieldset', {className:'check-block'}, h('legend', {}, 'To'), boxes.map(b => b.row)),
+    field('Why they get it', why),
+    field(items.some(it => inboxArr(inboxUi.data.get('waiting')?.groups).some(g => g.source === 'mail' && inboxArr(g.items).includes(it))) ? 'The whole mail, when only its first lines are here' : 'More to send along', more),
+    h('p', {className:'meta'}, 'They get ' + (ids.length > 1 ? 'these ' + ids.length + ' items' : 'this item') + ' with every word' + (files.length ? ' and ' + inboxAnd(files) : '') + '. It waits in their Inbox.'),
+    h('label', {className:'check-label'}, bin, ' Delete it here after sending')), actions);
+  window.orch.open(d);
+}
 // Other ticket / Put on…: the open tickets, the proposed ones first (pages/chat.js chatPickTickets)
 function inboxPick(ids) {
   const {d, actions} = dialog(ids.length > 1 ? 'Put ' + ids.length + ' items on' : 'Put on', 'dialog sheet-phone');
@@ -403,6 +463,8 @@ document.addEventListener('click', e => {
   if (a === 'open') { e.stopPropagation(); inboxOpen(c.dataset.item); return; }
   if (a === 'put') { inboxPut(ids, c.dataset.ticket, c.dataset.label); return; }
   if (a === 'other') { inboxPick(ids); return; }
+  if (a === 'send') { inboxSend(ids, String(c.dataset.to || '').split(' ').filter(Boolean)); return; }
+  if (a === 'forward') { inboxForwardDialog(ids); return; }
   if (a === 'new') { inboxNew(ids); return; }
   if (a === 'start') { inboxStart(ids); return; }
   if (a === 'delete') { inboxDelete(ids); return; }

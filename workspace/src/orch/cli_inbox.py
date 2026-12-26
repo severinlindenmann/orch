@@ -71,6 +71,9 @@ def add_parsers(sub, common) -> None:
         "--context-file",
         help="the whole original as text (a full mail): they may not be able to open the source",
     )
+    x.add_argument(
+        "--context-stdin", action="store_true", help="read the whole original from stdin (the page does)"
+    )
     x.add_argument("--file", action="append", default=[], help="one more file to send along (repeat)")
     x.add_argument("--complete", action="store_true", help="a mail item holds the whole mail already")
     x.add_argument("--delete", action="store_true", help="then move the items to the bin here")
@@ -169,7 +172,14 @@ def dispatch(args, root: Path) -> bool:
 
         context = ""
         if args.context_file:
-            _, raw = _read(args.context_file)
+            name, raw = _read(args.context_file)
+            macheld.refuse_if_held(root, raw, name)  # here: inside the document it is no longer known
+            if len(raw) > inbox_forward.CONTEXT_MAX:
+                raise Refused("The context is over 2 MB. Send it with --file instead.")
+            context = raw.decode("utf-8", "replace")
+        if args.context_stdin:
+            raw = sys.stdin.buffer.read(inbox_forward.CONTEXT_MAX + 1)
+            macheld.refuse_if_held(root, raw, "stdin")
             if len(raw) > inbox_forward.CONTEXT_MAX:
                 raise Refused("The context is over 2 MB. Send it with --file instead.")
             context = raw.decode("utf-8", "replace")
