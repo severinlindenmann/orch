@@ -283,7 +283,7 @@ test('ORCH-250 / ORCH-2593: an open step no longer turns Close it off, the page 
   const view = t => nodes(c.ticketChangesEditor(t));
   const open = view({id:'a', status:'review', checklist:[{done:true}, {done:false}]});
   assert.notEqual(open.find(n => /Close it/.test(text(n)) && n.tag === 'button').disabled, true, 'an open step does not turn it off');
-  assert.match(text(open.find(n => n.attrs['data-key'] === 'ticket-review-open-steps')), /1 task is not finished/);
+  assert.match(text(open.find(n => n.attrs['data-key'] === 'ticket-review-open-steps')), /1 step is not finished/);
   const ok = view({id:'b', status:'review', checklist:[{done:true}, {done:false, wont_do:true}]});
   assert.notEqual(ok.find(n => /Close it/.test(text(n)) && n.tag === 'button').disabled, true);
   assert.ok(!ok.some(n => n.attrs['data-key'] === 'ticket-review-open-steps'));

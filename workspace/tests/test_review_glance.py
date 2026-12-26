@@ -92,7 +92,7 @@ def test_phone_gets_the_glance_as_plain_text():
         }
     )
     assert set(q for q in p) <= {"type", "heading", "paras", "steps"}
-    assert p["paras"][:4] == ["Faster", "2 of 3 tasks done", "ok", "a → b"] and "now: 1.8s" in p["steps"]
+    assert p["paras"][:4] == ["Faster", "2 of 3 steps done", "ok", "a → b"] and "now: 1.8s" in p["steps"]
 
 
 def test_ask_file_json_makes_a_glance_card(tmp_path):
@@ -126,15 +126,6 @@ def test_result_card_says_everything_is_done_and_tested():
     assert "open_parts" not in card
 
 
-def test_result_card_says_done_once():
-    """ORCH-4802: with everything done the card says it in one line: no progress bar, no strip about steps."""
-    t = _ticket()
-    t["checklist"] = t["checklist"][:1]
-    card = review.check_card(t)
-    assert card["why"] == "Everything you asked for is done and tested."
-    assert "left" not in card and "progress" not in card["preview"] and card["suggest"] == "ok"
-
-
 def test_result_card_names_the_open_part_as_asked_for_and_got():
     """ORCH-2316 (R6 A): an open part sits on top as You asked for / You got; the rest is done and tested."""
     t = _ticket()
@@ -143,7 +134,7 @@ def test_result_card_names_the_open_part_as_asked_for_and_got():
     assert card["why"] == "Everything else you asked for is done and tested."
     assert card["open_parts"] == [{"asked": "Ship it", "got": "only two widths"}]
     assert "blocked" not in card and card["suggest"] == "no"  # ORCH-2593: Keep working is suggested
-    assert card["left"]["title"] == "1 task is left" and card["left"]["text"] == "Ship it"
+    assert card["left"]["title"] == "1 step is left" and card["left"]["text"] == "Ship it"
 
 
 def test_result_card_keeps_the_plain_line_when_a_check_failed_or_a_step_has_no_evidence():
@@ -164,6 +155,6 @@ def test_result_card_with_an_open_step_and_an_uncovered_part_names_both():
     card = review.check_card(t)
     assert card["need"] == "A part you asked for may be missing"
     left = card["left"]
-    assert left["title"].startswith("1 task is left, ") and "no task" in left["title"]
+    assert left["title"].startswith("1 step is left, ") and "no step" in left["title"]
     assert left["fill"].startswith("Ship it\n")
-    assert card["then"].startswith("Closes with 1 task not done. The missing part is dropped.")
+    assert card["then"].startswith("Closes with 1 step not done. The missing part is dropped.")

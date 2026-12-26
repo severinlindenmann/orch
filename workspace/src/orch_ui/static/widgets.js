@@ -478,7 +478,7 @@ UI.table=(cols,rows,o)=>{o=o||{};const wrap=el('div','table-wrap'),table=el('tab
 UI.docBox=(p,hTag)=>{p=p||{};const d=el('div','doc');const st=p.status;
  if(st&&st.text){const tone=st.tone==='failed'?'failed':st.tone==='working'?'working':'done',s=el('p','pill doc-status '+tone);s.append(UI.statusIcon(tone==='failed'?'needs':tone),el('span','',st.text));d.append(s)}
  if(p.headline)d.append(el('p','doc-headline',p.headline));
- if(p.progress&&p.progress.total>0){const g=el('div','doc-progress'),b=el('div','progress'),f=el('span');f.style.width=Math.round(p.progress.done/p.progress.total*100)+'%';b.append(f);g.append(b,el('span','meta',p.progress.done+' of '+p.progress.total+' tasks done'));d.append(g)}
+ if(p.progress&&p.progress.total>0){const g=el('div','doc-progress'),b=el('div','progress'),f=el('span');f.style.width=Math.round(p.progress.done/p.progress.total*100)+'%';b.append(f);g.append(b,el('span','meta',p.progress.done+' of '+p.progress.total+' steps done'));d.append(g)}
  if(Array.isArray(p.chips)&&p.chips.length){const r=el('div','doc-chips');const T={ok:'success',warn:'warning',bad:'danger',info:'info'};p.chips.forEach(c=>r.append(el('span','chip '+(T[c.tone]||'info'),c.text)));d.append(r)}
  if(Array.isArray(p.flow)&&p.flow.length){const r=el('div','doc-flow');p.flow.forEach((t,i)=>{if(i)r.append(el('span','doc-arrow','→'));r.append(el('span','doc-box',t))});d.append(r)}
  if(p.chart&&Array.isArray(p.chart.bars)){const max=Math.max(...p.chart.bars.map(b=>Math.abs(b.value)),1),r=el('div','doc-chart');r.setAttribute('role','img');r.setAttribute('aria-label',p.chart.bars.map(b=>b.label+' '+b.value+(p.chart.unit||'')).join(', '));
@@ -569,10 +569,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
  const okWord=it=>{if(isIdeas(it)){const s=ideaSort(it);return s.keep.length+s.no.length+s.later.length===0||!s.left?'Save':'Save, '+s.left+' left for later'}if(isLive(it))return 'Put it live';if(!isOpt(it))return it.okLabel||'Looks good';const p=picked[it.id];return p?'Use '+pickName(p):'Pick one'};
  const ansWord=a=>!a?'':a.verdict==='ok'&&a.note&&a.note.ideas?UI.ideasWord(a.note.ideas,(a.item.ideas||[]).length):a.verdict==='ok'&&ownAnswers(a.item)&&a.note?((ownAnswers(a.item).find(x=>x.picked===a.note.picked)||{}).label||a.note.picked):a.verdict==='ok'?(a.note&&a.note.picked?(a.item.oneTap===true&&!a.note.changes?a.note.picked:'Use '+a.note.picked)+(a.note.changes?' with changes':''):(a.item.okLabel||'Looks good')):a.verdict==='discard'?'Discarded':a.verdict==='no'?noWord(a.item):a.verdict==='talk'?(a.item.kind==='choice'?'Answered in your words':a.item.kind==='check'?'Keep working':'Sent back for changes'):'Later';
  /* previews */
- /* ORCH-4802: a finished-work card whose preview holds only the helper's tasks gets no box: one task is left out
-    (the card already says it is done), more are one plain line */
- const onlySteps=it=>{const p=it&&it.preview;return !!it&&it.kind==='check'&&!!p&&p.type==='doc'&&Array.isArray(p.steps)&&p.steps.length>0&&!(p.heading||p.headline||p.status||p.chart||p.flow||p.diff||(p.chips||[]).length||p.progress||(p.paras||[]).length)};
- const hasPreview=it=>{if(onlySteps(it)&&it.preview.steps.length===1)return false;const p=it&&it.preview;if(!p||typeof p!=='object'||!p.type)return false;if(p.type==='doc')return !!(p.heading||p.headline||p.chart||p.flow||p.diff||(p.chips||[]).length||p.progress||(p.paras||[]).length||(p.steps||[]).length);return true};
+ const hasPreview=it=>{const p=it&&it.preview;if(!p||typeof p!=='object'||!p.type)return false;if(p.type==='doc')return !!(p.heading||p.headline||p.chart||p.flow||p.diff||(p.chips||[]).length||p.progress||(p.paras||[]).length||(p.steps||[]).length);return true};
  const frame=(src,title)=>{const fr=el('iframe');fr.src=src;fr.title=title;fr.setAttribute('sandbox','');fr.tabIndex=-1;fr.loading='lazy';fr.classList.add('loading');let timer;
   const arm=()=>{clearTimeout(timer);timer=setTimeout(()=>{const wait=fr.parentNode&&fr.parentNode.querySelector('.preview-wait');if(!wait)return;/* a page that never answers: say so, with one way on */
    const bad=UI.state({kind:'error',title:'The preview did not load',text:'Open the card to see it, or try again.',action:{label:'Try again',onClick:()=>{bad.replaceWith(wait);fr.src=src;arm()}}});bad.classList.add('preview-fail');wait.replaceWith(bad)},15000)};
@@ -585,7 +582,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   else if(p.type==='table'){const t=el('table','mini-table'),h=el('tr');(p.cols||[]).forEach(c=>h.append(el('th','',c)));const th=el('thead');th.append(h);const tb=el('tbody');(p.rows||[]).slice(0,big?50:7).forEach(r=>{const tr=el('tr');r.forEach(c=>tr.append(el('td','',c)));tb.append(tr)});t.append(th,tb);f.append(t)}
   else if(it.kind==='check'&&!big&&!it.blocked&&Array.isArray(p.steps)&&p.steps.length){/* R6 A (ORCH-2316): what changed first; the helper's steps one click away */
    const d=UI.docBox(Object.assign({},p,{steps:undefined}),'h4'),dt=el('details','doc-steps'),n=p.steps.length;
-   dt.append(el('summary','meta','What the helper did: '+n+(n===1?' task':' tasks')));const ol=el('ol');p.steps.forEach(x=>ol.append(el('li','',x)));dt.append(ol);
+   dt.append(el('summary','meta','What the helper did: '+n+(n===1?' step':' steps')+', each with its evidence'));const ol=el('ol');p.steps.forEach(x=>ol.append(el('li','',x)));dt.append(ol);
    dt.addEventListener('pointerdown',e=>e.stopPropagation());d.append(dt);f.append(d)}
   else f.append(UI.docBox(p,'h4'));
   return f};
@@ -718,7 +715,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   const fx=df&&Array.isArray(it.facts)&&it.facts.length?factBox(it.facts):null;
   const ix=!layer&&isIdeas(it)?ideasBox(it):null;/* ORCH-2186: the ideas to sort take the place of their plain list */
   const own=!ix&&!layer?ownBody(it):null;/* ORCH-4241: a check with its parts, a merge, a plan draw their own body */
-  const pv=!ix&&!own&&hasPreview(it)?el('div','swipe-preview'+(rowOpts(it)||onlySteps(it)?' plain':'')):null;/* nothing to preview: no empty box */
+  const pv=!ix&&!own&&hasPreview(it)?el('div','swipe-preview'+(rowOpts(it)?' plain':'')):null;/* nothing to preview: no empty box */
   if(pv){pv.dataset.type=it.preview.type;if(!visual(it))pv.classList.add('no-zoom');pv.append(buildPreview(it,false));
   if(visual(it)&&!isOpt(it)){const ex=btn('btn icon sm swipe-expand',[ic('expand',16)],'Make bigger');ex.onclick=e=>{e.stopPropagation();openViewer(null,it)};pv.append(ex)}
   if(!isOpt(it))(pins[it.id]||[]).forEach((pn,i)=>pv.append(pinEl(pn,i)));}
@@ -757,7 +754,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
    tx.append(el('p','meta swipe-part-got','You got: '+(p.got||(p.state==='fail'?'a check failed.':'nothing recorded yet.'))));
    if((p.proof||[]).length){const ch=el('div','swipe-part-proof');const T={ok:'success',bad:'danger',warn:'warning',info:'info'};p.proof.forEach(x=>ch.append(el('span','chip '+(T[x.tone]||'info'),x.text)));tx.append(ch)}
    r.append(st,tx);b.append(r)});
-  const steps=(it.preview&&Array.isArray(it.preview.steps)?it.preview.steps:[]);if(steps.length){const dt=el('details','doc-steps'),ol=el('ol');dt.append(el('summary','meta','What the helper did: '+steps.length+(steps.length===1?' task':' tasks')));steps.forEach(x=>ol.append(el('li','',x)));dt.append(ol);b.append(dt)}
+  const steps=(it.preview&&Array.isArray(it.preview.steps)?it.preview.steps:[]);if(steps.length){const dt=el('details','doc-steps'),ol=el('ol');dt.append(el('summary','meta','What the helper did: '+steps.length+(steps.length===1?' step':' steps')+', each with its evidence'));steps.forEach(x=>ol.append(el('li','',x)));dt.append(ol);b.append(dt)}
   return b};
  /* ORCH-4241: a merge card says what it changes in plain words (the card's own line), the checks as one chip with their
     time, the exact version, and the change itself as one Open row (the pull request) */
@@ -850,7 +847,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
  const numKeys=()=>{if(!decisionFirst())return;keyed().forEach((b,i)=>{let k=b.querySelector('.act-label kbd');if(!k){k=el('kbd');b.querySelector('.act-label').append(k)}k.textContent=String(i+1)})};
  const thenLine=(t,it)=>{t.replaceChildren();if(t===thenEl&&oneTap(it)){t.hidden=false;t.append(it.then?el('b','','Tap an answer: '):'',it.then||'One tap answers. You can undo it.');return}t.hidden=!(it&&it.then&&!it.blocked);if(t.hidden)return;
   if(it.kind==='check'){/* ORCH-2593 (draft C): what is left first, then what each of the two buttons does */
-   if(it.left&&(it.left.title||it.left.text)){const s=el('div','swipe-left'+(it.left.tone==='bad'?' open bad':it.left.tone==='warn'||it.left.top?' open':''));s.append(ic(it.left.icon||(it.left.tone==='bad'?'image':it.left.tone==='warn'?'target':'check'),16));const x=el('span','swipe-left-text');if(it.left.title)x.append(el('strong','',it.left.title));if(it.left.text)x.append(el('span','',it.left.text));s.append(x);t.append(s)}
+   if(it.left&&it.left.title){const s=el('div','swipe-left'+(it.left.tone==='bad'?' open bad':it.left.tone==='warn'||it.left.top?' open':''));s.append(ic(it.left.icon||(it.left.tone==='bad'?'image':it.left.tone==='warn'?'target':'check'),16));const x=el('span','swipe-left-text');x.append(el('strong','',it.left.title));if(it.left.text)x.append(el('span','',it.left.text));s.append(x);t.append(s)}
    const l1=el('span','swipe-left-then'),l2=el('span','swipe-left-then');l1.append(el('b','',okWord(it)+': '),it.then);l2.append(el('b','',(it.noLabel||'Keep working')+': '),it.noThen||'A helper starts on it in this ticket.');t.append(l1,l2);return}
   t.append(el('b','',isRun(it)?'After it runs: ':isOpt(it)?'If you pick one: ':'If it looks good: '),it.then)};
  /* ---- compare (ORCH-477): a side is a card ("<id>") or one option of a choice ("<id>\n<option id>") */

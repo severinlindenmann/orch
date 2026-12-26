@@ -1971,7 +1971,7 @@ function ticketChangesEditor(t, notes) {  // notes: the warnings are handed out 
   // W-029: a person who chose Done by hand may finish with tasks open (as Done always did); the line still says so
   if (asks) { done.disabled = true; done.setAttribute('aria-disabled', 'true'); }
   const askNote = asks ? h('span', {className:'meta warn', 'data-key':'ticket-review-open-question'}, '! ' + (asks === 1 ? 'A question on this ticket still waits for your answer. Answer it first, then press Close it.' : asks + ' questions on this ticket still wait for your answer. Answer them first, then press Close it.')) : null;
-  const unfinishedNote = unfinished ? h('span', {className:'meta warn', 'data-key':'ticket-review-open-steps'}, '! ' + (unfinished === 1 ? '1 task is' : unfinished + ' tasks are') + ' not finished.' + (closing ? '' : ' Press Keep working to get ' + (unfinished === 1 ? 'it' : 'them') + ' done.')) : null;
+  const unfinishedNote = unfinished ? h('span', {className:'meta warn', 'data-key':'ticket-review-open-steps'}, '! ' + (unfinished === 1 ? '1 step is' : unfinished + ' steps are') + ' not finished.' + (closing ? '' : ' Press Keep working to get ' + (unfinished === 1 ? 'it' : 'them') + ' done.')) : null;
   const kidsNote = kids.open ? h('span', {className:'meta warn', 'data-key':'ticket-review-open-kids'}, '! ' + kids.open + ' of ' + kids.total + (kids.total === 1 ? ' sub-ticket' : ' sub-tickets') + ' still open') : null;
   const row = h('div', {className:'row ticket-review-actions'});
   const open_parts = array(t.proof?.uncovered).length;

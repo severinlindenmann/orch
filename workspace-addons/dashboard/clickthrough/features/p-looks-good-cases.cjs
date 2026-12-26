@@ -2,7 +2,7 @@
 // to press. Each case on its own ticket, made in Check by the stand-in helper:
 //  1. plain: the ticket shows Done at once (the save waits 6 s for Undo, then takes seconds more), Done after a reload
 //  2. Undo within those seconds: the ticket is back in Check and nothing was saved
-//  3. a step not finished: Close it stays on, the card says 1 task is left, Keep working is suggested
+//  3. a step not finished: Close it stays on, the card says 1 step is left, Keep working is suggested
 //  4. an open question: Close it is off on the card and on the ticket page until it is answered
 //  5. a pull request not merged yet and a second look by the Reviewer still to come: the card says so, Close it works
 //  6. the Reviewer sends it back while the page still shows the card: the answer says who, when and why
@@ -60,11 +60,11 @@ print(t["id"])`, title, stepOpen ? 'open' : 'done').trim();
     await page.waitForTimeout(6500);  // longer than the wait: an answer would have gone by now
     must(status(undo) === 'review', `after Undo the ticket is ${status(undo)}, not in Check`);
 
-    // 3. a step not finished (ORCH-2593): Close it stays on, the card says 1 task is left, Keep working is suggested
+    // 3. a step not finished (ORCH-2593): Close it stays on, the card says 1 step is left, Keep working is suggested
     const stepOpen = inCheck('Looks good walk: a step is open', { stepOpen:true });
     await until(HAS_CARD(stepOpen), 'the Check card of ' + stepOpen); await open('#home'); await open(CARD(stepOpen)); await top().waitFor();
     const host = () => page.locator('[data-key="review-host"]');  // the strip sits in the pinned bar under the card
-    await host().locator('.swipe-left').getByText('1 task is left').first().waitFor({ timeout:20000 });
+    await host().locator('.swipe-left').getByText('1 step is left').first().waitFor({ timeout:20000 });
     must(!(await host().innerText()).includes('Close it is off'), 'the card says Close it is off with only a step open');
     must((await okButton().getAttribute('aria-disabled')) !== 'true', 'Close it is marked off with a step open');
     must(/Suggested/.test(await host().locator('button.swipe-act').filter({ hasText:/^\s*Keep working/ }).first().innerText()), 'Keep working is not suggested with a step open');

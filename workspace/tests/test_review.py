@@ -159,7 +159,7 @@ def test_check_card_says_what_each_button_does(tk):
     assert card["then"] == "The ticket is done. Nothing else starts."
     assert (card["ok_label"], card["no_label"]) == ("Close it", "Keep working")
     assert card["no_then"] == "A helper starts on it in this ticket."
-    assert "left" not in card and card["suggest"] == "ok"  # ORCH-4802: nothing left, no strip
+    assert card["left"]["tone"] == "ok" and card["suggest"] == "ok"
     review.decide(root, tid, "review", "ok", by=ME, via="cli")
     block = review.applies_now_block(tickets.load(root, tid), root)
     assert "Close it. The ticket is done. Nothing else starts." in block

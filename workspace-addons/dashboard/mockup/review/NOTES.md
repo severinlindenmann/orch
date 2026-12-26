@@ -198,8 +198,7 @@ card (results and Try it yourself too) and opens the comment box at once (ORCH-3
 "Comment is on. Click a paragraph…" with Whole card and Done is gone; a spot on a picture is marked in the large
 view). A question card has **Discard** in its foot beside Open ticket: it closes a question that no longer matters,
 waits for Undo like an answer, and starts no helper. A finished result says "Everything you asked for is done and tested."
-and folds the tasks under "What the helper did: N tasks"; with everything done there is no progress bar and no
-"All steps are done" strip, the card says it once (ORCH-4802); it says tasks, not steps; a part still open reads "You asked
+and folds the steps under "What the helper did: N steps, each with its evidence"; a part still open reads "You asked
 for: … You got: …" on top.
 
 ## Required-check fix (27 Nov 2026, ORCH-2185)

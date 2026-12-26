@@ -66,7 +66,7 @@ window.SWIPE_ITEMS=[
     result to put beside it, a choice whose options have pictures (tick two options to compare them) and a short yes/no
     card that is as tall as its words. */
  {id:'s1',kind:'check',kindLabel:'Test results',icon:'check',ticket:'DT-53',ticketId:'DT-53',ticketTitle:'Spring sale',when:'today 09:40',need:'Sends Friday 08:00',title:'Spring sale email',
-  okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',suggest:'ok',
+  okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'ok',title:'All steps are done'},suggest:'ok',
   parts:[/* ORCH-4241: one row per Done-when part: You asked for / You got, the proof as chips */
    {asked:'The email has a version for phones',got:'Written and checked on a phone',state:'ok',proof:[{text:'Email on a phone',tone:'info'}]},
    {asked:'20% off all beans from 20 to 27 March with the code SPRING20',got:'In the email and on the banner',state:'ok',proof:[{text:'Check passed',tone:'ok'}]},
@@ -75,14 +75,14 @@ window.SWIPE_ITEMS=[
   files:[{label:'Email on a computer',type:'img',src:'assets/email-desktop.png'},{label:'Email on a phone',type:'img',src:'assets/email-phone.png'},{label:'Website banner',type:'img',src:'assets/sale-banner.png'},{label:'Flyer for the counter.pdf',type:'pdf',src:'assets/spring-flyer.pdf'}],
   preview:{type:'doc',heading:'What was done',paras:['In short: the spring sale email is written, with a version for phones, a banner for the website and a flyer for the counter.','The offer is 20% off all beans from 20 to 27 March with the code SPRING20, as you wrote in the ticket.','The list has 312 people: regulars, online shop customers and people who only get the newsletter.']}},
  {id:'s2',kind:'check',kindLabel:'Test results',icon:'check',ticket:'DT-51',ticketId:'DT-51',ticketTitle:'Weekly report for the café',when:'today 08:15',title:'Weekly report for the café',
-  why:'Everything you asked for is done and tested.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',suggest:'ok',
+  why:'Everything you asked for is done and tested.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'ok',title:'All steps are done'},suggest:'ok',
   then:'The ticket is done. The report goes to the team.',
   files:[{label:'Weekly report.pdf',type:'pdf',src:'assets/weekly-report.pdf'}],
   preview:{type:'doc',heading:'What was done',paras:['In short: the report for 10 to 16 November is written, two pages, with sales per day and the survey.','Sales were 8,420, 6% above last week. The first Sunday opening brought 900 in four hours.','One thing to check: the report proposes a second person on the till on Saturday.']}},
  /* ORCH-4328: a finished visual ticket shows its before and after picture side by side; one moved on with no
     picture of the result says so in red in the strip and suggests Keep working */
  {id:'s2b',kind:'check',kindLabel:'Test results',icon:'check',ticket:'DT-54',ticketId:'DT-54',ticketTitle:'Start page',when:'today 08:05',title:'The start page shows what changed since yesterday',
-  why:'Everything you asked for is done and tested.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',suggest:'ok',
+  why:'Everything you asked for is done and tested.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'ok',title:'All steps are done'},suggest:'ok',
   then:'The ticket is done. Nothing else starts.',
   files:[{label:'Before: the start page today',type:'img',src:'assets/home-today.jpg'},{label:'After: what changed on top',type:'img',src:'assets/home-proposal.jpg'}],
   preview:{type:'doc',heading:'What was done',paras:['In short: the start page now lists what changed since yesterday above the three cards.']}},
@@ -95,7 +95,7 @@ window.SWIPE_ITEMS=[
     of evidence still missing after two send-backs (red strip, Keep working suggested). */
  {id:'s2d',kind:'check',kindLabel:'Test results',icon:'check',ticket:'DT-56',ticketId:'DT-56',ticketTitle:'Lunch poll: close at noon',when:'today 08:05',title:'The lunch poll closes its vote at noon by itself.',
   why:'Everything you asked for is done and tested.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',
-  left:{tone:'ok',title:'',text:'Evidence check: 3 of 3 shown.'},suggest:'ok',
+  left:{tone:'ok',title:'All steps are done',text:'The one step is done. Evidence check: 3 of 3 shown.'},suggest:'ok',
   then:'The ticket is done. Nothing else starts.',
   preview:{type:'doc',heading:'What was done',chips:[{text:'Evidence check: 3 of 3 shown',tone:'ok'}],paras:['In short: the lunch poll closes its vote at 12:00 by itself.']}},
  {id:'s2e',kind:'check',kindLabel:'Test results',icon:'check',ticket:'DT-57',ticketId:'DT-57',ticketTitle:'Lunch poll: remember the last choice',when:'today 08:10',title:'The poll remembers what each person picked last time.',
@@ -122,7 +122,7 @@ window.SWIPE_ITEMS=[
     summary, 15 paragraphs, 1, 2 and 12 files (a very wide banner, a very tall phone screenshot, a tiny icon, a PDF), a
     choice with 2 and one with 6 options, a question with no detail text. dueAt within a day shows the deadline amber. */
  {id:'x1',kind:'check',kindLabel:'Test results',icon:'check',ticket:'DT-60',ticketId:'DT-60',ticketTitle:'Menu prices',title:'Menu prices',
-  why:'Everything you asked for is done and tested.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',suggest:'ok',then:'The ticket is done. The new prices show on the website tomorrow.',
+  why:'Everything you asked for is done and tested.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'ok',title:'All steps are done'},suggest:'ok',then:'The ticket is done. The new prices show on the website tomorrow.',
   preview:{type:'doc',heading:'What was done',paras:['In short: every price on the website menu now matches the board at the counter.']}},
  {id:'x8',kind:'question',kindLabel:'Question',icon:'comment',ticket:'DT-61',ticketId:'DT-61',ticketTitle:'Christmas hours',title:'Open the café on 24 December?',
   okLabel:'Open',then:'The helper puts 8 to 12 on the website and on the door.',preview:{type:'doc'}},
@@ -133,24 +133,24 @@ window.SWIPE_ITEMS=[
    {id:'B',title:'Menu on a phone',preview:{type:'img',src:'assets/tall-phone.png',alt:'The menu on a phone'},text:'Shows the whole menu, but needs the full page.'}]}},
  {id:'x2',kind:'check',kindLabel:'Test results',icon:'check',ticket:'DT-63',ticketId:'DT-63',ticketTitle:'Autumn newsletter',need:'Sends Friday 08:00',
   title:'Autumn newsletter for regulars, online shop customers and everyone who only comes in on Sunday mornings for brunch',
-  why:'Everything you asked for is done and tested.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',suggest:'ok',then:'The ticket is done. The newsletter goes out on Friday 08:00 to 312 people.',
+  why:'Everything you asked for is done and tested.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'ok',title:'All steps are done'},suggest:'ok',then:'The ticket is done. The newsletter goes out on Friday 08:00 to 312 people.',
   files:[{label:'Website banner, autumn',type:'img',src:'assets/wide-banner.png'},{label:'Shop icon',type:'img',src:'assets/tiny-icon.png'}],
   preview:{type:'doc',heading:'What was done',paras:['In short: one newsletter for all three lists, with the oat milk latte on top and the Sunday hours below.','The banner is the same as on the website; the small icon is for the online shop.']}},
  {id:'x3',kind:'check',kindLabel:'Test results',icon:'link',ticket:'DT-63',ticketId:'DT-63',ticketTitle:'Autumn newsletter',
   title:'Check the offer link https://cafe-linde.example/angebote/herbst-2026/hafermilch-latte-gratis-fuer-stammkunden?quelle=newsletter',
-  why:'The link is long because the shop adds where a visitor came from.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',suggest:'ok',then:'The link goes into the newsletter.',
+  why:'The link is long because the shop adds where a visitor came from.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'ok',title:'All steps are done'},suggest:'ok',then:'The link goes into the newsletter.',
   files:[{label:'Offer page on a phone',type:'img',src:'assets/tall-phone.png'}],
   preview:{type:'doc',heading:'What was done',paras:['The button in the newsletter opens https://cafe-linde.example/angebote/herbst-2026/hafermilch-latte-gratis-fuer-stammkunden?quelle=newsletter&kampagne=herbstnewsletter2026','The voucher page shows the rule word Hafermilchlattegratisgutscheinbedingungen, as the shop system names it.']}},
  {id:'x4',kind:'check',kindLabel:'Test results',icon:'text',ticket:'DT-64',ticketId:'DT-64',ticketTitle:'Year review',title:'Year review 2026 for the café',
-  why:'Everything you asked for is done and tested.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',suggest:'ok',then:'The ticket is done. The review goes to the team before the Christmas meeting.',
+  why:'Everything you asked for is done and tested.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'ok',title:'All steps are done'},suggest:'ok',then:'The ticket is done. The review goes to the team before the Christmas meeting.',
   files:[{label:'Weekly report.pdf',type:'pdf',src:'assets/weekly-report.pdf'}],
   preview:{type:'doc',heading:'What was done',paras:['In short: 2026 was our best year so far. Sales rose 11%, mostly from the new Sunday opening and the online shop.', 'January was quiet, as every year. We used it to repaint the back room and train Lena on the new coffee machine.', 'February brought the first oat milk complaints. We switched supplier in March, and the complaints stopped.', 'March: the spring sale with the code SPRING20 brought 214 orders in one week, 60 of them from new customers.', 'April and May were steady. The terrace opened on 2 May, two weeks earlier than last year, thanks to the warm weather.', 'June: the summer menu with iced coffee and lemonade sold better than planned. Iced coffee alone was 9% of drinks.', 'July had the two-week closure for the holidays. The online shop stayed open and shipped 180 orders.', 'August: we started the loyalty card. 312 regulars have one now; about a third come in every week.', 'September: the new opening hours on Sunday (9 to 13) started. The first Sunday brought 900 in four hours.', 'October: the customer survey. 48 people answered; 40 praised the friendly team, 29 asked for more Sunday hours.', 'November: the autumn newsletter went out to 312 people. 41% opened it, which is twice the usual number.', 'Costs: coffee beans went up 8% this year. We kept prices the same until September, then raised a cappuccino by 20 cents.', 'Team: two new people on the till on Saturdays. Waiting time on Saturday mornings dropped from 9 to 5 minutes.', 'What did not work: the soup of the day. It sold fewer than five a day and we stopped it in October.', 'Proposal for 2027: keep Sunday 9 to 13, try a small brunch plate, and open the terrace again in early May.']}},
  /* ORCH-3597: the Reviewer marked it ready: its words lead the card; the card and its row keep the ticket's name */
  {id:'x4r',kind:'check',kindLabel:'Pictures',icon:'image',reviewerAsk:true,ticket:'DT-66',ticketId:'DT-66',ticketTitle:'Autumn poster',title:'Ready for you to accept: Close it if it looks right, or press Keep working.',
-  why:'The Reviewer checked: You picked B; 1 picture of the built result.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',suggest:'ok',then:'The ticket is done. Nothing else starts.',
-  files:[{label:'Autumn banner',type:'img',src:'assets/wide-banner.png'}],preview:{type:'doc',steps:['Draw two posters','Build the one you picked']}},
+  why:'The Reviewer checked: You picked B; 1 picture of the built result.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'ok',title:'All steps are done'},suggest:'ok',then:'The ticket is done. Nothing else starts.',
+  files:[{label:'Autumn banner',type:'img',src:'assets/wide-banner.png'}],preview:{type:'doc',progress:{done:2,total:2},steps:['Draw two posters','Build the one you picked']}},
  {id:'x5',kind:'check',kindLabel:'Test results',icon:'image',ticket:'DT-65',ticketId:'DT-65',ticketTitle:'Menu board',title:'Pictures for the new menu board',
-  why:'Everything you asked for is done and tested.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',suggest:'ok',then:'The ticket is done. The print shop gets all twelve files.',
+  why:'Everything you asked for is done and tested.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'ok',title:'All steps are done'},suggest:'ok',then:'The ticket is done. The print shop gets all twelve files.',
   files:[{label:'Autumn banner',type:'img',src:'assets/wide-banner.png'},{label:'Menu on a phone',type:'img',src:'assets/tall-phone.png'},{label:'Shop icon',type:'img',src:'assets/tiny-icon.png'},
    {label:'Email on a computer',type:'img',src:'assets/email-desktop.png'},{label:'Email on a phone',type:'img',src:'assets/email-phone.png'},{label:'Website banner',type:'img',src:'assets/sale-banner.png'},
    {label:'Board layout A',type:'img',src:'assets/layout-a.png'},{label:'Board layout B',type:'img',src:'assets/layout-b.png'},{label:'Board layout C',type:'img',src:'assets/layout-c.png'},
@@ -242,12 +242,12 @@ window.SWIPE_ITEMS=[
   preview:{type:'doc',heading:'What was done',paras:['In short: Sunday 9–13 is on the website and the Google entry.','No task covers: “the poster at the door shows it”','What to do: send it back and say which part is missing, or approve it if that part does not matter.'],
    steps:['Done: Change the hours on the website — Page now says Sunday 9:00 – 13:00 · Ran: page check (all links fine) · PR #12','Done: Update the Google entry — Saved; Google shows the new hours']}},
  {id:'d8',kind:'check',kindLabel:'Test results',icon:'check',ticket:'DT-48',ticketId:'DT-48',ticketTitle:'Supplier call',when:'today 09:20',title:'Call the supplier about oat milk',
-  why:'Everything you asked for is done and tested.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',suggest:'ok',
+  why:'Everything you asked for is done and tested.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'ok',title:'All steps are done'},suggest:'ok',
   then:'The ticket is done. Nothing else starts.',
   preview:{type:'doc',heading:'What was done',paras:['In short: The supplier delivers oat milk from Monday, 12 cartons a week.','Done when: The supplier confirmed a weekly oat milk order','Part of: DT-38 Customer survey']}},
  {id:'d9',kind:'check',kindLabel:'Test results',icon:'check',ticket:'DT-49',ticketId:'DT-49',ticketTitle:'Lunch plan',when:'today 09:24',title:'Lunch plan for Friday',
-  why:'Everything you asked for is done and tested.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'warn',title:'1 task is left',text:'Book the table',fill:'Book the table'},suggest:'no',
-  then:'Closes with 1 task not done. Nothing else starts.',/* ORCH-2593: an open step no longer turns Close it off */
+  why:'Everything you asked for is done and tested.',okLabel:'Close it',noLabel:'Keep working',noThen:'A helper starts on it in this ticket.',left:{tone:'warn',title:'1 step is left',text:'Book the table',fill:'Book the table'},suggest:'no',
+  then:'Closes with 1 step not done. Nothing else starts.',/* ORCH-2593: an open step no longer turns Close it off */
   preview:{type:'doc',progress:{done:1,total:2},steps:['Done: Ask the team what they want','Open: Book the table']}},
  /* ORCH-4615: a result over open sub-tickets: how many are open, and a closing button that says it leaves them open */
  {id:'d10',kind:'check',kindLabel:'Test results',icon:'check',ticket:'DT-50',ticketId:'DT-50',ticketTitle:'Summer party',when:'today 09:28',need:'2 of 3 sub-tickets still open',title:'The plan for the day is split into three sub-tickets',

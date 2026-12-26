@@ -38,13 +38,3 @@ test('option pictures on a review card keep one fixed frame', () => {
   // phone: the frame takes the rest of the row, else a picture positioned absolute leaves it 0 px wide
   assert.match(css, /@container \(max-width:560px\)\{\n \.swipe-card \.swipe-opts:not\(\.plain\):not\(\.big\) \.opt-thumb\{flex:1 1 0;min-width:0\}/);
 });
-
-test('ORCH-4802: what each button does stays on its own line when the card has no what-is-left strip', () => {
-  assert.ok(css.includes('.swipe-then:has(.swipe-left-then){display:grid;'));
-});
-
-test('ORCH-4802: only the helper\'s tasks make no box: one task is left out, more are a plain line', () => {
-  const deck = read('../../../workspace/src/orch_ui/static/widgets.js');
-  assert.match(deck, /if\(onlySteps\(it\)&&it\.preview\.steps\.length===1\)return false/);
-  assert.match(deck, /rowOpts\(it\)\|\|onlySteps\(it\)\?' plain'/);
-});

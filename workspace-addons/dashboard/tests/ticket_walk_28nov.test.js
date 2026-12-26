@@ -153,7 +153,7 @@ test('W-029: Done from Actions and from the state word shows the result with Clo
     const buttons = card.filter(n => n.tag === 'button' && /^(Close it|Not yet|Keep working)$/.test(text(n)));
     assert.deepEqual(buttons.map(text), ['Close it', 'Not yet']);
     assert.ok(!buttons[0].disabled, 'a person who chose Done may finish with a task open');
-    assert.match(text(keyed(card, 'ticket-review-open-steps')), /1 task is not finished\.$/);
+    assert.match(text(keyed(card, 'ticket-review-open-steps')), /1 step is not finished\.$/);
     assert.ok(!nodes(c.detail(t)).some(n => n.tag === 'dialog'), 'no confirm window');
     buttons[0].onclick({});
     assert.deepEqual(JSON.parse(JSON.stringify(c.moves)), [['moveTicket', 't_one', 'done', false, {}]], 'Close it is the one click that finishes');
