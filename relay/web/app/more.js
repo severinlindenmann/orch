@@ -266,7 +266,7 @@
     H.hidden[ws] = H.restoring[ws] !== undefined ? H.restoring[ws] : w.muted_until || '';
     delete H.restoring[ws]; hereSave();
     V.placeMenu = null;
-    if ((V.kind === 'chat' && V.id === ws) || (['ticket', 'group'].includes(V.kind) && String(V.id).startsWith(ws + '/')) || (V.kind === 'group' && (groupByKey(V.id) || {}).host === ws)) { V.kind = null; V.id = null; V.picked0 = false; }
+    if ((V.kind === 'chat' && V.id === ws) || (['ticket', 'group'].includes(V.kind) && String(V.id).startsWith(ws + '/')) || (V.kind === 'group' && (groupByKey(V.id) || {}).host === ws)) { V.kind = null; V.id = null; V.picked0 = true; } // no other chat opens by itself: that would read it
     render();
     const line = $('[data-hidden-here] > summary'); if (line) line.focus({ preventScroll: true }); // the pressed button is gone
     toast(w.name + ' is hidden in this browser only. No notifications here, nothing deleted.', false, () => showHere(ws, true));

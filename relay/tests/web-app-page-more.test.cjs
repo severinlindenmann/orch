@@ -281,6 +281,14 @@ test('the last workspace hidden leaves the way back open, and nothing breaks', a
   assert.match(app.chatsHtml(), /Berg/);
 });
 
+test('hiding the open chat opens no other one: that would read it', async () => {
+  const { app } = await signedIn({ net: twoWs().net });
+  app.V.kind = 'chat'; app.V.id = 'ws_a'; app.render();
+  press(app, { hideHere: 'ws_a' });
+  app.render();
+  assert.strictEqual(app.V.kind, null);
+});
+
 test('signing out forgets what was hidden here', async () => {
   const local = {}, { app } = await signedIn({ net: twoWs().net, local });
   press(app, { hideHere: 'ws_a' });
