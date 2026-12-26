@@ -3526,13 +3526,13 @@ def _remove_skill_folders(root: Path, name: str) -> None:
     skills.remove_skill(root, f"orch-{name}")
 
 
-def _run_leave(root: Path, name: str, m: dict) -> tuple[int, str] | None:
+def _run_leave(root: Path, name: str, m: dict, *more: str) -> tuple[int, str] | None:
     """`orch <name> leave --json` in its own process: (exit code, stdout), None when it could not run. Its
     output is UTF-8 whatever the code page (_child_env): the line names what it removed (ORCH-5619)."""
     env = addon_env(m, _child_env(root, name))
     try:
         r = subprocess.run(
-            command(m, "leave", "--json"),
+            command(m, "leave", *more, "--json"),
             cwd=root,
             env=env,
             capture_output=True,
@@ -3571,7 +3571,62 @@ def leave(root: Path, name: str) -> str | None:
     return str(said) if said else None
 
 
-def remove(root: Path, name: str, purge: bool = False) -> None:
+def _left_path(root: Path) -> Path:
+    return root / ".orch" / "run" / "addons-left.json"
+
+
+def _left_read(root: Path) -> dict[str, list[str]]:
+    try:
+        data = json.loads(_left_path(root).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {
+        k: [str(n) for n in v]
+        for k, v in data.items()
+        if isinstance(k, str) and NAME_RE.match(k) and isinstance(v, list) and v
+    }
+
+
+def left_behind(root: Path) -> dict[str, list[str]]:
+    """What add-ons that are turned off here still have on this computer (a service entry): {add-on: [names]},
+    as each said when it was turned off (ORCH-5502). An add-on that is off is never run, so `orch uninstall`
+    cannot ask it; this note is how it still names what stays. One that is on again answers for itself."""
+    on = active(root)
+    return {k: v for k, v in _left_read(root).items() if k not in on}
+
+
+def _look_left(root: Path, name: str, m: dict) -> list[str] | None:
+    """`orch <name> leave --look --json`: the names of what its leave step would take away, nothing changed.
+    None when it gave no answer (it does not know the question, or failed): not the same as nothing left."""
+    r = _run_leave(root, name, m, "--look")
+    if r is None or r[0] != 0:
+        return None
+    try:
+        data = json.loads(r[1].strip().splitlines()[-1]) if r[1].strip() else {}
+    except ValueError:
+        return None
+    left = data.get("left") if isinstance(data, dict) else None
+    return [str(n) for n in left] if isinstance(left, list) else None
+
+
+def _note_left(root: Path, name: str, left: list[str]) -> None:
+    notes = _left_read(root)
+    if left:
+        notes[name] = left
+    elif notes.pop(name, None) is None:
+        return
+    p = _left_path(root)
+    if notes:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        procs.write_text_atomic(p, json.dumps(notes, indent=2) + "\n")
+    else:
+        p.unlink(missing_ok=True)
+
+
+def remove(root: Path, name: str, purge: bool = False) -> list[str]:
+    """Turn the add-on off here. Returns the names of what it leaves on this computer (`leave` add-ons)."""
     if not NAME_RE.match(name):
         raise Refused(f"'{name}' is not an add-on name.")
     a = listed(root)
@@ -3580,6 +3635,15 @@ def remove(root: Path, name: str, purge: bool = False) -> None:
     if purge:
         _purge_check(root, name)  # refuse before anything is changed
     m = discover().get(name) if consented(root, name) else None  # never run a package nobody turned on here
+    # asked while it is still on: once it is off, nothing may run it, not even `orch uninstall` (ORCH-5502)
+    asked = _look_left(root, name, m) if m is not None and m.get("leave") else None
+    # no answer: what was noted before holds
+    left = _left_read(root).get(name, []) if asked is None else asked
+    if purge and left:
+        raise Refused(
+            f"The {name} add-on still has {', '.join(left)} on this computer, and --purge deletes what orch"
+            f" needs to take that away. Turn it off without --purge: orch addon remove {name}"
+        )
     if m is not None and m["background"]:
         env = addon_env(m, {**os.environ, "ORCH_ADDON": name, "ORCH_ROOT": str(root), "ORCH_BIN": orch_bin()})
         # its own "stopped" / "was not running" line is not for the person: the caller prints the summary
@@ -3592,9 +3656,11 @@ def remove(root: Path, name: str, purge: bool = False) -> None:
     del a[name]
     _save_active(root, a)
     drop_consent(root, name)
+    _note_left(root, name, left)
     if purge:
         _purge(root, name)
     skillrender.refresh_skills(root)
+    return left
 
 
 _APP_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")

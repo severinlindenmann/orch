@@ -794,6 +794,13 @@ def uninstall(root: Path) -> dict:
     # first: what an add-on keeps running on this computer outside this folder (a service's scheduled task,
     # launchd job or systemd unit). Its program can run from orch's own tool folder, which `uv tool uninstall`
     # then cannot remove (ORCH-3664), so a failure here refuses the uninstall before anything else changed.
+    # an add-on that was turned off before is never run, so it cannot be asked: what it said it leaves on this
+    # computer when it was turned off is named here, with the one way to take it away (ORCH-5502)
+    for name, left in addons.left_behind(root).items():
+        raise Refused(
+            f"The {name} add-on is turned off here, but {', '.join(left)} is still on this computer."
+            f" Turn it on again: orch addon add {name}, then run orch uninstall again."
+        )
     for name in reversed(list(addons.listed(root))):
         said = addons.leave(root, name)
         if said:
