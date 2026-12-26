@@ -21,7 +21,9 @@ step() { printf '\n=== %s\n' "$*"; }
 run_wait() {
   # the log is shared by all finishes: only a RESULT line beyond the count before this command is ours
   base="$(grep -c ' RESULT ' "$ORCH_HOME/finish.log" 2>/dev/null || true)"; base="${base:-0}"
-  rc=0; out="$("$@" 2>&1)" || rc=$?; echo "$out"   # || : set -e must not end the smoke before a refusal is shown; [ $rc -eq 0 ] || return $rc
+  # `|| rc=$?`: with set -e a refused step would end the smoke before its reason is shown
+  rc=0; out="$("$@" 2>&1)" || rc=$?; echo "$out"
+  [ $rc -eq 0 ] || return $rc
   log="$(printf '%s\n' "$out" | sed -n 's/.*Log: \(.*\)$/\1/p' | tail -1)"
   [ -n "$log" ] || return 0
   command -v cygpath >/dev/null 2>&1 && log="$(cygpath -u "$log")"
