@@ -3315,6 +3315,7 @@ button.status-row-none{color:var(--text-muted)}
    question card outside a Focus pane and the "Tell it something for the next run" box. */
 .role-strip .strip-h{align-items:center;gap:var(--s3) var(--s6)}
 .role-fact{display:grid;gap:var(--s1);min-width:0}
+.role-fact.grow{flex-basis:12rem}
 .role-page .story-section .section-head{margin-bottom:0}
 .role-run{max-width:min(100%,var(--reading-width));gap:var(--s2)}
 .role-run-row>summary{list-style:none;cursor:pointer}

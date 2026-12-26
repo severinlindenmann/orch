@@ -131,8 +131,8 @@ CARD = ("--plan", "The plan", "--file", "plan.md")
     [
         CARD,  # no --then
         (*CARD, "--then", "I build it", "--because", "it is small"),
-        (*CARD, "--then", "I build it", "--check", "c1"),
-        (*CARD, "--then", "I build it", "--check=c1"),
+        (*CARD, "--then", "I build it", "--kind", "plain"),
+        (*CARD, "--then", "I build it", "--kind=plain"),
         (*CARD, "--then", "I build it", "--option", "a"),
     ],
 )

@@ -412,7 +412,7 @@ const releaseOpen = g => h('a', {className:'meta group-action', href:href(g.rele
 function waitsLine(t, section = '') {
   if (!ticketWaitsOnly(t)) return null;
   if (t.held_by) return h('p', {className:'ticket-sub group-note is-warn', 'data-key':'waits-' + t.id}, 'Cannot start: ' + clean(t.held_by.key || t.held_by.title || 'the ticket it waits for') + ' is in Backlog');
-  const text = waitReason(t) === 'computer' ? (section === 'wait:computer' ? '' : 'Waits for the computer') : clean(window.DashHelpers.waitWords(t, tickets(), window.UI?.stamp, state?.starts_waits));
+  const text = waitReason(t) === 'computer' ? (section === 'wait:computer' ? '' : 'Waits for the computer') : clean(window.DashHelpers.waitWords(t, ticketsAndDropped(), window.UI?.stamp, state?.starts_waits));
   return text ? h('p', {className:'meta ticket-sub', 'data-key':'waits-' + t.id}, text) : null;
 }
 // "Pull request #12 open · 3 of 3 tasks done" under a built ticket; what is wrong with it under one that needs work.
@@ -830,7 +830,7 @@ function boardSignal(t, lane, parts) {
     return h('button', {type:'button', className:'tile-sig tile-link', 'data-action':'board-pair', 'data-ticket':t.id, 'data-other':other?.id || '', title:'Waits for ' + clean(other?.key || t.waiting_on.ref || '') + ' ' + clean(other?.title || '')}, 'Waits for: ' + clean(other?.title || t.waiting_on.ref || 'another ticket'));
   }
   if (ticketWaitsOnly(t)) {
-    const text = clean(window.DashHelpers.waitWords(t, tickets(), window.UI?.stamp, state?.starts_waits)).replace(/^Waits /, '').replace(/^until /, 'Until ');
+    const text = clean(window.DashHelpers.waitWords(t, ticketsAndDropped(), window.UI?.stamp, state?.starts_waits)).replace(/^Waits /, '').replace(/^until /, 'Until ');
     if (text) return h('span', {className:'tile-sig', title:text}, text);
   }
   if (ticketIsPaused(t) && ['open', 'ready'].includes(status) && !state.runs?.[t.id]?.running) return h('span', {className:'tile-sig'}, window.DashHelpers.changesAsked(t) ? 'Changes asked' : 'Paused');

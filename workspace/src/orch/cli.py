@@ -2630,10 +2630,10 @@ def run(args: argparse.Namespace) -> None:
                 "A card says why with --why and suggests with --suggest; --because is for a plain question.",
                 hint=refusals.again(rename={"--because": "--why"}) if args.why is None else "",
             )
-        if card and (args.phone or args.kind or args.action or args.check):
-            flags = {"--phone": False, "--kind": True, "--action": True, "--check": True}
+        if card and (args.phone or args.kind or args.action):
+            flags = {"--phone": False, "--kind": True, "--action": True}
             raise Refused(
-                "A card does not go with --phone, --kind, --action or --check.",
+                "A card does not go with --phone, --kind or --action.",
                 hint=refusals.again(drop=flags),
             )
         if card and args.idea:

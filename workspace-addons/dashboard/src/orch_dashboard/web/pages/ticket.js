@@ -2427,7 +2427,7 @@ function ticketStripModel(t, run, fresh) {
   // ORCH-5430: a person started it all the same and every helper place is taken: that start is what comes next, so it is
   // said instead of "Starts when ... is in Review" (the words of the Live page, pages/livesessions.js)
   if (s.word === 'Waiting' && !s.helper && ['ticket', 'time', 'pr'].includes(t.waiting_on?.kind) && array(state?.start_line?.waiting).includes(t.id)) return m('Waits in line for a free helper place.');
-  if (s.word === 'Waiting' && !s.helper) return {...m((clean(window.DashHelpers.waitWords(t, tickets(), v => localStamp(v), state?.starts_waits)) || 'Waiting, with no date or reason given') + '.'), signin:t.waiting_on?.signin === true};
+  if (s.word === 'Waiting' && !s.helper) return {...m((clean(window.DashHelpers.waitWords(t, ticketsAndDropped(), v => localStamp(v), state?.starts_waits)) || 'Waiting, with no date or reason given') + '.'), signin:t.waiting_on?.signin === true};
   if (t.status === 'review') {
     // a person moved it to Check by hand: say who, never that a helper finished
     const moved = ticketMovedBy(t, 'review');
@@ -3302,7 +3302,7 @@ function ticketStartWhenCard(t) {
     // the helper that will start: the one the ticket was made for (owner agent:x), else the workspace's default
     const settings = typeof state !== 'undefined' ? state?.settings : null, owner = /^agent:(.+)$/.exec(t.owner || '');
     const who = window.DashHelpers.agentLabel(settings, owner ? {agent:owner[1]} : {});
-    const other = tickets().find(o => startWhenSame(o, w.ref)), word = startWhenEvent(w);
+    const other = ticketsAndDropped().find(o => startWhenSame(o, w.ref)), word = startWhenEvent(w);
     const pr = w.kind === 'pr' ? window.DashHelpers.prOf(t, w.ref) : null;
     const over = w.kind === 'pr' ? ['merged', 'closed'].includes(pr?.status)
       : !!other && (w.on === 'done' ? other.status === 'done' : ['review', 'done', ...(w.on ? [] : ['dropped'])].includes(other.status));
@@ -3318,6 +3318,7 @@ function ticketStartWhenCard(t) {
     const thing = w.kind === 'pr' ? /^https:\/\//.test(w.ref) ? h('a', {href:w.ref, target:'_blank', rel:'noopener'}, 'the pull request') : 'the pull request' : startWhenLink(other, w.ref);
     waits = h('section', {className:'wait-card', 'aria-label':manual ? 'Waiting' : 'Starts by itself', 'data-key':'start-when-' + t.id},
       manual ? h('p', {}, ...(over ? ['This ticket can start now.'] : w.kind === 'ticket' && other?.status === 'dropped' ? [startWhenLink(other), ' was dropped. Start this ticket anyway, or remove the wait.'] : ['This ticket waits until ', thing, ' ' + (w.kind === 'pr' ? 'is merged' : word) + '. Then press Start now.']))
+      : other?.status === 'dropped' ? h('p', {}, startWhenLink(other), ' was dropped. Start this ticket anyway, or remove the wait.')
       : h('p', {}, (who === 'Helper' ? 'The helper' : who) + ' starts by itself when ', startWhenLink(other, w.ref), ' ' + word + '. It gets that ticket’s summary and results.'),
       h('p', {className:'meta'}, now),
       h('div', {className:'actions'},

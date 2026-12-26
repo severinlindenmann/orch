@@ -85,6 +85,7 @@
       // ORCH-5470: a ticket of another workspace is named with that workspace, never looked up among the tickets here
       if (w.workspace) return (w.on === 'review' || w.on === 'done' ? 'Starts when ' : 'Waits for ') + waitOf(t) + (w.on === 'done' ? ' is Done' : w.on === 'review' ? ' is in Review' : '');
       const other = arr(all).find(o => o && (o.id === ref || (o.key && String(o.key).toLowerCase() === ref.toLowerCase())));
+      if (other?.status === 'dropped') return 'Waits for ' + (other.key || other.title) + ', which was dropped';
       // ORCH-4061: a wait with an event says when it starts: "Starts when ORCH-12 is in Review"
       // ORCH-5105: startsWaits false = nothing starts it by itself here, so no promise
       const over = other && (other.status === 'done' || (other.status === 'review' && w.on === 'review'));

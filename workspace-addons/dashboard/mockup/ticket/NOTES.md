@@ -228,6 +228,13 @@ preview controls (`?state=running|question|paused`), tabs by `?tab=role-runs|rol
 About this role shows the same totals as the Automation page block "What the roles found": runs, findings, their
 tickets fixed / open / dropped, files nobody opened (unknown where nothing was measured). The look is in the master
 (`widgets.css`, "Role page"). Demo data is invented.
+`?state=stopped` (ORCH-5369): the repeat is on but Automation is stopped. The page promises no next run then: the
+header says "Automation is stopped", Next run and Next runs read "None while Automation is stopped", each with
+Start Automation. A failed script run reads "the script failed" with a button "What it printed"; a repeat of
+scripts only has no Helper strength and no Time limit row.
+
+`?state=held` (ORCH-5369): the whole workspace is paused (`orch pause`). Same places, "Automation is paused", each
+with **Turn on Automation** (the Turn on of the paused line on Review).
 
 ## ORCH-415: one status, one ask heading, starts never filled (18 Nov)
 
@@ -374,6 +381,8 @@ and the toast offers Undo (`ticket-keys.js`), as `pages/ticket.js` does with `ti
 `?s=waiting`: status line "Starts when ORCH-12 is in Review.", the card "Claude starts by itself when ORCH-12 · … is in
 Review. It gets that ticket's summary and results.", "ORCH-12 is Working now.", Start now and Remove the wait.
 `?s=waiting&ref=ORCH-24` (ORCH-5104): the other ticket itself only waits: "ORCH-24 is Waiting now.", never Needs you.
+`?s=waiting&ref=ORCH-27`: the other ticket was dropped and orch has not asked yet: "ORCH-27 · … was dropped. Start this
+ticket anyway, or remove the wait.", and the status line "Waits for ORCH-27, which was dropped."
 `?s=other`: the other ticket, "Next: ORCH-61 · … starts when this is in Review." `?s=dropped`: the core's one question
 "ORCH-12 was dropped. Start ORCH-61 anyway, or drop it too?" in the question card. Looks: kit `.wait-card` (`.next`);
 product `pages/ticket.js` ticketStartWhenCard (`starts-when.js` here).
