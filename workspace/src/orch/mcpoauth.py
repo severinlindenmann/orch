@@ -499,6 +499,7 @@ def start(
     began)."""
     from orch import mcpreturn, mcpsignin
 
+    mcpsignin.pending_sweep(root, PENDING_SECONDS)
     t = mcpsignin.target(root, name)
     if not t["server"].get("url"):
         raise Refused(

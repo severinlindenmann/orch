@@ -13,23 +13,23 @@ The helper (or its script) writes the job. You normally only read it.
 Inside a helper's session:
 
 ```sh
-$ orch job start --title "Export customer list" --json
+$ orch job start --title "Export customer list" --json  # skip
 ```
 
 orch answers with the job id (`job`) and a write key (`token`). The key is shown once. The helper keeps both in the
 variables `ORCH_JOB` and `ORCH_JOB_TOKEN`, and does not print the key again. Then:
 
 ```sh
-$ orch job step fetch --label "Fetch customers" --state done
-$ orch job progress --done 400 --total 1200 --unit rows
-$ orch job done --summary "1200 rows exported"
+$ orch job step fetch --label "Fetch customers" --state done  # skip
+$ orch job progress --done 400 --total 1200 --unit rows  # skip
+$ orch job done --summary "1200 rows exported"  # skip
 ```
 
 To look at it, from any terminal in the workspace:
 
 ```sh
 $ orch job list --json
-$ orch job show <job id> --json
+$ orch job show <job id> --json  # skip
 ```
 
 ## Commands

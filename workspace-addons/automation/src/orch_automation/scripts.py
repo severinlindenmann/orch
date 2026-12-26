@@ -70,7 +70,8 @@ def load(root: Path) -> dict[str, list[str]]:
     if p.is_symlink() or not p.is_file():
         return {}
     try:
-        t = tomllib.loads(p.read_text(encoding="utf-8"))
+        # utf-8-sig, as the core reads this file: Notepad and Windows PowerShell 5 put a byte order mark first
+        t = tomllib.loads(p.read_text(encoding="utf-8-sig"))
     except (tomllib.TOMLDecodeError, OSError, UnicodeDecodeError):
         return {}
     table = (t.get("automation") or {}).get("scripts") if isinstance(t.get("automation"), dict) else None
@@ -196,7 +197,7 @@ def allow(root: Path, name: str, given_key: str, by: str | None = None, runs: st
     """A person's yes for exactly ONE entry, and only if it is still what was shown (the key matches now).
     `runs`: the command the person read on a run card; another one is refused."""
     if an_agent(by):
-        raise ScriptError("Only a person can allow a script, not an agent.")
+        raise ScriptError("Only a person can allow a script, not a helper.")
     argv = load(root).get(name) if isinstance(name, str) else None
     if argv is None:
         raise ScriptError(f"There is no script named {name} on this computer.")
@@ -229,7 +230,7 @@ def add(root: Path, name: str, cmd: list[str]) -> None:
         raise ScriptError(f"{p} is a symbolic link; orch does not write to it.")
     if p.exists():
         try:
-            tomllib.loads(p.read_text(encoding="utf-8"))
+            tomllib.loads(p.read_text(encoding="utf-8-sig"))
         except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
             raise ScriptError(f"The settings file cannot be read ({e}). Fix it first.") from None
     if name in load(root) or any(TABLE.match(x) and TABLE.match(x)[2] == name for x in _lines(p)):
@@ -237,7 +238,7 @@ def add(root: Path, name: str, cmd: list[str]) -> None:
             f"A script named {name} exists already. Remove it first: orch automation script remove {name}"
         )
     block = f"\n[automation.scripts.{name}]\ncommand = [{', '.join(_toml_str(a) for a in argv)}]\n"
-    old = p.read_text(encoding="utf-8") if p.exists() else ""
+    old = p.read_text(encoding="utf-8-sig") if p.exists() else ""
     new = old + ("" if not old or old.endswith("\n") else "\n") + block
     try:
         tomllib.loads(new)
@@ -278,7 +279,7 @@ def remove(root: Path, name: str) -> bool:
 
 def _lines(p: Path) -> list[str]:
     try:
-        return p.read_text(encoding="utf-8").splitlines(keepends=True)
+        return p.read_text(encoding="utf-8-sig").splitlines(keepends=True)
     except OSError:
         return []
 
@@ -308,7 +309,12 @@ def busy(root: Path, tid: str, member: str | None = None) -> bool:
     if not rec:
         return False
     pid = rec.get("pid")
-    return runfiles.alive(pid) and runfiles.proc_start(pid) == rec.get("started")
+    if not runfiles.alive(pid):
+        return False
+    started = runfiles.proc_start(pid)
+    if started is None:
+        return True  # alive, but its start time cannot be read now (a busy computer): start nothing
+    return started == rec.get("started")
 
 
 def _claim(root: Path, tid: str, member: str | None = None) -> bool:

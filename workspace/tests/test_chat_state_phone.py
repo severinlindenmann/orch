@@ -541,3 +541,25 @@ def test_an_answer_in_the_workspace_closes_the_phone_card(proj, run, conn):  # n
     relay.sync_closed(proj)
     [closed] = _closed(conn)
     assert closed["body"]["taken_back"]["reason"].startswith("Answered in")
+
+
+def test_a_mark_past_what_the_relay_has_is_skipped_and_the_next_ticket_still_goes(proj, run, conn, shared):  # noqa: F811
+    # ORCH-4703: the relay got fewer lines of a chat than were read here. Its refusal was tried again every
+    # hour and held the read marks of every ticket after it.
+    first, second = sorted([_chat(proj, run), _chat(proj, run)])
+    calls = []
+
+    def short(m, q, b):
+        body = json.loads(b)
+        calls.append(body["ticket"]["id"])
+        if body["ticket"]["id"] == first:
+            return 422, {"error": "invalid", "message": "This chat has no line that far yet."}
+        conn.sent.append(body)
+        return 201, {"id": body["id"]}
+
+    conn.routes.insert(0, ("POST", "/v1/messages", short))
+    for tid in (first, second):
+        ticketchats.mark_read(proj, tid, chatstate.READER)
+    assert chatstate.sync(proj, now=10.0) == [second]
+    assert chatstate.sync(proj, now=11.0) == []
+    assert calls == [first, second]

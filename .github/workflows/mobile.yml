@@ -28,6 +28,12 @@ on:
         default: ""
 jobs:
   test:
+    # ORCH-4972: the full suite runs as two jobs, "test (1/2)" and "test (2/2)", on two Macs: one job took about 66
+    # minutes and a release check waited for it alone. The smoke set, a hunt and the w2w walk stay one job.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON((inputs.w2w || (github.event_name == 'pull_request' && github.base_ref != 'main') || (github.event_name == 'workflow_dispatch' && inputs.only)) && '["1/1"]' || '["1/2", "2/2"]') }}
     runs-on: ${{ fromJSON(inputs.runs_on) }}
     # The full suite with UI tests took 30-55 min in the green runs of 16-17 Nov (macOS runner speed varies up to 2x,
     # ORCH-260); 50 min stopped a healthy run (ORCH-353). The PR smoke subset takes a few minutes.
@@ -106,6 +112,7 @@ jobs:
       # develop/main pushes, the nightly run, PRs into main (releases) and manual runs keep the full suite with all UI tests.
       - name: Build and test
         env:
+          PART: ${{ matrix.part }}
           SMOKE: ${{ github.event_name == 'pull_request' && github.base_ref != 'main' && 'yes' || '' }}
           W2W: ${{ inputs.w2w && 'yes' || '' }}
           HUNT: ${{ github.event_name == 'workflow_dispatch' && inputs.only || '' }}
@@ -131,9 +138,19 @@ jobs:
             # ORCH-3330: the harness-only classes skip every test without their harness, but each still starts the
             # runner; a runner crash on a busy Mac (load 21) was then blamed on a skipped test (test07, run
             # 47662716599). Leave them out; they run where their harness is set (W2W above, the real-relay lane).
-            for c in RealRelayE2ETests RealRelayUITests SignedTwoWorkspacesE2ETests W2WPhoneE2ETests; do
-              ONLY="$ONLY -skip-testing:OrchMobileUITests/$c"
-            done
+            HARNESS="RealRelayE2ETests RealRelayUITests SignedTwoWorkspacesE2ETests W2WPhoneE2ETests"
+            # ORCH-4972: part 2/2 runs exactly these UI classes; part 1/2 runs everything else (the unit tests, and
+            # every other UI class, a new one too), so no test is ever left out. About half of the UI minutes each
+            # (runs of 19-22 Dec); move a class here or out of here when the two jobs drift apart.
+            PART2="ArchiveUITests ConversationUITests DraftAPart2UITests EarlierSearchUITests GroupApprovalUITests
+              GroupRoomScrollUITests InboxUITests LocalSnapshotUITests M3UITests MicUITests MuteUITests
+              NewTopicVoiceUITests OpenArgUITests OwnerTF1SettingsUITests ResultsSectionUITests ReviewBarUITests
+              SignedListsUITests TicketResultsUITests"
+            if [ "$PART" = 2/2 ]; then
+              for c in $PART2; do ONLY="$ONLY -only-testing:OrchMobileUITests/$c"; done
+            else
+              for c in $HARNESS $PART2; do ONLY="$ONLY -skip-testing:OrchMobileUITests/$c"; done
+            fi
           fi
           echo "UI tests: ${ONLY:-all (full suite)}"
           # ORCH-2599: the full suite also writes the draft A pictures (DraftAUITests.testShots) for the pull request
@@ -174,8 +191,10 @@ jobs:
       - name: The walk ran and passed (a skipped walk is not a green one)
         if: inputs.w2w
         run: |
-          grep -E "Test Case .*W2WPhoneE2ETests.* (passed|failed)" xcb.log | tail -n 6
-          grep -q "W2WPhoneE2ETests testThePersonWritesAnswersAndGetsTheResultOfAHandedOverTask\]' passed" xcb.log
+          grep -E "Test Case .*W2WPhoneE2ETests.* (passed|failed)" xcb.log | tail -n 12
+          for t in testThePersonWritesAnswersAndGetsTheResultOfAHandedOverTask testAQuestionComesAsANotificationAndInTheListAndTheHelperGoesOn testThePersonTalksToASecondWorkspace; do
+            grep -q "W2WPhoneE2ETests $t\]' passed" xcb.log || { echo "$t did not pass"; exit 1; }
+          done
       - name: Stop the harness
         if: always() && inputs.w2w
         run: |
@@ -194,7 +213,7 @@ jobs:
         if: always() && !inputs.w2w
         uses: actions/upload-artifact@v4
         with:
-          name: phone-shots
+          name: phone-shots${{ matrix.part == '1/2' && '-1' || matrix.part == '2/2' && '-2' || '' }}
           path: ${{ runner.temp }}/phone-shots
           if-no-files-found: ignore
       # A red run keeps its evidence (ORCH-2572): the full log, the machine's load and the result bundle with the
@@ -204,7 +223,7 @@ jobs:
         if: failure() || (always() && github.event_name == 'workflow_dispatch')
         uses: actions/upload-artifact@v4
         with:
-          name: mobile-red-run
+          name: mobile-red-run${{ matrix.part == '1/2' && '-1' || matrix.part == '2/2' && '-2' || '' }}
           path: |
             mobile/xcb.log
             mobile/xcb-first.log

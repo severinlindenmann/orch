@@ -80,6 +80,8 @@ def orchcall(root: Path, *argv: str, timeout: float = 60):
             cwd=root,
             capture_output=True,
             text=True,
+            encoding="utf-8",  # the core writes UTF-8; Windows would read it in its code page
+            errors="replace",
             timeout=timeout,
             stdin=subprocess.DEVNULL,
         )

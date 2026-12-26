@@ -230,6 +230,59 @@ def test_rmtree_nofollow_refuses_a_top_that_is_a_link(tmp_path):
     assert (t / "f").read_text() == "keep" and link.is_symlink()
 
 
+def test_the_windows_walk_empties_a_folder_deeper_than_260_characters(tmp_path, monkeypatch):
+    """Windows (long paths off, the default) refuses a plain path over 260 characters; only the long form
+    (\\\\?\\...) reaches it. The walk asked "is this a link?" with the plain path: the refusal counted as
+    "a link", so a deep folder (node_modules) was never emptied and the copy stayed in the trash for good.
+    Here the long form is a path with two leading slashes (the same file on POSIX)."""
+    import shutil
+
+    real = os.lstat
+
+    def lstat(p, *a, **k):
+        text = os.fspath(p)
+        if len(text) > 260 and not text.startswith("//"):
+            raise FileNotFoundError(3, "The system cannot find the path specified", text)
+        return real(p, *a, **k)
+
+    top = tmp_path / "trash"
+    deep = top
+    while len(str(deep)) < 300:
+        deep /= "node_modules_part"
+    deep.mkdir(parents=True)
+    (deep / "a.js").write_text("x")
+    monkeypatch.setattr(worktrees, "_long", lambda p: p if p.startswith("//") else "/" + os.path.abspath(p))
+    monkeypatch.setattr(os, "lstat", lstat)
+    monkeypatch.setattr(shutil.rmtree, "avoids_symlink_attacks", False)  # take the Windows walk
+    assert worktrees.rmtree_nofollow(top) is True
+
+
+def test_the_windows_walk_still_never_follows_a_link(tmp_path, monkeypatch):
+    import shutil
+
+    target = tmp_path / "outside"
+    target.mkdir()
+    (target / "precious.txt").write_text("keep")
+    top = tmp_path / "trash"
+    (top / "sub").mkdir(parents=True)
+    (top / "sub" / "escape").symlink_to(target)
+    monkeypatch.setattr(shutil.rmtree, "avoids_symlink_attacks", False)
+    assert worktrees.rmtree_nofollow(top) is True
+    assert (target / "precious.txt").read_text() == "keep"
+
+
+def test_the_long_form_of_a_share_names_unc(monkeypatch):
+    """`\\\\?\\` in front of `\\\\server\\share` is no path at all: with the copies on a share (a company
+    profile kept on a server) nothing could be listed and nothing was ever deleted."""
+    import ntpath
+    import types
+
+    monkeypatch.setattr(worktrees, "os", types.SimpleNamespace(name="nt", path=ntpath))
+    assert worktrees._long(r"\\server\share\orch-wt\x") == r"\\?\UNC\server\share\orch-wt\x"
+    assert worktrees._long(r"C:\Users\me\orch-wt\x") == r"\\?\C:\Users\me\orch-wt\x"
+    assert worktrees._long(r"\\?\C:\x") == r"\\?\C:\x"
+
+
 def test_remove_only_for_ticket_ids_and_never_raises(repo):
     for bad in ("../x", "t_ghost/../..", "", None, "t_x"):
         assert worktrees.remove(repo, bad)  # a note, no exception, nothing deleted

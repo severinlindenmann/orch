@@ -1025,13 +1025,23 @@ test('ORCH-3780: an empty Review on a workspace with no tickets offers New ticke
 });
 // ---- ORCH-5059: Review in one look: ordered by what really waits, the cards of one ticket in one row ----
 const WAIT = (group, holds = '') => ({group, name:{work:'Work waits', result:'Look at the result', can_wait:'Can wait'}[group], holds});
-test('ORCH-5059: the subtitle counts what really waits, and its two numbers add up to the badge', () => {
+test('ORCH-5059: the subtitle counts what really waits, and its numbers add up to the badge', () => {
   const ask = (n, waits) => ({...CARD, id:'core:q:t_abcdef:q' + n, key:'q' + n, card_kind:{family:'answer', kind:'question', name:'Question', lane:'holds_up'}, waits});
   const look = {...CARD, id:'core:review:t_abcdef', key:'review', card:{kind:'check', title:'Done'}, card_kind:{family:'look', kind:'document', name:'Document', lane:'look'}, waits:WAIT('result')};
-  assert.equal(ctx({review:{cards:[ask(1, WAIT('work', 'holds a task')), ask(2, WAIT('can_wait')), ask(3, WAIT('can_wait')), look]}}).reviewSubtitle(), '1 answer gets work moving again. The other 3 can wait.');
-  assert.equal(ctx({review:{cards:[ask(1, WAIT('work')), ask(2, WAIT('work')), look]}}).reviewSubtitle(), '2 answers get work moving again. One other can wait.');
+  assert.equal(ctx({review:{cards:[ask(1, WAIT('work', 'holds a task')), ask(2, WAIT('can_wait')), ask(3, WAIT('can_wait')), look]}}).reviewSubtitle(), '1 answer gets work moving again. 1 result to look at. The other 2 can wait.');
+  assert.equal(ctx({review:{cards:[ask(1, WAIT('work')), ask(2, WAIT('work')), look]}}).reviewSubtitle(), '2 answers get work moving again. 1 result to look at.');
+  // ORCH-5716: the numbers of the three tiles; nothing 'can wait' while Can wait is 0
+  assert.equal(ctx({review:{cards:[ask(1, WAIT('work')), look]}}).reviewSubtitle(), '1 answer gets work moving again. 1 result to look at.');
+  assert.equal(ctx({review:{cards:[ask(1, WAIT('work')), ask(2, WAIT('can_wait'))]}}).reviewSubtitle(), '1 answer gets work moving again. One other can wait.');
   assert.equal(ctx({review:{cards:[ask(1, WAIT('work'))]}}).reviewSubtitle(), '1 answer gets work moving again.');
   assert.equal(ctx({review:{cards:[ask(1, WAIT('can_wait')), look]}}).reviewSubtitle(), '2 things need you. Nothing holds up work.');
+  // a card answered a moment ago (its Undo still runs) left the badge and the list: it leaves the sentence and the tiles too
+  const now = ctx({review:{cards:[ask(1, WAIT('work')), ask(2, WAIT('work')), look]}});
+  now.deckNow = {items:[{id:'core:q:t_abcdef:q1'}, {id:'joint', joint:[{id:'core:q:t_abcdef:q2'}]}, {id:'core:review:t_abcdef'}], answers:{'core:review:t_abcdef':{verdict:'ok'}}};
+  vm.runInContext('reviewDeck = deckNow', now);
+  assert.equal(now.reviewSubtitle(), '2 answers get work moving again.');
+  now.deckNow.answers = {joint:{verdict:'ok'}};
+  assert.equal(now.reviewSubtitle(), '1 answer gets work moving again. 1 result to look at.');
   // a question nothing waits on no longer counts as holding up work, and the deck goes by what waits
   const c = ctx({review:{cards:[ask(1, WAIT('can_wait')), look, ask(2, WAIT('work'))]}});
   assert.equal(c.reviewCards().map(x => x.key).join(' '), 'q2 review q1');

@@ -135,7 +135,7 @@ def _at_work(rec: dict) -> bool:
     version from its next start. Windows: its program holds orch's own files, so there it still counts."""
     from orch import runs
 
-    if not rec.get("run") or runs.state(rec) != "alive":
+    if not rec.get("run") or not runs.snapshot(None, rec=rec).alive:
         return False
     if os.name == "nt" or rec.get("mode") != "live":
         return True

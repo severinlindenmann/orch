@@ -5,7 +5,7 @@
 (() => {
   const root = document.getElementById('side-person');
   if (!root) return;
-  let ppl, sess = null, adding = false, busy = false, closeNext = false;
+  let ppl, sess = null, adding = false, busy = false, closeNext = false, typed = '';  // typed: the name in the Add person field
   const node = (tag, attrs = {}, ...kids) => {
     const n = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs)) {
@@ -39,6 +39,8 @@
   function paint() {
     const open = !closeNext && root.querySelector('details')?.open;
     closeNext = false;
+    // ORCH-5010: the field is drawn again (while it saves, after a refusal, when the state changes): the name stays
+    if (adding) typed = root.querySelector('[data-person-form] input')?.value ?? typed;
     root.replaceChildren();
     if (!ppl) { root.hidden = true; return; }
     root.hidden = false;
@@ -63,7 +65,7 @@
     root.append(d);
     // the dot's words for a screen reader: "Signed in", "View only", or why a helper's page is view only
     if (label) root.append(node('span', {className: 'sr-only session-state', role: 'status', 'data-testid': 'session-state', 'data-state': sess}, sess === 'helper' ? label[1] : label[0]));
-    if (adding) d.querySelector('input')?.focus();
+    if (adding) { const field = add.children?.[0] || d.querySelector('input'); if (field) { field.value = typed; field.focus(); } }
   }
 
   async function call(op, name) {
@@ -74,20 +76,21 @@
     const r = await window.orchAct(op, {name});
     busy = false;
     if (!r.ok) window.orch?.toast(r.text || 'That did not work. Try again.', 'error');
-    else { adding = false; closeNext = true; }  // picked: the menu closes
+    else { adding = false; typed = ''; closeNext = true; }  // picked: the menu closes
     paint();
   }
 
   root.addEventListener('click', event => {
     const pick = event.target.closest('[data-person]');
     if (pick) { call('person.set', pick.dataset.person); return; }
-    if (event.target.closest('[data-person-add]')) { adding = true; paint(); }
+    if (event.target.closest('[data-person-add]')) { adding = true; typed = ''; paint(); }
     if (event.target.closest('[data-logout]')) window.orchLogin?.logout();
   });
   root.addEventListener('submit', event => {
     event.preventDefault();
     const name = new FormData(event.target).get('name');
-    if (String(name || '').trim()) call('person.add', String(name));
+    typed = String(name || '');
+    if (typed.trim()) call('person.add', typed);
   });
   window.addEventListener('orch:person', () => paint());
   window.addEventListener('orch:state', event => {

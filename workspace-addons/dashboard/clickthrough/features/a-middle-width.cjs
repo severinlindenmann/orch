@@ -49,10 +49,10 @@ module.exports = {
     await look(768, '#webhooks', '.wh-item', [['.wh-tog-t', 120], ['.wh-goes', 200], ['.wh-list .rlog-what', 80]], 'webhooks');
     await look(768, '#tickets?layout=calendar', '.cal-grid', [['.cal-row>.cal-cell', 60]], 'calendar');
     await look(768, '#space/' + sid, '.space-head', [['.space-head-main', 240]], 'space');
-    await look(768, '#space/' + sid + '/review', '.space-fold', [['.space-fold .space-tabs', 200]], 'space-review');
+    await look(768, '#space/' + sid + '/review', '.space-head', [['.space-head-main', 200], ['.space-tabs', 200]], 'space-review');
     await look(768, '#settings/inbox', '.source-row', [['.source-name', 200]], 'settings-inbox');
     await look(768, '#settings/rules', '.may-row', [['.may-name', 160]], 'settings-rules');
-    await look(390, '#space/' + sid + '/review', '.space-fold', [['.space-fold .space-tabs', 200]], 'space-review');
+    await look(390, '#space/' + sid + '/review', '.space-head', [['.space-head-main', 200], ['.space-tabs', 200]], 'space-review');
     await look(390, '#settings/notify', '[data-quiet=from]', [['.ui-select:has([data-quiet=from]) .ui-select-text', 14]], 'quiet-hours');
 
     await page.setViewportSize({ width: 768, height: 1024 });

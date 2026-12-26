@@ -129,7 +129,7 @@ def run(root: Path, tid: str, by: str, text: str, cid: str, background: bool = F
         if was:
             return {**was, "again": True}
         rec = runs.read(root, tid)
-        if rec and runs.state(rec) == "alive":
+        if runs.snapshot(root, rec=rec).alive:
             raise Refused("The helper already works on this ticket. Your message goes to it with Send.")
         last = last_session(root, tid, t)
         if last is None:
@@ -272,7 +272,7 @@ def start_later(root: Path, tid: str, cid: str, agent: str, by: str) -> dict:
         rec = runs.read(root, tid)
         if isinstance(e, runs.Busy) and e.extra.get("pending"):
             answer.update(state="queued", line=str(e))
-        elif rec and runs.state(rec) == "alive":  # another start won meanwhile: that helper reads the message
+        elif runs.snapshot(root, rec=rec).alive:  # another start won meanwhile: that helper reads the message
             answer.update(state="starting")
         else:
             line = str(e) if isinstance(e, Refused) else "orch could not start it here."

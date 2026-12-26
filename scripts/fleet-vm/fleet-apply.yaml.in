@@ -1,0 +1,20 @@
+# ORCH-4482 VM test: apply part 1 (users, workspaces, add-ons, model key and budget) on a throwaway harness VM.
+# Never for a production server. apply-test.sh fills in @COMMIT@, the helper tool and the workspaces block.
+version: 1
+install: applytest
+servers:
+  - name: applytest
+    roles: [workspaces]
+    private_if: wt0
+    private_wait: 60
+    firewall: { enabled: false }
+releases:
+  orch: { commit: "@COMMIT@" }
+@HELPER@
+store:
+  kind: command
+  get: [/usr/local/bin/orch-store-test, get, "{name}"]
+  put: [/usr/local/bin/orch-store-test, put, "{name}"]
+groups:
+  - name: team
+@WORKSPACES@

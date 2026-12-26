@@ -1082,6 +1082,7 @@ body.mk-focus-v4d .mw-qt{font-weight:600}
 body.mk-focus-v4d .mw-ans{display:flex;gap:var(--s2);flex-wrap:wrap}
 body.mk-focus-v4d .mw-pane{display:grid;grid-template-rows:auto minmax(0,1fr);min-height:0;min-width:0;border:1px solid var(--border);border-radius:var(--radius-card);background:var(--surface);overflow:hidden}
 body.mk-focus-v4d .mw-pane[data-s=wait]{border-color:var(--needs-you)}
+body.mk-focus-v4d .mw-pane:has(>.live-where){grid-template-rows:auto auto minmax(0,1fr)}
 body.mk-focus-v4d .mw-ph{display:flex;gap:var(--s2) var(--s3);align-items:center;flex-wrap:wrap;min-height:48px;padding:var(--s2) var(--s3);border-bottom:1px solid var(--border)}
 body.mk-focus-v4d .mw-pt{flex:1;min-width:80px;font-weight:600}
 body.mk-focus-v4d .mw-view{display:inline-flex;gap:var(--s2);align-items:center}

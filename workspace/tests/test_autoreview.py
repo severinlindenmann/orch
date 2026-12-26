@@ -608,7 +608,7 @@ def test_routine_answers_skip_a_question_the_owner_took_back(proj, run, new_tick
     assert run("config", "set", "workflow.away", "off", "--by", ME)[0] == 0
     _on(run, "reviewer_answers")
     rows = reviewer.answer_routine(proj, now=time.time() + 3600)
-    assert [r["routine"] for r in rows] == [False] and "took it back" in rows[0]["why"]
+    assert [r["routine"] for r in rows] == [False] and "only you" in rows[0]["why"]
     assert _q(proj, tid, q["id"])["answer"] is None
 
 

@@ -274,14 +274,29 @@ def read_reviewed(root: Path, tid: str, name) -> tuple[int, bytes, str, dict]:
     return 200, data, ctype, {}
 
 
-def download_disposition(name: str) -> str:
+def real_name(name: str, limit: int = 100) -> str:
+    """A file name as a person reads it: letters of every script stay (Frühling, 東京; NFC, so a decomposed macOS
+    name keeps one ü), only the characters no file system takes become `_`. The one name rule of the dashboard
+    (ORCH-5609): what orch keeps is decided by orch (tickets.attach_name)."""
+    real = unicodedata.normalize("NFC", re.sub(r'[\x00-\x1f\x7f<>:"/\\|?*]', "_", name)).strip(" .")
+    if len(real) > limit:  # a long name loses letters of its stem, never its type (no .exe.pdf cut to .exe)
+        stem, dot, ext = real.rpartition(".")
+        if dot and len(ext) <= 16:
+            real = stem[: limit - len(ext) - 1].rstrip(" .") + "." + ext
+        else:  # no type worth keeping: the cut must not show an inner one either
+            real = real[:limit].replace(".", "_")
+    return real or "file"
+
+
+def download_disposition(name: str, inline: bool = False) -> str:
     """The Content-Disposition of a download. The browser saves under this name (it wins over the page's
     `download` attribute), so the real name with its spaces and umlauts goes in `filename*` (RFC 6266/5987);
-    `filename` is a plain ASCII stand-in for old clients. Characters no file system takes become `_`."""
-    real = unicodedata.normalize("NFC", re.sub(r'[\x00-\x1f\x7f<>:"/\\|?*]', "_", name)).strip(" .")[:100]
-    real = real or "file"
+    `filename` is a plain ASCII stand-in for old clients. Characters no file system takes become `_`.
+    `inline`: a picture shown on the page, saved under the same name."""
+    real = real_name(name)
     plain = re.sub(r"[^A-Za-z0-9._ -]", "_", real) or "file"
-    return f"attachment; filename=\"{plain}\"; filename*=UTF-8''{quote(real, safe='')}"
+    kind = "inline" if inline else "attachment"
+    return f"{kind}; filename=\"{plain}\"; filename*=UTF-8''{quote(real, safe='')}"
 
 
 def read_file(root: Path, tid: str, kind: str, name, download: bool = False) -> tuple[int, bytes, str, dict]:

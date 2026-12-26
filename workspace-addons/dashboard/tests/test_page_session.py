@@ -627,6 +627,7 @@ ACT_ARGS = {
     "space.reopen": {"space": "s_abc123"},
     "space.lead": {"space": "s_abc123", "cmd": "start"},
     "inbox.new": {"items": ["b_0123456789abcdef"]},
+    "inbox.forward": {"items": ["m_0123456789abcdef"], "to": ["ws_0123456789"]},  # ORCH-6211
     "inbox.delete": {"items": ["m_0123456789abcdef"]},
     "inbox.restore": {"items": ["m_0123456789abcdef"]},
     "inbox.back": {"items": ["m_0123456789abcdef"]},  # ORCH-4002: the Inbox page and Settings > Inbox
@@ -749,6 +750,7 @@ ACT_ARGS = {
     "contact.accept": {"peer": "ws_abcdefghij", "fingerprint": " ".join(["ABCD"] * 8), "name": "Home"},
     "contact.withdraw": {"peer": "ws_abcdefghij"},
     "contact.take_back": {"grant": "g_0123456789abcdef"},
+    "contact.give_always": {"peer": "ws_abcdefghij", "action": "make_ticket"},
     "webhook.off": {"id": "wh_abcdefghij"},  # ORCH-4577: Turn off on the Webhooks page
     "ticket.key": {"ticket": TID, "name": "shop-hook"},  # ORCH-3022: the Keys row's Remove
     # ORCH-4978: these ran with the cookie alone, as the computer's own person

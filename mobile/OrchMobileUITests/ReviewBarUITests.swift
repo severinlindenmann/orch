@@ -5,7 +5,7 @@ final class ReviewBarUITests: XCTestCase {
 
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-mockReview", "YES",
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-mockReview", "YES",
                                 "-openChat", "ws_pilatus001", "-openTicket", "t_reviewfish"]
         app.launch()
         return app

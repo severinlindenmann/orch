@@ -571,6 +571,12 @@ def test_open_a_browser_only_on_an_allowed_site(real_browse, server, ws, monkeyp
     assert opened == [(own, "open", ["https://www.20min.ch"])]
     code, text = post(port, "/api/browse/open", {"address": "https://20min.ch/zuerich"})
     assert code == 200 and opened[-1] == (own, "open", ["https://20min.ch/zuerich"])
+    # ORCH-5654: an address typed without https:// keeps its path and query (it used to open the front page)
+    code, text = post(port, "/api/browse/open", {"address": "20min.ch/docs/page?id=7"})
+    assert code == 200 and json.loads(text)["site"] == "20min.ch"
+    assert opened[-1] == (own, "open", ["https://20min.ch/docs/page?id=7"])
+    code, text = post(port, "/api/browse/open", {"address": " WWW.20min.ch?id=7#top "})
+    assert code == 200 and opened[-1] == (own, "open", ["https://www.20min.ch?id=7#top"])
     monkeypatch.setattr(
         cli,
         "_browser",

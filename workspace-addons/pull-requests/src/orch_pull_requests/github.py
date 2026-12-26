@@ -306,9 +306,9 @@ class GitHub:
                     out.append(name)
         return out[:20]
 
-    def base_failed(self, repo: str, base: str) -> frozenset[str] | None:
-        """The failed jobs of the base branch's last finished push run of each workflow (cancelled runs and
-        runs still going are skipped): empty when the base branch is green, None when GitHub did not answer."""
+    def base_runs(self, repo: str, base: str) -> list[dict] | None:
+        """The base branch's last finished push run of each workflow (cancelled runs and runs still going are
+        skipped), None when GitHub did not answer or nothing in the last 20 finished."""
         runs = self._json(
             "run", "list", "--repo", repo, "--branch", base, "--event", "push", "--limit", "20",
             "--json", "databaseId,workflowName,status,conclusion",
@@ -319,16 +319,19 @@ class GitHub:
         done = [r for r in runs if isinstance(r, dict) and r.get("status") == "completed"]
         if len(runs) >= 20 and all(r.get("conclusion") in skip for r in done):
             return None  # 20 runs going or cancelled, none finished: not known, never "green"
-        seen, bad = set(), set()
-        for r in runs:  # newest first, as gh lists them
-            if not isinstance(r, dict) or r.get("status") != "completed":
-                continue
-            if r.get("conclusion") in skip:
-                continue
-            wf = r.get("workflowName")
-            if wf in seen:
-                continue
-            seen.add(wf)
+        last: dict = {}
+        for r in done:  # newest first, as gh lists them
+            if r.get("conclusion") not in skip:
+                last.setdefault(r.get("workflowName"), r)
+        return list(last.values())
+
+    def base_failed(self, repo: str, base: str) -> frozenset[str] | None:
+        """The failed jobs of those runs: empty when the base branch is green, None when GitHub did not answer."""
+        runs = self.base_runs(repo, base)
+        if runs is None:
+            return None
+        bad = set()
+        for r in runs:
             if r.get("conclusion") in ("success", "neutral"):
                 continue
             v = self._json(

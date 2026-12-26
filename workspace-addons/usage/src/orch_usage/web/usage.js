@@ -25,7 +25,7 @@
   let model = null, busy = false;
   // The toast names what was saved: the account's name and the kind of change (the clicks that stay their own).
   const nameOf = target => model?.accounts.find(a => a.id === target.split(':')[0])?.label || 'Account';
-  const WHAT = {limit: t => nameOf(t) + (model?.accounts.find(a => a.id === t.split(':')[0])?.type === 'subscription' ? ': stop' : ': limit'), switching: () => 'Switching by itself', remove: t => nameOf(t) + ' removed',
+  const WHAT = {limit: t => nameOf(t) + (model?.accounts.find(a => a.id === t.split(':')[0])?.type === 'subscription' ? ': stop' : ': limit'), switching: () => 'Switching by itself', route: () => 'How helpers get an account', remove: t => nameOf(t) + ' removed',
     add: t => t.split(':').slice(6).join(':') + ' added', check: t => nameOf(t) + ': checked', restore: t => removedName(t) + ' is back',
     seen: () => 'Warning', switcher: t => t === 'follow' ? 'Follow' : 'Take over',
     show: t => otherName(t) + (t.endsWith(':on') ? ' shown' : ' no longer shown')};
@@ -789,8 +789,8 @@
         h('span', {className: 'meta', text: 'of ' + p.limit + (p.free_at
           ? ' · full until ' + window.UI.clock(p.free_at) + ': new tickets stay as saved, Start still works'
           : ' in the last 24 hours')})];
-    // the switch and the limit live in dashboard Settings, Helper tab; outside the dashboard nothing looks clickable
-    const change = embedded ? h('a', {className: 'btn ghost sm', href: '/#settings/helper', target: '_top', text: 'Change in Settings'}) : null;
+    // the switch and the limit live in dashboard Settings, Limits (ORCH-5017); outside the dashboard nothing looks clickable
+    const change = embedded ? h('a', {className: 'btn ghost sm', href: '/#settings/limits', target: '_top', text: 'Change in Settings'}) : null;
     return h('section', {className: 'card', 'data-key': 'usage-prepare'},
       h('div', {className: 'list-row'}, h('span', {className: 'grow'}, 'Preparing new tickets: ', ...words), change));
   }
@@ -1264,6 +1264,17 @@
           onclick: () => { edits.share = edits.share.clear ? {} : {clear: true}; lastK = 'share:preset'; redraw(); }}, edits.share.clear ? 'Keep the share' : 'Remove the share')) : null);
   }
 
+  const ROUTES = [['start', 'One account per helper'], ['switch', 'Switch the login']];
+  function routeCard(m) {
+    return h('section', {className: 'card', id: 'route'}, h('div', {className: 'card-row'},
+      h('div', {className: 'grow'}, h('h3', {text: 'How helpers get an account'}),
+        h('p', {className: 'meta', text: 'One account per helper: each helper starts on an account with room and this computer\u2019s login stays. Switch the login: every running session moves to the next account.'}),
+        m.route_blocked ? h('p', {className: 'meta', text: 'The account switcher here cannot run one helper alone (update it), so the login is switched for now.'}) : null),
+      h('div', {className: 'segmented', role: 'group', 'aria-label': 'How helpers get an account'}, ROUTES.map(([val, text]) =>
+        h('button', {type: 'button', className: 'btn', 'aria-pressed': String(val === m.route), 'data-f': 'route:' + val,
+          onclick: e => { if (val !== model.route) act('route', val, e.currentTarget); }}, text)))));
+  }
+
   function draw(m) {
     const auto = $('auto'), autoNote = $('auto-note');
     auto.checked = !!m.switching;
@@ -1292,6 +1303,9 @@
           h('button', {className: 'btn primary sm', type: 'button', text: own.words.follow, onclick: e => act('switcher', 'follow', e.currentTarget)}),
           h('button', {className: 'btn outline sm', type: 'button', text: own.words.take, onclick: e => act('switcher', 'take-over', e.currentTarget)})))));
     }
+    // ORCH-5019: how a helper start gets a subscription with room, the same choice as `orch usage route`. With one
+    // subscription there is nothing to choose; while the rules are being changed the page shows only the form.
+    if (!editing && m.route && !m.one_account) parts.push(routeCard(m));
     parts.push(...(editing ? editView(m) : overview(ask ? {...m, box: null} : m)));
     // ORCH-2746: whose accounts these are
     parts.push(h('p', {className: 'meta'}, m.computer_wide ? 'Subscriptions are shared by every workspace on this computer; API credits and helper tools added here belong to this workspace. ' : '',

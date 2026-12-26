@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from orch import cli, doctorpass, health, ownpasses, procs, services, setupcheck, stuck, worktrees
+from orch import cli, datalimits, doctorpass, health, ownpasses, procs, services, setupcheck, stuck, worktrees
 from orch import needs as needs_mod
 
 SRC = Path(procs.__file__).resolve().parent
@@ -378,6 +378,7 @@ THROUGH_THE_BUDGET = {
     ("health.py", "soon"): ["logins", "--json"],
     ("doctorpass.py", "soon"): ["doctor", "pass", "--json"],
     ("setupcheck.py", "soon"): ["doctor", "workspace", "--json"],
+    ("datalimits.py", "soon"): ["doctor", "data", "--clean", "--due", "--json"],
     ("ownpasses.py", "_start"): ["run", "own-passes", "--run", "watcher"],
     ("worktrees.py", "_spawn_clean"): ["copy", "clean"],
     ("renew.py", "start"): ["logins", "renew"],
@@ -389,6 +390,12 @@ OWN_RULE = {
     ("addons.py", "_restart_later"): "one restart of the services after a person's add-on command",
     ("pagesession.py", "start_detached"): "a page session a person opened",
     ("readworker.py", "__init__"): "a worker this process owns, reads and stops (not detached)",
+    (
+        "spare_auto.py",
+        "offer",
+    ): "one ticket to a spare computer, offered only by a dispatcher pass, the next at "
+    "the earliest STARTING_S later; it works elsewhere (a busy computer here is the reason for it), a ticket "
+    "goes once, and it never runs a dispatcher pass",
     ("seccall.py", "spawn"): "a worker this process owns and waits for (not detached)",
     ("walkcall.py", "spawn"): "one release walk script per walk of a release, started once by the release "
     "keeper (its call goes waiting -> started, never back), one at a time, stopped after WALK_TIMEOUT; it "
@@ -449,6 +456,7 @@ def _spawners(ws, monkeypatch):
         ("health.py", "soon"): lambda: health.soon(ws, force=True),
         ("doctorpass.py", "soon"): lambda: _doctorpass_soon(ws),
         ("setupcheck.py", "soon"): lambda: setupcheck.soon(ws),
+        ("datalimits.py", "soon"): lambda: datalimits.soon(ws),
         ("ownpasses.py", "_start"): lambda: ownpasses._start(ws, "watcher"),
         ("worktrees.py", "_spawn_clean"): lambda: worktrees._spawn_clean(ws, "--trash"),
         ("renew.py", "start"): lambda: _renew_start(ws, monkeypatch),
@@ -529,6 +537,7 @@ def test_the_background_commands_themselves_start_nothing(ws, run, monkeypatch):
         ["needs", "--refresh-addon", "hello"],
         ["needs", "--look-at-pulls"],
         ["copy", "clean", "--trash"],
+        ["doctor", "data", "--clean", "--due", "--json"],
     ):
         cli.main(argv)
         assert f.started == [], f"orch {' '.join(argv)} started {f.started}"

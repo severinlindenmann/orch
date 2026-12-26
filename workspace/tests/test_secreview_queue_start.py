@@ -2,9 +2,10 @@
 (secreview.queue_start), by the release keeper's own rules, and the two never start one twice or lose one."""
 
 import pytest
+from fakes import helper_on
 from test_secreview_queue_hold import HEAD, OLD, PLAIN, REPO, SECRET, _entry, _verdict, held, keeper  # noqa: F401
 
-from orch import brake, runs, secreview, tickets
+from orch import brake, secreview, tickets
 from orch import releasekeeper as rk
 
 
@@ -36,7 +37,7 @@ def test_it_starts_the_review_once_and_the_reason_names_it(on, monkeypatch):
     e = secreview.entries(root)["7"]
     assert e["sha"] == HEAD and e["tid"] == seen[0] and e["tries"] == 1
     assert held(root).endswith(f"({e['key']} is in line, no helper works on it right now)")
-    monkeypatch.setattr(runs, "held", lambda root, tid: tid == e["tid"])
+    helper_on(monkeypatch, lambda root, tid: tid == e["tid"])
     assert held(root).endswith(f"({e['key']} is on it)")
     assert start(root) is None and len(seen) == 1
 

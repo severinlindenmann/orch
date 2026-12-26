@@ -510,3 +510,77 @@ async fn meeting_service_is_not_a_group_default() {
     let (_, list) = t.admin_json("GET", "/admin/api/groups", None).await;
     assert_eq!(list["items"][0]["gives"]["credentials"], 1);
 }
+
+#[tokio::test]
+async fn talk_can_be_limited_for_one_pair_of_a_group() {
+    let t = start().await;
+    let (a, va) = add_in(&t, "Viki", json!({"new_group": "Team"})).await;
+    let g = va["group"].as_str().unwrap().to_string();
+    let (b, _) = add_in(&t, "Fernscout", json!({"group": g})).await;
+    let (c, _) = add_in(&t, "Development", json!({"group": g})).await;
+    let peers = |s: Value| -> Vec<String> {
+        s["workspaces"]["workspaces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| w["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(peers(snap(&t, &a).await), ["Development", "Fernscout"]);
+
+    // either order stores one limit
+    for (x, y) in [(&b, &a), (&a, &b)] {
+        let body = json!({"a": x.id, "b": y.id, "talk": false});
+        let (s, v) = t
+            .admin_json("PUT", "/admin/api/talk-limits", Some(body))
+            .await;
+        assert_eq!(s, 200, "{v}");
+    }
+    let (_, v) = t.admin_json("GET", "/admin/api/talk-limits", None).await;
+    assert_eq!(v["items"].as_array().unwrap().len(), 1, "{v}");
+    assert_eq!(peers(snap(&t, &a).await), ["Development"]);
+    assert_eq!(peers(snap(&t, &b).await), ["Development"]);
+    assert_eq!(peers(snap(&t, &c).await), ["Fernscout", "Viki"]);
+    let (s, v) = t.send(&a, &b.id, "text", json!({"text": "hello"})).await;
+    assert_eq!(s, 404, "{v}"); // like a workspace it has no rule with: not even its name is revealed
+
+    // a pair rule still counts: the limit is about the group only
+    let rules = json!({"rules": [{"from": a.id, "to": b.id, "text": true, "files": false,
+        "delegate": false, "start": false}]});
+    let (s, v) = t.admin_json("PUT", "/admin/api/rules", Some(rules)).await;
+    assert_eq!(s, 200, "{v}");
+    let (s, v) = t.send(&a, &b.id, "text", json!({"text": "hello"})).await;
+    assert_eq!(s, 201, "{v}");
+    let (s, v) = t
+        .admin_json("PUT", "/admin/api/rules", Some(json!({"rules": []})))
+        .await;
+    assert_eq!(s, 200, "{v}");
+
+    let body = json!({"a": a.id, "b": b.id, "talk": true});
+    let (s, v) = t
+        .admin_json("PUT", "/admin/api/talk-limits", Some(body))
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(peers(snap(&t, &a).await), ["Development", "Fernscout"]);
+
+    for (x, y, want) in [
+        (a.id.as_str(), a.id.as_str(), 422),
+        (a.id.as_str(), "ws_nobodynone", 404),
+    ] {
+        let body = json!({"a": x, "b": y, "talk": false});
+        let (s, v) = t
+            .admin_json("PUT", "/admin/api/talk-limits", Some(body))
+            .await;
+        assert_eq!(s, want, "{v}");
+    }
+    // a removed workspace takes its limits with it
+    let body = json!({"a": a.id, "b": b.id, "talk": false});
+    t.admin_json("PUT", "/admin/api/talk-limits", Some(body))
+        .await;
+    let (s, _) = t
+        .admin_json("DELETE", &format!("/admin/api/workspaces/{}", b.id), None)
+        .await;
+    assert_eq!(s, 204);
+    let (_, v) = t.admin_json("GET", "/admin/api/talk-limits", None).await;
+    assert_eq!(v["items"], json!([]));
+}

@@ -88,14 +88,14 @@ fn turn_on(c: &Connection, owner: &str, ws: &str, ticket: &str, at: i64) -> rusq
 // ---------- what the person does on a device ----------
 
 /// A message device `pid` sent and the relay stored: words, a file, a recording or a Start in a ticket turn its news
-/// on. A read mark, a Load (the phone sends one when a ticket is opened) and a Move do not.
+/// on. A read mark, a Load (the phone sends one when a ticket is opened), a Move and a Stop (ORCH-5928) do not.
 pub fn own_line(c: &Connection, pid: &str, m: &Value) -> rusqlite::Result<()> {
     let b = &m["body"];
     let quiet = ["load", "move"].iter().any(|k| b.get(*k).is_some());
     let line = match s(m, "kind") {
         "" => s(m, "type") == "text",
         "message" => !matches!(s(m, "subtype"), "answer" | "decision" | "receipt"),
-        "command" => true,
+        "command" => s(m, "subtype") != "stop_ticket",
         _ => false,
     };
     let ticket = ticket_of(m).or_else(|| m["command"]["ticket"]["id"].as_str());

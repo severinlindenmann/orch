@@ -241,6 +241,9 @@ fn fed_items() {
     }
 }
 
+/// The wire format of a signed call, step by step. That the route itself (fed.rs) checks digest, key, clock and nonce
+/// in this way is tested over HTTP in partners_deliver.rs (`replayed_old_and_wrongly_signed_calls_are_refused`,
+/// `a_body_that_does_not_match_its_signed_digest_is_refused_after_the_signature`).
 #[test]
 fn fed_calls() {
     use orch_relay::fedwire as w;
@@ -289,6 +292,7 @@ fn fed_calls() {
     }
 }
 
+/// The same for an answer; `fed::answer_ok_for` on real answers is tested in partners_deliver.rs.
 #[test]
 fn fed_answers() {
     use orch_relay::fedwire as w;

@@ -7,7 +7,7 @@ import Foundation
 /// the phone checks verification only; it never needs to reproduce a vector signature.
 enum MessageSignature {
     static let tag = Array("orch-sig-v1".utf8)
-    static let purposes = ["msg", "report", "key-rotate", "key-withdraw"]
+    static let purposes = ["msg", "push", "report", "key-rotate", "key-withdraw"]
     static let maxSignedBytes = 262_144
     static let maxDepth = 32
     static let maxSafeInt: Int64 = (1 << 53) - 1
@@ -473,6 +473,26 @@ enum MessageSignature {
             throw Refused("bad_field", "created_at")
         }
         if anyAge { return m }
+        let created = Int64((date.timeIntervalSince1970 * 1000).rounded(.down))
+        if created > nowMs + futureSkewMs { throw Refused("future") }
+        if created < nowMs - maxAgeMs { throw Refused("too_old") }
+        return m
+    }
+
+    /// The checks of a push copy (`orch.push/1`, ORCH-5809): the accepted key of `from`, signed for `push` (never
+    /// a message's signature), the schema and freshness.
+    static func receiverCheckPush(_ env: Any?, from: String, accepted: [String: [[UInt8]]], nowMs: Int64) throws -> [String: JSON] {
+        let e = try readEnvelope(env)
+        let cands = (accepted[from] ?? []).filter { keyId($0) == e.keyId }
+        guard !cands.isEmpty else { throw Refused("unknown_key") }
+        let data = signatureInput(purpose: "push", signed: e.signed)
+        guard cands.contains(where: { verifyRaw(pub: $0, data: data, sig: e.sig) }) else { throw Refused("bad_signature") }
+        let m = try readStrictJSON(e.signed)
+        guard m["schema"]?.string == "orch.push/1", isMsg(m["id"]?.string) else { throw Refused("bad_field", "schema or id") }
+        guard m["from"]?.string == from else { throw Refused("wrong_sender") }
+        guard let at = m["created_at"]?.string, let date = ISO8601DateFormatter().date(from: at) else {
+            throw Refused("bad_field", "created_at")
+        }
         let created = Int64((date.timeIntervalSince1970 * 1000).rounded(.down))
         if created > nowMs + futureSkewMs { throw Refused("future") }
         if created < nowMs - maxAgeMs { throw Refused("too_old") }

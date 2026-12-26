@@ -285,3 +285,22 @@ def test_cli_stop_that_windows_refused_is_an_error_not_a_note(ws, monkeypatch, c
         "stopped": False,
         "error": "The service could not be stopped. Try again in a moment.",
     }
+
+
+def test_stop_of_a_crashed_automation_says_it_was_not_running(ws, monkeypatch, capsys):
+    """ORCH-5249: the recorded process is gone (crash, restart of the computer); stop said that a file names
+    a process that is not this automation."""
+    import subprocess
+    import sys
+
+    from orch import procs
+
+    ended = []
+    monkeypatch.setattr(procs, "stop_tree", lambda *a, **k: ended.append(a) or False)
+    p = subprocess.Popen([sys.executable, "-c", "pass"])
+    p.wait()
+    rec = {"pid": p.pid, "port": 8430, "nonce": "a" * 32, "started": "gone"}
+    service.runfiles.write_json(service._dir(ws) / "automation.json", rec)
+    assert main(["--dir", str(ws), "stop"]) == 0
+    assert "was not running" in capsys.readouterr().out
+    assert ended == [] and not (service._dir(ws) / "automation.json").exists()
