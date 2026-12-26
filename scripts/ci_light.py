@@ -122,8 +122,9 @@ E2E_SMOKE = re.compile(r"^(workspace/|workspace-addons/|e2e/|install\.sh$)")  # 
 # smoke-offline: e2e-smoke.yml's set without W0 (it installs GitHub's develop, not the group, and needs the internet)
 E2E_SMOKE_STEP = {"name": "e2e smoke", "cwd": ".", "cmd": "e2e/run.sh smoke-offline --mode local", "background": True}
 # What only GitHub's group run can check (ORCH-1124): the Rust servers and the phone app (relay.yml, publish.yml,
-# mobile.yml, and what those read: contracts, tokens.css, the page templates, the relay admin page's demo data that
-# relay/tests/portal-polish.cjs runs on, ORCH-5337), the Windows installer, and the
+# mobile.yml, and what those read: contracts, the shared styles and icons a server program holds (ORCH-5182), the page
+# templates, the relay admin page's demo data that relay/tests/portal-polish.cjs runs on, ORCH-5337), the Windows
+# installer, and the
 # services add-on, whose job also runs a real Linux service and its browser click-through (SVC-1); on this Mac that
 # would go through launchd, which is the real user's. Group 2445 of 22 Nov passed here and was red there in SVC-1.
 # A group that changes one of them ends with exit 2 = broken: the local check sends it to GitHub, unchecked here.
@@ -148,7 +149,8 @@ W2W = (
 )
 GITHUB_ONLY = re.compile(
     r"^(relay/|publish/|mobile/|transcription/|install\.ps1$|workspace-addons/services/|e2e/walkthrough/"
-    r"|e2e/scenarios_services\.py$|e2e/dash_services_tab\.cjs$|workspace/src/orch_ui/static/tokens\.css$"
+    r"|e2e/scenarios_services\.py$|e2e/dash_services_tab\.cjs$"
+    r"|workspace/src/orch_ui/static/((tokens|components|widgets|motion)\.css|icons\.js)$"
     r"|workspace/src/orch/templates/|workspace-addons/dashboard/mockup/relay/portal-demo\.js$|" + W2W + "|" + SERVER_CONTRACTS + ")"
 )
 GITHUB_ONLY_EXIT = 2  # the local check's code for broken: the group is checked on GitHub as before
