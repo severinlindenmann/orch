@@ -189,3 +189,18 @@ def test_stop_works_on_a_full_disk(tmp_path, monkeypatch):
     monkeypatch.setattr(service, "_one_at_a_time", full)
     monkeypatch.setattr(service, "_stop", lambda root: "stopped")
     assert service.stop(tmp_path) == "stopped"
+
+
+def test_status_of_a_busy_server_says_busy_not_stopped(ws, capsys, monkeypatch):
+    """Our own process is alive but does not answer (ORCH-5413): status must agree with start."""
+    rec = {"pid": os.getpid(), "port": 8999, "nonce": "ab" * 16, "started": "x"}
+    monkeypatch.setattr(service, "_record", lambda root: rec)
+    monkeypatch.setattr(service, "_check", lambda *a: service.SLOW)
+    monkeypatch.setattr(service, "ANSWER_WAIT", 0.0)
+    assert cli.main(["--dir", str(ws), "status"]) == 0
+    out = capsys.readouterr().out
+    assert "Files is busy and does not answer" in out and "not running" not in out
+    assert cli.main(["--dir", str(ws), "status", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["running"] is True and data["busy"] is True and data["url"] == service.url(8999)
+    assert service.running(ws) is None  # still never handed out as proven

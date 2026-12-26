@@ -659,6 +659,16 @@ def files_words(tot: dict) -> str:
     return ", ".join(x for x in parts if x) or "all opened"
 
 
+def _count(n: int, word: str) -> str:
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
+
+
+def _files_cell(tot: dict) -> str:
+    """files_words with the word "files" in it, for a cell read without its column name."""
+    w = files_words(tot)
+    return {"none": "no files", "all opened": "all files opened"}.get(w, f"files: {w}")
+
+
 def roles_table(root: Path, tickets: list[dict]) -> dict | None:
     """One row per repeating ticket that has run: runs, findings, the tickets they became (fixed / open / dropped)
     and run files nobody opened. The same totals as the role's own ticket page (roles.totals)."""
@@ -674,19 +684,20 @@ def roles_table(root: Path, tickets: list[dict]) -> dict | None:
             continue
         tot = roles.totals(root, t, by_id, rl)
         skipped = tot["by_outcome"].get("skipped", 0)
-        runs_w = f"{tot['runs']}" + (f" ({skipped} skipped)" if skipped else "")
+        # every cell names its own number: at phone width the row is one line without the column names (ORCH-5369)
+        runs_w = _count(tot["runs"], "run") + (f" ({skipped} skipped)" if skipped else "")
         if tot["scripts"]:
-            runs_w += " \u00b7 " + ", ".join(f"{k} {v}" for k, v in sorted(tot["scripts"].items()))
+            runs_w += ": " + ", ".join(f"{k} {v}" for k, v in sorted(tot["scripts"].items()))
         rows.append(
             {
                 "cells": {
                     "role": _name(t),
                     "runs": clean(runs_w, 120),
-                    "findings": str(tot["findings"]),
-                    "tickets": f"{tot['fixed']} fixed \u00b7 {tot['open']} open \u00b7 {tot['dropped']} dropped"
+                    "findings": _count(tot["findings"], "finding"),
+                    "tickets": f"tickets: {tot['fixed']} fixed, {tot['open']} open, {tot['dropped']} dropped"
                     if tot["tickets"]
-                    else "none",
-                    "files": files_words(tot),
+                    else "no tickets",
+                    "files": _files_cell(tot),
                 },
                 "link": t["id"],
             }
