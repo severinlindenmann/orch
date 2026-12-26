@@ -16,6 +16,7 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
+from . import runfiles
 from .data import run_orch
 
 TID = re.compile(r"t_[a-z0-9]{6,16}")
@@ -140,7 +141,10 @@ def note_open(root: Path, tid: str, kind: str, name: str) -> bool:
             files.pop(next(iter(files)))
         data = {"since": data.get("since") if isinstance(data.get("since"), str) else now, "files": files}
         fd, tmp = tempfile.mkstemp(dir=d, prefix=".file-opens-")
-        with os.fdopen(fd, "w") as f:
-            json.dump(data, f)
-        os.replace(tmp, p)
+        try:
+            with os.fdopen(fd, "w") as f:
+                json.dump(data, f)
+            runfiles._replace(tmp, p)  # Windows: waits out a reader holding the file
+        finally:  # a replace that still fails must not leave the temp file behind (ORCH-5596)
+            runfiles.remove(Path(tmp))
     return True

@@ -203,7 +203,7 @@ def vouched(root: Path, tid: str, row: dict) -> dict | None:
 def stop(root: Path, tid: str, by: str, job: str, *, person: bool) -> dict:
     """Stop in the terminal's header: Ctrl+C into this job's own window (never another window of the plain
     terminal). Waiting for Enter it leaves without running; running, the command gets the interrupt."""
-    from orch import runs_live, tickets
+    from orch import runs_live, termserver, tickets
 
     if not person or not history.is_person_line(by) or localrun._token_browser():  # noqa: SLF001
         raise Refused(PERSON_REFUSAL)
@@ -214,6 +214,10 @@ def stop(root: Path, tid: str, by: str, job: str, *, person: bool) -> dict:
     win = str((g or {}).get("window") or "")
     if not g or g.get("state") not in ("waiting", "running") or not re.fullmatch(r"@\d{1,9}", win):
         return {"id": job, "stopped": False}
+    if len(termserver.servers(root)) > 1:
+        # after a tmux update there are two servers, each with its own window numbers: name the terminal too,
+        # so tmux refuses a window that is not its (never Ctrl+C into a helper)
+        win = f"={g.get('terminal')}:{win}"
     r = runs_live.tmux(root, "send-keys", "-t", win, "C-c")
     return {"id": job, "stopped": r.returncode == 0}
 

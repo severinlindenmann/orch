@@ -48,7 +48,7 @@ REPO = "https://github.com/standin/story/pull/"
 WIDTHS = {"desk": 1280, "phone": 390}
 # Breaks this run met that have their own ticket: (words of the fault, ticket). Said, never red. Delete a line when
 # its ticket is fixed: the step then has to pass.
-KNOWN = (("the Check card is not on Review right after the merge", "ORCH-5734"),)
+KNOWN: tuple[tuple[str, str], ...] = ()
 
 # GitHub is never reached. The stand-in answers the few questions orch asks about a pull request of standin/story
 # (open, green, one head commit per number) and "merges" by writing a line; a merged one then says MERGED.

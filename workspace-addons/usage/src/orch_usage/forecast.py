@@ -47,11 +47,13 @@ def track(memory: dict, found: list, at: datetime) -> None:
     """Add what every subscription used since the last look to this hour's bucket (memory["today"]).
 
     A window that started again (a new reset time, or use that went down) counts its new use from 0. A first look
-    of an account only remembers where it stands."""
+    of an account only remembers where it stands. Each subscription's own use is kept beside the sum, under
+    "<key>|<window>", with the time it was first counted in "each" (ORCH-5930)."""
     today = memory.get("today") if isinstance(memory.get("today"), dict) else {}
     last = today.get("last") if isinstance(today.get("last"), dict) else {}
     hours = today.get("hours") if isinstance(today.get("hours"), dict) else {}
     since = today.get("since") if isinstance(today.get("since"), str) else switching._iso(at)
+    each = today.get("each") if isinstance(today.get("each"), dict) else {}
     bucket = hours.setdefault(_hour(at), {})
     for f in found or []:
         if getattr(f, "disabled", False):
@@ -61,6 +63,7 @@ def track(memory: dict, found: list, at: datetime) -> None:
                 continue
             k = f"{f.key}|{name}"
             before = last.get(k)
+            each.setdefault(k, switching._iso(at))
             pct = float(w.pct)
             if isinstance(before, list) and len(before) == 2 and isinstance(before[0], (int, float)):
                 if before[1] == w.resets_at and pct >= before[0]:
@@ -69,6 +72,7 @@ def track(memory: dict, found: list, at: datetime) -> None:
                     went = pct  # started again: what is used of the new window is all new
                 if went > 0:
                     bucket[name] = round(float(bucket.get(name, 0.0)) + went, 4)
+                    bucket[k] = round(float(bucket.get(k, 0.0)) + went, 4)
             last[k] = [pct, w.resets_at]
     cutoff = _hour(at - timedelta(hours=DAY_HOURS))
     hours = {h: v for h, v in hours.items() if isinstance(v, dict) and h > cutoff}
@@ -77,7 +81,24 @@ def track(memory: dict, found: list, at: datetime) -> None:
             since = switching._iso(at - timedelta(hours=DAY_HOURS))
     except ValueError:
         since = switching._iso(at)
-    memory["today"] = {"since": since, "last": last, "hours": hours}
+    memory["today"] = {"since": since, "last": last, "hours": hours, "each": each}
+
+
+def week_per_hour(memory: dict, key: str, at: datetime) -> float | None:
+    """Percent of its week this one subscription used per hour over the last day (ORCH-5930); None when it was
+    counted for under MIN_HOURS."""
+    today = memory.get("today") if isinstance(memory, dict) and isinstance(memory.get("today"), dict) else {}
+    k = f"{key}|week"
+    try:
+        span = (at - store.to_time(str((today.get("each") or {}).get(k)))).total_seconds() / 3600
+    except ValueError:
+        return None
+    span = min(span, DAY_HOURS)
+    if span < MIN_HOURS:
+        return None
+    cutoff = _hour(at - timedelta(hours=DAY_HOURS))
+    went = (v.get(k) for h, v in (today.get("hours") or {}).items() if h > cutoff and isinstance(v, dict))
+    return sum(float(x) for x in went if isinstance(x, (int, float))) / span
 
 
 @dataclass
@@ -555,11 +576,6 @@ def _said(w: str, form: int) -> str:
         if w.startswith(row[0]):
             return row[form] + w[len(row[0]) :]
     return w
-
-
-def summary_line(fc: dict) -> str:
-    """One line for `orch usage list`: 'Lead lasts until Tue 21:00; Code not used today; ...'."""
-    return "; ".join(f"{r['word']} {r['words']}" for r in fc["kinds"])
 
 
 # ---------------------------------------------------------------- the warning (Home and phone)

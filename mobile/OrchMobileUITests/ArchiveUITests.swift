@@ -10,7 +10,7 @@ final class ArchiveUITests: XCTestCase {
     private func start(_ extra: [String]) -> XCUIApplication {
         let app = XCUIApplication()
         if app.state != .notRunning { app.terminate() }
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-uitest"] + extra
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-uitest"] + extra
         app.launchEnvironment["ORCH_UITEST_TOAST_SECONDS"] = "30"   // the 5 s undo toast is too short for a slow CI runner
         app.launch()
         return app

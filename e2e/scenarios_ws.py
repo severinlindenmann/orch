@@ -397,7 +397,7 @@ def a4(e):
         _wait(lambda: not tload(ws, t).get("waiting_on"), 40)  # the automation reaps the finished run a moment later
         d = tload(ws, t)
         check(not d.get("waiting_on"), f"waiting_on not cleared: {d.get('waiting_on')}")
-        check(any("Automation started an agent run" in h["text"] for h in d["history"]), "no automation history entry")
+        check(any("Automation started a helper" in h["text"] for h in d["history"]), "no automation history entry")
         check(any(h["by"] == "agent:automation" for h in d["history"]), "history not by agent:automation")
         check(t in log.read_text(), "prompt did not name the ticket")
         check(len(list((ws / ".orch/run/logs").glob(f"{t}-*.log"))) == 1, "run log missing")

@@ -42,6 +42,8 @@ test('the proposal text reads as title, goal and one line of time and cost', () 
   assert.deepEqual(helpers.factoryStart(TEXT), {title:'Services: see and manage background jobs',
     goal:"See the workspace's background jobs in the dashboard and start, stop or restart each with one click.",
     meta:'Runs about 10 h · needs you for about 15 min · about $4 · up to 13 h of helper time'});
+  // a goal that ends with its own mark has no full stop after it (ORCH-5114)
+  assert.equal(helpers.factoryStart(TEXT.replace('one click. Done', 'one click? Done')).goal, "See the workspace's background jobs in the dashboard and start, stop or restart each with one click?");
   assert.equal(helpers.factoryStart('Which supplier?'), null);
   assert.equal(helpers.factoryStart(''), null);
 });

@@ -3,7 +3,7 @@
 // The list: one card per space (goal, how far, who works, end), New space, the finished ones with Open again.
 // One Space: its head (goal, end, how far), a card per helper at work on its tickets, then Work, Review, Files and Links.
 //   Review (ORCH-4412, owner's pick A and draft D on ORCH-4410): the Review page for this Space's questions, results and
-//   stopped work (pages/review.js with the Space as its scope), under the head folded to one line; the tab says its
+//   stopped work (pages/review.js with the Space as its scope), under the same head as every tab; the tab says its
 //   number. These never show in the main Review. The Work head says "3 questions wait for you" with a link to it.
 //   Work: the plan: one add line (a pasted
 //   screenshot goes with the new to-do), rows by stage Now · Next · Later · Ideas with the same columns on every row
@@ -18,7 +18,7 @@ const SP_STAGES = [['now', 'Now'], ['next', 'Next'], ['later', 'Later'], ['idea'
 const SP_ID = /^s_[a-z0-9]{6,16}$/;
 const SP_FILE_MAX = 20 * 1024 * 1024;
 const spUi = {list:null, listAt:0, listLoading:false, listFailed:false, data:new Map(), at:new Map(), loading:new Set(), failed:new Set(), again:new Set(), listAgain:false,
-  sig:new Map(), panel:null, doneOpen:false, addFiles:[], addStage:'next', busy:new Set(), drag:null, run:new Map(), runBusy:false, runTitles:new Map(), q:{files:'', links:''}, sort:null};
+  sig:new Map(), panel:null, doneOpen:false, addFiles:[], addStage:'next', busy:new Set(), drag:null, run:new Map(), runBusy:false, runTitles:new Map(), q:{files:'', links:''}, sort:null, moves:0, shown:[]};
 const spArr = v => Array.isArray(v) ? v : [];
 const spStageWord = s => (SP_STAGES.find(x => x[0] === s) || [s, s])[1];
 // a CSS variable on a node through its style object (style-src 'self' refuses a style attribute set from script)
@@ -170,6 +170,7 @@ function spacePage(r) {
     h('button', {type:'button', className:'btn outline sm', 'data-sp-act':'retry', 'data-space':sid}, 'Try again'));
   if (!d) return h('div', {'data-key':'space-loading', 'aria-busy':'true'}, typeof skeletonFor === 'function' ? skeletonFor('section') : null);
   const ids = new Set(spArr(d.tickets).map(t => t.id)), tab = ['files', 'links', 'review', 'chat'].includes(r.tab) ? r.tab : 'work';
+  spUi.shown = [sid, tab];
   const rows = spRows(d), openN = rows.filter(x => !x.done).length, doneN = rows.length - openN, files = spArr(d.files), links = spArr(d.links);
   const helpers = spHelpers(ids), waiting = spWaiting(sid);
   const finished = !!d.finished_at;
@@ -192,19 +193,15 @@ function spacePage(r) {
           h('a', {className:'menu-item', role:'menuitem', href:'#tickets?spaces=1'}, 'Its tickets on Tickets'),
           finished ? null : h('button', {type:'button', className:'menu-item', role:'menuitem', 'data-sp-act':'finish', 'data-key':'space-finish'}, 'Finish space')))));
   const crew = helpers.length ? h('section', {className:'helper-cards', 'aria-label':'Who works here', 'data-key':'space-crew'}, helpers.map(spHelperCard)) : null;
-  const tabs = h('div', {className:'tabs space-tabs', role:'tablist', 'aria-label':'This space', 'data-key':'space-tabs'},
+  const tabs = h('div', {className:'tabs glide space-tabs', role:'tablist', 'aria-label':'This space', 'data-key':'space-tabs'},
     h('a', {role:'tab', href:'#space/' + sid, 'aria-selected':String(tab === 'work'), 'data-key':'space-tab-work'}, 'Work', h('sup', {}, String(openN))),
     h('a', {role:'tab', href:'#space/' + sid + '/review', 'aria-selected':String(tab === 'review'), 'data-key':'space-tab-review'}, 'Review',
       waiting ? h('span', {className:'count', title:window.DashHelpers.needsYou(waiting), 'data-key':'space-review-n'}, String(waiting)) : null),
     h('a', {role:'tab', href:'#space/' + sid + '/files', 'aria-selected':String(tab === 'files'), 'data-key':'space-tab-files'}, 'Files', h('sup', {}, String(files.length))),
     h('a', {role:'tab', href:'#space/' + sid + '/links', 'aria-selected':String(tab === 'links'), 'data-key':'space-tab-links'}, 'Links', h('sup', {}, String(links.length))),
     typeof spaceChatTab === 'function' ? h('a', {role:'tab', href:'#space/' + sid + '/chat', 'aria-selected':String(tab === 'chat'), 'data-key':'space-tab-chat'}, 'Chat') : null);
-  // draft D: on the Review tab the head folds to one line (icon and name, the tabs, how far), so the card gets the room
-  if (tab === 'review') return h('div', {className:'space-page stack', 'data-space-page':sid, 'data-key':'space-page-' + sid},
-    h('section', {className:'space-fold', 'aria-label':'About this space', 'data-key':'space-fold'},
-      h('h1', {className:'sr-only'}, clean(d.name) + ', Review'),  // the page's heading for a screen reader (ORCH-5422)
-      h('a', {className:'space-fold-name', href:'#space/' + sid, 'data-key':'space-fold-name'}, spIcon(d, 'sm'), h('strong', {}, clean(d.name))),
-      tabs, h('span', {className:'meta space-fold-prog'}, doneN + ' of ' + rows.length + ' done')),
+  // ORCH-4506 (owner picked draft A, 25 Dec): the same head on every tab; the one-line head of ORCH-4412 is gone
+  if (tab === 'review') return h('div', {className:'space-page stack', 'data-space-page':sid, 'data-key':'space-page-' + sid}, head, crew, tabs,
     h('div', {role:'tabpanel', 'aria-label':'Review', 'data-key':'space-review'}, typeof reviewPage === 'function' ? reviewPage(sid) : null));
   const body = tab === 'files' || tab === 'links' ? spListTab(d, tab) : tab === 'chat' && typeof spaceChatTab === 'function' ? spaceChatTab(d, finished) : spWorkTab(d, rows, finished);
   return h('div', {className:'space-page stack', 'data-space-page':sid, 'data-key':'space-page-' + sid}, head, crew, tabs, body);
@@ -215,6 +212,61 @@ function spModelWord(m) {
   const v = String((m && typeof m === 'object' ? m.name : m) || '').trim();
   return /^(opus|sonnet|haiku|fable)$/i.test(v) ? v.charAt(0).toUpperCase() + v.slice(1).toLowerCase() : v;
 }
+
+// ---- motion (ORCH-4506, draft A "Glide"; the kit's orch.tabsFrom / tabsGlide / flip / reveal / leave)
+const spTabs = main => main.querySelector('.space-tabs'), spTabPage = main => main.querySelector(':scope>[role=tabpanel]');  // render() puts the page's parts right into main
+// before a repaint: null unless only the tab of the same Space changes (spUi.shown: the tab
+// drawn last; the address does not say it, and a click marks the new tab before the repaint, components.js)
+function spaceTabFrom(main, r) {
+  const [sid, tab] = spUi.shown, old = spTabs(main)?.querySelector('[data-key="space-tab-' + tab + '"]');
+  if (!old || !spTabPage(main) || sid !== r.id || tab === r.tab) return null;
+  return {from:window.orch.tabsFrom(spTabs(main), spTabPage(main), old)};
+}
+// after it: the head and the tabs stay where they are. Far down the old page the new one starts at its top, right under
+// the tabs; a short new page keeps enough room below, so the browser does not pull the head down.
+function spaceTabGlide(main, sw, now, to) {
+  const tabs = spTabs(main), panel = spTabPage(main);
+  if (!tabs || !panel) { window.scrollTo(...to); return; }
+  const top = panel.getBoundingClientRect().top + window.scrollY;
+  const under = (parseFloat(getComputedStyle(tabs).top) || 0) + tabs.offsetHeight + (parseFloat(getComputedStyle(tabs.parentElement).rowGap) || 0);
+  const y = to[1] || Math.min(now[1], Math.max(0, Math.round(top - under)));  // Back goes to where that page was
+  const short = y + window.innerHeight - document.documentElement.scrollHeight;
+  if (y && short > 0) main.style.minHeight = main.offsetHeight + short + 'px';
+  window.scrollTo(now[0], y);
+  window.orch.tabsGlide(sw.from, tabs, panel, main);
+}
+// the plan's rows glide only after the person did something here, never on a routine refresh
+const spMoves = () => { spUi.moves = Date.now() + 4000; };
+const spMoving = main => [...main.querySelectorAll('[data-key="space-plan"] :is(.plan-row,.plan-stage-h,.plan-stage-none,.plan-done>summary)')]
+  .map(el => [el.dataset.key || el.className + (el.closest('[data-key]')?.dataset.key || ''), el]);
+function spaceRowsFrom(main) {
+  if (!(Date.now() < spUi.moves) || !spTabs(main)) return null;
+  return new Map(spMoving(main).map(([k, el]) => [k, {el, rect:el.getBoundingClientRect(), panel:el.classList.contains('is-open')}]));
+}
+function spaceRowsGlide(main, before) {
+  if (!before.size) return;
+  const seen = rect => rect.height > 0 && rect.bottom > 0 && rect.top < window.innerHeight;
+  let moved = false;
+  for (const [k, el] of spMoving(main)) {
+    const was = before.get(k), now = el.getBoundingClientRect(), row = el.classList.contains('plan-row');
+    before.delete(k);
+    if (!now.height) { if (row && was && seen(was.rect)) { window.orch.leave(was.el === el ? el.cloneNode(true) : was.el, was.rect, document.body, {x:16, y:0}); moved = true; } continue; }
+    if (!was || !was.rect.height) { if (row && seen(now)) { window.orch.reveal(el, {x:-12, y:0}); moved = true; } continue; }
+    if (Math.abs(was.rect.top - now.top) >= 1 && (seen(was.rect) || seen(now))) { window.orch.flip(el, was.rect, {scale:false}); moved = true; }
+    if (row && !was.panel && el.classList.contains('is-open')) { window.orch.reveal(el.querySelector('.task-panel'), {y:-8}); moved = true; }
+  }
+  for (const {el, rect} of before.values()) if (el.classList.contains('plan-row') && seen(rect)) { window.orch.leave(el, rect, document.body, {x:16, y:0}); moved = true; }
+  if (moved) spUi.moves = 0;
+}
+// arrow keys go through the tabs, as in Settings and on a ticket
+document.addEventListener('keydown', e => {
+  const tab = e.target.closest?.('.space-tabs [role=tab]');
+  if (!tab || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key) || e.metaKey || e.ctrlKey || e.altKey) return;
+  e.preventDefault();
+  const all = [...tab.parentElement.querySelectorAll('[role=tab]')], n = all.indexOf(tab);
+  const next = e.key === 'Home' ? all[0] : e.key === 'End' ? all[all.length - 1] : all[(n + (e.key === 'ArrowRight' ? 1 : -1) + all.length) % all.length];
+  next.focus(); location.hash = next.getAttribute('href');
+});
 
 // a card per helper at work on one of the space's tickets: who, what it does, its steps, then Watch and what it needs
 function spHelperCard(r) {
@@ -649,8 +701,10 @@ function spListTab(d, tab) {
   const sid = d.id, files = tab === 'files', word = files ? 'file' : 'link', q = spUi.q[tab] || '', sort = spSortOf(tab), newest = spNewest(tab);
   const all = spItems(d, tab), found = spSorted(all.filter(x => spMatches(x, q)), sort);
   const said = SP_SAID[sort.key][sort.dir === 'asc' ? 0 : 1], col = SP_COLS[tab].find(c => c[0] === sort.key);
+  const say = files ? 'Every file of its to-dos and tickets, linked, not copied. Add one to a task in Work.' : 'Every link of its tickets: on a ticket, as evidence of a step, or written in a note. Each opens in a new tab.';
   const tools = h('div', {className:'list-tools space-list-tools', 'data-key':'space-list-tools'},
     h('span', {className:'meta space-list-count', role:'status'}, (found.length === all.length ? all.length : found.length + ' of ' + all.length) + ' ' + word + (all.length === 1 ? '' : 's')),
+    h('p', {className:'meta space-list-say'}, say),
     h('div', {className:'space-list-find'},
       h('input', {type:'search', className:'input', placeholder:'Search ' + word + 's', 'aria-label':'Search ' + word + 's', autocomplete:'off', value:q, 'data-sp-q':tab, 'data-key':'space-q-' + tab}),
       h('select', {className:'input space-list-sort', 'aria-label':'Sort', 'data-sp-sort':tab, 'data-key':'space-sort-' + tab},
@@ -682,13 +736,15 @@ function spListTab(d, tab) {
     h('textarea', {className:'input space-notes-box', rows:'4', maxlength:'20000', placeholder:'Who is it for, what matters, what to avoid.', 'data-sp-notes':sid, 'data-key':'space-notes-box', 'aria-label':'Notes of this space'}, d.notes || ''),
     h('p', {className:'meta space-notes-reads'}, 'Every helper in this space reads them first.'));
   return h('div', {className:'stack', role:'tabpanel', 'data-key':'space-' + tab},
-    h('p', {className:'meta'}, files ? 'Every file of its to-dos and tickets, linked, not copied. Add one to a task in Work.' : 'Every link of its tickets: on a ticket, as evidence of a step, or written in a note. Each opens in a new tab.'),
-    all.length ? tools : null, sorted, list, notes);
+    all.length ? tools : h('p', {className:'meta'}, say),
+    sorted, list, notes);
 }
 
 // ---- clicks and typing
 async function spDo(op, args, said, undo, sid = args.space) {
+  spMoves();
   const r = await act(op, args);
+  spMoves();  // the answer may take a while: the rows glide when the change shows
   if (!r.ok) { window.orch.toast(r.text || 'That did not work. Try again.', 'error'); render(); return null; }
   if (sid) spaceLoad(sid, true);
   spUi.list = null;
@@ -800,9 +856,9 @@ document.addEventListener('click', e => {
   if (a === 'reopen') { spDo('space.reopen', {space:sid}, 'The space is open again'); return; }
   if (a === 'finish') { spFinish(sid); return; }
   if (a === 'edit') { spEditDialog(sid); return; }
-  if (a === 'focus-add') { if (['files', 'links'].includes(route().tab)) location.hash = '#space/' + sid; setTimeout(() => document.getElementById('sp-add-in')?.focus(), 0); return; }
+  if (a === 'focus-add') { if (route().tab) location.hash = '#space/' + sid; setTimeout(() => document.getElementById('sp-add-in')?.focus(), 0); return; }
   if (a === 'watch') { const t = c.dataset.ticket; if (typeof window.LiveLayer?.open === 'function') window.LiveLayer.open(t, true); else location.hash = href(t); return; }
-  if (a === 'panel') { const k = sid + ':' + item; spUi.panel = spUi.panel === k ? null : k; render(); if (spUi.panel) setTimeout(() => document.getElementById('sp-note-' + item)?.focus(), 0); return; }
+  if (a === 'panel') { const k = sid + ':' + item; spUi.panel = spUi.panel === k ? null : k; spMoves(); render(); if (spUi.panel) setTimeout(() => document.getElementById('sp-note-' + item)?.focus(), 0); return; }
   if (a === 'stage') {
     const x = spRowOf(sid, item), was = x?.stage;
     if (!x || was === c.dataset.stage) return;

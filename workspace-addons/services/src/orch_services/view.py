@@ -117,7 +117,7 @@ def _log(root: Path, r: dict) -> list[str]:
         else:
             log = store.read_log_path(root, r["id"], _workspace_id_or_none(root))
             lines = tail_masked(root, log, LOG_LINES * 2)
-    except store.Refused:
+    except (store.Refused, OSError):  # a log this person may not read: no lines, the page stays
         return []
     return [_plain(ln) for ln in lines if ln.strip()][-LOG_LINES:]
 

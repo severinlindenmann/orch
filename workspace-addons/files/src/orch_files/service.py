@@ -266,6 +266,9 @@ def _stop(root: Path) -> str:
     rec = _record(root)
     if not rec:
         return "not running"
+    if not alive(rec["pid"]):  # it crashed or the computer restarted: nothing runs (ORCH-5249)
+        runfiles.remove(_dir(root) / "server.json")
+        return "not running"
 
     def verified() -> bool:
         if _is_ours(root, rec["pid"], rec["port"], rec["nonce"], rec["started"]):

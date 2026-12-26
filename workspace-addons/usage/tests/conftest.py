@@ -109,7 +109,8 @@ def ws(tmp_path, monkeypatch):
     root = tmp_path / "ws"
     (root / ".orch" / "tickets").mkdir(parents=True)
     monkeypatch.setenv("ORCH_ROOT", str(root))
-    for k in ("ORCH_RUN", "ORCH_AGENT"):
+    # a helper's own session (CLAUDECODE ...) must not make the test's person an agent (ORCH-5038)
+    for k in ("ORCH_RUN", "ORCH_AGENT", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"):
         monkeypatch.delenv(k, raising=False)
     return root
 
@@ -198,8 +199,8 @@ def switcher(tmp_path, monkeypatch):
             return calls.read_text().splitlines() if calls.exists() else []
 
         @staticmethod
-        def changes():
-            return [c for c in Fake.calls() if not c.startswith("list")]
+        def changes():  # a read and the question what `run` can do (route.probe) change nothing
+            return [c for c in Fake.calls() if not c.startswith("list") and c != "run --help"]
 
         @staticmethod
         def failing(on=True):

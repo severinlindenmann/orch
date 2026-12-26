@@ -131,9 +131,9 @@
       if (x.status === 409) refresh();
     } finally { delete V.answering[qid]; redraw(); }
   }
-  function answerVerdict(qid, verdict) {
+  function answerVerdict(qid, verdict, el) {
     const q = D.questions.find((x) => x.message.id === qid); if (!q) return;
-    const qb = qbOf(q), box = document.querySelector(`[data-comment="${CSS.escape(qid)}"]`), note = box ? box.value.trim() : '';
+    const qb = qbOf(q), box = wordsBox(qid, el), note = box ? box.value.trim() : '';
     if (verdict === 'talk' && !note) { if (box) { box.focus(); box.setAttribute('aria-invalid', 'true'); } return toast('Write what should change, then press Ask for changes.', true); }
     const card = qb.card || {}, picked = card.preview && card.preview.type === 'options' ? V.picked[qid] || null : null;
     if (verdict === 'ok' && card.kind === 'choice' && card.preview && card.preview.type === 'options' && !picked) return toast('Pick one first.', true);

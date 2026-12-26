@@ -1,6 +1,7 @@
 """A skill = a short SKILL.md read whole at every start + topics/<page>.md read when needed (ORCH-4714)."""
 
 import itertools
+import os
 import re
 import shutil
 
@@ -125,3 +126,21 @@ def test_pages_are_never_written_through_a_link(proj, tmp_path, monkeypatch):
 @pytest.mark.parametrize("name", ["SKILL.md", "AGENTS-block.md"])
 def test_core_skill_file_exists(name):
     assert (CORE / name).is_file()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="read-only install folders: POSIX file modes")
+def test_install_from_a_read_only_orch_install(tmp_path, proj):
+    """One orch installed read-only for every user of a server (fleet): the copy is the workspace's own."""
+    src = tmp_path / "skill"
+    shutil.copytree(CORE, src)
+    for p in (*src.rglob("*"), src):
+        os.chmod(p, 0o555 if p.is_dir() else 0o444)
+    try:
+        skills.install_skill(proj, "orch", src)
+        dest = skills.harness_skill(proj, "orch")
+        mine = [dest, *dest.rglob("*")]
+        assert dest / "topics" in mine and all(os.access(p, os.W_OK) for p in mine)
+        skills.install_skill(proj, "orch", src)  # a second install (update) replaces it
+    finally:
+        for p in (src, *src.rglob("*")):
+            os.chmod(p, 0o755 if p.is_dir() else 0o644)

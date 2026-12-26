@@ -228,3 +228,10 @@ test('after a refresh that puts a new row on top, "…" opens the menu of the ro
     assert.match(seen[1].textContent, /StateStopped/);
   } finally { document.body = body; }
 });
+
+test('each list says which one it is, so a refresh without the list above it keeps the fold and sort buttons on their own list (ORCH-5074)', () => {
+  // the page merges a redraw by data-key (app.js nodeKey): without one, lists are matched by their place
+  const keys = lists => draw(lists).cls('blk-menu').map(s => s.dataset.key);
+  assert.deepEqual(keys([list('Pinned', [file(1)]), list('Shared', [file(2)])]), ['mlist:Pinned', 'mlist:Shared']);
+  assert.deepEqual(keys([list('Shared', [file(2)])]), ['mlist:Shared']);
+});

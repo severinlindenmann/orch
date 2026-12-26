@@ -107,6 +107,17 @@ try {
   const html = '<!doctype html><html><head><style>body{font:16px system-ui;margin:40px;background:#fff8e7}h1{color:#b45309}</style></head><body><h1>Single page report</h1><p id="js">script did not run</p><p id="parent"></p><p id="store"></p><script>document.getElementById("js").textContent="inline script ran";try{parent.location.href;document.getElementById("parent").textContent="parent readable"}catch(e){document.getElementById("parent").textContent="parent blocked"}try{localStorage.length;document.getElementById("store").textContent="storage open"}catch(e){document.getElementById("store").textContent="storage blocked"}</script></body></html>';
   // outside links open in a new tab, embedded maps and videos show (ORCH-4145)
   const linkpage = '<!doctype html><html><body style="font:16px system-ui;margin:32px"><h1>Trip plan</h1><p><a id="out" href="https://example.com/">Read the guide</a> · <a id="mail" href="mailto:team@example.com">Mail us</a> · <a id="top" href="#map">Jump to the map</a></p><p id="dyn"></p><p id="key"></p><iframe id="map" width="600" height="300" src="https://www.google.com/maps?q=Zurich+HB&output=embed" style="border:0"></iframe><script>var a=document.createElement("a");a.id="dynout";a.href="https://example.org/";a.textContent="Made by script";document.getElementById("dyn").appendChild(a);var w=document.createElement("button");w.id="win";w.textContent="Open by script";w.onclick=function(){window.open("about:blank")};document.getElementById("dyn").appendChild(w);var k="key hidden";try{if(String(parent.location.href).indexOf("#k=")>=0)k="key readable"}catch(e){}try{if(String(top.location.href).indexOf("#k=")>=0)k="key readable"}catch(e){}document.getElementById("key").textContent=k</script></body></html>';
+  // every kind of link in a folder page, at the top and in a subfolder: never "refused to connect" (ORCH-4822)
+  const jumps = path.join(TMP, 'jumps');
+  const linksHtml = '<!doctype html><body style="font:16px system-ui;margin:32px"><h1>Course files</h1><p><a id="pdf" href="book.pdf">Book</a> · <a id="tab" href="book.pdf" target="_blank">Book in a tab</a> · <a id="pic" href="a.png" onclick="event.stopPropagation()">Picture</a> · <a id="gone" href="missing.pdf">Missing file</a> · <a id="stop" href="gone.html" onclick="event.stopPropagation()">Missing page</a> · <a id="jump" href="#x">Jump</a> · <a id="far" href="two.html#z">Second page, part z</a></p><p id="dyn"></p><p style="height:3000px"></p><h2 id="x">Part x</h2><p style="height:3000px"></p><script>var a=document.createElement("a");a.id="made";a.href="book.pdf";a.textContent="Made by script";document.getElementById("dyn").append(a)</script></body>';
+  for (const d of ['top', 'sub/site']) {
+    const at = path.join(jumps, d);
+    fs.mkdirSync(at, { recursive: true });
+    fs.writeFileSync(path.join(at, 'index.html'), linksHtml);
+    fs.writeFileSync(path.join(at, 'two.html'), '<!doctype html><h1 id="two">Two</h1><p style="height:3000px"></p><h2 id="z">Part z</h2><p style="height:3000px"></p>');
+    fs.writeFileSync(path.join(at, 'book.pdf'), pdf('Course book'));
+    fs.writeFileSync(path.join(at, 'a.png'), png);
+  }
   const md = '# Release notes\n\n![orch logo](https://raw.githubusercontent.com/severinlindenmann/orch/develop/brand/logo.svg)\n\nThis week we shipped **file previews** for `orch publish`.\n\n## What changed\n\n- Images, PDFs, video and audio open in the page\n- [x] Markdown is rendered\n- [ ] Office files still download\n\n> Raw HTML like <script>alert(1)</script> is shown as text.\n\n| Format | Preview |\n|---|---|\n| png | image |\n| md | rendered |\n\n```py\ndef hello(name):\n    return f"hi {name}"\n```\n';
   const code = '"""Small example."""\nimport json\n\n\ndef total(items: list[dict]) -> float:\n    # add up the prices\n    return sum(i["price"] * i.get("qty", 1) for i in items)\n\n\nif __name__ == "__main__":\n    print(json.dumps({"total": total([{"price": 9.5, "qty": 2}])}))\n';
   const csv = 'name,team,score\n"Ada, L.",core,98\nGrace,relay,95\nLinus,publish,91\n';
@@ -116,6 +127,8 @@ try {
     nested: await share(bundle(web), 'web', 'application/vnd.orch.bundle'),
     cdn: await share(Buffer.from(cdn), 'visitors.html', 'text/html'),
     links: await share(Buffer.from(linkpage), 'trip.html', 'text/html'),
+    clicksTop: await share(bundle(path.join(jumps, 'top')), 'course', 'application/vnd.orch.bundle'),
+    clicksSub: await share(bundle(path.join(jumps, 'sub')), 'course', 'application/vnd.orch.bundle'),
     fakepdf: await share(Buffer.from('<html><script>alert(1)</script></html>'), 'not-really.pdf', 'application/pdf'),
     png: await share(png, 'chart.png', 'image/png'),
     pdf: await share(pdf('Invoice 2026-11'), 'invoice.pdf', 'application/pdf'),
@@ -158,6 +171,33 @@ try {
   // Video players (YouTube, Vimeo) stay blank here: no frame address, so an embed inherits the frame's opaque origin.
   // With ORCH_PUBLISH_FRAME_URL they play: e2e/walkthrough/publish-video-embeds.mjs (ORCH-4147).
   await save('links');
+
+  for (const k of ['clicksTop', 'clicksSub']) {
+    const pdfBytes = pdf('Course book');
+    await open(k);
+    const f = page.frameLocator('#preview iframe');
+    for (const [id, name, bytes] of [['pdf', 'book.pdf', pdfBytes], ['tab', 'book.pdf', pdfBytes], ['pic', 'a.png', png], ['made', 'book.pdf', pdfBytes]]) {
+      const [d] = await Promise.all([page.waitForEvent('download', { timeout: 5000 }), f.locator('#' + id).click()]);
+      check(d.suggestedFilename() === name && fs.readFileSync(await d.path()).equals(bytes), `${k}: #${id} downloads ${name}`);
+    }
+    for (const [id, name] of [['gone', 'missing.pdf'], ['stop', 'gone.html']]) {
+      await f.locator('#' + id).click();
+      check((await f.locator('[role=status]').textContent()).startsWith(`“${name}” was not shared`), `${k}: #${id} says the file is missing`);
+    }
+    await save(k + '-missing');
+    const near = (id) => f.locator(id).evaluate((e) => Math.abs(e.getBoundingClientRect().top) < 5);
+    for (const time of ['first', 'second']) {
+      await f.locator('#jump').click();
+      await page.waitForTimeout(200);
+      check(await near('#x'), `${k}: jump link scrolls, ${time} time`);
+      await f.locator('h1').scrollIntoViewIfNeeded();
+    }
+    await f.locator('#far').click();
+    await f.locator('#two').waitFor({ timeout: 5000 });
+    await page.waitForTimeout(300);
+    check(await near('#z'), `${k}: link to a part of another page opens it there`);
+    check(page.context().pages().length === 1, `${k}: no empty tab left open`);
+  }
 
   await open('html');
   const frame = page.frameLocator('#preview iframe');

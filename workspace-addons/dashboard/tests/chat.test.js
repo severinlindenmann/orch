@@ -32,6 +32,14 @@ test('proposal offers a person Make ticket, then the same ticket card as every o
   c.snapshot = true;
   assert.equal(c.chatRefs([{kind:'proposal',title:'Fish'}], 'x')[0].attrs.disabled, true);
 });
+// ORCH-5393: docs/wording.md says Link, never Reference: a link card without a title says Link.
+test('a link card without a title says Link', () => {
+  const c = context(); c.URL = URL;
+  const card = c.chatRefs([{kind:'reference', url:'https://example.org/a'}], 'x')[0];
+  assert.equal(card.tag, 'a');
+  assert.match(card.textContent, /^Link/);
+  assert.doesNotMatch(card.textContent, /Reference/);
+});
 // ORCH-1812: Make ticket only makes a Backlog ticket; its card has the one Start (pages/start.js) until a helper ran.
 test('a made ticket card offers Start helper until a helper ran', () => {
   const c = context(), real = require('../src/orch_dashboard/web/helpers.js');
@@ -374,6 +382,19 @@ test('a sorted item shows where it went and why, best guess only for a guess, an
   assert.doesNotMatch(plain.textContent, /best guess|read it/);
   assert.equal(nodes(c.chatSorted(m, true), n => n.attrs?.['data-chat-action'] === 'move-pick').length, 0, 'a shared copy has no Move');
 });
+test('ORCH-5528: a refused Move says why in orch\'s own words; no words gives the plain line', async () => {
+  const c = context(), said = [];
+  c.window.orch = {toast:(...a) => said.push(a)};
+  c.window.orchAct = async () => ({ok:false, status:409, text:'TC-1 is closed. Open it again first, or pick another ticket: orch ticket list'});
+  await c.chatMove('m_a', 't_lunch', 'Team lunch');
+  c.window.orchAct = async () => ({ok:false});
+  await c.chatMove('m_a', 't_lunch', 'Team lunch');
+  c.window.orchAct = async () => { throw new Error('gone'); };
+  await c.chatMove('m_a', 't_lunch', 'Team lunch');
+  assert.deepEqual(said.map(a => [a[0], a[1]]), [
+    ['TC-1 is closed. Open it again first, or pick another ticket: orch ticket list', 'error'],
+    ['Could not move it. Try again.', 'error'], ['Could not move it. Try again.', 'error']]);
+});
 test('an unsure item gets one card with up to three tickets, New ticket and Keep in Chat, and the needs-you chip', () => {
   const c = context();
   const opts = [1, 2, 3, 4].map(n => ({kind:'ticket', id:'t_' + n, key:'PIL-' + n, title:'Ticket ' + n}));
@@ -468,4 +489,19 @@ test('a connection card hides its password until Show, Copy never shows it, Dele
   const ended = c.chatRefs([{...ref, state:'ended'}], 'm')[0];
   assert.match(ended.textContent, /Ended/); assert.match(ended.textContent, /No longer valid/);
   assert.ok(by(ended, 'new')); assert.equal(by(ended, 'show'), undefined);
+});
+
+test('ORCH-5159: a ticket that only waits says Waiting in Chat, on its card and in the New chat list', () => {
+  const c = context();
+  const fish = {id:'t_fish', key:'FS-1', status:'waiting', title:'Fish', questions:[]};
+  c.window.DashHelpers = {statusWord:s => s === 'waiting' ? 'Needs you' : s};
+  c.ticketOf = () => fish;
+  c.statusWord = t => t.status === 'waiting' && !t.questions.length ? 'Waiting' : 'Needs you';  // app.js: the ticket's own chip
+  const card = c.chatRefs([{kind:'ticket', id:'t_fish', key:'FS-1', title:'Fish'}], 'x')[0];
+  assert.match(card.textContent, /Waiting/);
+  assert.doesNotMatch(card.textContent, /Needs you/);
+  assert.equal(vm.runInContext('chatStatusWord', c)(fish), 'Waiting');
+  assert.equal(vm.runInContext('chatStatusWord', c)(null), '');
+  const src = fs.readFileSync(require('node:path').join(__dirname,'../src/orch_dashboard/web/pages/chat.js'), 'utf8');
+  assert.equal(src.split('DashHelpers.statusWord(').length - 1, 1, 'every place in Chat asks chatStatusWord');
 });

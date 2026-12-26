@@ -630,6 +630,8 @@ def say(
         tickets.PERSON_VIA,
         "p_" + mid[2:],
     )
+    with contextlib.suppress(OSError):
+        runs.chat_poke_path(root).touch()
     if picked:
         with contextlib.suppress(Exception):  # the message is sent; what each mention did is kept on it
             _set_fields(root, mid, {"mentions": chatpick.act(root, picked, text, mid, who)})
@@ -712,7 +714,7 @@ def _two_chats_line(waiting: dict | None, mid: str) -> str:
     return (
         f"(orch: the person wrote this in another chat while their message {waiting['id']} still waits for your "
         f"answer. Answer each with orch chat reply --reply-to: {waiting['id']} for the earlier one, {mid} for "
-        "this one.)"
+        f"this one. {msgsummary.HINT})"
     )
 
 
@@ -867,7 +869,7 @@ def _ticket_text(text: str) -> str:
 
 def ticket_hint(key: str) -> str:
     """orch's own line before a person's ticket chat message in the helper's input: where to answer."""
-    return f'This message was written in the ticket\'s chat. Answer there: orch chat reply --ticket {key} "<your answer>"'
+    return f'This message was written in the ticket\'s chat. Answer there: orch chat reply --ticket {key} "<your answer>". {msgsummary.HINT}'
 
 
 def input_id(mid: str) -> str:
@@ -1156,7 +1158,9 @@ def activity(root: Path, now=None) -> dict:
         if day_key(root, m.get("created_at")) == today:
             n = relay.name_of(root, m["from"])
             from_ws[n] = from_ws.get(n, 0) + 1
-    running = sum(1 for r in runs_live.records(root) if runs.state(r) == "alive" and r.get("ticket") != gid)
+    running = sum(
+        1 for r in runs_live.records(root) if runs.snapshot(root, rec=r).alive and r.get("ticket") != gid
+    )
     return {"day": today, "phone_today": phone, "from_workspaces": from_ws, "running": running}
 
 
@@ -1182,7 +1186,7 @@ def _helper_busy(root: Path, gid: str) -> bool:
     """The helper is working now: a run holds the Chat ticket and, for a live session, it is not idle or
     waiting for a person (a live helper stays alive between answers; "thinking" must not)."""
     rec = runs.read(root, gid)
-    if not rec or runs.state(rec) == "dead":
+    if not runs.snapshot(root, rec=rec).held:
         return False
     return not (rec.get("mode") == "live" and (rec.get("live") or {}).get("state") in ("idle", "attention"))
 

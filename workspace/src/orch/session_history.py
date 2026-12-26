@@ -216,7 +216,7 @@ def reopen(root: Path, tid: str, sid: str, by: str) -> dict:
     if rec is None:
         raise Refused("That session does not belong to this ticket. List them: orch run history <ticket>")
     run = runs.read(root, tid)
-    if run and isinstance(run.get("pid"), int) and runs.state(run) == "alive":
+    if run and isinstance(run.get("pid"), int) and runs.snapshot(root, rec=run).alive:
         raise Refused("A helper is working on this ticket. Stop it first, then continue the other chat.")
     if not rec["readable"]:
         raise Refused("That conversation is not on this computer, so it cannot be continued.")

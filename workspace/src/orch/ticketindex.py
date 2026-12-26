@@ -12,6 +12,11 @@ A process that lives on (the dashboard, its read workers, the automation loop) k
 and opens only the ticket files that changed since its last look (ORCH-5741). Before, every look parsed the
 whole index again and every process that saw a change wrote all of it back.
 
+A background process (rest_between_full_looks) does not even look at every file each time: orch writes a
+file by putting a new one in the old one's place, which moves the folder's own time, so while the folder
+stands still the last look holds, for at most REST_MOST seconds. A file somebody edits in place by hand is
+seen that much later (ORCH-5790; the owner agreed to 15 seconds). Commands look at every file as before.
+
 A row holds what the lists need (`orch ticket list`, `orch needs`, the dashboard): see `_row`.
 """
 
@@ -24,10 +29,11 @@ import os
 import re
 import secrets
 import threading
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-VERSION = 14  # a changed row or entry shape rebuilds the index (14: conversations)
+VERSION = 15  # a changed row or entry shape rebuilds the index (15: stands and conversations)
 NOTE_HEAD = 200
 _STAMP_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")  # as orch writes times
 _FILE_RE = re.compile(r"^(t_.*)\.json$", re.S)  # as tickets.list_all globs: t_*.json
@@ -40,6 +46,27 @@ _REUSE: contextvars.ContextVar[dict | None] = contextvars.ContextVar("ticketinde
 _KEPT: dict[str, tuple[dict, frozenset]] = {}
 KEEP_ROOTS = 4
 WRITE_BEHIND = 50  # a copy this many tickets ahead of the file writes it: a new process reads no more
+REST_MOST = 15.0  # seconds a background process may go without looking at every ticket file
+# a folder changed this shortly before a look is not trusted: a second write in the same tick of the file
+# system's clock would not move its time again, and another program may still be writing a file it made
+SETTLED_NS = 2_000_000_000
+_rest = 0.0  # this process's own: 0 = every look is a whole one
+_STOOD: dict[str, tuple[tuple, float]] = {}  # {real path: (folder's mark, when the last whole look began)}
+
+
+def rest_between_full_looks() -> None:
+    """For a process that stays on and asks again and again (dashboard, read workers, the background passes):
+    while the ticket folder stands still, its last look holds for up to REST_MOST seconds. Not on Windows."""
+    global _rest
+    _rest = REST_MOST if os.name != "nt" else 0.0
+
+
+def _folder_mark(d: Path) -> tuple | None:
+    try:
+        st = os.stat(d)
+    except OSError:
+        return None
+    return (st.st_ino, st.st_mtime_ns, st.st_ctime_ns)
 
 
 @contextlib.contextmanager
@@ -175,7 +202,7 @@ def done_at(t: dict):
 
 def _row(t: dict) -> dict:
     """The index row of one parsed ticket file."""
-    from orch import tickets, usage
+    from orch import standing, tickets, usage
 
     steps = [x for x in t.get("checklist") or [] if isinstance(x, dict)]
     stamps = [h["at"] for h in t.get("history") or [] if isinstance(h, dict) and isinstance(h.get("at"), str)]
@@ -214,6 +241,7 @@ def _row(t: dict) -> dict:
         "answered_at": max((q["at"] for q in decided if isinstance(q.get("at"), str)), default=None),
         "waiting_on": waiting if isinstance(waiting, dict) and waiting else None,
         "waits": t.get("waits") if isinstance(t.get("waits"), list) else None,
+        "stands": standing.facts(t) or None,  # ORCH-4985: built, trouble with its pull request, its wait
         "bring_back": back.get("state") == "waiting",
         "steps": {
             "done": sum(1 for x in steps if x.get("done")),
@@ -284,6 +312,23 @@ def _read_index(root: Path) -> dict:
     return data["files"]
 
 
+_swept: set[str] = set()
+
+
+def _sweep_left(p: Path) -> None:
+    """Delete temp files a killed writer left next to the index (once per process and folder)."""
+    if str(p) in _swept:
+        return
+    from orch import procs
+
+    _swept.add(str(p))
+    cutoff = time.time() - procs.STALE_TMP_SECONDS
+    for old in p.parent.glob(f"{p.name}.*.tmp"):
+        with contextlib.suppress(OSError):
+            if old.stat().st_mtime < cutoff:
+                old.unlink()
+
+
 def _write_index(root: Path, files: dict) -> None:
     from orch import statefile
     from orch.errors import Refused
@@ -294,6 +339,7 @@ def _write_index(root: Path, files: dict) -> None:
         statefile.make_folder(root, p.parent)  # never the workspace itself: it may have been moved away
         tmp.write_text(json.dumps({"version": VERSION, "files": files}, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, p)  # never procs.replace: a reader holding the index on Windows must not stall a list
+        _sweep_left(p)
     except (OSError, Refused):
         pass  # best effort (a busy or read-only file): the next call reads the changed files again
     finally:
@@ -319,6 +365,13 @@ def _fresh(root: Path) -> dict:
 def _look(root: Path) -> dict:
     d, key = root / ".orch" / "tickets", os.path.realpath(root)
     kept = _KEPT.get(key)
+    began = time.monotonic()
+    mark = _folder_mark(d) if _rest else None  # before the files: a later write moves it
+    if kept and mark:
+        stood = _STOOD.get(key)
+        if stood and stood[0] == mark and began - stood[1] < _rest:
+            return kept[0]
+    settled = bool(mark) and time.time_ns() - mark[1] > SETTLED_NS
     old, behind = kept if kept else (_read_index(root), frozenset())
     files: dict = {}
     read: list[str] = []
@@ -360,6 +413,11 @@ def _look(root: Path) -> dict:
         with contextlib.suppress(StopIteration, KeyError, RuntimeError):  # another thread may drop one too
             del _KEPT[next(iter(_KEPT))]
     _KEPT[key] = (files, behind)
+    # a file that could not be opened is asked again at the next look, so that look is a whole one
+    if settled and not any(f.get("row") is None and "broken" not in f for f in files.values()):
+        _STOOD[key] = (mark, began)
+    else:
+        _STOOD.pop(key, None)
     return files
 
 
@@ -428,6 +486,37 @@ def load_where(root: Path, keep, include_hidden: bool = False) -> list[dict]:
         except Exception:  # noqa: BLE001 - a ticket that cannot be read is left out (as list_all skips it)
             continue
     return out
+
+
+class Kept:
+    """For a loop that needs a few fields of the same tickets again and again (ORCH-5790: the pull requests
+    watcher parsed every open ticket with its history each minute, also when nothing changed).
+    `shape(ticket)` gives the fields; it is kept while the ticket's file stays as it was and asked again
+    when it changed. One thread only; the caller does not change what it gets."""
+
+    def __init__(self, shape):
+        self.shape, self.have = shape, {}
+
+    def read(self, root: Path, keep) -> list[dict]:
+        """The shaped tickets whose index row passes `keep(row)`, hidden ones left out, by creation time."""
+        from orch import tickets
+        from orch.errors import Refused
+
+        have, out = {}, []
+        for tid, f in _fresh(root).items():
+            row = f.get("row")
+            if not isinstance(row, dict) or row.get("hidden") or not keep(row):
+                continue
+            was = self.have.get(tid)
+            if was is None or was[0] != f["sig"]:
+                try:
+                    was = (f["sig"], self.shape(tickets.load(root, tid)))
+                except (Refused, OSError, ValueError):
+                    continue  # not readable now: left out, as in a list, and read again next time
+            have[tid] = was
+            out.append((str(row.get("created_at") or ""), tid, was[1]))
+        self.have = have
+        return [t for _, _, t in sorted(out, key=lambda x: x[:2])]
 
 
 def any_shows_sync(root: Path) -> bool:

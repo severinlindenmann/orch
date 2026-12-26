@@ -385,7 +385,12 @@ def _work(args, root: Path, cmd: str, by: str) -> bool:
     if cmd == "send":
         r = spaces_work.send(root, args.space, args.item, by, model=args.model, agent=args.agent)
         made = f"Made the to-do {args.item} into {r['key']}. " if r["made"] else ""
-        _out(args, {"ok": True, **r}, f"{made}Sent a helper off on {r['key']}. Its work shows on the ticket.")
+        kept = spaces_work.kept_words(args.item, r["kept"])
+        _out(
+            args,
+            {"ok": True, **r},
+            f"{made}Sent a helper off on {r['key']}. Its work shows on the ticket.{kept}",
+        )
         return True
     if cmd == "run":
         return _run_now(args, root, by)

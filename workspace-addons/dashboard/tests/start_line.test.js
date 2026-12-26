@@ -29,7 +29,7 @@ test('busy computer: one short line, no list of the waiting tickets (ORCH-1100)'
 test('the helper limit: a short line and one click to allow more', () => {
   const v = banner({waiting:['t_aaaaaa', 't_bbbbbb'], why:'10 helpers are working at once, the most you allowed', limit:10});
   assert.equal(text(v), 'Helper limit reached. Allow more helpers');
-  assert.deepEqual(all(v, n => n.tag === 'a').map(n => n.attrs.href), ['#settings/limits']);  // Helpers at once sits on Limits
+  assert.deepEqual(all(v, n => n.tag === 'a').map(n => n.attrs.href), ['#settings/limits']);  // Never more than sits on Limits
   assert.doesNotMatch(text(v), /ORCH-2/);
 });
 

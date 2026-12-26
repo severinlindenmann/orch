@@ -75,6 +75,9 @@ pub struct Inner {
     pub app_names: Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// workspaces with an app deploy queued or running: one at a time each (a second one answers 429)
     pub deploys: Mutex<std::collections::HashSet<String>>,
+    /// apps somebody stopped since their last deploy began or their last restart: a deploy that was under way
+    /// does not start them again (ORCH-5027). Read and written under `app_lock`
+    pub stopped: Mutex<std::collections::HashSet<String>>,
     /// upload bodies held in memory now, over all workspaces (`cfg.uploads_at_once` turns; ORCH-4008)
     pub uploads: Arc<tokio::sync::Semaphore>,
     /// per workspace: uploads being read now (at most `cfg.uploads_per_workspace`)
@@ -161,6 +164,7 @@ pub fn new_state(cfg: Config) -> std::io::Result<State> {
         runner: runner::Runner::default(),
         app_lock: tokio::sync::Mutex::new(()),
         app_names: Mutex::new(Default::default()),
+        stopped: Mutex::new(Default::default()),
         deploys: Mutex::new(Default::default()),
         uploads: Arc::new(tokio::sync::Semaphore::new(turns)),
         uploading: Mutex::new(Default::default()),
@@ -276,14 +280,14 @@ async fn app_host_route(
     }
     // a name below the frame address (also a workspace's own domain set before the frame address) answers nothing
     if st.cfg.is_near_frame_host(host) {
-        return apps::not_here();
+        return apps::not_here(&st);
     }
     if let Some(ah) = st.cfg.app_host(host).cloned() {
         return apps::serve_host(st, ah, Listener::Public, req).await;
     }
     match domains::route(&st, host) {
         domains::Route::App(ah) => apps::serve_host(st, ah, Listener::Public, req).await,
-        domains::Route::Closed => apps::not_here(),
+        domains::Route::Closed => apps::not_here(&st),
         domains::Route::Publish => next.run(req).await,
     }
 }
