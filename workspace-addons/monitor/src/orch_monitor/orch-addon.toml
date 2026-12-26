@@ -11,6 +11,8 @@ run = "orch_monitor"
 skill = "skills/orch-monitor"
 agents_block = "skills/orch-monitor/AGENTS-block.md"
 gitignore = [".orch/addons/monitor/"]
+# only these are open to a helper of another workspace (contracts/addon-manifest.md)
+read_commands = ["status", "now", "history", "spikes", "log", "needs", "rules", "rule show", "view"]
 background = true                           # the check loop and its JSON API: orch monitor start|stop|status
 before_start = true                         # new helpers wait while a built-in hold rule fires
 needs = true                                # holds, alerts and suggestions on Home and the phone

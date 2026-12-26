@@ -96,6 +96,24 @@ def _read_sites(f: Path) -> list[str]:
     return list(out)
 
 
+_FILE_BUSY = os.name == "nt"
+FILE_BUSY_SECONDS = 5.0
+
+
+def _replace(src, dst) -> None:
+    """os.replace; Windows refuses it while a reader holds the target open (the filter reads the site list on
+    every connection, every status call reads state.json): try again briefly. Like orch.procs.replace, kept
+    here because the broker also runs in a Python without the core."""
+    end = time.monotonic() + FILE_BUSY_SECONDS
+    while True:
+        try:
+            return os.replace(src, dst)
+        except PermissionError:
+            if not _FILE_BUSY or time.monotonic() > end:
+                raise
+            time.sleep(0.005)
+
+
 def _replace_text(f: Path, text: str) -> None:
     """Write a whole file in one step through a temp file of its own: two writers at once never share one temp
     file (ORCH-3854: a fixed `.tmp` let one writer move the other's half-written file into place)."""
@@ -103,7 +121,7 @@ def _replace_text(f: Path, text: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as out:
             out.write(text)
-        os.replace(tmp, f)
+        _replace(tmp, f)
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
@@ -268,7 +286,14 @@ def clean_leftovers(run: Path) -> None:
 
 
 def forget_run(run: Path) -> None:
-    for name in ("profile.path", "channel.json"):
+    """Drop what points at an ended broker. profile.path stays while its temp folder is still there (Windows: the
+    browser was still running and held it), so the next start deletes it (clean_leftovers)."""
+    f = run / "profile.path"
+    try:
+        left = Path(f.read_text(encoding="utf-8").strip()).is_dir()
+    except OSError:
+        left = False
+    for name in ("channel.json",) if left else ("profile.path", "channel.json"):
         (run / name).unlink(missing_ok=True)
     s = socket_path(run)
     try:

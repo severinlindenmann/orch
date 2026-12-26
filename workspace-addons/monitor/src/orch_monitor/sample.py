@@ -137,6 +137,11 @@ def _bounded(name: str, fn, timeout: float):
     return box["r"]
 
 
+# df ends with 1 when one mount can not be read (a network disk that went away, a folder it may not look into)
+# and still lists every other disk: its lines count either way
+_LISTS_ON_ERROR = ("df",)
+
+
 def _out(argv: list[str], timeout: float = 10) -> str:
     """stdout of a fixed system tool, '' when it is missing, fails or takes too long. C locale: stable numbers.
     Inside a look's time budget (`take`) the timeout is what is left of it, and a tool that does not answer in time
@@ -178,7 +183,7 @@ def _out(argv: list[str], timeout: float = 10) -> str:
         return ""
     except (OSError, subprocess.SubprocessError):
         return ""
-    return r.stdout if r.returncode == 0 else ""
+    return r.stdout if r.returncode == 0 or name in _LISTS_ON_ERROR else ""
 
 
 def _read(path: str) -> str:

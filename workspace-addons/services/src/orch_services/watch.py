@@ -764,11 +764,12 @@ def _act_on_answer(root: Path, drv, rec: dict, spec, w: dict, base: dict | None 
         w.update(failing=False, events=[], healthy_since=None, question=None)
         _save_watch(root, rec["id"], w, base)
         return f"Stopped {rec['name']} (answer on {q['ticket']})."
+    said = "Look into it" if word == "look into it" else f'"{" ".join(str(answer).split())[:200]}"'
     orch(
         root,
         "log",
         q["ticket"],
-        f"{shown_name(root, rec)}: the answer was Look into it, so orch left it as it is.",
+        f"{shown_name(root, rec)}: the answer was {said}, so orch left it as it is.",
         write=True,
     )
     return f"Left {rec['name']} as it is for you to look into (answer on {q['ticket']})."

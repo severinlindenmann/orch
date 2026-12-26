@@ -280,3 +280,42 @@ def test_leftover_temp_profile_is_deleted_but_nothing_outside_the_temp_folder(tm
         shutil.rmtree(elsewhere, ignore_errors=True)
     paths.clean_leftovers(run)  # nothing left behind: nothing to do
     paths.forget_run(run)  # and forgetting twice is fine
+
+
+def test_a_state_or_site_list_save_waits_out_a_reader_on_windows(tmp_path, monkeypatch):
+    """Windows refuses to replace a file while another process has it open (the filter reads the site list on
+    every connection, every status call reads state.json): the save tries again instead of failing."""
+    monkeypatch.setattr(paths, "_FILE_BUSY", True)
+    real, calls = os.replace, []
+
+    def busy(src, dst, **kw):
+        calls.append(dst)
+        if len(calls) < 3:
+            raise PermissionError(13, "The process cannot access the file", str(dst))
+        return real(src, dst, **kw)
+
+    monkeypatch.setattr(os, "replace", busy)
+    paths.write_state(tmp_path, {"state": "ready"})
+    assert len(calls) == 3 and paths.read_state(tmp_path) == {"state": "ready"}
+    assert [p.name for p in tmp_path.iterdir()] == ["state.json"]
+
+
+def test_a_temp_profile_that_could_not_be_deleted_is_remembered_for_the_next_start(tmp_path):
+    """Windows: the browser still runs when the broker leaves, so its profile folder cannot be deleted yet.
+    The pointer to it stays, and the next start deletes the folder; a deleted one is forgotten as before."""
+    run = paths.run_dir(tmp_path, "t_abc123")
+    held = tempfile.mkdtemp(prefix="orch-browse-")
+    try:
+        (run / "profile.path").write_text(held, encoding="utf-8")
+        (run / "channel.json").write_text("{}", encoding="utf-8")
+        paths.forget_run(run)  # shutil.rmtree(profile, ignore_errors=True) did not get it away
+        assert (run / "profile.path").exists() and not (run / "channel.json").exists()
+        paths.clean_leftovers(run)  # the next start
+        assert not os.path.exists(held) and not (run / "profile.path").exists()
+    finally:
+        shutil.rmtree(held, ignore_errors=True)
+    gone = tempfile.mkdtemp(prefix="orch-browse-")
+    os.rmdir(gone)
+    (run / "profile.path").write_text(gone, encoding="utf-8")
+    paths.forget_run(run)
+    assert not (run / "profile.path").exists()
