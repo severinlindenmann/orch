@@ -291,7 +291,8 @@ def tend(root: Path, gh, take=None, wake_fn=None, clock=time.time, log=print, ro
         return out
     from orch import ghlimit, stuck, ticketindex
 
-    from .runner import pr_key
+    from . import stuckwake
+    from .runner import _note_wake, pr_key
 
     take = take or ghlimit.take
     wake_fn = _guarded(wake_fn or wake)
@@ -405,6 +406,9 @@ def tend(root: Path, gh, take=None, wake_fn=None, clock=time.time, log=print, ro
                 out["skipped"].append((url, f"{WAKES_PER_PASS} helpers woken this pass already; next pass"))
                 continue
             mem["woke"] = True
+            if stuckwake.woken(root, url, head, "checks failed"):
+                continue  # ORCH-6171: told already, when the ticket waited on it
+            _note_wake(root, url, head, "failed-checks")
             names = ", ".join(r["name"] for r in failed[:5]) + (" ..." if len(failed) > 5 else "")
             if quiet:
                 line = f"Checks of {url} failed at {head[:7]} ({names}) only in tests set aside: helper not woken."

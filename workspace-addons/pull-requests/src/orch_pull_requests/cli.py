@@ -177,8 +177,10 @@ def blocking(root: Path, rows: list[dict] | None = None) -> list[dict]:
 
 
 def needs_rows(root: Path) -> list[dict]:
-    """`orch pull-requests needs --json`: one row per check that blocks the queue (contracts/needs.schema.json)."""
+    """`orch pull-requests needs --json` (contracts/needs.schema.json): one row per check that blocks the queue,
+    and one for all the stuck pull request waits a person has to look at."""
     from .runner import block_text
+    from .stuckwake import card_rows
 
     out = []
     for b in blocking(root):
@@ -195,7 +197,7 @@ def needs_rows(root: Path) -> list[dict]:
             "since": since if re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", since) else store.now(),
             "cli": "orch pull-requests queue add <url of the fix> --first",
         })  # fmt: skip
-    return out
+    return out + card_rows(root)
 
 
 # -- commands ----------------------------------------------------------------------------------------------
@@ -322,17 +324,28 @@ def _checks_tend(root: Path) -> dict:
 
 
 def _watch_round(root: Path) -> None:
-    """One minute of the watcher: Merge when green, then (when turned on) the failed checks. A failure of one
-    part never skips the other."""
-    from . import checks
+    """One minute of the watcher: Merge when green, then (when turned on) the failed checks, then the stuck
+    waits (ORCH-6171). A failure of one part never skips another."""
+    from . import checks, stuckwake
 
     err = None
     try:
         _tend(root)
-    except Exception as e:  # noqa: BLE001 - raised again after the second part ran
+    except Exception as e:  # noqa: BLE001 - raised again after the other parts ran
         err = e
     if checks.is_on(root):
-        _checks_tend(root)
+        try:
+            _checks_tend(root)
+        except Exception as e:  # noqa: BLE001
+            err = err or e
+    try:  # last: the two above tell a helper first, and their wake counts (stuckwake.note)
+        got = stuckwake.run(root)
+        if got["woke"]:
+            print(
+                f"Pull requests that cannot merge: woke the helper of {', '.join(got['woke'])}.", flush=True
+            )
+    except Exception as e:  # noqa: BLE001
+        err = err or e
     if err is not None:
         raise err
 
@@ -433,7 +446,9 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--json", action="store_true")
     ls = q.add_parser("list", help="what waits and what happened lately")
     ls.add_argument("--json", action="store_true")
-    ne = sub.add_parser("needs", help="what needs a person: a check that blocks the merge queue")
+    ne = sub.add_parser(
+        "needs", help="what needs a person: a blocked merge queue, pull requests that wait for you"
+    )
     ne.add_argument("--json", action="store_true")
     q.add_parser("snapshot", help="read the queue and its base branches without contacting GitHub")
     au = q.add_parser(
@@ -497,7 +512,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "needs":
             got = needs_rows(root)
             print(json.dumps(got) if args.json else "\n".join(f"{r['title']}: {r['text']}" for r in got)
-                  or "Nothing in the merge queue needs you.")  # fmt: skip
+                  or "No pull request needs you.")  # fmt: skip
             return 0
         if args.cmd != "queue":
             return _switch_cmd(args, root)

@@ -98,6 +98,16 @@ your change: orch opens one issue and tells each helper so. Got that message: do
 it and do not rerun it; go on with your ticket. A person decides on the "Broken test" ticket whether the test is
 set aside (it still runs and shows, but no longer counts) until its issue is closed.
 
+**Waiting on a pull request that cannot merge**
+
+While the add-on runs: a ticket waiting on a pull request (`orch wait --on pr:`) that has had a conflict or failed
+checks for 30 minutes, outside the merge queue, gets its helper started once per commit and state (at most 3 such
+helpers at once). Holding it on purpose? Also wait on what holds it (a time or another ticket): then nobody is
+started.
+
+Every other stuck wait (a draft, never queued, taken out by hand, or still stuck after that start) wakes nobody: the
+person sees them all on one row of Home's Needs you.
+
 **7. How a night went**
 
     orch pull-requests queue audit [--hours 14]
