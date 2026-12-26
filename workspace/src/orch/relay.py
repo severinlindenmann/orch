@@ -1945,8 +1945,10 @@ def send_text(
     via: str | None = None,
     mid: str | None = None,
     wire: str | None = None,
+    by: str | None = None,
 ) -> dict:
     """wire: the words that leave this computer when not `text` (chat_wire); the History keeps `text`.
+    by: the caller's --by, for who wrote a text to another workspace (the dashboard names its person so).
     view: add the ticket snapshot for the phone (body.ticket_view); default for result, failure,
     stopped and question updates to a phone. A snapshot the relay refuses never blocks the text:
     it goes again without one. general (or a General ticket): the text goes to the General conversation
@@ -1987,7 +1989,9 @@ def send_text(
     if to.startswith("ws_") and not general and not update:
         # ORCH-2458: a text to another workspace says who wrote it (body.via, relay-api.md "Who wrote a
         # text"): the receiver's Chat shows a person's long text as written and folds only a helper's
-        helper = tickets.current_actor().startswith("agent:")
+        # ORCH-5614: the acting by, so a person's text from the dashboard (no terminal, --by human:<name>)
+        # is the person's; a detected helper stays a helper whatever --by it passes
+        helper = tickets.acting_actor(by).startswith("agent:")
         body["via"] = via or ("helper" if helper else tickets.PERSON_VIA)
     if speak:
         body["speak"] = speak

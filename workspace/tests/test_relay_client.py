@@ -3823,6 +3823,38 @@ def test_a_text_from_another_workspace_says_who_wrote_it(proj, run, rel):
     assert "written by: a person" in run("relay", "send", PEER, "plain", "--dry-run")[1]
 
 
+def test_a_text_typed_in_the_dashboard_says_a_person_wrote_it(proj, run, rel, monkeypatch):
+    """ORCH-5614: the dashboard runs orch with no terminal and --by human:<name>. Its text to another
+    workspace is the person's (via dashboard), from the Relay tab (orch relay send) and from Chat (orch chat
+    send); a helper stays a helper, also when it passes --by human:<name>."""
+    from orch import tickets
+
+    rel.snapshot["workspaces"]["workspaces"] = [
+        {"id": PEER, "name": "Reports", "can_send": {"text": True, "files": True}}
+    ]
+    connect(run, rel)
+    monkeypatch.setattr(tickets, "attended", lambda: False)  # as the dashboard runs it: stdin is no terminal
+    monkeypatch.setattr(tickets, "agent_tool", lambda: None)
+    assert run("relay", "send", PEER, "typed in the Relay tab", "--by", "human:lume")[0] == 0
+    assert rel.sent[-1]["body"] == {"text": "typed in the Relay tab", "via": "dashboard"}
+    out = run("relay", "send", PEER, "typed in the Relay tab", "--by", "human:lume", "--dry-run")[1]
+    assert "written by: a person" in out
+    assert run("chat", "send", PEER, "typed in Chat", "--by", "human:lume")[0] == 0
+    assert rel.sent[-1]["body"] == {"text": "typed in Chat", "via": "dashboard"}
+    # nobody named and no terminal: a helper, as before
+    assert run("relay", "send", PEER, "no name")[0] == 0
+    assert rel.sent[-1]["body"] == {"text": "no name", "via": "helper"}
+    # a helper (an agent tool in the environment) that names a person is still a helper
+    monkeypatch.setattr(tickets, "agent_tool", lambda: "claude")
+    assert run("relay", "send", PEER, "from a helper", "--by", "human:lume")[0] == 0
+    assert rel.sent[-1]["body"] == {"text": "from a helper", "via": "helper"}
+    out = run("relay", "send", PEER, "from a helper", "--by", "human:lume", "--dry-run")[1]
+    assert "written by: a helper" in out
+    sent = len(rel.sent)
+    assert run("chat", "send", PEER, "a helper in Chat", "--by", "human:lume")[0] != 0  # Chat is a person's
+    assert len(rel.sent) == sent
+
+
 @pytest.mark.parametrize("state, expected", [("changed", True), ("accepted", False), ("withdrawn", False)])
 def test_needs_repaired_device_on_home(proj, monkeypatch, state, expected):
     """A changed device key needs the owner's attention; accepting it clears the notice."""
