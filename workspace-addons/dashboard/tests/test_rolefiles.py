@@ -96,7 +96,6 @@ def test_first_open_is_kept_and_only_for_real_ticket_files(tmp_path):
 def test_note_open_leaves_no_temp_file_when_the_replace_fails(tmp_path, monkeypatch):
     """ORCH-5596: Windows refuses the replace while another program holds file-opens.json."""
     import pytest
-    from orch import procs
 
     folder = tmp_path / ".orch" / "tickets" / "t_abcdef" / "files"
     folder.mkdir(parents=True)
@@ -105,7 +104,7 @@ def test_note_open_leaves_no_temp_file_when_the_replace_fails(tmp_path, monkeypa
     def busy(*a, **k):
         raise PermissionError(5, "Access is denied")
 
-    monkeypatch.setattr(procs, "replace", busy)
+    monkeypatch.setattr(rolefiles.procs, "replace", busy)
     with pytest.raises(PermissionError):
         rolefiles.note_open(tmp_path, "t_abcdef", "files", "log.txt")
     assert [p.name for p in (tmp_path / ".orch" / "addons" / "dashboard").iterdir()] == []

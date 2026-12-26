@@ -16,7 +16,7 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import runfiles
+from orch import procs, runfiles
 
 from .data import run_orch
 
@@ -145,7 +145,7 @@ def note_open(root: Path, tid: str, kind: str, name: str) -> bool:
         try:
             with os.fdopen(fd, "w") as f:
                 json.dump(data, f)
-            runfiles._replace(tmp, p)  # Windows: waits out a reader holding the file
+            procs.replace(tmp, p)  # Windows: waits out a reader holding the file
         finally:  # a replace that still fails must not leave the temp file behind (ORCH-5596)
             runfiles.remove(Path(tmp))
     return True
