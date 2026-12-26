@@ -197,6 +197,9 @@ def command(program: str, display: str, xauth: Path, control: bool = False) -> l
         "-noclipboard",
         "-noprimary",
         "-noxdamage",
+        # it is ended by a kill and would leave its shared memory behind: 42 pieces a view, and after some 100 views
+        # (4096 pieces) no view opened until the computer started again (measured, x11vnc 0.9.17)
+        "-noshm",
         "-quiet",
     ]
 

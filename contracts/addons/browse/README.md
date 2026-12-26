@@ -227,7 +227,8 @@ One headed Chromium per workspace that keeps its logins; helpers attach to it at
 - **The live view of its screen** (`screen.py`, ORCH-4536): `b.sock` (0600 in the 0700 folder, the caller's user is checked).
   The caller sends one line, `{"mode": "watch"}` or `{"mode": "control", "page", "ticket", "who", "move"}`, hears `{"ok": true}` or
   `{"ok": false, "why"}` and then speaks VNC (RFB 3.8, no password). One x11vnc per viewer on stdin/stdout: it never listens
-  (`-unixsock` with `-rfbport 0` still opened a port on every IPv6 address). A watcher's keys, mouse and clipboard are dropped
+  (`-unixsock` with `-rfbport 0` still opened a port on every IPv6 address), and it uses no shared memory (`-noshm`: its end is a kill, which
+  left 42 pieces a view behind until the computer had none for another view). A watcher's keys, mouse and clipboard are dropped
   twice, by `-viewonly` and by orch, which passes on whole messages that ask for pictures only; a controller's keys and mouse
   pass, its clipboard does not. At most 4 watchers; one that does not read for 20 s is ended; watching is not use. Needs
   x11vnc from the system's packages (`view` in `state.json` says whether there is a view).

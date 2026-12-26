@@ -230,6 +230,14 @@ def control(root, page="p1", ticket=A, move=False) -> Viewer:
     return Viewer(screen.connect(root, {"page": page, "ticket": ticket, "who": "Anna", "move": move}))
 
 
+def go_to(you: Viewer, address: str) -> None:
+    """Into the address bar. It takes the keyboard a moment after Ctrl+L: the first letter was lost now and then."""
+    you.key(0xFFE3, ord("l"))
+    time.sleep(0.3)
+    you.type(address)
+    you.key(ENTER)
+
+
 def _listen(p) -> None:
     """Playwright hears of a closed connection only while it is asked something."""
     p.request.new_context().dispose()
@@ -264,8 +272,8 @@ def test_a_person_types_while_the_helper_waits_and_gives_back(up, site, monkeypa
         )
         title = page.title()
         until(lambda: paths.read_state(up.folder).get("tickets") == [A])
-        page.evaluate("onclick = () => setTimeout(() => open('/planted', 'w', 'width=600,height=500'), 2500)")
-        page.mouse.click(5, 300)  # a page may open a window a few seconds after a click
+        page.evaluate("onclick = () => setTimeout(() => open('/planted', 'w', 'width=600,height=500'), 3500)")
+        page.mouse.click(5, 300)  # a page may open a window up to 5 s after a click; typing takes 2 s
 
         you = control(up.ws)
         st = screen.ask(up.ws, "state", "p1")
@@ -282,15 +290,11 @@ def test_a_person_types_while_the_helper_waits_and_gives_back(up, site, monkeypa
         waits = threading.Thread(target=come_back)
         waits.start()
         # the person's keys arrive, in a window of their own: the page the helper prepared hears none of them
-        you.key(0xFFE3, ord("l"))
-        you.type(site + "/typed-by-anna")
-        you.key(ENTER)
+        go_to(you, site + "/typed-by-anna")
         until(lambda: "/planted" in asked)  # the page did try, over the person's window
         time.sleep(1)
         assert not came
-        you.key(0xFFE3, ord("l"))  # the person's window is in front again and has the keys
-        you.type(site + "/still-anna")
-        you.key(ENTER)
+        go_to(you, site + "/still-anna")  # the person's window is in front again and has the keys
         until(lambda: "/still-anna" in asked)
         with pytest.raises(shared.Refused):  # a page that is not in control gives nothing back
             screen.ask(up.ws, "give", "p2", st["epoch"])

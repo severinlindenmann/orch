@@ -92,6 +92,7 @@ def test_the_screen_program_listens_nowhere_and_takes_no_input():
     # -unixsock and -rfbport 0 still opened a port on every IPv6 address (measured, x11vnc 0.9.17): stdin/stdout only
     assert "-inetd" in args and not {"-rfbport", "-unixsock", "-forever", "-loop"} & set(args)
     assert {"-viewonly", "-norc", "-nocmds", "-noremote", "-nosel", "-noclipboard"} <= set(args)
+    assert "-noshm" in args  # its end is a kill: shared memory would stay behind, and it runs out
     assert args[args.index("-auth") + 1] == "/x/Xauthority"
 
 
@@ -330,6 +331,9 @@ def test_watching_the_real_screen(up, site):  # noqa: F811
         pids = {f"pid={x}," for x in realbrowser._procs_with(str(up.folder / "Xauthority"))}
         tcp = subprocess.run(["ss", "-ltnp"], capture_output=True, text=True, check=True).stdout
         assert len(pids) == 2 and not [x for x in tcp.splitlines() if any(q in x for q in pids)]
+        # nor does it hold shared memory, which its end (a kill) would leave behind (the 5th word: who made it)
+        made = {ln.split()[4] for ln in Path("/proc/sysvipc/shm").read_text().splitlines()[1:]}
+        assert not [x for x in made if f"pid={x}," in pids]
         assert shared.stop(up.ws)
         with pytest.raises((AssertionError, IndexError, OSError, struct.error)):
             for _ in range(20):

@@ -111,6 +111,12 @@ module.exports = {
       await view.getByRole('button', { name: 'Hide' }).click();
       await page.getByRole('button', { name: 'Watch the browser' }).click();
       await phase('live', 'helper');
+
+      await open('#browser');   // the Browser page has the same view
+      await page.getByRole('heading', { name: 'The shared browser' }).waitFor();
+      await phase('live', 'helper');
+      await page.waitForTimeout(1500);
+      if (shot) await shot('page');
     } finally {
       try { shared('stop'); } catch { /* the run was stopped: its server and Python are gone, and the first error counts */ }
       site.close();
