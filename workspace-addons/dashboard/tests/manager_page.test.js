@@ -169,6 +169,10 @@ test('a sentence becomes a form, and only Add task adds it', async () => {
   assert.ok(key(x.managerPage(), 'mgr-say'));
   x.mgUi.form = {...form};
   const p = x.managerPage();
+  assert.match(key(p, 'mgr-add-yes').attrs.className, /primary/);
+  const asks = page(view({needs:[NEED]}));
+  asks.mgUi.form = {...form};
+  assert.doesNotMatch(key(asks.managerPage(), 'mgr-add-yes').attrs.className, /primary/, 'one filled button on the page');
   assert.equal(key(p, 'mgr-form-when').value, 'week:4:08:00');
   assert.equal(key(p, 'mgr-form-may').value, 'tell');
   assert.deepEqual(x.sent, []);

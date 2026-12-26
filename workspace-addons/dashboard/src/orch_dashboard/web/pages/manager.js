@@ -119,6 +119,7 @@ function mgAdd(d) {
     input.value = mgUi.say;
     return h('div', {className:'mgr-add', 'data-key':'mgr-add'}, input, h('button', {type:'button', className:'btn outline', 'data-mgr':'read', 'data-key':'mgr-read', disabled:busy}, 'Add a task'));
   }
+  const other = mgArr(d.needs).length || d.state === 'stopped' || d.state === 'paused';  // the page has its one filled button already
   const what = h('input', {className:'input', maxlength:'200', 'data-mgr-form':'what', 'data-key':'mgr-form-what'});
   what.value = f.what;
   return h('div', {className:'mgr-need', 'data-key':'mgr-form'}, h('strong', {}, 'Check the new task'), field('What', what),
@@ -127,7 +128,7 @@ function mgAdd(d) {
       field('What it may do', mgSelect({'data-mgr-form':'may', 'data-key':'mgr-form-may'}, mgLevels(d, ['tell', 'ask', 'alone']), f.may)),
       field('Model', mgSelect({'data-mgr-form':'model', 'data-key':'mgr-form-model'}, Object.entries(d.models || {}), f.model))),
     d.cost.state === 'off' ? h('p', {className:'meta'}, 'It needs a limit a day before it can run. Set one under Cost.') : null,
-    h('div', {className:'mgr-acts'}, h('button', {type:'button', className:'btn primary sm', 'data-mgr':'add', 'data-key':'mgr-add-yes', disabled:busy}, 'Add task'),
+    h('div', {className:'mgr-acts'}, h('button', {type:'button', className:'btn sm ' + (other ? 'outline' : 'primary'), 'data-mgr':'add', 'data-key':'mgr-add-yes', disabled:busy}, 'Add task'),
       h('button', {type:'button', className:'btn ghost sm', 'data-mgr':'cancel', 'data-key':'mgr-add-no'}, 'Cancel')));
 }
 const mgSet = d => mgArr(d.proposal?.sets).find(s => s.id === (mgUi.pick.kind || d.proposal.kind));
