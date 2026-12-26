@@ -112,6 +112,24 @@ test('the add-on\u2019s Settings page holds the Backup choice: the line, the thr
   assert.equal(byKey(c.addonDetailPage({name:'sync', active:false, label:'Backup'}), 'settings-sync'), undefined);
 });
 
+test('ORCH-5699: Backup turned on with no place picked never says that Backup is on or that a copy is kept', () => {
+  const {c, ui} = context({settings:{...ON}});
+  const sync = {name:'sync', active:true, label:'Backup', description:'Keeps a copy.'};
+  vm.runInContext("addons = () => [{name:'sync', active:true, dashboard:{label:'Backup'}}];", c);
+  const row = () => text(byKey(c.addonDetailPage(sync), 'addon-detail-switch'));
+  ui.card = {...BASE, mode:'off', shown:'off'};
+  assert.match(row(), /^Backup add-on Choose below where to keep a copy\./);
+  assert.doesNotMatch(text(c.addonDetailPage(sync)), /Backup is on|Keeps a copy/);
+  assert.equal(text(byKey(c.addonDetailPage(sync), 'sync-line')), 'Backup is off: no copy is kept.');
+  ui.card = null;   // not read yet: no claim either way
+  assert.doesNotMatch(row(), /Backup is on|Backup is off|copy/);
+  ui.card = {...BASE};
+  assert.match(row(), /^Backup is on Keeps a copy\./);
+  ui.card = {...BASE, mode:'off', shown:'off', copy:{on:true}};   // the encrypted copy runs on its own
+  assert.match(row(), /^Backup is on Keeps a copy\./);
+  assert.match(text(byKey(c.addonDetailPage({...sync, active:false}), 'addon-detail-switch')), /^Backup is off/);
+});
+
 test('turned on just now: "On this computer only" is offered in the review line, nothing saved without Save', async () => {
   const {c, calls, ui} = context({answers:{status:{...BASE, mode:'off', remote:null, shown:'off'}}});
   c.syncCard({addons:[{name:'sync', active:false}]});

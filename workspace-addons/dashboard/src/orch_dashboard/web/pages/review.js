@@ -44,6 +44,12 @@ const reviewWaitsKnown = cards => cards.some(c => c?.waits && REVIEW_WAITS[c.wai
 function reviewExtraWaits() {
   return reviewExtraRows().map(r => ({waits:{group:r.what === 'result' ? 'result' : 'work', holds:r.what === 'result' ? '' : 'work stopped'}, ticket_key:r.t?.key || ''}));
 }
+// Every card and row that still waits: one answered a moment ago (its Undo still runs) left the badge and the list, so the
+// sentence and the three tiles leave it out too (ORCH-5716).
+function reviewStillWaiting() {
+  const gone = new Set(array(reviewDeck?.items).filter(it => reviewDeck.answers?.[it.id]).flatMap(it => [it, ...array(it.joint), ...array(it.rows)]).map(x => x?.id));
+  return [...reviewCards().filter(c => !gone.has(c.id)), ...reviewExtraWaits()];
+}
 // {work, result, can_wait}: how many cards of each
 function reviewWaitsCount(cards) {
   const n = {work:0, result:0, can_wait:0};
@@ -254,13 +260,14 @@ function reviewSubtitle() {
   // A card put off on Home ("Later today") is not in the one number, but it is still a card here: the page names
   // that part instead of saying "Nothing waits" above cards (ORCH-420), and never another number than the badge
   if (!n) return 'Nothing new needs you. ' + shown + (shown === 1 ? ' card you put off is still here.' : ' cards you put off are still here.');
-  // ORCH-5059: "7 answers get work moving again. The other 13 can wait.": counted from what really waits, and the two
-  // numbers add up to the badge's number. Without that fact on any card the sentence of ORCH-2316 stays.
+  // ORCH-5059: "7 answers get work moving again. 2 results to look at. The other 13 can wait.": counted from what really
+  // waits, the numbers of the three tiles (ORCH-5716: a result was called something that can wait). Without that
+  // fact on any card the sentence of ORCH-2316 stays.
   const cards = reviewCards();
   if (reviewWaitsKnown(cards)) {
-    const work = Math.min(n, reviewWaitsCount([...cards, ...reviewExtraWaits()]).work), rest = n - work;
+    const {work, result, can_wait:rest} = reviewWaitsCount(reviewStillWaiting());
     if (!work) return n + (n === 1 ? ' thing needs you.' : ' things need you.') + ' Nothing holds up work.';
-    return work + (work === 1 ? ' answer gets' : ' answers get') + ' work moving again.' + (rest === 1 ? ' One other can wait.' : rest ? ' The other ' + rest + ' can wait.' : '');
+    return work + (work === 1 ? ' answer gets' : ' answers get') + ' work moving again.' + (result ? ' ' + result + (result === 1 ? ' result' : ' results') + ' to look at.' : '') + (rest === 1 ? ' One other can wait.' : rest ? ' The other ' + rest + ' can wait.' : '');
   }
   // ORCH-2316 (R2 A, draft r2-a): "10 things need you. 2 hold up work now." (the second sentence only when any does)
   const laneOf = window.UI?.review?.laneOf || (c => c?.card_kind?.lane), held = reviewCards().filter(c => laneOf(c) === 'holds_up' && !c.new_request).length;  // E2E r12 #21: a new request holds up nothing yet
@@ -786,7 +793,7 @@ function reviewListSections(m) {
 function reviewWaitsTiles() {
   const cards = reviewCards();
   if (cards.length < 2 || !reviewWaitsKnown(cards)) return null;
-  const all = [...cards, ...reviewExtraWaits()], n = reviewWaitsCount(all);
+  const all = reviewStillWaiting(), n = reviewWaitsCount(all);
   const line = g => window.UI?.review?.waitsLine?.(g, all.filter(c => reviewWaitsOf(c).group === g).map(c => ({holds:reviewWaitsOf(c).holds, key:clean(c.ticket_key || '')}))) || '';
   const tile = (g, label) => h('div', {className:'stat-tile', 'data-review-tile':g}, h('span', {className:'stat-label'}, label), h('span', {className:'stat-value'}, String(n[g])), h('span', {className:'stat-delta'}, line(g)));
   return h('div', {className:'stat-row', 'data-key':'review-waits', role:'group', 'aria-label':'What waits'},

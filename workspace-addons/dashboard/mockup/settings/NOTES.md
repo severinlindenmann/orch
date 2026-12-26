@@ -428,6 +428,8 @@ a connection address to show.
   "Shared pages: show workspace name and icon").
 - addon-detail-backup.html (new, Backup settings): the on/off list, the line "Backed up to …", then the card "Where to
   keep a copy" with the address, Check connection and Sync now. This is the only place the choice is edited.
+  With no place picked its first row reads "Backup add-on · Choose below where to keep a copy.", never "Backup is on"
+  (ORCH-5699).
 - The add-on with the phone tab (Relay) has one Settings page, that tab: its on/off and Remove rows sit at the end of
   the tab and every link to its settings leads there.
 
