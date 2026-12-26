@@ -299,9 +299,9 @@ def facts(root: Path) -> list[str]:
 
 def brief(what: str) -> str:
     return (
-        f"The owner of this workspace wrote this task for you: “{what}”. Do what it says with the facts below. "
-        "To tell the owner something, use action tell with say = the message, "
-        "one short line per thing."
+        f"The owner of this workspace wrote this task for you: “{what}”. "
+        "Do what it says with the facts below. To tell the owner something, use action tell with "
+        "say = the message, one short line per thing."
     )
 
 

@@ -1,4 +1,4 @@
-"""ORCH-4700: a sentence becomes a task the owner confirms; a new workspace gets a proposal it can change; after
+"""ORCH-4700: a sentence becomes a task the owner confirms; a new workspace gets a proposal it can change;
 enough yes answers the Manager offers to do one action alone; one no or Undo starts the count again."""
 
 from datetime import datetime
