@@ -321,10 +321,10 @@ def _run(argv: list[str]) -> str:
     return res.stdout[:ANSWER_MAX]
 
 
-def ask(root: Path, text: str) -> tuple[str, float | None]:
-    """(answer, dollars or None) from the workspace's agent on its small model, no tools."""
+def ask(root: Path, text: str, model: str | None = None) -> tuple[str, float | None]:
+    """(answer, dollars or None) from the workspace's agent on its small model (or `model`), no tools."""
     name = adapters.chosen(root)
-    got = adapters.answer_argv(name, text, root)
+    got = adapters.answer_argv(name, text, root, **({"model": model} if model else {}))
     if got is None:
         raise Refused(
             f"{adapters.load(name, root)['label']} cannot give a short answer without tools, so orch "

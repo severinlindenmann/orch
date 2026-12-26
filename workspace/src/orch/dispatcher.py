@@ -12,7 +12,7 @@ Off until the owner turns it on (`orch config set workflow.dispatcher on`). Each
    may switch to any account, so these look at all rows at their own caps). Unknown budget: N. Never more
    than N, the helper limit (`workspace.live_max`) or 20 (config.HELPERS_MOST).
 2. Holds every new start while automation is paused, a usage-limit stop is noted, the computer is busy
-   (load above LOAD_PER_CORE per core, or runs_live's own load and disk check) or the disk is almost full.
+   (runs_live.busy_words, the one rule) or the disk is almost full.
 3. Starts tickets while fewer helpers work than the target: the ticket's priority first (high, normal,
    low; ORCH-813), then work of a started Factory run, then Ready; inside each, the earliest due date,
    then the oldest. Without a priority set the order is as before. A ticket in Backlog is never picked
@@ -20,6 +20,9 @@ Off until the owner turns it on (`orch config set workflow.dispatcher on`). Each
    it to Ready), except the work of a Factory run a person started. A ticket with an open question, a
    wait, its own schedule, a person as owner, a person's stop or a place in the line is never picked. It
    never stops a helper: above the target, helpers finish on their own.
+
+With more pull requests in the merge queue than `workflow.queue_builds` (default 30), builds are left out of
+that line; reviews, cause-finding and work already begun go on (ORCH-5932, worklimits.py).
 
 Before that, only when the owner set `workflow.ready_low` (ORCH-4652, default 0 = off): with fewer tickets
 than that ready to start, up to `workflow.ready_fill` (default 8) move from Backlog to Ready, see refill().
@@ -42,6 +45,9 @@ helper can run on) keeps budget_hold from holding every start while one of them 
 reading says otherwise, so starts resume by themselves at the reset even when the numbers lag.
 A file older than BUDGET_FRESH_SECONDS counts as unknown. Every start is a line in the ticket's history.
 
+A build ticket that waits because every place here is taken goes to a spare computer when the person set one
+up (run, spare_auto; ORCH-5363).
+
 While every account is at its weekly or 5-hour limit, no helper starts by itself at all (budget_hold,
 runs_live._held): starts wait in line and go by themselves after the first reset. A person's own start is not
 held (R8.6). The Usage add-on says it once on the dashboard and the phone (its all-at-limit card).
@@ -52,20 +58,18 @@ from __future__ import annotations
 import contextlib
 import json
 import math
-import os
 import re
 import time
 from datetime import datetime
 from pathlib import Path
 
-from orch import brake, config, history, holders, runs, runs_live, tickets
+from orch import brake, config, history, holders, runs, runs_live, tickets, worklimits
 from orch.errors import Refused
 
 BY = "agent:dispatcher"
 WEEK_HOURS = 168.0
 BUDGET_FRESH_SECONDS = 15 * 60
 BUDGET_MAX_BYTES = 64 * 1024
-LOAD_PER_CORE = 1.25  # no new helper above this 1-minute load per core (runs_live holds every start at 2.5)
 MAX_STARTS = 2  # at most this many new helpers per pass: the load of a new helper shows a little later
 HARD_MAX = config.HELPERS_MOST
 PICKABLE = ("ready", "open")  # Ready; Backlog only for the work of a started Factory run (candidates)
@@ -152,6 +156,10 @@ def pace(accounts: list[dict], now: float, cap_percent: float = 100.0) -> dict |
         reset = _ts(a.get("week_resets_at"))
         week_over = reset is not None and reset <= now  # the week reset already: room again (ORCH-2878)
         share = 1.0 if reset is None else min(1.0, max(0.0, (reset - now) / 3600.0 / WEEK_HOURS))
+        if week_over:
+            # a reading from before that reset says nothing about the new week: none of it is used, as for the
+            # 5-hour window below (a lagging 100 % read "used up" and the target was 0 until the next reading)
+            used = 0.0
         left += max(0.0, cap - used)
         want += cap * share
         cap_sum += cap
@@ -225,16 +233,6 @@ def budget_hold(root: Path, now: float | None = None, own_login: bool = False) -
     return f"every account is at its weekly or 5-hour limit{tail}"
 
 
-# ---------------------------------------------------------------- load
-
-
-def _load() -> tuple[float, int] | None:
-    try:
-        return os.getloadavg()[0], os.cpu_count() or 1
-    except (OSError, AttributeError):
-        return None
-
-
 def budget_summary(root: Path, now: float | None = None) -> dict | None:
     """Budget for this workspace (Settings > Limits, ORCH-4150): the week of the accounts helpers use now, as
     the dispatcher paces it: {"used": combined week %, "word": "on pace" | "behind pace" | "ahead of pace" |
@@ -283,10 +281,11 @@ def target(root: Path, now: float | None = None, load=None) -> dict:
     else:
         from orch import limitstop
 
-        held = limitstop.held_words(root) or runs_live._pressure(root)
-        got = (load or _load)() if held is None else None
-        if got is not None and got[0] > LOAD_PER_CORE * got[1]:
-            held = f"the computer is busy (load {got[0]:.1f} on {got[1]} cores)"
+        held = (
+            limitstop.held_words(root)
+            or runs_live._pressure(root)
+            or runs_live.busy_words(own=True, load=load)
+        )
     return {
         "target": n,
         "helpers": h,
@@ -374,7 +373,7 @@ def why_not(root: Path, t: dict, queued: set[str] | None = None) -> str | None:
         return "a person holds it"
     if _held_by_person(root, tid):
         return "a person stopped its helper"
-    if runs.held(root, tid):  # a dead record is no helper (ORCH-3720)
+    if runs.snapshot(root, tid).held:  # a dead record is no helper (ORCH-3720)
         return "a helper is on it"
     if holders.holder(root, tid):  # ORCH-3558: the same check that refuses its start, on every pass
         return "a session of its own works on it"
@@ -503,7 +502,23 @@ def refill(root: Path, dry_run: bool = False) -> list[dict]:
     Backlog to Ready (priority, then due date, then the oldest). Left alone: a person's ticket, a title that
     starts with later, draft, plan, experiment or feature wish, anything under a plan that waits for a yes,
     work from outside (another workspace, a mail, a webhook, a tool), a ticket sync put there, a Factory run,
-    whatever why_not holds, and a ticket it moved before."""
+    whatever why_not holds, and a ticket it moved before. While the Manager is on it is one of its tasks: only
+    on Alone does it move tickets here (managerparts)."""
+    from orch import managerparts
+
+    if not config.ready_low(root) or managerparts.holds(root, "low"):
+        return []
+    return _refill(root, dry_run)
+
+
+def next_up(root: Path) -> list[dict]:
+    """The tickets refill would move now; it moves none."""
+    return _refill(root, True)
+
+
+def _refill(root: Path, dry_run: bool) -> list[dict]:
+    from orch import managerparts
+
     low = config.ready_low(root)
     if not low or brake.paused(root) is not None:
         return []
@@ -541,6 +556,7 @@ def refill(root: Path, dry_run: bool = False) -> list[dict]:
                 )  # fmt: skip
             except Exception:  # noqa: BLE001 - one ticket that cannot move never stops the pass
                 continue
+            managerparts.did(root, "low", "Moved to To do", t["id"], f"Fewer than {low} were ready to start.")
         out.append({"ticket": t["id"], "key": t["key"]})
     return out
 
@@ -574,7 +590,37 @@ def _said(root: Path, tid: str, line: str) -> bool:
     return False
 
 
+def _without_builds(root: Path, every: list[dict], found: list[dict], res: dict) -> list[dict]:
+    """ORCH-5932: while the merge queue is long, no build starts by itself. The work of a Factory run a person
+    started goes on. The queue is read only when a build could start; an unreadable one holds nothing."""
+    by_id = {t.get("id"): t for t in every}
+    builds = {
+        c["ticket"]
+        for c in found
+        if c["rank"] != "run" and worklimits.is_new_build(by_id.get(c["ticket"]) or {})
+    }
+    held = worklimits.queue_long(root) if builds else None
+    if held is None:
+        return found
+    res["builds_held"] = {**held, "tickets": len(builds)}
+    return [c for c in found if c["ticket"] not in builds]
+
+
 def run(root: Path, dry_run: bool = False, now: float | None = None, load=None) -> dict:
+    """One pass (_pass), then a build ticket that still waits because this computer has no place for it goes
+    to a spare computer (spare_auto, ORCH-5363; off until the person sets it up): res["spare"]."""
+    res = _pass(root, dry_run, now, load)
+    if not res.get("on") or dry_run or res["target"] < res["most"]:  # fewer by budget: nothing more starts
+        return res
+    if res["held"] or res["running"] + len(res["started"]) >= res["target"]:
+        from orch import spare_auto
+
+        with contextlib.suppress(Exception):  # an extra: it never breaks the pass
+            res["spare"] = spare_auto.offer(root, {c["ticket"] for c in res["started"]})
+    return res
+
+
+def _pass(root: Path, dry_run: bool, now: float | None, load) -> dict:
     """One pass: {"on", "running", "target", ..., "started": [{"ticket", "key", "rank"}], "would": [...],
     "promoted": [{"ticket", "key"}], "tried": [ticket ids]} (promoted: moved from Backlog to Ready, refill;
     tried: every start asked for, also a refused one)."""
@@ -601,7 +647,9 @@ def run(root: Path, dry_run: bool = False, now: float | None = None, load=None) 
     from orch import ownpasses
 
     lately = ownpasses.tried_lately(root, now)  # ORCH-5761: tried in the last minutes: the others go first
-    found = sorted(candidates(root), key=lambda c: c["ticket"] in lately)
+    every = tickets.list_all(root)
+    found = sorted(candidates(root, every), key=lambda c: c["ticket"] in lately)
+    found = _without_builds(root, every, found, res)
     if dry_run:
         res["would"] = found[:want]
         return res
@@ -610,7 +658,7 @@ def run(root: Path, dry_run: bool = False, now: float | None = None, load=None) 
     for c in found[: want * 3]:
         if len(res["started"]) >= want:
             break
-        if runs_live._full(root) or runs_live._held(root, BY):
+        if runs_live.may_start(root, c["ticket"], BY):
             break  # a start now would only wait in line
         res["tried"].append(c["ticket"])
         try:
@@ -645,12 +693,18 @@ def text(res: dict, dry_run: bool = False) -> str:
     if res.get("promoted"):
         verb = "would move to To do: " if dry_run else "moved to To do: "
         head += f"; {verb}" + ", ".join(c["key"] for c in res["promoted"])
+    if res.get("spare"):
+        head += f"; offered to a spare computer: {res['spare']['key']}"
     if res["held"]:
         return f"{head}; no new helper: {res['held']}."
     picked = res["would"] if dry_run else res["started"]
     if picked:
         verb = "would start" if dry_run else "started"
-        return f"{head}; {verb} " + ", ".join(c["key"] for c in picked) + "."
+        head += f"; {verb} " + ", ".join(c["key"] for c in picked)
+    if res.get("builds_held"):
+        return f"{head}; {worklimits.held_words(res['builds_held'])}."
+    if picked:
+        return f"{head}."
     if res["running"] >= res["target"]:
         return f"{head}."
     return f"{head}; nothing to start in To do or Backlog."

@@ -1803,7 +1803,7 @@ def test_a_busy_ticket_keeps_the_peer_text_for_the_next_pull(proj, run, rel, new
     connect(run, rel)
     tid = new_ticket("Move the server")
     _link(run, tid)
-    monkeypatch.setattr(tickets._locked.__wrapped__, "__defaults__", (0.2,))  # no 5 s wait in a test
+    monkeypatch.setattr(tickets.locked.__wrapped__, "__defaults__", (0.2,))  # no 5 s wait in a test
     lock = tickets.tickets_dir(proj) / f".lock-{tid}"
     lock.write_text(procs.own_token(), encoding="utf-8")  # a live holder: this very process
     m = msg("m_text000000000031", "text", {"text": "DNS is switched"}, ticket=tid)
@@ -1851,20 +1851,28 @@ def test_workspace_reply_continues_the_ticket_we_wrote_from(proj, run, rel, new_
 
 
 def _flood_sent_log_with_phone_notes(proj, n=450):
+    """n phone notes in the sent log. One goes through record_sent; the others are copies of its line with
+    their own id, written at once. Each record_sent is a guarded private write (about 1,100 file lookups):
+    450 of them took nearly all of this test's time, up to 180 s on a slow Windows runner."""
     from orch import relay_view
 
-    for i in range(n):
-        relay_view.record_sent(
-            proj,
-            {
-                "id": f"m_note{i:012d}",
-                "to": PHONE,
-                "type": "text",
-                "created_at": "2026-11-26T10:00:00Z",
-                "ticket": "t_other1",
-                "body": {"text": "Tasks: 1 of 2", "update": {"kind": "note"}},
-            },
-        )
+    relay_view.record_sent(
+        proj,
+        {
+            "id": "m_note000000000000",
+            "to": PHONE,
+            "type": "text",
+            "created_at": "2026-11-26T10:00:00Z",
+            "ticket": "t_other1",
+            "body": {"text": "Tasks: 1 of 2", "update": {"kind": "note"}},
+        },
+    )
+    path = relay_view._sent_path(proj)
+    lines = path.read_text(encoding="utf-8").splitlines()
+    note = json.loads(lines[-1])
+    assert note["to"] == PHONE and note["update"] == "note"
+    lines += [json.dumps({**note, "id": f"m_note{i:012d}"}) for i in range(1, n)]
+    path.write_text("\n".join(relay_view._kept(lines)) + "\n", encoding="utf-8")
 
 
 @pytest.mark.parametrize("kind", ["result", "question", "failure", "stopped"])
@@ -2844,11 +2852,15 @@ def test_cards_show_look_messages_and_what_each_side_may_do(proj, run, rel):
         lambda a: (
             a["received"].append({"token": "ora_" + "B" * 22, "peer": PEER, "kind": "delegate", "key": None}),
             a["received"].append({"peer": other, "kind": "start", "mode": "once"}),
-            a["given"].append({"peer": PEER, "kind": "delegate", "mode": "permanent"}),
+            a["given"].append(
+                {"peer": PEER, "kind": "delegate", "mode": "permanent", "token": "ora_" + "C" * 22}
+            ),
         ),
     )
     cards = relay_view._cards(proj, [], [])
     assert cards["type"] == "workspaces" and cards["title"] == "Workspaces you can talk to"
+    [tasks_id] = {c["id"]: c for c in cards["items"]}[PEER]["always"]["tasks"]  # the card's Take back
+    assert tasks_id.startswith("g_")
     first, second = {c["id"]: c for c in cards["items"]}[PEER], {c["id"]: c for c in cards["items"]}[other]
     assert first["icon"] == look.ICON_IDS[0] and first["color"] == look.COLOR_IDS[0]
     assert first["tags"] == ["finance"] and first["online"] is True
@@ -3827,6 +3839,38 @@ def test_a_text_from_another_workspace_says_who_wrote_it(proj, run, rel):
     run("relay", "send", PEER, "plain")
     assert rel.sent[-1]["body"] == {"text": "plain", "via": "dashboard"}
     assert "written by: a person" in run("relay", "send", PEER, "plain", "--dry-run")[1]
+
+
+def test_a_text_typed_in_the_dashboard_says_a_person_wrote_it(proj, run, rel, monkeypatch):
+    """ORCH-5614: the dashboard runs orch with no terminal and --by human:<name>. Its text to another
+    workspace is the person's (via dashboard), from the Relay tab (orch relay send) and from Chat (orch chat
+    send); a helper stays a helper, also when it passes --by human:<name>."""
+    from orch import tickets
+
+    rel.snapshot["workspaces"]["workspaces"] = [
+        {"id": PEER, "name": "Reports", "can_send": {"text": True, "files": True}}
+    ]
+    connect(run, rel)
+    monkeypatch.setattr(tickets, "attended", lambda: False)  # as the dashboard runs it: stdin is no terminal
+    monkeypatch.setattr(tickets, "agent_tool", lambda: None)
+    assert run("relay", "send", PEER, "typed in the Relay tab", "--by", "human:lume")[0] == 0
+    assert rel.sent[-1]["body"] == {"text": "typed in the Relay tab", "via": "dashboard"}
+    out = run("relay", "send", PEER, "typed in the Relay tab", "--by", "human:lume", "--dry-run")[1]
+    assert "written by: a person" in out
+    assert run("chat", "send", PEER, "typed in Chat", "--by", "human:lume")[0] == 0
+    assert rel.sent[-1]["body"] == {"text": "typed in Chat", "via": "dashboard"}
+    # nobody named and no terminal: a helper, as before
+    assert run("relay", "send", PEER, "no name")[0] == 0
+    assert rel.sent[-1]["body"] == {"text": "no name", "via": "helper"}
+    # a helper (an agent tool in the environment) that names a person is still a helper
+    monkeypatch.setattr(tickets, "agent_tool", lambda: "claude")
+    assert run("relay", "send", PEER, "from a helper", "--by", "human:lume")[0] == 0
+    assert rel.sent[-1]["body"] == {"text": "from a helper", "via": "helper"}
+    out = run("relay", "send", PEER, "from a helper", "--by", "human:lume", "--dry-run")[1]
+    assert "written by: a helper" in out
+    sent = len(rel.sent)
+    assert run("chat", "send", PEER, "a helper in Chat", "--by", "human:lume")[0] != 0  # Chat is a person's
+    assert len(rel.sent) == sent
 
 
 @pytest.mark.parametrize("state, expected", [("changed", True), ("accepted", False), ("withdrawn", False)])

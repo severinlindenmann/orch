@@ -20,6 +20,7 @@ class N {
   get firstChild() { return this.children[0]; }
   adopt(c) { if (!(c instanceof N)) c = Object.assign(new N("#text"), {own: String(c)}); if (c.tag === '#fragment') return c.children.splice(0).flatMap(x => { x.parent = null; return this.adopt(x); }); c.parent?.children.splice(c.parent.children.indexOf(c), 1); c.parent = this; return [c]; }
   append(...c) { c.forEach(x => this.children.push(...this.adopt(x))); }
+  insertBefore(x, ref) { const add = this.adopt(x); this.children.splice(ref ? this.children.indexOf(ref) : this.children.length, 0, ...add); return x; }
   prepend(...c) { c.reverse().forEach(x => this.children.unshift(...this.adopt(x))); }
   replaceChildren(...c) { this.children.forEach(x => { x.parent = null; }); this.children = []; this.own = ''; this.append(...c); }
   remove() { if (this.parent) { this.parent.children.splice(this.parent.children.indexOf(this), 1); this.parent = null; } }
@@ -414,11 +415,14 @@ test('a PDF tile shows its first page through the browser\'s own PDF view (FileV
   host.querySelector('.swipe-file').click();
   assert.equal(viewed[0].shots[0].preview.type, 'pdf');
 });
-test('the "If you close it" line is in the pinned answers bar, not at the card\'s end', () => {
+test('the "If you close it" line stands at the end of the card, above its foot; the pinned bar holds only the buttons (ORCH-4802)', () => {
   const {host} = deck([check('a', {then: 'The ticket is done.'})]);
   const bar = host.querySelector('.swipe-actions');
-  assert.match(bar.querySelector('.swipe-bar-then').textContent, /Close it: The ticket is done\.Keep working: /);
-  assert.equal(host.querySelector('.swipe-card').querySelector('.swipe-then'), null);
+  assert.equal(bar.querySelector('.swipe-bar-then'), null);
+  const card = host.querySelector('.swipe-card'), line = card.querySelector('.swipe-bar-then');
+  assert.match(line.textContent, /Close it: The ticket is done\.Keep working: /);
+  const foot = card.querySelector('.swipe-foot');
+  if (foot) assert.equal(card.children.indexOf(line), card.children.indexOf(foot) - 1);
 });
 
 test('more than six files: five tiles and a "+N more" tile that shows the rest, none dropped (ORCH-421)', () => {
@@ -1202,6 +1206,29 @@ test('ORCH-5197: a question opened alone has the way back to all; without partne
   const back = [], {host} = deck([{...jq(2), jointAll: 3}], {onTogether: it => back.push(it.id)}), b = host.querySelector('.swipe-together');
   assert.equal(b.textContent, 'Answer all 3 together'); b.click(); assert.deepEqual(back, ['q2']);
   assert.equal(deck([jq(2)], {onTogether() {}}).host.querySelector('.swipe-together'), null);
+});
+
+// ORCH-5463: the typed words leave with the answer, so the page can put them back when the save fails
+test('ORCH-5463: Send back hands the typed words out with the answer; a deck built with them shows them again', async () => {
+  const {host, decided, talkBtn} = deck([draft('a'), draft('b')]);
+  const sheet = comment(host, talkBtn), ta = sheet.querySelector('textarea');
+  ta.value = 'Shorter, and move the price up'; ta.listeners.input.forEach(f => f());
+  sheet.querySelectorAll('button').find(b => b.textContent === 'Send back for changes').click(); await wait(260);
+  assert.equal(decided[0].note.draft.text, 'Shorter, and move the price up', 'the words go with the answer');
+  // the save failed: the page builds a new deck with the kept words
+  const again = deck([draft('a'), draft('b')], {drafts: {a: decided[0].note.draft}});
+  assert.equal(again.d.drafts.a.text, 'Shorter, and move the price up');
+  const box = comment(again.host, again.talkBtn);
+  assert.equal(box.querySelector('textarea').value, 'Shorter, and move the price up', 'the comment box holds the words');
+  assert.equal(box.querySelectorAll('button').find(b => b.textContent === 'Send back for changes').disabled, false, 'ready to send again');
+});
+test('ORCH-5463: Undo after Send back puts the typed words back in the comment box', async () => {
+  const {host, talkBtn, undoBtn} = deck([draft('a'), draft('b')]);
+  const sheet = comment(host, talkBtn), ta = sheet.querySelector('textarea');
+  ta.value = 'Shorter'; ta.listeners.input.forEach(f => f());
+  sheet.querySelectorAll('button').find(b => b.textContent === 'Send back for changes').click(); await wait(260);
+  undoBtn.click();
+  assert.equal(comment(host, host.querySelector('.swipe-act.talk')).querySelector('textarea').value, 'Shorter');
 });
 
 // ORCH-5833: a card that came from another computer says so on the card, with and without the decision first.

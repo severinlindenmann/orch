@@ -71,6 +71,15 @@ class Queue:
             if row["state"] in ("waiting", "running")
         }
 
+    @cached_property
+    def added(self) -> dict[str, str]:
+        """{pull request in line: since when}, of the ones whose queue says it."""
+        return {
+            row["url"].lower(): row["added"]
+            for row in self.snapshot["entries"] or []
+            if row["state"] in ("waiting", "running") and isinstance(row.get("added"), str)
+        }
+
     def add_args(self, url: str, ticket: str, *, first: bool = False) -> list[str]:
         m = self.provider
         if not m:

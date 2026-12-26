@@ -120,6 +120,7 @@ SETTINGS_OPS = (
     "prepare.set",
     "auto_reviewer.set",
     "away.set",
+    "manager.on",  # ORCH-4697
     "reviewer_mode.set",
     "diag.set",
     "typing.set",
@@ -722,6 +723,14 @@ BROWSE_OWN = {
 }
 
 
+# The workspace's one browser, watch or control (ORCH-4536): path -> (the body's exact fields, the most bytes)
+BROWSE_SCREEN = {
+    "/api/browse/screen/pass": ({"mode", "ticket", "move"}, 1024),
+    "/api/browse/screen/input": ({"stream", "n", "data"}, 48 * 1024),
+    "/api/browse/screen/act": ({"stream", "action", "epoch"}, 1024),
+}
+
+
 class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
     timeout = 10  # a short body must not hold a thread (and a connection idle this long is closed)
     # ORCH-3907: a connection carries more than one request. Over the private network every new connection to
@@ -810,7 +819,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         diag.new_trace(self.headers.get("traceparent"))
         if self.path.startswith("/api/diag"):  # the page's own trail is not logged again as a request
             return
-        if self.path.startswith("/api/browse/input"):  # a person's mouse and keys (ORCH-1495): many a second
+        # a person's mouse and keys (ORCH-1495, ORCH-4536): many a second
+        if self.path.startswith(("/api/browse/input", "/api/browse/screen/input")):
             return
         if self.path.split("?", 1)[0] == PING_PATH:  # the speed chip (ORCH-3592): every 5 s while on
             return
@@ -1815,7 +1825,13 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             ):  # every ticket's browser: the Browser page and the previews (ORCH-1494)
                 from . import browseview
 
-                body = json.dumps(browseview.listing(self.root)).encode()
+                doc = browseview.listing(self.root)
+                if not self._frame and not self._other_person():  # the owner's own sites (ORCH-4536)
+                    from . import screenview
+
+                    if screen := screenview.state(self.root):
+                        doc["screen"] = screen
+                body = json.dumps(doc).encode()
                 return self._send(200, body, "application/json", {"Cache-Control": "no-store"})
             if (
                 path == "/api/browse/sites"
@@ -1827,6 +1843,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 body = json.dumps(browseview.sites(self.root)).encode()
                 return self._send(200, body, "application/json", {"Cache-Control": "no-store"})
             return self._browse_stream(query)
+        if path == "/api/browse/screen/stream":
+            return self._browse_screen_stream()
         if path == "/api/sessions":  # every session for the live page (ORCH-359): built from the cached state
             if not (self._frame or self._same_origin()):
                 return self._send(403, b"forbidden", "text/plain")
@@ -1939,11 +1957,12 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             )  # the question card: the ticket as it is now, not a cached copy
             if fresh:
                 forget_static()  # the add-on list too: a catalogue opened after a change made in the terminal
-            if "have" not in parse_qs(query):
+            if "have" not in parse_qs(query) or self.headers.get("X-Orch-Back") == "1":
                 # ORCH-3671: a page that opens (or reloads) asks without a revision; an open tab's poll sends the
                 # one it holds. An open counts as a person on the page like a click, so the idle budget (5% of the
                 # time for builds) is only for tabs nobody looks at: opens counted as idle waited for the slow
                 # builds and made every warm page two to three times slower in the perf check.
+                # ORCH-5935: so does coming back to an open tab (X-Orch-Back), which needs no reload then.
                 self.server.state_cache.active()
             t0 = time.perf_counter()
             state, age = self.server.state_cache.fresh() if fresh else self.server.state_cache.get()
@@ -2010,8 +2029,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         ):  # ORCH-4334: the Rules page (every recorded rule change, the areas and their "now" line)
             from .data import load_rule_changes
 
+            asked = parse_qs(query)
             d = load_rule_changes(
-                self.root, self.orch_bin, (parse_qs(query).get("before") or [""])[0] or None
+                self.root, self.orch_bin, (asked.get("before") or [""])[0] or None, kept="kept" in asked
             )
             if d is None:
                 return self._send(404, b"not found", "text/plain")
@@ -2023,6 +2043,15 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             d = load_inbox(self.root, self.orch_bin, view)
             if d is None:
                 return self._send(404, b"not found", "text/plain")
+            return self._send(200, json.dumps(d).encode(), "application/json")
+        if path == "/api/manager":  # ORCH-4697: the Manager page and its report on Home (read only)
+            from orch import managerview
+
+            try:
+                d = managerview.view(self.root)
+            except Exception as error:  # noqa: BLE001 - the page says it could not be read, with Try again
+                self._act_log(f"manager page: {type(error).__name__}")
+                return self._send(503, b"The Manager could not be read.", "text/plain")
             return self._send(200, json.dumps(d).encode(), "application/json")
         if path == "/api/webhooks":  # ORCH-4577: the Webhooks page (coming in, going out, calls, held calls)
             from .mobile import load_webhooks
@@ -2207,17 +2236,18 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if path == "/api/allowed":  # ORCH-3274: the commands helpers may run without asking here, read only
             from orch import runonce
 
-            rows = []
+            # another person is told whose list it is, not "None yet" (ORCH-4924)
+            doc: dict = {"allowed": [], "owner_only": True}
             if self._owner_session():  # as running them (ORCH-4350: the owner's own sign-in too)
                 try:
-                    rows = runonce.listing(self.root)
+                    doc = {"allowed": runonce.listing(self.root)}
                 except Exception as e:  # noqa: BLE001  never "None yet" for a list that was not read (ORCH-4856)
                     print(
                         f"dashboard: the allowed list could not be read ({type(e).__name__})", file=sys.stderr
                     )
                     return self._send(503, b"The list could not be read.", "text/plain; charset=utf-8")
             return self._send(
-                200, json.dumps({"allowed": rows}).encode(), "application/json", {"Cache-Control": "no-store"}
+                200, json.dumps(doc).encode(), "application/json", {"Cache-Control": "no-store"}
             )
         m = re.fullmatch(r"/api/role/(t_[a-z0-9]{6,16})", path)
         if m:  # a repeating ticket's runs, results, findings and totals for the role page (ORCH-827)
@@ -2397,7 +2427,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             static = name == "kit/gallery.html" or name.startswith("kit/samples/")
             return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None, query=query)
         if re.fullmatch(
-            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|serversignin|start|ticketchat|helperchats|chatwork|chatlive|chatfiles|chatapp|chatappcard|chatat|onechat|chatfollow|inbox|webhooks|spaces|spacechat|pulse|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|addon-places|addon-own|queue|owneronly|livebrowse|liveterm)\.js",
+            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|serversignin|start|ticketchat|helperchats|chatwork|chatlive|chatfiles|chatapp|chatappcard|chatat|onechat|chatfollow|inbox|webhooks|spaces|spacechat|pulse|manager|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|addon-places|addon-own|queue|owneronly|livescreen|livebrowse|liveterm)\.js",
             name,
         ):  # the page modules
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
@@ -2810,6 +2840,86 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
 
+    def _screen_refused(self) -> str | None:
+        """Why this request may not see or drive the workspace's one browser (ORCH-4536): never an add-on page, the
+        person's own session (cookie and page key), the owner only. Read afresh each time, never from this request's
+        cache: an open stream asks again and again."""
+        if getattr(self, "_frame", None) is not None:
+            return "Only the dashboard itself can do that."
+        self.__dict__.pop("_tok_cache", None)
+        if not self._can_act():
+            from orch.pagesession import SIGNIN_MSG
+
+            return self._refused_text(SIGNIN_MSG)
+        return actions.BROWSE_OWNER_ONLY if self._other_person() else None
+
+    def _browse_screen_stream(self):
+        """GET /api/browse/screen/stream with the one-time pass in X-Orch-Pass (screenview.stream). Never in the address:
+        that would reach a log or the history."""
+        from . import browseview, screenview
+
+        why = None if self._same_origin() else "forbidden"
+        why = why or self._screen_refused()
+        if why:
+            return self._send(403, why.encode(), "text/plain; charset=utf-8")
+        given = screenview.spend(self.headers.get("X-Orch-Pass") or "", self._browser_tag())
+        if given is None:
+            return self._send(403, screenview.NO_PASS.encode(), "text/plain; charset=utf-8")
+        sock = getattr(self, "connection", None)
+        if sock is not None:  # a page that stops reading: a write gives up after this, the view ends
+            sock.settimeout(browseview.WRITE_TIMEOUT)
+
+        def write(b: bytes) -> None:
+            self.wfile.write(b)
+            self.wfile.flush()
+
+        signed_out = self._sign_in_watch()  # the rule of every open stream (ORCH-6113)
+        with contextlib.suppress(OSError):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+            self.close_connection = True
+            screenview.stream(
+                self.root,
+                given,
+                write,
+                lambda: _client_gone(sock),
+                signed_out,
+                lambda: self._screen_refused() is None,
+            )
+
+    def _browse_screen(self, path: str):
+        """POST /api/browse/screen/pass | input | act (screenview): the action fence, then _screen_refused, JSON only, a size
+        cap, exactly these fields."""
+        why = self._fence() or self._screen_refused()
+        if why:
+            return self._send(403, why.encode(), "text/plain; charset=utf-8")
+        if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
+            return self._refuse_type()
+        fields, most = BROWSE_SCREEN[path]
+        try:
+            n = int(self.headers.get("Content-Length") or "")
+            if not 0 < n <= most:
+                raise ValueError
+            body = json.loads(self.rfile.read(n))
+            if not isinstance(body, dict) or set(body) != fields:
+                raise ValueError
+        except (ValueError, RecursionError, OSError):
+            return self._send(400, b"That request could not be read.", "text/plain; charset=utf-8")
+        from . import screenview
+
+        tag = self._browser_tag()
+        if path.endswith("/pass"):
+            code, text = screenview.new_pass(self.root, body, tag, actions.actor_name(self.root))
+        else:
+            code, text = (screenview.send if path.endswith("/input") else screenview.act)(
+                self.root, body, tag
+            )
+        kind = "application/json" if code == 200 else "text/plain; charset=utf-8"
+        self._send(code, text.encode(), kind, {"Cache-Control": "no-store"})
+
     def _browse_stop(self):
         """POST /api/browse/stop {ticket, generation}: the person's Stop for that one browser (fence + session)."""
         why = self._fence()
@@ -3174,9 +3284,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._send(404, b"not found", "text/plain")
         mime = inbox_drop._mime(raw[:200000], name)
         inline = inline and mime in inbox_drop.INLINE
-        safe = re.sub(r"[^A-Za-z0-9._ -]", "_", name)[:120] or "file"
         hdr = {
-            "Content-Disposition": f'{"inline" if inline else "attachment"}; filename="{safe}"',
+            "Content-Disposition": ticketfiles.download_disposition(name, inline=inline),
             "X-Content-Type-Options": "nosniff",
             "Content-Security-Policy": "sandbox; default-src 'none'",
             "Cache-Control": "private, no-store",
@@ -3231,9 +3340,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             "image/webp": raw[:4] == b"RIFF" and raw[8:12] == b"WEBP",
         }
         inline = bool(mime) and magic.get(mime, False) and not download
-        safe = re.sub(r"[^A-Za-z0-9._ -]", "_", name)[:120] or "file"
         hdr = {
-            "Content-Disposition": f'{"inline" if inline else "attachment"}; filename="{safe}"',
+            "Content-Disposition": ticketfiles.download_disposition(name, inline=inline),
             "X-Content-Type-Options": "nosniff",
             "Content-Security-Policy": "sandbox; default-src 'none'",
             "Cache-Control": "private, no-store",
@@ -3284,6 +3392,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._browse_person(path)
         if path in BROWSE_OWN:  # the allowed sites and the person's own browser (O-20, O-21)
             return self._browse_own(path)
+        if path in BROWSE_SCREEN:  # the workspace's one browser, watch or control (ORCH-4536)
+            return self._browse_screen(path)
         if path in ("/api/term/input", "/api/term/size", "/api/term/typing"):
             return self._term_post(path)
         if path == "/api/voice/words":

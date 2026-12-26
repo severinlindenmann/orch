@@ -133,7 +133,7 @@ def _for_person(t: dict, args) -> str:
     from orch import runs
 
     n = _name(t, _tid(args))
-    if runs.held(args.orch_root, t["id"]):
+    if runs.snapshot(args.orch_root, t["id"]).held:
         return f"a helper is on it; watch it: orch run status {n}"
     return f"start a helper on it: orch run start {n}"
 
@@ -430,6 +430,10 @@ def _ref_wait(data, args) -> str:
         return "GREEN" + (
             " and merged: finish the ticket" if merged else ": merge, or run it again with --merge"
         )
+    from orch import prwait
+
+    if data and data[-1].get("line") == prwait.NOT_SIGNED_IN:
+        return "gh auth login  (a person signs in once), then run orch ref wait again"
     return "NOT green or not merged (see the line above): fix it, push, then run orch ref wait again"
 
 
@@ -677,12 +681,24 @@ HINTS = {
     "addon check": _addon_check,
     # an add-on made in this workspace (ORCH-4321): write it, try each command, then ask the person
     "addon new": lambda data, args: (
-        f"write its commands in main.py, then: orch addon check ./.orch/own-addons/{args.name}"
+        "write its commands in main.py and its words in orch-addon.toml, then: "
+        f"orch addon check ./.orch/own-addons/{args.name}"
     ),
     "addon try": "try every command, then ask the person to turn it on: orch ask",
     "manager start": "talk to it in Focus, or join it: orch manager status",
     "manager stop": "start it again any time: orch manager start",
-    "manager status": "orch manager start",
+    "manager status": "what it saw and did: orch manager record",
+    "manager on": "see that it runs: orch manager status",
+    "manager off": "turn it on again any time: orch manager on",
+    "manager tasks": "the owner sets what one may do: orch manager may <task> off|tell|ask|alone",
+    "manager check": "everything it saw: orch manager record",
+    "manager record": "look at one task now: orch manager check questions",
+    "manager may": "see every task and what it may do: orch manager tasks",
+    "manager always": "see the whole list: orch manager tasks",
+    "manager limit": "what it used today: orch manager cost",
+    "manager cost": "the owner sets the most a day: orch manager limit <dollars>",
+    "manager memory": 'add a line: orch manager memory --add "<line>"',
+    "manager undo": "what it saw and did: orch manager record",
     "session new": "open it from the bar in Focus, or: orch session list",
     "session list": "orch session new <empty|chat|terminal|manager>",
     "session close": lambda data, args: f"start it again any time: orch session new {_session(data)}",
@@ -756,9 +772,11 @@ HINTS = {
     "doctor": _doctor,
     "doctor pass": "orch ticket list",  # the problems it found are tickets now
     "doctor soon": "orch ticket list",
+    "doctor watchdog": "orch ticket list",
     "doctor workspace": 'do what a "to do" row says, then run orch doctor workspace again',
     "doctor setup": "orch doctor pass --dry-run",
     "doctor clean": "orch doctor",
+    "doctor data": "orch config set data.run_days 7 keeps run logs shorter (7, 30, 90 or 365 days)",
     "doctor remove-temp": "orch ticket list",
     "doctor stop-pids": "orch ticket list",
     "logins": _logins,

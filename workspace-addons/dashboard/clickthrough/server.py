@@ -193,6 +193,7 @@ def seed() -> dict:
         "insights",
         "skills",
         "usage",
+        "monitor",
     ]
     addons.registry_path().write_text(
         json.dumps([{"name": n, "source": "built-in", "version": "0.1.0"} for n in names])

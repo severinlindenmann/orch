@@ -6,7 +6,7 @@ import json
 from test_relay_client import msg
 from test_relay_people import LEA, MAX, team  # noqa: F401 - the fixture
 
-from orch import people, runs, tickets
+from orch import msgsummary, people, runs, tickets
 
 LEA2 = "ph_lea00000002"
 ASK = "m_leaask0000000001"
@@ -34,6 +34,7 @@ def test_the_prompt_names_one_way_to_answer(proj, run, rel, team, monkeypatch): 
     queued = runs.pending_path(proj, gid).read_text()
     assert f'To answer in Chat: orch chat reply \\"<answer>\\" --ticket {gid} --reply-to {ASK}.' in queued
     assert "orch relay send ph_" not in queued
+    assert json.dumps(msgsummary.HINT)[1:-1] in queued  # ORCH-6135: a long answer is not refused first
 
 
 def test_an_answer_reaches_only_the_person_who_wrote(proj, run, rel, team, monkeypatch):  # noqa: F811

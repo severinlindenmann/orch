@@ -691,6 +691,12 @@ ACT_ARGS = {
     "people.cut": {"phone": "ph_lea00000001", "revision": 1},
     "auto_reviewer.set": {"on": False},
     "away.set": {"on": False},
+    "manager.on": {"on": False},  # ORCH-4697
+    "manager.may": {"task": "low", "level": "ask"},
+    "manager.always": {"line": "del", "on": True},
+    "manager.limit": {"dollars": 5},
+    "manager.undo": {"id": "m_1a2b3c4d"},
+    "manager.check": {"task": "low"},
     "review.undo": {"ticket": TID},
     "pause.resume": {},
     "live.set": {"max": 3},
@@ -749,6 +755,7 @@ ACT_ARGS = {
     "contact.accept": {"peer": "ws_abcdefghij", "fingerprint": " ".join(["ABCD"] * 8), "name": "Home"},
     "contact.withdraw": {"peer": "ws_abcdefghij"},
     "contact.take_back": {"grant": "g_0123456789abcdef"},
+    "contact.give_always": {"peer": "ws_abcdefghij", "action": "make_ticket"},
     "webhook.off": {"id": "wh_abcdefghij"},  # ORCH-4577: Turn off on the Webhooks page
     "ticket.key": {"ticket": TID, "name": "shop-hook"},  # ORCH-3022: the Keys row's Remove
     # ORCH-4978: these ran with the cookie alone, as the computer's own person

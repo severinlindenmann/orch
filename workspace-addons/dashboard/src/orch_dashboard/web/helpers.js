@@ -112,6 +112,11 @@
     if (w.kind === 'external' && ref) return 'Waits: ' + ref;
     return '';
   }
+  // ORCH-4985: the lines a Waiting group is split into (reason of orch.standing.wait_reason, name), in this order; the
+  // Tickets list and the Queue tab say them the same
+  const WAIT_LINES = [['computer', 'The computer is busy'], ['ticket', 'For another ticket'], ['tickets', 'For its sub-tickets'], ['pr', 'For a pull request'],
+    ['time', 'At a set time'], ['signin', 'Its account is logged out'], ['review', 'For a review'], ['other', 'For something else']];
+  const WAIT_NOTE = n => n === 1 ? 'it starts by itself when it has room' : 'they start by themselves when it has room';
   const FIELD_WORD = {title: 'the title', owner: 'the owner', due: 'the due day', note: 'the note', summary: 'the summary',
     status: 'the status', done_when: 'the Done when line'};
 
@@ -204,6 +209,9 @@
     return relay && !relay.detail.connected ? 'Not connected' : '';
   }
 
+  // what core adds to the end of such a line, in its own words (relay.py landed_why, _route_peer_text)
+  const LANDED_NOTE = /\s*\(landed (?:here|in Chat): [^()]*\)$/;
+  const FILE_NOTE = /\s*\((?:on this ticket as .+?|the file is not on this ticket: [^()]*)\)$/;
   function historyLine(entry, checklist) {
     const text = String((entry && entry.text) ?? '').trim();
     let m;
@@ -240,6 +248,8 @@
     if (/^Check c\d+ done/i.test(text) || /^(Checked|Done)\b.*\bc\d+/.test(text) || /^Task .* done/i.test(text)) return 'Finished a task';
     if (/^Added task|^Added check/i.test(text)) return 'Added a task';
     if (/^Linked|^Link added/i.test(text)) return 'Added a link';
+    // ORCH-5760: another workspace's message or file: its words, without the log's own notes on where it landed
+    if (/^agent:relay from ws_/.test(String((entry && entry.by) || '')) && /^(?:Message|File) from /.test(text)) return text.replace(LANDED_NOTE, '').replace(FILE_NOTE, '');
     // ORCH-2140: one word for this step, also on older history lines that said Check
     return plainNames(text).replace(/ moved it to Review$/, ' sent it to Review').replace(/ sent it to Check\b/, ' sent it to Review').replace(/the owner's Check$/, "the owner's review");
   }
@@ -296,12 +306,14 @@
     const raw = String(owner || '').trim().replace(/^(?:human|agent):/, '');
     return listedName(owner) || (me && o && (o === 'owner' || (login && o === login)) ? me : raw);
   }
+  /* From an hour on: "18 h" up to 23 h, then days. 23 h 40 min is "1 day", never "24 h" (ORCH-5010). */
+  const hoursOrDays = m => { const hrs = Math.round(m / 60); return hrs < 24 ? hrs + ' h' : (d => d + (d === 1 ? ' day' : ' days'))(Math.max(1, Math.round(m / 1440))); };
   /* A time since something began, as a person says it: "5 min", "18 h", "3 days" (never 1107 min). */
   function ageWords(seconds) {
     const n = Number(seconds);
     if (!Number.isFinite(n) || n < 0) return '';
     const m = Math.max(1, Math.floor(n / 60));
-    return m < 60 ? m + ' min' : m < 1440 ? Math.round(m / 60) + ' h' : (d => d + (d === 1 ? ' day' : ' days'))(Math.round(m / 1440));
+    return m < 60 ? m + ' min' : hoursOrDays(m);
   }
 
   /* ORCH-3739: a line another workspace's message made ("agent:relay from ws_<id>") names that workspace: the name core
@@ -576,7 +588,7 @@
   const noPrefix = v => String(v || '').replace(/^(agent|human):/, '');
   const capital = v => String(v || '').charAt(0).toUpperCase() + String(v || '').slice(1);
   const minutes = ms => Math.max(0, Math.round(ms / 60000));
-  const span = ms => { const m = minutes(ms); return m < 1 ? 'just now' : m < 60 ? m + ' min' : m < 1440 ? Math.round(m / 60) + ' h' : (d => d + (d === 1 ? ' day' : ' days'))(Math.round(m / 1440)); };
+  const span = ms => { const m = minutes(ms); return m < 1 ? 'just now' : m < 60 ? m + ' min' : hoursOrDays(m); };
 
   function agentLabel(settings, claim = {}) {
     claim = claim || {};
@@ -786,7 +798,7 @@
      Time limit: 13 h active. …"); Home shows its title, goal and time only and links to the whole proposal. Null when the
      text is not in that shape (the card then shows the question as it always did). */
   function factoryStart(text) {
-    const m = /^Start '(.+?)'\? ~([^.]+?)\. Goal: (.+?)\. Done means: /s.exec(String(text || ''));
+    const m = /^Start '(.+?)'\? ~([^.]+?)\. Goal: (.+?)\.? Done means: /s.exec(String(text || ''));
     if (!m) return null;
     const head = m[2].split(' · '), cap = /\. Time limit: (.+?) active\. /.exec(String(text))?.[1];
     const usd = head.map(x => /^(?:target|AI cost about) \$([0-9.]+)$/.exec(x)?.[1]).find(Boolean);
@@ -831,8 +843,9 @@
 
   /* When a ticket was finished: the history entry that marked it done, else done_at, else the last change. Every page
      (Home, Tickets, the board, the ticket) takes the day and time from here, so one ticket never has two dates (ORCH-184). */
+  /* "Linked c2 to Done when" names the Done when line, not a move to Done (ORCH-5010). */
   function doneAt(ticket) {
-    const t = ticket || {}, event = arr(t.history).slice().reverse().find(e => e && (e.kind === 'done' || /(?:->|to) done\b|^Done\b/i.test(e.text || '')));
+    const t = ticket || {}, event = arr(t.history).slice().reverse().find(e => e && (e.kind === 'done' || /(?:->|to) done\b(?! when\b)|^Done\b/i.test(e.text || '')));
     return (event && event.at) || t.done_at || t.completed_at || t.updated_at || '';
   }
 
@@ -1016,24 +1029,24 @@
     }
     return n;
   }
-
   /* A cron line in plain words for the common shapes (else the line itself): "30 7 * * *" -> "Every day at 07:30". */
   function cronHuman(value) {
     const raw = String(value == null ? '' : value).trim(), f = raw.split(/\s+/);
     if (f.length !== 5) return raw;
-    const [mi, hr, dom, mon, dow] = f, num = x => /^\d{1,2}$/.test(x);
+    // a number in its own range: a minute to 59, an hour to 23, a day of the month 1 to 31 (ORCH-5010: never "at 99:99")
+    const [mi, hr, dom, mon, dow] = f, num = (x, lo = 0, hi = 59) => /^\d{1,2}$/.test(x) && +x >= lo && +x <= hi;
     const at = () => String(hr).padStart(2, '0') + ':' + String(mi).padStart(2, '0');
     const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
     const every = /^\*\/(\d{1,2})$/.exec(mi);
-    if (every && hr === '*' && dom === '*' && mon === '*' && dow === '*') return 'Every ' + every[1] + ' minutes';
+    if (every && num(every[1], 1) && hr === '*' && dom === '*' && mon === '*' && dow === '*') return +every[1] === 1 ? 'Every minute' : 'Every ' + +every[1] + ' minutes';
     if (num(mi) && hr === '*' && dom === '*' && mon === '*' && dow === '*') return 'Every hour at :' + String(mi).padStart(2, '0');
     const hours = /^\*\/(\d{1,2})$/.exec(hr), step = hours ? +hours[1] : 0;
     if (num(mi) && step && 24 % step === 0 && step < 24 && dom === '*' && mon === '*' && dow === '*') return (step === 1 ? 'Every hour' : 'Every ' + step + ' hours') + ' at :' + String(mi).padStart(2, '0');
-    if (!num(mi) || !num(hr) || mon !== '*') return raw;
+    if (!num(mi) || !num(hr, 0, 23) || mon !== '*') return raw;
     if (dom === '*' && dow === '*') return 'Every day at ' + at();
     if (dom === '*' && dow === '1-5') return 'Weekdays at ' + at();
     if (dom === '*' && /^[0-7]$/.test(dow)) return 'Every ' + days[+dow] + ' at ' + at();
-    if (num(dom) && dow === '*') return 'Every month on day ' + dom + ' at ' + at();
+    if (num(dom, 1, 31) && dow === '*') return 'Every month on day ' + +dom + ' at ' + at();
     return raw;
   }
 
@@ -1158,6 +1171,14 @@
     if (n <= 0) return '';
     if (m < 1) return 'under 1 min';
     return m >= 60 ? Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + (m % 60) + ' min' : '') : m + ' min';
+  }
+  // ORCH-4920, ORCH-5734: the one line of Home and Review about results whose pull request is on its way in (in the
+  // merge queue, being repaired for it, or its checks only just passed; true with no merge queue too): how many and since when
+  // the longest (since: counts.needs_you.queue_since; an older core or a queue that does not say it: the number alone).
+  function mergeWaitWords(n, since, nowMs = Date.now()) {
+    const m = since ? Math.floor((nowMs - Date.parse(since)) / 60000) : NaN, hours = Math.floor(m / 60);
+    const long = !(m >= 1) ? '' : hours < 1 ? m + ' min' : hours < 48 ? hours + ' h' : Math.floor(hours / 24) + ' days';
+    return n + (n === 1 ? ' waits' : ' wait') + ' to be merged' + (long ? ' · ' + (n === 1 ? 'for ' : 'longest ') + long : '');
   }
   const moneyWords = cost => '$' + (Number(cost) || 0).toFixed(2);
   function spendWords(spend) {
@@ -1348,5 +1369,5 @@
     return {home: page('home'), tickets: page('tickets'), inbox: page('inbox'), review: page('review'), live: liveOpen || liveHere,
       more: !!menuOpen || (!over && !!here && !liveHere && !['#home', '#tickets', '#inbox', '#review'].includes(here))};
   }
-  return {fromPhone, menuShown, menuStep, calendar, historyChange, applyStateDelta, prOf, waitWords, waitsOf, waitOf, durationWords, moneyWords, spendWords, costLine, startCostWords, spendTotal, stuckWords, weekStart, inThisWeek, ticketKey, keyTag, kindWord, kindTag, helperState, helperRows, helperShown, helpersWorking, HELPER_WORDS, dueWords, quietWords, dueLate, stepsText, updatedText, resolved, agentLabel, askerLabel, childrenOf, creationOrder, parentOf, parentChoices, laneSorted, laneReorder, plainFileName, cleanOutcome, outcome, plainNames, scrubText, relaySender, historyWho, historyView, dedupeHistory, footerState, STATUS_WORD, STATUS_ORDER, STATUS_CHOICES, MOVE_CHOICES, LANES, laneOf, laneMove, statusWord, changesAsked, columnOf, helperAlive, backgroundWhy, needsYou, needsYouCount, isNotice, isBringBack, isFactoryDraft, factoryDrafts, FACTORY_DRAFT_WORDS, uniqueNeeds, computerBusy, inNeeds, firstColumnWithTickets, columnChipLabel, phoneParts, cronHuman, ongoingKind, ongoingLine, workCount, flushPending, historyLine, winningAnswer, needAction, agentRows, serviceLinks, agentLine, startFailure, plainStartReason, plainWhy, answerText, factoryStart, factoryStartOptions, questionPreview, shownStatus, personName, isOwnLine, ownerName, ageWords, listedName, setPersonNames, doneAt, askedAt, showsAnswerChip, treeRows, proofMark, fileProofLabel, stamp, ago, needName, needListName, needKindWord, needApprove, needNever, needStoppedWord, needStoppedLine, needFix, needEnds, needState, needStopsWord, needHow, needSignIn, questionCommands, questionWords, needItems, helperStartReason, helperSignedOut, SIGN_IN_WHY, needWarnings, needTickets, needsYouFrom, countsOf, stepOf, progressOf, WONT_DO, noLiveWhy, NO_LIVE_WORDS, phoneTabMarks, workStopped};
+  return {fromPhone, menuShown, menuStep, calendar, historyChange, applyStateDelta, waitWords, waitsOf, waitOf, durationWords, moneyWords, spendWords, costLine, startCostWords, spendTotal, stuckWords, weekStart, inThisWeek, ticketKey, keyTag, kindWord, kindTag, helperState, helperRows, helperShown, helpersWorking, HELPER_WORDS, dueWords, quietWords, dueLate, stepsText, updatedText, resolved, agentLabel, askerLabel, childrenOf, creationOrder, parentOf, parentChoices, laneSorted, laneReorder, plainFileName, cleanOutcome, outcome, plainNames, scrubText, relaySender, historyWho, historyView, dedupeHistory, footerState, STATUS_WORD, STATUS_ORDER, STATUS_CHOICES, MOVE_CHOICES, LANES, laneOf, laneMove, statusWord, changesAsked, columnOf, helperAlive, backgroundWhy, needsYou, needsYouCount, isNotice, isBringBack, isFactoryDraft, factoryDrafts, FACTORY_DRAFT_WORDS, uniqueNeeds, computerBusy, inNeeds, firstColumnWithTickets, columnChipLabel, phoneParts, cronHuman, ongoingKind, ongoingLine, workCount, flushPending, historyLine, winningAnswer, needAction, agentRows, serviceLinks, agentLine, startFailure, plainStartReason, plainWhy, answerText, factoryStart, factoryStartOptions, questionPreview, shownStatus, personName, isOwnLine, ownerName, ageWords, listedName, setPersonNames, doneAt, askedAt, showsAnswerChip, treeRows, proofMark, fileProofLabel, stamp, ago, needName, needListName, needKindWord, needApprove, needNever, needStoppedWord, needStoppedLine, needFix, needEnds, needState, needStopsWord, needHow, needSignIn, questionCommands, questionWords, needItems, helperStartReason, helperSignedOut, SIGN_IN_WHY, needWarnings, needTickets, needsYouFrom, countsOf, stepOf, progressOf, WONT_DO, noLiveWhy, NO_LIVE_WORDS, phoneTabMarks, WAIT_LINES, WAIT_NOTE, workStopped, prOf, mergeWaitWords};
 });

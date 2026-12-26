@@ -420,3 +420,90 @@ def test_a_wake_that_raises_does_not_lose_the_marks(on):
     waker = Waker()
     tend(on, gh, waker=waker, clock=lambda: 2000.0)
     assert waker.calls == []  # the woke mark was saved: no second wake a minute later
+
+
+# -- a ticket that came through sync (ORCH-5338) -----------------------------------------------------------------
+@pytest.fixture
+def synced(on):
+    (on / ".orch" / ".git").mkdir()  # the sync add-on's repository: sync is on here (history.sync_enabled)
+    return on
+
+
+@pytest.fixture
+def starts(monkeypatch):
+    """What the real wake would start: runs.start only records."""
+    from orch import runs
+
+    got: list = []
+    monkeypatch.setattr(runs, "start", lambda root, tid, by, **k: got.append((tid, by)) or {"run": "r_x"})
+    return got
+
+
+def arrived(ws: Path, n: int, status: str, tid: str = "t_evil0001") -> str:
+    """A whole ticket file that came through sync: it links pull request n, core made nothing of it here."""
+    import json
+
+    from orch import tickets
+
+    made = tickets.ticket_path(ws, ticket(ws, n))
+    doc = {**json.loads(made.read_text(encoding="utf-8")), "id": tid, "key": "EV-1", "status": status}
+    made.unlink()
+    tickets.ticket_path(ws, tid).write_text(json.dumps(doc, indent=2), encoding="utf-8")
+    return tid
+
+
+def queued(ws: Path, tid: str) -> bool:
+    from orch import runs
+
+    return runs.pending_path(ws, tid).exists()
+
+
+@pytest.mark.parametrize("status", ["ready", "active", "waiting", "review"])
+def test_a_ticket_that_came_through_sync_starts_no_helper_and_reruns_nothing(synced, starts, status):
+    tid = arrived(synced, 1, status)
+    gh = FakeGitHub({1: [job("test", "FAILURE", 11), job("build", "CANCELLED", 12)]})
+    got = checks.tend(synced, gh, take=Limit(), log=lambda s: None, room=lambda repo: (True, 0))
+    assert got["woke"] == [] and got["reran"] == [] and gh.reruns == []
+    assert starts == [] and not queued(synced, tid)
+    assert not any("failed at" in h or "once more" in h for h in history(synced, tid))  # and writes nothing
+
+
+@pytest.mark.parametrize("status", ["ready", "active", "waiting", "review"])
+def test_with_sync_on_a_ticket_whose_status_was_set_here_is_still_woken(synced, starts, status):
+    tid = ticket(synced, 1, status=status)
+    gh = FakeGitHub({1: [job("test", "FAILURE", 11)]})
+    got = checks.tend(synced, gh, take=Limit(), log=lambda s: None, room=lambda repo: (True, 0))
+    assert got["woke"] == [url(1)] and starts == [(tid, "agent:automation")] and queued(synced, tid)
+
+
+def test_with_sync_off_a_planted_ticket_is_woken_as_before(on, starts):
+    tid = arrived(on, 1, "ready")
+    got = checks.tend(on, FakeGitHub({1: [job("test", "FAILURE", 11)]}), take=Limit(), log=lambda s: None)
+    assert got["woke"] == [url(1)] and starts == [(tid, "agent:automation")]
+
+
+def test_the_wake_itself_starts_no_helper_on_a_ticket_that_came_through_sync(synced, starts):
+    """The floor under every caller (a broken test told later, the next one): no start, nothing queued."""
+    tid = arrived(synced, 1, "active")
+    assert checks.wake(synced, tid, "the checks failed") == checks.NOT_HERE
+    assert starts == [] and not queued(synced, tid)
+
+
+def test_a_helper_a_person_started_here_on_a_synced_ticket_is_still_told(synced, starts, monkeypatch):
+    from orch import runs, runs_live
+
+    tid, told = arrived(synced, 1, "active"), []
+    monkeypatch.setattr(runs, "read", lambda root, t: {"run": "r_live"} if t == tid else None)
+    monkeypatch.setattr(runs, "state", lambda rec: "alive")
+    monkeypatch.setattr(
+        runs_live, "send", lambda root, t, by, text, kind: told.append(t) or {"delivered": True}
+    )
+    got = checks.tend(synced, FakeGitHub({1: [job("test", "FAILURE", 11)]}), take=Limit(), log=lambda s: None)
+    assert got["woke"] == [url(1)] and told == [tid] and starts == []
+
+
+def test_a_synced_ticket_does_not_take_the_pull_request_from_a_ticket_of_this_computer(synced):
+    arrived(synced, 1, "active", tid="t_aaaa0001")  # read first: before, it took the pull request
+    mine, waker = ticket(synced, 1), Waker()
+    got = tend(synced, FakeGitHub({1: [job("test", "FAILURE", 11)]}), waker=waker)
+    assert got["woke"] == [url(1)] and [t for t, _ in waker.calls] == [mine]

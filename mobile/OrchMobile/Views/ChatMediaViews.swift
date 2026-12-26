@@ -252,14 +252,9 @@ struct InlineVideo: View {
         if let played, FileManager.default.fileExists(atPath: played.path) { return played }
         guard let fileName = FileFace.videoFileName(blobId: blobId, name: name),
               let data = await model.blob(blobId), !Task.isCancelled else { return nil }
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("orch-video-\(UUID().uuidString)", isDirectory: true)
-        let url = folder.appendingPathComponent(fileName)
-        do {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try data.write(to: url, options: [.atomic, .completeFileProtection])
-            played = url
-            return url
-        } catch { try? FileManager.default.removeItem(at: folder); return nil }
+        guard let url = try? OpenedFiles.write(data, name: fileName, prefix: OpenedFiles.videoPrefix) else { return nil }
+        played = url
+        return url
     }
 }
 

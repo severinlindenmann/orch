@@ -72,7 +72,7 @@ AUTO_LEFT_LINE = "Left for you by the Auto Reviewer: "
 AUTO_ANSWERED_LINE = "Answered for you in Away mode: "
 UNDONE_LINE = "Undone by you: "
 REVIEWER_TASKS = ("The Auto Reviewer found work missing", "The Reviewer found work missing")
-OWNER_ONLY = "owner_only"  # a question the owner took back from Away mode: never answered for them again
+OWNER_ONLY = "owner_only"  # a question only a person answers: taken back from Away mode, or asked so
 
 # What Away mode never answers (owner 18 Nov on ORCH-428): words or new names, money, production, deploy or
 # sending out, deleting or anything that cannot be undone, logins and keys. Words split by spaces; each one is
@@ -212,7 +212,7 @@ def decide(root: Path, ticket: dict, facts: list[dict | None], sent_back: int = 
         return None
     kind = kind_of_work(ticket, facts)
     res = {"kind": kind, "points": []}
-    if tickets._open_questions(ticket):
+    if tickets.open_questions(ticket):
         return {**res, "verdict": "leave", "why": "a question on this ticket waits for your answer."}
     if any(f is None for f in facts):
         return {**res, "verdict": "wait", "why": "GitHub could not be read; looked at again next time."}
@@ -387,7 +387,7 @@ def away_answerable(ticket: dict, q: dict, root: Path | None = None) -> tuple[bo
     if q.get("answer") is not None or q.get("taken_back") is not None:
         return False, "already settled"
     if q.get(OWNER_ONLY):
-        return False, "you took it back from Away mode"
+        return False, "only you answer it"
     if q.get("action") is not None:
         return False, "a Merge or action card"
     card = q.get("card")
@@ -471,7 +471,7 @@ def held(root: Path, ticket: dict) -> bool:
 def answer_away(root: Path, dry_run: bool = False) -> list[dict]:
     """Every open question on a working ticket: Away mode answers what it may at once. Returns
     [{ticket, key, question, routine, why, answer, done, away}]."""
-    from orch import reviewer  # reviewer imports autoreview: here, no cycle at load
+    from orch import history, reviewer  # reviewer imports autoreview: here, no cycle at load
 
     out = []
     for t in tickets.list_all(root):
@@ -483,6 +483,8 @@ def answer_away(root: Path, dry_run: bool = False) -> list[dict]:
             ok, why = away_answerable(t, q, root)
             if ok and reviewer.quote_stale(root, t, q):
                 ok, why = False, reviewer.QUOTE_STALE
+            if ok and not history.shown_here(root, t, q):
+                ok, why = False, reviewer.NOT_ASKED_HERE
             row = {
                 "ticket": t["id"],
                 "key": t.get("key") or t["id"],
@@ -578,7 +580,7 @@ def _undo_send_back(root: Path, tid: str, by: str) -> dict:
         raise Refused("There is nothing of the Reviewer's to undo on this ticket.")
     with runs.locked(root, tid):  # a run that starts meanwhile takes this lock too: checked inside it
         rec = runs.read(root, tid)
-        if rec and runs.state(rec) != "dead":
+        if runs.snapshot(root, rec=rec).held:
             raise Refused(
                 "A helper already works on what the Reviewer asked. Send it a note on the ticket instead."
             )

@@ -39,7 +39,7 @@ t.setdefault("history", []).extend([
    "text": "To unblock it, type this here:\\n\`echo orch-4307-ran\`\\nIf macOS answers \\"Permission denied\\", this one does the same with your password:\\n\`sh tools/ask-pass.sh\`"},
   {"at": at(2), "by": "agent:standin", "chat_message": True,
    "text": "Then bring it up to date. It takes about a minute:\\n\`sh tools/slow.sh\`"}])
-tickets._write(root, t)
+tickets.write(root, t)
 `, tid);
     await page.route(/\/api\/state(\?.*)?$/, async route => {
       const res = await route.fetch();
@@ -166,7 +166,7 @@ root, tid = Path.cwd(), sys.argv[1]
 t = tickets.load(root, tid)
 t.setdefault("history", []).append({"at": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"), "by": "agent:standin", "chat_message": True,
   "text": "Last, check all of it:\\n\`\`\`bash\\necho row-one\\nsh tools/status.sh\\necho row-three\\n\`\`\`"})
-tickets._write(root, t)
+tickets.write(root, t)
 `, tid);
       await reload();
       await openPane();
@@ -189,6 +189,27 @@ tickets._write(root, t)
       const ran = (await row.locator('.live-job-out').innerText()).split('\n').map(x => x.trim());
       must(ran.includes('row-one') && !ran.includes('row-three'), 'the row did not stop at the first that failed: ' + ran.join(' / '));
       await pictures('row-failed', row);
+
+      // messages follow the command and the chat stands at its end: the plain line stays in view over the terminal, also
+      // after the panel was drawn again for the new session (ORCH-5303)
+      const pass = block('sh tools/ask-pass.sh'), chat = page.locator('#live-dock [data-live-chat]').first();
+      const size = page.viewportSize();
+      orchAsPerson('session', 'end', 'terminal');  // Run here opens it: that new session draws the panel again
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await reload();
+      await openPane();
+      await page.waitForTimeout(1000);
+      await chat.evaluate(b => { b.scrollTop = b.scrollHeight; });
+      await page.waitForTimeout(300);
+      await act('chat.term', () => pass.locator('[data-key="live-here-run"]').evaluate(b => b.click()));  // no scrolling of Playwright's own
+      await pass.locator('.run-term-live').waitFor({ timeout: 30000 });
+      await page.waitForTimeout(2500);
+      const at = await pass.locator('.live-here-say').evaluate(e => { const r = e.getBoundingClientRect(), b = e.closest('[data-live-chat]').getBoundingClientRect(); return { above: Math.round(b.top - r.top), below: Math.round(r.bottom - b.bottom) }; });
+      must(at.above <= 0 && at.below <= 0, 'the plain line above the terminal is outside the chat\'s view: ' + JSON.stringify(at));
+      await pictures('messages-follow', chat);
+      await act('chat.term.stop', () => pass.locator('[data-key="live-here-stop"]').click());
+      await pass.locator('.live-here-ran').waitFor({ timeout: 30000 });
+      await page.setViewportSize(size);
 
       // a long one shows Running, and Stop in the terminal header stops it
       const slow = block('sh tools/slow.sh');

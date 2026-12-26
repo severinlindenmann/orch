@@ -172,7 +172,9 @@ function cwInput() {
 }
 function cwOpen(kind, o = {}) {
   const fresh = !cwUi.pick || cwUi.pick.kind !== kind;
-  cwUi.pick = {kind, q:o.q || '', at:o.at ?? -1, search:!!o.search, from:o.from || cwUi.pick?.from || null, idx:fresh ? 0 : cwUi.pick.idx, items:cwUi.pick && !fresh ? cwUi.pick.items : [], groups:cwUi.pick && !fresh ? cwUi.pick.groups : null};
+  const was = fresh ? null : cwUi.pick, q = o.q || '';
+  // got: the words the items are the answer to (ORCH-4875)
+  cwUi.pick = {kind, q, got:was ? was.got : null, at:o.at ?? -1, search:!!o.search, from:o.from || cwUi.pick?.from || null, idx:was && was.q === q ? was.idx : 0, items:cwUi.pick && !fresh ? cwUi.pick.items : [], groups:cwUi.pick && !fresh ? cwUi.pick.groups : null};
   document.querySelectorAll('.chat-page details.menu[open]').forEach(d => { d.open = false; });
   cwDraw();
   cwFetch();
@@ -180,9 +182,11 @@ function cwOpen(kind, o = {}) {
 async function cwFetch() {
   const p = cwUi.pick, seq = ++cwUi.seq;
   if (!p) return;
+  const q = p.q;
+  p.enter = false;  // typing on takes a waiting Enter back
   let d = null;
   try {
-    const res = await fetch('/api/chat/pick?for=' + p.kind + '&q=' + encodeURIComponent(p.q), {cache:'no-store'});
+    const res = await fetch('/api/chat/pick?for=' + p.kind + '&q=' + encodeURIComponent(q), {cache:'no-store'});
     d = res.ok ? await res.json() : null;
   } catch { d = null; }
   if (seq !== cwUi.seq || cwUi.pick !== p) return;  // a newer search took its place
@@ -190,6 +194,9 @@ async function cwFetch() {
   p.failed = !d;
   p.items = p.groups.flatMap(g => array(g.items).map(it => ({...it, group:g.name})));
   p.idx = Math.min(p.idx, Math.max(0, p.items.length - 1));
+  p.got = q;
+  if (p.enter && p.items.length) { cwChoose(p.items[p.idx]); return; }
+  p.enter = false;
   cwDraw();
 }
 function cwDraw() {
@@ -243,6 +250,8 @@ function cwKeys(e) {
   const n = p.items.length;
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); if (n) { p.idx = (p.idx + (e.key === 'ArrowDown' ? 1 : n - 1)) % n; cwDraw(); } }
   else if (e.key === 'Enter' || e.key === 'Tab') {
+    // the list still shows the answer to an earlier letter: the pick is made when the one for these words is here
+    if (p.got !== p.q) { e.preventDefault(); e.stopPropagation(); p.enter = true; return; }
     if (!n) { cwClose(); return; }  // nothing to pick: Enter sends, Tab moves on
     e.preventDefault(); e.stopPropagation(); cwChoose(p.items[p.idx]);
   } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cwClose(true); }

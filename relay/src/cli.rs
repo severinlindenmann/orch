@@ -28,7 +28,9 @@ Usage:
 Admin commands:
   workspaces list                    list the workspaces
   workspaces remove <id> [--dry-run] delete a workspace with its messages, files and problem reports
-  groups list                        list the groups
+  groups list                        list the groups, and the pairs that may not talk through their group
+  groups limit <ws id> <ws id>       these two may not message each other through their group
+  groups unlimit <ws id> <ws id>     lift that limit
   groups remove <id> [--dry-run]     delete a group (its workspaces stay, outside any group)
   cleanup [--dry-run]                remove history (messages, files, problem reports, log lines) of workspaces
                                      that no longer exist; take a backup of relay.db first
@@ -88,6 +90,8 @@ pub enum AdminWhat {
     WorkspacesRemove(String),
     GroupsList,
     GroupsRemove(String),
+    /// (one workspace, the other, may they talk through their group)
+    GroupsTalk(String, String, bool),
     Cleanup,
     KeysShow,
     KeysNew,
@@ -166,6 +170,12 @@ fn parse_admin(args: &[String]) -> Result<Admin, String> {
         ["workspaces", "remove", id] => AdminWhat::WorkspacesRemove(id.to_string()),
         ["groups", "list"] => AdminWhat::GroupsList,
         ["groups", "remove", id] => AdminWhat::GroupsRemove(id.to_string()),
+        ["groups", verb @ ("limit" | "unlimit"), x, y] => {
+            AdminWhat::GroupsTalk(x.to_string(), y.to_string(), *verb == "unlimit")
+        }
+        ["groups", "limit" | "unlimit", ..] => {
+            return Err("limit and unlimit need two workspace ids (see workspaces list).".into())
+        }
         ["workspaces" | "groups", "remove"] => {
             return Err("remove needs an id (see the list command).".into())
         }
@@ -547,6 +557,27 @@ async fn run_with(c: &Client, a: Admin) -> Result<String, String> {
                     plural(members as i64, "workspace", "workspaces")
                 ));
             }
+            let (_, v) = c.call(Method::GET, "/admin/api/talk-limits").await?;
+            for p in v["items"].as_array().into_iter().flatten() {
+                out.push_str(&format!(
+                    "No group talk: {} and {}\n",
+                    p["a"].as_str().unwrap_or(""),
+                    p["b"].as_str().unwrap_or("")
+                ));
+            }
+        }
+        AdminWhat::GroupsTalk(x, y, talk) => {
+            c.call_with(
+                Method::PUT,
+                "/admin/api/talk-limits",
+                Some(serde_json::json!({"a": x, "b": y, "talk": talk})),
+            )
+            .await?;
+            out.push_str(&if talk {
+                format!("{x} and {y} may talk through their group again.\n")
+            } else {
+                format!("{x} and {y} may no longer talk through their group. Pair rules are unchanged.\n")
+            });
         }
         AdminWhat::GroupsRemove(id) => {
             let (_, v) = c.call(Method::GET, "/admin/api/groups").await?;

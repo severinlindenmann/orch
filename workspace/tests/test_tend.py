@@ -5,10 +5,11 @@ in priority order."""
 import json
 import subprocess
 import time
+from pathlib import Path
 
 import pytest
 
-from orch import adapters, brake, config, runs, runs_live, runwatch, tend, tickets
+from orch import adapters, brake, config, runs, runs_live, runwatch, tend, ticketindex, tickets
 
 
 @pytest.fixture(autouse=True)
@@ -266,6 +267,45 @@ def test_the_wakes_pass_starts_a_done_wait_and_touches_no_idle_helper(proj, run,
     assert tend.wakes(proj)["actions"] == []  # never twice
 
 
+def test_the_wakes_pass_reads_only_the_waiting_tickets(proj, run, new_ticket, starts, monkeypatch):
+    """ORCH-5790: it read all 10,000 ticket files once a minute to find the few that wait."""
+    other, tid, plain = new_ticket("crew"), new_ticket("lead"), new_ticket("plain")
+    assert run("wait", tid, "--on", f"ticket:{other}")[0] == 0
+    _status(proj, other, "review")
+    ticketindex.rows(proj)
+    read, real = [], tickets.read_text
+    monkeypatch.setattr(
+        tickets, "read_text", lambda p, *a, **k: read.append(Path(p).stem) or real(p, *a, **k)
+    )
+    assert [r["ticket"] for r in tend._wakes(proj)] == [tid]
+    assert tid in read and plain not in read
+
+
+def test_a_line_that_cannot_move_is_known_without_a_pass(proj, new_ticket, monkeypatch):
+    """ORCH-5790: "stands" only when every start in line is held; a place that got free, a finished ticket's
+    session that could make room or anything unsure asks for the pass."""
+    a, b = new_ticket("a"), new_ticket("b")
+    for tid in (a, b):
+        runs_live._queue_for_slot(proj, tid, runs_live.AUTOMATION_BY, "it is due")
+    held = {a: "3 helpers are working at once", b: "3 helpers are working at once"}
+    monkeypatch.setattr(runs_live, "_held", lambda root, by="agent:tend": None)
+    monkeypatch.setattr(runs_live, "busy_words", lambda own, load=None: None)
+    monkeypatch.setattr(runs_live, "auto_hold", lambda root, tid, by: held[tid])
+    assert tend.line_stands(proj) is True
+    held[b] = None
+    assert tend.line_stands(proj) is False  # b may start
+    monkeypatch.setattr(runs_live, "_held", lambda root, by="agent:tend": "the computer is very busy")
+    assert tend.line_stands(proj) is True  # nothing at all may start
+    monkeypatch.setattr(runs_live, "_held", lambda root, by="agent:tend": None)
+    held[b] = "3 helpers are working at once"
+    monkeypatch.setattr(runs_live, "records", lambda root: [{"ticket": b, "mode": "live"}])
+    assert tend.line_stands(proj) is True
+    _status(proj, b, "review")
+    assert tend.line_stands(proj) is False  # its session may end and make room
+    monkeypatch.setattr(runs_live, "records", lambda root: 1 / 0)
+    assert tend.line_stands(proj) is False  # unsure: the pass looks
+
+
 def test_the_wakes_pass_does_nothing_while_paused_or_at_the_usage_limit(
     proj, run, new_ticket, starts, monkeypatch
 ):
@@ -339,8 +379,6 @@ def test_a_pull_request_wait_is_refused_when_nothing_would_wake_it(
     code, _, err = run("wait", tid, "--on", f"pr:{PR_URL}")
     assert code == 2 and "Wait for a time instead" in err and "pull-requests" not in err
     monkeypatch.setattr(addons, "active", lambda root: {"pull-requests": {}})
-    code, _, err = run("wait", tid, "--on", "pr:https://github.com/o/r/pull/10")
-    assert code == 2 and "Link it first" in err  # not linked: the add-on never reads it
     for bad in ("not-a-link", f"{PR_URL}oops"):
         code, _, err = run("wait", tid, "--on", f"pr:{bad}")
         assert code == 2 and "pull/<n>" in err
@@ -348,6 +386,32 @@ def test_a_pull_request_wait_is_refused_when_nothing_would_wake_it(
     code, _, err = run("wait", tid, "--on", f"pr:{PR_URL}")
     assert code == 2 and "merged already" in err
     assert tickets.load(proj, tid)["status"] != "waiting"
+
+
+def test_waiting_on_an_unlinked_pull_request_adds_the_link(proj, run, new_ticket, starts, prs_on):
+    """ORCH-6111: one command, not a refusal and then two."""
+    tid = new_ticket()
+    code, out, _ = run("wait", tid, "--on", f"pr:{PR_URL}/files")
+    assert code == 0 and f"Added the link {PR_URL} to the ticket" in out
+    assert [r["url"] for r in tickets.load(proj, tid)["refs"]] == [PR_URL]
+    code, out, _ = run("wait", tid, "--on", f"pr:{PR_URL}")
+    assert code == 0 and "Added the link" not in out
+    assert len(tickets.load(proj, tid)["refs"]) == 1
+    _pr_state(proj, tid, "merged")  # the added link is a real one: its state wakes the ticket
+    assert [a["action"] for a in tend.run(proj)["actions"]] == ["wake"]
+
+
+def test_waiting_on_another_tickets_pull_request_names_that_ticket(proj, run, new_ticket, prs_on):
+    owner, tid = new_ticket(), new_ticket()
+    assert run("ref", "add", owner, PR_URL)[0] == 0
+    key = tickets.load(proj, owner)
+    key = key.get("key") or key["id"]
+    code, _, err = run("wait", tid, "--on", f"pr:{PR_URL}")
+    assert code == 2 and f"--on ticket:{key}" in err
+    t = tickets.load(proj, tid)
+    assert t["refs"] == [] and t["status"] != "waiting"
+    tickets.set_status(proj, owner, "dropped", "human:tester")  # a dropped ticket holds no pull request
+    assert run("wait", tid, "--on", f"pr:{PR_URL}")[0] == 0
 
 
 def test_an_idle_helper_waiting_on_a_pull_request_is_ended_not_reminded(proj, run, new_ticket, child, prs_on):
@@ -682,11 +746,13 @@ def test_line_status_says_why_tickets_wait(proj, new_ticket, monkeypatch):
         "waiting": [a],
         "why": "the computer is very busy (54 'orch record tail' at once)",
         "limit": None,
+        "stands": None,
     }
     monkeypatch.setattr(runs_live, "_pressure", lambda root: None)
     monkeypatch.setattr(runs_live, "_full", lambda root: 3)
     assert runs_live.line_status(proj) == {
         "waiting": [a], "why": "3 helpers are working at once, the most you allowed", "limit": 3,
+        "stands": None,
     }  # fmt: skip
     monkeypatch.setattr(runs_live, "_full", lambda root: None)
     assert runs_live.line_status(proj)["why"] is None  # only the short pause between starts: no reason shown

@@ -1467,6 +1467,12 @@ def _send(
         return None
 
 
+def _why(errors: list[str]) -> str:
+    """The reason of the first refusal `_send` collected ("<to>: <reason>"), as its own sentence."""
+    why = errors[0].split(": ", 1)[-1].strip() if errors else ""
+    return why or "The relay did not take it. Try again."
+
+
 # ---- host: groups ----------------------------------------------------------------------------------------
 
 
@@ -2447,7 +2453,7 @@ def ask(root: Path, tid: str, ws: str, qid: str, by: str = "agent:relay") -> dic
     t = tickets.load(root, tid)
     q = next((x for x in t.get("questions", []) if x["id"] == qid), None)
     if q is None:
-        raise Refused(f"Ticket {tid} has no question {qid}.")
+        raise Refused(f"Ticket {tickets.called(t)} has no question {qid}.")
     if q.get("answer") is not None:
         raise Refused(f"{qid} is already answered.")
     if q.get("kind") is not None or _PERMISSION_WORDS.search(q["text"] + " " + " ".join(q["options"])):
@@ -2469,11 +2475,12 @@ def ask(root: Path, tid: str, ws: str, qid: str, by: str = "agent:relay") -> dic
             "via": "helper",
             "question_kind": "info",
         }
-        msg = _send(root, ws, "question", body, tid, mid=mid)
+        errors: list[str] = []
+        msg = _send(root, ws, "question", body, tid, mid=mid, errors=errors)
     if msg is None:
-        raise Refused(
-            "The question could not be sent now. It is kept and goes out with the next relay command."
-        )
+        # None is a clear no (the relay's, or the check for secrets): nothing is kept, nothing goes out later.
+        # A relay that cannot be reached gives a message with sent False instead, and that one waits
+        raise Refused(f"The question was not sent. {_why(errors)}")
     asked = net.read_json(relay._asked_path(root), {})
     asked[mid] = {
         "ticket": tid,
@@ -2482,7 +2489,7 @@ def ask(root: Path, tid: str, ws: str, qid: str, by: str = "agent:relay") -> dic
         "group": gid,
         "question_digest": tickets.question_digest(q),  # the question as it was sent
     }
-    if tickets._helper_tool():
+    if tickets.helper_tool():
         # ORCH-5171: a helper handed the person's question on, the person did not choose this workspace for
         # it: the member's answer is kept as a note and the question stays open for the person
         asked[mid]["for_person"] = True
@@ -3900,7 +3907,7 @@ def _status_of(root: Path, ticket: dict) -> str:
     if s == "review":  # not accepted by the member's own person yet: still working (contract 3.4)
         return "working"
     rec = runs.read(root, ticket["id"])
-    return "working" if rec and runs.state(rec) == "alive" else "queued"
+    return "working" if runs.snapshot(root, rec=rec).alive else "queued"
 
 
 def own_version() -> dict:
@@ -4057,8 +4064,11 @@ def say_member(
         from orch import msgtrust
 
         # callers pass PERSON_VIA only after their own person check: marked as the person's words (ORCH-1202)
+        errors: list[str] = []
         with msgtrust.as_person(via == tickets.PERSON_VIA and tickets.agent_tool() is None):
-            msg = _send(root, host, "text", body, j.get("ticket"))
+            msg = _send(root, host, "text", body, j.get("ticket"), errors=errors)
+        if msg is None and errors:  # a clear no: the text is nowhere, so never "Written into the group"
+            raise Refused(f"Your text was not written into the group. {_why(errors)}")
         _own_sent(j, msg)
     return msg or {"sent": False}
 

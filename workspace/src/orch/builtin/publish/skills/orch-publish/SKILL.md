@@ -88,7 +88,9 @@ longer or replaced: share it again.
     orch publish app tracker --no-auth               # an open link, only when the user asks
 {{/public}}
     orch publish app tracker --new-token             # a new view link; the old one stops working
-                                                     # helpers deploy one app one at a time; editing it over several
+                                                     # may take several minutes: give the command 15, or run it
+                                                     # in the background
+                                                     # helpers deploy one app at a time; editing it over several
                                                      # steps: orch lock take deploy:tracker first (orch skill)
     orch publish settings tracker --private --days 30  # change a deployed app without a new upload (also
                                                      # --public, --auth, --no-auth, --permanent, --new-token)
