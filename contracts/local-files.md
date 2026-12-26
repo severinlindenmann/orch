@@ -426,7 +426,9 @@ automatic sort, ORCH-3063) puts an item from the list on an open ticket (not Cha
   taken back, and the dispatcher never moves such a ticket from Backlog to Ready. The same mark goes on a ticket
   that gets a mail, a chat, a call (its transcript, summary, next steps or to-dos), a webhook call, or a message,
   status or answer of another workspace. An add-on sets it with `tickets.outside_ext()` (a new ticket's first write)
-  or `tickets.mark_outside()` (before the words go on a ticket). A Chat line of orch with such words (a call's card)
+  or `tickets.mark_outside()` (before the words go on a ticket). A ticket the person's New ticket made for an item
+  keeps the item's id in `ext.relay.made_for` (ORCH-5528): when the item moves off it and nobody worked on it, it is
+  dropped (`ext.relay.made_off: true`); moving the item back opens it again. A Chat line of orch with such words (a call's card)
   has `outside: true`; a ticket made from a chat that holds one, or another workspace's words, is marked too.
   The first line of a chat that goes on from another (Start a fresh chat, or the next message after a ticket was made) has `continues: <chat id>`; the older chat counts as well.
 - **List line:** `{"decision": "place", "ticket": {…}, "reason": "guess|put|named|together", "by": …}` plus the item's own
