@@ -82,10 +82,14 @@ def _words(item: dict, msg: dict) -> str:
 
 
 def _saved_files(root: Path, mid: str) -> list[Path]:
-    """The item's files already saved on this computer (a phone's files, saved where the item first went)."""
-    from orch import relay
+    """The item's files already saved on this computer: a drop's in the Inbox (ORCH-6226: they went missing when
+    the item took the Chat list's way to a ticket), a phone's where the item first went."""
+    from orch import inbox_drop, relay
 
     out: list[Path] = []
+    e = next((x for x in inbox_sorted.items(root) if x["id"] == mid), None)
+    if e is not None and inbox_drop._is_drop(e):
+        out += [p for _, p in inbox_drop._saved(root, e)]
     with contextlib.suppress(OSError, ValueError, TypeError, AttributeError, Refused):
         saved = relay._v3_state(root).get("saved") or {}
         for key, rel in saved.items():
@@ -171,12 +175,16 @@ def may_start(root: Path, item: dict, msg: dict, ticket: dict, how: str, by: str
     return True, ""
 
 
+def wake_id(mid: str, tid: str) -> str:
+    """The id of the input a put queues for the ticket's helper: Undo finds it again."""
+    return "p_" + hashlib.sha256(f"{mid}:{tid}".encode()).hexdigest()[:16]
+
+
 def _wake(root: Path, item: dict, ticket: dict, note: str) -> str:
     """Give the item to the ticket's helper (queued input, never a person's: it starts nothing by itself),
     then start the helper when none is on it. Returns "woke", "started" or the reason it did not."""
     tid = ticket["id"]
-    pid = "p_" + hashlib.sha256(f"{item['id']}:{tid}".encode()).hexdigest()[:16]
-    runs.pending_add(root, tid, BY, "message", note, VIA, pid)
+    runs.pending_add(root, tid, BY, "message", note, VIA, wake_id(item["id"], tid))
     if runs.held(root, tid):  # the record of a killed helper wakes nobody (ORCH-5501)
         return "woke"
     try:
@@ -226,6 +234,8 @@ def put(root: Path, mid: str, ref: str, *, how: str, by: str) -> dict:
             raise Refused(f"The sender of {mid} may not reach {key}.")
     if how == "person" and not str(by).startswith("human:"):
         raise ValueError("a person's put needs a person")
+    if how in ("guess", "agent") and item.get("secret"):  # as inbox_drop.put (ORCH-4172)
+        raise Refused(f"{mid} holds a secret: a person puts it on a ticket.")
     msg = _message(root, mid)
     words = _words(item, msg)
     saved = _saved_files(root, mid)

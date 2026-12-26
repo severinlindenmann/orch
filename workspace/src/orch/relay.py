@@ -4867,6 +4867,8 @@ def _phone_drop(root: Path, msg: dict, who: str, by: str, final: bool) -> tuple[
         text = f"On {put['key']}: {n} item{'s' if n != 1 else ''}"
     else:
         text = f"In the Inbox: {n} item{'s' if n != 1 else ''}"
+        if why := r.get("put_refused"):  # kept, but not on the ticket the person picked: said why
+            text += f". {why}"
     _ack_once(root, mid, frm, put.get("ticket") or "", not put.get("put"), text)
     with contextlib.suppress(Refused, OSError, ValueError):
         from orch import phone_inbox
@@ -5573,6 +5575,7 @@ def _send_peer_result(root: Path, t: dict, r: dict, n: int, asked: bool = False)
         e.status = 422  # callers took it for "the relay is away" and tried again for ever, saying nothing
         raise
     files = _result_files(root, t, asked)
+    wanted = len(_result_evidence(t, asked))
     row = next((w for w in _directory(root) if isinstance(w, dict) and w.get("id") == to), None)
     if not ((row or {}).get("can_send") or {}).get("files"):
         files = []  # the admin's rule lets no file through: the text still goes
@@ -5602,6 +5605,8 @@ def _send_peer_result(root: Path, t: dict, r: dict, n: int, asked: bool = False)
         text += f"\n{summary}"
     if sent:
         text += f"\n{sent} result file{'s' if sent != 1 else ''} sent with it."
+    if (left := wanted - sent) > 0:  # ORCH-6226: never a Finished that hides a file that stayed here
+        text += f"\n{left} result file{'s' if left != 1 else ''} could not be sent."
     mid = _result_id(tid, hand_over, n)
     try:
         send_text(root, to, text, tid, "result", reply_to=hand_over, view=False, mid=mid)
@@ -5609,6 +5614,17 @@ def _send_peer_result(root: Path, t: dict, r: dict, n: int, asked: bool = False)
         if getattr(e, "status", None) != 409:  # 409: the relay has it already, that is a send
             raise
     return mid
+
+
+DROPPED_TOLD_DAYS = 2  # a hand-over closed longer ago is history: an update of orch tells nobody about it
+
+
+def _dropped_lately(t: dict) -> bool:
+    if t.get("status") != "dropped":
+        return False
+    import time
+
+    return time.time() - _epoch(t.get("updated_at")) < DROPPED_TOLD_DAYS * 86400
 
 
 def _handed_over_here(root: Path, r: dict) -> bool:
@@ -5733,6 +5749,35 @@ def _answer_asks(root: Path, t: dict) -> bool:
     return told
 
 
+def _tell_dropped(root: Path, t: dict, r: dict, n: int, who: str) -> bool:
+    """ORCH-6226: a task handed over to us was closed here without a result. The other workspace hears it once
+    (no reason, no name: those are ours), marked failure so its own helper goes on. False: the relay is away,
+    the next pass tries again."""
+    title = _hand_over_title(root, t, r["message"])
+    text = f"Not done: {title}\nThe task was closed there without a result."
+    mid = _result_id(t["id"], r["message"], n, "dropped")
+    line = f"Told {who}: the task was closed without a result"
+    try:
+        send_text(root, r["from"], text, t["id"], "failure", reply_to=r["message"], view=False, mid=mid)
+    except Refused as e:
+        if _unreachable(e):
+            return False
+        if getattr(e, "status", None) != 409:
+            mid, line = NOT_SENT, f"{who} was not told that the task was closed: {clean_untrusted(str(e), 200)}"
+
+    def op(tk):
+        rr = tk["ext"]["relay"]
+        if rr.get("dropped_sent") is not None:
+            return tickets.NO_WRITE
+        rr["dropped_sent"] = mid
+        tickets.add_history(tk, RECEIPT_BY, line, "relay")
+
+    with contextlib.suppress(Refused, OSError):
+        tickets.apply_op(root, t["id"], op, by=tickets.SYSTEM)
+        return True
+    return False
+
+
 def sync_peer_results(root: Path) -> list[str]:
     """Tell each handed-over ticket's result once per finish, and the result of each ticket made from another
     workspace's message. Returns the ticket ids told now."""
@@ -5751,8 +5796,10 @@ def sync_peer_results(root: Path) -> list[str]:
         finished = t.get("status") in ("review", "done")
         if finished and r.get("result_sent"):
             continue  # told already (the usual case: no file is read for it)
+        dropped = _dropped_lately(t)  # ORCH-6226: closed as Won't do: the other workspace waited for ever
         if (
             not finished
+            and not (dropped and r.get("dropped_sent") is None)
             and not r.get("result_sent")
             and (r.get("failure_sent") or not _helper_not_started(t))
         ):
@@ -5761,6 +5808,10 @@ def sync_peer_results(root: Path) -> list[str]:
             continue
         n = r.get("results") if isinstance(r.get("results"), int) else 0
         who = _shown_name(root, r["from"], "the other workspace")
+        if t.get("status") == "dropped":
+            if dropped and r.get("dropped_sent") is None and _tell_dropped(root, t, r, n, who):
+                told.append(t["id"])
+            continue
         if not finished:
             if r.get("result_sent"):  # opened again: its next finish is told again
 

@@ -135,7 +135,8 @@ def test_without_a_files_rule_only_the_text_goes(proj, run, rel):
     _finish(proj, run, tid)
     run("relay", "inbox")
     sent = _back(rel)
-    assert [m["type"] for m in sent] == ["text"] and "result file" not in sent[0]["body"]["text"]
+    assert [m["type"] for m in sent] == ["text"] and "sent with it" not in sent[0]["body"]["text"]
+    assert "1 result file could not be sent." in sent[0]["body"]["text"]  # ORCH-6226: never hidden
 
 
 def test_a_result_file_that_cannot_reach_the_relay_keeps_the_whole_result_for_the_next_try(proj, run, rel):
@@ -198,6 +199,31 @@ def test_a_helper_that_cannot_start_is_told_once(proj, run, rel):
     assert sent[0]["body"]["text"].startswith("Not started: Write the release notes\n")
     hist = [h["text"] for h in _ticket(run, tid)["history"]]
     assert hist.count("Told Reports: the helper could not start") == 1
+
+
+def test_a_task_closed_without_a_result_is_told_once(proj, run, rel):
+    """ORCH-6226: Won't do here left the other workspace waiting for ever."""
+    connect(run, rel)
+    tid = _taken(proj, run, rel)
+    assert run("ticket", "status", tid, "dropped")[0] == 0
+    run("relay", "inbox")
+    run("relay", "inbox")
+    (sent,) = _back(rel)
+    assert sent["body"]["text"].startswith("Not done: Write the release notes\n")
+    assert sent["body"]["update"]["kind"] == "failure"
+    assert [h["text"] for h in _ticket(run, tid)["history"]].count(
+        "Told Reports: the task was closed without a result"
+    ) == 1
+
+
+def test_a_task_closed_long_ago_tells_nobody_after_an_update(proj, run, rel):
+    connect(run, rel)
+    tid = _taken(proj, run, rel)
+    assert run("ticket", "status", tid, "dropped")[0] == 0
+    p = proj / ".orch" / "tickets" / f"{tid}.json"
+    p.write_text(json.dumps({**json.loads(p.read_text()), "updated_at": "2026-01-02T10:00:00Z"}))
+    run("relay", "inbox")
+    assert _back(rel) == []
 
 
 def _handed(run) -> tuple[str, str]:
