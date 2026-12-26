@@ -114,4 +114,17 @@ final class JoinedPhoneTests: XCTestCase {
     func testLabelsAreNotShouted() {
         XCTAssertEqual(["result", "failure", "stopped"].compactMap(ChatBuilder.label(forKind:)).map(ChatBuilder.shownLabel), ["Result", "Did not work", "Stopped"])
     }
+
+    /// The arrow to the newest message stayed at the end of a long General chat: "at the end" is said again at every step
+    /// near the end, and a scroll through old messages says nothing.
+    func testTheEndIsMeasuredOnlyNearIt() {
+        typealias R = ConversationRules
+        XCTAssertEqual(R.nearEnd(22_000), R.nearEnd(500), "far is one value")
+        XCTAssertTrue(R.leftEnd(R.nearEnd(500)), "far still counts as left")
+        XCTAssertNotEqual(R.nearEnd(-140), R.nearEnd(-84), "each step near the end is told")
+        XCTAssertTrue(R.reachedEnd(R.nearEnd(-140.4)))
+        for d: CGFloat in [-200, 0, 24, 25, 96, 97, 5_000] {
+            XCTAssertEqual(R.reachedEnd(R.nearEnd(d)), R.reachedEnd(d)); XCTAssertEqual(R.leftEnd(R.nearEnd(d)), R.leftEnd(d))
+        }
+    }
 }

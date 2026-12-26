@@ -54,6 +54,9 @@ enum ConversationRules {
     /// the row takes its height from the list when it shows, and that alone must never count as reaching or leaving
     /// the end (ORCH-2672).
     static func leftEnd(_ distance: CGFloat) -> Bool { distance > 96 }
+    /// The distance as far as `reachedEnd` and `leftEnd` need it: one value for everything far away, so a scroll through
+    /// old messages reports nothing.
+    static func nearEnd(_ distance: CGFloat) -> CGFloat { min(distance.rounded(), 97) }
 
     /// ORCH-4335 (owner 16 Dec): a chat of up to this many rows is laid out whole (VStack), not lazily. A lazy stack
     /// places rows it has not measured yet by an estimate; with the list held at its bottom, a row that changes height
@@ -226,6 +229,9 @@ struct ConversationView: View {
     @State private var foundShown = false
     @State private var helperShown = false
     @State private var atBottom = true
+    /// Where the end of the list was last (a plain box: noting it draws nothing again).
+    @State private var end = EndPlace()
+    private final class EndPlace { var distance: CGFloat = 0 }
     /// The person turned this ticket's news off here: the line stays for a second tap until they leave.
     @State private var newsTurnedOff = false
     private var newsShown: Bool { newsTurnedOff || model.ticketNews(resolved.workspace, resolved.ticket) != nil }
@@ -743,7 +749,8 @@ struct ConversationView: View {
                 // Not an overlay: the button takes its own row above the composer, so it never covers a bubble.
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     if !atBottom {
-                        Button { scroll(proxy, to: "conversation-bottom", anchor: .bottom) } label: { JumpToLatestButton(count: unread(items)) }
+                        // The tap itself says that the person is at the end: a long chat measures its rows only after the jump (ORCH-6217).
+                        Button { atBottom = true; rememberRead(); scroll(proxy, to: "conversation-bottom", anchor: .bottom) } label: { JumpToLatestButton(count: unread(items)) }
                             .buttonStyle(PressStyle()).accessibilityIdentifier("jump-latest")
                             .frame(maxWidth: .infinity, alignment: .trailing).padding(.horizontal, 12).padding(.bottom, 12)
                     }
@@ -755,12 +762,18 @@ struct ConversationView: View {
                 // Before, the end marker's onAppear / onDisappear set it: when a sent photo made the list grow and
                 // scroll, the marker left, the jump row came and took height, the marker came back, the row went,
                 // and so on without end inside one update: the app stood still.
-                .onScrollGeometryChange(for: Bool.self) { ConversationRules.reachedEnd(ConversationRules.distanceToEnd($0)) } action: { _, reached in
-                    if reached && !atBottom { atBottom = true; rememberRead() }
+                // The distance, not a yes or no, and nothing while the end is far: a yes that was overruled once by a scroll
+                // phase with the place from before a far jump was never said again, and the arrow stayed at the end (ORCH-6217).
+                .onScrollGeometryChange(for: CGFloat.self) { ConversationRules.nearEnd(ConversationRules.distanceToEnd($0)) } action: { _, distance in
+                    end.distance = distance
+                    if ConversationRules.reachedEnd(distance) && !atBottom { atBottom = true; rememberRead() }
                 }
                 .onScrollPhaseChange { _, phase, context in
                     listResting = phase == .idle
-                    if phase != .animating && atBottom && ConversationRules.leftEnd(ConversationRules.distanceToEnd(context.geometry)) { atBottom = false }
+                    if phase != .animating && atBottom && ConversationRules.leftEnd(ConversationRules.distanceToEnd(context.geometry)) {
+                        atBottom = false
+                        DispatchQueue.main.async { if ConversationRules.reachedEnd(end.distance) && !atBottom { atBottom = true; rememberRead() } }
+                    }
                     // ORCH-3999: a list left past its end at rest goes back to its end (one jump, never a glide)
                     if phase == .idle && ConversationRules.blankBelowEnd(context.geometry) { proxy.scrollTo("conversation-bottom", anchor: .bottom) }
                 }

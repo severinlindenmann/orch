@@ -234,3 +234,4 @@ Read (a helper has it); "is thinking…" shows only while a helper has it.
 - A search hit in an archived General message opens that day under Older messages. A ticket link there opens in the
   same sheet, and Back returns to the day.
 - Web app: **New ticket** and **Start ticket** (was: New topic). "Nothing here yet" shows only when nothing older waits.
+- The arrow to the newest message goes away at the end of a very long General chat too, and what is there counts as read.

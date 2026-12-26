@@ -64,8 +64,14 @@ import XCTest
         XCTAssertTrue(day.firstMatch.waitForExistence(timeout: 10)); day.firstMatch.tap()
         let chip = app.buttons["chip-PIL-12"].firstMatch
         XCTAssertTrue(chip.waitForExistence(timeout: 10)); app.revealWhole(chip); shot(app, "joined-old-day-link"); chip.tap()
-        XCTAssertTrue(el(app, "chat-info").waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["Ticket info"].firstMatch.waitForExistence(timeout: 10), "the ticket opens in front, not under the sheet")
+        // in front: the ticket's own button can be tapped, and the day behind it can not
+        let info = app.buttons.matching(NSPredicate(format: "label == 'Ticket info'")).firstMatch
+        XCTAssertTrue(info.waitForExistence(timeout: 10)); sleep(1)
+        XCTAssertTrue(info.isHittable, "the ticket opens in front, not under the sheet")
+        XCTAssertFalse(chip.exists && chip.isHittable, "the day is behind the ticket")
         shot(app, "joined-old-day-ticket")
+        guard let back = app.buttons.matching(identifier: "chat-back").allElementsBoundByIndex.last(where: \.isHittable) else { return XCTFail("no Back") }
+        back.tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'you can read, not reply'")).firstMatch.waitForExistence(timeout: 10), "Back returns to the day")
     }
 }

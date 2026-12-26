@@ -56,9 +56,8 @@ struct ChatHistoryView: View {
                                 .onAppear { AccessibilityNotification.Announcement(ChatDay.noMatchText(term)).post() }
                         case .days(let found):
                             ForEach(found.reversed(), id: \.day) { day in
-                                NavigationLink {
-                                    ConversationView(id: .general(workspace: workspaceId), historyDay: day.day, goToToday: { dismiss() })
-                                } label: {
+                                // by value, like every link here: what is pushed any other way stays on top of `path`
+                                NavigationLink(value: ChatRoute.generalDay(workspaceId, day: day.day)) {
                                     HStack(spacing: 14) {
                                         Image(systemName: "clock")
                                         VStack(alignment: .leading, spacing: 6) {
@@ -81,7 +80,7 @@ struct ChatHistoryView: View {
                                 .themeFont(15).foregroundStyle(Theme.muted).accessibilityIdentifier("history-groups-no-match")
                         }
                         ForEach(groups, id: \.key) { group in
-                            NavigationLink { GroupRoomView(key: group.key) } label: {
+                            NavigationLink(value: ChatRoute.group(host: group.key.host, id: group.key.id)) {
                                 Text("\(group.title) · finished \(ShellTime.day(group.messages.last?.at))")
                             }.accessibilityIdentifier(GroupListRow.rowID(group))
                         }
@@ -99,6 +98,8 @@ struct ChatHistoryView: View {
                 case .ticket(let ws, let ticket): TicketChatView(workspaceId: ws, ticketId: ticket)
                 case .info(let ws, let ticket):
                     ConversationInfoView(conversation: ticket.map { .topic(workspace: ws, ticket: $0) } ?? .general(workspace: ws))
+                case .generalDay(let ws, let day):
+                    ConversationView(id: .general(workspace: ws), historyDay: day, goToToday: { dismiss() })
                 case .group(let host, let id): GroupRoomView(key: GroupKey(host: host, id: id))
                 default: EmptyView()
                 }
