@@ -175,7 +175,7 @@ struct ArtifactViewer: View {
     /// "Looks good" only once the content is on screen: never approve something that was not seen.
     private var canApprove: Bool {
         guard case .ready(let content) = loadState else { return false }
-        switch content { case .quickLook, .shareOnly, .link: return false; default: return true }
+        switch content { case .quickLook, .webVideo, .shareOnly, .link: return false; default: return true }
     }
 
     private var canComment: Bool {
@@ -184,7 +184,7 @@ struct ArtifactViewer: View {
         case .publish(.page), .publish(.bundle): return true
         case .data(_, _, let mime): return mime == "application/pdf" || mime.hasPrefix("image/")
         case .publish(.file(let file)): return file.type == "application/pdf" || file.type.hasPrefix("image/")
-        case .quickLook, .shareOnly, .link, .text: return false
+        case .quickLook, .webVideo, .shareOnly, .link, .text: return false
         }
     }
 
