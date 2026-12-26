@@ -144,7 +144,8 @@ relay is a separate, explicit step of the relay client (relay-api.md, Problems),
   `next` is the token for the following page. A record that could not be read fully says so in `unavailable`.
 - `refusals [--days 30] [--limit 10] [--json]`: how often each command was refused (exit 2), the most common first,
   added up over every workspace of this computer. Every refused command adds one line to `refusals.jsonl` in the orch
-  home: `{at, ws, cmd, text}`, `ws` a short hash of the workspace folder (never its name), `text` only the words of orch's own program, every value
+  home: `{at, ws, cmd, text, typed}` (`typed`: the refused command with only orch's command words, option names
+  and fixed choices, every other word `…`; a repeated-refusal report lists the 3 most common under "More details"), `ws` a short hash of the workspace folder (never its name), `text` only the words of orch's own program, every value
   (a title, a name, a path, a number) as `…`; `null` when an add-on's own program refused (`cmd` is then the add-on alone). About 1 MB, then one older
   file. Off with `diag.enabled off`. `ticket`, when a helper's run was refused: a short hash of workspace and ticket. The file never leaves the computer.
   A refusal seen 5 times on 3 tickets is reported once per computer (again when its number doubled) by the Lessons add-on as

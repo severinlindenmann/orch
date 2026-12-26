@@ -3365,10 +3365,12 @@ def _main(argv: list[str] | None, watchdog) -> int:
     argv = ["--help" if a == "--help-all" else a for a in argv]
     want_json = "--json" in argv
     root, typed = None, argparse.Namespace()
+    parser = None  # once built: a refusal keeps the shape of what was typed
 
     def refuse(e: Refused) -> int:
         words = (getattr(typed, "cmd", None) or (argv[0] if argv else ""), getattr(typed, "sub", None))
-        refusals.count(root, " ".join(str(w) for w in words if w), e)
+        line = (parser, argv) if parser is not None else None
+        refusals.count(root, " ".join(str(w) for w in words if w), e, line)
         known = refusals.names(typed)
         said, hint = refusals.fill(str(e), known), refusals.fill(e.hint, known)
         # a confirmation that could not be asked (no terminal) is a question: no "Refused:" in front
