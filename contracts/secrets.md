@@ -362,6 +362,10 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   lines of a closed fenced block that names a programming language. There a bare word with a digit in it is still a
   value (`password = hunter2`), stricter than in a code file. `orch secret scan` and the phone
   view keep the full rule. A refusal of a file names the file and the line, of a text the field and the line.
+- ORCH-5875: a traceback or test failure line passes: `KeyError`, `ForeignKeyError` or `MissingKeyError` (after no
+  module that names a secret), a colon, one quoted name (at most 40 characters of letters joined by `_ . -`), then at most closing marks
+  and six lower-case words. A value with a digit, anything else after it, `TokenError` and `EncryptionKeyError` stay
+  refused; a later `name: value` on the same line is still read. A short letters-only word there passes.
 - Never prints the matched text or a key's value. Kinds: `private-key`, `orch-token`, `api-key`, `github-token`,
   `gitlab-or-slack-token`, `aws-key`, `jwt`, `bearer-token`, `api-token`, `password-in-url`, `webhook-token`,
   `secret-value`, `stored-key`.

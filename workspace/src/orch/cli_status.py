@@ -294,7 +294,7 @@ def _services_cmd(args, root: Path) -> None:
             if rec is not None:
                 lines.append(brake.paused_words(rec))
             elif (back := brake.resumed(root)) is not None:  # ORCH-2556: a lifted pause names who lifted it
-                lines.append(brake.resumed_words(back))
+                lines.append(brake.resumed_words(back, root))
             from orch import managerservice
 
             service = managerservice.status(root)

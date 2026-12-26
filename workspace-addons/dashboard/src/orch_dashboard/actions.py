@@ -2963,9 +2963,23 @@ OPS = {
 def computer_user() -> str:
     """The computer's login name (what an action is recorded under when nobody picked a name in "You: ...")."""
     try:
-        return re.sub(r"[^A-Za-z0-9_.@ -]", "_", getpass.getuser())[:64]
+        user = getpass.getuser()
     except (OSError, KeyError, ImportError):
         return ""
+    from orch import personid
+
+    # the terminal's spelling (personid.login_actor): the login jürg is human:jürg from both (ORCH-5509)
+    return personid.login_actor(user).removeprefix("human:") if user else ""
+
+
+def computer_user_before() -> str:
+    """The login as the dashboard spelled it before ORCH-5509 (A-Z only: jürg was j_rg), "" when it is the same:
+    lines already stored under it are still the person's own."""
+    try:
+        old = re.sub(r"[^A-Za-z0-9_.@ -]", "_", getpass.getuser())[:64]
+    except (OSError, KeyError, ImportError):
+        return ""
+    return old if old != computer_user() else ""
 
 
 # The profile a browser picked after a token login (ORCH-1035): set by the server for one request (each request

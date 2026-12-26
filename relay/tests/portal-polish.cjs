@@ -372,6 +372,7 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
    assert.ok(asked.some(u=>/\/people\?limit=15&offset=0/.test(u)));assert.ok(!asked.some(u=>/\/admin\/api\/people$/.test(u)),'no request for every person');
    assert.deepEqual([...d.querySelectorAll('#app .segmented button')].map(b=>b.textContent),['All 42','Set up 21','Not set up yet 21']);assert.equal(d.querySelector('#top-add').textContent,'Add person');
    assert.match(d.querySelector('tr[data-list-row=rp_anna]').textContent,/Annaanna@example.com2 workspacesSet up/);assert.match(d.querySelector('tr[data-list-row=rp_ben]').textContent,/Ben–MarketingNot set up yet/)})}
+ check('ORCH-5372 a Browsers cell with browsers is a block cell (no lone dot on a phone), a dash is not',()=>{const cell=id=>d.querySelector('tr[data-list-row='+id+'] td[data-label=Browsers]');assert.equal(cell('rp_anna').className,'cell-block');assert.equal(cell('rp_ben').className,'')});
  {const qs=d.querySelector('[name=peopleSearch]');qs.value='tester 3';qs.dispatchEvent(new w.Event('input',{bubbles:true}));await new Promise(r=>setTimeout(r,320));await settle();
   check('ORCH-3440 people search goes to the relay and the counts follow it',()=>{assert.equal(d.querySelectorAll('tr[data-list-row]').length,10);assert.match(w.location.hash,/q=tester/);assert.equal(d.querySelector('#app .segmented button').textContent,'All 10')})}
  click(byText(app(),'.segmented button','Not set up yet 5'));await wait();

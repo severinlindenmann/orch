@@ -54,3 +54,17 @@ def test_agent_written_workspace_file_cannot_change_the_recorded_person(tmp_path
     f.write_text(json.dumps({"me": "Mallory", "people": ["Anna", "Mallory"]}))
     assert people.current(tmp_path) == "Anna"
     assert actions.actor(tmp_path) == "human:Anna"
+
+
+def test_the_login_is_spelled_as_the_terminal_spells_it(tmp_path, monkeypatch):
+    """ORCH-5509: one person, one name: the login jürg is human:jürg from the dashboard as from the terminal."""
+    import getpass
+
+    from orch import tickets
+
+    monkeypatch.setattr(getpass, "getuser", lambda: "jürg")
+    assert actions.computer_user() == "jürg"
+    assert actions.actor(tmp_path) == tickets.current_actor_login() == "human:jürg"
+    assert actions.computer_user_before() == "j_rg"  # lines already stored under it stay the person's own
+    monkeypatch.setattr(getpass, "getuser", lambda: "lume")
+    assert actions.computer_user() == "lume" and actions.computer_user_before() == ""
