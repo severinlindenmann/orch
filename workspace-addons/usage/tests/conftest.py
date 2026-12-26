@@ -198,8 +198,8 @@ def switcher(tmp_path, monkeypatch):
             return calls.read_text().splitlines() if calls.exists() else []
 
         @staticmethod
-        def changes():
-            return [c for c in Fake.calls() if not c.startswith("list")]
+        def changes():  # a read and the question what `run` can do (route.probe) change nothing
+            return [c for c in Fake.calls() if not c.startswith("list") and c != "run --help"]
 
         @staticmethod
         def failing(on=True):
