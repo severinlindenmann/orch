@@ -38,6 +38,9 @@ class FakeGh:
         self.review_err = ""  # #1764: GitHub refuses the APPROVE review with this text
         self.lost = 0  # this many next merges land on GitHub but their answer gets lost on the way back
         self.author = "helper-bot"  # who wrote the pull request (ORCH-1118)
+        self.listed = None  # the pull request's own whole file list (ORCH-6186; None: refused)
+        self.base_now = "develop"  # its base branch once that list was read
+        self.count = None  # how many files GitHub says it changes (None: as many as listed)
         self.quarantine_runs = None  # run ids of the quarantine workflow on the head (None: no such workflow)
 
     def __call__(self, argv, env=None, **kw):
@@ -64,6 +67,13 @@ class FakeGh:
             return subprocess.CompletedProcess(argv, 0, json.dumps({"baseRefName": "develop"}), "")
         if args[:2] == ["api", f"repos/acme/app/compare/develop...{self.head}"]:
             return subprocess.CompletedProcess(argv, 0, json.dumps(self.files), "")
+        if args[:3] == ["api", "--paginate", "repos/acme/app/pulls/12/files?per_page=100"]:
+            out = "".join(json.dumps(f, ensure_ascii=False) + "\n" for f in self.listed or [])
+            return subprocess.CompletedProcess(argv, 1 if self.listed is None else 0, out, "")
+        if args[:2] == ["pr", "view"] and args[3:] == ["--json", "headRefOid,baseRefName,changedFiles"]:
+            n = len(self.listed or []) if self.count is None else self.count
+            facts = json.dumps({"headRefOid": self.head, "baseRefName": self.base_now, "changedFiles": n})
+            return subprocess.CompletedProcess(argv, 0, facts, "")
         if args[0] == "api" and args[1].startswith("repos/acme/app/contents/"):
             name, _, ref = args[1].removeprefix("repos/acme/app/contents/").partition("?ref=")
             if ref == self.head and name in self.whole:
@@ -892,6 +902,52 @@ def test_a_workflow_name_that_is_no_plain_path_is_not_read_whole(monkeypatch):
     assert len(calls) == 1
     many = [_wf_file("x")] + [{"filename": f"f{i}.py"} for i in range(ghmerge.COMPARE_MAX)]
     assert ghmerge._whole_texts(read, "gh", "acme/app", HEAD, many) == {}
+
+
+def _many(n: int, *last) -> list:
+    return [{"filename": f"src/f{i}.py", "status": "modified"} for i in range(n - len(last))] + list(last)
+
+
+def test_a_workflow_past_githubs_compare_limit_is_found_in_the_whole_list(gh):
+    """ORCH-6186: compare lists 300 files; the queue counts the workflow after them, so the card must too."""
+    gh.files, gh.listed = _many(300), _many(400, _wf_file("    timeout-minutes: 30 # a\u2028b"))
+    for how in ({}, {"own": True}, {"must_read": True}):
+        wf = ghmerge.workflow_check(PR, HEAD, **how)
+        assert [f["name"] for f in wf["files"]] == [WF] and wf["safe"] is False
+
+
+def test_a_large_change_without_a_workflow_is_no_workflow_change(gh):
+    gh.files, gh.listed = _many(300), _many(400)
+    assert ghmerge.workflow_check(PR, HEAD, must_read=True) is None
+    gh.files = _many(299)
+    gh.calls.clear()
+    assert ghmerge.workflow_check(PR, HEAD) is None
+    assert not any("--paginate" in c for c in gh.calls)  # a whole compare needs no second read
+
+
+@pytest.mark.parametrize("cut", ["refused", "short", "twice", "most", "odd", "rename", "base", "other"])
+def test_a_large_change_not_read_whole_counts_as_a_workflow_change(gh, cut):
+    gh.files, gh.listed = _many(300), _many(400)
+    if cut == "refused":
+        gh.listed = None
+    elif cut == "short":
+        gh.count = 401
+    elif cut == "twice":
+        gh.listed = [*_many(399), {"filename": "src/f0.py", "status": "modified"}]
+    elif cut == "most":
+        gh.listed = _many(ghmerge.FILES_MOST)
+    elif cut == "base":  # pointed at another base branch while the list was read
+        gh.base_now = "main"
+    elif cut == "other":  # compare saw a workflow that the list does not have
+        gh.files = _many(300, _wf_file("x"))
+    elif cut == "odd":
+        gh.listed = [*_many(399), "no file"]
+    else:
+        gh.listed = _many(400, {"filename": "src/b.py", "status": "renamed", "previous_filename": None})
+    wf = ghmerge.workflow_check(PR, HEAD)
+    assert wf["safe"] is False and ghmerge.UNSEEN_FILES in ghmerge.workflow_words(wf)
+    with pytest.raises(ghmerge.GitHubUnreachable):  # a card nobody looks at is not made on half a list
+        ghmerge.workflow_check(PR, HEAD, must_read=True)
 
 
 class FakeClock:
