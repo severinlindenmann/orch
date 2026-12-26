@@ -47,6 +47,21 @@ SEND_MAX = 20  # read marks per pull: a first run with many read chats sends the
 # what this workspace reads as v2 (§7.2): state, and the commands open a chat (ORCH-2678), make a ticket and
 # start a ticket with their decisions (commands.py, ORCH-2622); every other kind comes as v1, as today
 READS = {"versions": [1, 2], "actions": ["open_chat", "make_ticket", "start_ticket"]}
+CAPS_AGAIN = 600  # the same after a try that did not say everything (the relay was updated, or away)
+
+
+def reads(root: Path) -> dict:
+    """READS, with stop_ticket (ORCH-5928) for a relay that knows it: an older one refuses the whole list."""
+    from orch import onesend
+
+    more = ["stop_ticket"] if onesend.serves(root, "stop_ticket") else []
+    return {**READS, "actions": [*READS["actions"], *more]}
+
+
+def takes_stop(root: Path) -> bool:
+    """The relay hands a phone's Stop to this workspace: it knows the command and was told so (_declare)."""
+    want = reads(root)["actions"]
+    return "stop_ticket" in want and _load(root).get("caps_said") == [_own(root), *want]
 
 
 def _path(root: Path) -> Path:
@@ -115,13 +130,17 @@ def _declare(root: Path, st: dict, now: float) -> None:
         last = st.get(key)
         return isinstance(last, (int, float)) and 0 <= now - last < secs
 
-    own = _own(root)
-    caps_due = not lately("caps_at", CAPS_EVERY)
+    own, want = _own(root), reads(root)
+    said = [own, *want["actions"]]
+    # what changed since the last look (the relay was updated) is said now, not hours later
+    every = CAPS_EVERY if st.get("caps_said") == said else CAPS_AGAIN if st.get("caps_tried") == said else 0
+    caps_due = not lately("caps_at", every)
     # ORCH-5923: right after an update of orch or of the relay the phones search here, not hours later
     if not caps_due and (st.get("asks_said") == [own, *phone_find.ASKS] or lately("asks_at", ASKS_EVERY)):
         return
     st["asks_at"] = now
     if caps_due:
+        st["caps_tried"] = said
         st["caps_at"] = now
     who = relay.whoami(root)
     asks = who.get("phone_asks") if isinstance(who, dict) else None
@@ -137,9 +156,13 @@ def _declare(root: Path, st: dict, now: float) -> None:
     have = who.get("msg") if isinstance(who, dict) else None
     if not isinstance(have, dict):
         return  # an older relay: nothing to say
-    if sorted(have.get("versions") or []) == READS["versions"] and have.get("actions") == READS["actions"]:
+    if sorted(have.get("versions") or []) == want["versions"] and sorted(have.get("actions") or []) == sorted(
+        want["actions"]
+    ):
+        st["caps_said"] = said
         return  # with any action listed the relay would hand that kind over as v2, which is not read here
-    relay._api(root, "PATCH", "/v1/me", {"msg": READS})
+    relay._api(root, "PATCH", "/v1/me", {"msg": want})
+    st["caps_said"] = said
 
 
 def _refusal(root: Path, own: str, t: dict, up_to: int) -> Refused | None:

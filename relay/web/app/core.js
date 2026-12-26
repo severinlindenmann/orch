@@ -40,7 +40,9 @@
       const pr = await proofFor(method, path, bytes);
       if (pr) h['X-Orch-Proof'] = pr;
     }
-    const r = await fetch(path, { method, headers: h, body: b, credentials: web ? 'same-origin' : 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
+    // no way through: the page's own words, never the browser's ("Failed to fetch", "Load failed"); still a TypeError (isNetErr)
+    const r = await fetch(path, { method, headers: h, body: b, credentials: web ? 'same-origin' : 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' })
+      .catch(() => { throw new TypeError('The relay could not be reached. Check the connection and try again.'); });
     if (r.status === 401) throw new Cut();
     if (!r.ok) {
       let e = {}; try { e = await r.json(); } catch (_) { /* no body */ }
@@ -125,7 +127,7 @@
   // relay builds from the request (client_id, text, attachments), every file listed with its size and hash.
   async function signedText(req, files) {
     // the location, feedback and team choice too (ORCH-4143): the relay copies them into the body it checks
-    const body = {}; for (const k of ['client_id', 'text', 'attachments', 'location', 'feedback', 'team']) if (req[k] !== undefined) body[k] = req[k];
+    const body = {}; for (const k of ['client_id', 'text', 'attachments', 'location', 'feedback', 'team', 'load', 'load_file']) if (req[k] !== undefined) body[k] = req[k];
     if (typeof req.human_review === 'boolean' && !req.ticket) body.human_review = req.human_review; // a new topic's choice, signed as the relay builds it
     const m = { v: 1, id: rid('m_', 16), from: DEV.id, to: req.to, type: 'text', created_ms: Date.now(), origin: 'person', body };
     if (req.ticket) m.ticket = req.ticket;

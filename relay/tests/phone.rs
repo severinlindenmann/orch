@@ -418,7 +418,7 @@ async fn phone_reply_unpaired_workspace_or_phone_is_refused_plainly() {
     let (s, v) = ws_text(&t, &b, &p.0, "hi").await;
     assert_eq!(s, 403, "{v}");
     let msg = v["message"].as_str().unwrap();
-    assert!(msg.contains("Phones") && msg.contains("B"), "{msg}");
+    assert!(msg.contains("People") && msg.contains("B"), "{msg}");
     // B's "phones" message reaches no phone of A's
     ws_text(&t, &b, "phones", "b broadcast").await;
     let (_, m) = t.phone(&p, "GET", "/v1/phone/messages", None).await;

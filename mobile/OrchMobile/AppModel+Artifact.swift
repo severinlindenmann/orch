@@ -14,6 +14,7 @@ extension AppModel {
         if found == nil, let a = ticket?.view?.attachments.first(where: { $0.id == id || $0.blobId == id || $0.artifactId == id }) {
             found = ArtifactItem(a, in: chat)
         }
+        if found == nil, let f = ticket?.view?.away.first(where: { $0.id == id && $0.canFetch }) { found = ArtifactItem(f, in: chat) }
         if found == nil, let a = tickets.compactMap({ $0.view?.attachments.first { $0.id == id } }).first {
             found = ArtifactItem(a, in: chat)
         }

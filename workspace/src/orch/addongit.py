@@ -789,6 +789,17 @@ def _card_of_entry(e: dict) -> dict | None:
     return card(m, e["git"], e["git"]["commit"], e["hash"], packages)
 
 
+def _person_only() -> None:
+    """ORCH-5172: which code from a link runs as the person, on the whole computer, is their choice."""
+    from orch import addonown
+
+    if addonown.helper_here():
+        raise Refused(
+            "Only a person adds, updates or rolls back an add-on from a link. Ask them: Settings, Add-ons "
+            "(or put a card on your ticket with orch ask)."
+        )
+
+
 def add(
     root: Path,
     link_spec: str,
@@ -799,6 +810,7 @@ def add(
 ) -> dict:
     """Fetch, read, show the card and on yes install and turn the add-on on in this workspace. `commit`:
     exactly that version (the one a card showed); the link's branch or tag stays the one updates follow."""
+    _person_only()
     where = parse(link_spec)
     with fetched(where["link"], where["ref"], _pinned(commit)) as (repo, commit):
         folder = find_addon(repo, where["name"])
@@ -882,6 +894,7 @@ def _save(root: Path, entry: dict) -> None:
 
 def back(root: Path, name: str, yes: bool = False) -> dict:
     """Go back to the version before the last update (its copy and environment were kept)."""
+    _person_only()
     e = _entry(name)
     if e is None or not e.get("git"):
         raise Refused(f"{name} is not an add-on from a link on this computer.")

@@ -130,7 +130,7 @@ def add_parsers(sub, common) -> None:
     x = pub.add_parser("connect", parents=[common], help="connect this folder to a publish server")
     x.add_argument("url", nargs="?")
     x.add_argument("--workspace")
-    x.add_argument("--token")
+    x.add_argument("--token", help=argparse.SUPPRESS)  # still works; not needed, as for the relay below
     x.add_argument(
         "--paste",
         action="store_true",
@@ -728,9 +728,10 @@ def _paste_hint() -> None:
 
 
 def _read_token(what: str = "token", ask: str = "Workspace token from your admin") -> str:
-    """The relay token (or connect code) without the command line (ORCH-2748): asked for with hidden typing
-    at a terminal, else the first line on standard input (a script: `orch relay connect … < token.txt`).
-    The hint never suggests a command line that holds the token (shell history, an agent's command log)."""
+    """The relay or publish token (or connect code) without the command line (ORCH-2748, ORCH-5170): asked for
+    with hidden typing at a terminal, else the first line on standard input (a script:
+    `orch relay connect … < token.txt`). The hint never suggests a command line that holds the token
+    (shell history, an agent's command log)."""
     if term.is_terminal(sys.stdin):
         try:
             token = getpass.getpass(f"{ask} (typing stays hidden): ")
@@ -761,11 +762,14 @@ def _run_publish(args, root: Path, out) -> None:
         if args.paste:
             _paste_hint()
             args.url, args.workspace, args.token = publish.parse_connect_text(sys.stdin.read())
-        elif not (args.url and args.workspace and args.token):
+        elif not (args.url and args.workspace):
             raise Refused(
-                "To connect, give the address, --workspace and --token from your admin, "
-                "or paste the admin's whole text with: orch publish connect --paste"
+                "To connect, give the address and --workspace from your admin "
+                "(orch asks for the token), or paste the admin's whole text with: "
+                "orch publish connect --paste"
             )
+        elif not args.token:
+            args.token = _read_token()
         who = publish.connect(root, args.url, args.workspace, args.token)
         out(
             args,

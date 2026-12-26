@@ -579,6 +579,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   (`history.status_here`), the automation add-on acts only on a failure question asked here (`history.asked_here`),
   and a ticket that waits for the helper's sign-in goes on only when that wait was set here. A ticket that arrived
   or was moved through sync waits for a person (`orch run start`, or its status set here again).
+- 2026-12-24 (ORCH-5391): **a workspace that had Backup to another computer on before that update keeps its own Ready
+  and waiting tickets.** Their status or wait counts as set here when the history line that set it is recorded as made
+  here; one that came through sync stays held (contracts/history.md).
 - 2026-12-24 (ORCH-5761, focus F4): **a switch that is on works without a repeat made by hand.** While "Start tickets
   by themselves" is on, the automation add-on's minute pass has core start the helper watcher's pass (every 5 minutes,
   within a minute for a new ticket); while the Reviewer is on, its pass every 15 minutes. Same limits, same pause, one
@@ -589,6 +592,14 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   types in Chat to another workspace for no ticket is a chat line there (no ticket, no card, no helper; Move makes
   a ticket), or the answer to the one ticket that waits for it; an answer never makes a ticket. A helper's text, a
   file and a handed-over task stay requests with their card. No switch (`docs/relay.md`).
+- 2026-12-25 (ORCH-5924, owner, picks of ORCH-5778): **every picture of a ticket opens on the phone when its name is
+  tapped.** The phone asks for that one file (`load_file` beside `load`), the computer sends it then and not before; no
+  extra message, no notification. A file the check finds a password in stays on the computer and says so.
+- 2026-12-25 (ORCH-5925, owner, same picks): **PDF, video, sound, Office and zip files of a ticket reach the person's own
+  signed-in phones,** although their inside cannot be checked for passwords (the readable part is, and the file must be
+  what its name says). Never on a page for a group, another workspace or a subscriber. Over 4 MB only on a tap.
+- 2026-12-25 (ORCH-5926, owner, same picks): **web links open over the chat inside the app;** Done returns to the same
+  line, Safari stays one tap away.
 - 2026-12-25 (ORCH-5922, owner pick A on card 2 of ORCH-5778): **the phone's first place is Needs you.** The bottom
   bar is Needs you, Workspaces, Inbox (Tickets joined it with ORCH-5923). It lists every workspace's questions, then results to check, and questions are
   answered on the card. It replaces the Start tab (ORCH-3542 D1: pins and dashboard are a row on the workspace's

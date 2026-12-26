@@ -6,6 +6,18 @@
 - **Pin this ticket** / **Unpin**: on the ticket's info page, or by holding a row in Tickets. Pins stay on this phone.
 - Seen in `phone/` under "2 · Search".
 
+# 25 Dec Answer on the notification, stop a helper (ORCH-5927, ORCH-5928)
+- **Lock screen:** a question with two or three short options shows them as buttons when the notification is held, plus "Open the ticket". Face ID asks before an answer counts. Then the notification reads **Answered: Yes** / "Tap to take it back." for 8 s; after that "<workspace> is told.". Any other question (long options, details behind it, a permission) has no buttons and opens the app.
+- **Chat:** while a helper works, **Working ›** stands top right (picture phone-8). It opens a sheet: "The helper is working", what it does, since when and on which computer, and **Stop**. Then "Stopping…", then "Stopped at 14:03" with "What is done stays done." and **Continue**. Computer off: "Will stop when the computer is back.". Section 21 of the index has every state. Only who may start a ticket from the phone sees it.
+
+# 25 Dec Every file of a ticket opens on the phone, links open over the chat (ORCH-5924, ORCH-5925, ORCH-5926; the owner's picks of ORCH-5778)
+- Media, links and files, **Photos**: a picture that is still only on the computer is a dashed tile with a down arrow and its name. A tap opens the viewer at once with "Fetching it from the computer…", then the picture. Before the tap nothing of it leaves the computer; no message, no notification.
+- **Files**: one card per file with its letters, its size and what a tap does: Open (PDF, text), Play (video, sound), Share (a spreadsheet, a zip: "opens in another app"). A file that is still on the computer has the down arrow; one that stays there says why ("It may hold a password or key, so it stays on the computer.").
+- A file named in a message of the ticket is a link also when it is still on the computer.
+- When it does not come, the viewer says it in one sentence with Try again: "Computer not reachable. Try again.", "This computer needs a newer orch to send it.", "This relay needs an update to send single files.", "It is too big to send. Open it on the computer.", "This file is no longer on the ticket."
+- A web address in a chat, a question, a ticket or its links opens as a page over the chat: **Done** returns to the same line, Safari is one tap away in the page's own bar.
+- The relay web app shows the same names under "On the computer" on the ticket; a PDF opens in a new tab, video and sound play in the page. Seen in "Mini GPS" > Chat info > Media and Files.
+
 # 25 Dec Needs you, the first place in the bottom bar (ORCH-5922)
 - Bottom bar: **Needs you** (with a count), Workspaces, Inbox. The app opens on Needs you. The Start tab is gone.
 - Needs you lists every workspace's questions, requests and commands under **Holds up work** (oldest first), then **Results to check**. A question is answered on its card and the card slides out; "Open the result" opens the ticket, where Accept and Ask for changes are. Empty: "Nothing needs you."

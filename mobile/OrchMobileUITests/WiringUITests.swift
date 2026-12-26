@@ -40,7 +40,7 @@ final class WiringUITests: XCTestCase {
         must(app, plus, "composer +"); plus.tap()
         must(app, app.buttons["media-fake-photo"], "test photo tile"); app.buttons["media-fake-photo"].tap()
         must(app, app.buttons["media-send"], "Send photo"); app.buttons["media-send"].tap()
-        XCTAssertFalse(app.buttons["media-send"].waitForExistence(timeout: 3), "the picker closes")
+        XCTAssertTrue(app.buttons["media-send"].waitForNonExistence(timeout: 10), "the picker closes")
         let image = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'image-'")).firstMatch
         let queued = el(app, "receipt-queued")
         XCTAssertTrue(image.waitForExistence(timeout: 15) || queued.exists || el(app, "receipt-sent").waitForExistence(timeout: 10), "the photo message shows up")

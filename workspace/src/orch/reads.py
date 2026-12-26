@@ -264,6 +264,10 @@ def _answer(root: Path, argv: list[str]):
         from orch import needs
 
         return json.loads(json.dumps(needs.needs(root), ensure_ascii=False))
+    if a == ["counts"]:  # the other workspaces' numbers in the switcher (ORCH-5469)
+        from orch import counts
+
+        return json.loads(json.dumps(counts.now(root), ensure_ascii=False))
     if a == ["needs", "--parked"]:  # ORCH-2431: the parked list, from the ticket index alone
         from orch import parked
 

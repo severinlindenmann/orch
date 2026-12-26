@@ -19,13 +19,13 @@ function mk(tag) {
     insertAdjacentElement(_, el) { this.next = el; }, remove() {}, focus() {}, contains() { return false; },
     classList: {add() {}}};
 }
-function load(workspaces, displayName = 'ORCH Development') {
+function load(workspaces, displayName = 'ORCH Development', home = null) {
   const box = mk('div');
   const doc = {querySelector: s => s === '.workspace' ? box : null, querySelectorAll: () => [], getElementById: () => null, createElement: mk,
     createElementNS: (_, t) => mk(t), addEventListener() {}};
   const win = {listeners: {}, addEventListener(n, f) { this.listeners[n] = f; },
     OrchLook: {badge: (_, label) => Object.assign(mk('span'), {className: 'wsb', label}), name: () => displayName}};
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/switcher.js'), 'utf8'), {document: doc, window: win});
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/switcher.js'), 'utf8'), {document: doc, window: win, ...(home === null ? {} : {needsYouTotal: () => home})});
   win.listeners['orch:state']({detail: {look: {workspaces}}});
   box.attrs.onclick();
   const rows = box.next.children.filter(c => c && c.attrs && c.attrs['data-testid'] === 'ws-item');
@@ -91,4 +91,12 @@ test('E2E r12 #20: a row shows the workspace name, its folder lower down in the 
   assert.equal(line(rows[0]), 'workspace-orch · Current · 4 need you');
   assert.equal(line(rows[1]), 'workspace-fernscout · 7 need you');
   assert.equal(line(rows[2]), 'Not running', 'a folder that is the name is not said twice');
+});
+
+test('ORCH-5469: this workspace says the number Home says, another one its own', () => {
+  const line = r => text(r[1].children[1] || '');
+  const [cur, , rigi] = load(LIST, 'ORCH Development', 2);  // the list still says 1
+  assert.equal(line(cur), 'Current · 2 need you');
+  assert.equal(line(rigi), 'Not running · 2 need you');
+  assert.equal(line(load(LIST, 'ORCH Development', 0)[0]), 'Current');
 });

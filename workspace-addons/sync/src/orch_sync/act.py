@@ -299,11 +299,7 @@ def now(root, settings):
     from .pause import verified_pause
 
     if verified_pause(root, cli.read(root, "state")):
-        n = max(_paused_needs(root), 1)
-        return {
-            "still_paused": n,
-            "text": f"Still paused: {n} thing{'s' if n > 1 else ''} need{'' if n > 1 else 's'} you",
-        }
+        return _still_paused(root)
     if pending_public(root):
         return {"choose_first": True, "text": "Not synced: choose a location above first"}
     if settings["mode"] == "off":
@@ -316,9 +312,22 @@ def now(root, settings):
     loop.note(root, last_try=loop.iso(time.time()))
     result = run_once(root, "manual")
     loop.note(root, last_error=loop.unsaved_error(root, result))
+    if verified_pause(root, result):  # this pass ended in a pause: nothing was synced
+        return _still_paused(root)
     error = result.get("last_error")
-    text = f"Not synced: {problems.status_line(error) or error}" if error else "Synced."
+    text = "Synced."
+    if error:  # the pass stopped (a secret in a file, the storage): never "Synced."
+        line = problems.status_line(error)
+        text = error if not line and error.startswith("Not synced") else f"Not synced: {line or error}"
     return {"last_error": error, "last_ok": result.get("last_ok"), "text": text}
+
+
+def _still_paused(root):
+    n = max(_paused_needs(root), 1)
+    return {
+        "still_paused": n,
+        "text": f"Still paused: {n} thing{'s' if n > 1 else ''} need{'' if n > 1 else 's'} you",
+    }
 
 
 def look_again(root, settings):
@@ -427,6 +436,9 @@ def copy_act(root, verb, target, by=None):
     raise repo.Refused("That action is not available")
 
 
+CHANGED_AGAIN = "The other computer changed it again. Look at it and choose again."
+
+
 def act(root, settings, args):
     verb, target = args.verb, args.target
     if verb.startswith("copy-"):
@@ -447,6 +459,8 @@ def act(root, settings, args):
         from .pause import resolve
 
         result = resolve(root, target, verb.removeprefix("keep-"), args)
+        if result.get("review_again"):  # nothing was kept: chosen on a copy that is no longer current
+            return {"paused": bool(result.get("paused")), "text": CHANGED_AGAIN}
         return {
             "paused": bool(result.get("paused")),
             "text": "Kept your version." if verb == "keep-mine" else "Kept the other version.",
@@ -457,6 +471,8 @@ def act(root, settings, args):
         if not unchecked(root, target):  # a password case or a two-sided change has its own choices
             raise repo.Refused("This file is not waiting for a choice")
         result = resolve(root, target, "mine", args)
+        if result.get("review_again"):  # nothing was kept: chosen on a copy that is no longer current
+            return {"paused": bool(result.get("paused")), "text": CHANGED_AGAIN}
         return {"paused": bool(result.get("paused")), "text": "Included."}
     if verb == "leave-out":
         from .pause import leave_out

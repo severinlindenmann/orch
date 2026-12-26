@@ -476,6 +476,23 @@ fn insert_message_rows(
                 )?;
             }
         }
+        // ORCH-5924: the files a ticket's page names, for the person's own devices only (as for a v1 text above): the
+        // page is the ticket's state, or rides in the body of a result.
+        let m2 = &msg["msg2"];
+        if m2["to"] == "person" {
+            for a in [&m2["state"], &m2["body"]]
+                .into_iter()
+                .filter_map(|p| p["ticket_view"]["attachments"].as_array())
+                .flatten()
+            {
+                if let Some(b) = a["blob_id"].as_str() {
+                    c.execute(
+                        "INSERT OR IGNORE INTO view_blobs(blob_id,msg_id) VALUES(?1,?2)",
+                        params![b, id],
+                    )?;
+                }
+            }
+        }
     }
     c.execute(
         "INSERT INTO messages(id,from_addr,to_addr,type,created_at,ticket,reply_to,blob_id,digest,payload,stored_at)

@@ -1601,8 +1601,8 @@ def check_start_timeout(root: Path, tid: str, at: float | None = None) -> str | 
 
 def _retry_start(root: Path, tid: str, rec: dict, at: float) -> bool:
     """A start that only ran out of time is started again ONCE on its own (ORCH-3658): never a retry, a
-    prepare run or Chat. True when the new start is going (the ticket stays Working), else False (it waits
-    as before)."""
+    prepare run or Chat. True when the new start is going (the ticket stays Working) or waits in line for a
+    free helper place (ORCH-5512), else False (it waits as before)."""
     if rec.get("retry_of") or rec.get("prepare") or tickets.is_general(root, tid):
         return False
     st = start_state(rec, at)
@@ -1625,6 +1625,18 @@ def _retry_start(root: Path, tid: str, rec: dict, at: float) -> bool:
             _retry_of=rec["run"],
         )
     except Exception as e:  # noqa: BLE001 - the retry may be refused (limit, busy): the ticket then waits
+        if isinstance(e, Busy) and _retry_in_line(root, tid, rec["run"]):
+            # ORCH-5512: every helper place is taken, so the retry waits in line and starts by itself:
+            # nothing failed for the person. Like every start in line the ticket is not Working meanwhile.
+            said = (
+                f"The helper did not start within {int(st['waited_s'] or 0)} s; it waits in line and starts "
+                "once more by itself"
+            )
+            diag.log("run.start_retry_in_line", "info", root=root, ticket=tid, run=rec["run"])
+            if not settle(root, tid, "orch", ignore_input=True, text=said):
+                with contextlib.suppress(Exception):
+                    tickets.log(root, tid, said, "orch")
+            return True
         diag.log(
             "run.start_retry_refused", "warn", root=root, ticket=tid, run=rec["run"], why=e.__class__.__name__
         )
@@ -1637,6 +1649,16 @@ def _retry_start(root: Path, tid: str, rec: dict, at: float) -> bool:
             "orch",
         )
     return True
+
+
+def _retry_in_line(root: Path, tid: str, run: str) -> bool:
+    """The retry of `run` stands in line for a free helper place (its start is kept there with the mark)."""
+    with contextlib.suppress(Exception):
+        return any(
+            i.get("via") == "slots" and isinstance(i.get("start"), dict) and i["start"].get("retry_of") == run
+            for i in undelivered(root, tid)
+        )
+    return False
 
 
 def _stop_leftovers(root: Path, tid: str, rec: dict) -> None:
@@ -2719,6 +2741,7 @@ def _wait_for_tool(
     root: Path, tid: str, by: str, name: str, text: str | None, priority: str, mode: str,
     agent: str | None, fresh: bool, allow: list[str] | None, model: str | None = None,
     take_over: bool = False,
+    retry_of: str | None = None,
 ) -> None:  # fmt: skip
     """ORCH-4729: a start no person made waits in line while its helper tool is missing or signed out
     (toolhold.py): raises Busy with the reason, and the ticket says it once. Else nothing happens."""
@@ -2731,7 +2754,7 @@ def _wait_for_tool(
     runs_live._queue_for_slot(
         root, tid, by, text or f"{by} asked for more work on this ticket.", priority,
         start={
-            **runs_live.again(mode, agent, fresh, allow, model=model, take_over=take_over),
+            **runs_live.again(mode, agent, fresh, allow, model=model, take_over=take_over, retry_of=retry_of),
             toolhold.HELD: True,
         },
     )  # fmt: skip
@@ -2857,7 +2880,7 @@ def start(
         how = mode or ("live" if runs_live.available(adapters.load(name, root)) else "oneshot")
         runs_live._queue_for_slot(
             root, tid, by, text or f"{by} asked for more work on this ticket.", priority,
-            start=runs_live.again(how, agent, fresh, allow, model=model, take_over=over),
+            start=runs_live.again(how, agent, fresh, allow, model=model, take_over=over, retry_of=_retry_of),
         )  # fmt: skip
 
     if credit is None and asks:
@@ -2970,7 +2993,7 @@ def start(
         if why:
             runs_live._queue_for_slot(
                 root, tid, by, text or f"{by} asked for more work on this ticket.", priority,
-                start=runs_live.again(mode, agent, fresh, allow, asked_credit, model, over),
+                start=runs_live.again(mode, agent, fresh, allow, asked_credit, model, over, _retry_of),
             )  # fmt: skip
             raise Busy(
                 f"{runs_live.ref(root, tid)} waits in line: {why}. It starts by itself when that passes.",
@@ -2995,7 +3018,7 @@ def start(
         return o
 
     if asks and credit is None and subscription is None:
-        _wait_for_tool(root, tid, by, name, text, priority, mode, agent, fresh, allow, model, over)
+        _wait_for_tool(root, tid, by, name, text, priority, mode, agent, fresh, allow, model, over, _retry_of)
     if mode == "live":
         notice = adapters.command_notice(name, mode, root)
         r = runs_live.start_live(
@@ -3009,7 +3032,7 @@ def start(
             priority=priority,
             model_hint=model_hint,
             over_limit=over_limit,
-            start=runs_live.again("live", agent, fresh, allow, asked_credit, model, over),
+            start=runs_live.again("live", agent, fresh, allow, asked_credit, model, over, _retry_of),
             start_opts=start_opts("live"),
             retry_of=_retry_of,
             credit=credit,
@@ -3033,7 +3056,7 @@ def start(
     def in_line(why: str | None = None) -> None:
         runs_live._queue_for_slot(
             root, tid, by, text or f"{by} asked for more work on this ticket.", priority,
-            start=runs_live.again("oneshot", agent, fresh, allow, asked_credit, model, over),
+            start=runs_live.again("oneshot", agent, fresh, allow, asked_credit, model, over, _retry_of),
         )  # fmt: skip
 
     if hit:

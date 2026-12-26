@@ -59,6 +59,7 @@ struct RootView: View {
         }
         // ORCH-3434: the five action haptics (Haptic.swift), at the touch
         .modifier(HapticPlayer(model: model))
+        .environment(\.openURL, InAppLink.action)   // ORCH-5926: web pages open over the app
         .overlay(alignment: .top) { StatusBarCover().frame(height: 0) }
         .foregroundStyle(Theme.text).tint(Theme.brand)
         .background(Theme.bg.ignoresSafeArea()).preferredColorScheme(.dark)
