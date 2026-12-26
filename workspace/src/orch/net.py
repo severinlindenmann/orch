@@ -125,6 +125,14 @@ class _EarlyAnswer:
 
     _sent = False  # the head went out: only then can there be an answer
 
+    def getresponse(self):
+        try:
+            return super().getresponse()
+        except OSError as e:
+            # over TLS no answer is read after a failed send: keep that the server hung up on the upload
+            e.cut_off = self._cut
+            raise
+
 
 STEP = 64 * 1024
 
@@ -280,6 +288,9 @@ def call(
             raise err from None
         err = Refused(f"Can't reach {host} right now. Check your internet and try again.")
         err.status = None  # no answer at all
+        # the request went out whole, no answer in time (urllib wraps connect and send errors only)
+        err.timed_out = not isinstance(e, urllib.error.URLError) and isinstance(reason, TimeoutError)
+        err.cut_off = getattr(reason, "cut_off", False)  # the server hung up before it had the whole body
         if silent is not None:
             silent.add(host)
         raise err from None
