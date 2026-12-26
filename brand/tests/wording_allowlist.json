@@ -49,6 +49,12 @@
  "workspace-addons/factory/src/orch_factory/flow.py": {
   "agent": 2
  },
+ "workspace-addons/fleet/src/orch_fleet/aptline.py": {
+  "signed": 1
+ },
+ "workspace-addons/fleet/src/orch_fleet/pinned.py": {
+  "Agent": 1
+ },
  "workspace-addons/insights/src/orch_insights/collector.py": {
   "Agent": 1
  },

@@ -161,6 +161,9 @@ relay/tests/browser-page/install.mjs # its click-through: a workspace with its r
 relay/web/app/offline.js             # reads the workspace's existing key field (signing_key) for the worker
 mobile/OrchMobileTests/PerfWorkTests.swift  # names CryptoKit's Curve25519.Signing key type once, for its fixture keys (ORCH-4234)
 workspace/tests/test_phone_keep_key.py  # builds phone messages with test_msgtrust's message helper (ORCH-3550)
+# apt syntax for the Caddy package source (fleet add-on, ORCH-4477)
+workspace-addons/fleet/src/orch_fleet/aptline.py
+scripts/fleet-vm/walk.sh             # test harness: the system trust store paths ca-certificates / update-ca-certificates (ORCH-4486)
 relay/tests/mac_companion.rs  # the Mac part end to end: signs each call with the Mac sign key of the design note (ORCH-4451)
 # One-time connect codes (ORCH-4461): no new concept, they drop and make the workspace key of ORCH-1200, whose column,
 # route and test vectors carry the word:
