@@ -2836,6 +2836,11 @@ def _close(root: Path, rec: dict, interrupt: bool) -> None:
     if tree:
         with contextlib.suppress(Exception):
             runs._end_pids([p for p in tree if p not in (rec.get("pid"), rec.get("agent_pid"))], 2.0)
+    if rec.get("mode") == "live":  # ORCH-4850: the wrapper is gone before its own last look at the spend
+        from orch import livespend
+
+        with contextlib.suppress(Exception):
+            livespend.finish(root, run)
     runs.release(root, tid, run)
     runs.settle(root, tid, f"agent:{rec.get('agent')}", ignore_input=True)  # what waits stays queued
     (runs.run_dir(root) / f"hooks-{run}.json").unlink(missing_ok=True)

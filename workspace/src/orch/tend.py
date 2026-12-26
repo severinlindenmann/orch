@@ -702,20 +702,8 @@ def _wake(root: Path, row: dict) -> str | None:
     runs.pending_add(root, tid, BY, "event", wake_text(row, root), VIA)
     from orch import spaces_work
 
-    try:
-        # ORCH-4502: a ticket of a space keeps to its helper limit; with no room it waits for a free one
-        got = spaces_work.start_or_line(root, tid, runs_live.AUTOMATION_BY)
-        if got == "line":
-            how = f"it {spaces_work.FREE_WORDS} of its space"
-        elif got == "started":
-            how = "a helper of its space"
-        else:
-            r = runs.start(root, tid, runs_live.AUTOMATION_BY)
-            how = f"run {r['run']}"
-    except runs.Busy:
-        how = "it waits in line for a free slot"
-    except Exception as e:  # noqa: BLE001 - the reason goes into the history
-        how = f"it could not start: {e}"
+    # ORCH-4502: a ticket of a space keeps to its helper limit; with no room it waits for a free one
+    how = spaces_work.start_woken(root, tid, runs_live.AUTOMATION_BY, row["w"])
     what = (
         f"which it waited on, is {row['other_status']}"
         if row.get("kind") == "pr"
