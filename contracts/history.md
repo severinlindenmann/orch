@@ -21,7 +21,7 @@ proof. Every other value is shown as written only when this core proves it **her
 1. **Own objects.** Core has ONE history-append point (`tickets.add_history`; ticket creation goes through it too),
    ONE evidence-append point (`tickets.add_evidence`), the ref-add point (`tickets.ref_add`) and the step-start point
    (`tickets.check_start`: a step's "doing" mark, so its `by` stays attributed). Each marks the exact
-   object it creates (`history.created`). `tickets._write`, the one write path, records the canonical digest
+   object it creates (`history.created`). `tickets.write`, the one write path, records the canonical digest
    (sha256 of canonical JSON of `[kind, object]`; a ref without `title`, `status`, `thumb`; a step only as
    `{id, state, by, at}`) of every marked object that is in the ticket it writes, in
    `.orch/run/own-lines/<ticket id>.json`

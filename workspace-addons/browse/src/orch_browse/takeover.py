@@ -51,6 +51,10 @@ GIVEN_BACK = (
     "itself shows after you give back (for example your sign-in or recent searches); orch kept nothing you typed."
 )
 STALE = "The browser changed hands; that was not sent."
+# The workspace's one browser (hold.py, ORCH-4536)
+ELSEWHERE = "You have control on another page."
+NOT_NOW = "The browser did not get ready for you. Try again."
+CLOSED_PAGE = "The page that asked for control was closed."
 
 
 def not_picked(site: str) -> str:

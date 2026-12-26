@@ -1100,6 +1100,13 @@ def test_a_pasted_key_leaves_the_saved_phone_answer(proj, run, conn, new_ticket,
     assert "[key api-key]" in saved and '"signed"' not in saved
 
 
+def test_the_space_of_the_ticket_goes_with_the_request(proj):
+    space = {"id": "s_trip27", "name": "World Trip 2027"}
+    m = onesend.to_person(proj, _question_v1(space=space))
+    assert m["body"]["space"] == space
+    assert "space" not in onesend.to_person(proj, _question_v1())["body"]
+
+
 # ---- ORCH-5607: a review round and a ticket proposal answered on a device ----------------------------
 # Both leave as requests to `person`. onesend._as_v1_answer only knew real ticket questions: a review
 # round (review-N, in no ticket's question list) and a proposal (no ticket) came back as "The workspace did

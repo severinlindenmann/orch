@@ -113,7 +113,6 @@ def build(root, page: int = 1) -> dict:
     view = {
         "schema": "orch.addon-view/1",
         "generated_at": store.now(),
-        "header": {"link": {"label": "← Add-ons", "to": "app:settings/addons"}},
         "blocks": [block],
     }
     if suggested:

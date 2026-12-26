@@ -27,12 +27,13 @@ final class NeedsYouUITests: XCTestCase {
         XCTAssertTrue(tab.waitForExistence(timeout: 15))
         XCTAssertTrue(tab.isSelected, "the app opens on it")
         XCTAssertEqual(app.tabBars.buttons.element(boundBy: 0).label, "Needs you")
-        XCTAssertEqual(app.tabBars.buttons.element(boundBy: 1).label, "Workspaces")
+        XCTAssertEqual(app.tabBars.buttons.element(boundBy: 1).label, "Tickets")
+        XCTAssertEqual(app.tabBars.buttons.element(boundBy: 2).label, "Workspaces")
         XCTAssertFalse(app.tabBars.buttons["Start"].exists)
         XCTAssertTrue(app.buttons["needs-open-m_q1date0ts0000001"].waitForExistence(timeout: 10), "Pilatus' question")
         XCTAssertTrue(app.buttons["needs-open-m_q2friday00000002"].exists, "Reports' question")
         snap(app, "needs-1-list")
-        let yes = app.buttons["answer-Yes"]
+        let yes = app.buttons["request-option-yes"]
         app.revealWhole(yes); yes.tap()
         XCTAssertTrue(app.buttons["needs-open-m_q2friday00000002"].waitForNonExistence(timeout: 15), "answered: the card leaves")
         XCTAssertTrue(app.buttons["needs-open-m_q1date0ts0000001"].exists, "the other one stays")

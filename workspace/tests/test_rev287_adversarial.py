@@ -27,7 +27,7 @@ pytestmark = pytest.mark.skipif(os.name == "nt", reason="detached wrapper tests 
 
 def test_F1_agent_env_with_by_human_SHOULD_count_as_agent(proj, run, gen, one_step, monkeypatch):
     """An agent process (ORCH_AGENT set, as in every run) answers its own question as --by human:owner.
-    _finish_status forces agent: under an agent env; `orch answer` does not, so the answer is recorded as the
+    finish_status forces agent: under an agent env; `orch answer` does not, so the answer is recorded as the
     owner's and (new in #287) starts the agent again with nobody having answered."""
     gen()
     tid = L._new(run)
@@ -135,7 +135,7 @@ def test_settle_orphan_never_flips_a_ticket_whose_run_is_claimed(proj, run):
     runs.claim(proj, tid, "human:t", "fake", "oneshot", pid=os.getpid())
     t = tickets.load(proj, tid)
     t["updated_at"] = runs._iso(time.time() - 10 * 60)
-    tickets._write(proj, t)
+    tickets.write(proj, t)
     assert runs.settle_orphan(proj, tid) is False
     assert tickets.load(proj, tid)["status"] == "active"
 
@@ -148,7 +148,7 @@ def test_settle_orphan_makes_a_runless_ticket_ready_and_keeps_its_queued_input(p
     runs.pending_add(proj, tid, "human:t", "message", "Also add October")
     t = tickets.load(proj, tid)
     t["updated_at"] = runs._iso(time.time() - 10 * 60)
-    tickets._write(proj, t)
+    tickets.write(proj, t)
     assert runs.settle_orphan(proj, tid) is True
     assert tickets.load(proj, tid)["status"] == "ready" and runs.undelivered(proj, tid)
 

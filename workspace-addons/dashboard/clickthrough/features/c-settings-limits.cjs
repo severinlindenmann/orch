@@ -77,8 +77,10 @@ module.exports = {
       await k('settings-safety-software').click();
       await k('set-row-workspace.protected_machines').waitFor();
     };
-    await open('#settings/safety');
+    await open('#settings/safety');  // an old link: What helpers may do, at its last card (ORCH-4802)
     await unfold();
+    must((await k('settings-tab-rules').getAttribute('aria-current')) === 'page', 'the old Safety rules link does not open What helpers may do');
+    must(!(await k('settings-tab-safety').count()), 'Safety rules is still a tab of its own');
     // Protected machines as a list, Only you
     must(/Only you/.test(await k('set-who-workspace.protected_machines').innerText()), 'Protected machines does not say Only you');
     must(await k('set-machines-none').isVisible(), 'Protected machines does not start empty');

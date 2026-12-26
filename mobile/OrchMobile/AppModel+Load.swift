@@ -59,7 +59,7 @@ extension AppModel {
     /// on open"), so there is nothing to ask or wait for; when it has not come yet, the phone asks again and any
     /// page newer than that base ends the wait.
     func loadTicket(workspace: String, ticket: String, now: Date = Date(), wait limit: Duration = TicketLoad.wait) async {
-        rememberOpenTicket(workspace: workspace, ticket: ticket)   // the share sheet offers it first (ORCH-4004)
+        if !isSpaceChat(workspace, ticket) { rememberOpenTicket(workspace: workspace, ticket: ticket) }   // the share sheet offers it first (ORCH-4004)
         await restored()
         keepOpened(workspace: workspace, ticket: ticket)
         let key = Self.loadKey(workspace: workspace, ticket: ticket)

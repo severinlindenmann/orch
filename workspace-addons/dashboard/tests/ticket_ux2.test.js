@@ -59,7 +59,7 @@ test('Tickets toolbar: search and a Person choice when there is more than one ow
 test('ORCH-2091: the toolbar is layout, filters, search, then the view chips on their own row', () => {
   const c = listCtx({URLSearchParams, iconEl:() => null, tickets:() => [{id:'a', owner:'anna'}, {id:'b', owner:'ben'}]});
   const bar = vm.runInContext('viewToggle()', c);
-  assert.deepEqual(bar.children.map(n => n.attrs['data-key'] || n.attrs.className), ['view-toggle', 'ticket-person', 'grow', 'search-field', 'view-chips']);
+  assert.deepEqual(bar.children.map(n => n.attrs['data-key'] || n.attrs.className), ['view-toggle wide-only', 'wide-only', 'grow wide-only', 'search-field search-grow', 'phone-filter', 'view-chips']);
 });
 test('ORCH-2091: no tickets at all shows the master empty state with one sentence and New ticket, no toolbar', () => {
   const made = [];

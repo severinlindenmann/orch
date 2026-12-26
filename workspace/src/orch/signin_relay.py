@@ -207,7 +207,7 @@ def turn_on(root: Path) -> dict:
     that offers sign-in. Returns the status."""
     from orch import pagelaunch, tickets
 
-    if tickets._helper_tool() is not None and not pagelaunch.is_test_workspace(root):
+    if tickets.helper_tool() is not None and not pagelaunch.is_test_workspace(root):
         raise Refused("Only a person can change how people sign in. Run this in your own terminal.")
     cfg = net.load_service(root, "relay")  # not connected: says how to connect
     try:

@@ -8,7 +8,7 @@ label shows as written only when this core can prove it here:
   (a) core created that exact object (a history line, a piece of evidence, a reference, a step's "doing" mark)
       on this machine: the ONE history-append point (tickets.add_history), the ONE evidence-append point
       (tickets.add_evidence), the ref-add point and the step-start point (tickets.check_start: the step's id,
-      state, by and at) mark the object they create (`created`); tickets._write, the one write path, records
+      state, by and at) mark the object they create (`created`); tickets.write, the one write path, records
       the canonical digest of every marked object that is in the ticket it writes (`register_written`) in a
       local store, .orch/run/own-lines/<ticket id>.json (never synced; plain digests, no key). The
       old file is never diffed against the new one: a line core did not create in this process is never
@@ -211,7 +211,7 @@ def created(kind: str, obj) -> None:
 
 def created_lines(ticket: dict) -> list[dict]:
     """The history lines core made for `ticket` in this process and not yet recorded (by identity). Read only:
-    tickets._write lets the people list stamp them (people.stamp) before their digest is taken."""
+    tickets.write lets the people list stamp them (people.stamp) before their digest is taken."""
     lines = ticket.get("history") if isinstance(ticket, dict) else None
     if not isinstance(lines, list):
         return []
@@ -273,7 +273,7 @@ def _open_questions_in(ticket: dict) -> list[dict]:
 
 
 def register_written(root: Path, ticket: dict) -> None:
-    """tickets._write, under the ticket lock, after the file is replaced: record the objects core created for
+    """tickets.write, under the ticket lock, after the file is replaced: record the objects core created for
     this ticket in this process (`created`). Only once sync is enabled. Never raises; a failure leaves them
     unverified (fail closed)."""
     try:
@@ -713,7 +713,7 @@ def _waits_named(root: Path, doc: dict, line: dict) -> list[dict]:
 
 
 def take_over(root: Path, tid) -> None:
-    """tickets._write, under the ticket lock, before the file is replaced: a store of an older orch gets the
+    """tickets.write, under the ticket lock, before the file is replaced: a store of an older orch gets the
     status and the waits it proves (_made_before), once; from then on they are recorded as they are made.
     Never raises; what cannot be read is not taken over (fail closed)."""
     try:
@@ -764,7 +764,7 @@ def adopt_local_objects(root: Path) -> int:
         if not _TID_RE.fullmatch(tid) or p.is_symlink():
             continue
         try:
-            with tickets._locked(root, tid):
+            with tickets.locked(root, tid):
                 doc = json.loads(p.read_text(encoding="utf-8-sig"))
                 if not isinstance(doc, dict) or doc.get("id") != tid:
                     continue

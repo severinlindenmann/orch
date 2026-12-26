@@ -301,7 +301,7 @@ def test_writers_at_once_lose_no_to_do(proj, run):
 def test_hidden_tickets_never_join_a_space(proj, run):
     sp = new_space(run)
     t = tickets.create(proj, "Session", "human:tester")
-    tickets._write(proj, {**tickets.load(proj, t["id"]), "session": "empty"})
+    tickets.write(proj, {**tickets.load(proj, t["id"]), "session": "empty"})
     assert "not a ticket that can be in a space" in refused(run, "space", "add", sp["id"], t["id"])
 
 

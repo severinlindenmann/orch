@@ -144,6 +144,25 @@ Home: the question is body text; answering moves the card out, the next one in, 
   "Update now" that opens Settings > About & updates. Same banner as the note after an update; it has no "Got it" and
   goes away when the update ran.
 
+## ORCH-4802
+
+- Needs you: an open question stands before finished results, so the three rows never hide what holds up work (uxcore-1).
+- A result row is headed by its ticket; the second line says what waits ("Result ready" and its first sentence, or the card's own need) (uxcore-5).
+- Comment opens the result's card on Review with the comment box open and focused (uxcore-9).
+- Monitor's hold row says why new helpers wait and what happens next, with Open Monitor (uxcore-12).
+- Phone: More leaves out the pages that are tabs at the bottom (uxcore-13, open home.html at 390 and tap More).
+
+## 22 Dec 2026 (ORCH-4920, owner picked A): what stands still
+
+- `home.html?stands`: Blocked now gets one row each, only while it lasts: "No helper has started for 1 h 40 min." (tickets
+  wait, a place is free, no start for 15 minutes; `Start the next one`) and "The merge queue has merged nothing for
+  3 h 10 min." (pull requests wait, no merge for 90 minutes; `Open Pull requests`). The row takes the place of the line
+  banner.
+- The heading counts them: "31 things need you · 8 blocked", the number of the Blocked now card on every day.
+- Health carries the numbers on every day ("Helpers: 4 working, 2 in line", "Merge queue: 6 waiting, last merge 12 min
+  ago"), red while the row shows.
+- The foot line and Review say the same: "57 wait to be merged · longest 19 h", no longer "nothing to do".
+
 ## Up to three short answers in a Needs you row (22 Dec, ORCH-4890, owner pick A)
 
 - The first Needs you row is a plain question with three short answers: one click answers it (5 s Undo), the suggested one

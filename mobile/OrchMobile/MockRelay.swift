@@ -74,7 +74,9 @@ actor MockRelay: RelayAPI {
     private static let muteAllStorageKey = "mockPersistedMuteAllUntil"
     #endif
 
-    init(latency: Duration? = nil) {
+    /// `today` (the app on the demo relay, so the screen tests see it): the plain ticket questions come as feed requests,
+    /// the card people see (ORCH-5780). Unit tests of the older card keep the default.
+    init(latency: Duration? = nil, today: Bool = false) {
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "mockPersistMuteAll") {
             if UserDefaults.standard.bool(forKey: "resetState") {
@@ -105,7 +107,7 @@ actor MockRelay: RelayAPI {
             names[Self.sales] = "Sales"; names[Self.bank] = "Bank"
             received.append(Self.teamCopy(id: "m_teamsales0000001", text: "Sales here: the dealer prices are 8% under list; both field types work for us.",
                                           origin: Self.sales, at: "2026-11-04T10:36:00Z", members: Self.teamStart, seq: 4))
-            all.append(Self.teamAskQuestion)
+            if !today { all.append(Self.teamAskQuestion) }
         }
         // Team chat step 1 (ORCH-1169): PIL-13 gets chat lines with names before its open question. Opt-in keeps other counts unchanged.
         if UserDefaults.standard.bool(forKey: "mockTicketChat") {
@@ -155,6 +157,9 @@ actor MockRelay: RelayAPI {
             #endif
             all.append(GroupMock.question(at: Self.now()))
         }
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "mockSpaces") { all += SpaceMock.questions; updateLog += SpaceMock.updates }
+        #endif
         if UserDefaults.standard.bool(forKey: "mockMemo") { received.append(Self.memo) }
         if UserDefaults.standard.bool(forKey: "mockLong") { received.append(Self.longReport) }   // draft A Details shots (ORCH-2537)
         if let state = UserDefaults.standard.string(forKey: "mockToolAlert") { received.append(Self.toolAlert(state)) }
@@ -189,6 +194,28 @@ actor MockRelay: RelayAPI {
         if UserDefaults.standard.bool(forKey: "demoAnswerPush") { feedOn = true; v2Log.append(MockV2.dayPush) }
         let ms = UserDefaults.standard.integer(forKey: "mockLatencyMs")
         self.latency = latency ?? .milliseconds(ms > 0 ? ms : 150)
+        // The sample questions of tickets move from the older list to the feed, with their ticket's page (title and key), as
+        // a workspace of today sends them (onesend.py `to_person`). Same message ids. Here in `init`: no method call yet.
+        if today, !empty {   // a comma: `&&` would capture self and end the access to its properties here
+            var plain = all.filter { $0.message.id == "m_q1date0ts0000001" || $0.message.id == "m_q2friday00000002" }
+            all.removeAll { q in plain.contains { $0.id == q.id } }
+            if UserDefaults.standard.bool(forKey: "mockTeamChat") { plain.append(Self.teamAskQuestion) }
+            feedOn = true
+            for q in plain {
+                let m = q.message
+                guard let ticket = m.ticket else { continue }
+                v2Log.append(MockV2.ticketRequest(m.id, ticket: ticket, question: m.body.text, options: m.body.options,
+                                                  at: m.createdAt, recommended: m.body.recommended, questionId: m.body.questionId,
+                                                  from: m.from, workspaceName: q.workspaceName))
+                // `-mockSigningKey YES`: signed like the other requests, so it waits for Accept too
+                if UserDefaults.standard.bool(forKey: "mockSigningKey"), let last = v2Log.indices.last { v2Log[last] = MockV2.signed(v2Log[last]) }
+                guard !updateLog.contains(where: { $0.workspace == m.from && $0.ticket == ticket }) else { continue }
+                let title = m.body.title ?? m.body.text
+                updateLog.append(TicketUpdate(id: "m_upd_" + ticket, workspace: m.from, workspaceName: q.workspaceName, ticket: ticket,
+                    kind: "question", title: title, text: m.body.text, replyTo: nil, at: m.createdAt, key: m.key,
+                    ticketView: TicketSnapshot(title: title, status: "waiting", running: false)))
+            }
+        }
     }
 
     // MARK: orch.msg/2 (ORCH-2600)
@@ -265,6 +292,12 @@ actor MockRelay: RelayAPI {
         }
     }
     private func nextRev(_ of: String) -> Int { v2Rev[of, default: 1] += 1; return v2Rev[of]! }
+
+    /// Find a ticket (ORCH-5923): the answers the demo app, which has no feed, takes itself; `findSilent` never answer (tests).
+    private var foundItems: [PhoneItem] = []
+    private var findSilent: Set<String> = []
+    func takeFound() -> [PhoneItem] { defer { foundItems = [] }; return foundItems }
+    func setFindSilent(_ ws: Set<String>) { findSilent = ws }
 
     // MARK: The one device feed (message-standard.md §12, ORCH-2834)
 
@@ -371,6 +404,7 @@ actor MockRelay: RelayAPI {
                                  value: value, rev: rev, where_: "phone", by: "human:ph_iphone0001", relay: true))
         let st = FeedReceipt.Settled(value: value, rev: rev, where_: "phone", at: V2.now())
         settledAt[of] = st
+        if of == Self.teamAskQuestion.id, msg["answer"]?["option"]?.string == "add" { teamAdd(Self.reports) }
         if msg["body"]?["discard"] == .bool(true) {   // the workspace closes it (onesend.py device_answer)
             v2Log.append(MockV2.item(of: of, from: to, value: "taken_back", rev: nextRev(of), where_: "phone", by: nil, reason: "Discarded by the person"))
         }
@@ -700,10 +734,15 @@ actor MockRelay: RelayAPI {
         for (id, name) in names.sorted(by: { $0.key < $1.key }) where !list.contains(where: { $0.id == id }) {
             list.append(Workspace(id: id, name: name, description: "", tags: [], online: true, lastSeen: Self.now(), openQuestions: open(id)))
         }
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "mockSpaces") { list[0].spaces = SpaceMock.spaces; list[0].lastSeen = Self.now() }
+        #endif
         if let run = UserDefaults.standard.string(forKey: "mockRun") {
             list[0].online = run == "on"; list[0].lastSeen = V2.now(Date().addingTimeInterval(run == "on" ? 0 : -1800))
         }
-        for i in list.indices { list[i].hidden = hiddenOnes.contains(list[i].id) }
+        for i in list.indices { list[i].hidden = hiddenOnes.contains(list[i].id); list[i].ticketSearch = true }
+        // ORCH-5923: `-mockFind YES` shows one computer that is on and one that is off
+        if UserDefaults.standard.bool(forKey: "mockFind") { list[0].lastSeen = Self.now() }
         // Screenshots of Accept (ORCH-1204): `-mockSigningKey YES` lists a key for Pilatus, not accepted yet on the phone.
         if UserDefaults.standard.bool(forKey: "mockSigningKey"), let i = list.firstIndex(where: { $0.id == Self.pilatus }) {
             list[i].signingKey = Self.pilatusKey
@@ -936,6 +975,16 @@ actor MockRelay: RelayAPI {
             counter += 1
             let id = String(format: "m_ph0nesend%06d", counter)
             clientIds[r.clientId] = id
+            return SendReceipt(id: id, clientId: r.clientId)
+        }
+        if let f = r.find {   // Find a ticket (ORCH-5923): the workspace answers with one state `found`
+            counter += 1
+            let id = String(format: "m_ph0nesend%06d", counter)
+            clientIds[r.clientId] = id
+            if !findSilent.contains(to) {
+                let item = PhoneItem(message: MockV2.found(for: f.words, find: r.clientId, from: to), workspaceName: names[to])
+                v2Log.append(item); foundItems.append(item)
+            }
             return SendReceipt(id: id, clientId: r.clientId)
         }
         if r.drop == true {   // Send to orch (ORCH-4004): the workspace keeps it in its Inbox and answers with one quiet ack
@@ -1297,6 +1346,21 @@ enum MockV2 {
         if let ticket { m["ticket"] = ticket }
         return .object(m)
     }
+    /// A computer's answer to a search (ORCH-5923): the demo's old tickets that hold every word.
+    static func found(for words: String, find: String, from: String) -> JSONValue {
+        let old: [(String, String, String, String, String)] = from != MockRelay.pilatus ? [] : [
+            ("t_flower8", "PIL-8", "Flower order 2025, which supplier", "done", "2026-03-14T10:00:00Z"),
+            ("t_compare5", "PIL-5", "Compare three flower suppliers", "done", "2026-03-02T10:00:00Z"),
+            ("t_booth0003", "PIL-3", "Booth plan for the spring fair", "dropped", "2025-11-20T10:00:00Z")]
+        let parts = TicketFindRules.plain(words).split(separator: " ")
+        let hits = old.filter { t in parts.allSatisfy { TicketFindRules.plain(t.1 + " " + t.2).contains($0) } }.map { t in
+            JSONValue.object(["id": .string(t.0), "key": .string(t.1), "title": .string(t.2), "status": .string(t.3), "at": .string(t.4)])
+        }
+        var m = state(from: from, chat: nil, subtype: "found",
+                      state: ["at": .string(V2.now()), "found": .object(["find": .string(find), "hits": .array(hits)])]).object ?? [:]
+        m["to"] = .string("person")
+        return .object(m)
+    }
     static func item(of: String, from: String, value: String, rev: Int, where_: String?, by: String?, relay: Bool = false, reason: String? = nil) -> PhoneItem {
         var st: [String: JSONValue] = ["of": .string(of), "value": .string(value), "rev": .int(rev), "at": .string(V2.now())]
         if let where_ { st["where"] = .string(where_) }
@@ -1362,25 +1426,26 @@ enum MockV2 {
                       options: ["Version A", "Version B"], previews: ["Version A": "a_bbbbbbbbbbbb"])
     }
     static func ticketRequest(_ id: String, ticket: String, question: String, options: [String], freeText: Bool = true,
-                              previews: [String: String] = [:], expiresAt: String? = nil, at: String = V2.now()) -> PhoneItem {
-        let from = MockRelay.pilatus
+                              previews: [String: String] = [:], expiresAt: String? = nil, at: String = V2.now(),
+                              recommended: String? = nil, questionId: String = "q7", from: String = MockRelay.pilatus,
+                              workspaceName: String = "Pilatus Workspace") -> PhoneItem {
         var request: [String: JSONValue] = [
-            "question_id": .string("q7"), "respondents": .array([.string("human:owner")]),
+            "question_id": .string(questionId), "respondents": .array([.string("human:owner")]),
             "options": .array(options.enumerated().map { (i, label) -> JSONValue in
                 var o: [String: JSONValue] = ["id": .string(label.lowercased().replacingOccurrences(of: " ", with: "_")), "label": .string(label)]
-                if i == 0 { o["recommended"] = .bool(true) }
+                if recommended.map({ $0 == label }) ?? (i == 0) { o["recommended"] = .bool(true) }
                 return .object(o)
             })]
         if freeText { request["free_text"] = .bool(true) }
         if let expiresAt { request["expires_at"] = .string(expiresAt) }
-        var body: [String: JSONValue] = ["question_id": .string("q7")]
+        var body: [String: JSONValue] = ["question_id": .string(questionId)]
         if !previews.isEmpty { body["previews"] = .object(previews.mapValues(JSONValue.string)) }
         return PhoneItem(message: .object([
             "schema": .string(V2.schema), "id": .string(id), "from": .string(from), "to": .string("person"),
             "chat": .string(V2.chatId(workspace: from, ticket: ticket)), "created_at": .string(at), "kind": .string("request"),
             "ticket": .object(["id": .string(ticket), "owner": .string(from)]),
             "subtype": .string("question"), "summary": .string(question), "request": .object(request), "body": .object(body)]),
-                         workspaceName: "Pilatus Workspace")
+                         workspaceName: workspaceName)
     }
     /// The day question as its push brings it.
     static var dayPush: PhoneItem { signed(dayQuestion()) }

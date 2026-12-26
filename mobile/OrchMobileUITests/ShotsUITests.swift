@@ -33,7 +33,7 @@ final class ShotsUITests: XCTestCase {
 
         // The DATE/TIMESTAMP question belongs to topic PIL-13, not General.
         app = launch(["-openChat", "ws_pilatus001", "-openTicket", "t_7k3f9q"])
-        let timestamp = app.descendants(matching: .any)["answer-TIMESTAMP"].firstMatch
+        let timestamp = app.descendants(matching: .any)["request-option-timestamp"].firstMatch
         XCTAssertTrue(timestamp.waitForExistence(timeout: 20))
         try shot(app, "3-topic-question")
         timestamp.tap()

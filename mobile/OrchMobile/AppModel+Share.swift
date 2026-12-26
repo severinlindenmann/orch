@@ -24,7 +24,7 @@ extension AppModel {
         let last = UserDefaults.standard.dictionary(forKey: Self.shareLastOpenKey) as? [String: String] ?? [:]
         let known = workspaces.isEmpty ? pairedWorkspaces.map { ($0.id, $0.displayName) } : workspaces.map { ($0.id, OrchMobile.displayName($0.name)) }
         return ShareContext(phone: phone, workspaces: known.map { id, name in
-            let rows = tickets.filter { $0.workspace == id && $0.ticket != nil && $0.status != .done }
+            let rows = tickets.filter { $0.workspace == id && $0.ticket != nil && $0.status != .done && !isSpaceChat(id, $0.ticket) }
                 .sorted { $0.at > $1.at }
                 .prefix(ShareContext.maxTickets)
                 .map { ShareContext.TicketRow(id: $0.ticket!, key: $0.key, title: String($0.displayTitle.prefix(120))) }
