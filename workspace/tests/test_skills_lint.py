@@ -29,6 +29,9 @@ HUMAN_ONLY = {
     "review answer",  # a person decides a card (agents are refused: needs_person)
     "review challenge",  # a person replays the evidence challenger (spends their credit; agents refused)
     *(f"relay contacts {x}" for x in ("accept", "withdraw", "unsigned")),  # a person's Contacts page clicks
+    *(
+        f"inbox {x}" for x in ("through", "gatekeeper", "level")
+    ),  # ORCH-6223: a person's clicks (agents are refused)
     "relay signin",  # a person pins the relay door (ORCH-3033; helpers are refused)
     "relay group add",  # a person adds a workspace to a chat (helpers are refused: they use ask-add)
     "ticket changes",  # a person sends a Review ticket back (agents are refused)

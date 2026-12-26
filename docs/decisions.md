@@ -3,6 +3,11 @@
 One line per decision, newest first. Agents never reopen a decision without the owner (AGENTS.md R9.5).
 Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 
+- 2026-12-26 (ORCH-6223, owner approved questions 1 and 3 on ORCH-6222, look B on q1): **a space is a second target of
+  the Inbox, and the Gatekeeper checks what comes from outside.** An item goes to a space by hand or by "Always for this
+  sender"; the space puts it on one of its tickets or makes one in Backlog (at most 10 new tickets and 50 sorts per space
+  and day, $1 for all), and starts no helper. With the Gatekeeper on, what it finds suspicious or cannot read waits as
+  Blocked by Gatekeeper until a person lets it through. With it off, a space only suggests for outside items.
 - 2026-12-25 (ORCH-4506, owner picked draft A "Glide" of three): **every tab of a Space has the same head, and the tabs
   glide.** The one-line head on a Space's Review tab (ORCH-4410 draft D, 17 Dec) is gone, on a phone too. The line slides
   to the picked tab and the page moves along the tab order; rows glide only after a person's action, never on a refresh.
