@@ -166,6 +166,15 @@ PAGE_CSP = (
 # viewer that Esc was pressed (it can only ask the viewer to leave full screen or close; the frame stays sandboxed).
 PAGE_ESC = b'<script>addEventListener("keydown",function(e){if(e.key==="Escape")parent.postMessage("orch-viewer-escape","*")})</script>'
 
+# A link to another site cannot load inside the frame (the app's frame-src), and the frame may open no tab itself (a
+# tab that leaves the sandbox could open the dashboard). So a click on such a link only tells the app the address; the
+# app opens it (fileviewer.js, ORCH-4923). Heard on window, after the page's own handlers.
+PAGE_LINKS = (
+    b'<script>addEventListener("click",function(e){var a=e.target&&e.target.closest&&e.target.closest("a[href],area[href]"),'
+    b'u=a&&a.getAttribute("href");if(u&&parent!==window&&!e.defaultPrevented&&/^\\s*(?:https?:|\\/\\/)/i.test(u))'
+    b'{e.preventDefault();parent.postMessage({orchOpenLink:u},"*")}})</script>'
+)
+
 
 def phone_files(root: Path, tid: str) -> list[dict]:
     """[{name, size}] of what a phone sent to the ticket (.orch/tickets/<tid>/files/, the files themselves, never a
@@ -340,7 +349,8 @@ def read_page(root: Path, tid: str, kind: str, name) -> tuple[int, bytes, str, d
     if ext in ("html", "htm"):
         low = data.lower()
         at = low.rfind(b"</body>")
-        data = data + PAGE_ESC if at < 0 else data[:at] + PAGE_ESC + data[at:]
+        added = PAGE_ESC + PAGE_LINKS
+        data = data + added if at < 0 else data[:at] + added + data[at:]
     # A page is only for this app's own frame. What it loads next to itself comes from the frame's opaque origin,
     # which can only be allowed by "cross-origin"; those files are inert (style, script, picture, font, media).
     return (

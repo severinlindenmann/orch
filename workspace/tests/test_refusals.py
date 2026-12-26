@@ -10,7 +10,7 @@ import shlex
 
 import pytest
 
-from orch import addons, cli, refusals, tickets
+from orch import addons, cli, diag, refusals, tickets
 from orch.errors import Refused
 
 HELPER = "agent:claude"
@@ -312,3 +312,15 @@ def test_a_repeated_refusal_is_due_once_and_again_when_it_doubled(proj):
     refusals.untold(again)  # as before: told at 5, so 10 is due again
     assert json.loads((addons.home() / refusals.TOLD).read_text(encoding="utf-8")) == {"Often.": 5}
     assert [r["times"] for r in refusals.due()] == [10]
+
+
+def test_a_loop_outside_helpers_is_not_counted_as_theirs(proj):
+    _lines(*[("Often.", f"t{i}") for i in range(3)], *[("Often.", None)] * 40)
+    (row,) = refusals.due()
+    assert (row["times"], row["by_helpers"], row["tickets"]) == (43, 3, 3)
+
+
+def test_a_ticket_that_is_not_found_is_in_the_debug_log(proj, run, tid):
+    assert run("ticket", "show", "ZZ-999")[0] == 2
+    (e,) = [e for e in diag.read_events(proj) if e["ev"] == "cli.command" and e["err"]]
+    assert e["kv"] == {"command": "ticket", "sub": "show"} and "ZZ-999" not in json.dumps(e)
