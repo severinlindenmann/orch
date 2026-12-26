@@ -224,6 +224,7 @@ struct ArtifactViewer: View {
             if file.type == "application/pdf" { PDFSurface(data: file.bytes, commentMode: commentMode, store: store) }
             else if file.type.hasPrefix("image/") { ImageSurface(data: file.bytes, commentMode: commentMode, store: store) }
         case .quickLook(let url): QuickLookPreview(url: url)
+        case .webVideo(let url): WebVideoPlayer(url: url).accessibilityIdentifier("artifact-video")
         case .text(let text, _): TextFileSurface(text: text)
         case .shareOnly(let url, let name, let size):
             VStack(spacing: 14) {
@@ -295,6 +296,7 @@ struct ArtifactViewer: View {
         }
         if mime.hasPrefix("image/") { return .data(bytes, name: name, mime: mime) }
         if FileFace.opensAsText(name: safe, mime: mime), let text = FileFace.text(of: bytes) { return .text(text, name: name) }
+        if FileFace.isWebVideo(safe) { return .webVideo(url) }
         return ArtifactItem.canPreview(fileName: url.lastPathComponent) ? .quickLook(url) : .shareOnly(url, name: name, size: bytes.count)
     }
 
