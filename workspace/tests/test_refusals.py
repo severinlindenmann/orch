@@ -10,7 +10,7 @@ import shlex
 
 import pytest
 
-from orch import addons, cli, diag, refusals, tickets
+from orch import addons, cli, diag, refusals, runs, tickets
 from orch.errors import Refused
 
 HELPER = "agent:claude"
@@ -269,6 +269,14 @@ def test_an_addon_that_refuses_is_counted(proj, run, home, monkeypatch):
     monkeypatch.setattr(cli.addons, "dispatch", lambda root, name, argv: 2)
     assert run("demo", "add", "Anna Keller")[0] == 2
     assert [(r["cmd"], r["text"]) for r in _rows()] == [("demo", None)]
+
+
+def test_a_start_kept_in_line_is_not_a_fault_that_gets_reported(proj, home):
+    why = "WEB-1 waits in line: another helper that orch started by itself is just starting."
+    refusals.count(proj, "run start", runs.Busy(why, {"pending": True, "held": why}))
+    assert refusals.summary()["total"] == 0
+    refusals.count(proj, "run start", runs.Busy("Somebody already works on WEB-1.", {"pending": False}))
+    assert refusals.summary()["total"] == 1
 
 
 def test_fill_touches_only_orch_commands():
