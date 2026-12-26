@@ -394,7 +394,7 @@ def test_encoded_link_keys_and_app_view_tokens_never_land_in_a_ticket(proj, run,
     # a write that never passed the scan (a ticket from another workspace, a hand-made file) is stripped too
     t = tickets.load(proj, tid)
     t["summary"] = f"app at {app}, theirs at /a/crm/?token={foreign}, key {key}"
-    tickets._write(proj, t)
+    tickets.write(proj, t)
     text = (proj / ".orch/tickets" / f"{tid}.json").read_text("utf-8")
     assert not any(v in text for v in (key, token, foreign))
     assert (
@@ -622,7 +622,7 @@ def test_deploy_auth_precedence(tmp_path):
     (f / "app.toml").write_text('name = "my-app"\nstack = "static"\nauth = true\n')
     sent = {}
 
-    def fake_api(root, method, path, body=None):
+    def fake_api(root, method, path, body=None, **kw):
         sent["body"] = body
         return {"name": "x", "url": "https://h/a/x", "status": "running", "expires_at": None}
 

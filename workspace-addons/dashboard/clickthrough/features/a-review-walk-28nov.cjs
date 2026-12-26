@@ -39,13 +39,13 @@ module.exports = {
     must(await rows.count() + await side.locator('[data-review-group]').count() === 5, 'five rows at first, not ' + (await rows.count()));
     must((await side.locator('.review-list-head').innerText()).includes(total + ' waiting'), 'the list head says how many wait');
     must(await page.getByRole('button', {name:/^Compare$/}).count() === 0 && await page.locator('.review-tick-box').count() === 0, 'no Compare button and no ticks');
-    // W-003: one number in the menu badge and the heading (ORCH-5059: "N answers get work moving again. The other M can
-    // wait." adds up to it)
+    // W-003: one number in the menu badge and the heading (ORCH-5059: "N answers get work moving again. K results to look at. The
+    // other M can wait." adds up to it)
     const nums = await page.evaluate(() => {
       const s = document.querySelector('main [data-key="heading"]')?.innerText || '';
       const of = re => Number((re.exec(s) || [])[1] || 0);
       return {badge: Number(document.querySelector('.sidebar a[href="#review"] .count')?.textContent || 0),
-        line: of(/(\d+) things? needs? you/) || of(/(\d+) answers? gets? work/) + (/One other can wait/.test(s) ? 1 : of(/The other (\d+) can wait/))};
+        line: of(/(\d+) things? needs? you/) || of(/(\d+) answers? gets? work/) + of(/(\d+) results? to look at/) + (/One other can wait/.test(s) ? 1 : of(/The other (\d+) can wait/))};
     });
     must(nums.badge > 0 && nums.badge === nums.line, 'the heading says ' + nums.line + ', the menu badge ' + nums.badge);
     // W-036: the card and its buttons are on screen without scrolling, and the Reviewer's history is not on Waiting
@@ -84,7 +84,7 @@ module.exports = {
       const s = document.querySelector('main [data-key="heading"]')?.innerText || '';
       const of = re => Number((re.exec(s) || [])[1] || 0);
       return {badge: Number(document.querySelector('.sidebar a[href="#review"] .count')?.textContent || 0),
-        line: of(/(\d+) things? needs? you/) || of(/(\d+) answers? gets? work/) + (/One other can wait/.test(s) ? 1 : of(/The other (\d+) can wait/)),
+        line: of(/(\d+) things? needs? you/) || of(/(\d+) answers? gets? work/) + of(/(\d+) results? to look at/) + (/One other can wait/.test(s) ? 1 : of(/The other (\d+) can wait/)),
         tab: Number(document.querySelector('[data-review-nav] button[data-show="deck"] .meta')?.textContent || 0),
         list: Number(document.querySelector('[data-review-queue]')?.dataset.reviewTotal || 0)};
     });
@@ -92,6 +92,8 @@ module.exports = {
     await side.getByRole('button', {name:/^All /}).click();
     await side.locator('[data-review-row]', {hasText:'Week 2'}).first().click();
     await page.locator('.swipe-card:not(.under):not(.under2)', {hasText:'Week 2'}).first().waitFor();
+    // ORCH-4802: the pinned bar holds buttons only; what each does stands at the end of the card
+    must(await page.locator('.swipe-actions .swipe-bar-then').count() === 0 && await page.locator('.swipe-card:not(.under):not(.under2) .swipe-bar-then:visible').count() === 1, 'the lines are not in the card');
     await page.locator('.swipe-actions').getByRole('button', {name:/Close it/}).first().click();
     await page.waitForFunction(n => Number(document.querySelector('.sidebar a[href="#review"] .count')?.textContent || 0) === n, n0.badge - 1, {timeout: 3000});
     const n1 = await numbers();

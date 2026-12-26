@@ -237,12 +237,13 @@ def problems(doc) -> list[str]:
         or len(line) > MAX_LINE
         or not all(
             isinstance(x, dict)
-            and set(x) <= {"ticket", "by", "model", "at"}
+            and set(x) <= {"ticket", "by", "model", "agent", "at"}
             and isinstance(x.get("ticket"), str)
             and TID_RE.match(x["ticket"])
             and isinstance(x.get("by"), str)
             and 0 < len(x["by"]) <= 200
             and (x.get("model") is None or (isinstance(x["model"], str) and len(x["model"]) <= 40))
+            and (x.get("agent") is None or (isinstance(x["agent"], str) and 0 < len(x["agent"]) <= 60))
             and (x.get("at") is None or isinstance(x["at"], str))
             for x in line
         )
@@ -467,7 +468,8 @@ def finish(root: Path, ref, by: str) -> dict:
     the ticket list; a finished space can be opened again."""
     from orch import (
         runs,
-        spaces_work,  # spaces_work imports this module
+        spacelead,  # spacelead and spaces_work import this module
+        spaces_work,
     )
 
     sp = resolve(root, ref)
@@ -479,7 +481,7 @@ def finish(root: Path, ref, by: str) -> dict:
         return [
             t
             for t in tickets_of(root, sid)
-            if runs.running(root, t["id"]) and runs.lead_of(runs.read(root, t["id"])) != sid
+            if runs.snapshot(root, t["id"]).held and runs.lead_of(runs.read(root, t["id"])) != sid
         ]
 
     busy = sent_off(sp["id"])
@@ -501,7 +503,10 @@ def finish(root: Path, ref, by: str) -> dict:
 
     with spaces_work.send_lock(root, sp["id"]):  # no send or hold between the look and the finish
         sp = update(root, sp["id"], fn, by, "Finished the space")
-    spaces_work.release(root, sp["id"], [], by)  # the lead lets go of its tickets once it is finished
+    # the lead lets go of its tickets once it is finished, and its session ends: a finished space has no lead.
+    # Release first: the lead may run this command itself, and stopping it ends this process.
+    spaces_work.release(root, sp["id"], [], by)
+    spacelead.stop(root, sp["id"], by)
     return sp
 
 
@@ -584,7 +589,7 @@ def join_words(root: Path, sid: str) -> str:
 
 
 def _parents_lock(root: Path):
-    return tickets._locked(root, "parents", wait=15.0)
+    return tickets.locked(root, "parents", wait=15.0)
 
 
 def add(
@@ -618,7 +623,8 @@ def add(
         def fn(s):
             _open(s)  # finished meanwhile
             for t in picked:
-                s["stage"][t["id"]] = st
+                if stage is not None or t["id"] not in s["stage"]:
+                    s["stage"][t["id"]] = st  # added again without --stage: it stays where the person put it
                 if t["id"] not in s["order"]:
                     s["order"].append(t["id"])
 
@@ -727,6 +733,8 @@ def move(
         elif st and s["stage"].get(tid) != st:
             s["stage"][tid], changed = st, True
         if before is not None:
+            if TODO_RE.match(bid):
+                _todo(s, bid)  # a to-do that is not there is refused, never kept in the order
             order = [x for x in s["order"] if x != tid]
             if bid not in order:
                 order.append(bid)

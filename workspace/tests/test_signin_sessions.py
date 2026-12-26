@@ -28,7 +28,7 @@ def tws(tmp_path, monkeypatch):
     from orch import tickets
 
     monkeypatch.setattr(tickets, "agent_tool", lambda: None)
-    monkeypatch.setattr(tickets, "_helper_tool", lambda: None)
+    monkeypatch.setattr(tickets, "helper_tool", lambda: None)
     return ws
 
 
@@ -150,7 +150,7 @@ def test_login_is_refused_for_a_helper_with_the_one_line(tws, monkeypatch):
 
     from orch import cli_status, tickets
 
-    monkeypatch.setattr(tickets, "_helper_tool", lambda: "claude")
+    monkeypatch.setattr(tickets, "helper_tool", lambda: "claude")
     monkeypatch.setattr(pagelaunch, "is_test_workspace", lambda root: False)
     with pytest.raises(Refused, match="Run orch login in your own terminal, or click Open dashboard"):
         cli_status._login(Namespace(status=False, json=False), tws)

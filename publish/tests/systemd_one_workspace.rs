@@ -103,7 +103,10 @@ async fn systemd_mode_allows_apps_for_one_workspace_only() {
     let r = t.api(&b, "POST", "/v1/apps/two/restart", vec![]).await;
     assert_eq!(r.json()["status"], "failed", "{}", r.text());
     assert!(!t.st.runner.is_alive("two"));
-    assert!(log_of(&t.st, "two").contains("one workspace only"));
+    let log = log_of(&t.st, "two");
+    assert!(log.contains("one workspace only"));
+    // the reason is added to the log, the lines of the earlier start stay (ORCH-5027)
+    assert!(log.contains("new version starts"), "{log}");
     let r = t
         .adm("POST", "/admin/api/apps/two/restart", Value::Null)
         .await;

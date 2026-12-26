@@ -8,7 +8,7 @@ final class DraftAPart2UITests: XCTestCase {
 
     private func launch(_ extra: [String]) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-mockCommands", "YES"] + extra
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-mockCommands", "YES"] + extra
         app.launch()
         return app
     }
@@ -25,7 +25,7 @@ final class DraftAPart2UITests: XCTestCase {
         app.buttons["command-allow-once"].tap()
         let state = app.staticTexts["command-state"]
         XCTAssertTrue(state.waitForExistence(timeout: 10))
-        XCTAssertEqual(state.label, "Allowed on the phone")
+        XCTAssertEqual(state.label, "Allowed on the phone · from the relay", "decided through the feed, until the workspace says its word")
         XCTAssertFalse(app.buttons["command-allow-once"].exists, "the buttons go after the decision")
     }
 

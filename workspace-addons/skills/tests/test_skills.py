@@ -595,3 +595,18 @@ def test_fresh_asks_that_wait_together_share_one_read(tmp_path):
     for t in ts:
         t.join(10)
     assert len(out) == 8 and len(calls) == 2 and all(o == {"n": 2} for o in out)
+
+
+def test_a_full_disk_says_so_and_not_close_a_program(monkeypatch, capsys):
+    import errno
+
+    from orch_skills import cli
+
+    def full(args):
+        raise OSError(errno.ENOSPC, "No space left on device", "/x/web.json")
+
+    monkeypatch.setattr(cli, "run", full)
+    assert cli.main(["list"]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("Refused: The disk is full, so orch could not save this."), err
+    assert "Close any program" not in err

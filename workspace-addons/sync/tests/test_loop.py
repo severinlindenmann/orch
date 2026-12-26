@@ -243,6 +243,13 @@ def test_turned_off_or_sync_off_ends_the_loop(root, monkeypatch):
     assert calls == ["timer"]
 
 
+def test_a_damaged_add_on_list_does_not_end_the_loop(root, monkeypatch):
+    (root / ".orch" / "addons.json").write_text('{"active": {"sy')
+    # what `orch addon list --json` answers then: every row off
+    monkeypatch.setattr(orchcli, "call", lambda r, *a: [{"name": "sync", "active": False}])
+    assert orchcli.is_active(root) is None
+
+
 def test_every_end_leaves_one_log_line(root, monkeypatch, capsys):
     monkeypatch.setattr(orchcli, "is_active", lambda r: None)
     settings_file = root / ".orch/run/sync/settings.json"

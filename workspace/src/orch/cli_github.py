@@ -187,7 +187,7 @@ def _ci_waiting(args, root: Path | None) -> None:
 def _person(args) -> str | None:
     """The person running this (human:<name>, no agent tool or orch run in the environment), else None."""
     who = tickets.current_actor(getattr(args, "by", None))
-    return None if tickets._helper_tool() or not who.startswith("human:") else who
+    return None if tickets.helper_tool() or not who.startswith("human:") else who
 
 
 def _exception(args, root: Path, rk) -> None:
@@ -273,9 +273,10 @@ def dispatch(args, root: Path | None) -> bool:
         # for room, so waiting helpers and repeated runs never use up the hour
         peek = args.kind == "merge" and bool(args.what)
         secs = args.max_wait * 60
-        got = (
-            ghlimit.wait_room(args.kind, wait=secs) if peek else ghlimit.take(args.kind, args.what, wait=secs)
-        )
+        if peek:
+            got = ghlimit.wait_room(args.kind, wait=secs)
+        else:
+            got = ghlimit.take(args.kind, args.what, wait=secs, helper=True)
         if not got:
             raise Refused(
                 f"No room for one of the {ghlimit.WHAT[args.kind]} within {args.max_wait} minutes "

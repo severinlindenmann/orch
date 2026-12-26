@@ -13,7 +13,6 @@ Pure: no files, no clock, no processes. Stops and rule switches are clicks the d
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
 from . import words as w
@@ -69,8 +68,11 @@ def _tile(n: dict[str, Any], big: str, unit: str, sub: str | None, chart: dict[s
     return n
 
 
-def numbers(c: dict[str, Any]) -> list[dict[str, Any]]:
-    """The Lean four (q11): processor busy, memory pressure, disk free (+ days to full), helpers."""
+def numbers(c: dict[str, Any], hold: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    """The Lean four (q11): processor busy, memory pressure, disk free (+ days to full), helpers.
+
+    While new helpers wait for the processor or the memory, that tile says so: the hold has its own rule (load per
+    core, pressure), so the number on the tile alone can look fine."""
     cpu, mem = c.get("cpu") or {}, c.get("memory") or {}
     disk = w.main_disk(c)
     busy, mem_pct = cpu.get("busy"), w.memory_pct(mem)
@@ -162,6 +164,10 @@ def numbers(c: dict[str, Any]) -> list[dict[str, Any]]:
         f"{wait} wait to start" if wait else None,
         {"key": "helpers", "max": 4, "limit": None},
     )
+    if (hold or {}).get("on") and c.get("id") == "this" and hold.get("why") != "disk":
+        tile = out[0 if hold.get("why") == "processor" else 1]
+        if tile["tone"] != w.FULL:  # "Nearly full" already explains it
+            tile.update(tone=w.FULL, state="Helpers wait")
     return out
 
 
@@ -393,7 +399,7 @@ def build(status: dict[str, Any]) -> dict[str, Any]:
         cid = c["id"]
         views[cid] = {
             "sentence": w.sentence(status, c),
-            "numbers": numbers(c) if c.get("up", True) else [],
+            "numbers": numbers(c, status.get("hold")) if c.get("up", True) else [],
             "details": details(c) if c.get("up", True) else [],
             "helpers": helpers(status, cid),
             "can_go": can_go(status, cid),
@@ -536,11 +542,7 @@ def from_api(
     if holding:
         why = str(holding[0].get("why") or "")
         hold.update(
-            why="disk"
-            if "disk" in why.lower()
-            else "processor"
-            if re.search(r"\b(processor|cpu|load)\b", why, re.IGNORECASE)
-            else "memory",
+            why=w.hold_cause(why),
             since=holding[0].get("since"),
             waiting=int(status.get("waiting") or 0),
         )
@@ -589,7 +591,7 @@ def from_api(
     acts = list((actions_doc or {}).get("actions") or [])
     last: dict = {}
     for a in sorted(acts, key=lambda a: a.get("at") or ""):
-        if a.get("do") in charts.DID:
+        if a.get("do") in charts.DID and not a.get("intent"):
             last[a.get("rule")] = {"at": a.get("at"), "text": charts.action_line(a, titles)}
     rules_in = []
     for r in (rules_doc or {}).get("rules") or []:
@@ -626,6 +628,6 @@ def from_api(
                 "text": charts.action_line(a, titles),
             }
             for a in acts
-            if a.get("do") in charts.DID and a.get("rule")
+            if a.get("do") in charts.DID and a.get("rule") and not a.get("intent")
         ],
     }

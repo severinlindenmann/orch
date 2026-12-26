@@ -58,6 +58,8 @@ def orch_call(root: Path, args: list[str], timeout: float = 30) -> tuple[int, st
             cwd=root,
             capture_output=True,
             text=True,
+            encoding="utf-8",  # the core writes UTF-8; Windows would read it in its code page
+            errors="replace",
             timeout=timeout,
             stdin=subprocess.DEVNULL,
             check=False,
@@ -513,6 +515,7 @@ def handle(root: Path, rule: dict, target: dict, event: str | None, ep: dict, st
             "target": target["key"],
             "label": target["label"],
             "do": do,
+            "metric": rule["when"]["metric"],
             "value": value,
             "text": f"{target['label']}: {said(rule['when']['metric'], value)}",
             "since": alerts.get(key, {}).get("since", now),
