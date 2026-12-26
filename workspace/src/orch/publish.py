@@ -677,18 +677,24 @@ def left_out_words(why: str) -> str:
 
 def _left_out_why(root: Path | None, path: Path) -> str | None:
     """ORCH-4024: a single file follows the folder rule. Its own name, the name it links to and every folder
-    on the way (inside the workspace from the workspace folder, else the whole path) must be ones a folder
-    share would keep. Inside .orch only a ticket's files and the dashboard's upload folder are shared.
+    on the way must be ones a folder share would keep.
     None: it may be shared; "name": its own (or its link's) name is left out; else the folder that is."""
     real = path.resolve()
     if _left_out_name(path.name) or _left_out_name(real.name):
         return "name"
-    for p in {path.absolute(), real}:
-        dirs: tuple[str, ...] = p.parent.parts[1:]
+    return _left_out_place(root, (path.absolute().parent, real.parent))
+
+
+def _left_out_place(root: Path | None, folders: tuple[Path, ...]) -> str | None:
+    """The first folder on the way that is never shared, else None. Inside the workspace the way starts at
+    the workspace folder, else it is the whole path. Inside .orch only a ticket's files and the dashboard's
+    upload folder are shared. `folders`: where a thing sits as written and where its links lead."""
+    for folder in folders:
+        dirs: tuple[str, ...] = Path(os.path.normpath(folder)).parts[1:]
         if root is not None:
             for top in {root.absolute(), root.resolve()}:
                 try:
-                    dirs = p.parent.relative_to(top).parts
+                    dirs = Path(os.path.normpath(folder)).relative_to(top).parts
                 except ValueError:
                     continue
                 if dirs[:1] == (".orch",):
@@ -758,6 +764,9 @@ def bundle(folder: Path, report: dict | None = None, root: Path | None = None) -
     `report` gets "files" (bundled paths) and "skipped" (secret-looking files left out)."""
     if (folder / ".orch").exists():
         raise Refused("This folder is the workspace root. Share a folder inside it.")
+    # ORCH-6258: where the folder itself sits follows the single file's rule
+    if why := _left_out_place(root, (folder.absolute(), folder.resolve())):
+        raise Refused(left_out_words(why))
     files, skipped = [], []
     for dirpath, dirs, names in os.walk(folder):
         dirs[:] = sorted(d for d in dirs if not _left_out_dir(d))
