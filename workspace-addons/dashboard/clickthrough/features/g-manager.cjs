@@ -1,8 +1,8 @@
 // Manager (ORCH-4697, draft A of ORCH-4685): a person turns it on, sets what a task may do, the always-asks list and
-// the limit; looks at a task now; answers its question and takes back what it did; Home has the short report. Each
+// the limit; looks at a task now; answers its question and takes back what it did; turns a role that has its own runner (ORCH-4699) on and off; Home has the short report. Each
 // change is still there after a reload. At the end it is off again and everything is as before.
 module.exports = {
-  name: 'Manager: on, what each task may do, always asks, the limit, a look, a question, Undo, Home, off',
+  name: 'Manager: on, what each task may do, a role on and off, always asks, the limit, a look, a question, Undo, Home, off',
   covers: ['page:manager', 'manager.on', 'manager.may', 'manager.always', 'manager.limit', 'manager.check', 'manager.undo'],
   async run({ page, open, reload, act, must, python, seen, shot }) {
     const k = key => page.locator(`[data-key="${key}"]`);
@@ -33,6 +33,24 @@ module.exports = {
     await reload();
     must(!(await k('mgr-always-out').isChecked()), 'the always-asks line did not stay off');
     await act('manager.always', () => k('mgr-always-out').check());
+
+    // a role has one switch, and it is the one in Settings; "Set all to" leaves it
+    must(await pressed('mgr-may-reviewer-off'), 'the Reviewer is on before anybody turned it on');
+    must(!(await k('mgr-may-reviewer-ask').count()), 'the Reviewer offers Asks first');
+    await act('manager.may', () => k('mgr-may-reviewer-alone').click());
+    await reload();
+    must(await pressed('mgr-may-reviewer-alone'), 'the Reviewer did not stay on');
+    const reviewer = want => python('from pathlib import Path\nfrom orch import config, ownpasses\nr = Path.cwd()\n'
+      + `assert (config.reviewer_on(r), ownpasses.wanted(r, "reviewer")) == (${want}, ${want})`);
+    reviewer('True');
+    await k('mgr-open-reviewer').click();
+    await seen(['On in Settings:', 'It goes on while the Manager is off.']);
+    must(!(await k('mgr-look-reviewer').count()), 'the Reviewer offers Look now');
+    await shot?.('role');
+    await act('manager.may', () => k('mgr-may-reviewer-off').click());
+    await reload();
+    must(await pressed('mgr-may-reviewer-off'), 'the Reviewer did not stay off');
+    reviewer('False');
 
     // the limit
     await k('mgr-tab-cost').click();

@@ -645,6 +645,11 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   second time in the orch home (as the permission mode is); the settings file can only make them stricter. An older
   switch gives Alone for its own job only. A start holds its room under the day's limit in one step, a yes too; with
   no limit set a yes is enough. Off, pause or a lower level takes its starts out of the line.
+- 2026-12-26 (ORCH-4699, technical): **the helper watcher and the Reviewer are tasks of the Manager, and orch still runs
+  them itself.** Their task is the same switch as in Settings, so there is one runner and nothing is switched over by an
+  update. They go on while the Manager is off, with the rights and times they had. Off there holds a repeat's pass too
+  and stays off on this computer until a person turns it on. A switch that only came with files is never turned on
+  unseen. The release keeper stays a repeat: two runners could release twice, so its row only shows it.
 - 2026-12-25 (ORCH-4829, owner pick A; ORCH-5930 to ORCH-5933): **orch paces its own work.** Four limits, each
   changeable and only a person widens them: 8 findings per job in a day, no new finding while more than 50 are
   unstarted, 30 cards on Review, and with more than 30 pull requests in the merge queue no build starts by itself
