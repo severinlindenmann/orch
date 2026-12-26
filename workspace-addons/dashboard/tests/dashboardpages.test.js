@@ -715,6 +715,44 @@ test('Settings: "Prepare tickets when I save" is on by default and saves at once
   assert.equal(calls[1], JSON.stringify(['prepare.set', {on:true}]));
 });
 
+// ORCH-5019: the two merge queue settings that needed the file get a card on the add-on's own Settings page.
+test('Pull requests add-on page: the Merge queue card shows the two settings and each click runs the add-on\'s own act (ORCH-5019)', async () => {
+  const calls = [];
+  let renders = 0;
+  const c = context([], {snapshot:false, addons:() => [], render:() => { renders++; }, document:{querySelector:() => null},
+    act:async (op, args) => { calls.push(JSON.stringify([op, args])); return {ok:true}; }});
+  c.window.orch = {toast() {}};
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings.js'), 'utf8'), c);
+  const text = n => typeof n === 'string' ? n : n.textContent != null ? String(n.textContent) : (n.children || []).map(text).join(' ');
+  const addon = {name:'pull-requests', label:'Pull requests', description:'Pull requests on GitHub', active:true, removable:true};
+  c.state.settings = {pull_requests:true, addons:[addon], merge_queue:{max_group:8, group_check:'github', bases:['develop']}};
+  const page = c.addonDetailPage(addon);
+  const card = nodes(page, n => n.attrs?.['data-key'] === 'settings-card-merge-queue')[0];
+  assert.ok(card, 'the card is on the add-on page');
+  assert.match(text(page), /Merge queue/);
+  assert.deepEqual(nodes(card, n => n.attrs?.className === 'card-row set-item').map(n => n.attrs['data-key']), ['queue-size-row', 'queue-check-row', 'queue-bases-row']);
+  const size = nodes(card, n => n.attrs?.['data-key'] === 'queue-size')[0];
+  assert.equal(size.attrs['aria-label'], 'Pull requests in one group');
+  assert.equal(size.value, '8'); assert.equal(size.children.length, 20);
+  const pressed = () => nodes(c.mergeQueueSection(c.state.settings.merge_queue), n => n.attrs?.['data-action'] === 'queue-check').map(n => [n.attrs['data-value'], n.attrs['aria-pressed']]);
+  assert.deepEqual(pressed(), [['github', 'true'], ['shadow', 'false'], ['local', 'false']]);
+  assert.match(text(nodes(card, n => n.attrs?.['data-key'] === 'queue-bases-row')[0]), /Merges into.*main and master are never merged by the queue\..*develop/s);
+  assert.doesNotMatch(text(card), /max_group|group_check|shadow|config\.toml/, 'plain words, no key names');
+  await c.mergeQueueSize({value:'12'});
+  await c.mergeQueueCheck({dataset:{value:'local'}});
+  assert.deepEqual(calls, [JSON.stringify(['addon.act', {addon:'pull-requests', verb:'group-size', target:'12'}]), JSON.stringify(['addon.act', {addon:'pull-requests', verb:'group-check', target:'local'}])]);
+  // the value already in force, or one outside the choices, sends nothing
+  await c.mergeQueueSize({value:'8'}); await c.mergeQueueSize({value:'21'}); await c.mergeQueueSize({value:'x'});
+  await c.mergeQueueCheck({dataset:{value:'github'}}); await c.mergeQueueCheck({dataset:{value:'cloud'}});
+  assert.equal(calls.length, 2);
+  // not on another add-on's page, not while it is off, not for an older dashboard answer without the values
+  const none = p => nodes(p, n => n.attrs?.['data-key'] === 'settings-card-merge-queue').length;
+  assert.equal(none(c.addonDetailPage({name:'publish', label:'Publish', active:true})), 0);
+  assert.equal(none(c.addonDetailPage({...addon, active:false})), 0);
+  c.state.settings.merge_queue = null;
+  assert.equal(none(c.addonDetailPage(addon)), 0);
+});
+
 // ORCH-58: the number goes before every title in the list and on the board; a search opens a folded group that holds a hit.
 test('Settings: "Put new versions live without my click" is one switch that saves at once through release_merge.set (ORCH-79)', async () => {
   const calls = [];

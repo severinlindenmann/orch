@@ -1550,6 +1550,16 @@
    "until": "No pull requests on tickets"
   },
   "acts": {
+   "group-check": {
+    "summary": "Set how a merge queue group is checked: on GitHub, on this computer, or both",
+    "who": "people",
+    "writes": []
+   },
+   "group-size": {
+    "summary": "Set how many pull requests go into one merge queue group",
+    "who": "people",
+    "writes": []
+   },
    "refresh": {
     "summary": "Look up the ticket's pull requests and their checks",
     "who": "anyone",
@@ -2381,6 +2391,11 @@
     "who": "people",
     "writes": []
    },
+   "route": {
+    "summary": "Choose how helpers get an account: one account each, or the login is switched",
+    "who": "people",
+    "writes": []
+   },
    "seen": {
     "summary": "Got it: hide a Usage warning until it clears and comes back",
     "who": "people",
@@ -2540,7 +2555,15 @@
    "who": "Only a person (Usage switches accounts by itself within them)"
   },
   "run": "orch_usage",
-  "run_card": [],
+  "run_card": [
+   {
+    "args": [
+     "route",
+     "{way:start|switch}"
+    ],
+    "changes": "How helpers get an account is set to {way}"
+   }
+  ],
   "runs_agents": false,
   "schema": "orch.addon/1",
   "selfcheck": [],

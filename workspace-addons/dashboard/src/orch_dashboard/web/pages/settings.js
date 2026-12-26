@@ -489,6 +489,39 @@ function releaseMergeRow(item, settings) {
   return item('Put new versions live without my click', RELEASE_MERGE_WORDS,
     fragment(h('span', {className:'switch-text', 'aria-hidden':'true'}, settings.release_merge_on ? 'On' : 'Off'), releaseMergeButton(settings, 'addon-detail-release-merge')), 'addon-detail-release-merge-row');
 }
+// Merge queue (ORCH-5019): the two settings of the queue a person changes in the day's work, on the pull-requests
+// add-on's own Settings page. Each control runs the add-on's own command (`orch pull-requests queue set`) through
+// addon.act as the signed-in person; a helper is refused there. Where it merges into is shown, not changed here.
+const QUEUE_CHECKS = [['github', 'On GitHub'], ['shadow', 'Both, GitHub decides'], ['local', 'On this computer']];
+function mergeQueueSection(queue) {
+  if (!queue) return null;
+  const busy = snapshot || settingsBusy.has('queue');
+  const row = (title, line, control, key) => h('div', {className:'card-row set-item', 'data-key':key}, h('div', {className:'grow'}, settingsText('h3', {}, title), settingsText('p', {className:'meta'}, line)), control);
+  const size = h('select', {className:'input copies-max', 'aria-label':'Pull requests in one group', 'data-queue-size':'', 'data-key':'queue-size', disabled:busy},
+    Array.from({length:20}, (_, i) => h('option', {value:String(i + 1)}, String(i + 1))));
+  size.value = String(queue.max_group);
+  const check = h('div', {className:'segmented', role:'group', 'aria-label':'Check each group', 'data-key':'queue-check'}, QUEUE_CHECKS.map(([value, words]) =>
+    h('button', {type:'button', className:'btn sm', 'aria-pressed':String(queue.group_check === value), 'data-action':'queue-check', 'data-value':value, 'data-key':'queue-check-' + value, disabled:busy}, words)));
+  return namedSection('merge-queue', 'Merge queue', h('div', {className:'card', 'data-key':'settings-card-merge-queue'},
+    row('Pull requests in one group', 'More in one group is faster; fewer is easier to tell which one broke it.', size, 'queue-size-row'),
+    row('Check each group', 'On GitHub is the usual way. On this computer saves GitHub minutes and needs this computer to stay on.', check, 'queue-check-row'),
+    row('Merges into', 'main and master are never merged by the queue.', h('span', {className:'row'}, array(queue.bases).map(b => h('span', {className:'chip outline'}, b))), 'queue-bases-row')));
+}
+async function mergeQueueSet(verb, target) {
+  if (snapshot || settingsBusy.has('queue')) return;
+  const result = await settingsSend('addon.act', {addon:'pull-requests', verb, target}, 'queue');
+  if (result?.ok) window.orch.toast('Saved.', 'ok');
+}
+async function mergeQueueSize(select) {
+  const n = Number(select.value), now = state.settings?.merge_queue?.max_group;
+  if (!Number.isInteger(n) || n < 1 || n > 20 || n === now) { render(); return; }  // snaps back to the saved value
+  await mergeQueueSet('group-size', String(n));
+}
+async function mergeQueueCheck(control) {
+  const value = control.dataset.value;
+  if (!QUEUE_CHECKS.some(c => c[0] === value) || value === state.settings?.merge_queue?.group_check) return;
+  await mergeQueueSet('group-check', value);
+}
 // Prepare tickets when I save (ORCH-741, draft ORCH-730 section 4): on by default; off = Save without starting
 // keeps the ticket as written until Start. Only a person turns it on (it starts helpers).
 function prepareCard(settings) {
@@ -1233,6 +1266,7 @@ function addonOwnOptions(addon) {
   if (!addon.active || snapshot) return [];
   const out = [];
   if (addon.name === SYNC) out.push(syncInfoLine(syncUi.card, false), syncCard(state.settings));
+  if (addon.name === 'pull-requests') out.push(mergeQueueSection(state.settings?.merge_queue));
   if (addons().find(a => a.name === addon.name)?.dashboard?.panel === 'links' && sharingOn()) out.push(window.OrchLook?.settingsSection('Shared pages'));
   return out.filter(Boolean);
 }
