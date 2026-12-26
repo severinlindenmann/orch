@@ -35,6 +35,7 @@ SCHEMA_V2 = "orch.msg/2"
 PERSON = "person"
 FANOUT = "fanout"  # the relay serves §12: send once to person, a chat or a workspace
 CHAT_SEQ = "chat_seq"  # the relay keeps the host's `seq` on top of the signed bytes (§12.11, ORCH-3186)
+PUSH_COPY = "push_copy"  # the relay takes `push_envelope`, the signed words of a push (ORCH-5809)
 CHAT_ITEMS = ("message", "request", "command")  # the kinds that are lines of a chat and take a `seq` (§12.11)
 _PHONE = re.compile(r"ph_[a-z0-9]{10}")
 _WS = re.compile(r"ws_[a-z0-9]{10}")
@@ -938,14 +939,21 @@ def _as_v1_answer(root: Path, m: dict) -> dict | None:
     a = m.get("answer") if isinstance(m.get("answer"), dict) else {}
     if not isinstance(asked, dict):
         return None
-    try:
-        t = tickets.load(root, str(asked.get("ticket")))
-        q = next(x for x in t["questions"] if x.get("id") == asked.get("question_id"))
-    except (Refused, OSError, ValueError, KeyError, StopIteration):
-        return None
-    labels = [str(o) for o in (asked.get("options") or q.get("options") or [])]  # as they were sent
+    if asked.get("review") is True or asked.get("proposal") is True:
+        # ORCH-5607: a review round ("review-N") and a ticket proposal (no ticket) are no ticket question:
+        # their words are fixed, and relay._apply_answer hands them to the review or the proposal path
+        labels = relay.REVIEW_OPTIONS if asked.get("review") is True else relay.PROPOSAL_OPTIONS
+    else:
+        try:
+            t = tickets.load(root, str(asked.get("ticket")))
+            q = next(x for x in t["questions"] if x.get("id") == asked.get("question_id"))
+        except (Refused, OSError, ValueError, KeyError, StopIteration):
+            return None
+        labels = [str(o) for o in (asked.get("options") or q.get("options") or [])]  # as they were sent
     by_id = dict(zip(option_ids(labels), labels, strict=False))
     text = by_id.get(str(a.get("option"))) if a.get("option") != "other" else a.get("text")
+    if asked.get("review") is True and text == "changes" and str(a.get("text") or "").strip():
+        text = a["text"]  # Ask for changes: the person's words are the note (a bare "changes" is none)
     if not isinstance(text, str) or not text.strip():
         return None
     body = m.get("body") if isinstance(m.get("body"), dict) else {}
@@ -1030,7 +1038,7 @@ def device_answer(root: Path, m: dict) -> tuple[str, str | None]:
     note, tid = relay._apply_answer(root, v1)
     if tid and v1["body"].get("discard"):  # closed without an answer: every place says why
         owner_state(root, of, "taken_back", _where_of(m), tickets.DISCARDED, chat, tk)
-    elif tid:
+    elif tid or note == relay.PROPOSAL_NOT_NOW:  # "Not now" makes no ticket and is still the person's answer
         owner_state(root, of, "answered", _where_of(m), None, chat, tk)
     else:
         owner_state(root, of, "expired", "orch", not_accepted(note, _where_of(m)), chat, tk)

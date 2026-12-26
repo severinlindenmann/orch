@@ -421,11 +421,17 @@ async fn sign_in_makes_a_web_device_and_reach_is_rights_and_switch_and_no_veto()
         .await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["workspace_off"], true);
+    // ORCH-5464: the names relay-api.md gives the workspace; `on` stays the admin's switch
+    assert_eq!(v["off_here"], true);
+    assert_eq!(v["on"], true);
+    assert_eq!(v["url"], "https://relay.test/app");
     assert_eq!(phone_ws(&t, &ck).await.1, vec![a.id.clone()]);
     // whoami tells the workspace about the switch and its own off
     let (_, me) = t.call(&b, "GET", "/v1/whoami", None).await;
     assert_eq!(me["web_app"]["on"], true);
     assert_eq!(me["web_app"]["workspace_off"], true);
+    assert_eq!(me["web_app"]["off_here"], true);
+    assert_eq!(me["web_app"]["url"], "https://relay.test/app");
     // the admin takes Anna's right on Alpha away: gone at once
     let (s, _) = t
         .admin_json(
@@ -437,8 +443,13 @@ async fn sign_in_makes_a_web_device_and_reach_is_rights_and_switch_and_no_veto()
     assert_eq!(s, 200);
     assert_eq!(phone_ws(&t, &ck).await, (200, vec![]));
     // Beta back on: there again; the stored list follows (the devices' fan-out reads it)
-    t.call(&b, "PUT", "/v1/me/web-app", Some(json!({"off": false})))
+    let (_, v) = t
+        .call(&b, "PUT", "/v1/me/web-app", Some(json!({"off": false})))
         .await;
+    assert_eq!(
+        (&v["off_here"], &v["workspace_off"]),
+        (&json!(false), &json!(false))
+    );
     assert_eq!(phone_ws(&t, &ck).await.1, vec![b.id.clone()]);
     let dev = device_of(&t, &p.id);
     let stored: String = t

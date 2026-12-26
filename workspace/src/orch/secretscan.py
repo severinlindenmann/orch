@@ -826,6 +826,11 @@ _BOLD_END = re.compile(r"(?:\*\*|__)(?=[\s|]|\Z)[ \t]*+")
 _AMOUNT = re.compile(
     r"[~≈<>]?(?:\d{1,3}(?:[., '’]\d{3}){1,3}|\d{1,5}(?:[.,]\d{1,2})?) ?(?:k|m|mio|bn)?(?=[\s*|,;)/]|\Z)", re.I
 )
+# ORCH-6067: a line of a program file in a review note (`secretrun.py:412`, `mcpoauth.py:120-188`): a file
+# name with a code extension, the number right after the colon, only closing punctuation behind it
+_CODE_FILE = re.compile(r"(?i)[\w-]\.(?:py|js|ts|rs|swift|go|sh|css|html|md)\Z")
+_LINE_REF = re.compile(r"\d{1,5}+(?:[-–]\d{1,5}+)?+(?=[`'\")\],.;*]*+(?:\s|\Z))")
+
 # `var KEY = 'orch-theme'` quoted in a text: a named constant of a program, read as the code file would be
 _DECLARED = re.compile(r"(?<![\w.-])(?:var|let|const)[ \t]++\Z")
 
@@ -1016,7 +1021,61 @@ def _triple_end(s: str, q: str, pos: int = 0) -> int:
     return -1
 
 
+# ORCH-5870: Python's `lambda:` before a value was read as a nested key (_NESTED_KEY) or as prose
+_LAMBDA = re.compile(
+    r"lambda(?:[ \t]++[A-Za-z_]\w*+(?:[ \t]*+,[ \t]*+[A-Za-z_]\w*+)*+)?+[ \t]*+:[ \t]++(?=\S)"
+)
+
+
+def _lambda_value(t: str, start: int) -> bool:
+    """Does a lambda at t[start:] give a value: a quoted one, or a bare word that is no name or call?"""
+    m = _LAMBDA.match(t, start)
+    if m is None:
+        return False
+    body = t[m.end() :].strip()
+    if _quoted(body) is not None:
+        return _value_shape(body)
+    first = body.split(None, 1)[0]
+    return not _names_a_value(first.rstrip(",;`")) and _value_word(first)
+
+
 FENCED = "fenced"  # a line of a fenced code block in a text: read as code, a bare digit word a value
+
+# the next label of a list (`"password:" "secret:"`): a few plain words and a colon, never a value
+_LABEL_TEXT = re.compile(r"[A-Za-z]++(?:[ _-][A-Za-z]++){0,2}+:[ \t]*+")
+_APOSTROPHE = re.compile(r"(?<=\w)'(?=\w)")  # don't, it's: no quote
+
+
+def _after_quoted_label(t: str, start: int, before: str) -> str | None:
+    """ORCH-6104: the quoted value that follows a quoted label (`password:` `hunter2`), else None. The quote
+    at t[start] closes the string the name sits in; read together with the value's opening quote it made an
+    empty or blank text, and the value passed."""
+    c = t[start : start + 1]
+    if c not in ('"', "'", "`"):
+        return None
+    words = _APOSTROPHE.sub("", before)
+    if (words.count(c) - words.count("\\" + c)) % 2 == 0:
+        return None
+    rest = t[start + 1 :].lstrip(" \t")
+    if _TRIPLE.match(rest) is None and _DOUBLED.match(rest) is None:
+        q = _quoted(rest)
+        if q is None or not q[0].strip() or _LABEL_TEXT.fullmatch(q[0]) is not None:
+            return None
+    return rest
+
+
+def _judge_bare_label(tail: str, before: str, code: bool | str, test: bool) -> bool:
+    """The name, its separator and the quoted value (tail), judged as `password: "hunter2"`: the label's
+    closing quote left out and no quote left before the name, so this is never read as a quoted label again
+    (one step, also on a line full of quotes). Only this name: the line's other names get their own turn."""
+    from orch import phone_view
+
+    hit = next(phone_view._SECRET_KV._hits(tail), None)
+    if hit is None:
+        return False
+    words = re.sub(r"[\"'`]", "", before)
+    start = len(words) + hit.end() - len(hit.group(3))
+    return _judge(words + tail, hit, start, code, words + tail[: hit.start()], test)
 
 
 def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bool = False) -> bool:
@@ -1026,6 +1085,8 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
     words = re.split(r"[_.-]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name).lower())
     if words[-2:] == ["launch", "token"] and _LAUNCH_TOKEN.match(t, start + (t[start : start + 1] in "\"'`")):
         return False  # a one-time sign-in token (pagelaunch): single use, gone in minutes
+    if code is not True and (rest := _after_quoted_label(t, start, before)) is not None:
+        return _judge_bare_label(t[len(before) : start] + rest, before, code, test)
     if name.casefold() == "pass" and sep == ":":
         # a test result in a log: pass: 12, PASS: test_signin, PASS: the link opens. ORCH-2559: `pass:` or
         # `Pass:` that starts its line is the short form of password, a label as `password:` is, and its
@@ -1039,6 +1100,13 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
         first = t[start:].split(None, 1)[:1]
         if runner and first and _result_call(first[0]) and not _pass_value(first[0], True):
             return False  # `PASS: foo()`, `PASS: foo() works`: a result line of one or two words (ORCH-2571)
+    if (
+        code is not True
+        and t[start - 1 : start] == ":"
+        and _CODE_FILE.search(name)
+        and _LINE_REF.match(t, start)
+    ):
+        return False  # secretrun.py:412 in a note: a line of a program file (ORCH-6067)
     if sep == ":" and _PSEUDO.match(t, start) is not None:
         return False  # `.pin::after{`, `.pin.merged::after`: a selector's pseudo element or a path, no value
     if code is True:
@@ -1051,6 +1119,8 @@ def _judge(t: str, hit, start: int, code: bool | str, before: str = "", test: bo
             # (`foreign_keys=ON`, `&sid=abc`) only a random-looking piece counts, as before
             return _random_piece(inner) or (_strong_name(name) and _secret_text(_unquoted(inner), name, test))
         return _literal(t[start:], name=name, test=test, lenient=True)
+    if _lambda_value(t, start):
+        return True
     if sep == "=" and t.startswith("=", start) and _quoted_word_compare(t, start, before, code == FENCED):
         # `e.key === 'Escape'` quoted in a text or a ```js block: a comparison with a quoted literal, judged
         # as a code file judges it (after a password or token name the literal counts, ORCH-2597; ORCH-3206).
@@ -1915,6 +1985,14 @@ def _unreadable(what: str, verb: str, root: Path | None) -> Refused:
     return Refused(f"orch could not compare the {what} with your saved keys, so nothing was {verb}: {why}")
 
 
+def _unchecked(what: str, verb: str) -> Refused:
+    """The check itself could not run. Marked (`unchecked`), so a caller that keeps what it could not send
+    (the relay outbox) can tell "nothing was looked at, try again" from a secret that was found."""
+    err = Refused(f"orch could not check the {what} for secrets, so nothing was {verb}. Try again.")
+    err.unchecked = True
+    return err
+
+
 def _first_hit(found: list[dict]) -> dict | None:
     """A real hit before "keys unreadable": removing it is the first thing to do."""
     return next((f for f in found if f["kind"] != "keys-unreadable"), found[0] if found else None)
@@ -1941,9 +2019,7 @@ def refuse_if_secret_in(
     try:
         found = find("\n".join(parts), root, strict=strict, shape=True)
     except Exception:  # noqa: BLE001 - a scan that cannot run is never a pass
-        raise Refused(
-            f"orch could not check the {what} for secrets, so nothing was {verb}. Try again."
-        ) from None
+        raise _unchecked(what, verb) from None
     first = _first_hit(found)
     if first is None:
         return
@@ -1985,22 +2061,76 @@ def _views(window: bytes):
         yield part.decode("utf-16-be", "replace")
 
 
-_UNPACK_DEPTH = 3
+_UNPACK_DEPTH = 8  # a container still packed at this depth is refused, never passed unread (ORCH-5176)
 # all unpacked bytes of one file; a bigger container is refused, not skipped
 _UNPACK_LIMIT = 256 * 1024 * 1024
 
 
+def _packing(data: bytes) -> str | None:
+    """How the bytes are packed, by their first bytes: zip (docx and the like), gzip, bz2, xz, tar."""
+    import io
+    import zipfile
+
+    if data[:2] == b"PK" and zipfile.is_zipfile(io.BytesIO(data)):
+        return "zip"
+    if data[:2] == b"\x1f\x8b":
+        return "gzip"
+    if data[:3] == b"BZh" and data[4:10] in (b"1AY&SY", b"\x17rE8P\x90"):  # a block, or an empty first part
+        return "bz2"
+    if data[:6] == b"\xfd7zXZ\x00":
+        return "xz"
+    if len(data) > 512 and data[257:262] == b"ustar":
+        return "tar"
+    return None
+
+
+def _stream(g, limit: int) -> bytes:
+    """What a gzip, bz2 or xz stream holds, at most limit + 1 bytes; of a cut-off or damaged one the part that
+    can still be read (a log copied half way is a leak too)."""
+    out = bytearray()
+    try:
+        while len(out) <= limit and (part := g.read1(min(1 << 20, limit + 1 - len(out)))):
+            out += part
+    except MemoryError:
+        raise
+    except Exception:  # noqa: BLE001 - the readable part is scanned
+        pass
+    return bytes(out)
+
+
+def _rest_of(z, info, start: int) -> bytes:
+    """What a broken zip entry still says after `start`, byte by byte up to the place it breaks at: a read in
+    pieces loses the whole piece the break is in (at most 65536 bytes, the piece _unpacked reads)."""
+    rest = bytearray()
+    try:
+        with z.open(info) as f:
+            f._expected_crc = None
+            f.read(start)
+            f.MIN_READ_SIZE = 1
+            while len(rest) < 65536 and (one := f.read(1)):
+                rest += one
+    except MemoryError:  # could not look inside: never a pass
+        raise
+    except Exception:  # noqa: BLE001 - locked, or the break itself
+        pass
+    return bytes(rest)
+
+
 def _unpacked(data: bytes, budget: list[int], depth: int = 0):
-    """The bytes themselves, then (zip, docx and the like, gzip, tar) everything inside, nested up to a few
-    levels: a secret inside a compressed stream is as much a leak as one in the clear (#915)."""
+    """The bytes themselves, then (zip, docx and the like, gzip, bz2, xz, tar) everything inside, nested up to
+    _UNPACK_DEPTH levels: a secret inside a compressed stream is as much a leak as one in the clear (#915).
+    Raises OverflowError when it is packed deeper or holds more than the budget."""
     import gzip
     import io
     import tarfile
     import zipfile
 
     yield data
-    if depth >= _UNPACK_DEPTH:
+    kind = _packing(data)
+    if kind is None:
         return
+    if depth >= _UNPACK_DEPTH:
+        raise OverflowError("packed too deep")
 
     def take(chunk: bytes):
         budget[0] -= len(chunk)
@@ -2009,25 +2139,49 @@ def _unpacked(data: bytes, budget: list[int], depth: int = 0):
         yield from _unpacked(chunk, budget, depth + 1)
 
     try:
-        if data[:2] == b"PK" and zipfile.is_zipfile(io.BytesIO(data)):
+        if kind == "zip":
             with zipfile.ZipFile(io.BytesIO(data)) as z:
                 for info in z.infolist():
                     if info.is_dir():
                         continue
                     if info.file_size > budget[0]:
                         raise OverflowError("container too large")
-                    yield from take(z.read(info))
-        elif data[:2] == b"\x1f\x8b":
+                    inside = bytearray()
+                    try:
+                        with z.open(info) as f:  # in pieces: an entry that lies about its size stays bounded
+                            f._expected_crc = None  # a wrong checksum must not hide what the entry says
+                            while piece := f.read(65536):
+                                inside += piece
+                                if len(inside) > budget[0]:
+                                    raise OverflowError("container too large")
+                    except (OverflowError, MemoryError):
+                        raise
+                    except Exception:  # noqa: BLE001 - one locked or broken file never hides the ones after it
+                        inside += _rest_of(z, info, len(inside))  # up to the place it breaks at
+                    yield from take(bytes(inside))
+        elif kind == "gzip":
             with gzip.GzipFile(fileobj=io.BytesIO(data)) as g:
-                chunk = g.read(budget[0] + 1)
+                chunk = _stream(g, budget[0])
             yield from take(chunk)
-        elif len(data) > 512 and data[257:262] == b"ustar":
+        elif kind == "bz2":
+            import bz2
+
+            with bz2.BZ2File(io.BytesIO(data)) as g:
+                chunk = _stream(g, budget[0])
+            yield from take(chunk)
+        elif kind == "xz":
+            import lzma
+
+            with lzma.LZMAFile(io.BytesIO(data)) as g:
+                chunk = _stream(g, budget[0])
+            yield from take(chunk)
+        else:
             with tarfile.open(fileobj=io.BytesIO(data)) as t:
                 for m in t:
                     f = t.extractfile(m) if m.isfile() else None
                     if f is not None:
                         yield from take(f.read(budget[0] + 1))
-    except OverflowError:
+    except (OverflowError, MemoryError, ImportError):  # could not look inside: never a pass
         raise
     except Exception:  # noqa: BLE001 - not a readable container after all: the bytes above were scanned
         return
@@ -2182,10 +2336,10 @@ def scan_file(
 ) -> tuple[list[dict], bool]:
     """(hits, inside) for one file: the one scan every door uses for file bytes (relay sends, publish uploads,
     `orch secret scan`; R4.3, ORCH-3718). The file itself, then what is packed inside it (zip, docx and the
-    like, gzip, tar; nested, within one unpack budget), each in overlapping windows read in every encoding
-    (_views). name picks the code, page, style sheet and test-file readings for the file itself, never for
-    what is unpacked from it. inside: the hits are in a file packed inside. Raises when the scan cannot run
-    (a container over the budget too): callers refuse, never pass."""
+    like, gzip, bz2, xz, tar; nested, within one unpack budget), each in overlapping windows read in every
+    encoding (_views). name picks the code, page, style sheet and test-file readings for the file itself,
+    never for what is unpacked from it. inside: the hits are in a file packed inside. Raises when the scan
+    cannot run (a container over the budget or packed too deep too): callers refuse, never pass."""
     for blob in _unpacked(data, [_UNPACK_LIMIT]):
         own = blob is data
         found = _scan_bytes(
@@ -2222,10 +2376,13 @@ def refuse_if_secret(
     value."""
     try:
         found, inside = scan_file(data, root, name=name, strict=strict)
-    except Exception:  # noqa: BLE001 - a scan that cannot run is never a pass
+    except OverflowError:
         raise Refused(
-            f"orch could not check the {what} for secrets, so nothing was {verb}. Try again."
+            f"The {what} is packed too deep or too big for orch to check it for secrets, so nothing was "
+            f"{verb}. Unpack it and try again with the files inside."
         ) from None
+    except Exception:  # noqa: BLE001 - a scan that cannot run is never a pass
+        raise _unchecked(what, verb) from None
     first = _first_hit(found)
     if first is not None and first["kind"] == "keys-unreadable":
         raise _unreadable(what, verb, root)

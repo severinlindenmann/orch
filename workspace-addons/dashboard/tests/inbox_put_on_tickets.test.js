@@ -91,6 +91,17 @@ test('the safety note shows only in the row just turned on, and a lower level on
   assert.doesNotMatch(text(row('webhook')), /can be faked/);
 });
 
+// ORCH-5418: the row Other apps is two sources (tool, workspace) and the level is kept for workspace only
+test('a level saved for Other apps shows as chosen, and is what a lower level is offered from', () => {
+  const chosen = row => all(row, n => n.attrs.role === 'radio' && n.attrs['aria-checked'] === 'true').map(text);
+  const lots = {workspace:{decided:30, accepted:30}};
+  const at = by_source => settings({decisions:lots, sure:{default:80, by_source}}).row('apps');
+  assert.deepEqual(chosen(at({workspace:70})), ['70%']);
+  assert.match(text(at({workspace:70})), /Set 60%/);
+  assert.doesNotMatch(text(at({workspace:60})), /lower the level/);
+  assert.deepEqual(chosen(at({})), ['80%']);
+});
+
 test('the page and the command say the same safety note', () => {
   const py = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch/inbox_drop.py'), 'utf8');
   const said = /OUTSIDE_NOTE = \(([\s\S]*?)\n\)/.exec(py)[1].match(/"[^"]*"/g).map(s => s.slice(1, -1)).join('');

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
 from pathlib import Path
 
 from orch import harness, skillstatus
@@ -115,6 +116,16 @@ def harness_skill(root: Path, name: str) -> Path:
 TOPICS = "topics"  # <skill>/topics/<page>.md: pages a helper reads only when it needs them (ORCH-4714)
 
 
+def _owner_can_write(dest: Path) -> None:
+    """The copy belongs to the workspace: orch installed read-only (one install for every user of a server) must
+    not leave read-only files that the next install or update cannot replace."""
+    for p in (dest, *dest.rglob("*")):
+        if not p.is_symlink():
+            mode = p.stat().st_mode
+            if not mode & stat.S_IWUSR:
+                os.chmod(p, mode | stat.S_IWUSR)
+
+
 def install_skill(root: Path, name: str, source: Path) -> None:
     """Copy a skill folder to .orch/harness/skills/<name>/ (replaced whole, minus the block file); the
     links come from apply_agent_files. Files an add-on wrote into the folder (relay's workspaces.json) stay.
@@ -129,6 +140,7 @@ def install_skill(root: Path, name: str, source: Path) -> None:
                 keep[f.name] = f.read_bytes()
         shutil.rmtree(dest)
     shutil.copytree(source, dest, ignore=shutil.ignore_patterns(*BLOCK_FILES, "description.toml"))
+    _owner_can_write(dest)
     for fn, data in keep.items():
         (dest / fn).write_bytes(data)
     sk = dest / "SKILL.md"
@@ -169,13 +181,6 @@ def read_block(source: Path, name: str, block_file: Path | None = None) -> str:
 
 def _is_link(p: Path) -> bool:
     return harness.is_link(p)
-
-
-def _unlink_dir(p: Path) -> None:
-    if os.name == "nt":
-        os.rmdir(p)  # removes a junction without touching its target
-    else:
-        p.unlink()
 
 
 def _skills_link_paths() -> list[str]:
@@ -559,7 +564,3 @@ def ensure_gitignore(root: Path, also: str | None = None) -> frozenset:
     .git/info/exclude, never the team's .gitignore. Refuses when neither can be written. `also`: a private
     file about to be written (see harness.protect_local)."""
     return harness.protect_local(root, _exclude_lines(root), also)
-
-
-def front_matter_name(skill_dir: Path) -> str:
-    return skill_dir.name

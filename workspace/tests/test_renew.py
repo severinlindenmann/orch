@@ -298,7 +298,7 @@ def test_rows_say_what_can_be_renewed(proj, monkeypatch):
 
 def test_no_worker_left_in_the_state_after_a_dead_one(proj):
     d = renew._dir(proj, "claude")
-    d.mkdir(parents=True)
+    d.mkdir(mode=0o700, parents=True)  # as renew makes it, whatever the umask is (ORCH-4979)
     old = "2020-01-01T00:00:00Z"
     (d / "state.json").write_text(
         json.dumps(

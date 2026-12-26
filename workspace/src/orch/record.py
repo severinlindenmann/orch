@@ -2503,6 +2503,20 @@ def _retention_end(workspace, run, read, now):
     return None
 
 
+def _quiet_end(workspace, run, read, now, live):
+    """_retention_end for the details only (ORCH-5937). No writer records that a run is done, so a run also
+    counts as over at its last checked line, once that is a day old and no ticket claims the run (`live`)."""
+    end = _retention_end(workspace, run, read, now)
+    if end is None or end[0] or run in live:
+        return end if run not in live else None
+    try:
+        at = max((e["at"] for e in _own(read.value)), key=datetime.fromisoformat)
+        over = datetime.fromisoformat(at) + timedelta(days=1) <= datetime.fromisoformat(now)
+    except (KeyError, TypeError, ValueError):  # no line orch checked, or a time that is none: it stays
+        return end
+    return (at, end[1]) if over else end
+
+
 def _counted_mb(workspace, run, read, counted):
     """What of a run counts toward max_mb: only bytes a verified line vouches for (the run file's verified
     lines and the detail files its sealed lines point at, each at most _DETAIL_MAX). Anything else under
@@ -2530,11 +2544,29 @@ def _counted_mb(workspace, run, read, counted):
     return dict(detail_mb=detail / 1024**2, file_mb=lines / 1024**2)
 
 
-def apply_retention(workspace, now, keep_days, max_mb, fold: Callable[[str, list[dict]], Any]):
-    """Apply retention; fold must be idempotent per run because skipped runs may retry."""
+def apply_retention(
+    workspace,
+    now,
+    keep_days,
+    max_mb,
+    fold: Callable[[str, list[dict]], Any],
+    details_only: bool = False,
+    live: frozenset[str] = frozenset(),
+):
+    """Apply retention; fold must be idempotent per run because skipped runs may retry. details_only: only the
+    detail folders go, every run file stays (then nothing needs folding); a run that went quiet counts as over
+    (_quiet_end), never one in `live`."""
+
+    def end_of(run, read):
+        if details_only:
+            return _quiet_end(workspace, run, read, now, live)
+        return _retention_end(workspace, run, read, now)
+
     result = dict(
         fold_first=[], delete_detail=[], delete_run=[], status="ok", reason=None, message=None, alert=None
     )
+    if details_only:
+        result["freed_mb"] = 0.0
 
     def failed(read):
         if read.status == "ok":  # read, but changed outside orch: kept and reported
@@ -2551,9 +2583,11 @@ def apply_retention(workspace, now, keep_days, max_mb, fold: Callable[[str, list
     for run in listed.value:
         read = read_run(workspace, run, seen_by="retention")
         try:
-            end = _retention_end(workspace, run, read, now)
+            end = end_of(run, read)
         except (RecordTampered, RecordUnavailable) as error:
             failed(_report(workspace, error, "folder", run, "retention"))
+            continue
+        if run in live:
             continue
         if (
             end is None or read.changed - read.rejected > 0 or read.removed
@@ -2571,14 +2605,23 @@ def apply_retention(workspace, now, keep_days, max_mb, fold: Callable[[str, list
             )
         except (RecordTampered, RecordUnavailable) as error:
             failed(_report(workspace, error, "folder", run, "retention"))
+    if (
+        details_only
+    ):  # the run files stay: counted, they alone could fill max_mb and take every detail with them
+        runs = [r | {"file_mb": 0} for r in runs]
     plan = plan_retention(runs, now, keep_days, max_mb)
+    if details_only:
+        sizes = {r["run"]: r["detail_mb"] for r in runs}
+        plan["fold_first"] = []
+        plan["delete_run"] = []
+        plan["delete_detail"] = [r for r in plan["delete_detail"] if sizes[r] > 0]
     snapshots = {r["run"]: r["ended"] for r in runs}
     for run in dict.fromkeys(plan["fold_first"] + plan["delete_detail"]):
         try:
             with _lock(workspace, run) as check_lock:
                 _reject_bad_spool(workspace, run, check_lock)  # only entries orch made can block a run
                 read = read_run(workspace, run, seen_by="retention")
-                end = _retention_end(workspace, run, read, now)
+                end = end_of(run, read)
                 if end is None or read.changed - read.rejected > 0 or read.removed:
                     failed(read)
                     continue
@@ -2610,6 +2653,8 @@ def apply_retention(workspace, now, keep_days, max_mb, fold: Callable[[str, list
                     check_lock()
                     delete_detail(workspace, [run], seen_by="retention")
                     result["delete_detail"].append(run)
+                    if details_only:
+                        result["freed_mb"] += sizes[run]
                 if run in plan["delete_run"]:
                     check_lock()
                     _rmtree(workspace, ("jobs", run))
