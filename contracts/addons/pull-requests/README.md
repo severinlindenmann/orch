@@ -38,6 +38,12 @@ merges, so sync holds a changed block until a person allows it.
 - `orch pull-requests queue local-checks [--last N] [--json]`: the local check (`group_check`): groups checked side by side
   and how many gave the same verdict as GitHub, and for `local` the minutes from built to merged at the middle over
   the last N groups (default 20) and how many went to GitHub because the check broke.
+- `orch pull-requests queue set [--max-group N] [--group-check github|shadow|local] [--by X] [--json]` (ORCH-5019):
+  writes `max_group` and `group_check` (below); a person's choice, a helper is refused; a value outside the choices is
+  refused and not written; without a value it only says how they are set. `--json`: `{max_group, group_check, bases,
+  changed, next}`. The Merge queue card on the add-on's Settings page runs the same through the acts `group-size`
+  (`orch pull-requests act group-size --by X --json -- <1-20>`) and `group-check` (`-- <github|shadow|local>`), both
+  `who = "people"`.
 - `orch pull-requests queue audit [--hours H] [--json]` (default 14 hours, one night): for each repository in
   the queue file and each base branch, the merges GitHub lists in that time, sorted into checked in a queue group
   (a group pull request on an `orch-queue/` branch or a member named in its title), checked alone and merged by a

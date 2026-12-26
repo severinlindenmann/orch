@@ -1471,6 +1471,8 @@ main.addEventListener('change', async event => {
   if (num) { await settingNumber(num); return; }
   const pick = event.target.closest('[data-setting-pick]');
   if (pick) { await settingChoice(pick); return; }
+  const queueSize = event.target.closest('[data-queue-size]');  // ORCH-5019: Merge queue card (pages/settings.js)
+  if (queueSize) { await mergeQueueSize(queueSize); return; }
   const quiet = event.target.closest('[data-quiet]');  // ORCH-4150: Notifications > Quiet hours
   if (quiet) { await settingQuiet(quiet); return; }
   const most = event.target.closest('[data-key="settings-live-max"]');
@@ -1588,6 +1590,7 @@ main.addEventListener('click', async event => {
   if (action === 'reviewer-set') { await reviewerSwitch(); return; }
   if (action === 'reviewer-kind') { await reviewerKindToggle(control); return; }
   if (action === 'release-merge-set') { await releaseMergeSwitch(); return; }
+  if (action === 'queue-check') { await mergeQueueCheck(control); return; }
   if (action === 'prepare-set') { await prepareSwitch(); return; }
   if (action.startsWith('people-')) { await peopleAction(action, control); return; }
   if (action === 'auto-reviewer-set') { await reviewSwitch('auto'); return; }

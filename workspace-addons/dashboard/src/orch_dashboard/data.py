@@ -2515,6 +2515,9 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
         "reviewer_on": reviewer_on(root),  # Settings: "Accept small finished work for me" (workflow.reviewer)
         # ORCH-971: the two pull-request switches above show only where the workspace has pull requests
         "pull_requests": _has_pull_requests(root, rows),
+        "merge_queue": _merge_queue(
+            root, rows
+        ),  # ORCH-5019: the Merge queue card on its add-on's Settings page
         "copies": copies_mode(root),
         "copies_max": copies_max(root),
         "live_max": live_max(root),  # Settings > Helper > Helpers at once: None = no limit (the default)
@@ -2669,6 +2672,33 @@ def _core_addons() -> tuple[str, ...]:
         return tuple(CORE_ADDONS)
     except Exception:  # noqa: BLE001 - without the core list the CLI still refuses, in plain words
         return ()
+
+
+def _merge_queue(root: Path, rows) -> dict | None:
+    """The merge queue's two everyday settings as they count now (ORCH-5019), for the card on the pull-requests
+    add-on's Settings page; None while that add-on is off. Read from `[pull_requests]` in .orch/config.toml with
+    the add-on's own rules (its settings.py: a value outside the choices means the default; main and master are
+    never a base), because the dashboard never imports add-on code. The card's clicks go through the add-on."""
+    if not any(r["name"] == "pull-requests" and r.get("active") is True for r in _addon_rows(rows)):
+        return None
+    try:
+        from orch import config
+
+        t = config.read(root).get("pull_requests")
+    except Exception:  # noqa: BLE001 - an unreadable file means the defaults, as in the add-on
+        t = None
+    t = t if isinstance(t, dict) else {}
+    size, check, bases = t.get("max_group"), t.get("group_check"), t.get("bases")
+    if isinstance(size, bool) or not isinstance(size, int) or not 1 <= size <= 20:
+        size = 5
+    check = check.strip().lower() if isinstance(check, str) else ""
+    if not isinstance(bases, list) or not bases or not all(isinstance(b, str) and b.strip() for b in bases):
+        bases = ["develop"]
+    return {
+        "max_group": size,
+        "group_check": check if check in ("github", "shadow", "local") else "github",
+        "bases": [b.strip()[:80] for b in bases if b.strip().lower() not in ("main", "master")][:10],
+    }
 
 
 def _has_pull_requests(root: Path, rows) -> bool:

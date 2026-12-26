@@ -358,6 +358,50 @@ def _page_cmd(args, root: Path) -> int:
     return 0
 
 
+def _queue_set(args, root: Path, size: int | None, check: str | None) -> int:
+    """`orch pull-requests queue set [--max-group N] [--group-check github|shadow|local]` (ORCH-5019): how many
+    pull requests go into one queue group and how a group is checked. A person's choice; without a value it
+    only says how it is set. The Merge queue card of the add-on's Settings page runs the same through
+    `act group-size|group-check`."""
+    from . import settings
+
+    changed = False
+    if size is not None or check is not None:
+        _person_only(getattr(args, "by", None))
+        changed = settings.set_queue(root, size, check)
+    q = settings.queue(root)
+    if size is None and check is None:
+        nxt = "Change it with: orch pull-requests queue set --max-group <1-20> --group-check <github|shadow|local>"
+    else:
+        nxt = "Saved. It counts from the next group." if changed else "Already like that. Nothing changed."
+    if args.json:
+        print(json.dumps({**q, "changed": changed, "next": nxt}))
+    else:
+        print(f"{settings.queue_text(q)}\n{nxt}")
+    return 0
+
+
+def _person_only(by: str | None) -> None:
+    """The merge queue's settings are a person's: a helper is refused whatever --by says."""
+    from orch import tickets
+
+    who = tickets.current_actor(by) if by else _actor()
+    if os.environ.get("ORCH_RUN") or tickets.agent_tool() or not who.startswith("human:"):
+        raise Refused(
+            "Only a person changes the merge queue's settings. Ask the user to do it on the Pull requests "
+            "add-on's Settings page, or to run: orch pull-requests queue set"
+        )
+
+
+def _act_queue(args, root: Path) -> int:
+    """`act group-size -- <1-20>` and `act group-check -- <github|shadow|local>`: the card's two controls."""
+    if args.verb == "group-size":
+        if not re.fullmatch(r"[0-9]{1,2}", args.target):
+            raise Refused("Pick a number from 1 to 20 for the pull requests in one group.")
+        return _queue_set(args, root, int(args.target), None)
+    return _queue_set(args, root, None, args.target)
+
+
 def _checks_tend(root: Path) -> dict:
     from . import checks
     from .github import GitHub
@@ -497,6 +541,13 @@ def main(argv: list[str] | None = None) -> int:
     he = sub.add_parser("health", help="the Health card on Home: relay, publish, the checks and the queue")
     he.add_argument("--json", action="store_true")
     q.add_parser("snapshot", help="read the queue and its base branches without contacting GitHub")
+    qs = q.add_parser(
+        "set", help="how many pull requests go into one group and how a group is checked (a person's choice)"
+    )
+    qs.add_argument("--max-group", type=int, metavar="N", help="pull requests in one group, 1 to 20")
+    qs.add_argument("--group-check", metavar="HOW", help="github, shadow (both, GitHub decides) or local")
+    qs.add_argument("--by", help="who asked")
+    qs.add_argument("--json", action="store_true")
     au = q.add_parser(
         "audit",
         help="merges past the queue, times it stood still, check runs per merge, minutes to merged, the busiest hour and group start to merged, for the last hours",
@@ -530,11 +581,14 @@ def main(argv: list[str] | None = None) -> int:
         sub.add_parser(name, help=text).add_argument("--json", action="store_true")
     for name, text in (("poll", "read the linked pull requests now"), ("view", "the Pull requests page")):
         sub.add_parser(name, help=text).add_argument("--json", action="store_true")
-    ac = sub.add_parser("act", help="what the ticket page's Refresh does (run through orch, which writes)")
-    ac.add_argument("verb", choices=["refresh"])
+    ac = sub.add_parser(
+        "act",
+        help="the pages' clicks: Refresh on a ticket (run through orch, which writes), the Merge queue card",
+    )
+    ac.add_argument("verb", choices=["refresh", "group-size", "group-check"])
     ac.add_argument("--by", help="who asked (recorded on the ticket by orch)")
     ac.add_argument("--json", action="store_true")
-    ac.add_argument("target", help="ticket id or key")
+    ac.add_argument("target", help="ticket id or key; for the Merge queue card its new value")
     fc = sub.add_parser(
         "failed-checks", help="rerun a cancelled or timed-out job once, wake the helper on a failure"
     )
@@ -553,6 +607,8 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     try:
         root = _root(getattr(args, "root", None))
+        if args.cmd == "act" and args.verb != "refresh":
+            return _act_queue(args, root)
         if args.cmd in ("poll", "view", "act"):
             return _page_cmd(args, root)
         if args.cmd == "failed-checks":
@@ -603,6 +659,8 @@ def main(argv: list[str] | None = None) -> int:
                 entries = None
             print(json.dumps({"bases": settings.bases(root), "entries": entries}))
             return 0
+        if args.sub == "set":
+            return _queue_set(args, root, args.max_group, args.group_check)
         if args.sub == "list":
             rows = store.read(root)
             stopped, alive = blocking(root, rows), runner_alive(root)

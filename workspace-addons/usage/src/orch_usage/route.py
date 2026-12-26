@@ -54,12 +54,17 @@ def setting(root: Path) -> str | None:
     return v if v in ROUTES else None
 
 
+def shown(root: Path) -> str:
+    """The setting for a look only (the page's choice, ORCH-5019): what ensure() would answer, never written."""
+    return setting(root) or ("switch" if computer.used_before(root) else "start")
+
+
 def ensure(root: Path) -> str:
     """The setting, written once when missing: `switch` for a workspace that used Usage before, else `start`."""
     cur = setting(root)
     if cur is not None:
         return cur
-    value = "switch" if computer.used_before(root) else "start"
+    value = shown(root)
     from orch import config
     from orch.errors import Refused
 
