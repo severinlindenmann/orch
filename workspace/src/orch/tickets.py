@@ -5868,6 +5868,7 @@ def ask(
     reuse_answer: bool = False,
     previewed: bool = False,
     instead_of: tuple[str, str, str] | None = None,
+    request: dict | None = None,
 ) -> tuple[dict, dict]:
     """idea_words, triage (ORCH-4983): only from triagerules (its one card): each idea's own answers in
     place of Keep, Later and No, the last one changes nothing; a caller's --action can never carry them.
@@ -5902,6 +5903,7 @@ def ask(
     suggests ...: <because>"); only with recommended. The dashboard highlights a suggested answer only
     when it has one.
     card/shown: a Review stack card (orch/review.py validates and copies it before it gets here).
+    request (ORCH-6261): the words of a request card (relay.py, relayask.py), never from a caller's flags.
     group: a short name for cards that belong together (one set on Review); only with a card.
     add_workspace: only from chat_groups.ask_to_add (the Add / Not now card it words itself); a caller's own
     --action can never carry it, so a person's Add never adds a workspace under other words."""
@@ -6086,6 +6088,8 @@ def ask(
             q["because"] = because
         if if_wait:  # RULE A, as because (ORCH-2182)
             q["if_wait"] = if_wait
+        if request:  # ORCH-6261: what a request card shows; only core gives it, the digest covers it
+            q["request"] = dict(request)
         if shown_facts:
             q["facts"] = shown_facts
         if quoted:  # RULE A, as because (ORCH-2183)
@@ -6328,6 +6332,7 @@ def question_digest(q) -> str:
         "ideas",
         "idea_words",
         "checks",
+        "request",
     ):  # RULE A: only when present, so a question without them keeps its digest
         if q.get(k) is not None:
             shown[k] = q[k]

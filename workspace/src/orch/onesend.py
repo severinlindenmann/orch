@@ -391,6 +391,7 @@ _QUESTION_KEEP = (
     "previews",
     "scope",
     "action",
+    "request_card",
 )
 
 

@@ -152,6 +152,11 @@ answer). The receiver of a state takes it only from the workspace it sent that m
 never goes back from answered, done or declined to working. It is data (R3.2): it changes what the asking ticket
 says, nothing else. Unknown to an older orch: ignored.
 
+`body.request_card` on a `question` to the phones (ORCH-6261): `{title, said?, more?, notes: {option: what it does}}`, for
+another workspace's request (options `Do it`, `Answer only`, `Decline`, `Always start theirs`) and for the answer that
+waits for Send (options `Send`, `Decline`; `notes.Send` marks it). A v2 request carries it in `body.request_card`. A
+phone app draws tiles from it; an app that does not know it shows the options as buttons.
+
 ### Result of a handed-over task (ORCH-2530)
 
 No new route, no new field: what became of a `delegate` or `start` goes back as ordinary messages the receiving

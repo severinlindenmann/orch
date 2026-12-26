@@ -3859,7 +3859,7 @@ function requestCard(q) {
 // Their words, or the answer as it will go out: shown above the tiles.
 function requestWords(q) {
   if (q.kind === 'relay:answer') { const s = String(q.text || ''), at = s.indexOf('\n\n'); return at < 0 ? '' : s.slice(at + 2); }
-  return String(q.request?.said || '');
+  return [q.request?.said, q.request?.more].filter(Boolean).join('\n');
 }
 function mountQuestion(host, q, context = {}) {
   // ORCH-5315: a merge card takes no typed answer; wherever its question would get a box, it gets the way to its card

@@ -4061,7 +4061,7 @@ def say_member(
         j = st["joined"].get(_jkey(host, gid))
         if j is None or j["left"] or j["closed"]:
             raise Refused("That group is closed or not known here.")
-        _refuse_helper(root, j.get("ticket"))
+        _refuse_helper(root, None)  # their group's ticket id is not one of ours: this run's ticket counts
         named = resolve_mentions(mentions, [x for x in j["members"] if isinstance(x, dict)], writer=me)
         body = {"text": phone_view.redact(text)[:TEXT_MAX], "group": _wire_joined(j), "by": me, "via": via}
         if named:

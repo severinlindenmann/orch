@@ -1914,6 +1914,8 @@ def _question_wire(root: Path, body: dict) -> tuple[str, dict]:
     def hide(v):
         if isinstance(v, str):
             return chat_wire(root, "phones", v)[1]
+        if isinstance(v, dict):
+            return {k: hide(x) for k, x in v.items()}
         return [hide(x) for x in v] if isinstance(v, list) else v
 
     out = {k: v if k in ("card", "card_files") else hide(v) for k, v in body.items()}
@@ -2519,6 +2521,16 @@ def _question_space(root: Path, ticket: dict) -> dict:
     return {"space": {"id": sid, "name": line}} if line else {}
 
 
+def _question_request_card(q: dict) -> dict:
+    """body.request_card (relay-api.md 'Questions', ORCH-6261): a request from another workspace, or the
+    answer to one, with what each choice does. Any other question sends nothing."""
+    info = q.get("request")
+    if q.get("kind") not in ("relay:request", "relay:answer") or not isinstance(info, dict):
+        return {}
+    card = {k: info[k] for k in ("title", "said", "more", "notes") if info.get(k)}
+    return {"request_card": card} if card.get("title") and card.get("notes") else {}
+
+
 def _question_decision(root: Path, q: dict) -> dict:
     """body.decision_first, body.if_wait and body.facts (relay-api.md 'Questions', ORCH-2187).
     With [workflow] decision_first on, the phone draws the card as the dashboard does: "You decide" first,
@@ -2572,6 +2584,7 @@ def send_question(
     body.update(_question_task(root, ticket, q))
     body.update(_question_decision(root, q))
     body.update(_question_space(root, ticket))
+    body.update(_question_request_card(q))
     to, wire = _question_wire(root, body)
     msg = _message(root, to, "question", wire, ticket["id"])
     rec = {
@@ -8119,15 +8132,11 @@ def _ask_request(root: Path, tid: str, who: str, msg: dict, by: str) -> str:
         f"{REQUEST_ALWAYS}: {REQUEST_YES}, also for every later request of {who}, without asking you."
     )
     options = [REQUEST_YES, REQUEST_ANSWER, REQUEST_NO, REQUEST_ALWAYS]
-    _, q = tickets.ask(root, tid, text, options, None, by, kind="relay:request")
-
-    def op(tk):  # what the card shows, apart from the words an older screen reads
-        for x in tk.get("questions") or []:
-            if x.get("id") == q["id"]:
-                title = f"{who} asks this workspace to do something"
-                x["request"] = {"who": who, "title": title, "said": said, "notes": _request_notes(who)}
-
-    tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
+    card = {"who": who, "title": f"{who} asks this workspace to do something", "said": said,
+            "notes": _request_notes(who)}  # fmt: skip
+    if whole:
+        card["more"] = f"({shortened(whole)})"  # the person sees that this is not all of it
+    _, q = tickets.ask(root, tid, text, options, None, by, kind="relay:request", request=card)
     return q["id"]
 
 

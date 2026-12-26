@@ -125,20 +125,15 @@ def draft(root: Path, ref: str, text: str, by: str) -> dict:
         if old.get("kind") == KIND and old.get("answer") is None and not old.get("taken_back"):
             tickets.take_back(root, t["id"], old["id"], "A newer answer was written", by)
     who = relay._shown_name(root, frm, "the other workspace")
-    ask_text = f"The answer for {who}. {who} sees it only after you press {SEND}:\n\n{body}"
-    _, asked = tickets.ask(root, t["id"], ask_text, [SEND, DECLINE], None, by, kind=KIND)
+    title = f"The answer for {who}. {who} sees it only after you press {SEND}."
     notes = {
         SEND: f"{who} gets exactly this answer.",
         DECLINE: f'{who} is told "{NOT_TAKEN_ON}" instead. The answer is not sent.',
     }
-
-    def op(tk):
-        for x in tk.get("questions") or []:
-            if x.get("id") == asked["id"]:
-                title = f"The answer for {who}. {who} sees it only after you press {SEND}."
-                x["request"] = {"who": who, "title": title, "notes": notes}
-
-    tickets.apply_op(root, t["id"], op, by=tickets.SYSTEM)
+    card = {"who": who, "title": title, "notes": notes}
+    _, asked = tickets.ask(
+        root, t["id"], f"{title}\n\n{body}", [SEND, DECLINE], None, by, kind=KIND, request=card
+    )
     return asked
 
 
@@ -151,8 +146,8 @@ def card_words(q: dict) -> tuple[str, str] | None:
     title = str(info.get("title") or "A request from another workspace")
     if q["kind"] == KIND:
         return title, draft_words(q)
-    said = str(info.get("said") or "")
-    return title, f'"{said}"' if said else ""
+    said, more = str(info.get("said") or ""), str(info.get("more") or "")
+    return title, "\n".join(x for x in (f'"{said}"' if said else "", more) if x)
 
 
 def draft_words(q: dict) -> str:

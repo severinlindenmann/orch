@@ -17,6 +17,7 @@ struct RequestCardView: View {
     private var pending: String? { model.v2Pending[card.id] }
     private var label: String? { V2Words.label(card) }
     private var words: String { card.title + "\n" + card.details }
+    private var request: WorkspaceRequestCard? { WorkspaceRequestCard(card.message.raw["body"]?["request_card"]) }
 
     /// The option this phone chose (on its way, taken, or not sent); nil when it was answered elsewhere or not yet.
     private var chosen: RequestCard.Option? {
@@ -35,9 +36,13 @@ struct RequestCardView: View {
                 Text(ConversationRules.needsYouText(position: position.n, of: position.of)).themeFont(13, .semibold)
                     .foregroundStyle(Theme.warn).accessibilityIdentifier("request-needs-ok")
             }
-            Text(MarkdownBlocks.inline(card.title, attachments: attachments)).themeFont(17, .semibold).fixedSize(horizontal: false, vertical: true)
+            Text(MarkdownBlocks.inline(request?.title ?? card.title, attachments: attachments)).themeFont(17, .semibold).fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("request-title")
-            if !card.details.isEmpty {
+            if let said = request?.said, !said.isEmpty {
+                Text(verbatim: "\"\(said)\"" + (request?.more.map { "\n" + $0 } ?? "")).themeFont(15).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("request-said")
+            }
+            if !card.details.isEmpty, request?.isAnswer != false {
                 MarkdownView(text: card.details, size: 15, attachments: attachments).foregroundStyle(Theme.text)
                     .accessibilityElement(children: .contain).accessibilityIdentifier("request-details")
             }
@@ -103,7 +108,11 @@ struct RequestCardView: View {
     }
 
     @ViewBuilder private var buttons: some View {
-        if card.options.contains(where: { card.previewId(for: $0) != nil }) {
+        if let request {
+            WorkspaceRequestTiles(options: card.options.map { ($0.id, $0.text) }, card: request) { id in
+                if let option = card.options.first(where: { $0.id == id }) { model.chooseRequest(card, option: option) }
+            }
+        } else if card.options.contains(where: { card.previewId(for: $0) != nil }) {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 8, alignment: .topLeading), GridItem(.flexible(), alignment: .topLeading)], alignment: .leading, spacing: 12) {
                 ForEach(card.options, id: \.id) { option in
                     VStack(alignment: .leading, spacing: 8) {
@@ -123,12 +132,12 @@ struct RequestCardView: View {
 
     /// "Write your own" and "Discard", with the older card's words, only where the workspace takes them.
     @ViewBuilder private var ownWaysOut: some View {
-        if card.showsWriteOwn {
+        if card.showsWriteOwn, request?.isAnswer != false {
             Button { onWriteOwn(card) } label: {
-                Text("Write your own").themeFont(15).foregroundStyle(Theme.brand).frame(minHeight: 44).contentShape(Rectangle())
+                Text(request == nil ? "Write your own" : "Change").themeFont(15).foregroundStyle(Theme.brand).frame(minHeight: 44).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityIdentifier("request-write-own")
         }
-        if card.showsDiscard {
+        if card.showsDiscard, request == nil {
             Button { model.chooseRequest(card, option: .discard) } label: {
                 Text("Discard").themeFont(15).foregroundStyle(Theme.muted).frame(minHeight: 44).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityIdentifier("request-discard")

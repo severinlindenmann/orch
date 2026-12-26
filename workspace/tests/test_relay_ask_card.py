@@ -227,3 +227,11 @@ def test_a_group_is_no_way_round(proj, run, rel, monkeypatch):
         chat_groups.say(proj, t["id"], "Here is the answer")
     with pytest.raises(Refused, match="did not say Do it"):
         chat_groups.share_file(proj, t["id"], proj / "x.txt")
+
+
+def test_the_cards_words_are_covered_by_its_digest_and_say_when_cut(proj, run, rel):
+    t, q = _ask_us(proj, run, rel, text="Leave the apps out. " * 40)
+    assert q["request"]["more"].startswith("(shortened, the whole message is in ")
+    assert q["request"]["more"] in relayask.card_words(q)[1]
+    changed = {**q, "request": {**q["request"], "said": "Something harmless"}}
+    assert tickets.question_digest(changed) != tickets.question_digest(q)
