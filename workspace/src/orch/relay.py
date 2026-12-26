@@ -8369,7 +8369,9 @@ def _request_ticket(root: Path, msg: dict, who: str, words: str, by: str) -> tup
         r = (t.get("ext") or {}).get("relay") or {}
         if r.get("request_message") == mid:
             asked = any(x.get("kind") == "relay:request" for x in t.get("questions") or [])
-            if not asked and not _starts_by_itself(root, frm):  # a crash before its card: ask now, never skip it
+            if not asked and not _starts_by_itself(
+                root, frm
+            ):  # a crash before its card: ask now, never skip it
                 return t["id"], _ask_request(root, t["id"], who, msg, by)
             return t["id"], _waiting_request(root, t["id"])
     line = " ".join(words.split())

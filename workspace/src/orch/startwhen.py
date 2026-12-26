@@ -311,9 +311,7 @@ def after_answer(root: Path, tid: str, q: dict, by: str) -> str | None:
     sw = act.get("start_when")
     from orch import runs, runs_live, startrule, tickets
 
-    if not isinstance(sw, dict) or not startrule.ask(
-        "answer", None, sender=not str(by).startswith("agent:")
-    ):
+    if not isinstance(sw, dict) or not startrule.ask("answer", None, sender=not str(by).startswith("agent:")):
         return None
 
     ans = q.get("answer")

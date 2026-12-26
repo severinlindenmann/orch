@@ -1,19 +1,19 @@
 """ORCH-6253: the one rule for when a helper starts on something that came in.
 
 Whatever arrives (a phone text, a mail, a form, a webhook, a workspace's request, an answer, a due repeat),
-its path asks `ask(<kind>, ticket, ...)` here before it starts a helper, and gets a yes, or a no with its reason.
-RULES says per kind what is looked at, in that order; the path only brings the facts it knows. A new way in gets a
-line here first (tests/test_startrule.py finds a start that asks nothing).
+its path asks `ask(<kind>, ticket, ...)` here before it starts a helper, and gets a yes, or a no with its
+reason. RULES says per kind what is looked at, in that order; the path only brings the facts it knows. A new
+way in gets a line here first (tests/test_startrule.py finds a start that asks nothing).
 
-This is the question "may this start one". What holds for every start, whoever asked, stays in runs.start under it
-and is asked again there: a helper run of another workspace, the person's right, the brake and the daily cap, a
-closed ticket, a session outside orch, the helper limit and the line (runs_live.may_start).
+This is the question "may this start one". What holds for every start, whoever asked, stays in runs.start
+under it and is asked again there: a helper run of another workspace, the person's right, the brake and the
+daily cap, a closed ticket, a session outside orch, the helper limit and the line (runs_live.may_start).
 
-The kinds do not all look at the same things. Those differences are how orch behaved before there was one rule;
-they are kept on purpose and shown by the table, so that a later step can settle them one by one.
+The kinds do not all look at the same things. Those differences are how orch behaved before there was one
+rule; they are kept on purpose and shown by the table, so that a later step can settle them one by one.
 
-Pure: it reads no file and starts nothing. A fact may be a function, called only when its turn comes. A fact a kind
-needs and the path did not bring, or that could not be found out (None), is a no.
+Pure: it reads no file and starts nothing. A fact may be a function, called only when its turn comes. A fact
+a kind needs and the path did not bring, or that could not be found out (None), is a no.
 """
 
 from __future__ import annotations
@@ -99,8 +99,8 @@ RULES: dict[str, Rule] = {
 
 @dataclass(frozen=True)
 class Answer:
-    """May a helper start? True or False in an `if`; `code` names the fact that said no, `why` the plain reason.
-    A yes with code TAKES: a helper is on the ticket already and gets this as input."""
+    """May a helper start? True or False in an `if`; `code` names the fact that said no, `why` the plain
+    reason. A yes with code TAKES: a helper is on the ticket already and gets this as input."""
 
     yes: bool
     code: str = ""
@@ -150,7 +150,7 @@ def ask(
     closed: bool = False,
 ) -> Answer:
     """May a helper start on `ticket` for something of this kind that came in? See RULES.
-    sender, auto, status: a bool, (bool, reason) or a function giving one. status left out: the ticket is OPEN.
+    sender, auto, status: a bool, (bool, reason) or a function giving one. No status: the ticket is OPEN.
     running: a helper is on the ticket (None: not known). line: the reason that holds it, None for none.
     closed: what arrived was only noted on a closed ticket."""
     rule = RULES[kind]
@@ -165,9 +165,7 @@ def ask(
         elif look == AUTO:
             ok, why = _said(_value(auto))
         elif look == STATUS:
-            ok, why = (
-                ((ticket or {}).get("status") in OPEN, "") if status is None else _said(_value(status))
-            )
+            ok, why = ((ticket or {}).get("status") in OPEN, "") if status is None else _said(_value(status))
         elif look == SWITCH:
             ok = not switched_off(ticket)
         elif look == TAKES:
