@@ -71,7 +71,7 @@ test('Open helper shows the existing helper conversation with its history right 
   assert.deepEqual(Array.from(c.chatConversation(), m => m.id), ['old', 'new']);
   assert.doesNotMatch(JSON.stringify(c.chatHeader(null)), /New conversation/);
 });
-// fb16: "Your helper is thinking…" for ever when no helper started
+// fb16: "Your helper is working…" for ever when no helper started
 test('the line under your message: writing, saved while the helper is not running, not answered yet', () => {
   const c = context();
   const at = new Date(Date.now() - 5 * 60000).toISOString();
@@ -157,7 +157,7 @@ for (const mode of ['Today', 'agent conversation', 'History day']) {
   });
 }
 
-test('header reads Your helper once a message exists, and Send works while the helper is thinking', () => {
+test('header reads Your helper once a message exists, and Send works while the helper is working', () => {
   const c = context();
   vm.runInContext('chatUi.agentConversation = true', c);
   c.state.chat.messages = [{id:'m1', by:'you', text:'hi', at:new Date(Date.now() - 10000).toISOString()}];

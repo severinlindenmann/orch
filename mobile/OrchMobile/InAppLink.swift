@@ -23,6 +23,7 @@ enum InAppLink {
         vc.preferredControlTintColor = UIColor(Theme.brand)
         vc.preferredBarTintColor = UIColor(Theme.bg)
         vc.dismissButtonStyle = .done
+        vc.overrideUserInterfaceStyle = .dark   // the app is always dark: the site name is light on its bar (ORCH-6277)
         vc.modalPresentationStyle = .pageSheet   // the chat stays behind it, a swipe down closes it too
         return vc
     }

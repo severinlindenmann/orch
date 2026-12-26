@@ -331,7 +331,7 @@ async function oneFilledPerPage(browser, stage) {
   await pv.screenshot({ path: OUT + '/feed-request-1280.png' });
   await card1.getByRole('button', { name: /Start work/ }).click();
   await card1.locator('[data-settled=answered]').waitFor();
-  must((await card1.locator('[data-settled]').innerText()) === 'Answered from this browser · from the relay', 'settled by the relay at once: "from the relay"');
+  must((await card1.locator('[data-settled]').innerText()) === 'Answered from this browser · sent', 'settled by the relay at once: "from the relay"');
   must((await card1.getByRole('button', { name: /Start work/ }).count()) === 0 && (await card1.locator('[data-chosen]').innerText()).trim() === 'Start work', 'the buttons go after the answer; the answer picked shows');
   const in3 = await inboxOf(ws3);
   const sAns = in3.find((m) => m.schema === 'orch.msg/2' && m.subtype === 'answer' && m.reply_to === rq1.id);
@@ -348,7 +348,7 @@ async function oneFilledPerPage(browser, stage) {
   await card2.getByRole('button', { name: 'Yes' }).waitFor();
   const pa = await devSend(ph, { schema: 'orch.msg/2', id: rid('m_'), from: ph.id, to: ws3.id, chat: chatB, created_at: nowZ(), kind: 'message', subtype: 'answer', reply_to: rq2.id, summary: 'Yes', answer: { option: 'yes', label: 'Yes', client_id: crypto.randomUUID() } });
   must(pa.s === 201, 'the phone answered ' + JSON.stringify(pa.j));
-  await card2.locator('[data-settled]', { hasText: 'Answered on the phone · from the relay' }).waitFor();
+  await card2.locator('[data-settled]', { hasText: 'Answered on the phone · sent' }).waitFor();
   await card2.locator('[data-chosen]', { hasText: 'Yes' }).waitFor();
   must((await card2.getByRole('button', { name: 'Yes' }).count()) === 0, 'answered on the phone: shown in the browser with the phone\'s answer, buttons gone');
   // ORCH-5816: a finished ticket's question names its ticket and result, says Accept / Ask for changes, opens the ticket
@@ -418,7 +418,7 @@ async function oneFilledPerPage(browser, stage) {
   await pv.setViewportSize({ width: 1280, height: 800 });
   await kc.locator('.x-more-pop .btn').first().click();
   await kc.locator('[data-settled=allowed]').waitFor();
-  must((await kc.locator('[data-settled]').innerText()) === 'Allowed from this browser · from the relay', 'Always in this chat: allowed by the relay at once');
+  must((await kc.locator('[data-settled]').innerText()) === 'Allowed from this browser · sent', 'Always in this chat: allowed by the relay at once');
   await kc.locator('[data-chosen]', { hasText: 'Always, in this chat' }).waitFor();
   const dec = (await inboxOf(ws3)).find((m) => m.subtype === 'decision' && m.reply_to === k1.id);
   must(dec && dec.decision.choice === 'always' && dec.decision.grant.scope.of === 'chat' && dec.decision.grant.scope.chat === k1.chat && dec.envelope && dec.envelope.sig, 'the workspace got the signed Always with the chat scope');
@@ -426,7 +426,7 @@ async function oneFilledPerPage(browser, stage) {
   const k2 = await wsV2(mgmt, cmd('Delete the old server', 'Remove the old machine.'));
   const kc2 = pv.locator(`.qcard[data-item="${k2.id}"]`);
   await kc2.getByRole('button', { name: 'No' }).click();
-  await kc2.locator('[data-settled]', { hasText: 'Not allowed from this browser · from the relay' }).waitFor();
+  await kc2.locator('[data-settled]', { hasText: 'Not allowed from this browser · sent' }).waitFor();
   must(true, 'No: not allowed, from the relay');
   // nothing only in this tab: a reload shows the same labels from the relay
   await pv.reload();

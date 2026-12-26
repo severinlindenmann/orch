@@ -28,18 +28,18 @@ enum ConversationID: Hashable, Sendable {
 }
 
 enum TopicStatus: String, Sendable, CaseIterable {
-    case working, waitingOnYou, review, paused, backlog, done, dropped, stopped, didntWork
+    case working, waitingOnYou, review, waiting, paused, backlog, done, dropped, stopped, didntWork
     /// Short word: group headers and the info summary.
     var label: String {
         switch self {
-        case .working: "Working"; case .waitingOnYou: "Needs your OK"; case .review: "Ready for review"; case .paused: "Paused"; case .backlog: "Not started"
+        case .working: "Working"; case .waitingOnYou: "Needs your OK"; case .review: "Ready for review"; case .waiting: "Waiting"; case .paused: "Paused"; case .backlog: "Not started"
         case .done: "Done"; case .dropped: "Dropped"; case .stopped: "Stopped"; case .didntWork: "Didn't work"
         }
     }
     /// The chip words of the status workflow (PLAN-A section 5).
     var chip: String {
         switch self {
-        case .working: "Helper is working"; case .waitingOnYou: "Needs your OK"; case .review: "Ready for review"; case .paused: "Paused"; case .backlog: "Not started"
+        case .working: "Helper is working"; case .waitingOnYou: "Needs your OK"; case .review: "Ready for review"; case .waiting: "Waiting"; case .paused: "Paused"; case .backlog: "Not started"
         case .done: "Done"; case .dropped: "Dropped"; case .stopped: "Stopped"; case .didntWork: "Didn't work"
         }
     }
@@ -48,6 +48,7 @@ enum TopicStatus: String, Sendable, CaseIterable {
         case .needsYou: self = .waitingOnYou
         case .working: self = .working
         case .review: self = .review
+        case .waiting: self = .waiting
         case .paused: self = .paused
         case .backlog: self = .backlog
         case .done: self = t.view?.status == "dropped" ? .dropped : t.kind == "failure" ? .didntWork : (t.kind == "stopped" ? .stopped : .done)

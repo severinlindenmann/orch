@@ -12,7 +12,7 @@ struct WorkspaceView: View {
     private var summary: WorkspaceSummary? { model.allWorkspaceSummaries.first { $0.id == workspaceId } }
     private var name: String { summary.map { WorkspaceAlias.name(for: $0.workspace) } ?? "Workspace" }
 
-    static let activeOrder: [TopicStatus] = [.waitingOnYou, .review, .working, .paused, .backlog]
+    static let activeOrder: [TopicStatus] = [.waitingOnYou, .review, .working, .waiting, .paused, .backlog]
 
     /// The line under General chat: its last message; nothing yet invites a first one. (A helper at work on a ticket
     /// says so on that ticket's row, not here.)

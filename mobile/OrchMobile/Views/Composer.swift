@@ -53,6 +53,9 @@ struct Composer: View {
     @State private var savedDraft: String?
     /// The attach sheet waits for the keyboard to be gone.
     @State private var attachWaiting = false
+    /// Pictures and files that go with an answer in own words (ORCH-6291), and those the relay may have already.
+    @State private var answerFiles: [DraftFile] = []
+    @State private var sentFiles: [AnswerFiles.Sent] = []
     /// How far left the finger has slid while holding the microphone (0 ... -90, the point that cancels).
     @State private var slide: CGFloat = 0
     @State private var error: String?
@@ -89,7 +92,7 @@ struct Composer: View {
         _reply = reply; self.currentReviewId = currentReviewId; self.onSent = onSent
     }
     private var isAnswering: Bool { reply?.answersId != nil }
-    private var showMic: Bool { !isAnswering && !locked && segments.isEmpty && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var showMic: Bool { !isAnswering && answerFiles.isEmpty && !locked && segments.isEmpty && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var recording: Bool { recorder?.isRecording == true }
     private var hasAudio: Bool { recording || starting || !segments.isEmpty }
     private var duration: Double { segments.reduce(0) { $0 + $1.duration } + (recorder?.finished.reduce(0) { $0 + $1.duration } ?? 0) + (recorder?.elapsed ?? 0) }
@@ -110,9 +113,10 @@ struct Composer: View {
                         if !reply.quote.isEmpty { Text(reply.quote).themeFont(13).foregroundStyle(Theme.muted).lineLimit(1) }
                     }
                     Spacer(minLength: 0)
-                    control("xmark", "Cancel reply", "reply-close") { self.reply = nil }
+                    control("xmark", "Cancel reply", "reply-close") { dropAnswerFiles(); self.reply = nil }
                 }.fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12)
             }
+            if !answerFiles.isEmpty { answerFileRow }
             if !isAnswering, let query = MentionRules.query(text) {
                 let shown = MentionRules.matches(mentionables, query: query)
                 if !shown.isEmpty { mentionPicker(shown) }
@@ -149,6 +153,7 @@ struct Composer: View {
             .task { text = target.flatMap { model.drafts[draftKey($0)] } ?? ""; if autoFocus && target != nil { focused = true } }
             .onChange(of: reply?.answersId) { _, id in
                 if id != nil {
+                    dropAnswerFiles()
                     if savedDraft == nil { savedDraft = text }
                     text = reply?.startText ?? ""
                     holding = false; holdTask?.cancel(); hintTask?.cancel(); hint = false
@@ -163,6 +168,7 @@ struct Composer: View {
             }
             .onChange(of: target) { _, new in
                 let draft = new.flatMap { model.drafts[draftKey($0)] } ?? ""
+                dropAnswerFiles()
                 if isAnswering {
                     savedDraft = draft; reply = nil; restoreDraft()
                 }
@@ -188,7 +194,7 @@ struct Composer: View {
             // back in the text field before the keyboard was gone: the sheet is not wanted any more
             .onChange(of: focused) { _, now in if now { attachWaiting = false } }
             .sheet(isPresented: $attaching) {
-                MediaPicker { selection in Task { await sendMedia(selection) } }
+                MediaPicker(forAnswer: isAnswering) { selection in Task { await sendMedia(selection) } }
                     .tint(Theme.brand)
             }
             .sheet(item: $keyAsk) { ask in
@@ -206,7 +212,51 @@ struct Composer: View {
                             })
             }
     }
-    private var nothingTyped: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var nothingToSend: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && answerFiles.isEmpty && sentFiles.isEmpty }
+    /// The files that go with the answer, each with its own remove button.
+    private var answerFileRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(answerFiles, id: \.url) { file in
+                    HStack(spacing: 4) {
+                        Image(systemName: file.kind == .image ? "photo" : "doc").foregroundStyle(Theme.muted).accessibilityHidden(true)
+                        Text(verbatim: file.name).lineLimit(1).truncationMode(.middle).frame(maxWidth: 180).fixedSize(horizontal: true, vertical: false)
+                        Button {
+                            MediaSelection.files([file], caption: nil).cleanUp()
+                            answerFiles.removeAll { $0.url == file.url }
+                        } label: { Image(systemName: "xmark").frame(width: 44, height: 44).contentShape(Rectangle()) }
+                            .buttonStyle(.plain).foregroundStyle(Theme.muted).disabled(busy).accessibilityLabel("Remove \(file.name)")
+                    }.themeFont(14).padding(.leading, 12).background(Theme.surface2, in: Capsule())
+                }
+            }.padding(.horizontal, 12)
+        }.fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .contain).accessibilityIdentifier("answer-files")
+    }
+    private func dropAnswerFiles() {
+        MediaSelection.files(answerFiles, caption: nil).cleanUp()
+        answerFiles = []; sentFiles = []
+    }
+    /// The files go first, as a message in the same chat; the answer that names them follows only once the relay has them,
+    /// so the helper finds them when it reads the answer. nil = they did not go (the answer stays in the field).
+    private func sendFilesFirst(to target: SendTarget) async -> [String]? {
+        if !answerFiles.isEmpty {
+            let files = answerFiles
+            do {
+                let item = try await model.send(MessageDraft(files: files), to: target)
+                sentFiles.append(.init(clientId: item.clientId, names: files.map(\.name)))
+                answerFiles = []
+                MediaSelection.files(files, caption: nil).cleanUp()   // the outbox has its own copies
+            } catch { self.error = error.localizedDescription; return nil }
+        }
+        for sent in sentFiles {
+            switch await model.arrived(sent.clientId) {
+            case true?: continue
+            case nil: sentFiles.removeAll { $0 == sent }   // the person dropped them from the chat
+            case false?: error = "Your answer was not sent. Try again."; return nil
+            }
+        }
+        return sentFiles.flatMap(\.names)
+    }
     /// No sheet while the keyboard is still closing: the two moving at once made the composer jump.
     private func openAttach() {
         guard focused else { attaching = true; return }
@@ -221,7 +271,7 @@ struct Composer: View {
     }
     private var composeRow: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            control("plus", "Attach", "composer-attach") { openAttach() }.disabled(target == nil || busy || isAnswering)
+            control("plus", "Attach", "composer-attach") { openAttach() }.disabled(target == nil || busy || isAnswering && (groupKey != nil || answerFiles.count >= AnswerFiles.most))
             TextField(target == nil ? unavailableText : (reply?.answering?.isReview == true || reply?.request?.isReview == true ? "What should change?" : placeholder), text: $text, axis: .vertical)
                 .themeFont(17).lineLimit(1...5).padding(.horizontal, 12).padding(.vertical, 10)
                 .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.xl - 8, style: .continuous))
@@ -230,12 +280,12 @@ struct Composer: View {
                 // reopens); Send stays off until it is through.
                 .focused($focused).disabled(target == nil).accessibilityIdentifier(fieldId)
             ZStack {
-                if nothingTyped { Color.clear.frame(width: 44, height: 44) }
+                if nothingToSend { Color.clear.frame(width: 44, height: 44) }
                 else {
                     control("arrow.up", "Send message", sendId, filled: true) { Task { await sendText() } }.disabled(busy || target == nil)
                         .transition(.scale(scale: 0.5).combined(with: .opacity))
                 }
-            }.animation(Motion.quick(reduceMotion), value: nothingTyped)
+            }.animation(Motion.quick(reduceMotion), value: nothingToSend)
         }
         // a feed question answered in the browser, expired or taken back meanwhile: answering mode ends (as for the older card)
         .onChange(of: reply?.request.map { Self.isOpen($0, in: model) }) { _, open in
@@ -355,7 +405,7 @@ struct Composer: View {
     private func sendText() async {
         guard let target, !busy else { return }
         let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedText.isEmpty else { return }
+        guard !nothingToSend else { return }
         if let ask = ComposerRules.keyAsk(text, target: target, answering: isAnswering,
                                           workspaceKeepsKeys: groupKey == nil && model.v2.keepsKeys?.contains(target.workspace) == true) {
             focused = false; keyAsk = ask; return
@@ -378,12 +428,14 @@ struct Composer: View {
                     endAnsweringClosed(sending: model.pendingAnswers[q.id] != nil || model.queuedAnswers[q.id] != nil); return
                 }
                 let typed = text
+                guard let names = await sendFilesFirst(to: target) else { return }
                 await model.answer(q, with: String(String.UnicodeScalarView(
-                    WorkspaceRequestCard.ownWords(trimmedText, card: q.message.body.requestCard).unicodeScalars.prefix(2000))))
+                    WorkspaceRequestCard.ownWords(AnswerFiles.words(trimmedText, names: names), card: q.message.body.requestCard).unicodeScalars.prefix(2000))))
                 if model.answers[q.id] == nil && model.queuedAnswers[q.id] == nil {
                     error = "Your answer was not sent. Try again."
                     return
                 }
+                sentFiles = []
                 if reply?.answering?.id == q.id {
                     // The field stayed open while the answer went out: what was typed meanwhile stays, else the draft comes back.
                     if !ComposerRules.keepsTypedAfterAnswer(sent: typed, now: text) { text = "" }
@@ -416,14 +468,16 @@ struct Composer: View {
         let sending = model.v2Chosen[card.id] != nil || model.v2Pending[card.id] != nil
         guard Self.isOpen(card, in: model), !sending else { endAnsweringClosed(sending: sending); return }
         let typed = text
+        guard let names = await sendFilesFirst(to: target) else { return }
         await model.answerRequest(card, option: .own(String(String.UnicodeScalarView(
-            WorkspaceRequestCard.ownWords(words, card: card.workspaceRequest).unicodeScalars.prefix(2000)))))
+            WorkspaceRequestCard.ownWords(AnswerFiles.words(words, names: names), card: card.workspaceRequest).unicodeScalars.prefix(2000)))))
         guard model.v2Accepted[card.id] != nil else {
             guard Self.isOpen(card, in: model) else { endAnsweringClosed(); return }
             model.setV2Answer(card.id, failed: .some(nil))   // the words are here in the field, not on the card
             error = "Your answer was not sent. Try again."
             return
         }
+        sentFiles = []
         if reply?.request?.id == card.id {
             if !ComposerRules.keepsTypedAfterAnswer(sent: typed, now: text) { text = "" }
             else { savedDraft = nil; model.drafts[draftKey(target)] = text }
@@ -440,15 +494,18 @@ struct Composer: View {
         error = nil; micError = false
         let sent = text
         let replyTo = reply?.messageId, quoted = reply
-        text = ""; model.drafts[draftKey(target)] = nil; reply = nil
-        var draft = MessageDraft(text: sent, replyTo: replyTo)
+        let files = answerFiles   // left from an answer whose question closed meanwhile
+        text = ""; model.drafts[draftKey(target)] = nil; reply = nil; answerFiles = []; sentFiles = []
+        guard !sent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty else { return }
+        var draft = MessageDraft(text: sent, files: files, replyTo: replyTo)
         draft.keptKey = takeKept(for: sent)
         let wasTagged = tagged
         draft.mentions = MentionRules.kept(tagged, in: sent, mentionables: mentionables)
         tagged = []
         model.haptic(.firm); onSent?()
-        do { try await dispatch(draft, to: target) }
+        do { try await dispatch(draft, to: target); MediaSelection.files(files, caption: nil).cleanUp() }
         catch {
+            if answerFiles.isEmpty { answerFiles = files }
             if tagged.isEmpty { tagged = wasTagged }
             if keptKey == nil { keptKey = draft.keptKey }
             if text.isEmpty { text = sent; model.drafts[draftKey(target)] = sent; if reply == nil { reply = quoted } }
@@ -471,7 +528,8 @@ struct Composer: View {
     /// the chip goes and the person is told why (the next Send is then a plain message they can see coming); without text
     /// the conversation draft comes back.
     private func endAnsweringClosed(sending: Bool = false, message: String? = nil) {
-        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        sentFiles = []
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && answerFiles.isEmpty {
             reply = nil; restoreDraft()
         } else {
             savedDraft = nil; reply = nil
@@ -484,6 +542,16 @@ struct Composer: View {
     }
     /// A photo, file or place from the "+" sheet: goes through the outbox like any message; the picker's temp files are removed after.
     private func sendMedia(_ selection: MediaSelection) async {
+        if isAnswering, case .files(let files, _) = selection {   // they wait beside the words until Send
+            let room = max(0, AnswerFiles.most - answerFiles.count)
+            answerFiles += files.prefix(room)
+            if files.count > room {
+                MediaSelection.files(Array(files.dropFirst(room)), caption: nil).cleanUp()
+                error = "At most \(AnswerFiles.most) files go with one answer."
+            }
+            focused = true
+            return
+        }
         defer { selection.cleanUp() }
         guard let target, !isAnswering else { return }
         let draft: MessageDraft
@@ -570,6 +638,22 @@ struct Composer: View {
                 }
             }
         } catch { self.error = "Could not play the recording." }
+    }
+}
+
+/// Pictures and files that go with an answer in own words (ORCH-6291).
+enum AnswerFiles {
+    /// As many as one message takes (relay-api.md `attachments`).
+    static let most = 10
+    /// A message with files that was handed over for this answer.
+    struct Sent: Equatable { let clientId: String; let names: [String] }
+    /// The answer with the names of its files, so the helper knows what belongs to it. An answer is at most 2000 characters
+    /// and never empty: files alone answer as "See plan.pdf".
+    static func words(_ typed: String, names: [String]) -> String {
+        guard !names.isEmpty else { return typed }
+        let see = "See " + names.prefix(most).map { String($0.split(whereSeparator: \.isNewline).joined(separator: " ").prefix(80)) }.joined(separator: ", ")
+        guard !typed.isEmpty else { return see }
+        return String(String.UnicodeScalarView(typed.unicodeScalars.prefix(1990 - see.unicodeScalars.count))) + "\n" + see
     }
 }
 

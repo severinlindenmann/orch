@@ -225,7 +225,7 @@ It opens at its newest message from what the phone kept, also without a connecti
 while scrolling. With "Archive old chats automatically" on, messages older than the setting (3, 7, 14 or 30 days) stand
 behind a row at the top, **Older messages** with their number; the clock in the header opens the same list, and its
 search reads every day. The newest own text says its state in a word: Waiting, Sent, Delivered (the computer has it),
-Read (a helper has it); "is thinking…" shows only while a helper has it.
+Read (a helper has it); "is working…" shows only while a helper has it.
 
 ## 26 Dec Where Hide, General chat and the walk meet (ORCH-6217)
 

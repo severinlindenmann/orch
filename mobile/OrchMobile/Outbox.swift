@@ -705,6 +705,8 @@ final class Outbox {
         if let first = item.joinAfter { return "n|" + first }   // an extra take goes right after its first message (ORCH-3546)
         return "n|" + item.clientId
     }
+    /// This message, or one before it in the same chat, is on its way right now.
+    func isSending(_ clientId: String) -> Bool { item(clientId: clientId).map { $0.isWaiting && busyLanes.contains(Self.lane(of: $0)) } ?? false }
     /// Bytes this item still has to upload.
     nonisolated static func pendingUploadBytes(_ item: OutboxItem) -> Int {
         item.allFiles.filter { $0.blobId == nil }.reduce(0) { $0 + $1.size }

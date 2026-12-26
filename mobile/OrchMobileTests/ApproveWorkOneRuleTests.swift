@@ -55,7 +55,7 @@ final class ApproveWorkOneRuleTests: XCTestCase {
         await m.decide(card, choice: "allow_once")
         let sent = await mock.feedSent
         XCTAssertEqual(sent.map { $0["subtype"]?.string }, ["answer", "decision"])
-        XCTAssertEqual(V2Words.label(try XCTUnwrap(m.v2.commands[MockV2.commandId])), "Allowed on the phone · from the relay")
+        XCTAssertEqual(V2Words.label(try XCTUnwrap(m.v2.commands[MockV2.commandId])), "Allowed on the phone · sent")
     }
 
     /// A review card of kind run that runs here: "Run it now" goes in the outbox on the swipe.
