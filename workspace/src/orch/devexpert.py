@@ -249,6 +249,11 @@ class GitHub:
         jobs = (d or {}).get("jobs") if isinstance(d, dict) else None
         return [str(j.get("name")) for j in jobs or [] if isinstance(j, dict) and j.get("conclusion") in RED]
 
+    def attempt_conclusion(self, run_id, n: int) -> str:
+        """How attempt n of a run ended (`gh run list` only says how the newest one did)."""
+        d = self._json(["api", f"repos/{self.repo}/actions/runs/{run_id}/attempts/{n}"], repo_flag=False)
+        return str(d.get("conclusion") or "") if isinstance(d, dict) else ""
+
     def prs(self) -> list[dict]:
         f = "number,title,isDraft,createdAt,url,mergeable,headRefName"
         d = self._json(["pr", "list", "--state", "open", "--limit", str(MAX_PRS), "--json", f])
@@ -426,8 +431,9 @@ def cancel_streaks(runs_: list[dict], branch: str, t: datetime) -> list[dict]:
     return out
 
 
-def reruns(runs_: list[dict], t: datetime) -> list[dict]:
-    """Runs of the last day that passed only on a later attempt."""
+def reruns(runs_: list[dict], t: datetime, ended) -> list[dict]:
+    """Runs of the last day that passed only after an attempt that failed; a cancelled one is no failure
+    (ORCH-6121). ended(run, n): how attempt n ended, None when it could not be read (the run stays named)."""
     out = []
     for r in runs_:
         when = ts(r.get("createdAt"))
@@ -436,6 +442,9 @@ def reruns(runs_: list[dict], t: datetime) -> list[dict]:
         except (TypeError, ValueError):
             attempt = 1
         if when and hours(t - when) <= FLAKY_H and attempt > 1 and r.get("conclusion") == "success":
+            # the run's own end, not its jobs': a cancelled checkout still leaves the closing job "failure"
+            if not any(ended(r.get("databaseId"), n) in (None, *RED) for n in range(1, attempt)):
+                continue
             out.append(
                 {"workflow": r.get("workflowName"), "branch": r.get("headBranch"), "run": r.get("databaseId"),
                  "attempt": attempt}
@@ -639,7 +648,15 @@ def survey(gh, rows: list[dict], live: int, t: datetime, queue=None, last_branch
         s["ci_waiting"] = None
         s["errors"].append(f"jobs waiting for a machine could not be counted: {e}")
     s["cancel_streaks"] = _clean_out(cancel_streaks(on_branch, branch or "", t))
-    s["reruns"] = _clean_out(reruns(runs_, t))
+
+    def ended(run, n):
+        try:
+            return gh.attempt_conclusion(run, n)
+        except Refused as e:
+            s["errors"].append(f"an earlier attempt of run {safe(run, 20)} could not be read: {e}")
+            return None
+
+    s["reruns"] = _clean_out(reruns(runs_, t, ended))
     s["prs_read"] = True
     try:
         prs = gh.prs()
