@@ -674,3 +674,6 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   request. Decline sends "Not taken on" and replaces Discard on this card. The sender cannot mark, preselect or
   change anything on the card. The asking ticket shows where the request stands (`docs/relay.md`, "The request
   card").
+- 2026-12-26 (ORCH-6227, owner picked draft D4): **a ticket can be pinned** when it is made or opened, to follow it. Home
+  shows only what is new on pinned tickets; the tab Pinned of Tickets keeps all of them, also closed ones with what came
+  out, until they are unpinned. A pin never changes how a ticket runs or "I review the result".

@@ -433,3 +433,5 @@ that the ticket waits and to press Start now, then "This ticket can start now." 
 `ticket-request.html`: the card with Do it, Answer only and Decline, each tile says what happens, nothing preselected;
 under it the answer that waits for Send (Change opens it for editing), Declined with Add a reason, and the asking
 ticket's rows with one state each. Look: the kit's answer tiles, `.answer-more` for the small buttons under them.
+- 26 Dec 2026 (ORCH-6227): `Pin` / `Pinned` beside Actions. `I review the result` switched off says under it "Off: orch may
+  accept the result without you."
