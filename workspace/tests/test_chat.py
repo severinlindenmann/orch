@@ -147,6 +147,7 @@ def test_own_dashboard_text_shows_in_chat_and_queues_human_input(proj, run, conn
     assert msgs[-1]["by"] == "you" and msgs[-1]["via"] == "dashboard"
     gid = tickets.general_id(proj)
     assert [i["text"] for i in runs.human_waiting(proj, gid)] == ["Bitte den Bericht"]  # starts the helper
+    assert runs.chat_poke_path(proj).exists()  # ORCH-6110: at once, not at the next automation pass
 
 
 def test_say_without_a_relay_stays_local(proj, run):
@@ -432,10 +433,10 @@ def test_day_files_are_private_and_a_bad_zone_is_said(proj, capsys):
 
 
 def test_chat_id_is_cheap_and_knows_paused(proj, run):
-    assert json.loads(run("chat", "id", "--json")[1]) == {"ticket": None, "paused": False}
+    assert json.loads(run("chat", "id", "--json")[1]) == {"ticket": None, "paused": False, "leads": []}
     gid = tickets.ensure_general(proj, "x")
     run("ext", "set", gid, "automation", '{"paused": true}', "--by", "human:t")
-    assert json.loads(run("chat", "id", "--json")[1]) == {"ticket": gid, "paused": True}
+    assert json.loads(run("chat", "id", "--json")[1]) == {"ticket": gid, "paused": True, "leads": []}
 
 
 def test_helper_allowlist_lets_the_useful_things_through(proj, run, new_ticket, monkeypatch):
@@ -959,7 +960,7 @@ def test_make_ticket_convo_across_days_idempotent(proj, monkeypatch):
         assert chat.read_day(proj, day)["messages"][0]["moved_to"]["id"] == t["id"]
     assert "moved_to" not in chat.read_day(proj, "2026-11-07")["messages"][0]
     assert chat.read_day(proj, "2026-11-09")["messages"][0]["refs"][0]["made"]["id"] == t["id"]
-    assert not runs.running(proj, t["id"])
+    assert not runs.snapshot(proj, t["id"]).held
     assert not runs.human_waiting(proj, t["id"])
 
 

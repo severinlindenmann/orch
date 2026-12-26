@@ -54,7 +54,7 @@ def test_typed_words_are_the_answer_and_review_is_free(proj, run, conn):  # noqa
     q = _question(proj, tid)
     assert q["answer"] == WORDS and q["via"] == "phone" and q["answered_by"].startswith("human:")
     t = tickets.load(proj, tid)
-    assert t["waiting_on"] is None and tickets._open_questions(t) == []
+    assert t["waiting_on"] is None and tickets.open_questions(t) == []
     # the helper hears it once, and knows which question it answers
     (item,) = runs.undelivered(proj, tid)
     assert WORDS in item["text"] and "q1" in item["text"] and item["human"] is True

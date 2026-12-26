@@ -52,11 +52,11 @@ def test_a_claim_whose_session_is_gone_is_freed_after_two_hours(proj, new_ticket
     at = time.time()
     assert runs.stale_hand_claim(proj, tid, at) is None  # first seen gone: noted, still held
     assert runs.read(proj, tid)["claimant_gone_at"]
-    assert runs.held(proj, tid)
+    assert runs.snapshot(proj, tid).held
     assert runs.stale_hand_claim(proj, tid, at + 2 * H - 60) is None
     line = runs.stale_hand_claim(proj, tid, at + 2 * H + 1)
     assert "agent:copilot" in line and "ended more than 2 hours ago" in line
-    assert runs.read(proj, tid) is None and not runs.held(proj, tid)
+    assert runs.read(proj, tid) is None and not runs.snapshot(proj, tid).held
 
 
 def test_a_claim_still_renewed_is_kept_though_its_claimant_is_gone(proj, new_ticket, monkeypatch):

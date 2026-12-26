@@ -331,6 +331,24 @@ test('ORCH-4886: the sign-in is said once: under the greyed Start with its Sign 
   }
   assert.ok(sentenceOf(c.detail({...base, status:'waiting', waiting_on:{kind:'external', ref:'the supplier'}})), 'another wait keeps its line');
 });
+test('ORCH-4992: while Start is greyed (helper not signed in) no line under the title says to press it', () => {
+  const codex = {name:'codex', label:'Codex', kind:'login', state:'renew', worked:false, helper:'codex', chosen:true, renew:true};
+  const line = (state, patch) => text(sentenceOf(ctx({state}).detail({...base, ...patch})));
+  const out = {runs:{}, logins:{items:[codex]}}, ok = {runs:{}, logins:{items:[{...codex, state:'works'}]}};
+  const done = [{id:'c1', text:'Read the page', done:true}, {id:'c2', text:'Change it'}], sent = [{id:'c1', text:'Use the new logo', origin:'change_request'}];
+  for (const [patch, off, on] of [
+    [{status:'open'}, 'No helper has worked on it yet.', 'Your helper begins when you press Start helper.'],
+    [{status:'ready'}, 'Not started. No helper has worked on it yet.', 'Not started. Your helper begins when you press Start helper.'],
+    [{status:'ready', checklist:done}, 'No helper is working on it right now.', 'No helper is working on it right now. Press Start helper to go on.'],
+    [{status:'ready', sessions:[{id:'s'}], checklist:sent}, 'Sent back. Your helper makes a new version when it starts.', 'Sent back. Your helper makes a new version when it starts; press Continue to begin now.'],
+    [{status:'open', prepare:{state:'not_prepared', at:'x'}}, 'Not prepared yet.', 'Not prepared yet. Start still works.'],
+    [{status:'open', prepare:{state:'waiting', at:'x'}}, 'In line to be prepared.', 'In line to be prepared. Start still works.'],
+  ]) {
+    assert.equal(line(out, patch), off);
+    assert.equal(line(ok, patch), on);
+  }
+  assert.match(line(out, {status:'open', prepare:{state:'prepared', at:'2026-11-19T09:41:00Z'}}), /^☰ Prepared [^.]+\.$/);
+});
 test('What I found: folded line with counts, sources with web links only, Could not open in sight with one action', () => {
   const c = ctx();
   const found = {sources:[{name:'MKT-214 Spring newsletter', link:'https://acme.example/browse/MKT-214', opened:true, lines:'One mail with the garden range.'},
@@ -596,4 +614,42 @@ test('ORCH-3735: the one filled button is the next step: the start while it can 
   const out = ctx({state:{runs:{}, logins:{claude:{signed_in:false}}}, ...live}); out.window.LiveLayer = {open(){}};
   out.window.DashHelpers = {...helpers, helperStartReason:() => 'Claude is not signed in yet.'};
   assert.ok(!filled(nodes(out.detail({...base, status:'ready', sessions:[]}))).includes('start'));
+});
+
+test('ORCH-4802: Open in Live is never the filled button while no helper runs; no cost line under a start that cannot be pressed', () => {
+  const live = {liveFocusButton:() => h('button', {}, 'Open'), liveLayerName:() => 'Live'};
+  const view = (c, t) => { c.window.LiveLayer = {open(){}}; const all = nodes(c.detail({...base, ...t}));
+    return {open:all.find(n => n.attrs?.['data-key'] === 'ticket-open-layer'), cost:all.find(n => n.attrs?.['data-key'] === 'ticket-start-cost')}; };
+  for (const t of [{status:'waiting', questions:[{id:'q', text:'Which day?'}]}, {status:'ready', sessions:[]}, {status:'active'}]) {
+    const got = view(ctx({state:{runs:{}}, ...live}), t);
+    assert.match(got.open.attrs.className, /\boutline\b/, t.status);
+  }
+  assert.ok(!view(ctx({state:{runs:{}}, ...live}), {status:'waiting', questions:[{id:'q', text:'Which day?'}]}).cost, 'a question first: no paid-time line');
+  const out = ctx({state:{runs:{}}, ...live});
+  out.window.DashHelpers = {...helpers, helperStartReason:() => 'Claude is not signed in yet.'};
+  const got = view(out, {status:'ready', sessions:[]});
+  assert.ok(!got.cost, 'a start that cannot be pressed shows no cost');
+  assert.match(got.open.attrs.className, /\boutline\b/);
+});
+
+test('ORCH-4802: What was asked and Done when keep the reading width on a wide screen', () => {
+  const tree = ctx().detail({...base, status:'review', note:'Please do this.', description:'A long ask. '.repeat(40), done_when:'The site shows the new hours.'});
+  const has = (key, cls) => new RegExp('(^| )' + cls + '( |$)').test(key.attrs.className || '');
+  const all = nodes(tree);
+  assert.ok(has(all.find(n => n.attrs?.['data-key'] === 'ticket-note'), 'reading'));
+  assert.ok(has(all.find(n => n.attrs?.['data-key'] === 'description'), 'reading'));
+  assert.ok(has(all.find(n => /(^| )review-check( |$)/.test(n.attrs?.className || '')), 'reading'));
+});
+
+test('ORCH-4802: in Review the drop place is under the result, not above it, and the two buttons are pinned', () => {
+  const c = ctx({window:{DashHelpers:helpers, orch:{}, UI:{...kit.UI, ...require('./kit_state.js'), composer:() => null, statusIcon:name => h('svg', {className:'st ' + name})}}, mounts:new Map()});
+  const tree = c.detail({...base, status:'review', summary:'Done.'});
+  const strip = nodes(tree).find(n => /(^| )strip( |$)/.test(n.attrs.className || '')), all = nodes(tree);
+  assert.ok(!nodes(strip).some(n => n.attrs?.['data-ticket-drop']), 'no drop place above the result');
+  assert.equal(all.filter(n => n.attrs?.['data-ticket-drop']).length, 1, 'still one drop place on the page');
+  assert.ok(all.findIndex(n => /review-card/.test(n.attrs?.className || '')) < all.findIndex(n => n.attrs?.['data-ticket-drop']));
+  const actions = all.find(n => n.attrs?.['data-key'] === 'review-actions-t_one');
+  assert.match(actions.attrs.className, /\bcard-pinned-actions\b/);
+  const open = nodes(c.detail({...base, status:'ready'})).find(n => /(^| )strip( |$)/.test(n.attrs?.className || ''));
+  assert.ok(nodes(open).some(n => n.attrs?.['data-ticket-drop']), 'every other state keeps it under the buttons');
 });

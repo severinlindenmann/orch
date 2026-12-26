@@ -8,6 +8,7 @@ merge on every push to develop (our own Windows VM, ORCH-1127, or GitHub's machi
 Plain text over the workflow files (no YAML package), like test_ci_known_red.py.
 """
 
+import ast
 import re
 from pathlib import Path
 
@@ -54,8 +55,11 @@ def test_the_note_at_the_top_says_groups_run_the_click_throughs_again():
 def test_queue_groups_run_the_click_throughs_and_a_proven_push_does_not():
     addons = CI_JOBS["addons"]
     # the click-throughs run everywhere the suites run: in queue groups too, never again on a proven push
-    assert line(addons, "clickthroughs") == "${{ needs.changes.outputs.proven != 'true' }}"
-    assert line(addons, "suites") == "${{ needs.changes.outputs.proven != 'true' }}"
+    # a light pull request that calls the add-on workflow (filter `pages`) gets page-smoke alone
+    run = ("${{ needs.changes.outputs.proven != 'true' && (needs.changes.outputs.light != 'true'"
+           " || needs.route.outputs.edge_where == 'edge' || needs.route.outputs.edge_where == 'both') }}")
+    assert line(addons, "clickthroughs") == run
+    assert line(addons, "suites") == run
     assert "queue != 'true'" not in addons
     # a push to develop that a green group proved still calls the add-on workflow (for page-smoke, ORCH-1457)
     assert unwrap(line(addons, "if")).startswith("needs.changes.outputs.proven == 'true' ||")
@@ -88,7 +92,7 @@ def test_windows_parts_run_in_os_code_groups_and_on_every_develop_push():
     assert line(ws, "linux") == "${{ needs.changes.outputs.proven != 'true' }}"
     assert "needs.changes.outputs.proven != 'true'" in line(ws, "full")
     plan = (WORKFLOWS / "workspace.yml").read_text()
-    assert 'parts = {"ubuntu-latest": 3} if os.environ["LINUX"] == "true" else {}' in plan
+    assert 'parts = {"ubuntu-latest": 4} if os.environ["LINUX"] == "true" else {}' in plan
 
 
 def test_both_still_count_for_the_final_check():
@@ -115,6 +119,86 @@ def test_the_docs_table_says_groups_run_the_click_throughs():
     assert "ORCH-1106, owner 20 Nov): queue groups skip" not in doc
 
 
+def _expr(cond: str, ctx: dict[str, object]) -> bool:
+    """Works a GitHub `if:` out for one kind of run: ==, !=, &&, || and brackets over the names in ctx."""
+    text = re.sub(r"[a-z_]+(?:\.[a-z_]+)+", lambda m: f"ctx[{m.group(0)!r}]", cond)
+    return bool(eval(text.replace("&&", " and ").replace("||", " or "), {"ctx": ctx}))  # our own workflow file
+
+
+def _wall_runs(event: str, *, base: str = "", nightly: bool = False, **changes: str) -> bool:
+    ctx: dict[str, object] = {"github.event_name": event, "github.base_ref": base, "inputs.nightly": nightly}
+    ctx |= {f"needs.changes.outputs.{k}": changes.get(k, "") for k in ("wall", "light", "proven", "tested")}
+    cond = line(CI_JOBS["browse-wall"], "if")
+    cond = cond.replace("!contains(needs.changes.outputs.tested, ',wall,')", "needs.changes.outputs.tested == ''")
+    return _expr(cond, ctx)
+
+
+def _wall_filter() -> list[str]:
+    m = re.search(r"^            wall: \[(.+)\]$", CI, re.MULTILINE)
+    assert m, "no filter wall in ci.yml"
+    return re.findall(r"'([^']+)'", m.group(1))
+
+
+def test_a_group_that_changes_the_browser_add_on_runs_the_browser_wall():
+    """ORCH-4971: the wall left every group; one that changes what the wall reads still runs it, and it counts."""
+    assert "workspace-addons/browse/**" in _wall_filter()
+    assert "wall: ${{ !contains(steps.tested.outputs.tested, ',wall,') && steps.f.outputs.wall || '' }}" in CI_JOBS["changes"]
+    assert line(CI_JOBS["browse-wall"], "uses") == "./.github/workflows/browse-wall.yml"
+    assert _wall_runs("pull_request", base="develop", wall="true", light="false")
+    assert not _wall_runs("pull_request", base="develop", wall="false", light="false")
+    assert _wall_runs("push", wall="true", proven="false")  # a merge no group proved
+    final = next(block for block in CI_JOBS.values() if "toJSON(needs)" in block)  # the check that waits for all
+    assert "browse-wall" in [n.strip() for n in line(final, "needs").strip("[]").split(",")]
+    wall = (WORKFLOWS / "browse-wall.yml").read_text()
+    assert "bash wall/linux-world.sh" in wall and "continue-on-error" not in wall
+    assert not re.search(r"^    if: ", jobs(wall)["wall"], re.MULTILINE)  # called = run
+
+
+def test_the_wall_filter_names_every_orch_module_the_browser_add_on_imports():
+    src = ROOT / "workspace-addons" / "browse" / "src"
+    used: set[str] = set()
+    for f in src.rglob("*.py"):
+        for node in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.ImportFrom) and node.module == "orch":
+                used |= {n.name for n in node.names}
+            elif isinstance(node, ast.ImportFrom) and (node.module or "").startswith("orch."):
+                used.add(node.module.split(".")[1])
+            elif isinstance(node, ast.Import):
+                used |= {n.name.split(".")[1] for n in node.names if n.name.startswith("orch.")}
+    assert used, "the add-on imports nothing from orch any more?"
+    missing = {f"workspace/src/orch/{m}.py" for m in used} - set(_wall_filter())
+    assert not missing, f"add to the filter wall in ci.yml: {sorted(missing)}"
+    for path in _wall_filter():
+        assert (ROOT / path.removesuffix("/**")).exists(), path  # a renamed file would silently match nothing
+
+
+def test_the_nightly_and_the_release_check_always_run_the_browser_wall():
+    nothing = {"wall": "", "light": "false", "proven": ""}  # the nightly skips the paths filter: no output at all
+    assert _wall_runs("workflow_dispatch", nightly=True, **nothing)
+    assert _wall_runs("schedule", **nothing)
+    assert _wall_runs("workflow_dispatch", **nothing)  # the release keeper's manual run on release-test/...
+    assert _wall_runs("pull_request", base="main", **nothing)
+
+
+def test_the_docs_say_when_the_browser_wall_runs():
+    doc = (ROOT / "docs" / "ci-checks.md").read_text()
+    row = next(r for r in doc.splitlines() if r.startswith("| browser wall "))
+    cells = [c.strip() for c in row.strip("|").split("|")]
+    assert cells[2].startswith("required, when it touches what the wall reads"), row  # queue group
+    assert cells[4:] == ["runs, always", "required, always"], row  # nightly, release
+
+
+def test_the_longest_jobs_of_a_group_run_in_parts_and_the_docs_say_how_many():
+    addons = jobs((WORKFLOWS / "addons.yml").read_text())
+    assert 'part: ["1/3", "2/3", "3/3"]' in addons["dashboard-clickthroughs"]
+    relay = jobs((WORKFLOWS / "relay.yml").read_text())
+    assert "tests/browser-page/run.sh" in relay["browser-page"] and "tests/browser-page" not in relay["test"]
+    assert "cargo test" in relay["test"] and "needs:" not in relay["browser-page"]
+    doc = " ".join((ROOT / "docs" / "ci-checks.md").read_text().split())
+    assert "the Linux workspace tests in 4 parts, the dashboard click-throughs in 3, and relay in 2 jobs" in doc
+    assert "| workspace, Linux (4 parts) |" in doc
+
+
 def test_queue_groups_that_touch_orch_run_perf_against_develop_and_the_final_check_needs_it():
     """ORCH-1609: the 10,000-ticket check runs in queue groups that touch orch and counts for the final check; there it
     fails only on more than 30% slower than develop (R8.3), never on the owner's absolute limits."""
@@ -128,3 +212,20 @@ def test_queue_groups_that_touch_orch_run_perf_against_develop_and_the_final_che
     wf = (WORKFLOWS / "perf.yml").read_text()
     assert "against_develop:" in wf.split("\njobs:", 1)[0]
     assert '--against "$AGAINST"' in wf and "--branch develop" in wf
+
+
+def test_queue_groups_run_the_fake_clock_at_one_hour_and_every_other_run_at_two():
+    """ORCH-4970: a group runs 23:59:40 only; the nightly and the release check keep 22:30 too."""
+    both, one = '["22:30:00", "23:59:40"]', '["23:59:40"]'
+    at = line(CI_JOBS["clock"], "at")
+    assert at == f"${{{{ needs.changes.outputs.queue == 'true' && '{one}' || '{both}' }}}}"
+    wf = (WORKFLOWS / "clock.yml").read_text()
+    inputs = wf.split("\njobs:", 1)[0]
+    assert "      at:\n" in inputs and f"default: '{both}'" in inputs
+    assert "        at: ${{ fromJSON(inputs.at) }}\n" in wf
+    doc = (ROOT / "docs" / "ci-checks.md").read_text()
+    row = next(r for r in doc.splitlines() if r.startswith("| clock ("))
+    cells = [c.strip() for c in row.strip("|").split("|")]
+    assert "a queue group runs 23:59:40 UTC only" in cells[0], row
+    assert cells[4] == "runs (both hours)", row  # nightly
+    assert cells[5] == "required (both hours)", row  # release

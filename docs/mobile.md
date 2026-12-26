@@ -24,7 +24,9 @@ mobile/
 | Screen | Endpoint (`contracts/relay-api.md`) |
 |---|---|
 | Pairing (open `orch://pair?…` or scan QR) → workspaces → allow notifications | `POST /v1/phone/pair`, `POST /v1/phone/push` |
-| Chats: every workspace, its tickets and group chats as conversations (messages, files, voice notes, open questions); a ticket's chat opens the ticket's page, loaded from its workspace; people and other workspaces can be in a chat | `GET /v1/phone/workspaces`, `GET /v1/feed`, `GET /v1/feed/live`, `POST /v1/feed/messages`, `POST /v1/phone/blobs` |
+| Chats: every workspace, its tickets and group chats as conversations (messages, files, voice notes, open questions); a ticket's chat opens the ticket's page, loaded from its workspace; people and other workspaces can be in a chat; the search also asks the computers that are on for older tickets and names one that is off | `GET /v1/phone/workspaces`, `GET /v1/feed`, `GET /v1/feed/live`, `POST /v1/feed/messages`, `POST /v1/phone/blobs` |
+| Media, links and files of a ticket (ORCH-5924, ORCH-5925): every file of the ticket. One that is only on the computer is fetched when its name is tapped (here or in a message) and opens: pictures, PDF, text, video and sound in the app, an Office file or a zip goes on to another app. One that may hold a password stays on the computer and says so. An older relay or an older orch on the computer cannot send single files yet; the viewer says which of the two needs the update (`AppModel+File.swift`) | `POST /v1/phone/send` with `load` and `load_file`, `GET /v1/phone/blobs/<id>` |
+| Web links (ORCH-5926): an address in a chat, a question, a ticket or its links opens as a page over the chat; Done returns to the same line, Safari is one tap away (`InAppLink.swift`) | – |
 | Start (bottom bar Chats / Start, ORCH-3542): only workspaces with a dashboard or pins (ORCH-3999); each one's Publish pins as tiles, two to a row (a shared file opens in the app's viewer, an app in the in-app browser) and a Dashboard button beside its name at the address the relay admin set, signed in the normal way there; a dot says if the dashboard answers from the phone (only that address, no sign-in data, no redirect followed, tried twice; checked again when Start shows, the app comes back or the network changes) | `GET /v1/phone/workspaces` (`pins`, `dashboard_url`) |
 | Start, Hide (ORCH-4813): a swipe to the left or a long press hides a workspace. Hidden ones stand under Hidden (N) at the end of the list, still open their dashboard, and come back with Show. The relay keeps it for the person, so the dashboard switcher and the phone show the same list; chats, questions, notifications and Mute stay. An older relay sends no `hidden`: everything shows and Hide is not offered | `GET /v1/phone/workspaces` (`hidden`) |
 | Questions: cards with options, recommended marked, one tap | `GET /v1/phone/questions`, `POST /v1/phone/answer` |
@@ -33,7 +35,17 @@ mobile/
 | Settings: relay, workspaces, sign out (deletes the token) | – |
 | Add workspace (paired phone: Settings, or an `orch://pair?…` link opened from outside → the same "Add this workspace?" confirmation; nothing is sent before Add, closing keeps the pairing; an invitation for another server (scheme, host, port) is shown, never sent) | `POST /v1/phone/invitations/redeem` |
 
+| Stop a working helper (ORCH-5928): **Working ›** at the top of the ticket opens a sheet with what the helper does and **Stop**; then "Stopping…", "Stopped at 14:03" and **Continue** (it sends the text "Continue"). Computer off: "Will stop when the computer is back."; it stops only that run, never later work. Only who may start a ticket from the phone sees it; an older relay or workspace shows no pill | `GET /v1/feed`, `POST /v1/feed/messages` (`stop_ticket`) |
+
 Push tap opens the question. Pull to refresh; no background polling.
+
+## Answer on the notification (ORCH-5927)
+A plain question with two or three short options (28 letters at most each) carries them as buttons on its notification; hold it to
+see them. iOS asks for Face ID or the code first. The notification then says **Answered: Friday** / "Tap to take it back." for
+8 seconds; after that the answer goes out and it says "<workspace> is told.". "Not sent" opens the question in the app. If iOS ends
+the app before that, the answer goes out the next time the app runs. Any other question (long or many options, details to read, a
+permission, a review) has no buttons and opens the app. The options come only from the question the workspace itself wrote and
+the phone checked. The web app's notifications have no answer buttons: a browser cannot ask who holds the computer.
 
 ## Voice input
 The mic records m4a (`OrchMobile/Voice.swift`), `POST /v1/phone/transcribe` (`Content-Type: audio/m4a`, max 2 min), show the returned `text` in the field so the person can edit it before sending.

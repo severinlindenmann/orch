@@ -90,7 +90,7 @@ def test_no_nudge_once_the_ticket_left_the_work(proj, run, status):
     tid, _ = _claimed(proj, run)
     t = tickets.load(proj, tid)
     t["status"] = status
-    tickets._write(proj, t)
+    tickets.write(proj, t)
     assert askcheck.nudge(proj, tid, REPLY) is None
 
 

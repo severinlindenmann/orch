@@ -1,5 +1,5 @@
 //! The admin page stays private: the admin listener only takes loopback or private-network
-//! addresses, a missing private address fails the bind (no fallback), and the public
+//! addresses, a missing private address stops the server (no fallback), and the public
 //! listener answers no admin path.
 mod common;
 use common::{call, setup};
@@ -33,20 +33,65 @@ fn admin_listen_takes_only_private_addresses() {
     }
 }
 
-#[tokio::test]
-async fn missing_private_address_fails_the_bind() {
+/// Start the real server with this admin address and every other setting good; returns what it said when it stopped.
+/// A server that starts all the same (a fallback to another address) fails the test after 20 seconds.
+fn refused_start(admin_listen: &str) -> String {
+    let d = tempfile::tempdir().unwrap();
+    let log = d.path().join("log");
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_orch-publish"))
+        .arg("--allow-root")
+        .env_clear()
+        .env("HOME", d.path())
+        .env("ORCH_PUBLISH_DATA_DIR", d.path().join("data"))
+        .env(
+            "ORCH_PUBLISH_ADMIN_TOKEN_FILE",
+            d.path().join("no-such-token"),
+        )
+        .env("ORCH_PUBLISH_LISTEN", "127.0.0.1:0")
+        .env("ORCH_PUBLISH_ADMIN_LISTEN", admin_listen)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::fs::File::create(&log).unwrap())
+        .spawn()
+        .unwrap();
+    let t0 = std::time::Instant::now();
+    let status = loop {
+        if let Some(s) = child.try_wait().unwrap() {
+            break s;
+        }
+        if t0.elapsed().as_secs() >= 20 {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("the server started without its private address {admin_listen}");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    let said = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(status.code(), Some(1), "{said}");
+    assert!(
+        !d.path().join("data").exists(),
+        "stopped before the data folder"
+    );
+    said
+}
+
+#[test]
+fn missing_private_address_stops_the_server() {
+    // the private network is down: its interface is not there
+    let said = refused_start("no-such-if9:0");
+    assert!(said.contains("no private IPv4 address"), "{said}");
     // A machine with non-local binding on (Linux net.ipv4.ip_nonlocal_bind = 1, as on the orch edge
-    // test server) lets any address bind by design, so the check says nothing there.
+    // test server) lets any address bind by design, so the second check says nothing there.
     if std::fs::read_to_string("/proc/sys/net/ipv4/ip_nonlocal_bind").is_ok_and(|v| v.trim() == "1")
     {
         eprintln!("non-local binding is on here: skipped");
         return;
     }
-    // An address of the private range this machine does not have: the bind must fail,
-    // so the service stops instead of listening anywhere else.
-    assert!(tokio::net::TcpListener::bind("100.127.255.254:0")
-        .await
-        .is_err());
+    // an address of the private range this machine does not have
+    let said = refused_start("100.127.255.254:0");
+    assert!(
+        said.contains("cannot listen on 100.127.255.254:0") && said.contains("(admin)"),
+        "{said}"
+    );
 }
 
 #[tokio::test]

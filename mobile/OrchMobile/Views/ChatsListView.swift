@@ -15,8 +15,6 @@ struct ChatsListView: View {
     @State private var searched = ""
     @State private var sheet: ShellSheet?
     @State private var showSettings = false
-    /// Many workspaces (ORCH-3434 pick B): All / Needs your OK / Unread above the one list by time.
-    @State private var filter: WorkspaceFilter = .all
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -46,24 +44,7 @@ struct ChatsListView: View {
             // `-startTab settings` (tests, screenshots) and old callers that set `model.tab = .settings`.
             .task(id: model.tab) { if model.tab == .settings { model.tab = .chats; showSettings = true } }
             .navigationDestination(isPresented: $showSettings) { SettingsView().toolbar(.visible, for: .navigationBar).toolbar(.hidden, for: .tabBar) }
-            .navigationDestination(for: ChatRoute.self) { route in
-                Group {
-                    switch route {
-                    case .workspace(let id): WorkspaceView(workspaceId: id)
-                    case .general(let id): ChatRoomView(workspaceId: id)
-                    case .ticket(let ws, let ticket): TicketChatView(workspaceId: ws, ticketId: ticket)
-                    case .starting(let ws, let id): ConversationView(id: .starting(workspace: ws, id: id))
-                    case .info(let ws, let ticket):
-                        ConversationInfoView(conversation: ticket.map { .topic(workspace: ws, ticket: $0) } ?? .general(workspace: ws))
-                    case .group(let host, let id): GroupRoomView(key: GroupKey(host: host, id: id))
-                    case .groupHistory: GroupHistoryView()
-                    case .newChat: NewTopicScreen(workspaceId: nil)
-                    case .newTopic(let ws): NewTopicScreen(workspaceId: ws)
-                    case .space(let ws, let id): SpaceQuestionsView(workspaceId: ws, spaceId: id)
-                    }
-                }.toolbar({ if case .group = route { return Visibility.hidden }; return Visibility.visible }(), for: .navigationBar)
-                .toolbar(.hidden, for: .tabBar)  // ORCH-3542: inside a chat the composer has the whole bottom
-            }
+            .chatDestinations()
             // An invitation opened while paired (ORCH-2127): the Add workspace confirmation, after an open New topic closes.
             .onChange(of: model.incomingInvite, initial: true) { _, _ in showIncomingInvite() }
             .onChange(of: sheet) { _, _ in showIncomingInvite() }
@@ -133,20 +114,14 @@ struct ChatsListView: View {
         } else {
             let all = model.workspaceSummaries
             let slim = WorkspacesListRules.isMany(all.count)
-            let active = slim ? filter : .all
-            let shown = WorkspacesListRules.ordered(WorkspacesListRules.filtered(all, active))
-            if slim { filterBar(all) }
-            if shown.isEmpty {
-                filterEmpty(active)
-            } else {
-                // Lazy (ORCH-3434): with 30 workspaces only the rows on screen are built and redrawn
-                LazyVStack(spacing: 0) {
-                    ForEach(shown) { summary in
-                        workspaceRow(summary, slim: slim)
-                        if summary.id != shown.last?.id { ShellDivider().padding(.leading, slim ? 64 : 76) }
-                    }
-                }.animation(Motion.smooth(reduceMotion), value: shown.map(\.id))
-            }
+            let shown = WorkspacesListRules.ordered(all)
+            // Lazy (ORCH-3434): with 30 workspaces only the rows on screen are built and redrawn
+            LazyVStack(spacing: 0) {
+                ForEach(shown) { summary in
+                    workspaceRow(summary, slim: slim)
+                    if summary.id != shown.last?.id { ShellDivider().padding(.leading, slim ? 64 : 76) }
+                }
+            }.animation(Motion.smooth(reduceMotion), value: shown.map(\.id))
             otherGroups
             HStack(spacing: 6) {
                 Image(systemName: "lock").themeFont(13).accessibilityHidden(true)
@@ -178,42 +153,6 @@ struct ChatsListView: View {
         }
     }
 
-    /// All 20 · Needs your OK 2 · Unread 3 (ORCH-3434 pick B): one tap filters the list, the count says what each holds.
-    private func filterBar(_ all: [WorkspaceSummary]) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(WorkspaceFilter.allCases) { f in
-                    let on = filter == f
-                    Button {
-                        guard filter != f else { return }
-                        model.haptic(.tick); filter = f
-                    } label: {
-                        Text(WorkspacesListRules.filterLabel(f, count: WorkspacesListRules.filtered(all, f).count))
-                            .themeFont(15, on ? .semibold : .regular).lineLimit(1)
-                            .foregroundStyle(on ? Theme.onBrand : Theme.text)
-                            .padding(.horizontal, 14).frame(minHeight: 36)
-                            .background(on ? Theme.brand : Color.clear, in: Capsule())
-                            .overlay(Capsule().stroke(on ? Color.clear : Theme.borderStrong))
-                            .frame(minHeight: 44).contentShape(Rectangle())
-                    }.buttonStyle(PressStyle())
-                        .accessibilityLabel(WorkspacesListRules.filterLabel(f, count: WorkspacesListRules.filtered(all, f).count))
-                        .accessibilityAddTraits(on ? .isSelected : [])
-                        .accessibilityIdentifier("workspace-filter-\(f.rawValue)")
-                }
-            }
-        }.accessibilityElement(children: .contain).accessibilityIdentifier("workspace-filters")
-    }
-
-    /// A filter with nothing in it: one line and the way back to all (no dead end).
-    private func filterEmpty(_ f: WorkspaceFilter) -> some View {
-        VStack(spacing: 12) {
-            Text(WorkspacesListRules.emptyText(f)).themeFont(15).foregroundStyle(Theme.muted)
-            Button("Show all") { model.haptic(.tick); filter = .all }.themeFont(15, .semibold).frame(minHeight: 44)
-                .accessibilityIdentifier("workspace-filter-show-all")
-        }.frame(maxWidth: .infinity).padding(.vertical, 32).accessibilityElement(children: .contain)
-            .accessibilityIdentifier("workspace-filter-empty")
-    }
-
     /// The row's values are worked out here; the row itself is built again only when one of them changed.
     private func workspaceRow(_ summary: WorkspaceSummary, slim: Bool = false) -> some View {
         let now = MinuteClock.shared.now   // one shared clock, not one TimelineView per row (perf step 4)
@@ -229,7 +168,8 @@ struct ChatsListView: View {
         // Workspaces by the name shown here (the phone's own name for it, else the workspace's), ORCH-3434
         let named = WorkspacesListRules.named(searched, model.workspaceSummaries) { WorkspaceAlias.name(for: $0.workspace) }
         let rooms = named + model.workspaceSummaries.filter { s in result.rooms.contains { $0.id == s.id } && !named.contains { $0.id == s.id } }
-        if result.isEmpty && rooms.isEmpty { Text("No match on this phone.").themeFont(14).foregroundStyle(Theme.muted).padding(.top, 20) }
+        let elsewhere = model.foundElsewhere(searched, shown: result)
+        if result.isEmpty && rooms.isEmpty && elsewhere.isEmpty { Text(model.nothingFound(searched)).themeFont(14).foregroundStyle(Theme.muted).padding(.top, 20) }
         if !rooms.isEmpty {
             Eyebrow(text: "Workspaces")
             ForEach(rooms) { summary in workspaceRow(summary, slim: WorkspacesListRules.isMany(model.workspaceSummaries.count)) }
@@ -249,6 +189,7 @@ struct ChatsListView: View {
                     .accessibilityIdentifier("ticket-\(row.ticket.workspace)|\(row.ticket.ticket ?? "")")
             }
         }
+        OlderTicketsSection(query: searched, hits: elsewhere)
         if !result.messages.isEmpty {
             Eyebrow(text: "Messages")
             ForEach(result.messages) { hit in
@@ -305,22 +246,13 @@ enum ChatsRowRules {
     }
 }
 
-/// The filters above a long Workspaces list (ORCH-3434 pick B, owner 8 Dec): one list by time, narrowed with one tap.
-enum WorkspaceFilter: String, CaseIterable, Identifiable {
-    case all, needsYou = "needs", unread
-    var id: String { rawValue }
-    var title: String {
-        switch self { case .all: "All"; case .needsYou: "Needs your OK"; case .unread: "Unread" }
-    }
-}
-
 /// The Workspaces list (draft A, owner 29 Nov): one row per workspace, newest activity first; the chats sit one tap
-/// further, under the workspace. No Review rows, no ticket list here. From six workspaces on: slim rows and the
-/// filters All / Needs your OK / Unread (ORCH-3434 pick B, owner 8 Dec).
+/// further, under the workspace. No Review rows, no ticket list here. From six workspaces on: slim rows (ORCH-3434);
+/// what waits for the person is on Needs you (ORCH-5922, which replaced the filters).
 enum WorkspacesListRules {
     struct Preview: Equatable { let title: String?; let text: String; let working: Bool }
 
-    /// More than this many workspaces: slim one-line rows (10 fit on a screen) and the filters (ORCH-3434 pick B).
+    /// More than this many workspaces: slim one-line rows (10 fit on a screen).
     /// With five or fewer the list looks as before.
     static let manyFrom = 6
     static func isMany(_ count: Int) -> Bool { count >= manyFrom }
@@ -341,21 +273,6 @@ enum WorkspacesListRules {
         return out
     }
 
-    static func filtered(_ summaries: [WorkspaceSummary], _ filter: WorkspaceFilter) -> [WorkspaceSummary] {
-        switch filter {
-        case .all: summaries
-        case .needsYou: summaries.filter { $0.openQuestions > 0 }
-        case .unread: summaries.filter { $0.unread > 0 }
-        }
-    }
-    static func filterLabel(_ filter: WorkspaceFilter, count: Int) -> String { "\(filter.title) \(count)" }
-    static func emptyText(_ filter: WorkspaceFilter) -> String {
-        switch filter {
-        case .all: "No workspaces yet."
-        case .needsYou: "Nothing needs your OK."
-        case .unread: "Everything is read."
-        }
-    }
     /// Search by the name the list shows (`name`), case and accent blind.
     static func named(_ query: String, _ summaries: [WorkspaceSummary], name: (WorkspaceSummary) -> String) -> [WorkspaceSummary] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)

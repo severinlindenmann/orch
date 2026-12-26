@@ -174,7 +174,7 @@ const STAGES = {
       await sleep(800);
       await go(page, '#ticket/' + cfg.ticket, 3000);  // leaving Review saves the answer at once
     } else {
-      // ORCH-5734: the person finds the ticket in the list instead and closes it on its own page
+      // no card: say it, then close the ticket on its own page so the rest of the story still runs
       fault('the Check card is not on Review right after the merge: ' + (await mainText(page)).replace(/\s+/g, ' ').slice(0, 200));
       await go(page, '#ticket/' + cfg.ticket, 3000);
       await step('Close it on the ticket page', async () => {

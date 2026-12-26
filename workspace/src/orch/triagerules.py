@@ -254,7 +254,7 @@ def look(root: Path, at: datetime | None = None) -> dict:
             r = _rule_for(root, t, at, every, queue)
         except _ERRORS:  # one odd ticket, or a merge queue that cannot be read, never stops the rest
             continue
-        if r and f"{r['rule']}:{t['id']}:{r['sig']}" not in left and not runs.held(root, t["id"]):
+        if r and f"{r['rule']}:{t['id']}:{r['sig']}" not in left and not runs.snapshot(root, t["id"]).held:
             acts.append({**r, "id": t["id"], "key": triage._name(t), "title": _title(t)})
     acting = {a["id"] for a in acts}
     quiet = [
@@ -264,7 +264,7 @@ def look(root: Path, at: datetime | None = None) -> dict:
         and t["id"] not in acting
         and not _untouched(t)
         and not (t.get("status") == "waiting" and t.get("waiting_on") and not tickets.active_waits(t))
-        and not runs.held(root, t["id"])
+        and not runs.snapshot(root, t["id"]).held
     ]
     asks = _cases(root, quiet, every, at, left)
     counts = dict.fromkeys((*RULES, *CASES), 0)
@@ -321,7 +321,7 @@ def _move(root: Path, a: dict) -> dict:
     """Do one rule's change through the same calls a person's click uses, and say it on the ticket. Returns
     what Undo needs. Raises Refused when the ticket may not move (evidence is missing, someone took it)."""
     t = tickets.load(root, a["id"])
-    if runs.held(root, t["id"]):
+    if runs.snapshot(root, t["id"]).held:
         raise Refused("a helper works on it now")
     back = {k: t.get(k) for k in ("status", "waiting_on", "waits") if t.get(k) is not None}
     line = "Triage: " + a["line"]
@@ -354,7 +354,7 @@ def run(root: Path, by: str, at: datetime | None = None) -> dict:
     """One pass: the three rules act, the rest goes on one card. {"moved", "kept" (with why), "card",
     "asked" (lines put on a new card), "more" (lines for a later card)}."""
     at = at or datetime.now(UTC)
-    with tickets._locked(root, "triage", wait=15.0):  # one pass at a time: never two cards
+    with tickets.locked(root, "triage", wait=15.0):  # one pass at a time: never two cards
         found = look(root, at)
         stamp = at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         moved, kept = [], []
@@ -390,7 +390,7 @@ def _ask(root: Path, lines: list[dict], at: datetime) -> dict:
     said = [x["line"] for x in lines]
     try:
         tickets.no_secret(root, {"ideas": said}, "question")
-        bad = {i for i, s in enumerate(said) if tickets._asks_for_secret(s)}
+        bad = {i for i, s in enumerate(said) if tickets.asks_for_secret(s)}
     except Refused:
         bad = set(range(len(said)))
     if bad:  # a ticket's own title reads like a secret or asks for one: the card names the number only
@@ -469,7 +469,7 @@ def undo(root: Path, by: str, tid: str | None = None, at: datetime | None = None
     """Take back the last pass's changes, or the last change of one ticket. The rule leaves that ticket alone
     until something about it changes. {"undone": [keys], "kept": [{key, why}]}."""
     at = at or datetime.now(UTC)
-    with tickets._locked(root, "triage", wait=15.0):
+    with tickets.locked(root, "triage", wait=15.0):
         state = triage.read_state(root)
         rows = [m for m in _moves(state) if m["id"] == tid][-1:] if tid else _last_moves(root, state)
         if not rows:
@@ -497,7 +497,7 @@ def undo(root: Path, by: str, tid: str | None = None, at: datetime | None = None
                 tickets.add_history(ticket, by, "Triage: undone, it is where it was before.")
 
             try:
-                if runs.held(root, m["id"]):
+                if runs.snapshot(root, m["id"]).held:
                     raise Refused("a helper works on it now")
                 tickets.apply_op(root, m["id"], op, by=by)
                 undone.append(m)
@@ -536,7 +536,7 @@ def _still(root: Path, tid: str) -> dict:
     t = tickets.load(root, tid)
     if t.get("status") not in ("open", "ready", "waiting"):
         raise Refused("it moved on since")
-    if runs.held(root, tid):
+    if runs.snapshot(root, tid).held:
         raise Refused("a helper works on it now")
     return t
 
@@ -604,7 +604,7 @@ def after_answer(root: Path, tid: str, q: dict, by: str) -> None:
         except _ERRORS as e:
             failed.append(f"line {i + 1} ({words[i][k]}): {triage._flat(e, 160)}")
     if sigs:
-        with tickets._locked(root, "triage", wait=15.0):
+        with tickets.locked(root, "triage", wait=15.0):
             now = datetime.now(UTC)
             triage._write_state(root, _remember(triage.read_state(root), sigs, now))
     for f in failed:

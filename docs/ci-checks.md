@@ -82,7 +82,7 @@ warning with the report and the pictures (artifact `story-run`), and the final c
 never runs in a queue group, so a group gets no job more. The nightly full e2e runs it in part `long`, and there a
 red story is a red run. Making it required on pull requests, or running it in queue groups, is the owner's choice.
 The heavy jobs run once in the queue group only: the workspace parts (Linux, and Windows for file,
-process or path code), the page smoke, the add-on suites and click-throughs, clock, relay, publish and transcription.
+process or path code), the page smoke, the add-on suites and click-throughs, the browser wall (when its files change), clock, relay, publish and transcription.
 
 **New and changed tests once on Windows (ORCH-4807).** From 15 to 22 Dec tests that fail only on Windows closed 45
 queue groups; group 5768 held eight pull requests and was red by one new test each from two of them. So a ready pull
@@ -90,7 +90,15 @@ request that adds or changes a test file runs exactly those files in one Windows
 (`scripts/ci_windows_tests.py`), and the final ci check waits for it, so a red one never joins a group. Only files a
 Windows job runs later too count (`SUITES`: the workspace tests, Factory, and the two Backup files of `sync-windows`).
 A file too long for the job (`BUDGET_S`, by the measured times in `workspace/tests/ci_times_windows.json`) runs only
-its changed tests; the log names it. Code that breaks an old, unchanged test on Windows is still found in the group.
+its changed tests; the log names it. The same job also runs the workspace test files the light job picks for the changed modules (every file that imports
+one; not the hash sample of a broad change): 23-26 Dec, 8 of the 18 Windows red groups with a real fault were in such a
+file. Code that breaks another test on Windows is still found in the group.
+
+**Queue-only checks on the pull request (23-26 Dec: all 89 red groups were red in a job their pull requests had not
+run).** A pull request into develop also runs `relay` (both jobs) when it touches the relay paths, and `page-smoke`
+alone when it changes what a browser loads (filter `pages` in `ci.yml`). Not added: the dashboard click-throughs (red
+in 8 groups, none of them from a fault one pull request was taken out for), the clock runs (16,000 machine-minutes for
+3 groups).
 
 The merge queue can run `python scripts/ci_light.py --rules` (the whole-tree checks above that take seconds) on a
 group's merged tree on this computer before it pushes the group. It is **off** in the orch workspace (22 Dec: its
@@ -114,7 +122,8 @@ whose GitHub run has them (file, process or path code, `scripts/touches_os_code.
 group 3953 of 4 Dec was red on GitHub in three Windows parts only).
 With the queue setting `group_check = local` (ORCH-1124) the queue checks a group with the local check on this Mac
 instead: its group pull request carries `orch-group-check: local`, ci.yml and rules.yml skip it only while the repository variable `GROUP_CHECK` is `local` (set it with the queue setting; unset, a pull request body alone skips nothing, ORCH-1124), and the push to
-develop runs the full set because a skipped group run proves nothing.
+develop runs the full set because a skipped group run proves nothing. Pull requests only GitHub can check (servers,
+phone app, Windows parts) then run in groups of their own, so they no longer send the others to GitHub.
 
 Why: 18 Nov, nearly every pull request ran the full set: 365 `ci` runs for 62 merges (5.9 per merge), GitHub ran
 about two full runs at once, pull requests waited up to two hours and the queue merged about one an hour.
@@ -139,17 +148,33 @@ names the source PR's **current head**, not a commit from before a rebase. The p
 merging; look for the *next* group and its members in `orch pull-requests queue list` and the runner log.
 Increasing `max_group` does not help a PR that must run alone.
 
+A push to develop is proven only when the group's run has every suite the push then skips green and whole (contracts,
+the Linux workspace parts, add-ons, brand, the clock hour of a group, and browser wall, publish, relay and
+transcription when the push changed them); a green gate over a skipped or missing job is not enough (ORCH-6232).
+
+## A release pull request with tested files (ORCH-6232)
+
+The release keeper runs the full `ci` on a `release-test/...` branch and opens the pull request into main only when
+it is green. The release branch merges main with `-s ours`, so the pull request has the very same files, and testing
+them a second time cost 57 to 90 minutes. So its `changes` job asks `scripts/ci_proven.py --release`, which answers
+**per suite** (`SUITES` there). A run counts only when the git tree is the same (tested commit, release branch tip and
+the merge commit GitHub checks out) and it is a manual, not nightly, `ci` run of that commit on a `release-test/`
+branch of this repository that ended green less than 24 hours ago. A suite is skipped only when every one of its
+jobs, with every part of it, is green in such a run. A skipped, cancelled, missing or unread job, or any GitHub
+error, means that suite runs as before. The CLI smoke, the e2e smoke, the story run and the dashboard pictures
+always run (a manual run has none of them). A skipped check is green for the final ci check and the release keeper.
+
 ## The list
 
 | Check | Pull request into develop | Queue group (`orch-queue/…`) | Push to develop | Nightly | Release (pull request into main + release check) |
 |---|---|---|---|---|---|
 | final ci check (last job of `ci.yml`) | required | required | runs | runs | required |
 | light (words, style, ruff, tests of the changed code and add-ons) | required | | | | |
-| windows-tests (the new and changed test files, once on Windows, one job of about 10 minutes at most; ORCH-4807) | required when it adds or changes a test file that a Windows job runs, not while known red | | | | |
+| windows-tests (the new and changed test files and those picked for a changed module, once on Windows, one job of about 10 minutes at most; ORCH-4807) | required when such a file is there, not while known red | | | | |
 | banned-words (rules) | required | required | | | skipped for `release/*` (already checked) |
 | headless-launch (rules): every browser start goes through `e2e/headless.cjs` / `.py` (ORCH-615) | runs (the queue stops on it) | required | | | runs |
 | contract-vectors (rules): every vector in `contracts/vectors` has a consumer replay test; changed examples that are not additive are warnings (R9.4, `scripts/check_contracts.py`) | runs (the queue stops on it) | required | | | runs |
-| workspace, Linux (2 parts) | ² | required, always | runs unless proven | runs | required |
+| workspace, Linux (4 parts) | ² | required, always | runs unless proven | runs | required |
 | workspace, macOS (5 parts) | | | runs | runs | required |
 | workspace, Windows (16 parts, split by measured time, 20-minute limit) | ² | file, process or path code only, not while known red ¹ ³ | shown (known red), also when proven ³ | shown (known red) | shown (known red), in the release check |
 | Windows install as a standard user | | with the Windows parts ¹ | runs | runs | required, in the release check |
@@ -158,12 +183,14 @@ Increasing `max_group` does not help a PR that must run alone.
 | workspace-to-workspace flows MSG-A to MSG-G on a local relay (`e2e-w2w` workflow, one job, about 6 minutes; ORCH-2552) | required when it touches the relay path (R3.4) | required when it touches the relay path | runs when it touches the relay path, also when proven (it writes the build cache) | in the full e2e | required |
 | story run MSG-STORY: one ticket from New ticket to Done across two workspaces, by clicks in both dashboards, at 1280 and 390 (`e2e-story` workflow, one job, about 6 minutes, 11 when the build cache is gone; ORCH-5736) | shown when it touches the relay path or the dashboard | not run | | in the full e2e (part `long`) | shown |
 | add-on suites (with `sync-windows`: the Backup add-on's Windows tests on a GitHub Windows runner, ORCH-3869) | in light (changed add-ons only) | required, always | runs unless proven | | required |
-| page smoke (Focus and Insights pages, Focus click-through with axe-core: a serious or critical finding fails, #2420) | (ORCH-1118 q6) | required, always | runs, also when proven (ORCH-1457) | | required |
+| browser wall (the browser add-on's network wall in a closed Linux test world, `browse-wall` workflow, ORCH-4971) | | required, when it touches what the wall reads ⁴ | runs when it touches what the wall reads, unless proven | runs, always | required, always |
+| page smoke (Focus and Insights pages, Focus click-through with axe-core: a serious or critical finding fails, #2420) | required when it changes what a browser loads (filter `pages`) | required, always | runs, also when proven (ORCH-1457) | | required |
 | dashboard click-throughs | in light (changed add-ons only) | required, always | runs unless proven | | required |
-| clock (suites at 22:30 and 23:59:40 UTC, 4 parts each: ORCH-1118; quarantined 27 Nov to 4 Dec: ORCH-2363, ORCH-2427) | | required, always | runs unless proven | runs | required |
-| quarantined click-throughs (`QUARANTINED` in `clickthrough/run.cjs`, empty since ORCH-2427), `quarantine` workflow (ORCH-2363) | | | | shown (02:23 UTC) | shown (push to `release/*`) |
+| clock (suites at a fake hour, 4 parts per hour: ORCH-1118; a queue group runs 23:59:40 UTC only, every other run 22:30 and 23:59:40: ORCH-4970; quarantined 27 Nov to 4 Dec: ORCH-2363, ORCH-2427) | | required, always | runs unless proven (both hours) | runs (both hours) | required (both hours) |
+| quarantined click-throughs (`QUARANTINED` in `clickthrough/run.cjs`; what is on it now: [Quarantine](#quarantine-orch-2363)), `quarantine` workflow (ORCH-2363) | | | | shown (02:23 UTC) | shown (push to `release/*`) |
 | contracts | required | required, always |
-| publish, relay (with the relay browser page click-through, #2495), transcription | (ORCH-1118 q6) | required | runs unless proven | | required |
+| publish, relay (two jobs at once: the tests, and the relay browser page click-through, #2495, with the admin page DOM checks `relay/tests/portal-polish.cjs`, ORCH-5337), transcription | relay: required when it touches the relay paths; publish, transcription: (ORCH-1118 q6) | required | runs unless proven | | required |
+| real parts (`real-parts` workflow, ORCH-5030): app containers on a real container engine (publish) and the built orch Companion against the relay | | | | runs | |
 | mobile | required (smoke set) | not run (owner, 20 Nov: ORCH-1118) | runs, full suite, also when proven | runs, with phone UI tests | required |
 | brand (words, tokens, CI time limits, Windows-safe paths: ORCH-872) | in light | required, always | runs unless proven | runs | required |
 | full e2e (`e2e` workflow, 03:17 UTC in winter, started by orch: see below; two jobs, `e2e (1/2)` = `rest` and `e2e (2/2)` = `long`, each under the 60-minute limit and about as long as the other: `e2e/parts.py`, ORCH-2399, ORCH-4972) | | | | runs | |
@@ -176,6 +203,13 @@ keeper's manual `ci` run with `windows=true`; a manual run on any branch but mai
 main as changed, so its paths filter sees the whole release, #2559). On a push to develop and at night there is no merge left to stop: a
 red part there (known red aside) opens the release keeper's red-develop ticket, to be fixed by a pull request first
 in the queue.
+
+The phone suite runs for the files the phone reads (filter `mobile` in `ci.yml`): `mobile/`, the vectors, the schemas
+of blocks, look, message and chat groups, the message and ticket examples, the JSON files of `contracts/review/` and
+its own workflow. Contract texts (`.md`) and other examples do not start it: from 18 to 25 Dec they started 124 of the
+181 phone runs of single pull requests, each about 30 minutes on one of GitHub's five Macs, while the CLI smoke of
+queue groups waited in the same line. `brand/tests/test_ci_phone_filter.py` goes red when a phone test reads a
+contract file the filter does not name. The nightly runs the full suite whatever changed.
 
 ¹ While Windows is known red, `scripts/touches_os_code.py --pr` answers `false` for every queue group and pull request, so the
 Windows parts run only on develop pushes, nightly and the release check (or a manual run with `windows=true`).
@@ -196,6 +230,16 @@ a green group proved (then only they run, unless they are on our own Windows VM,
 release check; a red one on develop opens the red-develop ticket. The click-throughs were out of queue groups from
 20 to 22 Nov (ORCH-1106) and run and count there again since ORCH-1107 (24 develop runs in a row green with them);
 `brand/tests/test_ci_queue_skip.py` keeps `ci.yml`, `addons.yml` and this table in step.
+
+⁴ `workspace-addons/browse/`, the orch modules the add-on imports itself (`procs`, `tickets`, `term`, `rulelog`, `addons`, `errors` in
+`workspace/src/orch/`), `browse-wall.yml` and the setup actions it uses: the filter `wall` in `ci.yml`. Before
+(to 22 Dec) every queue group ran it for 8.5 minutes, though 15 of 211 groups changed the add-on (ORCH-4971). The nightly,
+the release check (the keeper's manual `ci` run) and a pull request into main run it whatever files changed, so a break
+through a file the filter does not name shows within a day. `brand/tests/test_ci_queue_skip.py` keeps this so.
+
+**Parts that run at once in a queue group (ORCH-4971).** A group is as slow as its longest job, so the long ones are split:
+the Linux workspace tests in 4 parts, the dashboard click-throughs in 3, and relay in 2 jobs (tests with the release
+build, browser page click-through).
 
 ## Scheduled runs that GitHub drops or delays (#2657)
 
@@ -256,16 +300,23 @@ were green in every quarantine run from 29 Nov to 3 Dec (14 runs). The clock sui
 2 Dec 23:12 to 3 Dec 15:39 UTC; their last red ones had two causes, both fixed: the orch Companion test that reads the
 real clock in a clean environment (skipped under libfaketime, as `test_meetings_live.py`) and the workspace part
 running into its 8-minute step limit (it takes 4.5-7.2 minutes, once 8.2; now 11, the job 15). `ci.yml` calls
-`clock.yml` again, `QUARANTINED` is empty and the `quarantine` workflow runs only what a new flake puts on it (with
-nothing on it, it ends green at once).
+`clock.yml` again, `QUARANTINED` held nothing that day and the `quarantine` workflow runs only what a new flake puts
+on it (with nothing on it, it ends green at once).
+
+**On it now:** `a-review-walk-28nov` (ORCH-3194).
+A scroll check in it fails now and then on the self-hosted Mac (also ORCH-3251), so it is out of every queue group and
+default run and runs nightly in the `quarantine` workflow. This line names every `QUARANTINED` entry with its ticket
+("nothing." when the list has none); `brand/tests/test_ci_quarantine.py` fails when the two differ, or when this
+page or the comment in `quarantine.yml` calls a list with an entry empty (ORCH-5618).
 
 `p-looks-good-cases` and `s-role-page` were quarantined with the 27 Nov train and are back in the default run
 (ORCH-2372): they timed out late in a run because every Home read left a chain of `orch needs` processes behind
 that never ended (the built-in relay add-on's needs asked `orch needs` again); that is fixed in `orch/needs.py`.
 
 **Back out of quarantine:** fix the check, see it green in the `quarantine` workflow, then in one pull request
-remove its `QUARANTINED` entry (or call `clock.yml` from `ci.yml` again), update this section and the table, and
-`brand/tests/test_ci_quarantine.py`.
+remove its `QUARANTINED` entry (or call `clock.yml` from `ci.yml` again), update this section (the "On it now"
+line), the table and `brand/tests/test_ci_quarantine.py`. A new flake goes the other way in one pull request too: the
+`QUARANTINED` entry with its ticket and the "On it now" line.
 
 ## Windows on our own Windows VM (ORCH-1127)
 
@@ -347,6 +398,8 @@ ci.yml's `route` job (`scripts/mac_route.py`) decides once per run:
   switch in an emergency is `sudo bash scripts/mac-runner/uninstall.sh` plus removing the runner on GitHub.
   `this-mac-manual` sends only manual runs there (the trial before develop pushes and the nightly follow). The
   release keeper's test runs (`release-test/...` branches) always run on GitHub's machines, whatever the setting.
+  Beside them the keeper starts `release-programs.yml`: it only builds the relay and publish programs, with no
+  cache and no tests, and is the only hand-started run whose program a release may deploy (ORCH-5297).
 - **Offline = GitHub by itself**: the route reads the runner list with the repository secret
   `MAC_RUNNER_STATUS_TOKEN` (a fine-grained token for this repository only, "Administration: read"; it lives in
   GitHub, never on the Mac). No secret, no answer or no online runner with the label `orch-mac`: GitHub's machines.
@@ -420,7 +473,9 @@ The same `route` job decides (`scripts/edge_route.py`), with the Mac's rules:
   sends only the long runs that wait for nobody there: the nightly runs (ci.yml and the full e2e.yml) and manual
   runs (stress tests, measurements); develop pushes and pull requests stay on GitHub's machines. The release
   keeper's test runs (`release-test/...` branches) always run on GitHub's machines, whatever the setting: they
-  decide a release (22 Nov one failed on orch edge and blocked release 42). Clock jobs get twice their time limits
+  decide a release (22 Nov one failed on orch edge and blocked release 42). The program a release deploys never
+  comes from such a test run, whose jobs restore caches: it comes from a develop or main push run, or from the
+  keeper's own `release-programs.yml` run, which restores none (ORCH-5297). Clock jobs get twice their time limits
   on orch edge (2 test workers per job there).
   Measured 22 Nov with 3 runners: a develop run takes 26 min on orch edge against about 10 on GitHub's machines,
   so every develop verdict would be 2.5x slower (manager for the owner: keep develop on GitHub; the repository is

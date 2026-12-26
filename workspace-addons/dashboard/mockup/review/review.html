@@ -92,7 +92,7 @@ function drawSide(follow){if(!deck)return;setTimeout(()=>bar.sync());const wait=
  if(!listAll&&rows.length>5){foot.append(step('All '+weigh(wait.map(x=>x.it)),()=>{listAll=true},'ghost'),mk('span','meta','Rows '+(from+1)+' to '+(from+shownRows.length)+' of '+rows.length))}
  /* FX-04: in the queue or only just passed its checks: no card, one quiet line */
  const look=mk('button','btn ghost sm','Look');look.type='button';look.onclick=()=>document.querySelector('[data-show="answered"]').click();
- const merge=mk('div','card-row'),rev=mk('div','card-row');merge.append(mk('p','meta grow','2 wait to be merged, nothing to do'));rev.append(mk('p','meta grow','The Reviewer accepted 3, sent back 1, answered 1 for you today.'),look);
+ const merge=mk('div','card-row'),rev=mk('div','card-row');merge.append(mk('p','meta grow','2 wait to be merged · longest 40 min'));rev.append(mk('p','meta grow','The Reviewer accepted 3, sent back 1, answered 1 for you today.'),look);
  body.append(...body0);const kids=[head,...(wait.length>1?[body]:[]),...(foot.childElementCount?[foot]:[]),merge,rev];
  /* wide: the aside beside the card; narrow (a phone; ?narrow=1 stands for the page beside the Focus panel): a card after the deck */
  const narrow=matchMedia('(max-width:720px)').matches||new URLSearchParams(location.search).has('narrow'),next=document.getElementById('review-next'),lay=document.querySelector('.review-layout'),ae=document.activeElement,held=ae&&(q.contains(ae)||next.contains(ae))?ae.textContent:'';
@@ -187,8 +187,8 @@ function drawTicket(){if(!tp||!deck)return;const it=deck.items[deck.index]||deck
  b.append(top,e('h3',null,it.ticketTitle||it.title),acts,steps,hand,e('p','meta','Updated 10 min ago'));tpanel.replaceChildren(head,b)}
 /* W-003: the heading reads the menu badge's number (one number everywhere) */
 /* ORCH-5059: the sentence and the three numbers count what really waits; the numbers stand over the cards on a wide page only */
-const sub=document.querySelector('.page-heading p'),wn={work:0,result:0,can_wait:0};items.forEach(it=>{wn[it.waits||'work']+=wt(it)});const held=wn.work,rest=weigh(items)-held;
-sub.textContent=!items.length?'Nothing waits for you.':!held?weigh(items)+(weigh(items)===1?' thing needs you.':' things need you.')+' Nothing holds up work.':held+(held===1?' answer gets':' answers get')+' work moving again.'+(rest===1?' One other can wait.':rest?' The other '+rest+' can wait.':'');
+const sub=document.querySelector('.page-heading p'),wn={work:0,result:0,can_wait:0};items.forEach(it=>{wn[it.waits||'work']+=wt(it)});const held=wn.work,rest=wn.can_wait;
+sub.textContent=!items.length?'Nothing waits for you.':!held?weigh(items)+(weigh(items)===1?' thing needs you.':' things need you.')+' Nothing holds up work.':held+(held===1?' answer gets':' answers get')+' work moving again.'+(wn.result?' '+wn.result+(wn.result===1?' result':' results')+' to look at.':'')+(rest===1?' One other can wait.':rest?' The other '+rest+' can wait.':'');
 if(items.length>1&&!matchMedia('(max-width:720px)').matches){const tiles=document.createElement('div');tiles.className='stat-row';tiles.setAttribute('role','group');tiles.setAttribute('aria-label','What waits');
  const tline=g=>UI.review.waitsLine(g,items.filter(it=>(it.waits||'work')===g).flatMap(it=>it.rows||[it]).map(it=>({holds:it.holds,key:it.ticket})));
  tiles.append(UI.stat('Work waits',wn.work,{delta:tline('work')}),UI.stat('Results to look at',wn.result,{delta:tline('result')}),UI.stat('Can wait',wn.can_wait,{delta:tline('can_wait')}));

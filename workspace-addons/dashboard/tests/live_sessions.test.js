@@ -93,7 +93,7 @@ test('during an update the poll asks as a poll and reloads on the updated mark, 
   assert.match(read, /'X-Orch-Poll':'1'/);
   assert.ok(read.indexOf("get?.('X-Orch-Updated') === '1') { location.reload(); return; }") < read.indexOf('r.status === 304'));
   const app = fs.readFileSync(path.join(WEB, 'app.js'), 'utf8');
-  assert.match(app, /fetch\('\/api\/state' \+ have, \{cache:'no-store', headers:\{'X-Orch-Poll':'1'\}\}\)/);
+  assert.match(app, /fetch\('\/api\/state' \+ have, \{cache:'no-store', headers:\{'X-Orch-Poll':'1', \.\.\.\(back \? \{'X-Orch-Back':'1'\} : \{\}\)\}\}\)/);
   assert.match(app, /if \(res\.headers\?\.get\?\.\('X-Orch-Updated'\) === '1'\) \{ location\.reload\(\); return; \}/);
   const py = fs.readFileSync(path.join(WEB, '../selfupdate.py'), 'utf8');
   assert.match(py, /POLL_HEADER = "X-Orch-Poll"/);

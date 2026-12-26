@@ -21,7 +21,7 @@ proof. Every other value is shown as written only when this core proves it **her
 1. **Own objects.** Core has ONE history-append point (`tickets.add_history`; ticket creation goes through it too),
    ONE evidence-append point (`tickets.add_evidence`), the ref-add point (`tickets.ref_add`) and the step-start point
    (`tickets.check_start`: a step's "doing" mark, so its `by` stays attributed). Each marks the exact
-   object it creates (`history.created`). `tickets._write`, the one write path, records the canonical digest
+   object it creates (`history.created`). `tickets.write`, the one write path, records the canonical digest
    (sha256 of canonical JSON of `[kind, object]`; a ref without `title`, `status`, `thumb`; a step only as
    `{id, state, by, at}`) of every marked object that is in the ticket it writes, in
    `.orch/run/own-lines/<ticket id>.json`
@@ -58,6 +58,10 @@ proof. Every other value is shown as written only when this core proves it **her
    only from a status that was this computer's). An own line that is gone from the ticket, a move by a line that is
    not in the store at that time or later, or a line that does not name the wait proves nothing: the ticket stays
    held. The next core write of the ticket records the result, once. Open questions are not taken over.
+   The Reviewer's pass and Away mode keep to the same two (ORCH-5310): a ticket that came to Review through sync
+   gets no verdict, no send-back and no line there, and a question is answered for the owner only when
+   `history.shown_here`: `asked` holds a second digest per question, of everything the person is shown with the
+   recommended option (`tickets.question_digest`). A question recorded before that digest existed waits for the person.
 2. **Decisions.** A current verdict (`verdicts[].person`, its line) and a Won't do this core's ledger vouches for
    (`wont_by`, the step's `by` only when it is that same value, its line) prove their own person fields. The history line a decision was signed with
    (`person`, `line` = digest of `{text, via}`, `at`) is matched ONCE: the one line by that person with exactly that

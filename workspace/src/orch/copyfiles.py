@@ -33,7 +33,7 @@ def _folders(root: Path, tid: str) -> list[tuple[Path, bool]]:
     from orch import tickets, worktrees
 
     found: list[tuple[Path, bool]] = []
-    own = tickets._own_copy(root, tid)  # noqa: SLF001 - the one lookup of a ticket's own copy
+    own = tickets.own_copy(root, tid)  # noqa: SLF001 - the one lookup of a ticket's own copy
     if own is not None:
         found.append((own, True))
         for e in (worktrees.registry(root).get(tid) or {}).get("paths") or []:
@@ -126,7 +126,7 @@ def _put(root: Path, tid: str, name: str, data: bytes, last: dict) -> str:
     from orch import tickets
 
     *sub, leaf = name.split("/")
-    d = tickets._artifacts_dir_raw(root, tid, tuple(sub))  # noqa: SLF001 - refuses links on the way
+    d = tickets.artifacts_dir_raw(root, tid, tuple(sub))  # refuses links on the way
     stem, dot, ext = leaf.rpartition(".")
     first = str(last.get("name") or name).rsplit("/", 1)[-1]
     names = [first, *(f"{stem}-{n}.{ext}" if dot and stem else f"{leaf}-{n}" for n in range(2, 100))]
@@ -168,7 +168,7 @@ def gather(root: Path, tid: str) -> list[str]:
             fresh = _new_files(base, tid, ours, _state(root, tid))
             if not fresh:
                 continue
-            with tickets._locked(root, tid):  # noqa: SLF001
+            with tickets.locked(root, tid):  # noqa: SLF001
                 state, size, count = _state(root, tid), 0, 0
                 try:
                     for name, stamp in fresh:  # one file in memory at a time

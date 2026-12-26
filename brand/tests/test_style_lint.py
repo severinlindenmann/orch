@@ -59,3 +59,16 @@ def test_new_file_and_new_css_fail():
 
 def test_master_is_exempt():
     assert not any(f.startswith(cs.EXEMPT_PREFIX) for f in cs.scan())
+
+
+def test_focus_ring_is_never_an_outline_colour():
+    """--focus-ring is a box-shadow list: inside `outline` the whole rule is dropped and focus is invisible."""
+    import re
+
+    files = subprocess.run(["git", "-C", str(cs.ROOT), "ls-files", "*.css"], capture_output=True, text=True, check=True)
+    bad = [
+        f
+        for f in files.stdout.splitlines()
+        if re.search(r"outline[a-z-]*\s*:[^;{}]*var\(--focus-ring\)", (cs.ROOT / f).read_text(encoding="utf-8"))
+    ]
+    assert bad == []
