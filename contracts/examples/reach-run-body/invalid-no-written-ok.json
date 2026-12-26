@@ -1,0 +1,26 @@
+{
+  "v": 1,
+  "ticket": {
+    "id": "t_81ckf5",
+    "title": "Check the stock export"
+  },
+  "run": "r_4f8a2c",
+  "allow": {
+    "by": "Anna Muster",
+    "at_ms": 1798192000000,
+    "ends_ms": 1798796800000
+  },
+  "args": {
+    "command": "psql -h db.intern -U reach -c 'select count(*) from stock'",
+    "addresses": [
+      "db.intern:5432"
+    ],
+    "timeout_s": 120,
+    "logins": [
+      "PGPASSWORD"
+    ],
+    "files": [
+      "export.csv"
+    ]
+  }
+}
