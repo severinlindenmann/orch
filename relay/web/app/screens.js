@@ -377,7 +377,7 @@
     if (D.loaded && DEV && DEV.web) badgeSet(needN);
 
     // the list keeps an answer being typed and the scroll while it is drawn again
-    const list = $('#b-list'), lscroll = list.scrollTop, lfocus = document.activeElement && list.contains(document.activeElement) ? keepFocus() : null;
+    const list = $('#b-list'), lscroll = list.scrollTop, lfocus = document.activeElement && list.contains(document.activeElement) ? keepFocus(list) : null;
     const listTyped = keepTyped(list);
     list.innerHTML = listHtml(needN);
     listTyped();
@@ -391,7 +391,7 @@
     const keep = scroll && scroll.scrollTop + scroll.clientHeight < scroll.scrollHeight - 4 ? scroll.scrollTop : null;
     // at the end: a chat opens there, and a ticket read down to its end stays there when it is drawn again
     const atEnd = keep == null && (V.kind === 'chat' || V.kind === 'group' || !!(scroll && scroll.scrollTop > 0));
-    const pfocus = V.shown === key && document.activeElement && pane.contains(document.activeElement) ? keepFocus() : null;
+    const pfocus = V.shown === key && document.activeElement && pane.contains(document.activeElement) ? keepFocus(pane) : null;
     if (V.shown === key) { const o = $('#b-thread details[data-more][open]'); F.moreOpen = o ? o.dataset.more : null; }
     const firstDraw = V.shown !== key;
     // Details somebody opened stay open while the pane is drawn again (ORCH-4939)
@@ -459,12 +459,12 @@
     return () => { for (const [sel, v] of got) { const n = root.querySelector(sel); if (n && !n.value) n.value = v; } };
   }
   // A field the person is typing in keeps its words, place and focus across a redraw (matched by id or data key).
-  function keepFocus() {
+  function keepFocus(root) {
     const el = document.activeElement;
     const sel = el.id ? '#' + CSS.escape(el.id) : el.name && el.closest('form') && el.closest('form').dataset.own ? `[data-own="${CSS.escape(el.closest('form').dataset.own)}"] [name="${el.name}"]` : el.dataset.comment ? `[data-comment="${CSS.escape(el.dataset.comment)}"]` : el.dataset.pinText ? `[data-pin-text="${CSS.escape(el.dataset.pinText)}"]` : el.name ? `[data-composer] [name="${el.name}"]` : null;
     if (!sel || !('value' in el)) return null;
     const v = el.value, s = el.selectionStart, e = el.selectionEnd;
-    return () => { const n = $(sel); if (!n) return; n.value = v; n.focus(); try { n.setSelectionRange(s, e); } catch (_) { /* not a text field */ } };
+    return () => { const n = root.querySelector(sel); if (!n) return; n.value = v; n.focus(); try { n.setSelectionRange(s, e); } catch (_) { /* not a text field */ } };
   }
 
   function toast(text, bad) {

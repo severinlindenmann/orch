@@ -2990,6 +2990,7 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
   .device-app .x-new .actions .btn{width:100%}
   .device-app .x-select{max-width:100%}
   .device-app .b-thread-h .x-select{flex:1 1 100%} /* a group's mute choice takes its own line, the title is read in full */
+  .device-app .b-thread-h:has(.x-select) h1{white-space:normal;overflow-wrap:anywhere} /* and a longer title goes on in a second line */
   .device-app .x-drafts{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media(prefers-reduced-motion:reduce){.device-app .x-mic{transition:none}}
