@@ -603,7 +603,8 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   (`[[manager_task]]`) the Health card, the daily summary and the account order. Each has its own level. A job that had
   a switch keeps it: that switch on is Alone, wherever it is set. The account question and the hung git had none and
   start on Alone, as today. On Off, Tells me and Asks first the part leaves the job. With the Manager off nothing
-  changes. These jobs use no AI, and an AI run cannot hand them in.
+  changes. These jobs use no AI, and an AI run cannot hand them in. While the Manager is on, the watchdog's helper
+  starts by itself only with room under its limit a day (0: only the ticket opens); a person's yes starts it.
 - 2026-12-25 (ORCH-4829, owner pick A; ORCH-5930 to ORCH-5933): **orch paces its own work.** Four limits, each
   changeable and only a person widens them: 8 findings per job in a day, no new finding while more than 50 are
   unstarted, 30 cards on Review, and with more than 30 pull requests in the merge queue no build starts by itself
