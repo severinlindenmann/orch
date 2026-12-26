@@ -8,7 +8,7 @@ final class LookShotsUITests: XCTestCase {
         try XCTSkipUnless(FileManager.default.fileExists(atPath: dir.path), "no shots folder")
         func run(_ name: String, _ extra: [String], wait id: String) throws {
             let app = XCUIApplication()
-            app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES"] + extra
+            app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES"] + extra
             app.launch()
             XCTAssertTrue(app.descendants(matching: .any)[id].firstMatch.waitForExistence(timeout: 20), id)
             sleep(2)

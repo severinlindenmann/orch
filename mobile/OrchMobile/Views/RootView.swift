@@ -3,11 +3,9 @@ import SwiftUI
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
-    /// ORCH-3542 (owner pick D1): the bottom bar with Chats and Start. `-startTab start` opens on Start (screenshots).
-    /// ORCH-4005: a third tab Inbox (`-startTab inbox` for screenshots).
-    @State private var mainTab: MainTab = {
-        switch UserDefaults.standard.string(forKey: "startTab") { case "start": .start; case "inbox": .inbox; default: .chats }
-    }()
+    /// The bottom bar: Needs you (ORCH-5922), Workspaces, Inbox (ORCH-4005). `-startTab chats|inbox` opens on another
+    /// one (screenshots); `-homeTab` is what the UI tests start on when they name no `-startTab`.
+    @State private var mainTab = MainTab.first(UserDefaults.standard)
     /// ORCH-4237: a short inactive moment (Control Center, a notification, the app switcher, a call) keeps the poll and
     /// the live stream; only the background ends them.
     private var watching: Bool { model.phase == .ready && scenePhase != .background }
@@ -15,12 +13,13 @@ struct RootView: View {
         Group {
             if model.phase == .ready {
                 TabView(selection: $mainTab) {
+                    NeedsYouView()
+                        .tabItem { Label(NeedsYouRules.title, systemImage: "checkmark.circle") }.tag(MainTab.needs)
+                        .badge(model.needsYou.count)
+                        .accessibilityIdentifier("tab-needs")
                     ChatsListView()
-                        .tabItem { Label("Chats", systemImage: "bubble.left") }.tag(MainTab.chats)
+                        .tabItem { Label("Workspaces", systemImage: "bubble.left") }.tag(MainTab.chats)
                         .accessibilityIdentifier("tab-chats")
-                    StartView()
-                        .tabItem { Label("Start", systemImage: "square.grid.2x2") }.tag(MainTab.start)
-                        .accessibilityIdentifier("tab-start")
                     InboxScreen()
                         .tabItem { Label("Inbox", systemImage: "tray") }.tag(MainTab.inbox)
                         .badge(model.inboxWaitingCount)
@@ -28,8 +27,9 @@ struct RootView: View {
                 }
                 .toolbarBackground(Theme.surface, for: .tabBar)
                 .toolbarBackground(.visible, for: .tabBar)
-                // a push tap, a link or Settings opens a chat screen: show Chats so it is seen
-                .onChange(of: model.path) { _, p in if !p.isEmpty { mainTab = .chats } }
+                // a push tap, a link or Settings opens a chat screen: show Workspaces so it is seen (also one that was
+                // already set when the bar appeared, at a cold start)
+                .onChange(of: model.path, initial: true) { _, p in if !p.isEmpty { mainTab = .chats } }
                 .onChange(of: model.tab) { _, t in if t == .settings { mainTab = .chats } }
             }
             else { OnboardingView() }
@@ -56,6 +56,7 @@ struct RootView: View {
         }
         // ORCH-3434: the five action haptics (Haptic.swift), at the touch
         .modifier(HapticPlayer(model: model))
+        .environment(\.openURL, InAppLink.action)   // ORCH-5926: web pages open over the app
         .overlay(alignment: .top) { StatusBarCover().frame(height: 0) }
         .foregroundStyle(Theme.text).tint(Theme.brand)
         .background(Theme.bg.ignoresSafeArea()).preferredColorScheme(.dark)

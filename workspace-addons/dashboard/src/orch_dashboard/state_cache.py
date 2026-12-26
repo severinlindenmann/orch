@@ -26,9 +26,13 @@ MAX_AGE = 2.0  # without a revision watcher the copy is this old at most
 # with a watcher: a poll that changed nothing costs no process; time-based values refresh this often
 SAFETY_AGE = 120.0
 # ... and on a big workspace less often: a refresh nobody asked for may take 1/SAFETY_COST of one processor at
-# most. A build of 30 s (10,000 tickets) comes every 10 minutes instead of every 2 (ORCH-2687); a build under
-# 6 s keeps the 120 s. A changed file or a click still builds at once.
-SAFETY_COST = 20
+# most. A build of 6 s (10,000 tickets) comes every 4 minutes instead of every 2 (ORCH-2687); a build under
+# 3 s keeps the 120 s. A changed file or a click still builds at once. 40, not 20 (ORCH-5790): with nothing going on
+# this refresh alone was half of what all of orch may use at rest.
+SAFETY_COST = 40
+# ... and 1/IDLE_SAFETY_COST once nobody clicked for IDLE_AFTER seconds (ORCH-5790): with nothing changed, this
+# refresh was nearly all the dashboard did at rest. The next click is back at SAFETY_COST.
+IDLE_SAFETY_COST = 100
 # rest between two background builds: helpers that change files every second do not keep a build running
 # without a pause (one build is a dozen `orch` processes)
 MIN_GAP = 0.5
@@ -88,6 +92,11 @@ def _code_mark() -> str:
     return f"{st.st_mtime_ns}-{st.st_size}"
 
 
+# The code this process runs: taken once at the start. `orch update` changes the files under a dashboard that still
+# runs, and its copies have the old code's shape (ORCH-5775).
+_CODE = _code_mark()
+
+
 def _addons_mark(root: Path) -> list:
     """Which add-ons were on when a copy was made: `orch addon add|remove` while the page was stopped changes the
     tabs, and the last run's copy would show a removed add-on's tab until the first build (e2e A8, ORCH-4369)."""
@@ -128,7 +137,7 @@ def write_saved(root: Path, state: dict, addons: list | None = None) -> None:
     addons: _addons_mark from before the copy was built (None: now). An add-on added since then is not in the
     copy, so the next start must see that it is old."""
     doc = {
-        "code": _code_mark(),
+        "code": _CODE,
         "addons": _addons_mark(root) if addons is None else addons,
         "at": time.time(),
         "state": state,
@@ -156,6 +165,25 @@ def _listed_ticket(root: Path, tid: str) -> bool:
         return False
 
 
+def _newly_waits(root: Path, held: dict, tid: str) -> bool:
+    """The ticket now asks the person something the copy does not hold: a new open question, or it moved to Review."""
+    try:
+        from orch import tickets as core
+
+        t = json.loads((root / ".orch" / "tickets" / f"{tid}.json").read_bytes())
+        if core.is_hidden(t) or t.get("status") in ("done", "dropped"):
+            return False
+        old = next((x for x in held.get("tickets") or [] if x.get("id") == tid), {})
+        if t.get("status") == "review" and old.get("status") != "review":
+            return True
+        asked, known = (
+            {q.get("id") for q in x.get("questions") or [] if q.get("answer") is None} for x in (t, old)
+        )
+        return bool(asked - known)
+    except Exception:  # noqa: BLE001 - no orch or a file that cannot be read: the full build says
+        return False
+
+
 class _Click:
     """One click that waits for its quick copy (StateCache.patch_click)."""
 
@@ -179,7 +207,7 @@ class StateCache:
         self.rebuild = threading.Lock()  # single flight for a synchronous rebuild after a change
         self.patching = threading.Lock()  # one quick copy at a time (see patch() and patch_click())
         self.waiting: list[_Click] = []  # the clicks on a ticket that wait for the next quick copy
-        self.took = 0.0  # seconds the last full build took (see SAFETY_COST)
+        self.took = 0.0  # seconds the last full build took, of the clock or the processor (see SAFETY_COST)
         self.gen = 0  # bumped by every put(): a rebuild started earlier never overwrites a newer copy
         self.dirty = False  # a change arrived: the background builder builds (once more)
         self.ended = 0.0  # when the last background build ended (MIN_GAP)
@@ -231,6 +259,8 @@ class StateCache:
                 patched = patch_ticket(self.root, self.orch_bin, state, tid)
                 if patched is not None:
                     self._store(patched, None, gen=gen)
+            elif self.idle():
+                self._show_waiting(tid)
             self._catch_up()
         finally:
             self.kick()  # refresh the rest too, including simultaneous changes outside this ticket
@@ -242,9 +272,23 @@ class StateCache:
             if self.state is None or self._click_rest(time.monotonic()) <= 0:
                 return
 
-        def change(held: dict) -> dict:
-            return catch_up(self.root, self.orch_bin, held) or held
+        self._read_in(lambda held: catch_up(self.root, self.orch_bin, held) or held)
 
+    def _show_waiting(self, tid):
+        """ORCH-5935: somebody can watch Review for hours without a click. What newly waits for them does not wait
+        for the idle budget's build: those tickets are read into the copy at once. It happens once per question or
+        result, so helpers that only write to their tickets still cost nothing here."""
+        named = [tid] if tid else getattr(self.revisions, "changed_tickets", ())
+        with self.lock:
+            state = self.state
+        if state is None:
+            return
+        tids = [i for i in named if _newly_waits(self.root, state, i)]
+        if tids:
+            self._read_in(lambda held: patch_tickets(self.root, self.orch_bin, held, tids)[0])
+
+    def _read_in(self, change):
+        """Put `change(copy)` into the copy, and into a full build that runs now (_store_build)."""
         with self.patching:
             with self.lock:
                 held = self.state
@@ -284,9 +328,9 @@ class StateCache:
         tickets: dict = {}
         sig = self._files_look(tickets)  # before the read: a change during the build makes the copy stale
         addons = _addons_mark(self.root)  # before the read too: see write_saved
-        began = time.monotonic()
+        began, cpu = time.monotonic(), time.process_time()
         state = load_state(self.root, orch_bin=self.orch_bin, with_settings=True)
-        self.took = time.monotonic() - began
+        self.took = max(time.monotonic() - began, time.process_time() - cpu)  # it reads side by side
         with self.lock:
             self.looks[sig] = tickets  # the ticket files this build saw (see _tickets_same)
             while len(self.looks) > 4:
@@ -301,8 +345,9 @@ class StateCache:
         return bool(tickets) and seen == tickets
 
     def _safety_age(self):
-        """How old the copy may get with a watcher and no change: SAFETY_AGE, longer after a costly build."""
-        return max(SAFETY_AGE, SAFETY_COST * self.took)
+        """How old the copy may get with a watcher and no change: SAFETY_AGE, longer after a costly build and longer
+        still while nobody uses the page."""
+        return max(SAFETY_AGE, (IDLE_SAFETY_COST if self.idle() else SAFETY_COST) * self.took)
 
     def _store(self, state, sig, began=None, addons=None, gen=None):
         with self.lock:

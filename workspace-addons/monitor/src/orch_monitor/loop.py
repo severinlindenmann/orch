@@ -133,6 +133,11 @@ def _tick(root: Path, mem: Memory | None, now: float | None, smp: sample.Sample 
     services = {name: up for name, up in ups.items() if up is not None}  # None: unknown this look, not down
     od = sample.orch_disk(root, smp.disks)
     computers, comp_bad = remote.load(root)
+    if computers and not mem.board.looks:  # a loop that just started: what the last one saw
+        mem.board.before = remote.saved(root)
+        for look in mem.board.before.values():
+            if now - (look.get("at") or 0) > remote.STALE_S:  # nobody looked for a while: "since" starts again
+                look.pop("down_since", None)
     if mem.board.refresh(computers, now, wait=wait_remote):
         remote.save_looks(root, mem.board.looks)
     ctx = targets.Ctx(

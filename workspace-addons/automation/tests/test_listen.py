@@ -362,6 +362,37 @@ def test_started_line_never_has_an_empty_id(ws):
     assert not any("()" in t or "(phone text )" in t for t in texts)
 
 
+def test_the_started_line_says_what_came_in_words(ws):
+    """ORCH-5760: "(a text from the phone)", never the id of the message."""
+    add_ticket(ws, "t_general4", status="open")
+    (ws / "ended-t_general4").write_text("")
+    relay_on(ws)
+    msg = {
+        "id": "m_phone00000000001",
+        "type": "text",
+        "from": "ph_abc",
+        "ticket": "t_general4",
+        "applied": True,
+    }
+    msg |= {"note": "General conversation", "body": {"text": "hello", "general": True}}
+    (ws / "inbox.json").write_text(json.dumps([msg]))
+    Scheduler(ws).tick(T(8))
+    lines = [str(c["args"]) for c in calls(ws) if c["args"][0] == "log"]
+    assert any("Automation started a helper (a text from the phone)." in x for x in lines), calls(ws)
+
+
+def test_no_reason_for_a_start_holds_an_id():
+    """ORCH-5760: a page takes ids out of a line, so a reason with one read "(relay answer )"."""
+    import inspect
+    import re
+
+    from orch_automation import loop
+
+    src = inspect.getsource(loop)
+    reasons = re.findall(r"start_run\(\s*tid,\s*(f?\"[^\"]*\")", src)
+    assert len(reasons) >= 5 and not [r for r in reasons if "{" in r]
+
+
 def test_answer_to_one_of_several_questions_resumes_a_stopped_phone_ticket_once(ws):
     from conftest import runs_started
 

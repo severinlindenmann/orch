@@ -3,6 +3,7 @@ rides along into the N.1 release."""
 
 from __future__ import annotations
 
+import pytest
 from test_queue import FakeGit, FakeGitHub, make, states, url
 
 from orch_pull_requests import cli, runner, store
@@ -68,3 +69,23 @@ def test_queue_check_after_an_update(ws, monkeypatch, capsys):
     assert "1 pull requests wait and no merge queue runner is running" in capsys.readouterr().out
     monkeypatch.setattr(cli, "runner_alive", lambda root: True)
     assert cli.main(["queue", "check"]) == 0
+
+
+def test_queue_add_says_when_gh_is_not_signed_in(ws, monkeypatch):
+    from subprocess import CompletedProcess
+
+    from orch import prwait
+
+    class SignedOut(FakeGitHub):
+        gh = "/bin/gh"
+
+        def pr(self, u):
+            return None
+
+    said = "You are not logged into any GitHub hosts. To log in, run: gh auth login"
+    monkeypatch.setattr(prwait, "_run", lambda argv, timeout=30: CompletedProcess(argv, 1, "", said))
+    with pytest.raises(store.Refused, match="gh auth login"):
+        runner.admit(ws, SignedOut({}), url(1))
+    monkeypatch.setattr(prwait, "_run", lambda argv, timeout=30: CompletedProcess(argv, 1, "", "timed out"))
+    with pytest.raises(store.Refused, match="try again in a minute"):
+        runner.admit(ws, SignedOut({}), url(1))

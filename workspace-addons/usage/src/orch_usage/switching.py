@@ -61,7 +61,7 @@ SERVED_MINUTES = 30
 
 CLEAR_MINUTES = 10  # a warning counts as cleared only after it was gone this long (no new card per flicker)
 FRESH_MINUTES = 15  # a warning from an older look is not shown: the loop stopped, so it may be out of date
-WARNINGS = ("all-at-limit", "switch-failed", "runs-out")
+WARNINGS = ("all-at-limit", "switch-failed", "runs-out", "lapses")
 FORECAST_SECONDS = 300  # the forecast (forecast.py) is played forward at most this often by the loop
 
 
@@ -216,6 +216,7 @@ WARNING_WORDS = {
     "all-at-limit": "every account is full or near its stop",
     "switch-failed": "could not switch to an account",
     "runs-out": "a kind of work runs out soon",
+    "lapses": "part of a subscription's week will lapse",
 }
 
 
@@ -1177,6 +1178,7 @@ def _look(root: Path, at: datetime, switch) -> dict:
     )
     if named and "all-at-limit" not in warn_now:
         warn_now["runs-out"] = {"kinds": named}
+    _note_lapses(root, memory, evenpace.lines(accounts, found, memory, at), warn_now, at)
     memory["warnings"] = _episodes(memory.get("warnings"), warn_now, at)
 
     memory["alerts"] = alerts(accounts, limits, failed)
@@ -1264,6 +1266,45 @@ def _forecast(root: Path, memory: dict, accounts: list[dict], found: list, at: d
         return None  # a forecast that cannot be made never stops a look
     memory["forecast"] = fc
     return fc
+
+
+def _note_lapses(root: Path, memory: dict, rows: list[dict], warn_now: dict, at: datetime) -> None:
+    """ORCH-5930: the subscriptions whose week will partly lapse, for the warning. Another subscription that joins
+    is a new warning, so Got it on the first never hides it. The merge queue is read at most every
+    FORECAST_SECONDS, and only while there is something to tell."""
+    from . import evenpace
+
+    live = memory.get("warnings") if isinstance(memory.get("warnings"), dict) else {}
+    old = live.get("lapses") if isinstance(live.get("lapses"), dict) else {}
+    was = old.get("lines") if isinstance(old.get("lines"), list) else []
+    before = [] if old.get("cleared") else [r.get("id") for r in was if isinstance(r, dict)]
+    named = evenpace.lapsing(rows, before)
+    if not named:
+        return
+    read = old.get("queue_at")
+    if store.is_time(read) and at - store.to_time(read) < timedelta(seconds=FORECAST_SECONDS):
+        queue = old.get("queue")
+    else:
+        queue, read = evenpace.queue_waiting(root), _iso(at)
+    if before and any(r["id"] not in before for r in named):
+        memory["warnings"] = {k: v for k, v in live.items() if k != "lapses"}
+    warn_now["lapses"] = {"lines": named, "queue": queue, "queue_at": read}
+
+
+def _lapse_text(w: dict) -> str:
+    from . import forecast
+
+    out = [
+        f"{r['account']} starts its week again in {forecast.span_words(r['hours_left'])}, and about "
+        f"{r['will_lapse']:.0f}% of it will lapse at today's pace."
+        for r in w.get("lines") or []
+    ]
+    n = w.get("queue")
+    if isinstance(n, int) and n:
+        out.append(
+            f"{n} pull request{'s wait' if n != 1 else ' waits'} to merge, so more builds may only make that line longer."
+        )
+    return " ".join(out) + " To use it, start more work. The numbers: orch usage pace."
 
 
 def needs_rows(root: Path, at: datetime | None = None) -> list[dict]:
@@ -1364,6 +1405,9 @@ def warning_rows(root: Path, at: datetime | None = None) -> list[dict]:
                 continue
             title, text = forecast.warning_text(fc, kinds, when.zone(root))
             tone = "warn"
+        elif k == "lapses":
+            title, tone = "Usage: part of a subscription's week will lapse", "warn"
+            text = _lapse_text(w)
         else:
             label = w.get("label") or "the next account"
             title, tone = f"Usage: could not switch to {label}", "warn"

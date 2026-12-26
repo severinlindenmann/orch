@@ -15,9 +15,9 @@ once (workspace.live_max) sets a limit; then a start waits in line for a slot. A
 waiting for a person) for an hour (workspace.live_idle_minutes: the tool's prompt cache is gone then; 10
 minutes once the ticket is in Review, Done or Dropped, ORCH-4721; such a session does not count toward the
 limit, nor does one idle while it only waits for pull request checks) is closed on the next `orch run` call
-(there is no daemon), but never while it runs a wait on pull request checks (that wait merges on green,
-ORCH-221) unless it was idle for a day; its session id stays on the ticket, so the next start continues it,
-unless the ticket was finished or a day passed (ORCH-4721).
+(there is no daemon), but never while a command it started still runs (ORCH-221, ORCH-5918) unless it was
+idle for a day (the ticket then names what was stopped); its session id stays on the ticket, so the next
+start continues it, unless the ticket was finished or a day passed (ORCH-4721).
 Nothing here reads the screen to decide anything, with one exception: a run still "starting" (no hook has
 fired) is checked against the adapter's live.screens (a screen the tool shows before it is up). The run's
 own wrapper passes the harmless first-run ones (theme, notes, trust of the `orch init` folder) with the
@@ -54,6 +54,7 @@ from orch import (
     procs,
     runhooks,
     runs,
+    termserver,
     tickets,
 )
 from orch.errors import Refused
@@ -261,11 +262,13 @@ def target(tid: str) -> str:
 
 
 def tmux(
-    root: Path, *args: str, input: str | None = None, timeout: float = 20
+    root: Path, *args: str, input: str | None = None, timeout: float = 20, server: str | None = None
 ) -> subprocess.CompletedProcess:
+    """One command to this workspace's terminal server: the one that holds the session `-t` names, else the
+    one new sessions go to (termserver; there is more than one only after tmux was updated), or `server`."""
     env = {k: v for k, v in os.environ.items() if k != "TMUX"}  # never nest in the person's own tmux
     return subprocess.run(
-        [*host_argv(), "-L", socket_name(root), *args],
+        [*host_argv(), "-L", server or termserver.for_args(root, args), *args],
         input=input,
         capture_output=True,
         text=True,
@@ -274,6 +277,23 @@ def tmux(
         timeout=timeout,
         env=env,
     )
+
+
+def last_lines(root: Path, tid: str) -> tuple[list[str], int | None]:
+    """What a live start whose program already ended left on its screen (start_live keeps it), and the exit
+    code. ([], None) when the program still runs or the session is gone. The text is the wrapper's own."""
+    ask = "#{pane_dead} #{pane_dead_status}"
+    r = tmux(root, "display-message", "-p", "-t", target(tid), ask, timeout=QUICK)
+    words = r.stdout.split()
+    if r.returncode != 0 or words[:1] != ["1"]:
+        return [], None
+    r = tmux(root, "capture-pane", "-p", "-J", "-S", "-", "-t", target(tid), timeout=QUICK)
+    rows = [clean(x).rstrip() for x in r.stdout.splitlines()] if r.returncode == 0 else []
+    rows = [x for x in rows if x and not x.startswith("Pane is dead")]  # tmux's own line
+    return rows[-LAST_LINES:], int(words[1]) if len(words) > 1 and words[1].isdigit() else None
+
+
+LAST_LINES = 40
 
 
 def session_exists(root: Path, tid: str) -> bool:
@@ -386,15 +406,16 @@ def _waits_on_time_or_work(root: Path, rec: dict) -> bool:
     return False
 
 
-def _runs_check_wait(rec: dict) -> bool:
-    """The agent runs a wait on pull request checks (orch ref wait, orch github wait) right now. The tool
-    says idle once it put the wait in the background and ended its turn, but the wait still merges on green
-    and wakes it: such a session is not closed for being idle (ORCH-221). The wait ends by its own timeout."""
+def _running_commands(rec: dict) -> list[str]:
+    """Short names of the commands the agent runs through its shell tool right now (a render, a test run, a
+    wait on pull request checks). The tool says idle once it put one in the background and ended its turn,
+    but closing the session would kill it and lose its work (ORCH-221, ORCH-5918). Empty on Windows, where
+    orch cannot list processes."""
     from orch import runwatch  # runwatch imports this module
 
     with contextlib.suppress(Exception):
-        return runwatch.runs_check_wait(rec.get("agent_pid"))
-    return False
+        return [c["label"] for c in runwatch.tool_commands(rec.get("agent_pid"))]
+    return []
 
 
 def _keeps_busy(root: Path, rec: dict) -> bool:
@@ -434,6 +455,7 @@ def oneshot_alive(root: Path, live: list[dict] | None = None) -> list[dict]:
     for r in records(root):
         if (
             r.get("mode") == "live"
+            or r.get("spare")  # it works on a spare computer (ORCH-5363)
             or runs.state(r) != "alive"
             or tickets.is_general(root, r["ticket"])
             or tickets.is_manager(root, r["ticket"])
@@ -452,6 +474,16 @@ def helpers_alive(root: Path) -> list[dict]:
     """The helpers that hold a place against the limit: live sessions that count plus one-step runs alive."""
     live = live_alive(root)
     return live + oneshot_alive(root, live)
+
+
+def by_hand(root: Path, tid: str) -> bool:
+    """A person asked for this start in the waiting line (orch itself did not): the Queue tab, the Tickets
+    list and `orch ticket list` keep such a ticket out of "Built" (ORCH-4985)."""
+    try:
+        items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
+        return history.is_person_line(str(items[0].get("by") or "")) if items else False
+    except Exception:  # noqa: BLE001 - unreadable line entry: nobody is known to have asked
+        return False
 
 
 def places(root: Path) -> dict:
@@ -810,6 +842,20 @@ def again(
     return out
 
 
+def refuse_closed(root: Path, tid: str) -> None:
+    """No helper starts on a Done or Won't do ticket (ORCH-4787, ORCH-5698): said with the way to open it."""
+    status = _status(root, tid)
+    if status in tickets.CLOSED:
+        n = ref(root, tid)
+        raise Refused(
+            f"No helper started: {n} is closed ({tickets.STATUS_WORDS[status]}). "
+            f"To work on it again, open it first: orch ticket status {n} ready"
+        )
+
+
+START_KEPT = "Start kept: it waits in line for a free helper place and begins when one is free."
+
+
 def _queue_for_slot(
     root: Path,
     tid: str,
@@ -824,13 +870,7 @@ def _queue_for_slot(
     the work (a person's Start always wins over Prepare).
     start: how it starts (again()); queued again, the newer choices are added to the kept ones.
     A closed ticket never starts from the line (waiting_line), so it is refused in plain words (ORCH-4787)."""
-    status = _status(root, tid)
-    if status in tickets.CLOSED:
-        n = ref(root, tid)
-        raise Refused(
-            f"No helper started: {n} is closed ({tickets.STATUS_WORDS[status]}). "
-            f"To work on it again, open it first: orch ticket status {n} ready"
-        )
+    refuse_closed(root, tid)
     with runs.locked(root, tid):
         items = runs._pending_read(root, tid)
         mine = [i for i in items if i.get("via") == "slots" and not i.get("delivered_at")]
@@ -845,6 +885,8 @@ def _queue_for_slot(
             items = runs._pending_read(root, tid)
             mine = [i for i in items if i["id"] == item["id"]]
             made = True
+        # ORCH-5430: a person starts a ticket that waits for later: from now on it stands in line all the same
+        kept_now = history.is_person_line(by) and _waits_for_later(root, tid, mine)
         changed = False
         for i in mine:
             if history.is_person_line(by):  # also on a place it already had (_waits_for_later)
@@ -864,6 +906,9 @@ def _queue_for_slot(
                     i["start"], changed = {**kept, **start}, True
         if changed:
             runs._pending_write(root, tid, items)
+    if kept_now:  # said once on the ticket; the line's own files are no change a dashboard page looks for
+        with contextlib.suppress(Exception):  # the start is in line already: a note never undoes it
+            tickets.log(root, tid, START_KEPT, "orch")
 
 
 def _rank(item: dict) -> int:
@@ -951,17 +996,24 @@ def start_live(
             with contextlib.suppress(Exception):
                 tickets.log(root, tid, keystart.start_line(credit), by)
         cmd += ["--env-file", str(env_file), "--"] + p["argv"]
+        server = termserver.ready(root)  # ORCH-5231: not in one whose program an update removed
+        # what a wrapper that dies at once wrote stays readable (last_lines); a wrapper that runs turns
+        # it off again (runs.wrap_live). orch's own host on Windows has no such setting.
+        stay = (";", "set-option", "-w", "-t", target(tid), "remain-on-exit", "on")
+        if tmux_bin() == BUILTIN:
+            stay = ()
         r = tmux(
             root, "new-session", "-d", "-P", "-F", "#{pane_pid}", "-x", "200", "-y", "50",
             "-s", tid, "-c", str(work), "-e", f"ORCH_ROOT={root}", "--", *cmd,
             # ORCH-707: orch's own server passes focus events on, so the tool shows no tmux tip about it
-            ";", "set-option", "-g", "focus-events", "on",
+            ";", "set-option", "-g", "focus-events", "on", *stay,
+            server=server,
         )  # fmt: skip
         if r.returncode != 0:
             raise Refused(f"tmux could not start the session: {r.stderr.strip() or 'unknown error'}")
         runs.set_process(
             root, tid, run, int(r.stdout.strip()),
-            tmux={"socket": socket_name(root), "session": tid},
+            tmux={"socket": server, "session": tid},
             live={"state": "starting", "since": tickets.now()},
         )  # fmt: skip
         runs.set_process_fields(root, tid, run, permissions=p.get("permissions"))  # ORCH-818: the pane header
@@ -974,7 +1026,7 @@ def start_live(
         raise
     return {
         **{k: p[k] for k in ("agent", "adapter", "mode", "resumed", "session")},
-        "tmux": {"socket": socket_name(root), "session": tid},
+        "tmux": {"socket": server, "session": tid},
         "run": run,
         "log": None,
         "notes": copy_notes,
@@ -1218,7 +1270,8 @@ def _client_idle(root: Path, tid: str) -> float:
     # the whole server (one per workspace), not one session: a grouped or linked session shows the same
     # pane, and any client of it counts. A call that times out or cannot run is a failure, never "none".
     try:
-        r = tmux(root, "list-clients", "-F", "#{client_activity}", timeout=QUICK)
+        server = termserver.where(root, tid)
+        r = tmux(root, "list-clients", "-F", "#{client_activity}", timeout=QUICK, server=server)
     except (subprocess.TimeoutExpired, OSError):
         return 0.0
     if r.returncode != 0:
@@ -2567,7 +2620,9 @@ def _start_for_answer(root: Path, tid: str, by: str, *, prepare: bool = False) -
             return None
 
     out = health.signed_out(root)
-    if out:  # ORCH-3774: no run that can only fail; the ticket waits for the sign-in and goes on after it
+    # ORCH-3774: no run that can only fail; the ticket waits for the sign-in and goes on after it. Not for a
+    # person without Start work (ORCH-4926): orch itself goes on after the sign-in, so runs.start refuses now
+    if out and people.start_allowed(root, tid, by)[0]:
         with contextlib.suppress(Exception):
             tickets.wait_for_signin(root, tid, out["line"], "orch")
         return None
@@ -2731,7 +2786,7 @@ def attach(root: Path, tid: str, watch: bool) -> None:
         why = "" if tmux_bin() else " Live sessions need tmux, which is not installed here."
         raise Refused(f"No live session on {tid}.{why} Start one: orch run start {tid}")
     env = {k: v for k, v in os.environ.items() if k != "TMUX"}
-    rest = ["-L", socket_name(root), "attach", "-t", target(tid)] + (["-r"] if watch else [])
+    rest = ["-L", termserver.where(root, tid), "attach", "-t", target(tid)] + (["-r"] if watch else [])
     if tmux_bin() == BUILTIN:  # orch's own host (Windows): Ctrl+B then D leaves, the helper keeps running
         raise SystemExit(subprocess.call([*host_argv(), *rest], env=env))
     os.execvpe(tmux_prog(), ["tmux", *rest], env)  # the program found also off PATH; its name stays tmux
@@ -2893,14 +2948,16 @@ def note_ran(root: Path, tid: str) -> None:
             runs._atomic(_held_path(root, tid), json.dumps({**mark, "ran": True}) + "\n")
 
 
-def stop(root: Path, tid: str, hold: bool = False) -> bool:
+def stop(root: Path, tid: str, hold: bool = False, run: str | None = None) -> bool:
     """Stop the run on `tid`. `hold`: a person stopped it (`orch run stop`, also `--by focus`): the person's
     input waiting now does not restart the ticket by itself (stop_held). ORCH-5709: the hold file is kept
     also when no input waits (no ids): it is the mark that a person stopped this helper, so nothing continues
     the ticket by itself and no list names it as work that stopped, until a person starts it (clear_held).
-    Every other stop holds nothing."""
+    Every other stop holds nothing. `run`: only that run (a Stop from the phone, ORCH-5928), never another."""
     with runs.locked(root, tid):  # the run we stop is the one that holds the claim now
         rec = runs.read(root, tid)
+        if run is not None and (not rec or rec.get("run") != run):
+            return False
         if rec:
             if hold:
                 try:
@@ -3005,14 +3062,15 @@ def stop_all(root: Path) -> list[str]:
             continue
     if inside or tmux_bin() is None:
         return names
-    with contextlib.suppress(Exception):  # sessions without a run record, then the program that held them
-        left = tmux(root, "list-sessions", "-F", "#{session_name}")
-        if left.returncode == 0:
-            for sid in left.stdout.split():
-                name = _session_name(root, sid) if re.fullmatch(r"t_[a-z0-9]+", sid) else "a helper"
-                if name not in names:
-                    names.append(name)
-            tmux(root, "kill-server")
+    for server in termserver.servers(root):
+        with contextlib.suppress(Exception):  # sessions without a run record, then the program that held them
+            left = tmux(root, "list-sessions", "-F", "#{session_name}", server=server)
+            if left.returncode == 0:
+                for sid in left.stdout.split():
+                    name = _session_name(root, sid) if re.fullmatch(r"t_[a-z0-9]+", sid) else "a helper"
+                    if name not in names:
+                        names.append(name)
+                tmux(root, "kill-server", server=server)
     return names
 
 
@@ -3112,10 +3170,13 @@ def cleanup(root: Path) -> list[str]:
     sessions whose claim is gone (no daemon: this runs on every `orch run` call). The limit is [workspace]
     live_idle_minutes, an hour by default (the tool's prompt cache is gone by then), and FINISHED_IDLE_SECONDS
     once the ticket is in Review, Done or Dropped (ORCH-4721). The session id stays on the ticket: Continue
-    resumes it, unless the ticket was finished or it was idle for a day (runs._session_over)."""
+    resumes it, unless the ticket was finished or it was idle for a day (runs._session_over). A session with
+    a command still running, or helpers of its own, stays open until that ends, at most a day."""
     drop_unread_env_files(root)
     limit = idle_seconds(root)
     closed = []
+    with contextlib.suppress(Exception):
+        termserver.tidy(root)
     for rec in records(root):
         if rec.get("mode") != "live":
             continue
@@ -3123,6 +3184,11 @@ def cleanup(root: Path) -> list[str]:
         tid = rec["ticket"]
         st = runs.state(rec)
         if st == "dead":
+            if runs.check_start_timeout(root, tid):  # its start died at once: says why
+                continue
+            now = runs.read(root, tid)
+            if now and now["run"] != rec["run"]:  # it was started again just now: that session stays
+                continue
             if session_exists(root, tid):
                 tmux(root, "kill-session", "-t", target(tid))
             continue
@@ -3147,8 +3213,9 @@ def cleanup(root: Path) -> list[str]:
         if not idle > lim:
             continue  # not due: the costly looks below (its transcript, up to 16 MB) wait (ORCH-3723)
         over = idle > max(limit, runs.SESSION_IDLE_MAX)  # ORCH-4721: idle a day ends it whatever still runs
-        if not over and _runs_check_wait(rec):
-            continue  # it waits for pull request checks on purpose: a close would kill the merge (ORCH-221)
+        running = _running_commands(rec)
+        if not over and running:
+            continue  # a command it started still runs: a close would kill it (ORCH-221, ORCH-5918)
         if not over and _keeps_busy(root, rec):
             continue  # its own helpers still run in the background, or a person talks to it (ORCH-267)
         if _claim_close(root, rec, short and idle <= limit):
@@ -3158,6 +3225,10 @@ def cleanup(root: Path) -> list[str]:
                 _unclaim_close(root, rec)
                 continue
             closed.append(tid)
+            if running:  # only after the day limit: say what was stopped with it
+                with contextlib.suppress(Exception):
+                    text = f"Helper ended after a day idle. Stopped with it: {', '.join(running)}"
+                    tickets.log(root, tid, text, "orch")
     start_waiting(root)  # a ticket that moved to Review/Done/Dropped may have freed a slot
     return closed
 
@@ -3401,6 +3472,42 @@ def _slot_items(root: Path, tid: str, f: os.DirEntry, now: float) -> list[dict]:
     return items
 
 
+# pending folder -> (its own stat, when it was looked through, [(ticket id, file, its queued starts)])
+_QUEUED: dict[str, tuple[tuple, float, list[tuple[str, str, list[dict]]]]] = {}
+QUEUED_SECONDS = 120.0  # a folder that never moves is looked through again after this long all the same
+
+
+def _queued(root: Path) -> list[tuple[str, str, list[dict]]]:
+    """(ticket id, pending file, its undelivered starts that wait for a slot) of every ticket that has one.
+    ORCH-5790: every pending file is written as a new one put in the old one's place (runs._atomic), so the
+    folder's own time moves with each write. While it stands still the answer is the last one: at rest the
+    time and size of 4,500 files were taken once per waiting ticket and per page request. Windows looks
+    through the files each time, as before."""
+    folder, now = os.fspath(runs.run_dir(root) / "pending"), time.time()
+    sig = None
+    if os.name != "nt":
+        with contextlib.suppress(OSError):
+            st = os.stat(folder)
+            if now - st.st_mtime_ns / 1e9 > SETTLED_SECONDS:
+                sig = (st.st_ino, st.st_mtime_ns)
+    hit = _QUEUED.get(folder)
+    if sig is not None and hit is not None and hit[0] == sig and 0 <= now - hit[1] < QUEUED_SECONDS:
+        return hit[2]
+    files = _pending_files(root)
+    if len(_SLOT_ITEMS) > 4 * len(files) + 1000:  # files that went away (another workspace, pruned runs)
+        _SLOT_ITEMS.clear()
+    out = []
+    for f in files:
+        tid = f.name[: -len(".jsonl")]
+        if items := _slot_items(root, tid, f, now):
+            out.append((tid, f.path, items))
+    if sig is None:
+        _QUEUED.pop(folder, None)
+    else:
+        _QUEUED[folder] = (sig, now, out)  # the stat from before the look: a write during it is seen
+    return out
+
+
 def _pending_files(root: Path) -> list[os.DirEntry]:
     """The workspace's input files by name, from one listing (ORCH-5741: a path object and a pattern match per
     file were most of this look, asked on every dashboard state request while a ticket waits in line)."""
@@ -3419,14 +3526,8 @@ def waiting_line(root: Path, closed: list[str] | None = None) -> list[tuple[str,
     then the oldest first. [(ticket id, priority)]. A Done or Dropped ticket is never in it; `closed`
     collects those."""
     waiting = []
-    files = _pending_files(root)
-    now = time.time()
-    if len(_SLOT_ITEMS) > 4 * len(files) + 1000:  # files that went away (another workspace, pruned runs)
-        _SLOT_ITEMS.clear()
-    for f in files:
-        tid = f.name[: -len(".jsonl")]
-        items = _slot_items(root, tid, f, now)
-        if not items or runs.held(root, tid):
+    for tid, path, items in _queued(root):
+        if runs.held(root, tid):
             continue
         if _status(root, tid) in ("done", "dropped"):
             # ORCH-2295: a closed ticket never starts by itself (ORCH-247), so it holds no place in line
@@ -3443,7 +3544,7 @@ def waiting_line(root: Path, closed: list[str] | None = None) -> list[tuple[str,
                     _own_rank(root, tid),
                     items[0]["at"],
                     items[0].get("seq", 0),
-                    os.stat(f.path).st_mtime_ns,
+                    os.stat(path).st_mtime_ns,
                     tid,
                 )
             )

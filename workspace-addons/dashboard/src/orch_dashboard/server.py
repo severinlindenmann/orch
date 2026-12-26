@@ -1920,11 +1920,12 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             )  # the question card: the ticket as it is now, not a cached copy
             if fresh:
                 forget_static()  # the add-on list too: a catalogue opened after a change made in the terminal
-            if "have" not in parse_qs(query):
+            if "have" not in parse_qs(query) or self.headers.get("X-Orch-Back") == "1":
                 # ORCH-3671: a page that opens (or reloads) asks without a revision; an open tab's poll sends the
                 # one it holds. An open counts as a person on the page like a click, so the idle budget (5% of the
                 # time for builds) is only for tabs nobody looks at: opens counted as idle waited for the slow
                 # builds and made every warm page two to three times slower in the perf check.
+                # ORCH-5935: so does coming back to an open tab (X-Orch-Back), which needs no reload then.
                 self.server.state_cache.active()
             t0 = time.perf_counter()
             state, age = self.server.state_cache.fresh() if fresh else self.server.state_cache.get()
@@ -1991,8 +1992,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         ):  # ORCH-4334: the Rules page (every recorded rule change, the areas and their "now" line)
             from .data import load_rule_changes
 
+            asked = parse_qs(query)
             d = load_rule_changes(
-                self.root, self.orch_bin, (parse_qs(query).get("before") or [""])[0] or None
+                self.root, self.orch_bin, (asked.get("before") or [""])[0] or None, kept="kept" in asked
             )
             if d is None:
                 return self._send(404, b"not found", "text/plain")
@@ -2188,17 +2190,18 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if path == "/api/allowed":  # ORCH-3274: the commands helpers may run without asking here, read only
             from orch import runonce
 
-            rows = []
+            # another person is told whose list it is, not "None yet" (ORCH-4924)
+            doc: dict = {"allowed": [], "owner_only": True}
             if self._owner_session():  # as running them (ORCH-4350: the owner's own sign-in too)
                 try:
-                    rows = runonce.listing(self.root)
+                    doc = {"allowed": runonce.listing(self.root)}
                 except Exception as e:  # noqa: BLE001  never "None yet" for a list that was not read (ORCH-4856)
                     print(
                         f"dashboard: the allowed list could not be read ({type(e).__name__})", file=sys.stderr
                     )
                     return self._send(503, b"The list could not be read.", "text/plain; charset=utf-8")
             return self._send(
-                200, json.dumps({"allowed": rows}).encode(), "application/json", {"Cache-Control": "no-store"}
+                200, json.dumps(doc).encode(), "application/json", {"Cache-Control": "no-store"}
             )
         m = re.fullmatch(r"/api/role/(t_[a-z0-9]{6,16})", path)
         if m:  # a repeating ticket's runs, results, findings and totals for the role page (ORCH-827)
@@ -3149,9 +3152,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return self._send(404, b"not found", "text/plain")
         mime = inbox_drop._mime(raw[:200000], name)
         inline = inline and mime in inbox_drop.INLINE
-        safe = re.sub(r"[^A-Za-z0-9._ -]", "_", name)[:120] or "file"
         hdr = {
-            "Content-Disposition": f'{"inline" if inline else "attachment"}; filename="{safe}"',
+            "Content-Disposition": ticketfiles.download_disposition(name, inline=inline),
             "X-Content-Type-Options": "nosniff",
             "Content-Security-Policy": "sandbox; default-src 'none'",
             "Cache-Control": "private, no-store",
@@ -3206,9 +3208,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             "image/webp": raw[:4] == b"RIFF" and raw[8:12] == b"WEBP",
         }
         inline = bool(mime) and magic.get(mime, False) and not download
-        safe = re.sub(r"[^A-Za-z0-9._ -]", "_", name)[:120] or "file"
         hdr = {
-            "Content-Disposition": f'{"inline" if inline else "attachment"}; filename="{safe}"',
+            "Content-Disposition": ticketfiles.download_disposition(name, inline=inline),
             "X-Content-Type-Options": "nosniff",
             "Content-Security-Policy": "sandbox; default-src 'none'",
             "Cache-Control": "private, no-store",

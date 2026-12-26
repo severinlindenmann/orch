@@ -17,7 +17,11 @@ OTHER = {"notes": {"name": "notes", "page": {"path": "/"}}, "plain": {"name": "p
 
 @pytest.fixture
 def no_tmux(monkeypatch):
-    monkeypatch.setattr(runs_live.shutil, "which", lambda n, *a, **k: None)
+    # only tmux is gone: a start also looks for the helper's own program (ORCH-5111)
+    real = runs_live.shutil.which
+    monkeypatch.setattr(
+        runs_live.shutil, "which", lambda n, *a, **k: None if n == "tmux" else real(n, *a, **k)
+    )
     monkeypatch.setattr(runs_live, "TMUX_DIRS", ())
     assert runs_live.tmux_bin() is None
 

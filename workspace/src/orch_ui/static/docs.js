@@ -227,7 +227,7 @@
       if (!s) subs.push(s = { name: name, pages: [] });
       s.pages.push(p);
     });
-    const offNote = of('addon').filter(p => OFF[p.id]).map(p => esc(p.title) + ' is off. Turn it on in Settings to use it.').join(' ');
+    const offNote = of('addon').some(p => OFF[p.id]) ? 'A part marked Off is not turned on here. Turn it on in <a href="' + SETTINGS + '">Settings</a> to use it.' : '';
     const go = groupOf('orch'), gb = groupOf('builtin'), ga = groupOf('addon');
     const HINT = '<span class="eyebrow">Related topics</span><span class="dm-note">Press Related on a part to see what it works with.</span>';
     root.innerHTML =

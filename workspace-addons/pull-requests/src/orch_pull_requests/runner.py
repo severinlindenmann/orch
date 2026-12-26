@@ -114,7 +114,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import blame, broken, localcheck, required_checks, settings, store
+from . import blame, broken, localcheck, required_checks, settings, signin, store
 from . import precheck as prechecks
 from .github import MARK
 from .store import FINISHED, MERGED, OUT, RUNNING, WAITING, Refused
@@ -473,12 +473,15 @@ class Runner:
         """Which login gh uses; False (and the runner does not run) when unknown or not the set one."""
         self.me = self.gh.login()
         want = settings.login(self.root)
+        if want and not settings.same_login(self.me, want) and signin.lend(want):
+            self.me = self.gh.login()
         if self.me is None:
             self.log("GitHub did not say which login gh uses; the merge queue does not run now.")
             return False
         if want and not settings.same_login(self.me, want):
             self.log(
-                f"gh uses the login {self.me}, but this merge queue merges only as {want}; it does not run."
+                f"gh uses the login {self.me}, but this merge queue merges only as {want} and gh has no "
+                f"sign-in for {want} that works here; it does not run."
             )
             self.me = None
             return False
@@ -617,6 +620,8 @@ class Runner:
         # a lone one's turn has come (ORCH-5215): the oldest ready one takes this round, also past ordinary ones
         # ahead of it in line (those that came back to the front took every round); never past a fix
         turn = follow is None and self._since_lone >= LONE_EVERY - 1
+        # one kind per group (ORCH-1124): the first one taken says which, so neither kind can wait forever
+        paths = localcheck.github_paths(self.root) if settings.group_check(self.root) == "local" else None
         for r in rows:
             if r["repo"] != repo or (batch and batch[0].get("lone")):
                 continue
@@ -653,6 +658,9 @@ class Runner:
                 continue
             if lone and batch:  # it runs in a group of its own, in a later round
                 continue
+            r["github_only"] = self.github_only(r, v, paths)
+            if batch and r["github_only"] != bool(batch[0].get("github_only")):
+                continue  # it stays in line for a group of its own kind
             # cheap filters first (ORCH-3828): the read of its own checks only for one that can be taken now; one
             # that waits behind a running group (follow) is not taken this round whatever its checks say
             behind = follow is not None and (lone or v.get("isCrossRepository") or b != follow.base)
@@ -692,6 +700,42 @@ class Runner:
         if got and self.is_fix(got[0]):
             self._fix_alone = False
         return got
+
+    def github_only(self, r: dict, v: dict, paths) -> bool:
+        """Can only GitHub check this pull request (group_check = local)? It changes one of those paths, or the
+        local check of an earlier group sent this very head there (apart). Not known: no, the check decides."""
+        if settings.group_check(self.root) != "local" or r["repo"].lower() != localcheck.REPO:
+            return False
+        if r.get("github_head") and r["github_head"] == v.get("headRefOid"):
+            return True
+        files = v.get("files")
+        changed = changed_paths(files) if isinstance(files, list) else None
+        return bool(paths and changed and any(paths.match(p) for p in changed))
+
+    def apart(self, inside: list[dict], res: localcheck.Result) -> list[dict]:
+        """The local check sent the group to GitHub because of some files: the members that change none of them,
+        when there are both kinds. The others are marked and go back to the front of the line (no try used); their
+        next group goes straight to GitHub. [] = the whole group goes to GitHub, as before."""
+        want = set(res.github_files)
+        if not want or not localcheck.github_only(res.verdict, res.line) or any(e.get("red") for e in inside):
+            return []
+        there, here = [], []
+        for e in inside:
+            v = self.gh.pr(e["url"])
+            files = v.get("files") if v is not None and v.get("headRefOid") == e.get("head") else None
+            changed = changed_paths(files) if isinstance(files, list) and len(files) < 100 else None
+            if changed is None:  # not known what it changes: nobody is moved
+                return []
+            (there if want & set(changed) else here).append(e)
+        if not there or not here:
+            return []
+        why = "only GitHub can check it; it runs in a group of such pull requests"
+        for e in there:
+            store.set_state(self.root, e["url"], RUNNING, why, github_head=e["head"])
+        store.back_to_front(self.root, [e["url"] for e in there], why)
+        self.log("Only GitHub can check " + ", ".join(f"#{e['number']}" for e in there)
+                 + "; the others of the group are checked here.")  # fmt: skip
+        return here
 
     # -- its own checks (ORCH-1377) -------------------------------------------------------------------------
     def own_checks_ready(self, r: dict, v: dict, repo: str, base: str) -> bool:
@@ -1315,6 +1359,9 @@ class Runner:
             or e.get("proof")
             or e.get("red")
             or e.get("recheck")
+            or e.get(
+                "github_only"
+            )  # its own checks may lack what only GitHub's group run has (Windows parts)
             or not settings.merge_alone(self.root)
         ):
             # merge_alone off, or its group was red (ORCH-909) or ended before its verdict: its light checks never
@@ -1641,7 +1688,10 @@ class Runner:
         mode = self.group_check(inside)
         label = self.owner_label(repo, inside)  # "" or the owner-approved label a member carries (ORCH-1363)
         local = shadow = None
-        if mode == "local":  # the local check decides before the group pull request exists (localcheck.py)
+        if mode == "local" and all(e.get("github_only") for e in inside):  # known: no copy, no wait
+            localcheck.record(self.root, mode="local", sha=sha, local=localcheck.BROKEN, secs=0.0,
+                             line=localcheck.KNOWN, built_at=built)  # fmt: skip
+        elif mode == "local":  # the local check decides before the group pull request exists (localcheck.py)
             res = self.local_check(repo, sha, on, labels=label)
             if res.verdict == localcheck.RED:
                 return self._local_red(repo, base, sha, inside, res, built)
@@ -1660,6 +1710,11 @@ class Runner:
                     return []
                 local = res
             else:  # broken: this group is checked on GitHub as before
+                here = self.apart(inside, res)
+                if here:  # this branch is not used (tidy deletes it); a row of its own, no group is counted
+                    localcheck.record(self.root, mode="apart", sha=sha, local=localcheck.BROKEN, secs=res.secs,
+                                     line=res.line, built_at=built)  # fmt: skip
+                    return self.group(here, alone)
                 self.log(f"Local check of {sha[:12]}: {res.line}; this group is checked on GitHub.")
                 localcheck.record(self.root, mode="local", sha=sha, local=localcheck.BROKEN, secs=res.secs,
                                  line=res.line, built_at=built)  # fmt: skip
@@ -1808,6 +1863,7 @@ class Runner:
         self.log(f"Local check on {sha[:12]} ...")
         res = localcheck.run(git, sha, on or sha, settings.check_command(self.root), labels=labels, **how)
         self.log(f"Local check on {sha[:12]}: {res.line}")
+        localcheck.keep_pattern(self.root, res.pattern)
         # A GitHub-only handoff says all in its line; saving it pushed the outputs of red runs out of the newest
         # OUTPUT_KEEP within hours (groups 5168 and 5189 of 15 Dec were gone by the next morning, ORCH-1124).
         if res.verdict != localcheck.GREEN and res.out and not localcheck.github_only(res.verdict, res.line):
@@ -2718,6 +2774,10 @@ def admit(root: Path, gh, url: str) -> dict:
     branch, without changes requested, added by the login the queue merges with. Returns {base, login}."""
     v = gh.pr(url)
     if v is None:
+        from orch import prwait
+
+        if getattr(gh, "gh", None) and prwait.signed_out(gh.gh):
+            raise Refused(prwait.NOT_SIGNED_IN)
         raise Refused(f"GitHub did not show {url}; try again in a minute.")
     if v.get("state") == "MERGED":
         raise Refused(f"{url} is merged already.")

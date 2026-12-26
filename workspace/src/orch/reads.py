@@ -16,7 +16,7 @@ import re
 import sys
 from pathlib import Path
 
-from orch import history, review, ticketindex, tickets
+from orch import history, review, standing, ticketindex, tickets
 from orch.errors import Refused
 
 _EXT_NAME = re.compile(r"[a-z][a-z0-9_-]{0,63}")  # an add-on name as `ticket list --ext` is asked here
@@ -43,6 +43,8 @@ def ticket_rows(
         for t in ts:
             if quiet := tickets.quiet_since(t):
                 t["quiet_since"] = quiet
+            if stands := standing.facts(t):
+                t["stands"] = stands
         ts.sort(key=lambda t: tuple(tickets.STATUS_WORDS).index(t["status"]))
         return ts
     everything = ticketindex.rows(root)  # which tickets and their children: the index, not every file
@@ -59,6 +61,8 @@ def ticket_rows(
         t["children"] = dict(kids.get(t["id"]) or ticketindex.no_children())
         if quiet := tickets.quiet_since(t):
             t["quiet_since"] = quiet
+        if stands := standing.facts(t):
+            t["stands"] = stands
         ts.append(t)
     ts.sort(key=lambda t: tuple(tickets.STATUS_WORDS).index(t["status"]))
     return ts
@@ -68,6 +72,13 @@ def ticket_states(root: Path) -> list[dict]:
     """{"id", "key", "status"} of every listed ticket, finished ones too, from the index alone: a loop that
     has only the open tickets asks here how a ticket stands that another one waits on (ORCH-5741)."""
     return [{"id": r["id"], "key": r.get("key"), "status": r.get("status")} for r in ticketindex.rows(root)]
+
+
+def line_stands(root: Path) -> bool:
+    """tend.line_stands, for the loop that asks core to move the line (ORCH-5790)."""
+    from orch import tend
+
+    return tend.line_stands(root)
 
 
 def _picked(everything: list[dict], status: str | None, all_: bool) -> list[dict]:

@@ -174,6 +174,18 @@ def _run(argv: list[str], timeout: int = 30) -> subprocess.CompletedProcess:
     return got  # pragma: no cover
 
 
+NOT_SIGNED_IN = "GitHub isn't signed in on this computer. Sign in once: gh auth login. Then try again."
+
+
+def signed_out(gh: str) -> bool:
+    """Asked only after GitHub did not show a pull request: is it because gh is not signed in here? Then "try
+    again" or "fix it, push" would send the person the wrong way."""
+    got = _run([gh, "auth", "status", "--hostname", "github.com"])
+    said = f"{got.stdout or ''}\n{got.stderr or ''}".lower()
+    # only "not logged in": with GitHub unreachable gh calls a stored login invalid and names it too
+    return got.returncode != 0 and "not logged in" in said
+
+
 class Live:
     """Reads one pull request at GitHub through gh."""
 
@@ -799,6 +811,8 @@ def run_one(
     src = src or Live(url)
     v = src.view()
     if v is None:
+        if not queue and getattr(src, "gh", None) and signed_out(src.gh):
+            return Outcome(url, False, "", NOT_SIGNED_IN)
         return Outcome(url, False, "", f"GitHub did not show {url}; nothing was done.")
     if v.get("state") == "MERGED":
         return Outcome(url, True, "merged", f"{url} is merged already.")
