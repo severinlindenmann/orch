@@ -141,9 +141,9 @@ def _standstill(root, store, ticket, tickets, d=None):
 def _still(entry, sig):
     """(new "still" record or None, wake now). Waits STILL_AFTER on a new standstill, then wakes once; the same
     standstill wakes again after STILL_AGAIN, at most STILL_MAX times."""
-    if sig is None:
-        return None, False
     old = entry.get("still") if isinstance(entry.get("still"), dict) else {}
+    if sig is None:  # it moves or waits; the count of a standstill already woken for stays, or it never ends
+        return (old if old.get("woke") else None), False
     now = _now()
     if old.get("sig") != sig:
         return {"sig": sig, "since": now, "woke": 0}, False
@@ -203,7 +203,8 @@ def once(root):
                 # derived once per order and pass (ORCH-3793): each derive reads the whole journal under the lock
                 d = flow.derive(root, store, t, tickets)
                 why, ids, crew, stage, d = _reasons(root, store, t, tickets, entry, granted, decided, d)
-                still, wake = _still(entry, None if why else _standstill(root, store, t, tickets, d))
+                # real news starts a new count
+                still, wake = (None, False) if why else _still(entry, _standstill(root, store, t, tickets, d))
                 if wake:
                     why = ["the order stood still with nothing waiting"]
                 measured = _keep_budget(root, store, t, tickets, entry, d)

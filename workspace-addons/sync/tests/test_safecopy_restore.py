@@ -82,3 +82,118 @@ def test_only_a_real_ticket_code_reaches_the_printed_command(empty):
         rels.append(f"tickets/t_aaaaa{n}.json")
     (folder / "t_bbbbbb.json").write_text("[]", encoding="utf-8")
     assert safecopy._old_code(empty, [*rels, "tickets/t_bbbbbb.json"]) == "ABC"
+
+
+# ---------------------------------------------------------------- ORCH-5415: hidden tickets nobody used make way
+
+
+def _open(root, what):
+    """What opening it in the dashboard leaves behind: the hidden ticket; its id."""
+    from orch import tickets
+
+    by = "human:tester"
+    if what == "chat":
+        return tickets.ensure_general(root, by)
+    if what == "manager":
+        return tickets.ensure_manager(root, by)
+    return tickets.ensure_session(root, what, by)
+
+
+def _hidden(root):
+    from orch import tickets
+
+    return sorted(
+        str(tickets.hidden_kind(t))
+        for t in tickets.list_all(root, include_general=True)
+        if tickets.is_hidden(t)
+    )
+
+
+@pytest.fixture
+def lived_in(work):
+    """The old computer had a Chat, a Manager and a plain terminal of its own: the copy brings them."""
+    root, files, folder = work
+    for what in ("chat", "manager", "terminal"):
+        rel = f"tickets/{_open(root, what)}.json"
+        files[rel] = (root / ".orch" / rel).read_bytes()
+    return root, files, folder
+
+
+@pytest.mark.parametrize("starter", [False, True])
+@pytest.mark.parametrize(
+    "opened", [("terminal",), ("chat",), ("manager",), ("terminal", "chat", "manager", "empty")]
+)
+def test_hidden_tickets_nobody_used_make_way(lived_in, empty, opened, starter):
+    """A terminal to type the restore command in, a look at the Chat or the Manager: the workspace is still
+    empty, with and without the untouched starter task, and there is one Chat and one Manager after it."""
+    from orch import init, tickets
+
+    _, files, folder = lived_in
+    _, code = made(lived_in)
+    mine = [_open(empty, what) for what in opened]
+    if starter:
+        mine.append(init.starter(empty, "human:tester")["id"])
+    r = safecopy.restore(empty, folder, code)
+    assert (r["failed"], r["kept"], r["starter_removed"]) == ([], [], starter)
+    left = content(empty)
+    if "empty" in opened:  # the copy has no empty helper: this computer's own stays
+        helper = left.pop(f"tickets/{mine[opened.index('empty')]}.json")
+        assert json.loads(helper)["session"] == "empty"
+    assert left == files
+    assert _hidden(empty) == sorted(
+        ["general", "manager", "terminal", *(["empty"] if "empty" in opened else [])]
+    )
+    assert tickets.general_id(empty) == tickets.general_id(lived_in[0])
+
+
+def test_a_hidden_ticket_stays_when_the_copy_brings_none_of_its_kind(work, empty):
+    from orch import tickets
+
+    _, files, folder = work
+    _, code = made(work)
+    tid = _open(empty, "terminal")
+    safecopy.restore(empty, folder, code)
+    assert tickets.session_id(empty, "terminal") == tid and files.items() <= content(empty).items()
+
+
+@pytest.mark.parametrize("touch", ["words", "a chat line", "a file", "a question"])
+def test_a_chat_with_words_in_it_is_the_persons(lived_in, empty, touch):
+    from orch import tickets
+
+    _, _, folder = lived_in
+    _, code = made(lived_in)
+    _open(empty, "terminal")
+    gid = _open(empty, "chat")
+    if touch == "words":
+        (empty / ".orch/chat").mkdir()
+        (empty / ".orch/chat/2026-12-24.json").write_text(json.dumps({"messages": [{"text": "hello"}]}))
+    elif touch == "a chat line":
+        tickets.apply_op(
+            empty,
+            gid,
+            lambda t: tickets.add_history(t, "human:tester", "hello", chat=True),
+            by="human:tester",
+        )
+    elif touch == "a file":
+        tickets.artifacts_path(empty, gid).mkdir(parents=True)
+        (tickets.artifacts_path(empty, gid) / "mine.txt").write_text("mine")
+    else:
+        tickets.apply_op(
+            empty, gid, lambda t: t["questions"].append({"id": "q1", "text": "Which one?"}), by="human:tester"
+        )
+    before = content(empty)
+    with pytest.raises(repo.Refused, match="already has tickets"):
+        safecopy.restore(empty, folder, code)
+    assert content(empty) == before
+
+
+def test_the_chat_list_of_the_copy_replaces_one_without_words(lived_in, empty):
+    """Opening the Chat can leave its (empty) list file: the copy's list, with the chats' names, wins."""
+    root, _, folder = lived_in
+    (root / ".orch/chat/chats.json").write_text('{"chats": [{"id": "c_1", "title": "Pricing"}]}')
+    _, code = made(lived_in)
+    _open(empty, "chat")
+    (empty / ".orch/chat").mkdir()
+    (empty / ".orch/chat/chats.json").write_text('{"chats": []}')
+    r = safecopy.restore(empty, folder, code)
+    assert r["kept"] == [] and "Pricing" in (empty / ".orch/chat/chats.json").read_text()

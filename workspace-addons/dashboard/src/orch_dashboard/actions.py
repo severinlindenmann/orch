@@ -2431,6 +2431,15 @@ def _pin(kind, on):
     return build
 
 
+def app_not_started(name: str) -> str:
+    """Start or Restart ran, but the app did not come up (ORCH-5665): the sharing server answers status "failed"
+    when the app does not pass its health check. The page says so as an error, never '<app> started.'"""
+    return (
+        f"{name} did not start and is not running now. Check its variables, then start {name} again."
+        f" Its log shows when your helper deploys {name} again."
+    )
+
+
 def _app(verb):
     """Restart, stop or delete a published app by its name (the Publish page's app settings)."""
 
@@ -2944,9 +2953,23 @@ OPS = {
 def computer_user() -> str:
     """The computer's login name (what an action is recorded under when nobody picked a name in "You: ...")."""
     try:
-        return re.sub(r"[^A-Za-z0-9_.@ -]", "_", getpass.getuser())[:64]
+        user = getpass.getuser()
     except (OSError, KeyError, ImportError):
         return ""
+    from orch import personid
+
+    # the terminal's spelling (personid.login_actor): the login jürg is human:jürg from both (ORCH-5509)
+    return personid.login_actor(user).removeprefix("human:") if user else ""
+
+
+def computer_user_before() -> str:
+    """The login as the dashboard spelled it before ORCH-5509 (A-Z only: jürg was j_rg), "" when it is the same:
+    lines already stored under it are still the person's own."""
+    try:
+        old = re.sub(r"[^A-Za-z0-9_.@ -]", "_", getpass.getuser())[:64]
+    except (OSError, KeyError, ImportError):
+        return ""
+    return old if old != computer_user() else ""
 
 
 # The profile a browser picked after a token login (ORCH-1035): set by the server for one request (each request
@@ -3951,6 +3974,8 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
                 out.get("attached") if isinstance(out.get("attached"), dict) else {"saved": [], "failed": []}
             )
             out["attached"] = {k: [*note.get(k, []), *more[k]] for k in ("saved", "failed")}
+        if op == "app.restart" and isinstance(out, dict) and out.get("status") == "failed":
+            return 422, app_not_started(args["name"]), None
         return 200, "", out if isinstance(out, dict) else None
     if op == "review.answer":  # JSON the page reads: the code decides what it says (changed = look again)
         return 422, review_error(out, r.stderr, r.returncode), None

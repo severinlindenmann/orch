@@ -137,6 +137,7 @@ TEST_TIMEOUT_H = 4  # dispatched runs that have not finished after this: say it 
 TEST_BRANCH = "release-test/"
 KEEP_STAGED = 2  # newest prepared programs kept per server (rollback)
 PASSED = ("SUCCESS", "SKIPPED", "NEUTRAL")
+NOT_YET = ("PENDING", "EXPECTED")  # a commit status that has not reported: waited for, never a failed check
 DONE = {"done", "dropped", "wontdo", "archived"}
 STATE_MAX = 4 * 1024 * 1024  # a larger state is not read
 STATE_ROOM = 512 * 1024  # written at most (ORCH-6068: always less than what is read)
@@ -475,7 +476,7 @@ def checks_green(rollup, ignore=frozenset()) -> str:
     for _, c in last.values():
         if "state" in c and "status" not in c:
             word = c.get("state")
-            if word == "PENDING":
+            if word in NOT_YET:
                 state = "pending" if state == "green" else state
                 continue
         elif c.get("status") != "COMPLETED":
@@ -505,7 +506,7 @@ def _newest_failed(rollup, ignore=frozenset()) -> list[dict]:
     out = []
     for _, c in last.values():
         word = c.get("conclusion") if "status" in c else c.get("state")
-        if c.get("status") in (None, "COMPLETED") and word not in PASSED and word not in (None, "PENDING"):
+        if c.get("status") in (None, "COMPLETED") and word not in PASSED and word not in (None, *NOT_YET):
             out.append(c)
     return out
 
@@ -541,7 +542,7 @@ def not_reported(rollup, names) -> list[str]:
     for name in names:
         c = last.get(name, ("", None))[1]
         done = c is not None and (
-            c.get("state") not in (None, "PENDING", "EXPECTED")
+            c.get("state") not in (None, *NOT_YET)
             if "state" in c and "status" not in c
             else c.get("status") == "COMPLETED"
         )
@@ -552,11 +553,11 @@ def not_reported(rollup, names) -> list[str]:
 
 def failed_checks(rollup, ignore=frozenset()) -> list[str]:
     out = []
-    for c in rollup or []:
+    for c in _newest_failed(rollup, ignore):  # an older failed try of a check that passed since is no red
         if _ignored(c, ignore):
             continue
         word = c.get("conclusion") if "status" in c else c.get("state")
-        if (c.get("status") in (None, "COMPLETED")) and word not in PASSED and word not in (None, "PENDING"):
+        if (c.get("status") in (None, "COMPLETED")) and word not in PASSED and word not in (None, *NOT_YET):
             out.append(str(c.get("name") or c.get("context") or "?"))
     return sorted(set(out))
 
@@ -922,7 +923,48 @@ class World:
             return list(self.sim.get("open_prs") or [])
         args = ["pr", "list", "--repo", self.cfg.repo, "--state", "open", "--base", "develop"]
         # gh pages through the list up to --limit; 60 skipped every open pull request beyond the newest 60
-        return self._gh_json([*args, "--limit", str(self.OPEN_PR_LIMIT), "--json", self._PR_FIELDS]) or []
+        prs = self._gh_json([*args, "--limit", str(self.OPEN_PR_LIMIT), "--json", self._PR_FIELDS]) or []
+        for pr in prs:
+            if isinstance(pr, dict) and not pr.get("isDraft"):
+                self._old_names(pr)
+        return prs
+
+    def _old_names(self, pr: dict) -> None:
+        """Give each renamed file of an open pull request its old path (previousPath), which gh's list leaves
+        out: a file moved out of a security path still changes it (ORCH-5490). Asked only when a file was
+        renamed and the list is whole. A file GitHub did not answer for keeps no previousPath, and the
+        security check then counts it as matched."""
+        files = pr.get("files")
+        files = files if isinstance(files, list) else []
+        moved = [f for f in files if isinstance(f, dict) and f.get("changeType") in secreview.MOVED]
+        if not moved or len(files) >= secreview.TRUNCATED:  # a cut list counts as matched anyway
+            return
+        try:
+            n = int(pr.get("number") or 0)
+        except (TypeError, ValueError):
+            return
+        if n <= 0:
+            return
+        try:
+            got = self._run(
+                [self.gh, "api", "--paginate", f"repos/{self.cfg.repo}/pulls/{n}/files?per_page=100",
+                 "--jq", ".[] | select(.previous_filename != null) | [.filename, .previous_filename] | @json"]
+            )  # fmt: skip
+        except (Refused, subprocess.SubprocessError):  # no answer: the files keep no old path
+            return
+        if got.returncode != 0:
+            return
+        old = {}
+        for line in (got.stdout or "").splitlines():
+            try:
+                pair = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(pair, list) and len(pair) == 2 and all(isinstance(x, str) and x for x in pair):
+                old[pair[0]] = pair[1]
+        for f in moved:
+            if str(f.get("path") or "") in old:
+                f["previousPath"] = old[str(f.get("path") or "")]
 
     def security_verdicts(self) -> dict:
         if self.sim is not None:
@@ -1456,7 +1498,7 @@ class World:
 
     def changed(self, old: str, new: str, paths: list[str]) -> list[str]:
         if self.sim is not None:
-            return self.sim.get("changed", [])
+            return [f for f in self.sim.get("changed", []) if f.startswith(tuple(paths))]
         if not paths:
             return []
         r = self._git("diff", "--name-only", old, new, "--", *paths)
@@ -1493,14 +1535,16 @@ class World:
         return data if isinstance(data, dict) else {}
 
     def running(self, part: str, release_sha: str) -> dict | None:
-        """The deploy record of `part` when production already runs the same `part/` tree as the release."""
+        """The deploy record of `part` when production already runs the release's program: every file it is
+        built from is the same (`built_from`), not only its own folder (ORCH-5182)."""
         rec = self.deployed().get(part)
         if not isinstance(rec, dict) or not rec.get("sha"):
             return None
         if self.sim is not None:
             same = rec["sha"] in self.sim.get("same_tree", {}).get(part, [])
         else:
-            same = self._git("diff", "--quiet", rec["sha"], release_sha, "--", f"{part}/").returncode == 0
+            d = self._git("diff", "--quiet", rec["sha"], release_sha, "--", *built_from(part))
+            same = d.returncode == 0
         return rec if same else None
 
     def built_run(self, part: str, sha: str) -> dict | None:
@@ -1690,9 +1734,11 @@ class World:
         d0 = self.cfg.stage_dir
         if self.sim is not None or self.dry or not d0.is_dir():
             return
+        # a fix release is numbered 33.1: its folder counts too, newer than release 33's
+        name = re.compile(rf"{re.escape(part)}-r(\d+)(?:\.(\d+))?")
         mine = sorted(
-            (d for d in d0.iterdir() if d.is_dir() and re.fullmatch(rf"{re.escape(part)}-r(\d+)", d.name)),
-            key=lambda d: int(d.name.rsplit("-r", 1)[1]),
+            (d for d in d0.iterdir() if d.is_dir() and name.fullmatch(d.name)),
+            key=lambda d: tuple(int(x or 0) for x in name.fullmatch(d.name).groups()),
             reverse=True,
         )
         for d in mine[KEEP_STAGED:]:
@@ -2319,7 +2365,12 @@ BUILD_STEPS = (".github/workflows/ci.yml", ".github/actions/")
 def built_from(part: str) -> list[str]:
     """Every path that decides what the program of `part` is: two commits equal in all of them give the
     same program."""
-    return [f"{part}/", f".github/workflows/{part}.yml", *BUILT_FROM.get(part, ()), *BUILD_STEPS]
+    return [*holds(part), f".github/workflows/{part}.yml", *BUILD_STEPS]
+
+
+def holds(part: str) -> list[str]:
+    """The paths whose files are in the program of `part`: its own folder and what it takes from others."""
+    return [f"{part}/", *BUILT_FROM.get(part, ())]
 
 
 def release_build_run(run: dict, sha: str) -> bool:
@@ -3506,6 +3557,7 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
     if sec_holds:
         return out + ["waits for every security OK: " + ", ".join(sec_holds)]
     nums = {int(m[1]) for u in un if (m := re.search(r"#(\d+)", u["subject"]))}
+    nums |= set(queue_member_numbers(un))  # a queue group's merge names the group; the label is on a member
     urgent = sorted(nums & w.urgent())
     last = w.last_release_at()  # only a merged release moves the pace; a blocked or red try does not
     gap_h = (now() - last).total_seconds() / 3600 if last else 999
@@ -3761,8 +3813,8 @@ def installed(w: World, st: dict, role: str, rel: dict, h: dict) -> list[str]:
     )
     servers = w.cfg.servers
     base = rel.get("main_before") or h["main"]
-    deploy = w.changed(base, rel["sha"], [f"{x}/" for x in servers])
-    changed = sorted({x.split("/")[0] for x in deploy} & set(servers))
+    # ORCH-5182: also a file the program holds from outside its folder; not a change of the build alone
+    changed = sorted(x for x in set(servers) if w.changed(base, rel["sha"], holds(x)))
     running = {x: w.running(x, rel["sha"]) for x in changed}
     parts = [x for x in changed if not running[x]]
     prep = {x: prepare(w, x, n, rel["sha"], base) for x in parts}

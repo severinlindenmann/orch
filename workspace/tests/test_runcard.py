@@ -104,6 +104,65 @@ def test_refused_when_the_card_is_made(tk, run, command, words):
     assert code == 2 and words in (out + err), out + err
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "sudo orch setup",
+        "sudo -u root /usr/local/bin/orch setup",
+        "caffeinate orch setup",
+        "caffeinate -i ORCH setup",
+        "arch -arm64 orch setup",
+        "script -q /dev/null orch setup",
+        "find . -maxdepth 0 -exec orch setup {} +",
+        "find . -maxdepth 0 -execdir sh -c 'orch setup' {} +",
+        "sh -c 'orch review ok ORCH-1'",
+        "bash -lc 'sudo orch setup'",
+        "env sh -c 'orch setup'",
+        "env -S 'orch setup'",
+        "python3 -m orch setup",
+        "python3 -morch.cli setup",
+        "python3 -I /x/bin/orch setup",
+        "uv run python -m orch setup",
+        "env /x/orch.exe setup",
+        "sudo env -S 'orch setup'",
+        "watch 'orch status'",
+        "poetry run orch setup",
+    ],
+)
+def test_a_wrapped_orch_command_gets_no_card(tk, run, command):
+    _root, tid = tk
+    code, out, err = _ask(run, tid, command, "--changes", "Something")
+    assert code == 2 and "Run orch by its name: orch ..." in out + err, out + err
+
+
+def test_the_job_check_refuses_a_wrapped_orch_command(tk):
+    root, _tid = tk
+    from orch import runonce
+
+    with pytest.raises(Refused, match="An orch command does not run with Run once"):
+        runonce.verify(Path(root), {"argv": ["sh", "-c", "orch setup"], "kind": "once"})
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "make test",
+        "sh tools/check.sh",
+        "sh -c 'ls orch'",
+        "python3 -m pytest workspace/src/orch",
+        "python3 tools/report.py orch",
+        "find . -name orch",
+        "git -C orch status",
+        "sudo make install",
+        "uv run pytest -k 'orch and card'",
+        "sudo grep 'orch setup' notes.txt",
+    ],
+)
+def test_a_script_or_normal_command_keeps_its_card(tk, run, command):
+    _root, tid = tk
+    assert _card(run, tid, command)["card"]["run"]["class"] == "copy"
+
+
 @POSIX
 def test_an_allowed_program_gets_orchs_own_words(tk, run):
     _root, tid = tk
@@ -188,7 +247,7 @@ def test_the_person_runs_it_and_the_card_answers_itself(tk, run, person_grant):
     assert json.loads(log[-1])["ok"] is True and json.loads(log[-1])["by"] == ME
 
 
-def test_the_owner_turns_the_dispatcher_on_from_a_card(tk, run, person_grant):
+def test_the_owner_turns_the_dispatcher_on_from_a_card(subprocess_home, tk, run, person_grant):
     """ORCH-2964: the owner answered "Turn it on" for the dispatcher on the dashboard, the helper was refused
     (only the owner turns it on) and Ready tickets got no helper. A run card is the one click that does it."""
     from orch import config

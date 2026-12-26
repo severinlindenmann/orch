@@ -24,7 +24,7 @@ def test_the_workspace_is_found_from_a_subfolder_with_spaces_and_umlauts(tmp_pat
     (root / ".orch").mkdir()
     assert cli.find_workspace(deep) == root.resolve()
     seen = []
-    monkeypatch.setattr(cli.service, "running", lambda r: seen.append(r))
+    monkeypatch.setattr(cli.service, "running", lambda r, **kw: seen.append(r))
     assert cli.main(["--dir", str(deep), "status", "--json"]) == 1
     assert seen == [root.resolve()] and json.loads(capsys.readouterr().out) == {"running": False}
 
@@ -88,7 +88,7 @@ def test_open_opens_the_browser_and_start_prints_the_address(ws, monkeypatch, ca
 
 
 def test_stop_and_status_when_running(ws, monkeypatch, capsys):
-    monkeypatch.setattr(cli.service, "running", lambda root: {"pid": 42, "port": 8431})
+    monkeypatch.setattr(cli.service, "running", lambda root, **kw: {"pid": 42, "port": 8431})
     monkeypatch.setattr(cli.service, "stop", lambda root: "stopped")
     assert cli.main(["--dir", str(ws), "status", "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == {"running": True, "pid": 42, "url": "http://127.0.0.1:8431"}

@@ -1708,6 +1708,7 @@ def create(
         human_review = not config.auto_reviewer_on(root)
     if not human_review:  # ORCH-424: stored only when off; no field = on (also every older ticket)
         ticket["human_review"] = False
+        history.created("review_off", ticket)  # ORCH-5835: said on this computer
         add_history(ticket, by, HUMAN_REVIEW_OFF, at=t)
     for k, v in fields.items():  # owner, due, note, done_when: part of the one "Created" line
         _set_field(ticket, k, v)
@@ -2380,7 +2381,7 @@ def accept_for_owner(
             ticket, person=False
         )  # ORCH-582: a draft is the owner's, never the Reviewer's
         if auto is not None:
-            ownerpick.refuse_auto(ticket)  # Human review needed on: never the Auto Reviewer's
+            ownerpick.refuse_auto(ticket, root)  # Human review needed on: never the Auto Reviewer's
         _check_can_finish(ticket, root)
         if _open_questions(ticket):
             raise Refused("A question on this ticket still waits for an answer.")
@@ -2433,7 +2434,7 @@ def answer_for_owner(root: Path, tid: str, qid: str, digest: str, why: str, away
             raise Refused(f"{qid} changed after the Reviewer looked at it. Read it again, then answer.")
         ownerpick.refuse_card(q, person=False)  # ORCH-582: said first, in its own words
         if away:
-            autoreview._away_recheck(ticket, q)  # noqa: SLF001 - the same rules on the fresh ticket
+            autoreview._away_recheck(ticket, q, root)  # noqa: SLF001 - the same rules on the fresh ticket
         elif q.get("card") is not None or q.get("action") is not None or q.get("kind") not in (None, "plain"):
             raise Refused(f"{qid} waits for the owner.")
         if q.get(autoreview.OWNER_ONLY):
@@ -3334,14 +3335,15 @@ def set_human_review(root: Path, tid: str, on: bool, by: str, if_revision: int |
     """ORCH-424: turn the Human review needed switch on or off. Who may turn it off is checked by the caller
     (only a person: `orch ticket edit --human-review no`, the dashboard, a paired phone)."""
     me = load(root, tid)
-    if human_review(me) == on:
-        return me  # nothing changes: no write, no history line
+    if human_review(me) == on and history.review_off_here(root, me) != on:
+        return me  # nothing changes, also not whether it was said here: no write, no history line
 
     def op(ticket):
         if on:
             ticket.pop("human_review", None)
         else:
             ticket["human_review"] = False
+            history.created("review_off", ticket)  # ORCH-5835: turned off on this computer
         add_history(ticket, by, HUMAN_REVIEW_ON if on else HUMAN_REVIEW_OFF)
 
     return apply_op(root, tid, op, if_revision=if_revision, by=by)[0]
@@ -4874,7 +4876,6 @@ WONT_DO_AGENT = (
     ' (several steps: one question, "Mark steps c2 and c3 as won\'t do?" with --check c2 --check c3)'
 )
 
-_WONT_DO_Q_RE = re.compile(r"\bwon'?t do\b|\bskip\b", re.IGNORECASE)
 _TEST_WORD_RE = re.compile(
     r"\b(test|tests|tested|testing|pytest|try[- ]?out|trial|experiment)\b", re.IGNORECASE
 )
@@ -4920,7 +4921,7 @@ def _guard_question(
             )
     if (
         check is not None
-        and _WONT_DO_Q_RE.search(text)
+        and _asks_to_leave_out(text, check)
         and options
         and all(o.strip().lower() in {"yes", "no", "y", "n"} for o in options)
     ):
@@ -4930,7 +4931,7 @@ def _guard_question(
         )
     if (
         check is not None
-        and _WONT_WORDS_RE.search(text)
+        and _asks_to_leave_out(text, check)
         and any(isinstance(o, str) and _YES.fullmatch(o.strip()) for o in options or [])
         and not _wont_do_canon(check).fullmatch(text.strip())
     ):
@@ -5048,11 +5049,21 @@ def _follow_changed_answer(ticket: dict, old: dict, new: dict, by: str) -> None:
 _YES = re.compile(r"yes(?:\s*:.*)?", re.IGNORECASE | re.DOTALL)  # "yes", or "Yes: <why>" (#2309)
 
 
-# a question that asks to leave a step out, in any of the usual words (the guard in _guard_question)
 _WONT_WORDS_RE = re.compile(
-    r"\b(?:won['\u2019]?t[ _-](?:be )?do(?:ne)?|will not (?:be )?do(?:ne)?|skip(?:ped|ping)?)\b",
-    re.IGNORECASE,
+    r"\b(?:won['\u2019]?t[ _-](?:be )?do(?:ne)?|will not (?:be )?do(?:ne)?)\b", re.IGNORECASE
 )
+_SKIP_RE = re.compile(r"\bskip(?:ped|ping)?\b", re.IGNORECASE)
+
+
+def _asks_to_leave_out(text: str, cids: list[str]) -> bool:
+    """A question that asks to leave its step out (the guards in _guard_question): "won't do" in any of the
+    usual words, or "skip" together with the step itself ("c3", "step 3", "this step", "this item"). "Should
+    the wizard skip the intro page?" is about the product, not the step (ORCH-5467)."""
+    if _WONT_WORDS_RE.search(text):
+        return True
+    numbers = "|".join(re.escape(c.removeprefix("c")) for c in cids)
+    step = rf"\b(?:(?:this|these) (?:step|item|task)s?|c\d+|(?:step|item|task)s? (?:{numbers}))\b"
+    return bool(_SKIP_RE.search(text) and re.search(step, text, re.IGNORECASE))
 
 
 def checks_of(q: dict) -> list[str]:
@@ -5082,7 +5093,7 @@ def _wont_do_yes(q: dict, ans: str) -> bool:
     wording counts, so a helper cannot word another question so that its yes also drops a step. A yes option
     is "yes" or "Yes: <why>"; the answer is that option (or a plain yes)."""
     cids, text = checks_of(q), q.get("text")
-    if not cids or not isinstance(text, str):
+    if not cids or not isinstance(text, str) or q.get("card") is not None:  # ORCH-5881: never a card
         return False
     canon = _wont_do_canon(cids)
     yeses = [
@@ -5866,7 +5877,8 @@ def ask(
     holds. It is asked anew each time (an open one of the same helper makes room) and marked, so its answer
     never stands for a later question.
     instead_of (ORCH-4722, only mergecards.renew): (question id, its digest, why): that open question is taken
-    back in the same write, so the person always has exactly one of the two; refused when it changed.
+    back in the same write, so the person always has exactly one of the two; refused when it changed, or
+    when it was not asked on this computer (history.asked_here): the new one would count as asked here.
     check: the step the question belongs to; several only for the one won't-do question about all of them.
     start_when (ORCH-4060): only from startwhen.ask (the watcher's own question); a caller's --action
     can never carry it, so a person's Drop it too never drops a ticket under other words.
@@ -6003,6 +6015,8 @@ def ask(
             qid, digest, why = instead_of
             old = next((x for x in ticket["questions"] if x["id"] == qid), None)
             if old is None or old["answer"] is not None or question_digest(old) != digest:
+                raise Refused(QUESTION_CHANGED.format(qid=qid))
+            if not history.asked_here(root, ticket, old):
                 raise Refused(QUESTION_CHANGED.format(qid=qid))
             _settle_taken_back(ticket, old, why, by, None)
         for old in ticket["questions"]:  # the same open question is not asked twice

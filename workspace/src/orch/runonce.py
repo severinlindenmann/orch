@@ -524,9 +524,10 @@ def verify(root: Path, rec: dict) -> None:
     otherwise."""
     from orch import runcard, tickets
 
-    if runcard.is_orch(rec.get("argv")):
+    argv = rec.get("argv")
+    if isinstance(argv, list) and runcard.runs_orch([str(a) for a in argv]):  # also behind sudo, sh -c
         raise Refused(ORCH_REFUSAL)
-    p = plan(root, rec.get("argv") or [])
+    p = plan(root, argv or [])
     same = ("argv", "exe", "script", "files", "loose")
     if any((p.get(k) or None) != (rec.get(k) or None) for k in same):
         raise Refused("what was approved changed before it ran. Nothing ran.")

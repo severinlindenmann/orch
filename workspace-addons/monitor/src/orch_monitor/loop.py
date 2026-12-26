@@ -97,6 +97,18 @@ def measure_folders(root: Path, mem: Memory, now: float, force: bool = False) ->
     return mem.folders
 
 
+def services_now(cfg: dict, smp: sample.Sample) -> dict:
+    """{name: answers} of the services in the config; one that is unknown this look (None) is left out, not down."""
+    ups = {s["name"]: targets.service_up(s, smp.procs if smp.procs_ok else None) for s in cfg["services"]}
+    return {name: up for name, up in ups.items() if up is not None}
+
+
+def recall_looks(root: Path, mem: Memory, now: float) -> None:
+    """A loop that starts again goes on with the other computers' last looks: without them its first look took their
+    alerts away as ended, and the same news came back minutes later as new."""
+    mem.board.looks = remote.recent(root, now)
+
+
 def tick(
     root: Path,
     mem: Memory | None = None,
@@ -128,9 +140,7 @@ def _tick(root: Path, mem: Memory | None, now: float | None, smp: sample.Sample 
     mem.spike_at = spikes.maybe_record(root, smp, st["owned"], now, mem.spike_at)
 
     folders = measure_folders(root, mem, now)
-    seen_programs = smp.procs if smp.procs_ok else None
-    ups = {s["name"]: targets.service_up(s, seen_programs) for s in cfg["services"]}
-    services = {name: up for name, up in ups.items() if up is not None}  # None: unknown this look, not down
+    services = services_now(cfg, smp)
     od = sample.orch_disk(root, smp.disks)
     computers, comp_bad = remote.load(root)
     if mem.board.refresh(computers, now, wait=wait_remote):
@@ -157,6 +167,7 @@ def _tick(root: Path, mem: Memory | None, now: float | None, smp: sample.Sample 
         if _ended(root, rule, now):
             if store.remove_rule(root, rule["id"]):
                 store.audit(root, {"rule": rule["id"], "do": "ended", "why": rule.get("ends")})
+                trycard.withdraw(root, st["rules"].get(rule["id"]))
             continue
         if rule["state"] == "off":
             continue
@@ -171,10 +182,14 @@ def _tick(root: Path, mem: Memory | None, now: float | None, smp: sample.Sample 
             episodes[key] = ep
     # targets that went away (a program group whose programs ended): their episode and alert end too. Not when
     # the program list could not be read: its targets are unknown this look, not gone
+    states = {r["id"]: r["state"] for r in all_rules}
     for key in [k for k in episodes if k not in seen_keys and smp.procs_ok]:
         ep = episodes.pop(key)
         if ep.get("firing"):
-            act.drop_proposal(st, st.get("alerts", {}).pop(key, None), root, "its programs ended")
+            why = {None: "the rule was removed", "off": "the rule was turned off"}.get(
+                states.get(key.split("|", 1)[0]), "its programs ended"
+            )
+            act.drop_proposal(st, st.get("alerts", {}).pop(key, None), root, why)
             st.get("holds", {}).pop(key, None)
     if len(episodes) > EPISODES_MAX:
         for k in sorted(episodes, key=lambda k: episodes[k].get("since") or 0)[:-EPISODES_MAX]:
@@ -277,6 +292,8 @@ def run_forever(root: Path, stop=None) -> None:
     of its own: the process is started only by `orch monitor start` / `orch start`, ORCH-2372). Raises Updated
     when the add-on's code changed under it (the caller starts the new code)."""
     mem = Memory()
+    with contextlib.suppress(Exception):  # a damaged remote.json: the first looks come in a minute
+        recall_looks(root, mem, time.time())
     try:
         _forever(root, mem, stop)
     finally:

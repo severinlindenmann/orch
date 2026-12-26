@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from orch import ghmerge, tickets
+from orch import ghmerge, history, tickets
 from orch.errors import Refused
 
 NEW_COMMIT = "The pull request has a new commit; a new card replaces this one."
@@ -38,11 +38,16 @@ def open_cards(tickets_: list[dict]) -> list[tuple[str, dict, str]]:
 def renew(root: Path, tid: str, q: dict, url: str, seen: dict) -> bool:
     """Replace the card when GitHub (`seen`, ghmerge.checks) shows a newer commit with green checks. The new
     card takes the old one's place in one write, so there is always exactly one. What the helper said about
-    the old commit (its reason, suggestion and facts) is not repeated for the new one."""
+    the old commit (its reason, suggestion and facts) is not repeated for the new one.
+    With sync on, only a card asked on this computer is renewed (history.asked_here): the new card counts
+    as asked here, so renewing one that arrived through sync would vouch for it. tickets.ask checks it again
+    under the ticket lock."""
     from orch import cli_review, review
 
     head = seen.get("head")
     if seen.get("state") != "OPEN" or seen.get("green") is not True or head == q["action"].get("head"):
+        return False
+    if not history.asked_here(root, {"id": tid}, q):  # before GitHub is read or a card is prepared
         return False
     try:
         info = ghmerge.summary(url, head)
@@ -54,6 +59,9 @@ def renew(root: Path, tid: str, q: dict, url: str, seen: dict) -> bool:
         card, shown = review.prepare_card(root, tid, new)
         links = [x for x in q.get("links") or [] if x.get("label") != cli_review.WORKFLOW_LINK]
         kept = {k: q[k] for k in ("group", "if_wait") if q.get(k)}
+        if cids := tickets.checks_of(q):
+            steps = {str(c.get("id")) for c in tickets.load(root, tid).get("checklist") or []}
+            kept["check"] = [c for c in cids if c in steps or f"c{c}" in steps]  # a removed step is let go
         if str(q.get("due") or "") > tickets.now():  # a passed one is refused
             kept["due"] = q["due"]
         tickets.ask(
