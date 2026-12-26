@@ -27,6 +27,27 @@ final class TicketFindUITests: XCTestCase {
         snap(app, "02-opened")
     }
 
+    /// The round button starts a ticket from the Tickets tab: the new chat opens there, and Back returns to the list.
+    func testANewTicketStartsFromTheTicketsTab() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-startTab", "tickets"]
+        app.launch()
+        let new = app.buttons["tickets-new"]
+        XCTAssertTrue(new.waitForExistence(timeout: 20)); XCTAssertEqual(new.label, "New ticket")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tickets-recent-'")).firstMatch.waitForExistence(timeout: 15))
+        snap(app, "06-tickets-by-day")
+        new.tap()
+        let type = app.buttons["nt-type"]
+        XCTAssertTrue(type.waitForExistence(timeout: 10)); type.tap()
+        let field = app.descendants(matching: .any)["composer-field"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 10)); field.tap(); field.typeText("Compare three quotes for the flyer")
+        app.buttons["composer-send"].tap()
+        let back = app.buttons["chat-back"]
+        XCTAssertTrue(back.waitForExistence(timeout: 15), "the new chat opens in this tab"); snap(app, "07-tickets-new-chat")
+        XCTAssertTrue(back.isHittable); back.tap()
+        XCTAssertTrue(new.waitForExistence(timeout: 10), "Back returns to Tickets")
+    }
+
     /// The Tickets tab: recent tickets before typing, a found old ticket opens in the tab's own stack, and pinning it
     /// puts it on top.
     func testTheTicketsTabFindsOpensAndPins() {

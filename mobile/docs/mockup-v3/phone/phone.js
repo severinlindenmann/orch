@@ -400,18 +400,22 @@ function scrSearch(q) {
 
 /* ORCH-5923: the Tickets tab. Pinned, then recent tickets of all workspaces; `?q=` searches them and the computers. */
 const PINNED = new Set(['fern-18']);
-const tkRow = (c, q) => `<a class="w-row w-hit" href="#/chat/${c.id}"><span class="w-rc"><span class="w-r1"><b>${q ? hl(c.title, q) : esc(c.title)}</b></span><span class="w-r2"><span class="w-pv one">${c.key} · ${esc(ws(c.ws).name)} · ${STATUS[c.status]}</span></span></span></a>`;
+// the states of the app (TopicStatus): one colour set for every screen
+const TSTATE = { ask: 'Needs your OK', work: 'Working', done: 'Done', fresh: 'Not started', held: 'Paused', refused: 'Stopped' };
+const tkRow = (c, q) => `<a class="w-row w-hit" href="#/chat/${c.id}"><span class="w-rc"><span class="w-r1"><b>${q ? hl(c.title, q) : esc(c.title)}</b><time>${esc(c.time || '')}</time></span><span class="w-r2"><span class="w-pv one">${c.key} · ${esc(ws(c.ws).name)}</span></span><span class="w-tst w-tst-${c.status}">${TSTATE[c.status]}</span></span></a>`;
 const tkList = (title, list, q) => list.length ? `<h3 class="w-sec">${title}</h3><div class="w-list">${list.map(c => tkRow(c, q)).join('')}</div>` : '';
+// by the day of the last change; the sample times are "10:42", "Yesterday" or a date
+const tkDays = (list) => { const day = c => /^\d\d:\d\d$/.test(c.time || '') ? 'Today' : c.time || 'Earlier'; const heads = [...new Set(list.map(day))].sort((a, b) => ['Today', 'Yesterday'].includes(b) - ['Today', 'Yesterday'].includes(a) || (b === 'Today') - (a === 'Today')); return heads.map(h => tkList(h, list.filter(c => day(c) === h).sort((a, b) => (b.time || '').localeCompare(a.time || '')))).join(''); };
 function scrTickets(q) {
   q = q.trim();
   const all = WS.flatMap(w => chatsOf(w.id)).filter(c => c.key && STATUS[c.status]);
   let body;
-  if (q.length < 2) body = tkList('Pinned', all.filter(c => PINNED.has(c.id))) + tkList('Recent', all.filter(c => !PINNED.has(c.id)).slice(0, 20));
+  if (q.length < 2) body = tkList('Pinned', all.filter(c => PINNED.has(c.id))) + tkDays(all.filter(c => !PINNED.has(c.id)).slice(0, 20));
   else {
     const here = all.filter(c => (c.key + ' ' + c.title).toLowerCase().includes(q.toLowerCase())), old = older(q);
     body = tkList('On this phone', here, q) + (here.length || old.n ? '' : '<p class="w-foot">No match on this phone or the computers that answered.</p>') + old.html;
   }
-  return `<div class="w-scr"><header class="w-nb"><h1 class="w-lt">Tickets</h1></header><div class="w-body"><label class="w-search" style="margin:4px 16px">${ic('search')}<input type="search" id="tq" placeholder="Search tickets" aria-label="Search tickets" autocomplete="off" value="${esc(q)}"></label>${body}</div>${tabs('tickets')}</div>`;
+  return `<div class="w-scr"><header class="w-nb"><h1 class="w-lt">Tickets</h1></header><div class="w-body"><label class="w-search" style="margin:4px 16px">${ic('search')}<input type="search" id="tq" placeholder="Search tickets" aria-label="Search tickets" autocomplete="off" value="${esc(q)}"></label>${body}</div>${q ? '' : `<a class="w-newtk" href="#/new" aria-label="New ticket">${ic('compose')}</a>`}${tabs('tickets')}</div>`;
 }
 
 /* ---------- conversation ---------- */
@@ -1120,7 +1124,7 @@ function renderDesk(keep) {
 /* ---------- screen index (outside the phone) ---------- */
 const INDEX = [
   ['1 · Workspaces', [['Workspaces list', '#/'], ['Offline workspace', '#/ws/huber'], ['Swiped left: Read all, Hide', '#/?swipe=fern&hidden='], ['Long press: the same two', '#/?hold=fern&hidden='], ['Hidden on this phone: the line at the end', '#/?hidden=huber,pers'], ['The line opened', '#/?hidden=huber,pers&open=1'], ['All hidden: the way back is open', '#/?hidden=all']]],
-  ['2 · Search', [['Tickets tab: pinned and recent', '#/tickets'], ['Tickets tab, searching', '#/tickets?q=release'], ['Search, hits highlighted; older tickets from the computers', '#/search?q=release'], ['Search, still asking the computers', '#/search?q=release&ask=1'], ['Search, nothing found', '#/search?q=zebra'], ['Search, before typing', '#/search']]],
+  ['2 · Search', [['Tickets tab: pinned, then by day, with New ticket', '#/tickets'], ['Tickets tab, searching', '#/tickets?q=release'], ['Search, hits highlighted; older tickets from the computers', '#/search?q=release'], ['Search, still asking the computers', '#/search?q=release&ask=1'], ['Search, nothing found', '#/search?q=zebra'], ['Search, before typing', '#/search']]],
   ['3 · Chats of a workspace', [['Fernscout chats', '#/ws/fern'], ['ORCH Development chats', '#/ws/orch']]],
   ['3b · Spaces', [['On top of their workspace', '#/ws/fern'], ['Chat', '#/space/winter'], ['Needs you', '#/space/winter/needs'], ['Answer in your own words', '#/space/winter?reply=s1'], ['Nothing said yet', '#/space/camp'], ['Nothing needs you here', '#/space/camp/needs'], ['Computer not reachable', '#/space/wengen']]],
   ['4 · Conversation', [['Messages and ticks', '#/chat/fern-20?at=top'], ['Steps progress', '#/chat/fern-20?at=voice'], ['Helper is working', '#/chat/fern-20'], ['Keyboard open in a chat', '#/chat/fern-20?kb=1']]],

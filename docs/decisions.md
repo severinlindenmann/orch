@@ -667,3 +667,5 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   there.** It stands first in its workspace and is never archived or deleted; "Archive old chats automatically" moves only
   its messages older than the setting to Older messages, never an open question, an unsent text or something unread.
   "Always on" means a text starts the helper at once, not that a helper runs while nobody writes.
+- 2026-12-26 (ORCH-6217, owner): **Tickets on the phone stands by day, and a round New ticket button is at the thumb.**
+  The new chat opens in the Tickets tab, where it was started.

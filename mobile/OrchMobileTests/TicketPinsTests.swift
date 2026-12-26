@@ -36,16 +36,22 @@ final class TicketPinsTests: XCTestCase {
     }
 
     func testTheLineUnderATitle() {
-        XCTAssertEqual(TicketTabRules.line(key: "PIL-31", workspace: "Pilatus", state: "Working on it"), "PIL-31 · Pilatus · Working on it")
-        XCTAssertEqual(TicketTabRules.line(key: nil, workspace: "Pilatus", state: ""), "Pilatus")
+        XCTAssertEqual(TicketTabRules.line(key: "PIL-31", workspace: "Pilatus"), "PIL-31 · Pilatus")
+        XCTAssertEqual(TicketTabRules.line(key: nil, workspace: "Pilatus", time: "09:31"), "Pilatus · 09:31")
     }
 
-    func testAFinishedTicketSaysOnlyHowItEnded() {
-        var t = ticket("t_done", at: "2026-12-01T00:00:00Z")
-        XCTAssertEqual(TicketTabRules.state(t), "Working on it")
-        t = Ticket(id: t.id, workspace: t.workspace, workspaceName: t.workspaceName, ticket: t.ticket, title: t.title,
-                   text: "Q3 summary is ready. Have a look", status: .done, kind: "note", at: t.at, question: nil, key: nil, view: nil)
-        XCTAssertEqual(TicketTabRules.state(t), "Done")
+    /// Today, Yesterday, then each day by its date, in the phone's own time zone; every ticket stays, in its order.
+    func testTheListIsCutByDay() throws {
+        var zurich = Calendar(identifier: .gregorian); zurich.timeZone = try XCTUnwrap(TimeZone(identifier: "Europe/Zurich"))
+        let now = try XCTUnwrap(SharedISO.iso.date(from: "2026-12-26T09:34:00Z"))
+        let recent = [ticket("t_a", at: "2026-12-26T08:31:00Z"), ticket("t_b", at: "2026-12-25T23:30:00Z"),   // 00:30 today in Zurich
+                      ticket("t_c", at: "2026-12-25T16:20:00Z"), ticket("t_d", at: "2026-12-21T10:00:00Z"),
+                      ticket("t_e", at: "2026-12-21T09:00:00.250Z"), ticket("t_f", at: "")]
+        let days = TicketTabRules.days(recent, now: now, calendar: zurich)
+        XCTAssertEqual(days.map(\.heading), ["Today", "Yesterday", "Mon 21 Dec", "Earlier"])
+        XCTAssertEqual(days.map { $0.tickets.compactMap(\.ticket) }, [["t_a", "t_b"], ["t_c"], ["t_d", "t_e"], ["t_f"]])
+        XCTAssertEqual(Set(days.map(\.id)).count, 4)
+        XCTAssertEqual(TicketTabRules.days([], now: now, calendar: zurich), [])
     }
 
     func testTheTabCanBeTheFirstOne() throws {

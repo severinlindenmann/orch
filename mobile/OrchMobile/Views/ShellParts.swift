@@ -88,6 +88,14 @@ enum ShellTime {
         if Calendar.current.isDateInYesterday(date) { return "yesterday" }
         return formatted(date, "EEE d MMM")
     }
+    /// "09:35" of a line under a day's heading; "" when the time is not known.
+    static func clock(_ iso: String?) -> String { date(iso).map { clock($0) } ?? "" }
+    /// The heading over the lines of one day: "Today", "Yesterday", "Mon 21 Dec".
+    static func heading(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        if calendar.isDate(date, inSameDayAs: now) { return "Today" }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) { return "Yesterday" }
+        return formatted(date, "EEE d MMM", timeZone: calendar.timeZone)
+    }
     private static func formatted(_ date: Date, _ format: String, timeZone: TimeZone = .current) -> String {
         SharedISO.formatter(format, localeId: "en_GB", timeZone: timeZone).string(from: date)
     }
