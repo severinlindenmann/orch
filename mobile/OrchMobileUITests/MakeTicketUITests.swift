@@ -35,7 +35,7 @@ final class MakeTicketUITests: XCTestCase {
         XCTAssertTrue(make.waitForExistence(timeout: 10))
         make.tap()
         let card = app.descendants(matching: .any)["make-ticket-card"].firstMatch
-        XCTAssertTrue(card.staticTexts["Couldn't make the topic"].waitForExistence(timeout: 10))
+        XCTAssertTrue(card.staticTexts["Couldn't make the ticket"].waitForExistence(timeout: 10))
         XCTAssertFalse(make.exists)
         XCTAssertFalse(app.buttons["make-ticket-not-now"].exists)
     }
