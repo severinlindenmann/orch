@@ -173,3 +173,12 @@ test('the ticket row says what happens to the helper, and names a hostile word s
   assert.match(row({ run }, cmd('refused', { reason: 'You may only read here' })), /Not stopped<\/strong><p>You may only read here<\/p><\/div><button[^>]*data-stop-run/);
   assert.strictEqual(row({}, cmd('finished'), true, [{ k: 'me', at: '2026-12-24T14:05:00Z' }]), '', 'the person wrote on');
 });
+
+test('a signed text carries `general`, which the relay copies into the body it checks (ORCH-6216)', async () => {
+  const src = fs.readFileSync(path.join(__dirname, 'core.js'), 'utf8');
+  const from = src.indexOf('  async function signedText('), fn = src.slice(from, src.indexOf('\n  }\n', from) + 4);
+  const signedText = new Function('rid', 'DEV', 'signedBody', `${fn}; return signedText;`)((p) => p + '1', { id: 'ph_1' }, async (m) => ({ envelope: m }));
+  const body = async (req) => (await signedText(req, [])).envelope.body;
+  assert.deepStrictEqual(await body({ to: 'ws_a', client_id: 'c1', text: 'Hello', general: true }), { client_id: 'c1', general: true, text: 'Hello' });
+  assert.deepStrictEqual(await body({ to: 'ws_a', client_id: 'c2', text: 'Hi', ticket: 't_1' }), { client_id: 'c2', text: 'Hi' });
+});
