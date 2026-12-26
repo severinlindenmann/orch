@@ -101,7 +101,7 @@ def _link(v):
 
 
 def _chip(c):
-    return isinstance(c, dict) and _display(c, "label", 40) and _opt(c, "tone", _tone)
+    return isinstance(c, dict) and _display(c, "label", 60) and _opt(c, "tone", _tone)
 
 
 _OP = re.compile(r"^[a-z][a-z.]{0,31}$")

@@ -148,7 +148,7 @@ test('Home A: blocked work first, one line and one action each; Needs you lists 
   // an intentional pause and a full start line are calm notices above, never rows of Blocked now; the merge queue is a quiet line
   assert.ok(key(page, 'review-paused') && key(page, 'start-line'));
   assert.ok(!nodes(blocked).some(n => ['review-paused', 'start-line', 'needs-queue'].includes(n.attrs?.['data-key'])));
-  assert.match(text(key(page, 'needs-queue')), /^2 wait to be merged, nothing to do$/);
+  assert.match(text(key(page, 'needs-queue')), /^2 wait to be merged$/);
   const order = ['blocked', 'needs-card', 'needs-notes-card'].map(k => nodes(page).findIndex(n => n.attrs?.['data-key'] === k));
   assert.deepEqual(order, order.slice().sort((a, b) => a - b)); assert.ok(order.every(i => i > -1));
   assert.ok(!key(page, 'tiles') && !key(page, 'review-line') && !key(page, 'finished-today'), 'the number row, the Review line and Finished are gone');
@@ -397,4 +397,36 @@ test('Home: a computer that does not answer has its own line with since when and
   const alone = homeCtx(list, [silent], quiet, extra).home();
   assert.ok(!key(alone, 'needs-notes')); assert.doesNotMatch(text(alone), /nothing to do/);
   assert.ok(!key(homeCtx(list, [], quiet, extra).home(), 'needs-notes-card'), 'it answers again: the line is gone');
+});
+test('ORCH-4920: a standing line and a standing merge queue are rows of Blocked now, counted in the heading', async () => {
+  const tickets = [{id:'t1', key:'PIL-1', title:'Name badges', status:'ready'}];
+  const row = {id:'pull-requests:standstill:a.b:main', source:'pull-requests', kind:'pull-requests:standstill', ticket:null, since:at, tone:'bad',
+    title:'The merge queue has merged nothing for 3 h 10 min.', text:'57 pull requests wait · the longest for 19 h', actions:[{label:'Open Pull requests', page:true}]};
+  const stands = {next:'t1', title:'No helper has started for 1 h 40 min.', text:'9 tickets wait in line · 2 of 6 places are free'};
+  // the core counted before the line stood: the row that shows now still counts
+  const counts = {needs_you:{items:[], queue:['x1', 'x2'], queue_since:'2026-11-13T17:00:00Z'}, blocked:{count:1, items:[{kind:'addon', row:row.id}]}};
+  const c = homeCtx(tickets, [row], {counts, start_line:{waiting:['t1'], why:'other helpers are just starting', stands}}, {changeUnavailable:() => false});
+  const page = c.home(), blocked = key(page, 'blocked');
+  assert.equal(text(key(blocked, 'blocked-count')), '2');
+  assert.match(text(page), / · 2 blocked/);
+  assert.match(text(key(blocked, 'line-stands')), /^No helper has started for 1 h 40 min\.9 tickets wait in line · 2 of 6 places are freeStart the next one$/);
+  await key(blocked, 'line-stands').children.flatMap(nodes).find(n => n.tag === 'button').onclick();
+  assert.deepEqual(JSON.parse(JSON.stringify(c.acts)), [['run.start', {ticket:'t1'}]]);
+  // while it starts the button says so and takes no second click
+  c.locks.add('line-stands');
+  const waits = nodes(key(c.home(), 'line-stands')).find(n => n.tag === 'button');
+  assert.equal(text(waits), 'Starting…');
+  assert.equal(waits.disabled, true);
+  c.locks.delete('line-stands');
+  const queue = key(blocked, 'need-' + row.id);
+  assert.match(text(queue), /^The merge queue has merged nothing for 3 h 10 min\.57 pull requests wait/);
+  assert.equal(nodes(queue).find(n => n.tag === 'a').attrs.href, '#addon/pull-requests');
+  assert.equal(text(key(page, 'needs-queue')), '2 wait to be merged · longest 19 h');
+  // the next ticket is not in the page's list: the row still says it, without a button
+  const unknown = homeCtx([], [], {counts, start_line:{waiting:['t9'], why:'other helpers are just starting', stands:{...stands, next:'t9'}}});
+  assert.match(text(key(unknown.home(), 'line-stands')), /^No helper has started for 1 h 40 min\.9 tickets wait in line · 2 of 6 places are free$/);
+  // a normal day: no row, no number, although the core still counts the line it saw a moment ago
+  const calm = homeCtx(tickets, [], {counts:{needs_you:{items:[]}, blocked:{count:1, items:[{kind:'line'}]}}, start_line:{waiting:['t1'], why:null, stands:null}});
+  assert.equal(key(calm.home(), 'line-stands'), undefined);
+  assert.doesNotMatch(text(calm.home()), /blocked/i);
 });

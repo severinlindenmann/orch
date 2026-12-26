@@ -184,8 +184,11 @@ def blocking(root: Path, rows: list[dict] | None = None) -> list[dict]:
 
 
 def needs_rows(root: Path) -> list[dict]:
-    """`orch pull-requests needs --json`: one row per check that blocks the queue (contracts/needs.schema.json)."""
-    out = []
+    """`orch pull-requests needs --json`: one row per check that blocks the queue and per
+    queue that stands still (contracts/needs.schema.json)."""
+    from . import standstill
+
+    out = standstill.needs_rows(root)
     for b in blocking(root):
         key = re.sub(r"[^A-Za-z0-9_.:-]", ".", f"{b['repo']}:{b['base']}")[:180]
         since = str(b.get("since") or store.now())
@@ -555,6 +558,7 @@ def main(argv: list[str] | None = None) -> int:
     au.add_argument("--hours", type=float, default=14, help="how far back (default 14: one night)")
     au.add_argument("--json", action="store_true")
     q.add_parser("base-check", help="exit 1 when the checks after merging failed twice in a row")
+    q.add_parser("standstill", help="exit 1 when pull requests wait and nothing was merged for 90 minutes")
     gt = q.add_parser(
         "local-checks",
         help="the local check: side by side with GitHub (same verdict?) and minutes from built to merged",
@@ -652,7 +656,7 @@ def main(argv: list[str] | None = None) -> int:
 
             try:
                 entries = [
-                    {k: row[k] for k in ("url", "state", "ticket", "ended") if k in row}
+                    {k: row[k] for k in ("url", "state", "ticket", "added", "ended") if k in row}
                     for row in store.read(root, strict=True, require_file=True)
                 ]
             except (OSError, UnicodeError, Refused):
@@ -684,6 +688,12 @@ def main(argv: list[str] | None = None) -> int:
                 for b in stopped:  # last, where it is seen first in a terminal (ORCH-3947)
                     print(f"{b['repo']}: {block_text(b)[0].upper()}{block_text(b)[1:]}.")
             return 0
+        if args.sub == "standstill":
+            from . import standstill
+
+            code, line = standstill.check(root)
+            print(line)
+            return code
         if args.sub == "base-check":
             from . import basecheck
 

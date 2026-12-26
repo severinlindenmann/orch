@@ -1342,7 +1342,7 @@ const reviewExtraFirst = () => !reviewOwnCards().length;
 // here: one quiet line under the list.
 function reviewQueueLine() {
   const n = reviewScope ? 0 : array(state?.counts?.needs_you?.queue).length;
-  return n ? h('p', {className:'meta grow', 'data-key':'review-queue-line'}, window.DashHelpers.mergingWords(n)) : null;
+  return n ? h('p', {className:'meta grow', 'data-key':'review-queue-line'}, window.DashHelpers.mergeWaitWords(n, state.counts.needs_you.queue_since, now().getTime())) : null;
 }
 function reviewSetWaiting(main, deck) {
   reviewWaiting = deck ? array(deck.items).reduce((n, it) => n + (deck.answers?.[it.id] ? 0 : reviewWeigh(it)), 0) : null;

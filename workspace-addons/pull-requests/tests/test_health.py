@@ -1,6 +1,7 @@
 """The Health card on Home (ORCH-4649): relay, publish, the base branch's checks and the merge queue in one row."""
 
 import json
+import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -9,7 +10,7 @@ import pytest
 
 from orch_pull_requests import cli, health, store
 
-NOW = 1_800_000_000.0
+NOW = float(int(time.time()))
 PR = "https://github.com/acme/app/pull/7"
 MARK = "made-up-for-this-test"
 GREEN = {"workflowName": "ci", "conclusion": "success"}
@@ -89,7 +90,7 @@ def test_all_four_in_one_row(ws, on, server):
     assert hub.asked == [("acme/app", "develop")]
     assert labels(ws) == {
         "Relay: works": "good", "Publish: works": "good", "develop: checks pass": "good",
-        "Merge queue: works": "good",
+        "Helpers: none working": "good", "Merge queue: nobody waiting, last merge under 1 min ago": "good",
     }  # fmt: skip
     assert [p for p, _ in server.seen] == ["/health", "/health"]
     assert MARK not in str(server.seen)  # an open address: no token leaves
@@ -99,7 +100,7 @@ def test_a_server_that_is_off_is_neither_asked_nor_named(ws, on, server):
     on("publish", server.url, connected=False)  # turned on, not connected yet
     health.tend(ws, Hub([]), NOW)
     assert server.seen == []
-    assert labels(ws) == {"Merge queue: works": "good"}
+    assert labels(ws) == {"Helpers: none working": "good", "Merge queue: nobody waiting": "good"}
     assert health.load(ws)["servers"] == {} and health.load(ws)["base"] is None
 
 
@@ -159,7 +160,7 @@ def test_the_queue_is_read_when_the_card_is_read(ws, on, monkeypatch, capsys):
     assert cli.main(["queue", "check"]) == 1  # the same fact as the check after an update
     assert "1 pull requests wait and no merge queue runner" in capsys.readouterr().out
     monkeypatch.setattr(cli, "runner_alive", lambda root: True)
-    assert labels(ws)["Merge queue: works"] == "good"
+    assert labels(ws, time.time())["Merge queue: 1 waiting"] == "good"
     assert cli.main(["queue", "check"]) == 0
     block = {"checks": ["lint"], "groups": [], "since": store.now(), "retry_at": time.time() + 600}
     store.set_block(ws, "acme/app", "develop", block)
@@ -180,9 +181,11 @@ def test_an_old_answer_is_never_shown_as_good(ws, on, server):
     store.add(ws, PR, None, "agent:x", base="develop")
     store.set_state(ws, PR, store.MERGED, "merged on green")
     health.tend(ws, Hub([GREEN]), NOW)
-    assert labels(ws, NOW + health.OLD_SECS + 1) == {
+    got = labels(ws, NOW + health.OLD_SECS + 1)
+    assert re.fullmatch(r"Merge queue: nobody waiting, last merge 1[45] min ago", list(got)[-1])  # read now
+    assert got == {
         "Relay: not known": "neutral", "develop: not known": "neutral",
-        "Merge queue: works": "good",  # read now, not from the file
+        "Helpers: none working": "good", list(got)[-1]: "good",
     }  # fmt: skip
 
 
@@ -241,7 +244,7 @@ def test_the_card_command_and_the_manifest(ws, on, capsys):
     v = json.loads(capsys.readouterr().out)
     assert v["schema"] == "orch.addon-view/1" and "notice" not in v
     assert cli.main(["health"]) == 0
-    assert capsys.readouterr().out == "Merge queue: works\n"
+    assert capsys.readouterr().out == "Helpers: none working\nMerge queue: nobody waiting\n"
     m = addons.folder_manifest(Path(health.__file__).parents[2])
     assert m["home_card"] == [
         {"title": "Health", "args": ["health", "--json"], "size": "wide", "refresh": 60, "optional": False}

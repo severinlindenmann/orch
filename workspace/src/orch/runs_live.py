@@ -3731,14 +3731,20 @@ def start_waiting(root: Path, quick: bool = False) -> list[str]:
 def line_status(root: Path) -> dict | None:
     """For Home (ORCH-266): the tickets waiting in line and why none starts now, or None when nothing waits.
     {"waiting": [ticket ids in start order], "why": plain reason or None, "limit": the helper limit when
-    that is what holds them}. The short pause between two starts is not a reason: it passes within seconds."""
+    that is what holds them, "stands": since when nobody started although a place is free (standstill.line) or
+    None}. The short pause between two starts is not a reason: it passes within seconds."""
     waiting = [tid for tid, _ in waiting_line(root)]
     if not waiting:
         return None
+    from orch import standstill
+
     hold = line_why(root, waiting[0])
     if hold and hold.why == JUST_STARTING:
-        return {"waiting": waiting, "why": line_hold(root, waiting[0]), "limit": None}
-    return {"waiting": waiting, "why": hold.why if hold else None, "limit": hold.limit if hold else None}
+        why, limit = line_hold(root, waiting[0]), None
+    else:
+        why, limit = (hold.why, hold.limit) if hold else (None, None)
+    stands = None if limit else standstill.line(root, waiting, why)
+    return {"waiting": waiting, "why": why, "limit": limit, "stands": stands}
 
 
 def hold_text(rec: dict) -> str | None:

@@ -1464,7 +1464,7 @@ class Scheduler:
         try:
             mine = by_repeats(self.root, rows or [])
         except Exception as error:  # noqa: BLE001 - ORCH-3795: one broken look never stops the pass
-            print(f"own passes: pass failed: {type(error).__name__}: {error}", flush=True)
+            print(f"own passes: pass failed: {self.note_crash('own passes', error)}", flush=True)
             return
         repeats = [x for name in mine for x in ("--repeat", name)]
         orchcli.call(self.root, "run", "own-passes", "--from", "automation", *repeats, by=False)

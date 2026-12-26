@@ -83,6 +83,12 @@ who = "people"
 summary = "Set how a merge queue group is checked: on GitHub, on this computer, or both"
 who = "people"
 
+[[watch]]                                  # ORCH-4920: pull requests wait and nothing was merged for 90 minutes
+label = "Merge queue"
+fails = "pull requests wait and nothing gets merged"
+args = ["queue", "standstill"]
+status = true                              # its line in `orch status`
+
 [[selfcheck]]                              # after every update: pull requests in line have a runner
 label = "Merge queue runner"
 fails = "the merge queue runner is not running while pull requests wait"

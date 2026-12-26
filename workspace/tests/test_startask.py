@@ -640,7 +640,8 @@ def test_a_held_start_on_a_closed_ticket_is_refused_and_not_held(proj, asker, mo
 def test_the_line_says_what_an_add_on_waits_for(proj, held_start):
     tid = _new(proj)
     held_start(tid)
-    assert runs_live.line_status(proj) == {"waiting": [tid], "why": BUSY.rstrip("."), "limit": None}
+    said = {"waiting": [tid], "why": BUSY.rstrip("."), "limit": None, "stands": None}
+    assert runs_live.line_status(proj) == said
     assert runs_live.line_why(proj, tid).why == BUSY.rstrip(".")  # `orch run status` says the same
 
 
