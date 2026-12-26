@@ -834,6 +834,8 @@ def new_for_space(root: Path, items: list[dict], space: str, title: str) -> dict
     name = " ".join(clean_untrusted(title, 400).split())[:120] or "From the Inbox"
     ext = tickets.outside_ext()
     ext["relay"]["inbox_batch"] = str(items[0].get("batch") or items[0]["id"])  # a retry finds this ticket
+    if any(not is_own(e) for e in items):  # ORCH-6306: the sorter wrote it from the sender's words
+        ext["relay"]["their_title"] = name
     t = tickets.create(root, name, BY, ext=ext, space=space)
     _ask_back(root, t["id"], items)
     return t
