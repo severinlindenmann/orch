@@ -175,6 +175,11 @@ def _helper_tool() -> str | None:
     return agent_tool() or ("unknown" if os.environ.get("ORCH_RUN") else None)
 
 
+def acting_by_helper() -> bool:
+    """This process runs under an agent tool or inside an orch run, whatever a --by says."""
+    return _helper_tool() is not None
+
+
 def current_actor_login() -> str:
     try:
         user = getpass.getuser()
@@ -260,13 +265,41 @@ BROKEN_FIX = "fix the JSON by hand, or delete the file to drop the ticket"
 
 
 def broken_file(name: str) -> str:
-    """The one sentence for a ticket file that holds no valid JSON (ORCH-2019): list, show and doctor."""
+    """The one sentence for a ticket file that holds no valid JSON (ORCH-2019): list, show, doctor, counts,
+    needs and the dashboard (ORCH-5108)."""
     return f"The ticket file .orch/tickets/{name} is broken (not valid JSON): {BROKEN_FIX}."
 
 
-def _broken_with_key(root: Path, want: str) -> Refused | None:
-    """Why a key was not found when some ticket files are broken: the file that still names the key, else
-    the broken files it may be in. Only the broken files are read, and only on this miss."""
+def broken_files(root: Path) -> list[dict]:
+    """[{file, text}] of every ticket file that holds no valid JSON, text = broken_file: what a listing
+    leaves out and has to say (ORCH-5108)."""
+    from orch import ticketindex
+
+    return [{"file": name, "text": broken_file(name)} for name in ticketindex.broken(root)]
+
+
+def broken_ticket(root: Path, ref: str) -> dict | None:
+    """Why the ticket a page asked for (an id or a key) was not found, when a broken ticket file is the
+    reason: {text, sure}, in the words of `orch ticket show` (less its "can't be read": the page's title says
+    that). sure is False when no broken file names the key, so it may also be a key that never existed. None
+    when no ticket file is broken (ORCH-5108)."""
+    from orch import ticketindex
+
+    if _KEY_RE.match(ref):
+        found = _broken_with_key(root, ref.upper())
+        if found is None:
+            return None
+        why, name = found
+        return {"text": broken_file(name) if name else str(why), "sure": name is not None}
+    if f"{ref}.json" in ticketindex.broken(root):
+        return {"text": broken_file(f"{ref}.json"), "sure": True}
+    return None
+
+
+def _broken_with_key(root: Path, want: str) -> tuple[Refused, str | None] | None:
+    """Why a key was not found when some ticket files are broken: (the refusal, the file that still names the
+    key), or (the refusal naming the broken files it may be in, None). Only the broken files are read, and
+    only on this miss."""
     from orch import ticketindex
 
     bad = ticketindex.broken(root)
@@ -279,11 +312,11 @@ def _broken_with_key(root: Path, want: str) -> Refused | None:
         except OSError:
             continue
         if rx.search(text):
-            return Refused(f"Ticket {want} can't be read. " + broken_file(name))
+            return Refused(f"Ticket {want} can't be read. " + broken_file(name)), name
     files = ", ".join(bad[:3]) + (f" and {len(bad) - 3} more" if len(bad) > 3 else "")
     return Refused(
         f"Ticket {want} doesn't exist here, or it is in a broken ticket file ({files}): {BROKEN_FIX}."
-    )
+    ), None
 
 
 def resolve(root: Path, ref, *, follow_moved: bool = False, notice=None):
@@ -305,7 +338,7 @@ def resolve(root: Path, ref, *, follow_moved: bool = False, notice=None):
             return t["id"]
     broken = _broken_with_key(root, want)
     if broken is not None:
-        raise broken
+        raise broken[0]
     raise Refused(f"Ticket {ref} doesn't exist. Run `orch ticket list` to see your tickets.")
 
 
@@ -817,6 +850,7 @@ def _write(root: Path, ticket: dict) -> None:
             f.write("\n")
             f.flush()
             os.fsync(f.fileno())  # a crash right after the replace never leaves an empty ticket file
+        history.take_over(root, ticket["id"])  # ORCH-5391: what an older orch's record proves, once
         try:
             procs.replace(tmp, p)
             # the lines/evidence/refs core made for it (only once sync is on): recorded only after the file
@@ -4840,7 +4874,6 @@ WONT_DO_AGENT = (
     ' (several steps: one question, "Mark steps c2 and c3 as won\'t do?" with --check c2 --check c3)'
 )
 
-_WONT_DO_Q_RE = re.compile(r"\bwon'?t do\b|\bskip\b", re.IGNORECASE)
 _TEST_WORD_RE = re.compile(
     r"\b(test|tests|tested|testing|pytest|try[- ]?out|trial|experiment)\b", re.IGNORECASE
 )
@@ -4886,7 +4919,7 @@ def _guard_question(
             )
     if (
         check is not None
-        and _WONT_DO_Q_RE.search(text)
+        and _asks_to_leave_out(text, check)
         and options
         and all(o.strip().lower() in {"yes", "no", "y", "n"} for o in options)
     ):
@@ -4896,7 +4929,7 @@ def _guard_question(
         )
     if (
         check is not None
-        and _WONT_WORDS_RE.search(text)
+        and _asks_to_leave_out(text, check)
         and any(isinstance(o, str) and _YES.fullmatch(o.strip()) for o in options or [])
         and not _wont_do_canon(check).fullmatch(text.strip())
     ):
@@ -5014,11 +5047,21 @@ def _follow_changed_answer(ticket: dict, old: dict, new: dict, by: str) -> None:
 _YES = re.compile(r"yes(?:\s*:.*)?", re.IGNORECASE | re.DOTALL)  # "yes", or "Yes: <why>" (#2309)
 
 
-# a question that asks to leave a step out, in any of the usual words (the guard in _guard_question)
 _WONT_WORDS_RE = re.compile(
-    r"\b(?:won['\u2019]?t[ _-](?:be )?do(?:ne)?|will not (?:be )?do(?:ne)?|skip(?:ped|ping)?)\b",
-    re.IGNORECASE,
+    r"\b(?:won['\u2019]?t[ _-](?:be )?do(?:ne)?|will not (?:be )?do(?:ne)?)\b", re.IGNORECASE
 )
+_SKIP_RE = re.compile(r"\bskip(?:ped|ping)?\b", re.IGNORECASE)
+
+
+def _asks_to_leave_out(text: str, cids: list[str]) -> bool:
+    """A question that asks to leave its step out (the guards in _guard_question): "won't do" in any of the
+    usual words, or "skip" together with the step itself ("c3", "step 3", "this step", "this item"). "Should
+    the wizard skip the intro page?" is about the product, not the step (ORCH-5467)."""
+    if _WONT_WORDS_RE.search(text):
+        return True
+    numbers = "|".join(re.escape(c.removeprefix("c")) for c in cids)
+    step = rf"\b(?:(?:this|these) (?:step|item|task)s?|c\d+|(?:step|item|task)s? (?:{numbers}))\b"
+    return bool(_SKIP_RE.search(text) and re.search(step, text, re.IGNORECASE))
 
 
 def checks_of(q: dict) -> list[str]:
@@ -5048,7 +5091,7 @@ def _wont_do_yes(q: dict, ans: str) -> bool:
     wording counts, so a helper cannot word another question so that its yes also drops a step. A yes option
     is "yes" or "Yes: <why>"; the answer is that option (or a plain yes)."""
     cids, text = checks_of(q), q.get("text")
-    if not cids or not isinstance(text, str):
+    if not cids or not isinstance(text, str) or q.get("card") is not None:  # ORCH-5881: never a card
         return False
     canon = _wont_do_canon(cids)
     yeses = [
@@ -5832,7 +5875,8 @@ def ask(
     holds. It is asked anew each time (an open one of the same helper makes room) and marked, so its answer
     never stands for a later question.
     instead_of (ORCH-4722, only mergecards.renew): (question id, its digest, why): that open question is taken
-    back in the same write, so the person always has exactly one of the two; refused when it changed.
+    back in the same write, so the person always has exactly one of the two; refused when it changed, or
+    when it was not asked on this computer (history.asked_here): the new one would count as asked here.
     check: the step the question belongs to; several only for the one won't-do question about all of them.
     start_when (ORCH-4060): only from startwhen.ask (the watcher's own question); a caller's --action
     can never carry it, so a person's Drop it too never drops a ticket under other words.
@@ -5969,6 +6013,8 @@ def ask(
             qid, digest, why = instead_of
             old = next((x for x in ticket["questions"] if x["id"] == qid), None)
             if old is None or old["answer"] is not None or question_digest(old) != digest:
+                raise Refused(QUESTION_CHANGED.format(qid=qid))
+            if not history.asked_here(root, ticket, old):
                 raise Refused(QUESTION_CHANGED.format(qid=qid))
             _settle_taken_back(ticket, old, why, by, None)
         for old in ticket["questions"]:  # the same open question is not asked twice
@@ -7583,10 +7629,11 @@ def run_started(root: Path, tid: str, run: str, agent: str) -> None:
     apply_op(root, tid, op, by=SYSTEM, keep_revision=True)
 
 
-def run_ended(root: Path, tid: str, run: str) -> None:
+def run_ended(root: Path, tid: str, run: str, failed: bool = False) -> None:
     """The run ended: its record gets the end time and its whole working minutes (ORCH-4717: a live session
     that stood open over night is not work); the time from start to end where the agent tool keeps no
-    conversation. A run with no record (it never got going) or one that ended already is left alone."""
+    conversation. `failed`: it ended with an error (ORCH-5458). A run with no record (it never got going) or
+    one that ended already is left alone."""
     ended, minutes = now(), None
     with contextlib.suppress(Exception):  # read before the ticket's lock is taken: a long file takes a moment
         from orch import usage
@@ -7610,6 +7657,8 @@ def run_ended(root: Path, tid: str, run: str) -> None:
         r["ended"] = ended
         if minutes is not None:
             r["minutes"] = minutes
+        if failed:
+            r["failed"] = True
 
     apply_op(root, tid, op, by=SYSTEM, keep_revision=True)
 

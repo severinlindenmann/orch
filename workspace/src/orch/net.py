@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import email.utils
 import functools
 import http.client
 import io
@@ -38,6 +39,30 @@ def one_wait_per_host():
         yield
     finally:
         _NO_ANSWER.reset(tok)
+
+
+# The server's own time (HTTP Date) of the answers read inside server_time(); None outside it.
+_SERVER_TIME: contextvars.ContextVar[list | None] = contextvars.ContextVar("orch_net_time", default=None)
+
+
+@contextlib.contextmanager
+def server_time():
+    """Collects the time each answer read inside says the server had, in ms (ORCH-5840: a computer that just
+    woke can have an old clock). An answer without a readable Date adds nothing."""
+    got: list[int] = []
+    tok = _SERVER_TIME.set(got)
+    try:
+        yield got
+    finally:
+        _SERVER_TIME.reset(tok)
+
+
+def _note_time(answer) -> None:
+    got = _SERVER_TIME.get()
+    if got is None:
+        return
+    with contextlib.suppress(AttributeError, TypeError, ValueError, OverflowError):
+        got.append(int(email.utils.parsedate_to_datetime(answer.headers.get("Date")).timestamp() * 1000))
 
 
 @functools.cache
@@ -163,6 +188,7 @@ def _send(req, timeout, limit=None, redirects: bool = True, retry: bool = True):
             time.sleep(delays.pop(0))
             continue
         with r:
+            _note_time(r)
             if limit is None:
                 return r.status, r.read()
             raw = r.read(limit + 1)  # never buffers more than limit + 1 bytes
@@ -540,17 +566,19 @@ def _now():
     return dt.datetime.now().astimezone()
 
 
-def when(iso: str | None) -> str:
-    """A time in plain words and local time: 'today 21:48', 'tomorrow 21:48', 'Sat 7 Nov 21:48'."""
+def when(iso: str | None, now=None) -> str:
+    """A time in plain words and local time: 'today 21:48', 'tomorrow 21:48', 'Sat 7 Nov 21:48'.
+    now: the local time it was said at, when that is not this moment."""
     import datetime as dt
 
     try:
         t = dt.datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone()
     except (ValueError, AttributeError):
         return str(iso)
-    d = (t.date() - _now().date()).days
+    now = now or _now()
+    d = (t.date() - now.date()).days
     form = "%a %-d %b" if sys.platform != "win32" else "%a %d %b"
-    if t.year != _now().year:  # ORCH-4802: last year's date must not read like the coming one
+    if t.year != now.year:  # ORCH-4802: last year's date must not read like the coming one
         form += " %Y"
     day = {0: "today", 1: "tomorrow", -1: "yesterday"}.get(d) or t.strftime(form)
     return f"{day} {t:%H:%M}"

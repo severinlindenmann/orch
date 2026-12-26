@@ -244,3 +244,30 @@ def test_uninstall_drops_this_folders_sign_in_files_and_names_the_orch_home(proj
 )
 def test_the_orch_home_command_quotes_the_path_on_every_os(home, windows, cmd):
     assert cli_leave.remove_home_command(home, windows) == cmd
+
+
+def test_uninstall_drops_every_setting_kept_for_this_folder_in_the_orch_home(proj, run):
+    """ORCH-5144: only permissions.json and copies.json lost this folder's entry. The other files keyed the
+    same way kept it for good, so a workspace set up again in the same folder still had the old choices
+    (who set the icon and the name, the switches for shared pages and previews, the session mode, "You")."""
+    from orch import addons, config
+
+    assert run("init")[0] == 0
+    home, key = addons.home(), config._perm_key(proj)
+    names = (
+        "permissions.json",
+        "copies.json",
+        "look-set-by.json",
+        "profile-set-by.json",
+        "shared-pages.json",
+        "link-previews.json",
+        "session-modes.json",
+        "people.json",
+    )
+    for name in names:
+        (home / name).write_text(json.dumps({key: "x", "other": "y"}), encoding="utf-8")
+    code, out, _ = run("uninstall")
+    assert code == 0
+    for name in names:
+        assert json.loads((home / name).read_text(encoding="utf-8")) == {"other": "y"}, name
+        assert f"{name} in your orch home" in out

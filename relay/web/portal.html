@@ -186,7 +186,7 @@ function renderReviews(){const box=reviewSheet&&reviewSheet.isConnected?reviewSh
  items.length?null:el('p',{class:'meta muted'},'Nothing left to review.'))}
 // ORCH-3440 (overview A): one "Needs you" list, one line each with what it is about and one button.
 let newProblems=0,newestProblem='',problemsError=null,peopleCount=null,oldLinks={count:0};
-async function stopOldLinks(){if(!await confirmDialog('Stop all old browser links now?','Every browser that signed in with a link is signed out now. People sign in with their relay account where the workspace has the Web app on.','Stop old links'))return;const r=await api('/old-browser-links/stop','POST');oldLinks={count:0,ended:true};toast((r.stopped||0)+' old browser links stopped');await route()}
+async function stopOldLinks(){if(!await confirmDialog('Stop all old browser links now?','Every browser that signed in with a link is signed out now. People sign in with their relay account where the workspace has the Web app on.','Stop old links'))return;const r=await api('/old-browser-links/stop','POST');oldLinks={count:0,ended:true};const n=r.stopped||0;toast(n+(n===1?' old browser link stopped':' old browser links stopped'));await route()}
 function needsRows(){
  const rows=[],few=(list,n=3)=>list.slice(0,n).map(w=>w.name).join(', ')+(list.length>n?' and '+(list.length-n)+' more':'');
  const go=(label,href)=>el('a',{class:'btn outline sm',href},label);
@@ -1149,6 +1149,8 @@ async function workspacesPage(v){
 const PEOPLE_FILTERS=[['','All'],['set_up','Set up'],['waiting','Not set up yet']];
 // ORCH-4140: the browsers a person is signed in with in the web app; the admin ends one at once
 async function signOutBrowser(b,after){if(!await confirmDialog('Sign out '+b.name+'?','The browser is signed out at once. The person can sign in again with their account.','Sign out browser'))return;await api('/browsers/'+enc(b.id)+'/signout','POST');toast(b.name+' signed out');if(after)await after()}
+// a cell that holds a stack of rows (Browsers) takes its own line on a phone (master: cell-block)
+function cellClass(cls,c){const all=[cls,c?.classList?.contains('stack')&&'cell-block'].filter(Boolean).join(' ');return all?{class:all}:{}}
 function browserLines(p,after){const list=p.browsers||[];if(!list.length)return '–';return el('div',{class:'stack'},list.map(b=>el('div',{class:'row'},el('span',{class:'grow'},b.name,el('span',{class:'meta muted'},' · '+(b.online?'Now':b.last_seen?ago(b.last_seen):'Not seen yet'))),el('button',{type:'button',class:'btn outline sm',onclick:e=>{e.stopPropagation();signOutBrowser(b,after).catch(err=>showError(null,err))}},'Sign out this browser'))))}
 // ORCH-4504: the person's phones and browsers reach what the person may, while this switch is on (on by default)
 function devicesRow(p,after){const sw=el('input',{type:'checkbox',role:'switch',class:'toggle','aria-label':'Phones and browsers'});sw.checked=p.devices!==false;
@@ -1236,7 +1238,7 @@ function listView(o){
   tools.hidden=false;body.replaceChildren(el('div',{class:'table-wrap'},el('table',{class:'blk-table data-table compact','aria-label':o.label},
    el('thead',{},el('tr',{},o.cols.map(([t,c])=>el('th',c?{scope:'col',class:c}:{scope:'col'},t)))),
    el('tbody',{},res.items.map(it=>{const id=o.id(it);return el('tr',{'data-list-row':id,tabindex:'0',onclick:e=>{if(e.target.closest('input,button,a,label'))return;openRow(id)},onkeydown:e=>{if(e.target!==e.currentTarget)return;if(e.key==='Enter'||e.key===' '){e.preventDefault();openRow(id)}}},
-    o.cells(it).map((c,i)=>el('td',Object.assign({},o.cols[i][1]?{class:o.cols[i][1]}:{},i?{'data-label':o.cols[i][0]}:{}),c)))})))));
+    o.cells(it).map((c,i)=>el('td',Object.assign({},cellClass(o.cols[i][1],c),i?{'data-label':o.cols[i][0]}:{}),c)))})))));
   if(o.more){const left=res.total-res.items.length;foot.hidden=left<=0;foot.replaceChildren(el('span',{class:'meta grow'},'Showing '+num(res.items.length)+' of '+num(res.total)+' '+word(res.total)),button('Show '+Math.min(o.more,left)+' more',()=>{more+=o.more;return draw()},'outline sm'));return}
   const pages=Math.max(1,Math.ceil(res.total/LIST_PAGE)),page=Math.min(s.page,pages);foot.hidden=res.total<=LIST_PAGE;
   foot.replaceChildren(el('span',{class:'meta grow'},num((page-1)*LIST_PAGE+1)+'–'+num((page-1)*LIST_PAGE+res.items.length)+' of '+num(res.total)+' '+word(res.total)),

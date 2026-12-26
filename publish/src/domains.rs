@@ -433,16 +433,25 @@ pub fn json(st: &State, d: &DomainRow) -> Value {
     })
 }
 
-/// The app's domain for `apps::app_json`; None when the app has none or own domains are off.
-pub fn of_app(st: &State, app: &str, workspace: &str) -> Option<Value> {
+const NOT_PUBLIC: &str = "This app is on the private network now, so nothing answers on its own domain. Change its reach to public and the domain works again, or remove the domain.";
+
+/// The app's domain for `apps::app_json`; None when the app has none or own domains are off. An app that is
+/// no longer on the internet (its reach was changed after the domain was set) keeps the name stored, but it is
+/// not `ready`: nothing answers on it (`apps::serve_host`, `ask`), and `problem` says so.
+pub fn of_app(st: &State, app: &db::AppRow) -> Option<Value> {
     if !enabled(st) {
         return None;
     }
-    db::domain_of(&st.db.lock().unwrap(), app)
+    let d = db::domain_of(&st.db.lock().unwrap(), &app.name)
         .ok()
         .flatten()
-        .filter(|d| d.workspace == workspace)
-        .map(|d| json(st, &d))
+        .filter(|d| d.workspace == app.workspace)?;
+    let mut v = json(st, &d);
+    if app.reach != "public" {
+        v["status"] = "waiting".into();
+        v["problem"] = NOT_PUBLIC.into();
+    }
+    Some(v)
 }
 
 /// For `/v1/whoami`: where a domain's DNS must point (the proof entry comes with the domain, once it is set).

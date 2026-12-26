@@ -26,7 +26,7 @@ proof. Every other value is shown as written only when this core proves it **her
    `{id, state, by, at}`) of every marked object that is in the ticket it writes, in
    `.orch/run/own-lines/<ticket id>.json`
    (`{"schema": "orch.own-lines/2", "ticket", "lines", "evidence", "refs", "steps", "answers", "waits", "asked",
-   "status"}`, `steps`, `answers`, `waits`, `asked` and `status` only once they hold a digest). The file holds plain digests, no key of one computer, so
+   "status", "taken"}`, `steps`, `answers`, `waits`, `asked` and `status` only once they hold a digest). The file holds plain digests, no key of one computer, so
    lines restored from the encrypted copy (crypto.md §5) are still proven on a new computer. The old file is NEVER
    diffed against the new one: an object core did not create in this process is never recorded, whatever the file's
    encoding or form. A store that cannot be written, read or parsed proves nothing (fail closed).
@@ -51,6 +51,13 @@ proof. Every other value is shown as written only when this core proves it **her
    when `asked_here`; a wait for the helper's sign-in (`waiting_on` or `prepare` with `signin`, a start that
    failed for no login) goes on only when `wait_here`. Anything else waits for a person: `orch run start`, or
    the status set here again. The words of a ticket are not bound by any of these records.
+   **A store from before these kinds (ORCH-5391).** Every store this core writes carries `"taken": true`. One without
+   it and without `waits`, `asked` and `status` was written by an older orch. Its `lines` are in the order that orch
+   made them, so they prove the status and the waits the ticket has now, when the newest own line that moved the
+   ticket names exactly them ("Status open -> ready", "Waiting on ticket X: ..."; a move core made by itself counts
+   only from a status that was this computer's). An own line that is gone from the ticket, a move by a line that is
+   not in the store at that time or later, or a line that does not name the wait proves nothing: the ticket stays
+   held. The next core write of the ticket records the result, once. Open questions are not taken over.
 2. **Decisions.** A current verdict (`verdicts[].person`, its line) and a Won't do this core's ledger vouches for
    (`wont_by`, the step's `by` only when it is that same value, its line) prove their own person fields. The history line a decision was signed with
    (`person`, `line` = digest of `{text, via}`, `at`) is matched ONCE: the one line by that person with exactly that
@@ -133,7 +140,8 @@ pages show it as a small tag with the add-on's name. Older lines have none and s
 ## Runs
 
 `runs` (optional, ticket.schema.json `$defs/run`, since 24 Nov 2026) holds one record per helper run on the ticket:
-`id`, `agent`, `started`; `ended` and `minutes` when the run ends (`runs.release`); `tasks` = the checklist items
+`id`, `agent`, `started`; `ended` and `minutes` when the run ends (`runs.release`); `failed: true` when it ended with
+an error (never for a stop by a person or by orch; since 24 Dec 2026, absent before); `tasks` = the checklist items
 `orch check done` finished inside the run (`ORCH_RUN` names it). Only the core writes it (`tickets.run_started`,
 `tickets.run_ended`, `tickets.check_done`), without a new revision (a background note nobody edits); the last 50
 are kept. `minutes` is the helper's working time (pauses over 5 minutes left out, only this ticket's part of a shared

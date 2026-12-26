@@ -990,7 +990,7 @@ function copyOnBody(copy) {
     problem ? h('div', {className:'sync-warn', role:'alert', 'data-key':'copy-problem'}, h('p', {}, String(copy.problem || 'The copy was not made. Try again.')),
       // ORCH-5508: a damaged key never gets better by trying again; the way on is the folder choice (a new copy, a new code)
       h('div', {className:'row'}, damaged ? copyButton('Choose the folder', '', 'copy-new', copyChoose) : copyButton('Try again', '', 'copy-retry', () => copyClick('copy-now')))) : null,
-    copy.code_seen || damaged ? null : h('div', {className:'sync-warn', role:'alert', 'data-key':'copy-unwritten'}, h('p', {}, 'Write down your recovery code. If this computer is lost, only this code opens the copy.'), h('div', {className:'row'}, show())),
+    copy.code_seen || copy.no_key || damaged ? null : h('div', {className:'sync-warn', role:'alert', 'data-key':'copy-unwritten'}, h('p', {}, 'Write down your recovery code. If this computer is lost, only this code opens the copy.'), h('div', {className:'row'}, show())),
     copy.last_ok ? row('copy-last', 'Last good copy', last + left, copying || problem ? null : copyButton('Copy now', 'outline sm', 'copy-now', () => copyClick('copy-now')))
       : row('copy-last', 'First copy', copying ? 'It is being made now. You can keep working.' : 'Not made yet.' + (syncUi.card?.running === false ? ' Backup is not running. Turn Backup off and on.' : ''), copying || problem ? null : copyButton('Copy now', 'outline sm', 'copy-now', () => copyClick('copy-now'))),
     row('copy-folder', 'Folder', String(copy.place || copy.folder || ''), copyButton('Change', 'outline sm', 'copy-change', copyChoose)),
@@ -2110,7 +2110,7 @@ function paintAddon(id) {
     else blocks.append(...ownFailedNodes(id), OrchBlocks.render(addonViews[id].view.blocks, {layout:addonViews[id].view.layout, addonUrl, self:id, links:isPublish(id), pagesHeld:copyPagesHeld(id), find:addonViews[id].view.find, bind:bindAddonControls, inApp:name => addons().some(a => a.name === name && a.page) ? path => pageHash(name, path) : null}));
     if (addonViews[id].view.accent || addonViews[id].view.layout) blocks.dataset.accent = addonViews[id].view.accent || 'mint';
     if (!blocks.childNodes.length) blocks.append(window.UI?.pageEmpty ? window.UI.pageEmpty({title:'Nothing here yet', text:'It fills in as work happens. Nothing to do for you.'}) : stateNote('Nothing here yet', 'It fills in as work happens.'));
-    blocks.querySelectorAll('.blk:not(.blk-above)').forEach(n => n.classList.add('card'));
+    blocks.querySelectorAll('.blk:not(.blk-above, .blk-wsc)').forEach(n => n.classList.add('card'));
     // Block text is supplied by add-ons; keep internal keys out of visible copy.
     const walker = document.createTreeWalker(blocks, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) walker.currentNode.data = cleanTextNode(walker.currentNode.data);
@@ -2149,6 +2149,7 @@ function paintAddon(id) {
 // the view it already has: no request, at most one paint per crossing.
 let addonRoomWas = null, addonStoppedWas = false;  // addonStoppedWas: the page was painted with its background work stopped
 function addonRoomChanged() {
+  if (typeof route !== 'function') return;  // app.js (route) loads after this file: a resize in between is no error (ORCH-5736)
   const narrow = OrchBlocks.roomNarrow();
   if (narrow === addonRoomWas) return;
   addonRoomWas = narrow;
@@ -2222,7 +2223,7 @@ function startAddon(id) {
   activeAddon = id;
   paintAddon(id);
   loadAddon(id);
-  if (!snapshot) addonTimer = setInterval(() => { if (document.visibilityState !== 'hidden') loadAddon(id); }, 15000);
+  if (!snapshot) addonTimer = setInterval(() => { if (document.visibilityState !== 'hidden' && !addonBusy.has(id)) loadAddon(id); }, 15000);  // never beside the last ask (ORCH-5741)
 }
 
 // An add-on row's switch or button: the DOM only carries verb + ticket (blocks.js checked them); the page adds
@@ -2740,6 +2741,9 @@ function appAddresses(app, d, down) {
     status.textContent = done(dom);
     return true;
   };
+  // an app on the private network answers nothing on its own domain: its DNS entries are right already, so the
+  // server's reason is shown and no DNS guide (ORCH-5325)
+  const off = dom => !!dom && dom.status !== 'ready' && app.reach === 'private';
   const draw = () => {
     const rows = [];
     const plain = app.url || (app.link || '').split('?')[0];
@@ -2751,7 +2755,7 @@ function appAddresses(app, d, down) {
     const dom = app.domain;
     if (dom) {
       const ready = dom.status === 'ready';
-      const chip = h('span', {className:'chip ' + (ready ? 'success' : 'warning')}, ready ? 'Working' : 'Waiting for your DNS entries');
+      const chip = h('span', {className:'chip ' + (ready ? 'success' : 'warning')}, ready ? 'Working' : off(dom) ? 'Off on the private network' : 'Waiting for your DNS entries');
       const remove = button('Remove', 'ghost sm', async () => {
         await window.orch.close(d);
         settingsConfirm('Remove ' + dom.host + '?', dom.host + ' stops opening ' + app.name + ' at once. The default link stays.', '', 'Remove domain', async () => {
@@ -2769,7 +2773,8 @@ function appAddresses(app, d, down) {
     }
     const list = h('div', {className:'card', role:'list', 'aria-label':'Addresses'}, ...rows);
     const parts = [h('h3', {}, 'Addresses'), list];
-    if (dom && dom.status !== 'ready') parts.push(...guide(dom));
+    if (off(dom)) parts.push(h('p', {className:'meta'}, dom.problem || 'This app is on the private network now, so nothing answers on its own domain. Let anyone on the internet reach it and the domain works again, or remove the domain.'));
+    else if (dom && dom.status !== 'ready') parts.push(...guide(dom));
     else if (!dom && app.domains) parts.push(...addPart());
     box.replaceChildren(...parts, status, failed);
   };

@@ -98,8 +98,8 @@
     const d = e.data;
     if ((e.origin !== location.origin && !(window.OrchFrame || {}).on) || e.source !== window.parent || !d || typeof d !== 'object' || !asked.has(d.id)) return;
     if (d.type === 'orch.act.done') asked.get(d.id)({ok: true, answer: d.answer});
-    // the dashboard passes on only plain numbers of a Save: how many of how many, and why the next one was not
-    else if (d.type === 'orch.save.done') asked.get(d.id)({ok: true, answer: {revision: d.revision, changed: d.changed, saved: d.saved, of: d.of, refused: d.refused}});
+    // the dashboard passes on only plain numbers of a Save: how many of how many, why the next one was not, and its hints
+    else if (d.type === 'orch.save.done') asked.get(d.id)({ok: true, answer: {revision: d.revision, changed: d.changed, saved: d.saved, of: d.of, refused: d.refused, hints: d.hints}});
     else if (d.type === 'orch.act.failed' || d.type === 'orch.save.failed') asked.get(d.id)({ok: false, stale: d.stale === true, error: typeof d.error === 'string' ? d.error.slice(0, 300) : ''});
   });
   function ask(msg, ms) {
@@ -469,6 +469,12 @@
       if (!Object.keys(o).length) delete edits.acc[id];
     });
   }
+  // ORCH-5411: what the dashboard's answer adds to "Saved", the same sentence the command line gives: with order by
+  // pace on, a moved subscription moves back at the next look, and the person must read why and how to keep the order
+  function withHints(text, a) {
+    const hints = Array.isArray(a && a.hints) ? a.hints.filter(x => typeof x === 'string' && x) : [];
+    return hints.length ? text.replace(/\.?$/, '. ') + hints.join(' ') : text;
+  }
   async function reloadKeep() {
     note = null;
     await load(true);
@@ -506,11 +512,11 @@
       const missed = refused ? list[refused.index] : left.find(c => !c.quiet) || left[0];
       const saved = Number.isInteger(a.saved) ? a.saved : list.length - left.length;
       const of = Number.isInteger(a.of) ? a.of : list.length;
-      note = {text: 'Saved ' + saved + ' of ' + of + '. Not saved: ' + (missed ? missed.words : 'a change') + (refused && refused.error ? ': ' + refused.error.replace(/\.$/, '') : '') + '.'};
+      note = {text: withHints('Saved ' + saved + ' of ' + of + '. Not saved: ' + (missed ? missed.words : 'a change') + (refused && refused.error ? ': ' + refused.error.replace(/\.$/, '') : '') + '.', a)};
       draw(model);
       return;
     }
-    say(a.changed === false ? 'Saved. It was already like that.' : 'Saved');
+    say(a.changed === false ? 'Saved. It was already like that.' : withHints('Saved', a));
     stopEditing();
   }
 
@@ -705,6 +711,10 @@
     const picked = FAMILIES.filter(([f]) => g.models && g.models[f]).map(([f, word]) => word + ' ' + g.models[f]);
     return picked.length ? h('p', {className: 'meta', 'data-gateway-models': '', text: 'Models: ' + picked.join(' · ')}) : null;
   }
+  // The allowed list to save: empty (every model, also ones the gateway adds later) while none is turned off (ORCH-5540).
+  function allowedToSave(listed, allowed) {
+    return listed.every(n => allowed.has(n)) ? [] : listed.filter(n => allowed.has(n));
+  }
   function modelsForm(m, a, onCancel) {
     const g = a.gateway, listed = g.listed || [];
     const allowed = new Set((g.allowed || []).length ? g.allowed.filter(n => listed.includes(n)) : listed);
@@ -727,7 +737,7 @@
       const models = {};
       for (const [f] of FAMILIES) if (selects[f].value) models[f] = selects[f].value;
       if (!Object.keys(models).length) return say('Pick at least one model.', 'error');
-      saveGateway(g.item, m.gateway_new.revision, {models, allowed: listed.filter(n => allowed.has(n))}, e.currentTarget, a.label + ' models saved. The check below says whether they work.');
+      saveGateway(g.item, m.gateway_new.revision, {models, allowed: allowedToSave(listed, allowed)}, e.currentTarget, a.label + ' models saved. The check below says whether they work.');
     }}, 'Save');
     return [
       h('h3', {text: 'Models of ' + a.label}),

@@ -39,6 +39,11 @@ def code(text: str | None) -> str:
     return "ok"
 
 
+def reply_hint() -> str:
+    """Said after a suggested `orch relay send` line, before a long answer is refused (ORCH-5881)."""
+    return f'\nOver {MAX} characters: add --summary "<what they must know or do>".'
+
+
 def problem(text: str | None) -> str | None:
     """What is wrong with a summary in plain words with the fix, or None when it passes."""
     c = code(text)

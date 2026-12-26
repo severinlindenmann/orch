@@ -4,6 +4,7 @@
 // It is a test of agreement, not of one definition: when a page changes how it counts, every page must change with it.
 //   - the needs-you number: top bar line, menu button, side-menu Review badge, phone bottom-bar badge, Home title,
 //     Home "Needs you" card, Home line (questions + results + work that stopped, #2385), Review line, Tickets pill, Tickets lanes (Needs you + Check, plus work that stopped, which stays in its lane);
+//     and the workspace switcher at both widths (ORCH-5469);
 //   - the ticket count: Home "All N tickets", Tickets list header, Tickets lane counts;
 //   - for the same ticket: the status word and the due date on Home, Tickets and the ticket page.
 // ORCH-476 adds the number against the ROWS it stands for, with the counts made by the real core (orch/counts.py):
@@ -84,6 +85,8 @@ function makeState() {
   Object.assign(backlog, {status: 'open', waiting_on: null, questions: [{id: 'q1', text: 'Which menu some day?', options: ['A', 'B']}]});
   s.backlogAsk = backlog.key;
   s.counts = coreCounts(s.tickets, s.runs, s.needs);
+  // ORCH-5469: the switcher's list with an old number for this workspace: the page must say Home's
+  s.look = {icon: null, color: null, workspaces: [{name: 'Pilatus', here: true, needs: 1, url: 'http://127.0.0.1:8788/'}]};
   return s;
 }
 
@@ -133,6 +136,13 @@ function chrome() {
     sideBadge: text('.sidebar a[href="#review"] .count'),
     tabBadge: text('#tabbar [data-tab="review"] .count, #tabbar [data-tab="review"] .badge'),
   };
+}
+
+// ORCH-5469: "2 need you" in the open workspace switcher (the workspace box; on a phone it is under More)
+async function switcherNumber(page, phone) {
+  if (phone) await page.click('#tabbar [data-tab="more"]');
+  await page.click('.workspace');
+  return int(await page.locator('[data-testid="ws-item"][aria-current="true"] .sw-needs').innerText({timeout: 5000}));
 }
 
 test('same numbers: every page shows the same count, date and state for the same thing', {timeout: 300_000}, async () => {
@@ -186,6 +196,8 @@ test('same numbers: every page shows the same count, date and state for the same
     noise('top bar', homeChrome.topBar);
     noise('menu button', /\d/.test(homeChrome.menuButton) ? homeChrome.menuButton : '');
     note('needs you', 'side menu Review badge', int(homeChrome.sideBadge));
+    note('needs you', 'orch counts, home', state.counts.home.count);
+    note('needs you', 'workspace switcher', await switcherNumber(page, false));
     note('tickets', 'Home "All N tickets"', int(home.all));
 
     // ---- Review
@@ -295,6 +307,7 @@ test('same numbers: every page shows the same count, date and state for the same
     const phoneChrome = await pp.evaluate(chrome);
     await pp.screenshot({path: path.join(OUT, 'phone-home.png')});
     note('needs you', 'phone bottom bar Review badge', int(phoneChrome.tabBadge));
+    note('needs you', 'workspace switcher on a phone', await switcherNumber(pp, true));
     noise('phone menu button', /\d/.test(phoneChrome.menuButton) ? phoneChrome.menuButton : '');
     await phone.close();
 
@@ -333,7 +346,8 @@ test('same numbers: every page shows the same count, date and state for the same
     const stopped = state.needs.filter(n => n.source === 'core' && /^(helper|reviewer):/.test(n.kind || '')).length;  // #2385
     const open = state.review.cards.length + stopped + state.tickets.filter(t => t.status === 'waiting' && t.waiting_on?.start === true && !(t.questions || []).some(q => q.answer == null)).length;
     if (needs.value !== open) problems.push(`needs you: the pages show ${needs.value}, the workspace has ${open} open questions, results and stopped work`);
-    if (state.counts.needs_you.stopped !== stopped) problems.push(`needs you: the core counts ${state.counts.needs_you.stopped} stopped, Home lists ${stopped}`);
+    const halted = state.needs.filter(n => n.source === 'core' && /^helper:/.test(n.kind || '')).length;  // ORCH-5711: a result the Reviewer left is a result
+    if (state.counts.needs_you.stopped !== halted) problems.push(`needs you: the core counts ${state.counts.needs_you.stopped} stopped, Home lists ${halted}`);
 
     // the same ticket: Tickets lane = ticket page state word; Tickets Due = ticket page Due
     // Working lane: the ticket page says 'Working' while a helper runs, 'In progress' when none does (ORCH-415, owner approved)
