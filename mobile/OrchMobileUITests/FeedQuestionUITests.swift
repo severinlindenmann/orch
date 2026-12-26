@@ -22,9 +22,10 @@ final class FeedQuestionUITests: XCTestCase {
 
     func testAnswerInOwnWords() {
         let app = launch(["-open", "topic:\(ws):t_7k3f9q"])
-        let own = app.buttons["request-write-own"]
+        let card = el(app, "request-m_mockticketq00001")   // the topic has another open question in the same form
+        let own = card.buttons["request-write-own"]
         XCTAssertTrue(own.waitForExistence(timeout: 20)); app.revealWhole(own)
-        XCTAssertEqual(app.staticTexts["request-title"].label, "Which name for the new column?")
+        XCTAssertEqual(card.staticTexts["request-title"].label, "Which name for the new column?")
         XCTAssertTrue(text(app, "Needs your OK · 2 of 2").exists, "the older question and this one")
         XCTAssertTrue(app.buttons["questions-banner"].exists, "2 questions")
         shot(app, "feed-question-open")
@@ -44,7 +45,7 @@ final class FeedQuestionUITests: XCTestCase {
 
     func testUndoThenDiscard() {
         let app = launch(["-undoSeconds", "6", "-open", "topic:\(ws):t_7k3f9q"])
-        let option = app.buttons["request-option-order_date"], discard = app.buttons["request-discard"]
+        let option = app.buttons["request-option-order_date"], discard = el(app, "request-m_mockticketq00001").buttons["request-discard"]
         XCTAssertTrue(discard.waitForExistence(timeout: 20)); app.revealWhole(discard)
         option.tap()
         let undo = app.buttons["undo-m_mockticketq00001"]

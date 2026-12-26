@@ -71,7 +71,7 @@ final class ConversationUITests: XCTestCase {
     }
 
     func testQuestionUndoThenAnswered() {
-        let app = launch(["-openChat", "ws_pilatus001", "-openTicket", "t_7k3f9q", "-undoSeconds", "6"])   // 6 s: a busy CI Mac was slower than 3 s to tap Undo
+        let app = launch(["-openChat", "ws_pilatus001", "-openTicket", "t_7k3f9q", "-undoSeconds", "12"])   // 12 s: a busy CI Mac was slower than 6 s to tap Undo
         let timestamp = el(app, "request-option-timestamp")
         XCTAssertTrue(timestamp.waitForExistence(timeout: 20))
         timestamp.tap()
@@ -83,7 +83,7 @@ final class ConversationUITests: XCTestCase {
         XCTAssertTrue(el(app, "request-option-date").waitForExistence(timeout: 5), "back to the open question")
         el(app, "request-option-date").tap()
         let state = app.staticTexts["request-state"]
-        XCTAssertTrue(state.waitForExistence(timeout: 20), "the card says it is answered")
+        XCTAssertTrue(state.waitForExistence(timeout: 30), "the card says it is answered")
         XCTAssertTrue(state.label.hasPrefix("Answered"), state.label)
         XCTAssertTrue(app.staticTexts["DATE"].exists, "with the second answer")
         XCTAssertFalse(app.staticTexts["TIMESTAMP"].exists, "the undone one was not sent")
