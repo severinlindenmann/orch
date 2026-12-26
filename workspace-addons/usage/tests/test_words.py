@@ -210,16 +210,3 @@ def test_the_page_opens_with_the_status_line_and_no_unread_pills():
     assert "Switching needs the account switcher on this computer" not in js
     assert "r.state === 'unknown' ? null" in js
     assert view.index("parts.push(startedToday(m.spread))") < view.index("group('Add an account'")
-
-
-def test_no_account_yet_is_one_card_with_one_next_step():
-    """ORCH-4802: no account: one card, one filled button, and no controls over accounts that are not there."""
-    from pathlib import Path
-
-    js = (Path(__file__).parents[1] / "src/orch_usage/web/usage.js").read_text(encoding="utf-8")
-    assert "Add the account your helpers use" in js
-    assert "a.button.className = i ? 'btn ghost sm' : 'btn primary sm'" in js
-    assert "edit.hidden = editing || noAccount(m);" in js
-    assert "$('auto-row').hidden = elsewhere || noAccount(m);" in js
-    body = js[js.index("    if (none) {") : js.index("    if (m.accounts.length && m.one_account")]
-    assert "history(" not in body and "spreadCard" not in body

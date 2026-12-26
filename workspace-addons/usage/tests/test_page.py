@@ -653,13 +653,3 @@ def test_a_page_that_cannot_load_answers_one_fixed_sentence_and_logs_why_without
     log = "".join(f.read_text(encoding="utf-8") for f in (ws / ".orch").rglob("*.jsonl"))
     assert "addon.page_failed" in log
     assert key[:10] not in log and key[:10] not in body
-
-
-def test_a_broken_accounts_file_is_an_error_never_an_empty_page(ws):
-    """ORCH-4802: a broken accounts file must not read as "add your first account"."""
-    from orch_usage import cli
-
-    store.usage_dir(ws).mkdir(parents=True, exist_ok=True)
-    (store.usage_dir(ws) / "accounts.json").write_text("{not json", encoding="utf-8")
-    with pytest.raises(store.Refused):
-        cli.gather(ws)

@@ -896,39 +896,15 @@
     return parts;
   }
 
-  // a broken accounts file never gets here: gather() refuses it and the page shows its error line
-  const noAccount = m => !m.accounts.length;
-
-  // ORCH-4802: no account yet: one card with the one next step, the other kinds as quiet links under it
-  function noAccountCard(m) {
-    const made = [addButton('Add a helper tool', 'data-add', close => addForm(m.providers || [], close))];
-    if (m.key_new && (m.key_new.providers || []).length) made.push(addButton('Add an API key', 'data-key-add', close => keyForm(null, close)));
-    if (m.gateway_new) made.push(addButton('Add a model gateway', 'data-gateway-add', close => gatewayForm(m, null, close)));
-    made.forEach((a, i) => { a.button.className = i ? 'btn ghost sm' : 'btn primary sm'; });
-    for (const c of (m.others || {}).can_show || []) made.push({button: h('button', {type: 'button', className: 'btn ghost sm', 'data-show': c.id, onclick: e => act('show', c.id + ':on', e.currentTarget)}, ic('plus', 14), ' Show ' + c.label), host: null});
-    const gone = m.removed || [];
-    return h('section', {className: 'card page-empty', 'data-no-account': ''},
-      h('h2', {text: 'Add the account your helpers use'}),
-      h('p', {text: 'When your helper is signed in, its use shows here by itself. Or add one now.'}),
-      h('div', {className: 'page-empty-step'}, h('div', {className: 'usage-adds'}, made.map(a => a.button)), made.map(a => a.host),
-        removedRow(gone.filter(r => r.type === 'helper-tool'), 'helper tool'), removedRow(gone.filter(r => r.type === 'api-key'), 'credit')));
-  }
-
   function overview(m) {
     const G = groupsOf(m), gone = m.removed || [], parts = [];
-    const none = noAccount(m);
-    if (m.status && !none) parts.push(statusLine(m.status));
+    if (m.status) parts.push(statusLine(m.status));
     // ORCH-3732: the helper tool is not signed in: the dashboard's one sentence and its Sign in (opens the sign-in window)
     const out = m.signed_out && typeof m.signed_out.text === 'string' ? m.signed_out : null;
     if (out) parts.push(h('div', {className: 'banner error', role: 'status', 'data-key': 'usage-sign-in'}, h('p', {className: 'grow', text: out.text}),
       embedded ? h('a', {className: 'btn outline sm', href: '/#sign-in', target: '_top', text: out.never ? 'Sign in' : 'Renew'}) : null));
     parts.push(...banners(m));
-    if (none) {
-      parts.push(noAccountCard(m));
-      const shown = (m.others || {}).tiles || [];
-      if (shown.length) parts.push(group('Other subscriptions', 'Shown only: helpers never start on these.', shown.map(otherTile)));
-      return parts;
-    }
+    // ORCH-3740: no account: the status line above says it (no second card that says there is nothing to do)
     if (m.accounts.length && m.one_account && G.sub.length === 1) {
       parts.push(h('section', {className: 'card page-empty state-empty'},
         h('h2', {text: 'One account found'}), h('p', {text: 'Usage shows its use and warns before it runs out. Switching needs a second account.'})));
@@ -1218,12 +1194,12 @@
     autoNote.hidden = true;
     autoNote.textContent = '';
     const edit = $('edit');
-    edit.hidden = editing || noAccount(m);
+    edit.hidden = editing;
     edit.disabled = !embedded || !m.accounts.length || null;
     const parts = [];
     // ORCH-943: another workspace on this computer switches the accounts; this one follows it, or a person takes over
     const own = m.switcher_owner, elsewhere = !!(own && !own.mine && own.running && own.words);
-    $('auto-row').hidden = elsewhere || noAccount(m);
+    $('auto-row').hidden = elsewhere;
     $('owner-tag').hidden = !elsewhere;
     $('owner-tag').textContent = elsewhere ? own.words.tag : '';
     if (elsewhere && !own.followed) {
