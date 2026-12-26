@@ -6,6 +6,7 @@ import Foundation
 enum ChatRoute: Hashable {
     case workspace(String)
     case general(String)   // the General conversation of a workspace (debug `-open general:<ws>`)
+    case generalDay(String, day: String)   // one past day of General chat, read only (a found message that is archived)
     case ticket(workspace: String, ticket: String)
     case starting(workspace: String, id: String)   // a topic just sent, not acked yet: opens at once, turns into the ticket in place
     case group(host: String, id: String)
@@ -127,6 +128,8 @@ enum ChatBuilder {
     static func label(forKind kind: String?) -> String? {
         switch kind { case "result": "RESULT"; case "failure": "DID NOT WORK"; case "stopped": "STOPPED"; default: nil }
     }
+    /// The label as it is shown: "Result", "Did not work", "Stopped" (docs/wording.md: no shouting).
+    static func shownLabel(_ label: String) -> String { label.prefix(1) + label.dropFirst().lowercased() }
 
     private static func isMine(_ line: TicketSnapshot.Line) -> Bool {
         ["person", "you", "human", "me"].contains((line.role ?? line.by ?? "").lowercased())
@@ -213,7 +216,9 @@ enum ChatBuilder {
 
     // MARK: Search (client only, over what is loaded)
 
-    static func search(_ query: String, _ d: ChatData, rows: [RoomRow]) -> ChatSearchResult {
+    /// `generalCutoff`: General's messages up to this time are archived; a hit there opens its day, as the running chat does
+    /// not show it (`GeneralArchive.cutoff`).
+    static func search(_ query: String, _ d: ChatData, rows: [RoomRow], generalCutoff: String? = nil) -> ChatSearchResult {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !q.isEmpty else { return ChatSearchResult() }
         var r = ChatSearchResult()
@@ -226,12 +231,19 @@ enum ChatBuilder {
         r.chats.sort { $0.ticket.at > $1.ticket.at }   // newest first, across the workspaces
         r.chats += oldHits(q, d)
         let inputs = ConversationInputs(messages: d.messages), ix = d.erased.isEmpty ? nil : ConversationBuilder.index(inputs)
+        lazy var days = (ix ?? ConversationBuilder.index(inputs)).receiptDay   // only when an archived text of this phone is found
+        func general(_ m: PhoneMessage) -> ChatRoute {
+            guard let generalCutoff, GeneralArchive.isOld(m.message.createdAt, generalCutoff) else { return .general(m.workspaceId) }
+            var line = ConvItem(id: m.id, at: m.message.createdAt, side: .them)
+            line.day = m.message.body.day ?? (m.fromPhone ? days[m.workspaceId + "|" + m.id]?.day : nil)   // the day the chat files it under
+            return .generalDay(m.workspaceId, day: ChatDay.key(of: line))
+        }
         for m in d.messages where m.message.body.update == nil || m.message.body.update?.kind == "result" {
             guard !(m.message.body.isSilentResult) else { continue }
             guard m.message.body.text.lowercased().contains(q) else { continue }
             if let ix, let id = ConversationBuilder.conversation(of: m, ix, inputs), let cut = d.erased[ReadState.key(id)], m.message.createdAt <= cut { continue }
             let who = (m.fromPhone ? "You" : m.workspaceName)
-            let route: ChatRoute = m.message.ticket.map { .ticket(workspace: m.workspaceId, ticket: $0) } ?? .general(m.workspaceId)
+            let route: ChatRoute = m.message.ticket.map { .ticket(workspace: m.workspaceId, ticket: $0) } ?? general(m)
             r.messages.append(SearchHit(id: m.id, route: route, who: who, text: m.message.body.text, at: m.message.createdAt))
         }
         r.messages.sort { $0.at > $1.at }

@@ -1,7 +1,7 @@
 // The web app's screens (ORCH-4141, draft A "Messenger"): a local test relay with real data from two workspaces,
 // a person signed in with a relay account, every screen at 1280 and 390 (and 1920 for the main ones), and what each
 // screen does: answer in place in Needs you, write your own answer, a review card with pictures and a comment, a
-// ticket's steps and results, New topic, Settings (mute, shared computer) and the install row per browser.
+// ticket's steps and results, New ticket, Settings (mute, shared computer) and the install row per browser.
 // Run it with run.sh next to it (ONLY=screens). Pictures go to OUT.
 import { createRequire } from 'module';
 const require = createRequire(process.env.PW_DIR + '/');
@@ -169,8 +169,8 @@ function png(name) {
   must(await p2.locator('#tabbar').isVisible(), 'phone: Settings keeps the bottom bar');
   await s2('settings-390'); await s2('settings-390-full', true);
   await p2.locator('#tabbar [data-tab=chats]').click();
-  await p2.getByRole('button', { name: 'New topic' }).click();
-  await p2.locator('#b-thread h1', { hasText: 'New topic' }).waitFor();
+  await p2.getByRole('button', { name: 'New ticket' }).click();
+  await p2.locator('#b-thread h1', { hasText: 'New ticket' }).waitFor();
   await s2('new-390'); await s2('new-390-full', true);
   // ---- Tickets ----
   await page.locator('.x-filter [data-tab=tickets]').click();
@@ -242,17 +242,17 @@ function png(name) {
   await page.locator('#b-list .empty-state', { hasText: 'Nothing waits for you' }).waitFor({ timeout: 20000 });
   must(true, 'Needs you is empty once everything is answered');
 
-  // ---- New topic ----
-  await page.getByRole('button', { name: 'New topic' }).first().click();
-  await page.locator('#b-thread h1', { hasText: 'New topic' }).waitFor();
+  // ---- New ticket ----
+  await page.getByRole('button', { name: 'New ticket' }).first().click();
+  await page.locator('#b-thread h1', { hasText: 'New ticket' }).waitFor();
   await page.locator('#new-text').fill('Check the prices of three monitors for the office.');
   await shot('new-1280');
   await page.locator('[data-new] .pick-row', { hasText: 'Altyca office' }).click();
   await page.locator('[data-new] .segmented label', { hasText: 'The helper finishes by itself' }).click();
-  await page.getByRole('button', { name: 'Start topic' }).click();
+  await page.getByRole('button', { name: 'Start ticket' }).click();
   await page.getByText('Sent. A helper starts once Altyca office has it.').waitFor();
   const topic = (await inboxOf(office)).find((m) => m.type === 'text' && m.body.text === 'Check the prices of three monitors for the office.');
-  must(topic && !topic.ticket && topic.body.human_review === false, 'New topic: sent to the picked workspace, no ticket, the helper finishes by itself');
+  must(topic && !topic.ticket && topic.body.human_review === false, 'New ticket: sent to the picked workspace, no ticket, the helper finishes by itself');
   await page.locator('#b-thread h1', { hasText: 'Altyca office' }).waitFor();
 
   // ---- Settings: mute, the shared computer ----

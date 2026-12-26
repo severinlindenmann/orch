@@ -26,6 +26,12 @@ enum ConversationRules {
         hasOlder && !failed && !moreHere && (archived == 0 || hole)
     }
 
+    /// An empty chat says nothing while its earlier messages are on their way. In General that is only as long as its top
+    /// row loads them: where its archive starts, the rest is behind "Older messages" and the chat says so.
+    static func emptyWaits(general: Bool, loadsOlder: Bool, hasOlder: Bool, failed: Bool) -> Bool {
+        general ? loadsOlder : hasOlder && !failed
+    }
+
     /// How far the end of the messages is below the lower edge of the list (0 = the end is on screen).
     static func distanceToEnd(contentHeight: CGFloat, offset: CGFloat, containerHeight: CGFloat) -> CGFloat {
         contentHeight - offset - containerHeight
@@ -780,7 +786,7 @@ struct ConversationView: View {
                 // box): whoever was at the end stays there. The line itself changes before the new layout is there, and the
                 // text just sent stayed half under the message box (ORCH-6217).
                 .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height - $0.contentInsets.top - $0.contentInsets.bottom } action: { _, _ in
-                    if atBottom && listResting { proxy.scrollTo("conversation-bottom", anchor: .bottom) }
+                    if atBottom && listResting && model.focusedQuestion == nil { proxy.scrollTo("conversation-bottom", anchor: .bottom) }
                 }
                 // the news row comes or goes above the chat: whoever was at the end stays there
                 .onChange(of: newsShown) { _, _ in if atBottom { proxy.scrollTo("conversation-bottom", anchor: .bottom) } }
@@ -936,7 +942,8 @@ struct ConversationView: View {
         if space != nil {
             // before the first page came nothing is known yet: the strip above says Loading…
             if let view = ticket?.view, view.light != true { SpaceNothingSaid() }
-        } else if historyDay == nil && model.hasOlderMessages && !model.olderFailed {
+        } else if historyDay == nil && ConversationRules.emptyWaits(general: isGeneral, loadsOlder: isGeneral && generalLoadsOlder,
+                                                                    hasOlder: model.hasOlderMessages, failed: model.olderFailed) {
             EmptyView()   // earlier messages are still on their way (the row above says so): nobody knows yet that there are none
         } else if topicSummary != nil {
             Text("Updates and results show up in this ticket.").themeFont(13).foregroundStyle(Theme.muted)

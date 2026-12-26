@@ -96,7 +96,8 @@ struct ChatsListView: View {
 
     @ViewBuilder private var content: some View {
         if !WorkspacesListRules.isBlank(query), !WorkspacesListRules.isBlank(searched) {
-            searchResults(ChatBuilder.search(searched, model.searchData, rows: model.chatRooms))
+            searchResults(ChatBuilder.search(searched, model.searchData, rows: model.chatRooms,
+                                             generalCutoff: GeneralArchive.cutoff(days: model.archive.autoDays, now: Date())))
         } else if model.showsLoadingPlaceholder {
             // nothing is known yet: with a message above there is nothing more to say
             if model.message == nil { VStack(spacing: 0) {

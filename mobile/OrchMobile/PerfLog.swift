@@ -162,13 +162,13 @@ final class PerfLog: NSObject {
         switch route {
         case nil: return "chats"
         case .workspace: return "workspace"
-        case .general: return "general chat"
+        case .general, .generalDay: return "general chat"
         case .ticket: return "ticket chat"
-        case .starting: return "new topic sending"
+        case .starting: return "new ticket sending"
         case .group: return "group room"
         case .groupHistory: return "group history"
         case .newChat: return "new chat"
-        case .newTopic: return "new topic"
+        case .newTopic: return "new ticket"
         case .info: return "chat info"
         case .space: return "space"
         }

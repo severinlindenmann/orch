@@ -666,7 +666,7 @@ actor MockRelay: RelayAPI {
                  text("m_cd_t2", 540, mine: false, "Your car tax is due on 30 Nov.", by: Self.pilatus, day: today)])
     }
 
-    /// Test and screenshot hook `-mockGeneral YES` (ORCH-6216): a General chat of ten days with Pilatus, 104 messages.
+    /// Test and screenshot hook `-mockGeneral YES` (ORCH-6216): a General chat of ten days with Pilatus, 104 messages; `-mockGeneralLong YES`: 392.
     static func generalDays(now: Date = Date()) -> (sent: [PhoneMessage], received: [PhoneMessage]) {
         let f = ISO8601DateFormatter()
         var sent: [PhoneMessage] = [], received: [PhoneMessage] = []
@@ -681,11 +681,12 @@ actor MockRelay: RelayAPI {
                     ("Who prints the flyer?", "The print shop in Lucerne, by Friday."),
                     ("Please remind me on Thursday.", "I will. The stand plan is with the organiser."),
                     ("How many people signed up?", "48 so far, 6 more than last year.")]
+        let perDay = UserDefaults.standard.bool(forKey: "mockGeneralLong") ? 32 : 8
         for day in [10, 8, 6, 5, 2, 1] {
-            for n in 0..<8 {
-                let t = talk[n % talk.count], at = Double(day) * 86_400 + Double(8 - n) * 600
+            for n in 0..<perDay {
+                let t = talk[n % talk.count], at = Double(day) * 86_400 + Double(perDay - n) * 600
                 add("m_gd\(day)q\(n)", at, mine: true, n < 4 ? t.0 : "And then? (\(n))")
-                add("m_gd\(day)a\(n)", at - 60, mine: false, n < 4 ? t.1 : "Done, step \(n) of day \(day) is saved.")
+                add("m_gd\(day)a\(n)", at - 60, mine: false, n < 4 ? t.1 : "Done, step \(n) of day \(day) is saved." + (n == 7 ? " See PIL-12." : ""))
             }
         }
         for (n, t) in talk.enumerated() {

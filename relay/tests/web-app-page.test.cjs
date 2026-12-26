@@ -14,7 +14,7 @@ const read = (f) => fs.readFileSync(path.join(WEB, f), 'utf8');
 // the order of api.rs app_js(); the last line hands the test what it looks at
 const PARTS = ['core', 'data', 'feed', 'cards-v2', 'cards', 'signin', 'screens', 'more', 'offline', 'main'];
 const SRC = `${read('rules.js')}\n;\n(function () {\n'use strict';\n${PARTS.map((p) => read(p + '.js')).join('\n')}
-;window.__app = { P, D, V, lines, chatPane, setShared, notifyOn, get DEV() { return DEV; }, get SHARED() { return SHARED; } };\n})();\n`;
+;window.__app = { P, D, V, Older, lines, chatPane, setShared, notifyOn, get DEV() { return DEV; }, get SHARED() { return SHARED; } };\n})();\n`;
 
 // Anything on the page: takes every call, keeps what is set on it.
 function el() {
@@ -107,6 +107,17 @@ test('the timer and the browser\'s "online" at the same moment start the app onc
   for (const f of listeners.online) await f();
   await new Promise((r) => setTimeout(r, 50));
   assert.strictEqual(calls.filter((c) => c.path === '/app/me').length, 3, 'no further check of the sign-in: the wait is over');
+});
+
+test('an empty chat says that nothing is there only when no earlier messages are left to load (ORCH-6217)', async () => {
+  const { app } = load({ net: relay });
+  await settle(() => app.D.loaded, 'the start');
+  const w = { id: 'ws_a', name: 'Sales desk', online: true };
+  app.D.ws = [w]; app.D.messages = [];
+  assert.match(app.chatPane(w), /Nothing here yet/);
+  app.Older.next = 'c100';
+  assert.doesNotMatch(app.chatPane(w), /Nothing here yet/, 'nobody knows that yet');
+  assert.match(app.chatPane(w), /data-older/);
 });
 
 test('General chat: its name, Read only once a helper has the text, and the marks are no lines (ORCH-6216)', async () => {

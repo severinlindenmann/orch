@@ -163,7 +163,7 @@ await waitFor(async () => (await iconCount()) === 1, 'the icon number does not s
 must((await page.locator('[data-needs-count]').textContent()) === '1', 'the icon number is the Needs you count again (1)');
 // a click on it opens the item: the worker tells the open app
 await page.locator('[data-go=new]').first().click();
-await page.getByRole('heading', { name: 'New topic', level: 1 }).waitFor();
+await page.getByRole('heading', { name: 'New ticket', level: 1 }).waitFor();
 await page.evaluate((id) => navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { open: { kind: 'chat', id } } })), dev.id);
 await page.getByRole('heading', { name: 'orch development', level: 1 }).waitFor();
 must(true, 'a notification click opens its chat');

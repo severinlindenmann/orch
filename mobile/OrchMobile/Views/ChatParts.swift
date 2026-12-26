@@ -425,7 +425,7 @@ struct MessageBubble: View {
                         }.fixedSize(horizontal: false, vertical: true)
                     }
                     if let label = item.label {
-                        Text(label).themeFont(12, .semibold).foregroundStyle(label == "DID NOT WORK" ? Theme.danger : Theme.brand)
+                        Text(ChatBuilder.shownLabel(label)).themeFont(12, .semibold).foregroundStyle(label == "DID NOT WORK" ? Theme.danger : Theme.brand)
                     }
                     if !item.text.isEmpty {
                         if inlineStamp { InlineStampLayout { textView; stamp(onMedia: false) } } else { textView }

@@ -6,6 +6,8 @@ struct ChatHistoryView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var memo = DaysMemo()
+    /// The sheet's own stack: a link to a ticket in an old message opens here, not unseen under the sheet.
+    @State private var path: [ChatRoute] = []
     private var searching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     /// The chat's past days, worked out once per change and day: typing in the search never sorts the chat again.
@@ -24,7 +26,7 @@ struct ChatHistoryView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             TimelineView(.everyMinute) { context in
                 let today = ChatDay.key(for: context.date)
                 let days = Self.listed(memo.days(model.conversationItems(.general(workspace: workspaceId)), today: today),
@@ -101,7 +103,7 @@ struct ChatHistoryView: View {
                 default: EmptyView()
                 }
             }
-        }.tint(Theme.brand)
+        }.tint(Theme.brand).environment(\.openRoute, OpenRoute(tab: .chats) { path.append($0) })
     }
 
     /// What this phone does not hold yet comes page by page while the end of the list shows, so a search ends only at the

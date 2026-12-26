@@ -33,7 +33,7 @@
     render();
   }
 
-  // ---- sending: a text with files (up to 25 MB each), to a workspace's chat, a ticket, or as a new topic ----
+  // ---- sending: a text with files (up to 25 MB each), to a workspace's chat, a ticket, or as a new ticket ----
   // One upload at a time per browser (the relay takes no second one), so a second chat's files wait for the first's.
   let upTail = Promise.resolve();
   function upload(staged) {

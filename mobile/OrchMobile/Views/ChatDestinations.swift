@@ -23,6 +23,7 @@ extension View {
                 switch route {
                 case .workspace(let id): WorkspaceView(workspaceId: id)
                 case .general(let id): ChatRoomView(workspaceId: id)
+                case .generalDay(let ws, let day): ConversationView(id: .general(workspace: ws), historyDay: day)
                 case .ticket(let ws, let ticket): TicketChatView(workspaceId: ws, ticketId: ticket)
                 case .starting(let ws, let id): ConversationView(id: .starting(workspace: ws, id: id))
                 case .info(let ws, let ticket):
