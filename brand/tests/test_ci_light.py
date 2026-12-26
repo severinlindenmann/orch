@@ -571,3 +571,51 @@ def test_the_relay_job_runs_the_admin_page_dom_checks():
     line = next(ln for ln in ci.splitlines() if ln.strip().startswith("relay: ["))
     assert "'workspace-addons/dashboard/mockup/relay/portal-demo.js'" in line
     assert "workspace-addons/dashboard/mockup/relay/portal-demo.js" in (ROOT / "relay/tests/portal-polish.cjs").read_text(encoding="utf-8")
+
+
+# -- tested release pull request (ORCH-6232) ------------------------------------------------------------------
+JOBS = [{"name": n, "conclusion": "success"} for n in (
+    "gate", "workspace / test (ubuntu-latest, 1/4)", "workspace / test (macos-latest, 1/5)",
+    "workspace / test (windows-latest, 1/16)", "workspace / windows-standard-user")]
+TESTED = {
+    "path": ".github/workflows/ci.yml", "event": "workflow_dispatch", "head_branch": "release-test/7-abc", "head_sha": "c",
+    "head_repository": {"full_name": "o/r"}, "status": "completed", "conclusion": "success",
+    "updated_at": "2026-12-26T01:00:00Z", "jobs": JOBS,
+}
+NOW = "2026-12-26T05:00:00+00:00"
+
+
+def _release(run=TESTED, parents=("c", "m"), tree="T", first="T", merged="T", now=NOW):
+    return proven.decide_release(list(parents), tree, first, merged, [run], "o/r", now)[0]
+
+
+def test_a_release_pull_request_with_the_tested_files_is_proven():
+    assert _release()
+
+
+def test_a_release_pull_request_is_not_proven_in_any_doubt():
+    assert not _release(parents=("c",))
+    assert not _release(first="U")  # the release branch brought files of its own
+    assert not _release(merged="U")  # main moved
+    assert not _release(now="2026-12-28T05:00:00+00:00")  # an old run
+    for change in (
+        {"conclusion": "failure"}, {"status": "in_progress"}, {"event": "pull_request"}, {"head_branch": "feat/x"},
+        {"head_sha": "other"}, {"head_repository": {"full_name": "fork/r"}}, {"path": ".github/workflows/x.yml"},
+        {"jobs": []},
+    ):
+        assert not _release(dict(TESTED, **change)), change
+    for job in JOBS:  # a run without one of the systems, or with it skipped
+        assert not _release(dict(TESTED, jobs=[j for j in JOBS if j is not job])), job["name"]
+        assert not _release(dict(TESTED, jobs=[dict(j, conclusion="skipped") if j is job else j for j in JOBS]))
+
+
+def test_a_tested_release_pull_request_skips_only_what_the_test_run_ran():
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    for key in ("contracts", "workspace", "w2w", "story", "addons", "wall", "publish", "relay", "transcription",
+                "mobile", "brand", "clock"):
+        assert f"{key}: ${{{{ steps.tested.outputs.tested != 'true' && steps.f.outputs.{key} || '' }}}}" in ci, key
+    for key in ("smoke", "e2e", "dashshots"):  # a manual run has none of these: they always run
+        assert f"{key}: ${{{{ steps.f.outputs.{key} }}}}" in ci, key
+    step = ci.split("- id: tested", 1)[1].split("- id: f", 1)[0]
+    for word in ("github.base_ref == 'main'", "startsWith(github.head_ref, 'release/')", "== github.repository"):
+        assert word in step, word

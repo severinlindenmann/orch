@@ -40,7 +40,7 @@ def test_ci_calls_the_clock_suites_again_and_the_final_check_waits_for_them():
     ci_jobs = jobs(CI)
     assert "uses: ./.github/workflows/clock.yml" in ci_jobs["clock"]
     assert "clock" in needs_of_last(CI) and "addons" in needs_of_last(CI)
-    assert "clock: ${{ steps.f.outputs.clock }}" in CI
+    assert "clock: ${{ steps.tested.outputs.tested != 'true' && steps.f.outputs.clock || '' }}" in CI
     cond = re.search(r"^    if: (.*)$", ci_jobs["clock"], re.MULTILINE).group(1)
     assert "outputs.queue == 'true'" in cond and "outputs.clock == 'true'" in cond and "outputs.light != 'true'" in cond
 

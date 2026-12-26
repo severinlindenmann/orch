@@ -63,22 +63,22 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      contracts: ${{ steps.f.outputs.contracts }}
-      workspace: ${{ steps.f.outputs.workspace }}
+      contracts: ${{ steps.tested.outputs.tested != 'true' && steps.f.outputs.contracts || '' }}
+      workspace: ${{ steps.tested.outputs.tested != 'true' && steps.f.outputs.workspace || '' }}
       smoke: ${{ steps.f.outputs.smoke }}
       e2e: ${{ steps.f.outputs.e2e }}
-      w2w: ${{ steps.f.outputs.w2w }}
-      story: ${{ steps.f.outputs.story }}
-      addons: ${{ steps.f.outputs.addons }}
-      wall: ${{ steps.f.outputs.wall }}
-      publish: ${{ steps.f.outputs.publish }}
-      relay: ${{ steps.f.outputs.relay }}
-      transcription: ${{ steps.f.outputs.transcription }}
-      mobile: ${{ steps.f.outputs.mobile }}
-      brand: ${{ steps.f.outputs.brand }}
+      w2w: ${{ steps.tested.outputs.tested != 'true' && steps.f.outputs.w2w || '' }}
+      story: ${{ steps.tested.outputs.tested != 'true' && steps.f.outputs.story || '' }}
+      addons: ${{ steps.tested.outputs.tested != 'true' && steps.f.outputs.addons || '' }}
+      wall: ${{ steps.tested.outputs.tested != 'true' && steps.f.outputs.wall || '' }}
+      publish: ${{ steps.tested.outputs.tested != 'true' && steps.f.outputs.publish || '' }}
+      relay: ${{ steps.tested.outputs.tested != 'true' && steps.f.outputs.relay || '' }}
+      transcription: ${{ steps.tested.outputs.tested != 'true' && steps.f.outputs.transcription || '' }}
+      mobile: ${{ steps.tested.outputs.tested != 'true' && steps.f.outputs.mobile || '' }}
+      brand: ${{ steps.tested.outputs.tested != 'true' && steps.f.outputs.brand || '' }}
       dashshots: ${{ steps.f.outputs.dashshots }}
       perf: ${{ steps.f.outputs.perf }}
-      clock: ${{ steps.f.outputs.clock }}
+      clock: ${{ steps.tested.outputs.tested != 'true' && steps.f.outputs.clock || '' }}
       oscode: ${{ steps.os.outputs.oscode }}
       # ORCH-545: light = a pull request into develop on its own (one light job, ~5 min); queue = a merge queue
       # group (orch-queue/...: the full suite once, whatever files it touches); proven = a push to develop with the
@@ -87,6 +87,7 @@ jobs:
       queue: ${{ steps.place.outputs.queue }}
       wintests: ${{ steps.win.outputs.wintests }}
       proven: ${{ steps.proven.outputs.proven }}
+      tested: ${{ steps.tested.outputs.tested }}
     permissions:
       contents: read
       actions: read  # ci_proven.py reads the queue group's ci run
@@ -112,6 +113,17 @@ jobs:
           fi
           echo "changes since: ${sha:-default}"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      # A release pull request whose files the release keeper's test run already ran green is not tested again
+      # (ORCH-6232, scripts/ci_proven.py --release): the outputs below then say "nothing changed" for every job that
+      # run ran. Any doubt (other files, main moved, a red, missing, old or partial run, GitHub did not answer) =
+      # not tested, and every job runs as before. The CLI smoke, the e2e smoke and the dashboard pictures always run.
+      - id: tested
+        if: github.event_name == 'pull_request' && github.base_ref == 'main' && startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: echo "tested=$(python3 scripts/ci_proven.py --release --head "$HEAD_SHA" --sha "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY")" >> "$GITHUB_OUTPUT"
       - id: f
         if: github.event_name != 'schedule' && !inputs.nightly
         uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad  # v3.0.4
@@ -166,7 +178,7 @@ jobs:
       # parts (ORCH-315, ORCH-1118 q7); a light pull request into develop never does, so it is not asked. Not while
       # Windows is known red: then they run after the merge and nightly only (--pr, docs/ci-checks.md, ORCH-453).
       - id: os
-        if: github.event_name == 'pull_request' && steps.place.outputs.light != 'true'
+        if: github.event_name == 'pull_request' && steps.place.outputs.light != 'true' && steps.tested.outputs.tested != 'true'
         env:
           BASE: origin/${{ github.base_ref }}
         # two lines: inside the echo a crash of the script left the step green with an empty answer, and the group
@@ -430,7 +442,7 @@ jobs:
   # main always run it, whatever files changed: that catches a break through anything the filter does not name.
   browse-wall:
     needs: changes
-    if: (github.event_name == 'schedule' || inputs.nightly) || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main') || (needs.changes.outputs.wall == 'true' && needs.changes.outputs.light != 'true' && needs.changes.outputs.proven != 'true')
+    if: (github.event_name == 'schedule' || inputs.nightly) || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main' && needs.changes.outputs.tested != 'true') || (needs.changes.outputs.wall == 'true' && needs.changes.outputs.light != 'true' && needs.changes.outputs.proven != 'true')
     uses: ./.github/workflows/browse-wall.yml
   # publish, relay and transcription: in the queue group (by path), not on a light pull request (ORCH-1118 q6)
   publish:

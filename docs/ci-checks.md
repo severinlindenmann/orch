@@ -140,6 +140,18 @@ names the source PR's **current head**, not a commit from before a rebase. The p
 merging; look for the *next* group and its members in `orch pull-requests queue list` and the runner log.
 Increasing `max_group` does not help a PR that must run alone.
 
+## A release pull request with tested files (ORCH-6232)
+
+The release keeper runs the full `ci` on a `release-test/...` branch and opens the pull request into main only when
+it is green. The release branch merges main with `-s ours`, so the pull request has the very same files, and testing
+them a second time cost 57 to 90 minutes. So its `changes` job asks `scripts/ci_proven.py --release`: same git tree
+as the tested commit, also in the merge commit GitHub checks out, and a manual `ci` run of that commit on a
+`release-test/` branch that ended green less than 24 hours ago with its Linux, macOS, Windows and standard-user jobs.
+Then the jobs that run already ran are skipped. The CLI smoke, the e2e smoke and the dashboard pictures still run
+(a manual run has none of them). In every other case (other files, main moved, red or old or partial run, a fork,
+GitHub did not answer) every job runs as before. A skipped check is green for the final ci check and for the release
+keeper.
+
 ## The list
 
 | Check | Pull request into develop | Queue group (`orch-queue/…`) | Push to develop | Nightly | Release (pull request into main + release check) |
