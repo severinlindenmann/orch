@@ -75,9 +75,12 @@ ALLOW = {
 # (file, function) -> why it may read a step/ref/plan `by` or another person field (answered_by, wont_by,
 # person, description_by) raw. History reads stay under ALLOW.
 PERSON_OK = {
-    ("workspace/src/orch/tickets.py", "itself_open"): "only asks if the answer is still orch's own (agent:)",
     (
-        "workspace/src/orch/tickets.py",
+        "workspace/src/orch/tickets_questions.py",
+        "itself_open",
+    ): "only asks if the answer is still orch's own (agent:)",
+    (
+        "workspace/src/orch/tickets_questions.py",
         "standing_answer",
     ): "reads history.shown_ticket (its first line): an unproven name is no person (ORCH-4722)",
     (
@@ -218,7 +221,7 @@ PERSON_OK = {
         "_shown_sessions",
     ): "a session record's person, to show only their own browsers (ORCH-4980), not a ticket",
     (
-        "workspace/src/orch/tickets.py",
+        "workspace/src/orch/tickets_questions.py",
         "_reviewer_answer_stored",
     ): "writer guard: does the stored question still hold the Reviewer's answer (ORCH-425 undo)",
 }
@@ -253,7 +256,10 @@ SHOWN = {
         "workspace/src/orch/tickets_prepare.py",
         "worked_since_prepare",
     ): "history.shown_ticket(...) for the steps",
-    ("workspace/src/orch/tickets.py", "new_answers"): "ticket = history.shown_ticket(root, ticket) first",
+    (
+        "workspace/src/orch/tickets_questions.py",
+        "new_answers",
+    ): "ticket = history.shown_ticket(root, ticket) first",
     ("workspace/src/orch/cli.py", "_show"): "t = history.shown_ticket(...) first",
     (
         "workspace/src/orch/review.py",
