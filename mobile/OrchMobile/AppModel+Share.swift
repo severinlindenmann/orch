@@ -23,7 +23,8 @@ extension AppModel {
     func shareContext(phone: String) -> ShareContext {
         let last = UserDefaults.standard.dictionary(forKey: Self.shareLastOpenKey) as? [String: String] ?? [:]
         let known = workspaces.isEmpty ? pairedWorkspaces.map { ($0.id, $0.displayName) } : workspaces.map { ($0.id, OrchMobile.displayName($0.name)) }
-        return ShareContext(phone: phone, workspaces: known.map { id, name in
+        let shown = known.filter { !isHiddenHere($0.0) }   // hidden on this phone (ORCH-6215); all hidden: a share still has a place to go
+        return ShareContext(phone: phone, workspaces: (shown.isEmpty ? known : shown).map { id, name in
             let rows = tickets.filter { $0.workspace == id && $0.ticket != nil && $0.status != .done && !isSpaceChat(id, $0.ticket) }
                 .sorted { $0.at > $1.at }
                 .prefix(ShareContext.maxTickets)

@@ -289,7 +289,7 @@ struct GroupHistoryView: View {
                     }
                 }
                 Text("Finished groups").themeFont(15, .semibold).frame(maxWidth: .infinity, alignment: .leading)
-                let groups = GroupRoomRules.rows(model.groups, closed: true)
+                let groups = GroupRoomRules.rows(model.groups, closed: true).filter { !model.isHiddenHere($0.key.host) }
                 if groups.isEmpty { Text("No finished groups yet.").foregroundStyle(Theme.muted) }
                 ForEach(groups, id: \.key) { GroupListRow(group: $0, history: true) }
             }.padding(16)

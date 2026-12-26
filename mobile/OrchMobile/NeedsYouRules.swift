@@ -97,15 +97,15 @@ enum NeedsYouRules {
 extension AppModel {
     /// Everything that waits for the person, from every workspace.
     var needsYou: NeedsYouRules.List {
-        let known = Set(workspaces.map(\.id))
+        let known = Set(workspaces.map(\.id)), shown = Set(shownWorkspaces.map(\.id))
         let requests = Array(v2.requests.values)
         let answered = Set(v2Accepted.keys)
         let chats = NeedsYouRules.candidates(questions: questions, answers: answers, requests: requests,
                                              commands: Array(v2.commands.values), known: known)
         return NeedsYouRules.List(
-            holds: NeedsYouRules.holds(chats.map { ($0, conversationItems($0)) }, known: known,
+            holds: NeedsYouRules.holds(chats.filter { shown.contains($0.workspace) }.map { ($0, conversationItems($0)) }, known: shown,
                                        answered: answered),
             results: NeedsYouRules.results(questions: questions, answers: answers, requests: requests, answered: answered,
-                                           known: known) { ws, t in self.ticket(ws, t).map { ($0.displayTitle, $0.key) } })
+                                           known: shown) { ws, t in self.ticket(ws, t).map { ($0.displayTitle, $0.key) } })
     }
 }

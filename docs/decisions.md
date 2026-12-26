@@ -658,3 +658,8 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-25 (ORCH-5921, owner): **the phone rings only for what needs the person, and for tickets they wrote in or
   started on the phone.** Those stay unread until seen; news end when the ticket is done and seen, 7 days after the last
   own line, or with one tap. Opening a ticket turns nothing on. Another finished ticket waits silently in the list.
+- 2026-12-26 (ORCH-6215, owner): **a swipe to the left on a workspace offers Read all and Hide on this phone.** Hide is
+  this phone's own choice: the workspace is gone from its lists, Needs you, Tickets, search, counts and notifications,
+  and only the person brings it back, from a line at the end of the list. No other device hears of it. It takes the place
+  of "the phone no longer hides workspaces" (ORCH-5922); the person-wide Hidden (ORCH-4525) stays as it is. Read all
+  tells the person's other devices once its Undo is over. The web app has the same two in the `⋯` of a chat row.

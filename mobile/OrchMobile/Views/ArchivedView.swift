@@ -49,7 +49,7 @@ struct ArchiveToastBar: View {
                     Text("Undo").themeFont(15, .semibold).foregroundStyle(Theme.brand)
                         .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                 }.buttonStyle(PressStyle()).accessibilityIdentifier("\(toast.kind)-undo")
-                    .accessibilityHint("Reverses the last archive or move back action.")
+                    .accessibilityHint("Takes back what you just did.")
             }
         }.foregroundStyle(Theme.text).padding(.horizontal, 16).padding(.vertical, 4)
             .background(Theme.surface3, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))

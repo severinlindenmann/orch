@@ -197,3 +197,11 @@ side by side: **Chat**, the one chat with its lead helper, with reports ("Finish
 cards, and **Needs you**, the same cards as the Needs you place, only of this Space. "Write your own" goes to the message
 box of the Chat part. On Needs you a question names its Space instead of its key. To-dos, notes and files of a Space are
 not on the phone. A Space of an older workspace keeps its one row of questions among the chats.
+
+## 26 Dec Read all and Hide on this phone (ORCH-6215)
+
+A swipe to the left on a workspace shows two buttons: **Read all** (every chat of it is read, with Undo for a few
+seconds) and **Hide** (on this phone only). A long press offers the same two. A hidden workspace is gone from Workspaces,
+Needs you, Tickets, the search, the counts and the notifications of this phone; "2 hidden on this phone" at the end of
+the list opens to say what hiding does and brings each one back with Show. All hidden: the line is open. In the web app
+the same two are in the ⋯ of a chat row, "Hide in this browser".

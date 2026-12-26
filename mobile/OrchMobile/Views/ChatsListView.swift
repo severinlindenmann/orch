@@ -15,6 +15,8 @@ struct ChatsListView: View {
     @State private var searched = ""
     @State private var sheet: ShellSheet?
     @State private var showSettings = false
+    @State private var toast: ArchiveToast?
+    @State private var hiddenOpen = false
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -41,6 +43,7 @@ struct ChatsListView: View {
                 if !Task.isCancelled { searched = query }
             }
             .confirmDelete($deleting) { id in model.deleteChat(id) }
+            .archiveToast($toast)
             // `-startTab settings` (tests, screenshots) and old callers that set `model.tab = .settings`.
             .task(id: model.tab) { if model.tab == .settings { model.tab = .chats; showSettings = true } }
             .navigationDestination(isPresented: $showSettings) { SettingsView().toolbar(.visible, for: .navigationBar).toolbar(.hidden, for: .tabBar) }
@@ -93,7 +96,7 @@ struct ChatsListView: View {
 
     @ViewBuilder private var content: some View {
         if !WorkspacesListRules.isBlank(query), !WorkspacesListRules.isBlank(searched) {
-            searchResults(ChatBuilder.search(searched, model.chatData, rows: model.chatRooms))
+            searchResults(ChatBuilder.search(searched, model.searchData, rows: model.chatRooms))
         } else if model.showsLoadingPlaceholder && model.message == nil {
             VStack(spacing: 0) {
                 ForEach(0..<3, id: \.self) { _ in
@@ -104,6 +107,10 @@ struct ChatsListView: View {
                 }
             }.frame(maxWidth: .infinity, alignment: .leading).background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
                 .skeleton(true).accessibilityHidden(true)
+        } else if model.workspaceSummaries.isEmpty && !model.hiddenWorkspaces.isEmpty {
+            Text(WorkspaceSwipeRules.allHidden).themeFont(17).foregroundStyle(Theme.muted).frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 12).accessibilityIdentifier("workspaces-all-hidden")
+            hiddenLine(open: true)
         } else if model.workspaceSummaries.isEmpty {
             VStack(spacing: 14) {
                 Image(systemName: "bubble.left").themeFont(32).foregroundStyle(Theme.brand)
@@ -123,6 +130,7 @@ struct ChatsListView: View {
                 }
             }.animation(Motion.smooth(reduceMotion), value: shown.map(\.id))
             otherGroups
+            hiddenLine(open: hiddenOpen)
             HStack(spacing: 6) {
                 Image(systemName: "lock").themeFont(13).accessibilityHidden(true)
                 Text("Your chats stay on your own computers.").themeFont(13)
@@ -133,7 +141,7 @@ struct ChatsListView: View {
 
     /// Groups of a workspace that is not in the list above (they have no workspace screen to sit on).
     @ViewBuilder private var otherGroups: some View {
-        let listed = Set(model.workspaceSummaries.map(\.id))
+        let listed = Set(model.allWorkspaceSummaries.map(\.id))   // a hidden workspace's groups are hidden with it
         let open = GroupRoomRules.withoutWorkspace(model.groups, workspaces: listed)
         let finished = GroupRoomRules.withoutWorkspace(model.groups, workspaces: listed, closed: true).count
         if !open.isEmpty {
@@ -160,8 +168,57 @@ struct ChatsListView: View {
                                 time: ShellTime.short(summary.lastAt),
                                 unreachable: WorkspacesListRules.unreachable(model.presence(of: summary.id, now: now), now: now),
                                 muted: model.notificationsMuted(workspace: summary.id, now: now),
-                                menuMuted: summary.workspace.isMuted(now: now))
+                                menuMuted: summary.workspace.isMuted(now: now),
+                                readAll: { readAll(summary) }, hide: { hide(summary) })
             .steady()
+    }
+
+    private func readAll(_ summary: WorkspaceSummary) {
+        guard model.readAll(summary.id) else { return }
+        say(WorkspaceSwipeRules.readDone(WorkspaceAlias.name(for: summary.workspace))) { model.undoReadAll() }
+    }
+    private func hide(_ summary: WorkspaceSummary) {
+        withAnimation(Motion.smooth(reduceMotion)) { model.hideHere(summary.id) }
+        say(WorkspaceSwipeRules.hideDone(WorkspaceAlias.name(for: summary.workspace))) { show(summary.id) }
+    }
+    private func show(_ id: String) { withAnimation(Motion.smooth(reduceMotion)) { model.showHere(id) } }
+    private func say(_ text: String, undo: @escaping () -> Void) {
+        toast = ArchiveToast(text: text, undo: undo, kind: "workspace")
+        model.showAnnouncement(text)
+    }
+
+    /// The way back: a quiet line at the end of the list, with the hidden ones and what hiding does behind a tap.
+    @ViewBuilder private func hiddenLine(open: Bool) -> some View {
+        let hidden = model.hiddenWorkspaces
+        if !hidden.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                if !model.workspaceSummaries.isEmpty {
+                    Button { withAnimation(Motion.smooth(reduceMotion)) { hiddenOpen.toggle() } } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "eye.slash").themeFont(17).frame(width: 24).accessibilityHidden(true)
+                            Text(WorkspaceSwipeRules.line(hidden.count)).themeFont(15)
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.down").themeFont(13, .semibold).rotationEffect(.degrees(open ? 180 : 0)).accessibilityHidden(true)
+                        }.foregroundStyle(Theme.muted).frame(minHeight: 44).contentShape(Rectangle())
+                    }.buttonStyle(PressStyle()).accessibilityIdentifier("hidden-line").accessibilityValue(open ? "Open" : "Closed")
+                }
+                if open {
+                    ForEach(hidden) { w in
+                        let name = WorkspaceAlias.name(for: w)
+                        HStack(spacing: 14) {
+                            WorkspaceBadge(name: name, icon: w.icon, color: w.color, size: 40)
+                            Text(name).themeFont(17).lineLimit(ChatsRowRules.titleLines(typeSize.isAccessibilitySize)).frame(maxWidth: .infinity, alignment: .leading)
+                            Button { show(w.id) } label: {
+                                Text(WorkspaceSwipeRules.show).themeFont(15, .semibold).foregroundStyle(Theme.brand)
+                                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                            }.buttonStyle(PressStyle()).accessibilityLabel("\(WorkspaceSwipeRules.show) \(name)").accessibilityIdentifier("show-\(w.id)")
+                        }.padding(.vertical, 6)
+                    }
+                    Text(WorkspaceSwipeRules.explain).themeFont(13).foregroundStyle(Theme.muted).padding(.top, 6)
+                        .accessibilityIdentifier("hidden-explain")
+                }
+            }.padding(.top, 8)
+        }
     }
 
     @ViewBuilder private func searchResults(_ result: ChatSearchResult) -> some View {

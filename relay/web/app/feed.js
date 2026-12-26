@@ -2,7 +2,7 @@
   // /v1/feed, then the live stream /v1/feed/live (resumed with Last-Event-ID). Request and command cards, every
   // state of them as the relay keeps it, read marks. Nothing lives only in this tab: a card's label comes from the
   // state items in the feed. It runs next to the old /v1/phone/* view until the cut-over (ORCH-2836).
-  const F = { epoch: 0, rows: [], ids: new Set(), cursor: null, states: new Map(), marks: new Map(), tview: new Map(), conn: 'off', retryAt: 0, tries: 0, ctl: null, timer: null, dog: null, gen: 0, busy: {}, pend: {}, sentMark: {}, marking: {}, moreOpen: null, reach: null, widening: false };
+  const F = { epoch: 0, rows: [], ids: new Set(), cursor: null, states: new Map(), marks: new Map(), tview: new Map(), conn: 'off', retryAt: 0, tries: 0, ctl: null, timer: null, dog: null, gen: 0, busy: {}, pend: {}, sentMark: {}, marking: {}, moreOpen: null, reach: null, widening: false, readAll: { marks: {}, news: {} } };
   const RANK = { open: 0, read: 1, answered: 2, allowed: 2, refused: 2, expired: 2, taken_back: 2, started: 3, finished: 4, failed: 4 };
   const SETTLED = new Set(['answered', 'allowed', 'refused', 'expired', 'taken_back']);
   const isWs = (a) => /^ws_/.test(a || ''), isDev = (a) => /^ph_/.test(a || '');
@@ -97,7 +97,10 @@
   function personMark(chat) { let n = 0; for (const x of (F.marks.get(chat) || new Map()).values()) n = Math.max(n, x.upto); return n; }
   // While the feed is still read from the start the read marks are not all in yet: no count until they are.
   // The same for a workspace that came later, until its items are read (feedWiden).
-  const unreadOf = (ws, tid) => (F.filling && !F.kept) || (F.reach && !F.reach.has(ws)) ? 0 : Math.max((newsOf(ws, tid) || {}).unseen || 0, v2Of(ws, tid).filter((m) => !isDev(m.from) && Number.isInteger(m.seq) && m.chat && m.seq > personMark(m.chat)).length);
+  // Read all (more.js) counts here at once; the person's other devices hear of it when its Undo is over.
+  const readUpTo = (chat) => Math.max(personMark(chat), (F.readAll.marks[chat] || {}).upto || 0);
+  const newsLeft = (ws, tid) => { const n = (newsOf(ws, tid) || {}).unseen || 0; return n > ((F.readAll.news[ws + '/' + tid] || {}).unseen || 0) ? n : 0; };
+  const unreadOf = (ws, tid) => (F.filling && !F.kept) || (F.reach && !F.reach.has(ws)) ? 0 : Math.max(newsLeft(ws, tid), v2Of(ws, tid).filter((m) => !isDev(m.from) && Number.isInteger(m.seq) && m.chat && m.seq > readUpTo(m.chat)).length);
   // Tickets that so far reach this browser only as orch.msg/2 items join the list next to the old ones.
   function mergeV2Tickets() {
     for (const m of F.rows) {
@@ -375,6 +378,12 @@
     V.settings.ticket_news = s.ticket_news; redraw();
   }
 
+  // One signed read mark, and taken in here once the relay has it.
+  async function sendMark(ws, chat, upto) {
+    const msg = v2msg(ws, chat, 'state', 'read', { state: { reader: 'human:' + DEV.id, read_up_to: upto, at: nowZ() } });
+    await api('POST', '/v1/feed/messages', await signedBody(msg));
+    feedTake({ message: { ...msg, via: { by: 'browser' } } });
+  }
   // This browser's own read mark (§12.6): sent when an open conversation shows a line no device of this person and
   // no dashboard has read yet. Once per chat and line; a refusal is not retried until a newer line comes, a send that
   // did not get through (no connection, the relay busy) goes out again with the next draw.
@@ -387,8 +396,7 @@
     for (const [chat, upto] of top) {
       if (upto <= personMark(chat) || upto <= (F.sentMark[chat] || 0) || F.marking[chat]) continue;
       F.marking[chat] = true; F.sentMark[chat] = upto;
-      const msg = v2msg(ws, chat, 'state', 'read', { state: { reader: 'human:' + DEV.id, read_up_to: upto, at: nowZ() } });
-      signedBody(msg).then((b) => api('POST', '/v1/feed/messages', b)).then(() => { feedTake({ message: { ...msg, via: { by: 'browser' } } }); redraw(); })
+      sendMark(ws, chat, upto).then(() => redraw())
         .catch((x) => { if (x instanceof Cut) return cut(); if ((!x.status || x.status >= 500 || x.status === 429) && F.sentMark[chat] === upto) delete F.sentMark[chat]; }).finally(() => { delete F.marking[chat]; });
     }
   }

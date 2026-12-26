@@ -63,8 +63,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                             withCompletionHandler completionHandler: @escaping @Sendable (UNNotificationPresentationOptions) -> Void) {
+        let workspace = notification.request.content.userInfo["workspace"] as? String
         DispatchQueue.main.async {
             if let model = AppDelegate.model { Task { await model.refresh() } }
+            // hidden on this phone, and the relay did not hear of it yet (ORCH-6215)
+            if let workspace, AppDelegate.model?.isHiddenHere(workspace) == true { return completionHandler([]) }
             completionHandler([.banner, .sound])
         }
     }
@@ -148,15 +151,21 @@ enum PushClear {
         let grace = line.addingTimeInterval(60)
         return parse(markAt).map { min($0, grace) } ?? line
     }
+    static func covered(_ notes: [Note], workspace: String) -> [String] { notes.filter { $0.workspace == workspace }.map(\.id) }
     static func clear(workspace: String, ticket: String, upTo: Date?) {
         guard let upTo else { return }
+        clear { covered($0, workspace: workspace, ticket: ticket, upTo: upTo) }
+    }
+    /// Read all, or hidden on this phone (ORCH-6215): everything this workspace has on the lock screen.
+    static func clear(workspace: String) { clear { covered($0, workspace: workspace) } }
+    private static func clear(_ which: @escaping @MainActor ([Note]) -> [String]) {
         Task { @MainActor in
             let center = UNUserNotificationCenter.current()
             let notes = await center.deliveredNotifications().map { n in
                 let info = n.request.content.userInfo
                 return Note(id: n.request.identifier, workspace: info["workspace"] as? String, ticket: PushPayload.ticket(info), date: n.date)
             }
-            let ids = covered(notes, workspace: workspace, ticket: ticket, upTo: upTo)
+            let ids = which(notes)
             if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
         }
     }

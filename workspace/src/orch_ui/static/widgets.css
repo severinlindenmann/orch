@@ -2895,6 +2895,11 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 .device-app .x-install .actions{margin-left:auto}
 .device-app .x-chat{align-items:center}
 .device-app .x-chat .grow{flex:1}
+/* a chat row with its ⋯ (Read all, Hide in this browser; ORCH-6215): the menu stands beside the row, never inside it */
+.device-app .x-chat-row{display:flex;align-items:center;gap:var(--s0);min-width:0}
+.device-app .x-chat-row>.x-chat{flex:1;min-width:0}
+.device-app .x-row-more{flex:none}
+.device-app .x-row-more>summary{color:var(--text-muted)}
 .device-app .x-line{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);min-width:0;min-height:var(--s5)}
 .device-app .x-line>.count,.device-app .x-line>.badge,.device-app .x-line>time{flex:none}
 .device-app .x-group-h{padding:var(--s2) var(--s4);border-bottom:0}
@@ -3039,10 +3044,13 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 .device-app .x-start-busy{color:var(--needs-you)}
 .device-app .x-start-more{flex:none;margin-left:auto}
 .device-app .x-start:has(.x-start-more[open]){overflow:visible}
-.device-app .x-away{margin-top:var(--s3)}
+.device-app .x-away{margin-top:var(--s3);min-width:0} /* a long name is cut, Show stays in the list */
 .device-app .x-away>summary{min-height:var(--touch);color:var(--text-muted)}
 .device-app .x-away>.card{margin-top:var(--s1)}
+.device-app .x-away>.x-list-note{margin:var(--s1) 0 var(--s2)}
 .device-app .x-away-row{display:flex;align-items:center;gap:var(--s3);padding:var(--s2) var(--s4)}
+.device-app .x-away-row>.grow{flex:1;min-width:0}
+.device-app .x-away-row>.btn{flex:none}
 .device-app .x-away-row+.x-away-row{border-top:1px solid var(--border)}
 .device-app .x-start-body{display:grid;gap:var(--s2);padding:var(--s3) var(--s4)}
 .device-app .x-start-body>.meta{margin:0}
