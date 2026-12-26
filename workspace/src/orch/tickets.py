@@ -2087,10 +2087,13 @@ def _waits_on_open_pulls(root: Path, ticket: dict, by: str) -> bool:
             add_history(ticket, by, f"{by} sent it on; it waits for pull request #{number}")
         return True
     key = ticket.get("key") or ticket.get("id") or "<ticket>"
+    # ORCH-6229: nothing can wake a pull request wait here, so never advise one: orch would refuse it
+    later = f"orch wait {key} --until <time>"
+    merged = f"orch ref set {key} {pulls[0]} --status merged"
     raise Refused(
-        f"Not done: {unmerged_text(pulls)}. Wait for the merge: orch wait {key} --on pr:{pulls[0]}",
-        hint=f"orch wait {key} --on pr:{pulls[0]}\n"
-        f"Merged or closed already: orch ref set {key} <n> --status merged",
+        f"Not done: {unmerged_text(pulls)}, and nothing here tracks that. Wait for a time: {later}. "
+        f"Merged or closed already: {merged}",
+        hint=f"{later}\nMerged or closed already: {merged}",
     )
 
 
