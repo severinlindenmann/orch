@@ -1,5 +1,5 @@
-"""ORCH-6223: what another workspace sent, on its way to a space: how often it was passed on by itself, and
-the Inbox as the place where a person's rule, or a person, takes it from. A part of relay.py, in its own file."""
+"""ORCH-6223: what another workspace sent, on its way to a space: how often it was passed on by itself
+and the Inbox as the place where a rule or a person takes it from. A part of relay.py, in its own file."""
 
 from __future__ import annotations
 
