@@ -275,6 +275,8 @@ def _retire(root: Path, stopped: list[str] | None = None) -> list[str]:
     it is that add-on's background process for this folder (`-m orch_<name> --dir <folder> serve|run|watch`),
     then dropped from the list. Lines for what was done; `stopped` gets the add-on names."""
     root = root.resolve()
+    if addons.list_problem(root):  # "nothing is on" is not known: no process is stopped for it (ORCH-5552)
+        return []
     keep, lines = _services(root), []
     on = set(addons.active(root))
     entries = running()
@@ -525,6 +527,7 @@ def _start(
 ) -> list[dict]:
     """Start the background process of every active add-on here. One row per add-on."""
     root = _workspace_root(root).resolve()
+    addons.list_readable(root, "Nothing was started.")  # else "Nothing to start" and no more (ORCH-5552)
     skills.ensure_gitignore(root)  # .orch/run/ (runtime files of the add-ons) stays out of git
     running(strict=True)  # refuses before anything stops or starts when the list can't be read (ORCH-3981)
     if retire:
@@ -600,6 +603,9 @@ def _stop(root: Path, only: set[str] | None = None, restart: bool = False) -> li
     """Stop every background process of this workspace. An add-on that is no longer on here is not run:
     its process sees that and ends by itself. `restart`: they are started again right after (see _call)."""
     root = root.resolve()
+    # which processes belong to an add-on that is on is not known: none would be stopped, and all of them
+    # would leave the list of running ones (ORCH-5552)
+    addons.list_readable(root, "Nothing was stopped.")
     workspace_rows(root)  # notes that they were running now
     orphans: list[str] = []
     _retire(root, orphans)

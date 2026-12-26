@@ -178,6 +178,10 @@ def restart_hint(env=None, platform: str | None = None, root: Path | None = None
 
 
 def _services_cmd(args, root: Path) -> None:
+    if (
+        args.cmd == "restart" and (root / ".orch").is_dir()
+    ):  # the start would refuse: all stays up (ORCH-5552)
+        addons.list_readable(root, "Nothing was stopped.")
     if args.cmd == "restart":  # this workspace only: stop, then the same start as orch start (no page opened)
         if not (root / ".orch").is_dir():
             raise Refused("No orch workspace here. Run orch restart inside a workspace folder.")
@@ -325,7 +329,7 @@ def _services_cmd(args, root: Path) -> None:
         for target in targets:
             service_guard.require_change(target, getattr(args, "by", None))
         done = [
-            {"workspace": str(t), "addons": services.stop(t), "sessions": runs_live.stop_hidden(t)}
+            {"workspace": str(t), "addons": _stop_rows(t), "sessions": runs_live.stop_hidden(t)}
             for t in targets
         ]
         if args.remove_service:
@@ -349,6 +353,16 @@ def _services_cmd(args, root: Path) -> None:
         _out(args, done, "\n".join(lines) or "Nothing was stopped.")
         if any(_failed_rows(d["addons"]) for d in done):
             args._exit = 1  # something may still run: not a clean stop
+
+
+def _stop_rows(target: Path) -> list[dict]:
+    """services.stop for one workspace of orch stop. One whose add-on list cannot be read stops nothing
+    (ORCH-5552): a "could not stop" row per process running there, and the other workspaces still stop."""
+    bad = addons.list_problem(target)
+    if not bad:
+        return services.stop(target)
+    here = next((w["addons"] for w in services.status() if w["workspace"] == str(target.resolve())), [])
+    return [{"addon": a["addon"], "stopped": False, "error": f"{bad['text']} {bad['fix']}"} for a in here]
 
 
 def _failed_rows(rows: list) -> list:
