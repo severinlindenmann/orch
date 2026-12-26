@@ -36,9 +36,11 @@ def mac(nonce: str, challenge: str) -> str:
 
 
 def ident(port: int, challenge: str) -> dict | None:
-    """The server's answer to a challenge: {"pid", "mac"} from GET /ready?c=<challenge>, or None."""
+    """The server's answer to a challenge: {"pid", "mac"} from GET /ready?c=<challenge>, or None. Straight to
+    127.0.0.1, never through HTTP_PROXY (ORCH-5499)."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/ready?c={challenge}", timeout=2) as r:
+        with opener.open(f"http://127.0.0.1:{port}/ready?c={challenge}", timeout=2) as r:
             data = json.loads(r.read(1024))
     except (OSError, ValueError):
         return None
@@ -124,16 +126,17 @@ def _record(root: Path) -> dict | None:
     return {"pid": pid, "port": port, "nonce": nonce, "started": started}
 
 
-def running(root: Path) -> dict | None:
+def running(root: Path, *, slow_ok: bool = False) -> dict | None:
     """Return the verified background process, or drop the stale file and return None. Our own process that
-    only does not answer just now is not returned, but keeps its record (else the next stop misses it)."""
+    only does not answer just now keeps its record (else the next stop misses it); only `slow_ok` callers
+    (status) get it, with "slow": True, never as proven."""
     rec = _record(root)
     if rec:
         got = _is_ours(root, rec["pid"], rec["port"], rec["nonce"], rec["started"]) or _settled(root, rec)
         if got is True:
             return {"pid": rec["pid"], "port": rec["port"]}
         if got == SLOW:
-            return None
+            return {"pid": rec["pid"], "port": rec["port"], "slow": True} if slow_ok else None
     runfiles.remove(_dir(root) / "server.json")  # stale or not ours: ignored, rewritten on the next start
     return None
 
@@ -262,6 +265,9 @@ def _stop(root: Path) -> str:
 
     rec = _record(root)
     if not rec:
+        return "not running"
+    if not alive(rec["pid"]):  # it crashed or the computer restarted: nothing runs (ORCH-5249)
+        runfiles.remove(_dir(root) / "server.json")
         return "not running"
 
     def verified() -> bool:

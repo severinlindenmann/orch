@@ -164,6 +164,9 @@ def stop(root: Path) -> str:
         return "not verified"
     if not rec:
         return "not running"
+    if not alive(rec.get("pid")):  # it crashed or the computer restarted: nothing runs (ORCH-5249)
+        runfiles.remove(_dir(root) / "automation.json")
+        return "not running"
     if not stop_tree(rec.get("pid"), verified=lambda: _verified(root, rec) is not None):
         runfiles.remove(_dir(root) / "automation.json")
         return "not verified"

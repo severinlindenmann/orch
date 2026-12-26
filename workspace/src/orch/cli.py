@@ -125,6 +125,11 @@ def _config_writes(args) -> bool:
     return args.sub in ("set", "agent") or (args.sub == "ask-when" and args.action != "show")
 
 
+def _makes_space(args) -> bool:
+    """`orch space new`: a space made before `orch init` left half a workspace too (ORCH-4984)."""
+    return args.cmd == "space" and getattr(args, "space_cmd", None) == "new"
+
+
 def _find_root() -> Path:
     """The workspace root, always resolved (parent and child must agree on the string): ORCH_ROOT when set,
     else the nearest folder upwards with .orch/, else the current folder."""
@@ -1879,40 +1884,43 @@ def run(args: argparse.Namespace) -> None:
         normalprio.lift_self()  # ORCH-3615: what it restarts inherits this process's priority
         if not args.project_only:  # first: with another ORCH_HOME there is nothing to update
             addons.tool_env_change_ok()
-        if args.to:
-            if args.project_only or args.after_install:
-                raise Refused("--to goes with a plain orch update.")
-            addons.switch_to(args.to)
-        elif not args.project_only and not args.after_install:
-            how, text = addons.leave_pin_if_newer()
-            if how == "stay":
-                _out(args, {"ok": True, "updated": False, "held": addons.pinned()}, text)
-                return
-            if text:
-                print(text, file=sys.stderr)
-        if not args.project_only and not args.after_install and not args.json:
-            from orch import updateinfo
-
-            for line in updateinfo.announce_lines(root):  # the versions, before the install starts
-                print(line, file=sys.stderr)
+        if args.to and (args.project_only or args.after_install):
+            raise Refused("--to goes with a plain orch update.")
         report, notes = [], []
-        done = addons.update(
-            root,
-            args.project_only,
-            args.after_install,
-            json_output=args.json,
-            report=report,
-            nonce=args.update_nonce,
-            notes=notes,
-        )
+        with contextlib.ExitStack() as hold:
+            if not args.project_only and not args.after_install:
+                hold.enter_context(addons.hold_as_before_on_failure())  # a failed install changes no hold
+            if args.to:
+                addons.switch_to(args.to)
+            elif not args.project_only and not args.after_install:
+                how, text = addons.leave_pin_if_newer()
+                if how == "stay":
+                    _out(args, {"ok": True, "updated": False, "held": addons.pinned()}, text)
+                    return
+                if text:
+                    print(text, file=sys.stderr)
+            if not args.project_only and not args.after_install and not args.json:
+                from orch import updateinfo
+
+                for line in updateinfo.announce_lines(root):  # the versions, before the install starts
+                    print(line, file=sys.stderr)
+            done = addons.update(
+                root,
+                args.project_only,
+                args.after_install,
+                json_output=args.json,
+                report=report,
+                nonce=args.update_nonce,
+                notes=notes,
+            )
         if args.after_install:
             pass
         elif args.project_only and (args.json or not report):
             data = {"ok": True, "refreshed": done, **({"notes": notes} if args.json and notes else {})}
             _out(args, data, "Refreshed: " + ", ".join(done or ["nothing"]))
     elif _module_runs(cmd):  # ORCH-2929: only the module that runs this command is imported
-        if _config_writes(args) and _needs_setup(root):
-            raise Refused(nextstep.NOT_SET_UP)  # before .orch/config.toml is written (ORCH-5341)
+        if (_config_writes(args) or _makes_space(args)) and _needs_setup(root):
+            raise Refused(nextstep.NOT_SET_UP)  # before .orch/ is written (ORCH-5341)
         _module(_OWNER[cmd]).dispatch(args, root)
     elif cmd == "job":
         from orch import cli_job
@@ -2412,27 +2420,24 @@ def run(args: argparse.Namespace) -> None:
             getattr(args, "workspace", None),
             getattr(args, "also", False),
         )
-        _out(
-            args,
-            t,
-            (
-                _wait_said(root, t, args)
-                if args.clear or len(tickets.waits_of(t)) > 1
-                else f"{t.get('key') or t['id']} is waiting"
-                + (
-                    f" until {net.when(t['waiting_on']['until'])} (local time)"
-                    if args.until
-                    else f" {tickets.wait_words(t['waiting_on'], root)}"
-                )
-                + (f". {t['watch_note']}" if t.get("watch_note") else "")
-                + (
-                    f". Note: this replaced the wait {t['replaced_wait']}; to keep it too, add --also"
-                    if t.get("replaced_wait")
-                    else ""
-                )
+        said = (
+            _wait_said(root, t, args)
+            if args.clear or len(tickets.waits_of(t)) > 1
+            else f"{t.get('key') or t['id']} is waiting"
+            + (
+                f" until {net.when(t['waiting_on']['until'])} (local time)"
+                if args.until
+                else f" {tickets.wait_words(t['waiting_on'], root)}"
             )
-            + _wait_start(root, t, args),
+            + (f". {t['watch_note']}" if t.get("watch_note") else "")
+            + (
+                f". Note: this replaced the wait {t['replaced_wait']}; to keep it too, add --also"
+                if t.get("replaced_wait")
+                else ""
+            )
         )
+        later = _wait_start(root, t, args)
+        _out(args, t, said.rstrip(".") + later if later else said)  # `later` starts with its own full stop
     elif cmd == "check" and sub == "add":
         t, c = tickets.check_add(root, args.id, args.text, by(), args.covers)
         c = history.shown_item(root, t, "checklist", c)
@@ -3397,10 +3402,10 @@ def _main(argv: list[str] | None, watchdog) -> int:
         args = parser.parse_args(argv)
         refusals.typed(argv)
         typed = argparse.Namespace(**vars(args))  # as typed, before a key becomes an id
-        _resolve_keys(args, root)
         with diag.span(
             "cli.command", "info", root=root, command=argv[0] if argv else "", sub=_sub_word(argv)
         ):
+            _resolve_keys(args, root)  # inside: a ticket that is not found is in the debug log too
             run(args)
         if not want_json:
             line = nextstep.hint(nextstep.leaf_path(parser, args), getattr(args, "_next_data", None), args)

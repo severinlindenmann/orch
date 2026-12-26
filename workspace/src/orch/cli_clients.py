@@ -936,7 +936,15 @@ def _run_publish(args, root: Path, out) -> None:
         out(args, r, publish.domain_text(r))
     elif sub in ("restart", "stop"):
         r = publish.app_action(root, args.name, sub)
-        out(args, r, f"{r['name']} is now {r['status']}.")
+        text = f"{r['name']} is now {r['status']}."
+        if sub == "restart" and r.get("status") == "failed":  # it did not pass its health check (ORCH-5665)
+            text = (
+                f"{r['name']} did not start and is down now. Check the variables it needs"
+                f" (orch publish env list {r['name']}), then start it again:"
+                f" orch publish restart {r['name']}."
+                " Its log shows when you deploy it again: orch publish app <folder>."
+            )
+        out(args, r, text)
     elif sub in ("pin", "unpin"):
         r = publish.pin(root, args.id, sub == "pin")
         what = f"the {r['kind']} {args.id}"
@@ -2008,8 +2016,18 @@ def _always(args, root, out) -> None:
         out(args, {"items": items}, "\n".join(grants.line(root, g) for g in items) or "No Always given here.")
     elif args.asub == "add":
         if len(args.args) != 2:
-            raise Refused("orch relay always add <sender> <action> [--scope workspace|chat:c_…|ticket:t_…]")
-        g = grants.give(root, args.args[0], args.args[1], args.scope, by)
+            raise Refused(
+                "orch relay always add <workspace name or id> <action> "
+                "[--scope workspace|chat:c_…|ticket:t_…], "
+                'for example: orch relay always add "Finance" make_ticket'
+            )
+        from orch import msgtrust
+
+        # the dashboard's "Always allow" on the Relay page (ORCH-4462): the signed-in page session's one-time
+        # grant is the same proof as a terminal; a helper is refused either way
+        person = msgtrust.require_person_via("giving an Always", root, by)
+        with msgtrust.as_person(True) if person else contextlib.nullcontext():
+            g = grants.give(root, args.args[0], args.args[1], args.scope, by)
         out(args, g, "Always given: " + grants.line(root, g).split("  ", 1)[1])
     else:
         if len(args.args) != 1:

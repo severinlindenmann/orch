@@ -719,7 +719,7 @@ def _ref_rm(a):
     _only(a, ("ticket", "n"))
     n = a.get("n")
     if type(n) is not int or n < 1:
-        raise BadRequest("Choose a reference.")
+        raise BadRequest("Choose a link.")
     return ["ref", "rm", _tid(a.get("ticket")), str(n)], [], []
 
 
@@ -1940,13 +1940,13 @@ def _addon_act(a):
     if (addon, verb) == COPY_CODE:
         raise BadRequest("The recovery code is shown by its own button.")  # a click's answer is kept
     if "sign" in a and a["sign"] is not True:
-        raise BadRequest("A signed click says sign: true.")
+        raise BadRequest("That could not be confirmed. Open it again.")
     if "review" in a and (a["review"] is not True or "sign" in a):
-        raise BadRequest("A review asks review: true and signs nothing.")
+        raise BadRequest("That could not be opened for review. Open it again.")
     if "sign" in a and "seen" not in a:
-        raise BadRequest("Sign what you saw: open it again.")
+        raise BadRequest("This changed or was not shown yet. Open it again, then confirm.")
     if "seen" in a and ("sign" not in a or not (a["seen"] is None or isinstance(a["seen"], str))):
-        raise BadRequest("Sign what you saw: open it again.")
+        raise BadRequest("This changed or was not shown yet. Open it again, then confirm.")
     flags = []
     if "text" in a or verb == "save":
         # Save of an add-on page's editor (Skills, ORCH-840): the revision the page loaded as the value, the text
@@ -2431,6 +2431,15 @@ def _pin(kind, on):
     return build
 
 
+def app_not_started(name: str) -> str:
+    """Start or Restart ran, but the app did not come up (ORCH-5665): the sharing server answers status "failed"
+    when the app does not pass its health check. The page says so as an error, never '<app> started.'"""
+    return (
+        f"{name} did not start and is not running now. Check its variables, then start {name} again."
+        f" Its log shows when your helper deploys {name} again."
+    )
+
+
 def _app(verb):
     """Restart, stop or delete a published app by its name (the Publish page's app settings)."""
 
@@ -2718,6 +2727,20 @@ def _space_plain(cmd):
     return build
 
 
+def _upload_name(hint: str) -> str:
+    """The name of an uploaded file as the person gave it: the last part of the hint, its letters kept (ORCH-5609:
+    'Frühling März.pptx' stays that, as on a ticket). The stem is cut, never the type; orch picks the name it
+    keeps (tickets.attach_name)."""
+    from . import ticketfiles
+
+    base = ticketfiles.real_name(hint.replace("\\", "/").rsplit("/", 1)[-1], 240)
+    stem, dot, ext = base.rpartition(".")
+    if not dot:
+        stem, ext = base, ""
+    stem = stem[:80].encode("utf-8")[:200].decode("utf-8", "ignore").rstrip(" .") or "file"
+    return f"{stem}.{ext[:16]}" if dot else stem
+
+
 def space_todo(root: Path, orch_bin: str | None, args, session: bool = False) -> tuple[int, str, dict | None]:
     """space.todo with pasted, dropped or picked files (the Space page's add line and task panel): each file is
     checked like a ticket's (type, size), written to a folder of its own for this click, handed to
@@ -2740,14 +2763,10 @@ def space_todo(root: Path, orch_bin: str | None, args, session: bool = False) ->
     try:
         paths = []
         for i, (hint, raw) in enumerate(files):
-            base = (
-                re.sub(r"[^A-Za-z0-9._ -]", "_", hint.replace("\\", "/").rsplit("/", 1)[-1]).strip(" .")
-                or "file"
-            )
             d = tmp / str(i)
             d.mkdir()
-            (d / base[:120]).write_bytes(raw)
-            paths.append(f"--file={d / base[:120]}")
+            (d / _upload_name(hint)).write_bytes(raw)
+            paths.append(f"--file={d / _upload_name(hint)}")
         # flags first, then the space and the text side by side (see OPTIONAL_TAIL: Python 3.11's argparse)
         marker = ["--"] if tail and tail[0].startswith("-") else []
         argv = [*words[:2], *flags, *paths, "--by", actor(root), "--json", *words[2:], *marker, *tail]
@@ -3338,7 +3357,7 @@ def _attach_all(
         if isinstance(out, dict) and isinstance(out.get("name"), str):
             saved.append(out["name"])
         else:
-            failed.append(re.sub(r"[^A-Za-z0-9._ -]", "_", hint.rsplit("/", 1)[-1])[:60])
+            failed.append(_upload_name(hint)[:60])
     return {"saved": saved, "failed": failed}
 
 
@@ -3965,6 +3984,8 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
                 out.get("attached") if isinstance(out.get("attached"), dict) else {"saved": [], "failed": []}
             )
             out["attached"] = {k: [*note.get(k, []), *more[k]] for k in ("saved", "failed")}
+        if op == "app.restart" and isinstance(out, dict) and out.get("status") == "failed":
+            return 422, app_not_started(args["name"]), None
         return 200, "", out if isinstance(out, dict) else None
     if op == "review.answer":  # JSON the page reads: the code decides what it says (changed = look again)
         return 422, review_error(out, r.stderr, r.returncode), None
@@ -4169,6 +4190,7 @@ PERSON_GRANT_OPS = frozenset(
         "contact.accept",  # ORCH-1203: accepting a contact and Stop trusting are a signed-in person's own clicks
         "contact.withdraw",
         "contact.take_back",  # ORCH-2538: Take back an Always is the signed-in person's own click too
+        "contact.give_always",  # ORCH-4462: and so is giving one
     }
 )
 # a signed-in answer may pick a draft, and a signed-in Done may finish a ticket that carries one (ORCH-582)

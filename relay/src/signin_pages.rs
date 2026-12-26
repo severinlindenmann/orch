@@ -1006,11 +1006,14 @@ async fn setup_start(
         Err(e) => return api_err(e),
     };
     let c = app.db.lock().unwrap();
-    let (id, name) = match setup_person(&c, v["token"].as_str().unwrap_or(""), &addr) {
+    let token = v["token"].as_str().unwrap_or("");
+    let (id, name) = match setup_person(&c, token, &addr) {
         Ok(x) => x,
         Err(e) => return api_err(e),
     };
-    let secret = si::new_totp_secret();
+    // ORCH-5154: the same tab gets the same key again (a reload, a phone that dropped the tab while the person was
+    // in the authenticator app), so the entry they scanned stays good
+    let secret = si::setup_totp_secret(&app.key, token, v["mark"].as_str().unwrap_or(""));
     if c.execute(
         "UPDATE people SET totp_pending=?2 WHERE id=?1",
         params![id, si::seal_totp(&app.key, &id, &secret)],

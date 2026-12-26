@@ -295,6 +295,11 @@ def _services_cmd(args, root: Path) -> None:
                 lines.append(brake.paused_words(rec))
             elif (back := brake.resumed(root)) is not None:  # ORCH-2556: a lifted pause names who lifted it
                 lines.append(brake.resumed_words(back, root))
+            from orch import managerservice
+
+            service = managerservice.status(root)
+            if service["state"] == "stopped":  # ORCH-4694: a stopped Manager is said, with the time
+                lines.append(service["words"])
         _out(
             args,
             ws,
@@ -549,6 +554,7 @@ def login_lines(root: Path) -> list[str]:
     for
     word (skill orch-dashboard, "Log me in")."""
     lines = [f"This computer: {LOGIN_LINE[0].lower()}{LOGIN_LINE[1:]}"]
+    closed = " ".join(_not_open(root))
     base = pagelaunch.remote_base(root, pagelaunch.LAUNCH_SERVERS[0])  # the page server people sign in to
     relay_door = _relay_door(root)
     if relay_door:  # ORCH-3033: the owner pinned the door through the relay (only said while the relay is on)
@@ -557,6 +563,10 @@ def login_lines(root: Path) -> list[str]:
             " Your relay admin adds people on the relay admin page (People)."
             " To turn it off: orch relay signin off"
         )
+        if closed:
+            lines.append(f"Network address: {closed}")
+    elif closed:  # never "open <address>" for one that did not open (ORCH-5419)
+        lines.append(f"Network address: {base or 'it'} does not open on other devices now. {closed}")
     elif base:
         from orch import signin
 
@@ -572,6 +582,21 @@ def login_lines(root: Path) -> list[str]:
                 " To sign in there with a password and an authenticator app instead: orch login --setup"
             )
     return lines
+
+
+def _not_open(root: Path) -> list[str]:
+    """What the running dashboard says about an address for other computers it could not open (ORCH-5419);
+    [] when it is open, off, or no dashboard runs. The process is the one in the dashboard's own record, which
+    every way of starting it writes (`orch dashboard restart` leaves orch's list of services as it was)."""
+    server = pagelaunch.LAUNCH_SERVERS[0]
+    try:
+        rec = json.loads((root / ".orch" / "run" / server / "server.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    pid = rec.get("pid") if isinstance(rec, dict) else None
+    if not isinstance(pid, int) or pid <= 1 or not services.pid_alive(pid):
+        return []
+    return services.network_problems(root, server, pid)
 
 
 def _relay_door(root: Path) -> str | None:
@@ -594,6 +619,12 @@ def _setup(args, root: Path) -> None:
 
     if not (root / ".orch").is_dir():
         raise Refused("This folder is not an orch workspace. Go into one, or run: orch init")
+    closed = _not_open(root)
+    if closed:  # no link and no address to open while other devices cannot get there (ORCH-5419)
+        raise Refused(
+            f"No setup link: other devices cannot open the dashboard now. {' '.join(closed)}"
+            " Then run orch login --setup again."
+        )
     token = signin.setup_link(root)
     base = pagelaunch.remote_base(root, pagelaunch.LAUNCH_SERVERS[0])
     fragment = f"#setup={token}"

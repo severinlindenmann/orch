@@ -5,7 +5,19 @@
   // ORCH-3731: the token is also kept for this tab, so a reload or back/forward still finds it (the server takes the
   // link for 24 hours); it is dropped when the setup is finished or the relay says the link is gone.
   const KEEP = 'orch.relay.setup';
-  const keep = t => { try { if (t) sessionStorage.setItem(KEEP, t); else sessionStorage.removeItem(KEEP) } catch { /* private window */ } };
+  const MARK = KEEP + '.mark';
+  const keep = t => { try { if (t) sessionStorage.setItem(KEEP, t); else { sessionStorage.removeItem(KEEP); sessionStorage.removeItem(MARK) } } catch { /* private window */ } };
+  // ORCH-5154: a random mark of this tab. The relay shows the same authenticator key again only to who sends it, so
+  // a reload keeps the scanned entry good and somebody else who opens the link never sees that key.
+  const mark = () => {
+    let m = '';
+    try { m = sessionStorage.getItem(MARK) || '' } catch { /* private window */ }
+    if (!m) {
+      m = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+      try { sessionStorage.setItem(MARK, m) } catch { /* private window */ }
+    }
+    return m;
+  };
   let token = location.hash.slice(1);
   if (token) { keep(token); history.replaceState(null, '', location.pathname) }
   else { try { token = sessionStorage.getItem(KEEP) || '' } catch { token = '' } }
@@ -31,7 +43,7 @@
   }
   let password = '', codes = [];
   if (!token) { gone(); return }
-  call('/signin/setup/start', { token }).then(v => {
+  call('/signin/setup/start', { token, mark: mark() }).then(v => {
     document.querySelectorAll('[data-name]').forEach(n => { n.textContent = v.name });
     $('[data-qr]').src = v.qr;
     $('[data-key]').textContent = v.key.replace(/(.{4})/g, '$1 ').trim();

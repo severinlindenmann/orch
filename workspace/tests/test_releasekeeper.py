@@ -392,6 +392,60 @@ def test_deploy_go_opens_a_helper_ticket(tmp_path, capsys):
     assert out["did"] == ["ticket:Deploy release 31 relay to production"] and out["state"]["deploy"] is None
 
 
+# ---- ORCH-5156: a check's older failed try does not count once its newest try passed
+
+
+def _check(name, conclusion, started, run_id):
+    return {
+        "name": name,
+        "status": "COMPLETED",
+        "conclusion": conclusion,
+        "startedAt": started,
+        "detailsUrl": RUN_URL.format(run_id),
+    }
+
+
+OLD_RED = _check("flaky", "FAILURE", "2026-11-17T01:00:00Z", 11)
+NEW_GREEN = _check("flaky", "SUCCESS", "2026-11-17T02:00:00Z", 11)
+
+
+def test_failed_checks_reads_the_newest_try_of_each_check():
+    assert rk.checks_green([OLD_RED, NEW_GREEN, ROLLUP_DONE]) == "green"
+    assert rk.failed_checks([OLD_RED, NEW_GREEN, ROLLUP_DONE]) == []
+    assert rk.failed_checks([NEW_GREEN, OLD_RED, ROLLUP_DONE]) == []  # whatever the order
+    still = _check("broken", "FAILURE", "2026-11-17T02:00:00Z", 12)
+    assert rk.failed_checks([OLD_RED, NEW_GREEN, still]) == ["broken"]
+
+
+def test_the_red_ticket_names_only_the_checks_that_are_still_red(tmp_path, capsys):
+    """A flaky check went green on its second try, another one stayed red: the ticket (and the exception
+    the keeper records for a linked fix) named both."""
+    still = _check("broken", "FAILURE", "2026-11-17T02:00:00Z", 12)
+    st = {"release": dict(gate(), reran={"runs": ["11", "12"], "at": "2000-01-01T00:00:00Z"})}
+    out = go(
+        tmp_path,
+        capsys,
+        state=st,
+        open_release={"number": 9031},
+        prs=pr(checks=[OLD_RED, NEW_GREEN, still, ROLLUP_DONE]),
+        heads={"develop": DEV, "main": MAIN, "unreleased": UN3},
+    )
+    assert out["did"] == ["ticket:Release 31 checks are red: broken"]
+
+
+def test_a_release_merged_after_a_green_second_try_has_no_proof_gap(tmp_path, capsys):
+    """Merged while the keeper still watched its checks: "red checks with no recorded exception: flaky" was
+    written on the role ticket although the check's newest try had passed."""
+    out = go(
+        tmp_path,
+        capsys,
+        state={"release": gate()},
+        open_release=None,
+        prs=pr("MERGED", checks=[OLD_RED, NEW_GREEN, ROLLUP_DONE]),
+    )
+    assert not any("no recorded exception" in text for text in out["did"] + out["lines"]), out
+
+
 def test_a_release_the_keeper_did_not_cut_is_only_watched(tmp_path, capsys):
     out = go(tmp_path, capsys, open_release={"number": 1095})
     assert out["did"] == [] and "watching only" in out["lines"][0]
@@ -420,6 +474,13 @@ def test_a_release_the_keeper_did_not_cut_is_only_watched(tmp_path, capsys):
         (
             [
                 {"context": "x", "state": "PENDING"},
+                {"name": "a", "status": "COMPLETED", "conclusion": "SUCCESS"},
+            ],
+            "pending",
+        ),
+        (  # ORCH-5068: a status GitHub still expects has not failed (not_reported reads it the same way)
+            [
+                {"context": "x", "state": "EXPECTED"},
                 {"name": "a", "status": "COMPLETED", "conclusion": "SUCCESS"},
             ],
             "pending",
@@ -3397,3 +3458,88 @@ def test_no_named_pull_request_falls_back_to_the_commit_subjects(tmp_path, monke
     )
     merged_release(tmp_path, merged_between=[], companion_log=["Companion: menu text"])
     assert "- Companion: menu text" in seen["note"]
+
+
+# ---- ORCH-5447: a dry run never calls a release "failed", and a refused Merge card is said
+def dry_pass(tmp_path, monkeypatch, **sim):
+    """One dry pass on the sim's reads, with the cut itself going the real dry way (nothing is run)."""
+
+    def real_cut(name):
+        orig = getattr(rk.World, name)
+
+        def cut(self, *a):
+            was, self.sim = self.sim, None
+            try:
+                return orig(self, *a)
+            finally:
+                self.sim = was
+
+        monkeypatch.setattr(rk.World, name, cut)
+
+    real_cut("cut")
+    real_cut("cut_fix")
+    sim.setdefault("heads", {"develop": DEV, "main": MAIN, "unreleased": UN3})
+    sim.setdefault("last_release", 30)
+    w = rk.World(None, cfg(tmp_path), sim, dry=True, known=KNOWN)
+    return rk.pass_once(w, {}, "ORCH-79", None), w.did
+
+
+def test_a_dry_run_says_the_release_would_be_cut(tmp_path, monkeypatch):
+    green = {"ci.yml": [run(DEV, "schedule")], "e2e.yml": [run(DEV, "schedule")]}
+    lines, did = dry_pass(tmp_path, monkeypatch, runs=green)
+    assert f"release 31: would be cut from {DEV[:8]}" in lines
+    assert not any("fail" in x for x in lines)
+    assert did == [f"cut:release 31 from {DEV[:8]}"]
+
+
+def test_a_real_cut_that_gave_nothing_still_says_failed(tmp_path, monkeypatch):
+    monkeypatch.setattr(rk.World, "cut", lambda *a: None)
+    green = {"ci.yml": [run(DEV, "schedule")], "e2e.yml": [run(DEV, "schedule")]}
+    assert "release 31: cut failed (see the log)" in go(tmp_path, runs=green)["lines"]
+
+
+def refused_card(tmp_path, state, error="Refused: This ticket is closed."):
+    return go(
+        tmp_path,
+        state=state,
+        open_release={"number": 9031},
+        prs=pr(),
+        ask={"returncode": 2, "stdout": "", "stderr": error},
+    )
+
+
+def test_a_refused_merge_card_is_kept_and_written_on_the_release_ticket_once(tmp_path):
+    one = refused_card(tmp_path, {"release": gate()})
+    rel = one["state"]["release"]
+    assert rel["phase"] == "gate" and rel["card_error"] == "This ticket is closed."
+    assert rel["card_at"] and rel["url"].endswith("/9031")
+    assert any("the Merge card was refused" in x for x in one["lines"])
+    assert [d for d in one["did"] if d.startswith("note:Release 31 is green")]
+    two = refused_card(tmp_path, one["state"])
+    assert not [d for d in two["did"] if d.startswith("note:")]
+    assert two["state"]["release"]["card_at"] == rel["card_at"]
+
+
+def test_a_saved_merge_card_forgets_the_refusal(tmp_path):
+    state = {"release": gate(card_error="x", card_at="2026-12-24T00:00:00+00:00")}
+    out = go(tmp_path, state=state, open_release={"number": 9031}, prs=pr())
+    rel = out["state"]["release"]
+    assert rel["phase"] == "card" and "card_error" not in rel and "card_at" not in rel
+
+
+def test_a_refusal_is_forgotten_once_the_checks_run_again(tmp_path):
+    state = {"release": gate(card_error="x", card_at="2026-12-24T00:00:00+00:00")}
+    busy = [{"name": "t", "status": "IN_PROGRESS"}, ROLLUP_DONE]
+    out = go(tmp_path, state=state, open_release={"number": 9031}, prs=pr(checks=busy))
+    assert "card_error" not in out["state"]["release"]
+
+
+def test_a_status_github_still_expects_is_not_a_failed_check():
+    """ORCH-5068: an expected status counted as red: the release's failed jobs were run again and a fix
+    ticket opened for a check that had not reported yet."""
+    rollup = [
+        {"context": "x", "state": "EXPECTED", "targetUrl": "https://github.com/o/r/actions/runs/7"},
+        {"name": "a", "status": "COMPLETED", "conclusion": "SUCCESS"},
+    ]
+    assert rk.failed_checks(rollup) == []
+    assert rk.failed_runs(rollup) == []

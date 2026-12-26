@@ -8,6 +8,7 @@ enum SwipeToHideRules {
     static let reveal: CGFloat = 40        // pt: past this, the button stays open
     static let buttonWidth: CGFloat = 96
     static let hideAtOnce: CGFloat = 0.55  // share of the row width
+    static let tapBack: Duration = .milliseconds(60)
     enum Outcome: Equatable { case springBack, reveal, hide }
     /// `offset` is where the row ends up (negative = moved left).
     /// `predicted`: where the finger's speed would carry the row (DragGesture.predictedEndTranslation); a quick fling past the
@@ -33,8 +34,8 @@ enum SwipeToHideRules {
     static func settle(_ kind: Settle, reduceMotion: Bool) -> Transaction {
         guard !reduceMotion else { var none = Transaction(); none.disablesAnimations = true; return none }
         switch kind {
-        case .spring: return Transaction(animation: .spring(duration: 0.25))
-        case .commit: return Transaction(animation: .easeOut(duration: 0.2))
+        case .spring: return Transaction(animation: Motion.quick)
+        case .commit: return Transaction(animation: Motion.quick)
         }
     }
 }
@@ -85,7 +86,7 @@ private struct SwipeToHide: ViewModifier {
             .onEnded { value in
                 guard dragging else { return }
                 dragging = false
-                Task { try? await Task.sleep(for: .milliseconds(350)); swiping = false }
+                releaseTap()
                 let base: CGFloat = open ? -SwipeToHideRules.buttonWidth : 0
                 switch SwipeToHideRules.outcome(offset: base + value.translation.width, predicted: base + value.predictedEndTranslation.width, width: width) {
                 case .hide: commit()
@@ -95,10 +96,20 @@ private struct SwipeToHide: ViewModifier {
             }
     }
 
+    /// The row's tap comes back right after the touch that swiped is over: no dead zone to feel.
+    private func releaseTap() {
+        Task { try? await Task.sleep(for: SwipeToHideRules.tapBack); if !dragging { swiping = false } }
+    }
     private func close() { withTransaction(SwipeToHideRules.settle(.spring, reduceMotion: reduceMotion)) { offset = 0; open = false } }
+    /// The card goes on to the side it was swiped to, then the list closes the gap.
     private func commit() {
-        withTransaction(SwipeToHideRules.settle(.commit, reduceMotion: reduceMotion)) { offset = 0; open = false }
-        hide()
+        open = false
+        guard !reduceMotion, width > 0 else { offset = 0; hide(); return }
+        withAnimation(Motion.quick) { offset = -width } completion: {
+            hide()
+            // still here (the workspace said no, or keeps it): the card comes back
+            Task { try? await Task.sleep(for: .milliseconds(400)); withAnimation(Motion.smooth) { offset = 0 } }
+        }
     }
 }
 
@@ -170,7 +181,7 @@ private struct SwipeRowActions: ViewModifier {
             .onEnded { value in
                 guard dragging else { return }
                 dragging = false
-                Task { try? await Task.sleep(for: .milliseconds(350)); swiping = false }
+                releaseTap()
                 let start: CGFloat = open ? -buttonsWidth : 0
                 // No full swipe: a chat is archived or deleted only by a tap on its button, never by a fling.
                 switch SwipeToHideRules.actionsOutcome(offset: start + value.translation.width, predicted: start + value.predictedEndTranslation.width, width: width) {
@@ -180,6 +191,9 @@ private struct SwipeRowActions: ViewModifier {
             }
     }
 
+    private func releaseTap() {
+        Task { try? await Task.sleep(for: SwipeToHideRules.tapBack); if !dragging { swiping = false } }
+    }
     private func close() { withTransaction(SwipeToHideRules.settle(.spring, reduceMotion: reduceMotion)) { offset = 0; open = false } }
     private func run(_ action: SwipeRowAction) {
         withTransaction(SwipeToHideRules.settle(.commit, reduceMotion: reduceMotion)) { offset = 0; open = false }

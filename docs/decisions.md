@@ -74,6 +74,11 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-23 (ORCH-5245, owner answer on q1): **a session on the owner's own spare computers may use a Claude
   subscription token.** The account's own limits bound what it spends. The owner accepts that the session's commands can
   read it there.
+- 2026-12-25 (ORCH-5363, owner answer on q1): **orch sends build tickets that would otherwise wait in line to a spare
+  computer by itself.** Only bugs and features, only while every place here is taken or this computer is busy; off until
+  a person at a terminal chooses the sign-in and its account (`python -m orch.spare use`), kept in the orch home and
+  never in `.orch/config.toml`. The session there works without asking, whatever the workspace's permission mode is;
+  the person says yes to that in the same step (`workspace/src/orch/spare_auto.py`).
 - 2026-12-22 (ORCH-4719, owner picked the full version): **a refused command prints the command that works** on its
   own `Next:` line, in the command line only; people also see the refusal's text (dashboard, phone), so
   no new command goes into it. Refusals are counted over all workspaces of a computer (`orch diag refusals`), with
@@ -587,6 +592,18 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   types in Chat to another workspace for no ticket is a chat line there (no ticket, no card, no helper; Move makes
   a ticket), or the answer to the one ticket that waits for it; an answer never makes a ticket. A helper's text, a
   file and a handed-over task stay requests with their card. No switch (`docs/relay.md`).
+- 2026-12-25 (ORCH-5924, owner, picks of ORCH-5778): **every picture of a ticket opens on the phone when its name is
+  tapped.** The phone asks for that one file (`load_file` beside `load`), the computer sends it then and not before; no
+  extra message, no notification. A file the check finds a password in stays on the computer and says so.
+- 2026-12-25 (ORCH-5925, owner, same picks): **PDF, video, sound, Office and zip files of a ticket reach the person's own
+  signed-in phones,** although their inside cannot be checked for passwords (the readable part is, and the file must be
+  what its name says). Never on a page for a group, another workspace or a subscriber. Over 4 MB only on a tap.
+- 2026-12-25 (ORCH-5926, owner, same picks): **web links open over the chat inside the app;** Done returns to the same
+  line, Safari stays one tap away.
+- 2026-12-25 (ORCH-5922, owner pick A on card 2 of ORCH-5778): **the phone's first place is Needs you.** The bottom
+  bar is Needs you, Workspaces, Inbox. It lists every workspace's questions, then results to check, and questions are
+  answered on the card. It replaces the Start tab (ORCH-3542 D1: pins and dashboard are a row on the workspace's
+  screen; the phone no longer hides workspaces) and the filters of a long Workspaces list (ORCH-3434 B).
 - 2026-12-25 (ORCH-5921, owner): **the phone rings only for what needs the person, and for tickets they wrote in or
   started on the phone.** Those stay unread until seen; news end when the ticket is done and seen, 7 days after the last
   own line, or with one tap. Opening a ticket turns nothing on. Another finished ticket waits silently in the list.

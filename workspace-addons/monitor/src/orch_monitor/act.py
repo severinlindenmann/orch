@@ -243,22 +243,26 @@ def _starter(rule: dict, target: dict) -> str | None:
     return t
 
 
-UNITS = {  # what a metric's number is counted in (ORCH-3906: "Main disk: 1.6" said no unit)
-    "cpu_pct": "%", "memory_pct": "%", "free_pct": "%",
-    "free_gb": " GB", "swap_gb": " GB", "size_gb": " GB", "can_go_gb": " GB",
-    "days_to_full": " days",
+SAID = {  # a metric in a person's words: its inner name is never shown (ORCH-5390: "Main disk free_gb 9.9 GB")
+    "cpu_pct": "{v}% processor use", "memory_pct": "{v}% memory used", "load_per_core": "processor load {v} per core",
+    "helpers": "{v} helpers running", "swap_gb": "{v} GB swap in use", "down": "not answering",
+    "free_gb": "{v} GB free", "free_pct": "{v}% free", "days_to_full": "full in {v} days",
+    "size_gb": "{v} GB in size", "count": "{v} found", "can_go_gb": "{v} GB can go", "memory_gb": "{v} GB of memory",
+    "oldest_min": "oldest running {v} minutes", "leftover": "{v} left behind",
 }  # fmt: skip
 
 
-def value_text(metric: str, value) -> str:
-    """The number with its unit, e.g. '1.6 days'; a metric without a unit stays a plain number."""
-    v = value if not isinstance(value, float) else round(value, 1)
-    return f"{v}{UNITS.get(metric, '')}"
+def said(metric: str, value) -> str:
+    """'9.9 GB free' for free_gb 9.9."""
+    v = f"{round(value, 1):g}" if isinstance(value, float) else str(value)  # 172.0 -> '172'
+    words = SAID.get(metric, "{v}")
+    if v == "1":
+        words = words.replace("helpers", "helper").replace("days", "day").replace("minutes", "minute")
+    return words.format(v=v)
 
 
 def _words(rule: dict, target: dict, value) -> str:
-    metric = rule["when"]["metric"]
-    return f"{rule['title']}: {target['label']} {metric} {value_text(metric, value)}"
+    return f"{rule['title']}: {target['label']} {said(rule['when']['metric'], value)}"
 
 
 def _proposal(st: dict, rule: dict, target: dict, now: float) -> dict | None:
@@ -505,8 +509,9 @@ def handle(root: Path, rule: dict, target: dict, event: str | None, ep: dict, st
             "target": target["key"],
             "label": target["label"],
             "do": do,
+            "metric": rule["when"]["metric"],
             "value": value,
-            "text": f"{target['label']}: {value_text(rule['when']['metric'], value)}",
+            "text": f"{target['label']}: {said(rule['when']['metric'], value)}",
             "since": alerts.get(key, {}).get("since", now),
             "ticket": starter,
             "phone": False,  # ORCH-4565: helpers that wait are Home-only news, never a phone message

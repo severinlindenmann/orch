@@ -11,7 +11,7 @@ final class TicketNewsUITests: XCTestCase {
 
     @MainActor func testAnOwnLineTurnsNewsOnAndOneTapTurnsThemOff() {
         let app = XCUIApplication()
-        app.launchArguments = ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-openChat", "ws_pilatus001", "-openTicket", "t_7k3f9q"]
+        app.launchArguments = ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-openChat", "ws_pilatus001", "-openTicket", "t_7k3f9q"]
         app.launch()
         let field = app.descendants(matching: .any)["composer-field"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: slow))

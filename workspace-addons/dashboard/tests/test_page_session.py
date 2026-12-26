@@ -749,6 +749,7 @@ ACT_ARGS = {
     "contact.accept": {"peer": "ws_abcdefghij", "fingerprint": " ".join(["ABCD"] * 8), "name": "Home"},
     "contact.withdraw": {"peer": "ws_abcdefghij"},
     "contact.take_back": {"grant": "g_0123456789abcdef"},
+    "contact.give_always": {"peer": "ws_abcdefghij", "action": "make_ticket"},
     "webhook.off": {"id": "wh_abcdefghij"},  # ORCH-4577: Turn off on the Webhooks page
     "ticket.key": {"ticket": TID, "name": "shop-hook"},  # ORCH-3022: the Keys row's Remove
     # ORCH-4978: these ran with the cookie alone, as the computer's own person
@@ -1278,6 +1279,18 @@ def test_device_link_requires_session_and_is_single_use(live):
     token = link["fragment"].removeprefix("#launch=")
     assert post(port, "/session", {"token": token})[0] == 200
     assert post(port, "/session", {"token": token})[0] == 403
+
+
+def test_no_device_link_to_an_address_that_did_not_open(live, monkeypatch):
+    """ORCH-5419: the button says why instead of handing out a dead link."""
+    from orch import services
+
+    root, port = live
+    cookie = session(root, port)
+    said = "Could not listen on 100.64.0.7:8791. Stop that program, then restart the dashboard."
+    monkeypatch.setattr(services, "network_problems", lambda r, name, pid: [said])
+    status, _, body = post(port, "/session/device-link", {}, {"Cookie": cookie})
+    assert status == 403 and body.decode() == said
 
 
 def test_device_link_works_from_proxy_and_replaces_previous(live):

@@ -385,8 +385,9 @@ def listing(
     kind: str | None = None,
 ) -> dict:
     """`orch usage gateway <label> --models`: the names the gateway lists, with the picked and allowed ones.
-    A gateway set up here uses its saved address and token; a new one needs both. Changes nothing but the
-    page's copy of the list."""
+    A gateway set up here uses its saved address and token; a new one needs both, and so does another address
+    than the saved one: the saved sign-in only ever goes to the address it was saved for (ORCH-5540; a helper
+    may run this). Changes nothing but the page's copy of the saved address's list."""
     from orch import gateway as core
 
     have = next(
@@ -407,14 +408,14 @@ def listing(
     url = base_url(workspace, kind) if workspace else cfg.get("url")
     if not url:
         raise store.Refused(f"Give the gateway's address: --url {EXAMPLE[kind]}")
-    names = core.list_models(
-        url, bearer(url, sign_in(token, client_id, cfg), kind), headers_for(kind), kind=kind
-    )
+    saved = url == cfg.get("url")
+    cred = sign_in(token, client_id, cfg if saved else None)
+    names = core.list_models(url, bearer(url, cred, kind), headers_for(kind), kind=kind)
     if not names:
         raise store.Refused(
             "The gateway did not list its models. Check the address and the token: orch usage check"
         )
-    if have is not None:
+    if have is not None and saved:
         remember_models(root, have["id"], names)
     return {
         "models": names,

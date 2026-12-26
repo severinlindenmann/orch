@@ -435,6 +435,10 @@ def _emit(args, data: dict, text: str) -> int:
 
 def _file_trouble(e: OSError) -> str:
     """One plain sentence for a file orch could not read or change."""
+    from orch.errors import disk_full
+
+    if full := disk_full(e):  # the core's sentence: no other program is in the way
+        return str(full)
     what = f" {Path(str(e.filename)).name}" if e.filename else ""
     why = e.strerror or type(e).__name__
     return (
@@ -830,15 +834,28 @@ def cmd_log(args, root: Path) -> int:
     if args.json:
         print(json.dumps({"id": rec["id"], "lines": lines}, ensure_ascii=False))
         return 0
-    print("\n".join(lines) if lines else no_log_text(rec))
+    print("\n".join(lines) if lines else no_log_text(rec, _is_failing(root, rec)))
     return 0
 
 
-def no_log_text(rec: dict) -> str:
-    """What to say when there is nothing to show: an adopted job whose own log orch cannot find keeps none here."""
+def _is_failing(root: Path, rec: dict) -> bool:
+    """Whether the list shows this service as Failing now; False when that cannot be read (the log still answers)."""
+    try:
+        return _state(root, _driver(), rec, _workspace_id(root))["state"] == "failing"
+    except (Refused, OSError):
+        return False
+
+
+def no_log_text(rec: dict, failing: bool = False, page: bool = False) -> str:
+    """What to say when there is nothing to show, for `orch services log` and the Services page (one text,
+    ORCH-5664). An adopted job whose own log orch cannot find keeps none here. A failing service with an empty
+    log gives no reason: say so and the next step (ORCH-2525), on the page its Restart button."""
     a = _adopted(rec)
     if a and not _has_own_log(a):
         return "orch keeps no log for this job."
+    if failing and not a:
+        step = "Try Restart." if page else f"Try: orch services restart {rec['id']}"
+        return f"{rec['name']} is not running and wrote no log, so no reason is known. {step}"
     return f"{rec['name']} has not written anything yet."
 
 

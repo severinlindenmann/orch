@@ -1836,7 +1836,13 @@ def test_looks_are_refused_off_taste_items_twice_named_or_too_long(ws, run, item
 
 
 @pytest.mark.parametrize(
-    "name", ["look-cards-dom.test.mjs", "draft-actions-dom.test.mjs", "order-page-dom.test.mjs"]
+    "name",
+    [
+        "look-cards-dom.test.mjs",
+        "draft-actions-dom.test.mjs",
+        "order-page-dom.test.mjs",
+        "start-helper-dom.test.mjs",
+    ],
 )
 def test_the_page_on_a_tiny_dom(name):
     import shutil

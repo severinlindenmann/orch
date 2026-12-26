@@ -2838,11 +2838,15 @@ def test_cards_show_look_messages_and_what_each_side_may_do(proj, run, rel):
         lambda a: (
             a["received"].append({"token": "ora_" + "B" * 22, "peer": PEER, "kind": "delegate", "key": None}),
             a["received"].append({"peer": other, "kind": "start", "mode": "once"}),
-            a["given"].append({"peer": PEER, "kind": "delegate", "mode": "permanent"}),
+            a["given"].append(
+                {"peer": PEER, "kind": "delegate", "mode": "permanent", "token": "ora_" + "C" * 22}
+            ),
         ),
     )
     cards = relay_view._cards(proj, [], [])
     assert cards["type"] == "workspaces" and cards["title"] == "Workspaces you can talk to"
+    [tasks_id] = {c["id"]: c for c in cards["items"]}[PEER]["always"]["tasks"]  # the card's Take back
+    assert tasks_id.startswith("g_")
     first, second = {c["id"]: c for c in cards["items"]}[PEER], {c["id"]: c for c in cards["items"]}[other]
     assert first["icon"] == look.ICON_IDS[0] and first["color"] == look.COLOR_IDS[0]
     assert first["tags"] == ["finance"] and first["online"] is True
@@ -4075,6 +4079,29 @@ def test_two_refreshes_at_once_never_take_each_others_files(proj, run, rel, monk
     assert not errors and len(calls) == 2
     assert (proj / ".agents/skills/orch-relay/workspaces.json").is_file()
     assert not (proj / ".orch/tmp-refresh").exists() and not (proj / ".orch/refresh.lock").exists()
+
+
+@pytest.mark.parametrize("name", ["workspaces.json", "mcp.json", "shared.json"])
+def test_a_refresh_waits_out_a_file_another_one_reads(proj, run, rel, monkeypatch, name):
+    """Windows refuses to replace a file that is open. Two refreshes at once, or one beside any command that
+    reads the list, ended with "being used by another process" and the new list was not taken."""
+    from orch import procs, relay
+
+    connect(run, rel)
+    rel.snapshot.update(version=6)
+    real, left = os.replace, [2]
+
+    def busy(src, dst, **kw):
+        # the file in its place, not the copy prepared in .orch/tmp-refresh
+        if os.path.basename(str(dst)) == name and "tmp-refresh" not in str(dst) and left[0]:
+            left[0] -= 1
+            raise PermissionError(13, "The process cannot access the file", str(dst))
+        return real(src, dst, **kw)
+
+    monkeypatch.setattr(procs, "_FILE_BUSY", True)
+    monkeypatch.setattr(os, "replace", busy)
+    relay.refresh(proj)
+    assert left == [0] and relay._applied_version(proj) == 6
 
 
 def test_an_older_answer_never_replaces_a_newer_refresh(proj, run, rel, monkeypatch):

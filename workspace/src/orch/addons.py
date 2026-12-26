@@ -28,6 +28,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tomllib
 from datetime import UTC, datetime
@@ -301,6 +302,35 @@ def _unpin() -> None:
         pass
 
 
+@contextlib.contextmanager
+def hold_as_before_on_failure():
+    """Around an update that may leave, change or begin a hold (switch_to, leave_pin_if_newer): they write
+    the hold before the install runs. When that install fails, orch is still what it was, so the hold is put
+    back as it was: a held release stays held (without its hold it would count as a development build that
+    never sees an update again), and a go-back that did not happen leaves no hold. When the install itself
+    worked and only a step after it failed (the recorded install source changed), the hold stays as this
+    update wrote it: orch IS the new build then. On Windows the install finishes after this command; a
+    failure there is not seen here."""
+    try:
+        before = _pin_path().read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        before = None
+    source = _install_origin().get("ref")
+    try:
+        yield
+    except BaseException:
+        try:
+            if _install_origin().get("ref") != source:
+                pass  # the install happened: what the update wrote fits the orch that is in place now
+            elif before is None:
+                _pin_path().unlink(missing_ok=True)
+            else:
+                _write_atomic(_pin_path(), before)
+        except OSError:
+            pass
+        raise
+
+
 def pinned() -> dict | None:
     """{"release", "sha", "left", "repo"} while this install is held at a release it went back to (the
     install source's ref is that release's commit), else None. A pin whose commit is no longer the source's
@@ -344,6 +374,8 @@ def go_back_to(number: int | str) -> None:
         raise Refused(f"Release {number} was not found. The newest releases are: {have}.")
     current = updateinfo.installed()["release"]
     held = pinned()
+    if current is None and not held and line:
+        current = line[0][0]  # no release recorded for this install: it leaves the newest one that is out
     left = max((x for x in (current, held and held["left"], number) if x), key=updateinfo.vkey)
     _SWITCH_TO, _SWITCH_REPO = sha, r
     _write_atomic(_pin_path(), json.dumps({"release": number, "sha": sha, "left": left, "repo": r}))
@@ -1660,10 +1692,10 @@ def _check_places(m: dict) -> None:
     for c in cards:
         if (
             not isinstance(c, dict)
-            or set(c) - {"title", "args", "size", "refresh"}
+            or set(c) - {"title", "args", "size", "refresh", "optional"}
             or not {"title", "args"} <= set(c)
         ):
-            raise _bad("a [[home_card]] needs title and args (size and refresh are optional)")
+            raise _bad("a [[home_card]] needs title and args (size, refresh and optional may be left out)")
         if not _text_ok(c["title"], 40) or not c["title"].strip():
             raise _bad("home_card title is at most 40 plain characters")
         if not _args_ok(c["args"]):
@@ -1674,6 +1706,8 @@ def _check_places(m: dict) -> None:
         r = c.setdefault("refresh", 300)
         if isinstance(r, bool) or not isinstance(r, int) or not 30 <= r <= 86400:
             raise _bad("home_card refresh is 30 to 86400 seconds")
+        if not isinstance(c.setdefault("optional", False), bool):
+            raise _bad("home_card optional is true or false")
     panels = m.setdefault("ticket_panel", [])
     if not isinstance(panels, list) or len(panels) > 2:
         raise _bad("ticket_panel has at most 2 panels")
@@ -2021,9 +2055,13 @@ def _installed_manifest(file: Path, core: bool = False) -> dict:
     return m
 
 
+_CACHE_RESET = threading.Lock()
+
+
 def discover() -> dict[str, dict]:
     """Every installed add-on with a valid manifest, by name (the built-in core ones included)."""
-    importlib.invalidate_caches()
+    with _CACHE_RESET:  # two threads in it at once: a KeyError inside Python now and then (ORCH-5775)
+        importlib.invalidate_caches()
     eps = _entry_points()
     eps = list(eps.items()) if isinstance(eps, dict) else list(eps)
     names = [n for n, _ in eps]
@@ -3072,6 +3110,10 @@ def _confirm(m: dict, local: bool, yes: bool, asked: list[str]) -> None:
         raise Refused("Not confirmed. Nothing was changed.")
 
 
+def _no_such_addon(name: str) -> Refused:
+    return Refused(f"There is no add-on '{name}'. See the add-ons: orch addon list")
+
+
 def preview_builtin(name: str) -> dict:
     """The manifest of a built-in add-on that is not installed yet, so the user sees what it adds before
     saying yes: its package alone (no dependencies) is fetched into a temp folder; nothing is installed."""
@@ -3359,10 +3401,12 @@ def add(
             base = Path(repo()) / "workspace-addons" / name if _is_local(repo()) else None
             if base is not None:
                 if not base.is_dir():
-                    raise Refused(f"There is no built-in add-on '{name}'.")
+                    raise _no_such_addon(name)
                 m = folder_manifest(base)
                 _check_requires(root, m)
                 _confirm(m, False, yes, asked)
+            elif SHIPPED_ADDONS and name not in SHIPPED_ADDONS and name not in (_source_catalog() or ()):
+                raise _no_such_addon(name)  # a newer orch may ship it: its catalog was asked first
             elif yes:
                 m = None
             elif not term.is_terminal(sys.stdin):
@@ -3872,7 +3916,7 @@ def _pending_install(started: float) -> dict | None:
         return None
 
 
-def _stored_release() -> int | None:
+def _stored_release() -> int | str | None:
     from orch import updateinfo
 
     return updateinfo.installed()["release"]
@@ -3912,8 +3956,9 @@ def _load_snapshot(root: Path, nonce: str | None) -> dict | None:
         return None
     path.unlink(missing_ok=True)
     d["sha"] = _sha_or_none(d.get("sha"))
-    rel = d.get("release")
-    d["release"] = rel if isinstance(rel, int) and not isinstance(rel, bool) and rel > 0 else None
+    from orch import updateinfo
+
+    d["release"] = updateinfo.as_version(d.get("release"), stored=True)  # 33, or "33.1" for a fix release
     return d
 
 
@@ -4062,7 +4107,6 @@ def _restart_updated(root: Path | None = None, only: set[str] | None = None, aga
     if not by_ws:
         return retired + skipped
     import signal
-    import threading
 
     # The caller may be one of the services we stop (e.g. the dashboard started this update): the terminal or
     # pipe goes away with it. Survive SIGHUP in this process only for the restart (services.start resets it
@@ -4148,7 +4192,7 @@ def _unverified(services, root: Path, name: str, pid: int) -> str | None:
         res = services._call(root, name, m, "status")
     except Exception:  # noqa: BLE001 - a forged folder must not break the update
         return "can't verify"
-    if res.get("running") is not True or res.get("pid") != pid:
+    if res.get("running") is not True or res.get("busy") is True or res.get("pid") != pid:
         return "can't verify"
     return None
 

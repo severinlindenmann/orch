@@ -78,6 +78,7 @@ import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from time import monotonic, sleep
+from types import SimpleNamespace
 
 from orch import brake, cihang, config, ghmerge, mergequeue, modelpick, runs, secdelta, secreview, tickets
 from orch.errors import Refused
@@ -109,6 +110,7 @@ def fix_target(labels) -> int | None:
     return None
 
 
+PHASE_CHECKS = "gate"  # the stored phase of a release whose pull request waits for checks and its card
 ROLLUP_JOBS = {"gate"}  # a roll-up of the other jobs: the jobs themselves are judged
 # The checks a release pull request must REPORT before it is judged: the required checks of the branch it goes
 # INTO (main). main has none of its own today, so the roll-up. Never develop's: develop's banned-words is
@@ -137,6 +139,7 @@ TEST_TIMEOUT_H = 4  # dispatched runs that have not finished after this: say it 
 TEST_BRANCH = "release-test/"
 KEEP_STAGED = 2  # newest prepared programs kept per server (rollback)
 PASSED = ("SUCCESS", "SKIPPED", "NEUTRAL")
+NOT_YET = ("PENDING", "EXPECTED")  # a commit status that has not reported: waited for, never a failed check
 DONE = {"done", "dropped", "wontdo", "archived"}
 STATE_MAX = 4 * 1024 * 1024  # a larger state is not read
 STATE_ROOM = 512 * 1024  # written at most (ORCH-6068: always less than what is read)
@@ -475,7 +478,7 @@ def checks_green(rollup, ignore=frozenset()) -> str:
     for _, c in last.values():
         if "state" in c and "status" not in c:
             word = c.get("state")
-            if word == "PENDING":
+            if word in NOT_YET:
                 state = "pending" if state == "green" else state
                 continue
         elif c.get("status") != "COMPLETED":
@@ -505,7 +508,7 @@ def _newest_failed(rollup, ignore=frozenset()) -> list[dict]:
     out = []
     for _, c in last.values():
         word = c.get("conclusion") if "status" in c else c.get("state")
-        if c.get("status") in (None, "COMPLETED") and word not in PASSED and word not in (None, "PENDING"):
+        if c.get("status") in (None, "COMPLETED") and word not in PASSED and word not in (None, *NOT_YET):
             out.append(c)
     return out
 
@@ -541,7 +544,7 @@ def not_reported(rollup, names) -> list[str]:
     for name in names:
         c = last.get(name, ("", None))[1]
         done = c is not None and (
-            c.get("state") not in (None, "PENDING", "EXPECTED")
+            c.get("state") not in (None, *NOT_YET)
             if "state" in c and "status" not in c
             else c.get("status") == "COMPLETED"
         )
@@ -552,11 +555,11 @@ def not_reported(rollup, names) -> list[str]:
 
 def failed_checks(rollup, ignore=frozenset()) -> list[str]:
     out = []
-    for c in rollup or []:
+    for c in _newest_failed(rollup, ignore):  # an older failed try of a check that passed since is no red
         if _ignored(c, ignore):
             continue
         word = c.get("conclusion") if "status" in c else c.get("state")
-        if (c.get("status") in (None, "COMPLETED")) and word not in PASSED and word not in (None, "PENDING"):
+        if (c.get("status") in (None, "COMPLETED")) and word not in PASSED and word not in (None, *NOT_YET):
             out.append(str(c.get("name") or c.get("context") or "?"))
     return sorted(set(out))
 
@@ -1731,9 +1734,11 @@ class World:
         d0 = self.cfg.stage_dir
         if self.sim is not None or self.dry or not d0.is_dir():
             return
+        # a fix release is numbered 33.1: its folder counts too, newer than release 33's
+        name = re.compile(rf"{re.escape(part)}-r(\d+)(?:\.(\d+))?")
         mine = sorted(
-            (d for d in d0.iterdir() if d.is_dir() and re.fullmatch(rf"{re.escape(part)}-r(\d+)", d.name)),
-            key=lambda d: int(d.name.rsplit("-r", 1)[1]),
+            (d for d in d0.iterdir() if d.is_dir() and name.fullmatch(d.name)),
+            key=lambda d: tuple(int(x or 0) for x in name.fullmatch(d.name).groups()),
             reverse=True,
         )
         for d in mine[KEEP_STAGED:]:
@@ -1848,6 +1853,8 @@ class World:
 
     def ask(self, args: list[str]):
         """A question on the role ticket through `orch ask` (the same card a helper makes)."""
+        if self.sim is not None and "ask" in self.sim:
+            return SimpleNamespace(**self.sim["ask"])
         return self.orch(["ask", *args, "--by", BY])
 
     def itself(self, ref: str, line: str, taken: str, back: str, facts: list[str]) -> str | None:
@@ -3332,6 +3339,9 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
                 ]
             ignore = frozenset(w.known_red()) | ROLLUP_JOBS
             g = checks_green(p.get("statusCheckRollup"), ignore)
+            if g != "green":  # no card is owed now: a refusal from before is no longer the news
+                rel.pop("card_error", None)
+                rel.pop("card_at", None)
             if g == "pending":
                 return out + [f"release {rel['n']}: release checks still running"]
             if g == "red":
@@ -3443,13 +3453,13 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
                 f"Release {rel['n']} goes to main; then this workspace updates to it and you get the "
                 "highlights.",
             ]
-            r = w.ask(ask) if not (w.dry or w.sim is not None) else None
+            r = None if w.dry or (w.sim is not None and "ask" not in w.sim) else w.ask(ask)
             w.did.append(f"card:release {rel['n']}")
             w.asked.append(ask)
             if r is not None and r.returncode != 0:
-                return out + [
-                    f"release {rel['n']}: the Merge card was refused: {(r.stderr or r.stdout).strip()[:200]}"
-                ]
+                return out + card_refused(w, rel, role, refusal(r))
+            rel.pop("card_error", None)
+            rel.pop("card_at", None)
             rel["phase"] = "card"
             out.append(f"release {rel['n']}: checks green, Merge card on the role ticket")
         if rel["phase"] == "card":
@@ -3547,6 +3557,7 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
     if sec_holds:
         return out + ["waits for every security OK: " + ", ".join(sec_holds)]
     nums = {int(m[1]) for u in un if (m := re.search(r"#(\d+)", u["subject"]))}
+    nums |= set(queue_member_numbers(un))  # a queue group's merge names the group; the label is on a member
     urgent = sorted(nums & w.urgent())
     last = w.last_release_at()  # only a merged release moves the pace; a blocked or red try does not
     gap_h = (now() - last).total_seconds() / 3600 if last else 999
@@ -3691,6 +3702,8 @@ def fix_lane(w: World, st: dict, hold: str | None, sec_holds: list[str] | None =
             f"Fix release {label} is out, or the fix ships with the next release",
         )
     if not got:
+        if w.dry:  # ORCH-5447: a dry run cuts nothing, so an empty answer is no failure
+            return out + [f"fix release {label}: would be cut from main with only #{fix['number']}"]
         return out + [f"fix release {label}: cut failed (see the log); tried again next pass"]
     st["fixes_shipped"] = sorted(set(st["fixes_shipped"]) | {fix["number"]})[-100:]
     st["release"] = {
@@ -3742,6 +3755,8 @@ def cut_now(w: World, st: dict, h: dict, role: str | None = None) -> list[str]:
             out += _cut_failed_again(w, st, rel, role, str(e))
         return out
     if not got:
+        if w.dry:
+            return [f"release {rel['n']}: would be cut from {rel['sha'][:8]}"]
         return [f"release {rel['n']}: cut failed (see the log)"]
     rel.pop("cut_failed", None)
     rel.update(phase="gate", pr=got["number"], url=got["url"], wt=got["wt"], main_before=h["main"])
@@ -3789,6 +3804,24 @@ def secret_card(w: World, rel: dict, role: str, hit: dict) -> str:
         return f"release {rel['n']}: the card was refused: {(r.stderr or r.stdout).strip()[:200]}"
     rel["secret_card"] = hit["shown"]
     return f"release {rel['n']}: card on the role ticket names line {hit['line']} of the release text"
+
+
+def card_refused(w: World, rel: dict, role: str, why: str) -> list[str]:
+    """ORCH-5447: orch ask refused the Merge card of a green release. Kept in the state (orch needs shows it,
+    needs.merge_rows) and written on the role ticket once per reason; the next pass tries again."""
+    n, why = rel["n"], why or "no reason given"
+    url = rel.get("url") or w.pr(rel["pr"]).get("url")
+    if url:
+        rel["url"] = url
+    if rel.get("card_error") != why:
+        w.note(
+            role,
+            f"Release {n} is green, but its Merge card was not saved: {why} The release keeper tries again "
+            "every pass" + (f"; or merge it yourself: {url}" if url else "."),
+        )
+    rel["card_error"] = why
+    rel.setdefault("card_at", now().isoformat())
+    return [f"release {n}: the Merge card was refused: {why}"]
 
 
 def installed(w: World, st: dict, role: str, rel: dict, h: dict) -> list[str]:

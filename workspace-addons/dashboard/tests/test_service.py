@@ -2,6 +2,7 @@ import json
 import os
 import socket
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -759,6 +760,33 @@ def test_orch_3967_a_superseded_background_dashboard_shuts_down(ws, monkeypatch)
     assert exits == [0]  # ends for sure, even when a thread that is not a daemon is left
 
 
+def test_orch_5507_a_background_dashboard_ends_when_its_folder_was_moved(ws, monkeypatch):
+    import threading
+
+    down = threading.Event()
+    srv = type("S", (), {"shutdown": lambda self: down.set()})()
+    monkeypatch.setenv("ORCH_DASHBOARD_NONCE", "ab" * 16)
+    monkeypatch.setattr(service.os, "_exit", lambda code: None)
+    monkeypatch.setattr(service, "EXIT_AFTER", 0.01)
+    t = service.watch_superseded(ws, srv, every=0.01, grace=0)
+    assert not down.wait(0.3)  # the folder is there: it goes on
+    ws.rename(ws.with_name("moved"))
+    assert down.wait(5) and (t.join(5) or not t.is_alive())
+    assert not ws.exists()  # nothing comes back at the old place
+
+
+def test_orch_5507_one_missed_look_never_ends_the_dashboard(ws, monkeypatch):
+    import threading
+
+    down = threading.Event()
+    srv = type("S", (), {"shutdown": lambda self: down.set()})()
+    monkeypatch.setenv("ORCH_DASHBOARD_NONCE", "ab" * 16)
+    looks = iter([True, False] * 5)
+    monkeypatch.setattr(service, "folder_gone", lambda root: next(looks, False))
+    service.watch_superseded(ws, srv, every=0.01, grace=0)
+    assert not down.wait(0.4)
+
+
 @pytest.mark.skipif(os.name == "nt", reason="POSIX (ps)")
 def test_orch_3967_a_dashboard_a_start_still_waits_for_is_never_ended(ws, monkeypatch):
     me = os.getuid()
@@ -827,3 +855,15 @@ def test_a_start_that_cannot_spawn_leaves_no_ready_file(ws, monkeypatch):
     with pytest.raises(OSError, match="no more processes"):
         service.start(ws, port=_free_port())
     assert not list(_rundir(ws).glob("ready-*"))
+
+
+def test_stop_of_a_crashed_dashboard_says_it_was_not_running(ws, kills, capsys):
+    """ORCH-5249: the recorded process is gone (crash, restart of the computer); stop said that a file names
+    a process that is not this dashboard."""
+    p = subprocess.Popen([sys.executable, "-c", "pass"])
+    p.wait()
+    rec = {"pid": p.pid, "port": _free_port(), "nonce": "a" * 32, "started": "gone"}
+    service.runfiles.write_json(service._dir(ws) / "server.json", rec)
+    assert main(["--dir", str(ws), "stop"]) == 0
+    assert "was not running" in capsys.readouterr().out
+    assert kills == [] and not (service._dir(ws) / "server.json").exists()

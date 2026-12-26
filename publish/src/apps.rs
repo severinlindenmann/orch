@@ -778,10 +778,13 @@ async fn deploy_inner(
     drop(test_res);
     let mut port = 0;
     let mut _port_res = None;
+    // the variables the new version is started with (ORCH-5665): looked at again at the switch
+    let mut env_seen = None;
     if m.stack != "static" {
         let r = reserve_port(st).await?;
         port = r.port.unwrap_or_default();
         _port_res = Some(r);
+        env_seen = env_mark(st, name);
         if let Err(f) = start_and_check(st, &format!("{name}~new"), name, &dir, &m, port, 150).await
         {
             let why = if f.ended && m.stack == "docker" {
@@ -876,6 +879,14 @@ async fn deploy_inner(
     st.sleep.sleeping.lock().unwrap().remove(name);
     st.sleep.cooldown.lock().unwrap().remove(name);
     touch(st, name);
+    // ORCH-5665: the variables were changed while the new version started and passed its health check (that
+    // change restarted the old one). The new version restarts once, still under the app lock, so it never
+    // goes on with values that were replaced or removed.
+    let restarted = if m.stack != "static" && env_mark(st, name) != env_seen {
+        start_existing(st, &row).await
+    } else {
+        Ok("running")
+    };
     // the new version is live: stopping and removing the old one needs only the name lock
     drop(_g);
     if let Some(o) = old_proc {
@@ -900,11 +911,18 @@ async fn deploy_inner(
     // files of older versions in S3 go; the new version's big files move in the background (ORCH-4026)
     let _ = db::s3_drop(&st.db.lock().unwrap(), "app", name, Some(&row.code_dir));
     crate::bigfiles::nudge(st);
+    // Never an error from here on: the switch happened, and an error makes the caller remove this version's
+    // files. A restart that could not be saved (rare: the row was written a moment ago) left the new version
+    // running as it was started; the operator's log says so.
+    let status = restarted.unwrap_or_else(|e| {
+        tracing::error!(app = %name, "variables changed during the deploy, but the restart was not saved: {}", e.message);
+        "running"
+    });
     Ok(json!({
         "name": name,
         "url": app_url(st, &m.reach, name, &w.id),
         "stable_url": stable_url(st, &row),
-        "status": "running",
+        "status": status,
         "expires_at": expires_at,
         "view_token": view_token,
     }))
@@ -1045,6 +1063,13 @@ pub fn app_json(st: &State, a: &AppRow) -> Value {
 pub fn env_names(st: &State, name: &str) -> ApiResult<Value> {
     let v = crate::appenv::load(&st.cfg, name).map_err(env_unreadable)?;
     Ok(json!({"name": name, "vars": crate::appenv::names(&v)}))
+}
+
+/// A mark of the values an app's process gets, to see whether they changed; it holds no value. `None`: the
+/// variables cannot be opened.
+fn env_mark(st: &State, name: &str) -> Option<String> {
+    let vars = crate::appenv::for_process(&st.cfg, name).ok()?;
+    Some(util::sha256_hex(&crate::appenv::env_file_text(&vars)))
 }
 
 /// The variables of an app cannot be opened (no key, another key, a broken file): the plain sentence, no value.
@@ -2057,14 +2082,8 @@ fn sanitize_own_host(resp: &mut Response) {
     }
 }
 
-pub(crate) fn not_here() -> Response {
-    crate::web::notice(
-        404,
-        "link",
-        "This app isn\u{2019}t available",
-        "Check the link or ask the sender for a new one.",
-        false,
-    )
+pub(crate) fn not_here(st: &State) -> Response {
+    crate::web::on_app_host(st, notice_gone())
 }
 
 /// A request on an app's own host name: the whole path belongs to the app. Its own origin, so no
@@ -2087,11 +2106,12 @@ pub async fn serve_host(
         .flatten()
         .filter(|a| a.workspace == ah.workspace && a.reach == reach);
     let Some(app) = app else {
-        return not_here();
+        return not_here(&st);
     };
     let query = req.uri().query().unwrap_or("").to_string();
     let rest = req.uri().path().trim_start_matches('/').to_string();
-    let mut resp = host_inner(&st, &app, &ah.host, rest, query, req).await;
+    let resp = host_inner(&st, &app, &ah.host, rest, query, req).await;
+    let mut resp = crate::web::on_app_host(&st, resp);
     if !app.public {
         resp.headers_mut()
             .insert(header::CACHE_CONTROL, "private, no-store".parse().unwrap());

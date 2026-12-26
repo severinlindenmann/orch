@@ -83,8 +83,7 @@ struct ConversationInfoView: View {
         let references = referenceRows
         let links = remainingLinks(all, rows: references)
         let counts = Dictionary(uniqueKeysWithValues: InfoGroup.allCases.map { g in
-            (g, g == .links ? references.count + links.count
-                : entries(in: g, from: all).count + (g == .files ? (ticket?.view?.away.count ?? 0) : 0))
+            (g, g == .links ? references.count + links.count : entries(in: g, from: all).count + away(in: g).count)
         })
         let shown = InfoGroup.visible(counts: counts)
         ScrollView {
@@ -314,7 +313,7 @@ struct ConversationInfoView: View {
                     HStack(spacing: 4) { ForEach(tabs) { tabButton($0, count: counts[$0] ?? 0, fill: false, current: current).id($0) } }
                 }
                 .onAppear { reader.scrollTo(current, anchor: .center) }   // the selected filter is always in view
-                .onChange(of: selection) { _, new in withAnimation { reader.scrollTo(new, anchor: .center) } }
+                .onChange(of: selection) { _, new in withAnimation(Motion.smooth) { reader.scrollTo(new, anchor: .center) } }
             }
         }
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
@@ -339,31 +338,79 @@ struct ConversationInfoView: View {
     }
 
     @ViewBuilder private func content(_ selected: [InfoEntry], group: InfoGroup) -> some View {
-        if group == .files, !(ticket?.view?.away ?? []).isEmpty {
-            VStack(spacing: 12) {
+        let onComputer = away(in: group)
+        VStack(spacing: 12) {
+            if group == .photos { photoGrid(selected, away: onComputer) } else {
                 listContent(selected, group: group)
-                awayRows(ticket?.view?.away ?? [])
+                awayRows(onComputer)
             }
-        } else {
-            listContent(selected, group: group)
+            if onComputer.contains(where: \.canFetch) {
+                Text(group == .photos ? "Tap a name: the phone fetches that one picture from your computer and opens it."
+                     : "Tap a name: the phone fetches that one file from your computer and opens it.")
+                    .themeFont(13).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity).padding(.top, 4).accessibilityIdentifier("info-fetch-line")
+            }
         }
     }
 
-    /// Files that stay on the computer (ORCH-3541): named, with why, never downloaded; open them on the dashboard.
+    private func away(in group: InfoGroup) -> [TicketSnapshot.AwayFile] { InfoGrouping.away(in: group, from: ticket?.view?.away ?? []) }
+    private func isFetching(_ f: TicketSnapshot.AwayFile) -> Bool {
+        conversation.ticket.map { model.isFetching(f, workspace: conversation.workspace, ticket: $0) } ?? false
+    }
+    private func fetch(_ f: TicketSnapshot.AwayFile) { viewer = ArtifactItem(f, in: conversation) }
+
+    /// Pictures that are here as tiles, then the ones a tap fetches: a dashed tile with the name.
+    private func photoGrid(_ here: [InfoEntry], away: [TicketSnapshot.AwayFile]) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+            ForEach(here) { entry in
+                Button { viewer = entry.item } label: { InfoThumbnail(blobID: entry.item.blobId) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Open photo, \(entry.item.title)")
+                    .accessibilityIdentifier("info-item-\(entry.id)")
+            }
+            ForEach(Array(away.enumerated()), id: \.offset) { _, f in
+                let busy = isFetching(f)
+                Button { fetch(f) } label: {
+                    Color.clear.aspectRatio(1, contentMode: .fit)
+                        .overlay {
+                            VStack(spacing: 8) {
+                                if busy { ProgressView().tint(Theme.brand) }
+                                else { Image(systemName: "arrow.down").themeFont(18, .semibold).foregroundStyle(Theme.brand) }
+                                Text(f.name).themeFont(13).foregroundStyle(Theme.muted).lineLimit(2).truncationMode(.middle)
+                                    .multilineTextAlignment(.center)
+                            }.padding(8)
+                        }
+                        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.s, style: .continuous)
+                            .strokeBorder(Theme.border, style: StrokeStyle(lineWidth: 1, dash: [4, 4])))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle())
+                .accessibilityLabel(busy ? "Fetching \(f.name)" : "Fetch and open \(f.name)")
+                .accessibilityIdentifier("info-away-\(f.name)")
+            }
+        }
+    }
+
+    /// Files that are only on the computer: a tap fetches one and opens it (ORCH-5925); one that stays there says why.
     @ViewBuilder private func awayRows(_ away: [TicketSnapshot.AwayFile]) -> some View {
         LazyVStack(spacing: 12) {
             ForEach(Array(away.enumerated()), id: \.offset) { _, f in
-                HStack(spacing: 12) {
-                    Image(systemName: "desktopcomputer").themeFont(18).foregroundStyle(Theme.muted).frame(width: 36, height: 36)
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(f.name).themeFont(15).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
-                        Text("On the computer only. Open it on the dashboard.").themeFont(12).foregroundStyle(Theme.muted)
+                if f.canFetch {
+                    let busy = isFetching(f)
+                    Button { fetch(f) } label: {
+                        fileCard(f.name, detail: [f.size.map(FileFace.size), "on the computer"].compactMap { $0 }.joined(separator: " · ")) {
+                            if busy { ProgressView().tint(Theme.brand) }
+                            else { Image(systemName: "arrow.down").themeFont(16, .semibold).foregroundStyle(Theme.brand) }
+                        }
                     }
-                    Spacer(minLength: 0)
+                    .buttonStyle(PressStyle())
+                    .accessibilityLabel(busy ? "Fetching \(f.name)" : "Fetch and open \(f.name)")
+                    .accessibilityIdentifier("info-away-\(f.name)")
+                } else {
+                    fileCard(f.name, detail: FileFetch.why(f.why) ?? FileFetch.why("size") ?? "") { EmptyView() }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("info-away-\(f.name)")
                 }
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("info-away-\(f.name)")
             }
         }
     }
@@ -371,20 +418,16 @@ struct ConversationInfoView: View {
     @ViewBuilder private func listContent(_ selected: [InfoEntry], group: InfoGroup) -> some View {
         if selected.isEmpty {
             EmptyView()
-        } else if group == .photos {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
-                ForEach(selected) { entry in
-                    Button { viewer = entry.item } label: { InfoThumbnail(blobID: entry.item.blobId) }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Open photo, \(entry.item.title)")
-                        .accessibilityIdentifier("info-item-\(entry.id)")
-                }
-            }
         } else {
             LazyVStack(spacing: 12) {
                 ForEach(selected) { entry in
                     Button { open(entry) } label: {
-                        if group == .artifacts || group == .files { artifactCard(entry) }
+                        if group == .files {
+                            let name = entry.item.name ?? entry.item.title
+                            fileCard(entry.item.title, name: name, detail: FileFace.detail(name: name, mime: entry.item.mime, size: entry.size)) {
+                                Text(FileFace.action(name: name, mime: entry.item.mime)).themeFont(15).foregroundStyle(Theme.brand)
+                            }
+                        } else if group == .artifacts { artifactCard(entry) }
                         else { row(entry) }
                     }
                     .buttonStyle(.plain)
@@ -497,13 +540,27 @@ struct ConversationInfoView: View {
         .overlay(RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous).stroke(Theme.border))
     }
 
+    /// One file: its letters, its name, what it is, and at the end what a tap does.
+    private func fileCard<End: View>(_ title: String, name: String? = nil, detail: String, @ViewBuilder end: () -> End) -> some View {
+        HStack(spacing: 12) {
+            FileBadge(name: name ?? title)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).themeFont(16, .semibold).foregroundStyle(Theme.text).lineLimit(2).truncationMode(.middle)
+                Text(detail).themeFont(13).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+            }.multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+            end()
+        }
+        .padding(14).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
+        .contentShape(Rectangle())
+    }
+
     private func open(_ entry: InfoEntry) {
         let item = entry.item
+        if let url = item.webPage { openURL(url); return }
         switch item.kind {
         case .image, .html, .pdf: viewer = item
-        case .link:
-            guard let url = item.safeLinkURL else { return }
-            openURL(url)
+        case .link: return   // no web address: nothing to open
         case .file:
             if !ArtifactItem.previewName(item.name ?? item.title).previewable { viewer = item; return }   // share only, never previewed in the app
             guard !loadingFile else { return }
@@ -617,6 +674,12 @@ private struct InfoThumbnail: View {
 enum InfoGrouping {
     /// The newest four shared items for the Chat info card (photos, files and links alike).
     static func tiles(_ all: [InfoEntry]) -> [InfoEntry] { Array(all.sorted { $0.at > $1.at }.prefix(4)) }
+    /// Files that are only on the computer: a picture a tap can fetch stands with the photos, everything else (also a
+    /// picture that stays there, with its reason) with the files.
+    static func away(in group: InfoGroup, from all: [TicketSnapshot.AwayFile]) -> [TicketSnapshot.AwayFile] {
+        let picture = { (f: TicketSnapshot.AwayFile) in f.canFetch && FileFace.kind(name: f.name) == .picture }
+        switch group { case .photos: return all.filter(picture); case .files: return all.filter { !picture($0) }; default: return [] }
+    }
     static func entries(messages: [ConvItem], ticketAttachments: [TicketSnapshot.Attachment], ticketAt: String,
                         conversation: ConversationID) -> [InfoEntry] {
         var result: [InfoEntry] = []

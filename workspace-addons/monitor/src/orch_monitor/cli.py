@@ -30,7 +30,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import act, api, catalogue, charts, remote, rules, store
+from . import act, api, catalogue, charts, remote, rules, store, words
 from .rules import RuleError
 
 ACTOR_RE = re.compile("(?:human|" + "agent" + r"):[^\x00-\x1f]{1,64}")  # split: a pattern, not shown words
@@ -283,7 +283,7 @@ def _look_words(look: dict) -> str:
 
 def rule_line(r: dict) -> str:
     st = {"on": "on", "off": "off", "trying": "try run"}[r["state"]]
-    return f"  {r['id']:<22} {st:<8} {r['title']}\n      {rules.describe(r)}"
+    return f"  {r['id']:<22} {st:<8} {r['title']}\n      {words.rule_sentence(r) or rules.describe(r)}"
 
 
 def cmd_rules(args, root: Path) -> int:
@@ -473,7 +473,7 @@ def rule_add(args, root: Path, who: str) -> int:
         nxt = f"It starts as a try run: orch monitor dry-run {r['id']}, then orch monitor rule on {r['id']}"
     else:
         nxt = f"It is on. See it: orch monitor rule show {r['id']}"
-    return emit(args, r, f"Added rule {r['id']}: {rules.describe(r)}\n{nxt}")
+    return emit(args, r, f"Added rule {r['id']}: {words.rule_sentence(r) or rules.describe(r)}\n{nxt}")
 
 
 def cmd_dry_run(args, root: Path) -> int:
@@ -746,9 +746,62 @@ def _hash(s: str) -> str:
     return hashlib.sha1(s.encode()).hexdigest()[:12]
 
 
+def _is_down(alert: dict) -> bool:
+    """Is this alert about another computer that gives no answer? (one saved before ORCH-4922 names no metric)"""
+    if not str(alert.get("target", "")).startswith("computer:") or alert.get("target") == "computer:this":
+        return False
+    return alert.get("metric") == "down" or alert.get("rule") == "b-others-down"
+
+
+def _down_row(alert: dict, computers: dict) -> dict:
+    """The Home row of a computer that does not answer (ORCH-4922): its name and since when, a line of its own."""
+    name = alert["target"].partition(":")[2]
+    return {
+        "id": f"monitor:no-answer-{name}",
+        "source": "monitor",
+        "kind": "monitor:no-answer",
+        "ticket": None,
+        "title": f"{name} does not answer",
+        "text": f"{name} does not answer",
+        "tone": "warn",
+        "since": (computers.get(name) or {}).get("down_since") or alert.get("since") or api.iso(time.time()),
+        "own_line": True,
+        "cli": "orch monitor computers",
+    }
+
+
+HEALTH_AFTER_S = 180  # as the built-in rule "A computer does not answer": one missed look is no news
+
+
+def health_doc(root: Path, now: float | None = None) -> dict:
+    """Monitor's part of the Health card on Home (ORCH-4922): one chip for the other computers, nothing without any."""
+    from . import remote
+
+    now = time.time() if now is None else now
+    out = {"schema": "orch.addon-view/1", "generated_at": api.iso(now), "blocks": []}
+    if not remote.load(root)[0]:
+        return out
+    others = api.status(root)["computers"][1:]
+    off = sum(c.get("state") == "stopped" for c in others)
+    on = [c for c in others if c.get("state") != "stopped"]
+    late = api.iso(now - HEALTH_AFTER_S)
+    down = sum(c.get("state") == "down" and bool(c.get("down_since")) and c["down_since"] <= late for c in on)
+    if not on:
+        label, tone = "off", "neutral"
+    elif not down and any(c.get("state") == "unknown" for c in on):
+        label, tone = "not known", "neutral"
+    else:
+        up = sum(c.get("state") != "unknown" for c in on) - down
+        verb = "answers" if up == 1 else "answer"
+        label, tone = f"{up} of {len(on)} {verb}" + (f", {off} off" if off else ""), "warn" if down else "good"
+    out["blocks"] = [{"type": "chips", "items": [{"label": f"Computers: {label}", "tone": tone}]}]
+    return out
+
+
 def needs_rows(root: Path) -> list[dict]:
     doc = api.status(root)
-    rows = []
+    computers = {c.get("id"): c for c in doc.get("computers", [])[1:]}
+    rows, down = [], set()
     for h in doc.get("holding", []):
         rows.append(
             {
@@ -766,6 +819,11 @@ def needs_rows(root: Path) -> list[dict]:
         )
     for a in doc.get("alerts", []):
         if a.get("do") == "hold_starts":
+            continue
+        if _is_down(a):
+            if a["target"] not in down:  # two rules on one computer say it once
+                rows.append(_down_row(a, computers))
+            down.add(a["target"])
             continue
         row = {
             "id": f"monitor:{_hash(a['id'])}",
@@ -1109,6 +1167,7 @@ def parser() -> argparse.ArgumentParser:
     sp.add_argument("-n", type=int, default=10, help="how many (newest last)")
     s("view", "the dashboard tab (orch)")
     s("needs", "rows for orch needs (orch)")
+    s("health", "do the other computers answer: the Health card on Home (orch)")
     s("before-start", "may a new helper start now (orch)")
     a = s("act", "a click on the dashboard (orch)")
     a.add_argument("verb")
@@ -1182,6 +1241,9 @@ def main(argv: list[str] | None = None) -> int:
             return emit(args, {"spikes": rows}, text)
         if args.cmd == "view":
             print(json.dumps(view_doc(root), ensure_ascii=False))
+            return 0
+        if args.cmd == "health":
+            print(json.dumps(health_doc(root), ensure_ascii=False))
             return 0
         if args.cmd == "needs":
             print(json.dumps(needs_rows(root), ensure_ascii=False))

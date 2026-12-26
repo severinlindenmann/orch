@@ -2718,6 +2718,10 @@ def admit(root: Path, gh, url: str) -> dict:
     branch, without changes requested, added by the login the queue merges with. Returns {base, login}."""
     v = gh.pr(url)
     if v is None:
+        from orch import prwait
+
+        if getattr(gh, "gh", None) and prwait.signed_out(gh.gh):
+            raise Refused(prwait.NOT_SIGNED_IN)
         raise Refused(f"GitHub did not show {url}; try again in a minute.")
     if v.get("state") == "MERGED":
         raise Refused(f"{url} is merged already.")

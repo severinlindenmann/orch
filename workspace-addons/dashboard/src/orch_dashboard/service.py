@@ -344,7 +344,9 @@ def stop(root: Path) -> str:
     rec = _record(root)
     hint = rec["port"] if rec else None
     res = "not running"
-    if rec:
+    if rec and not alive(rec["pid"]):  # it crashed or the computer restarted: nothing runs (ORCH-5249)
+        runfiles.remove(_dir(root) / "server.json")
+    elif rec:
         seen: list = []
 
         def verified() -> bool:
@@ -558,10 +560,22 @@ def superseded(root: Path, me: int | None = None) -> bool:
     return bool(alive(pid) and runfiles.proc_start(pid) == rec["started"] and _dashboard_of(root, pid))
 
 
+def folder_gone(root: Path) -> bool:
+    """True when the workspace folder this server was started for is not there any more (moved or deleted)."""
+    try:
+        (root / ".orch").lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:  # not readable right now: never guess
+        return False
+    return False
+
+
 def watch_superseded(root: Path, srv, every: float = SUPERSEDED_EVERY, grace: float = SUPERSEDED_GRACE):
     """A background dashboard that is no longer the recorded one shuts down by itself (ORCH-3967: dashboards
-    piled up beside each other and an old one kept the remote port). Only for a server a start made (it has a
-    nonce); a server a person runs in the foreground is left alone."""
+    piled up beside each other and an old one kept the remote port). So does one whose folder is gone at two looks
+    in a row (ORCH-5507: after a move it kept the port, and `orch stop` in the new place cannot find it). Only
+    for a server a start made (it has a nonce); a server a person runs in the foreground is left alone."""
     import threading
 
     if not os.environ.get("ORCH_DASHBOARD_NONCE"):
@@ -570,13 +584,16 @@ def watch_superseded(root: Path, srv, every: float = SUPERSEDED_EVERY, grace: fl
 
     def run():
         time.sleep(grace)
+        missing = 0  # looks in a row that did not find the folder: one may be a disk that is just waking up
         while True:
+            missing = missing + 1 if folder_gone(root) else 0
             try:
                 gone = superseded(root)
             except Exception:  # noqa: BLE001 - a look that fails is no reason to end
                 gone = False
-            if gone:
-                print("A newer dashboard of this workspace runs; this one ends.", flush=True)
+            if gone or missing > 1:
+                why = "A newer dashboard of this workspace runs" if gone else "The workspace folder is gone"
+                print(f"{why}; this one ends.", flush=True)
                 # the process ends even when a thread that is not a daemon still runs after the serve loop
                 threading.Timer(EXIT_AFTER, os._exit, (0,)).start()
                 srv.shutdown()

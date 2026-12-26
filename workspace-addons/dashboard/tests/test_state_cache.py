@@ -907,3 +907,11 @@ def test_after_a_rest_the_open_page_is_told_when_the_whole_state_is_there(ws, mo
             assert next_rev() and time.monotonic() < deadline
     srv.shutdown()
     srv.server_close()
+
+
+def test_a_copy_written_after_an_update_by_the_old_code_is_never_served(ws, monkeypatch):
+    """ORCH-5775: a dashboard that still ran after `orch update` stamped its copy with the new file's mark, so the
+    new dashboard took the old shape for its own."""
+    monkeypatch.setattr(state_cache, "_code_mark", lambda: "the new install")  # the files changed under it
+    state_cache.write_saved(ws, {"tickets": [], "rev": "old"})
+    assert state_cache.read_saved(ws) is None

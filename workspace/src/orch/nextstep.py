@@ -430,6 +430,10 @@ def _ref_wait(data, args) -> str:
         return "GREEN" + (
             " and merged: finish the ticket" if merged else ": merge, or run it again with --merge"
         )
+    from orch import prwait
+
+    if data and data[-1].get("line") == prwait.NOT_SIGNED_IN:
+        return "gh auth login  (a person signs in once), then run orch ref wait again"
     return "NOT green or not merged (see the line above): fix it, push, then run orch ref wait again"
 
 
@@ -682,7 +686,12 @@ HINTS = {
     "addon try": "try every command, then ask the person to turn it on: orch ask",
     "manager start": "talk to it in Focus, or join it: orch manager status",
     "manager stop": "start it again any time: orch manager start",
-    "manager status": "orch manager start",
+    "manager status": "what it saw and did: orch manager record",
+    "manager on": "see that it runs: orch manager status",
+    "manager off": "turn it on again any time: orch manager on",
+    "manager tasks": "look at one now: orch manager check questions",
+    "manager check": "everything it saw: orch manager record",
+    "manager record": "look at one task now: orch manager check questions",
     "session new": "open it from the bar in Focus, or: orch session list",
     "session list": "orch session new <empty|chat|terminal|manager>",
     "session close": lambda data, args: f"start it again any time: orch session new {_session(data)}",

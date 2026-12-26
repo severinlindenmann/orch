@@ -414,6 +414,20 @@ def _here(root: Path, live: list[dict], peer: str, kind: str) -> str | None:
     return grant
 
 
+def _always_ids(root: Path, peer: str) -> dict:
+    """The live whole-workspace Always of `peer` for the card's two rights, by grant id: the card's Take back
+    (ORCH-4462)."""
+    from orch import grants
+
+    mine = [g for g in grants.listing(root, peer) if g.get("scope") == {"of": "workspace"}]
+    out = {}
+    for right, kind in (("tasks", "delegate"), ("work", "start")):
+        ids = [str(g.get("id")) for g in mine if g.get("action") == grants.V1_ACTION[kind]]
+        if ids := [i for i in ids if re.fullmatch(r"g_[a-z0-9]{16}", i)][:8]:
+            out[right] = ids
+    return out
+
+
 def _state(allowed, grant: str | None) -> str:
     """One right on a workspace card (ORCH-4229): `no` the relay does not allow it (the admin decides),
     `always` an Always is in place, `yes` allowed once, `ask` allowed but asked each time."""
@@ -498,6 +512,8 @@ def _cards(root: Path, got: list[dict], gave: list[dict]) -> dict:
         }
         if files != texts:  # ORCH-5368: texts may be allowed where files are not
             card["files"] = files
+        if always := _always_ids(root, pid):
+            card["always"] = always
         if w.get("description"):  # UNTRUSTED when the workspace wrote it: shown as plain text only
             card["description"] = plain(w["description"], 200)
         if not card["online"] and (seen := _stamp(w.get("last_seen"))):
