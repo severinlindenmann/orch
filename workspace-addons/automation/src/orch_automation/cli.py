@@ -615,10 +615,10 @@ def _on_fail(root: Path, t: dict, name: str):
     from . import fixcheck
     from .loop import ask_failure
 
-    def fail(why: str, ran: bool = False) -> None:
+    def fail(why: str, ran: bool = False, output: str | None = None) -> None:
         text = f"The script did not work: {why}"
         if ran:
-            fixcheck.start_or_card(root, t, name, text, datetime.now(UTC))
+            fixcheck.start_or_card(root, t, name, text, datetime.now(UTC), output)
         else:
             ask_failure(root, t["id"], text)
 

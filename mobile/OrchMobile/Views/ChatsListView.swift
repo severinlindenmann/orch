@@ -18,6 +18,7 @@ struct ChatsListView: View {
     /// Many workspaces (ORCH-3434 pick B): All / Needs your OK / Unread above the one list by time.
     @State private var filter: WorkspaceFilter = .all
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let _ = aliasRevision
@@ -31,6 +32,7 @@ struct ChatsListView: View {
                     NotificationBanner()
                     content
                 }.padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 24)
+                    .bannerMotion()
             }
             .background(Theme.bg.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
@@ -143,7 +145,7 @@ struct ChatsListView: View {
                         workspaceRow(summary, slim: slim)
                         if summary.id != shown.last?.id { ShellDivider().padding(.leading, slim ? 64 : 76) }
                     }
-                }
+                }.animation(Motion.smooth(reduceMotion), value: shown.map(\.id))
             }
             otherGroups
             HStack(spacing: 6) {
