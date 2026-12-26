@@ -57,9 +57,17 @@ def w0(e):
         return p.returncode, p.stdout, p.stderr
 
     check(shutil.which("uv", path=env["PATH"]) is None, "uv must not be on the bare PATH")
-    rc, out, err = run(["sh", "-c", f"curl -fsSL {url} | sh"])
+    # Download first, with retries, then run it: in `curl ... | sh` a failed download is an empty script that
+    # "succeeds", and W0 then said "installer did not fetch uv" (19 reruns on 24-26 Dec, ORCH-6239).
+    script = home / "install.sh"
+    rc, out, err = run(["curl", "-fsSL", "--retry", "5", "--retry-all-errors", "--retry-max-time", "120", "-o", str(script), url])
+    check(rc == 0, f"install.sh could not be downloaded rc={rc}: {(err or out)[-300:]}")
+    rc, out, err = run(["sh", str(script)])
     check(rc == 0, f"installer failed rc={rc}: {(err or out)[-300:]}")
-    check((home / ".local/bin/uv").exists() or (home / ".cargo/bin/uv").exists(), "installer did not fetch uv")
+    check(
+        (home / ".local/bin/uv").exists() or (home / ".cargo/bin/uv").exists(),
+        f"installer did not fetch uv: {(err or out)[-300:]}",
+    )
     env["PATH"] = f"{home}/.local/bin:{env['PATH']}"
     rc, out, err = run(["orch", "--version"])
     check(rc == 0 and "orch" in out.lower(), f"orch --version: {out!r} {err[-200:]}")
