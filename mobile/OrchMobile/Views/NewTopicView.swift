@@ -9,6 +9,8 @@ struct NewTopicScreen: View {
     @AppStorage(NewTopicRules.lastWorkspaceKey) private var lastUsed = ""
     var workspaceId: String?
     var asSheet = false
+    /// Where the new chat opens. nil = in Workspaces; the Tickets tab opens it in its own stack (ORCH-6217).
+    var open: ((ChatRoute) -> Void)? = nil
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -239,7 +241,8 @@ struct NewTopicScreen: View {
     /// workspace acks, the chat turns into the real topic in place. Back goes to the workspace.
     private func opened() {
         guard let ws = selected?.id else { return }
-        model.path = NewTopicRules.pathAfterSend(workspace: ws, topics: model.workspaceSummaries.first { $0.id == ws }?.topics ?? [])
+        let path = NewTopicRules.pathAfterSend(workspace: ws, topics: model.workspaceSummaries.first { $0.id == ws }?.topics ?? [])
+        if let open, let chat = path.last { open(chat) } else { model.path = path }
         if asSheet { dismiss() }
     }
 }

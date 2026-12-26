@@ -235,3 +235,11 @@ Read (a helper has it); "is thinking…" shows only while a helper has it.
   same sheet, and Back returns to the day.
 - Web app: **New ticket** and **Start ticket** (was: New topic). "Nothing here yet" shows only when nothing older waits.
 - The arrow to the newest message goes away at the end of a very long General chat too, and what is there counts as read.
+
+## 26 Dec Tickets by day, and New ticket at the thumb (ORCH-6217, owner's pick "both")
+
+- Under Pinned the tickets stand by the day of their last change: Today, Yesterday, then "Mon 21 Dec". "Recent" is gone.
+- A row: title with the time at the right, key and workspace, then the state with a dot in its colour (the same colours as
+  everywhere: Working green, Needs your OK and Ready for review amber, Stopped red, the others grey).
+- A round button at the thumb starts a ticket. The new chat opens in Tickets, and Back returns to the list. It is away
+  while searching.

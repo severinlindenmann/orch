@@ -43,7 +43,7 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | the person | You / first name | `human:<name>`; a password or relay sign-in `human:pw.p_…` / `human:relay.rp_…`, always shown as the current name | Human |
 | where it was done | dashboard, phone, terminal | `via` | CLI |
 | the phone's first place, what waits for the person in every workspace (owner pick A, ORCH-5922) | Needs you (bottom bar: Needs you, Tickets, Workspaces, Inbox); Holds up work; Results to check | `needsYou` | Start (as a bottom bar word), Chats (as a bottom bar word) |
-| the phone's tab with tickets of all workspaces, and a ticket kept on top there (owner pick A, ORCH-5923) | Tickets; Pinned, Recent; Pin this ticket, Unpin | `ticketPins` (kept on the phone) | Favourites (on the phone), Starred (on the phone), Bookmarks (on the phone) |
+| the phone's tab with tickets of all workspaces, and a ticket kept on top there (owner pick A, ORCH-5923) | Tickets; Pinned, then Today, Yesterday and the days before (owner, ORCH-6217); Pin this ticket, Unpin; New ticket | `ticketPins` (kept on the phone) | Favourites (on the phone), Starred (on the phone), Bookmarks (on the phone) |
 | a workspace's pinned pages and dashboard on the phone (on its screen, ORCH-5922) | the page's title; Dashboard | `pins`, `dashboard_url` (relay) | Launcher |
 | another workspace | its name (landing-site) | `ws_...` | Peer, Node |
 | stop all automation | Pause automation / Paused | `orch pause`, `orch resume` | Stop all, Kill switch, Disable |

@@ -15,8 +15,9 @@ struct PinnedTicket: Codable, Equatable, Sendable, Identifiable {
 enum TicketTabRules {
     static let title = "Tickets"
     static let searchPlaceholder = "Search tickets"
-    static let pinned = "Pinned", recent = "Recent", onThisPhone = "On this phone"
+    static let pinned = "Pinned", onThisPhone = "On this phone"
     static let empty = "No tickets yet."
+    static let newTicket = "New ticket"
     static let pin = "Pin this ticket", unpin = "Unpin"
     /// How many recent tickets are listed at once; the next ones come when the end of the list is reached.
     static let recentStep = 30
@@ -42,15 +43,26 @@ enum TicketTabRules {
         return out
     }
 
-    /// The state in a few words: a finished ticket says only how it ended, not the start of its last message.
-    static func state(_ t: Ticket) -> String {
-        guard t.status == .done else { return t.stateLine }
-        return t.kind == "failure" ? "Did not work" : t.kind == "stopped" ? "Stopped" : "Done"
+    /// One day of the list: its heading and its tickets, newest first (owner's pick on ORCH-6217).
+    struct Day: Identifiable, Equatable {
+        let id: String
+        let heading: String
+        var tickets: [Ticket]
+    }
+    /// The recent tickets (newest first) by the day of their last change.
+    static func days(_ recent: [Ticket], now: Date = Date(), calendar: Calendar = .current) -> [Day] {
+        var out: [Day] = []
+        for t in recent {
+            let heading = ShellTime.date(t.at).map { ShellTime.heading($0, now: now, calendar: calendar) } ?? "Earlier"
+            if out.last?.heading == heading { out[out.count - 1].tickets.append(t) }
+            else { out.append(Day(id: "\(out.count)-\(heading)", heading: heading, tickets: [t])) }
+        }
+        return out
     }
 
-    /// "PIL-31 · Pilatus · Working on it"
-    static func line(key: String?, workspace: String, state: String, time: String = "") -> String {
-        [key ?? "", workspace, state, time].filter { !$0.isEmpty }.joined(separator: " · ")
+    /// "PIL-31 · Pilatus"; with the largest letters the time stands here too.
+    static func line(key: String?, workspace: String, time: String = "") -> String {
+        [key ?? "", workspace, time].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 

@@ -786,3 +786,10 @@ body.d2516a .w-spgoal b{font-size:15px;font-weight:500;color:var(--text)}
 body.d2516a .w-spparts{background:var(--surface);border-bottom:1px solid var(--w-line);padding:8px 12px;display:flex;flex-shrink:0}
 body.d2516a .w-spparts .w-seg{margin:0}
 body.d2516a .w-spparts .w-seg a{min-height:44px}
+/* Tickets by day, and the round New ticket button (ORCH-6217, owner's pick "both") */
+body.d2516a .w-tst{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--text-muted);margin-top:2px}
+body.d2516a .w-tst::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor;flex:none}
+body.d2516a .w-tst-ask{color:var(--warning)}
+body.d2516a .w-tst-work{color:var(--brand)}
+body.d2516a .w-tst-refused{color:var(--danger)}
+body.d2516a .w-newtk{position:absolute;right:16px;bottom:96px;width:56px;height:56px;border-radius:50%;display:grid;place-items:center;background:var(--brand);color:var(--bg);z-index:3}
