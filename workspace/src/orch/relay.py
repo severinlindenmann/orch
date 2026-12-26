@@ -5745,13 +5745,13 @@ def _send_peer_result(root: Path, t: dict, r: dict, n: int, asked: bool = False)
 DROPPED_TOLD_DAYS = 2  # a hand-over closed longer ago is history: an update of orch tells nobody about it
 
 
-def _dropped_lately(t: dict) -> bool:
+def _dropped_lately(root: Path, t: dict) -> bool:
     if t.get("status") != "dropped":
         return False
     import time
 
     # when it was closed, not its last change: a note on an old closed ticket must not send this to anyone
-    moves = [h for h in t.get("history") or [] if str(h.get("text") or "").endswith("-> dropped")]
+    moves = [h for h in history.lines(root, t) if str(h.get("text") or "").endswith("-> dropped")]
     at = moves[-1].get("at") if moves else t.get("updated_at")
     return time.time() - _epoch(at) < DROPPED_TOLD_DAYS * 86400
 
@@ -5929,7 +5929,7 @@ def sync_peer_results(root: Path) -> list[str]:
         finished = t.get("status") in ("review", "done")
         if finished and r.get("result_sent"):
             continue  # told already (the usual case: no file is read for it)
-        dropped = _dropped_lately(t)  # ORCH-6226: closed as Won't do: the other workspace waited for ever
+        dropped = _dropped_lately(root, t)  # ORCH-6226: closed as Won't do: they waited for ever
         # a result that went out already stands: closing the ticket afterwards is only tidying up
         tell_dropped = dropped and r.get("dropped_sent") is None and not r.get("result_sent")
         again_open = t.get("status") != "dropped" and r.get("dropped_sent") is not None
