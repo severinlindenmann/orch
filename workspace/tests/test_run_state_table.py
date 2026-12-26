@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from orch import holders, runs, runs_live, sessions, spaces, tickets
+from orch import holders, runs, runs_live, runs_start, sessions, spaces, tickets
 
 GONE = 424242
 MIN = 60
@@ -113,7 +113,8 @@ def test_the_reader_judges_a_record_at_a_given_time(proj, new_ticket):
 
 
 def test_nothing_else_decides_whether_a_helper_runs():
-    """ORCH-4925: outside runs.py every caller asks runs.snapshot(), so no two surfaces can disagree."""
+    """ORCH-4925: outside runs.py (and runs_start.py, the start moved out of it) every caller asks
+    runs.snapshot(), so no two surfaces can disagree."""
     repo = Path(runs.__file__).resolve().parents[3]
     folders = [repo / "workspace" / "src", *(repo / "workspace-addons").glob("*/src")]
     assert len(folders) > 5
@@ -122,7 +123,7 @@ def test_nothing_else_decides_whether_a_helper_runs():
         f"{p.relative_to(repo)}:{n}"
         for folder in folders
         for p in folder.rglob("*.py")
-        if p != Path(runs.__file__).resolve()
+        if p not in (Path(runs.__file__).resolve(), Path(runs_start.__file__).resolve())
         for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
         if old.search(line)
     ]

@@ -24,7 +24,6 @@ LARGER = {
     "addons.py": 5000,
     "releasekeeper.py": 4700,
     "chat_groups.py": 4400,
-    "runs.py": 4600,
     "phone_view.py": 4200,
     "record.py": 3700,
     "cli.py": 3600,
