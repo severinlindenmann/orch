@@ -483,10 +483,19 @@ class FixError(Exception):
     """Plain words for the helper."""
 
 
+# git reads each of these as a rename or copy, and its numstat then names only the new file (ORCH-4850)
+MOVES = ("rename from ", "rename to ", "rename old ", "rename new ", "copy from ", "copy to ")
+
+
 def _refuse_text(diff: str) -> None:
     if "GIT binary patch" in diff or "\nBinary files " in f"\n{diff}":
         raise FixError("A binary change cannot be shown on the card; describe it in --cause instead.")
     for line in diff.splitlines():
+        if line.startswith(MOVES):
+            raise FixError(
+                "A fix never renames, moves or copies files: the card would show only the new name. Write the "
+                "change to each file itself, or leave the move to the person."
+            )
         if line.startswith(("old mode ", "new mode ")) or (
             line.startswith("new file mode ") and line.split()[-1] != "100644"
         ):
@@ -591,10 +600,9 @@ def propose(root: Path, tid: str, name: str, cause: str, fix: str | None, diff_p
         changed = changed_since(root, cur.get("snap") or {})
         ok = (q := _git(root, "apply", "-p1", "--check", data=raw)) is not None and q.returncode == 0
         if changed:
+            # who changed them is not known (the person, another helper or this one): nobody is named (ORCH-4850)
             facts.append(
-                "The helper changed "
-                + ", ".join(changed[:3])
-                + " while it looked, so Fix now is not offered."
+                "Changed while the helper looked: " + ", ".join(changed[:3]) + ". So Fix now is not offered."
             )
         elif not ok:
             facts.append("The proposed change does not fit the files, so Fix now is not offered.")

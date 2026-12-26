@@ -7032,13 +7032,15 @@ def wait(
     event: str | None = None,
     workspace: str | None = None,
     also: bool = False,
+    agent: str | None = None,
 ) -> dict:
     """Generic waiting: the core records waiting_on and never promises that something wakes the ticket.
     event (ORCH-4060): for a wait on a ticket, review (the default) or done; see orch/startwhen.py.
     workspace (ORCH-4062): the ticket is one of that connected workspace; it is asked by relay (orch/watch.py)
     to tell this workspace when the event happens.
     also (ORCH-4656): keep the waits the ticket has and add this one (`waits`); without it the new wait
-    replaces them. clear with --until/--on removes only that wait; the ticket keeps waiting on the others."""
+    replaces them. clear with --until/--on removes only that wait; the ticket keeps waiting on the others.
+    agent (ORCH-4850): the helper tool the person picked for the start this wait ends in."""
     if event is not None and not (isinstance(on, str) and on.startswith("ticket:")):
         raise Refused("--event goes with --on ticket:<key>.")
     if workspace is not None and not (isinstance(on, str) and on.startswith("ticket:")):
@@ -7077,6 +7079,8 @@ def wait(
         return apply_op(root, tid, op, by=by)[0]
     w, note = _new_wait(root, tid, until, on, event, workspace)
     _no_secret_in_wait(root, w)
+    if agent:
+        w["agent"] = agent
 
     if _preparing_agent(root, tid, by):
         raise Refused(PREPARE_NO_STATUS)
@@ -7122,7 +7126,7 @@ def wait(
     if w.get("workspace"):  # after the wait is kept: the watch goes (or waits in the outbox)
         from orch import watch
 
-        line = watch.send_watch(root, tid)
+        line = watch.send_watch(root, tid, w)
         if line:
             out = {**load(root, tid), "watch_note": line}
     return out
@@ -7185,6 +7189,11 @@ def _clear_one(
         if not sep or kind not in WAIT_KINDS or kind in ("time", "question"):
             raise Refused("--on needs <kind>:<ref>, kind ticket, pr or external. For a time: --until.")
         ref = waiting_value(kind, ref)["ref"]
+        if workspace is not None:  # named as a person names it: the wait keeps the workspace's id
+            from orch import relay
+
+            with contextlib.suppress(Refused):  # an id as it is, also when it left the relay's list
+                workspace = relay.resolve(root, workspace)
 
         def match(x):
             return (
