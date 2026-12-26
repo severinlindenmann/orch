@@ -841,6 +841,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("--steps", type=json.loads, help="run these steps (the JSON of --plan) instead of working them out")
     a = ap.parse_args(argv)
+    if a.group and not a.plan and (code := hand_to_github(a.base)) is not None:
+        return code  # before the test slot: such a group waited up to 6.7 minutes for one to run nothing
     slot = None if a.plan else host_slot(first=bool(a.group and os.environ.get("ORCH_CHECK_BASE")))
     try:
         return _main(a)
@@ -871,20 +873,25 @@ def host_slot(first: bool = False):
         return None
 
 
+def hand_to_github(base: str) -> int | None:
+    """GITHUB_ONLY_EXIT when this group can only be checked on GitHub (the queue is told why), else None."""
+    files = changed(base)
+    only = github_only(files)
+    tell_queue(only)
+    if only:  # first: nothing else is read or run for a group GitHub checks
+        print(f"local check: GitHub only: the group changes {', '.join(only[:3])}", flush=True)
+        return GITHUB_ONLY_EXIT
+    win = windows_parts(base)
+    if win:
+        tell_queue(windows_files(win))
+        print(f"local check: GitHub only: the group runs the Windows parts ({win[0]})", flush=True)
+        return GITHUB_ONLY_EXIT
+    return None
+
+
 def _main(a) -> int:
     if a.group:
         files = changed(a.base)
-        only = github_only(files)
-        if not a.plan:
-            tell_queue(only)
-        if only and not a.plan:  # first: nothing else is read or run for a group GitHub checks
-            print(f"local check: GitHub only: the group changes {', '.join(only[:3])}", flush=True)
-            return GITHUB_ONLY_EXIT
-        win = [] if a.plan else windows_parts(a.base)
-        if win:
-            tell_queue(windows_files(win))
-            print(f"local check: GitHub only: the group runs the Windows parts ({win[0]})", flush=True)
-            return GITHUB_ONLY_EXIT
         addons = ci_addons((ROOT / ".github/workflows/addons.yml").read_text(encoding="utf-8"))
         steps = group_plan(files, addons, a.base, a.labels, None if a.all_tests else test_texts())
         if a.plan:
