@@ -442,3 +442,163 @@ def test_run_found_in_no_workspace_is_left_to_the_other_checks(two, monkeypatch)
 def test_no_run_means_no_workspace_check(two, monkeypatch):
     monkeypatch.delenv("ORCH_RUN")
     service_guard.own_workspace(two.b, "run", "claim")  # a person's own session, or an agent with no run
+
+
+# ---- ORCH-5414: an add-on's command, wherever the word stands, and its settings
+
+
+@pytest.mark.parametrize(
+    "argv, subs",
+    [
+        (["stop"], ["stop"]),
+        (["--dir", ".", "stop"], ["stop"]),
+        (["--dir=.", "stop", "--json"], ["stop"]),
+        (["--dir", ".", "--dir=x", "script", "list"], ["script"]),
+        (["--", "stop"], ["stop"]),
+        (["--di", ".", "stop"], [".", "stop"]),  # an option orch does not know: its value, or the word itself
+        (["--json", "stop"], ["stop"]),
+        (["--ticket", "t", "--by=x", "--run", "r", "open"], ["t", "r", "open"]),
+        (["--help"], []),
+        ([], []),
+        (["--dir"], []),
+    ],
+)
+def test_addon_subcommand_is_found_behind_options(argv, subs):
+    lines = service_guard.addon_lines(argv)
+    assert [line[0] for line in lines] == subs
+    assert all(argv[len(argv) - len(line) :] == line for line in lines)  # each is the line from that word on
+
+
+@pytest.mark.parametrize("front", [[], ["--dir", "."], ["--dir=."], ["--di", "."]])
+def test_helper_shell_cannot_stop_an_addon_with_an_option_in_front(workspace, monkeypatch, front):
+    busy(workspace, "helper")
+    monkeypatch.setattr(addons, "active", lambda root: ["review"])
+    monkeypatch.setattr(addons, "discover", lambda: {"review": {"run": "orch_review"}})
+    with pytest.raises(service_guard.Refused, match="orch ask"):
+        service_guard.addon(workspace, "review", [*front, "stop"])
+    service_guard.addon(workspace, "review", [*front, "list"])  # no Refused
+
+
+@pytest.fixture
+def repeats(two, monkeypatch):
+    """An add-on that is on in both workspaces and names its read commands; what reached its program."""
+    manifest = {
+        "run": "orch_repeats",
+        "description": "d",
+        "acts": {},
+        "read_commands": ["list", "status", "script list"],
+    }
+    monkeypatch.setattr(addons, "active", lambda root: ["repeats"])
+    monkeypatch.setattr(addons, "discover", lambda: {"repeats": manifest})
+    monkeypatch.setattr(addons, "_registered_workspaces", lambda root: {two.a.resolve(), two.b.resolve()})
+    ran, real = [], addons.subprocess.run
+
+    def child(cmd, *a, **k):
+        if "orch_repeats" not in cmd:
+            return real(cmd, *a, **k)
+        ran.append(cmd[cmd.index("orch_repeats") + 1 :])
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(addons.subprocess, "run", child)
+    monkeypatch.setattr(addons, "_start_detached", lambda root, name, cmd, env: ran.append(["detached"]) or 0)
+    return ran
+
+
+ADDON_CHANGES = [
+    lambda w: ["stop"],
+    lambda w: ["--dir", str(w.b), "stop"],
+    lambda w: [f"--dir={w.b}", "stop"],
+    lambda w: ["--di", str(w.b), "stop"],
+    lambda w: ["--dir", str(w.b), "start"],
+    lambda w: ["repeat", w.ticket_b, "every day at 9"],
+    lambda w: ["--dir", str(w.b), "repeat", w.ticket_b, "every day at 9"],
+    lambda w: ["script", "allow", "x"],
+    lambda w: ["script", "--json", "list"],  # not as the add-on names it: refused, never guessed
+    lambda w: ["set", "--mode", "off"],
+    lambda w: [],  # no word: the add-on's default command, which may serve
+    lambda w: ["--json"],
+    lambda w: ["--", "--help"],
+]
+ADDON_READS = [
+    lambda w: ["list"],
+    lambda w: ["list", "--json"],
+    lambda w: ["--dir", str(w.b), "list"],
+    lambda w: [f"--dir={w.b}", "status"],
+    lambda w: ["script", "list"],
+    lambda w: ["--help"],
+]
+
+
+def _in_b(two, how, monkeypatch):
+    if how == "cd":
+        monkeypatch.chdir(two.b)
+    else:
+        monkeypatch.setenv("ORCH_ROOT", str(two.b))
+
+
+@pytest.mark.parametrize("argv", ADDON_CHANGES)
+@pytest.mark.parametrize("how", ["ORCH_ROOT", "cd"])
+def test_run_of_another_workspace_cannot_stop_or_set_an_addon_here(
+    two, repeats, argv, how, monkeypatch, capsys
+):
+    _in_b(two, how, monkeypatch)
+    assert cli.main(["repeats", *argv(two)]) == 2
+    assert "belongs to another workspace" in capsys.readouterr().err
+    assert repeats == []  # the add-on's program never ran
+
+
+@pytest.mark.parametrize("argv", ADDON_READS)
+@pytest.mark.parametrize("how", ["ORCH_ROOT", "cd"])
+def test_run_of_another_workspace_may_still_read_an_addon_here(two, repeats, argv, how, monkeypatch):
+    _in_b(two, how, monkeypatch)
+    assert cli.main(["repeats", *argv(two)]) == 0
+    assert repeats == [argv(two)]
+
+
+@pytest.mark.parametrize(
+    "argv", [a for a in ADDON_CHANGES if a(SimpleNamespace(b="", ticket_b=""))[-1:] != ["stop"]]
+)
+def test_addon_commands_from_a_run_of_the_workspace_itself_still_work(two, repeats, argv, monkeypatch):
+    w = SimpleNamespace(b=two.a, ticket_b=two.ticket_a)  # the same lines, in A where the run belongs
+    assert cli.main(["repeats", *argv(w)]) == 0
+    assert repeats == [["detached"] if "start" in argv(w) else argv(w)]
+
+
+@pytest.mark.parametrize("front", [["--di"], ["--di="], ["--dir"], ["--dir="]])
+def test_run_cannot_reach_another_workspace_through_the_addons_own_folder_option(
+    two, repeats, front, monkeypatch, capsys
+):
+    """From A, with nothing in the environment pointing at B: the add-on would use the folder it is given."""
+    for where in (two.b, two.b / ".orch"):
+        dir_ = [front[0] + str(where)] if front[0].endswith("=") else [front[0], str(where)]
+        assert cli.main(["repeats", *dir_, "repeat", two.ticket_b, "every day at 9"]) == 2
+        assert "belongs to another workspace" in capsys.readouterr().err
+    assert repeats == []
+
+
+def test_addon_without_read_commands_is_as_before(two, repeats, monkeypatch):
+    """No key: only start, stop and restart are refused to a run of another workspace."""
+    monkeypatch.setattr(
+        addons, "discover", lambda: {"repeats": {"run": "orch_repeats", "description": "d", "acts": {}}}
+    )
+    monkeypatch.setenv("ORCH_ROOT", str(two.b))
+    assert cli.main(["repeats", "repeat", two.ticket_b, "every day at 9"]) == 0
+    assert cli.main(["repeats", "--dir", str(two.b), "stop"]) == 2
+    assert repeats == [["repeat", two.ticket_b, "every day at 9"]]
+
+
+def test_shipped_addons_that_name_read_commands_keep_changes_out_of_them(two, monkeypatch):
+    """Every shipped add-on with `read_commands`: what it names is open to a run of another workspace, and
+    the words that start, stop or set something are not among them."""
+    shipped = json.loads((Path(addons.__file__).parent / "shipped_addons.json").read_text(encoding="utf-8"))
+    catalog = {n: m for n, m in shipped.items() if m.get("read_commands")}
+    assert catalog  # the key is in use
+    monkeypatch.setattr(addons, "discover", lambda: catalog)
+    monkeypatch.setattr(addons, "active", lambda root: list(catalog))
+    monkeypatch.setattr(service_guard, "run_from_elsewhere", lambda root: True)
+    for name, m in catalog.items():
+        for read in m["read_commands"]:
+            service_guard.addon(two.b, name, ["--dir", str(two.b), *read.split(), "--json"])
+        for word in "start stop restart run serve set act repeat remote on off".split():
+            with pytest.raises(service_guard.Refused, match="belongs to another workspace"):
+                service_guard.addon(two.b, name, ["--dir", str(two.b), word])

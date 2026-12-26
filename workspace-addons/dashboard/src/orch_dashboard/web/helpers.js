@@ -685,11 +685,20 @@
   /* ORCH-3739: a note never shows orch command text. "Sent via orch relay send Management as reply to m_<id>." reads
      "Sent to Management as a reply."; any other command a helper names ("ran `orch check done`", "via orch ask") is
      left out with its "via"/"with". A message id after "reply to" goes with it (never a dangling "reply to ."). */
+  /* ORCH-5471: command text is left out, plain words stay. Without backticks only a real command counts ("via orch
+     ask", "with orch check record"), so "works with orch on Windows" keeps every word. A backticked command that a
+     sentence needs as its subject or object ("the command `orch doctor` shows ...") stays as its name, with no
+     backticks, ids or flags; only "with `orch ...`" and the like go as a whole. */
+  const ORCH_COMMAND_WORDS = new RegExp('\\s*\\b(?:via|with|using|through|by running)\\s+orch\\s+'
+    + '(?:ask|answer|wait|needs|check|ticket|relay|publish|ref|ext|run|start|doctor|update|login|addon|pause|init|log|triage|tokens|work-check)'
+    + '(?:\\s+(?:send|reply|done|add|record|show|new|status|summary|claim|list|set|remove|move|note|tree|queue))?'
+    + '(?![\\w-])', 'g');
   const plainCommands = value => String(value || '')
     .replace(/\b(?:via|with|using|through|by)\s+`?orch relay send\s+([A-Z][\w-]*)`?/g, 'to $1')
     .replace(/\s+as (?:a )?reply to(?:\s+(?:message\s+)?m_[a-z0-9]{4,})?(?=\s*(?:[.,;:)]|$))/g, ' as a reply')
-    .replace(/\s*\b(?:via|with|using|through|by running|ran|run)?\s*`orch\s[^`]*`/g, '')
-    .replace(/\s*\b(?:via|with|using|through|by running)\s+orch(?:\s+[a-z][a-z-]*){1,2}\b/g, '')
+    .replace(/\s*\b(?:via|with|using|through|by running)\s+`orch\s[^`]*`/g, '')
+    .replace(/`(orch(?:\s+[a-z][a-z-]*(?![\w.\/-])){1,3})[^`]*`/g, '$1')
+    .replace(ORCH_COMMAND_WORDS, '')
     .replace(/\s+([.,;:])/g, '$1');
   const cleanOutcome = value => plainCommands(value).replace(/\b\d+(?:\.\d+)?\s*(?:[KMGT]?i?B|bytes?)\b/gi, '').replace(/(?:[\w-]+\/)*[\w-]+\.(?:md|txt|html?|csv|json|pdf|png|jpe?g|webp)\b/gi, name => plainFileName(name)).replace(/^[\s✓✔·—,:;-]+|[\s·—,:;-]+$/g, '').replace(/\s+/g, ' ').trim();
   const resolved = task => !!(task.done || task.wont_do);

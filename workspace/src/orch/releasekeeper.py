@@ -925,7 +925,48 @@ class World:
             return list(self.sim.get("open_prs") or [])
         args = ["pr", "list", "--repo", self.cfg.repo, "--state", "open", "--base", "develop"]
         # gh pages through the list up to --limit; 60 skipped every open pull request beyond the newest 60
-        return self._gh_json([*args, "--limit", str(self.OPEN_PR_LIMIT), "--json", self._PR_FIELDS]) or []
+        prs = self._gh_json([*args, "--limit", str(self.OPEN_PR_LIMIT), "--json", self._PR_FIELDS]) or []
+        for pr in prs:
+            if isinstance(pr, dict) and not pr.get("isDraft"):
+                self._old_names(pr)
+        return prs
+
+    def _old_names(self, pr: dict) -> None:
+        """Give each renamed file of an open pull request its old path (previousPath), which gh's list leaves
+        out: a file moved out of a security path still changes it (ORCH-5490). Asked only when a file was
+        renamed and the list is whole. A file GitHub did not answer for keeps no previousPath, and the
+        security check then counts it as matched."""
+        files = pr.get("files")
+        files = files if isinstance(files, list) else []
+        moved = [f for f in files if isinstance(f, dict) and f.get("changeType") in secreview.MOVED]
+        if not moved or len(files) >= secreview.TRUNCATED:  # a cut list counts as matched anyway
+            return
+        try:
+            n = int(pr.get("number") or 0)
+        except (TypeError, ValueError):
+            return
+        if n <= 0:
+            return
+        try:
+            got = self._run(
+                [self.gh, "api", "--paginate", f"repos/{self.cfg.repo}/pulls/{n}/files?per_page=100",
+                 "--jq", ".[] | select(.previous_filename != null) | [.filename, .previous_filename] | @json"]
+            )  # fmt: skip
+        except (Refused, subprocess.SubprocessError):  # no answer: the files keep no old path
+            return
+        if got.returncode != 0:
+            return
+        old = {}
+        for line in (got.stdout or "").splitlines():
+            try:
+                pair = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(pair, list) and len(pair) == 2 and all(isinstance(x, str) and x for x in pair):
+                old[pair[0]] = pair[1]
+        for f in moved:
+            if str(f.get("path") or "") in old:
+                f["previousPath"] = old[str(f.get("path") or "")]
 
     def security_verdicts(self) -> dict:
         if self.sim is not None:
