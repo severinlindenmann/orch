@@ -109,7 +109,8 @@ def ws(tmp_path, monkeypatch):
     root = tmp_path / "ws"
     (root / ".orch" / "tickets").mkdir(parents=True)
     monkeypatch.setenv("ORCH_ROOT", str(root))
-    for k in ("ORCH_RUN", "ORCH_AGENT"):
+    # a helper's own session (CLAUDECODE ...) must not make the test's person an agent (ORCH-5038)
+    for k in ("ORCH_RUN", "ORCH_AGENT", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"):
         monkeypatch.delenv(k, raising=False)
     return root
 
