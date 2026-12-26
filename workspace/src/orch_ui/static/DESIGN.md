@@ -196,6 +196,8 @@ the first rows without any extra work.
   A question's choices on Home and on the ticket page are the answer tiles (`.answer-options`, `.answer-option`,
   gallery `#answer-tiles`, ORCH-2388): one tile per choice, Suggested on its tile, "Write your own…" under them;
   never a filled button for the suggested choice.
+  A request from another workspace (ORCH-6261) has only its tiles, each with what it does; small buttons stand under
+  them in `.row.answer-more`.
 - SX-14 List row: 40-48 px, one line, [status icon] title · owner avatar · one time fact · attention marker; the row is
   the click target, the single action appears on hover/focus and always in the group header; no "…" per row.
 - SX-15 Card: 20 px padding, title 16/24, optional meta right (time only), one action in the footer row; cards hold
@@ -481,6 +483,14 @@ pinned. The selected pane's title is a button ("Click to rename"): it turns into
 characters at most) and Save name; Enter keeps it, Esc leaves it. The own name shows on the tile, the pane and the chip
 (a chip shows the own name, else the ticket key); an empty name goes back to the title. Pins and names are kept by orch
 for the workspace, so every browser shows the same.
+
+### Pinned tickets (ORCH-6227)
+
+The tickets a person follows, draft D4: `.pin-table` with `.pin-group` headings and one thin `.pin-line` per ticket
+(title, what is new or now, tasks, state); the open line's `.pin-story` says Now or What came out, the tasks and what
+happened, with `.pin-looked` where the person last looked. On Home only news is a row; the quiet ones are one
+`.pin-quiet` line, and no ticket is said twice. The pin itself is always the filled `pinned` icon in the brand colour
+(`.pin-mark`, `.pin-off`, `.pin-button`). It is not the pin of a live session (Pin and rename).
 
 ### Live groups (ORCH-345)
 An epic or a factory order whose helpers work on its sub-tickets is ONE tree, `.gtree`, in three modes

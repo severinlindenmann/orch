@@ -914,6 +914,8 @@ HINTS = {
         else "carry on; orch updates at the next quiet moment and replies to the sender by itself"
     ),
     "relay pickups": "orch relay inbox",
+    "relay draft": "stop: orch sends the answer when your person presses Send",
+    "relay reason": "orch relay inbox",
     "relay move": lambda d, a: (
         f"orch run status {d.get('key') or d.get('ticket')}  (its helper gets the message)"
         if isinstance(d, dict) and d.get("ticket")

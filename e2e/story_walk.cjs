@@ -130,7 +130,7 @@ const STAGES = {
     await go(page, '#review', 2500);
     const found = await step('B Review', () => seen(page, [cfg.ws.A.name, cfg.question.slice(0, 30)], 'the new request card'));
     await shot(page, 'B-review-card');
-    if (found) await step('Work on it', () => answer(page, /^\s*Work on it/));
+    if (found) await step('Do it', () => answer(page, /^\s*Do it/));
     await sleep(1500);
     await shot(page, 'B-review-answered');
     await sleep(8000);  // the answer is saved once its Undo moment has passed

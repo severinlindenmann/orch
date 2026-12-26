@@ -403,6 +403,8 @@ struct RequestCard: Codable, Equatable, Sendable, Identifiable {
         guard let s = message.raw["body"]?["space"], let id = s["id"]?.string, let name = s["name"]?.string else { return nil }
         return SpaceQuestionRules.usable(SpaceRef(id: id, name: name))
     }
+    /// Another workspace's request, or the answer to one, drawn as tiles (ORCH-6261).
+    var workspaceRequest: WorkspaceRequestCard? { WorkspaceRequestCard(message.raw["body"]?["request_card"]) }
     /// Counts as a question that needs the person's OK (ORCH-5781): open, and no review round (the Review bar has those)
     /// or offer to make a ticket.
     var needsOK: Bool { !isReview && message.raw["body"]?["proposal"] == nil && isOpen }

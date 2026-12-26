@@ -160,7 +160,6 @@ const ticketLink = t => h('a', {href:href(t.id)}, window.DashHelpers.keyTag(t, h
 const STUCK_ROWS = ['helper:permission', 'helper:failing', 'reviewer:unsure'];
 const HELPER_ROWS = ['helper:unmerged', 'helper:idle', 'helper:gone', ...STUCK_ROWS];
 const isHelperRow = row => !!row && row.source === 'core' && HELPER_ROWS.includes(row.kind) && !!row.ticket;
-const isStuckRow = row => isHelperRow(row) && STUCK_ROWS.includes(row.kind);
 // The words sent to the helper are fixed here; the Review page's stuck card sends the same ones.
 const MERGE_ASK = 'The pull request of this ticket passed its checks but is still open. If the ticket or the workspace rules say to merge it, merge it now and record it on the ticket; if not, say on the ticket why it stays open.';
 const NUDGE = 'You have been idle for a while with open tasks on this ticket. Carry on with the next open task, or ask if something blocks you.';
@@ -455,13 +454,6 @@ function updateCheckCard() {
   return h('div', {className:'banner attn', 'data-key':'update-check', role:'status'},
     h('p', {className:'grow'}, what + (c.back_to ? ' Go back to release ' + c.back_to + '?' : '')), ...actions);
 }
-// What the helper wrote when work finished: the outcome, else the completion note.
-function changedWords(t) {
-  const o = typeof outcomeOf === 'function' ? outcomeOf(t) : {}, first = String(o.changed || o.why || '').split('\n')[0].trim();
-  if (first) return {head:first.length > 110 ? first.slice(0, 107) + '…' : first, detail:o.changed ? o.why || '' : ''};
-  const n = typeof completionNotes === 'function' ? completionNotes(t)[0] : null;
-  return n ? {head:n.head, detail:n.body} : null;
-}
 // The first plain sentence of a result waiting to be checked: what the helper wrote changed, else the last finished
 // task's own line. '' when there is none.
 function resultSentence(t) {
@@ -491,13 +483,6 @@ function plainChanged(text, max = CHANGED_CHARS) {
     out = out ? out + ' ' + s : s;
   }
   return cut(out);
-}
-// the head and its detail as sentences: a head the detail repeats is said once, a head without an end gets a full stop
-function changedText(words) {
-  const head = clean(words.head || '').trim(), detail = clean(words.detail || '').trim();
-  if (!detail) return head;
-  if (!head || detail.startsWith(head.replace(/…$/, ''))) return detail;
-  return head + (/[.!?…]$/.test(head) ? ' ' : '. ') + detail;
 }
 // What helpers need (ORCH-45, drawn and chosen on ORCH-43): a login, connection or key that runs out within three days
 // is a row in Needs you; one that stopped working or cannot be reached is the red banner at the top, naming the tickets
@@ -628,11 +613,11 @@ const needAddress = id => '#review?card=' + encodeURIComponent(id);
 const fullName = t => [typeof t.key === 'string' && !/^t_/.test(t.key) ? t.key : '', clean(t.title)].filter(Boolean).join(' ');
 // The second line names the ticket; a result row, whose title is the ticket, says there what waits (fact).
 function needItemRow(id, tone, icon, title, t, side, fact) {
-  return h('div', {className:'short-row short-wrap home-need-row', 'data-key':'need-' + id, 'data-need-row':id, 'data-counts':'1'},
+  return h('div', {className:'short-row short-wrap home-need-row', 'data-key':'need-' + id, 'data-ticket-row':t.id, 'data-need-row':id, 'data-counts':'1'},
     h('span', {className:'short-ic', 'data-tone':tone, 'aria-hidden':'true'}, iconEl(icon)),
     // a long question or ticket name is cut (two lines, one line) and says itself whole on hover
     h('span', {className:'grow'}, h('span', {className:'short-title', title}, title),
-      h('span', {className:'short-fact', title:fact ? fullName(t) + ' · ' + fact : fullName(t)}, window.DashHelpers.keyTag(t, h), fact || clean(t.title))),
+      h('span', {className:'short-fact', title:fact ? fullName(t) + ' · ' + fact : fullName(t)}, window.DashHelpers.keyTag(t, h), fact || clean(t.title), t.pinned === true && typeof pinnedIcon === 'function' ? [' ', pinnedIcon()] : null)),
     h('span', {className:'short-side'}, side));
 }
 // A question: the plain ones (the core's one_tap: no money, nothing that cannot be undone, nothing sent out) with up to
@@ -782,6 +767,12 @@ function workRows(failed, stopped) {
   more?.setAttribute('data-counts', String(hidden));
   return {rows:rows.slice(0, cap).map(row => row()), more, hidden};
 }
+// The tickets that have a row of their own in a card (needItemRow).
+function rowTickets(card) {
+  const out = [], walk = el => { if (!el) return; const id = el.dataset?.ticketRow || el.attrs?.['data-ticket-row']; if (id) out.push(id); for (const c of el.children || []) walk(c); };
+  walk(card);
+  return out;
+}
 function home() {
   const {notices, failed, groups, changes, logins, stuck, askedItems, queued, count:mainCount} = needsToday(), all = tickets();
   // ORCH-4412: Home says everything that waits, the Spaces' questions too (one row per Space); the Review badge only the main part
@@ -842,9 +833,13 @@ function home() {
   // a read-only copy has no run data: no Working now card
   const working = helpers.filter(r => ['working', 'starting'].includes(window.DashHelpers.helperShown(r).state) && !r.finished);
   // one filled button on the page: a blocked row's own filled one (Renew a sign-in) is the main thing while it shows
-  return fragment(head, banner, blockedCard,
-    snapshot && !waiting ? null : needsCard(askedItems, waiting, !snapshot && !blocked.some(holdsFilled), spaces),
-    working.length ? workingCard(working) : null,
+  const needs = snapshot && !waiting ? null : needsCard(askedItems, waiting, !snapshot && !blocked.some(holdsFilled), spaces);
+  // ORCH-6227 (owner picked D4): what is new on the pinned tickets, after Needs you. No ticket is said twice: what has a
+  // row above is left out here, and a pinned ticket is left out of Working now.
+  const above = new Set([...failed.map(([t]) => t.id), ...stopped.map(g => g.row.ticket), ...rowTickets(needs)]);
+  const pinned = !snapshot && typeof pinnedHome === 'function' ? pinnedHome(above) : null, atWork = pinned ? working.filter(r => r.ticket.pinned !== true || above.has(r.ticket.id)) : working;
+  return fragment(head, banner, blockedCard, needs, pinned,
+    atWork.length ? workingCard(atWork) : null,
     typeof homeAddonCards === 'function' ? homeAddonCards() : null,   // ORCH-4320: add-on cards ([[home_card]])
     doneTodayRow(all),
     alsoCard);

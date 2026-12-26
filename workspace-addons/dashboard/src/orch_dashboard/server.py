@@ -2418,7 +2418,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             static = name == "kit/gallery.html" or name.startswith("kit/samples/")
             return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None, query=query)
         if re.fullmatch(
-            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|serversignin|start|ticketchat|helperchats|chatwork|chatlive|chatfiles|chatapp|chatappcard|chatat|onechat|chatfollow|inbox|webhooks|spaces|spacechat|pulse|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|settings-recorded|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|role|results-feed|livevoice|search|addons|addon-places|addon-own|queue|owneronly|livescreen|livebrowse|liveterm)\.js",
+            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|serversignin|start|ticketchat|helperchats|chatwork|chatlive|chatfiles|chatapp|chatappcard|chatat|onechat|chatfollow|inbox|webhooks|spaces|spacechat|pulse|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|settings-recorded|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|pinned|role|results-feed|livevoice|search|addons|addon-places|addon-own|queue|owneronly|livescreen|livebrowse|liveterm)\.js",
             name,
         ):  # the page modules
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
@@ -3987,6 +3987,9 @@ def _signin_answer(extra) -> dict:
 
 class _Server(BurstAccept, ThreadingHTTPServer):
     def server_close(self):
+        looks = getattr(self, "stop_looks", None)
+        if looks is not None:  # ORCH-6267: the background looks end with their server
+            looks.set()
         for other in getattr(self, "remote_servers", ()):
             other.server_close()
         if hasattr(self, "revisions"):
@@ -4128,8 +4131,9 @@ def make_server(
     if orch_bin == actions.SELF:  # the real server: the automatic update looks once a minute (off by default)
         from . import update
 
-        update.start_ticker(root, orch_bin, lambda: actions.human_env(root, orch_bin))
+        srv.stop_looks = threading.Event()
+        update.start_ticker(root, orch_bin, lambda: actions.human_env(root, orch_bin), stop=srv.stop_looks)
         from . import relaypull
 
-        relaypull.start(root, orch_bin, lambda: puller.page_seen, puller.forget)
+        relaypull.start(root, orch_bin, lambda: puller.page_seen, puller.forget, stop=srv.stop_looks)
     return srv

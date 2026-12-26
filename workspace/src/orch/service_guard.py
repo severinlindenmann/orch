@@ -113,6 +113,7 @@ _REFUSED = {  # these subcommands are refused (_ALL: the whole command)
     # they claim a ticket or start a helper on one, or take either away again (ORCH-5296: the lead too)
     "space": frozenset({"hold", "run", "send", "release", "unrun", "lead start", "lead stop"}),
     "triage": frozenset({"--start"}),  # opens a ticket and starts a helper on it
+    "inbox": frozenset({"forward"}),  # sends items and files with that workspace's own keys (ORCH-6211)
     "logins": _ALL,  # plain `orch logins` runs every check with the logins here; the rest changes them
     # not `pause`: the brake (R8.6) works from anywhere
     **dict.fromkeys(("resume", "update", "start", "stop", "restart", "uninstall"), _ALL),

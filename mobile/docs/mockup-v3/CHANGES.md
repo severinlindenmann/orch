@@ -197,3 +197,49 @@ side by side: **Chat**, the one chat with its lead helper, with reports ("Finish
 cards, and **Needs you**, the same cards as the Needs you place, only of this Space. "Write your own" goes to the message
 box of the Chat part. On Needs you a question names its Space instead of its key. To-dos, notes and files of a Space are
 not on the phone. A Space of an older workspace keeps its one row of questions among the chats.
+
+## 26 Dec Read all and Hide on this phone (ORCH-6215)
+
+A swipe to the left on a workspace shows two buttons: **Read all** (every chat of it is read, with Undo for a few
+seconds) and **Hide** (on this phone only). A long press offers the same two. A hidden workspace is gone from Workspaces,
+Needs you, Tickets, the search, the counts and the notifications of this phone; "2 hidden on this phone" at the end of
+the list opens to say what hiding does and brings each one back with Show. All hidden: the line is open. In the web app
+the same two are in the ⋯ of a chat row, "Hide in this browser".
+
+## 26 Dec a strict walk through the app (ORCH-6217)
+
+No new look. A ticket is called **Ticket** on every screen, as the tab and docs/wording.md say ("topic" of 12 Nov is
+gone: New ticket, Ticket started, Make ticket, Ticket info). A link to another ticket opens in the tab the person is in,
+and Back returns to where it was tapped. Tickets > Recent goes on to the oldest one when its end is reached. Before the
+first load came no screen says that nothing waits: it shows the reason with Try again, or a spinner. An address in your
+own message can be tapped (underlined). A long press on a message offers Reply. A result on Needs you says when it came.
+A long chat shows only the rows on screen, and a text just sent is never left under the message box. A workspace row
+that says "Needs your OK" names the ticket that asks. Found tickets come newest first. One clock everywhere: 09:31. A
+text of three short lines is no longer folded.
+
+## 26 Dec General chat (ORCH-6216, owner: "fast, permanent and consistent")
+
+"Your helper" is **General chat**: the first row of its workspace, always there (no Archive, no Delete). The chat is
+titled "General chat" with "<workspace> · Online" under it and runs over all its days; a day line stands between them.
+It opens at its newest message from what the phone kept, also without a connection, and older messages join at the top
+while scrolling. With "Archive old chats automatically" on, messages older than the setting (3, 7, 14 or 30 days) stand
+behind a row at the top, **Older messages** with their number; the clock in the header opens the same list, and its
+search reads every day. The newest own text says its state in a word: Waiting, Sent, Delivered (the computer has it),
+Read (a helper has it); "is thinking…" shows only while a helper has it.
+
+## 26 Dec Where Hide, General chat and the walk meet (ORCH-6217)
+
+- Hiding a workspace hides its General chat too: it is in no list, no search and no count until the workspace is back.
+- A General chat with only old messages says so and offers **Older messages**; it is never an empty screen.
+- A search hit in an archived General message opens that day under Older messages. A ticket link there opens in the
+  same sheet, and Back returns to the day.
+- Web app: **New ticket** and **Start ticket** (was: New topic). "Nothing here yet" shows only when nothing older waits.
+- The arrow to the newest message goes away at the end of a very long General chat too, and what is there counts as read.
+
+## 26 Dec Tickets by day, and New ticket at the thumb (ORCH-6217, owner's pick "both")
+
+- Under Pinned the tickets stand by the day of their last change: Today, Yesterday, then "Mon 21 Dec". "Recent" is gone.
+- A row: title with the time at the right, key and workspace, then the state with a dot in its colour (the same colours as
+  everywhere: Working green, Needs your OK and Ready for review amber, Stopped red, the others grey).
+- A round button at the thumb starts a ticket. The new chat opens in Tickets, and Back returns to the list. It is away
+  while searching.

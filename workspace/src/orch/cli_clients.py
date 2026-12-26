@@ -332,6 +332,14 @@ def add_parsers(sub, common) -> None:
     )
     x.add_argument("id")
     x = rel.add_parser(
+        "draft", parents=[common], help="Answer only: hand in the answer; your person presses Send"
+    )
+    x.add_argument("ticket")
+    x.add_argument("text", nargs="?", help="the answer (left out: read from standard input)")
+    x = rel.add_parser("reason", parents=[common], help="a person adds a reason to a declined request")
+    x.add_argument("ticket")
+    x.add_argument("text")
+    x = rel.add_parser(
         "pickups", parents=[common], help="texts from other workspaces passed on to a ticket, and their runs"
     )
     x.add_argument("--waiting", action="store_true", help="only those no helper run has taken yet")
@@ -885,6 +893,8 @@ def _run_publish(args, root: Path, out) -> None:
             where = "  in S3" if f.get("stored") == "s3" else ""
             where += "  plain link, not encrypted" if f.get("raw") else ""
             lines.append(f"file  {nm}  {_size(f['size'])}  {_exp(f['expires_at'])}  [{f['id']}]{where}{pin}")
+            if f.get("link"):
+                lines.append(f"      {f['link']}")
         for a in r["apps"]:
             vis = publish.describe(a)
             link = a.get("link") or a["url"]
@@ -1260,8 +1270,23 @@ def _run_signin(args, root: Path, out) -> None:
     out(args, st, text)
 
 
+def _proven(args, root: Path) -> str:
+    """Who sends (ORCH-6261): the person only at a terminal outside a run, or with the one-time grant of
+    the page's signed-in session; a name in --by alone is no proof, so such a call counts as a helper's."""
+    from orch import ownerpick, renew
+
+    who, granted = tickets.acting_by(args), False
+    if args.sub in ("send", "reason", "group"):  # the page's own sends; other commands take their own grant
+        granted = ownerpick.person_granted(root, who)  # always used up, so no child inherits it
+    at_terminal = tickets.attended() and not any(os.environ.get(k) for k in renew.RUN_MARKS)
+    return who if who.startswith("agent:") or granted or at_terminal else "agent:unknown"
+
+
 def run_relay(args, root: Path, out) -> None:
-    with net.one_wait_per_host():  # a server that gave no answer is not waited for again (R1.1)
+    from orch import relayask
+
+    # a server that gave no answer is not waited for again (R1.1)
+    with net.one_wait_per_host(), relayask.asked_by(_proven(args, root)):
         return _run_relay(args, root, out)
 
 
@@ -1500,6 +1525,16 @@ def _run_relay(args, root: Path, out) -> None:
         if r["ticket"]:
             txt += f" Ticket: {r['ticket']}"
         out(args, r, txt)
+    elif sub == "draft":
+        from orch import relayask
+
+        text = args.text if args.text is not None else sys.stdin.read()
+        q = relayask.draft(root, args.ticket, text, tickets.current_actor())
+        out(args, q, "The answer waits for your person's Send. Stop here.")
+    elif sub == "reason":
+        from orch import relayask
+
+        out(args, {"sent": True}, relayask.send_reason(root, args.ticket, args.text))
     elif sub == "pickups" and args.started:
         if not args.run and not args.not_started:
             raise Refused("Say which run took it (--run <id>) or why none could (--not-started <why>).")
@@ -1974,7 +2009,9 @@ def _inbox_line(i: dict, root: Path) -> str:
         return f"{head}: {clean_untrusted(str(b.get('text') or ''), 300)} - {i['note']}{tail}"
     if i["note"]:
         return f"{head}: {i['note']}{tail}"
-    reply = f' - reply: orch relay send {m["from"]} "<text>"' if m["from"].startswith("ph_") else ""
+    reply = ""
+    if m["from"].startswith("ph_"):  # ORCH-6243: the limit comes with the command, on the same line
+        reply = f' - reply: orch relay send {m["from"]} "<text>" {msgsummary.reply_hint().strip()}'
 
     def c(v, n=2000):
         return clean_untrusted(str(v or ""), n)

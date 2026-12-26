@@ -216,8 +216,10 @@ def free(root: Path, name: str, ticket: str | None, anyone: bool = False) -> boo
         if not old:
             return False
         if not anyone and not _mine(old, ticket, session_pid()):
-            raise Refused(
-                f"{held_words(root, name, old)} It ends by itself. To wait for it: orch lock take {name}"
+            # ORCH-6247: mostly a `free` after a `take` that did not get it. The lock stays; no fault
+            raise Taken(
+                f"{held_words(root, name, old)} You do not hold it, so there is nothing to free. "
+                "Go on with your ticket."
             )
         del data[name]
     return True

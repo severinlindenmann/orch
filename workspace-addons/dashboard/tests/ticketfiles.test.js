@@ -180,7 +180,7 @@ test('files the person attached count in the Files tab and are listed there (ORC
   assert.equal(vm.runInContext('ticketFileCount', c)(t), 2);
   assert.equal(JSON.stringify(c.ticketFileEntries(t).map(f => f.name).sort()), '["a.png","b.txt"]');
   assert.equal(c.ticketFileEntries(t)[0].role, 'Attached by you');
-  assert.equal(vm.runInContext('reviewFile', c)({...t, status:'review'}), null, 'the person\'s own file is never shown as the result');
+  assert.equal(c.ticketFileEntries(t).filter(f => f.role === 'Result').length, 0, 'the person\'s own file is never shown as the result');
   assert.doesNotMatch(text(h('div', {}, c.artifactsPanel(t))), /No files attached yet/);
 });
 test('the file list did not load: an error with one Try again, never skeleton tiles for ever (R7.2)', () => {

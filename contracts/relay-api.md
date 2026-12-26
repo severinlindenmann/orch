@@ -144,6 +144,22 @@ with `body.update.kind = "ack"` and `reply_to` = the id of the message it is abo
   Once that workspace has written on the ticket (or the message replies to one of its messages), only a message with
   a question mark in its words is waited on: a closing thank-you never becomes a question (ORCH-5079).
 
+### Where a request stands (ORCH-6261)
+
+No new route: an optional `body.request_state` on ordinary `text` messages from the workspace that received a request,
+each with `reply_to` = the asking message. Values: `waiting` (on the `Passed on to` receipt: their person has not
+said yes), `working` (on that receipt when it started by a standing allow, else one more receipt, `Working on it`,
+`body.general: true`), `answered` (on the answer their person released), `done` (on the result), `declined` (on the
+text `Not taken on`, optionally followed by `Reason: <line>`; a plain text, so an older workspace reads it as their
+answer). The receiver of a state takes it only from the workspace it sent that message to, only these words, and
+never goes back from answered, done or declined to working. It is data (R3.2): it changes what the asking ticket
+says, nothing else. Unknown to an older orch: ignored.
+
+`body.request_card` on a `question` to the phones (ORCH-6261): `{title, said?, more?, notes: {option: what it does}}`, for
+another workspace's request (options `Do it`, `Answer only`, `Decline`, `Always start theirs`) and for the answer that
+waits for Send (options `Send`, `Decline`; `notes.Send` marks it). A v2 request carries it in `body.request_card`. A
+phone app draws tiles from it; an app that does not know it shows the options as buttons.
+
 ### Result of a handed-over task (ORCH-2530)
 
 No new route, no new field: what became of a `delegate` or `start` goes back as ordinary messages the receiving
@@ -153,11 +169,14 @@ own ticket (message.schema.json, unchanged).
 - Finished (the receiver's ticket reaches Review or Done): the files its helper marked as result (at most 3, 10 MB
   each, only when the pair's rule lets files through) as `file` messages, then one `text` with
   `body.update.kind = "result"` whose first line is `Finished: <the task's title as it was handed over>`, then the
-  ticket's summary. Once per finish; a ticket opened again tells its next finish with new ids. The ids are the same
+  ticket's summary, then how many result files went with it and how many could not be sent (too big, a secret inside,
+  no right for files, more than 3). Once per finish; a ticket opened again tells its next finish with new ids. The ids are the same
   for a second try of the same finish, so the relay drops a repeat.
 - The helper there could not start: one `text` with `body.update.kind = "failure"`, first line
   `Not started: <title>`. Once per finish.
-- The sender passes both on to the ticket the task was handed over from (as any `result` or `failure` text: its
+- The task was closed there without a result (Won't do, ORCH-6226): one `text` with `body.update.kind = "failure"`,
+  first line `Not done: <title>`. Once, and never the reason.
+- The sender passes these on to the ticket the task was handed over from (as any `result` or `failure` text: its
   helper is started with it) and shows the task as `Finished` or `Not started`; after the `allow` for the task it
   shows `Allowed`. An older sender shows the text on its ticket and keeps `Waiting for <name>` or `Sent`.
 - Only for a hand-over message that is in the receiver's own inbox, of type `delegate` or `start`, from exactly
@@ -171,7 +190,7 @@ made from Chat. `reply_to` = that message, so the result lands on the ticket it 
 
 - Not for a message that only landed on, or was put on, a ticket that existed already: that ticket's own work never goes
   out by itself. Not for a ticket that holds Inbox items of several workspaces. Not while the
-  receiver's person has not said "Work on it" to the request.
+  receiver's person has not answered the request card.
 - Files: those marked `result`; when none is marked, the file evidence with no mark. Never one marked `check` or
   `support`.
 - A ticket opened again tells its next finish only when the summary or the files are different. A later request about the
@@ -441,7 +460,7 @@ as used. Proofs are remembered for 90 days (the message retention). The delivere
 | PATCH | `/v1/phone/groups/<host ws>/<grp id>` | `{muted_until: <time> \| null \| "forever"}` | `200 {host, id, muted_until}`. Mutes ONE group chat (key = host + id) for this phone: no push for a message whose `body.group` or `body.group_ref` names that group (the host's other messages are unaffected). `null` or a past time = not muted. A host not on the phone's list → `404`. At most 100 group mutes per phone (`422 invalid` beyond). See **Muted** |
 | DELETE | `/v1/phone/workspaces/<ws>` | – | `204`. Drops the workspace from this phone's list (same as the admin unticking it: the workspace gets a refresh-hint and can no longer reach the phone). Only an invitation adds it again. Not on the list → `404` |
 | GET | `/v1/phone/questions` | – | list of `{message, workspace_name}`, open questions only (sent to `phones` or to this phone by a workspace on its list) |
-| GET | `/v1/phone/messages?after=&limit=` | – | list of `{message, workspace_name, delivered_at, client_id}`, newest first: `text` messages that workspaces on its list sent to this phone or to `phones`, and the texts this phone sent to them (`workspace_name` = the other side). General texts (no `ticket`) are listed like all others. `delivered_at` = when the receiving workspace acked the phone's own text (`POST /v1/inbox/ack`), else `null`; `client_id` = the text's `body.client_id`. Both are `null` on workspace texts. See Phone app v3 |
+| GET | `/v1/phone/messages?after=&limit=&workspace=&ticket=` | – | list of `{message, workspace_name, delivered_at, client_id}`, newest first: `text` messages that workspaces on its list sent to this phone or to `phones`, and the texts this phone sent to them (`workspace_name` = the other side). General texts (no `ticket`) are listed like all others. `delivered_at` = when the receiving workspace acked the phone's own text (`POST /v1/inbox/ack`), else `null`; `client_id` = the text's `body.client_id`. Both are `null` on workspace texts. **One ticket** (`ticket` + `workspace`, ORCH-6290): only that ticket's texts both ways, plus the phone's own texts without a ticket that the workspace answered on it (the text that began the ticket, and extra takes replying to it; never a General text), newest first, `limit` per page, `after` = `next` of the page before; the response also carries `ticket` (the one asked for). A relay without the filter ignores both and leaves `ticket` out. `ticket` without `workspace` → `422 invalid`; a `workspace` not on the phone's list → `200 {items: [], next: null, ticket}`. See Phone app v3 |
 | GET | `/v1/phone/items?after=&limit=` | – | The phone's `orch.msg/2` items, oldest first: `{items: [{message, workspace_name}], next, more}`. See **Phones read v2** (Message standard v2) |
 | GET | `/v1/phone/updates?workspace=&ticket=&after=&limit=` | – | A read view over the same stored `text` messages as `/v1/phone/messages` (no second store, nothing is written): only texts with `body.update` that a workspace sent to this phone or to `phones`, filtered by the phone's workspace list **as it is at read time** (a workspace removed from the list disappears at once). **Grouped** (no `ticket`): one item per (workspace, ticket) with its newest update, newest first, at most `limit` (1–100, default 50) items; no paging, `next` is always `null`; `workspace` optionally narrows it. **One ticket** (`ticket` + `workspace`): that ticket's updates, newest first, `limit` per page; `after` = the `id` of an item of this same filtered view (the last item of the previous page), `next` = the last item's `id` when more exist, else `null`. `ticket` without `workspace` → `422 invalid`; an `after` that is not in this phone's filtered view of that ticket → `422 invalid`; a `workspace` that is not on the phone's list answers exactly like an unknown one: `200 {items: [], next: null}` (never `403`, so nothing tells them apart). Items: `{id, workspace, workspace_name, ticket, key, kind, title, text, reply_to, at, ticket_view}` (`key` = the ticket's display key from the message, e.g. `DM1-12`, or `null`); `title`/`text` are plain text from the message, never HTML `ticket_view` = the message's `body.ticket_view` (message.schema.json), else `null`; in the **grouped** view it is the newest `ticket_view` of that ticket (looked for in the same bounded rows as the title), so a newer update without one keeps the last snapshot. The relay passes it through as stored |
 | POST | `/v1/phone/blobs` | Body = the raw bytes, any `Content-Type` (image/jpeg, image/png, image/heic, application/pdf, audio/m4a, text/plain, application/octet-stream, …), max 25 MB | `201 {blob_id, size, sha256}`. `413 too_large` over 25 MB, `422 invalid` when empty. Stored like workspace blobs (encrypted at rest), kept **90 days** after the upload, then deleted (`404`). Readable only by this phone (`GET /v1/phone/blobs/<id>`) and by the workspace a text of this phone names it in (`GET /v1/blobs/<id>`). A retried upload makes a new blob; an unused one simply expires. The `Content-Type` is not stored or checked: every blob is served as `application/octet-stream`. No upload rate limit or storage cap in v3 besides the 25 MB per blob |
@@ -585,7 +604,10 @@ call that waits for the relay (`orch relay inbox --since`), not in its next auto
 **In General** the same receipts work without a
 ticket: a workspace text with `body.general: true`, no `ticket`, `reply_to` = the phone's General text and `body.update.kind`
 `ack` or `working` (only those two; no `title` needed, no `ticket_view`). These are stored and listed in
-`/v1/phone/messages`, never pushed, and not part of `/v1/phone/updates` (that view is per ticket).
+`/v1/phone/messages`, never pushed, and not part of `/v1/phone/updates` (that view is per ticket). In General they mean two
+different things (ORCH-6216): `ack` = the computer has the text (the app says **Delivered**), `working` = a helper has read it
+(**Read**, and "is thinking…" until it answers, at most 10 minutes). A workspace text with `reply_to` = the text also counts as
+read. A workspace that only acks shows Delivered.
 
 **Speech** (`GET /v1/phone/speech/<message_id>`). A workspace marks a text worth hearing with
 `body.speak = {lang: de|en, summary?: ≤ 600}`. Spoken text = `summary` if set, else `text`; a word that holds `://`, `token=` or `#k=` anywhere (any case, after dropping `*` and `` ` ``; also a link in brackets, quotes or `<…>`) becomes "link", so a whole link with its view token or file key does not reach the speech provider; so does a word with an app view token (`apv_`) or a file key (`#k=`) and no link around it, in any spelling (any case, `%XX` escapes decoded up to 8 rounds, the word as written and without `#`): the check that keeps them out of a push (vectors/push-text-v1.json, ORCH-5472); `*`, `` ` `` and
@@ -622,7 +644,7 @@ preview) and, for permission questions (options `Once` / `Always` / `No`), optio
 <scope>"). A question that belongs to a task (`orch ask --check`) carries `about` (the task's text, one line, at
 most 120 characters) and `task` (its id); the phone shows "About: <task>" on the card and groups its Review cards by
 ticket (the ticket whose oldest card waited longest first), then task, then oldest first, as the dashboard does. An
-older phone ignores both. Another workspace's new request ("Work on it") and its `delegate` or `start` that needs Allow
+older phone ignores both. Another workspace's new request (the request card) and its `delegate` or `start` that needs Allow
 go to `phones` too, once, as a normal question; only a phone's answer counts for them, a subscriber's is ignored (ORCH-5815).
 A question of a ticket in a Space (ORCH-4413, Space Review 2) carries `space: {"id": "s_…", "name": "<the Space's
 name>"}` (the name one line, at most 80 characters, hidden and cut like the title). The phone shows the open questions

@@ -18,9 +18,10 @@ import time
 import urllib.request
 from pathlib import Path
 
-from . import runfiles
+from orch import runfiles
+from orch.runfiles import alive, valid_pid
+
 from .remote import PORT_KEY  # [dashboard] port of .orch/config.toml: the dashboard always uses it
-from .runfiles import alive, valid_pid
 from .server import DEFAULT_PORT
 
 NONCE_RE = re.compile(r"^[0-9a-f]{32}$")

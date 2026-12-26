@@ -497,6 +497,31 @@ def test_workspace_text_on_a_running_ticket_starts_nothing_and_a_paused_one_says
     assert got["m_4"]["run"] and "switched off" in got["m_5"]["not_started"]
 
 
+def test_workspace_text_that_came_while_switched_off_starts_when_it_is_on_again(ws):
+    """ORCH-6226: before, the text was given up for good: turned on again, nothing read it."""
+    relay_on(ws, [])
+    add_ticket(ws, "t_off00001", title="Off", ext={"automation": {"paused": True}})
+    (ws / "ended-t_off00001").write_text("")
+    _pickups(ws, [{"id": "m_5", "from": "ws_a", "ticket": "t_off00001", "general": False}])
+    assert Scheduler(ws).tick(T(8)) == [] and "switched off" in _picked(ws)["m_5"]["not_started"]
+    p = ws / ".orch/tickets/t_off00001.json"
+    p.write_text(json.dumps({**json.loads(p.read_text()), "ext": {"automation": {"paused": False}}}))
+    assert Scheduler(ws).tick(T(9)) == ["t_off00001"] and _picked(ws)["m_5"]["run"]
+    assert Scheduler(ws).tick(T(10)) == [] and len(runs_started(ws)) == 1
+
+
+def test_workspace_text_during_prepare_waits_for_the_next_run(ws):
+    """ORCH-6226: a run that only prepares the ticket reads no input: the text was marked as read by it."""
+    relay_on(ws, [])
+    add_ticket(ws, "t_prep0001", title="New")
+    (ws / "prepares-t_prep0001").write_text("")
+    _pickups(ws, [{"id": "m_7", "from": "ws_a", "ticket": "t_prep0001", "general": False}])
+    assert Scheduler(ws).tick(T(8)) == [] and "run" not in _picked(ws)["m_7"]
+    (ws / "prepares-t_prep0001").unlink()
+    (ws / "ended-t_prep0001").write_text("")
+    assert Scheduler(ws).tick(T(9)) == ["t_prep0001"] and _picked(ws)["m_7"]["run"]
+
+
 def test_workspace_text_whose_helper_cannot_start_is_recorded_once(ws):
     relay_on(ws, [])
     add_ticket(ws, "t_move0002", title="Move")

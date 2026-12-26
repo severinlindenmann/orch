@@ -21,13 +21,16 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import people, runfiles
+from orch import runfiles
+
+from . import people
 from .data import forget_static, publish_connected, publish_limit_mb, run_orch
 from .look import LOOK_OPS
 from .look import forget as look_forget
 from .mobile import (
     EVERYONE_MOBILE_OPS,
     MOBILE_OPS,
+    MOBILE_REPLY_OPS,
     MOBILE_REQUIRED_ADDONS,
     MOBILE_STDIN_OPS,
     OWNER_ONLY_OPS,
@@ -307,6 +310,7 @@ def _ticket_new(a):
             "epic",
             "steps",
             "human_review",
+            "pinned",
             "keep_key",
             "start_when",
             "space",
@@ -326,6 +330,8 @@ def _ticket_new(a):
         if not isinstance(a["human_review"], bool):
             raise BadRequest("human_review is true or false.")
         flags.append(f"--human-review={'yes' if a['human_review'] else 'no'}")
+    if _flag(a.get("pinned")):  # ORCH-6227: Pin this ticket on New ticket
+        flags.append("--pinned")
     if _flag(a.get("title_auto")):  # the title is a placeholder: the agent writes the real one
         flags.append("--title-auto")
     if _flag(a.get("plan_first")):
@@ -564,6 +570,7 @@ def _ticket_edit(a):
             "human_review",
             "priority",
             "kept_open",
+            "pinned",
             "if_revision",
             "keep_key",
         ),
@@ -577,6 +584,10 @@ def _ticket_edit(a):
         if not isinstance(a["kept_open"], bool):
             raise BadRequest("kept_open is true or false.")
         flags.append(f"--keep-open={'yes' if a['kept_open'] else 'no'}")
+    if "pinned" in a:  # ORCH-6227: Pin / Unpin on the ticket and in Tickets > Pinned
+        if not isinstance(a["pinned"], bool):
+            raise BadRequest("pinned is true or false.")
+        flags.append(f"--pinned={'yes' if a['pinned'] else 'no'}")
     if "human_review" in a:  # ORCH-424: the Human review needed switch on the ticket page
         if not isinstance(a["human_review"], bool):
             raise BadRequest("human_review is true or false.")
@@ -3110,6 +3121,7 @@ EVERYONE_OPS = frozenset(
         *("answer", "question.discard", "review.answer", "review.undo", "log"),
         *("ticket.new", "ticket.paste", "ticket.attach", "ticket.patch", "ticket.changes", "ticket.edit"),
         *("ticket.order", "ticket.model", "ticket.kind", "ticket.field", "ticket.wait", "triage.start"),
+        "ticket.seen",
         *(
             "check.add",
             "check.set",
@@ -3829,6 +3841,17 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
             return 200, "", {"people": people.choose(root, args.get("name"), add=op == "person.add")}
         except people.BadName as e:
             raise BadRequest(str(e)) from None
+    if op == "ticket.seen":  # a pinned ticket was looked at (Home, Tickets > Pinned, the ticket; ORCH-6227)
+        from . import ticketpins
+
+        if not isinstance(args, dict):
+            raise BadRequest("The arguments must be an object.")
+        if not session:  # watch-only: what the person has seen is the person's
+            raise NeedsPerson(SIGNIN)
+        try:
+            return 200, "", {"seen": ticketpins.set_seen(root, args.get("seen"), args.get("back") is True)}
+        except ticketpins.BadSeen as e:
+            raise BadRequest(str(e)) from None
     if op in (
         "session.pin",
         "session.name",
@@ -4301,12 +4324,16 @@ PERSON_GRANT_OPS = frozenset(
         "chat.term.stop",
         "contact.accept",  # ORCH-1203: accepting a contact and Stop trusting are a signed-in person's own clicks
         "contact.withdraw",
+        "request.reason",  # ORCH-6261: the reason of a Decline goes to another workspace in the person's name
         "contact.take_back",  # ORCH-2538: Take back an Always is the signed-in person's own click too
         "contact.give_always",  # ORCH-4462: and so is giving one
     }
 )
 # a signed-in answer may pick a draft, and a signed-in Done may finish a ticket that carries one (ORCH-582)
-DRAFT_GRANT_OPS = frozenset({"answer", "review.answer", "ticket.patch"})
+# ORCH-6261: and a signed-in person writes about a request a helper may not answer
+DRAFT_GRANT_OPS = frozenset(
+    {"answer", "review.answer", "ticket.patch", "message.send", "group.say", "group.share", *MOBILE_REPLY_OPS}
+)
 # ORCH-818: a signed-in Start may raise a session's permission mode; without a session no grant, and the core
 # refuses a raise (keeping or lowering it starts as before)
 SESSION_GRANT_OPS = frozenset({"session.new"})
@@ -4340,7 +4367,7 @@ def _person_env(root: Path, orch_bin: str, op: str, session: bool) -> tuple[dict
         except Exception:  # noqa: BLE001  no guarded orch home here: nothing to renew from this page
             raise Unavailable(
                 "orch cannot do this in this workspace."
-                if op.startswith(("contact.", "run."))
+                if op.startswith(("contact.", "run.", "request."))
                 else "orch cannot renew logins in this workspace."
             ) from None
         fds = () if fd is None else (fd,)

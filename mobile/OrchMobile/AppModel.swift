@@ -107,6 +107,23 @@ final class AppModel {
     /// Transport health, separate from `message`: only a network failure marks the link down; a failed action does not.
     private(set) var transportDown = false
 
+    /// The workspaces hidden on this phone (ORCH-6215, HiddenHere.swift).
+    var hiddenHere = HiddenWorkspaces.load() { didSet { guard hiddenHere != oldValue else { return }; contentRevision &+= 1; hiddenHere.save() } }
+    @ObservationIgnored let hiddenFlight = SingleFlight()
+    /// Read all (ORCH-6215, ReadAll.swift): the one that can still be taken back, and per chat key what the person's
+    /// other devices still have to hear (the value: how many news it took in), kept over a restart.
+    @ObservationIgnored var readAllUndo: ReadAllUndo?
+    @ObservationIgnored var readAllTimer: Task<Void, Never>?
+    @ObservationIgnored var readAllDelay: Duration = ArchiveToast.duration
+    @ObservationIgnored let readAllFlight = SingleFlight()
+    var readAllWaiting: [String: Int] = UserDefaults.standard.dictionary(forKey: AppModel.readAllKey) as? [String: Int] ?? [:] {
+        didSet {
+            guard readAllWaiting != oldValue else { return }
+            contentRevision &+= 1
+            if readAllWaiting.isEmpty { UserDefaults.standard.removeObject(forKey: Self.readAllKey) } else { UserDefaults.standard.set(readAllWaiting, forKey: Self.readAllKey) }
+        }
+    }
+
     // Navigation
     var tab: Tab = .chats { didSet { PerfLog.shared.show(tab: tab, route: path.last) } }
     /// Chats navigation stack (workspace chat, ticket chat, new chat, info).
@@ -447,8 +464,9 @@ final class AppModel {
         // while the kept lists are still being read, writing would replace them with empty ones
         guard restoring == nil, let phone = credentials?.phoneId, contentRevision != snapshotRevision else { return }
         snapshotRevision = contentRevision
-        let cut = messages.count > LocalSnapshot.messageLimit
-        let kept = Array(messages.prefix(LocalSnapshot.messageLimit))
+        let listed = ticketOnly.isEmpty ? messages : messages.filter { !ticketOnly.contains($0.id) }
+        let kept = LocalSnapshot.kept(listed, wholeTo: messagesWholeTo)
+        let cut = listed.count > kept.count
         LocalSnapshotStore.save(LocalSnapshot(phoneId: phone, savedAt: lastUpdated ?? Date(), workspaces: workspaces.map(current), questions: questions,
             questionLog: questionLog, messages: kept, updates: updates, answers: answers,
             messagesNext: cut ? nil : messagesNext, feed: feedCursor.map { KeptFeed(cursor: $0, fold: v2) },
@@ -622,7 +640,13 @@ final class AppModel {
                  outbox: outbox.items.filter { $0.kind == .send && $0.text != nil }.map { QueuedText(id: $0.clientId, workspace: $0.workspace, ticket: $0.ticket, text: $0.text ?? "", at: $0.createdAt, phone: $0.phone) },
                  erased: archive.erased, old: (v2.old ?? [:]).filter { !spaceChats.contains($0.key) })
     }
-    var chatRooms: [RoomRow] { cached(\.rooms, marks: true) { ChatBuilder.rooms(chatData, read: readState) } }
+    var chatRooms: [RoomRow] {
+        cached(\.rooms, marks: true) {
+            var d = chatData
+            d.workspaces = shownWorkspaces   // hidden on this phone: not in Tickets, the search or the count
+            return ChatBuilder.rooms(d, read: readState)
+        }
+    }
     var totalUnread: Int { chatRooms.reduce(0) { $0 + $1.unread } }
     func workspace(_ id: String) -> Workspace? { workspaces.first { $0.id == id } }
     /// "<workspace>|<ticket>" -> the first ticket with that key: one lookup instead of a scan per row (ORCH-3276).
@@ -678,6 +702,7 @@ final class AppModel {
     /// no Face ID for any answer (owner pick ORCH-3696: one rule for every approve action).
     func sendChosenAnswersNow() {
         sendChosenInboxNow()
+        sendReadAllNow()
         sendChosenRequestsNow()
         let moving = moves.filter { $0.value.phase == .chosen }.map(\.key)
         for id in moving { moveTimers[id]?.cancel(); moveTimers[id] = nil }
@@ -980,6 +1005,8 @@ final class AppModel {
             if lastUpdated == nil || Date().timeIntervalSince(lastUpdated ?? .distantPast) > 30 { lastUpdated = Date() }
             resolveJoinedTakes()
             await flushOutbox()
+            await settleHidden()
+            await sendReadAll()
             await sendSharedDrops()
             scheduleSnapshot()
         }
@@ -992,10 +1019,16 @@ final class AppModel {
         catch RelayError.unauthorized { handle(RelayError.unauthorized); return }
         catch { return }
         await warmVerdicts(messages: page.items)
+        let known = Set(messages.map(\.id)).subtracting(ticketOnly)
         merge(page.items)
+        let hadHole = await closeGap(after: page, known: known)
         // the relay answers again: the earlier-messages row may try again, at most once a minute
         if olderFailed, Date().timeIntervalSince(olderFailedAt ?? .distantPast) >= olderRetryAfter { olderFailed = false }
-        if messagesNext == nil || page.next == nil || messages.count <= page.items.count { messagesNext = page.next }
+        if ticketPages.values.contains(where: { $0.mayRetry(after: olderRetryAfter) }) {
+            ticketPages = ticketPages.mapValues { var p = $0; if p.mayRetry(after: olderRetryAfter) { p.failedAt = nil }; return p }
+        }
+        // (a list read to its beginning stays read: the first page's cursor would walk it all again)
+        if !hadHole, (messagesNext == nil && !readToTheStart) || page.next == nil || messages.count - ticketOnly.count <= page.items.count { messagesNext = page.next }
         // A message we sent can be beyond the first page (lots of other traffic): page on until it is listed, at most 5 more pages.
         var cursor = page.next, extra = 0
         while extra < 5, let c = cursor, !unlistedSentClientIds().isEmpty {
@@ -1006,6 +1039,27 @@ final class AppModel {
             } catch RelayError.unauthorized { handle(RelayError.unauthorized); return } catch { break }
         }
         outbox.reconcile(with: messages)
+    }
+    /// Messages are missing between the newest ones and those kept from before (away for long, ORCH-6216): the list is
+    /// whole only down to this time. nil = no hole.
+    private(set) var messagesWholeTo: String?
+    /// How many more pages one refresh reads to meet what the phone kept; the rest comes when the person scrolls up.
+    static let gapPages = 5
+    /// The older pages were read until there was none left.
+    private var readToTheStart = false
+    /// General draws one running chat from the kept messages, so a hole in it would not be seen: read on until a message
+    /// the phone already had.
+    /// False: there was none.
+    private func closeGap(after page: ListResponse<PhoneMessage>, known: Set<String>) async -> Bool {
+        guard !known.isEmpty, page.next != nil, let end = page.items.last, !page.items.contains(where: { known.contains($0.id) }) else { return false }
+        messagesWholeTo = end.message.createdAt; messagesNext = page.next; readToTheStart = false
+        ticketPages = [:]   // a ticket read to its beginning may have new texts in the hole
+        for _ in 0..<Self.gapPages where messagesWholeTo != nil {
+            guard messagesNext != nil, !loadingOlder else { return true }
+            await loadOlderMessages()
+            if olderFailed { return true }
+        }
+        return true
     }
     private var firstSeen: [String: Date] = [:]
     private var arrival: [String: Int] = [:]
@@ -1170,17 +1224,19 @@ final class AppModel {
     func testCheckQuestions(_ items: [Question]) -> [Question] { checkedQuestions(items) }
     #endif
 
-    private func merge(_ items: [PhoneMessage]) {
+    private func merge(_ items: [PhoneMessage], ofTicket: Bool = false) {
         let sp = PerfSignpost.begin("AppModel.merge"); defer { PerfSignpost.end(sp) }
         // The page's last second may go on in the next page: there a place already known stays.
         var places: [String: Int] = [:], moved = false
         for m in items.reversed() {
             let at = m.message.createdAt, n = places[at, default: 0]
             places[at] = n + 1
-            if let old = placeInSecond[m.id], old == n || at == items.last?.message.createdAt { continue }
+            // one ticket's page holds only some of a second's texts: a place already known stays
+            if let old = placeInSecond[m.id], ofTicket || old == n || at == items.last?.message.createdAt { continue }
             if placeInSecond.updateValue(n, forKey: m.id) != nil { moved = true }
         }
         let items = checked(items)
+        for m in items { if !ofTicket { ticketOnly.remove(m.id) } else if arrival[m.id] == nil { ticketOnly.insert(m.id) } }
         for m in items.reversed() where arrival[m.id] == nil {
             arrival[m.id] = arrivalCounter
             arrivalCounter += 1
@@ -1246,13 +1302,80 @@ final class AppModel {
         do {
             let page = try await client.messages(after: cursor, limit: pageSize)
             await warmVerdicts(messages: page.items)
+            let met = messagesWholeTo != nil && (page.next == nil || page.items.contains { arrival[$0.id] != nil && !ticketOnly.contains($0.id) })
             merge(page.items); messagesNext = page.next
+            readToTheStart = page.next == nil
+            if met { messagesWholeTo = nil } else if messagesWholeTo != nil, let end = page.items.last { messagesWholeTo = end.message.createdAt }
             scheduleSnapshot()
         } catch RelayError.unauthorized { handle(RelayError.unauthorized) } catch {
             if !Task.isCancelled && !(error is CancellationError) { olderFailed = true; olderFailedAt = Date() }
         }
     }
     var hasOlderMessages: Bool { messagesNext != nil }
+
+    // MARK: one ticket's own older messages (ORCH-6290)
+
+    /// How far one ticket's chat was read by its own pages, apart from the list of all messages.
+    struct TicketPage: Equatable {
+        var next: String? = nil
+        var end = false
+        var loading = false
+        var failedAt: Date? = nil
+        func mayRetry(after: TimeInterval) -> Bool { failedAt.map { Date().timeIntervalSince($0) >= after } ?? false }
+    }
+    private(set) var ticketPages: [String: TicketPage] = [:]
+    /// The relay ignored the ticket filter (an older one): ticket chats page through all messages, as before.
+    private var relayLacksTicketPages = false
+    /// Messages only a ticket's page brought: older than the list of all messages reaches. They say nothing about how
+    /// far that list is whole, and are not kept for the next start.
+    private var ticketOnly: Set<String> = []
+    /// The ticket whose own pages this chat reads; nil = the chat goes by the list of all messages.
+    private func pagedTicket(_ id: ConversationID) -> (key: String, workspace: String, ticket: String)? {
+        guard !relayLacksTicketPages, case .topic(let w, let t) = id else { return nil }
+        return ("\(w)|\(t)", w, t)
+    }
+    func hasOlderMessages(in id: ConversationID) -> Bool {
+        guard let t = pagedTicket(id) else { return hasOlderMessages }
+        // the list of all messages read to its beginning holds this ticket's too
+        return hasOlderMessages && ticketPages[t.key]?.end != true
+    }
+    func olderFailed(in id: ConversationID) -> Bool {
+        guard let t = pagedTicket(id) else { return olderFailed }
+        return ticketPages[t.key]?.failedAt != nil
+    }
+    func loadingOlder(in id: ConversationID) -> Bool {
+        guard let t = pagedTicket(id) else { return loadingOlder }
+        return ticketPages[t.key]?.loading == true
+    }
+    /// Changes with every page read, so the row that is still on screen asks for the next one.
+    func olderCursor(in id: ConversationID) -> String? {
+        guard let t = pagedTicket(id) else { return messagesNext }
+        return ticketPages[t.key]?.next
+    }
+    func loadOlderMessages(in id: ConversationID) async {
+        guard let t = pagedTicket(id) else { return await loadOlderMessages() }
+        guard hasOlderMessages(in: id), !loadingOlder(in: id) else { return }
+        var state = ticketPages[t.key] ?? TicketPage()
+        state.loading = true; state.failedAt = nil
+        ticketPages[t.key] = state
+        do {
+            let page = try await client.ticketMessages(workspace: t.workspace, ticket: t.ticket, after: state.next, limit: pageSize)
+            await warmVerdicts(messages: page.items)
+            // signed out or a hole found meanwhile: this page belongs to nothing any more
+            guard ticketPages[t.key]?.loading == true else { return }
+            if page.ticket == nil {
+                relayLacksTicketPages = true; ticketPages = [:]
+                return await loadOlderMessages()
+            }
+            merge(page.items, ofTicket: true)
+            ticketPages[t.key] = TicketPage(next: page.next, end: page.next == nil)
+            scheduleSnapshot()
+        } catch RelayError.unauthorized { handle(RelayError.unauthorized) } catch {
+            guard ticketPages[t.key] != nil else { return }
+            ticketPages[t.key]?.loading = false
+            if !Task.isCancelled && !(error is CancellationError) { ticketPages[t.key]?.failedAt = Date() }
+        }
+    }
 
     /// Discard (ORCH-3336): close a question that no longer matters, with the same undo as an answer.
     func chooseDiscard(_ q: Question) {
@@ -1463,13 +1586,18 @@ final class AppModel {
             ConversationInputs(workspaces: workspaces, messages: messages, tickets: tickets, questions: chatData.questions, answers: answers,
                                outbox: outbox.items, speak: settings.speak, erased: archive.erased,
                                commands: v2Commands.value(v2.commands), requests: v2Requests.value(v2.requests),
-                               notes: v2Notes.value(v2.notes), news: TicketNewsRules.unseen(settings.ticketNews), spaceChats: spaceChats)
+                               notes: v2Notes.value(v2.notes), news: newsLeft(TicketNewsRules.unseen(settings.ticketNews)), spaceChats: spaceChats)
         }
     }
     /// The workspace list: presence, General and topics with status, unread, "Starting topic…".
     /// The inputs sorted into conversations once per change (ORCH-3276): the list and every open chat read from it.
     private var preparedInputs: ConversationBuilder.Prepared { cached(\.prepared) { ConversationBuilder.prepare(conversationInputs) } }
     var workspaceSummaries: [WorkspaceSummary] {
+        let all = allWorkspaceSummaries
+        return hiddenHere.hidden.isEmpty ? all : all.filter { !isHiddenHere($0.id) }
+    }
+    /// With the ones hidden on this phone: for a page that is open anyway.
+    var allWorkspaceSummaries: [WorkspaceSummary] {
         cached(\.summaries, marks: true) { derivedCache.rebuilds += 1; return incrementalSummaries() }
     }
     /// Per workspace: the inputs its summary was built from and the summary. Kept across changes (ORCH-3434): with 30
@@ -1516,22 +1644,26 @@ final class AppModel {
     // Archive, delete, auto-archive (phone-local)
 
     private func lastAt(_ id: ConversationID) -> String? {
-        let summary = workspaceSummaries.first { $0.id == id.workspace }
+        let summary = allWorkspaceSummaries.first { $0.id == id.workspace }
         if case .general = id { return summary?.general.lastAt }
         return summary?.topics.first { $0.id == id }?.lastAt
     }
     private func change(_ edit: (inout ArchiveStore) -> Void) { var a = archive; edit(&a); archive = a; a.save() }
-    func archiveChat(_ id: ConversationID) { haptic(.firm); let at = lastAt(id); change { $0.archive(ReadState.key(id), lastAt: at) } }
+    func archiveChat(_ id: ConversationID) {
+        if case .general = id { return }   // always there (ORCH-6216)
+        haptic(.firm); let at = lastAt(id); change { $0.archive(ReadState.key(id), lastAt: at) }
+    }
     func moveBack(_ id: ConversationID) { let at = lastAt(id); change { $0.moveBack(ReadState.key(id), lastAt: at) } }
     /// Delete = this phone's copy only; the ticket and the workspace are untouched.
     func deleteChat(_ id: ConversationID) {
+        if case .general = id { return }
         guard let last = conversationItems(id).map(\.at).max() else { return }
         haptic(.warning)
         change { $0.erase(ReadState.key(id), upTo: last) }
     }
     func setAutoArchive(days: Int) { change { $0.autoDays = days } }
     /// What the list of one workspace shows, and what is archived.
-    func split(_ summary: WorkspaceSummary) -> (topics: [TopicSummary], general: Bool, archived: [ArchivedChat]) { archive.split(summary) }
+    func split(_ summary: WorkspaceSummary) -> (topics: [TopicSummary], archived: [ArchivedChat]) { archive.split(summary) }
     /// Read on every Chats list draw: built once per change (the archive and the minute are inputs of the cache too).
     var archivedCount: Int { cached(\.archivedCount, marks: true) { workspaceSummaries.reduce(0) { $0 + archive.split($1).archived.count } } }
 
@@ -1624,6 +1756,7 @@ final class AppModel {
             if self.settings.ticketNews != list { self.settings.ticketNews = list }
         }
     }
+    func setTicketNews(_ list: [TicketNews]) { if settings.ticketNews != list { settings.ticketNews = list } }
     /// After an own line: the relay turned the news of its ticket on.
     private func refreshNews() async {
         guard let s = try? await client.settings(), credentials != nil || useMock, settings.ticketNews != s.ticketNews else { return }
@@ -1690,7 +1823,7 @@ final class AppModel {
         guard let i = workspaces.firstIndex(where: { $0.id == workspaceId }), workspaces[i].hidden != hidden else { return }
         workspaces[i].hidden = hidden
     }
-    private func setLocalMute(_ workspaceId: String, _ until: String?) {
+    func setLocalMute(_ workspaceId: String, _ until: String?) {
         guard let i = workspaces.firstIndex(where: { $0.id == workspaceId }), workspaces[i].mutedUntil != until else { return }
         workspaces[i].mutedUntil = until
     }
@@ -1772,6 +1905,7 @@ final class AppModel {
             messages.removeAll { $0.workspaceId == workspaceId }; updates.removeAll { $0.workspace == workspaceId }
             questions.removeAll { $0.message.from == workspaceId }; questionLog = questionLog.filter { $0.value.message.from != workspaceId }
             ticketPins.removeAll { $0.workspace == workspaceId }
+            hiddenHere.forget(workspaceId)
             for i in outbox.items where i.workspace == workspaceId { outbox.discard(i.clientId) }
             path = []; message = nil
         } catch { handle(error) }
@@ -1999,14 +2133,14 @@ final class AppModel {
         for t in undoTimers.values { t.cancel() }
         undoTimers = [:]; pendingAnswers = [:]; pendingAnswerAt = [:]; chosenAnswers = [:]; moves = [:]; moveTimers.values.forEach { $0.cancel() }; moveTimers = [:]; sendingAnswers = []; reconcileTask?.cancel(); reconcileTask = nil; summaryMemo = [:]
         outbox.wipe(); drafts.wipe(); contacts = [:]; contactsUnsaved = false; NotificationCenter.default.post(name: .orchTextMemoEmpty, object: nil)
-        speech.reset(); settings = PhoneSettings(); messagesNext = nil; olderFailed = false
+        speech.reset(); settings = PhoneSettings(); messagesNext = nil; messagesWholeTo = nil; readToTheStart = false; olderFailed = false; ticketPages = [:]; ticketOnly = []; relayLacksTicketPages = false
         SharedDropStore.shared()?.removeAll(); ShareUploadPass.save(nil)   // shared drops of this pairing never go up under the next one (ORCH-4003)
         liveFlushTask?.cancel(); liveFlushTask = nil; livePending = []; feedPulling = false
         v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; feedReread = false; v2CapsTold = false; v2Pending = [:]; v2Accepted = [:]; v2Failed = [:]; v2ChosenTimers.values.forEach { $0.cancel() }; v2ChosenTimers = [:]; v2Chosen = [:]; v2OwnWords = [:]; v2ClientIds = [:]; v2Choices = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
         UserDefaults.standard.removeObject(forKey: "v2ReadSent"); UserDefaults.standard.removeObject(forKey: "v2ClientIds")
         keptCommands = []; KeptCommands.wipe(besideOutbox: outboxDirectory); HeldAnswer.all = [:]
         UserDefaults.standard.removeObject(forKey: "chatOutbox")
-        ticketPins = []
+        ticketPins = []; hiddenHere = HiddenWorkspaces(); readAllTimer?.cancel(); readAllTimer = nil; readAllUndo = nil; readAllWaiting = [:]
         reads.clear(); blobCache.empty(); BlobDiskCache.delete(blobDirectory); verifiedCardFiles = [:]
         archive = ArchiveStore(); UserDefaults.standard.removeObject(forKey: ArchiveStore.defaultsKey)
         UserDefaults.standard.removeObject(forKey: HiddenQuestions.defaultsKey); NotificationCenter.default.post(name: .orchPhoneReset, object: nil)

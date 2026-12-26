@@ -174,9 +174,9 @@ def test_14_other_workspaces_are_asked_side_by_side_and_capped(monkeypatch, tmp_
 def test_17_a_reader_holding_the_file_on_windows_is_waited_out(monkeypatch, tmp_path):
     import os
 
-    from orch import procs
+    from orch import procs, runfiles
 
-    from orch_dashboard import runfiles, sessionprefs
+    from orch_dashboard import sessionprefs
 
     real, fails = os.replace, [2]
 

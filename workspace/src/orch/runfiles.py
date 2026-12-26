@@ -1,9 +1,15 @@
-"""Runtime files of a background process in .orch/run/<name>/ (gitignored). A repo can still force-add files there,
-so nothing read from them is trusted alone: no symlinks are followed, a pid counts only when > 1, and the caller checks
-the process's identity before it signals anything. (Same file in orch_automation, orch_dashboard and orch_focus.)"""
+"""Runtime files of a background process in .orch/run/<name>/ (gitignored): the one way for every add-on that
+runs a service (ORCH-4756; each add-on had its own copy, and a fix reached only some of them). Add-ons import
+this.
+
+A repo can still force-add files there, so nothing read from them is trusted alone: no symlinks are followed,
+a pid counts only when > 1, and the caller checks the process's identity before it signals anything. Something
+other than a regular file in the place of a record or a log is refused, never waited on. Plain stdlib;
+`orch.procs` is imported only for a write."""
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import stat
@@ -18,7 +24,8 @@ _run = subprocess.run  # tests patch this name, never the global subprocess.run 
 
 
 def reparse(p: Path) -> bool:
-    """True when p is a Windows reparse point (junction, mount point, symlink); False elsewhere or when missing."""
+    """True when p is a Windows reparse point (junction, mount point, symlink); False elsewhere or when
+    missing."""
     try:
         return bool(getattr(os.lstat(p), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
     except OSError:
@@ -31,7 +38,8 @@ def is_link(p: Path) -> bool:
 
 
 def check_listable(p: Path) -> None:
-    """Windows: a folder made by an elevated orch can not even be listed by the same user without elevation."""
+    """Windows: a folder made by an elevated orch can not even be listed by the same user without
+    elevation."""
     if WINDOWS:
         try:
             os.scandir(p).close()
@@ -116,9 +124,10 @@ def system_icacls() -> str:
 
 
 def grant_user(d: Path, root: Path | None = None) -> None:
-    """Windows: mkdir(mode=0o700) gives only OWNER RIGHTS, SYSTEM and Administrators. A folder made by an elevated
-    process is owned by Administrators, so the same user without elevation is locked out. Also grant the current
-    user (inheritable); nobody else (not Users, not Everyone). Best effort: a standard user does not need it."""
+    """Windows: mkdir(mode=0o700) gives only OWNER RIGHTS, SYSTEM and Administrators. A folder made by an
+    elevated process is owned by Administrators, so the same user without elevation is locked out. Also grant
+    the current user (inheritable); nobody else (not Users, not Everyone). Best effort: a standard user does
+    not need it."""
     sid = user_sid()
     if not sid:
         return
@@ -153,9 +162,9 @@ def _anchor(p: Path, root: Path | None) -> Path | None:
 
 
 def in_orch_area(p: Path, root: Path | None = None) -> bool:
-    """True when p's real path (links and junctions resolved) is the real <workspace>/.orch folder or below it.
-    Both sides are resolved the same way, so mapped drives and UNC paths keep working; a folder that merely
-    has the name .orch somewhere else (another workspace, a link target) does not count."""
+    """True when p's real path (links and junctions resolved) is the real <workspace>/.orch folder or below
+    it. Both sides are resolved the same way, so mapped drives and UNC paths keep working; a folder that
+    merely has the name .orch somewhere else (another workspace, a link target) does not count."""
     base = _anchor(Path(p), root)
     if base is None:
         return False
@@ -168,8 +177,9 @@ def in_orch_area(p: Path, root: Path | None = None) -> bool:
 
 
 def check_orch_area(p: Path, root: Path | None = None) -> None:
-    """The add-on makes private folders and grants rights ONLY inside a workspace's .orch folder: never the
-    current folder, the workspace root, the Public folder or a profile folder. Refused otherwise (no fallback)."""
+    """orch makes private folders and grants rights ONLY inside a workspace's .orch folder: never the
+    current folder, the workspace root, the Public folder or a profile folder. Refused otherwise (no
+    fallback)."""
     if not in_orch_area(p, root):
         raise RuntimeError(
             f"{p} is not inside the workspace's .orch folder; orch will not change its rights."
@@ -177,8 +187,8 @@ def check_orch_area(p: Path, root: Path | None = None) -> None:
 
 
 def mkdir_private(p: Path, root: Path | None = None) -> bool:
-    """Create p as 0700 when it is missing; True only when this call created it (an existing folder is not touched).
-    Only inside a workspace's .orch folder (checked before the folder is made)."""
+    """Create p as 0700 when it is missing; True only when this call created it (an existing folder is not
+    touched). Only inside a workspace's .orch folder (checked before the folder is made)."""
     check_orch_area(p, root)
     try:
         p.mkdir(mode=0o700)
@@ -216,17 +226,9 @@ def read_json(p: Path) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def _replace(src, dst) -> None:
-    """os.replace that waits out a reader holding the target open on Windows: the core's one way."""
-    try:
-        from orch.procs import replace
-    except ImportError:  # no orch in this Python (the add-on's own test env)
-        replace = os.replace
-    replace(src, dst)
-
-
 def write_json(p: Path, data: dict) -> None:
-    """Atomic write: a new file in the same folder, then rename over p (a symlink at p is replaced, never followed)."""
+    """Atomic write: a new file in the same folder, then rename over p (a symlink at p is replaced, never
+    followed)."""
     try:
         fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".tmp-", suffix=".json")
     except PermissionError as e:
@@ -234,12 +236,11 @@ def write_json(p: Path, data: dict) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f)
-        _replace(tmp, p)
+        from orch import procs
+
+        procs.replace(tmp, p)  # Windows: waits out a reader holding the file (ORCH-3845)
     finally:  # a failed replace (Windows: target open elsewhere) must not leave the temp file behind
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
+        remove(Path(tmp))
 
 
 def open_append(p: Path):
@@ -253,8 +254,10 @@ def open_append(p: Path):
         fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_APPEND | NOFOLLOW | NONBLOCK, 0o600)
     except PermissionError as e:
         raise _denied(p.parent, e) from e
-    except OSError as e:  # a FIFO with no reader (ENXIO) or a folder (EISDIR)
-        raise not_file from e
+    except OSError as e:  # a FIFO with no reader or a folder; anything else (a full disk) is said as it is
+        if e.errno in (errno.ENXIO, errno.EISDIR):
+            raise not_file from e
+        raise
     if not stat.S_ISREG(os.fstat(fd).st_mode):
         os.close(fd)
         raise not_file

@@ -330,5 +330,13 @@ def test_a_busy_lock_is_waiting_not_a_fault_that_gets_reported(ws, two, run):
     locks.take(ws, "browser:gmail", a, "agent:x")
     assert run("lock", "take", "browser:gmail", "--ticket", b, "--wait", "0s")[0] == 2
     assert refusals.summary()["total"] == 0
-    assert run("lock", "free", "browser:gmail", "--ticket", b)[0] == 2  # another's lock: still counted
-    assert refusals.summary()["total"] == 1
+
+
+def test_freeing_another_tickets_lock_says_nothing_to_free_and_is_not_a_fault(ws, two, run):
+    a, b = two
+    locks.take(ws, "browser:gmail", a, "agent:x")
+    code, _, err = run("lock", "free", "browser:gmail", "--ticket", b)
+    assert code == 2 and tickets.load(ws, a)["key"] in err and "nothing to free" in err, err
+    assert "lock take" not in err  # it wanted to give the thing back, not to have it
+    assert _names(ws) == ["browser:gmail"]  # its holder keeps it
+    assert refusals.summary()["total"] == 0

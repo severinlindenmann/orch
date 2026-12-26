@@ -19,7 +19,10 @@ the second open right after (warm), and every read or add-on file that answered 
 Every page is read SAMPLES times (each a new browser and sign-in link, the dashboard started once) and the middle
 time counts (check_limits.middle, as the limits job does); a miss gets MORE_ON_MISS more reads and the middle of all
 of them counts (ORCH-4168). In the merge queue a page that still misses is measured a second time, AGAIN new reads on
-their own, and counts only when it misses there too (ORCH-4786). Writes <base>/out/page-times.json (and pages-<n>.json per read) and adds the table to
+their own, and counts only when it misses there too (ORCH-4786).
+GitHub's machines differ up to 2x in speed, so each run measures its own (scripts/perf_calibrate.py, as the limits
+job does) into out/calibration.json, and on a slower machine develop's times count that much more (ORCH-4836). A
+develop run without that file is compared as it is. Writes <base>/out/page-times.json (and pages-<n>.json per read) and adds the table to
 the GitHub job summary.
 """
 
@@ -35,9 +38,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parents[1] / "scripts"))
 
 import baseline  # noqa: E402
 import check_limits  # noqa: E402
+import perf_calibrate  # noqa: E402
 
 # Every add-on with a page a person opens from the menu (a frame of its own or drawn by the dashboard). Left out:
 # browse (needs a browser of its own), sync (needs a second place to sync with).
@@ -129,6 +134,19 @@ def failed_reads(dash: dict) -> list[str]:
     ]
 
 
+def develop_here(out: Path, against: str | None, also: list[str]) -> dict | None:
+    """develop's numbers for this machine (ORCH-4836): measure this machine into out/calibration.json (kept with the
+    results, so develop's runs carry their speed), rewrite each develop file whose machine was faster, then take the
+    slowest of them. None without --against."""
+    here = out / perf_calibrate.NAME
+    perf_calibrate.main(["measure", str(here)])
+    if against is None:
+        return None
+    for f in (against, *also):
+        perf_calibrate.main(["scale", f, str(here)])
+    return check_limits._develop(against, also)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("base")
@@ -151,9 +169,9 @@ def main(argv: list[str] | None = None) -> int:
     base = Path(a.base).resolve()
     out = base / "out"
     out.mkdir(parents=True, exist_ok=True)
+    develop = develop_here(out, a.against, a.also)  # first: the machine is still quiet
     ws = base / f"pages{a.tickets}"
     stand_in = baseline.seed(ws, a.tickets, orch, py) if not ws.exists() else None
-    develop = check_limits._develop(a.against, a.also) if a.against else None
     try:
         turn_on(ws, orch, ("dashboard", *PAGE_ADDONS))
         try:

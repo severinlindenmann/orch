@@ -422,7 +422,7 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-08 (ORCH-3434, phone media accepted on the 8 Dec decision page): **a phone video is a file, not a new
   kind.** It goes out as `kind: file`, `mime: video/mp4` with `duration`, made smaller on the phone (medium quality,
   no location metadata) and kept under the relay's 25 MB phone upload limit, which stays as it is. The phone plays a
-  `video/*` or `.mp4/.mov/.m4v` file and an audio file or `voice` attachment in the chat; older workspaces see a file.
+  `video/*` or `.mp4/.mov/.m4v/.webm` file (webm in WebKit, not converted: ORCH-6271) and an audio file or `voice` attachment in the chat; older workspaces see a file.
 - 2026-12-09 (ORCH-3473, from ORCH-3472, owner's answer of 8 Dec): **people are stored by a stable sign-in id and
   shown by their current name.** A password sign-in acts as `human:pw.p_<id>`, a relay sign-in as
   `human:relay.rp_<id>` (the id comes from the server's session record, never from the request); pages and the
@@ -663,3 +663,22 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-25 (ORCH-5921, owner): **the phone rings only for what needs the person, and for tickets they wrote in or
   started on the phone.** Those stay unread until seen; news end when the ticket is done and seen, 7 days after the last
   own line, or with one tap. Opening a ticket turns nothing on. Another finished ticket waits silently in the list.
+- 2026-12-26 (ORCH-6215, owner): **a swipe to the left on a workspace offers Read all and Hide on this phone.** Hide is
+  this phone's own choice: the workspace is gone from its lists, Needs you, Tickets, search, counts and notifications,
+  and only the person brings it back, from a line at the end of the list. No other device hears of it. It takes the place
+  of "the phone no longer hides workspaces" (ORCH-5922); the person-wide Hidden (ORCH-4525) stays as it is. Read all
+  tells the person's other devices once its Undo is over. The web app has the same two in the `⋯` of a chat row.
+- 2026-12-26 (ORCH-6216, owner): **the phone's one chat with a workspace's helper is General chat, and it is always
+  there.** It stands first in its workspace and is never archived or deleted; "Archive old chats automatically" moves only
+  its messages older than the setting to Older messages, never an open question, an unsent text or something unread.
+  "Always on" means a text starts the helper at once, not that a helper runs while nobody writes.
+- 2026-12-26 (ORCH-6217, owner): **Tickets on the phone stands by day, and a round New ticket button is at the thumb.**
+  The new chat opens in the Tickets tab, where it was started.
+- 2026-12-26 (ORCH-6261, owner picked draft A on ORCH-6257): **a request from another workspace is Do it, Answer
+  only or Decline.** An answer leaves only after the person's Send, and orch refuses a helper's own send for such a
+  request. Decline sends "Not taken on" and replaces Discard on this card. The sender cannot mark, preselect or
+  change anything on the card. The asking ticket shows where the request stands (`docs/relay.md`, "The request
+  card").
+- 2026-12-26 (ORCH-6227, owner picked draft D4): **a ticket can be pinned** when it is made or opened, to follow it. Home
+  shows only what is new on pinned tickets; the tab Pinned of Tickets keeps all of them, also closed ones with what came
+  out, until they are unpinned. A pin never changes how a ticket runs or "I review the result".

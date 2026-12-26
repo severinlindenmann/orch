@@ -10,6 +10,7 @@ struct ConversationInfoView: View {
 
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
+    @Environment(\.openRoute) private var openRoute
     @State private var selection: InfoGroup = .photos
     @State private var expandedResults: [String: Bool] = [:]
     @State private var viewer: ArtifactItem?
@@ -484,7 +485,8 @@ struct ConversationInfoView: View {
         case .ticket(let id, let label, let known):
             Button {
                 if known, let target = refs.enumerated().first(where: { "ref\($0.offset)" == id })?.element.ticket {
-                    model.path.append(ChatRoute.ticket(workspace: conversation.workspace, ticket: target))
+                    let route = ChatRoute.ticket(workspace: conversation.workspace, ticket: target)
+                    if let openRoute { openRoute(route) } else { model.path.append(route) }
                 }
             } label: {
                 referenceLabel(label, symbol: "arrow.turn.down.right", chevron: true)
