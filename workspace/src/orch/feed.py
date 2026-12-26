@@ -98,6 +98,7 @@ _ORCH_NAMES = {
     "relay": "Relay",
     "doctor": "orch",
     "manager": "The manager",
+    "orch-manager": "The Manager",
     "dev-expert": "Development expert",
 }
 _ID_LIKE = re.compile(r"\b(?:t|ws|m|h|r|q|p|pr|ph|rp)_[A-Za-z0-9]{4,}\b|\bc\d{1,4}\b")

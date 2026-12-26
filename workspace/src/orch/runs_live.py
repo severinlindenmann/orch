@@ -2871,7 +2871,7 @@ def _held_path(root: Path, tid: str) -> Path:
 
 HELD_MAX = 64 * 1024  # a hold file larger than this is no hold
 AUTOMATION_BY = "agent:automation"  # the automation host's own starts (orch_automation.orchcli.BY)
-MANAGER_BY = "agent:manager"  # the Manager's starts (managerrights)
+MANAGER_BY = "agent:orch-manager"  # the Manager's starts (managerrights); agent:manager is anyone's name
 MANAGED = (MANAGER_BY, "agent:watchdog")  # they begin only while the Manager may start them (refuse_managed)
 
 
