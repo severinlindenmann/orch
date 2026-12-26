@@ -173,7 +173,7 @@ def test_new_ticket_with_note_owner_due_is_one_history_line(proj, run):
     [(0, "0 B"), (14, "14 B"), (1023, "1023 B"), (1024, "1 KB"), (int(1.5 * 1024 * 1024), "1.5 MB")],
 )
 def test_proof_size_text(n, want):
-    assert tickets._size_text(n) == want
+    assert tickets.size_text(n) == want
 
 
 @pytest.mark.parametrize("counter", [None, "{garbage", '{"last": "x"}'], ids=["missing", "garbage", "odd"])

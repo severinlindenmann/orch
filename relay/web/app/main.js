@@ -1,10 +1,14 @@
 /* main: what a click, a typed answer, a file or the voice button does, and the start. */
   // V (data.js) holds the view; these are the parts the screens added.
-  Object.assign(V, { tab: 'chats', kind: null, lastList: 'chats', own: {}, answering: {}, picked: {}, staged: [], settings: null, installPrompt: null, rec: null, recBusy: false, newWs: null });
+  Object.assign(V, { tab: 'chats', kind: null, lastList: 'chats', own: {}, answering: {}, picked: {}, files: {}, up: {}, settings: null, installPrompt: null, rec: null, recBusy: false, newWs: null });
+
+  // The picked files and the @ names belong to their chat (ORCH-5839): another chat has its own.
+  const convoNow = () => V.kind + ':' + V.id;
+  Object.defineProperty(V, 'staged', { get: () => (V.files[convoNow()] = V.files[convoNow()] || []), set: (l) => { V.files[convoNow()] = l; } });
+  Object.defineProperty(V, 'mentions', { get: () => (drafts[convoNow()] = drafts[convoNow()] || { text: '', mentions: [] }).mentions });
 
   function go(kind, id) {
-    if (V.sending) return;
-    if (kind !== V.kind || id !== V.id) { V.staged = []; V.sendId = null; V.mentions = []; V.newsOff = null; stopRec(true); }
+    if (kind !== V.kind || (id || null) !== V.id) { V.newsOff = null; stopRec(true); }
     V.kind = kind; V.id = id || null; V.gen += 1;
     if (kind === 'ticket') { loadPage(tById(id)); D.thread = []; render(); loadThread().then(render).catch((x) => { if (x instanceof Cut) cut(); }); return; }
     if (kind === 'settings') loadSettings();
@@ -30,42 +34,50 @@
   }
 
   // ---- sending: a text with files (up to 25 MB each), to a workspace's chat, a ticket, or as a new topic ----
-  async function upload(staged) {
+  // One upload at a time per browser (the relay takes no second one), so a second chat's files wait for the first's.
+  let upTail = Promise.resolve();
+  function upload(staged) {
+    const mine = upTail.then(() => uploadNow(staged));
+    upTail = mine.catch(() => {});
+    return mine;
+  }
+  async function uploadNow(staged) {
     const out = [], files = [];
     for (const s of staged) {
       if (!s.blob) s.blob = await api('POST', '/v1/phone/blobs', undefined, s.file);
-      const mime = /^[a-z]+\/[a-z0-9.+-]+$/i.test(s.file.type) ? s.file.type : 'application/octet-stream';
+      const mime = mimeOf(s.file);
       out.push({ blob_id: s.blob.blob_id, kind: mime.startsWith('image/') ? 'image' : 'file', name: s.name.slice(0, 255) || 'file', size: s.blob.size, mime });
       files.push({ blob_id: s.blob.blob_id, size: s.blob.size, sha256: s.blob.sha256 });
     }
     return { attachments: out, files };
   }
-  async function sendText(to, fields, staged, own) {
-    // the id is kept for a retry of this same message, so a lost answer never makes a second one; own = a text of its own
-    const id = own || (V.sendId = V.sendId || cid());
-    const body = { to, client_id: id, ...fields };
-    const up = staged.length ? await upload(staged) : { attachments: [], files: [] };
-    if (up.attachments.length) body.attachments = up.attachments;
-    // signed with this browser's key; without one the relay takes it only while it still takes unsigned texts
-    const req = DKEY ? await signedText(body, up.files) : body;
-    // no connection: the text waits in the outbox (ORCH-4142) and goes out when the connection is back
-    if (P.offline && await outboxQueue(req, up.files)) { if (!own) V.sendId = null; return 'queued'; }
-    try { await api('POST', '/v1/phone/send', req); } catch (x) {
-      if (!(x instanceof Cut) && isNetErr(x) && await outboxQueue(req, up.files)) { if (!own) V.sendId = null; return 'queued'; }
-      throw x;
-    }
-    if (!own) V.sendId = null;
+  const mimeOf = (f) => (/^[a-z]+\/[a-z0-9.+-]+$/i.test(f.type) ? f.type : 'application/octet-stream');
+  // Files go up first, then the text goes into the outbox (offline.js), which sends it. convo: the chat of the message
+  // box it was written in, busy only while its files go up. Gives the text's id: outcome(id) says how it went.
+  async function sendText(to, fields, staged, convo) {
+    const body = { to, client_id: cid(), ...fields };
+    if (!staged.length) return outboxAdd(body, [], convo, staged);
+    if (convo) { V.up[convo] = { all: staged.length, pictures: staged.filter((s) => mimeOf(s.file).startsWith('image/')).length }; render(); }
+    // busy until the outbox has the text: Send pressed a moment earlier would send the same words and files twice
+    const dev = DEV;
+    try {
+      const up = await upload(staged);
+      if (DEV !== dev) throw new Error('You were signed out before the file was up. Sign in and send it again.');
+      body.attachments = up.attachments; return await outboxAdd(body, up.files, convo, staged);
+    } finally { delete V.up[convo]; }
   }
   const QUEUED_WORDS = 'No connection. Your text waits here and goes out by itself when the connection is back.';
   function sendError(x) {
     V.sending = false;
     if (x instanceof Cut) return cut();
-    toast(x.code === 'missing_signature' ? NOKEY_SEND : x.message || 'The relay could not be reached. Press Send again.', true);
+    toast(x.code === 'missing_signature' || x.code === 'key_needed' ? NOKEY_SEND : x.message || 'The relay could not be reached. Press Send again.', true);
     redraw();
   }
 
   // ---- voice: recorded here, written down by the relay, put in the box to read before it is sent ----
   let rec = null;
+  // Send while it listens (ORCH-5784): the recording ends, its words come into the box to read, then Send sends them.
+  const sendEndsRec = () => { if (!V.rec) return false; if (!V.recBusy) stopRec(false); return true; };
   async function startRec(where) {
     if (V.rec) return stopRec(false);
     if (startRec.asking) return; // a second press while the browser still asks for the microphone: one recording
@@ -75,7 +87,7 @@
       if (DEV !== dev) { stream.getTracks().forEach((t) => t.stop()); return; } // signed out while the browser asked
       const type = ['audio/webm', 'audio/mp4'].find((t) => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || '';
       const mr = new MediaRecorder(stream, type ? { mimeType: type } : undefined), parts = [];
-      rec = { mr, stream, parts, where, drop: false, timer: setTimeout(() => stopRec(false), 115000) };
+      rec = { mr, stream, parts, where, convo: convoNow(), drop: false, timer: setTimeout(() => stopRec(false), 115000) };
       mr.ondataavailable = (e) => { if (e.data && e.data.size) parts.push(e.data); };
       mr.onstop = () => finishRec(rec);
       mr.start();
@@ -97,16 +109,20 @@
   async function finishRec(r) {
     if (!r || r.drop) return;
     rec = null; V.recBusy = true; render();
+    const dev = DEV;
     try {
       const blob = new Blob(r.parts, { type: (r.mr.mimeType || 'audio/webm').split(';')[0] });
       const out = await api('POST', '/v1/phone/transcribe', undefined, blob);
-      const box = r.where === 'new' ? $('#new-text') : $('[data-composer] [name=text]');
-      if (box && out && out.text) { box.value = (box.value ? box.value + ' ' : '') + out.text; box.focus(); growBox(); }
+      if (DEV !== dev) return; // signed out meanwhile: the words are not for whoever signs in next
+      const box = r.convo !== convoNow() ? null : r.where === 'new' ? $('#new-text') : $('[data-composer] [name=text]');
+      if (box && out && out.text) { box.value = (box.value ? box.value + ' ' : '') + out.text; draftKeep(); box.focus(); growBox(); }
+      else if (out && out.text) draftBack(r.convo, out.text); // another chat is open by now: the words wait in their own
       else if (out && !out.text) toast('Nothing could be understood. Try again or type it.', true);
     } catch (x) {
+      if (DEV !== dev) return;
       if (x instanceof Cut) return cut();
       toast(x.code === 'transcription_off' ? 'Voice is not set up on this relay yet. Type it instead.' : x.message, true);
-    } finally { V.rec = null; V.recBusy = false; render(); }
+    } finally { if (DEV === dev) { V.rec = null; V.recBusy = false; render(); } }
   }
 
   // ---- settings ----
@@ -127,8 +143,8 @@
       await api('POST', '/app/shared', { on });
     } catch (x) { if (x instanceof Cut) return cut(); toast(x.message, true); return render(); }
     SHARED = on;
-    if (on) { const me = P.me; MEMKEY = DKEY; webMark(false); clearTimeout(F.saveT); F.saveT = null; await feedForget(); await keysDrop(); await offlineForget(); P.me = me; /* still signed in: notifications can be turned on again once this is off */ try { localStorage.removeItem(INSTALL_NO); } catch (_) { /* nothing kept */ } toast('Nothing is kept on this computer now. You are signed out when the browser closes.'); }
-    else { webMark(true); if (DKEY && await keyPut(DEV.id, DKEY).then(() => true, () => false)) MEMKEY = null; feedSave(); await swStart(); toast('This browser keeps your messages again, so the next start is quick.'); }
+    if (on) { MEMKEY = DKEY; webMark(false); clearTimeout(F.saveT); F.saveT = null; await feedForget(); await keysDrop(); const { me, out } = P; await offlineForget(); P.me = me; P.out = out; /* still signed in: notifications can be turned on again once this is off, and what waits still goes out */ try { localStorage.removeItem(INSTALL_NO); } catch (_) { /* nothing kept */ } toast('Nothing is kept on this computer now. You are signed out when the browser closes.'); }
+    else { webMark(true); if (DKEY && await keyPut(DEV.id, DKEY).then(() => true, () => false)) MEMKEY = null; feedSave(); draftsSave(); await swStart(); toast('This browser keeps your messages again, so the next start is quick.'); }
     render();
   }
 
@@ -155,7 +171,7 @@
     if (d.continueRun) {
       const t = tById(d.continueRun); if (!t || el.disabled) return;
       V.sending = true; render(); // a text on the ticket is what lets a stopped helper go on
-      try { if (await sendText(t.ws, { text: 'Continue', ticket: t.ticket }, [], cid()) === 'queued') toast(QUEUED_WORDS); } catch (x) { return sendError(x); }
+      try { if (await sendText(t.ws, { text: 'Continue', ticket: t.ticket }, []).then(outcome) === 'queued') toast(QUEUED_WORDS); } catch (x) { return sendError(x); }
       V.sending = false; try { await refresh(); } catch (x) { if (x instanceof Cut) return cut(); }
       return redraw();
     }
@@ -166,13 +182,13 @@
       const shown = QWORD[d.answer] || d.answer;
       await answerQ(d.q, { answer: d.answer }, shown);
       // an old review question has no place for words: the comment goes to the ticket's chat, so it is not lost
-      if (note && q && q.message.ticket && V.answered[d.q]) sendText(q.message.from, { text: note, ticket: q.message.ticket }, [], cid()).catch((x) => { if (x instanceof Cut) return cut(); toast(x.message || 'Your comment did not reach the workspace.', true); });
+      if (note && q && q.message.ticket && V.answered[d.q]) sendText(q.message.from, { text: note, ticket: q.message.ticket }, []).catch((x) => { if (x instanceof Cut) return cut(); toast(x.message || 'Your comment did not reach the workspace.', true); });
       return qb;
     }
     if (d.ownOpen) { V.own[d.ownOpen] = true; render(); const t = $(`#own-${CSS.escape(d.ownOpen)}`); if (t) t.focus(); return; }
     if (d.ownBack) { delete V.own[d.ownBack]; return render(); }
     if (d.pick && d.q) { V.picked[d.q] = d.pick; return render(); }
-    if (d.unstage !== undefined) { V.staged.splice(Number(d.unstage), 1); V.sendId = null; return render(); }
+    if (d.unstage !== undefined) { if (!V.up[convoNow()]) V.staged.splice(Number(d.unstage), 1); return render(); }
     if (d.mic) { e.preventDefault(); return V.rec ? stopRec(false) : startRec(d.mic); }
     if (d.recCancel !== undefined) return stopRec(true);
     if (d.installGo !== undefined && V.installPrompt) { const p = V.installPrompt; V.installPrompt = null; try { await p.prompt(); const c = await p.userChoice; if (c && c.outcome === 'dismissed') installDismiss(); } catch (_) { /* the browser said no */ } return render(); }
@@ -225,7 +241,7 @@
   });
   // an open More… stays open while new items redraw the page
   document.addEventListener('toggle', (e) => { const det = e.target; if (!det.matches || !det.matches('[data-more]')) return; if (det.open) F.moreOpen = det.dataset.more; else if (F.moreOpen === det.dataset.more) F.moreOpen = null; }, true);
-  document.addEventListener('input', (e) => { if (e.target.matches('[data-composer] [name=text], [data-new] [name=text]') && !V.sending) V.sendId = null; if (e.target.matches('[data-comment]')) e.target.removeAttribute('aria-invalid'); });
+  document.addEventListener('input', (e) => { if (e.target.matches('[data-composer] [name=text], [data-new] [name=text]')) draftKeep(); if (e.target.matches('[data-comment]')) e.target.removeAttribute('aria-invalid'); });
   document.getElementById('picture').addEventListener('close', pictureClear);
   // The message box grows while it is typed in. With a mouse and keyboard Enter sends and Shift+Enter starts a new
   // line; on a touch screen Enter starts a new line and the Send button sends.
@@ -239,8 +255,7 @@
   document.addEventListener('change', (e) => {
     const t = e.target;
     if (t.matches('[data-attach]')) {
-      if (V.sending) { t.value = ''; return; }
-      V.sendId = null;
+      if (V.up[convoNow()]) { t.value = ''; return; }
       for (const f of t.files) {
         if (f.size > 25 * 1024 * 1024) { toast(f.name + ' is bigger than 25 MB.', true); continue; }
         if (V.staged.length >= 10) { toast('At most 10 files in one message.', true); break; }
@@ -270,47 +285,44 @@
     }
     if (f.matches('[data-new]')) {
       e.preventDefault();
-      const text = f.elements.text.value.trim(), to = (f.querySelector('[name=ws]:checked') || {}).value;
-      if ((!text && !V.staged.length) || V.sending || !to) { if (!text) f.elements.text.focus(); return; }
+      if (sendEndsRec()) return;
+      const text = f.elements.text.value.trim(), to = (f.querySelector('[name=ws]:checked') || {}).value, convo = convoNow(), staged = V.staged;
+      if ((!text && !staged.length) || V.up[convo] || !to) { if (!text) f.elements.text.focus(); return; }
       const review = (f.querySelector('[name=review]:checked') || {}).value !== '0';
-      V.sending = true; refreshNew();
       try {
-        const how = await sendText(to, { ...(text ? { text } : {}), human_review: review }, V.staged.slice());
-        V.sending = false; V.staged = [];
-        toast(how === 'queued' ? QUEUED_WORDS : 'Sent to ' + ((wsById(to) || {}).name || 'the workspace') + '. A helper starts with it.');
-        await refresh();
-        go('chat', to);
+        const id = await sendText(to, { ...(text ? { text } : {}), human_review: review }, staged.slice(), convo);
+        V.files[convo] = []; draftSent(convo, text);
+        if (convoNow() === convo) go('chat', to); // the text stands there and says how far it is
+        const how = await outcome(id);
+        if (how !== 'refused') toast(how === 'queued' ? QUEUED_WORDS : 'Sent. A helper starts once ' + ((wsById(to) || {}).name || 'the workspace') + ' has it.');
       } catch (x) { sendError(x); refreshNew(); }
       return;
     }
     if (!f.matches('[data-composer]')) return;
     e.preventDefault();
-    const text = f.elements.text.value.trim();
-    if ((!text && !V.staged.length) || V.sending) return;
+    if (sendEndsRec()) return;
+    const text = f.elements.text.value.trim(), convo = convoNow();
+    if ((!text && !V.staged.length) || V.up[convo]) return;
     // Everything is read once here: switching the conversation or picking another file while it sends changes nothing.
     const g = f.dataset.group ? groupByKey(f.dataset.group) : null;
-    const t = V.kind === 'ticket' ? tById(V.id) : null, to = g ? g.host : t ? t.ws : V.id, staged = V.staged.slice(), convo = V.kind + ':' + V.id;
+    const t = V.kind === 'ticket' ? tById(V.id) : null, to = g ? g.host : t ? t.ws : V.id, staged = V.staged.slice();
     // a group answer goes to the host's ticket and names its newest text; a ticket text carries the @ members
     const where = g ? { ticket: g.ticket, reply_to: R.groupReplyTo(g) } : t ? { ticket: t.ticket, ...teamField(text) } : {};
     if (g && !where.reply_to) return;
-    V.sending = true; f.querySelector('[type=submit]').disabled = true;
-    f.elements.text.readOnly = true; // the text sent and a retry of it stay the same; nothing typed meanwhile is lost
+    // only words: the box is free for the next text at once. With files it keeps them until they are up (V.up).
+    if (!staged.length) { f.elements.text.value = ''; growBox(); }
     try {
-      const how = await sendText(to, { ...(text ? { text } : {}), ...where }, staged);
-      V.mentions = [];
-      // drawn again here, so the new composer's Send must not stay busy: a second text may wait too (ORCH-4144)
-      if (how === 'queued') { V.sending = false; toast(QUEUED_WORDS); render(); }
-      V.staged = V.staged.filter((x) => !staged.includes(x));
-      const box = V.kind + ':' + V.id === convo ? $('[data-composer] [name=text]') : null; if (box) { box.value = ''; box.readOnly = false; growBox(); }
+      const id = await sendText(to, { ...(text ? { text } : {}), ...where }, staged, convo);
+      V.files[convo] = (V.files[convo] || []).filter((x) => !staged.includes(x));
+      draftSent(convo, text);
+      const box = staged.length && convoNow() === convo ? $('[data-composer] [name=text]') : null;
+      if (box) { box.value = ''; box.readOnly = false; }
+      render();
       // what I sent shows: a high message box had pushed the end of the chat out of view (or I was reading further up)
-      const sc = box && $('#b-thread .b-scroll'); if (sc) sc.scrollTop = sc.scrollHeight;
-      V.sending = false;
-      await refresh();
-      const inp = $('[data-composer] [name=text]'); if (inp) inp.focus();
-    } catch (x) {
-      for (const form of new Set([f, $('[data-composer]')])) if (form) { form.querySelector('[type=submit]').disabled = false; form.elements.text.readOnly = false; }
-      sendError(x);
-    }
+      const sc = convoNow() === convo && $('#b-thread .b-scroll'); if (sc) sc.scrollTop = sc.scrollHeight;
+      const inp = convoNow() === convo && $('[data-composer] [name=text]'); if (inp) inp.focus();
+      if (await outcome(id) === 'queued') toast(QUEUED_WORDS);
+    } catch (x) { sendError(x); } // the files did not go up: they and the words are still in their box
   });
   // the install prompt of Chrome, Edge and Android: kept for the Install button (the row shows only once it came)
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); V.installPrompt = e; redraw(); });

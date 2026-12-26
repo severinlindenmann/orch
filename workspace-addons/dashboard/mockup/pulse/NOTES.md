@@ -1,8 +1,8 @@
 # Pulse (ORCH-4232)
 
 - `pulse.html`: the Pulse page as the product draws it (`pages/pulse.js`), the owner's pick C2 from ORCH-3984 with
-  C3's one sentence on top: the since-you-left line, Needs you (Home's rows: a plain question answers in one click
-  with 5 s Undo, anything costly opens on Review first), the filter chips with counts, Last 15 / 60 min / 3 h, Pause,
+  C3's one sentence on top: the since-you-left line (a link to Review while something waits; ORCH-4802 took the
+  Needs you card out, Home and Review have it), the filter chips with counts, Last 15 / 60 min / 3 h, Pause,
   one trace per ticket with All helpers first (a spike per helper step, a dot per file written, the thin line under it
   the state of the ticket over time, an amber ring where it needs you) and the quiet tickets folded into one row.
 - Made from the running dashboard on sample data (the seeded throwaway workspace of the click-through `g-pulse.cjs`,

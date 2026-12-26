@@ -39,7 +39,7 @@ def stuck(proj: Path, minutes_ago: float = 30, title: str = "Write the invoice e
     raw = tickets.load(proj, tid)
     raw["title"] = title  # written raw: a ticket from before the scan may already hold a secret
     raw["updated_at"] = runs._iso(time.time() - minutes_ago * 60)
-    tickets._write(proj, raw)
+    tickets.write(proj, raw)
     return tid
 
 

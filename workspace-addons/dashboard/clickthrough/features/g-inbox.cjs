@@ -9,6 +9,21 @@ module.exports = {
   name: 'Inbox: put a drop on its proposed ticket, Undo, new ticket, bin and back, drop a file, Settings › Inbox',
   covers: ['page:inbox', 'page:settings/inbox', 'inbox.put', 'inbox.back', 'inbox.new', 'run.start', 'inbox.delete', 'inbox.restore', 'inbox.drop', 'inbox.sort'],
   async run({ page, open, reload, act, must, python, shot, orchAsPerson }) {
+    // ORCH-4802: an Inbox with nothing in it is one empty state; Choose files makes a drop. Only while this shared
+    // server's Inbox holds nothing (it does when this runs alone)
+    await open('#inbox');
+    const choose = page.locator('[data-key="inbox-choose"]');
+    if (await choose.waitFor({ timeout: 5000 }).then(() => true, () => false)) {
+      must(await page.locator('[data-key="inbox-views"], [data-key="inbox-search"]').count() === 0, 'the empty Inbox still shows its tabs or search');
+      const [picker] = await Promise.all([page.waitForEvent('filechooser'), choose.click()]);
+      await act('inbox.drop', () => picker.setFiles({ name: 'first.txt', mimeType: 'text/plain', buffer: Buffer.from('First drop') }));
+      await page.getByText('first.txt').first().waitFor();
+      await act('inbox.delete', async () => {
+        const card = page.locator('article[data-drop]').filter({ hasText: 'first.txt' });
+        await card.locator('details.menu > summary').click();
+        await card.locator('[data-inbox-act="delete"]').click();
+      });
+    }
     const seeded = JSON.parse(python([
       'import json',
       'from pathlib import Path',

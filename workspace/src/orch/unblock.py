@@ -12,8 +12,10 @@ helpers' login may not merge. Each pass
      (ORCH-5044);
   2. keeps a green clock per pull request: open, ready, no conflict, no changes requested and every check
      passed on its newest commit. A new commit starts it again;
-  3. calls one green for STUCK_MIN minutes or more stuck, unless a person merges it with a Merge card or the
-     merge queue has it;
+  3. calls one green for STUCK_MIN minutes or more stuck, unless a person merges it with a Merge card, the
+     merge queue has it, or its head commit is inside another open pull request into the same base (a bundle:
+     merging it alone would make the bundle clash). When GitHub does not say, nothing is merged or reported,
+     and at most one such question a day goes to the owner;
   4. for a stuck one, in this order: a workflow file in it (or GitHub refused the merge for one) = one
      question to the owner on its ticket; no room in the merge limit = one line on its ticket with when the
      next place frees; into a base branch a merge queue merges into = one line on its ticket to put it in
@@ -22,6 +24,9 @@ helpers' login may not merge. Each pass
      the merge switch `github.unblock_merge` off, the default, it is only reported). Each is said once per
      commit;
   5. a pass that did or said something writes one note on the role ticket.
+
+Each pass first takes back its own open question when its pull request is merged, closed, a draft or inside
+another open one; it asks again when that no longer holds.
 
 Off until the owner names the role ticket (`orch config set github.unblock <ticket>`). Nothing happens while
 automation is paused.
@@ -53,6 +58,9 @@ BASE_RE = re.compile(r"^[A-Za-z0-9._/-]{1,100}$")
 LOCK_STALE = 15 * 60
 STATE_MAX = 512 * 1024
 NOTE_MAX = 3000
+DOUBT_EVERY = 24 * 3600  # at most one question a day while GitHub does not say what holds a commit
+HOURS_FROM = 120  # minutes: from here on a wait reads in hours
+PULL_PARTS = re.compile(r"https://github\.com/([^/]+/[^/]+)/pull/([0-9]+)")
 VIEW_FIELDS = "state,isDraft,mergeable,reviewDecision,baseRefName,headRefOid,statusCheckRollup"
 OPTIONS = ("I merged it", "Leave it open")
 
@@ -124,7 +132,7 @@ def set_bases(root: Path, value: str) -> list[str]:
 
 
 class GitHub:
-    """Reads pull requests and merges one, through gh. Tests pass a fake with the same three methods."""
+    """Reads pull requests and merges one, through gh. Tests pass a fake with the same four methods."""
 
     def view(self, url: str) -> dict | None:
         try:
@@ -143,6 +151,33 @@ class GitHub:
         if not isinstance(data, dict) or not isinstance(data.get("files"), list):
             return None
         return [str(f.get("path") or "") for f in data["files"] if isinstance(f, dict)]
+
+    def inside(self, url: str, head: str, base: str) -> list[int] | None:
+        """The other open pull requests into `base` that hold the commit `head`; None = GitHub did not say.
+        Two with the same head hold each other: only the higher number counts as inside the lower, and never
+        inside a draft (nobody could merge that one instead)."""
+        m = PULL_PARTS.fullmatch(url)
+        if m is None:
+            return None
+        repo, number = m.group(1), int(m.group(2))
+        try:
+            path = f"repos/{repo}/commits/{head}/pulls?per_page=100"
+            got = ghmerge._gh_plain(_gh(), ["api", path], 20)
+            data = json.loads(got.stdout) if got.returncode == 0 else None
+            if not isinstance(data, list):
+                return None
+            return sorted(
+                p["number"]
+                for p in data
+                if p["state"] == "open"
+                and p["base"]["ref"] == base
+                and p["number"] != number
+                # a branch of this repository only (write access): a fork's pull request holds nothing here
+                and str(((p["head"].get("repo") or {}).get("full_name")) or "").lower() == repo.lower()
+                and (p["head"]["sha"] != head or (p["number"] < number and not p.get("draft")))
+            )
+        except (Refused, ValueError, KeyError, TypeError):
+            return None
 
     def merge(self, url: str, head: str):
         """Merge as `orch ref wait --merge` does, but never wait an hour for room: only for the short pause
@@ -288,6 +323,19 @@ def _due(items: list[dict], seen: dict, now: float) -> list[dict]:
     return sorted(due, key=at)  # stable: the newest first among equals
 
 
+def open_cards(root: Path) -> list[tuple[str, str, str]]:
+    """(ticket id, question id, pull request address) of every open question this pass asked."""
+    out = []
+    for t in tickets.list_all(root):
+        for q in t.get("questions") or []:
+            if q.get("asked_by") != BY or q.get("answer") is not None:
+                continue
+            m = ghmerge.PR_URL.search(str(q.get("text") or ""))
+            if m:
+                out.append((t["id"], q["id"], m.group(0)))
+    return out
+
+
 # ---------------------------------------------------------------- one pass
 
 
@@ -297,6 +345,51 @@ def _num(url: str) -> str:
 
 def _mins(secs: float) -> int:
     return max(1, int(round(secs / 60)))
+
+
+def _ago(mins: int) -> str:
+    return f"{mins} minutes" if mins < HOURS_FROM else f"{round(mins / 60)} hours"
+
+
+def _numbers(pulls: list[int]) -> str:
+    return ", ".join(f"#{n}" for n in pulls[:5])
+
+
+def _over(v: dict, url: str, gh) -> str | None:
+    """Why a question about merging this pull request no longer applies, else None (also when in doubt)."""
+    if v.get("state") != "OPEN":
+        return f"{_num(url)} is {str(v.get('state') or 'closed').lower()}."
+    if v.get("isDraft") is True:
+        return f"{_num(url)} is a draft now."
+    others = gh.inside(url, v["headRefOid"], str(v.get("baseRefName") or ""))
+    if others:
+        return f"{_num(url)} is inside {_numbers(others)}: it lands with that one."
+    return None
+
+
+def _close_cards(root: Path, pulls: dict, res: dict, dry: bool, gh) -> set[str]:
+    """Take back the questions that no longer apply; the addresses of those that stay open."""
+    still: set[str] = set()
+    for tid, qid, url in open_cards(root):
+        v = gh.view(url)
+        why = None if v is None else _over(v, url, gh)
+        if why is None:
+            still.add(url)
+            continue
+        if not dry:
+            try:
+                tickets.take_back(root, tid, qid, why, BY)
+            except (Refused, OSError):
+                still.add(url)
+                continue
+            # it may come again (the bundle is closed without merging): forget that it was asked
+            told = (pulls.get(url) or {}).get("told")
+            if isinstance(told, dict):
+                told.pop("asked", None)
+                told.pop("noted", None)
+        res["closed"].append(_num(url))
+        res["new"] = True
+    return still
 
 
 def _limit_room() -> tuple[bool, dict]:
@@ -322,11 +415,16 @@ def _put(res: dict, kind: str, told: dict, line: str) -> None:
         res["new"] = True
 
 
-def _ask_owner(root: Path, item: dict, mins: int) -> bool:
+def _ask_owner(root: Path, item: dict, mins: int, doubt: bool = False) -> bool:
+    check = (
+        "GitHub did not say whether another open pull request already holds it: check that first. "
+        if doubt
+        else ""
+    )
     text = (
-        f"Pull request {_num(item['url'])} passed its checks {mins} minutes ago but changes a GitHub "
-        f"workflow file, which the helpers' GitHub login may not merge. Please open it and merge it on "
-        f"GitHub: {item['url']}"
+        f"Pull request {_num(item['url'])} passed its checks {_ago(mins)} ago but changes a GitHub "
+        f"workflow file, which the helpers' GitHub login may not merge. {check}Please open it and merge it "
+        f"on GitHub: {item['url']}"
     )
     try:
         tickets.ask(root, item["ticket"], text, list(OPTIONS), OPTIONS[0], BY)
@@ -336,8 +434,8 @@ def _ask_owner(root: Path, item: dict, mins: int) -> bool:
 
 
 def run(root: Path, *, dry_run: bool = False, now: float | None = None, gh=None) -> dict:
-    """One pass: {"off"|"paused"|"busy", "merged", "asked", "limit", "reported", "watching", "read", "unread",
-    "note"}. dry_run reads GitHub but writes nothing and merges nothing."""
+    """One pass: {"off"|"paused"|"busy", "merged", "asked", "closed", "inside", "limit", "reported",
+    "watching", "read", "unread", "note"}. dry_run reads GitHub but writes nothing and merges nothing."""
     role_ref = role(root)
     if not role_ref:
         return {"off": True}
@@ -366,10 +464,11 @@ def _pass(root: Path, role_id: str, role_key: str, dry: bool, now: float, gh) ->
     due = _due(links, seen, now)
     items, later = due[:MAX_PULLS], due[MAX_PULLS:]
     res: dict = {"off": False, "paused": False, "role": role_key, "merge": merging, "merged": [], "asked": [],
-                 "limit": [], "reported": [], "held": [], "watching": 0,
+                 "limit": [], "reported": [], "held": [], "closed": [], "inside": [], "watching": 0,
                  "read": len(items), "unread": len(later), "new": False, "errors": []}  # fmt: skip
     # a link not read in this pass keeps its record: its green clock runs on
     keep: dict = {i["url"]: pulls[i["url"]] for i in later if i["url"] in pulls}
+    carded = _close_cards(root, pulls, res, dry, gh)
     full, limit_row = _limit_room()
     merges = 0
     for item in items:
@@ -383,7 +482,10 @@ def _pass(root: Path, role_id: str, role_key: str, dry: bool, now: float, gh) ->
                 keep[url] = old
             continue
         if v.get("state") != "OPEN" or not green(v, allowed):
-            continue  # merged, closed, not green or not ours: the clock stops
+            # merged, closed, not green or not ours: the clock stops; what was said of this commit stays
+            if v.get("state") == "OPEN" and old.get("head") == v["headRefOid"] and old.get("told"):
+                keep[url] = {"head": old["head"], "told": old["told"]}
+            continue
         head = v["headRefOid"]
         since = float(old.get("green_since") or now) if old.get("head") == head else now
         told = old.get("told") if old.get("head") == head and isinstance(old.get("told"), dict) else {}
@@ -395,22 +497,34 @@ def _pass(root: Path, role_id: str, role_key: str, dry: bool, now: float, gh) ->
             continue
         mins = _mins(green_secs)
         where = f"{_num(url)} ({item['key']})"
-        if told.get("asked"):
+        if told.get("asked") or url in carded:
             continue  # the owner has the question for this commit
+        others = gh.inside(url, head, str(v.get("baseRefName") or ""))
+        if others:
+            res["inside"].append(f"{where} in {_numbers(others)}")
+            continue  # no question, no line, no merge: it lands with the other one
+        if others is None:
+            res["errors"].append(f"GitHub did not say whether {_num(url)} is inside another pull request")
+            if now - float(st.get("doubt_asked") or 0) < DOUBT_EVERY:
+                continue
         files = gh.files(url)
         if files is None:
             res["errors"].append(f"GitHub did not list the files of {_num(url)}")
             continue
         if any(f.startswith(WORKFLOW_DIR) for f in files):
-            if not dry and _ask_owner(root, item, mins):
+            if not dry and _ask_owner(root, item, mins, doubt=others is None):
                 told["asked"] = now
+                if others is None:
+                    st["doubt_asked"] = now
             _put(res, "asked", told, where)
             continue
+        if others is None:
+            continue  # in doubt nothing is merged or reported
         if full:
             if not told.get("limit"):
                 nxt = _mins(float(limit_row.get("next_in_secs") or 60))
                 line = (
-                    f"Checks of {url} passed {mins} minutes ago; it waits for this computer's merge limit "
+                    f"Checks of {url} passed {_ago(mins)} ago; it waits for this computer's merge limit "
                     f"({limit_row.get('used')} of {limit_row.get('per_hour')} merges this hour), the next "
                     f"place frees in about {nxt} minutes. It is merged then (Merge unblocker)."
                 )
@@ -423,10 +537,10 @@ def _pass(root: Path, role_id: str, role_key: str, dry: bool, now: float, gh) ->
         if not merging or into_queue:
             if not told.get("reported"):
                 line = (
-                    f"Checks of {url} passed {mins} minutes ago and nothing merged it. Put it in the merge "
+                    f"Checks of {url} passed {_ago(mins)} ago and nothing merged it. Put it in the merge "
                     f"queue: orch {' '.join(queue.add_args(url, item['key']))}"
                     if into_queue
-                    else f"Checks of {url} passed {mins} minutes ago and nothing merged it. Merge it: "
+                    else f"Checks of {url} passed {_ago(mins)} ago and nothing merged it. Merge it: "
                     f"orch ref wait {item['key']} --merge"
                 )
                 if not dry:
@@ -450,7 +564,7 @@ def _pass(root: Path, role_id: str, role_key: str, dry: bool, now: float, gh) ->
             _say(
                 root,
                 item["ticket"],
-                f"{o.line} It was green {mins} minutes and not merged (Merge unblocker).",
+                f"{o.line} It was green {_ago(mins)} and not merged (Merge unblocker).",
             )
             with contextlib.suppress(Refused, OSError):
                 tickets.ref_set(root, item["ticket"], url, "merged", BY)
@@ -467,7 +581,7 @@ def _pass(root: Path, role_id: str, role_key: str, dry: bool, now: float, gh) ->
                 told["held"] = o.line
             _put(res, "held", told, f"{where}: {o.line}")
         full, limit_row = _limit_room()
-    acted = res["merged"] or res["asked"] or res["limit"] or res["reported"] or res["held"]
+    acted = any(res[k] for k in ("merged", "asked", "closed", "limit", "reported", "held"))
     res["note"] = note_text(res, now) if acted else None
     if not dry:
         if res["note"] and res["new"]:
@@ -485,6 +599,8 @@ def note_text(res: dict, now: float) -> str:
         parts.append("merged " + ", ".join(res["merged"]))
     if res["asked"]:
         parts.append("the owner merges (workflow file) " + ", ".join(res["asked"]))
+    if res["closed"]:
+        parts.append("took back the question for " + ", ".join(res["closed"]))
     if res["limit"]:
         parts.append("waiting for the merge limit " + ", ".join(res["limit"]))
     if res["reported"]:

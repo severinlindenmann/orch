@@ -163,7 +163,7 @@ def tws(tmp_path, monkeypatch):
     for k in ("ORCH_AGENT", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setattr(tickets, "agent_tool", lambda: None)
-    monkeypatch.setattr(tickets, "_helper_tool", lambda: None)
+    monkeypatch.setattr(tickets, "helper_tool", lambda: None)
     monkeypatch.setattr(signin, "_owner_names", lambda root: {"severin"})
     monkeypatch.setattr(addons, "active", lambda root: {"relay": {}})  # the relay add-on is on here
     (ws / ".orch" / "secrets" / "relay.json").write_text(
@@ -510,7 +510,7 @@ def test_turning_on_is_refused_under_an_agent_tool(tws, monkeypatch):
     from orch import pagelaunch, tickets
 
     signin_relay.turn_off(tws)
-    monkeypatch.setattr(tickets, "_helper_tool", lambda: "claude-code")
+    monkeypatch.setattr(tickets, "helper_tool", lambda: "claude-code")
     monkeypatch.setattr(pagelaunch, "is_test_workspace", lambda root: False)
     with pytest.raises(Refused, match="Only a person"):
         signin_relay.turn_on(tws)

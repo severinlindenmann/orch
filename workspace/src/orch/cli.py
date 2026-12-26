@@ -268,14 +268,24 @@ def _places_line(root: Path, ts: list[dict], everything: list[dict]) -> str:
     """The last line of the text list: how many open tickets stand where, in the words of the Tickets page."""
     from collections import Counter
 
-    from orch import counts, parked, runs_live, standing
+    from orch import parked, runs, runs_live, standing
 
     status_of = parked.lookup(everything)
-    line = {tid for tid, _ in runs_live.waiting_line(root)}
-    live = counts.live_runs(root)
+    # only what standing.place asks: a place in line changes the answer of a built ticket alone, a helper that
+    # of a ready or active one (at 10,000 tickets the whole line opened 4,500 files: twice the time)
+    built = {t["id"] for t in ts if (t.get("stands") or {}).get("built")}
+    line = {tid for tid, _ in runs_live.waiting_line(root, only=built)} if built else set()
+    may = {t["id"] for t in ts if t["status"] in ("ready", "active")}
+    live = {
+        r["ticket"]
+        for r in runs_live.records(root)
+        if r["ticket"] in may
+        and runs.snapshot(root, rec=r).state != "dead"
+        and not tickets.is_general(root, r["ticket"])
+    }
 
     def busy(t: dict) -> bool:
-        return t["status"] in ("ready", "active") and live.get(t["id"], {}).get("state", "dead") != "dead"
+        return t["id"] in live
 
     n = Counter(
         standing.place(t, busy(t), t["id"] in line and runs_live.by_hand(root, t["id"]), status_of)
@@ -2082,7 +2092,7 @@ def run(args: argparse.Namespace) -> None:
             short = {k: fields[k] for k in ("note", "done_when") if k in fields}
             tickets.no_secret(root, {"title": title, **short, tickets.LONG_TEXT_FIELD: long_text}, "ticket")
         found_on = None
-        if tickets._agent_actor(by()):  # ORCH-5931: a ticket a helper makes beside its own work is a finding
+        if tickets.agent_actor(by()):  # ORCH-5931: a ticket a helper makes beside its own work is a finding
             from orch import worklimits
 
             found_on = worklimits.finding_of(root, _asking_ticket(root), args.parent)
@@ -2154,6 +2164,7 @@ def run(args: argparse.Namespace) -> None:
 
         search = ticketsearch.needle(args.search)
         picked = bool(search or args.waiting or args.blocked)
+        places = ""
         if args.ext:  # an add-on's own tickets, read once (ORCH-603)
             ts, everything = reads.ticket_rows(root, args.status, args.all, args.ext), []
         elif args.json or search:  # the dashboard reads these rows in-process; a search needs the full texts
@@ -2163,6 +2174,10 @@ def run(args: argparse.Namespace) -> None:
             with ticketindex.reuse():
                 ts, everything = reads.index_list(root, args.status, args.all)
                 args._broken_tickets = ticketindex.broken(root)
+                if ts and not (
+                    args.status or picked
+                ):  # the whole list: the page's numbers, from the same look
+                    places = _places_line(root, ts, everything)
         if picked:  # the dashboard's own search and waiting split (R4.3)
             ts = ticketsearch.pick(ts, search, only_blocked=args.blocked, only_waiting=args.waiting)
         ids = {x["id"] for x in everything}
@@ -2186,9 +2201,7 @@ def run(args: argparse.Namespace) -> None:
             if args.all and not args.ext
             else "No open tickets."
         )
-        if ts and not (args.json or args.status or args.ext or picked):  # the whole list: the page's numbers
-            line = _places_line(root, ts, everything)
-            txt += f"\n\n{line}" if line else ""
+        txt += f"\n\n{places}" if places else ""
         if hidden and not args.json:
             txt += f"\n({hidden} finished - show them with: orch ticket list --all)"
         for name in getattr(args, "_broken_tickets", ()):  # ORCH-2019: never left out silently
@@ -2353,10 +2366,10 @@ def run(args: argparse.Namespace) -> None:
 
         copyfiles.gather(root, args.id)  # ORCH-4726: also what a helper made in a working copy
         rows = tickets.artifacts_list(root, args.id)
-        lines = [f"{r['name']}  {tickets._size_text(r['size'])}  {r['mtime']}  {r['path']}" for r in rows]
+        lines = [f"{r['name']}  {tickets.size_text(r['size'])}  {r['mtime']}  {r['path']}" for r in rows]
         words = {"proof": "evidence of a task", "phone": "from the phone"}
         lines += [
-            f"{r['name']}  {tickets._size_text(r['size'])}  {words[r['from']]}  {r['path']}"
+            f"{r['name']}  {tickets.size_text(r['size'])}  {words[r['from']]}  {r['path']}"
             for r in tickets.other_files(root, args.id)
         ]
         _out(
@@ -2480,7 +2493,7 @@ def run(args: argparse.Namespace) -> None:
                 originals=True,
                 any_type=True,  # ORCH-3941: a helper's result or the person's own file, any type
             )
-            _out(args, r, f"Attached {r['name']} ({tickets._size_text(r['size'])}): {r['path']}")
+            _out(args, r, f"Attached {r['name']} ({tickets.size_text(r['size'])}): {r['path']}")
     elif cmd == "ticket" and sub == "artifacts-dir":
         d = tickets.artifacts_dir(root, args.id)
         # the short form only where it resolves: a helper in its ticket copy (or a sub-folder) gets the full
@@ -2708,7 +2721,7 @@ def run(args: argparse.Namespace) -> None:
             raise Refused("--release goes with --merge.")
         if not args.kind and not args.action:  # an add-on's or orch's own question words itself
             cardkinds.refuse_bad_question(args.text or "", list(args.option or []), bool(card))
-            if tickets._agent_actor(by()):  # ORCH-5931: Review never fills up without end
+            if tickets.agent_actor(by()):  # ORCH-5931: Review never fills up without end
                 from orch import worklimits
 
                 worklimits.refuse_card(root, tickets.resolve(root, args.id), args.text or "")
@@ -2740,10 +2753,10 @@ def run(args: argparse.Namespace) -> None:
                 # a helper's plain question brings answers to pick (ORCH-2177); an add-on's or orch's own
                 # question (--kind, --action) words itself, and a person's own question gets the hint
                 needs_answers=cardkinds.ASK_NEEDS_ANSWERS
-                if not args.kind and not args.action and tickets._agent_actor(by())
+                if not args.kind and not args.action and tickets.agent_actor(by())
                 else None,
                 from_ticket=_asking_ticket(root),
-                reuse_answer=not args.kind and not args.action and tickets._agent_actor(by()),
+                reuse_answer=not args.kind and not args.action and tickets.agent_actor(by()),
                 previewed=bool(args.preview or args.scope),
             )
             if q.get("answer") is not None:  # ORCH-4722: the person said it already: no second card
@@ -3349,7 +3362,7 @@ def _changed_hint(root, t: dict, q: dict, by: str) -> str:
     outdated question is taken back before it is looked at. Only the helper sees this line."""
     from orch import runs
 
-    if not tickets._agent_actor(by):
+    if not tickets.agent_actor(by):
         return ""
     with contextlib.suppress(Refused, OSError, ValueError):
         if any(str(i.get("by") or "").startswith("human:") for i in runs.unread_for_finish(root, t["id"])):

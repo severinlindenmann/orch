@@ -53,3 +53,6 @@ Not here yet (later Spaces tickets): the lead helper card and its first plan, "+
 - After a click of the person: rows glide to their place, a new one comes in from the left, a removed one leaves to the
   right, an opened row's panel comes in. A routine refresh moves nothing. Reduced motion: everything at once.
 - `--s5` from head to tabs to page, `--s4` between the blocks of a page. Files and Links: count, words and search in one line.
+
+## ORCH-4802
+- `index.html?spaces=none`: no Space yet is one empty page with one New space; the dashed card comes once a Space exists.

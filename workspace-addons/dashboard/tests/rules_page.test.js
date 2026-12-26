@@ -120,11 +120,11 @@ test('ORCH-5903: with only rows of what the rules did, the switch is there and s
   const c = page(many(3));
   await c.rulesLoad();
   let p = c.rulesPage();
-  assert.equal(byKey(p, 'rules-empty').length, 1, 'no person or helper changed a rule');
+  assert.match(text(p), /No changes yet/, 'no person or helper changed a rule');
   assert.equal(byKey(p, 'rules-did').length, 1);
   c.rlUi.did = true;
   p = c.rulesPage();
-  assert.equal(byKey(p, 'rules-empty').length, 0);
+  assert.doesNotMatch(text(p), /No changes yet/);
   assert.equal(c.whats().length, 3);
   const none = page([]);
   await none.rulesLoad();
@@ -147,4 +147,21 @@ test('ORCH-5904: the first look shows the answer the dashboard kept, and reads a
   await c.rulesLoad(); await tick();
   assert.equal(byKey(c.rulesPage(), 'rules-row').length, 0);
   assert.equal(c.rlUi.failed, true);
+});
+
+test('ORCH-4802: nothing changed yet: one card with every area and one "No changes yet", no banner and no empty box', () => {
+  const c = {h, clean:String, iconEl:() => null, fragment:(...k) => h('fragment', {}, k), heading:(t, s) => h('header', {}, t, ' ', s),
+    snapshot:false, route:() => ({kind:'rules'}), render(){}, now:() => new Date('2026-12-22T12:00:00Z'), parse:v => v ? new Date(v) : null,
+    date:String, tickets:() => [], RULES_PAGE_NAME:'Rules', document:{addEventListener(){}}, window:{}, fetch:async () => { throw new Error('no fetch'); }};
+  vm.createContext(c);
+  vm.runInContext(src + '\nthis.rlUi = rlUi;', c);
+  c.rlUi.data = {started:'2026-12-01T10:00:00Z', week_start:'2026-12-21T00:00:00Z', changes:[], areas:[
+    {id:'ask', label:'When helpers must ask', now:'Helpers ask first.', page:'#settings/rules', page_label:'Change in Settings'},
+    {id:'browse', label:'Web pages helpers may read', now:'None.', page:'#addon/browse', page_label:'Change on Browse page'}]};
+  c.rlUi.at = Date.now();
+  const p = c.rulesPage(), said = text(p);
+  assert.match(said, /^Rules What helpers may do here, and who changed itWhat helpers may do hereNo changes yetWhen helpers must askHelpers ask first\.Change in Settings →/);
+  assert.equal(said.split('No changes yet').length, 2);
+  assert.doesNotMatch(said, /Nothing has changed|recorded|areas?\b.*this week/);
+  assert.equal(byKey(p, 'rules-strip').length, 0);
 });

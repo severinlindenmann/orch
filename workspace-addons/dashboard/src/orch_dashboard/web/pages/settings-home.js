@@ -9,7 +9,11 @@
 
 // The tabs of Settings, in order (draft C's left column): home is the Add-ons tab. The add-on with the phone panel
 // gets its own tab after People (settings.js adds it); Sign-in and Inbox are left out of a saved snapshot.
-const SH_TABS = ['home', 'rules', 'limits', 'safety', 'notify', 'agent', 'copies', 'people', 'inbox', 'signin', 'problems', 'general', 'about'];
+// ORCH-4802: in three groups with a small heading each (the rail; a phone's tab row has no room for them). Safety
+// rules is the last card of "What helpers may do", no tab of its own.
+const SH_GROUPS = [['', ['home']], ['Helpers', ['rules', 'limits', 'agent', 'copies']], ['Workspace and people', ['general', 'people', 'notify']],
+  ['Connections and help', ['inbox', 'signin', 'problems', 'about']]];
+const SH_TABS = SH_GROUPS.flatMap(g => g[1]);
 // The pages of Settings: [address, name, line]
 const SH_PAGES = {
   agent:['Your helper', 'Which program does the work and what it needs.'],
@@ -65,7 +69,14 @@ function shAddons(settings) {
   return out.sort((x, y) => x.label.localeCompare(y.label));
 }
 const shWords = r => [r.label, r.name, r.line, SH_TIERS.find(t => t[0] === r.tier)?.[3] || ''].join(' ').toLowerCase();
-const shHit = (r, q) => !String(q || '').trim() || String(q).trim().toLowerCase().split(/\s+/).every(w => shWords(r).includes(w));
+// The search words of what was typed: punctuation and filler words do not have to be in an add-on's text.
+const SH_FILLER = new Set(['a', 'an', 'the', 'my', 'from', 'to', 'i', 'me', 'for']);
+function shTerms(q) {
+  const all = String(q || '').toLowerCase().split(/[\s,;:]+/).map(w => w.replace(/^[.!?]+|[.!?]+$/g, '')).filter(Boolean);
+  const some = all.filter(w => !SH_FILLER.has(w));
+  return some.length ? some : all;
+}
+const shHit = (r, q) => shTerms(q).every(w => shWords(r).includes(w));
 const SH_SHOW = {all:() => true, on:r => r.state === 'on', none:r => r.state === 'none'};
 // The control at the end of a row: Add when it is not here yet (the add list opens with it ticked: its consent, one
 // run), else its switch.
@@ -98,13 +109,15 @@ function shRow(r) {
   const head = h('button', {type:'button', className:'mkt-row-a', 'aria-expanded':open, 'aria-controls':open ? 'settings-row-body-' + r.name : null, 'data-action':'settings-addon-open', 'data-name':r.name, 'data-key':'settings-row-open-' + r.name},
     h('span', {className:'chev', 'aria-hidden':'true'}),
     h('span', {className:'grow'}, h('span', {className:'mkt-row-n'}, settingsText('strong', {}, r.label), tags),
-      settingsText('span', {className:'meta'}, r.line), settingsText('span', {className:'mkt-src', 'data-key':'settings-src-' + r.name}, r.tier === 'link' ? lkFrom(r.addon.link) : t[3])));
+      settingsText('span', {className:'meta'}, r.line),
+      // ORCH-4802: a built-in or orch add-on stands under a heading that says so; a row names its source only otherwise
+      r.tier === 'built-in' || r.tier === 'orch' ? null : settingsText('span', {className:'mkt-src', 'data-key':'settings-src-' + r.name}, r.tier === 'link' ? lkFrom(r.addon.link) : t[3])));
   return h('div', {className:'mkt-row' + (open ? ' is-open' : ''), 'data-key':'settings-row-' + r.name, 'data-find':shWords(r), hidden:!shHit(r, shQuery)},
     h('div', {className:'mkt-row-h'}, head, shControl(r)), open ? shRowBody(r) : null);
 }
 // the find box hides rows in place (no redraw while typing); a group with nothing left hides, and the page says so
 function shFilterRows(root) {
-  const q = String(shQuery || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const q = shTerms(shQuery);
   for (const row of root.querySelectorAll('[data-find]')) row.hidden = !q.every(w => row.dataset.find.includes(w));
   for (const g of root.querySelectorAll('[data-tier-group]')) g.hidden = !g.querySelector('[data-find]:not([hidden])');
   const none = root.querySelector('[data-key="settings-none"]');
@@ -496,7 +509,8 @@ function settingsRulesPage(settings) {
   return [...rulesTable(settings), allowedCard(),
     pr ? namedSection('rules-more', 'More about finished work', reviewerCard(settings)) : null,
     typeof askWhenCard === 'function' ? askWhenCard(settings) : null,
-    typeof finishingReviewCard === 'function' ? finishingReviewCard(settings) : null];
+    typeof finishingReviewCard === 'function' ? finishingReviewCard(settings) : null,
+    typeof settingsSafetyPage === 'function' ? namedSection('safety', SH_PAGES.safety[0], ...settingsSafetyPage(settings)) : null];
 }
 
-if (typeof module === 'object' && module.exports) module.exports = {RULES, RULE_PRESETS, rulePermission, ruleSteps, presetSteps, ruleChanges, SH_TIERS, SH_PAGES, SH_TABS, shPageLine, shHit, shTier, shAddons, ownMadeLine};
+if (typeof module === 'object' && module.exports) module.exports = {RULES, RULE_PRESETS, rulePermission, ruleSteps, presetSteps, ruleChanges, SH_TIERS, SH_PAGES, SH_TABS, SH_GROUPS, shPageLine, shHit, shTier, shAddons, ownMadeLine};

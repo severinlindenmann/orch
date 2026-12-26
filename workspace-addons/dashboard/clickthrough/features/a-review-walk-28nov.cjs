@@ -92,6 +92,8 @@ module.exports = {
     await side.getByRole('button', {name:/^All /}).click();
     await side.locator('[data-review-row]', {hasText:'Week 2'}).first().click();
     await page.locator('.swipe-card:not(.under):not(.under2)', {hasText:'Week 2'}).first().waitFor();
+    // ORCH-4802: the pinned bar holds buttons only; what each does stands at the end of the card
+    must(await page.locator('.swipe-actions .swipe-bar-then').count() === 0 && await page.locator('.swipe-card:not(.under):not(.under2) .swipe-bar-then:visible').count() === 1, 'the lines are not in the card');
     await page.locator('.swipe-actions').getByRole('button', {name:/Close it/}).first().click();
     await page.waitForFunction(n => Number(document.querySelector('.sidebar a[href="#review"] .count')?.textContent || 0) === n, n0.badge - 1, {timeout: 3000});
     const n1 = await numbers();

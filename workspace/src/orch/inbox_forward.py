@@ -45,7 +45,7 @@ def _log(root: Path) -> dict:
 
 
 def _remember(root: Path, mid: str, row: dict) -> None:
-    with tickets._locked(root, "inbox-forwards"):
+    with tickets.locked(root, "inbox-forwards"):
         data = _log(root)
         data.pop(mid, None)
         data[mid] = row

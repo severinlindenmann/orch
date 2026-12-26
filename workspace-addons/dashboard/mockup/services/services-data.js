@@ -180,7 +180,7 @@ const keep=draw=>{const k=document.activeElement?.dataset?.k;draw();if(k){const 
 const param=(k,v)=>{const u=new URL(location.href);if(v==null)u.searchParams.delete(k);else u.searchParams.set(k,v);history.replaceState(null,'',u)};
 /* the Empty and Error views, from the master state component */
 const fillStates=()=>{const e=document.querySelector('[data-view="empty"]'),x=document.querySelector('[data-view="error"]');
- if(e){const a=h('a',{class:'btn primary sm',href:'../chat/chat.html'},'Ask the helper');const box=window.UI.state({kind:'empty',title:'No services yet',text:'When a ticket needs something to keep running on this computer, it shows up here.'});box.append(a);e.replaceChildren(box)}
+ if(e){const a=h('a',{class:'btn outline sm',href:'../chat/chat.html'},'Ask the helper');const box=window.UI.pageEmpty({title:'No services yet',text:'When a ticket needs something to keep running on this computer, it shows up here.',step:a});e.replaceChildren(box)}
  if(x)x.replaceChildren(window.UI.state({kind:'error',title:'Could not read the services on this computer',text:'Nothing was changed. Your services keep running as they were.',action:{label:'Try again',onClick:()=>{const u=new URL(location.href);u.searchParams.set('state','loaded');location.href=u.href}}}))};
 // The regular check stopped (?case=stale): the same notice and Start button as Home (ORCH-5049).
 const stoppedLine=()=>preview==='stale'?h('div',{class:'banner page-notice attn',role:'status'},h('p',{class:'grow'},h('strong',null,'Services has stopped.'),' Its work waits. Your tickets and everything else still work.'),h('button',{type:'button',class:'btn primary sm'},'Start Services')):null;

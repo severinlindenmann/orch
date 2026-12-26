@@ -301,7 +301,7 @@ _SKIP = {
 
 
 def _words(text: str) -> list[str]:
-    return list(dict.fromkeys(w for w in tickets._norm_words(text).split() if len(w) >= 4 and w not in _SKIP))
+    return list(dict.fromkeys(w for w in tickets.norm_words(text).split() if len(w) >= 4 and w not in _SKIP))
 
 
 def part_match(part: str, items: list[dict]) -> tuple[list[str], list[str]]:
@@ -497,7 +497,7 @@ def _decide(
     if ownerpick.carries_draft(ticket) or tickets.kind(ticket) == "draft":
         # ORCH-582/645: never accepted by an automation; ORCH-3520 (owner pick A): checked, then ready
         return draft_check(root, ticket, facts, sent_back, queue, items, proof)
-    if tickets._open_questions(ticket):
+    if tickets.open_questions(ticket):
         return {"verdict": "leave", "why": "a question on this ticket waits for your answer."}
     gaps = [c["text"] for c in items if not c.get("done") or not c.get("evidence")]
     # a part no task links to: with related work in the finished tasks it only gets a note on the accept; with
@@ -748,7 +748,7 @@ def draft_check(
     back once when the pick is not built, a pull request is not merged green, a task has no evidence or a
     promised follow-up has no ticket; else left for the owner, "ready" when everything was checked."""
     own = {"owner": True}
-    if tickets._open_questions(ticket):
+    if tickets.open_questions(ticket):
         return {"verdict": "leave", "why": "a question on this ticket waits for your answer.", **own}
     missing = [
         f"the step '{c['text']}' has no evidence" for c in items if not c.get("done") or not c.get("evidence")
@@ -1001,7 +1001,7 @@ def run(root: Path, dry_run: bool = False, facts_of=None) -> dict:
                 state[tid] = {**mine, "rev": t.get("revision"), "kinds": kinds, "mode": now_mode}
             continue
         drafty = ownerpick.carries_draft(t) or tickets.kind(t) == "draft"  # never accepted: draft_check
-        if not drafty and tickets._kids_count(root, tid)["open"]:
+        if not drafty and tickets.kids_count(root, tid)["open"]:
             continue  # ORCH-4615: it waits for its sub-tickets; looked at again once they are finished
         itself = (
             closes_itself(root, t, facts_of) if plain else None

@@ -433,10 +433,10 @@ def test_day_files_are_private_and_a_bad_zone_is_said(proj, capsys):
 
 
 def test_chat_id_is_cheap_and_knows_paused(proj, run):
-    assert json.loads(run("chat", "id", "--json")[1]) == {"ticket": None, "paused": False}
+    assert json.loads(run("chat", "id", "--json")[1]) == {"ticket": None, "paused": False, "leads": []}
     gid = tickets.ensure_general(proj, "x")
     run("ext", "set", gid, "automation", '{"paused": true}', "--by", "human:t")
-    assert json.loads(run("chat", "id", "--json")[1]) == {"ticket": gid, "paused": True}
+    assert json.loads(run("chat", "id", "--json")[1]) == {"ticket": gid, "paused": True, "leads": []}
 
 
 def test_helper_allowlist_lets_the_useful_things_through(proj, run, new_ticket, monkeypatch):
