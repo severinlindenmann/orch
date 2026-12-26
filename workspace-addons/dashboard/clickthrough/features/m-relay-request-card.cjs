@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 module.exports = {
-  name: 'Relay: decline a request from another workspace and add a reason',
+  name: 'Relay: a request from another workspace: decline it with a reason, or answer it with changed words',
   covers: ['request.reason'],
   async run({ open, reload, act, must, text, orch, orchAsPerson, workspace, standins, until, page, shot }) {
     const r = standins.relay, id = 'm_kitchenask' + String(Date.now()).slice(-6), words = 'Please bake forty rolls for Friday.';
@@ -17,12 +17,15 @@ module.exports = {
     // the message as orch keeps a checked one (the stand-in relay has no keys); handling it is the real thing
     const inbox = path.join(workspace, '.orch', 'inbox');
     fs.mkdirSync(inbox, { recursive: true });
-    fs.writeFileSync(path.join(inbox, id + '.json'), JSON.stringify({ schema: 'orch.msg/1', id, from: 'ws_kitchen001',
-      to: r.workspace, type: 'text', created_at: new Date().toISOString().slice(0, 19) + 'Z', body: { text: words } }));
-    const got = orch('relay', 'inbox');
-    const mine = JSON.parse(orch('relay', 'pickups', '--json')), rows = Array.isArray(mine) ? mine : mine.pickups;
-    const row = (rows || []).find(x => x.id === id);
-    must(row && row.ticket, 'the request made no ticket: ' + got.slice(0, 600));
+    const asks = (mid, said) => {
+      fs.writeFileSync(path.join(inbox, mid + '.json'), JSON.stringify({ schema: 'orch.msg/1', id: mid, from: 'ws_kitchen001',
+        to: r.workspace, type: 'text', created_at: new Date().toISOString().slice(0, 19) + 'Z', body: { text: said } }));
+      const got = orch('relay', 'inbox'), found = JSON.parse(orch('relay', 'pickups', '--json'));
+      const one = (Array.isArray(found) ? found : found.pickups || []).find(x => x.id === mid);
+      must(one && one.ticket, 'the request made no ticket: ' + got.slice(0, 600));
+      return one;
+    };
+    const row = asks(id, words);
 
     await open('#ticket/' + row.ticket);
     const card = page.locator('.next-question');
@@ -44,5 +47,23 @@ module.exports = {
     await reload();
     await until(s => (s.tickets || []).some(t => t.id === row.ticket), 'the ticket');
     must(/Reason sent: The oven is being repaired\./.test(await declined.innerText()), 'the reason is not on the ticket after a reload');
+
+    // Answer only: the helper's answer waits; Change takes the old Send away, and the person's words go out
+    const two = asks(id.replace('kitchenask', 'kitchentwo'), 'When does the oven come back?');
+    await open('#ticket/' + two.ticket);
+    await act('answer', () => page.locator('.next-question .answer-option').filter({ hasText: 'Answer only' }).click());
+    await until(s => (s.tickets || []).some(t => t.id === two.ticket && !(t.questions || []).some(q => q.answer == null)), 'the pick');
+    orch('relay', 'draft', two.ticket, 'It comes back on Monday.');
+    await reload();
+    const answer = page.locator('.next-question').filter({ hasText: 'It comes back on Monday.' });
+    await answer.waitFor({ timeout: 30000 });
+    await answer.getByRole('button', { name: 'Change' }).click();
+    must(!(await answer.locator('.answer-option').first().isVisible()), 'the unedited Send is still there while the answer is edited');
+    await answer.locator('textarea').fill('It comes back on Tuesday.');
+    await shot('request-change');
+    await act('answer', () => answer.getByRole('button', { name: 'Send', exact: true }).click());
+    await reload();
+    const log = orch('ticket', 'show', two.ticket);
+    must(/your answer went to Kitchen/.test(log), 'the ticket does not say the answer went out:\n' + log.slice(0, 1500));
   },
 };

@@ -137,6 +137,10 @@
       const other = button(plain ? 'Write your own…' : 'Something else...', plain ? 'btn ghost sm answer-own' : 'btn quiet', () => {
         editor.hidden = !editor.hidden;
         other.setAttribute('aria-expanded', String(!editor.hidden));
+        if (change) {  // while the answer is edited its old Send is not there to be pressed by mistake
+          options.hidden = !editor.hidden;
+          other.textContent = editor.hidden ? 'Change' : 'Cancel';
+        }
         if (!editor.hidden) input.focus();
       });
       editor.id = input.id + '-editor';
@@ -145,8 +149,11 @@
       if (tiles) {
         const row = make('div', 'row answer-more');
         if (change) { other.textContent = 'Change'; other.className = 'btn outline'; row.append(other); }
-        (question.options || []).filter(o => o.quiet).forEach(o => row.append(
-          button(o.text, 'btn ghost sm answer-own', () => choose(o.text))));
+        (question.options || []).filter(o => o.quiet).forEach(o => {
+          const quiet = button(o.text, 'btn ghost sm answer-own', () => choose(o.text));
+          if (o.note) quiet.title = o.note;
+          row.append(quiet);
+        });
         controls.append(options, ...(row.childNodes.length ? [row] : []), editor, err);
         return;
       }
