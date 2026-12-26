@@ -22,6 +22,7 @@ const P = {
   image: '<rect x="3.5" y="5" width="17" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M4 17l5-4 4 3 3-2 4 3"/>',
   play: '<path d="M8 5l11 7-11 7z" fill="currentColor"/>',
   pause: '<path d="M8 5v14M16 5v14"/>',
+  eyeoff: '<path d="M3 3l18 18"/><path d="M10.6 5.100A9.800 9.800 0 0 1 12 5c5 0 8.500 4 9.500 7a13 13 0 0 1-2.500 3.900M6.500 6.500A13 13 0 0 0 2.500 12c1 3 4.500 7 9.500 7a9.600 9.600 0 0 0 4.500-1.200"/>',
   belloff: '<path d="M6 16V11a6 6 0 0 1 9-5.2M18 11v5l1.5 2H9"/><path d="M10 20a2 2 0 0 0 4 0M4 4l16 16"/>',
   bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
   users: '<circle cx="9" cy="9" r="3.2"/><path d="M3 19a6 6 0 0 1 12 0"/><circle cx="17" cy="8" r="2.5"/><path d="M16.5 13.2A5 5 0 0 1 21 18"/>',
@@ -208,7 +209,8 @@ const state = {
   ans: { q1: { opt: 0, text: 'Newest message first', time: '10:31' } },
   mute: { 'mgmt-19': true }, muteAll: false, lang: 'Automatic',
   reply: null, play: null, playPos: 0, sheet: null, kb: false, menu: null, deskRead: null, open: {}, deskTab: 'media', deskView: null, lastChat: 'orch-2301',
-  rec: null, added: false, pasted: false, helper: {}, noted: null
+  rec: null, added: false, pasted: false, helper: {}, noted: null,
+  hidden: {}, hiddenOpen: false, swipe: null, wsMenu: null // Read all and Hide on this phone (ORCH-6215)
 };
 const DESK = document.body.classList.contains('w-desk');
 let depth = 0, goingBack = false, fromIndex = false, replacing = false, timers = [];
@@ -269,7 +271,7 @@ const toggle = (on, act, label) => `<button class="w-sw ${on ? 'on' : ''}" role=
 /* ---------- screens: lists ---------- */
 // ORCH-5922: what waits for you, from every workspace. Questions that hold up work, then results to check.
 function needs() {
-  const open = [...CHATS, ...SPACES].flatMap(c => c.msgs.filter(m => m.q && !state.ans[m.q]).map(m => ({ c, m, q: QS[m.q] })));
+  const open = [...CHATS, ...SPACES].filter(c => !state.hidden[c.ws]).flatMap(c => c.msgs.filter(m => m.q && !state.ans[m.q]).map(m => ({ c, m, q: QS[m.q] })));
   return { holds: open.filter(x => x.q.type !== 'done'), results: open.filter(x => x.q.type === 'done') };
 }
 function tabs(on) {
@@ -286,17 +288,27 @@ function scrNeeds() {
   return `<div class="w-scr"><header class="w-nb"><h1 class="w-lt">Needs you</h1></header><div class="w-body">${body}</div>${tabs('needs')}</div>`;
 }
 
+// ORCH-6215: a swipe to the left (or a long press) on a workspace: Read all, Hide. Hiding is this phone's own choice.
+const HIDE_SAY = 'Hidden only on this phone, with no notifications. Nothing is deleted, and your computer and other phones still show it.';
+function hiddenLine() {
+  const away = WS.filter(w => state.hidden[w.id]), all = away.length === WS.length;
+  if (!away.length) return '';
+  return `<button class="w-hidline" data-act="hidline" aria-expanded="${state.hiddenOpen || all}">${away.length} hidden on this phone${ic('next', 'w-chev')}</button>${state.hiddenOpen || all ? `<p class="w-foot w-hidsay">${HIDE_SAY}</p><div class="w-card">${away.map(w => `<div class="w-cell w-hidrow">${av(w)}<span>${esc(w.name)}</span><button class="w-btn w-ghost" data-act="wsshow" data-id="${w.id}" aria-label="Show ${esc(w.name)}">Show</button></div>`).join('')}</div>` : ''}`;
+}
 function scrHome() {
-  const rows = WS.map(w => {
+  const rows = WS.filter(w => !state.hidden[w.id]).map(w => {
     const c = newest(w.id), n = unreadOf(w.id);
     let pv, time = c ? c.time : '';
     if (w.offline) pv = `<span class="w-warn">${ic('offline', 'w-pi')}Computer not reachable</span>${c ? `<br><span class="w-who">${esc(c.title)}</span>` : ''}`;
     else if (!c) pv = 'No chats yet';
     else pv = `<span class="w-who">${esc(c.title)}:</span> ${preview(c)}`;
-    return `<a class="w-row" href="#/ws/${w.id}">${av(w, w.offline ? 'w-off' : '')}<span class="w-rc"><span class="w-r1"><b>${esc(w.name)}</b><time class="${n ? 'hot' : ''}">${time}</time></span><span class="w-r2"><span class="w-pv">${pv}</span>${n ? `<span class="w-ub">${n}</span>` : ''}</span></span></a>`;
+    const row = `<a class="w-row" href="#/ws/${w.id}" data-wsrow="${w.id}">${av(w, w.offline ? 'w-off' : '')}<span class="w-rc"><span class="w-r1"><b>${esc(w.name)}</b><time class="${n ? 'hot' : ''}">${time}</time></span><span class="w-r2"><span class="w-pv">${pv}</span>${n ? `<span class="w-ub">${n}</span>` : ''}</span></span></a>`;
+    const acts = [n ? ['readall', 'chats', 'Read all', 'Read all'] : null, ['wshide', 'eyeoff', 'Hide', 'Hide on this phone']].filter(Boolean);
+    const menu = state.wsMenu === w.id ? `<div class="w-card w-ctxmenu w-wsmenu" role="menu">${acts.map(([a, i, , l]) => `<button class="w-cell" role="menuitem" data-act="${a}" data-id="${w.id}"><span>${l}</span>${ic(i)}</button>`).join('')}</div>` : '';
+    return `<div class="w-swrow${state.swipe === w.id ? ' on' : ''}" data-n="${acts.length}"><div class="w-swacts">${acts.map(([a, i, t, l]) => `<button class="${a === 'wshide' ? 'w-quiet' : ''}" data-act="${a}" data-id="${w.id}" aria-label="${l}"${state.swipe === w.id ? '' : ' tabindex="-1" aria-hidden="true"'}>${ic(i)}<span>${t}</span></button>`).join('')}</div>${row}</div>${menu}`;
   }).join('');
   return `<div class="w-scr"><header class="w-nb"><div class="w-nbrow"><a class="w-act w-gear" href="#/settings" aria-label="Settings">${ic('gear')}</a><a class="w-act" href="#/new" aria-label="New chat">${ic('compose')}</a></div><h1 class="w-lt">Workspaces</h1></header>
-  <div class="w-body"><a class="w-searchlink" href="#/search" aria-label="Search chats and messages">${ic('search')}<span>Search</span></a><div class="w-list">${rows}</div>
+  <div class="w-body"><a class="w-searchlink" href="#/search" aria-label="Search chats and messages">${ic('search')}<span>Search</span></a>${rows ? `<div class="w-list">${rows}</div>` : '<p class="w-foot">All workspaces are hidden on this phone.</p>'}${hiddenLine()}
   <p class="w-foot">${ic('lock', 'w-pi')}Your chats stay on your own computers.</p></div>${tabs('home')}</div>`;
 }
 
@@ -1107,7 +1119,7 @@ function renderDesk(keep) {
 
 /* ---------- screen index (outside the phone) ---------- */
 const INDEX = [
-  ['1 · Workspaces', [['Workspaces list', '#/'], ['Offline workspace', '#/ws/huber']]],
+  ['1 · Workspaces', [['Workspaces list', '#/'], ['Offline workspace', '#/ws/huber'], ['Swiped left: Read all, Hide', '#/?swipe=fern&hidden='], ['Long press: the same two', '#/?hold=fern&hidden='], ['Hidden on this phone: the line at the end', '#/?hidden=huber,pers'], ['The line opened', '#/?hidden=huber,pers&open=1'], ['All hidden: the way back is open', '#/?hidden=all']]],
   ['2 · Search', [['Tickets tab: pinned and recent', '#/tickets'], ['Tickets tab, searching', '#/tickets?q=release'], ['Search, hits highlighted; older tickets from the computers', '#/search?q=release'], ['Search, still asking the computers', '#/search?q=release&ask=1'], ['Search, nothing found', '#/search?q=zebra'], ['Search, before typing', '#/search']]],
   ['3 · Chats of a workspace', [['Fernscout chats', '#/ws/fern'], ['ORCH Development chats', '#/ws/orch']]],
   ['3b · Spaces', [['On top of their workspace', '#/ws/fern'], ['Chat', '#/space/winter'], ['Needs you', '#/space/winter/needs'], ['Answer in your own words', '#/space/winter?reply=s1'], ['Nothing said yet', '#/space/camp'], ['Nothing needs you here', '#/space/camp/needs'], ['Computer not reachable', '#/space/wengen']]],
@@ -1157,7 +1169,9 @@ function render(keep, quiet) {
   let html;
   try {
     switch (s[0] || 'home') {
-      case 'home': html = scrHome(); break;
+      case 'home':
+        if (!keep) { state.swipe = r.q.get('swipe'); state.wsMenu = r.q.get('hold'); if (r.q.has('hidden')) { state.hidden = {}; for (const id of r.q.get('hidden') === 'all' ? WS.map(w => w.id) : r.q.get('hidden').split(',')) state.hidden[id] = true; state.hiddenOpen = r.q.has('open'); } }
+        html = scrHome(); break;
       case 'needs': html = scrNeeds(); break;
       case 'tickets': html = scrTickets(r.q.get('q') || ''); break;
       case 'ws': if (!keep) state.sheet = r.q.get('sheet') === 'wsplus' ? 'wsplus' : null; html = scrWs(s[1]); break;
@@ -1217,11 +1231,13 @@ function syncSend() {
   b.innerHTML = ic(on ? 'send' : 'mic');
   b.setAttribute('aria-label', on ? 'Send' : 'Voice message');
 }
-function toast(msg) {
+// undo: what the toast's Undo does; that toast stays longer
+function toast(msg, undo) {
   let t = $('#w-toast');
   if (!t) { t = document.createElement('div'); t.id = 'w-toast'; t.className = 'w-toast'; t.setAttribute('role', 'status'); ($('#phone') || document.body).appendChild(t); }
-  t.textContent = msg; t.classList.add('on');
-  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 2200);
+  t.textContent = msg; t.classList.add('on'); toast.undo = undo || null; t.classList.toggle('w-withundo', !!undo);
+  if (undo) t.insertAdjacentHTML('beforeend', '<button data-act="toastundo">Undo</button>');
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), undo ? 6000 : 2200);
 }
 function deliver(c, m) {
   if (ws(c.ws).offline) return;
@@ -1253,7 +1269,18 @@ function runRec() {
 }
 
 /* ---------- events ---------- */
+// a drag to the left on a workspace shows its two buttons; a drag back or a tap elsewhere closes them
+let dragX = null;
+document.addEventListener('pointerdown', e => { const a = e.target.closest('[data-wsrow]'); dragX = a ? { id: a.dataset.wsrow, x: e.clientX, y: e.clientY } : null; });
+document.addEventListener('dragstart', e => { if (e.target.closest('[data-wsrow]')) e.preventDefault(); });
+document.addEventListener('pointerup', e => {
+  if (!dragX) return;
+  const dx = e.clientX - dragX.x, far = Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(e.clientY - dragX.y);
+  if (far) { state.swipe = dx < 0 ? dragX.id : null; dragX.done = true; render(true); }
+});
 document.addEventListener('click', e => {
+  if (dragX && dragX.done) { dragX = null; e.preventDefault(); return; }
+  if ((state.swipe || state.wsMenu) && !e.target.closest('.w-swacts,.w-wsmenu')) { state.swipe = state.wsMenu = null; e.preventDefault(); render(true); return; }
   if (pressT === 'done') { pressT = null; e.preventDefault(); return; }
   if (DESK) {
     if (state.deskView && (e.target.closest('[data-back]') || e.target.classList.contains('w-dlight'))) { e.preventDefault(); state.deskView = null; state.sheet = null; render(true); return; }
@@ -1330,6 +1357,15 @@ document.addEventListener('click', e => {
     case 'lang': state.lang = b.dataset.v; render(true); break;
     case 'addmember': { const cc = chat(b.dataset.chat), o = who(b.dataset.id) || { name: 'Jonas Huber' }; if (!who(b.dataset.id)) PEOPLE[b.dataset.id] = { id: b.dataset.id, name: 'Jonas Huber', ini: 'JH', hue: 'd', person: true }; cc.members.push(b.dataset.id); cc.msgs.push({ k: 'sys', text: 'You added ' + o.name }); render(true); toast(o.name + ' is in the chat'); break; }
     case 'asklink': { const it = IT[b.dataset.id], cc = chat(it.chat); sendMsg(cc, `Please share ${it.name} again.`); fromIndex = true; location.hash = '#/chat/' + cc.id; break; }
+    case 'readall': {
+      const w = ws(b.dataset.id), was = chatsOf(w.id).map(x => [x, x.unread]);
+      was.forEach(([x]) => { x.unread = 0; }); state.swipe = state.wsMenu = null; render(true);
+      toast(`Everything in ${w.name} is read.`, () => { was.forEach(([x, n]) => { x.unread = n; }); render(true); }); break;
+    }
+    case 'wshide': { const w = ws(b.dataset.id); state.hidden[w.id] = true; state.swipe = state.wsMenu = null; render(true); toast(`${w.name} is hidden on this phone only. No notifications here, nothing deleted.`, () => { delete state.hidden[w.id]; render(true); }); break; }
+    case 'wsshow': delete state.hidden[b.dataset.id]; render(true); break;
+    case 'hidline': state.hiddenOpen = !state.hiddenOpen; render(true); break;
+    case 'toastundo': { const f = toast.undo; toast.undo = null; $('#w-toast').classList.remove('on'); if (f) f(); break; }
     case 'toast': toast(b.dataset.msg); break;
     case 'takeback': delete state.allow[b.dataset.k]; render(true); toast('Taken back. It asks you again from now on.'); break;
     case 'mayopen': state.sheet = 'may:' + b.dataset.m; render(true); break;
