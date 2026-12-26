@@ -889,7 +889,7 @@ function render(arrived = new Set()) {
       // ORCH-2140 W3: on the ticket page the question already stands above its card, so the card is the plain one
       // ORCH-3902: Home's Needs you row is the compact card (its choices at the row's end, 5 s Undo, never at once)
       const compact = host.dataset.compact === '1';
-      if (q) mountQuestion(host, {ticket:t.id, key:typeof t.key === 'string' ? t.key : undefined, id:q.id, digest:q.digest, title:q.text, text:'', oneTap:!compact, kind:q.kind, because:q.because, options:array(q.options).map(o => ({text:o, suggested:o === q.recommended}))},
+      if (q) mountQuestion(host, {ticket:t.id, key:typeof t.key === 'string' ? t.key : undefined, id:q.id, digest:q.digest, title:q.text, text:'', oneTap:!compact, kind:q.kind, because:q.because, options:array(q.options).map(o => ({text:o, suggested:o === q.recommended})), ...requestCard(q)},
         {plain:!!host.closest('.ticket-page .next-question, .ticket-page .ticket-question'), compact, fill:host.dataset.fill === '1', row:compact ? host.closest('[data-need-row]') : undefined});
     }
   });

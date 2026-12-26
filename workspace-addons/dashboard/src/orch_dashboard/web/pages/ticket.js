@@ -2072,9 +2072,10 @@ function ticketQuestion(t, q, next = false) {
   const card = q.card && typeof q.card === 'object' ? q.card : null;
   const words = clean(window.DashHelpers.questionWords ? window.DashHelpers.questionWords(q.text) : q.text);
   const ideas = array(q.ideas).filter(x => typeof x === 'string' && x.trim());
+  const request = requestInfo(q), theirs = request ? requestWords(q) : '';
   return h('section', {className:next ? 'card next-step next-question' : 'ticket-question'},
     h('div', {className:'meta ticket-eyeline'}, ticketEyeline(clean((card && card.title) || q.title || ''), words, next), ticketPhone(q)),
-    h('h2', {}, words), typeof questionCommandRows === 'function' ? questionCommandRows(q.text, 'question-' + q.id) : null, typeof q.arrived === 'string' && q.arrived ? h('p', {className:'meta', 'data-key':'arrived-' + q.id}, q.arrived) : null, card || ideas.length ? null : ticketQuestionFacts(q), card ? ticketCardShown(t, q, card) : ideas.length ? ticketIdeasShown(t, q, ideas) : snapshot ? h('p', {className:'meta'}, 'Waiting for an answer') : h('div', {'data-key':'question-' + q.id, 'data-question':q.id, 'data-ticket':t.id}),
+    h('h2', {}, request ? clean(request.title) : words), theirs ? h('p', {className:'preserve-lines', 'data-key':'request-words-' + q.id}, clean(theirs)) : null, typeof questionCommandRows === 'function' ? questionCommandRows(q.text, 'question-' + q.id) : null, typeof q.arrived === 'string' && q.arrived ? h('p', {className:'meta', 'data-key':'arrived-' + q.id}, q.arrived) : null, card || ideas.length ? null : ticketQuestionFacts(q), card ? ticketCardShown(t, q, card) : ideas.length ? ticketIdeasShown(t, q, ideas) : snapshot ? h('p', {className:'meta'}, 'Waiting for an answer') : h('div', {'data-key':'question-' + q.id, 'data-question':q.id, 'data-ticket':t.id}),
     card || ideas.length || snapshot ? null : ticketAfterAnswer(t));
 }
 // ORCH-4722: what the person should know for the answer (`orch ask --fact`; the names of the tasks a won't-do
@@ -3842,6 +3843,23 @@ function leaveMount(host, mounted) {
   }, 0))}]);
   mounted.destroy();
   mounts.delete(host);
+}
+// ORCH-6261: a request from another workspace, or the answer to one that waits for Send: tiles that say what
+// each choice does (core stores the words on the question), "Always start theirs" as a small button, Change on
+// the answer. Any other question, and a card asked before this, is unchanged.
+const requestInfo = q => /^relay:(request|answer)$/.test(q?.kind || '') && q.request && typeof q.request === 'object' ? q.request : null;
+function requestCard(q) {
+  const info = requestInfo(q);
+  if (!info) return {};
+  const notes = info.notes || {}, answer = q.kind === 'relay:answer';
+  return {tiles:true, oneTap:false,
+    ...(answer ? {change:{prefix:'Send this:\n', text:requestWords(q)}} : {}),
+    options:array(q.options).map(o => ({text:o, note:clean(notes[o] || ''), quiet:o === 'Always start theirs', primary:answer && o === 'Send'}))};
+}
+// Their words, or the answer as it will go out: shown above the tiles.
+function requestWords(q) {
+  if (q.kind === 'relay:answer') { const s = String(q.text || ''), at = s.indexOf('\n\n'); return at < 0 ? '' : s.slice(at + 2); }
+  return String(q.request?.said || '');
 }
 function mountQuestion(host, q, context = {}) {
   // ORCH-5315: a merge card takes no typed answer; wherever its question would get a box, it gets the way to its card

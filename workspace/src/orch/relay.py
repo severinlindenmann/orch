@@ -8096,6 +8096,17 @@ def shortened(path: str) -> str:
     return f"shortened, the whole message is in {name}"
 
 
+def _request_notes(who: str) -> dict:
+    """What each choice does, shown on its tile."""
+    return {
+        REQUEST_YES: f"A helper here does the work. {who} gets the result. New messages from them on this "
+        "ticket go to the helper too.",
+        REQUEST_ANSWER: "A helper writes an answer. You read it and press Send.",
+        REQUEST_NO: f'{who} is told "Not taken on". No helper starts.',
+        REQUEST_ALWAYS: f"{REQUEST_YES}, and later requests of {who} start without asking.",
+    }
+
+
 def _ask_request(root: Path, tid: str, who: str, msg: dict, by: str) -> str:
     said, whole = short_words(root, tid, msg["id"], msg["body"].get("text"), 300)
     text = (
@@ -8113,7 +8124,8 @@ def _ask_request(root: Path, tid: str, who: str, msg: dict, by: str) -> str:
     def op(tk):  # what the card shows, apart from the words an older screen reads
         for x in tk.get("questions") or []:
             if x.get("id") == q["id"]:
-                x["request"] = {"who": who, "said": said}
+                title = f"{who} asks this workspace to do something"
+                x["request"] = {"who": who, "title": title, "said": said, "notes": _request_notes(who)}
 
     tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
     return q["id"]

@@ -873,6 +873,16 @@ def summary(decision: dict, card: dict | None = None) -> str:
     return line + ("." if act in ("use_with_changes", "send_back") and tail else "")
 
 
+def _request_words(q: dict) -> str | None:
+    """ORCH-6261: their words (or the answer to them) under a request card's title; None: the question."""
+    if not str(q.get("kind", "")).startswith("relay:"):
+        return None
+    from orch import relayask
+
+    words = relayask.card_words(q)
+    return words[1] if words else None
+
+
 def _card_of(q: dict) -> dict:
     """The card of a question; a plain question gets a plain options card."""
     if isinstance(q.get("card"), dict):
@@ -880,6 +890,15 @@ def _card_of(q: dict) -> dict:
     if isinstance(q.get("ideas"), list):  # ORCH-2186: a page that cannot sort them shows the ideas as a list
         steps = list(q["ideas"])
         return {"kind": "draft", "title": q.get("text", ""), "preview": {"type": "doc", "steps": steps}}
+    if str(q.get("kind", "")).startswith("relay:"):
+        from orch import relayask
+
+        if words := relayask.card_words(q):  # ORCH-6261: tiles that each say what they do
+            notes = q["request"].get("notes") or {}
+            options = [
+                {"id": o, "title": o, **({"text": notes[o]} if o in notes else {})} for o in q["options"]
+            ]
+            return {"kind": "choice", "title": words[0], "preview": {"type": "options", "options": options}}
     return {
         "kind": "choice" if q.get("options") else "draft",
         "title": q.get("text", ""),
@@ -2525,7 +2544,7 @@ def stack(root: Path, only: str | None = None) -> list[dict]:
                         "recommended": None if again else q.get("recommended"),
                         # ORCH-3400: the helper's reason for its suggested answer, shown under that option
                         **({"because": q["because"]} if not again and _because(q) else {}),
-                        "text": q.get("text") or "",
+                        "text": (_request_words(q) or q.get("text")) or "",
                         "one_tap": False if again else one_tap(t, q),
                         "card_kind": cardkinds.look(
                             card,

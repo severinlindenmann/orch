@@ -7,7 +7,7 @@ from __future__ import annotations
 import pytest
 from test_relay_client import PEER, connect, msg
 
-from orch import relay, relay_view, relayask, runs, tickets
+from orch import chat_groups, history, relay, relay_view, relayask, runs, tickets
 from orch.errors import Refused
 
 MID = "m_card000000000001"
@@ -203,3 +203,27 @@ def test_an_unknown_state_or_a_strangers_one_changes_nothing(proj, run, rel):
     rel.inbox.append(msg("m_back000000000092", "text", other, frm="ws_other00001", reply_to=sent["id"]))
     run("relay", "inbox")
     assert relay.receipts(proj)["request"] == {}
+
+
+def test_a_synced_answer_nobody_gave_here_releases_nothing(proj, run, rel, monkeypatch):
+    t, q = _ask_us(proj, run, rel)
+    _pick(proj, t, q, "Answer only")
+    card, _ = _draft(proj, t)
+    tickets.answer(proj, t["id"], card["id"], "Send", "human:me", "dashboard")
+
+    def unproven(root, ticket):  # what history.shown_ticket does to an answer from another computer
+        return {**ticket, "questions": [{**x, "answered_by": "sync:x"} for x in ticket["questions"]]}
+
+    monkeypatch.setattr(history, "shown_ticket", unproven)
+    relay.apply_request_answers(proj)
+    assert not _sent(rel, "answered")
+    assert relayask.guarded(proj, tickets.load(proj, t["id"]))
+
+
+def test_a_group_is_no_way_round(proj, run, rel, monkeypatch):
+    t, _ = _ask_us(proj, run, rel)
+    monkeypatch.setenv("CLAUDECODE", "1")
+    with pytest.raises(Refused, match="did not say Do it"):
+        chat_groups.say(proj, t["id"], "Here is the answer")
+    with pytest.raises(Refused, match="did not say Do it"):
+        chat_groups.share_file(proj, t["id"], proj / "x.txt")

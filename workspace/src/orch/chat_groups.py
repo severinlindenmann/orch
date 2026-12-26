@@ -1467,6 +1467,14 @@ def _send(
         return None
 
 
+def _refuse_helper(root: Path, tid: str | None) -> None:
+    """ORCH-6261: a group is one more way out: nothing about a request that waits for the person goes into
+    it from a helper (relayask.refuse_helper_send)."""
+    from orch import relayask
+
+    relayask.refuse_helper_send(root, tid, None)
+
+
 # ---- host: groups ----------------------------------------------------------------------------------------
 
 
@@ -2391,6 +2399,7 @@ def say(
     """Host text into the group: the helper (`via` helper), or the person at this dashboard (`via`
     dashboard). `mentions`: names or ids picked from the @ list; only those helpers are asked, the others stay
     quiet (no one named: every helper stays quiet)."""
+    _refuse_helper(root, tid)
     if not text.strip():
         raise Refused("A group message needs text.")
     if (
@@ -2442,6 +2451,7 @@ def ask(root: Path, tid: str, ws: str, qid: str, by: str = "agent:relay") -> dic
     """ "Question to <member>": an information question of the host ticket as an existing `question`
     message with
     body.question_kind info. Permission, approve/publish and sign/verdict questions are never sent (G10)."""
+    _refuse_helper(root, tid)
     from orch import relay
 
     t = tickets.load(root, tid)
@@ -2580,6 +2590,7 @@ def share_file(
     """Share one file with the group (members as `file` messages + a blob each, phones as a text with the
     file in
     the ticket_view attachments and body.shared_files). Images only after a person's click."""
+    _refuse_helper(root, tid)
     from orch import relay
 
     path = Path(path)
@@ -4050,6 +4061,7 @@ def say_member(
         j = st["joined"].get(_jkey(host, gid))
         if j is None or j["left"] or j["closed"]:
             raise Refused("That group is closed or not known here.")
+        _refuse_helper(root, j.get("ticket"))
         named = resolve_mentions(mentions, [x for x in j["members"] if isinstance(x, dict)], writer=me)
         body = {"text": phone_view.redact(text)[:TEXT_MAX], "group": _wire_joined(j), "by": me, "via": via}
         if named:

@@ -10,7 +10,7 @@ import os
 import re
 from pathlib import Path
 
-from orch import msgsummary, people, relay, runs, tickets
+from orch import history, msgsummary, people, relay, runs, tickets
 from orch.errors import LockBusy, Refused
 
 DO, ANSWER, DECLINE = relay.REQUEST_YES, relay.REQUEST_ANSWER, relay.REQUEST_NO
@@ -55,7 +55,9 @@ def words_with(q: dict) -> str:
 
 
 def guarded(root: Path, t: dict) -> bool:
-    """A request the person did not say Do it to: nothing about it leaves by a helper."""
+    """A request the person did not say Do it to: nothing about it leaves by a helper. With sync, an answer
+    that was not given on this computer counts as none."""
+    t = history.shown_ticket(root, t)
     q = request_question(t)
     return q is not None and choice(root, t["id"], q) != "go"
 
@@ -105,7 +107,7 @@ def _target(root: Path, t: dict) -> tuple[str, str]:
 
 def draft(root: Path, ref: str, text: str, by: str) -> dict:
     """`orch relay draft`: the helper's answer goes on one card; the person presses Send or Change."""
-    t = tickets.load(root, ref)
+    t = history.shown_ticket(root, tickets.load(root, ref))
     q = request_question(t)
     if q is None or choice(root, t["id"], q) != "answer":
         raise Refused(
@@ -125,7 +127,32 @@ def draft(root: Path, ref: str, text: str, by: str) -> dict:
     who = relay._shown_name(root, frm, "the other workspace")
     ask_text = f"The answer for {who}. {who} sees it only after you press {SEND}:\n\n{body}"
     _, asked = tickets.ask(root, t["id"], ask_text, [SEND, DECLINE], None, by, kind=KIND)
+    notes = {
+        SEND: f"{who} gets exactly this answer.",
+        DECLINE: f'{who} is told "{NOT_TAKEN_ON}" instead. The answer is not sent.',
+    }
+
+    def op(tk):
+        for x in tk.get("questions") or []:
+            if x.get("id") == asked["id"]:
+                title = f"The answer for {who}. {who} sees it only after you press {SEND}."
+                x["request"] = {"who": who, "title": title, "notes": notes}
+
+    tickets.apply_op(root, t["id"], op, by=tickets.SYSTEM)
     return asked
+
+
+def card_words(q: dict) -> tuple[str, str] | None:
+    """(title, the words under it) of a request card or an answer card for a screen, else None (an old card,
+    another kind: shown as any question)."""
+    info = q.get("request")
+    if q.get("kind") not in ("relay:request", KIND) or not isinstance(info, dict):
+        return None
+    title = str(info.get("title") or "A request from another workspace")
+    if q["kind"] == KIND:
+        return title, draft_words(q)
+    said = str(info.get("said") or "")
+    return title, f'"{said}"' if said else ""
 
 
 def draft_words(q: dict) -> str:
@@ -144,6 +171,7 @@ def apply_sends(root: Path) -> list[str]:
     for t in tickets.list_all(root, ext="relay"):
         if t.get("status") in tickets.CLOSED:
             continue
+        t = history.shown_ticket(root, t)  # a synced answer nobody gave here is no click
         done = ((t.get("ext") or {}).get("relay") or {}).get("answers_done") or []
         for q in t.get("questions") or []:
             if q.get("kind") != KIND or q["id"] in done or q.get("taken_back") or q.get("answer") is None:
@@ -257,7 +285,7 @@ def send_reason(root: Path, ref: str, reason: str) -> str:
     """`orch relay reason`, the person's own line after Decline ("Add a reason" on the card)."""
     if tickets.current_actor().startswith("agent:"):
         raise Refused("Only your person adds a reason to a Decline.")
-    t = tickets.load(root, ref)
+    t = history.shown_ticket(root, tickets.load(root, ref))
     q = request_question(t)
     declined = choice(root, t["id"], q) == "decline" or any(
         x.get("kind") == KIND and x.get("answer") == DECLINE for x in t.get("questions") or []
