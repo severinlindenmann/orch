@@ -126,7 +126,7 @@ jobs:
             # the story run's own files and the dashboard's pages (ORCH-5736): with w2w, what MSG-STORY clicks through
             story: ['workspace-addons/dashboard/src/**', 'workspace/src/orch_ui/static/**', 'e2e/scenarios_story.py', 'e2e/story_walk.cjs', 'e2e/fixtures/story-agent/**', '.github/workflows/e2e-story.yml']
             addons: ['workspace-addons/**', 'workspace/**', 'contracts/**', 'e2e/focus_insights*', 'e2e/scenarios_services.py', 'e2e/dash_services_tab.cjs', '.github/workflows/addons.yml']
-            publish: ['publish/**', 'contracts/**', 'workspace/src/orch_ui/static/tokens.css', 'workspace/src/orch/templates/**', '.github/workflows/publish.yml']
+            publish: ['publish/**', 'contracts/**', 'workspace/src/orch_ui/static/tokens.css', 'workspace/src/orch/templates/**', 'workspace-addons/dashboard/mockup/publish/portal-demo.js', 'workspace/src/orch_ui/static/date.js', '.github/workflows/publish.yml']
             # each server: also the files its program holds from other folders (brand/tests/test_ci_server_files.py)
             relay: ['relay/**', 'contracts/**', 'workspace/src/orch_ui/static/tokens.css', 'workspace/src/orch_ui/static/components.css', 'workspace/src/orch_ui/static/widgets.css', 'workspace/src/orch_ui/static/motion.css', 'workspace/src/orch_ui/static/icons.js', '.github/workflows/relay.yml']
             transcription: ['transcription/**', 'contracts/transcription*', 'contracts/vectors/transcription*', 'contracts/vectors/publish-blob*', '.github/workflows/transcription.yml']
