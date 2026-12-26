@@ -725,7 +725,7 @@ test('Pull requests add-on page: the Merge queue card shows the two settings and
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings.js'), 'utf8'), c);
   const text = n => typeof n === 'string' ? n : n.textContent != null ? String(n.textContent) : (n.children || []).map(text).join(' ');
   const addon = {name:'pull-requests', label:'Pull requests', description:'Pull requests on GitHub', active:true, removable:true};
-  c.state.settings = {pull_requests:true, addons:[addon], merge_queue:{max_group:8, group_check:'github', bases:['develop']}};
+  c.state.settings = {pull_requests:true, addons:[addon], merge_queue_choices:{max_group:8, group_check:'github', bases:['develop']}};
   const page = c.addonDetailPage(addon);
   const card = nodes(page, n => n.attrs?.['data-key'] === 'settings-card-merge-queue')[0];
   assert.ok(card, 'the card is on the add-on page');

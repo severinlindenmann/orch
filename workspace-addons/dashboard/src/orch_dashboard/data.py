@@ -2533,7 +2533,7 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
         "reviewer_on": reviewer_on(root),  # Settings: "Accept small finished work for me" (workflow.reviewer)
         # ORCH-971: the two pull-request switches above show only where the workspace has pull requests
         "pull_requests": _has_pull_requests(root, rows),
-        "merge_queue": _merge_queue(
+        "merge_queue_choices": _merge_queue(
             root, rows
         ),  # ORCH-5019: the Merge queue card on its add-on's Settings page
         "copies": copies_mode(root),

@@ -96,7 +96,8 @@ def _on(root: Path, name: str) -> list[str]:
 
 def wanted(root: Path, name: str) -> bool:
     """A switch of this pass is on, and a person turned on on this computer every one that is (ORCH-5821): one
-    that came with the files, such as Away, never works along with the others. The Manager has its own switch."""
+    that came with the files, such as Away, never works along with the others.
+    The Manager has its own switch."""
     if name == "manager":
         return config.manager_on(root)
     on = _on(root, name)

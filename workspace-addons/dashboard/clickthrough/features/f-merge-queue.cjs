@@ -13,13 +13,13 @@ module.exports = {
     await open('#home');
     try {
       addonOn('pull-requests');
-      await until(s => s.settings?.merge_queue, 'the merge queue settings');
+      await until(s => s.settings?.merge_queue_choices, 'the merge queue settings');
       await open('#settings/addons/pull-requests');
       await local.waitFor({ timeout: 30000 });
       await act('addon.act', () => size.selectOption('8'));
       await act('addon.act', () => local.click());
       must(/max_group = 8/.test(config()) && /group_check = "local"/.test(config()), 'the clicks were not saved: ' + config());
-      await until(s => s.settings?.merge_queue?.group_check === 'local', 'the saved check in the state');
+      await until(s => s.settings?.merge_queue_choices?.group_check === 'local', 'the saved check in the state');
       await reload();
       await local.waitFor({ timeout: 30000 });
       must((await size.inputValue()) === '8', 'the size is not 8 after a reload');

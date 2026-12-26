@@ -244,7 +244,7 @@ def _helper_here(root: Path, tid: str) -> bool:
 
     try:
         rec = runs.read(root, tid)
-        return bool(rec and runs.state(rec) == "alive")
+        return bool(rec and runs.snapshot(root, rec=rec).alive)
     except Exception:  # noqa: BLE001 - an unreadable record is no helper
         return False
 

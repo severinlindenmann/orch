@@ -519,13 +519,13 @@ async function mergeQueueSet(verb, target) {
   if (result?.ok) window.orch.toast('Saved.', 'ok');
 }
 async function mergeQueueSize(select) {
-  const n = Number(select.value), now = state.settings?.merge_queue?.max_group;
+  const n = Number(select.value), now = state.settings?.merge_queue_choices?.max_group;
   if (!Number.isInteger(n) || n < 1 || n > 20 || n === now) { render(); return; }  // snaps back to the saved value
   await mergeQueueSet('group-size', String(n));
 }
 async function mergeQueueCheck(control) {
   const value = control.dataset.value;
-  if (!QUEUE_CHECKS.some(c => c[0] === value) || value === state.settings?.merge_queue?.group_check) return;
+  if (!QUEUE_CHECKS.some(c => c[0] === value) || value === state.settings?.merge_queue_choices?.group_check) return;
   await mergeQueueSet('group-check', value);
 }
 // Prepare tickets when I save (ORCH-741, draft ORCH-730 section 4): on by default; off = Save without starting
@@ -1274,7 +1274,7 @@ function addonOwnOptions(addon) {
   if (!addon.active || snapshot) return [];
   const out = [];
   if (addon.name === SYNC) out.push(syncInfoLine(syncUi.card, false), syncCard(state.settings));
-  if (addon.name === 'pull-requests') out.push(mergeQueueSection(state.settings?.merge_queue));
+  if (addon.name === 'pull-requests') out.push(mergeQueueSection(state.settings?.merge_queue_choices));
   if (addons().find(a => a.name === addon.name)?.dashboard?.panel === 'links' && sharingOn()) out.push(window.OrchLook?.settingsSection('Shared pages'));
   return out.filter(Boolean);
 }
