@@ -161,7 +161,7 @@ Increasing `max_group` does not help a PR that must run alone.
 | page smoke (Focus and Insights pages, Focus click-through with axe-core: a serious or critical finding fails, #2420) | (ORCH-1118 q6) | required, always | runs, also when proven (ORCH-1457) | | required |
 | dashboard click-throughs | in light (changed add-ons only) | required, always | runs unless proven | | required |
 | clock (suites at 22:30 and 23:59:40 UTC, 4 parts each: ORCH-1118; quarantined 27 Nov to 4 Dec: ORCH-2363, ORCH-2427) | | required, always | runs unless proven | runs | required |
-| quarantined click-throughs (`QUARANTINED` in `clickthrough/run.cjs`, empty since ORCH-2427), `quarantine` workflow (ORCH-2363) | | | | shown (02:23 UTC) | shown (push to `release/*`) |
+| quarantined click-throughs (`QUARANTINED` in `clickthrough/run.cjs`; what is on it now: [Quarantine](#quarantine-orch-2363)), `quarantine` workflow (ORCH-2363) | | | | shown (02:23 UTC) | shown (push to `release/*`) |
 | contracts | required | required, always |
 | publish, relay (with the relay browser page click-through, #2495), transcription | (ORCH-1118 q6) | required | runs unless proven | | required |
 | mobile | required (smoke set) | not run (owner, 20 Nov: ORCH-1118) | runs, full suite, also when proven | runs, with phone UI tests | required |
@@ -256,16 +256,23 @@ were green in every quarantine run from 29 Nov to 3 Dec (14 runs). The clock sui
 2 Dec 23:12 to 3 Dec 15:39 UTC; their last red ones had two causes, both fixed: the orch Companion test that reads the
 real clock in a clean environment (skipped under libfaketime, as `test_meetings_live.py`) and the workspace part
 running into its 8-minute step limit (it takes 4.5-7.2 minutes, once 8.2; now 11, the job 15). `ci.yml` calls
-`clock.yml` again, `QUARANTINED` is empty and the `quarantine` workflow runs only what a new flake puts on it (with
-nothing on it, it ends green at once).
+`clock.yml` again, `QUARANTINED` held nothing that day and the `quarantine` workflow runs only what a new flake puts
+on it (with nothing on it, it ends green at once).
+
+**On it now:** `a-review-walk-28nov` (ORCH-3194).
+A scroll check in it fails now and then on the self-hosted Mac (also ORCH-3251), so it is out of every queue group and
+default run and runs nightly in the `quarantine` workflow. This line names every `QUARANTINED` entry with its ticket
+("nothing." when the list has none); `brand/tests/test_ci_quarantine.py` fails when the two differ, or when this
+page or the comment in `quarantine.yml` calls a list with an entry empty (ORCH-5618).
 
 `p-looks-good-cases` and `s-role-page` were quarantined with the 27 Nov train and are back in the default run
 (ORCH-2372): they timed out late in a run because every Home read left a chain of `orch needs` processes behind
 that never ended (the built-in relay add-on's needs asked `orch needs` again); that is fixed in `orch/needs.py`.
 
 **Back out of quarantine:** fix the check, see it green in the `quarantine` workflow, then in one pull request
-remove its `QUARANTINED` entry (or call `clock.yml` from `ci.yml` again), update this section and the table, and
-`brand/tests/test_ci_quarantine.py`.
+remove its `QUARANTINED` entry (or call `clock.yml` from `ci.yml` again), update this section (the "On it now"
+line), the table and `brand/tests/test_ci_quarantine.py`. A new flake goes the other way in one pull request too: the
+`QUARANTINED` entry with its ticket and the "On it now" line.
 
 ## Windows on our own Windows VM (ORCH-1127)
 
