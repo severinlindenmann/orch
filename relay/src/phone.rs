@@ -282,6 +282,8 @@ async fn workspaces(State(app): State<AppState>, h: HeaderMap) -> Res<Packed> {
             card["outdated"] = store::phone_outdated(&c, w).into();
             // ORCH-3542: the Start tab: its dashboard address and what it pinned in Publish
             crate::pins::add_to_phone_card(&c, &app.key, &mut card);
+            // ORCH-4228: its open Spaces (name, goal, counts, chat)
+            crate::phonespaces::add_to_phone_card(&c, &app.key, &mut card);
             card["hidden"] = hidden.contains(w).into();
             items.push(card);
         }
@@ -654,6 +656,8 @@ async fn updates(
 
 /// `GET /v1/phone/blobs/<id>`: a proof file named in a `body.ticket_view` of a text that a workspace on this phone's
 /// list sent to it or to `phones` (same filter as `/v1/phone/messages`), uploaded by that workspace. Else 404.
+/// A file of a ticket's page (`person`) stays readable when a newer page without it hides that one (ORCH-5924): the
+/// app keeps the file on the ticket.
 async fn blob(
     State(app): State<AppState>,
     h: HeaderMap,
@@ -676,7 +680,8 @@ async fn blob(
                  AND ((m.to_addr='phones' AND m.stored_at>=?3) OR m.to_addr IN (SELECT value FROM json_each(?4))))
              OR EXISTS(SELECT 1 FROM view_blobs v JOIN messages m ON m.id=v.msg_id JOIN blobs b ON b.id=v.blob_id
                WHERE v.blob_id=?1 AND m.type LIKE 'm2:%' AND b.uploader=m.from_addr AND m.stored_at>=?3
-                 AND m.seq IN (SELECT f.seq FROM fan_rows f JOIN json_each(?2) j ON f.ws=j.value WHERE f.dev=1))",
+                 AND m.seq IN (SELECT f.seq FROM fan_rows f JOIN json_each(?2) j ON f.ws=j.value
+                   WHERE f.dev=1 OR EXISTS(SELECT 1 FROM ticket_snaps t WHERE t.seq=f.seq AND t.to_addr='person')))",
             params![id, serde_json::to_string(&ws).unwrap_or("[]".into()), reads.since, reads.ids_json()],
             |r| r.get(0),
         )?;
@@ -1196,6 +1201,7 @@ async fn send(
             "feedback",
             "move",
             "load",
+            "load_file",
             "join",
             "drop",
             "inbox",

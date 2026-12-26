@@ -587,6 +587,22 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   types in Chat to another workspace for no ticket is a chat line there (no ticket, no card, no helper; Move makes
   a ticket), or the answer to the one ticket that waits for it; an answer never makes a ticket. A helper's text, a
   file and a handed-over task stay requests with their card. No switch (`docs/relay.md`).
+- 2026-12-25 (ORCH-5924, owner, picks of ORCH-5778): **every picture of a ticket opens on the phone when its name is
+  tapped.** The phone asks for that one file (`load_file` beside `load`), the computer sends it then and not before; no
+  extra message, no notification. A file the check finds a password in stays on the computer and says so.
+- 2026-12-25 (ORCH-5925, owner, same picks): **PDF, video, sound, Office and zip files of a ticket reach the person's own
+  signed-in phones,** although their inside cannot be checked for passwords (the readable part is, and the file must be
+  what its name says). Never on a page for a group, another workspace or a subscriber. Over 4 MB only on a tap.
+- 2026-12-25 (ORCH-5926, owner, same picks): **web links open over the chat inside the app;** Done returns to the same
+  line, Safari stays one tap away.
+- 2026-12-25 (ORCH-5922, owner pick A on card 2 of ORCH-5778): **the phone's first place is Needs you.** The bottom
+  bar is Needs you, Workspaces, Inbox. It lists every workspace's questions, then results to check, and questions are
+  answered on the card. It replaces the Start tab (ORCH-3542 D1: pins and dashboard are a row on the workspace's
+  screen; the phone no longer hides workspaces) and the filters of a long Workspaces list (ORCH-3434 B).
+- 2026-12-25 (ORCH-4228, owner pick A of three drafts): **Spaces on the phone sit inside their workspace.** The open
+  Spaces are the first group on a workspace's screen; one opens with Chat (its lead helper's one chat) and Needs you
+  (the open questions of its tickets) side by side. Only name, icon, goal, end date, counts and chat lines reach the
+  phone, never to-dos, notes or files, and only while the relay is turned on (`docs/spaces.md`, `relay-api.md`).
 - 2026-12-25 (ORCH-5921, owner): **the phone rings only for what needs the person, and for tickets they wrote in or
   started on the phone.** Those stay unread until seen; news end when the ticket is done and seen, 7 days after the last
   own line, or with one tap. Opening a ticket turns nothing on. Another finished ticket waits silently in the list.

@@ -298,7 +298,10 @@ AGENT_RE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 
 def _is_chat_ticket(root: Path, tid: str) -> bool:
     st = call(root, "chat", "id", by=False)
-    return isinstance(st, dict) and st.get("ticket") == tid
+    if not isinstance(st, dict):
+        return False
+    leads = st.get("leads")  # the chat of a Space where a text from a phone waits (ORCH-4228)
+    return st.get("ticket") == tid or (isinstance(leads, list) and tid in leads)
 
 
 def not_allowed_text(t: dict) -> str:

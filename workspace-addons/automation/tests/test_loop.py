@@ -730,6 +730,17 @@ def test_a_text_in_chat_starts_the_helper_once(ws):
     assert Scheduler(ws).tick(T(8, 4)) == []
 
 
+def test_a_phone_text_in_a_space_chat_starts_its_lead_once(ws):
+    """ORCH-4228: the lead's hidden ticket is in no list; core names it while a text from a phone waits. Also
+    when the workspace has no Chat yet, and when sync was ever on."""
+    (ws / ".orch" / "run" / "sync").mkdir(parents=True)
+    (ws / "space-leads").write_text(json.dumps(["t_lead0001"]))
+    (ws / "pending-t_lead0001").write_text(json.dumps(["p_phone00001"]))
+    (ws / "ended-t_lead0001").write_text("")
+    assert Scheduler(ws).tick(T(8)) == ["t_lead0001"]
+    assert Scheduler(ws).tick(T(8, 1)) == []
+
+
 def test_a_paused_chat_starts_no_helper(ws):
     (ws / "chat-ticket").write_text("t_chat0002")
     (ws / "chat-paused").write_text("")

@@ -66,6 +66,12 @@ Write to a workspace from the phone app. If your text names a ticket, that ticke
 carries on in the same conversation (with automation on, it starts by itself; see [agents.md](agents.md)). If it names
 none, a new ticket is made from your text. Voice notes become text first.
 
+## Spaces on your phone
+
+The phone app lists the open [Spaces](spaces.md) of each workspace with their name, goal and how much is open and done.
+Open one to read the chat with its lead helper, write to it, and answer what waits for you. To-dos, notes and files of
+a Space stay on your computer. Nothing is sent while the relay is off.
+
 ## Updates on your phone
 
 While an agent works, it can send short updates for a ticket: `orch relay send ph_... "Report is ready" --update result --ticket <id>`.

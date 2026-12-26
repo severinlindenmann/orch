@@ -1175,7 +1175,17 @@ def chat_id(root: Path) -> dict:
             paused = ((tickets.load(root, gid).get("ext") or {}).get("automation") or {}).get(
                 "paused"
             ) is True
-    return {"ticket": gid, "paused": paused}
+    from orch import phone_spaces
+
+    # ORCH-4228: the chats of open Spaces where a text from a phone waits for the lead: its automation start
+    leads = [
+        t["id"]
+        for t in tickets._hidden_tickets(root)
+        if phone_spaces.lead_space(root, t)
+        and ((t.get("ext") or {}).get("automation") or {}).get("paused") is not True
+        and any(i.get("phone") for i in runs.human_waiting(root, t["id"]))
+    ]
+    return {"ticket": gid, "paused": paused, "leads": leads}
 
 
 def _helper_busy(root: Path, gid: str) -> bool:

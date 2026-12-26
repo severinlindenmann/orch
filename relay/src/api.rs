@@ -66,6 +66,7 @@ pub fn router(app: AppState) -> Router {
             axum::routing::put(crate::signkeys::put),
         )
         .route("/v1/me/pins", axum::routing::put(crate::pins::put))
+        .route("/v1/me/spaces", axum::routing::put(crate::phonespaces::put))
         .route("/v1/me/web-app", axum::routing::put(put_web_app_veto))
         .route("/v1/me/signing-key/change", post(crate::signgate::change))
         .route(

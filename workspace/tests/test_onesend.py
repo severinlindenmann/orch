@@ -1087,3 +1087,10 @@ def test_a_pasted_key_leaves_the_saved_phone_answer(proj, run, conn, new_ticket,
     assert PASTED_KEY not in _orch_files(proj) and PASTED_KEY not in str(out)
     saved = (proj / ".orch" / "inbox" / f"{signed['id']}.json").read_text(encoding="utf-8")
     assert "[key api-key]" in saved and '"signed"' not in saved
+
+
+def test_the_space_of_the_ticket_goes_with_the_request(proj):
+    space = {"id": "s_trip27", "name": "World Trip 2027"}
+    m = onesend.to_person(proj, _question_v1(space=space))
+    assert m["body"]["space"] == space
+    assert "space" not in onesend.to_person(proj, _question_v1())["body"]
