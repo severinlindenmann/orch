@@ -72,8 +72,9 @@ def granted(root: Path, task: str, action: str) -> bool:
 
 
 def revoke(root: Path, task: str, action: str) -> None:
-    """Stricter, so anyone's no or Undo may do it."""
-    if granted(root, task, action):
+    """Stricter, so anyone's no or Undo may do it. Decided by what a person set, not by the two together: a
+    line someone changed in the file must not leave that record behind, to hold again later."""
+    if config.person_set(root, "manager", _key(task, action)) not in (None, False):
         config.set_by_person(root, "manager", _key(task, action), False)
 
 

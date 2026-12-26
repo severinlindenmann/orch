@@ -180,3 +180,14 @@ def test_the_cli_reads_adds_lists_proposes_and_removes(proj, run, monkeypatch):
     assert "Task added by" in run("manager", "record")[1]
     assert run("manager", "remove", ids[0], "--by", ME)[0] == 0
     assert run("manager", "add", "--what=x y", "--by", "agent:claude")[0] == 2
+
+
+def test_a_no_takes_the_permission_back_also_when_the_file_line_was_changed(on):
+    managerrights.set_level(on, "low", "ask", ME)
+    for _ in range(managerearn.NEEDED):
+        _yes(on, "low")
+    managerearn.allow(on, "low", "ready", True, ME)
+    config.set_key(on, "manager", "alone_low_ready", False)  # by hand
+    managerearn.reset(on, "low", "ready")
+    config.set_key(on, "manager", "alone_low_ready", True)  # and back
+    assert not managerearn.granted(on, "low", "ready")
