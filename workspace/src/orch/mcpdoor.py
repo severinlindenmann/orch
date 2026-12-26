@@ -36,6 +36,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from orch.errors import Refused
+from orch.httpbody import ReadsWholeBody
 
 KEY_ENV = "ORCH_MCP_KEY"
 MAX_BODY = 64 * 1024 * 1024
@@ -447,7 +448,7 @@ def close_all() -> None:
 # ------------------------------------------------------------------------------------------ the HTTP side
 
 
-class _Handler(BaseHTTPRequestHandler):
+class _Handler(ReadsWholeBody, BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version, sys_version = "orch", ""
     server: _Server
@@ -526,7 +527,7 @@ class _Handler(BaseHTTPRequestHandler):
         if self.headers.get("Origin") is not None or not hmac.compare_digest(
             got.encode("latin-1", "replace"), f"Bearer {door.key}".encode()
         ):
-            self.close_connection = True  # its body is not read
+            self.close_connection = True  # its body is only dropped, after the answer (ReadsWholeBody)
             self.plain(403)
             return None
         up = door.upstreams.get(self.path.lstrip("/"))
