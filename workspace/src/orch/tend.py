@@ -834,7 +834,7 @@ def line_stands(root: Path) -> bool:
             return False
         if runs_live._held(root) is not None:
             return True
-        if procs.helpers_busy(root) is None and any(
+        if runs_live.busy_words(own=True) is None and any(
             r.get("mode") == "live" and runs_live._status(root, r["ticket"]) in FINISHED
             for r in runs_live.records(root)
         ):

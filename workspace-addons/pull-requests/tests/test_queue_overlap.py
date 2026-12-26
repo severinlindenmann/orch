@@ -194,6 +194,22 @@ def test_an_error_while_splitting_the_group_on_top_leaves_nobody_running(ws, wor
     nothing_left_behind(ws, world)
 
 
+def test_red_on_top_of_a_part_the_last_runner_left_is_split_too(ws, world):
+    """ORCH-4833 with ORCH-4929: the next runner goes on with the left part, and a group red on top of that one is
+    judged as well, also with nobody else in line: before, its members stayed "running" when the runner ended."""
+    add(ws, 1, 2, 3, 4)
+    first = make(ws, world, waiter=overlapping(world, {}))
+    first.sign_in()
+    left = first.next_batch()  # stopped here, while it checked this part of a red group
+    assert [e["number"] for e in left] == [1, 2]
+    store.set_red_memory(ws, "split", left[0]["repo"], left[0]["base"], {"parts": [left]})
+    world.bad = {3}
+    make(ws, world, waiter=overlapping(world, {})).run()
+    assert members(world) == [[1, 2], [3, 4], [3], [4]]
+    assert states(ws) == {1: "merged", 2: "merged", 3: "out", 4: "merged"}
+    nothing_left_behind(ws, world)
+
+
 def test_overlap_off_checks_one_group_at_a_time(ws, world):
     _config(ws, "[pull_requests]\noverlap = false\n")
     seen: dict = {}

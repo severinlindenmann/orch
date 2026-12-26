@@ -289,7 +289,7 @@ def test_a_line_that_cannot_move_is_known_without_a_pass(proj, new_ticket, monke
         runs_live._queue_for_slot(proj, tid, runs_live.AUTOMATION_BY, "it is due")
     held = {a: "3 helpers are working at once", b: "3 helpers are working at once"}
     monkeypatch.setattr(runs_live, "_held", lambda root, by="agent:tend": None)
-    monkeypatch.setattr(tend.procs, "helpers_busy", lambda root: None)
+    monkeypatch.setattr(runs_live, "busy_words", lambda own, load=None: None)
     monkeypatch.setattr(runs_live, "auto_hold", lambda root, tid, by: held[tid])
     assert tend.line_stands(proj) is True
     held[b] = None

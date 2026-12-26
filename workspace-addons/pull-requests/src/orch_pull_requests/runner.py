@@ -395,6 +395,7 @@ class Runner:
                 self.retry(left, f"the merge queue hit an error ({e.__class__.__name__}: {str(e)[:120]})")
             finally:
                 self.tidy()
+            self.red_on_top()  # the next group may have run on top of one of these parts
         while True:
             if rounds or idle:  # the login is checked again before every round
                 now = self.gh.login()

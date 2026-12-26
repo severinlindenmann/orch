@@ -28,7 +28,7 @@ def _all(ws, capsys, alive=True):
     capsys.readouterr()
     assert cli.main(["queue", "list"]) == 0
     text = capsys.readouterr().out.splitlines()
-    page = view._queue_state(ws, view._queue_rows(ws), alive, now)
+    page = view._queue_state(ws, view._queue_rows(store.read(ws)), alive, now)
     return {
         n: (pic[url(n)], next(x for x in text if url(n) + " " in x), page[url(n)]["note"]) for n in (1, 2, 3)
     }
