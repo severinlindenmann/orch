@@ -1254,7 +1254,12 @@ def _run_view(root: Path, ticket: dict, h) -> dict | None:
     from orch import chatstate
 
     rec = runs.read(root, ticket["id"])
-    if not rec or runs.snapshot(root, rec=rec).state == "dead" or tickets.is_hidden(ticket) or not chatstate.takes_stop(root):
+    if (
+        not rec
+        or runs.snapshot(root, rec=rec).state == "dead"
+        or tickets.is_hidden(ticket)
+        or not chatstate.takes_stop(root)
+    ):
         return None
     rid, since = str(rec.get("run") or ""), str(rec.get("started_at") or "")
     if not re.fullmatch(r"r_[a-z0-9]{6,16}", rid) or not _TIME.fullmatch(since):

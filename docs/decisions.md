@@ -567,6 +567,11 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   in one place, so a new helper tool needs only "point at an address" and no per-tool block or key options.
   Known limit: a helper runs as the same user, so it could swap the files of a local server program and get that one
   program's key.
+- 2026-12-22 (ORCH-4929, owner yes on q1): **one state to decide from.** Whether a helper may start is decided in
+  `runs_live.may_start` alone, with one rule for a busy computer (1-minute load per core: orch's own starts wait above
+  1.25, everybody's above 2.5 as before). The 5-minute rule of ORCH-2502 is gone, and `workspace.background_load` is only
+  about background tasks. A one-step start waits for the same reasons as a live one. Why a pull request waits in the
+  merge queue is said by one function, tries are counted in `queue.json` alone, and red groups survive a restart.
 - 2026-12-22 (ORCH-4807, owner: what the Manager does by hand becomes a fix in orch): **a start that an add-on holds
   waits in line.** When Monitor or Usage says wait, `orch run start` keeps the start with its priority, tool and words
   in the one line for a free helper place, as a full house does, also for a ticket in Backlog. Before, the start was

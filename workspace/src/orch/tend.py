@@ -734,7 +734,7 @@ def make_room(root: Path, now: float) -> list[dict]:
     """ORCH-4787: others wait in line for a free place: end each finished ticket's session that is quiet at
     its prompt for ROOM_SECONDS, by the rules of plan() (never one with a running command, input on its way
     or a person typing to it). Nothing while no start could go anyway (load, disk, the usage limit)."""
-    if runs_live._held(root) is not None or procs.helpers_busy(root) is not None:
+    if runs_live._held(root) is not None or runs_live.busy_words(own=True) is not None:
         return []
     out = []
     for rec in runs_live.records(root):

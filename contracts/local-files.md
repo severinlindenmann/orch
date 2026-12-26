@@ -165,8 +165,8 @@ prompt = "stdin"            # optional: the task goes on stdin instead of the co
   `orch config set workspace.background_load 1.5`.
 - **Helpers orch starts by itself** (ORCH-2502): a start no person made (a repeat, a wait that is over, a role of
   orch's own, a problem report, the dispatcher: every `orch run start` whose `--by` is not a person) passes one check
-  in core. At most `auto_max` such helpers work at once (default 3); none starts while the computer's 5-minute load per
-  processor core is over `background_load` (over at once when the 1-minute load is back under it, ORCH-4787); and one starts at a time, 30 seconds apart, so the work that became due
+  in core. At most `auto_max` such helpers work at once (default 3); none starts while the computer's 1-minute load per
+  processor core is over 1.25; and one starts at a time, 30 seconds apart, so the work that became due
   during a pause or a night starts one after the other. A start that is held, also by an add-on that is asked before a
   start (addon-manifest.md, Before a helper starts), keeps one place in the line
   (`.orch/run/pending/<ticket>.jsonl`, `via: "slots"`) and starts by itself when a place is free; `orch run status`
