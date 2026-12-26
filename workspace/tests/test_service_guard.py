@@ -392,13 +392,23 @@ def test_run_of_another_workspace_may_still_read(two, monkeypatch, capsys):
 
 def test_run_of_another_workspace_may_still_drop_into_the_inbox(two, monkeypatch, capsys):
     """ORCH-6294: open on purpose, as making a ticket is: it waits there for the person and starts nothing."""
-    from orch import inbox_drop
+    from orch import config, inbox_drop, inbox_place
 
+    config.set_dispatcher(two.b, True, "human:t")  # on, so only the way it was put holds a start back
+    why, put = [], inbox_place.may_start
+
+    def may_start(*args, **kw):
+        why.append(put(*args, **kw))
+        return why[-1]
+
+    monkeypatch.setattr(inbox_place, "may_start", may_start)
     monkeypatch.setenv("ORCH_ROOT", str(two.b))
-    for more in ([], ["--ticket", two.ticket_b]):
+    onto = ["--ticket", two.ticket_b]
+    for more in (["--from", "A"], ["--from", "A", *onto], onto):  # as a tool, and as this computer's own
         words = f"from a run of A {len(more)}"
-        assert cli.main(["inbox", "drop", "--from", "A", "--text", words, *more]) == 0, capsys.readouterr()
+        assert cli.main(["inbox", "drop", "--text", words, *more]) == 0, capsys.readouterr()
     assert inbox_drop.listing(two.b)["counts"]["waiting"] >= 1
+    assert why == [(False, "a guess or a helper only adds the note")]  # only the last one asks
     assert not list(runs.run_dir(two.b).glob("tickets/*.json"))
 
 
