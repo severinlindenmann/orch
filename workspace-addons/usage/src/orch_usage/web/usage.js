@@ -560,6 +560,17 @@
     n.style.setProperty('--p', String(Math.max(0, Math.min(100, used))));
     return n;
   }
+  // ORCH-4795: a subscription's week against its budget (its weekly limit, else the whole week), as one bar line
+  const isWeek = b => b.period === 'week' && b.unit === '%' && !b.model && !b.until && typeof b.used === 'number';
+  function weekLine(a, b) {
+    const budget = b.limit ?? 100, over = b.used >= budget;
+    const fill = h('span');
+    fill.style.setProperty('--value', Math.max(0, Math.min(100, 100 * b.used / budget)) + '%');
+    const words = ['of ' + num(budget) + '%', b.limit == null && b.early != null ? 'stops at ' + num(b.early) + '% (default)' : '', resetWords(b.resets_at, b.used)];
+    return h('div', {className: 'usage-week' + (over ? ' is-over' : '')},
+      h('div', {className: 'usage-week-t'}, h('span', {text: 'This week'}), h('span', {}, h('strong', {text: num(b.used) + '%'}), ' ', h('span', {className: 'meta', text: words.filter(Boolean).join(' · ')}))),
+      h('div', {className: 'progress', role: 'progressbar', 'aria-label': a.label + ': this week against its budget', 'aria-valuemin': '0', 'aria-valuemax': String(budget), 'aria-valuenow': String(Math.min(b.used, budget))}, fill));
+  }
   // one window or limit as two short lines: how far it is (of its limit) and when it starts again
   function barLines(b) {
     const used = typeof b.used === 'number' ? b.used : null;
@@ -581,8 +592,10 @@
     if (a.type === 'subscription' && !g) {
       const pct = a.bars.filter(b => b.unit === '%' && typeof b.used === 'number').map(b => ({b, lim: b.limit ?? 100}))
         .sort((x, y) => y.b.used / y.lim - x.b.used / x.lim)[0];
-      kids.push(a.bars.length ? h('div', {className: 'usage-tile-m'}, pct ? ring(pct.b.used, pct.lim) : null, h('div', {className: 'usage-tl'}, [...a.bars, ...(a.model_bars || []).map(b => ({...b, limit: b.stop, limit_unit: '%'}))].flatMap(barLines)))
+      const week = a.bars.find(isWeek);
+      kids.push(a.bars.length ? h('div', {className: 'usage-tile-m'}, pct ? ring(pct.b.used, pct.lim) : null, h('div', {className: 'usage-tl'}, [...a.bars.filter(b => b !== week), ...(a.model_bars || []).map(b => ({...b, limit: b.stop, limit_unit: '%'}))].flatMap(barLines)))
         : h('p', {className: 'meta', text: useText(a)}));
+      if (week) kids.push(weekLine(a, week));
     } else if (g) {
       kids.push(h('span', {className: 'meta', text: (a.provider_label ? a.provider_label + ' ' : '') + 'AI Gateway'}));
       if (g.admin) kids.push(h('span', {className: 'meta', text: 'Shared by your admin: the address and key are theirs.'}));  // ORCH-4377

@@ -3909,6 +3909,17 @@ body[data-live-layer] .shell-body>.page:has(>.chat-frame){padding-bottom:0}
 .usage-tile-m{display:flex;align-items:center;gap:var(--s3);min-width:0}
 .usage-tl{display:grid;font-size:13px;line-height:18px;min-width:0}
 .usage-money{color:var(--text);font-weight:500}
+/* ORCH-4795 (owner picked draft A, 22 Dec): .usage-week is a subscription's week against its budget, one line and a bar
+   (.is-over: at or past it). .is-total: the last row of a table that adds the others up. .list-row.is-head: a heading
+   line inside a card, above its rows. .segmented.push and .btn.push: at the far end of a card's heading line. */
+.usage-week{display:grid;gap:var(--s1);margin-top:var(--s2);font-size:13px;line-height:18px}
+.usage-week-t{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 var(--s2)}
+.usage-week.is-over .progress>span{background:var(--warning)}
+.blk-table.data-table tr.is-total td{font-weight:600;border-top:1px solid var(--border-strong)}
+.list-row.is-head{flex-wrap:wrap;border-top:1px solid var(--border)}
+.list-row.is-head strong{flex:1 0 auto}
+.card-h>.push{margin-left:auto}
+@media(max-width:720px){.blk-table.data-table tr.is-total td{border-top:0}.card-h>.segmented.push{margin-left:0}}
 .usage-ring{--p:0;flex:none;display:grid;place-items:center;width:var(--s9);height:var(--s9);border-radius:50%;background:conic-gradient(var(--brand) calc(var(--p) * 1%),var(--surface-3) 0)}
 .usage-ring.is-near{background:conic-gradient(var(--warning) calc(var(--p) * 1%),var(--surface-3) 0)}
 .usage-ring>span{display:grid;place-items:center;width:calc(var(--s9) - 12px);height:calc(var(--s9) - 12px);border-radius:50%;background:var(--surface);font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
@@ -4283,16 +4294,20 @@ a.addon-tile:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 @media(prefers-reduced-motion:reduce){.msg-pending,.msg-dots i{animation:none}}
 
 /* Settings home (ORCH-4149, layout M picked on ORCH-4146, tabs like draft C on q4): every page of Settings is a tab
-   in a column on the left (a row of tabs on a phone); the Add-ons tab is the add-on list (see "Add-on list" below);
+   in a column on the left, under four headings (ORCH-5016: .set-rail-g, .set-rail-h; on a phone the column is the
+   list Settings opens with); the Add-ons tab is the add-on list (see "Add-on list" below);
    "What helpers may do" is one line per thing a helper may do with only the choices
    that exist. Gallery: "Settings home". Tokens only. */
 .settings-wide{width:100%}
 .settings .settings-layout.set-layout{grid-template-columns:200px minmax(0,1fr);gap:32px}
 .set-layout>.settings-content{display:grid;gap:16px;max-width:1080px}
-.settings .settings-nav.set-rail{display:flex;position:sticky;top:16px;flex-direction:column;flex-wrap:nowrap;gap:2px;border-bottom:0;overflow:visible}
-.settings .set-rail a{display:flex;align-items:center;min-height:40px;padding:8px 12px;text-decoration:none;color:var(--text-muted);white-space:normal;border:0;border-left:2px solid transparent;border-radius:0 8px 8px 0}
+.settings .settings-nav.set-rail{display:flex;position:sticky;top:16px;flex-direction:column;flex-wrap:nowrap;gap:12px;max-height:calc(100vh - 32px);border-bottom:0;overflow:hidden auto;scrollbar-width:thin}
+.set-rail-g{display:grid;gap:4px}
+.set-rail-l{display:grid;gap:2px}
+.set-rail-h{margin:0;padding:0 12px;font-size:12px;line-height:16px;font-weight:500;color:var(--text-muted)}
+.settings .set-rail a{display:flex;align-items:center;min-height:36px;padding:6px 12px;font-size:14px;font-weight:500;text-decoration:none;color:var(--text-muted);white-space:normal;border:0;border-left:2px solid transparent;border-radius:0 8px 8px 0}
+.set-rail-s,.set-rail-pick,.set-rail .chev,.settings .set-back{display:none}
 .settings .set-rail a:hover{color:var(--text);background:var(--surface-2)}
-.settings .set-rail-group{padding:var(--s3) 12px var(--s1);color:var(--text-muted);font-size:var(--fs-12);font-weight:600}
 .settings .set-rail a[aria-current=page]{color:var(--text);background:var(--surface-2);border-left-color:var(--brand);font-weight:500}
 .set-page-h{margin:0}
 .settings .stack-sm>.btn,.settings .card.pad>.btn{justify-self:start;align-self:flex-start}
@@ -4324,12 +4339,22 @@ a.addon-tile:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
   .settings .card-row.ad-row>.grow{flex:1 1 100%}
   .settings .card-row.ad-row>.btn{margin-right:auto}
   .settings .card-row.ad-row>.switch{margin-left:0}
-  .settings .set-rail-group{display:none}
-  .settings .settings-nav.set-rail{position:static;flex-direction:row;gap:16px;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid var(--border)}
-  .settings .set-rail a{flex:none;min-height:44px;padding:8px 4px;white-space:nowrap;border-left:0;border-bottom:2px solid transparent;border-radius:0}
-  .settings .set-rail a:hover{background:none}
-  .settings .set-rail a:focus-visible{outline-offset:-2px} /* the row scrolls sideways and cuts what is outside the link (ORCH-5118) */
-  .settings .set-rail a[aria-current=page]{background:none;border-bottom-color:var(--brand)}
+  /* ORCH-5016: a phone opens Settings as the list of its pages (the rail, each row with one line); a page hides the
+     list and has a way back to it */
+  .settings[data-at=list] .settings-content,.settings[data-at=page] .set-rail{display:none}
+  .settings .settings-nav.set-rail{position:static;gap:16px;max-height:none;overflow:visible}
+  .set-rail-pick{display:block;margin:0}
+  .set-rail-g{gap:8px}
+  .set-rail-h{padding:0;font-size:14px;line-height:20px;font-weight:600;color:var(--text)}
+  .set-rail-l{gap:0;background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden}
+  .settings .set-rail a{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:0 12px;min-height:56px;padding:10px 16px;color:var(--text);border-left:0;border-radius:0}
+  .settings .set-rail a+a{border-top:1px solid var(--border)}
+  .settings .set-rail a[aria-current=page]{background:none}
+  .settings .set-rail a:hover,.settings .set-rail a:active{background:var(--surface-2)}
+  .settings .set-rail a:focus-visible{outline:2px solid var(--brand);outline-offset:-2px} /* the card of rows cuts what is outside it (ORCH-5118) */
+  .set-rail-s{display:block;grid-column:1;font-size:13px;line-height:18px;font-weight:400}
+  .set-rail .chev{display:block;grid-column:2;grid-row:1/span 2;color:var(--text-muted);transform:rotate(-90deg)}
+  .settings .set-back{display:inline-flex}
 }
 @container (max-width:480px){.may-row{grid-template-columns:minmax(0,1fr)}}
 /* The Manager page (ORCH-4697, draft A of ORCH-4685): the switch in the head, three numbers, what needs you, what it did,

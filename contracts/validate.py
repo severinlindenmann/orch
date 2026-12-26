@@ -1490,7 +1490,7 @@ def kind_human():
 
 
 # --- proposals (proposal.md) -----------------------------------------------------------------------------------------
-CHECKUP_ALLOWED = {("record", "query"), ("record", "tail"), ("record", "counts"), ("insights", "propose"), ("ticket", "list"),
+CHECKUP_ALLOWED = {("record", "query"), ("record", "tail"), ("record", "counts"), ("skills", "propose"), ("ticket", "list"),
                    ("ticket", "show"), ("conn", "list"), ("log", None), ("check", None)}
 SHELL_META = re.compile(r"[;&|`$<>\\\n(){}*?~]")
 
@@ -1525,7 +1525,7 @@ def change_sha256(change):
 
 
 def proposal_from_draft(draft, ctx):
-    """`orch insights propose` builds the stored proposal; the agent's draft supplies only its own fields. 'refused:<why>'."""
+    """`orch skills propose` builds the stored proposal; the agent's draft supplies only its own fields. 'refused:<why>'."""
     if _msgs(_w("proposal", "draft"), draft):
         return "refused:invalid"
     if ctx.get("checkup") is None:
@@ -3918,6 +3918,20 @@ def cg_targeted(m):
     return m.get("type") in ("delegate", "question") or "shared_ticket" in b
 
 
+def cg_host_note(m):
+    """The host's own quiet note for one member alone (busy, a refused file): it may come without group.seq."""
+    b = m.get("body") or {}
+    g = b.get("group") if isinstance(b.get("group"), dict) else {}
+    u = b.get("update")
+    return (
+        m.get("type") == "text"
+        and isinstance(u, dict)
+        and u.get("kind") == "note"
+        and b.get("by") == g.get("host")
+        and not any(k in b for k in ("origin", "group_event", "task", "own_seq", "to_person"))
+    )
+
+
 def cg_quiet(m):
     """Copies to phones are pushed only for: questions, approval_needed, member_added for no one (quiet), task done /
     failed, closed, and texts addressed to the person (body.to_person). Everything else is quiet (update.kind note)."""
@@ -3949,7 +3963,7 @@ def cg_rules(m, ctx=None):
             out.append("host message: group.id must be grp_ + the message's ticket (the host ticket)")
         if cg_targeted(m) and "seq" in g:
             out.append("a targeted host message (delegate, question, shared_ticket) carries no group.seq")
-        if not cg_targeted(m) and "seq" not in g:
+        if not cg_targeted(m) and not cg_host_note(m) and "seq" not in g:
             out.append("a group-wide host message needs group.seq")
         if m.get("type") == "question" and b.get("question_kind") != "info":
             out.append("a host question to a member must be question_kind info")
