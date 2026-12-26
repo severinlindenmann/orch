@@ -29,6 +29,10 @@ enum ShareSheetRules {
     static let notPaired = "Open orch to connect first."
     static let noWorkspace = "Open orch once, then try again."
 
+    /// A voice note goes as one more file: with the most files one message takes there is no room for it (ORCH-5267).
+    static func voiceFits(files: Int, most: Int) -> Bool { files < most }
+    static func voiceFull(most: Int) -> String { "\(most) files is the most: type a line" }
+
     /// "3 photos", "1 voice memo", "2 files and a line"; mixed kinds: "4 items".
     static func summary(_ kinds: [Kind]) -> String {
         let files = kinds.filter { $0 != .text && $0 != .link }
