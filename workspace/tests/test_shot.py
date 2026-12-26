@@ -198,6 +198,18 @@ def test_a_browser_that_quits_mid_picture_is_started_again_once(tmp_path, monkey
     assert out[0].read_bytes() == b"png" and len(pipes) == 2
 
 
+@pytest.mark.skipif(os.name == "nt", reason="a shell script stands in for the browser")
+def test_a_browser_that_closes_at_once_says_so_and_what_to_do(tmp_path, monkeypatch):
+    # Playwright's Chromium on Ubuntu ends at once: the refusal had an empty reason, "()"
+    dead = tmp_path / "dead browser"
+    dead.write_text("#!/bin/sh\nexit 1\n")
+    dead.chmod(0o755)
+    monkeypatch.setattr(cli_shot, "find_browser", lambda: str(dead))
+    with pytest.raises(Refused) as e:
+        cli_shot.shoot("http://h/", [390], tmp_path, "n", None, 1)
+    assert "()" not in str(e.value) and str(dead) in str(e.value) and "install Google Chrome" in str(e.value)
+
+
 def test_a_run_signed_in_by_a_link_tries_again_in_the_same_browser(tmp_path, monkeypatch):
     # The sign-in cookie lives in this browser; a fresh one may not have it (a killed browser never saved it).
     pipes = _hanging_browser(monkeypatch, 0)

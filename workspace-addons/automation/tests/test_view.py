@@ -146,6 +146,14 @@ def test_a_paused_workspace_promises_no_next_run(ws, monkeypatch, capsys):
     assert v["notice"].startswith("Automation is paused") and v["notice_tone"] == "warn"
     (rep,) = blocks(v, "table")
     assert rep["rows"][0]["cells"]["next"] == "Paused"
+    # ORCH-5387: the week of coming times is a promise too (it shows with two or more repeats)
+    add_ticket(ws, "t_day00001", ext={"automation": {"recurring": True, "cron": "30 6 * * *"}})
+    assert blocks(build(ws, T(8)), "calendar") == []
+    (empty,) = [x for x in blocks(build(ws, T(8)), "list") if x["title"] == "Recent starts"]
+    assert empty["empty"]["text"] == "Use Start now to run one sooner."
+    (ws / ".orch" / "run" / "paused.json").unlink()
+    assert len(blocks(build(ws, T(8)), "calendar")) == 1
+    (ws / ".orch" / "run" / "paused.json").write_text('{"by": "human:anna"}')
     monkeypatch.chdir(ws)
     assert cli.main(["status"]) == 0
     assert "paused: nothing starts by itself" in capsys.readouterr().out

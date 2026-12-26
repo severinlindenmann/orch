@@ -74,6 +74,11 @@ def _check(kind: str, number: int | None = None) -> None:
         raise Refused(f"Sessions are numbered 1 to {tickets.SESSION_MAX}.")
 
 
+def words(kind: str, number: int | None) -> str:
+    """How a command names this session: `empty`, `empty 2` (a next step never sends number 2 to number 1)."""
+    return f"{kind} {number}" if number and number > 1 else kind
+
+
 def _title(kind: str, number: int) -> str:
     return tickets.session_title(kind, number) if kind in NUMBERED else TITLES[kind]
 
@@ -426,7 +431,9 @@ def interrupt(root: Path, kind: str, number: int | None = None) -> dict:
     ORCH-817): the session stays open. A plain terminal has no step to stop."""
     _check(kind, number)
     if kind == "terminal":
-        raise Refused("A plain terminal has no step to stop. End it with: orch session end terminal")
+        raise Refused(
+            f"A plain terminal has no step to stop. End it with: orch session end {words(kind, number)}"
+        )
     number = number or 1
     tid = _id(root, kind, number)
     done = bool(tid and runs.running(root, tid) and runs_live.interrupt(root, tid))
@@ -487,7 +494,7 @@ def bind(root: Path, kind: str, number: int | None, ticket: str, by: str) -> dic
     hidden = _id(root, kind, number)
     name = _title(kind, number)
     if hidden is None or not _is_open(root, kind, hidden):
-        raise Refused(f"The {name} is not open. Open it first: orch session new {kind}")
+        raise Refused(f"The {name} is not open. Open it first: orch session new {words(kind, number)}")
     tid = tickets.resolve(root, ticket)
     t = tickets.load(root, tid)
     if tickets.is_hidden(t):

@@ -153,17 +153,23 @@ def _addon_dir_root(rest: list[str], root: Path) -> Path:
     head = rest[: rest.index("--")] if "--" in rest else rest
     found = None
     for i, a in enumerate(head):
-        if a == "--dir" and i + 1 < len(head):
+        # the add-ons' parsers take a short form too (--di <ws>): the checks must see the same workspace
+        # the add-on will use (ORCH-5414)
+        name, eq, value = a.partition("=")
+        if name not in ("--dir", "--di", "--d"):
+            continue
+        if eq:
+            found = value
+        elif i + 1 < len(head):
             found = head[i + 1]
-        elif a.startswith("--dir="):
-            found = a.split("=", 1)[1]
     if not found:
         return root
     try:
         d = Path(found).expanduser().resolve()
     except (OSError, RuntimeError):
         return root
-    return d if (d / ".orch").is_dir() else root
+    # a folder inside a workspace is that workspace (some add-ons search upwards for .orch/)
+    return next((p for p in (d, *d.parents) if (p / ".orch").is_dir()), root)
 
 
 def _copies_folders() -> list[Path]:
@@ -1899,6 +1905,8 @@ def run(args: argparse.Namespace) -> None:
             how = (
                 "a helper started on it"
                 if r["started"]
+                else f"the workspace is paused, so a person has to start it: orch run start {r['ticket']}"
+                if r["paused"]  # ORCH-5387: orch resume does not start it
                 else "start a helper on it when you are ready"
                 if args.no_run
                 else f"it waits for a helper ({r['why']})"

@@ -195,7 +195,7 @@ class _Pipe:
             if not chunk:
                 if self.chunks is not None:
                     self.chunks.put(b"")  # stay at the end for the next read
-                raise EOFError
+                raise EOFError("the browser closed by itself")
             self.buf += chunk
         msg, self.buf = self.buf.split(b"\0", 1)
         m = json.loads(msg)
@@ -503,6 +503,8 @@ def shoot(
                     hint = ""
                     if str(e) == STILL_LOADING and "#launch=" not in url and url.startswith("http"):
                         hint = " If it waits for a sign-in, pass a link made in Settings > Sign-in."
+                    elif isinstance(e, (EOFError, BrokenPipeError)):
+                        hint = f" Open {browser} once yourself to see why, or install Google Chrome."
                     raise Refused(f"No picture was made for {where} at {w} wide ({e}).{hint}") from None
                 if not data:
                     raise Refused(f"No picture was made for {where} at {w} wide.")

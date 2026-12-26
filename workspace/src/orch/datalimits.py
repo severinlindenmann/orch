@@ -377,7 +377,7 @@ def clean_text(doc: dict | None) -> str:
 def soon(root: Path, now: float | None = None) -> bool:
     """Start one pass in the background when the last one is a day old. Never waits, never raises."""
     try:
-        if os.environ.get("ORCH_NO_HEALTH_CHECK"):  # tests
+        if os.environ.get("ORCH_NO_HEALTH_CHECK") or os.environ.get("ORCH_NO_DETACHED_CLEAN"):  # tests
             return False
         now = time.time() if now is None else now
         if not runs.run_dir(root).is_dir() or not due(root, now) or procs.bg_depth() >= 1:

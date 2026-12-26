@@ -11,7 +11,6 @@ from . import authority, commands, orchcli
 from .render import clean
 from .store import Refused, Store
 
-PERSON = commands.PERSON
 TARGET = re.compile(
     r"(t_[a-z0-9]{6,16}):s([1-9][0-9]{0,3}):(ws_[a-z0-9]{6,32}):(-|[0-9]{1,2}(?:,[0-9]{1,2}){0,11})"
 )
@@ -167,7 +166,7 @@ def scan_stop(root, order, n):
 
 
 def ask(root, order, n, ws, items, by, pictures=True):
-    if not isinstance(by, str) or not PERSON.fullmatch(by):
+    if not commands.is_person(by):
         raise Refused("Only a person's click asks another workspace. Helpers never do.", "refused")
     from . import flow
 
@@ -265,7 +264,7 @@ def deliver(root, sid, ws, name, by=None):
     lines = _history_texts(t)
     saved = [x[len(SAVED) :] for x in lines if x.startswith(SAVED)]
     sent = [x[len(SENT) :] for x in lines if x.startswith(SENT)]
-    by = by if isinstance(by, str) and PERSON.fullmatch(by) else "agent:factory"
+    by = by if commands.is_person(by) else "agent:factory"
 
     def went():
         have = [x for x in lines if x == CARD or x.startswith(SENT)]

@@ -3718,6 +3718,23 @@ def test_needs_new_contact_on_home(proj, run, rel, monkeypatch):
     assert txt.startswith("Nothing new.") and rel.sent == []  # no network, nothing sent
 
 
+def test_relay_status_names_only_who_this_workspace_can_write_to(proj, run, rel):
+    """The relay lists a workspace when either side may write; one that may only write to us is not named as
+    one we can write to (orch relay send refuses it)."""
+    no = {"text": False, "files": False, "delegate": False, "start": False}
+    only_in = {"id": PEER, "name": "Reports", "can_send": no, "accepts_from": {**no, "text": True}}
+    rel.snapshot["workspaces"]["workspaces"] = [only_in]
+    code, out, _ = run("relay", "connect", rel.url, "--workspace", WS, "--token", rel.token)
+    assert code == 0 and "You can write to: nobody yet." in out
+    code, out, _ = run("relay", "status")
+    assert "You can write to: nobody yet." in out and "relay send" not in out
+    both_ways = {"id": "ws_finance001", "name": "Finance", "can_send": {**no, "text": True}}
+    rel.snapshot["workspaces"]["workspaces"] = [only_in, both_ways]
+    assert run("relay", "refresh")[0] == 0
+    code, out, _ = run("relay", "status")
+    assert "You can write to: Finance." in out and 'orch relay send "Finance"' in out
+
+
 def test_relay_status_prints_the_names_the_relay_sent_as_data(proj, run, rel):
     """Security review of the 27 Nov train (R3.2): a name comes from the relay, so `relay status` and the
     "not in your list" line print it cleaned: no control characters, no line of its own, cut to 60."""
