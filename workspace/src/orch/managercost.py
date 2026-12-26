@@ -261,10 +261,10 @@ def _helper_most(root: Path) -> float:
     return usd
 
 
-def no_room_for_helper(root: Path) -> bool:
-    """Starting a helper now could go above the limit, or nobody could count what it costs."""
+def no_room_for_helper(root: Path, agent: str | None = None) -> bool:
+    """Starting a helper (on this tool) now could go above the limit, or nobody could count what it costs."""
     now = today(root)
-    if not now["limit"] or not countable(root):
+    if not now["limit"] or not countable(root, agent):
         return True
     return above_limit(root, now)
 

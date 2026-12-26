@@ -59,7 +59,7 @@ def test_it_is_off_until_a_person_turns_it_on(proj, began):
         config.set_key(proj, "manager", f"task_{job}", "alone")
     assert (
         managerservice.switch(proj, False, "agent:claude")["changed"] is True
-    )  # then anyone may turn it off
+    )  # then anyone may
     assert managerservice.due(proj, now) == [] and managerservice.look(proj, "questions", "you") is None
 
 

@@ -64,9 +64,10 @@ def before_start(root: Path, tid: str, agent: str | None = None) -> None:
     now = managercost.today(root)
     if now["state"] == "full":
         raise Refused(managercost.words(now))
-    if tickets.acting_by_helper() and managercost.no_room_for_helper(root):
+    if tickets.acting_by_helper() and managercost.no_room_for_helper(root, agent):
         raise Refused(
-            "Only a person starts the Manager's chat when its limit a day has no room for it. Ask them to start it."
+            "Only a person starts the Manager's chat when its limit a day has no room for it. "
+            "Ask them to start it."
         )
     if now["limit"]:
         managercost.follow(root, tid, managercost.CHAT, agent=agent)

@@ -346,11 +346,13 @@ def test_a_ticket_that_still_waits_to_start_keeps_its_room_overnight(on, costs, 
 def test_a_helper_starts_the_chat_only_with_room_under_the_limit(on, costs, monkeypatch):
     mid = tickets.ensure_manager(on, ME)
     monkeypatch.setattr(managercost, "_helper_most", lambda root: 3.0)
-    monkeypatch.setattr(managercost, "countable", lambda root, agent=None: True)
+    monkeypatch.setattr(managercost, "countable", lambda root, agent=None: agent != "blind")
     monkeypatch.setattr(tickets, "acting_by_helper", lambda: True)
     with pytest.raises(Refused, match="Only a person"):
         manager.before_start(on, mid)
     managercost.set_limit(on, 5, ME)
+    with pytest.raises(Refused, match="Only a person"):
+        manager.before_start(on, mid, "blind")  # the tool it would run on, not the usual one
     manager.before_start(on, mid)
     managercost.reserve(on, "low", 3.0)
     with pytest.raises(Refused, match="Only a person"):
