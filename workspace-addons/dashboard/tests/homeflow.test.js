@@ -148,7 +148,7 @@ test('Home A: blocked work first, one line and one action each; Needs you lists 
   // an intentional pause and a full start line are calm notices above, never rows of Blocked now; the merge queue is a quiet line
   assert.ok(key(page, 'review-paused') && key(page, 'start-line'));
   assert.ok(!nodes(blocked).some(n => ['review-paused', 'start-line', 'needs-queue'].includes(n.attrs?.['data-key'])));
-  assert.match(text(key(page, 'needs-queue')), /2 in the merge queue, nothing to do/);
+  assert.match(text(key(page, 'needs-queue')), /^2 wait to be merged, nothing to do$/);
   const order = ['blocked', 'needs-card', 'needs-notes-card'].map(k => nodes(page).findIndex(n => n.attrs?.['data-key'] === k));
   assert.deepEqual(order, order.slice().sort((a, b) => a - b)); assert.ok(order.every(i => i > -1));
   assert.ok(!key(page, 'tiles') && !key(page, 'review-line') && !key(page, 'finished-today'), 'the number row, the Review line and Finished are gone');
@@ -363,3 +363,19 @@ test('ORCH-5407: a background add-on that does not run is one row of Blocked now
   assert.ok(!key(page, 'needs-notes-card'), 'no empty-looking card for it');
 });
 
+test('Home: a computer that does not answer has its own line with since when and Open Monitor, never "nothing to do" (ORCH-4922)', () => {
+  const silent = {id:'monitor:no-answer-battlepad', source:'monitor', kind:'monitor:no-answer', ticket:null, title:'battlepad does not answer', text:'battlepad does not answer', tone:'warn', since:new Date().toISOString(), own_line:true};
+  const short = {id:'monitor:abc', source:'monitor', kind:'monitor:alert', ticket:null, title:'Memory short on another computer', text:'relay: 95%', tone:'warn', since:'2026-11-14T10:00:00Z'};
+  const list = [{id:'o1', title:'Plan the trip', status:'ready'}], monitor = {name:'monitor', dashboard:{label:'Monitor'}, page:{path:'/', label:'Open Monitor'}};
+  const quiet = {counts:{needs_you:{stopped:0, queue:[], items:[]}, in_progress:[], not_started:['o1']}};
+  const extra = {addons:() => [monitor], addonLabel:a => a.dashboard.label};
+  const c = homeCtx(list, [silent, short], quiet, extra), page = c.home(), row = key(page, 'need-monitor:no-answer-battlepad');
+  assert.match(text(row), /^battlepad does not answerMonitor · since \d\d:\d\dOpen Monitor$/);
+  assert.equal(key(page, 'need-monitor:no-answer-battlepad-open').attrs.href, '#addon/monitor');
+  assert.match(text(key(page, 'needs-notes')), /^1 monitor note, nothing to do/, 'only the other note is folded');
+  assert.equal(c.needsToday().count, 0, 'not counted');
+  assert.ok(!key(page, 'blocked'), 'not in Blocked now: work goes on');
+  const alone = homeCtx(list, [silent], quiet, extra).home();
+  assert.ok(!key(alone, 'needs-notes')); assert.doesNotMatch(text(alone), /nothing to do/);
+  assert.ok(!key(homeCtx(list, [], quiet, extra).home(), 'needs-notes-card'), 'it answers again: the line is gone');
+});

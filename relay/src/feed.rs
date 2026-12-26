@@ -173,12 +173,15 @@ async fn put_chat(
         .as_str()
         .filter(|t| t.starts_with("t_") && (3..=64).contains(&t.len()))
         .ok_or_else(|| invalid("`ticket` must be the ticket id (t_…)."))?;
-    if !fanout::is_chat(&id) || id != fanout::ms_chat_id(&me, ticket) {
-        return Err(err(
+    let not_host = || {
+        err(
             StatusCode::FORBIDDEN,
             "not_host",
             "Only the ticket's workspace registers its chat.",
-        ));
+        )
+    };
+    if id != fanout::ms_chat_id(&me, ticket) {
+        return Err(not_host()); // before the list is read: a stranger learns nothing about it
     }
     let members: Vec<String> = v["members"]
         .as_array()
@@ -187,19 +190,29 @@ async fn put_chat(
         .map(|x| x.as_str().filter(|w| fanout::is_ws(w)).map(str::to_string))
         .collect::<Option<_>>()
         .ok_or_else(|| invalid("`members` must be a list of workspace ids."))?;
-    let uniq: std::collections::BTreeSet<&String> = members.iter().collect();
-    if !members.contains(&me) || uniq.len() != members.len() || !(2..=8).contains(&members.len()) {
-        return Err(invalid(
-            "A chat has 2 to 8 members, each once, the host among them.",
-        ));
-    }
-    for w in members.iter().filter(|w| **w != me) {
+    // the rule itself is the one the shared vectors replay (tests/message_standard_fanout.rs)
+    let mut talk = vec![];
+    for w in members.iter().take(8).filter(|w| **w != me) {
         // talk both ways, and not unlinked (ORCH-2798): the same rule that keeps a member in the chat (`chat`)
-        if store::ws_name(&c, w).is_none() || !store::talk_both_ways(&c, &me, w) {
+        if store::ws_name(&c, w).is_some() && store::talk_both_ways(&c, &me, w) {
+            talk.extend([format!("{me}>{w}"), format!("{w}>{me}")]);
+        }
+    }
+    match fanout::ms_chat_register(&json!({"signed_in": me, "chat": id, "ticket": ticket,
+        "members": members, "talk": talk}))
+    {
+        "ok" => {}
+        "refused_members" => {
+            return Err(invalid(
+                "A chat has 2 to 8 members, each once, the host among them.",
+            ))
+        }
+        "refused_pair" => {
             return Err(not_allowed(
                 "Every member must be connected with you (talk both ways).",
-            ));
+            ))
         }
+        _ => return Err(not_host()),
     }
     c.execute(
         "INSERT INTO fan_chats(id,host,ticket,members,at) VALUES(?1,?2,?3,?4,?5)

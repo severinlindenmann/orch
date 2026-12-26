@@ -4,7 +4,19 @@ once."""
 
 import pytest
 
-from orch import addons, brake, config, dispatcher, ownpasses, procs, resident, reviewer, tend, tickets
+from orch import (
+    addons,
+    brake,
+    config,
+    dispatcher,
+    managerservice,
+    ownpasses,
+    procs,
+    resident,
+    reviewer,
+    tend,
+    tickets,
+)
 
 NOW = 1_800_000_000.0
 
@@ -144,14 +156,16 @@ def test_the_pass_looks_at_the_switch_and_the_pause_again(proj, monkeypatch):
     ran = []
     monkeypatch.setattr(tend, "run", lambda root, **k: ran.append("watcher") or {"actions": []})
     monkeypatch.setattr(reviewer, "run", lambda root: ran.append("reviewer") or {"actions": []})
+    monkeypatch.setattr(managerservice, "run", lambda root: ran.append("manager") or {"looks": []})
     monkeypatch.setenv(procs.BG_DEPTH, "1")
     for name in ownpasses.PASSES:
         assert ownpasses.run(proj, name)["ran"] is False
     config.set_dispatcher(proj, True)
     config.set_auto_reviewer(proj, True)
+    config.set_manager(proj, True)
     for name in ownpasses.PASSES:
         assert ownpasses.run(proj, name)["ran"] is True
-    assert ran == ["watcher", "reviewer"]
+    assert ran == ["watcher", "reviewer", "manager"]
     assert procs.bg_depth() == 0  # a helper it starts is no background work
     brake.pause(proj, "human:owner")
     assert ownpasses.run(proj, "watcher")["ran"] is False

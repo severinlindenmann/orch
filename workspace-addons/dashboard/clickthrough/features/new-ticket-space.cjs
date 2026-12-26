@@ -10,7 +10,7 @@ module.exports = {
   async run({ page, open, must, orch, until, shot }) {
     const stamp = Date.now().toString(36);
     const name = 'Walk aviary ' + stamp;
-    orch('space', 'new', name, '--icon', '🐦', '--goal', 'Zebrafinch aviary repairs ' + stamp);
+    const sid = JSON.parse(orch('space', 'new', name, '--icon', '🐦', '--goal', 'Zebrafinch aviary repairs ' + stamp, '--json')).space.id;
     idOf(orch('ticket', 'new', 'Walk aviary: order zebrafinch seed ' + stamp, '--space', name));
     await page.setViewportSize({ width: 1280, height: 900 });
     await open('#tickets');
@@ -29,6 +29,14 @@ module.exports = {
     });
     must(place.right && place.top, 'the Space card is not on top of the right column: ' + JSON.stringify(place));
     await shot('space-card');
+
+    // ORCH-6148: opened from a space's page it still starts on Automatic, never on that space
+    await open('#space/' + sid);
+    await page.locator('.space-head').waitFor({ timeout: 15000 });
+    await page.locator('#new-ticket').click();
+    await card.waitFor({ timeout: 15000 });
+    await shot('space-card-from-space');
+    must(await pick.inputValue() === 'auto', 'opened from a space, the Space card preselects that space');
 
     // Automatic: the text clearly fits the seeded space
     await form.getByPlaceholder(/What should the helper do/).fill('Repair the zebrafinch aviary door ' + stamp);

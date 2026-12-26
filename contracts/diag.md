@@ -88,6 +88,19 @@ its ticket reaches Review or Done. A relay copy of a report shared from here ope
 `.orch/diag/report-tickets.json`; turning it on marks the reports already here as seen. The loop starts at most two
 helpers per pass on the new tickets.
 
+## The watchdog
+
+`workflow.watchdog`, default **off**, per workspace: `orch config set workflow.watchdog on|off` (only a person turns it on).
+On, the automation loop runs `orch doctor watchdog` every 10 minutes (no AI). It sees: a connected server without `ok` at
+`/health`; an add-on's background part that should run and does not; a problem a
+`[[watch]]` check of an add-on names (`addon-manifest.md`); a part of the loop's own round that crashed. A crash counts
+at once, everything else when it is seen on two passes in a row. A new problem
+opens one ticket (priority high, Ready) and starts a helper on it, also when every helper place is taken. While that
+ticket is not Done or Won't do, new problems go on it and to its helper; a ticket in Review goes back to Ready. A problem
+already on it is not repeated, one that went away is said once, one still there after its ticket was Done opens a
+new ticket after 24 hours at the earliest, after Won't do only once it went away and came back. `orch doctor` says when
+the watchdog is on and nothing runs it. Nothing runs while `orch pause` is on. State: `.orch/run/watchdog.json`.
+
 ## Event names (`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`)
 
 | `ev` | `kv` |
@@ -101,6 +114,7 @@ helpers per pass on the new tickets.
 | `relay.send_failed` | `what`, `reason` (the exception class), `why` (its message, cut at 300, key values hidden) |
 | `run.live_submit` | `what` (a live run's input hand-over step; `ticket` and `run` are the event fields) |
 | `copies.clean` | `line` (one step of the clean-up of separate copies) |
+| `data.cleaned` | `count`, `freed_mb`, `failed` (the daily clean-up of orch's own data ran; `orch doctor data`) |
 | `diag.report_pruned` | `ref`, `why` (a report or incident folder removed for the budget) |
 | `diag.incident` | `reason`, `ref` (an incident was frozen; `ticket`, `run` are the event fields) |
 | `diag.disabled` | `actor` (written just before the log is switched off) |
@@ -144,10 +158,11 @@ relay is a separate, explicit step of the relay client (relay-api.md, Problems),
   `next` is the token for the following page. A record that could not be read fully says so in `unavailable`.
 - `refusals [--days 30] [--limit 10] [--json]`: how often each command was refused (exit 2), the most common first,
   added up over every workspace of this computer. Every refused command adds one line to `refusals.jsonl` in the orch
-  home: `{at, ws, cmd, text}`, `ws` a short hash of the workspace folder (never its name), `text` only the words of orch's own program, every value
+  home: `{at, ws, cmd, text, typed}` (`typed`: the refused command with only orch's command words, option names
+  and fixed choices, every other word `…`; a repeated-refusal report lists the 3 most common under "More details"), `ws` a short hash of the workspace folder (never its name), `text` only the words of orch's own program, every value
   (a title, a name, a path, a number) as `…`; `null` when an add-on's own program refused (`cmd` is then the add-on alone). About 1 MB, then one older
   file. Off with `diag.enabled off`. `ticket`, when a helper's run was refused: a short hash of workspace and ticket. The file never leaves the computer.
-  A refusal seen 5 times on 3 tickets is reported once per computer (again when its number doubled) by the Lessons add-on as
+  A refusal seen 5 times, and twice or more on each of 3 tickets, is reported once per computer (again when its number doubled) by the Lessons add-on as
   a normal problem report, with `text` and the two numbers only; `refusals-told.json` in the orch home remembers it.
 - Checks (`orch/diag_checks/<name>.py`, `{name, verdict: problem|ok|cannot_check, fact, evidence[]}`):
   `run_gone_ticket_working`, `dead_lock_holder` (pid AND process start time), `no_heartbeat` ("progress unknown", never

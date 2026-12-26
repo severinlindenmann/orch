@@ -311,6 +311,7 @@ def test_the_page_smoke_runs_only_when_the_group_touches_focus_or_insights():
         "e2e/focus_d/steps.cjs",  # group 2409 of 21 Nov: red on GitHub in the Focus click-through
         "e2e/dash_sync_card.cjs",
         "e2e/headless.cjs",
+        "docs/wording.md",  # ORCH-6151: its plain words are banned on every dashboard page
         # group 2718 of 23 Nov: the Chat contacts cache in the dashboard broke the Focus Chat step on GitHub
         "workspace-addons/dashboard/src/orch_dashboard/data.py",
         "workspace-addons/dashboard/src/orch_dashboard/web/pages/liveterm.js",
@@ -446,6 +447,7 @@ def test_a_group_that_changes_what_only_github_checks_is_sent_there(capsys, monk
         "e2e/scenarios_services.py",
         "workspace/src/orch_ui/static/tokens.css",
         "workspace/src/orch/templates/page.html",
+        "workspace-addons/dashboard/mockup/relay/portal-demo.js",  # relay.yml's admin page DOM checks run on it (ORCH-5337)
     ):
         assert light.github_only(["docs/x.md", f]) == [f], f
     for f in (
@@ -504,6 +506,26 @@ def test_a_group_whose_github_run_has_the_windows_parts_is_sent_there(capsys, mo
         "local check: GitHub only: the group runs the Windows parts (workspace/src/orch/runs.py: x = os.replace(a, b))"
     )
     assert light.main(["--group", "--plan"]) == 0  # the plan still shows what would run here
+
+
+def test_the_queue_is_told_what_only_github_checks(tmp_path, monkeypatch):
+    """ORCH-1124: the merge queue keeps those pull requests in groups of their own."""
+    import json
+
+    out = tmp_path / "told.json"
+    monkeypatch.setenv("ORCH_CHECK_GITHUB_ONLY", str(out))
+    monkeypatch.setattr(light, "run_group", lambda *a, **k: 0)
+    monkeypatch.setattr(light, "changed", lambda base: ["docs/x.md", "relay/src/main.rs"])
+    monkeypatch.setattr(light, "windows_parts", lambda base: [])
+    assert light.main(["--group"]) == 2
+    assert json.loads(out.read_text()) == {"pattern": light.GITHUB_ONLY.pattern, "files": ["relay/src/main.rs"]}
+    monkeypatch.setattr(light, "changed", lambda base: ["docs/x.md"])
+    assert light.main(["--group"]) == 0
+    assert json.loads(out.read_text())["files"] == []
+    why = ["workspace/src/orch/runs.py: x = {1: 2}", "workspace/src/orch/runs.py: y", "install.py changed"]
+    monkeypatch.setattr(light, "windows_parts", lambda base: why)
+    assert light.main(["--group"]) == 2
+    assert json.loads(out.read_text())["files"] == ["workspace/src/orch/runs.py", "install.py"]
 
 
 def test_the_short_add_on_suites_share_one_runner_and_light_still_finds_each():

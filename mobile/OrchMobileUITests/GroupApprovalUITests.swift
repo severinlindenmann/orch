@@ -6,7 +6,7 @@ final class GroupApprovalUITests: XCTestCase {
 
     @MainActor func testApprovalCardButtonsAreInsideTheCard() {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-mockGroups", "YES", "-open", "group:ws_finance001:grp_t_cartax2027"]
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-mockGroups", "YES", "-open", "group:ws_finance001:grp_t_cartax2027"]
         app.launch()
         let any = { (id: String) in app.descendants(matching: .any)[id].firstMatch }
         let card = any("group-approval")
@@ -31,7 +31,7 @@ final class GroupApprovalUITests: XCTestCase {
     /// P54: a group approval waits out the same undo window as a topic answer before it is sent.
     @MainActor func testApprovalCanBeUndoneBeforeItIsSent() {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-mockGroups", "YES", "-open", "group:ws_finance001:grp_t_cartax2027", "-undoSeconds", "60"]
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-mockGroups", "YES", "-open", "group:ws_finance001:grp_t_cartax2027", "-undoSeconds", "60"]
         app.launch()
         let any = { (id: String) in app.descendants(matching: .any)[id].firstMatch }
         let card = any("group-approval")

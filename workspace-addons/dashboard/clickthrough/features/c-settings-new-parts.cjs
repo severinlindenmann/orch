@@ -63,8 +63,8 @@ module.exports = {
     await reload();
     await k('set-models-own').waitFor({ timeout: 20000 });
 
-    // Limits: the budget line, read only
+    // Limits: Use of the weekly budget sits in the Money card (ORCH-5017)
     await open('#settings/limits');
-    must(/its own stop or limit/.test(await k('set-budget-line').innerText()), 'the budget line is missing');
+    must(/Use of the weekly budget/.test(await k('settings-section-limits-money').innerText()), 'Use of the weekly budget is missing on Limits');
   },
 };

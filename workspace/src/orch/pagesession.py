@@ -47,7 +47,6 @@ _SERVER_NAME_RE = re.compile(r"[a-z0-9_]{1,32}")
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{20,64}")
 LOGIN_LINE = "run orch login in your own terminal, or click Open dashboard in the orch menu"  # ORCH-3032
 SIGNIN_MSG = f"Sign in to do this: {LOGIN_LINE}."
-SIGNIN_PREFIX = "Sign in to "  # session.js shows the sign-in notice for a refusal that starts with this
 VOUCH_HEADER = "X-Orch-Person"  # the dashboard's word to an add-on page behind it: the person sent this
 READ_VOUCH_HEADER = "X-Orch-Reader"  # the dashboard's word that a signed-in person reads this (never acts)
 SESSION_LIFE = 30 * 24 * 3600  # seconds a page session lasts (cookie Max-Age and the kept session file)
@@ -498,22 +497,6 @@ class PageSession:
         """The person's session: cookie + page secret, or the dashboard's word for it. Where the request comes
         from (this computer, a proxy, another computer) does not matter: the sign-in is the ONLY check."""
         return self.active and (self.authed(headers, port) or self.vouched(headers))
-
-
-def run_core(
-    argv: list[str], *, orch_bin: str, cwd: Path, env: dict, timeout: int
-) -> subprocess.CompletedProcess:
-    """Run the core as the person who opened the page."""
-    return subprocess.run(
-        [*argv0(orch_bin), *argv],
-        check=False,
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        input="",
-        env=child_env(env, orch_bin),
-    )
 
 
 def start_detached(argv: list[str], *, orch_bin: str, cwd: Path, env: dict) -> int:

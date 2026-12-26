@@ -490,6 +490,8 @@ subscribers.push_state
 subscribers.push_url
 subscribers.token_hash
 subscribers.workspaces
+talk_limits.a
+talk_limits.b
 ticket_news.at
 ticket_news.done
 ticket_news.line
@@ -519,6 +521,7 @@ web_sessions.stepup_at
 web_sigs.at
 web_sigs.hash
 webhook_blobs.blob_id
+webhook_blobs.fetched_at
 webhook_blobs.msg_id
 webhook_seen.at
 webhook_seen.mark

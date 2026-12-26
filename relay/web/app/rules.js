@@ -69,8 +69,57 @@
     if (!old || view.light !== true) return view;
     const out = { ...old };
     for (const k of LIGHT_FIELDS) if (k in view) out[k] = view[k];
+    if (view.run) out.run = view.run; else delete out.run; // no run named = no helper to stop (ORCH-5928)
     return out;
   }
+
+  // The Stop of a working helper on a ticket (ORCH-5928, message-standard.md §5.7), the same on the phone (StopRules).
+  // run: the run the ticket page names; cmd: the newest Stop of this ticket {run, state, age}; o: {online: the
+  // workspace answers now, later: the person wrote after it, closed: the ticket is done, ran: the last run the ticket named}. What stands there:
+  // working (Stop) · stopping · waiting (the computer is off) · again (it did not work: Stop again) · stopped
+  // (Continue) · null (nothing).
+  function stopView(run, cmd, o) {
+    if (cmd && (run ? cmd.run === run.id : !o.ran || cmd.run === o.ran)) {
+      if (cmd.state === 'finished') return run || (!o.later && !o.closed) ? 'stopped' : null;
+      if (['refused', 'failed', 'expired', 'taken_back'].includes(cmd.state)) return run ? 'again' : null;
+      if (!o.online) return 'waiting';
+      // a workspace that is there answers in seconds; without an answer the button comes back
+      if (cmd.age > 120 && cmd.state !== 'started') return run ? 'again' : null;
+      return 'stopping';
+    }
+    return run ? 'working' : null;
+  }
+
+  // The files of a ticket page (ORCH-5924). Only the page that answers an opened ticket names all of them (`files_total`);
+  // the next page of a result or a chat line keeps them, as on the phone (Models.swift keepingLoadedFiles).
+  function keepFiles(old, view) {
+    if (!old || !view || view.light === true || old.files_total === undefined || view.files_total !== undefined) return view;
+    const own = Array.isArray(view.attachments) ? view.attachments : [], ids = new Set(own.map((a) => a.id));
+    const more = (Array.isArray(old.attachments) ? old.attachments : []).filter((a) => a.id && !ids.has(a.id));
+    return { ...view, attachments: own.concat(more).slice(0, 50), away: old.away, files_total: old.files_total };
+  }
+  // The answer to a tap on the name of a file on the computer: {file} it came, {why} it may not come, null = not
+  // answered yet (this page may be the answer to an earlier ask). `had` = the ids that were on the page at the tap.
+  function askedFile(view, row, had) {
+    const v = view || {}, same = (x) => x.name === row.name && (!row.at || x.at === row.at);
+    const came = (v.attachments || []).filter((a) => a.blob_id && a.name === row.name && !had.includes(a.id));
+    if (came.length) return { file: came.find(same) || came[0] };
+    const now = (v.away || []).find(same);
+    return now && now.why !== row.why && ['secret', 'size', 'unreadable'].includes(now.why) ? { why: now.why } : null;
+  }
+  // Still no file some seconds after a newer page came: what the page itself says about it.
+  function askedLast(view, row) {
+    const now = ((view && view.away) || []).find((x) => x.name === row.name && (!row.at || x.at === row.at));
+    return !now ? 'gone' : now.why === 'size' ? 'size' : 'old';
+  }
+  const FILE_WHY = {
+    secret: 'It may hold a password or key, so it stays on the computer.', size: 'It is too big to send. Open it on the computer.',
+    unreadable: 'This kind of file stays on the computer.', old: 'This computer needs a newer orch to send it.',
+    gone: 'This file is no longer on the ticket.', silent: 'Computer not reachable. Try again.', relay: 'This relay needs an update to send single files.',
+  };
+  // What the browser plays itself: [kind, type] by the file's name.
+  const MEDIA = { mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav' };
+  function mediaOf(name) { const ext = String(name || '').split('.').pop().toLowerCase(), type = Object.hasOwn(MEDIA, ext) && MEDIA[ext]; return type ? [type.split('/')[0], type] : null; }
 
   // One name for the click that puts something live, as on the Review page (review.js liveWord, ORCH-4896). Only the
   // word that shows: the answer that is sent keeps the card's own label.
@@ -100,7 +149,8 @@
   function initials(name) {
     const w = String(name || '').trim().split(/\s+/).filter(Boolean);
     if (!w.length) return '?';
-    return (w.length === 1 ? w[0].slice(0, 1) : w[0].slice(0, 1) + w[1].slice(0, 1)).toUpperCase();
+    const first = (x) => [...x][0]; // a whole character: an emoji is two code units
+    return (w.length === 1 ? first(w[0]) : first(w[0]) + first(w[1])).toUpperCase();
   }
 
   // ---- step 4 (ORCH-4143): groups, team chat, the Start tab, comment pins, location, read aloud ----
@@ -116,7 +166,10 @@
     if (!inRange(g.seq) || !inRange(body.group_event && body.group_event.from_seq)) return 'G12';
     if (!/^ws_/.test(msg.from || '') || !(msg.from in workspaces) || msg.from !== g.host) return 'G3';
     if (!msg.ticket || g.id !== 'grp_' + msg.ticket) return 'G1';
-    const ids = (Array.isArray(g.members) ? g.members : []).map((x) => x && x.ws);
+    const list = Array.isArray(g.members) ? g.members : [];
+    // a member is an object with its workspace id; anything else in the list (null, a bare id) drops the group
+    if (list.some((x) => !x || typeof x !== 'object' || typeof x.ws !== 'string' || !x.ws)) return 'limit';
+    const ids = list.map((x) => x.ws);
     const title = typeof g.title === 'string' ? [...g.title].length : 0;
     if (!ids.length || ids.length > 8 || new Set(ids).size !== ids.length || !ids.includes(g.host) || title < 1 || title > 120) return 'limit';
     return null;
@@ -385,7 +438,7 @@
     return out;
   }
 
-  const api = { linkParts, ticketStatus, ticketGroups, ticketFact, STATUS_WORD, installMode, tabOf, ticketView, liveWord, reviewButtons, presence, initials, FRESH_MS,
+  const api = { keepFiles, askedFile, askedLast, FILE_WHY, mediaOf, linkParts, ticketStatus, ticketGroups, ticketFact, STATUS_WORD, installMode, tabOf, ticketView, stopView, liveWord, reviewButtons, presence, initials, FRESH_MS,
     groupDrop, cleanName, groupsOf, groupEventText, taskLabel, groupReplyTo, teamMembers, stripText, teamCandidates, addText, addedLine,
     mentionQuery, mentionMatches, mentionInsert, mentionsKept, dashboardUrl, publishLink, startRows, placeRows, imageAnchor, htmlAnchor, feedbackOf,
     feedbackText, locationOf, mapLink, canSpeak };
