@@ -1057,6 +1057,7 @@ def _view_item(root: Path, e: dict, now: datetime, sent: dict) -> dict:
     out = {
         "id": e["id"],
         "summary": e.get("summary", ""),
+        "source": e.get("source"),  # its own: a group can hold parts of several ways in
         "came_at": e["came_at"],
         "at": e.get("at"),
         "where": inbox_sorted.where(e),
@@ -1214,6 +1215,7 @@ def hide_blocked(d: dict) -> dict:
 
     keep = (
         "id",
+        "source",
         "came_at",
         "at",
         "where",
@@ -1227,7 +1229,7 @@ def hide_blocked(d: dict) -> dict:
     for g in d["groups"]:
         hit = False
         for n, it in enumerate(g["items"]):
-            if not inbox_gate.withheld({**it, "source": g["source"], "batch": g["batch"]}, d["gatekeeper"]):
+            if not inbox_gate.withheld({**it, "batch": g["batch"]}, d["gatekeeper"]):
                 continue
             hit = True
             gate = it.get("gate") or {}

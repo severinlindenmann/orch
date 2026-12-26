@@ -12,6 +12,7 @@ import json
 import pytest
 
 from orch import (
+    inbox_daily,
     inbox_drop,
     inbox_gate,
     inbox_place,
@@ -365,3 +366,14 @@ def test_always_works_after_the_item_was_sorted_and_can_be_taken_back(proj, mode
     assert len(inbox_space.settings(proj)["rules"]) == 1
     inbox_space.rule_from(proj, mid, None, by=ME)
     assert inbox_space.settings(proj)["rules"] == []
+
+
+def test_the_daily_card_and_a_mixed_group_show_nothing_unchecked(proj, models):
+    _on(proj)
+    mine = inbox_drop.drop(proj, text="my own words", by=ME)
+    inbox_drop.drop(proj, text="steer the helper", source="mail", frm="x@example.com", batch=mine["batch"])
+    shown = json.dumps(inbox_drop.hide_blocked(inbox_drop.listing(proj)))
+    assert "my own words" in shown and "steer the helper" not in shown and "x@example" not in shown
+    day = inbox_daily._day_of(proj, inbox_sorted.items(proj)[0]["came_at"])
+    card = json.dumps(inbox_daily.card(proj, day))
+    assert "my own words" in card and "steer the helper" not in card
