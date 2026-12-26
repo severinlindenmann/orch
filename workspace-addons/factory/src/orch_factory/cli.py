@@ -313,6 +313,11 @@ def main(argv=None):
         print(json.dumps(result))
         return 0
     except (Refused, OSError) as error:
+        if isinstance(error, OSError):  # a full disk or quota: the start file answers it (ORCH-5423)
+            from orch.errors import disk_full
+
+            if disk_full(error):
+                raise
         message = " ".join(str(error).split())
         print(f"Refused: {message}", file=sys.stderr)
         if "--json" in argv:

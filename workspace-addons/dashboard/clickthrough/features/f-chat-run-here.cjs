@@ -190,6 +190,27 @@ tickets._write(root, t)
       must(ran.includes('row-one') && !ran.includes('row-three'), 'the row did not stop at the first that failed: ' + ran.join(' / '));
       await pictures('row-failed', row);
 
+      // messages follow the command and the chat stands at its end: the plain line stays in view over the terminal, also
+      // after the panel was drawn again for the new session (ORCH-5303)
+      const pass = block('sh tools/ask-pass.sh'), chat = page.locator('#live-dock [data-live-chat]').first();
+      const size = page.viewportSize();
+      orchAsPerson('session', 'end', 'terminal');  // Run here opens it: that new session draws the panel again
+      await page.setViewportSize({ width: 1280, height: 720 });
+      await reload();
+      await openPane();
+      await page.waitForTimeout(1000);
+      await chat.evaluate(b => { b.scrollTop = b.scrollHeight; });
+      await page.waitForTimeout(300);
+      await act('chat.term', () => pass.locator('[data-key="live-here-run"]').evaluate(b => b.click()));  // no scrolling of Playwright's own
+      await pass.locator('.run-term-live').waitFor({ timeout: 30000 });
+      await page.waitForTimeout(2500);
+      const at = await pass.locator('.live-here-say').evaluate(e => { const r = e.getBoundingClientRect(), b = e.closest('[data-live-chat]').getBoundingClientRect(); return { above: Math.round(b.top - r.top), below: Math.round(r.bottom - b.bottom) }; });
+      must(at.above <= 0 && at.below <= 0, 'the plain line above the terminal is outside the chat\'s view: ' + JSON.stringify(at));
+      await pictures('messages-follow', chat);
+      await act('chat.term.stop', () => pass.locator('[data-key="live-here-stop"]').click());
+      await pass.locator('.live-here-ran').waitFor({ timeout: 30000 });
+      await page.setViewportSize(size);
+
       // a long one shows Running, and Stop in the terminal header stops it
       const slow = block('sh tools/slow.sh');
       await act('chat.term', () => slow.locator('[data-key="live-here-run"]').click());

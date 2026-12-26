@@ -41,7 +41,7 @@ def calm(monkeypatch):
     monkeypatch.setattr(runs_live, "_pressure", lambda root: None)
     monkeypatch.setattr(runs_live, "_full", lambda root: None)
     monkeypatch.setattr(runs_live, "_held", lambda root, by="": None)
-    monkeypatch.setattr(dispatcher, "_load", lambda: (1.0, 8))
+    monkeypatch.setattr(runs_live, "_load", lambda: (1.0, 8))
     return state
 
 
@@ -211,11 +211,12 @@ def test_the_helper_limit_caps_the_target(proj, calm, monkeypatch):
 def test_a_busy_computer_paused_automation_or_a_limit_stop_holds_new_starts(proj, calm, monkeypatch, starts):
     _on(proj, 3)
     ready = _ticket(proj, "Ready one", "ready")
-    monkeypatch.setattr(dispatcher, "_load", lambda: (11.0, 8))
+    monkeypatch.delenv("ORCH_NO_LOAD_HOLD", raising=False)
+    monkeypatch.setattr(runs_live, "_load", lambda: (11.0, 8))
     res = dispatcher.run(proj, now=NOW)
     assert "busy" in res["held"] and starts == []
     assert "no new helper" in dispatcher.text(res)
-    monkeypatch.setattr(dispatcher, "_load", lambda: (1.0, 8))
+    monkeypatch.setattr(runs_live, "_load", lambda: (1.0, 8))
     monkeypatch.setattr(runs_live, "_pressure", lambda root: "the disk is almost full")
     assert dispatcher.run(proj, now=NOW)["held"] == "the disk is almost full"
     monkeypatch.setattr(runs_live, "_pressure", lambda root: None)
@@ -697,7 +698,7 @@ def test_the_dispatcher_and_the_line_wait_while_every_account_is_full(proj, star
     monkeypatch.setattr(dispatcher, "working", lambda root: 0)
     monkeypatch.setattr(runs_live, "_pressure", lambda root: None)
     monkeypatch.setattr(runs_live, "_too_soon", lambda root: False)
-    monkeypatch.setattr(dispatcher, "_load", lambda: (1.0, 8))
+    monkeypatch.setattr(runs_live, "_load", lambda: (1.0, 8))
     monkeypatch.setattr(time, "time", lambda: NOW)
     _on(proj, 3)
     ready = _ticket(proj, "Ready one", "ready")
@@ -737,7 +738,7 @@ def test_a_dead_run_record_never_blocks_the_line_or_the_dispatcher(proj, calm):
     t = tickets.load(proj, tid)
     t["status"] = "ready"
     tickets.save(proj, t)
-    assert runs.read(proj, tid) is not None and not runs.held(proj, tid)
+    assert runs.read(proj, tid) is not None and not runs.snapshot(proj, tid).held
     assert dispatcher.why_not(proj, tickets.load(proj, tid)) is None
     runs.pending_add(proj, tid, "human:tester", "event", "Start", "slots", None)
     assert [x for x, _ in runs_live.waiting_line(proj)] == [tid]
@@ -771,3 +772,15 @@ def test_budget_summary_for_settings(proj):
     assert dispatcher.budget_summary(proj, NOW)["word"] == "ahead of pace"
     _budget(proj, [_week(100, 84)])
     assert dispatcher.budget_summary(proj, NOW)["word"] == "used up"
+
+
+def test_a_week_whose_reset_passed_starts_helpers_again_while_the_numbers_lag(proj, calm):
+    """The reading still says 100 % a moment after the weekly reset: budget_hold let starts go on, but the
+    pace read the week as used up and the dispatcher aimed at 0 helpers until the next reading."""
+    _on(proj, 2)
+    _budget(proj, [_week(100, -1)])
+    assert dispatcher.budget_hold(proj, NOW) is None
+    t = dispatcher.target(proj, NOW)
+    assert t["target"] == 2 and "used up" not in t["why"]
+    _budget(proj, [_week(100, 30)])  # a week that is full and not over still starts nothing
+    assert dispatcher.target(proj, NOW)["target"] == 0

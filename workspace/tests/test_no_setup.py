@@ -97,3 +97,17 @@ def test_config_agent_add_works_after_init(proj, run):
     assert run("init", "--yes")[0] == 0
     code, out, _ = run("config", "agent", "add", "fake", "--command", "python3 agent.py {prompt}")
     assert code == 0 and "Added fake" in out
+
+
+def test_space_new_without_setup_is_refused_and_writes_nothing(proj, run):
+    """ORCH-4984: it made .orch/ with a space and no skill, half a workspace."""
+    code, out, err = run("space", "new", "Trip")
+    assert code == 2 and out == ""
+    assert "run: orch init" in err and len(err.strip().splitlines()) == 1
+    assert list(proj.iterdir()) == []
+
+
+def test_space_new_works_after_init(proj, run):
+    assert run("init", "--yes")[0] == 0
+    code, out, _ = run("space", "new", "Trip")
+    assert code == 0 and "Made the space" in out

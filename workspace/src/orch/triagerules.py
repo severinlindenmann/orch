@@ -254,7 +254,7 @@ def look(root: Path, at: datetime | None = None) -> dict:
             r = _rule_for(root, t, at, every, queue)
         except _ERRORS:  # one odd ticket, or a merge queue that cannot be read, never stops the rest
             continue
-        if r and f"{r['rule']}:{t['id']}:{r['sig']}" not in left and not runs.held(root, t["id"]):
+        if r and f"{r['rule']}:{t['id']}:{r['sig']}" not in left and not runs.snapshot(root, t["id"]).held:
             acts.append({**r, "id": t["id"], "key": triage._name(t), "title": _title(t)})
     acting = {a["id"] for a in acts}
     quiet = [
@@ -264,7 +264,7 @@ def look(root: Path, at: datetime | None = None) -> dict:
         and t["id"] not in acting
         and not _untouched(t)
         and not (t.get("status") == "waiting" and t.get("waiting_on") and not tickets.active_waits(t))
-        and not runs.held(root, t["id"])
+        and not runs.snapshot(root, t["id"]).held
     ]
     asks = _cases(root, quiet, every, at, left)
     counts = dict.fromkeys((*RULES, *CASES), 0)
@@ -321,7 +321,7 @@ def _move(root: Path, a: dict) -> dict:
     """Do one rule's change through the same calls a person's click uses, and say it on the ticket. Returns
     what Undo needs. Raises Refused when the ticket may not move (evidence is missing, someone took it)."""
     t = tickets.load(root, a["id"])
-    if runs.held(root, t["id"]):
+    if runs.snapshot(root, t["id"]).held:
         raise Refused("a helper works on it now")
     back = {k: t.get(k) for k in ("status", "waiting_on", "waits") if t.get(k) is not None}
     line = "Triage: " + a["line"]
@@ -497,7 +497,7 @@ def undo(root: Path, by: str, tid: str | None = None, at: datetime | None = None
                 tickets.add_history(ticket, by, "Triage: undone, it is where it was before.")
 
             try:
-                if runs.held(root, m["id"]):
+                if runs.snapshot(root, m["id"]).held:
                     raise Refused("a helper works on it now")
                 tickets.apply_op(root, m["id"], op, by=by)
                 undone.append(m)
@@ -536,7 +536,7 @@ def _still(root: Path, tid: str) -> dict:
     t = tickets.load(root, tid)
     if t.get("status") not in ("open", "ready", "waiting"):
         raise Refused("it moved on since")
-    if runs.held(root, tid):
+    if runs.snapshot(root, tid).held:
         raise Refused("a helper works on it now")
     return t
 

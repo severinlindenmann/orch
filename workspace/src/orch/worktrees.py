@@ -1071,8 +1071,8 @@ def copies_possible(root: Path) -> bool:
 
 
 def _had_project_copy(root: Path, ticket: str) -> bool:
-    """ORCH-5252: the ticket's record names a project copy made before. The record is for people and an agent
-    can write it: it only decides whether the ticket's own, empty copy folder is made again."""
+    """ORCH-5252: the ticket's record names a project copy made before, so a lone helper gets it back. The
+    record is for people and an agent can write it: it only decides whether the ticket gets its own copy."""
     try:
         folders = (tickets.load(root, ticket).get("work") or {}).get("folders") or []
         return any(isinstance(f, dict) and f.get("project") for f in folders)
@@ -1136,21 +1136,6 @@ def make_project_copy(root: Path, ticket: str, project: str) -> tuple[Path, bool
         group = group_for(root, ticket)
         if group is None and config.copies_mode(root) == "off":
             raise Refused("Separate copies are turned off here: change the project in its own folder.")
-        if group is None and _had_project_copy(root, ticket):  # ORCH-5252: reopened, the helper kept running
-            _, why = _group(root, ticket)
-            group = group_for(root, ticket)
-            if group is None:
-                raise Refused(why or f"orch cannot use the copy folder of ticket {ticket}.")
-        if group is None:
-            if config.copies_mode(root) == "together" and not sharedfolder.alive_in(root, root, ticket):
-                raise Refused(
-                    "No other helper works in this workspace, so no copy is made: change the project in "
-                    "its own folder."
-                )
-            raise Refused(
-                f"Ticket {ticket} has no copy folder yet: it is made when its helper starts. Start the "
-                "helper again, then run this once more."
-            )
         reg = registry(root)
         ent = (reg.get(ticket) or {}).get("paths") or []
         if ent and not _is_multi(ent):
@@ -1166,11 +1151,26 @@ def make_project_copy(root: Path, ticket: str, project: str) -> tuple[Path, bool
                 )
         if config.copies_mode(root) == "off":  # an existing copy (above) is still found
             raise Refused("Separate copies are turned off here: change the project in its own folder.")
+        if (
+            not ent
+            and config.copies_mode(root) == "together"
+            and not _had_project_copy(root, ticket)
+            and not sharedfolder.alive_in(root, root, ticket)
+        ):
+            raise Refused(
+                "No other helper works in this workspace, so no copy is made: change the project in its "
+                "own folder."
+            )
         if not ent and count(root) >= config.copies_max(root):
             raise Refused(
                 f"{config.copies_max(root)} separate copies exist already (the most at once): change the "
                 "project in its own folder, or close a ticket with a copy first."
             )
+        if group is None:  # the helper kept running and the folder is gone: make it again
+            _, why = _group(root, ticket)
+            group = group_for(root, ticket)
+            if group is None:
+                raise Refused(why or f"orch cannot use the copy folder of ticket {ticket}.")
         dest = group / project
         if os.path.lexists(dest):
             raise Refused(f"{dest} is already there and is not a copy orch made. Nothing was made.")
@@ -1854,8 +1854,9 @@ def _paths_differ(top: Path, base: str | None, tip: str) -> bool:
     return _index_mismatch(top, names)
 
 
-def _control_paths(top: Path, tip: str, head: str | None = None) -> list[str]:
-    controls = {
+# Names (case-folded) at any depth that steer an agent tool, git or a package manager, or run by themselves.
+CONTROL_NAMES = frozenset(
+    {
         ".orch",
         ".git",
         ".gitattributes",
@@ -1889,15 +1890,22 @@ def _control_paths(top: Path, tip: str, head: str | None = None) -> list[str]:
         ".tool-versions",
         *adapters.GUIDE_NAMES,
     }
+)
+
+
+def control_path(path: str) -> bool:
+    """The path steers or runs something by itself, or its name is oddly spelled. The one list, for a copy
+    that is brought back and for work from a spare computer (spare_ticket.runs_itself)."""
+    parts, odd = _fold(path)
+    return bool(
+        odd or CONTROL_NAMES.intersection(parts) or any(p.startswith((".aider", ".env")) for p in parts)
+    )
+
+
+def _control_paths(top: Path, tip: str, head: str | None = None) -> list[str]:
     found = set()
     for modes, path in _changes(top, tip, head):
-        parts, odd = _fold(path)
-        if (
-            odd
-            or controls.intersection(parts)
-            or any(p.startswith((".aider", ".env")) for p in parts)
-            or any(m in ("120000", "160000") for m in modes)
-        ):
+        if control_path(path) or any(m in ("120000", "160000") for m in modes):
             found.add(path)
     return sorted(found)
 
@@ -1987,7 +1995,7 @@ def helpers_in_folder(root: Path, top: Path | None = None) -> list[str]:
         rec = runs.read(root, record.stem)
         if (
             rec
-            and runs.state(rec) in ("alive", "maybe-stale")
+            and runs.snapshot(root, rec=rec).held
             and _real(runs.workdir_for(root, rec, record.stem)) in here
         ):
             out.append(record.stem)
@@ -3216,7 +3224,12 @@ def _agent_ticket(root: Path) -> str | None:
     if not run or not isinstance(tid, str) or not _TID.fullmatch(tid):
         raise refused
     rec = runs.read(root, tid)
-    if not rec or rec.get("run") != run or rec.get("ticket", tid) != tid or runs.state(rec) != "alive":
+    if (
+        not rec
+        or rec.get("run") != run
+        or rec.get("ticket", tid) != tid
+        or not runs.snapshot(root, rec=rec).alive
+    ):
         raise refused
     return tid
 
@@ -3284,7 +3297,7 @@ def ask_update(root: Path, ticket: str) -> str:
 
 def _alive_here(root: Path, ticket: str) -> dict | None:
     rec = runs.read(root, ticket)
-    return rec if rec and runs.state(rec) in ("alive", "maybe-stale") else None
+    return rec if runs.snapshot(root, rec=rec).held else None
 
 
 @contextlib.contextmanager
@@ -3336,9 +3349,12 @@ def _route(root: Path, ticket: str) -> tuple[Path, list[str], list]:
     mode = config.copies_mode(root)
     if mode == "off" and not reg:
         return root, [], []
-    if not reg and _had_project_copy(root, ticket) and several_projects(root):
-        # ORCH-5252: its copies were taken back (Done) and it is open again: the folder comes back with the
-        # start, also for a helper that is alone here, so the tool may write it and orch copy make works
+    if not reg and several_projects(root):
+        # ORCH-3008: a workspace that holds several git projects: the helper works in the workspace folder
+        # itself (its own files are written there, no question), and only the ticket's empty copy folder is
+        # made now: the agent tool allows an extra folder only when it is there at the start. A project gets
+        # its copy in that folder when the helper changes it (orch copy make), which also decides whether
+        # one is due: another helper may arrive later, or a place under the limit free up (ORCH-6084).
         group, why = _group(root, ticket)
         if group is None:
             _note(root, ticket, why)
@@ -3352,15 +3368,6 @@ def _route(root: Path, ticket: str) -> tuple[Path, list[str], list]:
             [f"{n} separate copies exist already (the most at once), so this works in your own folder."],
             [],
         )
-    if not reg and several_projects(root):
-        # ORCH-3008: a workspace that holds several git projects: the helper works in the workspace folder
-        # itself (its own files are written there, no question), and only the ticket's empty copy folder is
-        # made now: the agent tool allows an extra folder only when it is there at the start. A project gets
-        # its copy in that folder when the helper changes it (orch copy make).
-        group, why = _group(root, ticket)
-        if group is None:
-            _note(root, ticket, why)
-        return root, [], []
     entry, why = _create(root, ticket)
     if entry is None:
         _note(root, ticket, why)
@@ -3489,7 +3496,10 @@ def _is_link(p: Path) -> bool:
 def _long(p: str) -> str:
     """Windows: the extended-length form, so paths over 260 characters can be deleted."""
     if os.name == "nt" and not p.startswith("\\\\?\\"):
-        return "\\\\?\\" + os.path.abspath(p)
+        full = os.path.abspath(p)
+        if full.startswith("\\\\"):  # a share (\\\\server\\share\\...): its long form names UNC, not a drive
+            return "\\\\?\\UNC\\" + full[2:]
+        return "\\\\?\\" + full
     return p
 
 
@@ -3543,7 +3553,9 @@ def rmtree_nofollow(top: Path) -> bool:
         for e in entries:
             full = os.path.join(path, e.name)
             try:
-                if _is_link(Path(full)):
+                # asked in the long form too: over 260 characters the plain path "cannot be read", which
+                # counted as a link, and a folder that deep was never emptied
+                if _is_link(Path(_long(full))):
                     try:
                         os.unlink(_long(full))  # the link itself
                     except OSError:
@@ -4572,22 +4584,6 @@ def _sweep_branches(root: Path, top, deadline: float, notes: list[str]) -> None:
         if age >= BRANCH_DAYS and _delete_branch(top, tid, force=True):
             _mark(root, "branches", tid)
             notes.append(f"{tid}: deleted its unmerged branch after {BRANCH_DAYS} days")
-
-
-def _owner_workspace_here(d: Path) -> bool | None:
-    """True: `<ws8>/.owner` names a workspace that is there with this id; False: not there or another id;
-    None: not an orch copies folder."""
-    owner = d / ".owner"
-    try:
-        if owner.is_symlink() or not owner.is_file():
-            return None
-        main = Path(owner.read_text(encoding="utf-8").strip())
-        if not main.is_absolute():
-            return None
-        wid = addons.workspace_id(main) if main.is_dir() else None
-        return bool(wid and wid[:8] == d.name)
-    except (OSError, ValueError, RuntimeError):
-        return None
 
 
 @contextlib.contextmanager

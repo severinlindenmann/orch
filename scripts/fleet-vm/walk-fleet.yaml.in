@@ -1,0 +1,57 @@
+# Fleet file of the end-to-end walk (scripts/fleet-vm/walk.sh, ORCH-4486). Only for throwaway harness VMs.
+# walk.sh fills in @COMMIT@. The store is a small program on the outside host, reached over the private network,
+# so a rebuilt server finds its keys again (the walk's destroy-and-rebuild step proves it).
+version: 1
+install: fleetwalk
+servers:
+  - name: walk
+    roles: [relay, publish, workspaces]
+    private_if: wt0
+    private_wait: 300
+    apps: kiri
+    relay: { host: relay.fleetwalk.internal }
+    publish: { host: publish.fleetwalk.internal }
+    firewall: { enabled: true, keep_public_ssh: false }
+releases:
+  orch: { commit: "@COMMIT@" }
+  relay:
+    version: 0.3.0
+    sha256:
+      x86_64: "64c30561456d721187970e3be0dd913f9b50cf12d80146a5c7e13775305e2512"
+      aarch64: "3e96fffcc316a4880cf9c032384ad0614b94b8e7bf3364fbaeaf9d12b88c5d4a"
+  publish:
+    version: 0.3.2
+    sha256:
+      x86_64: "7e7f9a27f2e7fc6afe616024d793e71742e3e28576865865cc8a624577c2844c"
+      aarch64: "6059de4cb768fd09f6e675afa53e3f60a8acb17ea5d97906ca2fd770fa1c3235"
+  kiri:
+    version: 0.3.3
+    sha256:
+      x86_64: "23bdd6d4e34f242d5cd859cefcb69045cc95ef37a195ede23a06ab7b575b50ba"
+      aarch64: "a3e14f1714e9c9fcaaa03f8404e032fc8945441c6c6e746d72a5d4ec79a1491d"
+store:
+  kind: command
+  get: [/usr/local/bin/orch-store-walk, get, "{name}"]
+  put: [/usr/local/bin/orch-store-walk, put, "{name}"]
+  bootstrap: /etc/orch-fleet/bootstrap.env
+groups:
+  - name: walk
+workspaces:
+  - name: walk-a
+    user: walk-a
+    folder: /home/walk-a/workspace
+    code: WA
+    group: walk
+    addons: [dashboard, services]
+    relay: true
+    publish: { files: true, apps: true }
+    dashboard: { port: 8421 }
+  - name: walk-b
+    user: walk-b
+    folder: /home/walk-b/workspace
+    code: WB
+    group: walk
+    addons: [dashboard]
+    relay: true
+    publish: { files: true, apps: false }
+    dashboard: { port: 8422 }

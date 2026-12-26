@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Mutex;
 use std::time::Duration;
+use tokio::io::AsyncReadExt;
 use tokio::process::{Child, Command};
 
 /// What the operator gave one app (ORCH-5269); None = the usual limit.
@@ -53,6 +54,91 @@ struct Proc {
     child: Child,
     port: u16,
     unit: String,
+    output: Output,
+    /// copies the output to the log; ends when the process has closed it
+    pump: tokio::task::JoinHandle<()>,
+}
+
+/// The last lines one start of an app wrote (its log file also holds other starts).
+#[derive(Clone, Default)]
+pub struct Output(std::sync::Arc<Mutex<Vec<u8>>>);
+
+impl Output {
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+    }
+}
+
+/// How much of a build, test or start is kept in memory for the answer (its last bytes).
+const OUTPUT_KEEP: usize = 16 * 1024;
+/// An app's log file never grows past this; then its older half goes.
+pub const LOG_MAX: u64 = 5 * 1024 * 1024;
+
+/// Appends to `tail`, which keeps the last `OUTPUT_KEEP` bytes.
+fn push_tail(tail: &mut Vec<u8>, new: &[u8]) {
+    tail.extend_from_slice(new);
+    let over = tail.len().saturating_sub(OUTPUT_KEEP);
+    tail.drain(..over);
+}
+
+/// Reads to the end, keeps the last `OUTPUT_KEEP` bytes.
+async fn read_tail(r: Option<impl tokio::io::AsyncRead + Unpin>) -> std::io::Result<Vec<u8>> {
+    let (mut tail, mut buf) = (Vec::new(), [0u8; 8192]);
+    if let Some(mut r) = r {
+        loop {
+            match r.read(&mut buf).await? {
+                0 => break,
+                n => push_tail(&mut tail, &buf[..n]),
+            }
+        }
+    }
+    Ok(tail)
+}
+
+/// `Command::output` with a limit: (success, the end of stdout then the end of stderr). A command that
+/// prints without end cannot use up the server's memory.
+async fn output_tail(mut c: Command) -> std::io::Result<(bool, String)> {
+    let mut child = c
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    let (out, err) = (child.stdout.take(), child.stderr.take());
+    let (status, out, err) = tokio::try_join!(child.wait(), read_tail(out), read_tail(err))?;
+    let mut text = String::from_utf8_lossy(&out).into_owned();
+    text.push_str(&String::from_utf8_lossy(&err));
+    Ok((status.success(), text))
+}
+
+/// Adds to an app's log. The versions of an app share one file (a deploy starts the new one while the old one
+/// runs), so every write opens it by its path and the size check is made under one lock. Best effort: a full
+/// disk never stops an app.
+pub fn append_log(path: &Path, bytes: &[u8]) {
+    let _ = append_capped(path, bytes, LOG_MAX);
+}
+
+fn append_capped(path: &Path, bytes: &[u8], max: u64) -> std::io::Result<()> {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    static LOCK: Mutex<()> = Mutex::new(());
+    let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    let len = f.metadata()?.len();
+    if len + bytes.len() as u64 > max {
+        // the newer half stays, from the start of a line
+        let mut old = std::fs::File::open(path)?;
+        old.seek(SeekFrom::Start(len.saturating_sub(max / 2)))?;
+        let mut keep = Vec::new();
+        old.take(max / 2).read_to_end(&mut keep)?;
+        let from = keep.iter().position(|b| *b == b'\n').map_or(0, |i| i + 1);
+        let tmp = path.with_extension("log.tmp");
+        std::fs::write(&tmp, &keep[from..])?;
+        std::fs::rename(&tmp, path)?;
+        f = std::fs::OpenOptions::new().append(true).open(path)?;
+    }
+    f.write_all(bytes)
 }
 
 /// A process entry taken out of the runner (see `Runner::take`).
@@ -698,16 +784,11 @@ pub async fn build_image(tag: &str, dir: &Path, secs: u64) -> (bool, String) {
     // --load: with a buildx docker-container driver the image would stay in the build cache only
     c.args(["build", "--load", "-t", tag])
         .arg(dir)
-        .stdin(Stdio::null())
-        .kill_on_drop(true);
-    let mut r = match tokio::time::timeout(Duration::from_secs(secs), c.output()).await {
+        .stdin(Stdio::null());
+    let mut r = match tokio::time::timeout(Duration::from_secs(secs), output_tail(c)).await {
         Err(_) => (false, format!("timed out after {secs} s")),
         Ok(Err(e)) => (false, e.to_string()),
-        Ok(Ok(o)) => {
-            let mut out = String::from_utf8_lossy(&o.stdout).to_string();
-            out.push_str(&String::from_utf8_lossy(&o.stderr));
-            (o.status.success(), out)
-        }
+        Ok(Ok(r)) => r,
     };
     if r.0 {
         let cfg = Command::from(docker_std())
@@ -892,8 +973,9 @@ pub fn prep_perms(p: &Path) {
 }
 
 #[allow(clippy::too_many_arguments)]
-/// The command for `sh -c <script>` in `dir`: a plain child process, or a sandboxed transient unit.
+/// The command for `sh -c <script>` in `dir`: a plain child process, or a transient unit (`systemd`: [`sandboxed`]).
 fn make_cmd(
+    systemd: bool,
     script: &str,
     unit: &str,
     dir: &Path,
@@ -905,6 +987,7 @@ fn make_cmd(
 ) -> Command {
     make_cmd_env(
         Limits::default(),
+        systemd,
         script,
         unit,
         dir,
@@ -923,6 +1006,7 @@ fn make_cmd(
 /// names cannot be set); sandbox = `EnvironmentFile=` (only the path is on the command line).
 fn make_cmd_env(
     limits: Limits,
+    systemd: bool,
     script: &str,
     unit: &str,
     dir: &Path,
@@ -935,7 +1019,7 @@ fn make_cmd_env(
     env_file: Option<&Path>,
 ) -> Command {
     let env = env_list(dir, port, base_path, data_dir, store);
-    if sandboxed() {
+    if systemd {
         use std::os::unix::fs::PermissionsExt;
         std::fs::create_dir_all(data_dir).ok();
         // only the dir itself; what the unit creates inside has UMask 0002
@@ -1020,7 +1104,9 @@ impl Runner {
             std::fs::create_dir_all(p)?;
         }
         std::fs::create_dir_all(&s.data_dir)?;
-        let log = std::fs::File::create(&s.log)?;
+        // stdout and stderr share one pipe, so their lines stay in order
+        let (log, mut from_app) = tokio::net::unix::pipe::pipe()?;
+        let log = log.into_blocking_fd()?;
         let log2 = log.try_clone()?;
         let mut unit = unit_name(name, s.port);
         if container_mode() {
@@ -1116,6 +1202,7 @@ impl Runner {
         } else {
             make_cmd_env(
                 s.limits,
+                sandboxed(),
                 &format!("exec {}", s.start),
                 &unit,
                 &s.dir,
@@ -1133,10 +1220,32 @@ impl Runner {
             .stderr(Stdio::from(log2))
             .kill_on_drop(true);
         let child = cmd.spawn()?;
+        // the server's own ends of the pipe go with `cmd`: the pump ends when the app is gone
+        drop(cmd);
+        let what = if name.ends_with("~new") {
+            "new version starts"
+        } else {
+            "app starts"
+        };
+        append_log(
+            &s.log,
+            format!("--- {} {what}\n", crate::util::now()).as_bytes(),
+        );
+        let output = Output::default();
+        let (tail, path) = (output.clone(), s.log.clone());
+        let pump = tokio::spawn(async move {
+            let mut buf = vec![0u8; 16 * 1024];
+            while let Ok(n @ 1..) = from_app.read(&mut buf).await {
+                push_tail(&mut tail.0.lock().unwrap(), &buf[..n]);
+                append_log(&path, &buf[..n]);
+            }
+        });
         let p = Proc {
             child,
             port: s.port,
             unit,
+            output,
+            pump,
         };
         {
             // checked under the table lock: `stop_all` sets the flag before it drains, so a start that was
@@ -1223,6 +1332,11 @@ impl Runner {
         if let Some(p) = g.remove(from) {
             g.insert(to.to_string(), p);
         }
+    }
+
+    /// What the process under `name` wrote; read it after `stop` to have all of it.
+    pub fn output(&self, name: &str) -> Option<Output> {
+        Some(self.procs.lock().unwrap().get(name)?.output.clone())
     }
 
     pub fn is_alive(&self, name: &str) -> bool {
@@ -1320,8 +1434,17 @@ async fn stop_taken_proc(Taken(mut p): Taken) {
         stop_or_kill(stop, kill, STOP_LIMIT).await;
     }
     let _ = p.child.kill().await;
+    // its last lines reach the log, and nothing is written after this (a delete removes the file next); a
+    // helper process of the app that still holds the pipe does not hold the stop: what the app wrote is in the
+    // pipe already, so a moment is enough to copy it
+    if tokio::time::timeout(PUMP_LIMIT, &mut p.pump).await.is_err() {
+        p.pump.abort();
+        let _ = p.pump.await;
+    }
 }
 
+/// How long a stop waits for the app's last lines when something still holds its output open.
+const PUMP_LIMIT: Duration = Duration::from_millis(300);
 /// Seconds an app gets to end on SIGTERM before it is killed (systemd unit and container alike).
 const STOP_GRACE_SECS: u64 = 5;
 /// Hard limit for one stop command (ORCH-3189): a stop that hangs longer (an engine or systemd that does
@@ -1397,6 +1520,7 @@ pub async fn run_step(cmd: &str, dir: &Path, ctx: &StepCtx<'_>) -> (bool, String
         c
     } else {
         make_cmd(
+            sandboxed(),
             cmd,
             &unit,
             dir,
@@ -1407,7 +1531,7 @@ pub async fn run_step(cmd: &str, dir: &Path, ctx: &StepCtx<'_>) -> (bool, String
             Some(secs),
         )
     };
-    c.stdin(Stdio::null()).kill_on_drop(true);
+    c.stdin(Stdio::null());
     let mut guard = RmOnDrop {
         name: unit.clone(),
         armed: container,
@@ -1419,7 +1543,7 @@ pub async fn run_step(cmd: &str, dir: &Path, ctx: &StepCtx<'_>) -> (bool, String
             stop_unit(&unit).await;
         }
     };
-    let res = tokio::time::timeout(Duration::from_secs(secs), c.output()).await;
+    let res = tokio::time::timeout(Duration::from_secs(secs), output_tail(c)).await;
     match res {
         Err(_) => {
             cleanup(unit).await;
@@ -1431,11 +1555,9 @@ pub async fn run_step(cmd: &str, dir: &Path, ctx: &StepCtx<'_>) -> (bool, String
             guard.armed = false;
             (false, e.to_string())
         }
-        Ok(Ok(o)) => {
+        Ok(Ok(r)) => {
             guard.armed = false;
-            let mut out = String::from_utf8_lossy(&o.stdout).to_string();
-            out.push_str(&String::from_utf8_lossy(&o.stderr));
-            (o.status.success(), out)
+            r
         }
     }
 }
@@ -1545,6 +1667,37 @@ mod tests {
     }
 
     #[test]
+    fn a_log_stops_growing_and_keeps_its_newest_lines() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("app.log");
+        for i in 0..1000 {
+            append_capped(&p, format!("line {i}\n").as_bytes(), 1000).unwrap();
+            assert!(std::fs::metadata(&p).unwrap().len() <= 1000);
+        }
+        let s = std::fs::read_to_string(&p).unwrap();
+        assert!(s.starts_with("line ") && s.ends_with("line 998\nline 999\n"));
+        // a file of an older server that is far past the limit is cut on the next write
+        std::fs::write(&p, "old line\n".repeat(1000)).unwrap();
+        append_capped(&p, b"new\n", 1000).unwrap();
+        let s = std::fs::read_to_string(&p).unwrap();
+        assert!(s.len() <= 1000 && s.starts_with("old line\n") && s.ends_with("old line\nnew\n"));
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn output_of_a_step_is_read_with_a_limit() {
+        let mut c = Command::new("sh");
+        c.args([
+            "-c",
+            "yes out | head -c 3000000; echo out-end; yes err | head -c 3000000 >&2; echo err-end >&2; exit 3",
+        ]);
+        let (ok, out) = output_tail(c).await.unwrap();
+        assert!(!ok);
+        assert!(out.len() <= 2 * OUTPUT_KEEP, "{}", out.len());
+        assert!(out.contains("out-end\n") && out.ends_with("err-end\n"));
+    }
+
+    #[test]
     fn a_new_version_gets_its_own_unit_and_live_units_are_never_leftovers() {
         let old = unit_name("demo", 9100);
         let new = unit_name("demo~new", 9101);
@@ -1566,8 +1719,8 @@ mod tests {
         let dir = d.join("apps/demo/v1");
         let data = d.join("apps/demo/data");
         std::fs::create_dir_all(&dir).unwrap();
-        std::env::set_var("ORCH_PUBLISH_SANDBOX", "systemd");
         let c = make_cmd(
+            true,
             "exec true",
             "orch-app-demo",
             &dir,
@@ -1578,7 +1731,7 @@ mod tests {
             Some(60),
         );
         let user_of = |u: &str| {
-            let c = make_cmd("true", u, &dir, 1, "/a/x", &data, "files", None);
+            let c = make_cmd(true, "true", u, &dir, 1, "/a/x", &data, "files", None);
             c.as_std()
                 .get_args()
                 .map(|a| a.to_string_lossy().into_owned())
@@ -1596,6 +1749,7 @@ mod tests {
                 memory_mb: Some(512),
                 cpu_milli: Some(1500),
             },
+            true,
             "true",
             "u",
             &dir,
@@ -1612,7 +1766,6 @@ mod tests {
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
-        std::env::remove_var("ORCH_PUBLISH_SANDBOX");
         assert!(wargs.contains(&format!("EnvironmentFile={}", envf.display())));
         // the operator's limits for one app (ORCH-5269)
         assert!(wargs.contains(&"MemoryMax=512M".to_string()));
@@ -1650,7 +1803,7 @@ mod tests {
         assert!(args.iter().any(|a| a == "PORT=9100"));
         let _ = std::fs::remove_dir_all(&d);
         // default: plain sh
-        let c = make_cmd("true", "u", &dir, 1, "/a/x", &data, "files", None);
+        let c = make_cmd(false, "true", "u", &dir, 1, "/a/x", &data, "files", None);
         assert_eq!(c.as_std().get_program(), "sh");
     }
 
@@ -1698,6 +1851,7 @@ mod tests {
         ];
         let c = make_cmd_env(
             Limits::default(),
+            false,
             "true",
             "u",
             &d,
@@ -1709,9 +1863,7 @@ mod tests {
             &own,
             None,
         );
-        if c.as_std().get_program() != "sh" {
-            return; // another test switched the sandbox on for a moment
-        }
+        assert_eq!(c.as_std().get_program(), "sh");
         let envs: Vec<(String, String)> = c
             .as_std()
             .get_envs()
@@ -2056,13 +2208,10 @@ mod tests {
         ));
     }
 
-    /// Real engine: `ORCH_PUBLISH_TEST_ENGINE=1 cargo test --lib make_deletable -- --ignored`
+    /// Real engine: `cargo test --lib make_deletable -- --ignored`
     #[tokio::test]
-    #[ignore]
+    #[ignore = "needs a container engine"]
     async fn make_deletable_frees_trees_the_app_locked() {
-        if std::env::var("ORCH_PUBLISH_TEST_ENGINE").is_err() {
-            return;
-        }
         set_roots(&[&std::env::temp_dir()]);
         let d = tempfile::tempdir().unwrap();
         group_writable_dir(d.path());

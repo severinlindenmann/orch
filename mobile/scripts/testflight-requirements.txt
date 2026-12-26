@@ -1,0 +1,7 @@
+# ORCH-5168: what the TestFlight scripts load in the job that holds the App Store Connect key, each at one fixed
+# version (with what they pull in), so a new upload of a package never runs beside the key unseen.
+# Renew: printf 'pyjwt\ncryptography\n' | uv pip compile - , then run a TestFlight upload.
+pyjwt==2.15.1
+cryptography==51.0.1
+cffi==2.1.1
+pycparser==3.12

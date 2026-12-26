@@ -187,8 +187,8 @@ function drawTicket(){if(!tp||!deck)return;const it=deck.items[deck.index]||deck
  b.append(top,e('h3',null,it.ticketTitle||it.title),acts,steps,hand,e('p','meta','Updated 10 min ago'));tpanel.replaceChildren(head,b)}
 /* W-003: the heading reads the menu badge's number (one number everywhere) */
 /* ORCH-5059: the sentence and the three numbers count what really waits; the numbers stand over the cards on a wide page only */
-const sub=document.querySelector('.page-heading p'),wn={work:0,result:0,can_wait:0};items.forEach(it=>{wn[it.waits||'work']+=wt(it)});const held=wn.work,rest=weigh(items)-held;
-sub.textContent=!items.length?'Nothing waits for you.':!held?weigh(items)+(weigh(items)===1?' thing needs you.':' things need you.')+' Nothing holds up work.':held+(held===1?' answer gets':' answers get')+' work moving again.'+(rest===1?' One other can wait.':rest?' The other '+rest+' can wait.':'');
+const sub=document.querySelector('.page-heading p'),wn={work:0,result:0,can_wait:0};items.forEach(it=>{wn[it.waits||'work']+=wt(it)});const held=wn.work,rest=wn.can_wait;
+sub.textContent=!items.length?'Nothing waits for you.':!held?weigh(items)+(weigh(items)===1?' thing needs you.':' things need you.')+' Nothing holds up work.':held+(held===1?' answer gets':' answers get')+' work moving again.'+(wn.result?' '+wn.result+(wn.result===1?' result':' results')+' to look at.':'')+(rest===1?' One other can wait.':rest?' The other '+rest+' can wait.':'');
 if(items.length>1&&!matchMedia('(max-width:720px)').matches){const tiles=document.createElement('div');tiles.className='stat-row';tiles.setAttribute('role','group');tiles.setAttribute('aria-label','What waits');
  const tline=g=>UI.review.waitsLine(g,items.filter(it=>(it.waits||'work')===g).flatMap(it=>it.rows||[it]).map(it=>({holds:it.holds,key:it.ticket})));
  tiles.append(UI.stat('Work waits',wn.work,{delta:tline('work')}),UI.stat('Results to look at',wn.result,{delta:tline('result')}),UI.stat('Can wait',wn.can_wait,{delta:tline('can_wait')}));

@@ -167,7 +167,7 @@ def scan_stop(root, order, n):
 
 def ask(root, order, n, ws, items, by, pictures=True):
     if not commands.is_person(by):
-        raise Refused("Only a person's click asks another workspace. Agents never do.", "refused")
+        raise Refused("Only a person's click asks another workspace. Helpers never do.", "refused")
     from . import flow
 
     store = Store(root)

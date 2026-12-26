@@ -104,6 +104,14 @@
             "os": { "type": "array", "items": { "enum": ["posix", "nt"] }, "description": "Systems where it works (default every one)." }
           }
         },
+        "spare": {
+          "type": "object", "additionalProperties": false, "required": ["env", "argv"],
+          "description": "Optional (ORCH-5363). How one whole session of this tool runs on a spare computer (workspace/src/orch/spare_auto.py), where there is no orch and nobody answers: `argv` runs there with the brief on its input, {model} is the ticket's model; `env` is the variable that carries the tool's sign-in, whose value comes from the key store. Never a value.",
+          "properties": {
+            "env": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,63}$" },
+            "argv": { "type": "array", "minItems": 1, "maxItems": 16, "items": { "type": "string", "maxLength": 400 } }
+          }
+        },
         "store_args": {
           "type": "object", "additionalProperties": false, "required": ["after", "args"],
           "description": "Optional, built-in adapters only (orch ignores it elsewhere). For a tool sandboxed to its working folder: when the agent works in a separate copy of the project, `--add-dir <workspace>/.orch` is inserted into the oneshot argv after the template word `after`, so the workspace's own store stays writable. Nothing else is allowed here: exactly `--add-dir` and `{store}` once.",

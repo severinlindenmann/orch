@@ -7,7 +7,7 @@ final class ResultsSectionUITests: XCTestCase {
 
     private func openInfo(_ ws: String, _ ticket: String) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES",
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES",
                                 "-openChat", ws, "-openTicket", ticket, "-openInfo", "YES"]
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["info-summary"].firstMatch.waitForExistence(timeout: 20))

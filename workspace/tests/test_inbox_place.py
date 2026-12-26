@@ -42,7 +42,7 @@ def calm(monkeypatch):
     monkeypatch.setattr(runs_live, "_pressure", lambda root: None)
     monkeypatch.setattr(runs_live, "_full", lambda root: None)
     monkeypatch.setattr(runs_live, "_held", lambda root, by="": None)
-    monkeypatch.setattr(dispatcher, "_load", lambda: (1.0, 8))
+    monkeypatch.setattr(runs_live, "_load", lambda: (1.0, 8))
 
 
 def _dispatcher_on(proj):
@@ -337,7 +337,7 @@ def test_the_record_of_a_killed_helper_does_not_count_as_a_helper(proj, starts, 
     gone.wait()
     runs.claim(proj, tid, "human:tester", "generic", pid=gone.pid)
     tickets.apply_op(proj, tid, lambda x: x.update(status=status), by="agent:x")
-    assert runs.read(proj, tid) and not runs.held(proj, tid)
+    assert runs.read(proj, tid) and not runs.snapshot(proj, tid).held
     _item(proj, "m_place00000000020", "csv")
     r = inbox_place.put(proj, "m_place00000000020", tid, how="person", by="human:tester")
     assert (r["started"], r.get("why_not") or "") == (started, why)

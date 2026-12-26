@@ -1,6 +1,7 @@
 //! Workspace groups (relay-api.md "Groups"): one group per workspace. A group gives its members the shared tools
 //! of the kinds in its defaults (through the normal `assign` rows) and, with `talk`, lets members send each other
-//! messages and files both ways. Leaving a group keeps the tools a workspace already has.
+//! messages and files both ways. The admin can stop that for one pair of workspaces (`talk_limits`); the pair
+//! rules are not touched by it. Leaving a group keeps the tools a workspace already has.
 use crate::error::*;
 use crate::shared;
 use crate::store;
@@ -17,14 +18,62 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
             created_at INTEGER NOT NULL);
         CREATE UNIQUE INDEX IF NOT EXISTS groups_name ON groups(name COLLATE NOCASE);
         CREATE TABLE IF NOT EXISTS ws_group(ws TEXT PRIMARY KEY, grp TEXT NOT NULL);
-        CREATE INDEX IF NOT EXISTS ws_group_grp ON ws_group(grp);",
+        CREATE INDEX IF NOT EXISTS ws_group_grp ON ws_group(grp);
+        CREATE TABLE IF NOT EXISTS talk_limits(a TEXT NOT NULL, b TEXT NOT NULL, PRIMARY KEY(a,b));",
     )
 }
 
-/// SQL: the other members of `?1`'s group when that group has `talk` on.
+/// SQL: the other members of `?1`'s group when that group has `talk` on, without the pairs the admin limited.
 pub const TALK_PEERS_SQL: &str =
     "SELECT b.ws FROM ws_group a JOIN ws_group b ON a.grp=b.grp AND b.ws<>a.ws
-    JOIN groups g ON g.id=a.grp AND g.talk=1 WHERE a.ws=?1";
+    JOIN groups g ON g.id=a.grp AND g.talk=1 WHERE a.ws=?1
+    AND NOT EXISTS (SELECT 1 FROM talk_limits t WHERE t.a=MIN(a.ws,b.ws) AND t.b=MAX(a.ws,b.ws))";
+
+/// `GET /admin/api/talk-limits`: the pairs that may not talk through their group, `{items: [{a, b}]}`.
+pub fn talk_limits(c: &Connection) -> rusqlite::Result<Value> {
+    let items: Vec<Value> = c
+        .prepare("SELECT a,b FROM talk_limits ORDER BY a,b")?
+        .query_map([], |r| {
+            Ok(json!({"a": r.get::<_, String>(0)?, "b": r.get::<_, String>(1)?}))
+        })?
+        .collect::<Result<_, _>>()?;
+    Ok(json!({"items": items}))
+}
+
+/// `PUT /admin/api/talk-limits` `{a, b, talk}`: `talk: false` stops group talk for this pair (both ways, in
+/// whatever group they are now or later), `true` lifts it. Returns the pair and the workspaces whose view
+/// changed (none when nothing did).
+pub fn set_talk_limit(c: &Connection, v: &Value) -> Res<(Value, Vec<String>)> {
+    let (Some(a), Some(b), Some(talk)) = (v["a"].as_str(), v["b"].as_str(), v["talk"].as_bool())
+    else {
+        return Err(invalid(
+            "Give two workspaces (a, b) and talk: true or false.",
+        ));
+    };
+    if a == b {
+        return Err(invalid("Choose two different workspaces."));
+    }
+    for w in [a, b] {
+        if !store::ws_exists(c, w) {
+            return Err(not_found("No such workspace."));
+        }
+    }
+    let (a, b) = if a < b { (a, b) } else { (b, a) };
+    let changed = if talk {
+        c.execute("DELETE FROM talk_limits WHERE a=?1 AND b=?2", [a, b])?
+    } else {
+        c.execute(
+            "INSERT OR IGNORE INTO talk_limits(a,b) VALUES(?1,?2)",
+            [a, b],
+        )?
+    };
+    let affected = if changed > 0 {
+        vec![a.to_string(), b.to_string()]
+    } else {
+        vec![]
+    };
+    Ok((json!({"a": a, "b": b, "talk": talk}), affected))
+}
 
 pub fn group_of(c: &Connection, ws: &str) -> Option<String> {
     c.query_row("SELECT grp FROM ws_group WHERE ws=?1", [ws], |r| r.get(0))

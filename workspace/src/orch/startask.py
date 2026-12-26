@@ -4,7 +4,8 @@ tool, model and account to use, or whether the start should wait (contracts/befo
 The core names no add-on. Without such an add-on nothing is called and a start is exactly as before. An
 add-on that does not answer in time, fails or answers something else leaves the start as it is, with one
 note; while the setting its manifest names (`before_start_required`) is on, no answer means wait instead
-(ORCH-5454). A person's own choice (the tool given for this start, a model a person set on the ticket) is
+(ORCH-5454), and so does an answer whose key cannot be used here (ORCH-5550, runs.start). A person's own
+choice (the tool given for this start, a model a person set on the ticket) is
 never changed by an answer.
 """
 
@@ -191,9 +192,10 @@ def ask(
     agent_given: bool,
     credit: dict | None = None,
 ) -> tuple[dict, list[str]]:
-    """{"agent"?, "model"?, "account"?, "key"?, "why"?, "subscriptions"?, "tells"?} for this start, and notes.
-    Raises Wait. "tells": {add-on: its `tell`}, for began() once the start began.
-    "key": the key-store name of the credit the start runs on (an answer's `keyname`, with its account).
+    """{"agent"?, "model"?, "account"?, "key"?, "why"?, "key_by"?, "subscriptions"?, "tells"?} for this
+    start, and notes. Raises Wait. "tells": {add-on: its `tell`}, for began() once the start began.
+    "key": the key-store name of the credit the start runs on (an answer's `keyname`, with its account);
+    "key_by": the add-on that named it.
     credit: a start on an API key ({"account": label, ...}); the request names it, so an add-on can refuse
     it."""
     from orch import adapters, modelpick
@@ -249,6 +251,7 @@ def ask(
             key = ans.get("keyname")
             if isinstance(key, str) and _KEY.fullmatch(key) and not req.get("credit"):
                 out["key"] = key  # start on this credit (keystart.py checks it; the value is never sent)
+                out["key_by"] = name
                 out["why"] = say
             elif not req.get("credit"):
                 from orch import acctrun
@@ -270,9 +273,21 @@ def hold(root: Path, tid: str, w: Wait) -> None:
     saying the same with other numbers ("load 1.2" after "load 1.1") changes nothing, and another reason of
     it keeps where the ticket goes back to."""
     before = tickets.load(root, tid)
-    ref = str((before.get("waiting_on") or {}).get("ref") or "")
+    waits = before.get("waiting_on") or {}
+    ref = str(waits.get("ref") or "")
     if ref == w.why:
-        return  # already waiting for this reason: one history line, not one per try
+        # already waiting for this reason: one history line, not one per try. A new wake time is still
+        # taken, or the ticket keeps the old one and shows "Wake time passed" while the add-on says wait.
+        if w.until and waits.get("kind") == "time" and waits.get("until") != w.until:
+            until = w.until
+
+            def later(ticket):
+                now = ticket.get("waiting_on") or {}
+                if now.get("kind") == "time" and now.get("ref") == w.why:
+                    now["until"] = until
+
+            tickets.apply_op(root, tid, later, by=f"agent:{w.name}")
+        return
     prev = held_by(before)
     again = bool(prev) and prev[0] == w.name
     if again and not w.until and _NUMBER.sub("#", ref) == _NUMBER.sub("#", w.why):

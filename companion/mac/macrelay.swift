@@ -88,6 +88,11 @@ final class FileTokenStore: MacTokenStore {
     }
 }
 
+/// A blob id as the relay makes them (`b_` and 16 of a-z0-9): anything else never goes into a relay address.
+func macIsBlobId(_ s: String) -> Bool {
+    s.hasPrefix("b_") && s.utf8.count == 18 && s.utf8.dropFirst(2).allSatisfy { (0x61...0x7A).contains($0) || (0x30...0x39).contains($0) }
+}
+
 final class MacRelay {
     let keys: MacKeyStore
     let tokens: MacTokenStore
@@ -261,6 +266,7 @@ final class MacRelay {
     }
 
     func blob(_ id: String) async throws -> [UInt8] {
+        guard macIsBlobId(id) else { throw MacHTTPError(status: 0, code: "bad_blob_id", message: "") }
         guard let d = device else { throw MacHTTPError(status: 401, code: "signed_out", message: "") }
         let (s, data) = try await call(d.origin, "GET", "/v1/computer/blobs/" + id, signed: true, base: d.base)
         guard s == 200 else { throw fail(s, data) }

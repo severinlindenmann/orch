@@ -1,6 +1,7 @@
 """Skills add-on, ORCH-4407: the account connectors switch, and the workspace's and admin's MCP servers with one
 sign-in state per server (kept by orch) and the helper tools that get them."""
 
+import contextlib
 import json
 
 from orch_skills import cli, model
@@ -131,6 +132,7 @@ def test_a_program_the_relay_admin_shared_says_what_waits(ws, monkeypatch):
     kept = {}  # the key store's record (outside the folder)
     monkeypatch.setattr(mcplist, "_record", lambda root: dict(kept))
     monkeypatch.setattr(mcplist, "_write_record", lambda root, rec: kept.update(rec))
+    monkeypatch.setattr(mcplist, "_record_lock", lambda root: contextlib.nullcontext())  # its lock is there too
     servers = {"crm": {"command": "npx", "args": ["crm-mcp"]}}
     sec = net.secrets_dir(ws)
     sec.mkdir(parents=True, exist_ok=True)

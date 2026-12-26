@@ -38,7 +38,7 @@ class Bad(Exception):
 
 
 def _wake_up_used(root: Path, t: dict, result: str, by: str | None) -> None:
-    """Start now on a one-time wake-up (a ticket wait, no ext.automation) is the wake-up itself: it runs now, so
+    """Start now on a one-time wake-up (a ticket wait, no repeat) is the wake-up itself: it runs now, so
     clear the wait (the planned time must not start it again), mark the ticket active like the loop does, log it,
     and remember the start for the row and Recent starts. Same steps as Scheduler.tend for a reached wait."""
     w = t.get("waiting_on") or {}
@@ -223,7 +223,9 @@ def act(root: Path, verb: str, target: str, by: str | None = None, value: str | 
         if sched:  # a manual run counts as the last run (same writer as the schedule); re-read: the run bumped the revision
             fresh = next((x for x in orchcli.tickets(root) if x["id"] == target), t)
             record_last_run(root, fresh, datetime.now(UTC), by=by)
-        else:
+        if sched.get("recurring") is not True:
+            # a one-time wake-up, also on a ticket that keeps other automation data (a repeat turned off, a
+            # phone text's mark, an answered failure card): the Once table offers Start now for all of them
             _wake_up_used(root, t, r["result"], by)
         return {
             "ticket": target,

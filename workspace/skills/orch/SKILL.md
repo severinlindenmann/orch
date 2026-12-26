@@ -67,13 +67,13 @@ When you see `New input on orch ticket <id>` or `Your task for orch ticket <id> 
     orch check done <id> c1 --command "<what you ran>" --summary "<what came out, one plain line>"
 
 Evidence: `--command`, `--note`, `--pr`, `--commit`, `--file <path>`, `--url` (one or more, `--title "<short name>"`). Record what really happened; never invent evidence. An open step can hold a hand-over: `orch check note <id> c1 "<note>"`.
-Files you make for a ticket go in the folder `orch ticket artifacts-dir <id>` prints, unless the person asked for one in the project. The file they asked for is itself the result, not a picture of it.
+Files you make for a ticket go in the folder `orch ticket artifacts-dir <id>` prints, unless the person asked for one in the project. `--file` refuses temp or scratch files: write them there. The file they asked for is itself the result, not a picture of it.
 
 **Ask**
 
     orch ask <id> "<question>" --option A --option B --recommend A [--check <c>]
 
-Write it for a person who has not seen your work: what you need and why, names instead of ids and paths. Then keep working on the steps that do not depend on the answer; silence is no answer. The answer is in `orch ticket show <id>`: set the ticket active and follow it. Something they must see is a card, never a question that points at a file.
+Ask in at most 40 words (details in `--fact`), for a person who has not seen your work: need and why, names, no ids or paths. Then keep working on the steps that do not depend on the answer; silence is no answer. The answer is in `orch ticket show <id>`: set the ticket active and follow it. Something they must see is a card, never a question that points at a file.
 
 **Wait**
 
@@ -95,7 +95,6 @@ When the ticket reaches Review, orch sends its summary and files to the person b
 - Asking for a password, token or key, also as an option. Never put one in a ticket, note or chat text.
 - A summary (ticket or step) over 200 characters: details go in `--note` or a file.
 - `done` with a step without evidence, or a part of Done when that no step covers: name it with `--proves "<that part, quoted>"` on `orch check done`. A pull request needs a check that ran.
-- Where helpers may finish: `done` while a linked pull request is not merged: `orch wait <id> --on pr:<url>`.
 - Visual work without a picture of the finished result on a task.
 - "Won't do": only the person marks it, and only the exact question in `evidence` does it.
 - Answering a card, a draft or a run card yourself: only the person does.

@@ -23,9 +23,11 @@ def _dir(root: Path) -> Path:
     return runfiles.run_dir(root, "automation")
 
 
-def _verified(root: Path, rec: dict | None) -> int | None:
+def _judge(root: Path, rec: dict | None) -> tuple[int | None, bool]:
+    """(the pid when the record names our loop for this folder, sure). sure=False: the process is alive but
+    `ps` did not answer (a busy computer), so it may well be ours: nothing is signalled and nothing forgotten."""
     if not rec:
-        return None
+        return None, True
     pid, started, nonce = rec.get("pid"), rec.get("started"), rec.get("nonce")
     if not (
         valid_pid(pid)
@@ -34,14 +36,28 @@ def _verified(root: Path, rec: dict | None) -> int | None:
         and isinstance(nonce, str)
         and re.fullmatch(r"[0-9a-f]{32}", nonce)
     ):
-        return None
-    if not alive(pid) or runfiles.proc_start(pid) != started:
-        return None
+        return None, True
+    if not alive(pid):
+        return None, True
+    began = runfiles.proc_start(pid)
+    if began is None:
+        return None, False
+    if began != started:
+        return None, True
     if os.name != "nt":  # POSIX: it must also be our command for this folder
         cmd = runfiles.command(pid)
+        if not cmd:
+            return None, False
         if not runfiles.runs_args(cmd, ["-m", "orch_automation", "--dir", str(root.resolve()), "run"]):
-            return None
-    return pid
+            return None, True
+    return pid, True
+
+
+def _verified(root: Path, rec: dict | None) -> int | None:
+    return _judge(root, rec)[0]
+
+
+CANNOT_CHECK = "The computer is too busy to check the automation process. Try again in a moment."
 
 
 def running_pid(root: Path, clean: bool = True) -> int | None:
@@ -49,8 +65,8 @@ def running_pid(root: Path, clean: bool = True) -> int | None:
         d = _dir(root)
     except RuntimeError:
         return None
-    pid = _verified(root, runfiles.read_json(d / "automation.json"))
-    if pid is None and clean:
+    pid, sure = _judge(root, runfiles.read_json(d / "automation.json"))
+    if pid is None and clean and sure:
         runfiles.remove(d / "automation.json")  # stale or not ours: ignored, rewritten on the next start
     return pid
 
@@ -164,7 +180,13 @@ def stop(root: Path) -> str:
         return "not verified"
     if not rec:
         return "not running"
-    if not stop_tree(rec.get("pid"), verified=lambda: _verified(root, rec) is not None):
+    if not alive(rec.get("pid")):  # it crashed or the computer restarted: nothing runs (ORCH-5249)
+        runfiles.remove(_dir(root) / "automation.json")
+        return "not running"
+    pid, sure = _judge(root, rec)
+    if not sure:  # it may be ours: the record stays for the next try (the CLI says so, exit 1)
+        raise RuntimeError(CANNOT_CHECK)
+    if not stop_tree(rec.get("pid"), verified=lambda: pid is not None):
         runfiles.remove(_dir(root) / "automation.json")
         return "not verified"
     runfiles.remove(_dir(root) / "automation.json")

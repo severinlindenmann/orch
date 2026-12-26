@@ -226,7 +226,8 @@ def collect(root: Path, at: datetime | None = None, lanes: tuple[str, ...] = DEF
             add("parent_closed", [r["key"]], f"its parent {r['parent']} is closed")
         done, total = r["steps"]
         if total and done == total and r["status"] not in ("review",):
-            add("steps_done", [r["key"]], f"all {total} steps are done but it is still open")
+            steps = "1 step is" if total == 1 else f"all {total} steps are"
+            add("steps_done", [r["key"]], f"{steps} done but it is still open")
         if r["placeholder_title"] or not (r["description"] or r["note"]):
             add("unclear", [r["key"]], "placeholder title" if r["placeholder_title"] else "no description")
     for d in devexpert.duplicates([r for r in rows if r["lane"] not in CLOSED_LANES]):

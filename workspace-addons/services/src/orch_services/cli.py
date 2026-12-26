@@ -435,6 +435,10 @@ def _emit(args, data: dict, text: str) -> int:
 
 def _file_trouble(e: OSError) -> str:
     """One plain sentence for a file orch could not read or change."""
+    from orch.errors import disk_full
+
+    if full := disk_full(e):  # the core's sentence: no other program is in the way
+        return str(full)
     what = f" {Path(str(e.filename)).name}" if e.filename else ""
     why = e.strerror or type(e).__name__
     return (
@@ -819,6 +823,14 @@ def cmd_leave(args, root: Path) -> int:
     not made by orch: they are left as they are. Any service that cannot be removed: exit 2 with the one next step."""
     _may_end(root, "this would remove every service")
     recs, bad = store.load_all(root)
+    if getattr(args, "look", False):  # `orch addon remove services` asks what stays; nothing is changed
+        left = [r["name"] for r in recs if r.get("adopted") is None]
+        nxt = (
+            f"Still on this computer: {', '.join(left)}."
+            if left
+            else "No services are left on this computer."
+        )
+        return _emit(args, {"left": left, "next": nxt}, nxt)
     if bad:
         raise Refused(
             f"{bad} service file(s) in {store.records_dir(root)} cannot be read, so orch cannot remove their"
@@ -1261,7 +1273,7 @@ def main(argv=None) -> int:
     s.add_argument("--by")
     p("view")
     p("needs")
-    p("leave")
+    p("leave").add_argument("--look", action="store_true")
     want_json = "--json" in argv
     try:
         args = ap.parse_args(argv)

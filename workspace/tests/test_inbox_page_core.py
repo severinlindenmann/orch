@@ -159,7 +159,7 @@ def test_undo_takes_the_files_off_and_adding_again_gives_one_copy(proj, closed):
     assert (tickets.load(proj, tid)["status"] == "dropped") is closed
 
 
-def test_dropping_a_deleted_item_again_brings_it_back_only_for_a_person(proj):
+def test_dropping_a_deleted_item_again_brings_it_back_and_a_retry_does_not(proj):
     d = inbox_drop.drop(proj, [("a.txt", b"one")], by=ME, batch="b_first00")
     inbox_drop.delete(proj, [d["batch"]], by=ME)
     r = inbox_drop.drop(proj, [("other name.txt", b"one")], by=ME, batch="b_second0")
@@ -169,7 +169,7 @@ def test_dropping_a_deleted_item_again_brings_it_back_only_for_a_person(proj):
     inbox_drop.drop(proj, [("a.txt", b"one")], by=ME, batch="b_third00")  # it waits: the newest group has it
     assert [g["batch"] for g in inbox_drop.listing(proj)["groups"]] == ["b_third00"]
 
-    for source, batch in (("webhook", None), ("phone", "b_phone000")):  # a retry leaves the bin alone
+    for source, batch in (("webhook", "b_hook0000"), ("phone", "b_phone000")):  # one message once more
         kw = {"source": source, "frm": "x", "by": "orch", "batch": batch}
         x = inbox_drop.drop(proj, [("w.txt", source.encode())], **kw)
         inbox_drop.delete(proj, [x["batch"]], by=ME)

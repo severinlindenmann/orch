@@ -31,7 +31,7 @@ def _live(proj, run, state, age_min, by=AUTO):
 
 @pytest.fixture
 def calm(monkeypatch):
-    monkeypatch.setattr(runs_live.procs, "helpers_busy", lambda root: None)
+    monkeypatch.setattr(runs_live, "busy_words", lambda own, load=None: None)
     monkeypatch.setattr(runs_live, "_keeps_busy", lambda root, rec: False)
 
 
@@ -55,7 +55,7 @@ def test_a_long_quiet_session_frees_an_automatic_place(proj, run, calm, state, a
 
 
 def test_a_quiet_session_with_background_helpers_still_counts(proj, run, monkeypatch):
-    monkeypatch.setattr(runs_live.procs, "helpers_busy", lambda root: None)
+    monkeypatch.setattr(runs_live, "busy_words", lambda own, load=None: None)
     monkeypatch.setattr(runs_live, "_keeps_busy", lambda root, rec: True)
     _live(proj, run, "idle", 45)
     _live(proj, run, "idle", 45)
@@ -128,9 +128,12 @@ def test_a_persons_start_counts_when_the_ticket_already_stood_in_line(proj, run,
     a, b = _ticket(run, "First"), _ticket(run, "After the first")
     runs_live._queue_for_slot(proj, b, AUTO, "start please")
     assert run("wait", b, "--on", f"ticket:{a}", "--by", "human:t")[0] == 0
+    runs_live._queue_for_slot(proj, b, AUTO, "start please")  # no person: it still waits, nothing is said
     assert runs_live.waiting_line(proj) == []
+    assert runs_live.START_KEPT not in [h["text"] for h in tickets.load(proj, b)["history"]]
     runs_live._queue_for_slot(proj, b, "human:t", "start please")
     assert [t for t, _ in runs_live.waiting_line(proj)] == [b]
+    assert runs_live.START_KEPT in [h["text"] for h in tickets.load(proj, b)["history"]]
 
 
 @pytest.mark.parametrize("by,later", [(AUTO, False), ("human:t", True)])

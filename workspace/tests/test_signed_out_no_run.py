@@ -328,3 +328,58 @@ def test_a_signed_in_start_with_wait_signin_starts_as_before(proj, chosen, monke
     code, _, err = run("run", "start", tid, "--wait-signin", "--json", "--by", "human:t")
     assert code == 0 and seen == [tid], err
     assert tickets.load(proj, tid)["status"] == "open"
+
+
+# ------------------------------------------------------------------- without the Start work right (ORCH-4926)
+
+
+@pytest.fixture
+def no_start(proj):
+    """A person on the people list who may decide (answer) but not start work, and one who may."""
+    from orch import people
+
+    people.turn_on(proj, "Sev")
+    return {
+        "max": "human:" + people.add(proj, "Max", ["write", "decide"])["id"],
+        "lea": "human:" + people.add(proj, "Lea", ["write", "decide", "start"])["id"],
+    }
+
+
+@pytest.mark.parametrize("way", ["answer", "answer to prepare", "--wait-signin", "--prepare"])
+def test_a_person_without_start_work_starts_nothing_also_not_after_the_sign_in(
+    proj, chosen, monkeypatch, new_ticket, run, no_start, way
+):
+    """The ticket waited for the sign-in before the right was asked, and orch itself then started it."""
+    monkeypatch.setattr(runs_live, "_full", lambda root: 0)
+    monkeypatch.setattr(runs_live, "_held", lambda root, by="agent:tend": None)
+    _logins(proj, "renew")
+    prepare = "prepare" in way
+
+    def go(by):
+        tid = new_ticket("Opening hours page")
+        if way.startswith("answer"):
+            runs_live._start_for_answer(proj, tid, by, prepare=prepare)
+            return tid, 0, ""
+        code, _, err = run("run", "start", tid, way, "--by", by)
+        return tid, code, err
+
+    tid, code, err = go(no_start["max"])
+    if way == "--wait-signin":
+        assert code != 0 and "Max may not start work here" in err
+    t = tickets.load(proj, tid)
+    assert t["status"] == "open" and not renew.waits_for_signin(t)
+    assert (t.get("prepare") or {}).get("signin") is not True
+    if way == "answer":
+        assert any("Max may not start work here" in x for x in _texts(proj, tid))
+    allowed, _, _ = go(no_start["lea"])  # who may start: it waits for the sign-in, as before
+
+    began = []
+
+    def fake(root, t, by, **kw):
+        began.append(t)
+        return {"ticket": t, "run": "r_1", "agent": "claude", "log": "x", "mode": "oneshot"}
+
+    monkeypatch.setattr(runs, "start", fake)
+    _logins(proj, "works")
+    renew.go_on(proj, "claude")
+    assert began == [allowed]
