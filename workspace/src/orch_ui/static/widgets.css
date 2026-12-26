@@ -4655,9 +4655,9 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .show-menu>summary[data-hiding]>.ic-wrap .ic,.show-menu>summary[data-hiding]>.ic{color:var(--brand)}
 .show-menu>.show-pop{left:auto;right:0;z-index:60;gap:var(--s1);width:calc(var(--s9)*5);max-width:calc(100vw - var(--s6));padding:var(--s3)}
 .show-pop .eyebrow,.show-pop .show-note{margin:0}
-/* Phone (ORCH-5733): the button stands at the left of its row, so a menu hung on its right edge left the screen; like the
-   state menu it hangs on the left edge, and moves with its button when the page scrolls. */
-@media (max-width:720px){.show-menu>.show-pop{left:0;right:auto;max-width:calc(100vw - var(--s4)*2)}}
+/* Phone (ORCH-5733): the menu stays on the screen and moves with its button when the page scrolls. There the ticks are in
+   the Filter menu (ORCH-4802) at the right end of the search row, so it hangs on the right edge as on a wide screen. */
+@media (max-width:720px){.show-menu>.show-pop{max-width:calc(100vw - var(--s4)*2)}}
 /* State menu (ORCH-4564): a quiet button that says whether a feature runs ("Auto Review: On", a dot that is green while on)
    and opens its switches in place; the rows are ordinary .card-row lines. */
 .state-menu{flex:none}
