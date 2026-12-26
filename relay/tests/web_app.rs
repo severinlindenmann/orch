@@ -975,6 +975,43 @@ async fn an_always_answer_from_the_web_app_needs_a_fresh_code() {
     let _ = ck;
 }
 
+/// ORCH-5154: a right code at "Type a fresh code" starts the count of wrong codes again, as a right code at the
+/// sign-in does. Before, typos spread over a quarter hour locked the person out with right codes in between.
+#[tokio::test]
+async fn a_right_fresh_code_starts_the_count_of_wrong_codes_again() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    let p = person(&t, "Rosa", rights(&[(&a, "owner")])).await;
+    let ck = sign_in(&t, &p).await;
+    let step_up = |code: String| {
+        let r = app_req(&t, reqwest::Method::POST, "/app/stepup", Some(&ck));
+        async move {
+            r.json(&json!({"code": code}))
+                .send()
+                .await
+                .unwrap()
+                .status()
+                .as_u16()
+        }
+    };
+    for _ in 0..4 {
+        assert_eq!(step_up("000000".into()).await, 403);
+    }
+    assert_eq!(step_up(fresh_code(&t, &p)).await, 200);
+    // one more typo is the first of a new count, not the fifth of the old one
+    assert_eq!(step_up("000000".into()).await, 403);
+    assert_eq!(
+        step_up(fresh_code(&t, &p)).await,
+        200,
+        "a right code after one typo is taken"
+    );
+    // five wrong codes in a row still mean a wait, also for the right code
+    for _ in 0..5 {
+        assert_eq!(step_up("000000".into()).await, 403);
+    }
+    assert_eq!(step_up(fresh_code(&t, &p)).await, 429);
+}
+
 // ---------- sign-out, Reset ----------
 
 #[tokio::test]
@@ -1307,6 +1344,33 @@ async fn old_browser_links_obey_the_switch_and_rights_and_stop_by_the_admins_but
         (ol["count"].as_i64(), ol["ended"].as_bool()),
         (Some(0), Some(true))
     );
+}
+
+/// ORCH-5154: the history line of the cut counts one link as one ("1 old browser link stopped").
+#[tokio::test]
+async fn the_history_line_of_one_stopped_old_browser_link_is_singular() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    old_link(&t, &[&a]);
+    let (s, v) = t
+        .admin_json("POST", "/admin/api/old-browser-links/stop", None)
+        .await;
+    assert_eq!((s, v["stopped"].as_i64()), (200, Some(1)));
+    let line = |t: &T| {
+        let c = t.app.db.lock().unwrap();
+        c.query_row(
+            "SELECT what FROM relay_history WHERE kind='old_links' ORDER BY seq DESC LIMIT 1",
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(line(&t), "1 old browser link stopped");
+    old_link(&t, &[&a]);
+    old_link(&t, &[&a]);
+    t.admin_json("POST", "/admin/api/old-browser-links/stop", None)
+        .await;
+    assert_eq!(line(&t), "2 old browser links stopped");
 }
 
 #[tokio::test]
@@ -1803,7 +1867,8 @@ async fn the_installed_app_has_its_manifest_worker_and_icons() {
     assert_eq!(f.headers()["x-frame-options"], "SAMEORIGIN");
     assert!(f.text().await.unwrap().contains("/app/frame.js"));
     let fj = get("/app/frame.js").await.unwrap();
-    assert!(fj.text().await.unwrap().contains("OPF1"));
+    let fj = fj.text().await.unwrap();
+    assert!(fj.contains("OPF1") && fj.contains("OPF2"));
     assert!(page
         .text()
         .await

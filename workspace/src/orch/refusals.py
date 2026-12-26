@@ -27,6 +27,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from orch import diag, statefile
+from orch.errors import Taken
 
 FILE = "refusals.jsonl"
 ROTATE_BYTES = 1_000_000  # then one older file is kept beside it
@@ -196,7 +197,8 @@ def count(root: Path | None, command: str, e: BaseException | None) -> None:
     """One refused command, written down. Never raises and never waits long: a missed line is no loss.
     `e` None: an add-on's own program refused, which says its reason itself."""
     with contextlib.suppress(Exception):
-        if not diag.enabled(root):
+        queued = getattr(e, "extra", {}).get("pending")  # a start kept in line (ORCH-6241)
+        if isinstance(e, Taken) or queued or not diag.enabled(root):  # waiting one's turn is no fault
             return
         path = _path()
         if not path.parent.is_dir():
@@ -305,7 +307,7 @@ def summary(days: int = DAYS, limit: int = 10) -> dict:
     for r in _rows(days):
         at, cmd, text = r["at"], str(r["cmd"]), r.get("text")
         key = str(text) if text else f"(orch {cmd} says why itself)"
-        new = {"times": 0, "ws": set(), "tickets": Counter(), "cmds": Counter(), "last": at}
+        new = {"times": 0, "by_helpers": 0, "ws": set(), "tickets": Counter(), "cmds": Counter(), "last": at}
         g = groups.setdefault(key, new)
         total += 1
         g["times"] += 1
@@ -316,6 +318,7 @@ def summary(days: int = DAYS, limit: int = 10) -> dict:
             spaces.add(r["ws"])
         if r.get("ticket"):
             g["tickets"][r["ticket"]] += 1
+            g["by_helpers"] += 1
     top = sorted(groups.items(), key=lambda kv: (-kv[1]["times"], kv[0]))
     return {
         "days": days,
@@ -329,6 +332,7 @@ def summary(days: int = DAYS, limit: int = 10) -> dict:
                 "workspaces": len(g["ws"]),
                 "tickets": len(g["tickets"]),
                 "repeated": sum(n > 1 for n in g["tickets"].values()),  # tickets that met it twice or more
+                "by_helpers": g["by_helpers"],
                 "commands": [c for c, _ in g["cmds"].most_common(3)],
                 "last": g["last"],
             }

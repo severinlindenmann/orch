@@ -358,7 +358,7 @@ class Upstream:
 
     def app_answer(self, lane, msg: dict):
         """What to do with the answer to this tool call: keep it with its app for the chat. None: no app."""
-        from orch import mcplist
+        from orch import mcplist, tickets
 
         params = msg["params"]
         tool = self.tools.get(params["name"])
@@ -368,7 +368,7 @@ class Upstream:
         meta = params.get("_meta") if isinstance(params.get("_meta"), dict) else {}
 
         def keep(result: dict) -> None:
-            app = ""
+            app, when = "", tickets.now()  # now: the helper may reply while the page is read
             with contextlib.suppress(Exception):  # no page: the chat says so
                 html, ui = self._page(lane, uri)
                 with contextlib.suppress(Refused):
@@ -385,6 +385,7 @@ class Upstream:
                 args=params.get("arguments"),
                 result=result,
                 call=mcplist.call_id(meta),
+                when=when,
             )
 
         return keep

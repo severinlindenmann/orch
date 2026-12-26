@@ -92,12 +92,15 @@ const age = value => {
   return window.DashHelpers.ago(d.toISOString(), now().getTime());  // one calm format: 'just now', '3 min ago'
 };
 const tickets = () => array(state?.tickets).filter(t => t.status !== 'dropped');
+// The dropped ones too: what a waiting ticket waits for is still named after it was dropped.
+const ticketsAndDropped = () => array(state?.tickets);
 const addons = () => array(state?.addons);
 // Every ticket, Won't do and Superseded too: their board cards open the ticket page and can move back.
 const sameTicket = (t, id) => t && (String(t.id) === String(id) || (typeof t.key === 'string' && t.key.toUpperCase() === String(id).toUpperCase()));
 // ORCH-522: the live state holds open and recently finished tickets, as rows cut short ("slim": the last history lines
 // and proofs). The ticket page reads one whole ticket from GET /api/ticket/<id>, kept here; a newer live row reads it again.
 const fullTickets = new Map(), fullLoading = new Set(), fullMissing = new Set();
+const brokenTickets = new Map();  // the asked id or key -> {text, sure}: its ticket file is broken (ORCH-5108)
 function loadFullTicket(ref) {
   const key = String(ref);
   if (snapshot || fullLoading.has(key)) return null;
@@ -112,7 +115,7 @@ function loadFullTicket(ref) {
   // without an early read the read starts at once, as before
   const first = fresh ? Promise.resolve(fresh).then(b => b?.ticket && sameTicket(b.ticket, key) ? b : null, () => null).then(b => b || read()) : read();
   return first
-    .then(body => { const t = body?.ticket; if (t?.id) { fullTickets.set(t.id, t); fullMissing.delete(key); } else if (body) fullMissing.add(key); return t || null; })
+    .then(body => { const t = body?.ticket; if (body?.broken?.text) brokenTickets.set(key, body.broken); else brokenTickets.delete(key); if (t?.id) { fullTickets.set(t.id, t); fullMissing.delete(key); } else if (body) fullMissing.add(key); return t || null; })
     .catch(() => { fullMissing.add(key); return null; })
     .finally(() => { fullLoading.delete(key); if (typeof render === 'function') render(); });
 }
@@ -480,6 +483,7 @@ function holdsPlace(node) {
   if (node.nodeType !== 1 || typeof document !== 'object') return false;
   const at = document.activeElement;
   if (at && at !== document.body && node.contains(at)) return true;
+  if (node.querySelector('iframe.chat-app-frame')) return true;  // a frame that is moved loads again: the app in it would start over (ORCH-4673)
   try { return node.matches(':popover-open') || !!node.querySelector(':popover-open'); } catch (_) { return false; }  // a browser without popovers
 }
 function reconcile(target, source) {
@@ -723,19 +727,39 @@ function rulesNavRow(navLink) {
   if (snapshot || typeof RULES_PAGE_NAME !== 'string' || typeof rulesPage !== 'function') return null;
   return h('div', {className:'nav-row', 'data-key':'nav-row-rules'}, navLink('#rules', RULES_PAGE_NAME, 'shield'));
 }
-// Spaces in the menu under Home (ORCH-4224, D2): Spaces, then each open space by its icon and name, the shown one marked.
-// Shown with a core that knows spaces (state.spaces), never in a shared copy.
+// Spaces in the menu under Home (ORCH-4224, D2): Spaces, then the open spaces used last by icon and name, the shown one
+// marked. Shown with a core that knows spaces (state.spaces), never in a shared copy.
 // ORCH-4412: each Space shows its own number (its questions are not in the Review badge); a finished Space is not listed.
+// ORCH-6221: at most SPACES_IN_MENU rows; the Spaces page has all of them. What the other ones wait for stands on the
+// Spaces row, so no question goes unseen. Which were used last is kept in this browser; never opened: newest first.
+const NAV_SPACES = 'orch.nav.spaces', SPACES_IN_MENU = 3;
+function menuSpaces(open, here) {
+  let used = navList(NAV_SPACES) || [];
+  const shown = here.startsWith('#space/') ? here.slice('#space/'.length) : '';
+  if (used[0] !== shown && open.some(sp => sp.id === shown)) {
+    used = [shown, ...used.filter(id => id !== shown && open.some(sp => sp.id === id))];
+    navWrite(NAV_SPACES, JSON.stringify(used));
+  }
+  const rank = sp => { const at = used.indexOf(sp.id); return at < 0 ? used.length : at; };
+  return open.slice().reverse().sort((a, b) => rank(a) - rank(b)).slice(0, SPACES_IN_MENU);  // state.spaces is oldest first
+}
 function spacesNav(here, navLink) {
   if (snapshot || !Array.isArray(state?.spaces)) return null;
-  const list = state.spaces.filter(sp => sp && /^s_[a-z0-9]{6,16}$/.test(sp.id) && !sp.finished);
-  const item = sp => {
-    const n = typeof needsToday === 'function' ? needsToday(sp.id).count : 0, words = window.DashHelpers.needsYou(n);
-    return h('a', {className:'nav-item nav-sub-item', href:'#space/' + sp.id, 'aria-current':here === '#space/' + sp.id ? 'page' : null, 'aria-label':clean(sp.name) + (n ? ', ' + words : ''), 'data-key':'nav-space-' + sp.id},
-      h('span', {className:'nav-sub-ic', 'aria-hidden':'true'}, sp.icon || '•'), h('span', {className:'nav-label'}, clean(sp.name)),
-      n ? h('span', {className:'count', title:words, 'data-key':'nav-space-n-' + sp.id}, String(n)) : null);
+  const open = state.spaces.filter(sp => sp && /^s_[a-z0-9]{6,16}$/.test(sp.id) && !sp.finished);
+  const list = menuSpaces(open, here);
+  const waits = sp => typeof needsToday === 'function' ? needsToday(sp.id).count : 0;
+  const badge = (n, key) => {
+    const words = window.DashHelpers.needsYou(n);
+    return n ? h('span', {className:'count', title:words, 'aria-label':words, 'data-key':key}, String(n)) : null;
   };
-  return fragment(navLink('#spaces', 'Spaces', 'space'), list.length ? h('div', {className:'nav-sub', 'data-key':'nav-spaces'}, list.map(item)) : null);
+  const item = sp => {
+    const n = waits(sp), name = clean(sp.name);
+    return h('a', {className:'nav-item nav-sub-item', href:'#space/' + sp.id, title:name, 'aria-current':here === '#space/' + sp.id ? 'page' : null, 'aria-label':name + (n ? ', ' + window.DashHelpers.needsYou(n) : ''), 'data-key':'nav-space-' + sp.id},
+      h('span', {className:'nav-sub-ic', 'aria-hidden':'true'}, sp.icon || '•'), h('span', {className:'nav-label'}, name),
+      badge(n, 'nav-space-n-' + sp.id));
+  };
+  const hidden = open.filter(sp => !list.includes(sp)).reduce((sum, sp) => sum + waits(sp), 0);
+  return fragment(navLink('#spaces', 'Spaces', 'space', badge(hidden, 'nav-spaces-n')), list.length ? h('div', {className:'nav-sub', 'data-key':'nav-spaces'}, list.map(item)) : null);
 }
 let busyKey = '';  // the button that lost the keyboard while it saves (render gives it back)
 function render(arrived = new Set()) {
@@ -1750,6 +1774,7 @@ main.addEventListener('click', async event => {
     render();
   }
   if (action === 'addon-more') { const n = control.dataset.name; if (addonOpen.has(n)) addonOpen.delete(n); else addonOpen.add(n); render(); }
+  if (action === 'switch-here') turnOnHere(String(control.dataset.keys || '').split(' ').filter(Boolean), control);
   if (action === 'need') openNeed(array(state.needs).find(n => n.id === control.dataset.need), control);
   if (action === 'retry-addon') loadAddon(shownAddon(), true);
   if (action === 'start') {

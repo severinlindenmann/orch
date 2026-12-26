@@ -159,7 +159,13 @@ a workflow under `.github/workflows/` or a CODEOWNERS file (root, `.github/` or 
 one with the core waiter in check-only mode (`run_one(url, False, queue=True)`) and never merged by the queue; its
 group is closed afterwards. Green: its head gets the mark ("Checked green in a queue group on top of <base>"), the
 Merge card is made on its ticket when there is none (the person's click merges it), and the entry ends `out`
-with reference state `owner merges` (nobody woken). Red: it leaves like any red group of one. Red (a check failed): the group is closed and only its members are split by what
+with reference state `owner merges` (nobody woken). Red: it leaves like any red group of one. A person's click goes
+next (ORCH-6107): a waiting entry whose Merge card a person answered Merge at its newest commit (GitHub takes no
+review from the author, so the queue merges it) stands behind the `first` entries and ahead of all others (entry
+fields `clicked`, `click_seen`: that commit), and its ticket says so (reference state `next to merge`). The rule "at
+most one round in three alone" holds it back once at most (`waited_turn`). `proved` (`<base>:<commit>`) is what its
+own green group checked: with `merge_alone` on, the Merge still standing and the base having changed none of its files
+since it took the base in, the queue approves and merges it without a second round; else it runs once more. Red (a check failed): the group is closed and only its members are split by what
 failed (ORCH-558): the words of the failed checks' names (`addons / dashboard-clickthroughs` -> addons, dashboard,
 clickthroughs; words like test or ubuntu left out) are compared with the words of each member's changed paths;
 the members sharing the most are the suspects. The others run again together first, the suspects after. No member
@@ -223,13 +229,15 @@ under the ticket's Details; set with `orch ticket set <ticket> pull-requests.mer
 - Every watcher round first reads the repositories the tickets link (a pull request, an issue or the repository on an
   open ticket, plus every linked pull request not yet recorded merged or closed), one read-only `gh api graphql`
   call per repository (open pull requests, newest 50, the linked ones by number, and `viewerPermission`), at most
-  10 repositories. A repository this login may change (`ADMIN`, `MAINTAIN`, `WRITE`) is the workspace's own: all
+  10 repositories. That call looks up the 40 newest linked numbers; with more, the older ones take turns, up to 40 per
+  round in one more call (ORCH-6208). A repository this login may change (`ADMIN`, `MAINTAIN`, `WRITE`) is the workspace's own: all
   its open pull requests are kept. Of any other repository (another project's, which a ticket names) only the
   pull requests a ticket links are kept (ORCH-2633). A repository no round reads any more is dropped with the open
   pull requests kept from it.
   Nothing is written to GitHub. Kept in `.orch/addons/pull-requests/prs.json` (`{"schema":
-  "orch.pull-requests-prs/1", "polled_at", "repos": {repo: {"polled_at", "error"?, "own", "open": [n]}}, "prs":
-  {url: row}}`; the folder and file are never followed through a link).
+  "orch.pull-requests-prs/1", "polled_at", "repos": {repo: {"polled_at", "error"?, "own", "open": [n], "kept": [n],
+  "line": [n], "turn"?}}, "prs":
+  {url: row}}`; `kept`: open rows this round did not ask about, `line` and `turn`: whose turn is next; the folder and file are never followed through a link).
 - A ticket changes only through the core: `orch pull-requests act refresh --by agent:pull-requests -- <ticket>`
   (env `ORCH_PULL_REQUESTS_CACHED=1`: answer from prs.json), and only when what it shows differs. The answer sets
   each pull request link's `status` (`open`, `draft`, `checks running`, `checks failed`, `conflict`, `behind`,

@@ -109,6 +109,9 @@ Mac** (`to: "ph_…"` of a `computer` device) or back. It has no `chat`, no `seq
 event and no phone push, and it is never in the feed (`/v1/feed`). The relay stores it in its own table (`mac_msgs`),
 never with the chat rows, and deletes the row when it is done and after 24 h at the latest.
 
+Commands run on a computer in a customer's network are their own message types, `reach` and `reach_result`
+(`reach.md`). Nothing in this file changes for them.
+
 | Type | From, to | Signed with | What |
 |---|---|---|---|
 | `mac` | workspace → Mac | the workspace's Ed25519 key (`sig_v` 1, purpose `msg`) | a request: one action |
@@ -139,6 +142,7 @@ never with the chat rows, and deletes the row when it is done and after 24 h at 
   | `orch ask` with a `.md`, `.txt` or `.json` file (`--file`, `--before`, `--after`, `--option`) | card: phone, sync | `cli_review._read_small` |
   | `orch check record --output` | ticket: phone, sync | `tickets._output_tail` (the whole file) |
   | `ticket new` and `ticket edit --texts-stdin`, `ticket found`, `orch inbox drop --text-stdin` | ticket, Inbox: phone, sync | the piped bytes, in `cli.py` and `cli_inbox.py` |
+  | `orch inbox forward --context-file` and `--context-stdin` (ORCH-6211) | other workspaces | the read bytes, in `cli_inbox.py`; `--file` and every part by `scan_blob` |
   | `orch chat points` | Chat card: phone | the file, in `cli_chat.py` |
   | `orch factory idea`, `draft`, `propose`, `autopilot`, `change`, `stop` (file or stdin) | cards; another workspace | `orch_factory.cli` |
   | `orch automation fix propose --diff` | card: phone | `fixcheck.propose` |

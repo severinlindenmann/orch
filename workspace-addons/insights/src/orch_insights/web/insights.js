@@ -283,7 +283,7 @@ function fillBars() {
 }
 
 const short = (n, d, unit) => `${(n / d).toFixed(1).replace(/\.0$/, "")}${unit}`;
-const fmt = n => n >= 1e6 ? short(n, 1e6, "M") : n >= 1e3 ? short(n, 1e3, "k") : String(n);
+const fmt = n => n >= 999950 ? short(n, 1e6, "M") : n >= 1e3 ? short(n, 1e3, "k") : String(n);  // never "1000k"
 
 // Work and tokens come from two records: work without recorded tokens is not "no helper work" (ORCH-232).
 function modelsEmptyText(view, runs) {

@@ -28,8 +28,8 @@ after they log out (their own account only, no admin rights) and says so in one 
 The id is a short name in lowercase letters, digits and dashes. Everything after `--` is the command, word by word.
 A service that listens on a port always gets `--port <n>` too (not only inside its command), so orch knows the port
 is in use.
-`--cwd <folder>` runs it in a folder of this workspace (default: the workspace folder). `--auto` makes it start by
-itself.
+`--cwd <folder>` runs it in a folder of this workspace (default: the workspace folder). `--auto` makes it start at
+login; only a person sets that (you are refused: add it without, or ask them).
 
 **Share a folder by link** (a page, a report, drafts for someone to open in the browser)
 
@@ -53,8 +53,12 @@ needed) in the `[services]` table of `.orch/config.toml` once.
     orch services start <id>
     orch services stop <id>
     orch services restart <id>
-    orch services auto <id> on      # or off
+    orch services auto <id> off     # on = start at login: only a person
     orch services important <id> on # the person relies on it: Stop on the page asks once first
+
+While helpers or remote sign-in are active, you may stop, restart and remove only the services your own ticket made
+(`--ticket` at `add` or `share`). For any other service, ask the person with `orch ask`; do not try again and do not
+use another command to get around it. A job taken over with Manage with orch is the person's, never your own.
 
 **Health check and a service that keeps stopping** (one pass, then it ends)
 

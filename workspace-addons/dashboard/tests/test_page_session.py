@@ -627,6 +627,7 @@ ACT_ARGS = {
     "space.reopen": {"space": "s_abc123"},
     "space.lead": {"space": "s_abc123", "cmd": "start"},
     "inbox.new": {"items": ["b_0123456789abcdef"]},
+    "inbox.forward": {"items": ["m_0123456789abcdef"], "to": ["ws_0123456789"]},  # ORCH-6211
     "inbox.delete": {"items": ["m_0123456789abcdef"]},
     "inbox.restore": {"items": ["m_0123456789abcdef"]},
     "inbox.back": {"items": ["m_0123456789abcdef"]},  # ORCH-4002: the Inbox page and Settings > Inbox
@@ -645,6 +646,7 @@ ACT_ARGS = {
     "session.pin": {"session": TID, "pinned": True},
     "session.name": {"session": TID, "name": "Lunch money"},
     "session.new": {"kind": "empty"},
+    "mcp-app.choose": {"ticket": TID, "id": "0" * 20 + "-" + "a" * 8, "choice": "always"},
     "mcp-app.call": {"app": "a" * 64, "method": "tools/call", "name": "x", "arguments": {}},
     "run.stop": {"ticket": TID},
     "ticket.wait": {"ticket": TID, "clear": True},
@@ -1277,6 +1279,18 @@ def test_device_link_requires_session_and_is_single_use(live):
     token = link["fragment"].removeprefix("#launch=")
     assert post(port, "/session", {"token": token})[0] == 200
     assert post(port, "/session", {"token": token})[0] == 403
+
+
+def test_no_device_link_to_an_address_that_did_not_open(live, monkeypatch):
+    """ORCH-5419: the button says why instead of handing out a dead link."""
+    from orch import services
+
+    root, port = live
+    cookie = session(root, port)
+    said = "Could not listen on 100.64.0.7:8791. Stop that program, then restart the dashboard."
+    monkeypatch.setattr(services, "network_problems", lambda r, name, pid: [said])
+    status, _, body = post(port, "/session/device-link", {}, {"Cookie": cookie})
+    assert status == 403 and body.decode() == said
 
 
 def test_device_link_works_from_proxy_and_replaces_previous(live):

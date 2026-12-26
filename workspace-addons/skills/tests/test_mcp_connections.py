@@ -123,6 +123,26 @@ def test_a_new_workspace_server_says_it_waits_for_a_persons_ok(ws, monkeypatch):
     assert "orch mcp ok files" in row["looks"][0]["fix"]
 
 
+def test_a_program_the_relay_admin_shared_says_what_waits(ws, monkeypatch):
+    """ORCH-5831: it runs on this computer, so a person here says yes once."""
+    from orch import mcplist, mcpsignin, net
+
+    monkeypatch.setattr(mcpsignin, "state", lambda *a: None)
+    kept = {}  # the key store's record (outside the folder)
+    monkeypatch.setattr(mcplist, "_record", lambda root: dict(kept))
+    monkeypatch.setattr(mcplist, "_write_record", lambda root, rec: kept.update(rec))
+    servers = {"crm": {"command": "npx", "args": ["crm-mcp"]}}
+    sec = net.secrets_dir(ws)
+    sec.mkdir(parents=True, exist_ok=True)
+    (sec / "mcp.json").write_text(json.dumps({"mcpServers": servers}))
+    mcplist.record_admin(ws, servers)
+    row = _item(model.build(ws), "crm")
+    assert row["looks"][0]["say"] == "Your relay admin shared this program. It runs here after a person's OK."
+    assert "orch mcp ok crm" in row["looks"][0]["fix"]
+    mcplist.approve(ws, "crm", checked=True)
+    assert _item(model.build(ws), "crm")["looks"] == []
+
+
 def test_a_server_names_its_blocked_tools_also_while_it_waits_for_the_ok(ws, monkeypatch):
     """ORCH-5410: orch mcp list, add and ok name them; a person who gives the OK from this page sees them too."""
     from orch import mcplist, mcpsignin
@@ -209,3 +229,56 @@ def test_a_tools_own_server_is_off_for_helpers_while_they_get_only_orchs_list(ws
     mcplist.set_tool_mcp(ws, "on")
     row = _item(model.build(ws), "mine")
     assert row["on"] is True and row["can_off"] and "note" not in row
+
+
+# ---- Apps in Chat (ORCH-4673) ------------------------------------------------------------------------------------
+
+
+def _with_app(ws, monkeypatch, *addresses):
+    from orch import mcpapps
+
+    _ws_server(ws, "crm", {"command": "crm-server"})
+    at = {"source": "workspace", "where": "crm-server"}
+    monkeypatch.setattr("orch.mcpsignin.target", lambda root, name: dict(at))
+    mcpapps.keep(ws, "crm", "<p>hi</p>", {"csp": {"connectDomains": list(addresses)}}, [], at=at)
+    return _by_id(model.build(ws), "service:workspace:crm")
+
+
+def test_a_service_without_an_app_has_no_switch_for_it(ws):
+    _ws_server(ws, "crm", {"command": "crm-server"})
+    assert "apps" not in _by_id(model.build(ws), "service:workspace:crm")
+
+
+def test_a_person_says_whether_an_app_shows_without_asking(ws, monkeypatch, capsys):
+    row = _with_app(ws, monkeypatch, "https://maps.example.org")
+    assert row["apps"]["on"] is False and row["apps"]["addresses"] == ["https://maps.example.org"]
+    target = "apps:crm:" + row["apps"]["code"]
+
+    def click(verb, by="human:Anna", target=target):
+        code = cli.main(["--dir", str(ws), "act", verb, "--by", by, "--json", "--", target])
+        return code, json.loads(capsys.readouterr().out)
+
+    code, out = click("apps-on", by="agent:claude")
+    assert code == 2 and "Only a person" in out["error"]
+    code, out = click("apps-on")
+    assert code == 0 and out["changed"] is True
+    assert _by_id(model.build(ws), "service:workspace:crm")["apps"]["on"] is True
+    assert click("apps-on")[1]["changed"] is False
+    assert cli._history(ws)[0]["what"] == "apps-on"
+    _with_app(ws, monkeypatch, "https://new.example.org")  # an address the person has not seen
+    apps = _by_id(model.build(ws), "service:workspace:crm")["apps"]
+    assert apps["on"] is True and apps["new"] == ["https://new.example.org"]  # the yes does not cover it
+    code, out = click("apps-on")
+    assert code == 2 and "another address" in out["error"]
+    assert click("apps-off")[1]["changed"] is True  # taken back, whatever address came since
+    assert _by_id(model.build(ws), "service:workspace:crm")["apps"]["on"] is False
+    for bad in ("apps:crm", "service:workspace:crm", "apps:../x:" + "0" * 16):
+        assert click("apps-on", target=bad)[0] == 2
+
+
+def test_a_helper_cannot_allow_an_app(ws, monkeypatch, capsys):
+    row = _with_app(ws, monkeypatch)
+    monkeypatch.setenv("ORCH_RUN", "r_1")
+    target = "apps:crm:" + row["apps"]["code"]
+    assert cli.main(["--dir", str(ws), "act", "apps-on", "--by", "human:Anna", "--json", "--", target]) == 2
+    assert _by_id(model.build(ws), "service:workspace:crm")["apps"]["on"] is False

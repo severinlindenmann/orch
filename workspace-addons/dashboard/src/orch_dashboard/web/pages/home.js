@@ -16,10 +16,17 @@ function changeError(result) {
   if (/^q[0-9]+ changed after it was shown/.test(text)) return 'This question changed since you saw it. Look at it again, then answer.';
   return text;
 }
+// ORCH-5821: a switch that came turned on with the files, with the one press that turns it on on this computer.
+function switchHereRow(row, key) {
+  const keys = array(state?.settings?.not_here);
+  return listRow(key, clean(row.title), clean(row.text), snapshot || !keys.length ? null
+    : h('button', {type:'button', className:'btn outline sm', 'data-action':'switch-here', 'data-keys':keys.join(' '), 'data-key':key + '-here'}, 'Turn on here'), {'data-need-row':row.id});
+}
 // A row of the quiet list at the foot of Home (O-01 D): something to know that is neither blocked work nor a card of
 // the Review page: an add-on's own row with its buttons, a notice, a wait that is late.
 function noteRow(row) {
   const key = 'need-' + row.id;
+  if (row.kind === 'switch:not-here') return switchHereRow(row, key);  // ORCH-5821
   if (needActs(row).length) return needActionsRow(row, key);
   if (!row.ticket && array(row.answer?.options).length) return needNoticeRow(row, key);
   const t = ticketOf(row.ticket), source = !t && row.source ? addonName(row.source) : '', when = typeof age === 'function' ? age(row.since) : '';
@@ -653,6 +660,8 @@ function greeting() {
 // The helper step reads the last sign-in check: the chosen tool's own login, or a helper that needs none.
 function helperStep() {
   const H = window.DashHelpers, out = H.helperSignedOut(state.logins), title = 'Sign in your helper';
+  const bad = state.settings?.file_problem;  // ORCH-5110: the list of helpers is empty then, but one may be set up
+  if (bad) return {title:'orch cannot read its settings file', text:clean(bad.text) + ' ' + clean(bad.fix)};
   if (out) {
     const never = H.needNever(out);
     return {title, text:never ? H.SIGN_IN_WHY : H.helperStartReason(state.logins), item:out,
@@ -718,7 +727,7 @@ function home() {
   const also = [...logins.soon.map(loginSoonRow), ...other.map(g => noteRow(g.row)), ...changes.map(changeRow),
     ...(notices.length ? [notesLine(notices), ...(notesOpen ? notices.map(noteRow) : [])] : []), queueLine(queued),
     ...(parked.length ? [parkedLine(parked), ...(parkedOpen ? parked.map(parkedRow) : [])] : [])].filter(Boolean);
-  const banner = [lineBanner(), typeof reviewPausedLine === 'function' ? reviewPausedLine() : null, typeof browseAskBanner === 'function' ? browseAskBanner() : null, updateCheckCard(), autoUpdateNote()];
+  const banner = [typeof brokenFilesBanner === 'function' ? brokenFilesBanner() : null, lineBanner(), typeof reviewPausedLine === 'function' ? reviewPausedLine() : null, typeof browseAskBanner === 'function' ? browseAskBanner() : null, updateCheckCard(), autoUpdateNote()];
   const day = now().toLocaleDateString('en-GB', {weekday:'long', day:'numeric', month:'long'});
   const said = day + (needCount ? ' · ' + needCount + (needCount === 1 ? ' thing needs you' : ' things need you') : '');
   // ORCH-3904: the phone keeps the top bar with New ticket, so Home has no second one (it had, ORCH-1698)

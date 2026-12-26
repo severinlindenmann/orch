@@ -225,6 +225,8 @@ def _status(d: Path, name: str) -> dict:
     for k in ("link", "account", "error"):
         if isinstance(doc.get(k), str) and state not in ("done", "stopped"):
             out[k] = doc[k]
+    if state == "link" and out.get("link"):  # it can be another company's page (ORCH-5830)
+        out["host"] = mcpoauth.host(out["link"])
     return out
 
 

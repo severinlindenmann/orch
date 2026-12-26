@@ -3,9 +3,11 @@ per repository), keep what was seen in .orch/addons/pull-requests/prs.json, and 
 shows changed. Tickets change only through the core (`orch pull-requests act refresh -- <ticket>`), never here.
 
 prs.json: {"schema": "orch.pull-requests-prs/1", "polled_at", "repos": {"<owner/name>": {"polled_at", "error"?,
-"own", "open": [<number>]}}, "prs": {"<url>": <row>}, "linked": {"<url>": {"id", "key"}}} (rows from prstate.row;
-linked: the ticket that links each pull request in prs, written by the job's pass).
+"own", "open": [<number>], "kept": [<number>], "line": [<number>], "turn"?}}, "prs": {"<url>": <row>}, "linked": {"<url>": {"id", "key"}}, "look": ["<ticket id>"]}
+(rows from prstate.row; linked: the ticket that links each pull request in prs; look: the tickets the next pass asks
+for by name; both written by the job's pass).
 own: this login may change the repository; of another project's repository only linked pull requests are kept.
+kept: open rows of linked pull requests the last read did not ask about. line, turn: whose turn it is (take_turn).
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import time
@@ -157,8 +160,27 @@ def save(root: Path, data: dict) -> None:
 SKIPPED = "Could not read the ticket list; kept the last read."
 
 
+def _here(root: Path, args: tuple):
+    """(exit code, JSON) of a read the core answers in this process (orch.reads.call) when ORCH_BIN is this very
+    orch, or None to start the command (ORCH-5741: the watcher started an orch every minute to list the tickets)."""
+    try:
+        from orch import procs, reads
+
+        cmd = _orch_cmd()
+        name = cmd[0] if os.path.dirname(cmd[0]) else shutil.which(cmd[0])
+        if cmd != procs.orch_python_argv() and not reads.same_orch(name):
+            return None
+        return reads.call(Path(root), [*args, "--json"], timeout=60.0)
+    except Exception:  # noqa: BLE001 - whatever went wrong, the command gets its chance
+        return None
+
+
 def orch(root: Path, *args: str, env: dict | None = None, timeout: int = 60):
     """`$ORCH_BIN <args> --json` → parsed JSON, or None on any failure."""
+    if args[:2] in (("ticket", "list"), ("ticket", "show")) and not env:
+        got = _here(root, args)
+        if got is not None:
+            return got[1] if got[0] == 0 else None
     head, tail = list(args), []
     if "--" in head:
         cut = head.index("--")
@@ -186,14 +208,54 @@ def orch(root: Path, *args: str, env: dict | None = None, timeout: int = 60):
         return None
 
 
-def tickets(root: Path) -> list[dict] | None:
-    """Every ticket, or None when `orch ticket list` failed (a timeout on a busy machine): never read as "no
-    tickets", or the pass would drop every repository and pull request it keeps (ORCH-3813)."""
-    data = orch(root, "ticket", "list", "--all")
+def _listed(root: Path, *flags: str) -> list[dict] | None:
+    data = orch(root, "ticket", "list", *flags)
     items = data.get("tickets") if isinstance(data, dict) else data
     if not isinstance(items, list):
         return None
     return [t for t in items if isinstance(t, dict) and isinstance(t.get("id"), str) and ID_RE.match(t["id"])]
+
+
+def tickets(root: Path) -> list[dict] | None:
+    """Every ticket, or None when `orch ticket list` failed (a timeout on a busy machine): never read as "no
+    tickets", or the pass would drop every repository and pull request it keeps (ORCH-3813). 105 MB at 10,000
+    tickets: for a person's look, not for the pass every minute (watched)."""
+    return _listed(root, "--all")
+
+
+def watched(root: Path, data: dict) -> list[dict] | None:
+    """The tickets a pass is about: those not finished, the finished ones with this add-on's data, and by name
+    (data["look"], kept by the last pass) a ticket that was open then and one finished before its pull request
+    was ever read. None as `tickets`. The first pass, without that list, reads every ticket once (ORCH-5741)."""
+    look = data.get("look")
+    if not isinstance(look, list):
+        return tickets(root)
+    rows, own = _listed(root), _listed(root, "--all", "--ext", EXT)
+    if rows is None or own is None:
+        return None
+    out = {t["id"]: t for t in [*own, *rows]}
+    for tid in look:
+        if not isinstance(tid, str) or not ID_RE.match(tid) or tid in out:
+            continue
+        t = orch(root, "ticket", "show", tid)
+        if isinstance(t, dict) and t.get("id") == tid:
+            out[tid] = t
+        elif (Path(root) / ".orch" / "tickets" / f"{tid}.json").exists():
+            return None  # there, but not readable now: no pass rather than a forgotten pull request
+    return list(out.values())
+
+
+def look_again(ts: list[dict], data: dict) -> list[str]:
+    """The tickets the next pass asks for by name (watched)."""
+    return sorted(
+        t["id"]
+        for t in ts
+        if open_ticket(t)
+        or (
+            EXT not in (t.get("ext") or {})
+            and any(ln["status"] not in FINAL or ln["url"] in data["prs"] for ln in links(t))
+        )
+    )
 
 
 # ---------------------------------------------------------------- what the tickets link
@@ -253,8 +315,51 @@ def ticket_of(ts: list[dict]) -> dict[str, dict]:
 # ---------------------------------------------------------------- one pass
 
 
+def _numbers(value) -> list[int]:
+    """The whole numbers of a list kept in prs.json, each once (a file damaged by hand never stops a pass)."""
+    items = value if isinstance(value, list) else []
+    return list(dict.fromkeys(n for n in items if isinstance(n, int) and not isinstance(n, bool)))
+
+
+def take_turn(repo: str, nums: list[int], rec: dict, data: dict, got: dict, fetch) -> set[int]:
+    """One read looks up only the newest LINKED_MAX linked numbers; the older ones take turns here, up to
+    LINKED_MAX more per pass in one more call, else a pull request that merges is never seen (ORCH-6208). What
+    GitHub answers is added to got["linked"]. Returns the linked numbers this read asked about.
+
+    First the ones not in rec["line"] (new here, or gone from the open list since the last pass: probably merged),
+    then the one asked longest ago. A merged one is never asked again. When the call fails, the numbers it asked
+    keep their place and the next one asks half as many (rec["turn"]); one that fails alone goes to the end, so it
+    holds up nobody."""
+    linked, want = got["linked"], set(nums)
+    linked.update({r["number"]: r for r in got["open"] if r["number"] in want and r["number"] not in linked})
+    asked = set(sorted(want, reverse=True)[: gh.LINKED_MAX]) | set(linked)
+    merged = {
+        r.get("number") for r in data["prs"].values() if r.get("repo") == repo and r.get("state") == "MERGED"
+    }
+    line = [n for n in _numbers(rec.get("line")) if n not in asked and n not in merged]
+    rest = want - asked - merged
+    waiting = [*sorted(rest - set(line), reverse=True), *[n for n in line if n in rest]]
+    if waiting:
+        size = rec.get("turn")
+        size = size if isinstance(size, int) and 0 < size < gh.LINKED_MAX else gh.LINKED_MAX
+        batch = waiting[:size]
+        try:
+            linked.update(fetch(repo, batch, with_open=False)["linked"])
+        except gh.GhError:  # the first call's answer still counts
+            rec["turn"] = max(1, len(batch) // 2)
+            if len(batch) > 1:
+                batch = []
+        else:
+            rec["turn"] = min(gh.LINKED_MAX, size * 2)
+            asked |= set(batch)
+        line = [*[n for n in line if n not in batch], *batch]
+    rec["line"] = line
+    return asked
+
+
 def read(root: Path, want: dict[str, list[int]], data: dict, fetch=gh.fetch) -> dict:
-    """Read each repository once and merge the answer into `data` (in place). Returns data."""
+    """Read each repository (one call, two with more than LINKED_MAX linked) and merge the answer into `data` (in
+    place). Returns data."""
     stamp = now()
     for repo, nums in want.items():
         rec = data["repos"].setdefault(repo, {})
@@ -268,23 +373,32 @@ def read(root: Path, want: dict[str, list[int]], data: dict, fetch=gh.fetch) -> 
         # another project's repository (a ticket names it, this login cannot change it): only the pull requests a
         # ticket links are kept, never its whole open list (100 rows of other projects, ORCH-2633)
         rec["own"] = bool(got.get("own", True))
+        asked = take_turn(repo, nums, rec, data, got, fetch)
         shown = got["open"] if rec["own"] else [r for r in got["linked"].values() if r.get("state") == "OPEN"]
         fresh = {r["url"]: r for r in [*shown, *got["linked"].values()]}
+        # a linked one this read did not ask about (not its turn, or a look for one ticket, which asks only about its
+        # own links): its row stays, marked as kept, so its ticket does not change back and forth between turns
+        was = data.get("linked") or {}
+        keep = [
+            r
+            for u, r in data["prs"].items()
+            if r.get("repo") == repo
+            and r.get("state") == "OPEN"
+            and u not in fresh
+            and r.get("number") not in asked
+            and (u in was or r.get("number") in nums)
+        ]
         if not rec["own"]:
-            # a look for one ticket asks only about its own links: what the last pass kept for other tickets stays
-            was = data.get("linked") or {}
-            keep = [
-                r for u, r in data["prs"].items() if r.get("repo") == repo and u in was and u not in fresh
-            ]
-            shown = [*shown, *[r for r in keep if r.get("state") == "OPEN"]]
-            fresh.update({r["url"]: r for r in keep})
+            shown = [*shown, *keep]
         rec["open"] = [r["number"] for r in shown]
+        rec["kept"] = [r["number"] for r in keep]
         for url, r in fresh.items():
             data["prs"][url] = settled(data["prs"].get(url), r)
-        # a pull request kept as open that GitHub did not answer about now (no longer open, or left out of the
-        # linked ones): its row is old news, never shown as the truth (a merged one read as blocked, #2662)
+        # an open row this read asked about and GitHub did not answer, or that no ticket links and the open list no
+        # longer has: old news, never shown as the truth (a merged one read as blocked, #2662)
+        stay = {*fresh, *[r["url"] for r in keep]}
         for url, r in list(data["prs"].items()):
-            if r.get("repo") == repo and r.get("state") == "OPEN" and url not in fresh:
+            if r.get("repo") == repo and r.get("state") == "OPEN" and url not in stay:
                 del data["prs"][url]
     data["polled_at"] = stamp
     keep_queue_verdict(root, data)
@@ -305,22 +419,28 @@ def fresh(root: Path, at: float, max_age: float = FRESH_SECS) -> dict[str, dict]
     """{pull request key (owner/name#n, lower case): row} from prs.json, only of repositories read without an error
     in the last max_age seconds before `at`. The Merge when green and failed-checks watchers look here first and ask
     GitHub only when a row says they could have something to do (ORCH-3818: before, every linked open pull request
-    cost one or two GitHub reads every minute). {} when prs.json is missing or old: the watchers then ask GitHub."""
+    cost one or two GitHub reads every minute). A row kept from an earlier read ("kept") is left out: the watchers ask
+    GitHub about it. {} when prs.json is missing or old: the watchers then ask GitHub."""
     try:
         data = load(root)
     except Exception:  # noqa: BLE001 - an unreadable prs.json only costs the GitHub reads it would save
         return {}
-    ok = set()
+    ok: dict[str, set[int]] = {}  # repository -> the numbers whose row is older than its last read
     for repo, rec in data["repos"].items():
         t = _stamp(rec.get("polled_at")) if isinstance(rec, dict) and not rec.get("error") else None
         if t is not None and 0 <= at - t <= max_age:
-            ok.add(repo.lower())
+            ok[repo.lower()] = set(_numbers(rec.get("kept")))
     out: dict[str, dict] = {}
     for r in data["prs"].values():
         if not isinstance(r, dict) or not isinstance(r.get("number"), int):
             continue
         repo = str(r.get("repo") or "").lower()
-        if repo in ok and isinstance(r.get("head_sha"), str) and r["head_sha"]:
+        if (
+            repo in ok
+            and r["number"] not in ok[repo]
+            and isinstance(r.get("head_sha"), str)
+            and r["head_sha"]
+        ):
             out[f"{repo}#{r['number']}"] = r
     return out
 
@@ -450,7 +570,10 @@ def apply(root: Path, ts: list[dict], data: dict) -> list[str]:
 
 def forget(data: dict, want: dict[str, list[int]]) -> None:
     """A repository no open ticket names any more is no longer read: drop it and the open pull requests kept from
-    its last read, so the page never shows them as today's truth (ORCH-2633)."""
+    its last read, so the page never shows them as today's truth (ORCH-2633). A number no ticket links any more leaves
+    the line."""
+    for repo, rec in data["repos"].items():
+        rec["line"] = [n for n in _numbers(rec.get("line")) if n in want.get(repo, ())]
     for repo in [r for r in data["repos"] if r not in want]:
         del data["repos"][repo]
         for url, r in list(data["prs"].items()):
@@ -461,8 +584,8 @@ def forget(data: dict, want: dict[str, list[int]]) -> None:
 def once(root: Path, fetch=gh.fetch) -> dict:
     """One pass of the background job: {"repos", "prs", "refreshed", "errors"}, plus "skipped" when the tickets
     could not be read: then the pass changes nothing and the page keeps the last good read (ORCH-3813)."""
-    ts = tickets(root)
     data = load(root)
+    ts = watched(root, data)
     if ts is None:
         return {"repos": [], "prs": len(data["prs"]), "refreshed": [], "errors": {}, "skipped": SKIPPED}
     want = plan(ts)
@@ -475,6 +598,7 @@ def once(root: Path, fetch=gh.fetch) -> dict:
     # which ticket links each kept pull request, as of this pass: the page reads it from here instead of every
     # ticket in full (at 2,600 tickets that read took longer than the page may wait, ORCH-2529)
     data["linked"] = {u: {"id": t["id"], "key": t["key"]} for u, t in linked.items() if u in data["prs"]}
+    data["look"] = look_again(ts, data)
     save(root, data)
     end_merged_in_queue(root, data)
     refreshed = apply(root, ts, data)

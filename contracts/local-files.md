@@ -533,6 +533,18 @@ phone text, ORCH-4003 sends it), the dashboard's Inbox page (drag and drop, op `
   put_by_itself_today}, sure: {default, by_source}, sort_on}`. Dashboard: `GET /api/inbox?view=…`, `GET
   /api/inbox/file/<item>/<name>` (only pictures orch recognised inline, everything else a sandboxed download), ops
   `inbox.drop`, `inbox.put`, `inbox.new`, `inbox.delete`, `inbox.restore`.
+- **Forward** (ORCH-6211, relay on): `orch inbox forward <item|group> ... --to <workspace> [--to ...] [--note]
+  [--context-file F] [--file F] [--complete] [--delete] [--dry-run]` sends each workspace one document `Forwarded -
+  <title>.md` (source, sender, arrival, note, every item's full words, the context) and then every file, one file
+  message each with `body.forward {id, part, parts}`. Every part is scanned before the first send. A helper needs
+  `--context-file` or `--complete` for a mail item, and never forwards an item marked `secret`, one of source
+  `workspace`, or to a relay partner. A held file from This Mac is refused as context too (mac.md §2.1). Parts sent are kept in `.orch/inbox/forwards.json` by message id (from the content): the same forward
+  again sends only what is missing. `--delete` bins waiting items when nothing failed. The receiver keeps every part
+  of one `forward.id` as one Inbox group (source `workspace`): no ticket, no helper. An orch that does not know
+  `forward` takes it as a file with words (a request that waits for the person's OK). `list --json` adds `forwarded:
+  [{to, name, at, state: sent|waiting|failed}]` per item and `forward_to` (the targets, empty while the relay is off).
+  **Proposal** (guessing on): the guess for a waiting drop may carry `forward: [{id, name}]`, at most 3, from the
+  same model call; never for source `workspace` or a partner. orch never sends it: a person does.
 - **Sorting by itself:** drops get guesses like Chat items (`computer` drops may reach any open ticket; a mail,
   webhook or tool too, ORCH-4499). `workflow.sort_on` takes `computer` too. How sure a guess must be is per source:
   `orch config set workflow.sort_sure "80, phone:70"` (default 80 for every source, 50 to 100; only a person lowers
@@ -550,13 +562,18 @@ MCP apps (the small app a connected MCP server offers with a tool answer) are ke
 `.orch/local/mcp-apps/<id>.json`: `html`, `server`, `tools` (name to `title` and `read_only`: the tools the app may
 call), `ui` (the page's `_meta.ui`) and `at` (the server's source and address). `<id>` is the sha256 of the file's bytes; a reader refuses a file that does
 not match its name. `.orch/local/mcp-calls.jsonl` says what became of every call an app made, one line per step: `time`, `from` (`app`),
-`server`, `tool`, `outcome` (`sent` before the call, then `ok` or `failed`; `asked`, `refused`), `why`, `yes_by` (who said yes, when the call needed a yes) and `arguments_sha256`, never the contents;
+`server`, `tool` (the server's own name for it; empty with `name_sha256` instead when the app chose the text: a tool the server does not offer, or a `ui://` address), `outcome` (`sent` before the call, then `ok` or `failed`; `asked`, `refused`), `why`, `yes_by` (who said yes, when the call needed a yes) and `arguments_sha256`, never the contents;
 past 1 MB it starts over and the full one stays as `mcp-calls.1.jsonl`. orch.mcpapps is the only writer.
 A tool answer that has an app belongs to its chat (the ticket it was given in):
 `.orch/local/mcp-answers/<ticket id>/<time>-<random>.json`, the newest 100 per chat: `at`, `run`, `server`, `tool`,
 `title`, `call` (the helper tool's own id of the call, when it sent one) and either `app` (the id above), `input` and
 `result` (each at most 64 KB, secret scan first), or `problem` instead of them: `page` (no usable app page),
 `too-large` or `secret`. orch's MCP door writes them (ORCH-4670); `mcpapps.answers` reads them, oldest first.
+`choice` in it is what a person said to this one app: `once`, `always` or `no`.
+`.orch/local/mcp-app-servers.json` (ORCH-4673) keeps the yes per server: `servers` maps its name to `at` (the server's
+source and address: another one of that name starts without a yes), `seen` (every address its apps named), `ok` (the
+addresses a person said yes to), `by` and `time`. An app shows without asking only when each address it names is in
+`ok`. Only a person changes it: Chat's allow card or the Skills page. A damaged file is no yes.
 
 The people list (several people in one workspace) lives in `.orch/local/people.json` (`orch.people/1`: `revision`,
 `people` with a fixed `pr_` id, name, rights `write`/`decide`/`start`, `owner`, `removed_at`; `devices` with `id`, `person`,

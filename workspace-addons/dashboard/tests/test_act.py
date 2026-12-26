@@ -1391,6 +1391,10 @@ def test_workflow_state_defaults_off_and_reads_core_config(tmp_path, monkeypatch
     config.set_agents_may_finish(ws, True, "human:tester")
     assert load_settings(ws, None)["agents_may_finish"] is True
     assert load_settings(ws, None)["reviewer_on"] is False
+    assert load_settings(ws, None)["file_problem"] is None
+    (ws / ".orch" / "config.toml").write_text("[workspace\n", encoding="utf-8")  # ORCH-5110
+    bad = load_settings(ws, None)["file_problem"]
+    assert bad["file"] == ".orch/config.toml" and bad["line"] == 1 and "Correct line 1" in bad["fix"]
 
 
 def test_human_env_drops_the_agent_variables(ws, monkeypatch):
@@ -2822,6 +2826,10 @@ def test_session_numbers_and_bind_argv_and_refusals():
     assert b("session.new", {"kind": "terminal", "session": "t_abcdef"}) == [
         "session", "new", "t_abcdef", *common,
     ]  # fmt: skip
+    # ORCH-5536: a new permission mode on Empty helper 2 goes to that one, not to the kind (= number 1)
+    assert b("session.new", {"kind": "empty", "session": "t_abcdef", "permissions": "edits"}) == [
+        "session", "new", "t_abcdef", "--permission-mode", "edits", *common,
+    ]  # fmt: skip
     assert b("session.end", {"kind": "terminal", "session": "t_abcdef"}) == [
         "session", "end", "t_abcdef", *common,
     ]  # fmt: skip
@@ -2843,6 +2851,22 @@ def test_session_numbers_and_bind_argv_and_refusals():
     ):
         with pytest.raises(actions.BadRequest):
             b(op, bad)
+
+
+def test_inbox_forward_op():
+    """ORCH-6211: items and workspace ids only; the added text goes on stdin, never in the argv."""
+    items = ["b_0123456789abcdef"]
+    a = {"items": items, "to": ["ws_kitchen001"], "note": "-why", "context": "the whole mail", "delete": True}
+    assert actions.OPS["inbox.forward"](a) == (
+        ["inbox", "forward"],
+        ["--to=ws_kitchen001", "--note=-why", "--context-stdin", "--delete"],
+        items,
+    )
+    assert actions.new_ticket_input("inbox.forward", a) == "the whole mail"
+    assert "the whole mail" not in " ".join(actions.build_argv("inbox.forward", a))
+    for bad in ({"to": []}, {"to": ["--all"]}, {"to": "ws_kitchen001"}, {"file": "/etc/passwd"}):
+        with pytest.raises(actions.BadRequest):
+            actions.OPS["inbox.forward"]({"items": items, "to": ["ws_kitchen001"], **bad})
 
 
 def test_inbox_ops_validation():

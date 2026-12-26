@@ -112,6 +112,15 @@
   "name": "automation",
   "needs": true,
   "orch_api": 1,
+  "read_commands": [
+   "status",
+   "list",
+   "needs",
+   "view",
+   "role",
+   "script list",
+   "fix-failed status"
+  ],
   "recommended": true,
   "requires": [],
   "run": "orch_automation",
@@ -139,6 +148,7 @@
   "selfcheck": [],
   "setup_check": [],
   "skill": "skills/orch-automation",
+  "starts_waiting": true,
   "ticket_ext": "ext.schema.json",
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
@@ -305,6 +315,13 @@
   "name": "browse",
   "needs": false,
   "orch_api": 1,
+  "read_commands": [
+   "setup-check",
+   "sites list",
+   "rules now",
+   "rules past",
+   "view"
+  ],
   "recommended": false,
   "requires": [],
   "rule_area": {
@@ -348,6 +365,7 @@
    }
   ],
   "skill": "skills/orch-browse",
+  "starts_waiting": false,
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
   "ticket_links": [],
@@ -441,6 +459,12 @@
   "name": "context",
   "needs": false,
   "orch_api": 1,
+  "read_commands": [
+   "list",
+   "find",
+   "show",
+   "view"
+  ],
   "recommended": false,
   "requires": [],
   "run": "orch_context",
@@ -450,6 +474,7 @@
   "selfcheck": [],
   "setup_check": [],
   "skill": "skills/orch-context",
+  "starts_waiting": false,
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
   "ticket_links": [],
@@ -533,6 +558,11 @@
   "name": "dashboard",
   "needs": false,
   "orch_api": 1,
+  "read_commands": [
+   "status",
+   "setup-check",
+   "remote status"
+  ],
   "recommended": true,
   "requires": [],
   "run": "orch_dashboard",
@@ -549,6 +579,7 @@
    }
   ],
   "skill": "skills/orch-dashboard",
+  "starts_waiting": false,
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
   "ticket_links": [],
@@ -675,6 +706,14 @@
    "label": "Open Factory",
    "path": "/"
   },
+  "read_commands": [
+   "status",
+   "list",
+   "needs",
+   "show",
+   "schema",
+   "view"
+  ],
   "recommended": false,
   "requires": [],
   "run": "orch_factory",
@@ -693,6 +732,7 @@
   ],
   "setup_check": [],
   "skill": "skills/orch-factory",
+  "starts_waiting": false,
   "ticket_ext": "ext.schema.json",
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
@@ -817,6 +857,9 @@
    "label": "Open Files",
    "path": "/"
   },
+  "read_commands": [
+   "status"
+  ],
   "recommended": false,
   "requires": [],
   "run": "orch_files",
@@ -826,6 +869,7 @@
   "selfcheck": [],
   "setup_check": [],
   "skill": "skills/orch-files",
+  "starts_waiting": false,
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
   "ticket_links": [],
@@ -930,6 +974,10 @@
    "live_session": true,
    "path": "/"
   },
+  "read_commands": [
+   "needs",
+   "setup"
+  ],
   "recommended": true,
   "requires": [],
   "run": "orch_focus",
@@ -942,6 +990,7 @@
   ],
   "setup_check": [],
   "skill": "skills/orch-focus",
+  "starts_waiting": false,
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
   "ticket_links": [],
@@ -1045,6 +1094,10 @@
    "label": "Open Insights",
    "path": "/"
   },
+  "read_commands": [
+   "status",
+   "needs"
+  ],
   "recommended": false,
   "requires": [],
   "run": "orch_insights",
@@ -1054,6 +1107,7 @@
   "selfcheck": [],
   "setup_check": [],
   "skill": "skills/orch-insights",
+  "starts_waiting": false,
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
   "ticket_links": [],
@@ -1181,6 +1235,11 @@
   "name": "lessons",
   "needs": false,
   "orch_api": 1,
+  "read_commands": [
+   "for",
+   "list",
+   "view"
+  ],
   "recommended": true,
   "requires": [],
   "run": "orch_lessons",
@@ -1190,6 +1249,7 @@
   "selfcheck": [],
   "setup_check": [],
   "skill": "skills/orch-lessons",
+  "starts_waiting": false,
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
   "ticket_links": [],
@@ -1334,6 +1394,17 @@
    "label": "Open Monitor",
    "path": "/"
   },
+  "read_commands": [
+   "status",
+   "now",
+   "history",
+   "spikes",
+   "log",
+   "needs",
+   "rules",
+   "rule show",
+   "view"
+  ],
   "recommended": true,
   "requires": [],
   "rule_area": {
@@ -1358,6 +1429,7 @@
   "selfcheck": [],
   "setup_check": [],
   "skill": "skills/orch-monitor",
+  "starts_waiting": false,
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
   "ticket_links": [],
@@ -1470,6 +1542,10 @@
    "label": "Open Personal",
    "path": "/"
   },
+  "read_commands": [
+   "status",
+   "parts"
+  ],
   "recommended": false,
   "requires": [],
   "run": "orch_personal",
@@ -1510,6 +1586,7 @@
   "selfcheck": [],
   "setup_check": [],
   "skill": "skills/orch-personal",
+  "starts_waiting": false,
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
   "ticket_links": [],
@@ -1662,6 +1739,14 @@
   "name": "pull-requests",
   "needs": true,
   "orch_api": 1,
+  "read_commands": [
+   "status",
+   "needs",
+   "view",
+   "queue list",
+   "queue snapshot",
+   "queue local-checks"
+  ],
   "recommended": false,
   "requires": [],
   "run": "orch_pull_requests",
@@ -1680,6 +1765,7 @@
   ],
   "setup_check": [],
   "skill": "skills/orch-pull-requests",
+  "starts_waiting": false,
   "ticket_ext": "ext.schema.json",
   "ticket_ext_inert": false,
   "ticket_fields": {
@@ -1825,7 +1911,7 @@
   "background": true,
   "before_start": false,
   "chat_notes": [],
-  "checks_own_stop": false,
+  "checks_own_stop": true,
   "dashboard": {
    "icon": "box",
    "label": "Services",
@@ -1902,6 +1988,14 @@
   "name": "services",
   "needs": true,
   "orch_api": 1,
+  "read_commands": [
+   "status",
+   "list",
+   "found",
+   "log",
+   "needs",
+   "view"
+  ],
   "recommended": false,
   "requires": [],
   "run": "orch_services",
@@ -1911,6 +2005,7 @@
   "selfcheck": [],
   "setup_check": [],
   "skill": "skills/orch-services",
+  "starts_waiting": false,
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
   "ticket_links": [],
@@ -1926,6 +2021,16 @@
    "until": "No list of what helpers get"
   },
   "acts": {
+   "apps-off": {
+    "summary": "Ask before a connected service's app shows in Chat",
+    "who": "people",
+    "writes": []
+   },
+   "apps-on": {
+    "summary": "Show a connected service's app in Chat without asking",
+    "who": "people",
+    "writes": []
+   },
    "check": {
     "summary": "Ask the helper tool which connected services need a sign-in",
     "who": "people",
@@ -1984,7 +2089,8 @@
     "good": [
      "Off never deletes a file. On removes only the lines orch wrote; a line written by hand stays.",
      "In a workspace several people share, personal skills start off for helpers. Turn on the ones you need.",
-     "No AI call: the list and the switches are a program on this computer."
+     "No AI call: the list and the switches are a program on this computer.",
+     "Apps in Chat: a connected service that can show a small app has its own switch. On: it shows without asking, until it wants a new address. Off: Chat asks you first."
     ],
     "icon": "puzzle",
     "id": "skills",
@@ -2107,6 +2213,13 @@
    "label": "Open Skills",
    "path": "/"
   },
+  "read_commands": [
+   "status",
+   "list",
+   "history",
+   "rules now",
+   "rules past"
+  ],
   "recommended": false,
   "requires": [],
   "rule_area": {
@@ -2131,6 +2244,7 @@
   "selfcheck": [],
   "setup_check": [],
   "skill": "skills/orch-skills",
+  "starts_waiting": false,
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
   "ticket_links": [],
@@ -2249,6 +2363,12 @@
   "name": "sync",
   "needs": true,
   "orch_api": 1,
+  "read_commands": [
+   "status",
+   "needs",
+   "view",
+   "copy status"
+  ],
   "recommended": false,
   "requires": [],
   "run": "orch_sync",
@@ -2258,6 +2378,7 @@
   "selfcheck": [],
   "setup_check": [],
   "skill": "skills/orch-sync",
+  "starts_waiting": false,
   "ticket_ext": "ext.schema.json",
   "ticket_ext_inert": true,
   "ticket_fields_section": null,
@@ -2476,6 +2597,13 @@
    "label": "Open Usage",
    "path": "/"
   },
+  "read_commands": [
+   "status",
+   "needs",
+   "history",
+   "rules now",
+   "rules past"
+  ],
   "recommended": false,
   "requires": [],
   "rule_area": {
@@ -2508,6 +2636,7 @@
    }
   ],
   "skill": "skills/orch-usage",
+  "starts_waiting": false,
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
   "ticket_links": [],

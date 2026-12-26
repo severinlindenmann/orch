@@ -34,7 +34,7 @@ repeated here:
 |---|---|
 | move, link or answer something that arrived; work on a task another workspace gave | `arrived` |
 {{#workspaces}}
-| send another workspace a text, a file or work; wait for its ticket; pass on its wish to update orch | `workspaces` |
+| send another workspace a text, a file or work; forward Inbox items; wait for its ticket; pass on its wish to update orch | `workspaces` |
 | write in, open or add to a group chat | `group` |
 {{/workspaces}}
 {{#phones}}
@@ -50,6 +50,7 @@ repeated here:
 - Session start and when you return to a ticket: read the inbox.
 {{#workspaces}}
 - Work belongs to another workspace, or you need something from it.
+- An Inbox item (an email, a file) matters to other workspaces: forward it (`workspaces` page).
 {{/workspaces}}
 {{#phones}}
 - You need the owner's decision while they are away, or want to tell them a result.
@@ -67,6 +68,7 @@ repeated here:
     orch relay pickups               # what other workspaces sent, the ticket it went to and its run
 {{#workspaces}}
     orch relay send <workspace> "<text>" --ticket <id>{{#files}} [--file <path>]{{/files}}   # --dry-run first shows what leaves
+    #   a text over 200 characters also needs --summary "<what they must know or do>"
 {{/workspaces}}
 {{#phones}}
     orch relay send phones "<short result>" --ticket <id>   # over 200 characters: --summary "<what they must know or do>"

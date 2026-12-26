@@ -600,7 +600,50 @@ def _share_port_note(root: Path, rec: dict) -> str | None:
     )
 
 
+def _person_only_at_login() -> None:
+    """ORCH-5172: a job that starts at login runs outside any helper run, and orch pause does not stop it."""
+    from orch import tickets
+
+    if tickets.agent_tool() or os.environ.get("ORCH_RUN"):
+        raise Refused(
+            "Only a person makes a service start at login. Add it without --auto, or ask them on your "
+            "ticket with orch ask."
+        )
+
+
+def _own(root: Path, rec: dict) -> bool:
+    """A service the helper's own ticket made. An adopted job is the person's own, whoever took it over."""
+    made_by, tid = rec.get("made_by"), os.environ.get("ORCH_TICKET")
+    if rec.get("adopted") is not None or not tid or not isinstance(made_by, dict):
+        return False
+    try:
+        return made_by.get("ticket") == _ticket_key(root, tid)
+    except Refused:
+        return False
+
+
+def _may_end(root: Path, what: str, by: str | None = None) -> None:
+    """ORCH-6228: ending what is not the helper's own goes through the core's helper-shell guard (a person, a test
+    workspace, or no helper and no remote sign-in: allowed). Manifest `checks_own_stop`: the core asks nothing."""
+    try:
+        from orch import service_guard
+    except ImportError:
+        raise Refused("Could not check who may stop services. Update orch and try again.") from None
+    try:
+        service_guard.require_change(root, by)
+    except Exception as e:
+        if e.__class__.__name__ != "Refused":
+            raise
+        raise Refused(
+            f"While helpers or remote sign-in are active, a helper may stop, restart or remove only the services "
+            f"of its own ticket, and {what}. Use orch ask to ask the person to do it from their own terminal "
+            "or a card."
+        ) from None
+
+
 def cmd_add(args, root: Path) -> int:
+    if args.auto:
+        _person_only_at_login()
     sid = store.check_id(args.id)
     if store.exists(root, sid):
         raise Refused(f"There is already a service {sid}. Pick another id, or remove it first.")
@@ -680,6 +723,10 @@ def cmd_simple(args, root: Path, verb: str, sid: str) -> int:
     if verb == "adopt":
         return cmd_adopt(args, root, sid)
     rec = store.get(root, sid)
+    if verb in ("stop", "restart", "remove") and not _own(root, rec):
+        _may_end(root, f"{rec['name']} is not one of them", getattr(args, "by", None))
+    if verb == "auto-on":
+        _person_only_at_login()
     if verb in ("important-on", "important-off"):  # only the record changes: no driver, the job keeps running
         want = verb == "important-on"
         if bool(rec.get("important")) != want:
@@ -770,6 +817,7 @@ def cmd_leave(args, root: Path) -> int:
     service tool for this workspace, so nothing of orch keeps running or starts again at the next sign-in, and the
     orch tool folder can be removed (ORCH-3664: a running keeper held it on Windows). The logs stay. Adopted jobs were
     not made by orch: they are left as they are. Any service that cannot be removed: exit 2 with the one next step."""
+    _may_end(root, "this would remove every service")
     recs, bad = store.load_all(root)
     if bad:
         raise Refused(
@@ -815,15 +863,28 @@ def cmd_log(args, root: Path) -> int:
     if args.json:
         print(json.dumps({"id": rec["id"], "lines": lines}, ensure_ascii=False))
         return 0
-    print("\n".join(lines) if lines else no_log_text(rec))
+    print("\n".join(lines) if lines else no_log_text(rec, _is_failing(root, rec)))
     return 0
 
 
-def no_log_text(rec: dict) -> str:
-    """What to say when there is nothing to show: an adopted job whose own log orch cannot find keeps none here."""
+def _is_failing(root: Path, rec: dict) -> bool:
+    """Whether the list shows this service as Failing now; False when that cannot be read (the log still answers)."""
+    try:
+        return _state(root, _driver(), rec, _workspace_id(root))["state"] == "failing"
+    except (Refused, OSError):
+        return False
+
+
+def no_log_text(rec: dict, failing: bool = False, page: bool = False) -> str:
+    """What to say when there is nothing to show, for `orch services log` and the Services page (one text,
+    ORCH-5664). An adopted job whose own log orch cannot find keeps none here. A failing service with an empty
+    log gives no reason: say so and the next step (ORCH-2525), on the page its Restart button."""
     a = _adopted(rec)
     if a and not _has_own_log(a):
         return "orch keeps no log for this job."
+    if failing and not a:
+        step = "Try Restart." if page else f"Try: orch services restart {rec['id']}"
+        return f"{rec['name']} is not running and wrote no log, so no reason is known. {step}"
     return f"{rec['name']} has not written anything yet."
 
 
@@ -991,6 +1052,7 @@ def cmd_checker(args, root: Path) -> int:
         text = f"The regular check runs: every {service.EVERY_SECS} seconds (pid {pid})."
         return _emit(args, {"running": True, "pid": pid}, text)
     if args.cmd == "stop":
+        _may_end(root, "the regular check belongs to no ticket")
         stopped = service.stop(root)
         text = "The regular check stopped." if stopped else "The regular check was not running."
         keep = _still_running(root)

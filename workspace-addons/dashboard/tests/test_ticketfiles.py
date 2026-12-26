@@ -107,9 +107,9 @@ def test_a_page_gets_the_escape_line_before_its_end_or_at_the_end(art):
     (d / "style.css").write_bytes(b"p{}")
     code, body, ctype, extra = tf.read_page(root, TID, "artifacts", "with end.html")
     assert (code, ctype) == (200, "text/html; charset=utf-8")
-    assert body == b"<html><body><p>x</p>" + tf.PAGE_ESC + b"</BODY></html>"
+    assert body == b"<html><body><p>x</p>" + tf.PAGE_ESC + tf.PAGE_LINKS + b"</BODY></html>"
     assert extra == {"Cross-Origin-Resource-Policy": "same-origin"}
-    assert tf.read_page(root, TID, "artifacts", "no end.htm")[1] == b"<p>x</p>" + tf.PAGE_ESC
+    assert tf.read_page(root, TID, "artifacts", "no end.htm")[1] == b"<p>x</p>" + tf.PAGE_ESC + tf.PAGE_LINKS
     code, body, ctype, extra = tf.read_page(root, TID, "artifacts", "style.css")
     assert (body, extra) == (b"p{}", {"Cross-Origin-Resource-Policy": "cross-origin"})
 

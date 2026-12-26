@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import io
 import json
 import mimetypes
@@ -25,6 +26,7 @@ from orch import locks, macheld, net, secretscan, term
 from orch.errors import Refused
 
 MAGIC = b"OPF1"
+MAGIC2 = b"OPF2"
 MAX_FILE = 100 * 1024 * 1024  # until the publish server said its own limit (file_limit)
 MAX_APP = 100 * 1024 * 1024
 NAME_RE = re.compile(r"^[a-z0-9-]{2,40}$")  # existing apps (stop, remove, ...)
@@ -46,18 +48,55 @@ def b64u_decode(text: str) -> bytes:
     return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
 
 
-# ---- OPF1 blob (crypto.md section 1) ------------------------------------------------------------
+# ---- the encrypted blob (crypto.md section 1): OPF2 in pieces, OPF1 in one block for older servers ------
 
 
 NOTE_MAX = 280
+PIECE = 1024 * 1024
+
+
+def _header(name: str, mime: str, size: int, note: str | None) -> bytes:
+    head = {"name": name, "type": mime, "size": size}
+    if note:
+        head["note"] = note
+    return json.dumps(head, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def _count_iv(k: int) -> bytes:
+    return k.to_bytes(12, "big")
+
+
+class SealedPieces:
+    """The OPF2 blob of `content` (ORCH-5321): pieces of 1 MB, each locked on its own while it is sent, so the
+    person who opens the link sees a video start at once. `key` is the link's key; it only locks a new inner
+    key, made here for every upload, so a replaced file never uses a key and number pair again. It can be read
+    again from the start (a retry): the same bytes in memory give the same blob."""
+
+    def __init__(
+        self, content: bytes, name: str, mime: str, key: bytes | None = None, note: str | None = None
+    ):
+        self.content, self.key = content, key or os.urandom(32)
+        inner, iv = os.urandom(32), os.urandom(12)
+        self._gcm = AESGCM(inner)
+        header = _header(name, mime, len(content), note)
+        start = (
+            MAGIC2 + iv + AESGCM(self.key).encrypt(iv, inner, MAGIC2) + struct.pack(">I", len(header) + 16)
+        )
+        self.start = start + self._gcm.encrypt(_count_iv(0), header, start)
+        self.size = len(self.start) + len(content) + 16 * -(-len(content) // PIECE)
+
+    def __iter__(self):
+        bind = hashlib.sha256(self.start).digest()
+        yield self.start
+        view = memoryview(self.content)
+        for i, at in enumerate(range(0, len(view), PIECE)):
+            yield self._gcm.encrypt(_count_iv(i + 1), view[at : at + PIECE], bind)
 
 
 class Sealed:
     """The OPF1 blob of `content`, encrypted piece by piece while it is sent, so a big file is in memory once,
     not four times (ORCH-5204). It can be read again from the start (a retry): one key and IV over the same
     bytes give the same blob. `net.call` sends it like any body that has `size`."""
-
-    PIECE = 1024 * 1024
 
     def __init__(
         self,
@@ -69,10 +108,7 @@ class Sealed:
         note: str | None = None,
     ):
         self.content, self.key, self.iv = content, key or os.urandom(32), iv or os.urandom(12)
-        head = {"name": name, "type": mime, "size": len(content)}
-        if note:
-            head["note"] = note
-        header = json.dumps(head, ensure_ascii=False, separators=(",", ":")).encode()
+        header = _header(name, mime, len(content), note)
         self.head = struct.pack(">I", len(header)) + header
         self.size = len(MAGIC) + len(self.iv) + len(self.head) + len(content) + 16
 
@@ -81,8 +117,8 @@ class Sealed:
         enc.authenticate_additional_data(MAGIC)
         yield MAGIC + self.iv + enc.update(self.head)
         view = memoryview(self.content)
-        for at in range(0, len(view), self.PIECE):
-            yield enc.update(view[at : at + self.PIECE])
+        for at in range(0, len(view), PIECE):
+            yield enc.update(view[at : at + PIECE])
         yield enc.finalize() + enc.tag
 
 
@@ -100,8 +136,30 @@ def encrypt(
     return b"".join(sealed), sealed.key
 
 
+def _decrypt_pieces(blob: bytes, key: bytes) -> tuple[dict, bytes]:
+    try:
+        inner = AESGCM(AESGCM(key).decrypt(blob[4:16], blob[16:64], MAGIC2))
+        at = 68 + struct.unpack(">I", blob[64:68])[0]
+        if not 68 + 17 <= at <= 68 + 65536 + 16 or len(blob) < at:
+            raise Refused(BROKEN)
+        header = json.loads(inner.decrypt(_count_iv(0), blob[68:at], blob[:68]).decode("utf-8"))
+        size = header.get("size") if isinstance(header, dict) else None
+        if type(size) is not int or size < 0 or len(blob) != at + size + 16 * -(-size // PIECE):
+            raise Refused(BROKEN)
+        bind = hashlib.sha256(blob[:at]).digest()
+        pieces = [
+            inner.decrypt(_count_iv(i + 1), blob[a : a + PIECE + 16], bind)
+            for i, a in enumerate(range(at, len(blob), PIECE + 16))
+        ]
+    except (InvalidTag, ValueError, struct.error):
+        raise Refused(BROKEN) from None
+    return header, b"".join(pieces)
+
+
 def decrypt(blob: bytes, key: bytes) -> tuple[dict, bytes]:
-    """Reader rules of crypto.md. Any failure raises Refused('wrong key or broken file')."""
+    """Reader rules of crypto.md, both formats. Any failure raises Refused('wrong key or broken file')."""
+    if blob[:4] == MAGIC2 and len(key) == 32:
+        return _decrypt_pieces(blob, key)
     if len(blob) < 32 or blob[:4] != MAGIC or len(key) != 32:
         raise Refused(BROKEN)
     try:
@@ -273,6 +331,16 @@ def file_limit(root: Path | None, size: int = 0) -> int:
             return limit
         limit = known()
     return limit
+
+
+def _seal(root: Path, content: bytes, name: str, mime: str, key: bytes | None, note: str | None):
+    """The blob to upload, in pieces when the server takes that (ORCH-5321). Asked at each share and not kept:
+    a server that was updated, or set back to an older version, counts at once."""
+    who = _api(root, "GET", "/v1/whoami")
+    formats = who.get("file_formats") if isinstance(who, dict) else None
+    if isinstance(formats, list) and MAGIC2.decode() in formats:
+        return SealedPieces(content, name, mime, key=key, note=note)
+    return Sealed(content, name, mime, key=key, note=note)
 
 
 def _refuse_too_big(root: Path | None, size: int, what: str) -> None:
@@ -788,11 +856,13 @@ def check(root: Path, path: Path) -> dict:
     shown: dict = {}
     if path.is_dir() and (path / "app.toml").is_file():
         manifest = read_manifest(path)
-        pack(path, root=root, name=manifest["name"])
+        pack(path, root=root, name=manifest["name"], report=shown)
         kind = "app"
     else:
         _file_content(root, path, shown)
         kind = "folder" if path.is_dir() else "file"
+    if kind == "app":
+        shown["name"] = manifest["name"]
     return {"ok": True, "kind": kind, **shown}
 
 
@@ -899,12 +969,12 @@ def share_file(
     except Refused:  # the new file is of another kind: only its kind now, the choice stays for the next one
         preview = "on"
     if replace:
-        # same key, so the link keeps working; a fresh random IV for the new content
-        blob = Sealed(content, name, mime, key=key, note=note)
+        # same link key, so the link keeps working; a fresh inner key for the new content
+        blob = _seal(root, content, name, mime, key, note)
         res = _api(root, "PUT", f"/v1/files/{replace}?size={len(content)}", blob)
     else:
         q = _life(days, permanent)
-        blob = Sealed(content, name, mime, note=note)
+        blob = _seal(root, content, name, mime, None, note)
         res = _api(root, "POST", "/v1/files" + (f"?{q}&" if q else "?") + f"size={len(content)}", blob)
     k = b64u(blob.key)
     try:
@@ -1698,6 +1768,19 @@ def domain_text(app: dict) -> str:
             f"{d['host']} works: {d.get('url') or 'https://' + d['host']} (the default link stays).\n"
             "Keep its TXT entry: the server looks it up again now and then."
         )
+    if app.get("reach") == "private":
+        # an app on the private network answers nothing on its own domain. Its DNS entries are right already:
+        # say why, never ask for the entries again (ORCH-5325)
+        why = (
+            _plain(str(d["problem"]), 400)
+            if d.get("problem")
+            else (f"{name} is on the private network now, so nothing answers on its own domain.")
+        )
+        return (
+            f"{d['host']} does not work right now.\n{why}\n"
+            f"Make the app public again: orch publish settings {name} --public\n"
+            f"Or remove the domain: orch publish domain {name} --remove"
+        )
     lines = [f"{d['host']} is waiting for its DNS entries."]
     if d.get("problem"):
         lines.append(_plain(str(d["problem"]), 400))
@@ -1801,7 +1884,7 @@ def env_values(names: list[str], from_file: str | None, stdin, ask, root: Path |
             raise Refused(f"{from_file} is not a file.")
         raw = p.read_bytes()
         macheld.refuse_if_held(root, raw, p.name)  # mac.md §2.1: checked before its values are taken out
-        vals = parse_dotenv(raw.decode("utf-8"))
+        vals = parse_dotenv(raw.decode("utf-8-sig"))  # Windows PowerShell 5 writes a byte order mark first
         if names:
             missing = [n for n in names if n not in vals]
             if missing:
@@ -1876,13 +1959,16 @@ def pack(
     auth: bool | None = None,
     root: Path | None = None,
     name: str | None = None,
+    report: dict | None = None,
 ) -> bytes:
     """tar.gz of the folder. `reach` ("public" | "private") and `auth` override app.toml (None keeps it).
-    `name`: the app name, scanned with the paths inside (the contents are not: ORCH-4021)."""
+    `name`: the app name, scanned with the paths inside (the contents are not: ORCH-4021).
+    `report` gets "skipped": the secret-looking files left out, as bundle() reports them (ORCH-5479)."""
     if (folder / ".orch").exists():
         raise Refused("This folder is the workspace root. Publish an app folder inside it.")
     buf = io.BytesIO()
     scanned: list[str] = []
+    skipped: list[str] = []
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         for dirpath, dirs, files in os.walk(folder):
             dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
@@ -1892,6 +1978,7 @@ def pack(
                 if p.is_symlink() or f in SKIP_DIRS or f.startswith(".") or not p.is_file():
                     continue
                 if SECRET_NAMES.match(f):  # key files stay out of an app, as of a folder (ORCH-4021, R5.2)
+                    skipped.append(rel)
                     continue
                 raw = p.read_bytes()
                 # mac.md §2.1: a file from This Mac never leaves. Checked on the bytes as they are on disk,
@@ -1911,10 +1998,24 @@ def pack(
                 scanned.append(rel)
                 tar.addfile(info, io.BytesIO(raw))
     scan_names(root, scanned, name, "app")  # the names only: contents are not scanned (ORCH-4021, R5.2)
+    if report is not None:
+        report["skipped"] = sorted(_shown_skipped(root, r) for r in skipped)
     data = buf.getvalue()
     if len(data) > MAX_APP:
         raise Refused("The app folder is bigger than 100 MB.")
     return data
+
+
+def app_left_out(skipped: list[str], app: str = "<app>") -> str:
+    """The lines for an app's left-out files with the next step, "" when none (ORCH-5479): the app runs on
+    the server without them, so a code file named secrets.py must be renamed and a key set on the server."""
+    if not skipped:
+        return ""
+    return (
+        f"\nLeft out (look like secrets): {', '.join(skipped)}\n"
+        "The app runs without them. If one is code the app needs, rename it (for example secrets.py to "
+        f"app_secrets.py) and deploy again. Set a key or token with: orch publish env set {app} NAME"
+    )
 
 
 def manifest_auth(m: dict) -> bool:
@@ -1971,6 +2072,7 @@ def deploy(
     q = [x for x in (_life(days, permanent), "new_token=1" if new_token else "") if x]
     # helpers take turns per app (ORCH-4723). app.toml is read again once it is this helper's turn: another
     # helper may have changed it during the wait, and the answer must say who can open the app that went up
+    shown: dict = {}
     with locks.during(root, f"deploy:{m['name']}", say=lambda line: print(line, file=sys.stderr, flush=True)):
         name, m = m["name"], read_manifest(folder)
         if m["name"] != name:
@@ -1982,8 +2084,9 @@ def deploy(
             root,
             "PUT",
             f"/v1/apps/{m['name']}" + (f"?{'&'.join(q)}" if q else ""),
-            pack(folder, reach, auth, root, m["name"]),
+            pack(folder, reach, auth, root, m["name"], shown),
         )
+    res["skipped"] = shown["skipped"]  # the files that stayed behind are named, never silent (ORCH-5479)
     needs_link = auth if auth is not None else manifest_auth(m)
     res.setdefault("reach", reach or m.get("reach", "public"))
     res["auth"] = needs_link

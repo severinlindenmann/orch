@@ -15,7 +15,8 @@ Which workspace tests: every changed test file, and every test file that imports
 workspace/src/orch (`orch.<module>` or `from orch import ..., <module>`). A change to what all tests share
 (conftest, fakes, pyproject, uv.lock), a changed module no test imports, or test files bigger than one part runs
 one hash part of the suite (--part 1/BROAD_PARTS) instead: a sample in about 4 minutes; the queue group runs all.
-The changed test files run by name next to that sample (ORCH-4834), unless they alone are bigger than one part.
+The changed test files run by name next to that sample (ORCH-4834), unless they alone are bigger than one part; the
+sample leaves out every file that ran whole before it (ORCH-4872).
 
 The group set (--group, ORCH-1177): the before-merge checks of a merge queue group, run on this computer in a clean
 copy of the group commit (the queue's local check, ORCH-1123/1124). Every text check, brand wording, contracts,
@@ -129,7 +130,7 @@ E2E_SMOKE_STEP = {"name": "e2e smoke", "cwd": ".", "cmd": "e2e/run.sh smoke-offl
 # workspace tests. brand/tests/test_ci_group_set.py fails when server or phone code names a contract not listed.
 SERVER_CONTRACTS = (
     r"contracts/(look|relay-api|relay-signin|publish-api|crypto|msgsig|tool-alert|blocks|chat-groups|transcription"
-    r"|message-standard|relay-partners|mcp-return)[^/]*$"
+    r"|message-standard|relay-partners|mcp-return|common)[^/]*$"
     r"|contracts/(message|message-v2|phone-api|workspaces|subscriber-event)\.schema\.json$"
     r"|contracts/(look|vectors|review|examples/message)/|contracts/examples/ticket/valid-refs\.json$"
 )
@@ -315,6 +316,18 @@ def own_tests(files: list[str], texts: dict[str, str]) -> list[str]:
     return own if sum(len(texts[n]) for n in own) / total <= MAX_SHARE else []
 
 
+def left_out(ran: list[str]) -> str:
+    """The sample's --ignore words for the test files that ran whole before it, so nothing runs twice (ORCH-4872: about
+    a quarter of them). Whole files only: a file with a test run by its node id stays in, as pytest's --deselect
+    matches by prefix and could drop another test."""
+    return "".join(" " + shlex.quote(f"--ignore=tests/{t}") for t in ran if "::" not in t)
+
+
+# With xdist (ORCH-4872): one after another they took 130-168 s on GitHub, most of it waiting for a shell or a lock
+BRAND_CMD = (
+    "uv run -q --no-project --python '>=3.11' --with pytest --with pytest-xdist python -m pytest -q -n auto"
+    " -p no:cacheprovider brand/tests"
+)
 GENERATED = {
     "name": "generated files are current (shipped_addons.json)",
     "cwd": "workspace",
@@ -335,7 +348,7 @@ def plan(
     docs: the changed add-on files that are only documentation (docs_only): they run orch's docs test instead of
     their add-on's suite."""
     steps: list[dict] = [
-        {"name": "brand: words, tokens, CI time limits", "cwd": ".", "cmd": "python -m pytest -q brand/tests"},
+        {"name": "brand: words, tokens, CI time limits", "cwd": ".", "cmd": BRAND_CMD},
         {"name": "style rules", "cwd": ".", "cmd": "python scripts/check_style.py"},
     ]
     if any(f.startswith(("workspace/", "workspace-addons/")) for f in files):
@@ -361,7 +374,8 @@ def plan(
         tests, broad = pick_tests(files, texts)
         if broad:
             tests = own_tests(files, texts)
-        tests = [t for t in tests if t not in rule_tests(texts)]  # they ran in the step above
+        rules = rule_tests(texts)
+        tests = [t for t in tests if t not in rules]  # they ran in the step above
         if tests:
             what = "this pull request changed" if broad else "that read the changed code"
             steps.append(
@@ -376,7 +390,7 @@ def plan(
                 {
                     "name": f"workspace: test sample (part 1/{BROAD_PARTS}; the queue group runs all)",
                     "cwd": "workspace",
-                    "cmd": f"uv run pytest -q -n auto --part 1/{BROAD_PARTS} --budget 90",
+                    "cmd": f"uv run pytest -q -n auto --part 1/{BROAD_PARTS} --budget 90" + left_out(rules + tests),
                 }
             )
     if docs:
@@ -591,7 +605,8 @@ def workspace_steps(files: list[str], texts: dict[str, str]) -> list[dict]:
     than GitHub (ORCH-1180), so before the merge only what the group can break runs, the rest after it:
     the rule tests over the whole tree (always, about 15 s), then the test files that read the changed code, or the
     1/BROAD_PARTS hash sample when the change is broad (what all tests share, an unknown module, contracts, or more
-    than one part). A group that changes nothing under workspace/ or contracts/ runs the rule tests only."""
+    than one part) next to the group's own changed test files. A group that changes nothing under workspace/ or
+    contracts/ runs the rule tests only."""
     rules = rule_tests(texts)
     steps = [
         {
@@ -606,23 +621,25 @@ def workspace_steps(files: list[str], texts: dict[str, str]) -> list[dict]:
     if core and not broad:
         tests, broad = pick_tests(core, texts)
     if broad:
+        tests = own_tests(core, texts)
+    whole = {r.split("::")[0] for r in rules if "::" not in r}
+    tests = [t for t in tests if t not in whole]
+    if tests:
+        what = "this group changed" if broad else "that read the changed code"
+        steps.append(
+            {
+                "name": f"workspace: {'the ' if broad else ''}{len(tests)} test file(s) {what}",
+                "cwd": "workspace",
+                "cmd": f'uv run pytest -q -n {WORKERS} -m "not slow" '
+                + " ".join(shlex.quote(f"tests/{t}") for t in tests),
+            }
+        )
+    if broad:
         steps.append(
             {
                 "name": f"workspace: test sample (part 1/{BROAD_PARTS}; the rest runs after the merge)",
                 "cwd": "workspace",
-                "cmd": f'uv run pytest -q -n {WORKERS} -m "not slow" --part 1/{BROAD_PARTS}',
-            }
-        )
-        return steps
-    whole = {r.split("::")[0] for r in rules if "::" not in r}
-    tests = [t for t in tests if t not in whole]
-    if tests:
-        steps.append(
-            {
-                "name": f"workspace: {len(tests)} test file(s) that read the changed code",
-                "cwd": "workspace",
-                "cmd": f'uv run pytest -q -n {WORKERS} -m "not slow" '
-                + " ".join(shlex.quote(f"tests/{t}") for t in tests),
+                "cmd": f'uv run pytest -q -n {WORKERS} -m "not slow" --part 1/{BROAD_PARTS}' + left_out(rules + tests),
             }
         )
     return steps

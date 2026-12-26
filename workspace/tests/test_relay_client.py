@@ -1937,7 +1937,13 @@ def test_sent_log_keeps_messages_to_workspaces_for_30_days(proj):
     old = [line("m_ws_old", PEER, 40), line("m_ws_new", PEER, 10), line("m_ph_new", PHONE, 1), "not json"]
     recent = [line(f"m_r{i}", PHONE, 0) for i in range(relay_view.SENT_MAX)]
     kept = relay_view._kept(old + recent)
-    assert kept == [old[1], *recent]
+    # ORCH-5409: past the 30 days only a short line stays (for the relay's note after 90 days)
+    short = json.dumps({**{k: v for k, v in json.loads(old[0]).items() if k != "preview"}, "short": True})
+    assert kept == [short, old[1], *recent]
+    assert relay_view._kept([line("m_ws_gone", PEER, relay_view.SENT_ID_DAYS + 1), short, *recent]) == [
+        short,
+        *recent,
+    ]
 
 
 def _peer_file(mid, text=None, **kw):
@@ -2851,6 +2857,7 @@ def test_cards_show_look_messages_and_what_each_side_may_do(proj, run, rel):
     assert first["they"] == {"tasks": "always", "work": "no"}  # our Always; the admin does not allow work
     assert second["icon"] is None and second["color"] is None and second["online"] is False
     assert second["messages"] == "out" and second["you"] == {"tasks": "no", "work": "yes"}  # allowed once
+    assert "files" not in first and "files" not in second  # files go the same way as messages
     assert second["they"] == {"tasks": "no", "work": "no"}
     assert cards["phones"] == [{"name": "My iPhone", "kind": "phone", "online": True, "days_left": 12}]
     import jsonschema
@@ -3713,6 +3720,23 @@ def test_needs_new_contact_on_home(proj, run, rel, monkeypatch):
     assert txt.startswith("Nothing new.") and rel.sent == []  # no network, nothing sent
 
 
+def test_relay_status_names_only_who_this_workspace_can_write_to(proj, run, rel):
+    """The relay lists a workspace when either side may write; one that may only write to us is not named as
+    one we can write to (orch relay send refuses it)."""
+    no = {"text": False, "files": False, "delegate": False, "start": False}
+    only_in = {"id": PEER, "name": "Reports", "can_send": no, "accepts_from": {**no, "text": True}}
+    rel.snapshot["workspaces"]["workspaces"] = [only_in]
+    code, out, _ = run("relay", "connect", rel.url, "--workspace", WS, "--token", rel.token)
+    assert code == 0 and "You can write to: nobody yet." in out
+    code, out, _ = run("relay", "status")
+    assert "You can write to: nobody yet." in out and "relay send" not in out
+    both_ways = {"id": "ws_finance001", "name": "Finance", "can_send": {**no, "text": True}}
+    rel.snapshot["workspaces"]["workspaces"] = [only_in, both_ways]
+    assert run("relay", "refresh")[0] == 0
+    code, out, _ = run("relay", "status")
+    assert "You can write to: Finance." in out and 'orch relay send "Finance"' in out
+
+
 def test_relay_status_prints_the_names_the_relay_sent_as_data(proj, run, rel):
     """Security review of the 27 Nov train (R3.2): a name comes from the relay, so `relay status` and the
     "not in your list" line print it cleaned: no control characters, no line of its own, cut to 60."""
@@ -4059,6 +4083,29 @@ def test_two_refreshes_at_once_never_take_each_others_files(proj, run, rel, monk
     assert not (proj / ".orch/tmp-refresh").exists() and not (proj / ".orch/refresh.lock").exists()
 
 
+@pytest.mark.parametrize("name", ["workspaces.json", "mcp.json", "shared.json"])
+def test_a_refresh_waits_out_a_file_another_one_reads(proj, run, rel, monkeypatch, name):
+    """Windows refuses to replace a file that is open. Two refreshes at once, or one beside any command that
+    reads the list, ended with "being used by another process" and the new list was not taken."""
+    from orch import procs, relay
+
+    connect(run, rel)
+    rel.snapshot.update(version=6)
+    real, left = os.replace, [2]
+
+    def busy(src, dst, **kw):
+        # the file in its place, not the copy prepared in .orch/tmp-refresh
+        if os.path.basename(str(dst)) == name and "tmp-refresh" not in str(dst) and left[0]:
+            left[0] -= 1
+            raise PermissionError(13, "The process cannot access the file", str(dst))
+        return real(src, dst, **kw)
+
+    monkeypatch.setattr(procs, "_FILE_BUSY", True)
+    monkeypatch.setattr(os, "replace", busy)
+    relay.refresh(proj)
+    assert left == [0] and relay._applied_version(proj) == 6
+
+
 def test_an_older_answer_never_replaces_a_newer_refresh(proj, run, rel, monkeypatch):
     """ORCH-4459: a refresh whose answer came before another refresh went in asks the relay again."""
     from orch import relay
@@ -4139,3 +4186,27 @@ def test_a_locked_seen_list_keeps_the_message_unseen_and_handles_it_once_later(p
     assert "m_text000000003985" in relay.seen(proj)
     rows = [r for r in relay.pickups(proj) if r["id"] == "m_text000000003985"]
     assert len(rows) == 1 and len(runs.undelivered(proj, rows[0]["ticket"])) == 1
+
+
+@pytest.mark.parametrize(
+    "can_send, accepts_from, messages, files",
+    [
+        ({"text": True}, {"text": True}, "both", "none"),
+        ({"text": True}, {}, "out", "none"),
+        ({}, {"text": True}, "in", "none"),
+        ({"text": True, "files": True}, {"text": True}, "both", "out"),
+        ({"files": True}, {}, "none", "out"),
+        ({}, {}, "none", None),
+    ],
+)
+def test_a_workspace_card_says_texts_apart_from_files(proj, can_send, accepts_from, messages, files):
+    """ORCH-5368: with texts only the card said "No messages or files yet"."""
+    from orch import cli_clients, relay_view
+
+    row = {"id": "ws_textonly01", "name": "Office", "can_send": can_send, "accepts_from": accepts_from}
+    path = proj / ".agents" / "skills" / "orch-relay" / "workspaces.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"workspaces": [row]}), encoding="utf-8")
+    (card,) = relay_view._cards(proj, [], [])["items"]
+    assert (card["messages"], card.get("files")) == (messages, files)
+    assert (cli_clients._card_words(card) == "no messages or files") is (messages == "none" and files is None)

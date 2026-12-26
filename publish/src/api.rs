@@ -1,9 +1,9 @@
 //! Workspace API (/v1/...): auth and thin handlers; the work is in files.rs and apps.rs.
 use crate::db::{self, Workspace};
-use crate::err::{ApiError, ApiResult};
+use crate::err::{ApiError, ApiResult, Query};
 use crate::{apps, files, util, State};
 use axum::body::{Body, Bytes};
-use axum::extract::{Path, Query, State as St};
+use axum::extract::{Path, State as St};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -43,7 +43,10 @@ pub fn auth(st: &State, h: &HeaderMap) -> ApiResult<Workspace> {
     let tok = h
         .get("authorization")
         .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "));
+        // the word in front of the token in any case (RFC 9110 11.1)
+        .and_then(|v| v.split_once(' '))
+        .filter(|(word, _)| word.eq_ignore_ascii_case("bearer"))
+        .map(|(_, tok)| tok);
     let (Some(id), Some(tok)) = (id, tok) else {
         return Err(ApiError::unauthorized());
     };
@@ -72,7 +75,7 @@ fn who_json(st: &State, w: &Workspace) -> Value {
         "pending": db::Pending::json(&w.pending),
         "icon": w.icon, "color": w.color, "look_by": w.look_by, "show_on_shared_pages": w.show_on_shared_pages,
         "link_previews": w.link_previews,
-        "max_file_mb": st.cfg.max_file_mb, "default_days": default_days(st), "max_days": st.cfg.max_days,
+        "max_file_mb": st.cfg.max_file_mb, "file_formats": files::FORMATS, "default_days": default_days(st), "max_days": st.cfg.max_days,
         "own_domains": crate::domains::guide(st),
         // plain download links (ORCH-5069): the right is `rights.raw`
         "raw_max_mb": st.cfg.raw_max_mb, "raw_max_hours": crate::rawfiles::MAX_HOURS,

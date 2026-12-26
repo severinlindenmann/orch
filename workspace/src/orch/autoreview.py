@@ -34,6 +34,7 @@ workflow.away on`.
 
 from __future__ import annotations
 
+import functools
 import re
 import unicodedata
 from pathlib import Path
@@ -204,7 +205,7 @@ def decide(root: Path, ticket: dict, facts: list[dict | None], sent_back: int = 
     from orch import reviewer
 
     try:
-        ownerpick.refuse_auto(ticket)
+        ownerpick.refuse_auto(ticket, root)
     except Refused:
         return None
     if ticket.get("status") != "review":
@@ -355,7 +356,7 @@ def act(root: Path, ticket: dict, res: dict) -> dict:
             tid,
             note,
             BY,
-            guard=_guard,
+            guard=lambda ticket: ownerpick.refuse_auto(ticket, root),
             if_revision=rev,
             line=AUTO_SENT_BACK_LINE,
             extra=points_line(res),
@@ -370,21 +371,17 @@ def act(root: Path, ticket: dict, res: dict) -> dict:
     return tickets.log(root, tid, AUTO_LEFT_LINE + res["why"], BY)
 
 
-def _guard(ticket: dict) -> None:
-    ownerpick.refuse_auto(ticket)
-
-
 # ------------------------------------------------------------------ Away mode answers
 
 
-def away_answerable(ticket: dict, q: dict) -> tuple[bool, str]:
+def away_answerable(ticket: dict, q: dict, root: Path | None = None) -> tuple[bool, str]:
     """(True, why) when Away mode may answer this question now, else (False, why it stays with the owner)."""
     if ticket.get("general") is True:
         return False, "a Chat question"
     if ticket.get("status") in ("done", "dropped"):
         return False, "the ticket is finished"
     try:
-        ownerpick.refuse_auto(ticket)
+        ownerpick.refuse_auto(ticket, root)
     except Refused as e:
         return False, str(e)
     if q.get("answer") is not None or q.get("taken_back") is not None:
@@ -431,7 +428,15 @@ def away_answerable(ticket: dict, q: dict) -> tuple[bool, str]:
 
 def _away_hits(text: str) -> list[str]:
     text = GAPS.sub(" ", text)
-    return [k for k, rx in AWAY_RE.items() if rx.search(text) or (k == "money" and MONEY_MARK.search(text))]
+    return list(_away_found(text))
+
+
+@functools.lru_cache(maxsize=2048)
+def _away_found(text: str) -> tuple[str, ...]:
+    """Kept: the dashboard asks about the same few hundred texts on every state build (ORCH-5741)."""
+    return tuple(
+        k for k, rx in AWAY_RE.items() if rx.search(text) or (k == "money" and MONEY_MARK.search(text))
+    )
 
 
 def _strings(v, depth: int = 0) -> list[str]:
@@ -475,7 +480,7 @@ def answer_away(root: Path, dry_run: bool = False) -> list[dict]:
         for q in t.get("questions") or []:
             if q.get("answer") is not None or q.get("taken_back") is not None:
                 continue
-            ok, why = away_answerable(t, q)
+            ok, why = away_answerable(t, q, root)
             if ok and reviewer.quote_stale(root, t, q):
                 ok, why = False, reviewer.QUOTE_STALE
             row = {
@@ -500,9 +505,9 @@ def answer_away(root: Path, dry_run: bool = False) -> list[dict]:
     return out
 
 
-def _away_recheck(ticket: dict, q: dict) -> None:
+def _away_recheck(ticket: dict, q: dict, root: Path | None = None) -> None:
     """Inside the locked write of an Away answer: the same rules on the fresh ticket."""
-    ok, why = away_answerable(ticket, q)
+    ok, why = away_answerable(ticket, q, root)
     if not ok:
         raise Refused(f"{q.get('id')} stays with the owner: {why}.")
 

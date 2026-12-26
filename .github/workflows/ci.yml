@@ -6,7 +6,7 @@ name: ci
 # also run after the merge on every push to develop, on our own Windows VM (WINDOWS_RUNNER=winvm, ORCH-1127) or on
 # GitHub's machines, at night and in the release check.
 # A ready pull request into develop runs only the quick set (ORCH-1118 q6): banned-words, the light job (words, style,
-# ruff, picked tests), the e2e smoke and the Windows + macOS CLI smoke when it touches their files (R3.4), plus the
+# ruff, picked tests), its new and changed test files once on Windows (one job, ORCH-4807), the e2e smoke and the Windows + macOS CLI smoke when it touches their files (R3.4), plus the
 # contracts, the phone smoke set and the dashboard pictures by path. Everything heavy runs once in its queue group.
 # A pull request or group that touches the relay path also runs the workspace-to-workspace flows (e2e-w2w, ORCH-2552).
 # Quarantine (ORCH-2363): a click-through on QUARANTINED in the click-through runner is out of every run here;
@@ -68,6 +68,7 @@ jobs:
       smoke: ${{ steps.f.outputs.smoke }}
       e2e: ${{ steps.f.outputs.e2e }}
       w2w: ${{ steps.f.outputs.w2w }}
+      story: ${{ steps.f.outputs.story }}
       addons: ${{ steps.f.outputs.addons }}
       publish: ${{ steps.f.outputs.publish }}
       relay: ${{ steps.f.outputs.relay }}
@@ -83,6 +84,7 @@ jobs:
       # files of a green queue group (no suite again). docs/ci-checks.md.
       light: ${{ steps.place.outputs.light }}
       queue: ${{ steps.place.outputs.queue }}
+      wintests: ${{ steps.win.outputs.wintests }}
       proven: ${{ steps.proven.outputs.proven }}
     permissions:
       contents: read
@@ -122,6 +124,8 @@ jobs:
             # the relay path (ORCH-2552): the relay server, the relay client, Chat, messaging, the phone view, the
             # automation that carries every message, and the flows themselves. scripts/ci_light.py W2W is the same list.
             w2w: ['relay/**', 'workspace/src/orch/builtin/relay/**', 'workspace/src/orch/relay*.py', 'workspace/src/orch/chat*.py', 'workspace/src/orch/cli_chat.py', 'workspace/src/orch/msg*.py', 'workspace/src/orch/phone_*.py', 'workspace/src/orch/people.py', 'workspace/src/orch/cli_people.py', 'workspace/src/orch/ticketchats.py', 'workspace-addons/automation/src/**', 'contracts/relay-api*', 'contracts/message*', 'contracts/phone-api*', 'e2e/scenarios_w2w.py', 'e2e/fixtures/w2w-agent/**', '.github/workflows/e2e-w2w.yml']
+            # the story run's own files and the dashboard's pages (ORCH-5736): with w2w, what MSG-STORY clicks through
+            story: ['workspace-addons/dashboard/src/**', 'workspace/src/orch_ui/static/**', 'e2e/scenarios_story.py', 'e2e/story_walk.cjs', 'e2e/fixtures/story-agent/**', '.github/workflows/e2e-story.yml']
             addons: ['workspace-addons/**', 'workspace/**', 'contracts/**', 'e2e/focus_insights*', 'e2e/scenarios_services.py', 'e2e/dash_services_tab.cjs', '.github/workflows/addons.yml']
             publish: ['publish/**', 'contracts/**', 'workspace/src/orch_ui/static/tokens.css', 'workspace/src/orch/templates/**', '.github/workflows/publish.yml']
             relay: ['relay/**', 'contracts/**', 'workspace/src/orch_ui/static/tokens.css', '.github/workflows/relay.yml']
@@ -159,6 +163,12 @@ jobs:
         env:
           BASE: origin/${{ github.base_ref }}
         run: echo "oscode=$(python3 scripts/touches_os_code.py --base "$BASE" --pr --why)" >> "$GITHUB_OUTPUT"
+      # A light pull request with new or changed test files that Windows runs in its group: job windows-tests (ORCH-4807)
+      - id: win
+        if: steps.place.outputs.light == 'true'
+        env:
+          BASE: origin/${{ github.base_ref }}
+        run: echo "wintests=$(python3 scripts/ci_windows_tests.py --base "$BASE" --any)" >> "$GITHUB_OUTPUT"
       - id: proven
         if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
         env:
@@ -301,6 +311,28 @@ jobs:
           node-version: 20
       - run: pip install pytest
       - run: python3 scripts/ci_light.py --base "origin/${{ github.base_ref }}"
+  # The new and changed test files of a pull request into develop, once on Windows (ORCH-4807): a test that fails only
+  # there was first seen in the merge queue group and stopped everyone in it. One job, only those files
+  # (scripts/ci_windows_tests.py), never the whole Windows suite; the queue waits for the final check, which needs it.
+  windows-tests:
+    needs: changes
+    if: needs.changes.outputs.wintests == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 30  # about 10 minutes of tests at most (BUDGET_S), plus set-up and new tests nobody timed yet
+    defaults:
+      run:
+        shell: bash
+    env:
+      # tests a person set aside stay an expected failure here too (ORCH-455, as in workspace.yml)
+      ORCH_ASIDE: ${{ vars.ORCH_ASIDE }}
+      PYTEST_PLUGINS: orch_aside
+      PYTHONPATH: ${{ github.workspace }}/.github/pytest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the diff against the base branch
+      - uses: ./.github/actions/setup-uv
+      - run: python scripts/ci_windows_tests.py --base "origin/${{ github.base_ref }}"
   contracts:
     needs: [changes, route]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.proven != 'true' && (needs.changes.outputs.contracts == 'true' || needs.changes.outputs.queue == 'true') }}
@@ -359,6 +391,14 @@ jobs:
     needs: changes
     if: needs.changes.outputs.w2w == 'true'
     uses: ./.github/workflows/e2e-w2w.yml
+  # The story run MSG-STORY (ORCH-5736): one ticket from New ticket to Done across two workspaces, by clicks in both
+  # dashboards. On a pull request that touches the relay path or the dashboard, beside the other jobs. Shown, never
+  # required: not in the final check's needs, and its story step never fails the job (e2e-story.yml). Never in a
+  # queue group: the queue reads every check, and a group gets no job more. Nightly it runs in the full e2e.
+  e2e-story:
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.queue != 'true' && (needs.changes.outputs.w2w == 'true' || needs.changes.outputs.story == 'true')
+    uses: ./.github/workflows/e2e-story.yml
   addons:
     needs: [changes, route]
     # A push to develop that a green group proved runs only page-smoke (it runs the Focus click-through, ORCH-1457);
@@ -490,7 +530,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
   gate:
     if: "${{ always() && !(startsWith(github.head_ref, 'orch-queue/') && github.event.pull_request.head.repo.full_name == github.repository && vars.GROUP_CHECK == 'local' && contains(github.event.pull_request.body, 'orch-group-check: local')) }}"
-    needs: [changes, light, contracts, workspace, cli-smoke, e2e-smoke, e2e-w2w, addons, publish, relay, transcription, mobile, clock, brand, dash-shots, perf]
+    needs: [changes, light, windows-tests, contracts, workspace, cli-smoke, e2e-smoke, e2e-w2w, addons, publish, relay, transcription, mobile, clock, brand, dash-shots, perf]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

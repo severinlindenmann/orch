@@ -26,6 +26,7 @@ def freeze_ask(root, store, ticket, kind, data, value, ext=None):
     order, h = ticket["id"], digest(data)
     rows = store.journal_read()
     questions = {q["id"]: q for q in ticket.get("questions", [])}
+    decided = {r["q"] for r in rows if r["type"] == "decided"}  # by autopilot: core knows no answer to these
     n = None
     base = store.path(f"{folder}/{order}")
     if base.exists():
@@ -41,7 +42,7 @@ def freeze_ask(root, store, ticket, kind, data, value, ext=None):
                 and r.get("file") == f"{folder}/{order}/{p.name}"
             ]
             # An identical version is reused only while its question is still unanswered (or never asked).
-            if all(questions.get(r["q"], {}).get("answer") is None for r in asked):
+            if all(questions.get(r["q"], {}).get("answer") is None and r["q"] not in decided for r in asked):
                 n = int(m[1])
     if n is None:
         n = store.next_version(folder, order, prefix, "json")
@@ -109,7 +110,7 @@ def freeze_ask(root, store, ticket, kind, data, value, ext=None):
 
 
 def derive(root, store, ticket, tickets=None):
-    tickets = orchcli.tickets(root) if tickets is None else tickets
+    tickets = orchcli.own_tickets(root) if tickets is None else tickets
     tid = ticket["id"]
     journal = store.journal_read()  # once per derive; passed down
     ents = authority.entries(store, ticket, journal)
@@ -166,7 +167,8 @@ def derive(root, store, ticket, tickets=None):
     if start:
         phase = "started"
     elif lead and authority.human(lead[-1]["q"]):  # the newest proposal decides; an older Edit is history
-        phase = {"Edit": "edit", "Not now": "parked"}.get(lead[-1]["q"]["answer"], "wait")
+        phase = {"Edit": "edit", "Not now": "parked"}.get(lead[-1]["q"]["answer"])
+        phase = phase or ("edit" if own_words(lead[-1]["q"]) else "wait")
     else:
         phase = "wait"
     d = {
@@ -265,7 +267,17 @@ def derive(root, store, ticket, tickets=None):
         answer = effective(last) if last else None
         mine = [t for t in tasks.values() if t["stage"] == name]
         done_tasks = all(crew.get(t["slug"], {}).get("status") == "done" for t in mine)
-        if answer and answer[0] == ("Ship it" if name == "ship" else "Continue"):
+        # tasks of a change asked after this stop and accepted: the answer did not cover them, a new stop does
+        late = last is not None and any(
+            ents.index(e) > ents.index(last)
+            and any(t["stage"] == name for t in e["data"].get("adds_tasks", []))
+            for e in accepted
+        )
+        if (
+            answer
+            and answer[0] == ("Ship it" if name == "ship" else "Continue")
+            and (shipped_row or not late)
+        ):
             item.update(state="done", by=answer[1])
         elif not st["stop"] and done_tasks:
             item["state"] = "done"
@@ -387,6 +399,8 @@ def _step(d):
         out = {**base, "step": step}
         if step == "edit" and d["lead"]:
             out["file"] = d["lead"]["row"]["file"]
+            if own_words(d["lead"]["q"]):
+                out["comments"] = [own_words(d["lead"]["q"])]
         return out
     budget = {"used": d["used"], "cap": d["cap"], "warn": d["cap"] > 0 and d["used"] * 5 >= d["cap"] * 4}
     if d["shipped"]:
@@ -450,12 +464,21 @@ def _open_stop_stage(d):
     return op["data"].get("stage") if op and op["row"]["kind"] == "factory:stop" else None
 
 
+def own_words(q):
+    """What a person wrote instead of pressing a button, "" for a button or a question taken back. It never counts as
+    a yes: on Start it is an Edit, at a stop a Send back, with these words."""
+    if not authority.human(q) or q.get("taken_back") or q["answer"] in (q.get("options") or []):
+        return ""
+    return clean(str(q["answer"]), 400)
+
+
 def _stage_plan(d, stage):
     last, answer = d["stop_of"].get(stage, (None, None))
-    sent_back = answer is not None and answer[0] == "Send back"
+    words = own_words(last["q"]) if answer is not None else ""
+    sent_back = answer is not None and (answer[0] == "Send back" or bool(words))
     comments = None
     if sent_back:
-        asked = last["q"].get("comment")
+        asked = words or last["q"].get("comment")
         comments = (
             [clean(asked, 400)]
             if isinstance(asked, str) and clean(asked, 400)
@@ -509,7 +532,7 @@ def next_step(root, order):
         order = ticket["id"]
         if authority.closed(ticket):  # a person closed the order: the run is over, nothing to plan or write
             return {"order": order, "step": "done", "closed": True}
-        tickets = orchcli.tickets(root)
+        tickets = orchcli.own_tickets(root)
         d = derive(root, store, ticket, tickets)
         _measure(root, d)
         _log_ignored(root, store, order, d)
@@ -558,7 +581,10 @@ def next_step(root, order):
         if d["kind"] == "autopilot":
             d["grant_valid"] = any(clock() < g["until"] for g in autopilot.grants_of(store, ticket))
         refresh(root, store, order, d)
-        return _step(d)
+        step = _step(d)
+        if d["shipped"] and _left_open(ticket):  # shipped, but the ticket was never finished (ORCH-5115)
+            step["finish"] = f"Write the summary, then run: orch factory ship {order}"
+        return step
 
 
 # ---- crew, change, tiny, stop, ship ---------------------------------------------------------------------------
@@ -586,7 +612,7 @@ def crew_add(root, order, task):
     store = Store(root)
     with store.locked():
         ticket = commands.order_ticket(root, order)
-        tickets = orchcli.tickets(root)
+        tickets = orchcli.own_tickets(root)
         d = started_state(root, store, ticket, tickets)
         t = d["tasks"].get(task)
         if t is None:
@@ -735,19 +761,41 @@ def stop(root, order, data):
         return info
 
 
+def _left_open(ticket):
+    """The order's ticket still counts as open work: not closed, not in Review and not waiting for its sub-tickets
+    (core sends it on when the last of those is finished)."""
+    if ticket.get("status") == "waiting":
+        return (ticket.get("waiting_on") or {}).get("kind") != "tickets"
+    return not authority.closed(ticket) and ticket.get("status") != "review"
+
+
 def ship(root, order):
+    """Record the shipping, then finish the order's ticket through core (ORCH-5115): Done, or Review where agents may
+    not finish. When core keeps it open (no summary, an open question) the helper gets core's reason and runs ship
+    again: the shipping is recorded once, only the finishing is tried again."""
     store = Store(root)
     with store.locked():
         ticket = commands.order_ticket(root, order)
-        d = started_state(root, store, ticket)
-        if not d["finished"]:
-            raise Refused("The owner has not said Ship it yet.", "not_allowed")
-        if not d["ship_ok"]:
-            raise Refused("Only a person's Ship it ships.", "not_allowed")
-        store.journal_append({"type": "shipped", "order": d["tid"], "by": d["ship_by"]})
-        d = derive(root, store, commands.order_ticket(root, d["tid"]))
+        d = derive(root, store, ticket)
+        if not (d["shipped"] and _left_open(ticket)):
+            d = started_state(root, store, ticket)
+            if not d["finished"]:
+                raise Refused("The owner has not said Ship it yet.", "not_allowed")
+            if not d["ship_ok"]:
+                raise Refused("Only a person's Ship it ships.", "not_allowed")
+            store.journal_append({"type": "shipped", "order": d["tid"], "by": d["ship_by"]})
+            d = derive(root, store, commands.order_ticket(root, d["tid"]))
+        # before the finish: core takes no write of an agent on a closed ticket
         refresh(root, store, d["tid"], d)
-        return {"order": d["tid"], "step": "done"}
+        try:
+            done = orchcli.call(root, "ticket", "status", d["tid"], "done", write=True)
+        except Refused as error:
+            raise Refused(
+                f"The order is recorded as shipped, but its ticket is still open. {error} "
+                f"Then run again: orch factory ship {d['tid']}",
+                error.code,
+            ) from None
+        return {"order": d["tid"], "step": "done", "status": done.get("status")}
 
 
 def reconcile(root):

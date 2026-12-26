@@ -127,13 +127,10 @@ def _empty_log(root: Path, r: dict) -> str:
 
     try:
         rec = store.get(root, r["id"])
-        text = no_log_text(rec)
     except store.Refused:
-        rec, text = None, f"{r['name']} has not written anything yet."
-    if r.get("state") == "failing" and not (rec and _adopted(rec)):
-        # a failing job with an empty log gives no reason: say so and what to try (ORCH-2525)
-        return f"{r['name']} is not running and wrote no log, so no reason is known. Try Restart."
-    return text
+        rec = {"id": r["id"], "name": r["name"]}
+    # one text with `orch services log` (ORCH-5664); the row's name, as everywhere on the page
+    return no_log_text({**rec, "name": r["name"]}, r.get("state") == "failing", page=True)
 
 
 def _remove_lines(r: dict, depends: list[str]) -> list[str]:

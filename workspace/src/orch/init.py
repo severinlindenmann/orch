@@ -198,6 +198,32 @@ def is_new(root: Path) -> bool:
     return not (root / ".orch").exists()
 
 
+def _first_mark(root: Path) -> Path:
+    return root / ".orch" / "run" / "init-first"
+
+
+def first_run(root: Path, new: bool) -> bool:
+    """True while the first `orch init` here has not reached its starter task: on the first run itself, and on
+    the run after one that was stopped at a question before it (Ctrl-C, a wrong pick). That run said "Run
+    orch init again to finish", and the second run no longer found a new folder (ORCH-5152). The mark is a
+    runtime file; first_run_over takes it away."""
+    mark = _first_mark(root)
+    if new:
+        try:
+            mark.parent.mkdir(parents=True, exist_ok=True)
+            mark.write_text("", encoding="utf-8")
+        except OSError:
+            pass  # no mark: a stopped first run then adds no starter task later, as before
+    return new or mark.is_file()
+
+
+def first_run_over(root: Path) -> None:
+    try:
+        _first_mark(root).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def starter(root: Path, by: str) -> dict:
     """The starter task on a new workspace: the helper fills in the workspace profile. Returns the ticket."""
     from orch import tickets
@@ -253,7 +279,10 @@ def recommended(root: Path, yes: bool = False, interactive: bool = False) -> lis
     ]
     mans = addons.discover()
     installed = (set(addons.installed_names()) & set(mans)) | set(addons.CORE_ADDONS)
-    for name, m in addons.shipped_recommended().items():  # shipped with orch, not installed yet
+    # Shipped with orch, not installed yet. Read from the list inside the package: asking the repo fetched all
+    # of it once per shipped add-on, about a minute with nothing on the screen (ORCH-4633).
+    fetch = not addons.bundled_manifests()
+    for name, m in addons.shipped_recommended(fetch=fetch).items():
         mans[name] = m
         rows.append({"name": name})
     if not rows:
@@ -276,6 +305,10 @@ def recommended(root: Path, yes: bool = False, interactive: bool = False) -> lis
     before = set(addons.active(root))  # whatever is on already stays on, whatever fails
     now: list[str] = []  # turned on at once (already installed); the rest wait for the one reinstall
     out = io.StringIO()
+    missing = [n for n in names if n not in installed]
+    if missing:  # to stderr, so init --json stays clean
+        sys.stderr.write(f"Installing {', '.join(missing)} (up to a minute) ...\n")
+        sys.stderr.flush()
     try:
         # one reinstall for all of them (on Windows a second background install is refused while one runs)
         batch = addons.batch_install(root) if set(names) - installed else contextlib.nullcontext()

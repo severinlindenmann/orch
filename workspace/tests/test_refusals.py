@@ -10,7 +10,7 @@ import shlex
 
 import pytest
 
-from orch import addons, cli, refusals, tickets
+from orch import addons, cli, diag, refusals, runs, tickets
 from orch.errors import Refused
 
 HELPER = "agent:claude"
@@ -131,8 +131,8 @@ CARD = ("--plan", "The plan", "--file", "plan.md")
     [
         CARD,  # no --then
         (*CARD, "--then", "I build it", "--because", "it is small"),
-        (*CARD, "--then", "I build it", "--check", "c1"),
-        (*CARD, "--then", "I build it", "--check=c1"),
+        (*CARD, "--then", "I build it", "--kind", "plain"),
+        (*CARD, "--then", "I build it", "--kind=plain"),
         (*CARD, "--then", "I build it", "--option", "a"),
     ],
 )
@@ -271,6 +271,14 @@ def test_an_addon_that_refuses_is_counted(proj, run, home, monkeypatch):
     assert [(r["cmd"], r["text"]) for r in _rows()] == [("demo", None)]
 
 
+def test_a_start_kept_in_line_is_not_a_fault_that_gets_reported(proj, home):
+    why = "WEB-1 waits in line: another helper that orch started by itself is just starting."
+    refusals.count(proj, "run start", runs.Busy(why, {"pending": True, "held": why}))
+    assert refusals.summary()["total"] == 0
+    refusals.count(proj, "run start", runs.Busy("Somebody already works on WEB-1.", {"pending": False}))
+    assert refusals.summary()["total"] == 1
+
+
 def test_fill_touches_only_orch_commands():
     known = {"ticket": "WEB-1", "step": "c2"}
     assert refusals.fill("orch check note <ticket> <step> <x>", known) == "orch check note WEB-1 c2 <x>"
@@ -321,3 +329,15 @@ def test_single_refusals_on_many_tickets_are_no_report(proj):
     assert refusals.due() == []
     _lines(("Guard.", "t2"))
     assert [(r["text"], r["times"], r["tickets"]) for r in refusals.due()] == [("Guard.", 24, 5)]
+
+
+def test_a_loop_outside_helpers_is_not_counted_as_theirs(proj):
+    _lines(*[("Often.", f"t{i}") for i in range(3)] * 2, *[("Often.", None)] * 40)
+    (row,) = refusals.due()
+    assert (row["times"], row["by_helpers"], row["tickets"]) == (46, 6, 3)
+
+
+def test_a_ticket_that_is_not_found_is_in_the_debug_log(proj, run, tid):
+    assert run("ticket", "show", "ZZ-999")[0] == 2
+    (e,) = [e for e in diag.read_events(proj) if e["ev"] == "cli.command" and e["err"]]
+    assert e["kv"] == {"command": "ticket", "sub": "show"} and "ZZ-999" not in json.dumps(e)
