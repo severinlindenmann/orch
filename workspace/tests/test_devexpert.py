@@ -108,7 +108,11 @@ def test_reruns_stale_overlap_merge():
         ghrun("ci", "pull_request", "success", "2026-11-17T08:00:00Z", 1, branch="feat/a", attempt=2),
         ghrun("ci", "pull_request", "success", "2026-11-15T08:00:00Z", 2, branch="feat/a", attempt=3),
     ]
-    assert [(f["run"], f["attempt"]) for f in de.reruns(runs_, T)] == [(1, 2)]
+
+    def failed(run, n):
+        return "failure"
+
+    assert [(f["run"], f["attempt"]) for f in de.reruns(runs_, T, failed)] == [(1, 2)]
     prs = [
         {"number": 1, "createdAt": "2026-11-15T09:00:00Z", "isDraft": True, "title": "old"},
         {"number": 2, "createdAt": "2026-11-17T08:00:00Z", "title": "new"},
@@ -166,6 +170,30 @@ def test_duplicates_skip_titles_that_share_only_some_numbers():
         {"key": "R-4", "title": "Investigate orch report r-1225-1234-ws (shared)", "status": "open"},
     ]
     assert de.duplicates(rows) == []
+
+
+def test_a_cancelled_attempt_is_not_a_flaky_run():
+    """ORCH-6121: only an earlier attempt that failed makes a passing re-run flaky."""
+    gh = FakeGH()
+    gh.runs_ = [
+        ghrun("ci", "pull_request", "success", "2026-11-17T08:00:00Z", 1, branch="feat/a", attempt=2),
+        ghrun("ci", "pull_request", "success", "2026-11-17T08:00:00Z", 2, branch="feat/b", attempt=3),
+        ghrun("ci", "pull_request", "success", "2026-11-17T08:00:00Z", 3, branch="feat/c", attempt=2),
+    ]
+    gh.attempts = {(1, 1): "cancelled", (2, 1): "failure", (2, 2): "cancelled", (3, 1): Refused("offline")}
+    s = de.survey(gh, [], 0, T)
+    # run 3 could not be read: it stays named, and the pass says why
+    assert [f["run"] for f in s["reruns"]] == [2, 3]
+    assert s["errors"] == ["an earlier attempt of run 3 could not be read: offline"]
+
+
+def test_an_earlier_attempt_is_read_from_github(monkeypatch):
+    gh = de.GitHub("acme/app")
+    asked = []
+    monkeypatch.setattr(gh, "_json", lambda args, repo_flag=True: asked.append((args, repo_flag)) or
+                        {"conclusion": "cancelled"})  # fmt: skip
+    assert gh.attempt_conclusion(7, 1) == "cancelled"
+    assert asked == [(["api", "repos/acme/app/actions/runs/7/attempts/1"], False)]
 
 
 def test_each_rerun_is_its_own_finding(proj):
@@ -227,6 +255,13 @@ class FakeGH:
     def __init__(self):
         self.runs_, self.jobs, self.prs_, self.files, self.merged_ = [], {}, [], {}, []
         self.broken = False
+        self.attempts = {}  # (run, attempt) -> how it ended; not named: failure
+
+    def attempt_conclusion(self, run_id, n):
+        got = self.attempts.get((run_id, n), "failure")
+        if isinstance(got, Exception):
+            raise got
+        return got
 
     def branch(self):
         return B

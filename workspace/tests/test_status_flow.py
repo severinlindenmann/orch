@@ -409,8 +409,14 @@ def test_a_helpers_done_is_refused_when_nothing_tracks_the_pull_request(proj, ru
             tickets.patch(proj, tid, before["revision"], '{"status":"done"}', "agent:generic")
         else:
             tickets.set_status(proj, tid, "done", "agent:generic")
-    assert f"orch wait {before['key']} --on pr:{PULL}" in str(e.value)
     assert tickets.load(proj, tid)["status"] == before["status"]
+    # ORCH-6229: every command the refusal names is one orch takes, never the pull request wait it refuses
+    key = before["key"]
+    assert "--on pr:" not in f"{e.value} {e.value.hint}"
+    assert f"orch wait {key} --until <time>" in str(e.value)
+    assert f"orch ref set {key} {PULL} --status merged" in str(e.value)
+    assert run("wait", key, "--until", "2099-01-01T08:00:00+00:00")[0] == 0
+    assert run("ref", "set", key, PULL, "--status", "merged")[0] == 0
 
 
 @pytest.mark.parametrize("status", ["merged", "closed", "not found"])

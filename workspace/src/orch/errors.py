@@ -24,8 +24,8 @@ class LockBusy(Refused):
 
 
 class Taken(Refused):
-    """Another helper has a shared thing right now (`orch lock`): the answer is to wait, not a fault, so it
-    is not counted among the refusals that get reported (ORCH-6152)."""
+    """Another helper has a shared thing right now (`orch lock`): `take` waits, `free` has nothing to do.
+    Not a fault, so it is not counted among the refusals that get reported (ORCH-6152, ORCH-6247)."""
 
 
 class SecretInTicket(Refused):
