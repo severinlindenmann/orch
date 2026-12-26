@@ -371,7 +371,10 @@ def _child(argv: list[str], root: Path, env: dict, fds: tuple[int, ...] = ()):
     return subprocess.run(
         [sys.executable, "-I", "-P", "-m", "orch", *argv],
         # 300: a Merge click keeps trying while GitHub gives no answer (ORCH-1415, ghmerge.RETRY_FOR)
-        cwd=root, env=env, capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL,
+        # utf-8: the core writes UTF-8 (cli._main); Windows would read it in the computer's code page, which
+        # garbled "Zürich" in a refusal and stopped on a byte that code page does not have
+        cwd=root, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=300, stdin=subprocess.DEVNULL,
         **({"pass_fds": fds} if fds else {}),
     )  # fmt: skip
 
