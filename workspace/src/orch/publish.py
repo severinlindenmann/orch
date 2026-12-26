@@ -627,9 +627,9 @@ SECRET_NAMES = re.compile(
 
 # folders whose files never go into a share, beside SKIP_DIRS and every folder whose name starts with "."
 SECRET_DIRS = {"secrets"}
-# the two places under .orch where orch itself keeps files a person shares: a ticket's files and the
-# dashboard's upload folder (.orch/tickets/<id>/files/..., .orch/run/share/...)
-_ORCH_SHARE_ROOTS = (("tickets", None, "files"), ("run", "share"))
+# the places under .orch that hold files made to be shared: what a person sent to a ticket, what helpers
+# made for it (ORCH-6244) and the dashboard's upload folder
+_ORCH_SHARE_ROOTS = (("tickets", None, "files"), ("tickets", None, "artifacts"), ("run", "share"))
 LEFT_OUT = (
     "Nothing was shared: this file looks like a key or a secrets file (a name such as .env or id_rsa, or a "
     "folder such as .orch, .ssh or secrets), and orch never shares those. Put what you want to share in a "
@@ -678,7 +678,8 @@ def left_out_words(why: str) -> str:
 def _left_out_why(root: Path | None, path: Path) -> str | None:
     """ORCH-4024: a single file follows the folder rule. Its own name, the name it links to and every folder
     on the way (inside the workspace from the workspace folder, else the whole path) must be ones a folder
-    share would keep. Inside .orch only a ticket's files and the dashboard's upload folder are shared.
+    share would keep. Inside .orch only a ticket's files and artifacts and the dashboard's upload folder are
+    shared.
     None: it may be shared; "name": its own (or its link's) name is left out; else the folder that is."""
     real = path.resolve()
     if _left_out_name(path.name) or _left_out_name(real.name):
@@ -1154,7 +1155,7 @@ def list_all(root: Path, timeout: float = 120, quick: bool = False) -> dict:
         return _mark_pinned(
             root,
             {
-                "files": local_files(root),
+                "files": _file_links(root, local_files(root)),
                 "apps": _app_links(
                     root, [{**a, "status": None} for a in led["apps"] if not _is_past(a.get("expires_at"))]
                 ),
@@ -1174,7 +1175,20 @@ def list_all(root: Path, timeout: float = 120, quick: bool = False) -> dict:
         for k in ("note", "ticket", "shared_at"):
             if mine.get(f["id"], {}).get(k):
                 f[k] = mine[f["id"]][k]
-    return _mark_pinned(root, {"files": files, "apps": _app_links(root, apps)})
+    return _mark_pinned(root, {"files": _file_links(root, files), "apps": _app_links(root, apps)})
+
+
+def _file_links(root: Path, files: list) -> list:
+    """A file whose key is on this computer gets its whole link ("link"), so it can be given again
+    (ORCH-6244). A plain link (no key) gets its address."""
+    cfg = net.read_json(net.secrets_dir(root) / "publish.json", {})
+    base = str(cfg.get("url") or "").rstrip("/")
+    for f in files:
+        if base and f.get("raw") and f.get("name"):
+            f["link"] = plain_url(base, f["id"], f["name"])
+        elif base and f.get("key"):
+            f["link"] = f"{base}/f/{f['id']}#k={f['key']}"
+    return files
 
 
 def _app_links(root: Path, apps: list) -> list:

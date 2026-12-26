@@ -888,6 +888,8 @@ def _run_publish(args, root: Path, out) -> None:
             where = "  in S3" if f.get("stored") == "s3" else ""
             where += "  plain link, not encrypted" if f.get("raw") else ""
             lines.append(f"file  {nm}  {_size(f['size'])}  {_exp(f['expires_at'])}  [{f['id']}]{where}{pin}")
+            if f.get("link"):
+                lines.append(f"      {f['link']}")
         for a in r["apps"]:
             vis = publish.describe(a)
             link = a.get("link") or a["url"]

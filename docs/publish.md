@@ -667,8 +667,9 @@ names the viewer can't read (`\`, over 255 characters, not valid text), and prin
 An app (`orch publish app`) leaves out the same dot files and secret-looking files (its `secrets/` code folder stays in). A single file
 (`orch publish file <file>`, the dashboard's Share) follows the same rule and is refused instead (ORCH-4024): its own
 name, the name a link points to, and every folder on its way (inside the workspace counted from the workspace folder,
-outside it the whole path). Inside `.orch` only a ticket's files (`.orch/tickets/<id>/files/`) and the dashboard's
-upload folder (`.orch/run/share/`) are shared.
+outside it the whole path). Inside `.orch` only a ticket's files (`.orch/tickets/<id>/files/`), the files made for it
+(`.orch/tickets/<id>/artifacts/`) and the dashboard's upload folder (`.orch/run/share/`) are shared.
+`orch publish list` shows each file's whole link when its key is on this computer.
 
 How HTML stays safe (for security review):
 - The file page itself keeps a strict CSP: `script-src 'self'` (no inline, no eval), `img-src 'self' data: blob: https:` (https for images in markdown),

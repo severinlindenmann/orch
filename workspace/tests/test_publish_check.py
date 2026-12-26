@@ -7,7 +7,7 @@ import tarfile
 import pytest
 from conftest import turn_on
 
-from orch import publish
+from orch import publish, tickets
 from orch.errors import Refused
 
 
@@ -214,6 +214,31 @@ def test_ticket_files_and_dashboard_uploads_under_orch_still_share(proj):
     bad.write_text("x")
     with pytest.raises(Refused, match="never shares"):
         publish.check(proj, bad)
+
+
+def test_a_file_made_for_a_ticket_shares_from_its_artifacts_folder(proj):
+    """ORCH-6244: helpers write their files into the folder `orch ticket artifacts-dir` gives, so that folder
+    is asked for here, not spelled out. The left-out rule still holds below it, and nothing else in .orch
+    opens."""
+    tid = tickets.create(proj, "Clip", by="agent:test")["id"]
+    made = tickets.artifacts_dir(proj, tid)
+    (made / "clip.mp4").write_bytes(b"demo")
+    assert publish.check(proj, made / "clip.mp4") == {"ok": True, "kind": "file"}
+    for rel in (".env", "secrets/a.txt", ".hidden/a.txt"):
+        bad = made / rel
+        bad.parent.mkdir(parents=True, exist_ok=True)
+        bad.write_text("x")
+        with pytest.raises(Refused, match="never shares"):
+            publish.check(proj, bad)
+    (proj / ".orch" / "secrets").mkdir(exist_ok=True)
+    (proj / ".orch" / "secrets" / "keys.json").write_text("{}")
+    (made / "notes.txt").symlink_to(proj / ".orch" / "secrets" / "keys.json")
+    other = made.parent / "evidence" / "a.txt"
+    other.parent.mkdir(exist_ok=True)
+    other.write_text("x")
+    for path in (made / "notes.txt", other):
+        with pytest.raises(Refused, match="never shares"):
+            publish.check(proj, path)
 
 
 def test_a_folder_leaves_out_a_secrets_folder(proj):
