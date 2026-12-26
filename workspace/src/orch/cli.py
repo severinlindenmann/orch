@@ -657,9 +657,15 @@ class _Parser(argparse.ArgumentParser):
     """Plain-words usage errors instead of argparse's own text. No abbreviated options (`--tok` for
     `--token`): a hand-off must see every secret option by its full name (H1)."""
 
+    _reached = None  # the parser of the last command read: `orch ticket show` when that is what was typed
+
     def __init__(self, *a, **kw):
         kw.setdefault("allow_abbrev", False)
         super().__init__(*a, **kw)
+
+    def parse_known_args(self, args=None, namespace=None):
+        _Parser._reached = self  # the top parser first, then each command below it as argparse walks down
+        return super().parse_known_args(args, namespace)
 
     def add_subparsers(self, **kw):
         # ORCH-5296: a command's parser names its subcommand as it likes (sub, space_cmd, checks_action);
@@ -671,6 +677,9 @@ class _Parser(argparse.ArgumentParser):
     def error(self, message):
         import re
 
+        if message.startswith("unrecognized arguments:") and isinstance(_Parser._reached, _Parser):
+            # argparse reports an extra word through the top parser: name the help of the command itself
+            self.exit(2, f"{message}. Run {_Parser._reached.prog} --help.\n")
         m = re.search(r"invalid choice: '([^']*)'", message)
         quoted = r"""('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")"""  # the value as argparse quotes it (repr)
         opt = re.search(r"^argument (-[^\s:/]+): invalid choice: " + quoted, message)
@@ -691,9 +700,19 @@ class _Parser(argparse.ArgumentParser):
             if self.prog == "orch ticket status":  # a status is a value, not a command
                 names = ", ".join(tickets.STATUSES)
                 self.exit(2, f'"{m.group(1)}" is not a ticket status. Choose one of: {names}.\n')
+            named = re.match(r"argument ([^:]+): invalid choice", message)
+            sp = next((a for a in self._actions if isinstance(a, argparse._SubParsersAction)), None)
+            if named and (sp is None or named.group(1) not in (sp.dest, sp.metavar)):
+                # a fixed-choice value of this command (orch ticket kind <id> <name>), not a command
+                takes = next(
+                    (a.choices for a in self._actions if named.group(1) in (a.dest, a.metavar) and a.choices),
+                    (),
+                )
+                names = ", ".join(map(str, takes))
+                self.exit(2, f'"{m.group(1)}" is not a value for {self.prog}. Choose one of: {names}.\n')
             what = self.prog + " command" if self.prog != "orch" else "orch command"
             self.exit(2, f'"{m.group(1)}" is not an {what}. Run {self.prog} --help.\n')
-        if self.prog in _EXAMPLES:
+        if self.prog in _EXAMPLES and "arguments are required: " in message:  # only when one is missing
             self.exit(2, _EXAMPLES[self.prog] + "\n")
         m = re.search(r"required: (.*)", message)
         sp = next((a for a in self._actions if isinstance(a, argparse._SubParsersAction)), None)
