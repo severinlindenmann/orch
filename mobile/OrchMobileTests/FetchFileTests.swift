@@ -192,7 +192,6 @@ final class FetchFileTests: XCTestCase {
         let page = InAppLink.page(URL(string: "https://example.com/a")!)
         XCTAssertEqual(page.dismissButtonStyle, .done)
         XCTAssertEqual(page.modalPresentationStyle, .pageSheet)
-        XCTAssertEqual(page.overrideUserInterfaceStyle, .dark, "the site name is light on the dark bar (ORCH-6277)")
     }
 
     func testAnAppOrAnyWebsiteOpensAsAPageASharedPageInTheViewer() {

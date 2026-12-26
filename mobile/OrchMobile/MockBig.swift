@@ -5,9 +5,7 @@ import Foundation
 /// in one chat), 8 questions and one computer that is off. The walk through the app and its times
 /// (PhoneWalkUITests, WalkTimesTests) run on it; opt-in, so every other count of the demo stays as it is.
 enum MockBig {
-    static let ticketsPerWorkspace = 50, messageCount = 5_000
-    /// How many messages the long chat has (a time test asks for fewer to compare, ORCH-6289).
-    static var longChatCount: Int { let n = UserDefaults.standard.integer(forKey: "mockBigLong"); return n > 0 ? n : 400 }
+    static let ticketsPerWorkspace = 50, messageCount = 5_000, longChatCount = 400
     static let off = "ws_home000001"
     static let names: [(id: String, name: String, prefix: String)] = [
         (MockRelay.pilatus, "Pilatus Workspace", "PIL"), (MockRelay.reports, "Reports", "RGS"), ("ws_sales00001", "Sales", "SAL"),
@@ -63,9 +61,8 @@ enum MockBig {
     }
 
     static func messages(now: Date = Date()) -> [PhoneMessage] {
-        let longCount = longChatCount
-        return (0..<messageCount).map { i in
-            let long = i < longCount
+        (0..<messageCount).map { i in
+            let long = i < longChatCount
             let w = long ? 0 : i % names.count, n = long ? 0 : (i / names.count) % ticketsPerWorkspace
             let turn = i + i / 300, mine = turn % 5 == 2 || turn % 5 == 4, ws = names[w]
             let at = iso(long ? 4 + i * 3 : age(w, n) + 1 + (i / 300) * 7, now)
