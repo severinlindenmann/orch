@@ -124,7 +124,7 @@ def _lately(root: Path) -> list[str]:
 
 
 def prompt(root: Path, task, found: list[tuple[str, str]], facts: list[str], page: str) -> str:
-    can = "\n".join(f"- {a.id}: {a.what}" for a in managerrights.ACTIONS.values())
+    can = "\n".join(f"- {a.id}: {a.what}" for a in managerrights.ACTIONS.values() if not a.own)
     level = managerrights.LEVELS[managerrights.level(root, task.id)]
     data = "\n".join(["Found:", *(line for _, line in found), "Facts:", *facts, "Lately:", *_lately(root)])
     return "\n\n".join(
@@ -248,13 +248,14 @@ def _movable(root: Path) -> list[dict]:
 
 def low_check(root: Path, now: float) -> list[tuple[str, str]]:
     """Fewer than LOW tickets are ready to start while tickets start by themselves. `workflow.ready_low` is
-    the same job without AI: with it on, this task finds nothing."""
+    the same job without AI: set, it is the number, and on Alone the dispatcher does it (refill)."""
     from orch import config
 
-    if not config.dispatcher_on(root) or config.ready_low(root):
+    low = config.ready_low(root)
+    if not config.dispatcher_on(root) or (low and managerrights.level(root, "low") == "alone"):
         return []
     n = len(dispatcher.candidates(root))
-    if n >= LOW or not _movable(root):
+    if n >= (low or LOW) or not _movable(root):
         return []
     return [("low", f"Only {n} ticket{' is' if n == 1 else 's are'} ready to start.")]
 

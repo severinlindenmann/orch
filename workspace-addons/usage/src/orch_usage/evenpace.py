@@ -22,6 +22,7 @@ account, and all of orch's own work limits on (orch.worklimits: findings, Review
 
 from __future__ import annotations
 
+import copy
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -62,6 +63,24 @@ def set_on(root: Path, who: str, on: bool) -> bool:
         }
         store._append_history(root, [{"at": store.now(), "who": who, **row}])
     return True
+
+
+def next_first(root: Path, found: list[SubscriptionUse], at: datetime) -> dict | None:
+    """The order's next move by pace, not made: its history row. None when the order stays."""
+    accounts, rows = copy.deepcopy(store.load(root)["accounts"]), []
+    return rows[-1] if reorder(accounts, found, rows, at) else None
+
+
+def move(root: Path, who: str, found: list[SubscriptionUse], at: datetime, account: str) -> dict | None:
+    """Make that move once, after a person's yes in the Manager (ORCH-4698), while it is still this account's."""
+    row = next_first(root, found, at)
+    if row is None or row["account"] != account:
+        return None
+    with store.change(root) as (accounts, rows):
+        if not reorder(accounts, found, rows, at) or rows[-1]["account"] != account:
+            raise store.Refused("The order changed in this moment.")
+        rows[-1]["who"] = who
+        return rows[-1]
 
 
 def loses(a: dict, use: SubscriptionUse, at: datetime) -> float | None:

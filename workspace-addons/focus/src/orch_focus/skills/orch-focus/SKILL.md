@@ -52,7 +52,7 @@ The Manager also looks after its tasks by itself, without AI, once it is on. Onl
 `orch ask <ticket> "Turn on the Manager?" --run "orch manager on"`.
 
     orch manager tasks              # what it looks after, and when
-    orch manager check questions    # look at one task now
+    orch manager check questions    # look at one task now (its name as tasks shows it)
     orch manager record             # what it saw and did, and when nothing was looked at
     orch manager may <task> off|tell|ask|alone    # what a task may do by itself; the owner only
     orch manager always <line> on|off             # what it always asks first; the owner only

@@ -54,7 +54,7 @@ def start(root: Path) -> int:
         raise store.Refused(
             "The pull-requests add-on is not on here. Turn it on: orch addon add pull-requests"
         )
-    from orch import procs
+    from orch import adapters, procs
 
     d = store.folder(root)
     d.mkdir(parents=True, exist_ok=True)
@@ -71,6 +71,8 @@ def start(root: Path) -> int:
             cwd=root,
             stdout=log,
             stderr=log,
+            # orch's own work, also when a helper ran `orch start`: never counted as that helper's
+            env=adapters.human_environ(os.environ),
             **procs.background_popen_kwargs(),
         )
     end = time.monotonic() + START_WAIT

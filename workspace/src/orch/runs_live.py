@@ -2021,10 +2021,15 @@ def check_account(root: Path, tid: str, run: str, memo: dict, now: float | None 
     memo["account_at"] = now
     if brake.paused(root) is not None or not _look_due(memo, "account", time.time()):
         return False
+    from orch import managerparts
+
+    if managerparts.holds(root, "account"):
+        return False
     line = answer_account(root, tid, run, stop=stop, memo=memo)
     if line:
         with contextlib.suppress(Exception):
             tickets.log(root, tid, line, AUTOMATION_BY)
+        managerparts.did(root, "account", "Answered the account question of its helper", tid)
     return line is not None
 
 

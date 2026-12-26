@@ -509,7 +509,23 @@ def refill(root: Path, dry_run: bool = False) -> list[dict]:
     Backlog to Ready (priority, then due date, then the oldest). Left alone: a person's ticket, a title that
     starts with later, draft, plan, experiment or feature wish, anything under a plan that waits for a yes,
     work from outside (another workspace, a mail, a webhook, a tool), a ticket sync put there, a Factory run,
-    whatever why_not holds, and a ticket it moved before."""
+    whatever why_not holds, and a ticket it moved before. While the Manager is on it is one of its tasks: only
+    on Alone does it move tickets here (managerparts)."""
+    from orch import managerparts
+
+    if not config.ready_low(root) or managerparts.holds(root, "low"):
+        return []
+    return _refill(root, dry_run)
+
+
+def next_up(root: Path) -> list[dict]:
+    """The tickets refill would move now; it moves none."""
+    return _refill(root, True)
+
+
+def _refill(root: Path, dry_run: bool) -> list[dict]:
+    from orch import managerparts
+
     low = config.ready_low(root)
     if not low or brake.paused(root) is not None:
         return []
@@ -547,6 +563,7 @@ def refill(root: Path, dry_run: bool = False) -> list[dict]:
                 )  # fmt: skip
             except Exception:  # noqa: BLE001 - one ticket that cannot move never stops the pass
                 continue
+            managerparts.did(root, "low", "Moved to To do", t["id"], f"Fewer than {low} were ready to start.")
         out.append({"ticket": t["id"], "key": t["key"]})
     return out
 

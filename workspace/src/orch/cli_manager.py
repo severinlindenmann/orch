@@ -28,11 +28,11 @@ def add_parsers(sub, common) -> None:
     s.add_parser("off", parents=[common], help="turn it off: its tasks stop and its session ends")
     s.add_parser("tasks", parents=[common], help="what it looks after, and when")
     x = s.add_parser("check", parents=[common], help="look at one task now")
-    x.add_argument("task", choices=list(managerservice.TASKS))
+    x.add_argument("task", help="its name, as orch manager tasks shows it")
     x = s.add_parser("record", parents=[common], help="what it saw and did")
     x.add_argument("--limit", type=int, default=20, help="the last N entries (default 20)")
     x = s.add_parser("may", parents=[common], help="what a task may do by itself (the owner only)")
-    x.add_argument("task", choices=[*managerservice.TASKS, "all"])
+    x.add_argument("task", help="its name, as orch manager tasks shows it, or all")
     x.add_argument("level", choices=list(managerrights.LEVELS))
     x = s.add_parser("always", parents=[common], help="what it always asks you first (the owner only)")
     x.add_argument("line", choices=list(managerrights.ALWAYS))
@@ -77,9 +77,9 @@ def dispatch(args, root: Path) -> bool:
                 "title": t.title,
                 "every_minutes": t.every,
                 "on": list(t.on),
-                "may": managerrights.level(root, t.id),
+                "may": managerrights.level(root, t),
             }
-            for t in managerservice.TASKS.values()
+            for t in managerservice.tasks(root).values()
         ]
         text = "\n".join(
             f"{r['id']}  {r['title']}: {managerrights.LEVELS[r['may']]}, every {r['every_minutes']} minutes"
@@ -94,7 +94,8 @@ def dispatch(args, root: Path) -> bool:
     elif args.sub == "may":
         changed = managerrights.set_level(root, args.task, args.level, _who(args))
         words = managerrights.LEVELS[args.level]
-        names = ", ".join(managerservice.TASKS[t].title for t in changed)
+        every = managerservice.tasks(root) if changed else {}
+        names = ", ".join(every[t].title for t in changed)
         _out(args, {"changed": changed, "may": args.level}, f"{names}: {words}." if changed else "No change.")
     elif args.sub == "always":
         changed = managerrights.set_always(root, args.line, args.value == "on", _who(args))
@@ -107,7 +108,7 @@ def dispatch(args, root: Path) -> bool:
         now = managercost.today(root)
         text = managercost.words(now)
         if args.sub == "cost":
-            text += "".join(f"\n    {_cost_name(k)}: ${v:.2f}" for k, v in now["by_task"].items())
+            text += "".join(f"\n    {_cost_name(root, k)}: ${v:.2f}" for k, v in now["by_task"].items())
             text += f"\nAI runs today: {now['runs']}"
         _out(args, now, text)
     elif args.sub == "memory":
@@ -131,10 +132,12 @@ def dispatch(args, root: Path) -> bool:
         entry = managerservice.look(root, args.task, "you")
         if entry is None:
             raise tickets.Refused("This task is being looked at right now. Try again in a moment.")
-        _out(args, entry, _entry_text(entry))
+        _out(args, entry, _entry_text(entry, managerservice.tasks(root)))
     elif args.sub == "record":
-        rows = managerservice.record(root, args.limit)
-        _out(args, {"record": rows}, "\n".join(_entry_text(r) for r in rows) or "Nothing on record yet.")
+        rows, every = managerservice.record(root, args.limit), managerservice.tasks(root)
+        _out(
+            args, {"record": rows}, "\n".join(_entry_text(r, every) for r in rows) or "Nothing on record yet."
+        )
     elif args.sub == "start":
         d = manager.start(root, tickets.acting_by(args), fresh=args.fresh)
         for note in d.get("notes") or []:
@@ -178,12 +181,12 @@ def _who(args) -> str:
     return "agent:" + str(tool) if tool else tickets.current_actor(getattr(args, "by", None))
 
 
-def _cost_name(task: str) -> str:
-    known = managerservice.TASKS.get(task)
+def _cost_name(root: Path, task: str) -> str:
+    known = managerservice.find(root, task)
     return "Talking to it" if task == managercost.CHAT else known.title if known else task
 
 
-def _entry_text(r: dict) -> str:
+def _entry_text(r: dict, every: dict) -> str:
     at = r.get("at", "")
     if "switch" in r:
         return f"{at}  Turned {r['switch']} by {r.get('by')}"
@@ -206,7 +209,9 @@ def _entry_text(r: dict) -> str:
     did = "".join(f"\n    {_did_text(d)}" for d in r.get("did") or [])
     if r.get("why") == "yes":
         return f"{at}  {r.get('by')} said yes{did}"
-    task = managerservice.TASKS.get(r.get("task"))
+    task = every.get(r.get("task"))
+    if r.get("why") == "own":
+        return f"{at}  {task.title if task else r.get('task')}{did}"
     head = f"{at}  {task.title if task else r.get('task')} ({r.get('why')})"
     if not r.get("ok"):
         return f"{head}: failed. {r.get('error', '')}"

@@ -496,6 +496,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   workspaces and publish keep the check, and `orch ask` still refuses a question that asks a person for a password.
   Sync (ORCH-4774): the copy it commits and pushes shows a password from these texts as [hidden]; the text on the
   computer that wrote it stays as written, and sync does not pause for it.
+- 2026-12-22 (ORCH-4655, owner 18 Dec): **the watchdog.** `workflow.watchdog` (off by default, only a person turns it
+  on): a server or background part down twice in a row, a failure an add-on's `[[watch]]` check names or a crashed part
+  of the automation loop opens ONE ticket (high, Ready) with a helper; new failures go on it until it is done.
 - 2026-12-22 (ORCH-4904, owner pick B on q1, `security`): **orch does not ask its own repeat questions.** A security
   review with a problem makes no card: the release waits (as before) and one line under Answered names the pull request
   and the finding, with Release anyway; only a person's click on it lets the release go. A Usage rule the person said is
@@ -595,6 +598,12 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   types in Chat to another workspace for no ticket is a chat line there (no ticket, no card, no helper; Move makes
   a ticket), or the answer to the one ticket that waits for it; an answer never makes a ticket. A helper's text, a
   file and a handed-over task stay requests with their card. No switch (`docs/relay.md`).
+- 2026-12-25 (ORCH-4698, concept ORCH-4685): **the seven parts of the owner's script are tasks of the Manager, and
+  none is built or run twice.** Account question, hung git, To do runs low, the watchdog, and from add-ons
+  (`[[manager_task]]`) the Health card, the daily summary and the account order. Each has its own level. A job that had
+  a switch keeps it: that switch on is Alone, wherever it is set. The account question and the hung git had none and
+  start on Alone, as today. On Off, Tells me and Asks first the part leaves the job. With the Manager off nothing
+  changes. These jobs use no AI, and an AI run cannot hand them in.
 - 2026-12-25 (ORCH-4829, owner pick A; ORCH-5930 to ORCH-5933): **orch paces its own work.** Four limits, each
   changeable and only a person widens them: 8 findings per job in a day, no new finding while more than 50 are
   unstarted, 30 cards on Review, and with more than 30 pull requests in the merge queue no build starts by itself

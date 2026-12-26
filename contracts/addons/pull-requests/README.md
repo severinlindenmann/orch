@@ -57,6 +57,9 @@ merges, so sync holds a changed block until a person allows it.
   the setting `act_on_failed_checks`; `tend` runs one pass now (nothing when off).
 - `orch pull-requests helper-stopped on|off|status [--json]`: `on`/`off` write the setting
   `queue_when_helper_stops` (below).
+- `orch pull-requests manager-look health|daily` (manifest `[[manager_task]]`, ORCH-4698): `{"found": [{"key", "line"}]}`:
+  what the Health card shows as not working, or what the day's summary would say. Reads only.
+- `orch pull-requests daily-summary on|off|status [--json]`: `on`/`off` write the setting `daily_summary` (below).
 
 ## Settings (`.orch/config.toml`, section `[pull_requests]`)
 - `bases` (list, default `["develop"]`): the base branches the queue merges into. `main` and `master` are dropped
@@ -105,6 +108,13 @@ merges, so sync holds a changed block until a person allows it.
   queue each pull request a ticket records as `ready to merge` when the ticket has no switch, no helper works on
   it (none, or idle at its prompt), no question is open and it is not in Backlog, Done or Dropped. Entries are
   added `by` `agent:helper-stopped`; turning the setting off takes nothing out. Any other value is off.
+- `daily_summary` (true/false, default false, ORCH-4654): once a day, in the watcher's first round after 07:00 in the
+  workspace's time zone, one ticket "Daily summary <day>" with one question (kind `pull-requests:daily-summary`): pull
+  requests merged in 24 hours into the branch the queue last worked on, open tickets by status, the Health card's words.
+  `All fine` is recommended only when all of it is known and nothing is down. A ticket with that title that exists
+  already is the day's card. `daily.json` keeps `{"day", "open"}`: the last day with a card and the ticket whose
+  answer is still to be seen. The ticket has the person as `owner` (nothing starts a helper on it by itself); an answer
+  other than `All fine` takes the owner off. A card nobody answered is replaced by the next one (Superseded). Any other value is off.
 
 ## Queue file `.orch/addons/pull-requests/queue.json`
 `{"entries": [{url, repo, number, ticket, by, added, state, why, base, login, [head, title, closes, group, tries,

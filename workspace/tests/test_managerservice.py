@@ -16,7 +16,8 @@ HOUR = 3600
 @pytest.fixture(autouse=True)
 def sample_only(monkeypatch):
     """These tests are about the service itself, with its first task as the sample."""
-    monkeypatch.delitem(managerservice.TASKS, "low")
+    for tid in [t for t in managerservice.TASKS if t != "questions"]:
+        monkeypatch.delitem(managerservice.TASKS, tid)
 
 
 @pytest.fixture

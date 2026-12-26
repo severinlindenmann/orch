@@ -441,6 +441,10 @@ def plan(root: Path, now: float | None = None, only: str | None = None, room: bo
     crowded = runs_live._crowded(root)
     noted = limitstop.read(root).get("tickets") or {}
     held_all = limitstop.active(root, now) is not None  # no automatic start has anywhere to go
+    from orch import managerparts
+
+    # tasks of the Manager while it is on: done here only on Alone
+    git_held, account_held = managerparts.holds(root, "git"), managerparts.holds(root, "account")
     out = []
     for rec in runs_live.records(root):
         if runs.state(rec) != "alive" or (only is not None and rec["ticket"] != only):
@@ -450,7 +454,9 @@ def plan(root: Path, now: float | None = None, only: str | None = None, room: bo
         watchers = _old_watchers(rec, table) if live_now else []
         ending = {w["pid"] for w in watchers}
         hung_git = [g for g in _old_tool_git(rec, table) if g["pid"] not in ending]
-        if hung_git:  # ORCH-4651: under any helper, also a one-step run; never a reason for anything else
+        if (
+            hung_git and not git_held
+        ):  # ORCH-4651: under any helper, also a one-step run; never a reason for anything else
             key = runs_live.ref(root, tid)
             row = {"ticket": tid, "key": key, "run": rec["run"], "rec": rec, "tool_git": hung_git}
             out.append({**row, "action": "stop_tool_git"})
@@ -470,7 +476,8 @@ def plan(root: Path, now: float | None = None, only: str | None = None, room: bo
             )
         if only is None and runs_live.account_question(root, rec) is not None:  # the wrapper looks itself
             key = runs_live.ref(root, tid)
-            out.append({"ticket": tid, "key": key, "run": rec["run"], "action": "account", "rec": rec})
+            if not account_held:
+                out.append({"ticket": tid, "key": key, "run": rec["run"], "action": "account", "rec": rec})
             continue
         live = rec.get("live") or {}
         since = _ts(live.get("since"))
@@ -1077,6 +1084,10 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
             limitstop.forget(root, [tid])
         elif action == "account":
             line = runs_live.answer_account(root, tid, row["run"]) or ""
+            if line:
+                from orch import managerparts
+
+                managerparts.did(root, "account", "Answered the account question of its helper", tid)
         elif action == "carry":
             line = _carry(root, row, now)
             state[f"carry:{tid}"] = {"run": row["run"], "at": _iso(now)}
@@ -1122,6 +1133,9 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
             stopped = _stop_seen(row["tool_git"], _old_tool_git(row["rec"], runwatch._ps_rows()))
             if stopped:  # no ticket line: the tool's own step, not the helper's work
                 text_ = f"Stopped a hung git step of the helper's own tool (running {', '.join(stopped)})."
+                from orch import managerparts
+
+                managerparts.did(root, "git", text_.rstrip("."), tid)
                 done.append({**public, "done": True, "text": text_})
             continue
         elif action == "forget":

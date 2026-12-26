@@ -105,6 +105,16 @@ def _queue_chip(root: Path) -> dict:
     return {"label": "Merge queue: works", "tone": "good"}
 
 
+def problems(root: Path) -> list[tuple[str, str]]:
+    """For the Manager's task (ORCH-4698): [(key, words)] of what the card shows as not working."""
+    card = view(root)
+    bad = [c["label"] for c in card["blocks"][0]["items"] if c["tone"] == "bad"]
+    out = [(label.split(":")[0], label) for label in bad]
+    return (
+        [*out, ("old", f"Servers and checks: {card['notice']}")] if card.get("notice_tone") == "warn" else out
+    )
+
+
 def view(root: Path, now: float | None = None) -> dict:
     """The card: one row of chips (orch.addon-view/1). The queue is read now, the rest is the last answer."""
     now = time.time() if now is None else now
