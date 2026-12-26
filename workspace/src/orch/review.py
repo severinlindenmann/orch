@@ -874,13 +874,13 @@ def summary(decision: dict, card: dict | None = None) -> str:
 
 
 def _request_words(q: dict) -> str | None:
-    """ORCH-6261: their words (or the answer to them) under a request card's title; None: the question."""
+    """ORCH-6261: a request card's title, then their words (or the answer to them); None: the question."""
     if not str(q.get("kind", "")).startswith("relay:"):
         return None
     from orch import relayask
 
     words = relayask.card_words(q)
-    return words[1] if words else None
+    return "\n\n".join(w for w in words if w) if words else None
 
 
 def _card_of(q: dict) -> dict:
@@ -898,7 +898,12 @@ def _card_of(q: dict) -> dict:
             options = [
                 {"id": o, "title": o, **({"text": notes[o]} if o in notes else {})} for o in q["options"]
             ]
-            return {"kind": "choice", "title": words[0], "preview": {"type": "options", "options": options}}
+            return {
+                "kind": "choice",
+                "title": words[0],
+                "no_label": relayask.DECLINE,
+                "preview": {"type": "options", "options": options},
+            }
     return {
         "kind": "choice" if q.get("options") else "draft",
         "title": q.get("text", ""),
@@ -1077,6 +1082,8 @@ def _decision(q: dict, card: dict, verdict: str, picked, note) -> dict:
             raise BadVerdict("Pick one of the options.")
         action = "use" if choose else "approve"
         changes = []
+    elif verdict == "no" and card.get("no_label") in ids:  # ORCH-6261: on a request card "no" is its Decline
+        action, picked, changes = "use", card["no_label"], []
     elif verdict == "no":
         action, picked, changes = ("none_of_these" if choose else "dont"), None, []
     else:  # talk: words never approve by themselves; a picked option with changes is "use with changes"
@@ -2324,6 +2331,8 @@ def change(
         raise Refused(f"{qid} is not answered yet. Answer it first.")
     if isinstance(old.get("itself"), dict):  # ORCH-4904: its one way back is the button on its line
         raise Refused(f"Change it on Review under Answered, or run: orch review undo {tid} {qid}")
+    if old.get("kind") in ("relay:request", "relay:answer"):  # ORCH-6261: a second Send would send twice
+        raise Refused("The other workspace was told already. Write to them to change it.")
     if (old.get("card") or {}).get("kind") == "check":
         raise Refused("A Test results card is final. Reopen the ticket to look at it again.")
     if digest is not None and tickets.question_digest(old) != digest:

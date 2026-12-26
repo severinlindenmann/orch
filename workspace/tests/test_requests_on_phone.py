@@ -47,7 +47,12 @@ def test_a_new_request_reaches_the_phone_once_and_its_yes_starts_the_helper(proj
     card = q["body"]["request_card"]  # ORCH-6261: the phone draws its tiles from this
     assert card["title"].endswith("asks this workspace to do something")
     assert card["said"] == "Please check our invoice" and set(card["notes"]) == set(q["body"]["options"])
-    assert q["body"]["options"] == [relay.REQUEST_YES, relay.REQUEST_ANSWER, relay.REQUEST_NO, relay.REQUEST_ALWAYS]
+    assert q["body"]["options"] == [
+        relay.REQUEST_YES,
+        relay.REQUEST_ANSWER,
+        relay.REQUEST_NO,
+        relay.REQUEST_ALWAYS,
+    ]
     run("relay", "inbox")
     assert len(_asked(phone)) == 1, "once"
     assert relay.pickups(proj, waiting=True) == []

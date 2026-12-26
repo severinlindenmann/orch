@@ -5653,9 +5653,7 @@ def _send_peer_result(root: Path, t: dict, r: dict, n: int, asked: bool = False)
     mid = _result_id(tid, hand_over, n)
     try:
         state = "done" if asked and (t.get("ext") or {}).get("relay", {}).get("request_message") else None
-        send_text(
-            root, to, text, tid, "result", reply_to=hand_over, view=False, mid=mid, request_state=state
-        )
+        send_text(root, to, text, tid, "result", reply_to=hand_over, view=False, mid=mid, request_state=state)
     except Refused as e:
         if getattr(e, "status", None) != 409:  # 409: the relay has it already, that is a send
             raise
@@ -6724,7 +6722,7 @@ def tell_read(root: Path, ws: str, mid: str) -> None:
 
 
 def _request_state(root: Path, tid: str, rec: dict) -> str | None:
-    """"waiting" or "working" for a message that reached a request's ticket, else None."""
+    """ "waiting" or "working" for a message that reached a request's ticket, else None."""
     from orch import relayask
 
     with contextlib.suppress(Refused, OSError, ValueError, KeyError):
@@ -8127,8 +8125,9 @@ def _ask_request(root: Path, tid: str, who: str, msg: dict, by: str) -> str:
         + (f':\n\n"{said}"' if said else ".")
         + (f"\n\n({shortened(whole)})" if whole else "")
         + f"\n\n{REQUEST_YES}: a helper here does the work with this workspace's files and tools and {who} "
-        f"gets the result; their new messages on this ticket go to the helper too. {REQUEST_ANSWER}: a helper "
-        f'writes an answer and you press Send. {REQUEST_NO}: {who} is told "Not taken on"; no helper starts. '
+        "gets the result; their new messages on this ticket go to the helper too. "
+        f"{REQUEST_ANSWER}: a helper writes an answer "
+        f'and you press Send. {REQUEST_NO}: {who} is told "Not taken on"; no helper starts. '
         f"{REQUEST_ALWAYS}: {REQUEST_YES}, also for every later request of {who}, without asking you."
     )
     options = [REQUEST_YES, REQUEST_ANSWER, REQUEST_NO, REQUEST_ALWAYS]

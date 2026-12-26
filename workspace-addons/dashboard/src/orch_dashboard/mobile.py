@@ -177,6 +177,16 @@ def _contact_take_back(a):
     return ["relay", "always", "take-back"], [], [gid]
 
 
+def _request_reason(a):
+    """ORCH-6261: "Add a reason" under a request declined here: `orch relay reason <ticket> "<line>"` (the owner)."""
+    acts = _actions()
+    acts._only(a, ("ticket", "text"))
+    text = acts._text(a.get("text"), "reason")
+    if len(text) > 200:
+        raise _bad("A reason is one line of up to 200 characters.")
+    return ["relay", "reason", acts._tid(a.get("ticket"))], [], [text]
+
+
 def _contact_withdraw(a):
     """Contacts (ORCH-1203): Stop trusting a contact at once; its messages wait again."""
     _actions()._only(a, ("peer",))
@@ -340,6 +350,7 @@ MOBILE_OPS = {
     "message.send": _relay_send,
     "contact.accept": _contact_accept,  # the Contacts block (ORCH-1203)
     "contact.withdraw": _contact_withdraw,
+    "request.reason": _request_reason,
     "contact.take_back": _contact_take_back,  # chat info: Take back an Always (ORCH-2538)
 }
 

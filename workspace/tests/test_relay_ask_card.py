@@ -235,3 +235,32 @@ def test_the_cards_words_are_covered_by_its_digest_and_say_when_cut(proj, run, r
     assert q["request"]["more"] in relayask.card_words(q)[1]
     changed = {**q, "request": {**q["request"], "said": "Something harmless"}}
     assert tickets.question_digest(changed) != tickets.question_digest(q)
+
+
+@pytest.mark.parametrize(
+    ("args", "answer", "choice"),
+    [
+        (("ok", "--picked", "Do it"), "Do it", "go"),
+        (("ok", "--picked", "Answer only"), "Answer only", "answer"),
+        (("ok", "--picked", "Decline"), "Decline", "decline"),
+        (("no",), "Decline", "decline"),
+    ],
+)
+def test_the_review_page_answers_with_the_same_words(proj, run, rel, args, answer, choice):
+    t, q = _ask_us(proj, run, rel)
+    code, _, err = run("review", "answer", t["id"], q["id"], "--verdict", *args, "--by", "human:me")
+    assert code == 0, err
+    q = tickets.load(proj, t["id"])["questions"][0]
+    assert q["answer"] == answer and relayask.choice(proj, t["id"], q) == choice
+
+
+def test_a_sent_answer_is_not_changed_and_sent_again(proj, run, rel):
+    t, q = _ask_us(proj, run, rel)
+    _pick(proj, t, q, "Answer only")
+    a, _ = _draft(proj, t)
+    _pick(proj, t, a, "Send")
+    n = len(_sent(rel, "answered"))
+    code, _, err = run("review", "answer", t["id"], a["id"], "--verdict", "no", "--by", "human:me")
+    assert code != 0, err
+    relay.apply_request_answers(proj)
+    assert len(_sent(rel, "answered")) == n == 1

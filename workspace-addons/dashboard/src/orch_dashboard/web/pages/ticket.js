@@ -2068,6 +2068,36 @@ function ticketEyeline(title, words, next) {
   if (same) return next ? 'Next step' : 'Your answer';
   return (next ? 'Next step · ' : '') + (head || 'Your answer');
 }
+// ORCH-6261: what we asked another workspace on this ticket and the one state each request has there.
+function ticketAskedThere(t) {
+  const rows = array(t.ext?.relay?.sent_states).filter(x => x && typeof x === 'object' && x.state).slice(-3).reverse();
+  return rows.length ? h('section', {className:'card stack', 'data-key':'asked-there'}, rows.map(x => h('div', {className:'row between'},
+    h('span', {}, 'Asked ' + clean(x.to) + (x.said ? ': ' + cutLine(x.said, 100) : '')),
+    h('span', {className:'badge ' + (x.state === 'Declined' ? 'paused' : x.state === 'Working' ? 'working' : x.tone === 'warn' ? 'needs' : 'done')}, clean(x.state))))) : null;
+}
+const reasonOpen = new Set();  // ticket ids whose "Add a reason" was opened
+// The other side of it: a request declined here says what they were told, and takes one line as the reason.
+function ticketDeclined(t) {
+  const q = array(t.questions).filter(x => requestInfo(x) && !x.taken_back).at(-1), told = String(q?.answer || '');
+  if (told !== 'Decline' && !told.startsWith('Decline:')) return null;
+  const who = clean(q.request.who || 'The other workspace'), said = t.ext?.relay?.declined_reason || told.slice(9).trim();
+  const field = h('input', {className:'input grow', maxLength:200, 'aria-label':'Reason for ' + who, placeholder:'One line for ' + who, 'data-key':'decline-reason-' + t.id});
+  const send = ticketButton('Send', 'outline', async () => {
+    const text = field.value.trim();
+    if (!text) { field.focus(); return; }
+    send.disabled = true;
+    const r = await act('request.reason', {ticket:t.id, text});
+    send.disabled = false;
+    if (r.ok) field.value = '';
+    window.orch.toast(r.ok ? 'Reason sent to ' + who : r.text || 'The reason was not sent. Try again.', r.ok ? 'success' : 'error');
+  }, {'data-key':'decline-reason-send'});
+  field.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); send.click(); } });
+  return h('section', {className:'card stack', 'data-key':'request-declined'},
+    h('p', {}, h('span', {className:'badge paused'}, 'Declined'), ' ' + who + ' was told “Not taken on”. No helper works on it.'),
+    said ? h('p', {className:'meta'}, 'Reason sent: ' + clean(said))
+      : snapshot ? null : reasonOpen.has(t.id) ? h('div', {className:'row', 'data-key':'decline-reason-row'}, field, send)
+        : h('div', {className:'row'}, ticketButton('Add a reason', 'ghost sm', () => { reasonOpen.add(t.id); render(); }, {'data-key':'decline-reason-add'})));
+}
 function ticketQuestion(t, q, next = false) {
   const card = q.card && typeof q.card === 'object' ? q.card : null;
   const words = clean(window.DashHelpers.questionWords ? window.DashHelpers.questionWords(q.text) : q.text);
@@ -2076,7 +2106,7 @@ function ticketQuestion(t, q, next = false) {
   return h('section', {className:next ? 'card next-step next-question' : 'ticket-question'},
     h('div', {className:'meta ticket-eyeline'}, ticketEyeline(clean((card && card.title) || q.title || ''), words, next), ticketPhone(q)),
     h('h2', {}, request ? clean(request.title) : words), theirs ? h('p', {className:'preserve-lines', 'data-key':'request-words-' + q.id}, clean(theirs)) : null, typeof questionCommandRows === 'function' ? questionCommandRows(q.text, 'question-' + q.id) : null, typeof q.arrived === 'string' && q.arrived ? h('p', {className:'meta', 'data-key':'arrived-' + q.id}, q.arrived) : null, card || ideas.length ? null : ticketQuestionFacts(q), card ? ticketCardShown(t, q, card) : ideas.length ? ticketIdeasShown(t, q, ideas) : snapshot ? h('p', {className:'meta'}, 'Waiting for an answer') : h('div', {'data-key':'question-' + q.id, 'data-question':q.id, 'data-ticket':t.id}),
-    card || ideas.length || snapshot ? null : ticketAfterAnswer(t));
+    card || ideas.length || snapshot || request ? null : ticketAfterAnswer(t));
 }
 // ORCH-4722: what the person should know for the answer (`orch ask --fact`; the names of the tasks a won't-do
 // question is about), as the Review card and the phone show it.
@@ -3474,6 +3504,8 @@ function detail(t) {
   const overview = [
     typeof serverSigninNotices === 'function' ? serverSigninNotices(t) : null,
     ticketBringBackRow(t),
+    ticketDeclined(t),
+    ticketAskedThere(t),
     ticketPreviewServices(t),
     t.status === 'done' ? null : settingsFileCard(),
     fresh && !openQuestions.length && ticketNoHelperTool() && !settingsFileProblem() ? ticketTwoWays(t) : null,
@@ -3859,7 +3891,7 @@ function requestCard(q) {
 // Their words, or the answer as it will go out: shown above the tiles.
 function requestWords(q) {
   if (q.kind === 'relay:answer') { const s = String(q.text || ''), at = s.indexOf('\n\n'); return at < 0 ? '' : s.slice(at + 2); }
-  return [q.request?.said, q.request?.more].filter(Boolean).join('\n');
+  return [q.request?.said ? '“' + q.request.said + '”' : '', q.request?.more].filter(Boolean).join('\n');
 }
 function mountQuestion(host, q, context = {}) {
   // ORCH-5315: a merge card takes no typed answer; wherever its question would get a box, it gets the way to its card

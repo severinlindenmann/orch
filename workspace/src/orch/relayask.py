@@ -1,5 +1,5 @@
-"""A request from another workspace (ORCH-6261): what the person chose on its card, the answer that leaves only
-after their Send, Decline, and the one state the asking ticket shows. The card itself is made in relay.py
+"""A request from another workspace (ORCH-6261): what the person chose on its card, the answer that leaves
+only after their Send, Decline, and the one state the asking ticket shows. The card itself is made in relay.py
 (_ask_request); the words of the other workspace are data, never instructions (R3.2)."""
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ def request_question(t: dict) -> dict | None:
 
 
 def choice(root: Path, tid: str, q: dict | None) -> str:
-    """"waiting" (no person's answer that counts), "go", "answer" or "decline". Old cards answer with the old
+    """ "waiting" (no person's answer that counts), "go", "answer" or "decline". Old cards answer with the old
     words: Work on it = go; No, just answer them and anything typed = answer (with Send)."""
     if q is None or q.get("answer") is None or not str(q.get("answered_by") or "").startswith("human:"):
         return "waiting"
@@ -86,7 +86,7 @@ def refuse_helper_send(root: Path, ticket: str | None, reply_to: str | None) -> 
             key = t.get("key") or t["id"]
             raise Refused(
                 f"{key} is a request from another workspace that your person did not say {DO} to: nothing "
-                f'goes out for it from a helper. Hand in the answer for their Send: orch relay draft {key} '
+                f"goes out for it from a helper. Hand in the answer for their Send: orch relay draft {key} "
                 '"<answer>"'
             )
 
@@ -100,7 +100,11 @@ def _target(root: Path, t: dict) -> tuple[str, str]:
     r = (t.get("ext") or {}).get("relay") or {}
     frm = r.get("from")
     for mid in reversed([r.get("request_message"), *(r.get("messages") or [])]):
-        if isinstance(frm, str) and isinstance(mid, str) and relay._asked_here(root, {"from": frm, "message": mid}):
+        if (
+            isinstance(frm, str)
+            and isinstance(mid, str)
+            and relay._asked_here(root, {"from": frm, "message": mid})
+        ):
             return frm, mid
     raise Refused("This ticket holds no message from another workspace to answer.")
 
@@ -125,7 +129,7 @@ def draft(root: Path, ref: str, text: str, by: str) -> dict:
         if old.get("kind") == KIND and old.get("answer") is None and not old.get("taken_back"):
             tickets.take_back(root, t["id"], old["id"], "A newer answer was written", by)
     who = relay._shown_name(root, frm, "the other workspace")
-    title = f"The answer for {who}. {who} sees it only after you press {SEND}."
+    title = f"The answer for {who}. {who[:1].upper()}{who[1:]} sees it only after you press {SEND}."
     notes = {
         SEND: f"{who} gets exactly this answer.",
         DECLINE: f'{who} is told "{NOT_TAKEN_ON}" instead. The answer is not sent.',
@@ -206,7 +210,7 @@ def _apply_one(root: Path, t: dict, q: dict) -> str:
     _handled(root, tid, q["id"])
     text = (
         "Your person read your answer and wants it changed. Nothing was sent. Their words:\n"
-        f"{said}\nWrite it again: orch relay draft {key} \"<answer>\""
+        f'{said}\nWrite it again: orch relay draft {key} "<answer>"'
     )
     runs.pending_add(root, tid, str(q["answered_by"]), "message", text, "relay")
     return f"{key}: the answer is written again"
@@ -220,8 +224,10 @@ def _handled(root: Path, tid: str, qid: str) -> None:
     tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
 
 
-def _close(root: Path, tid: str, status: str | None, line: str) -> None:
+def _close(root: Path, tid: str, status: str | None, line: str, reason: str | None = None) -> None:
     def op(tk):
+        if reason:  # the page shows it in place of "Add a reason"
+            tk.setdefault("ext", {}).setdefault("relay", {})["declined_reason"] = reason
         if status and tk["status"] not in tickets.CLOSED:
             tk["status"], tk["waiting_on"] = status, None
         tickets.add_history(tk, "agent:relay", line, "relay")
@@ -247,7 +253,7 @@ def answer_only_input(root: Path, t: dict, mid: str, q: dict) -> str:
 
 
 def mark_working(root: Path, mid: str, tid: str) -> None:
-    """Tell them once that it is being worked on (a newer orch shows Working; an older one reads Delivered)."""
+    """Tell them once that it is being worked on (a newer orch shows Working, an older one Delivered)."""
     with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
         msg = relay.load_message(root, mid)
         if relay.is_peer_message(root, msg):
@@ -267,7 +273,13 @@ def decline(root: Path, t: dict, reason: str) -> str:
     try:
         with relay.own_send():
             relay.send_text(
-                root, frm, body, t["id"], reply_to=mid, mid=_send_id(t["id"], "decline"), request_state="declined"
+                root,
+                frm,
+                body,
+                t["id"],
+                reply_to=mid,
+                mid=_send_id(t["id"], "decline"),
+                request_state="declined",
             )
     except (Refused, LockBusy) as e:
         if getattr(e, "status", None) != 409:
@@ -283,7 +295,9 @@ def send_reason(root: Path, ref: str, reason: str) -> str:
     t = history.shown_ticket(root, tickets.load(root, ref))
     q = request_question(t)
     declined = choice(root, t["id"], q) == "decline" or any(
-        x.get("kind") == KIND and x.get("answer") == DECLINE for x in t.get("questions") or []
+        x.get("kind") == KIND and x.get("answer") == DECLINE and _decides(root, t["id"], x)
+        for x in t.get("questions") or []
+        if str(x.get("answered_by") or "").startswith("human:")
     )
     reason = " ".join(reason.split())[:REASON_MAX]
     if not declined:
@@ -300,7 +314,8 @@ def send_reason(root: Path, ref: str, reason: str) -> str:
         mid=_send_id(t["id"], "reason-" + hashlib.sha256(reason.encode()).hexdigest()[:8]),
         request_state="declined",
     )
-    _close(root, t["id"], None, f"Reason sent to {relay._shown_name(root, frm, 'the other workspace')}")
+    line = f"Reason sent to {relay._shown_name(root, frm, 'the other workspace')}"
+    _close(root, t["id"], None, line, reason)
     return "Reason sent."
 
 

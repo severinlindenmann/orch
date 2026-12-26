@@ -671,6 +671,7 @@ dialog.sheet{width:100%}
 .answer-options{display:flex;flex-wrap:wrap;gap:var(--s2)}
 .answer-option{display:flex;flex-direction:column;gap:var(--s2);flex:1 1 150px;min-width:0;max-width:400px;min-height:var(--touch);text-align:left;background:var(--surface-2);border:1px solid var(--border-strong);border-radius:var(--r1);padding:var(--s3);color:var(--text);cursor:pointer;overflow-wrap:anywhere;transition:border-color var(--dur-fast) ease,background var(--dur-fast) ease}
 .answer-option>span:first-child{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2)}
+.answer-options+.answer-more{margin-top:var(--s2)}
 .answer-option small{color:var(--text-muted);font-size:var(--fs-meta);line-height:16px}
 .answer-option.suggested{border-color:var(--brand);background:var(--brand-soft)}
 .answer-option:hover{background:var(--surface-3)}

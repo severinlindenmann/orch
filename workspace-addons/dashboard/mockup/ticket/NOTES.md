@@ -421,3 +421,9 @@ that the ticket waits and to press Start now, then "This ticket can start now." 
   to Fernscout"); what that workspace sent back is its message, with its name and a Workspace tag (master
   `.history-msg`, `.tag`). A file it sent is a file row inside that message and a row on the Files tab. Product:
   `pages/ticket.js` (`convPeer`); core puts the file on the ticket (`relay._route_peer_text`).
+
+## 26 Dec 2026: a request from another workspace (ORCH-6261, draft A of ORCH-6257)
+
+`ticket-request.html`: the card with Do it, Answer only and Decline, each tile says what happens, nothing preselected;
+under it the answer that waits for Send (Change opens it for editing), Declined with Add a reason, and the asking
+ticket's rows with one state each. Look: the kit's answer tiles, `.answer-more` for the small buttons under them.

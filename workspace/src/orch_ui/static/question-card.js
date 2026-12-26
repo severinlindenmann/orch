@@ -143,7 +143,7 @@
       other.setAttribute('aria-controls', editor.id);
       other.setAttribute('aria-expanded', 'false');
       if (tiles) {
-        const row = make('div', 'row');
+        const row = make('div', 'row answer-more');
         if (change) { other.textContent = 'Change'; other.className = 'btn outline'; row.append(other); }
         (question.options || []).filter(o => o.quiet).forEach(o => row.append(
           button(o.text, 'btn ghost sm answer-own', () => choose(o.text))));
