@@ -331,16 +331,16 @@ async function oneFilledPerPage(browser, stage) {
   await pv.screenshot({ path: OUT + '/feed-request-1280.png' });
   await card1.getByRole('button', { name: /Start work/ }).click();
   await card1.locator('[data-settled=answered]').waitFor();
-  must((await card1.locator('[data-settled]').innerText()) === 'Answered from this browser · sent', 'settled by the relay at once: "from the relay"');
+  must((await card1.locator('[data-settled]').innerText()) === 'Answered from this browser · sent', 'settled by the relay at once: "sent"');
   must((await card1.getByRole('button', { name: /Start work/ }).count()) === 0 && (await card1.locator('[data-chosen]').innerText()).trim() === 'Start work', 'the buttons go after the answer; the answer picked shows');
   const in3 = await inboxOf(ws3);
   const sAns = in3.find((m) => m.schema === 'orch.msg/2' && m.subtype === 'answer' && m.reply_to === rq1.id);
   must(sAns && sAns.from === dv.j.phone_id && sAns.envelope && sAns.envelope.sig && sAns.via.by === 'browser' && sAns.answer.option === 'start', 'the workspace got the answer signed by the browser key: ' + JSON.stringify(sAns && sAns.envelope).slice(0, 80));
   must(in3.some((m) => m.kind === 'state' && m.relay && m.state.of === rq1.id && m.state.where === 'browser'), 'the workspace got the relay state (where: browser)');
-  // the owner confirms with a higher rev, by "orch" as onesend.owner_state sends it: "from the relay" goes, who and what stay
+  // the owner confirms with a higher rev, by "orch" as onesend.owner_state sends it: "sent" goes, who and what stay
   await wsV2(ws3, { to: 'person', chat: chatB, ticket: tB, reply_to: rq1.id, kind: 'state', subtype: 'item', state: { of: rq1.id, value: 'answered', where: 'browser', by: 'orch', rev: 2, at: nowZ() } });
   await card1.locator('[data-settled]', { hasText: /^Answered from this browser$/ }).waitFor();
-  must((await card1.locator('[data-chosen]').innerText()).trim() === 'Start work', 'the owner confirmed: label without "from the relay", the answer picked still shows');
+  must((await card1.locator('[data-chosen]').innerText()).trim() === 'Start work', 'the owner confirmed: label without "sent", the answer picked still shows');
   // a scripted phone with its own key answers the next request: the browser shows where
   const ph = await pairPhone([ws3.id], 'Kim phone');
   const rq2 = await wsV2(ws3, { to: 'person', chat: chatB, ticket: tB, seq: ++seqB, kind: 'request', subtype: 'question', summary: 'Send the report to the team?', request: { options: [{ id: 'yes', label: 'Yes' }, { id: 'no', label: 'Not yet' }], respondents: ['human:owner'], question_id: 'q2' } });
@@ -427,7 +427,7 @@ async function oneFilledPerPage(browser, stage) {
   const kc2 = pv.locator(`.qcard[data-item="${k2.id}"]`);
   await kc2.getByRole('button', { name: 'No' }).click();
   await kc2.locator('[data-settled]', { hasText: 'Not allowed from this browser · sent' }).waitFor();
-  must(true, 'No: not allowed, from the relay');
+  must(true, 'No: not allowed, sent');
   // nothing only in this tab: a reload shows the same labels from the relay
   await pv.reload();
   await openW(pv, ws3.id);

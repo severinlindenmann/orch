@@ -243,3 +243,14 @@ Read (a helper has it); "is working…" shows only while a helper has it.
   everywhere: Working green, Needs your OK and Ready for review amber, Stopped red, the others grey).
 - A round button at the thumb starts a ticket. The new chat opens in Tickets, and Back returns to the list. It is away
   while searching.
+
+## 26 Dec Four small things: waiting, links, videos, answers with a file (ORCH-6276, ORCH-6277, ORCH-6291)
+
+- A ticket says **Needs your OK** only while a question or request is open for the person. One that waits for a time, another
+  ticket or a pull request says **Waiting**, in grey, and stands below the ones at work.
+- The page over the chat that a link opens has a light site name on its dark bar, also on a phone in light mode.
+- A video or a sound can be marked **Looks good** once it is there. A file that can only be handed on has no such button.
+- After an answer both the phone and the web app say "Answered on the phone · sent" (was: "from the relay") until the
+  workspace confirms, then "<workspace> is working…" (the dashboard said "is thinking…").
+- **+** works while answering in own words: up to 10 pictures or files stand above the box, each with a remove button. They go
+  first; the answer names them ("See pot.jpg") and leaves only when they have arrived.
