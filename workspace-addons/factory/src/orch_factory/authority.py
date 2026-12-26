@@ -115,6 +115,11 @@ def check_run(value):
     slugs = [t["slug"] for t in value["tasks"]]
     if len(set(slugs)) != len(slugs):
         problems.append("Every task needs its own name.")
+    roles = {c["role"] for c in value["crew"]}
+    if any(
+        t["role"] not in roles for t in value["tasks"]
+    ):  # as a change's new task: crew add refuses it later
+        problems.append("Every task needs a crew role the proposal has.")
     _refuse(problems)
 
 

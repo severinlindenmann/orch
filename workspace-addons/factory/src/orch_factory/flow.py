@@ -516,8 +516,11 @@ def next_step(root, order):
         for e in d["pending"]:
             kind, q = e["row"]["kind"], e["q"]
             answer, by = d["effective"](e)
+            # the journal keeps the start of an answer in the person's own words (a line holds 80 characters);
+            # the full words stay on the question
+            said = answer[:80] if isinstance(answer, str) else answer
             store.journal_append(
-                {"type": "consumed", "order": order, "q": q["id"], "kind": kind, "answer": answer, "by": by}
+                {"type": "consumed", "order": order, "q": q["id"], "kind": kind, "answer": said, "by": by}
             )
             if kind == "factory:start" and answer == "Start":
                 store.journal_append({"type": "started", "order": order, "q": q["id"], "by": by})
@@ -547,7 +550,7 @@ def next_step(root, order):
                     )
             elif kind == "factory:stop":
                 store.journal_append(
-                    {"type": "stop-answered", "order": order, "q": q["id"], "answer": answer, "by": by}
+                    {"type": "stop-answered", "order": order, "q": q["id"], "answer": said, "by": by}
                 )
                 ask.close_for_stop(root, tickets, order, e["n"])
                 if answer in ("Continue", "Ship it"):
