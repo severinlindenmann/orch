@@ -102,6 +102,8 @@ def read(root: Path, strict: bool = False, *, require_file: bool = False) -> lis
             ) from None
         return []
     rows = data.get("entries") if isinstance(data, dict) else None
+    if not require_file and not isinstance(rows, list):
+        rows = None  # a number or true where the list belongs: another shape, read as empty like the others
     if require_file and (
         not isinstance(rows, list)
         or not all(isinstance(r, dict) and isinstance(r.get("url"), str) for r in rows)
@@ -436,7 +438,8 @@ def groups(root: Path) -> list[dict]:
     except (OSError, ValueError):
         raise Refused(f"The merge queue's group list is damaged: {_groups_file(root)}.") from None
     rows = data.get("groups") if isinstance(data, dict) else None
-    return [g for g in rows or [] if isinstance(g, dict) and g.get("repo") and g.get("branch")]
+    rows = rows if isinstance(rows, list) else []
+    return [g for g in rows if isinstance(g, dict) and g.get("repo") and g.get("branch")]
 
 
 def change_group(root: Path, repo: str, branch: str, **fields) -> None:
@@ -473,9 +476,8 @@ def blocks(root: Path) -> list[dict]:
     except (OSError, ValueError):
         return []
     rows = data.get("blocks") if isinstance(data, dict) else None
-    return [
-        b for b in rows or [] if isinstance(b, dict) and b.get("repo") and b.get("base") and b.get("checks")
-    ]
+    rows = rows if isinstance(rows, list) else []
+    return [b for b in rows if isinstance(b, dict) and b.get("repo") and b.get("base") and b.get("checks")]
 
 
 def set_block(root: Path, repo: str, base: str, block: dict | None) -> None:

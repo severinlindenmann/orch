@@ -314,8 +314,12 @@ def ticket_of(ts: list[dict]) -> dict[str, dict]:
 # ---------------------------------------------------------------- one pass
 
 
-def read(root: Path, want: dict[str, list[int]], data: dict, fetch=gh.fetch) -> dict:
-    """Read each repository once and merge the answer into `data` (in place). Returns data."""
+def read(
+    root: Path, want: dict[str, list[int]], data: dict, fetch=gh.fetch, one_ticket: bool = False
+) -> dict:
+    """Read each repository once and merge the answer into `data` (in place). Returns data.
+    one_ticket: a look for one ticket (refresh_one), which asks only about that ticket's links: what the last
+    pass kept for the other tickets stays, in a repository of this login too (its open list ends at OPEN_MAX)."""
     stamp = now()
     for repo, nums in want.items():
         rec = data["repos"].setdefault(repo, {})
@@ -331,7 +335,7 @@ def read(root: Path, want: dict[str, list[int]], data: dict, fetch=gh.fetch) -> 
         rec["own"] = bool(got.get("own", True))
         shown = got["open"] if rec["own"] else [r for r in got["linked"].values() if r.get("state") == "OPEN"]
         fresh = {r["url"]: r for r in [*shown, *got["linked"].values()]}
-        if not rec["own"]:
+        if not rec["own"] or one_ticket:
             # a look for one ticket asks only about its own links: what the last pass kept for other tickets stays
             was = data.get("linked") or {}
             keep = [
@@ -552,7 +556,7 @@ def refresh_one(root: Path, t: dict, cached: bool, fetch=gh.fetch) -> dict:
         want: dict[str, list[int]] = {}
         for ln in links(t):
             want.setdefault(ln["repo"], []).append(ln["number"])
-        read(root, want, data, fetch)
+        read(root, want, data, fetch, one_ticket=True)
         errors = [data["repos"][r].get("error") for r in want if data["repos"][r].get("error")]
         try:
             save(root, data)
