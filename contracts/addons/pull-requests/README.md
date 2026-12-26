@@ -25,6 +25,9 @@ merges, so sync holds a changed block until a person allows it.
 - `orch pull-requests needs [--json]` (manifest `needs = true`): rows of `contracts/needs.schema.json` for
   `orch needs`, one per check that blocks the queue now: id `pull-requests:blocked:<repo>:<base>` (characters
   outside the id pattern become `.`), kind `pull-requests:blocked`, ticket null, tone `bad`, `cli` how to add the fix.
+  And one row for all stuck pull request waits that wake nobody (draft, not queued, taken out by hand, or still stuck
+  after a wake): id `pull-requests:stuck:waits`, kind `pull-requests:stuck`, ticket null, tone `warn`, one action
+  "Not now" (`later`). The watcher writes them to `shown.json`; a file older than 10 minutes gives no row.
 - `orch pull-requests queue local-checks [--last N] [--json]`: the local check (`group_check`): groups checked side by side
   and how many gave the same verdict as GitHub, and for `local` the minutes from built to merged at the middle over
   the last N groups (default 20) and how many went to GitHub because the check broke.

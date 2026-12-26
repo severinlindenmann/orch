@@ -105,6 +105,9 @@ checks for 30 minutes, outside the merge queue, gets its helper started once per
 helpers at once). Holding it on purpose? Also wait on what holds it (a time or another ticket): then nobody is
 started.
 
+Every other stuck wait (a draft, never queued, taken out by hand, or still stuck after that start) wakes nobody: the
+person sees them all on one row of Home's Needs you.
+
 **7. How a night went**
 
     orch pull-requests queue audit [--hours 14]

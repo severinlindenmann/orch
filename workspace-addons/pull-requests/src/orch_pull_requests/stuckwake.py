@@ -8,6 +8,9 @@ helper once. No AI call, no GitHub call.
 - As core's wakes: nothing while automation is paused or the usage limit holds, and a wait that came through
   sync starts nothing. Nor a helper a person stopped, or one that crashed twice.
 
+Every stuck wait that wakes nobody is listed on one row of "Needs you" (card_rows, ORCH-6172). The pass writes
+them to shown.json; an old file (no watcher) says nothing.
+
 woken.json in the add-on's folder: {"schema", "prs": {"<owner/name#n>": [{"head", "state", "at", "by",
 "ticket"}]}}. state null: every state of that commit. head null: the commit the next look sees.
 """
@@ -28,9 +31,19 @@ MAX_AT_ONCE = 3
 MAX_PER_PR = 3
 FORGET_SECS = 30 * 24 * 3600  # a pull request nobody was woken for in this long is forgotten
 SCHEMA = "orch.pull-requests-woken/1"
+SHOWN_SCHEMA = "orch.pull-requests-shown/1"
+SHOWN_SECS = 600  # the watcher writes every minute
+TEXT_MAX = 500  # a row's text (contracts/needs.schema.json)
 BY = "agent:stuck-wait"
 VIA = "stuck-wait"
 HERE = "stuck"  # "by" of the wakes made here: only these count against MAX_AT_ONCE
+SAID = {
+    "draft": "is a draft",
+    "not queued": "is not in the merge queue",
+    "taken out": "was taken out by hand",
+    "conflict": "still has a conflict",
+    "checks failed": "still has failed checks",
+}
 WHY = {"conflict": "has a conflict with its base branch", "checks failed": "has failed checks"}
 
 
@@ -53,14 +66,80 @@ def _read(root: Path) -> dict[str, list[dict]]:
         ) from None
 
 
-def _write(root: Path, prs: dict) -> None:
+def _save(root: Path, path: Path, data: dict) -> None:
     from orch import procs
 
     d = poll._safe_dir(root, create=True)  # never through a planted link
-    fd, tmp = tempfile.mkstemp(dir=d, prefix=".woken-", suffix=".json")
+    fd, tmp = tempfile.mkstemp(dir=d, prefix=f".{path.stem}-", suffix=".json")
     with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump({"schema": SCHEMA, "prs": prs}, f, indent=1)
-    procs.replace(tmp, _file(root))
+        json.dump(data, f, indent=1)
+    procs.replace(tmp, path)
+
+
+def _write(root: Path, prs: dict) -> None:
+    _save(root, _file(root), {"schema": SCHEMA, "prs": prs})
+
+
+def _shown_file(root: Path) -> Path:
+    return store.folder(root) / "shown.json"
+
+
+def _keep_shown(root: Path, rows: list[dict], now: float) -> None:
+    if rows or _shown_file(root).exists():
+        _save(root, _shown_file(root), {"schema": SHOWN_SCHEMA, "at": now, "rows": rows})
+
+
+def _shown(root: Path, now: float) -> list[dict]:
+    """The waits the last pass left for a person, longest stuck first; none of a ticket that is parked now."""
+    from orch import parked
+
+    try:
+        data = json.loads(_shown_file(root).read_text(encoding="utf-8"))
+        if data["schema"] != SHOWN_SCHEMA or now - data["at"] > SHOWN_SECS or not data["rows"]:
+            return []
+        rows = sorted(data["rows"], key=lambda r: (r["since"], r["pr"]))
+        resting = parked.ids(root)
+        return [r for r in rows if r["ticket"] not in resting and r["state"] in SAID]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
+def card_rows(root: Path, now: float | None = None) -> list[dict]:
+    """The one row for all of them (contracts/needs.schema.json); [] when there is none."""
+    rows = _shown(root, time.time() if now is None else now)
+    if not rows:
+        return []
+    n = len(rows)
+    title = (
+        f"{n} pull request will not merge by itself"
+        if n == 1
+        else f"{n} pull requests will not merge by themselves"
+    )
+    keys = [r["key"] for r in rows]
+    parts = [
+        r["key"] + (f" (#{r['pr'].rsplit('#', 1)[1]})" if keys.count(r["key"]) > 1 else "") + f" {SAID[r['state']]}"
+        for r in rows
+    ]
+    shown = n
+    while True:
+        more = f", and {n - shown} more" if shown < n else ""
+        text = f"{title}: {', '.join(parts[:shown])}{more}."
+        if len(text) <= TEXT_MAX or shown == 1:
+            break
+        shown -= 1
+    return [
+        {
+            "id": "pull-requests:stuck:waits",
+            "source": "pull-requests",
+            "kind": "pull-requests:stuck",
+            "ticket": None,
+            "title": title,
+            "text": text[:TEXT_MAX],
+            "tone": "warn",
+            "since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(rows[0]["since"])),
+            "actions": [{"label": "Not now", "later": True}],
+        }
+    ]
 
 
 def _had(entries: list[dict], head: str | None, state: str | None) -> bool:
@@ -167,7 +246,7 @@ def _wake(root: Path, tid: str, rows: list[dict]) -> str | None:
 
 def run(root: Path, now: float | None = None) -> dict:
     """One pass. {"woke": [ticket key], "show": [stuck waits for a person]}."""
-    from orch import brake, limitstop, runs_live, tickets
+    from orch import brake, crashstop, limitstop, runs_live, tickets
 
     now = time.time() if now is None else now
     rows = stuckwait.look(root, now)
@@ -177,6 +256,15 @@ def run(root: Path, now: float | None = None) -> dict:
         kept = {k: v for k, v in prs.items() if v and now - max(e.get("at") or 0 for e in v) < FORGET_SECS}
         if kept or prs:
             _write(root, kept)
+    # a helper a person stopped, or one that crashed twice, is never woken: the person sees its wait instead
+    halted = {
+        r["ticket"]
+        for r in wake
+        if runs_live.person_stopped(root, r["ticket"]) or crashstop.held(root, r["ticket"])
+    }
+    show += [{**r, "act": "show"} for r in wake if r["ticket"] in halted]
+    wake = [r for r in wake if r["ticket"] not in halted]
+    _keep_shown(root, show, now)
     out: dict = {"woke": [], "show": show}
     if not wake or brake.paused(root) is not None or limitstop.active(root, now) is not None:
         return out
