@@ -535,6 +535,17 @@ def test_refusal_comes_back_as_plain_text(act_server, act_orch):
     assert code == 422 and text == "Nope, not allowed."
 
 
+def test_a_background_start_that_fails_names_the_addon_and_a_step_on_the_page(act_server, act_orch):
+    """ORCH-5109: the toast said "monitor did not start (see above)."; nothing is above on a page."""
+    (act_orch.parent / "mode.txt").write_text("startfail")
+    code, text, _ = post(act_server, {"op": "addon.start", "args": {}})
+    assert code == 422 and text.startswith("Monitor could not start."), text
+    assert "Report a problem" in text and "Settings > Add-ons" in text
+    assert "see above" not in text and "orch " not in text and "Hello" not in text
+    (act_orch.parent / "mode.txt").write_text("refuse")  # nothing was tried: the core's own sentence
+    assert post(act_server, {"op": "addon.start", "args": {}})[1] == "Nope, not allowed."
+
+
 def test_a_start_held_by_another_session_hands_the_page_take_over_facts(act_server, act_orch):
     """ORCH-3412: the 422 keeps its plain words and adds X-Orch-Held, so the page offers Take over; Take over
     is the same op with take_over, which becomes --take-over."""

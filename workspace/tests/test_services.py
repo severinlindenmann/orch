@@ -138,11 +138,41 @@ def test_start_json_and_failure(svc, proj, run):
     (proj / "fail.txt").write_text("x", encoding="utf-8")
     code, out, err = run("start", "--json")
     assert code == 2 and "hello did not start" in err
-    rows = json.loads(out.split('\n{"error"')[0])["addons"]
-    assert rows == [
+    data = json.loads(out)  # one document (ORCH-5109)
+    assert "hello did not start" in data["error"]
+    assert data["addons"] == [
         {"addon": "hello", "running": False, "error": "port is busy]0;evil"}
     ]  # control chars gone
     assert services.status() == []
+
+
+def test_a_failed_start_names_a_next_step_other_than_start(svc, proj, run):
+    """ORCH-5109: `orch start` failed with "(see above)" and doctor said "Run: orch start": a circle."""
+    (proj / "fail.txt").write_text("x", encoding="utf-8")
+    code, out, err = run("start")
+    assert code == 2 and "did not start: port is busy" in out
+    assert "see above" not in err
+    assert "orch report problem" in err and "orch addon remove hello" in err
+
+
+def test_a_crashed_service_with_a_fresh_heartbeat_is_not_running(svc, proj, run):
+    """ORCH-5109: after a kill -9 `orch status` said "running (pid None)" for two minutes."""
+    assert run("start")[0] == 0
+    entries = json.loads(services.running_path().read_text(encoding="utf-8"))
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])
+    gone.wait()
+    entries[0]["pid"] = gone.pid
+    services.running_path().write_text(json.dumps(entries), encoding="utf-8")
+    beat = proj / ".orch" / "run" / "hello" / "alive"
+    beat.parent.mkdir(parents=True, exist_ok=True)
+    beat.touch()
+    for _ in range(2):  # also once the dead entry is out of the list
+        out = run("status")[1]
+        assert "not running" in out and "pid None" not in out, out
+        assert "background of hello" in run("doctor", "--json")[1]
+    beat.touch()  # a loop started by hand: running, with no pid to name
+    out = run("status")[1]
+    assert "not running" not in out and "running" in out and "pid" not in out, out
 
 
 def test_start_outside_a_workspace_is_refused(proj, run, tmp_path, monkeypatch):
