@@ -198,8 +198,10 @@ the first rows without any extra work.
   A question's choices on Home and on the ticket page are the answer tiles (`.answer-options`, `.answer-option`,
   gallery `#answer-tiles`, ORCH-2388): one tile per choice, Suggested on its tile, "Write your own…" under them;
   never a filled button for the suggested choice.
-  A request from another workspace (ORCH-6261) has only its tiles, each with what it does; small buttons stand under
-  them in `.row.answer-more`.
+  A request from another workspace (ORCH-6261) has only its tiles, each with what it does; Change on an answer stands
+  under them in `.row.answer-more`. Their whole message opens above the tiles (`details.disclosure` with
+  `.plain-message`): always plain text, never markdown, a picture or a live link; `data-plain` keeps
+  `FileViewer.linkify` off their words (ORCH-6262).
 - SX-14 List row: 40-48 px, one line, [status icon] title · owner avatar · one time fact · attention marker; the row is
   the click target, the single action appears on hover/focus and always in the group header; no "…" per row.
 - SX-15 Card: 20 px padding, title 16/24, optional meta right (time only), one action in the footer row; cards hold

@@ -1670,6 +1670,7 @@ main.addEventListener('click', async event => {
   if (action === 'relay-reconnect') { await relayReconnect(control); return; }
   if (action === 'relay-connect') { await relayConnect(); return; }
   if (action === 'relay-web-app') { await relayWebApp(control); return; }
+  if (action === 'relay-rule') { await relayRule(control); return; }
   if (action === 'relay-note') { await relayNote(); return; }
   if (action === 'addon-shared') { if (!settingsBusy.has('shared')) await settingsSend('look.shared', {on:control.dataset.on === 'true'}, 'shared'); return; }
   if (action === 'settings-addon') {

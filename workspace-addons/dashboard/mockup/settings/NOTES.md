@@ -541,3 +541,8 @@ the page is new work, not a move, and was not built here.
 - addon-detail-backup.html `?copy=damaged`: the warning names the way on and has one button, "Choose the folder"
   (no Try again, no "Write down your recovery code", no Recovery code row). `?copy=renew` is the folder choice it
   opens: "You see your new recovery code next".
+
+## 26 Dec 2026: the rule per workspace (ORCH-6262, draft A of ORCH-6257)
+
+- settings-phone.html, Workspaces: one row per workspace with `Ask me first` / `Start by themselves`; a workspace that
+  can't ask here says so instead. The sample stands under the empty state, since this mockup is not connected.
