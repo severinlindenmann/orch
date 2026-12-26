@@ -131,6 +131,12 @@ def _github():
     return GitHub()
 
 
+def _say(text: str) -> None:
+    """One line of runner.log, with the local day and time on every line of it."""
+    at = time.strftime("%d.%m %H:%M:%S")
+    print("\n".join(f"{at} {line}" for line in str(text).splitlines() or [""]), flush=True)
+
+
 def _run(root: Path) -> int:
     from .group import Git
     from .runner import LOOK_SECS, Runner
@@ -142,8 +148,7 @@ def _run(root: Path) -> int:
         new_code = False
         store.set_gave_up(root, False)
         try:
-            r = Runner(root, _github(), lambda repo: Git(folder, repo), log=lambda s: print(s, flush=True),
-                       side=LOOK_SECS)  # fmt: skip
+            r = Runner(root, _github(), lambda repo: Git(folder, repo), log=_say, side=LOOK_SECS)
             r.run()
             new_code = r.new_code
             if getattr(r, "gave_up", False):  # before the lock is free: the watcher must not start one again
@@ -159,11 +164,10 @@ def _run(root: Path) -> int:
         # runner and started none, so the line is read again here and this process takes the lock back for it
         if not r.has_work():
             other = len(store.waiting(root))
-            print(
+            _say(
                 f"Nothing waits for this runner; {other} wait for a runner on the GitHub login that added them."
                 if other
-                else "Nothing waits in the merge queue.",
-                flush=True,
+                else "Nothing waits in the merge queue."
             )
             return 0
     if not ran:

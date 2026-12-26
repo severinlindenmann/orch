@@ -57,6 +57,8 @@ enum WorkspaceAlias {
         UserDefaults.standard.set(aliases, forKey: "workspaceAlias")
         UserDefaults.standard.set(UserDefaults.standard.integer(forKey: "workspaceAliasRevision") &+ 1, forKey: "workspaceAliasRevision")
     }
+    /// The names the person gave belong to the pairing: gone with it (ORCH-5267).
+    static func clear() { UserDefaults.standard.removeObject(forKey: "workspaceAlias") }
 }
 
 struct SettingsView: View {

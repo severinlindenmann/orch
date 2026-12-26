@@ -152,7 +152,7 @@ Increasing `max_group` does not help a PR that must run alone.
 | contract-vectors (rules): every vector in `contracts/vectors` has a consumer replay test; changed examples that are not additive are warnings (R9.4, `scripts/check_contracts.py`) | runs (the queue stops on it) | required | | | runs |
 | workspace, Linux (4 parts) | ² | required, always | runs unless proven | runs | required |
 | workspace, macOS (5 parts) | | | runs | runs | required |
-| workspace, Windows (16 parts, split by measured time, 20-minute limit) | ² | file, process or path code only, not while known red ¹ ³ | shown (known red), also when proven ³ | shown (known red) | shown (known red), in the release check |
+| workspace, Windows (16 parts, split by measured time, 20-minute limit) | ² | file, process or path code only, not while known red ¹ ³; the test files its change can break ⁵ | shown (known red), also when proven ³ | shown (known red) | shown (known red), in the release check |
 | Windows install as a standard user | | with the Windows parts ¹ | runs | runs | required, in the release check |
 | CLI smoke, Windows + macOS | required (R3.4) | required, always | | | required |
 | e2e smoke (5 minutes) | required (R3.4) | required, always | | | required |
@@ -206,6 +206,13 @@ a green group proved (then only they run, unless they are on our own Windows VM,
 release check; a red one on develop opens the red-develop ticket. The click-throughs were out of queue groups from
 20 to 22 Nov (ORCH-1106) and run and count there again since ORCH-1107 (24 develop runs in a row green with them);
 `brand/tests/test_ci_queue_skip.py` keeps `ci.yml`, `addons.yml` and this table in step.
+
+⁵ A queue group's Windows parts run the test files that import a changed module, the changed test files, those that
+name another part of the project the group changed, and the rule tests (`scripts/ci_windows_group.py`, ORCH-6235), in as few parts as their measured time needs. A change it cannot place
+(shared test helpers, contracts, data files, a module no test imports, the CI files) runs all 16 parts. Replayed on the
+509 red Windows jobs of queue groups from 12 to 26 Dec, it left out no failure that a group had caused; 42 of 151 green
+groups would have run fewer parts, 16 percent less in all. A test that breaks through another module shows on the push to
+develop, which runs the whole suite, as do the nightly, the release check and pull requests into main.
 
 ⁴ `workspace-addons/browse/`, the orch modules the add-on imports itself (`procs`, `tickets`, `term`, `rulelog`, `addons`, `errors` in
 `workspace/src/orch/`), `browse-wall.yml` and the setup actions it uses: the filter `wall` in `ci.yml`. Before
@@ -323,7 +330,9 @@ a warning once a part passes 70 percent of it. Windows parts are split by measur
 `ci-times-windows-<K>` artifact. When a part nears its limit, refresh the file from one run's artifacts:
 `python tests/ci_parts.py merge tests/ci_times_windows.json <downloaded ci-times.json files>`. The release keeper runs
 a develop job that hit its time limit with no failed test once more before it blocks a release; a red release check
-already gets one more try (ORCH-1023).
+already gets one more try (ORCH-1023). So does a red test run of the release candidate (ORCH-6233): the failed jobs
+run once more before the candidate is dropped, red again opens the ticket as before, and the Merge card names what
+was green only on the second try.
 A job that GitHub keeps in progress past its own `timeout-minutes` + 15 minutes (a lost runner, 7 Dec) is not
 waited on: the release keeper cancels the run (force-cancels it when GitHub has not stopped it 10 minutes later),
 runs its failed jobs once more and writes both on its role ticket; a second hang of that run is cancelled and goes

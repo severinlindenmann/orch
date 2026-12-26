@@ -55,6 +55,8 @@ final class ShareSheetModel {
             || !line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
     var tmpFolder: URL { tmp }
+    var maxFiles: Int { store?.maxFiles ?? 0 }
+    var voiceFits: Bool { ShareSheetRules.voiceFits(files: items.count, most: maxFiles) }
 
     func choose(_ row: ShareContext.TicketRow) { picked = row; target = .ticket(id: row.id, label: row.label) }
 
@@ -100,7 +102,7 @@ final class ShareSheetModel {
         voice.stop()
         var files = items.map { (url: $0.url, name: $0.name, type: $0.type) }
         var voiceIndex: [Int: Int] = [:]
-        if voice.phase == .recorded, let url = voice.url, files.count < store.maxFiles {
+        if voice.phase == .recorded, let url = voice.url {   // the sheet offers no recording without room for it (voiceFits)
             voiceIndex[files.count] = voice.seconds
             files.append((url: url, name: "Voice note.m4a", type: UTType.mpeg4Audio.identifier))
         }
