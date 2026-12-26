@@ -57,7 +57,7 @@ function neverList() {
 const SPACE = 's_marketing1';
 // The pages and layers opened at phone width only: [name, address, what to click there, what must be on screen then].
 const PHONE_VIEWS = [
-  ['new', '#new'], ['pulse', '#pulse', null, '.pulse-tr .pulse-mark'], ['inbox', '#inbox', null, '.drop-wall'], ['spaces', '#spaces', null, '.space-grid'],
+  ['new', '#new'], ['pulse', '#pulse', null, '.pulse-tr .pulse-mark'], ['inbox', '#inbox', null, '.ib-row'], ['spaces', '#spaces', null, '.space-grid'],
   ['space', '#space/' + SPACE, null, '.plan-row'], ['rules', '#rules', null, '.rlog-item'], ['addons', '#addons'],
   ['board', '#tickets?layout=board', null, '.ticket-tile'], ['queue', '#tickets?shelf=queue', null, '.queue-row a.queue-t'],
   ['more', '#home', '#tabbar [data-tab="more"]', '.sidebar[data-open=true] .nav-sub-item'], ['search', '#home', '#topbar-search', 'dialog.palette[open]'],

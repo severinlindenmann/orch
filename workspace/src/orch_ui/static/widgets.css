@@ -4483,6 +4483,7 @@ body[data-live-narrow] .drop-wall{grid-template-columns:minmax(0,1fr)}
 .ib-row[aria-busy=true]{opacity:.6}
 .ib-lead,.ib-what{display:flex;align-items:flex-start;gap:var(--s2);min-width:0}
 .ib-lead>.row-pick{margin:-6px 0 0 -8px}
+@media(max-width:720px){.ib-lead>.row-pick{min-width:var(--touch);min-height:var(--touch);margin:-12px -6px -12px -14px}} /* a finger wide, the box stays where it is */
 .ib-lead>.ib-what,.ib-what>.ib-words{flex:1}
 .ib-words,.ib-where{display:grid;gap:2px;min-width:0;justify-items:start}
 .ib-thumb{width:var(--s8);height:var(--s8);flex:none;object-fit:cover;border-radius:var(--r1);background:var(--surface-3)}
