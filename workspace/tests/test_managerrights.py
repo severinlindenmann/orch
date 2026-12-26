@@ -325,7 +325,9 @@ def test_the_command_line_shows_and_sets_the_rights(proj, task, run):
     assert "Tells me" in out and "Always asks you first" in out and "Delete real data" in out
     assert run("manager", "may", "all", "ask", "--by", ME)[0] == 0
     rows = json.loads(run("manager", "tasks", "--json")[1])
-    assert {r["may"] for r in rows["tasks"]} == {"ask"}
+    # a role with a pass of its own is on or off: it keeps its switch (ORCH-4699)
+    assert {r["may"] for r in rows["tasks"] if r["id"] != "helpers"} == {"ask"}
+    assert next(r["may"] for r in rows["tasks"] if r["id"] == "helpers") == "off"
     assert run("manager", "always", "del", "off", "--by", ME)[0] == 0
     assert "del" not in managerrights.always(proj)
 

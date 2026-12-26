@@ -1053,6 +1053,10 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
         chatkeys.settle(root, now)  # also while paused: a password that is over is never kept for longer
     if brake.paused(root) is not None:
         return {"paused": True, "actions": [], "queue": queue(root)}
+    from orch import managerroles, ownpasses
+
+    if managerroles.stopped(root, "watcher"):  # a person switched the role off: a repeat's pass too
+        return {"paused": False, "off": True, "actions": [], "queue": queue(root)}
     state = _read_state(root)
     done = []
     if not dry_run:
@@ -1202,6 +1206,8 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
         disp = dispatcher.run(root, dry_run=dry_run, now=now)
     except Exception as e:  # noqa: BLE001 - a broken dispatcher never stops the watcher's own pass
         disp = {"on": True, "error": str(e)}
+    if not dry_run:
+        ownpasses.note_ran(root, "watcher")
     return {"paused": False, "actions": done, "queue": queue(root), "dispatcher": disp}
 
 
@@ -1358,6 +1364,8 @@ WORDS = {
 def text(result: dict, dry_run: bool = False) -> str:
     if result["paused"]:
         return "Automation is paused here: the helper watcher did nothing. Turn it back on: orch resume."
+    if result.get("off"):
+        return "The helper watcher is switched off here. Turn it on: orch manager may helpers alone"
     lines = []
     for a in result["actions"]:
         if a["action"] in ("forget", "unlimit"):

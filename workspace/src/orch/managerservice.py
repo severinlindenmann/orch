@@ -24,9 +24,10 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
-from orch import brake, config, managerparts, ownpasses, procs, runs, tickets
+from orch import brake, config, managerparts, managerroles, ownpasses, procs, runs, tickets
 
 BY = "orch:manager"  # who writes the Manager's own history lines: they never wake it
 PAUSE_BETWEEN = 5 * 60  # an event brings a task's next look at the earliest this long after its last one
@@ -76,6 +77,25 @@ class Task:
     set_own: Callable[..., None] | None = None  # (root, on=, by=)
     # the action that Alone covers while the owner did not set the task itself to Alone (managerrights._may)
     job: str = ""
+    # a role with a pass of its own (ownpasses.PASSES), which runs it whether the Manager is on or off: the
+    # Manager never looks at it, and its switch is all there is to set (managerroles)
+    runs: str = ""
+
+
+def _role(name: str, title: str, every: int, does: str) -> Task:
+    return Task(
+        managerroles.TASK[name],
+        title,
+        every // 60,
+        (),
+        lambda root, now: [],
+        does=does,
+        may="off",
+        levels=("off", "alone"),
+        own=partial(managerroles.on, name=name),
+        set_own=partial(managerroles.switch, name=name),
+        runs=name,
+    )
 
 
 def _low_check(root: Path, now: float) -> list[tuple[str, str]]:
@@ -171,6 +191,14 @@ TASKS = {
             own=config.watchdog_on,
             set_own=set_watchdog,
             job="watchdog",
+        ),
+        _role(
+            "watcher",
+            "Helper watcher",
+            ownpasses.WATCHER_EVERY,
+            "Starts the tickets that are ready, reminds a helper that stopped, starts it fresh when that does "
+            "not help and ends sessions that are finished. It uses no AI itself and goes on while the "
+            "Manager is off.",
         ),
     )
 }
@@ -439,7 +467,7 @@ def _events(root: Path, task: Task, row: dict, on_since: float, now: float) -> l
 def _on_tasks(root: Path) -> list[Task]:
     from orch import managerrights
 
-    return [t for t in tasks(root).values() if managerrights.level(root, t) != "off"]
+    return [t for t in tasks(root).values() if not t.runs and managerrights.level(root, t) != "off"]
 
 
 def _outside(root: Path, task: Task, found: list[tuple[str, str]]) -> bool:
@@ -499,6 +527,11 @@ def look(root: Path, tid: str, why: str, now: float | None = None) -> dict | Non
     task = find(root, tid)
     if task is None:
         raise tickets.Refused(f"The Manager has no task {tid}. See them with: orch manager tasks")
+    if task.runs:
+        raise tickets.Refused(
+            f"“{task.title}” works by itself every {task.every} minutes. "
+            "Turn it on or off: orch manager may " + task.id + " alone"
+        )
     now = time.time() if now is None else now
     with _lock(root, f"task-{tid}", 0.0) as free:
         if not free or not is_on(root):

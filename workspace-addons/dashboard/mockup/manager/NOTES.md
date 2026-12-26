@@ -10,6 +10,8 @@ rooted at the repo.
 - A task that only tells (Questions that wait) offers Off and Tells me, nothing it could not do.
 - The jobs without AI (ORCH-4698) are rows like any other: Servers and checks offers Off and Tells me, Daily summary no
   Asks first (its card is a question already).
+- The roles that ran before the Manager (ORCH-4699) are rows with Off and Alone only: their one switch. The row says when
+  the role ran last and what is on in Settings; "Set all to" leaves it, and it has no Look now and no cost line.
 - Not here, although draft A drew it: "Add a task" and "You said yes 18 of 18 times". They are a later ticket (own tasks,
   starting sets and earned permission).
 - The short report on Home is in `../home/home.html` (card "Manager", only while it is on).

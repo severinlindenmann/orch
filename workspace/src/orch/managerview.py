@@ -7,7 +7,7 @@ import contextlib
 import time
 from pathlib import Path
 
-from orch import managercost, managerrights, managerservice, runcard, tickets
+from orch import managercost, managerrights, managerroles, managerservice, ownpasses, runcard, tickets
 
 DID_MAX = 30
 LATELY = 24 * 3600  # "Done lately": the last day
@@ -37,8 +37,18 @@ def _tasks(root: Path, every: list[managerservice.Task], rows: list[dict], cost:
     for t in every:
         r = last.get(t.id) or {}
         when = _every(t.every) + "".join(f", and {EVENTS[e]}" for e in t.on if e in EVENTS)
+        role = {}
+        if t.runs:  # it runs by itself, not by the Manager's looks, and what it costs is not in its limit
+            when += ", by a repeat of this workspace" if managerroles.repeat_runs(root, t.runs) else ""
+            at = ownpasses.ran_at(root, t.runs)
+            role = {
+                "role": True,
+                "ran": managerservice._iso(at) if at else None,
+                "note": managerroles.words(root, t.runs),
+            }
         out.append(
             {
+                **role,
                 "id": t.id,
                 "title": t.title,
                 "does": t.does,

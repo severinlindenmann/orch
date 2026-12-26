@@ -350,6 +350,11 @@ def _copies_set(root: Path, key: str, value) -> None:
 # computer had its one changeover from an older orch: every workspace with an add-on turned on here then
 # keeps the switches it had on.
 OWN_SWITCHES = ("dispatcher", "reviewer", "auto_reviewer", "away", "reviewer_answers")
+# which of orch's own passes each belongs to (ownpasses.PASSES), the first being what a first "on" turns on
+ROLE_SWITCHES = {
+    "watcher": ("dispatcher",),
+    "reviewer": ("reviewer", "auto_reviewer", "away", "reviewer_answers"),
+}
 SWITCHES_SINCE = "switches_since"
 
 
@@ -408,6 +413,10 @@ def _set_switch(root: Path, key: str, value: bool, by: str | None) -> None:
     now = [k for k in OWN_SWITCHES if (value if k == key else k in here)]
     if value and now != here:
         _copies_set(root, "on_here", now)
+    if value:  # a person wants its role again: it is no longer switched off on the Manager page
+        for name, keys in ROLE_SWITCHES.items():
+            if key in keys and role_off(root, name) is not None:
+                set_role_off(root, name, None)
     set_key(root, "workflow", key, value)
     if not value and now != here:
         _copies_set(root, "on_here", now or None)
@@ -1193,13 +1202,22 @@ def _by_person_file() -> Path:
 
 def set_by_person(root: Path, table: str, key: str, value: str | int | bool) -> None:
     """The caller has checked who asks. A helper may come here too, but only with something stricter."""
+    _keep_by_person(root, f"{table}.{key}", value)
+    set_key(root, table, key, value)
+
+
+def _keep_by_person(root: Path, name: str, value) -> None:
     p = _by_person_file()
     with _writing(p.with_name(".manager.lock"), p):
         doc = _read_for_write(p)
         mine = doc.get(_perm_key(root))
-        doc[_perm_key(root)] = {**(mine if isinstance(mine, dict) else {}), f"{table}.{key}": value}
+        mine = dict(mine) if isinstance(mine, dict) else {}
+        if value is None:
+            mine.pop(name, None)
+        else:
+            mine[name] = value
+        doc[_perm_key(root)] = mine
         _write_private(p, doc)
-    set_key(root, table, key, value)
 
 
 def person_set(root: Path, table: str, key: str):
@@ -1209,6 +1227,18 @@ def person_set(root: Path, table: str, key: str):
     except (OSError, ValueError, AttributeError, Refused):
         return None
     return mine.get(f"{table}.{key}") if isinstance(mine, dict) else None
+
+
+def role_off(root: Path, name: str) -> list[str] | None:
+    """The role (ROLE_SWITCHES) was switched off as a whole on this computer (managerroles, ORCH-4699): the
+    switches it had on then, which "on" gives back. None: it was not, and its switches say everything."""
+    had = person_set(root, "roles", name)
+    return [k for k in had if k in ROLE_SWITCHES[name]] if isinstance(had, list) else None
+
+
+def set_role_off(root: Path, name: str, had: list[str] | None) -> None:
+    """Kept on this computer only, never in the workspace's file. The caller has checked who asks."""
+    _keep_by_person(root, f"roles.{name}", had)
 
 
 def _on_by_person(root: Path | None, table: str, key: str) -> bool:

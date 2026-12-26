@@ -48,6 +48,7 @@ function mgSub(d) {
   return 'Looks after this workspace. Looked at ' + mgClock(d.looked_at) + (d.next_at ? ', next at ' + mgClock(d.next_at) : '') + '.';
 }
 function mgLastWords(t) {
+  if (t.role) return t.ran ? 'Last ran at ' + mgStamp(t.ran) : t.may === 'off' ? '' : 'Not run yet';
   const l = t.last;
   if (!l) return 'Not looked at yet';
   const at = mgStamp(l.at);
@@ -96,17 +97,18 @@ function mgTask(d, t) {
   const open = mgUi.open.has(t.id), busy = mgUi.busy.has('may');
   const meta = [t.when, mgLastWords(t), t.cost ? mgUsd(t.cost) + ' today' : ''].filter(Boolean).join(' · ');
   return h('div', {className:'may-row' + (t.may === 'off' ? ' is-off' : ''), 'data-key':'mgr-task-' + t.id},
-    h('div', {className:'may-name'}, h('div', {className:'may-h'}, h('button', {type:'button', className:'mgr-name', 'data-mgr':'open', 'data-task':t.id, 'aria-expanded':String(open), 'data-key':'mgr-open-' + t.id}, h('strong', {}, clean(t.title)))), h('p', {className:'meta'}, meta)),
+    h('div', {className:'may-name'}, h('div', {className:'may-h'}, h('button', {type:'button', className:'mgr-name', 'data-mgr':'open', 'data-task':t.id, 'aria-expanded':String(open), 'data-key':'mgr-open-' + t.id}, h('strong', {}, clean(t.title)))), h('p', {className:'meta'}, meta), t.note ? h('p', {className:'meta', 'data-key':'mgr-note-' + t.id}, clean(t.note)) : null),
     h('div', {className:'may-ctl'}, h('div', {className:'segmented', role:'group', 'aria-label':clean(t.title)}, mgArr(t.levels).map(k =>
       h('button', {type:'button', className:'btn', 'aria-pressed':String(t.may === k), 'data-mgr':'may', 'data-task':t.id, 'data-level':k, 'data-key':'mgr-may-' + t.id + '-' + k, disabled:busy}, d.levels[k])))),
     open ? h('div', {className:'mgr-more', 'data-key':'mgr-more-' + t.id}, h('p', {}, clean(t.does)),
       mgArr(t.last?.found).length ? h('ul', {}, t.last.found.map(x => h('li', {}, clean(x)))) : null,
-      d.on ? h('div', {className:'mgr-acts'}, h('button', {type:'button', className:'btn outline sm', 'data-mgr':'look', 'data-task':t.id, 'data-key':'mgr-look-' + t.id, disabled:mgUi.busy.has('look')}, mgUi.busy.has('look') ? 'Looking…' : 'Look now')) : null) : null);
+      d.on && !t.role ? h('div', {className:'mgr-acts'}, h('button', {type:'button', className:'btn outline sm', 'data-mgr':'look', 'data-task':t.id, 'data-key':'mgr-look-' + t.id, disabled:mgUi.busy.has('look')}, mgUi.busy.has('look') ? 'Looking…' : 'Look now')) : null) : null);
 }
 function mgTasks(d) {
   const all = mgArr(d.tasks), alone = all.filter(t => t.may === 'alone').length;
   const reach = (t, k) => t.levels.includes(k) ? k : 'tell';  // a task that only tells stays on Tells me
-  const same = ['tell', 'ask', 'alone'].find(k => all.every(t => t.may === reach(t, k)));
+  const some = all.filter(t => !t.role);  // a role is on or off: "Set all to" leaves it as it is
+  const same = ['tell', 'ask', 'alone'].find(k => some.every(t => t.may === reach(t, k)));
   return [h('section', {className:'card may-table', 'data-key':'mgr-tasks'},
     h('div', {className:'may-sum'}, h('div', {className:'may-sum-h'}, h('h2', {}, 'All tasks'), h('span', {className:'meta'}, alone + ' of ' + all.length + (alone === 1 ? ' runs alone.' : ' run alone.')), h('span', {className:'grow'}),
       h('span', {className:'meta', id:'mgr-all-l'}, 'Set all to:'), h('div', {className:'mgr-acts', role:'group', 'aria-labelledby':'mgr-all-l'}, ['tell', 'ask', 'alone'].map(k => h('button', {type:'button', className:'btn outline sm', 'aria-pressed':String(same === k), 'data-mgr':'may', 'data-task':'all', 'data-level':k, 'data-key':'mgr-all-' + k, disabled:mgUi.busy.has('may')}, d.levels[k]))))),
@@ -130,7 +132,7 @@ function mgCost(d) {
   const c = d.cost, list = [...new Set([...MG_LIMITS, c.limit])].sort((a, b) => a - b);
   const sel = h('select', {id:'mgr-limit', className:'select', 'data-mgr-limit':'', 'data-key':'mgr-limit', disabled:mgUi.busy.has('limit')}, list.map(n => h('option', {value:String(n)}, n ? '$' + n + ' a day' : 'No AI')));
   sel.value = String(c.limit);
-  const rows = [...mgArr(d.tasks).map(t => [t.title, t.cost]), ['Talking to it', c.by_task?.chat || 0]];
+  const rows = [...mgArr(d.tasks).filter(t => !t.role).map(t => [t.title, t.cost]), ['Talking to it', c.by_task?.chat || 0]];
   return [h('section', {className:'card', 'data-key':'mgr-limit-card'}, h('header', {className:'card-h'}, h('h2', {}, 'Limit')),
     h('div', {className:'mgr-need'}, h('div', {className:'mgr-acts'}, h('label', {className:'grow', for:'mgr-limit'}, 'Most it may use'), sel), c.limit ? mgBar(c) : null,
       h('p', {className:'muted'}, (c.limit ? mgUsd(c.used) + ' used today, with the helpers it starts. ' : '') + 'At 80 % it stops using the big model. At the limit it still looks, but without AI, stops the helpers it started alone, and tells you once.'),
