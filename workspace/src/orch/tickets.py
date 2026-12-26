@@ -5978,7 +5978,10 @@ def ask(
             f"An option is at most {OPTION_MAX} characters. "
             "Shorten it and put the details in the question or on the ticket."
         )
-    if recommended is not None and options and recommended not in options:
+    # a run card's one option is its other answer; its suggestion is a verdict (ok = run it, no = the other
+    # answer), as on every card without a choice (ORCH-5067: `orch ask --run ... --suggest ok` was refused)
+    run_verdict = isinstance(card, dict) and card.get("kind") == "run" and recommended in ("ok", "no")
+    if recommended is not None and options and recommended not in options and not run_verdict:
         raise Refused(
             "The suggested answer must be one of the options. "
             "Pick one of the options you gave, or leave it out."
