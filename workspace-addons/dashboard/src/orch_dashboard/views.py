@@ -866,7 +866,7 @@ def _conversations_ok(b):
 
 
 # Workspace contact cards (ORCH-4229; contracts/addon-view.schema.json $defs/workspaces)
-# a workspace tag (relay-api.md); `_TAG` further down is a list item tag: two rules, two names
+# a workspace tag (relay-api.md); `_FIND_TAG` further down is a list item tag: two rules, two names
 _WS_TAG = re.compile(r"^[a-z0-9-]{1,24}$")
 _LOOK_ICON = re.compile(r"^[a-z0-9-]{1,40}$")
 _LOOK_COLOR = re.compile(r"^[a-z]{1,20}$")
@@ -1014,7 +1014,7 @@ def _zones(z):
     )
 
 
-_FIND_TAG = re.compile(r"^[a-z]{1,12}$")  # what a list row is found by; a workspace's own tags: _TAG
+_FIND_TAG = re.compile(r"^[a-z]{1,12}$")  # what a list row is found by; a workspace's own tags: _WS_TAG
 _ICON = re.compile(r"^[a-z][a-z-]{0,23}$")
 
 
