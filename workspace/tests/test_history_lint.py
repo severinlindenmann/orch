@@ -28,7 +28,7 @@ ALLOW = {
         "chat line count picks which tickets ticketchats reads; it counts the shown lines (ORCH-1621)"
     ),
     ("workspace/src/orch/phone_view.py", "phone_proof"): "evidence files for the phone, no author",
-    ("workspace/src/orch/tickets.py", "trim_runs"): "writer: caps recorded runs",
+    ("workspace/src/orch/tickets_steps.py", "trim_runs"): "writer: caps recorded runs",
     ("workspace/src/orch/spacelead.py", "_own_lines"): "writer: is this report there (report ids only)",
     # add-ons that read tickets from orch's CLI JSON (already shown by cli._out -> history.shown_json)
     ("workspace-addons/automation/src/orch_automation/loop.py", "others"): "CLI JSON (shown); counts lines",
