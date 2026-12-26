@@ -78,6 +78,21 @@ def _wait_on(proj, tid, other):
     )
 
 
+def test_the_line_of_named_tickets_opens_no_other_file(proj, run, calm, monkeypatch):
+    """`orch ticket list` asks for its built tickets alone: the whole line doubled its time at 10,000."""
+    a, b, c = _ticket(run, "First"), _ticket(run, "Second"), _ticket(run, "Only a message")
+    for tid in (a, b):
+        runs_live._queue_for_slot(proj, tid, "human:t", "start please")
+    runs.pending_add(proj, c, text="hello", by="human:t", kind="message", via="cli")
+    read, real = [], runs.undelivered
+    monkeypatch.setattr(runs, "undelivered", lambda root, tid: read.append(tid) or real(root, tid))
+    runs_live._SLOT_ITEMS.clear()
+    runs_live._QUEUED.clear()
+    assert [t for t, _ in runs_live.waiting_line(proj, only={b, c})] == [b]
+    assert read == [b]  # not the ticket nobody asked about, and not the lines of a file without a start
+    assert [t for t, _ in runs_live.waiting_line(proj)] == [a, b]  # the short answer is not kept for others
+
+
 def test_the_line_never_starts_a_ticket_before_the_ticket_it_waits_on(proj, run, calm, monkeypatch):
     a, b = _ticket(run, "First"), _ticket(run, "After the first")
     runs_live._queue_for_slot(proj, b, "human:t", "start please")

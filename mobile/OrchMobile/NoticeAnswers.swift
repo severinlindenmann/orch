@@ -130,6 +130,9 @@ extension AppModel {
 enum AnswerDemo {
     @MainActor static func post(to model: AppModel) async {
         let id = MockV2.dayQuestionId
+        // `-demoHeldSeconds 60`: a slow Simulator reaches the notification after the real 8 seconds are over
+        let held = UserDefaults.standard.integer(forKey: "demoHeldSeconds")
+        if held > 0 { model.heldDelay = .seconds(held) }
         guard let plain = MockV2.dayPush.message["envelope"].map(FeedCheck.plain) as? [String: Any],
               model.trust.accept(MockRelay.pilatus, key: MockRelay.pilatusKey.publicKey, name: "Pilatus Workspace"),
               (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) == true else { return }

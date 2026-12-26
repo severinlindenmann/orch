@@ -268,14 +268,24 @@ def _places_line(root: Path, ts: list[dict], everything: list[dict]) -> str:
     """The last line of the text list: how many open tickets stand where, in the words of the Tickets page."""
     from collections import Counter
 
-    from orch import counts, parked, runs_live, standing
+    from orch import parked, runs, runs_live, standing
 
     status_of = parked.lookup(everything)
-    line = {tid for tid, _ in runs_live.waiting_line(root)}
-    live = counts.live_runs(root)
+    # only what standing.place asks: a place in line changes the answer of a built ticket alone, a helper that
+    # of a ready or active one (at 10,000 tickets the whole line opened 4,500 files: twice the time)
+    built = {t["id"] for t in ts if (t.get("stands") or {}).get("built")}
+    line = {tid for tid, _ in runs_live.waiting_line(root, only=built)} if built else set()
+    may = {t["id"] for t in ts if t["status"] in ("ready", "active")}
+    live = {
+        r["ticket"]
+        for r in runs_live.records(root)
+        if r["ticket"] in may
+        and runs.snapshot(root, rec=r).state != "dead"
+        and not tickets.is_general(root, r["ticket"])
+    }
 
     def busy(t: dict) -> bool:
-        return t["status"] in ("ready", "active") and live.get(t["id"], {}).get("state", "dead") != "dead"
+        return t["id"] in live
 
     n = Counter(
         standing.place(t, busy(t), t["id"] in line and runs_live.by_hand(root, t["id"]), status_of)
@@ -2154,6 +2164,7 @@ def run(args: argparse.Namespace) -> None:
 
         search = ticketsearch.needle(args.search)
         picked = bool(search or args.waiting or args.blocked)
+        places = ""
         if args.ext:  # an add-on's own tickets, read once (ORCH-603)
             ts, everything = reads.ticket_rows(root, args.status, args.all, args.ext), []
         elif args.json or search:  # the dashboard reads these rows in-process; a search needs the full texts
@@ -2163,6 +2174,10 @@ def run(args: argparse.Namespace) -> None:
             with ticketindex.reuse():
                 ts, everything = reads.index_list(root, args.status, args.all)
                 args._broken_tickets = ticketindex.broken(root)
+                if ts and not (
+                    args.status or picked
+                ):  # the whole list: the page's numbers, from the same look
+                    places = _places_line(root, ts, everything)
         if picked:  # the dashboard's own search and waiting split (R4.3)
             ts = ticketsearch.pick(ts, search, only_blocked=args.blocked, only_waiting=args.waiting)
         ids = {x["id"] for x in everything}
@@ -2186,9 +2201,7 @@ def run(args: argparse.Namespace) -> None:
             if args.all and not args.ext
             else "No open tickets."
         )
-        if ts and not (args.json or args.status or args.ext or picked):  # the whole list: the page's numbers
-            line = _places_line(root, ts, everything)
-            txt += f"\n\n{line}" if line else ""
+        txt += f"\n\n{places}" if places else ""
         if hidden and not args.json:
             txt += f"\n({hidden} finished - show them with: orch ticket list --all)"
         for name in getattr(args, "_broken_tickets", ()):  # ORCH-2019: never left out silently
