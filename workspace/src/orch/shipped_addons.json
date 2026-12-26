@@ -944,6 +944,9 @@
   "name": "fleet",
   "needs": false,
   "orch_api": 1,
+  "read_commands": [
+   "apply --plan"
+  ],
   "recommended": false,
   "requires": [],
   "run": "orch_fleet",
@@ -953,6 +956,7 @@
   "selfcheck": [],
   "setup_check": [],
   "skill": "skills/orch-fleet",
+  "starts_waiting": false,
   "ticket_ext_inert": false,
   "ticket_fields_section": null,
   "ticket_links": [],

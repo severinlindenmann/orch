@@ -9,6 +9,8 @@ docs = "docs.json"                         # its page on the Documentation page 
 run = "orch_fleet"
 skill = "skills/orch-fleet"
 agents_block = "skills/orch-fleet/AGENTS-block.md"
+# Only with --plan first: a plain "apply" is the command that will change the server.
+read_commands = ["apply --plan"]
 
 [about]
 group = "computer"
