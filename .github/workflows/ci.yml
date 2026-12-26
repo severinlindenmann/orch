@@ -161,7 +161,11 @@ jobs:
         if: github.event_name == 'pull_request' && steps.place.outputs.light != 'true'
         env:
           BASE: origin/${{ github.base_ref }}
-        run: echo "oscode=$(python3 scripts/touches_os_code.py --base "$BASE" --pr --why)" >> "$GITHUB_OUTPUT"
+        # two lines: inside the echo a crash of the script left the step green with an empty answer, and the group
+        # ran no Windows parts without a word (ORCH-5140)
+        run: |
+          oscode="$(python3 scripts/touches_os_code.py --base "$BASE" --pr --why)"
+          echo "oscode=$oscode" >> "$GITHUB_OUTPUT"
       - id: proven
         if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
         env:

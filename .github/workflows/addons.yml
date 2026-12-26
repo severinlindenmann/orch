@@ -287,6 +287,7 @@ jobs:
       - run: uv run pytest -q -n 2
       - name: Real Linux run (a throwaway service of this CI machine's own user)
         run: |
+          set -o pipefail  # a red pytest fails the step, whatever tee and the grep below say (ORCH-5140)
           # GitHub's machine: switch lingering on; the orch edge runner's user has it already (setup.sh, no sudo)
           [ "$RUNNER_ENVIRONMENT" = self-hosted ] || sudo loginctl enable-linger "$USER"
           export XDG_RUNTIME_DIR="/run/user/$(id -u)"
@@ -304,6 +305,7 @@ jobs:
       - name: Real Linux click-through of the Services tab (e2e SVC-1, ORCH-272)
         working-directory: e2e/walkthrough
         run: |
+          set -o pipefail  # a red run.sh fails the step, also after its PASS line (ORCH-5140)
           npm ci --no-audit --no-fund
           npx playwright install chromium   # finds the one above; downloads only if the versions ever differ
           # Ubuntu 24.04 blocks the user namespaces Chrome's sandbox needs; GitHub's machine only
