@@ -7082,21 +7082,33 @@ def wait(
         raise Refused(PREPARE_NO_STATUS)
 
     replaced: dict = {}
+    kept: dict = {}
 
     def op2(ticket):
+        from orch import parked
+
         replaced.clear()  # apply_op may run it again on a newer revision
+        kept.clear()
         history.created("waits", w)  # ORCH-5175: this wait is set on this computer (history.wait_here)
         old = waits_of(ticket)
         cur = ticket.get("waiting_on")
         if isinstance(cur, dict) and plain_wait(cur) and cur not in old:
             old = [*old, cur]
+        # ORCH-6250: a helper's wait never parks an open question (only the person does): the ticket goes on
+        # waiting on the question and keeps the wait beside it, as wait-then-ask does (ORCH-5473)
+        still = _open_questions(ticket)
+        asked = None
+        if still and _agent_actor(by) and w["kind"] in parked.KINDS and ticket["status"] != "open":
+            on_q = isinstance(cur, dict) and cur.get("kind") == "question" and cur.get("ref") in still
+            asked = cur if on_q else {"kind": "question", "ref": still[0]}
+            kept["question"] = asked["ref"]
         if also:
             # set rules: one time wait at most (a new time replaces the old one), one entry per thing
             gone = [x for x in old if x.get("kind") == "time" and w["kind"] == "time" and x != w]
             keep = [x for x in old if x not in gone and _wait_id(x) != _wait_id(w)]
             ws = [*keep, w]
             ticket["waits"] = ws
-            ticket["waiting_on"] = wait_head(ws)
+            ticket["waiting_on"] = asked or wait_head(ws)
             ticket["status"] = "waiting"
             line = note + (f", and {'; '.join(wait_words(x, root) for x in keep)}" if keep else "")
             if gone:
@@ -7105,7 +7117,9 @@ def wait(
             add_history(ticket, by, line)
             return
         ticket.pop("waits", None)
-        ticket["waiting_on"] = w
+        if asked:
+            ticket["waits"] = [w]
+        ticket["waiting_on"] = asked or w
         ticket["status"] = "waiting"
         gone = [x for x in old if _wait_id(x) != _wait_id(w)]
         if gone:
@@ -7119,12 +7133,18 @@ def wait(
     out = apply_op(root, tid, op2, by=by)[0]
     if replaced:
         out = {**out, "replaced_wait": replaced["words"]}
+    if kept:
+        out = {**out, "kept_question": kept["question"]}
     if w.get("workspace"):  # after the wait is kept: the watch goes (or waits in the outbox)
         from orch import watch
 
         line = watch.send_watch(root, tid)
         if line:
-            out = {**load(root, tid), "watch_note": line}
+            out = {
+                **load(root, tid),
+                "watch_note": line,
+                **({"kept_question": kept["question"]} if kept else {}),
+            }
     return out
 
 
