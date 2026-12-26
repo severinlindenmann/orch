@@ -27,7 +27,11 @@ merges, so sync holds a changed block until a person allows it.
   line of its repository and base branch (0 while it is checked).
 - `orch pull-requests needs [--json]` (manifest `needs = true`): rows of `contracts/needs.schema.json` for
   `orch needs`, one per check that blocks the queue now: id `pull-requests:blocked:<repo>:<base>` (characters
-  outside the id pattern become `.`), kind `pull-requests:blocked`, ticket null, tone `bad`, `cli` how to add the fix. One more row, id
+  outside the id pattern become `.`), kind `pull-requests:blocked`, ticket null, tone `bad`, `cli` how to add the fix.
+  And one row for all stuck pull request waits that wake nobody (draft, not queued, taken out by hand, or still stuck
+  after a wake): id `pull-requests:stuck:waits`, kind `pull-requests:stuck`, ticket null, tone `warn`, one action
+  "Not now" (`later`). The watcher writes them to `shown.json`; a file older than 10 minutes gives no row.
+  One more row, id
   `pull-requests:signin:queue`, kind `pull-requests:signin`, when pull requests wait, no runner is alive and gh has
   no sign-in for the set `login`: it names the login (`queue check` says the same). And one per branch
   whose queue stands still (ORCH-4920): id `pull-requests:standstill:<repo>:<base>`, since when, how many wait, one
