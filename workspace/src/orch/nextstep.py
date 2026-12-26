@@ -677,7 +677,8 @@ HINTS = {
     "addon check": _addon_check,
     # an add-on made in this workspace (ORCH-4321): write it, try each command, then ask the person
     "addon new": lambda data, args: (
-        f"write its commands in main.py, then: orch addon check ./.orch/own-addons/{args.name}"
+        "write its commands in main.py and its words in orch-addon.toml, then: "
+        f"orch addon check ./.orch/own-addons/{args.name}"
     ),
     "addon try": "try every command, then ask the person to turn it on: orch ask",
     "manager start": "talk to it in Focus, or join it: orch manager status",
