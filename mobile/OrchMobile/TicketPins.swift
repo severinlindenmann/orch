@@ -55,7 +55,7 @@ enum TicketTabRules {
 
 extension AppModel {
     var recentTickets: [Ticket] {
-        TicketTabRules.recentTickets(chatRooms.flatMap(\.tickets).map(\.ticket), pins: ticketPins, erased: chatData.erased)
+        TicketTabRules.recentTickets(chatRooms.flatMap(\.tickets).map(\.ticket), pins: shownPins, erased: chatData.erased)
     }
 
     func isPinned(_ workspaceId: String, _ ticketId: String) -> Bool {

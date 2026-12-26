@@ -9,7 +9,7 @@ struct WorkspaceView: View {
     @State private var toast: ArchiveToast?
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var summary: WorkspaceSummary? { model.workspaceSummaries.first { $0.id == workspaceId } }
+    private var summary: WorkspaceSummary? { model.allWorkspaceSummaries.first { $0.id == workspaceId } }
     private var name: String { summary.map { WorkspaceAlias.name(for: $0.workspace) } ?? "Workspace" }
 
     static let activeOrder: [TopicStatus] = [.waitingOnYou, .review, .working, .paused, .backlog]

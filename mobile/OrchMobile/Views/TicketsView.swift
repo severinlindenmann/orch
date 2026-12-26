@@ -47,7 +47,7 @@ struct TicketsView: View {
     }
 
     @ViewBuilder private var lists: some View {
-        let pins = model.ticketPins
+        let pins = model.shownPins
         let recent = model.recentTickets
         if pins.isEmpty && recent.isEmpty {
             if model.showsLoadingPlaceholder && model.message == nil {
@@ -75,7 +75,7 @@ struct TicketsView: View {
     }
 
     @ViewBuilder private var results: some View {
-        let result = ChatBuilder.search(searched, model.chatData, rows: model.chatRooms)
+        let result = ChatBuilder.search(searched, model.searchData, rows: model.chatRooms)
         let here = result.chats.filter { $0.ticket.ticket != nil }
         let elsewhere = model.foundElsewhere(searched, shown: result)
         if here.isEmpty && elsewhere.isEmpty { Text(model.nothingFound(searched)).themeFont(14).foregroundStyle(Theme.muted).padding(.top, 20) }

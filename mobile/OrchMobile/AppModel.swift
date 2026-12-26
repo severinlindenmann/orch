@@ -107,6 +107,23 @@ final class AppModel {
     /// Transport health, separate from `message`: only a network failure marks the link down; a failed action does not.
     private(set) var transportDown = false
 
+    /// The workspaces hidden on this phone (ORCH-6215, HiddenHere.swift).
+    var hiddenHere = HiddenWorkspaces.load() { didSet { guard hiddenHere != oldValue else { return }; contentRevision &+= 1; hiddenHere.save() } }
+    @ObservationIgnored let hiddenFlight = SingleFlight()
+    /// Read all (ORCH-6215, ReadAll.swift): the one that can still be taken back, and per chat key what the person's
+    /// other devices still have to hear (the value: how many news it took in), kept over a restart.
+    @ObservationIgnored var readAllUndo: ReadAllUndo?
+    @ObservationIgnored var readAllTimer: Task<Void, Never>?
+    @ObservationIgnored var readAllDelay: Duration = ArchiveToast.duration
+    @ObservationIgnored let readAllFlight = SingleFlight()
+    var readAllWaiting: [String: Int] = UserDefaults.standard.dictionary(forKey: AppModel.readAllKey) as? [String: Int] ?? [:] {
+        didSet {
+            guard readAllWaiting != oldValue else { return }
+            contentRevision &+= 1
+            if readAllWaiting.isEmpty { UserDefaults.standard.removeObject(forKey: Self.readAllKey) } else { UserDefaults.standard.set(readAllWaiting, forKey: Self.readAllKey) }
+        }
+    }
+
     // Navigation
     var tab: Tab = .chats { didSet { PerfLog.shared.show(tab: tab, route: path.last) } }
     /// Chats navigation stack (workspace chat, ticket chat, new chat, info).
@@ -622,7 +639,13 @@ final class AppModel {
                  outbox: outbox.items.filter { $0.kind == .send && $0.text != nil }.map { QueuedText(id: $0.clientId, workspace: $0.workspace, ticket: $0.ticket, text: $0.text ?? "", at: $0.createdAt, phone: $0.phone) },
                  erased: archive.erased, old: (v2.old ?? [:]).filter { !spaceChats.contains($0.key) })
     }
-    var chatRooms: [RoomRow] { cached(\.rooms, marks: true) { ChatBuilder.rooms(chatData, read: readState) } }
+    var chatRooms: [RoomRow] {
+        cached(\.rooms, marks: true) {
+            var d = chatData
+            d.workspaces = shownWorkspaces   // hidden on this phone: not in Tickets, the search or the count
+            return ChatBuilder.rooms(d, read: readState)
+        }
+    }
     var totalUnread: Int { chatRooms.reduce(0) { $0 + $1.unread } }
     func workspace(_ id: String) -> Workspace? { workspaces.first { $0.id == id } }
     /// "<workspace>|<ticket>" -> the first ticket with that key: one lookup instead of a scan per row (ORCH-3276).
@@ -678,6 +701,7 @@ final class AppModel {
     /// no Face ID for any answer (owner pick ORCH-3696: one rule for every approve action).
     func sendChosenAnswersNow() {
         sendChosenInboxNow()
+        sendReadAllNow()
         sendChosenRequestsNow()
         let moving = moves.filter { $0.value.phase == .chosen }.map(\.key)
         for id in moving { moveTimers[id]?.cancel(); moveTimers[id] = nil }
@@ -980,6 +1004,8 @@ final class AppModel {
             if lastUpdated == nil || Date().timeIntervalSince(lastUpdated ?? .distantPast) > 30 { lastUpdated = Date() }
             resolveJoinedTakes()
             await flushOutbox()
+            await settleHidden()
+            await sendReadAll()
             await sendSharedDrops()
             scheduleSnapshot()
         }
@@ -1463,13 +1489,18 @@ final class AppModel {
             ConversationInputs(workspaces: workspaces, messages: messages, tickets: tickets, questions: chatData.questions, answers: answers,
                                outbox: outbox.items, speak: settings.speak, erased: archive.erased,
                                commands: v2Commands.value(v2.commands), requests: v2Requests.value(v2.requests),
-                               notes: v2Notes.value(v2.notes), news: TicketNewsRules.unseen(settings.ticketNews), spaceChats: spaceChats)
+                               notes: v2Notes.value(v2.notes), news: newsLeft(TicketNewsRules.unseen(settings.ticketNews)), spaceChats: spaceChats)
         }
     }
     /// The workspace list: presence, General and topics with status, unread, "Starting topic…".
     /// The inputs sorted into conversations once per change (ORCH-3276): the list and every open chat read from it.
     private var preparedInputs: ConversationBuilder.Prepared { cached(\.prepared) { ConversationBuilder.prepare(conversationInputs) } }
     var workspaceSummaries: [WorkspaceSummary] {
+        let all = allWorkspaceSummaries
+        return hiddenHere.hidden.isEmpty ? all : all.filter { !isHiddenHere($0.id) }
+    }
+    /// With the ones hidden on this phone: for a page that is open anyway.
+    var allWorkspaceSummaries: [WorkspaceSummary] {
         cached(\.summaries, marks: true) { derivedCache.rebuilds += 1; return incrementalSummaries() }
     }
     /// Per workspace: the inputs its summary was built from and the summary. Kept across changes (ORCH-3434): with 30
@@ -1516,7 +1547,7 @@ final class AppModel {
     // Archive, delete, auto-archive (phone-local)
 
     private func lastAt(_ id: ConversationID) -> String? {
-        let summary = workspaceSummaries.first { $0.id == id.workspace }
+        let summary = allWorkspaceSummaries.first { $0.id == id.workspace }
         if case .general = id { return summary?.general.lastAt }
         return summary?.topics.first { $0.id == id }?.lastAt
     }
@@ -1624,6 +1655,7 @@ final class AppModel {
             if self.settings.ticketNews != list { self.settings.ticketNews = list }
         }
     }
+    func setTicketNews(_ list: [TicketNews]) { if settings.ticketNews != list { settings.ticketNews = list } }
     /// After an own line: the relay turned the news of its ticket on.
     private func refreshNews() async {
         guard let s = try? await client.settings(), credentials != nil || useMock, settings.ticketNews != s.ticketNews else { return }
@@ -1690,7 +1722,7 @@ final class AppModel {
         guard let i = workspaces.firstIndex(where: { $0.id == workspaceId }), workspaces[i].hidden != hidden else { return }
         workspaces[i].hidden = hidden
     }
-    private func setLocalMute(_ workspaceId: String, _ until: String?) {
+    func setLocalMute(_ workspaceId: String, _ until: String?) {
         guard let i = workspaces.firstIndex(where: { $0.id == workspaceId }), workspaces[i].mutedUntil != until else { return }
         workspaces[i].mutedUntil = until
     }
@@ -1772,6 +1804,7 @@ final class AppModel {
             messages.removeAll { $0.workspaceId == workspaceId }; updates.removeAll { $0.workspace == workspaceId }
             questions.removeAll { $0.message.from == workspaceId }; questionLog = questionLog.filter { $0.value.message.from != workspaceId }
             ticketPins.removeAll { $0.workspace == workspaceId }
+            hiddenHere.forget(workspaceId)
             for i in outbox.items where i.workspace == workspaceId { outbox.discard(i.clientId) }
             path = []; message = nil
         } catch { handle(error) }
@@ -2006,7 +2039,7 @@ final class AppModel {
         UserDefaults.standard.removeObject(forKey: "v2ReadSent"); UserDefaults.standard.removeObject(forKey: "v2ClientIds")
         keptCommands = []; KeptCommands.wipe(besideOutbox: outboxDirectory); HeldAnswer.all = [:]
         UserDefaults.standard.removeObject(forKey: "chatOutbox")
-        ticketPins = []
+        ticketPins = []; hiddenHere = HiddenWorkspaces(); readAllTimer?.cancel(); readAllTimer = nil; readAllUndo = nil; readAllWaiting = [:]
         reads.clear(); blobCache.empty(); BlobDiskCache.delete(blobDirectory); verifiedCardFiles = [:]
         archive = ArchiveStore(); UserDefaults.standard.removeObject(forKey: ArchiveStore.defaultsKey)
         UserDefaults.standard.removeObject(forKey: HiddenQuestions.defaultsKey); NotificationCenter.default.post(name: .orchPhoneReset, object: nil)

@@ -8,7 +8,7 @@ extension AppModel {
     func findOnComputers(_ query: String, again: Bool = false, now: Date = Date(), wait limit: Duration = TicketFind.wait) async {
         guard let words = TicketFindRules.words(query) else { ticketFind = nil; return }
         if !again, let f = ticketFind, f.words == words, f.asking.isEmpty, now.timeIntervalSince(f.startedAt) < TicketFind.again { return }
-        var f = TicketFindRules.start(words, workspaces: workspaces.map(current), now: now)
+        var f = TicketFindRules.start(words, workspaces: shownWorkspaces.map(current), now: now)
         if let had = ticketFind, had.words == words { f.hits = had.hits }   // asked again: the hits stay on the screen
         ticketFind = f
         // Time is up: who has not answered is named. Left before that (a ticket opened, typed on): nobody was silent, and
@@ -59,7 +59,7 @@ extension AppModel {
     /// The hits for what is typed now, without the ones the phone's own results show.
     func foundElsewhere(_ query: String, shown: ChatSearchResult) -> [FoundTicket] {
         guard let f = ticketFind, f.words == TicketFindRules.words(query) else { return [] }
-        let known = Set(workspaces.map(\.id))
+        let known = Set(shownWorkspaces.map(\.id))
         let mine = Set(shown.chats.map { $0.ticket.workspace + "|" + ($0.ticket.ticket ?? "") })
         return TicketFindRules.new(f.hits.filter { known.contains($0.workspace) }, shown: mine, erased: chatData.erased)
     }
