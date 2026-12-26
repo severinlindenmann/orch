@@ -33,7 +33,7 @@ import time
 from pathlib import Path
 
 from orch import net, tickets
-from orch.errors import Refused
+from orch.errors import LockBusy, Refused
 
 SCHEMA_V2 = "orch.msg/2"
 TAKES = (
@@ -565,7 +565,8 @@ def _phone(root: Path, m: dict, action: str = "allow"):
 def decide(root: Path, m: dict) -> str:
     """A phone's v2 decision on a waiting command: it answers the command's allow question as that phone's
     person (the same question a dashboard click answers; relay.apply_allow_answers then applies it with its
-    own checks). Returns a plain note; bad input never raises."""
+    own checks). Returns a plain note; bad input never raises. Only a busy ticket raises (LockBusy): the
+    caller leaves the message for its next pull."""
     from orch import onesend, people, relay
 
     dec = m.get("decision") if isinstance(m.get("decision"), dict) else {}
@@ -635,6 +636,8 @@ def decide(root: Path, m: dict) -> str:
     try:
         with people.acting(who):
             tickets.answer(root, t["id"], q["id"], label, by, "phone")
+    except LockBusy:
+        raise  # the ticket is busy, not refused: the decision is not used up, the next pull applies it
     except Refused as e:
         _forget_scope(root, rec)  # the answer was not taken: its scope must not serve a later Always
         return f"a decision that could not be used: {relay.clean_untrusted(str(e), 200)}"
