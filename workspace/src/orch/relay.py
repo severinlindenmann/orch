@@ -2014,10 +2014,12 @@ def send_text(
         view = False  # the phone page of a ticket is built (and uploaded) only for a real send
     elif view is None:
         view = to_phone and update in phone_view.SEND_KINDS
+    # ORCH-5925: a PDF, video or sound file goes along only to the own phones (as the link keys below)
+    own = to_phone and (own_phone(root, to) or onesend.serves(root))
     if isinstance(view, dict):  # a ready (light) snapshot
         tv = view
     else:
-        tv = view and update and ticket and phone_view.view_for(root, ticket)
+        tv = view and update and ticket and phone_view.view_for(root, ticket, own=own)
     note = ""  # why a wanted ticket page is not in this message (the sender is told; never on the wire)
     if view and not isinstance(view, dict) and update and ticket and not tv:
         note = "orch could not read the ticket or check the stored keys"
@@ -2026,6 +2028,8 @@ def send_text(
     # §12 (D3): with the relay fanning out, the one item to `person` goes to the person's own devices only;
     # subscriber events never carry a body (message-standard.md §12.7), so the keys ride in it, no copies
     fanout = to_phone and onesend.serves(root)
+    if own and tv and not isinstance(view, dict) and not (own_phone(root, to) or fanout):
+        tv = phone_view.view_for(root, ticket)  # the relay stopped fanning out while the files went up
     if tv and (own_phone(root, to) or fanout):
         # A1: whole links (also in text, app tokens) only to the own phones; with fan-out a send to all
         # `phones` keeps the ORCH-2540 file keys in link addresses (subscriber events carry no body)
@@ -2170,11 +2174,16 @@ def _retry_with_fresh_blobs(root, to, body, tv, ticket, reply_to, mid) -> dict |
     if not ids:
         return None
     phone_view.forget_blobs(root, blob_ids=ids)
-    fresh = phone_view.view_for(root, ticket)
+    to_phone = to == "phones" or str(to).startswith("ph_")
+    own = own_phone(root, to) or (to_phone and onesend.serves(root))
+    fresh = phone_view.view_for(root, ticket, own=own)
     if not fresh:
         return None
-    to_phone = to == "phones" or str(to).startswith("ph_")
-    if own_phone(root, to) or (to_phone and onesend.serves(root)):
+    if own and not (own_phone(root, to) or onesend.serves(root)):
+        own, fresh = False, phone_view.view_for(root, ticket)  # as send_text: no longer fanning out
+        if not fresh:
+            return None
+    if own:
         # as send_text (ORCH-3994): a fan-out send keeps the file keys too; whole links only to the own phones
         fresh = phone_view.with_link_keys(root, fresh, whole=own_phone(root, to))
     try:
@@ -4758,7 +4767,7 @@ def _phone_text_checked(root: Path, msg: dict, final: bool = False) -> tuple[str
     if body.get("load") is True:  # ORCH-3541: Load on open, never a message in Chat; answered by sync_loads
         from orch import phone_view
 
-        return phone_view.queue_load(root, str(msg.get("ticket") or ""), frm, mid), ""
+        return phone_view.queue_load(root, str(msg.get("ticket") or ""), frm, mid, body.get("load_file")), ""
     if "inbox" in body:  # ORCH-4005: the person's action in the phone's Inbox tab, never a message in Chat
         from orch import phone_inbox
 

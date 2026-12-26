@@ -61,7 +61,7 @@ struct RequestCardView: View {
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
             // ORCH-5778: an address, a shared page or a file named in a question opens from the card, as in a message
             .environment(\.openURL, OpenURLAction { url in
-                guard let id = MessageLinks.viewerId(url) else { return .systemAction }
+                guard let id = MessageLinks.viewerId(url) else { return InAppLink.follow(url) }
                 onOpenArtifact(id)
                 return .handled
             })

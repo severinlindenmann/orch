@@ -7,7 +7,7 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;',
 /* ---------- icons ---------- */
 const P = {
   back: '<path d="M15 4l-8 8 8 8"/>',
-  next: '<path d="M9 5l7 7-7 7"/>',
+  download: '<path d="M12 4v14M6 12l6 6 6-6"/>', next: '<path d="M9 5l7 7-7 7"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
   compose: '<path d="M12 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-6"/><path d="M18.5 3.5l2 2L12 14l-3 1 1-3z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
@@ -59,6 +59,11 @@ const STATUS = { ask: 'Waiting for your answer', work: 'Helper is working', done
 /* shared things: every one is a private link (publish); never a raw token in text */
 const IT = {
   shot1: { t: 'img', name: 'Screenshot 1, Säntis trail', ph: 1, chat: 'fern-20', life: 'open until 6 Dec', from: 'fern', when: 'Today' },
+  onpc1: { t: 'img', away: true, name: 'menu-open.jpg', ph: 3, chat: 'fern-20', life: '', from: 'fern', when: 'Today' },
+  onpc2: { t: 'img', away: true, name: 'start-page-390.png', ph: 4, chat: 'fern-20', life: '', from: 'fern', when: 'Today' },
+  walk: { t: 'pdf', badge: 'MP4', act: 'Play', name: 'Trail-walk.mp4', meta: '0:48 · 6 MB', chat: 'fern-20', life: '', from: 'fern', when: 'Today' },
+  sheet: { t: 'pdf', badge: 'XLSX', act: 'Share', name: 'Test-devices.xlsx', meta: '18 KB · opens in another app', chat: 'fern-20', life: '', from: 'fern', when: 'Today' },
+  onpc3: { t: 'pdf', away: true, badge: 'PDF', name: 'Offer-spring-fair.pdf', meta: '240 KB · on the computer', chat: 'fern-20', life: '', from: 'fern', when: 'Today' },
   notes: { t: 'pdf', name: 'Release-notes-1.4.pdf', meta: '2 pages · 84 KB', chat: 'fern-20', life: 'stays open', from: 'fern', when: 'Today' },
   test: { t: 'link', name: 'Mini GPS 1.4: test page', desc: 'Try the new version before it goes to the App Store.', ph: 2, chat: 'fern-20', life: 'open until 6 Dec', from: 'fern', when: 'Today' },
   shot2: { t: 'img', name: 'Screenshot 2, offline maps', ph: 3, chat: 'fern-20', life: 'open until 6 Dec', from: 'fern', when: 'Today', extra: true },
@@ -313,6 +318,7 @@ function scrSearch(q) {
 function life(it) {
   if (it.pending) return `<span class="w-life">${ic('clock', 'w-pi')}Link is made when it sends</span>`;
   if (it.ended) return `<span class="w-life w-ended">${ic('link', 'w-pi')}This link ended</span>`;
+  if (!it.life) return '';
   return `<span class="w-life">${ic('lock', 'w-pi')}Private link · ${it.life}</span>`;
 }
 function attHTML(it, id) {
@@ -460,10 +466,11 @@ function scrMedia(id, tab) {
   if (!items.length) body = `<div class="w-hint">${ic(tab === 'media' ? 'image' : tab === 'files' ? 'file' : 'link')}<h2>No ${tab} yet</h2><p>${tab === 'media' ? 'Pictures' : tab === 'files' ? 'Files' : 'Links'} shared in this chat show up here.</p></div>`;
   else Object.entries(groups).forEach(([when, list]) => {
     body += `<h3 class="w-glabel">${when}</h3>`;
-    if (tab === 'media') body += `<div class="w-mgrid">${list.map(([k, it]) => `<a href="#/open/${k}" aria-label="${esc(it.name)}"><span class="w-ph w-ph${it.ph}"></span></a>`).join('')}</div>`;
-    else if (tab === 'files') body += `<div class="w-card w-flat">${list.map(([k, it]) => `<a class="w-frow ${it.ended ? 'gone' : ''}" href="#/open/${k}"><span class="w-docic">${it.badge || 'PDF'}</span><span class="w-doct"><b>${esc(it.name)}</b><small>${it.meta} · from ${it.from === 'me' ? 'you' : esc(who(it.from).name)}</small>${life(it)}</span>${ic('next', 'w-chev')}</a>`).join('')}</div>`;
+    if (tab === 'media') body += `<div class="w-mgrid">${list.map(([k, it]) => it.away ? `<a class="w-fetch" href="#/open/${k}" aria-label="Fetch and open ${esc(it.name)}">${ic('download')}<span>${esc(it.name)}</span></a>` : `<a href="#/open/${k}" aria-label="${esc(it.name)}"><span class="w-ph w-ph${it.ph}"></span></a>`).join('')}</div>`;
+    else if (tab === 'files') body += `<div class="w-card w-flat">${list.map(([k, it]) => `<a class="w-frow ${it.ended ? 'gone' : ''}" href="#/open/${k}"><span class="w-docic">${it.badge || 'PDF'}</span><span class="w-doct"><b>${esc(it.name)}</b><small>${it.meta} · from ${it.from === 'me' ? 'you' : esc(who(it.from).name)}</small>${life(it)}</span>${it.away ? ic('download') : `<em class="w-act">${it.act || 'Open'}</em>`}</a>`).join('')}</div>`;
     else body += `<div class="w-card w-flat">${list.map(([k, it]) => `<a class="w-frow" href="#/open/${k}"><span class="w-ph w-sq w-ph${it.ph}"></span><span class="w-doct"><b>${esc(it.name)}</b><small>${esc(it.desc)}</small>${life(it)}</span>${ic('next', 'w-chev')}</a>`).join('')}</div>`;
   });
+  if (items.some(([, it]) => it.away)) body += `<p class="w-foot">Tap a name: the phone fetches that one ${tab === 'media' ? 'picture' : 'file'} from your computer and opens it.</p>`;
   return `<div class="w-scr w-info"><header class="w-cb w-plainbar">${backLink('#/info/' + id)}<div class="w-seg">${seg}</div><span class="w-vsp"></span></header>
   <div class="w-body">${body}<p class="w-foot">${esc(c.title)} · ${itemsOf(id).length} shared</p></div></div>`;
 }

@@ -135,6 +135,7 @@ actor MockRelay: RelayAPI {
         #endif
         #if DEBUG
         // ORCH-742: a saved ticket Prepare filled (Prepared, What I found) and one it is still preparing. Opt-in.
+        if UserDefaults.standard.bool(forKey: "mockAwayFiles"), let i = updateLog.firstIndex(where: { $0.ticket == "t_q3sum1" }) { updateLog[i] = Self.withAway(updateLog[i]) }
         if UserDefaults.standard.bool(forKey: "mockPrepare") {
             for (ticket, key, view) in [("t_prepspring", "PIL-31", Self.preparedView), ("t_prepsurvey", "PIL-32", Self.preparingView)] {
                 updateLog.append(TicketUpdate(id: "m_prepupdate_" + ticket, workspace: Self.pilatus, workspaceName: "Pilatus Workspace",
@@ -836,6 +837,60 @@ actor MockRelay: RelayAPI {
             replyTo: "m_maketicket00001"), workspaceName: "Pilatus Workspace"))
     }
 
+    /// `-mockAwayFiles YES` (ORCH-5924/5925): PIL-12 with files that are only on the computer, one of every kind.
+    static func awayRows() -> [TicketSnapshot.AwayFile] {
+        let at = "2026-11-05T11:15:00Z"
+        return [("start-page-390.png", 64_000, "local"), ("menu-open.jpg", 58_000, "local"), ("basket-3-items.png", 71_000, "local"),
+                ("offer-spring-fair.pdf", 24_000, "local"), ("price-table-walk.wav", 16_044, "local"), ("notes.txt", 60, "local"),
+                ("prices-2027.xlsx", 18_000, "local"), ("full-recording.mp4", 61_000_000, "size"), ("logins.txt", 90, "secret")]
+            .map { TicketSnapshot.AwayFile(name: $0.0, size: $0.1, at: at, why: $0.2) }
+    }
+    private static func withAway(_ u: TicketUpdate) -> TicketUpdate {
+        var u = u
+        u.ticketView?.away = awayRows()
+        let here = u.ticketView?.attachments.count ?? 0
+        u.ticketView?.filesTotal = awayRows().count + here
+        return u
+    }
+    /// Test hook: PIL-12 gets the files that are only on the computer.
+    func seedAwayFiles() { if let i = updateLog.firstIndex(where: { $0.ticket == "t_q3sum1" }) { updateLog[i] = Self.withAway(updateLog[i]) } }
+    /// The computer's answer to a tap: the ticket's page with that file first, or a row that says why it stays.
+    private func bring(_ f: SendRequest.LoadFile, to ws: String, ticket: String?) {
+        guard let i = updateLog.lastIndex(where: { $0.workspace == ws && $0.ticket == ticket }), var view = updateLog[i].ticketView,
+              let row = view.away.first(where: { $0.name == f.name && $0.at == f.at }), row.why == "local" else { return }
+        let id = "b_away" + f.name.filter { $0.isLetter || $0.isNumber }
+        guard let data = Self.awayBytes(f.name) else { return }
+        uploads[id] = data
+        view.away.removeAll { $0 == row }
+        view.attachments.insert(.init(kind: FileFace.kind(name: f.name) == .picture ? "image" : "file", title: f.name, blobId: id, name: f.name,
+                                      size: data.count, at: f.at, artifactId: "a_" + String(format: "%012d", view.attachments.count + 700), rev: "r1"), at: 0)
+        updateLog[i].ticketView = view
+    }
+    private static func awayBytes(_ name: String) -> Data? {
+        switch FileFace.kind(name: name) {
+        case .picture:
+            return UIGraphicsImageRenderer(size: CGSize(width: 390, height: 520)).pngData { c in
+                UIColor(red: 0.12, green: 0.3, blue: 0.27, alpha: 1).setFill(); c.fill(CGRect(x: 0, y: 0, width: 390, height: 520))
+                (name as NSString).draw(at: CGPoint(x: 40, y: 240), withAttributes: [.foregroundColor: UIColor.white, .font: UIFont.boldSystemFont(ofSize: 24)])
+            }
+        case .pdf:
+            return UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 420, height: 594)).pdfData { c in
+                for page in 1...3 {
+                    c.beginPage()
+                    ("Offer for the spring fair, page \(page)" as NSString).draw(at: CGPoint(x: 40, y: 60), withAttributes: [.font: UIFont.boldSystemFont(ofSize: 18)])
+                }
+            }
+        case .audio:   // two seconds of silence, 8 kHz, 8 bit, one channel
+            func le(_ v: UInt32, _ n: Int) -> Data { Data((0..<n).map { UInt8((v >> (8 * UInt32($0))) & 255) }) }
+            let n: UInt32 = 16_000
+            var d = Data("RIFF".utf8) + le(36 + n, 4) + Data("WAVEfmt ".utf8) + le(16, 4) + le(1, 2) + le(1, 2)
+            d += le(8000, 4) + le(8000, 4) + le(1, 2) + le(8, 2) + Data("data".utf8) + le(n, 4)
+            return d + Data(repeating: 128, count: Int(n))
+        case .text: return Data("The hall opens at eight.\nThe stand is number twelve.\n".utf8)
+        default: return Data(repeating: 80, count: 18_000)
+        }
+    }
+
     func send(_ r: SendRequest) async throws -> SendReceipt {
         try await check()
         if let id = clientIds[r.clientId] { return SendReceipt(id: id, clientId: r.clientId, duplicate: true) }
@@ -852,6 +907,7 @@ actor MockRelay: RelayAPI {
         if let mv = r.move { return mockMove(mv, r, to: to) }
         if let a = r.inbox { return mockInbox(a, r, to: to) }
         if r.load == true {   // Load on open (ORCH-3541): the demo tickets already carry their full pages
+            if let f = r.loadFile { bring(f, to: r.to, ticket: r.ticket) }
             counter += 1
             let id = String(format: "m_ph0nesend%06d", counter)
             clientIds[r.clientId] = id

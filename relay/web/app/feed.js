@@ -39,7 +39,7 @@
       // the newest full page and the newest light one, in any order of arrival (ORCH-5602)
       const k = wsOfItem(m) + '/' + tidOf(m), t = F.tview.get(k) || {}, slot = s.ticket_view.light === true ? 'light' : 'full', rev = s.rev || 0;
       if (t[slot] && rev < t[slot].rev) return;
-      t[slot] = { rev, view: s.ticket_view };
+      t[slot] = { rev, view: slot === 'full' && t.full ? R.keepFiles(t.full.view, s.ticket_view) : s.ticket_view };
       t.view = t.full ? (t.light && t.light.rev > t.full.rev ? R.ticketView(t.full.view, t.light.view) : t.full.view) : t.light.view;
       F.tview.set(k, t);
       return;

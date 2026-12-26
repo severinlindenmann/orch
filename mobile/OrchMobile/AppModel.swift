@@ -120,6 +120,8 @@ final class AppModel {
     private(set) var v2 = V2Fold() { didSet { contentRevision &+= 1 } }
     /// Load on open (ORCH-3541, AppModel+Load.swift): per "<workspace>|<ticket>", a load on its way or one that failed.
     var ticketLoads: [String: TicketLoad] = [:]
+    /// Files of a ticket that are on their way after a tap (ORCH-5924, AppModel+File.swift), by `FileFetch.key`.
+    var fileFetches: Set<String> = []
     /// When each ticket's full page was last asked for (not shown; one ask per ticket per `TicketLoad.again`).
     @ObservationIgnored var ticketLoadAsked: [String: Date] = [:]
     /// An ask whose wait was cut off (the screen closed before the page came): the full page's revision it started
@@ -1979,7 +1981,7 @@ final class AppModel {
     private func forgetWaiting() {
         for t in inboxTimers.values { t.cancel() }
         inboxTimers = [:]; inboxPending = []; inboxLoadAsked = [:]
-        ticketLoads = [:]; ticketLoadAsked = [:]; ticketLoadCut = [:]; teamAsked = [:]; teamAddClientIds = [:]; tapProblem = nil
+        ticketLoads = [:]; fileFetches = []; ticketLoadAsked = [:]; ticketLoadCut = [:]; teamAsked = [:]; teamAddClientIds = [:]; tapProblem = nil
         UserDefaults.standard.removeObject(forKey: Self.shareLastOpenKey)
         UserDefaults.standard.removeObject(forKey: NewTopicRules.lastWorkspaceKey)
     }
