@@ -16,7 +16,6 @@ from scenarios_w2w import (
     _hand_over,
     _hist,
     _state,
-    _work_on_it,
     net,
 )
 
@@ -93,7 +92,10 @@ def phone_share(e):
         _share(e, dev, n.ids[M], "IN2 no ticket named", "loose.txt", b"loose\n")
         n.tick(M)
         check(any("no ticket named" in str(i.get("summary")) for i in _waiting(e, M)), "a loose share does not wait")
-        check(len(n.log(M, "prompt")) == runs, "a loose share started a helper")
+        # the dispatcher is on here, so another flow's To do ticket may start: only the share itself counts
+        new = n.log(M, "prompt")[runs:]
+        check(not any("no ticket named" in ln or "loose.txt" in ln for ln in new),
+              f"a loose share reached a helper: {[ln[:400] for ln in new]}")
 
         done = e.orchj(M, "ticket", "new", "IN2: closed meanwhile")["id"]
         e.person(M, "ticket", "status", done, "dropped")
@@ -157,7 +159,11 @@ def switched_off_and_on(e):
     t = e.orchj(M, "ticket", "new", "IN5: the garden plan")["id"]
     first = e.orchj(M, "relay", "send", i[F], "IN5 the first question", "--ticket", t, by="agent:e2e")["id"]
     n.tick(F)
-    ft = _work_on_it(n, F)["id"]
+    mine = [(x, q) for x in n.tickets(F) for q in x.get("questions") or [] if q.get("kind") == "relay:request"
+            and q.get("answer") is None and "IN5 the first question" in x["title"]]
+    check(len(mine) == 1, f"one card for the first question expected, not {len(mine)}")
+    ft = mine[0][0]["id"]
+    e.person(F, "answer", ft, mine[0][1]["id"], "Work on it")
     n.tick(F)
     n.tick(M)
     check(any(first in ln for ln in n.log(F, "answer")), "Fernscout did not answer the first question")
