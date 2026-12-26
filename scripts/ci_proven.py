@@ -73,7 +73,7 @@ def decide(
         ):
             continue
         jobs = r.get("jobs") or []
-        if [j.get("conclusion") for j in jobs if j.get("name") == "gate"] != ["success"]:
+        if [j.get("conclusion") for j in jobs if j.get("name") == ROLLUP] != ["success"]:
             continue  # its gate job did not run green: a skipped run proves nothing
         missing = [s for s, w in wanted.items() if not suite_green(jobs, w, GROUP_SKIPS)]
         if not missing:
@@ -97,6 +97,7 @@ def runs_of(repo: str, sha: str) -> list[dict]:
         return []
 
 
+ROLLUP = "gate"  # ci.yml's last job, which sums up the others
 # The jobs of each suite ci.yml may skip on a release pull request, by the names GitHub gives them ("caller / job").
 # "{part}" stands for "k/n": every k from 1 to n must be there. The keys are outputs of ci.yml's `changes` job.
 # brand/tests/test_ci_light.py keeps this list in step with the workflow files.

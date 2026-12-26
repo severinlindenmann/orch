@@ -142,7 +142,7 @@ Increasing `max_group` does not help a PR that must run alone.
 
 A push to develop is proven only when the group's run has every suite the push then skips green and whole (contracts,
 the Linux workspace parts, add-ons, brand, the clock hour of a group, and browser wall, publish, relay and
-transcription when the push changed them); a green gate over a skipped or missing job is not enough (ORCH-6232).
+transcription when the push changed them); a green final ci check over a skipped or missing job is not enough (ORCH-6232).
 
 ## A release pull request with tested files (ORCH-6232)
 

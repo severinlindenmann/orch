@@ -600,11 +600,11 @@ def _with(jobs) -> set[str]:
     return _release(dict(TESTED, jobs=jobs))
 
 
-GREEN["jobs"] = [*JOBS, {"name": "gate", "conclusion": "success"}]
+GREEN["jobs"] = [*JOBS, {"name": proven.ROLLUP, "conclusion": "success"}]
 
 
 def test_a_develop_push_needs_every_suite_it_skips_green_and_whole():
-    """ORCH-6232: a green gate over a skipped job or a missing part proves nothing for the push."""
+    """ORCH-6232: a green final check over a skipped job or a missing part proves nothing for the push."""
 
     def ok(jobs, touched=()):
         return proven.decide(["p1", "p2"], "T", "T", [dict(GREEN, jobs=jobs)], "o/r", touched)[0]
@@ -614,7 +614,7 @@ def test_a_develop_push_needs_every_suite_it_skips_green_and_whole():
     assert ok(group)
     for name in ("workspace / test (ubuntu-latest, 2/3)", "addons / sync", "brand", "clock / at 23:59:40 UTC (sync)"):
         assert not ok([j for j in group if j["name"] != name]), name
-    assert not ok([j for j in group if j["name"] != "gate"])
+    assert not ok([j for j in group if j["name"] != proven.ROLLUP])
     no_relay = [j for j in group if not j["name"].startswith("relay / ")]
     assert ok(no_relay) and not ok(no_relay, ("relay",)) and ok(group, ("relay",))
 
