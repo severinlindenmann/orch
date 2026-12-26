@@ -15,6 +15,10 @@
    left and the hint ("Enter to send") and Send on the right. Send is dimmed while there is nothing to send.
    lead (box only): nodes put first in the line under the words (the Chat's + menu, ORCH-4585).
    attach:false (box only) leaves Attach out: a chat that takes no files (a group, another workspace).
+   draftKey (ORCH-4802): the words stay in this tab (sessionStorage) through another page and a reload, until they are
+   sent; name the thing they belong to ('drop:<ticket>', 'chat:<thread>'). Files are not kept. draftFill: options.draft
+   is only a first filling, the kept words win over it. Words refused as a password or key are never kept. dropDraft()
+   forgets them (a page that sends with its own buttons).
    optimistic:true (ORCH-3929): Send empties the box at once and the words and files go back only when sending fails;
    the line under the box says Sending… then Sent, or nothing with sendingText:'' (a chat that shows the message itself
    in its thread while it goes out). */
@@ -47,7 +51,13 @@ else root.innerHTML=`<form><label class="sr-only" for="${esc(root.id)}-message">
 /* lead (box only, ORCH-4585): nodes put first in the line under the words, before Attach (the Chat's + menu) */
 if(box&&options.lead){const foot=root.querySelector('.composer-foot');if(foot)foot.prepend(...[].concat(options.lead).filter(Boolean))}
 const field=root.querySelector('textarea'),input=root.querySelector('input'),list=root.querySelector('.staged-files'),error=root.querySelector('[role=alert]'),delivery=root.querySelector('[data-delivery]'),submit=root.querySelector('[type=submit]');let files=[],busy=false,sentTimer=0;/* box: Send is dimmed (not off) while there is nothing to send; the box grows with the words */const ready=()=>{if(!box)return;if(submit)submit.dataset.state=busy?'sending':field.value.trim()||files.length?'ready':'empty';field.style.height='auto';field.style.height=Math.min(field.scrollHeight,200)+'px'};
-field.value=options.draft||'';/* ORCH-1663: near the most it takes, the box says how many characters are left (with the file limits), only then */const hintEl=root.querySelector('.composer-hint'),hintWords=hintEl?hintEl.textContent:'';const nearLimit=()=>{if(!maxLength)return;const left=maxLength-field.value.length,on=left<=Math.max(50,Math.round(maxLength/10));root.toggleAttribute('data-near-limit',on);if(hintEl)hintEl.textContent=on?[hintWords,(left===1?'1 character':Math.max(0,left)+' characters')+' left'].filter(Boolean).join(' · '):hintWords};field.oninput=()=>{options.onDraft?.(field.value);nearLimit();ready()};nearLimit();
+const draftAt=options.draftKey?'orch.draft.'+options.draftKey:'';let secret=false;
+const keep=v=>{if(!v)secret=false;if(!draftAt)return;try{if(v.trim()&&!secret)sessionStorage.setItem(draftAt,v);else sessionStorage.removeItem(draftAt)}catch{}};
+const flying=UI.composerSending||(UI.composerSending=new Set());
+const kept=()=>{if(!draftAt||flying.has(draftAt))return '';try{return sessionStorage.getItem(draftAt)||''}catch{return ''}};
+const onDraft=v=>{keep(v);options.onDraft?.(v)};
+const refused=r=>{if(r&&(r.keepKey||/password|token|\bkey\b|secret/i.test(r.text||''))){secret=true;keep(field.value)}};
+field.value=(options.draftFill&&kept())||options.draft||kept();if(field.value&&field.value!==(options.draft||''))options.onDraft?.(field.value);/* ORCH-1663: near the most it takes, the box says how many characters are left (with the file limits), only then */const hintEl=root.querySelector('.composer-hint'),hintWords=hintEl?hintEl.textContent:'';const nearLimit=()=>{if(!maxLength)return;const left=maxLength-field.value.length,on=left<=Math.max(50,Math.round(maxLength/10));root.toggleAttribute('data-near-limit',on);if(hintEl)hintEl.textContent=on?[hintWords,(left===1?'1 character':Math.max(0,left)+' characters')+' left'].filter(Boolean).join(' · '):hintWords};field.oninput=()=>{onDraft(field.value);nearLimit();ready()};nearLimit();
 /* the kind of a file in plain words with its icon, as draft D's message box shows it ("Picture · 212 KB", ORCH-1616) */
 function kindOf(f){const t=String(f.type||''),e=String(f.name||'').split('.').pop().toLowerCase();
 if(t.startsWith('image/'))return{word:'Picture',icon:'image'};if(['csv','xlsx','xls','tsv'].includes(e))return{word:'Table',icon:'table'};
@@ -61,27 +71,27 @@ const target=options.dropTarget||root,overlay=document.createElement('div');over
 const onEnter=e=>{if(e.dataTransfer.types.includes('Files')){e.preventDefault();depth++;overlay.hidden=false}},onOver=e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault()},onLeave=()=>{if(--depth<=0){depth=0;overlay.hidden=true}},onDrop=e=>{if(!e.dataTransfer.types.includes('Files'))return;e.preventDefault();depth=0;overlay.hidden=true;add(e.dataTransfer.files)};
 target.addEventListener('dragenter',onEnter);target.addEventListener('dragover',onOver);target.addEventListener('dragleave',onLeave);target.addEventListener('drop',onDrop);
 let voice=null;if(options.voice&&UI.voiceRecorder){voice=UI.voiceRecorder({lang:options.lang,onError:m=>{error.textContent=m},onDone:(file,words)=>{add([file]);if(words){field.value=(field.value.trim()?field.value.replace(/\s+$/,'')+'\n':'')+'Voice note: '+words;field.dispatchEvent(new Event('input',{bubbles:true}))}}});if(voice){const slot=root.querySelector('[data-voice-slot]');slot.replaceWith(voice.button)}}
-function clear(){field.value='';files=[];draw();options.onDraft?.('')}
+function clear(){field.value='';files=[];draw();onDraft('')}
 async function send(stop){if(busy){if(options.optimistic)error.textContent=options.busyText||'Still sending the last message. Send this one in a moment.';return}if(files.some(f=>f.progress<100||f.failed)){error.textContent='Wait for the files to finish uploading.';return}if(!field.value.trim()&&!files.length){error.textContent=options.emptyError||'Write an instruction or attach a file.';field.focus();return}
 error.textContent='';const typed=field.value,long=longAt>0&&typed.length>longAt?UI.composerLongFile(typed):null;/* the text's file counts as one of the files and keeps their size limit */
 if(long&&files.length>=maxFiles){error.textContent=`Your text goes as a file: remove a file first (up to ${maxFiles} at a time).`;return}if(long&&long.size>maxBytes){error.textContent=`This text is larger than ${mb(maxBytes)} MB. Send it in parts.`;return}
 const sent=files.slice(),message={text:long?'':typed,files:files.map(({name,size,type,url})=>({name,size,type,url})).concat(long?[long]:[]),interrupt:stop};
 if(!options.onSend){UI.toast?.('Attached to this ticket in the demo.');clear();demoStatus(stop);return}
 if(options.optimistic){/* the box empties at once; the status line says Sending… then Sent; a failure puts the words and files back */
-const was=field.value;files=files.filter(f=>!sent.includes(f));field.value='';options.onDraft?.('');busy=true;draw();field.focus();clearTimeout(sentTimer);
+const was=field.value;files=files.filter(f=>!sent.includes(f));field.value='';options.onDraft?.('');if(draftAt)flying.add(draftAt);busy=true;draw();field.focus();clearTimeout(sentTimer);
 const quiet=options.sendingText==='';if(!quiet){delivery.dataset.state='sending';delivery.textContent=options.sendingText||'Sending…'}
-let r;try{r=await options.onSend(message)}catch(err){r={ok:false,text:String(err?.message||err)}}finally{busy=false;draw()}
-if(r&&r.ok){if(quiet)return;delivery.dataset.state='sent';delivery.textContent=r.text||'Sent';sentTimer=setTimeout(()=>{delivery.textContent='';delete delivery.dataset.state},2500);return}
-delivery.textContent='';delete delivery.dataset.state;if(!(r&&r.dropFiles))files=sent.concat(files);if(field.value.trim())field.value=was+'\n'+field.value;else field.value=was;draw();options.onDraft?.(field.value);error.textContent=(r&&r.text)||'That did not work. Try again.';return}
-let result;busy=true;draw();delivery.textContent=options.sendingText||'';
-try{result=await options.onSend(message)}catch(err){result={ok:false,text:String(err?.message||err)}}finally{busy=false}
+let r;try{r=await options.onSend(message)}catch(err){r={ok:false,text:String(err?.message||err)}}finally{busy=false;flying.delete(draftAt);draw()}
+if(r&&r.ok){if(kept()===was)keep('');if(quiet)return;delivery.dataset.state='sent';delivery.textContent=r.text||'Sent';sentTimer=setTimeout(()=>{delivery.textContent='';delete delivery.dataset.state},2500);return}
+delivery.textContent='';delete delivery.dataset.state;if(!(r&&r.dropFiles))files=sent.concat(files);if(field.value.trim())field.value=was+'\n'+field.value;else field.value=was;draw();onDraft(field.value);refused(r);error.textContent=(r&&r.text)||'That did not work. Try again.';return}
+let result;busy=true;if(draftAt)flying.add(draftAt);draw();delivery.textContent=options.sendingText||'';
+try{result=await options.onSend(message)}catch(err){result={ok:false,text:String(err?.message||err)}}finally{busy=false;flying.delete(draftAt)}
 if(result===undefined){clear();demoStatus(stop);return}  // a mockup's onSend: the old demo lines
-if(result&&result.ok){/* only what was sent goes: words typed or files added while it was on its way stay */const same=field.value===typed;files=files.filter(f=>!sent.includes(f));if(same)field.value='';draw();if(same)options.onDraft?.('');delivery.textContent=result.text||''}else{if(result&&result.dropFiles)files=[];draw();delivery.textContent='';error.textContent=(result&&result.text)||'That did not work. Try again.'}}
+if(result&&result.ok){/* only what was sent goes: words typed or files added while it was on its way stay */const same=field.value===typed;files=files.filter(f=>!sent.includes(f));if(same)field.value='';draw();if(same){options.onDraft?.('');if(kept()===typed)keep('')}/* never the words a newer box has written since */delivery.textContent=result.text||''}else{refused(result);if(result&&result.dropFiles)files=[];draw();delivery.textContent='';error.textContent=(result&&result.text)||'That did not work. Try again.'}}
 function demoStatus(stop){delivery.textContent=stop?'Stopping… Completed actions cannot be undone.':'Queued · Read after the current operation';if(stop)setTimeout(()=>delivery.textContent='Stopped in this demo · Instruction received',600)}
 root.querySelector('form').onsubmit=e=>{e.preventDefault();send(false)};root.querySelector('[data-interrupt]')?.addEventListener('click',()=>send(true));
 field.addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.metaKey||e.ctrlKey||(options.enterSends&&!e.shiftKey&&!e.isComposing))){e.preventDefault();send(false)}});
 ready();
-return {field,add,clear,files:()=>files.slice(),restore:message=>{field.value=message.text;files=message.files.map(f=>({...f,progress:100}));draw();options.onDraft?.(field.value);field.focus()},
+return {field,add,clear,dropDraft:()=>keep(''),files:()=>files.slice(),restore:message=>{field.value=message.text;files=message.files.map(f=>({...f,progress:100}));draw();onDraft(field.value);field.focus()},
 recorder:voice,destroy(){voice?.destroy();target.removeEventListener('dragenter',onEnter);target.removeEventListener('dragover',onOver);target.removeEventListener('dragleave',onLeave);target.removeEventListener('drop',onDrop);overlay.remove();files.forEach(f=>f.reader?.abort())}};
 };
 /* UI.voiceRecorder({onDone(file, words), onError(message, code), onState(recording, {cancelled, empty}), lang, maxSecs,

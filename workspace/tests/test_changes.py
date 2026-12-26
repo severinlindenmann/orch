@@ -18,7 +18,7 @@ def make(
     raw["history"].append({"at": done, "by": "human:t", "via": "cli", "text": line})
     if kind:
         raw["kind"] = {"name": kind, "by": "human:t"}
-    tickets._write(proj, raw)
+    tickets.write(proj, raw)
     return tickets.load(proj, t["id"])
 
 

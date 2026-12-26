@@ -4,7 +4,13 @@ crash of the scheduler or the dashboard view (Windows Notepad still saves "ANSI"
 from orch_automation import plain
 from orch_automation.runner import load_config
 
-DEFAULTS = {"interval": 60, "inbox_every": 60, "reports_every": 120, "report_tickets": False}
+DEFAULTS = {
+    "interval": 60,
+    "inbox_every": 60,
+    "reports_every": 120,
+    "report_tickets": False,
+    "watchdog": False,
+}
 
 
 def _cfg(ws, data: bytes):

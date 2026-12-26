@@ -7,7 +7,9 @@ Services add-on on it is a service of the workspace (it is in `orch services lis
 Everything lives in `<orch home>/browse/<workspace id>/` (0700):
   profile/       the browser's own folder: every sign-in (as sensitive as a password)
   keys.json      one line per key: its sha256, the ticket, when it was last used. The key itself is never stored
-  state.json     {pid, port, state, browser, screen, why}: what runs, never a key or the private debugging port
+  b.sock         the live view of its screen (screen.py), for this user only
+  state.json     {pid, port, state, browser, screen, view, tickets, control, why}: what runs, never a key or the
+                 private debugging port
   opened.jsonl   {t, ticket, host} for each site a ticket opened, and {t, host, why} for what was blocked
 """
 
@@ -27,7 +29,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from . import netcheck, paths, realbrowser
+from . import hold, netcheck, paths, realbrowser, screen
 from .proxy import OpenFilter
 
 IDLE_SECONDS = 30 * 60
@@ -149,6 +151,32 @@ class Server:
         self.door = Door(
             self.key_ticket, self.ensure_browser, self.opened, self.used, {"workspace": folder.name}
         )
+        self.blocked = False  # files and settings pages were tried in the browser that runs, and do not open
+        self.hold = hold.Hold(self.door, lambda t, text: hold.ticket_line(root, t, text), self.state)
+        self.views = screen.Views(folder, self.shown, hold=self.hold, stop=self._stopped_by_person)
+        self.said: tuple = ()
+
+    # -- what the live view asks
+
+    def shown(self) -> tuple[str, Path]:
+        """The screen to show, or why there is none."""
+        if self.stopping.is_set() or not self.browser.running() or not self.gone or self.gone.done():
+            raise screen.NoView("No browser is open.")
+        if not self.browser.display:
+            raise screen.NoView("The browser has no screen here (Xvfb is missing). A person installs xvfb.")
+        if not self.blocked:
+            raise screen.NoView(
+                "This Chromium does not keep its file and settings pages closed, so the live view stays off. "
+                "Update Chromium, then try again."
+            )
+        return self.browser.display, self.browser.xauth
+
+    def _view(self) -> bool:
+        try:
+            self.shown()
+        except screen.NoView:
+            return False
+        return bool(self.views.program())
 
     # -- what the door asks
 
@@ -181,6 +209,7 @@ class Server:
             try:
                 await asyncio.to_thread(self.browser.start, self.filter.port, self.folder / "browser.log")
                 self.gone = await self.door.follow(self.browser.ws_url)
+                self.blocked = await self.door.pages_blocked()
             except realbrowser.NoBrowser as e:
                 self.state(why=str(e))
                 raise
@@ -191,7 +220,13 @@ class Server:
             self.state()
             return self.browser.ws_url
 
+    async def _stopped_by_person(self) -> None:
+        await self.close_browser("a person stopped it; it starts again when a helper needs it")
+
     async def _after_end(self) -> None:
+        self.blocked = False
+        await self.views.end_all()
+        self.hold.browser_ended()
         if self.gone:
             self.gone.cancel()
             await asyncio.gather(self.gone, return_exceptions=True)
@@ -209,8 +244,16 @@ class Server:
 
     # -- its own upkeep
 
+    def _said(self) -> tuple[list[str], str]:
+        """What the dashboard lists: the tickets with a page or a program here, and who has the browser."""
+        here = {*self.door.owner.values(), *(c.ticket for c in self.door.clients)}
+        if self.hold.state != "helper":  # the page that controls stays listed, with or without a tab
+            here |= {self.hold.ticket, *self.door.waited} - {""}
+        return sorted(here), self.hold.state
+
     def state(self, why: str = "", state: str = "ready") -> None:
         up = self.browser.running()
+        tickets, control = self.said = self._said()
         paths.write_state(
             self.folder,
             {
@@ -219,6 +262,9 @@ class Server:
                 "state": state,
                 "browser": "open" if up else "closed",
                 "screen": self.browser.display if up else "",
+                "view": self._view(),
+                "tickets": tickets if up else [],
+                "control": control,
                 **({"headless": True} if up and self.browser.headless else {}),
                 **({"why": why} if why else {}),
             },
@@ -256,6 +302,11 @@ class Server:
                 self.stopping.set()
                 return
         await self.door.drop({k["ticket"] for k in self.keys.values()})
+        await self.hold.tick()
+        if self.hold.state == "person":
+            self.used()
+        if self.said != self._said():
+            self.state()
         quiet = time.monotonic() - self.used_at
         if self.browser.proc is not None and not self.browser.running():
             async with self.starting:
@@ -274,7 +325,7 @@ class Server:
         try:
             from orch import addons
 
-            return "browse" in addons.active(self.root)
+            return addons.still_on(self.root, "browse")  # also while the add-on list cannot be read
         except Exception:  # noqa: BLE001 - cannot tell: stay
             return True
 
@@ -288,6 +339,7 @@ class Server:
         self.filter.start()
         old = paths.read_state(self.folder).get("port")
         await self.door.listen(old if isinstance(old, int) and 1024 <= old < 65536 else 0)
+        await self.views.listen()
         self.state()
         n = 0
         try:
@@ -301,6 +353,8 @@ class Server:
                     await asyncio.wait_for(self.stopping.wait(), 1)
         finally:
             await self.close_browser("")
+            await self.hold.written()
+            await self.views.stop()
             await self.door.stop()
             self.filter.stop()
             self.state(state="ended")
@@ -460,7 +514,7 @@ def status(root: Path) -> dict:
         return {"running": False, "browser": "closed", **({"why": st["why"]} if st.get("why") else {})}
     return {
         "running": True,
-        **{k: st[k] for k in ("pid", "browser", "screen", "headless", "why") if st.get(k)},
+        **{k: st[k] for k in ("pid", "browser", "screen", "view", "headless", "why") if st.get(k)},
     }
 
 

@@ -1,3 +1,4 @@
+import AppKit
 import CryptoKit
 import Foundation
 
@@ -151,13 +152,63 @@ func macSelftest(vectors: String) -> Int32 {
     }
     check(MacCrypto.jstr("a\"b\\c\n\u{1}é") == "\"a\\\"b\\\\c\\n\\u0001é\"", "json string")
 
+    for bad in ["", "b_", "b_../../../admin/x", "b_0123456789abcde", "b_0123456789abcdef0", "b_0123456789ABCDEF", "x_0123456789abcdef", "b_0123456789abcd/f"] {
+        check(!macIsBlobId(bad), "blob id refused: \(bad)")
+    }
+    check(macIsBlobId("b_0123456789abcdez"), "a relay blob id")
+
     failed += macLogicSelftest()
+    macLinkStateSelftest(check)
+    macClipboardSelftest(check)
     macSessionSelftest(check)
     macControlSelftest(check)
     macSignSelftest(check)
     macLinkSelftest(check)
     print(failed == 0 ? "mac selftest passed (\(count) checks)" : "mac selftest FAILED: \(failed)")
     return failed == 0 ? 0 : 1
+}
+
+/// A Mac part in a folder of its own: what a restart keeps, and what a sign-out by the relay ends (ORCH-5174). No network.
+func macLinkStateSelftest(_ check: (Bool, String) -> Void) {
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent("mac-selftest-" + UUID().uuidString, isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: home) }
+    MainActor.assumeIsolated {
+        let keys = home.appendingPathComponent("keys", isDirectory: true)
+        let make = { MacLink(home: home, keys: FileMacKeyStore(dir: keys), tokens: FileTokenStore(file: home.appendingPathComponent("token"))) }
+        let link = make()
+        link.noteRead("ws_a", "r_1")
+        check(make().runRead.has("ws_a", "r_1", now: link.now()), "a run that read is still known after a restart")
+
+        var watching = true, shown = true
+        link.sys = MacSystem(screenClosed: { false }, trusted: { true }, frontBundle: { "com.apple.iwork.numbers" }, beginWatch: { _ in true },
+                             endWatch: { _ in watching = false }, keepClipboard: { _ in }, putBackClipboard: { _ in }, opensWeb: { _ in false })
+        link.showSession = { shown = $0 != nil }
+        link.relay.device = MacDevice(origin: "https://relay.selftest", device: "ph_selftest01", personId: "", personName: "", name: "", signedIn: 0)
+        link.session.start(MacSession(sid: "ms_1", ws: "ws_a", wsName: "Pilatus", ticket: "t_1", ticketTitle: "Offer", run: "r_1",
+                                      apps: ["com.apple.iwork.numbers"], sites: [], marker: 42, ends: macMono() + 600), now: macMono())
+        check(link.session.running != nil, "a session runs")
+        link.signedOutByRelay()
+        check(link.session.running == nil && !watching && !shown, "a sign-out by the relay ends the session, the listener and the sign")
+        check(!link.signedIn, "signed out")
+    }
+}
+
+/// A clipboard a password manager marked is not read; a plain one is (on a pasteboard of the test's own).
+func macClipboardSelftest(_ check: (Bool, String) -> Void) {
+    let pb = NSPasteboard(name: NSPasteboard.Name("orch-selftest-" + UUID().uuidString))
+    defer { pb.releaseGlobally() }
+    let read = { () -> MacResult in MacActions.readClipboard(pb) }
+    for mark in macConcealedTypes.sorted() {
+        pb.clearContents()
+        let i = NSPasteboardItem()
+        i.setString("hunter2", forType: .string)
+        i.setString("", forType: NSPasteboard.PasteboardType(mark))
+        pb.writeObjects([i])
+        check(read().status == "refused" && read().reason == "concealed", "clipboard with \(mark) is refused")
+    }
+    pb.clearContents()
+    pb.setString("Offer 2027", forType: .string)
+    check(read().status == "done" && read().json["text"] as? String == "Offer 2027", "a plain clipboard is read")
 }
 
 /// A Mac's seal-key statement: v2, purpose seal-key, exactly v, device, seal, created_ms, seal on the curve.

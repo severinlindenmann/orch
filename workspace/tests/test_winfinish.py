@@ -733,6 +733,48 @@ def test_finisher_serves_the_updating_page_while_the_services_are_off(tmp_path, 
         assert set(json.loads(took.read_text())) == set(st["names"])
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the fake orch is a shell script")
+def test_a_failed_update_with_new_consents_keeps_the_step_names_on_the_page(tmp_path):
+    """Dropping the job's consents after a failure reused the name `names`, which is the page's list of step
+    names: the last state an open page read ("Starting the dashboard again", how it ended) then listed the
+    add-on names as its steps."""
+    import threading
+
+    port = _free_port()
+    cpath = tmp_path / "consent.json"
+    cpath.write_text(json.dumps([{"workspace_id": "w1", "name": "automation"}]))
+    job, _calls = _with_services(tmp_path, uv_code="raise SystemExit(3)")
+    job["consents"] = [str(cpath), "w1", ["automation", "dashboard"]]
+    job["page"] = winfinish._copy_page(tmp_path / "page", [["127.0.0.1", port]])
+    job["page_linger"] = 1.2
+    states, done = [], threading.Event()
+
+    def poll():
+        while not done.is_set():
+            try:
+                states.append(json.loads(_get(f"http://127.0.0.1:{port}/orch-updating/state")[2]))
+            except (OSError, ValueError):
+                pass
+            done.wait(0.1)
+
+    t = threading.Thread(target=poll)
+    t.start()
+    try:
+        assert _run_finisher(tmp_path, job).returncode == 1
+    finally:
+        done.set()
+        t.join()
+    assert json.loads(cpath.read_text()) == []  # the consents were dropped as before
+    end = states[-1]
+    assert end["result"] == "fail" and end["n"] == 4
+    assert end["names"] == [
+        "Stopping the dashboard",
+        "Getting the new orch",
+        "Updating this workspace",
+        "Starting the dashboard again",
+    ]
+
+
 def test_start_copies_the_page_next_to_the_finisher(tmp_path, monkeypatch):
     monkeypatch.setattr(winfinish, "_popen", lambda argv, **kw: 4242)
     base = str(tmp_path / "base" / "python.exe")

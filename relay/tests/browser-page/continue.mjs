@@ -70,9 +70,14 @@ try {
   await page.goto(PUB + '/app');
   await page.getByRole('heading', { name: 'Chats' }).waitFor({ timeout: 20000 });
   await page.locator('.b-me summary').click();
+  // the page draws Settings once more when they have loaded: a click before that hits a button that is gone (ORCH-5859)
+  const loaded = page.waitForResponse((r) => r.url().endsWith('/v1/phone/settings') && r.request().method() === 'GET');
   await page.getByRole('button', { name: 'Settings' }).click();
+  await loaded;
+  await page.locator('.switch[data-set="mute_all"]:not([disabled])').waitFor();
   await page.getByRole('button', { name: 'Sign out all browsers' }).waitFor();
-  await page.getByRole('button', { name: 'Sign out all browsers' }).scrollIntoViewIfNeeded();
+  // in one step: a redraw between finding the button and scrolling to it takes it off the page (ORCH-5006)
+  await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Sign out all browsers').scrollIntoView({ block: 'nearest' }));
   await page.screenshot({ path: `${OUT}/settings-signout-all-1280.png` });
   await page.getByRole('button', { name: 'Sign out all browsers' }).click();
   await page.getByRole('heading', { name: 'Sign out on every browser?' }).waitFor();

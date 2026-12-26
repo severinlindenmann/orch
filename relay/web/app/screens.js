@@ -2,7 +2,7 @@
    open chat, ticket, new topic or settings at the right; on a phone one pane at a time with the bottom bar Chats /
    Tickets / Needs you / Settings, and an open chat, ticket or new topic takes the whole screen. */
   const wsb = (w) => `<span class="presence"><span class="wsb s32" data-c="${esc(w.c)}" aria-hidden="true"><b>${esc(R.initials(w.name))}</b></span><span class="presence-dot${reachable(w) ? ' ready' : ''}"></span></span>`;
-  const presenceWord = (w) => { const p = P.offline && w.last_seen ? { word: 'Last seen', at: w.last_seen } : R.presence(w.last_seen, Date.now()); return p.at ? p.word + ' ' + when(p.at) : p.word; };
+  const presenceWord = (w) => { const p = P.offline && w.last_seen ? { word: 'Last seen', at: w.last_seen } : R.presence(w.last_seen, relayNow()); return p.at ? p.word + ' ' + when(p.at) : p.word; };
   const badge = (st) => `<span class="badge ${st === 'review' ? 'review' : st}">${esc(STATUS[st])}</span>`;
   const fileChip = (f) => `<span class="file-chip"><span class="file-type">${esc(((f.name || '').split('.').pop() || 'file').slice(0, 4).toUpperCase())}</span><span><strong>${esc(f.name)}</strong><br><span class="meta">${esc(size(f.size))}</span></span></span>`;
   const size = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round((n || 0) / 1024)) + ' KB');
@@ -41,7 +41,8 @@
   }
 
   // The newest line of a workspace's own chat (no ticket), as the phone's list shows it (ORCH-3183): without it a
-  // new note from the workspace was invisible in the list until the chat was opened. Old texts and feed items both.
+  // new note from the workspace was invisible in the list until the chat was opened. Old texts and feed items both. A group's text stands in its
+  // own room, here as in the open chat (ORCH-5891).
   function wsLast(ws) {
     let best = null;
     const take = (at, text, me, who) => {
@@ -50,7 +51,7 @@
     };
     for (const it of D.messages) {
       const m = it && it.message;
-      if (m && !m.ticket && (m.from === ws || (isDev(m.from) && m.to === ws))) take(m.created_at, m.body && m.body.text, m.from !== ws);
+      if (m && !m.ticket && !(m.body && m.body.group) && (m.from === ws || (isDev(m.from) && m.to === ws))) take(m.created_at, m.body && m.body.text, m.from !== ws);
     }
     for (const m of v2Of(ws, null)) {
       if (m.kind !== 'message' || ['answer', 'decision', 'receipt'].includes(m.subtype)) continue; // a card's label
@@ -124,7 +125,7 @@
   function bubble(it) {
     const mine = it.k === 'me', other = it.k === 'other'; // other = another person, named (ORCH-5459)
     const files = (mine ? sentFiles(it.files || []) : (it.files || []).map((f) => fileChip(f)).join('')) + (it.location ? locationChip(it.location) : '');
-    const state = !mine ? '' : it.queued ? `<span class="msg-state x-wait" data-queued>${ic('clock', 12)} Waits for the connection</span>` : it.delivered ? '<span class="msg-state sent">Sent</span>' : `<span class="msg-state x-wait">${ic('clock', 12)} Waiting to send</span>`;
+    const state = !mine ? '' : it.queued ? `<span class="msg-state x-wait" data-queued>${ic('clock', 12)} ${it.waits ? 'Waits for the connection' : 'Waiting to send'}</span>` : it.delivered ? '<span class="msg-state sent">Delivered</span>' : '<span class="msg-state saved">Sent</span>'; // the iPhone's words (Receipts.swift)
     return `<div class="thread-line msg-row${mine ? ' mine' : ''}">${mine ? '' : other ? personAvatar(it.who) : `<span class="avatar helper" aria-hidden="true">${ic('spark', 14)}</span>`}<div class="msg-bubble">${mine ? '' : `<span class="msg-from">${other ? esc(it.who) + (it.typed ? ' · not signed in' : '') : it.result ? 'Result' : 'Helper'}</span>`}
       ${it.text ? `<span class="thread-line-text">${rich(it.text)}</span>` : ''}${files ? `<div class="msg-files">${files}</div>` : ''}<div class="x-foot">${!mine && it.id && it.speak && DEV.web ? speakBtn(it.id, it.text, it.who) : ''}${state}<span class="msg-time">${esc(when(it.at))}</span></div></div></div>`;
   }
@@ -152,12 +153,13 @@
       const byId = new Map(D.messages.map((it) => [it.message.id, it.message]));
       const echo = (id) => { const b = (byId.get(id) || {}).body; return b && b.group && b.by === 'you' && b.origin ? b.origin : null; };
       for (const u of old(D.thread)) {
+        if (u.kind === 'note' && u.text === 'Ticket on your workspace') continue; // only its page: the answer to an opened ticket or a tapped file
         const o = echo(u.id);
         if (o && byId.has(o.id)) continue;
         if (o) { out.push({ k: o.from === 'dashboard' || isMine(o.from) ? 'me' : 'other', at: u.at, text: u.text, id: u.id, who: SOMEONE, delivered: true }); continue; }
         out.push({ k: u.kind === 'ack' || u.kind === 'working' ? 'sys' : 'helper', at: u.at, text: u.text, id: u.id, result: u.kind === 'result', speak: R.canSpeak({ text: u.text, speak: u.speak }, speakSetting()), who: wn });
       }
-      for (const it of old(D.messages)) { const m = it.message; if (isDev(m.from) && m.to === t.ws && m.ticket === t.ticket) out.push({ k: 'me', at: m.created_at, text: (m.body && m.body.text) || '', files: m.body && m.body.attachments, location: m.body && m.body.location, delivered: it.delivered_at, id: m.id }); }
+      for (const it of old(D.messages)) { const m = it.message; if (isDev(m.from) && m.to === t.ws && m.ticket === t.ticket && !(m.body && m.body.load)) out.push({ k: 'me', at: m.created_at, text: (m.body && m.body.text) || '', files: m.body && m.body.attachments, location: m.body && m.body.location, delivered: it.delivered_at, id: m.id }); }
     } else {
       for (const it of old(D.messages)) {
         const m = it.message;
@@ -167,8 +169,7 @@
         else if (m.from === ws) out.push({ k: 'helper', at: m.created_at, text: (m.body && m.body.text) || '', id: m.id, speak: R.canSpeak(m.body, speakSetting()), who: (wsById(ws) || {}).name });
       }
     }
-    // texts written offline (ORCH-4142): shown until they went out
-    for (const o of P.out) if (o.to === (t ? t.ws : ws) && (o.ticket || null) === (t ? t.ticket : null)) out.push({ k: 'me', at: new Date(o.at).toISOString(), text: o.text, id: 'out:' + o.cid, queued: true });
+    out.push(...outLines(t ? t.ws : ws, t ? t.ticket : null));
     for (const m of v2Of(ws, t ? t.ticket : null)) {
       if (m.kind === 'message' && ['answer', 'decision', 'receipt'].includes(m.subtype)) continue; // shown as the card's label
       out.push({ k: 'v2', at: m.created_at, id: m.id, m });
@@ -223,16 +224,16 @@
   }
 
   function composerHtml(w, t, o) {
-    const g = o && o.group;
-    const note = !reachable(w) ? 'Not reachable. Your message waits until it is back.' : g ? 'Everyone in this group reads it.' : !t ? 'A new message starts a new ticket.' : status(t) === 'done' ? 'Saved for the next run.' : mentionables().length ? 'Your helper reads it after the current step. Type @ to ask another workspace in this chat.' : 'Your helper reads it after the current step.';
+    const g = o && o.group, up = V.up[V.kind + ':' + V.id]; // up: its files go up right now; other chats stay free
+    const note = up ? upWords(up) : !reachable(w) ? 'Not reachable. Your message waits until it is back.' : g ? 'Everyone in this group reads it.' : !t ? 'A new message starts a new ticket.' : status(t) === 'done' ? 'Saved for the next run.' : mentionables().length ? 'Your helper reads it after the current step. Type @ to ask another workspace in this chat.' : 'Your helper reads it after the current step.';
     const label = g ? 'Write to the group' : t ? 'Write about this ticket' : 'Write a message';
     const hint = 'Write a message'; // a longer one is cut at phone width (ORCH-4939); the title says where it goes
     return `<form class="x-composer" data-composer${g ? ` data-group="${esc(g.key)}"` : ''}><div class="menu-pop x-mentions" role="listbox" aria-label="Workspaces in this chat" data-mention-list hidden></div><div class="x-staged" data-staged>${V.staged.map((f, i) => `<span class="x-chip">${fileChip(f)}<button type="button" class="btn ghost icon xs" data-unstage="${i}" aria-label="Remove ${esc(f.name)}">${ic('x', 14)}</button></span>`).join('')}</div>
       <div class="x-composer-line"><label class="btn icon ghost" aria-label="Add files or photos">${ic('clip', 18)}<input type="file" class="sr-only" data-attach multiple></label>
-      <textarea class="input" name="text" rows="1" autocomplete="off" maxlength="20000" aria-label="${esc(label)}" placeholder="${esc(hint)}"${V.sending ? ' readonly' : ''}${t && mentionables().length ? ' role="combobox" aria-autocomplete="list" aria-expanded="false"' : ''}></textarea>
+      <textarea class="input" name="text" rows="1" autocomplete="off" maxlength="20000" aria-label="${esc(label)}" placeholder="${esc(hint)}"${up ? ' readonly' : ''}${t && mentionables().length ? ' role="combobox" aria-autocomplete="list" aria-expanded="false"' : ''}></textarea>
       ${geoButton()}${micButton('composer')}
-      <button class="btn primary" type="submit" aria-label="Send"${V.sending ? ' disabled aria-busy="true"' : ''}>${ic('send', 16)}<span class="x-send-word">Send</span></button></div>
-      ${V.rec === 'composer' ? recBar() : ''}<p class="meta" data-note>${esc(note)}</p></form>`;
+      <button class="btn primary" type="submit" aria-label="Send"${up ? ' disabled aria-busy="true"' : ''}>${ic('send', 16)}<span class="x-send-word">Send</span></button></div>
+      ${V.rec === 'composer' ? recBar() : ''}<p class="meta" data-note${up ? ' role="status"' : ''}>${up ? '<span class="spinner x-spin" aria-hidden="true"></span> ' : ''}${esc(note)}</p></form>`;
   }
   // Voice: recorded in this tab, written out by the relay (POST /v1/phone/transcribe), put in the box to check first.
   const micOk = () => !!(window.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
@@ -240,8 +241,26 @@
   const recBar = () => `<div class="live-voice x-rec" data-rec role="status"><span class="live-voice-wave" aria-hidden="true">${'<i></i>'.repeat(9)}</span><span class="grow">${V.recBusy ? 'Writing down what you said…' : 'Listening… press again when you are done.'}</span><button type="button" class="btn ghost sm" data-rec-cancel>Delete</button></div>`;
 
   // ---- a ticket: the review card, steps, results and the ticket chat ----
+  // The helper at work and its Stop (ORCH-5928): one row on top of the ticket, the same words as on the phone.
+  function stopRow(t, w, chat) {
+    const run = t.view && t.view.run, cmd = lastStop(t.ws, t.ticket);
+    const later = !!cmd && chat.some((x) => (x.k === 'me' || (x.k === 'v2' && isDev(x.m.from))) && Date.parse(x.at) > Date.parse(cmd.at || cmd.sent));
+    const now = R.stopView(run || null, cmd, { online: reachable(w), later, closed: status(t) === 'done', ran: cmd && cmd.ran });
+    if (!now) return '';
+    const at = (iso) => (iso && !isNaN(Date.parse(iso)) ? when(iso) : ''), stopped = cmd ? at(cmd.at) : ''; // a time today, else the day
+    const doing = run ? [run.doing, at(run.since) && 'since ' + at(run.since), 'on ' + w.name].filter(Boolean).join(' · ') : '';
+    const busy = !!F.busy['stop|' + t.id], stop = `<button type="button" class="btn outline" data-stop-run="${esc(t.id)}"${busy || !DKEY ? ' disabled' : ''}>Stop</button>`;
+    const [head, text, button] = {
+      working: ['The helper is working', doing, stop],
+      stopping: ['Stopping…', doing, ''],
+      waiting: ['Will stop when the computer is back.', doing, ''],
+      again: ['Not stopped', cmd && cmd.reason ? cmd.reason : 'No answer yet. Press Stop again.', stop],
+      stopped: [!stopped ? 'Stopped' : /\d:\d/.test(stopped) ? 'Stopped at ' + stopped : 'Stopped · ' + stopped, 'What is done stays done.', `<button type="button" class="btn outline" data-continue-run="${esc(t.id)}"${V.sending ? ' disabled' : ''}>Continue</button>`],
+    }[busy ? 'stopping' : now];
+    return `<div class="banner" data-stop-row="${busy ? 'stopping' : now}"><div class="grow" role="status"><strong>${esc(head)}</strong>${text ? `<p>${esc(text)}</p>` : ''}</div>${button}</div>`;
+  }
   function ticketPane(t, w) {
-    const v = t.view || {}, st = status(t);
+    const v = withFiles(t), st = status(t);
     const qs = D.questions.filter((q) => q.message.from === t.ws && q.message.ticket === t.ticket);
     for (const q of Object.values(V.answeredQ)) if (q.message.from === t.ws && q.message.ticket === t.ticket && !qs.some((x) => x.message.id === q.message.id)) qs.push(q);
     const reviews = qs.filter(isReviewQ), asks = qs.filter((q) => !isReviewQ(q));
@@ -254,8 +273,9 @@
     }
     const files = Array.isArray(v.attachments) ? v.attachments : [];
     if (files.length) {
-      h += `<section class="x-sec" aria-labelledby="rs-h"><h2 id="rs-h" class="x-h2">Results</h2><div class="result-grid">${files.slice(0, 12).map((a, i) => resultCard(a, t, i)).join('')}</div>${v.files_total > files.length ? `<p class="meta">${v.files_total - files.length} more on the computer.</p>` : ''}</section>`;
+      h += `<section class="x-sec" aria-labelledby="rs-h"><h2 id="rs-h" class="x-h2">Results</h2><div class="result-grid">${files.map((a, i) => resultCard(a, t, i)).join('')}</div></section>`;
     }
+    h += awayHtml(v, t);
     // open cards stand at the top; once settled they are lines of the ticket chat
     const chat = lines(t, t.ws).filter((x) => !(x.k === 'v2' && isCard(x.m) && cardOpen(x.m)));
     for (const x of Array.isArray(v.history_tail) ? v.history_tail : []) {
@@ -265,10 +285,12 @@
       chat.push({ k: x.role !== 'person' ? 'helper' : x.name ? 'other' : 'me', at: x.at, text: x.text, id: 'h_' + (x.id || x.at), who: x.name, typed: true, delivered: true });
     }
     chat.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    const stop = stopRow(t, w, chat);
+    h = stop + h;
     h += `<section class="x-sec" aria-labelledby="tc-h"><h2 id="tc-h" class="x-h2">Ticket chat</h2><div class="x-log">${olderRow()}${chat.length ? linesHtml(chat) : '<p class="meta">Nothing written here yet.</p>'}</div></section>`;
     const word = reviews.some((q) => !V.answered[q.message.id]) ? 'review' : st;
     return `<header class="b-thread-h"><button type="button" class="btn ghost icon b-back" data-back aria-label="Back to tickets">${ic('chevron-right', 18)}</button>
-      <div class="grow"><h1 class="truncate">${esc(t.title)}</h1><span class="meta truncate">${t.key ? esc(t.key) + ' · ' : ''}${esc(w.name)}</span></div>${badge(word)}</header>
+      <div class="grow"><h1 class="truncate">${esc(t.title)}</h1><span class="meta truncate">${t.key ? esc(t.key) + ' · ' : ''}${esc(w.name)}</span></div>${word === 'working' && stop.includes('data-stop-row="stopped"') ? '' : badge(word)}</header>
       ${newsRow(t)}${teamStrip(t, w)}<div class="b-scroll" tabindex="0" aria-label="Ticket ${esc(t.title)}"><div class="x-col">${h}</div></div><div class="b-compose">${composerHtml(w, t)}</div>`;
   }
   function resultCard(a, t, i) {
@@ -295,7 +317,7 @@
         <div class="row"><label class="btn outline">${ic('image', 16)}Add photos or files<input type="file" class="sr-only" data-attach multiple></label></div>
         <div class="x-staged" data-staged>${V.staged.map((f, i) => `<span class="x-chip">${fileChip(f)}<button type="button" class="btn ghost icon xs" data-unstage="${i}" aria-label="Remove ${esc(f.name)}">${ic('x', 14)}</button></span>`).join('')}</div>
         <fieldset class="x-fs"><legend>Who looks at the result?</legend><div class="segmented x-seg"><label><input type="radio" name="review" value="1" class="sr-only" checked>I look at it first</label><label><input type="radio" name="review" value="0" class="sr-only">The helper finishes by itself</label></div></fieldset>
-        <div class="actions"><button type="submit" class="btn primary lg"${V.sending ? ' disabled aria-busy="true"' : ''}>Start topic</button></div>
+        <div class="actions"><button type="submit" class="btn primary lg"${V.up['new:null'] ? ' disabled aria-busy="true"' : ''}>Start topic</button><span class="meta" role="status" data-up>${V.up['new:null'] ? esc(upWords(V.up['new:null'])) : ''}</span></div>
       </form></div>`;
   }
 
@@ -377,7 +399,7 @@
     const typed = firstDraw ? null : keepTyped(pane);
     V.shown = key;
     const t = V.kind === 'ticket' ? tById(V.id) : null, w = V.kind === 'chat' ? wsById(V.id) : t ? wsById(t.ws) : null;
-    if (V.kind === 'view') { if (firstDraw || !pane.querySelector('[data-frame]')) pane.innerHTML = viewPane(); else viewRefresh(); }
+    if (V.kind === 'view') { if (firstDraw || !pane.querySelector('[data-frame], video, audio')) pane.innerHTML = viewPane(); else viewRefresh(); }
     else if (V.kind === 'group' && groupByKey(V.id)) pane.innerHTML = groupPane(groupByKey(V.id));
     else if (V.kind === 'chat' && w) pane.innerHTML = chatPane(w);
     else if (V.kind === 'ticket' && t && w) pane.innerHTML = ticketPane(t, w);
@@ -392,6 +414,7 @@
     if (ns && atEnd) ns.scrollTop = ns.scrollHeight;
     else if (ns && keep != null) ns.scrollTop = keep;
     if (typed) typed();
+    if (firstDraw) draftShow();
     growBox();
     if (ns && atEnd) ns.scrollTop = ns.scrollHeight;
     // one filled button per screen: Send steps back while a card in the pane has its own main button
@@ -411,7 +434,7 @@
     if (box) box.innerHTML = V.staged.map((f, i) => `<span class="x-chip">${fileChip(f)}<button type="button" class="btn ghost icon xs" data-unstage="${i}" aria-label="Remove ${esc(f.name)}">${ic('x', 14)}</button></span>`).join('');
     const talk = $('#b-thread [data-new] .x-talk');
     if (talk) { const b = talk.querySelector('[data-mic]'); b.setAttribute('aria-pressed', String(V.rec === 'new')); talk.querySelector('p strong').textContent = V.rec === 'new' ? (V.recBusy ? 'Writing it down…' : 'Listening… tap again when you are done') : 'Say what you need'; }
-    const go = $('#b-thread [data-new] [type=submit]'); if (go) { go.disabled = !!V.sending; go.setAttribute('aria-busy', String(!!V.sending)); }
+    const go = $('#b-thread [data-new] [type=submit]'); if (go) { const up = V.up['new:null']; go.disabled = !!up; go.setAttribute('aria-busy', String(!!up)); $('#b-thread [data-new] [data-up]').textContent = up ? upWords(up) : ''; }
   }
   // The message box is as high as its words (up to the style's about five lines); empty, as high as its hint needs.
   function growBox() {

@@ -195,7 +195,7 @@ def test_init_json_says_the_permission_mode_in_one_line(proj, run):
     ]
 
 
-LIMIT = 4  # a limit a person picked in Settings > Helper > Helpers at once
+LIMIT = 4  # a limit a person picked in Settings > Limits > Never more than
 
 
 def _limit(proj, n=LIMIT):
@@ -281,7 +281,7 @@ def test_a_set_limit_queues_the_start_and_names_where_to_change_it(proj, run):
             proj, tid, "human:t", "claude", fresh=False, take_over=False, busy_text="start it"
         )
     msg = str(e.value)
-    assert "Settings > Limits > Helpers at once" in msg and "orch run stop" not in msg
+    assert "Settings > Limits > Never more than" in msg and "orch run stop" not in msg
     assert msg.startswith("2 helpers are working at once") and runs_live.ref(proj, tid) in msg
     assert [i["via"] for i in runs.undelivered(proj, tid)] == ["slots"]  # waits in line for a slot
 

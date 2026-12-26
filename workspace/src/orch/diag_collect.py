@@ -1,7 +1,7 @@
 """Read-only collectors for `orch diag inspect` and reports (contracts/diag.md, "inspect").
 
 Hard rule: nothing here writes, repairs or settles anything. A collector reads files directly or calls a
-function that is pure (`runs.read`, `runs.state`, `tickets._load_raw`, `record.read_run`). It never
+function that is pure (`runs.read`, `runs.state`, `tickets.load_raw`, `record.read_run`). It never
 calls a helper
 that repairs as a side effect (`runs.settle_orphan`, `tickets.load` re-signs / tombstones). Tests hash
 `.orch/`
@@ -82,7 +82,7 @@ def tickets_data(root: Path, scope: dict, now: float) -> tuple[dict, list[str]]:
     out: dict[str, dict] = {}
     for tid in ids:
         try:
-            t = tickets._load_raw(root, tid)  # the file as it is: no verdict view, no ledger write
+            t = tickets.load_raw(root, tid)  # the file as it is: no verdict view, no ledger write
         except Exception as e:  # noqa: BLE001
             gaps.append(f"{tid} - {type(e).__name__}")
             continue
@@ -167,7 +167,7 @@ def runs_data(root: Path, scope: dict, now: float) -> tuple[dict, list[str]]:
             "pid_started": rec.get("pid_started"),
             "agent_pid": rec.get("agent_pid"),
             "agent_pid_started": rec.get("agent_pid_started"),
-            "process": runs.state(rec, now),  # alive | dead | maybe-stale (pure)
+            "process": runs.snapshot(root, rec=rec, at=now).state,  # alive | dead | maybe-stale (pure)
             "live_state": live.get("state"),
             "live_since": live.get("since"),
             "live_age_s": _age(live.get("since"), now),

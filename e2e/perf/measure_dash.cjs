@@ -26,6 +26,7 @@ const { execFileSync } = require('node:child_process');
 const PW = process.env.PW_DIR || path.join(os.homedir(), 'orch-dev', 'e2e', 'dashboard', 'node_modules');
 const { chromium } = require(path.join(PW, 'playwright'));
 const headless = require('../headless.cjs');  // the keychain options (ORCH-615)
+const { quiet } = require('./quiet.cjs');
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => { const i = args.indexOf(name); return i < 0 ? dflt : args[i + 1]; };
@@ -252,6 +253,7 @@ async function visit(page, hash) {
     await page.goto(base + '/#home');
     await usable(page, false).catch(() => {});
     await page.waitForTimeout(3000);
+    const rest = await quiet(() => cpuSeconds(CPU_PID), ms => page.waitForTimeout(ms));  // no build still running
     s0 = snap(m);
     const c0 = cpuSeconds(CPU_PID);
     await page.waitForTimeout(IDLE * 1000);
@@ -259,7 +261,7 @@ async function visit(page, hash) {
     const idle = diff(s0, snap(m));
     const top = Object.entries(idle.byPath).sort((a, b) => b[1] - a[1]).slice(0, 5);
     const row = { page: `Idle Home ${IDLE} s`, ms: null, ...idle, byPath: Object.fromEntries(top), heapMb: await heapMb(cdp) };
-    if (CPU_PID) row.cpuPct = withPage;
+    if (CPU_PID) { row.cpuPct = withPage; row.rest = rest; }
     rows.push(row);
     try {
       const before = await held(cdp);
@@ -283,7 +285,7 @@ async function visit(page, hash) {
     console.log(`${r.page.padEnd(22)} ${r.ms == null ? (r.err ? 'FAILED' : '   -   ').padStart(9) : (r.ms / 1000).toFixed(2).padStart(7) + ' s'}  wire ${kb(r.enc)}  unpacked ${kb(r.dec)}  ${String(r.reqs).padStart(4)} req  heap ${r.heapMb} MB${r.err ? '  ' + r.err : ''}${(r.failed || []).length ? '  failed: ' + r.failed.map(f => f.join(' ')).join(', ') : ''}`);
   }
   const cpu = rows.find(r => r.cpuPct != null);
-  if (cpu) console.log(`Idle dashboard, Home open: ${cpu.cpuPct}% of one processor`);
+  if (cpu) console.log(`Idle dashboard, Home open: ${cpu.cpuPct}% of one processor (measured ${cpu.rest.waited} s later${cpu.rest.calm === false ? ', it never came to rest' : ''})`);
   if (cpuNoPagePct != null) console.log(`Idle dashboard, no page open: ${cpuNoPagePct}% of one processor`);
   if (kept) console.log(`Kept after ${kept.visits} visits of Tickets: ${kept.err || `${kept.before.nodes} -> ${kept.after.nodes} nodes, ${kept.before.listeners} -> ${kept.after.listeners} listeners`}`);
   if (errors.length) console.log('page errors:', [...new Set(errors)].slice(0, 5).join(' | '));

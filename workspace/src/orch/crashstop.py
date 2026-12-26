@@ -69,7 +69,7 @@ def note(root: Path, tid: str, started_at: str | None, by: str) -> bool:
     long_run = False
     with contextlib.suppress(TypeError, ValueError):
         long_run = bool(started_at) and now - runs._parse(started_at) >= LONG_RUN
-    with tickets._locked(root, "crash-count"):
+    with tickets.locked(root, "crash-count"):
         before = 0 if long_run else _row(_read(root), tid, now)[0]
         _change(root, tid, before + 1, now)
     if before + 1 < LIMIT:
@@ -86,7 +86,7 @@ def clear(root: Path, tid: str) -> None:
 
     if tid not in _read(root):
         return
-    with tickets._locked(root, "crash-count"):
+    with tickets.locked(root, "crash-count"):
         _change(root, tid, 0, time.time())
 
 

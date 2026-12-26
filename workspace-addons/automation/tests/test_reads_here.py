@@ -95,7 +95,7 @@ def test_the_add_on_switch_and_chat_id_of_a_round_start_no_process(same_orch, tm
     assert orchcli.is_active(ws) is False
     assert orchcli._is_chat_ticket(ws, "t_abcdef") is False
     assert orchcli.READS["here"] == before + 2
-    assert reads.answer(ws, ["chat", "id", "--json"]) == {"ticket": None, "paused": False}
+    assert reads.answer(ws, ["chat", "id", "--json"]) == {"ticket": None, "paused": False, "leads": []}
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the fake orch is a script with a #! line")

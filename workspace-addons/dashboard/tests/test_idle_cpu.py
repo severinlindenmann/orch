@@ -484,3 +484,17 @@ def test_a_changed_ticket_waits_for_the_budgeted_build_while_nobody_acts(tmp_pat
         assert patched == ["t_aaaaaa"] and kicks == [1, 1]
     finally:
         cache.close()
+
+
+def test_coming_back_to_an_open_tab_counts_like_a_reload(server, monkeypatch):
+    """ORCH-5935: a tab nobody clicked for a while got slow builds until it was reloaded. The read a page sends
+    when it is shown or picked again says so, and a plain poll still does not."""
+    import urllib.request
+
+    seen, real = [], state_cache.StateCache.active
+    monkeypatch.setattr(state_cache.StateCache, "active", lambda self: seen.append(1) or real(self))
+    for headers, counted in (({"X-Orch-Poll": "1"}, 0), ({"X-Orch-Poll": "1", "X-Orch-Back": "1"}, 1)):
+        seen.clear()
+        req = urllib.request.Request(server + "/api/state?have=abc", headers=headers)
+        urllib.request.urlopen(req, timeout=30).read()
+        assert len(seen) == counted, headers

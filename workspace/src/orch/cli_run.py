@@ -18,6 +18,7 @@ from orch import (
     net,
     nextstep,
     ownpasses,
+    people,
     runs,
     runs_live,
     runwatch,
@@ -25,6 +26,7 @@ from orch import (
     session_history,
     tend,
     term,
+    ticketindex,
     tickets,
 )
 from orch.errors import Refused
@@ -446,20 +448,18 @@ def _background_runs(root: Path) -> bool:
         return False
 
 
+def _line(root: Path) -> list[str]:
+    return [t for t, _ in runs_live.waiting_line(root)]
+
+
 def _line_place(root: Path, tid: str, line: list[str]) -> dict:
     """Where a start stands in the line for a free helper place, why it waits, and whether something here
     starts it by itself: {at, of, why, watched}."""
-    why = None
-    with contextlib.suppress(Exception):
-        why = runs_live._held(root) or runs_live._line_limit(root, tid)
-        if not why and (hit := runs_live._full(root)):
-            why = f"{hit} helpers are working at once, the most you allowed"
-        if not why:
-            why = runs_live.line_hold(root, tid)  # ORCH-2502: a start no person made, held by orch itself
+    hold = runs_live.line_why(root, tid)
     return {
         "at": line.index(tid) + 1,
         "of": len(line),
-        "why": why or "a place is free now",
+        "why": hold.why if hold else "a place is free now",
         "watched": _background_runs(root),
     }
 
@@ -475,6 +475,23 @@ def _line_text(n: str, place: dict) -> str:
 
 
 LINE_START = "orch run tend"
+
+
+def _in_line(root: Path, tid: str, queued: list[dict]) -> dict | None:
+    """The place of the ticket's queued start in the line (_line_place), or None when it stands in no line."""
+    slots = any(i.get("via") == "slots" for i in queued)
+    # inside ticketindex.reuse() (a dashboard state build) once for all that wait in it (ORCH-5790)
+    line = ticketindex.once("line", root, lambda: _line(root)) if slots else []
+    return _line_place(root, tid, line) if tid in line else None
+
+
+def line_words(root: Path, t: dict) -> str | None:
+    """`orch ticket show` of a ticket whose start waits in line: the words of `orch run status` (ORCH-5430: a
+    person's start of a ticket that waits on another one showed only that wait)."""
+    with contextlib.suppress(Exception):  # an unreadable line never hides the ticket
+        if place := _in_line(root, t["id"], runs.undelivered(root, t["id"])):
+            return _line_text(t.get("key") or t["id"], place)
+    return None
 
 
 def status_of(root: Path, tid: str) -> tuple[dict, str]:
@@ -497,11 +514,9 @@ def status_of(root: Path, tid: str) -> tuple[dict, str]:
         # is the whole line read (every pending file of the workspace). The dashboard asks this for 30 tickets
         # on every state build; the line read for each of them was 94% of that (1.6 s at 2,800 pending files)
         # and kept an idle dashboard near one full processor on a busy workspace.
-        slots = any(i.get("via") == "slots" for i in queued)
-        line = [t for t, _ in runs_live.waiting_line(root)] if slots else []
-        if tid in line:  # ORCH-2296: its start waits in line; say why, and who starts it
-            data["line"] = _line_place(root, tid, line)
-            text = _line_text(n, data["line"])
+        if place := _in_line(root, tid, queued):  # ORCH-2296: say why its start waits, and who starts it
+            data["line"] = place
+            text = _line_text(n, place)
         elif waiting and _background_runs(root):  # something here may pick it up: never "nothing will"
             text = (
                 f"{waiting} message{'s' if waiting != 1 else ''} waiting for the helper; no helper is "
@@ -515,7 +530,7 @@ def status_of(root: Path, tid: str) -> tuple[dict, str]:
         else:
             text = f"No run is active for this ticket. Start one: orch run start {n}"
         return data, text
-    st = runs.state(rec)
+    st = runs.snapshot(root, rec=rec).state
     data = {"ticket": tid, "running": st == "alive", "state": st, "pending": waiting, "claim": rec}
     watch = runwatch.describe(root, tid, rec)  # waiting on / idle since: the stuck signal a monitor reads
     data.update(watch)
@@ -788,7 +803,7 @@ def dispatch(args, root: Path) -> bool:
             raise Refused("Say which ticket: orch run input <ticket>")
         tickets.load(root, tid)
         run_env = os.environ.get("ORCH_RUN")
-        # ORCH-3917: the same rule as the Review check (tickets._finish_status): a caller labelled agent: (an
+        # ORCH-3917: the same rule as the Review check (tickets.finish_status): a caller labelled agent: (an
         # unrecognised helper, --by agent:..., a caller with no terminal) is a helper, so its read counts;
         # otherwise it only looked and the move to Review stayed refused for good
         agent = bool(run_env or tickets.agent_tool() or by.startswith("agent:"))
@@ -915,7 +930,7 @@ def dispatch(args, root: Path) -> bool:
     elif sub == "release":
         run_id = args.run or os.environ.get("ORCH_RUN")
         rec = runs.read(root, tid)
-        if rec and not run_id and isinstance(rec.get("pid"), int) and runs.state(rec) == "alive":
+        if rec and not run_id and isinstance(rec.get("pid"), int) and runs.snapshot(root, rec=rec).alive:
             raise Refused(
                 f"A helper process is working on {tid}. Only that run can release it (--run {rec['run']})."
             )
@@ -962,6 +977,8 @@ def dispatch(args, root: Path) -> bool:
             from orch import health
 
             signed_out = health.signed_out(root, agent)
+            if signed_out and not people.start_allowed(root, tid, by)[0]:
+                signed_out = None  # ORCH-4926: runs.start below refuses it now, nothing waits for the sign-in
             if signed_out and tickets.wait_for_signin(root, tid, signed_out["line"], "orch"):
                 # the saved check may be old: a sign-in since then goes on at once
                 health.soon(root, force=True)

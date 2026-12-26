@@ -131,26 +131,6 @@
   "hex": 8,
   "style": 0
  },
- "workspace-addons/dashboard/mockup/board/draft-4500/draft.css": {
-  "hex": 0,
-  "style": 0
- },
- "workspace-addons/dashboard/mockup/board/draft-576/c2-data.js": {
-  "hex": 4,
-  "style": 0
- },
- "workspace-addons/dashboard/mockup/board/draft-576/c2.js": {
-  "hex": 2,
-  "style": 0
- },
- "workspace-addons/dashboard/mockup/board/draft-576/data.js": {
-  "hex": 4,
-  "style": 0
- },
- "workspace-addons/dashboard/mockup/board/draft-576/draft.css": {
-  "hex": 0,
-  "style": 0
- },
  "workspace-addons/dashboard/mockup/errors/addon-off.html": {
   "hex": 1,
   "style": 0
@@ -189,10 +169,6 @@
  },
  "workspace-addons/dashboard/mockup/settings/addon-detail.html": {
   "hex": 1,
-  "style": 0
- },
- "workspace-addons/dashboard/mockup/settings/draft-4146/draft.css": {
-  "hex": 0,
   "style": 0
  },
  "workspace-addons/dashboard/mockup/settings/settings-about.html": {
@@ -239,10 +215,6 @@
   "hex": 11,
   "style": 0
  },
- "workspace-addons/dashboard/mockup/settings/settings-safety.html": {
-  "hex": 11,
-  "style": 0
- },
  "workspace-addons/dashboard/mockup/settings/settings-signin.html": {
   "hex": 11,
   "style": 0
@@ -253,10 +225,6 @@
  },
  "workspace-addons/dashboard/mockup/sync/sync.html": {
   "hex": 1,
-  "style": 0
- },
- "workspace-addons/dashboard/mockup/ticket/draft-4281/draft.css": {
-  "hex": 0,
   "style": 0
  },
  "workspace-addons/dashboard/src/orch_dashboard/web/pages/chat.css": {
