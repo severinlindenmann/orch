@@ -141,11 +141,11 @@ def tier_of(name: str) -> dict:
     return {"tier": e["tier"], "why": str(e.get("why") or ""), "suggested": e.get("suggested") is True}
 
 
-# Add-ons orch shipped once and took away (Sheets: owner, 14 Dec, ORCH-4130). A workspace that still lists
-# one loses it on update (_retire_removed): its skill and its block in the instruction files go and it leaves
-# the workspace's add-on list. The person's own files (the sheets/ folder) and the add-on's folder under
-# .orch/addons stay as they are.
-REMOVED_ADDONS = ("sheets",)
+# Add-ons orch shipped once and took away (owner: Sheets 14 Dec, ORCH-4130; Context 22 Dec, ORCH-4745).
+# A workspace that still lists one loses it on update (_retire_removed): its skill and its block in the
+# instruction files go and it leaves the workspace's add-on list. The person's own files (the sheets/ folder)
+# and the add-on's folder under .orch/addons (Context's saved items) stay as they are, out of git.
+REMOVED_ADDONS = ("context", "sheets")
 
 
 # ---------------------------------------------------------------- sources

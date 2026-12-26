@@ -110,9 +110,3 @@ name = "files"
 path = "workspace-addons/files"
 tier = "orch"
 why = "Preview: not finished yet"
-
-[[addon]]
-name = "context"
-path = "workspace-addons/context"
-tier = "orch"
-why = "Preview: not finished yet"
