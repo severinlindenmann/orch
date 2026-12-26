@@ -8,7 +8,9 @@ from datetime import datetime
 from pathlib import Path
 
 
-def _text(root: Path, relative: str) -> str:
+def _text(root: Path, relative: str, newest: bool = False) -> str:
+    """At most a megabyte of the file. `newest`: its end (a log grows at its end, and the question asked
+    last is the one that waits), from the first whole line."""
     p = root
     try:
         for part in (".orch", *relative.split("/")):
@@ -18,6 +20,10 @@ def _text(root: Path, relative: str) -> str:
         if not p.is_file():  # no pipes or devices (a read could block)
             return ""
         with p.open("rb") as f:
+            cut = newest and p.stat().st_size > 1_000_000
+            if cut:
+                f.seek(-1_000_000, 2)
+                f.readline()  # the rest of a line cut in half
             return f.read(1_000_000).decode("utf-8", "replace")
     except (OSError, ValueError):
         return ""
@@ -50,7 +56,7 @@ def mark(root: Path, tickets: list[dict]) -> None:
     The sent log currently omits receipts, so those messages have delivered=None.
     """
     asked = _object(_text(root, "secrets/questions-sent.json"))
-    records = [_object(line) for line in _text(root, "run/relay/sent.jsonl").splitlines()]
+    records = [_object(line) for line in _text(root, "run/relay/sent.jsonl", newest=True).splitlines()]
     queued = root / ".orch" / "outbox"
     if not (root / ".orch").is_symlink() and not queued.is_symlink():
         try:

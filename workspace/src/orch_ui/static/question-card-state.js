@@ -18,7 +18,7 @@
     const undoMs = opts.undoMs || UNDO_MS;
     const newId = opts.newId || (() => 'a_' + Math.random().toString(36).slice(2, 10));
     const subs = [];
-    let timer = null, tick = null, deadline = 0;
+    let timer = null, tick = null, deadline = 0, round = 0; /* round: a reset ends the send that is on its way */
     let state = {phase: 'idle'};
 
     const set = next => { state = next; subs.forEach(f => f(state)); };
@@ -80,7 +80,7 @@
     async function fire() {
       if (state.phase !== 'pending') return;
       stopTimers();
-      const {answer, actionId} = state;
+      const {answer, actionId} = state, mine = ++round;
       set({phase: 'sending', answer, actionId});
       let res, waitTimer = null;
       const timedOut = new Promise(resolve => {
@@ -88,15 +88,16 @@
       });
       try { res = await Promise.race([opts.send(answer, actionId), timedOut]); } catch (e) { res = {status: 0, message: 'orch did not answer. Try again in a moment.'}; }
       if (waitTimer !== null) clock.clearTimeout(waitTimer);
+      if (mine !== round) return; /* reset meanwhile: the card (and a next answer kept for a reload) stays as it is */
       clear();
       if (res && res.status >= 200 && res.status < 300) set({phase: 'sent', answer, who: res.who, via: res.via});
       else if (res && res.status === 409) set({phase: 'conflict', answer, other: res.other || {}});
       else set({phase: 'error', answer, message: (res && res.message) || 'Not sent. Try again.'});
     }
 
-    function reset() { stopTimers(); clear(); set({phase: 'idle'}); }
+    function reset() { round++; stopTimers(); clear(); set({phase: 'idle'}); }
 
-    return {init, choose, undo, reset, getState: () => state, subscribe: f => { subs.push(f); return () => subs.splice(subs.indexOf(f), 1); }};
+    return {init, choose, undo, reset, getState: () => state, subscribe: f => { subs.push(f); return () => { const i = subs.indexOf(f); if (i >= 0) subs.splice(i, 1); }; }};
   }
 
   /* Who and where in plain words: "Marco" (never "human:marco"), and "terminal" for the stored word "cli". */

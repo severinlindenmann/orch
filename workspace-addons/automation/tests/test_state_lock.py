@@ -20,13 +20,15 @@ def test_writers_in_parallel_lose_no_key(ws):
     assert {k: v["count"] for k, v in st.items()} == {f"t_par{n:05d}": 100 for n in range(4)}
 
 
-def test_an_unreadable_state_file_is_kept_never_overwritten_with_one_ticket(ws):
+def test_an_unreadable_state_file_is_kept_never_overwritten_with_one_ticket(ws, capsys):
     update_state(ws, "t_keep0001", last_run="x")
     d = ws / ".orch" / "addons" / "automation"
     (d / "state.json").write_text('{"t_keep0001": {"last_run": "x"}, "t_keep0002": ')  # cut short
     update_state(ws, "t_new00001", last_run="y")
     assert json.loads((d / "state.json").read_text()) == {"t_new00001": {"last_run": "y"}}
     assert "t_keep0002" in (d / "state.json.broken").read_text()  # the old file is there to fix by hand
+    said = capsys.readouterr().err  # never moved away without a word (ORCH-5111)
+    assert "state.json.broken" in said and len(said.strip().splitlines()) == 1
 
 
 def test_the_lock_works_without_the_core_installed(ws, monkeypatch):

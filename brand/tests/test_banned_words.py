@@ -105,3 +105,24 @@ def test_word_removed_in_another_file_does_not_cancel(tmp_path):
 def test_removed_line_starting_with_dashes_is_not_a_header():
     diff = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n--- gate here\n+++ gate here\n"
     assert cbw.find_hits(diff, []) == []
+
+
+def test_a_file_with_an_umlaut_in_its_name_is_checked(tmp_path, capsys):
+    """git puts such a path in quotes ("b/\\303\\274ber uns.md"): the header was not read and the file skipped."""
+    make_repo(tmp_path, "hello\n", "hello\nevery helper needs a certificate\n", name="über uns.md")
+    assert run(tmp_path) == 1
+    assert "über uns.md:2: certificate" in capsys.readouterr().out
+
+
+def test_a_quoted_path_in_a_diff_is_read_as_its_name():
+    diff = (
+        'diff --git "a/docs/\\303\\274ber.md" "b/docs/\\303\\274ber.md"\n'
+        '--- "a/docs/\\303\\274ber.md"\n+++ "b/docs/\\303\\274ber.md"\n@@ -1,0 +2 @@\n+a keypair\n'
+    )
+    assert cbw.find_hits(diff, []) == [("docs/über.md", 2, "keypair")]
+    assert cbw.find_hits(diff, ["docs/*"]) == []  # the allowlist reads the real name too
+
+
+def test_a_path_with_a_space_is_named_without_the_tab_git_adds():
+    diff = "diff --git a/my doc.md b/my doc.md\n--- a/my doc.md\t\n+++ b/my doc.md\t\n@@ -1,0 +2 @@\n+the gate\n"
+    assert cbw.find_hits(diff, []) == [("my doc.md", 2, "gate")]

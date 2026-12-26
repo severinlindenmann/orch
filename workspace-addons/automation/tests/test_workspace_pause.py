@@ -259,3 +259,13 @@ def test_orch4353_an_old_held_question_is_taken_back_and_its_start_tried(ws):
     assert read("t_h0000002")["questions"][0]["answer"].startswith("Taken back: It starts by itself")
     assert read("t_h0000003")["questions"][0]["answer"] is None, "a refused credit still needs the person"
     assert s.tick(T(8, 1)) == [] and runs_started(ws) == ["t_h0000002"]  # never twice
+
+
+def test_a_question_on_a_closed_ticket_is_never_taken_back(ws):
+    """ORCH-4703: core refuses the take-back on a closed ticket, so it was tried again on every pass."""
+    held = "The helper could not start: Not started: Monitor: Processor overloaded: new helpers wait."
+    for tid, status, text in (("t_shut0001", "done", PAUSED_Q), ("t_shut0002", "dropped", held)):
+        q = {"id": "q1", "text": text, "options": [], "kind": "automation:failure", "answer": None}
+        add_ticket(ws, tid, status=status, questions=[q])
+    Scheduler(ws).tick(T(8))
+    assert [c for c in calls(ws) if "--take-back" in c["args"]] == []

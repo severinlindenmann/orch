@@ -18,8 +18,6 @@ import threading
 from datetime import datetime
 from pathlib import Path
 
-from orch import history
-
 from .sessionprefs import _replace
 
 KEEP = 1000  # tickets kept; the oldest go first
@@ -84,6 +82,8 @@ def mark(root: Path, tickets: list[dict]) -> None:
     pinned = [t for t in tickets if t.get("pinned") is True]
     if not pinned:
         return
+    from orch import history  # here, not on top: the page's own start runs before orch is on the path
+
     seen = read(root)
     for t in pinned:
         lines = history.lines(root, t)

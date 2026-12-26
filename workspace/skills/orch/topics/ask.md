@@ -21,6 +21,8 @@ Limits of `orch ask`:
 
 Every question for the person goes on the ticket this way, never only in your reply: a question in the reply alone is not seen (the ticket keeps saying Working), and orch sends you back once when a turn ends that way.
 
+With `workflow.review_cards` cards waiting on Review (default 30) a new one is refused: decide it yourself when it can be undone, else go on with other steps and ask later (`orch wait <id> --until <time>`).
+
 One card per decision, with every variant as an option. `orch ask` keeps the list short by itself: the very same question (words, options, facts) answered less than 12 hours ago is not asked again (it prints the answer: go on with it), the same question with other options replaces the open one, and a question tied to a step (`--check`) is taken back when that step is finished.
 
 Write the question for a person who has not seen your work, in plain words:

@@ -226,6 +226,8 @@ def is_tool_hook(argv: list[str]) -> bool:
     return argv[:1] in (["work-check"], ["protected-check"]) and "--hook" in argv
 
 
+NOT_FINISHED = "orch is still updating or its last update did not finish. Try again in a moment; "
+
 STAND_IN_MAIN = """
 
 def main():
@@ -244,8 +246,7 @@ def main():
         if any(updating(home) for home in homes):
             text = still_updating(homes)
         else:  # no update runs, yet orch's files are missing: say what to do (R8.4)
-            text = "orch is still updating or its last update did not finish. "
-            text += "Try again in a moment; " + REINSTALL
+            text = NOT_FINISHED + REINSTALL
     except Exception:  # noqa: BLE001 - the stand-in never shows a traceback
         pass
     sys.stderr.write(text + "\\n")
@@ -288,7 +289,8 @@ def stand_in_source() -> str:
     head = (
         f'"""orch\'s stand-in while a reinstall replaces orch ({STAND_IN_TAG})."""\n'
         "import os\nimport stat\nimport sys\nimport time\nfrom pathlib import Path\n\n"
-        f"MAX_AGE = {MAX_AGE!r}\nREINSTALL = {reinstall!r}\n\n\n"
+        f"MAX_AGE = {MAX_AGE!r}\nREINSTALL = {reinstall!r}\n"
+        f"NOT_FINISHED = {NOT_FINISHED!r}\n\n\n"
     )
     parts = [inspect.getsource(f) for f in (*STAND_IN_PARTS, is_record_hook, is_tool_hook)]
     return head + "\n\n".join(parts) + STAND_IN_MAIN
@@ -368,6 +370,25 @@ def refuse_updating(argv: list[str], text: str) -> int:
     return 3
 
 
+def half_installed(e: Exception) -> bool:
+    """orch's own files do not fit together: an update was stopped while uv replaced them, and uv may still
+    be at work although the marker's process is gone (ORCH-4916). Only an error about orch's own modules and
+    files, and only in orch's uv tool folder: a source checkout keeps its traceback."""
+    if not (Path(sys.prefix) / "uv-receipt.toml").is_file():
+        return False
+
+    def own(name) -> bool:
+        return isinstance(name, str) and name.split(".")[0] in ("orch", "orch_ui")
+
+    if isinstance(e, ImportError):
+        return own(e.name)
+    if isinstance(e, AttributeError):  # a new module next to an old one
+        return isinstance(e.obj, type(sys)) and own(e.obj.__name__)
+    if isinstance(e, FileNotFoundError) and isinstance(e.filename, (str, os.PathLike)):
+        return (Path(__file__).resolve().parent / "orch") in Path(e.filename).resolve().parents
+    return False
+
+
 def main():
     ensure_stand_in()
     argv = sys.argv[1:]
@@ -382,6 +403,14 @@ def main():
         tell = "--json" not in argv and sys.stderr.isatty()
         if not wait_out(homes, limit, tell):
             return refuse_updating(argv, still_updating(homes))
-    from orch.cli import main as cli_main
+    try:
+        from orch.cli import main as cli_main
 
-    return cli_main()
+        return cli_main()
+    except (ImportError, AttributeError, FileNotFoundError) as e:
+        if not half_installed(e):
+            raise
+        if is_tool_hook(argv):
+            return 0
+        again = REINSTALL_WIN if sys.platform == "win32" else REINSTALL_POSIX
+        return refuse_updating(argv, NOT_FINISHED + again)

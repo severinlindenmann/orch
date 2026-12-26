@@ -105,7 +105,7 @@ function liveWallMark(s) {
   return liveWallAsks(s) ? 'needs-you' : s.status;
 }
 // The line under the summary (draft D): "24 sessions · 8 of 8 helpers working"; ORCH-1695: plain words, not "helper
-// places in use". Without a limit (Settings > Helper > Helpers at once) the counts above say it already: the sessions
+// places in use". Without a limit (Settings > Limits > Never more than) the counts above say it already: the sessions
 // only. p: {used, max} as the Start choice reads it (pages/live-start.js).
 function liveWallTotal(n, p) {
   if (!p || typeof p !== 'object') return liveWallSessions(n);

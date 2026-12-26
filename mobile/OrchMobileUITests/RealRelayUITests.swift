@@ -16,7 +16,7 @@ final class RealRelayUITests: XCTestCase {
 
     private func launch(reset: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-undoSeconds", "4"] + (reset ? ["-resetState", "YES"] : [])
+        app.launchArguments += ["-homeTab", "chats", "-undoSeconds", "4"] + (reset ? ["-resetState", "YES"] : [])
         app.launch()
         return app
     }
@@ -165,7 +165,7 @@ final class RealRelayUITests: XCTestCase {
         try? Data().write(to: sig.appendingPathComponent("paired"))
         var waited = 0
         while !FileManager.default.fileExists(atPath: sig.appendingPathComponent("synced").path) && waited < 120 { sleep(1); waited += 1 }
-        app.terminate(); app.launchArguments = ["-undoSeconds", "4"]; app.launch()   // the app reads the feed again when it opens
+        app.terminate(); app.launchArguments = ["-homeTab", "chats", "-undoSeconds", "4"]; app.launch()   // the app reads the feed again when it opens
         let ids = (env["ORCH_TICKETS"] ?? "").split(separator: ",").map(String.init)
         XCTAssertEqual(ids.count, 3)
         _ = app.buttons["ticket-\(ws)|\(ids[0])"].waitForExistence(timeout: 25); shot("19-chats-after-pair")

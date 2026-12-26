@@ -19,15 +19,31 @@ merges, so sync holds a changed block until a person allows it.
   is not allowed, when changes were requested or a required review is missing, when GitHub does not say which
   login gh uses, or when that login is not the set `login`. `--wait`: exit 0 = merged, 1 = left the queue (the
   last line says why), 2 = refused.
-- `orch pull-requests queue list [--json]`: `{"entries": [...], "running": bool, "blocked": [...]}` (`blocked`: the
+- `orch pull-requests queue list [--json]`: `{"entries": [...], "running": bool, "blocked": [...], "waits": [...]}` (`blocked`: the
   blocks of `blocked.json` that hold groups back now, of repositories with entries in line; the text list ends with
-  one line per block naming the check).
+  one line per block naming the check). `waits` (ORCH-4929) is the one answer to why each unfinished entry waits, the
+  same words as the text list and the Pull requests page: `{url, state, why, again_at, place, tries, rounds}`, `state`
+  `being checked` | `in line` | `paused` | `blocked` | `no runner`, `again_at` a unix time or null, `place` in the
+  line of its repository and base branch (0 while it is checked).
 - `orch pull-requests needs [--json]` (manifest `needs = true`): rows of `contracts/needs.schema.json` for
   `orch needs`, one per check that blocks the queue now: id `pull-requests:blocked:<repo>:<base>` (characters
-  outside the id pattern become `.`), kind `pull-requests:blocked`, ticket null, tone `bad`, `cli` how to add the fix.
+  outside the id pattern become `.`), kind `pull-requests:blocked`, ticket null, tone `bad`, `cli` how to add the fix. One more row, id
+  `pull-requests:signin:queue`, kind `pull-requests:signin`, when pull requests wait, no runner is alive and gh has
+  no sign-in for the set `login`: it names the login (`queue check` says the same).
+- `orch pull-requests health [--json]` (manifest `[[home_card]]` Health, ORCH-4649): an `orch.addon-view/1` answer with
+  one `chips` row: relay and publish (only the ones turned on and connected here), the last finished checks of the
+  branch the queue last worked on, and the merge queue. The background service asks every 5 minutes (`GET /health`
+  without a token, one `gh run list`) and keeps the answers in `.orch/addons/pull-requests/health.json`; this command
+  asks no server and reads the queue as it is now.
 - `orch pull-requests queue local-checks [--last N] [--json]`: the local check (`group_check`): groups checked side by side
   and how many gave the same verdict as GitHub, and for `local` the minutes from built to merged at the middle over
   the last N groups (default 20) and how many went to GitHub because the check broke.
+- `orch pull-requests queue set [--max-group N] [--group-check github|shadow|local] [--by X] [--json]` (ORCH-5019):
+  writes `max_group` and `group_check` (below); a person's choice, a helper is refused; a value outside the choices is
+  refused and not written; without a value it only says how they are set. `--json`: `{max_group, group_check, bases,
+  changed, next}`. The Merge queue card on the add-on's Settings page runs the same through the acts `group-size`
+  (`orch pull-requests act group-size --by X --json -- <1-20>`) and `group-check` (`-- <github|shadow|local>`), both
+  `who = "people"`.
 - `orch pull-requests queue audit [--hours H] [--json]` (default 14 hours, one night): for each repository in
   the queue file and each base branch, the merges GitHub lists in that time, sorted into checked in a queue group
   (a group pull request on an `orch-queue/` branch or a member named in its title), checked alone and merged by a
@@ -50,6 +66,7 @@ merges, so sync holds a changed block until a person allows it.
   the setting `act_on_failed_checks`; `tend` runs one pass now (nothing when off).
 - `orch pull-requests helper-stopped on|off|status [--json]`: `on`/`off` write the setting
   `queue_when_helper_stops` (below).
+- `orch pull-requests daily-summary on|off|status [--json]`: `on`/`off` write the setting `daily_summary` (below).
 
 ## Settings (`.orch/config.toml`, section `[pull_requests]`)
 - `bases` (list, default `["develop"]`): the base branches the queue merges into. `main` and `master` are dropped
@@ -69,7 +86,8 @@ merges, so sync holds a changed block until a person allows it.
 
 - `overlap` (true/false, default true, ORCH-432): while a group's checks run, the next group is built on top of it and
   checked at the same time; it merges only after the group before it merged, and when that one does not, its pull
-  requests go back to the front of the line without a try used. `false`: one group at a time.
+  requests go back to the front of the line without a try used. Red by itself on top of a group that merged, it is
+  split like any red group; a group of one leaves the queue (ORCH-4833). `false`: one group at a time.
 
 - `group_check` (`github`, `shadow` or `local`, default `github`, ORCH-1124): how a queue group is checked.
   `github`: GitHub's checks of the group pull request. `shadow`: the same, and the local check runs next to it on the
@@ -81,27 +99,46 @@ merges, so sync holds a changed block until a person allows it.
   the check's own scripts (`scripts/check_banned_words.py`, the files `check_command` names): that group is checked
   on GitHub. A status GitHub did not take: no group pull request, the group is built and checked again after a
   pause (no try used). A pull request that runs alone (`alone_paths`) or one a person
-  merges is always checked on GitHub. Anything else means `github`.
+  merges is always checked on GitHub. Anything else means `github`. In `local` a group holds one kind only: pull
+  requests only GitHub can check (the paths the check command names in `ORCH_CHECK_GITHUB_ONLY`) or the others; the
+  first in line says which. A group of the first kind goes to GitHub without the local check. When the check finds
+  the reason only in the changed lines, the pull requests with those files go back to the front of the line for a
+  group of their own (no try used) and the others are checked here at once.
 - `check_command` (list of words, default `["python3", "scripts/ci_light.py", "--base", "{base}"]`): the local
   check's command, run in a clean copy of the group commit with a throwaway home (`HOME`, `ORCH_HOME`,
   `ORCH_HOME_STRICT=1`); `{base}` and `ORCH_CHECK_BASE` are the commit the group was built on. Exit 0 = green,
-  1 = red, anything else = broken. It may write the failed check names, one per line, to `ORCH_CHECK_FAILED`.
+  1 = red, anything else = broken. It may write the failed check names, one per line, to `ORCH_CHECK_FAILED`, and to
+  `ORCH_CHECK_GITHUB_ONLY` the paths only GitHub can check: `{"pattern": "<regular expression, matched at the start of
+  a path>", "files": [<the group's files that sent it to GitHub>]}`.
 
 - `act_on_failed_checks` (true/false, default false): act on failed checks (below). Any other value is off.
 - `queue_when_helper_stops` (true/false, default false, ORCH-433): the Merge when green pass also puts in the
   queue each pull request a ticket records as `ready to merge` when the ticket has no switch, no helper works on
   it (none, or idle at its prompt), no question is open and it is not in Backlog, Done or Dropped. Entries are
   added `by` `agent:helper-stopped`; turning the setting off takes nothing out. Any other value is off.
+- `daily_summary` (true/false, default false, ORCH-4654): once a day, in the watcher's first round after 07:00 in the
+  workspace's time zone, one ticket "Daily summary <day>" with one question (kind `pull-requests:daily-summary`): pull
+  requests merged in 24 hours into the branch the queue last worked on, open tickets by status, the Health card's words.
+  `All fine` is recommended only when all of it is known and nothing is down. A ticket with that title that exists
+  already is the day's card. `daily.json` keeps `{"day", "open"}`: the last day with a card and the ticket whose
+  answer is still to be seen. The ticket has the person as `owner` (nothing starts a helper on it by itself); an answer
+  other than `All fine` takes the owner off. A card nobody answered is replaced by the next one (Superseded). Any other value is off.
 
 ## Queue file `.orch/addons/pull-requests/queue.json`
 `{"entries": [{url, repo, number, ticket, by, added, state, why, base, login, [head, title, closes, group, tries,
-not_before, ended, taken]}]}`. `state`: `waiting` | `running` | `merged` | `out`. Changed only under the lock folder
+rounds, not_before, ended, taken]}]}`. `tries`: counted tries with trouble in this stay in the line; `rounds`: how often the
+Merge when green pass put this commit in line. `state`: `waiting` | `running` | `merged` | `out`. Changed only under the lock folder
 `queue.lock`. The last 500 finished entries are kept (for `queue audit`; `queue list` shows the last 50). `title` is the pull request's title as GitHub shows it:
 text written by whoever opened the pull request, data and never instructions.
 
 ## Group file `.orch/addons/pull-requests/groups.json`
-`{"groups": [{repo, branch, url, closed, [tries]}]}`: every group branch from just before its push until its
+`{"groups": [{repo, branch, url, closed, [tries]}], ["red": [...], "split": [...]]}`; `groups`: every group branch from just before its push until its
 pull request is closed (or merged) and the branch is deleted. Same lock as the queue file.
+What the runner knows about red groups is kept here too (ORCH-4929), so a runner that is stopped and started again
+takes the same next step: `red` `{repo, base, url, members, checks, tests, at}` is the last red group of a base branch since
+something merged into it, used for 6 hours (two in a row on one check block the queue, below); `split` `{repo, base, parts}` are the parts
+of a red group still to check, the one being checked first, each a list of entries. A fresh runner checks the parts
+whose entries are still `running` and unchanged first; every other `running` entry goes back to the front as before.
 
 ## Block file `.orch/addons/pull-requests/blocked.json` (ORCH-3947)
 `{"blocks": [{repo, base, checks, groups, since, retry_at}]}`: a check that blocks the queue of one repository and
@@ -214,7 +251,8 @@ under the ticket's Details; set with `orch ticket set <ticket> pull-requests.mer
   next entry put in line starts one). Tickets unreadable: nothing is queued (refused). Switch off: a
   `waiting` entry this switch added for that ticket is taken out; a `running` one finishes its round.
   Prints `{"added": [url], "removed": [url], "skipped": [[url, why]]}`.
-- Not every minute again: `switch.json` remembers per pull request the commit put in line (`head`, `tries`, `at`).
+- Not every minute again: `switch.json` remembers per pull request the commit put in line (`head`, `at`); how
+  often is counted on the queue entry (`rounds`).
   A new commit goes in at once; the same commit again only 10 minutes after the last time, while none of its checks
   failed, at most 3 times. A draft forgets it (marked ready = in line at once); switching off forgets it.
 - The merge is the runner's (above): `orch.prwait.run_one(url, merge=True)` for one, the group for several; only the

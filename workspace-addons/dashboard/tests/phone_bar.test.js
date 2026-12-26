@@ -99,7 +99,7 @@ test('phone list: groups as short rows, the state mark on the right (never a but
   const {c, groups} = listCtx(list);
   const out = c.phoneList(list);
   assert.equal(out.attrs.className, 'short-list', 'the page draws it only where it is the list, so no width hides it');
-  assert.deepEqual(groups.map(g => g.title), ['Needs you', 'Working', 'Backlog']);
+  assert.deepEqual(groups.map(g => g.title), ['Needs you', 'Being built', 'Backlog']);
   const need = groups[0].rows[0];
   assert.equal(need.key, 'WS-1');
   assert.match(need.fact, /^Question/);

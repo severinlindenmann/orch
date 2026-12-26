@@ -49,7 +49,7 @@ const REPO = path.resolve(__dirname, '..', '..', '..');
 let SIZE = { width: 1280, height: 900 };
 /** Add-ons of this checkout the demo home has installed (off until a click-through turns one on, see server.py):
  *  every orch the run starts sees the same ones. */
-const ADDONS = ['focus', 'lessons', 'pull-requests', 'factory', 'sync', 'automation', 'browse', 'insights', 'skills', 'usage'];
+const ADDONS = ['focus', 'lessons', 'pull-requests', 'factory', 'sync', 'automation', 'browse', 'insights', 'skills', 'usage', 'monitor'];
 const UV_RUN = ['uv', 'run', '-q', '--project', path.join(REPO, 'workspace'),
   ...ADDONS.flatMap(n => ['--with-editable', path.join(REPO, 'workspace-addons', n)])];
 /** `python -I -c AT_TERMINAL <orch words>`: orch with a terminal as its input, as a person types it. An unattended
@@ -609,7 +609,7 @@ from pathlib import Path
 from orch import runs, runs_live, spaces
 root = Path.cwd()
 for _ in range(8):
-    live = [p.stem for p in (runs.run_dir(root) / "tickets").glob("t_*.json") if runs.running(root, p.stem)]
+    live = [p.stem for p in (runs.run_dir(root) / "tickets").glob("t_*.json") if runs.snapshot(root, p.stem).held]
     if not live:
         break
     for tid in live:

@@ -318,11 +318,16 @@
       if (!typing && e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); setTyping(true); return false; }
       if (typing && e.key === 'Escape' && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
-        const now = Date.now();
+        /* ORCH-6130: the gap is between the presses (the event's own time), not between their handling: a busy page
+           handled the second one late, so the first reached the helper (its step stopped) and typing stayed on */
+        const at = e.timeStamp || performance.now();
+        const waiting = escTimer !== null;
         clearTimeout(escTimer); escTimer = null;
-        if (escAt && now - escAt < ESC_TWICE) { escAt = 0; setTyping(false); return false; }
-        escAt = now;
-        escTimer = setTimeout(() => { escTimer = null; escAt = 0; if (typing) { out += '\x1b'; schedule(); } }, ESC_TWICE);
+        if (escAt && at - escAt < ESC_TWICE) { escAt = 0; setTyping(false); return false; }
+        if (waiting) sendEsc();  // a press of its own, its timer only late: not lost
+        escAt = at;
+        /* one more turn before it goes: after a stall a second press already queued is handled first */
+        escTimer = setTimeout(() => { escTimer = setTimeout(() => { escTimer = null; sendEsc(); }, 0); }, ESC_TWICE);
         return false;
       }
       const k = String(e.key || '').toLowerCase();
@@ -334,6 +339,7 @@
       if (e.ctrlKey && !e.altKey && !macKeys() && (k === 'v' || (k === 'c' && e.shiftKey))) return false;
       return true;
     }
+    function sendEsc() { if (typing) { out += '\x1b'; schedule(); } }
     function words() {
       const w = !live ? WORDS[state] || WORDS.none : typing ? (o.plain ? WORDS.typePlain : WORDS.type)
         : allowed && canType ? (taken ? WORDS.taken : WORDS.watch) : ownerOnly ? WORDS.ownerOnly : turnOn && !allowed ? WORDS.offLink : WORDS.off;

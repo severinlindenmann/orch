@@ -21,6 +21,7 @@ ALLOW = {
     ("workspace/src/orch/tickets.py", "note_results"): "writer: files with a line already (text only)",
     ("workspace/src/orch/tickets.py", "quiet_since"): "timestamps only (Quiet since, G2)",
     ("workspace/src/orch/ticketindex.py", "_row"): "timestamps only (newest line time for Quiet since)",
+    ("workspace/src/orch/standing.py", "quiet_week"): "timestamps only (Quiet for a week, ORCH-4985)",
     ("workspace/src/orch/ticketindex.py", "event_at"): "timestamps only (work-check, ORCH-4802)",
     ("workspace/src/orch/ticketindex.py", "done_at"): "time and text of the done line, no author (ORCH-3569)",
     ("workspace/src/orch/ticketindex.py", "_chat_count"): (

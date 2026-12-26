@@ -236,7 +236,7 @@ def test_ci_passes_the_route_to_every_linux_job_and_runs_all_of_them_on_orch_edg
     assert "if: ${{ !cancelled() && needs.changes.result == 'success' && (" in body and ON_EDGE in body
 
 
-@pytest.mark.parametrize("file,job", [("clock.yml", "suites"), ("relay.yml", "test"), ("publish.yml", "test"),
+@pytest.mark.parametrize("file,job", [("clock.yml", "suites"), ("relay.yml", "test"), ("relay.yml", "browser-page"), ("publish.yml", "test"),
                                       ("e2e-smoke.yml", "smoke"), ("addons.yml", "services")])
 def test_each_linux_job_runs_one_leg_per_machine_with_a_throwaway_home(file, job):
     text = (WF / file).read_text()
