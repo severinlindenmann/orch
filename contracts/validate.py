@@ -3908,7 +3908,7 @@ def cg_host_note(m):
         and isinstance(u, dict)
         and u.get("kind") == "note"
         and b.get("by") == g.get("host")
-        and not any(k in b for k in ("origin", "group_event", "task", "own_seq"))
+        and not any(k in b for k in ("origin", "group_event", "task", "own_seq", "to_person"))
     )
 
 

@@ -2536,6 +2536,10 @@ def test_a_host_note_for_this_member_alone_needs_no_seq_and_is_shown(proj, run, 
     assert "needs group.seq" in inbox(run, rel, passed_on)[0]["note"]
     loud = from_host("text", {"text": "loud"}, id=mid("hn-loud"))
     assert "needs group.seq" in inbox(run, rel, loud)[0]["note"]
+    for_the_person = from_host(
+        "text", {"text": "x", "update": {"kind": "note"}, "to_person": True}, id=mid("hn-person")
+    )
+    assert "needs group.seq" in inbox(run, rel, for_the_person)[0]["note"]
 
 
 def test_a_group_task_result_leaves_only_after_the_members_person_accepted_it(proj, run, rel, member):
