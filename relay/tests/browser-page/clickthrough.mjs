@@ -228,14 +228,19 @@ async function oneFilledPerPage(browser, stage) {
   must((await page.locator('.b-thread-h h1').innerText()) === 'Price list 2027' && (await page.locator('.b-thread .msg-row .thread-line-text', { hasText: 'I read your notes' }).count()) === 0, 'a late answer for another ticket is dropped, not shown under Price list 2027');
   await page.unroute(/\/v1\/phone\/updates\?workspace=.*ticket=t_aaaaaa/);
   // A send whose answer is lost is sent again with the same id: the workspace gets it once (outside review 7).
-  let lost = true;
-  await page.route('**/v1/phone/send', async (r) => { if (!lost) return r.continue(); lost = false; await r.fetch(); await r.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"The relay is busy. Try again."}' }); });
+  let lost = true, tries = 0;
+  await page.route('**/v1/phone/send', async (r) => { tries += 1; if (!lost) return r.continue(); lost = false; await r.fetch(); await r.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"The relay is busy. Try again."}' }); });
   await page.getByPlaceholder(/^Write /).fill('Only once please');
   await page.getByRole('button', { name: 'Send' }).click();
-  await page.waitForTimeout(800);
-  must((await page.locator('[data-composer] [name=text]').inputValue()) === 'Only once please', 'a send that failed keeps the text');
-  await page.getByRole('button', { name: 'Send' }).click();
-  await page.locator('.msg-row.mine .thread-line-text', { hasText: 'Only once please' }).first().waitFor();
+  // it waits until the page reads the relay's list, which has the text already and shows it as Sent
+  await page.locator('.msg-row.mine', { hasText: 'Only once please' }).waitFor();
+  must((await page.locator('[data-composer] [name=text]').inputValue()) === '', 'a send that failed stands in the chat, the box is free (ORCH-5839)');
+  await page.locator('.msg-row.mine', { hasText: 'Only once please' }).locator('.msg-state.saved', { hasText: 'Sent' }).waitFor({ timeout: 20000 });
+  must((await page.locator('.msg-row.mine .thread-line-text', { hasText: 'Only once please' }).count()) === 1, 'the relay has it, its answer was lost: it shows once');
+  for (let i = 0; i < 100 && tries < 2; i += 1) await page.waitForTimeout(200);
+  must(tries === 2, 'it goes out again by itself');
+  await page.waitForTimeout(500);
+  must((await page.locator('.msg-row.mine .thread-line-text', { hasText: 'Only once please' }).count()) === 1, 'and still shows once');
   await page.unroute('**/v1/phone/send');
   const inbox2 = await wsCall(ws, 'GET', '/v1/inbox');
   const once = (inbox2.items || inbox2).map((x) => x.message || x).filter((m) => m.type === 'text' && m.body.text === 'Only once please');
@@ -248,15 +253,16 @@ async function oneFilledPerPage(browser, stage) {
   await page.getByText('Sign-out did not work').waitFor();
   must(await page.locator('#b-list').isVisible(), 'a failed sign-out keeps the browser signed in');
   await page.unroute('**/app/signout');
-  // While a message sends, its text box is locked: nothing typed meanwhile is lost or sent under the old id.
+  // While a message sends, the box is free for the next one: nothing typed meanwhile is lost or sent with it.
   await page.route('**/v1/phone/send', async (r) => { await new Promise((ok) => setTimeout(ok, 1500)); await r.continue().catch(() => {}); });
-  await page.getByPlaceholder(/^Write /).fill('Locked while sending');
+  await page.getByPlaceholder(/^Write /).fill('Slow to send');
   await page.getByRole('button', { name: 'Send' }).click();
   await page.waitForTimeout(300);
-  must(await page.locator('[data-composer] [name=text]').evaluate((e) => e.readOnly), 'the text box is locked while it sends');
-  await page.locator('.msg-row.mine .thread-line-text', { hasText: 'Locked while sending' }).first().waitFor();
-  await page.waitForTimeout(300);
-  must(!(await page.locator('[data-composer] [name=text]').evaluate((e) => e.readOnly)), 'the text box is open again after sending');
+  await page.getByPlaceholder(/^Write /).fill('The next thought');
+  must(await page.locator('.msg-row.mine', { hasText: 'Slow to send' }).locator('[data-queued]', { hasText: 'Waiting to send' }).count() === 1, 'the text on its way stands in the chat');
+  await page.locator('.msg-row.mine', { hasText: 'Slow to send' }).locator('.msg-state.saved', { hasText: 'Sent' }).waitFor({ timeout: 20000 });
+  must((await page.locator('[data-composer] [name=text]').inputValue()) === 'The next thought', 'words typed while it sends stay in the box');
+  await page.getByPlaceholder(/^Write /).fill('');
   await page.unroute('**/v1/phone/send');
   // ---- the one feed (ORCH-2832): its own browser, its own key, a workspace that speaks orch.msg/2 ----
   const c3 = await admin('POST', '/admin/api/workspaces', { name: 'Orch Dev', description: 'd', tags: ['x'] });
@@ -371,6 +377,16 @@ async function oneFilledPerPage(browser, stage) {
   await card3.getByRole('button', { name: 'Accept', exact: true }).click();
   await card3.locator('[data-chosen]', { hasText: 'Accept' }).waitFor();
   must((await inboxOf(ws3)).some((m) => m.subtype === 'answer' && m.reply_to === rv.id && m.answer.option === 'accept'), 'the workspace still gets the wire word accept');
+  // ORCH-5666: Ask for changes asks for the words first, then sends them beside the choice
+  const rv2 = await wsV2(ws3, { to: 'person', chat: chatB, ticket: tB, seq: ++seqB, kind: 'request', subtype: 'review', summary: 'Is this done? Third server test', request: { options: [{ id: 'accept', label: 'accept' }, { id: 'changes', label: 'changes' }], respondents: ['human:owner'] }, body: { question_id: 'review-2', review: true } });
+  const card4 = pv.locator(`#b-thread .qcard[data-item="${rv2.id}"]`);
+  await card4.getByRole('button', { name: 'Ask for changes' }).click();
+  await pv.locator('.toasts', { hasText: 'Write what should change' }).waitFor();
+  must(!(await inboxOf(ws3)).some((m) => m.reply_to === rv2.id), 'Ask for changes without words sends nothing');
+  await card4.locator('textarea').fill('Use the new price.');
+  await card4.getByRole('button', { name: 'Ask for changes' }).click();
+  await card4.locator('[data-chosen]', { hasText: 'Ask for changes' }).waitFor();
+  must((await inboxOf(ws3)).some((m) => m.subtype === 'answer' && m.reply_to === rv2.id && m.answer.option === 'changes' && m.answer.text === 'Use the new price.'), 'the workspace gets the words with the choice');
   // read marks: the browser sent its own (seen in the phone's feed); the dashboard's mark shows here
   let bm = [];
   for (let i = 0; i < 25 && !bm.some((m) => m.state.read_up_to === seqB); i++) {

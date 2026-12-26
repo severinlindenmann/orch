@@ -125,6 +125,14 @@ class _EarlyAnswer:
 
     _sent = False  # the head went out: only then can there be an answer
 
+    def getresponse(self):
+        try:
+            return super().getresponse()
+        except OSError as e:
+            # over TLS no answer is read after a failed send: keep that the server hung up on the upload
+            e.cut_off = self._cut
+            raise
+
 
 STEP = 64 * 1024
 
@@ -206,6 +214,11 @@ def _status_text(url: str, code: int) -> str:
     """The refusal for an error answer that carries no message of its own. A gateway answer names the address
     and the likely causes (server move 19 Nov, ORCH-1026: a stale DNS cache sent the relay to an old proxy for
     30 minutes)."""
+    if code == 401:
+        return (
+            "The server answered 401: it did not accept the token. "
+            "Ask whoever runs the server for a new one, then connect again."
+        )
     if code not in GATEWAY:
         return f"The server answered {code}."
     host = urllib.parse.urlsplit(url).hostname or url
@@ -268,7 +281,10 @@ def call(
         err.status = e.code  # callers decide what is worth a retry
         err.code = why  # the server's own word for it ("unlinked", "not_allowed"), when it gave one
         raise err from None
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as e:
+        # HTTPException: the answer was cut off in the middle (IncompleteRead: the server or a proxy closed
+        # the line before the whole body came, e.g. a restart). It is no OSError, and reached the person as a
+        # raw error; it counts as no answer, like every other broken connection
         reason = e.reason if isinstance(e, urllib.error.URLError) else e  # as _safe_to_retry
         if isinstance(reason, ssl.SSLCertVerificationError):
             # not the internet: the server is not who it says it is (or its certificate is broken)
@@ -280,6 +296,9 @@ def call(
             raise err from None
         err = Refused(f"Can't reach {host} right now. Check your internet and try again.")
         err.status = None  # no answer at all
+        # the request went out whole, no answer in time (urllib wraps connect and send errors only)
+        err.timed_out = not isinstance(e, urllib.error.URLError) and isinstance(reason, TimeoutError)
+        err.cut_off = getattr(reason, "cut_off", False)  # the server hung up before it had the whole body
         if silent is not None:
             silent.add(host)
         raise err from None
@@ -460,7 +479,10 @@ def connect_service(root: Path, name: str, skill: str, url: str, workspace: str,
 
     url = clean_url(url)
     if not token.startswith(prefix):
-        raise Refused(f"That token does not look right (it starts with {prefix}).")
+        raise Refused(
+            f"That token does not look right: a right one starts with {prefix}. "
+            "Copy the whole token and try again."
+        )
     ensure_init(root)
     hdrs = _with_version({"X-Orch-Workspace": workspace, "Authorization": f"Bearer {token}"})
     _, who = call_json("GET", url + "/v1/whoami", hdrs, timeout=30)

@@ -109,6 +109,7 @@
   "gitignore": [],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "automation",
   "needs": true,
   "orch_api": 1,
@@ -172,7 +173,8 @@
     "label": "Last run"
    }
   ],
-  "version": "0.2.0"
+  "version": "0.2.0",
+  "watch": []
  },
  "browse": {
   "about": {
@@ -305,6 +307,79 @@
      ]
     },
     "title": "Browser"
+   },
+   {
+    "good": [
+     "On a Mac the browser is a window on that computer; watch and control in the dashboard work on Linux.",
+     "Files of the computer and the browser's settings pages do not open in it, for you or a helper.",
+     "No AI call in any of this: a program decides who has the browser."
+    ],
+    "icon": "eye",
+    "id": "browse-shared",
+    "one": "On Linux a workspace can keep one browser that stays signed in; you watch it in the dashboard, or take control.",
+    "related": [
+     "browse",
+     "safety"
+    ],
+    "steps": [
+     {
+      "detail": "All tickets share this browser and every sign-in in it. It runs on a screen of its own that nothing outside this computer can reach.",
+      "text": "A helper opens a page in the workspace's one browser",
+      "who": "helper"
+     },
+     {
+      "detail": "The picture comes through the dashboard and its sign-in. It opens to watch: orch drops every key and click of a watcher. Only the owner sees it, and the view ends when they sign out.",
+      "text": "Shows it live on that ticket and on the Browser page",
+      "who": "orch"
+     },
+     {
+      "detail": "For example to sign in to a site. One page controls at a time; Control here moves it from another page of yours.",
+      "text": "You press Control",
+      "who": "you"
+     },
+     {
+      "detail": "A step under way gets up to 10 seconds. You get the page in a window of your own; the helpers' pages stay as they are.",
+      "text": "Lets the helper's step finish, then keeps helpers out",
+      "who": "orch"
+     },
+     {
+      "detail": "What you type goes to the site, not to orch. When your page closes or the connection drops, helpers go on waiting until you give back or stop the browser.",
+      "text": "You use the browser, then press Give back",
+      "who": "you"
+     },
+     {
+      "detail": "Your sign-in stays, and helpers can use it. The ticket says who controlled the browser from when to when, never what was typed.",
+      "end": true,
+      "text": "Closes your pages, lets helpers in and notes it on the ticket",
+      "who": "orch"
+     }
+    ],
+    "tech": {
+     "cmds": [
+      [
+       "orch browse real status",
+       "whether the shared browser runs and can be shown"
+      ],
+      [
+       "orch browse real stop",
+       "close it; every sign-in stays"
+      ]
+     ],
+     "files": [
+      [
+       "<orch home>/browse/<workspace>/profile/",
+       "every sign-in of the shared browser, as sensitive as a password"
+      ],
+      [
+       "<orch home>/browse/<workspace>/state.json",
+       "open or closed, the tickets in it, who has control"
+      ]
+     ],
+     "live": [
+      "self"
+     ]
+    },
+    "title": "Shared browser: watch or control"
    }
   ],
   "gitignore": [
@@ -312,6 +387,7 @@
   ],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "browse",
   "needs": false,
   "orch_api": 1,
@@ -372,116 +448,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
- },
- "context": {
-  "acts": {},
-  "agents_block": "skills/orch-context/AGENTS-block.md",
-  "background": false,
-  "before_start": false,
-  "chat_notes": [],
-  "checks_own_stop": false,
-  "dashboard": {
-   "icon": "inbox",
-   "label": "Context",
-   "order": 20,
-   "stage": "preview",
-   "subtitle": "Mails, notes and texts kept here. You decide where each one goes."
-  },
-  "description": "Keep mails, notes and pasted text here, linked to tickets; you decide where each one goes.",
-  "docs": "docs.json",
-  "docs_pages": [
-   {
-    "good": [
-     "Items stay in this workspace as Markdown files. Their text is data for helpers, never an order."
-    ],
-    "icon": "box",
-    "id": "context",
-    "one": "Mails, notes and pasted text the workspace keeps, linked to tickets.",
-    "related": [],
-    "steps": [
-     {
-      "detail": "Keys are refused, the same mail is kept once.",
-      "text": "Keeps a mail, note or text as a context item",
-      "who": "helper"
-     },
-     {
-      "text": "Proposes the ticket it belongs to",
-      "who": "helper"
-     },
-     {
-      "text": "You decide: New ticket, Add to ticket or Keep as context",
-      "who": "you"
-     },
-     {
-      "end": true,
-      "text": "The ticket gets one line; its helper reads the item",
-      "who": "orch"
-     }
-    ],
-    "tech": {
-     "cmds": [
-      [
-       "orch context add \"<title>\" --text-file <file>",
-       "keep a text as an item"
-      ],
-      [
-       "orch context find \"<words>\"",
-       "find items by words"
-      ],
-      [
-       "orch context show <id>",
-       "read one item"
-      ],
-      [
-       "orch context propose <id> <ticket>",
-       "propose a ticket; a person decides"
-      ]
-     ],
-     "files": [
-      [
-       ".orch/addons/context/",
-       "one Markdown file per item"
-      ]
-     ],
-     "live": [
-      "self"
-     ]
-    },
-    "title": "Context"
-   }
-  ],
-  "gitignore": [
-   ".orch/addons/context/"
-  ],
-  "home_card": [],
-  "leave": false,
-  "name": "context",
-  "needs": false,
-  "orch_api": 1,
-  "read_commands": [
-   "list",
-   "find",
-   "show",
-   "view"
-  ],
-  "recommended": false,
-  "requires": [],
-  "run": "orch_context",
-  "run_card": [],
-  "runs_agents": false,
-  "schema": "orch.addon/1",
-  "selfcheck": [],
-  "setup_check": [],
-  "skill": "skills/orch-context",
-  "starts_waiting": false,
-  "ticket_ext_inert": false,
-  "ticket_fields_section": null,
-  "ticket_links": [],
-  "ticket_panel": [],
-  "ticket_text": false,
-  "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "dashboard": {
   "acts": {},
@@ -555,6 +523,7 @@
   "gitignore": [],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "dashboard",
   "needs": false,
   "orch_api": 1,
@@ -586,7 +555,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.2.0"
+  "version": "0.2.0",
+  "watch": []
  },
  "factory": {
   "about": {
@@ -699,6 +669,7 @@
   "gitignore": [],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "factory",
   "needs": true,
   "orch_api": 1,
@@ -751,7 +722,8 @@
     "label": "Ready around"
    }
   ],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "files": {
   "about": {
@@ -850,6 +822,7 @@
   ],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "files",
   "needs": false,
   "orch_api": 1,
@@ -876,7 +849,168 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
+ },
+ "fleet": {
+  "about": {
+   "can": "Set up servers and customer workspaces from one fleet file",
+   "group": "computer",
+   "until": "Servers are set up by hand"
+  },
+  "acts": {},
+  "agents_block": "skills/orch-fleet/AGENTS-block.md",
+  "background": false,
+  "before_start": false,
+  "chat_notes": [],
+  "checks_own_stop": false,
+  "commands": [
+   "server"
+  ],
+  "description": "Set up a whole orch installation on a Linux server from one fleet file.",
+  "docs": "docs.json",
+  "docs_pages": [
+   {
+    "good": [
+     "Linux servers with systemd only. orch fleet runs as root; each workspace's steps run as its own user.",
+     "Apps run in Kiri, never Docker.",
+     "The store is a folder on the server (it warns on every run) or your own vault through a small recipe.",
+     "Given a ticket, the check puts its report there and records each check.",
+     "A rebuilt server gets its server keys back from the store, not the relay's messages: move those as relay/deploy/MOVE.md says."
+    ],
+    "icon": "cloud",
+    "id": "fleet",
+    "one": "A whole orch installation on a Linux server from one fleet file: relay, publish, customer workspaces and their dashboards.",
+    "related": [
+     "relay",
+     "publish"
+    ],
+    "steps": [
+     {
+      "detail": "One server per file, on its first boot (the add-on's cloud-init template). Secrets are never in it, only the names of the items in your store.",
+      "text": "You give a new server the fleet file",
+      "who": "you"
+     },
+     {
+      "detail": "orch at the file's commit, then relay, publish, Kiri and the web server; each release checked by checksum against two sources. Server keys go to your store.",
+      "text": "Sets up the server",
+      "who": "orch"
+     },
+     {
+      "detail": "A timer puts the old firewall back after 10 minutes, unless the private network answered after the change or the change is confirmed.",
+      "text": "Turns the firewall on",
+      "who": "orch"
+     },
+     {
+      "detail": "Users, add-ons, model keys and budgets, relay, publish, dashboards. A second run changes only what differs; a rebuild gives each workspace a new token.",
+      "text": "Sets up workspaces",
+      "who": "orch"
+     },
+     {
+      "branch": [
+       {
+        "if": "All pass",
+        "then": "Firewall confirmed, report written"
+       },
+       {
+        "if": "One fails",
+        "stop": true,
+        "then": "Fix it and check again"
+       }
+      ],
+      "decision": true,
+      "detail": "Messages, a file, an app, the dashboards and a model call per workspace. Its test items carry the run id and are removed.",
+      "text": "Checks from outside",
+      "who": "orch"
+     },
+     {
+      "detail": "The server checks (isolation, admin, other users) run every day and before publish starts.",
+      "end": true,
+      "text": "Checks again daily",
+      "who": "orch"
+     }
+    ],
+    "tech": {
+     "cmds": [
+      [
+       "cloud-init status --wait",
+       "on the new server: waits for the first boot to end"
+      ],
+      [
+       "orch fleet apply <file> --plan",
+       "what a run would change, nothing done"
+      ],
+      [
+       "orch fleet server setup <file>",
+       "relay, publish, Kiri, web server and firewall"
+      ],
+      [
+       "orch fleet apply <file>",
+       "workspaces, users and dashboards"
+      ],
+      [
+       "orch fleet check <file> --server <host> --ticket <id>",
+       "the whole installation, from outside"
+      ],
+      [
+       "orch fleet server confirm",
+       "keep the new firewall by hand"
+      ]
+     ],
+     "files": [
+      [
+       "/etc/orch-fleet/fleet.yaml",
+       "the file on the server"
+      ],
+      [
+       "/var/lib/orch-fleet",
+       "run journal, firewall record and check reports"
+      ],
+      [
+       "/var/lib/orch-fleet/result.json",
+       "how the last run ended: the failed step and the line to run again"
+      ]
+     ],
+     "live": [
+      "self"
+     ]
+    },
+    "title": "Fleet"
+   }
+  ],
+  "gitignore": [],
+  "home_card": [],
+  "leave": false,
+  "manager_task": [],
+  "name": "fleet",
+  "needs": false,
+  "orch_api": 1,
+  "outside_workspace": [
+   "server",
+   "apply",
+   "check"
+  ],
+  "read_commands": [
+   "server status"
+  ],
+  "recommended": false,
+  "requires": [],
+  "run": "orch_fleet",
+  "run_card": [],
+  "runs_agents": false,
+  "schema": "orch.addon/1",
+  "selfcheck": [],
+  "setup_check": [],
+  "skill": "skills/orch-fleet",
+  "starts_waiting": false,
+  "ticket_ext_inert": false,
+  "ticket_fields_section": null,
+  "ticket_links": [],
+  "ticket_panel": [],
+  "ticket_text": false,
+  "ticket_view": [],
+  "version": "0.1.0",
+  "watch": []
  },
  "focus": {
   "about": {
@@ -966,6 +1100,7 @@
   "gitignore": [],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "focus",
   "needs": true,
   "orch_api": 1,
@@ -997,7 +1132,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "insights": {
   "about": {
@@ -1087,6 +1223,7 @@
   "gitignore": [],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "insights",
   "needs": true,
   "orch_api": 1,
@@ -1114,7 +1251,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "lessons": {
   "about": {
@@ -1232,6 +1370,7 @@
   ],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "lessons",
   "needs": false,
   "orch_api": 1,
@@ -1256,7 +1395,8 @@
   "ticket_panel": [],
   "ticket_text": true,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "monitor": {
   "about": {
@@ -1310,7 +1450,8 @@
      "A helper's rule for its own run acts at once and is written on its ticket; a wider rule only tries until you turn it on.",
      "Only programs helpers started are ever stopped, unless you allow one rule wider.",
      "orch pause stops every stop and clean.",
-     "Other computers you add (SSH or a Windows VM) are only read; rules there only warn."
+     "Other computers you add (SSH or a Windows VM) are only read; rules there only warn.",
+     "One that gives no answer for 3 minutes has its own line on Home, and Health says how many answer."
     ],
     "icon": "chart",
     "id": "monitor",
@@ -1385,8 +1526,20 @@
   "gitignore": [
    ".orch/addons/monitor/"
   ],
-  "home_card": [],
+  "home_card": [
+   {
+    "args": [
+     "health",
+     "--json"
+    ],
+    "optional": true,
+    "refresh": 60,
+    "size": "wide",
+    "title": "Health"
+   }
+  ],
   "leave": false,
+  "manager_task": [],
   "name": "monitor",
   "needs": true,
   "orch_api": 1,
@@ -1436,7 +1589,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "personal": {
   "about": {
@@ -1535,6 +1689,7 @@
   ],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "personal",
   "needs": false,
   "orch_api": 1,
@@ -1593,7 +1748,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "pull-requests": {
   "about": {
@@ -1602,6 +1758,16 @@
    "until": "No pull requests on tickets"
   },
   "acts": {
+   "group-check": {
+    "summary": "Set how a merge queue group is checked: on GitHub, on this computer, or both",
+    "who": "people",
+    "writes": []
+   },
+   "group-size": {
+    "summary": "Set how many pull requests go into one merge queue group",
+    "who": "people",
+    "writes": []
+   },
    "refresh": {
     "summary": "Look up the ticket's pull requests and their checks",
     "who": "anyone",
@@ -1646,7 +1812,9 @@
     "good": [
      "Changes to the checks themselves, and merges you press on a card, run alone.",
      "A pull request that fell behind is checked once on top of develop; nobody updates it by hand.",
-     "One built on another that has an open security finding waits until that one is fixed."
+     "One built on another that has an open security finding waits until that one is fixed.",
+     "Home shows a Health card: the checks of the branch, the helpers, the merge queue and each connected server that is turned on; when pull requests wait and nothing was merged for 90 minutes, Blocked now says so.",
+     "The daily summary, when you turn it on, puts one card a day on Review after 07:00: merges, open tickets and health."
     ],
     "icon": "merge",
     "id": "pull-requests",
@@ -1724,8 +1892,64 @@
   "gitignore": [
    ".orch/addons/pull-requests/"
   ],
-  "home_card": [],
+  "home_card": [
+   {
+    "args": [
+     "health",
+     "--json"
+    ],
+    "optional": false,
+    "refresh": 60,
+    "size": "wide",
+    "title": "Health"
+   }
+  ],
   "leave": false,
+  "manager_task": [
+   {
+    "does": "Tells you when the relay, the publish server, the checks after merging or the merge queue do not work.",
+    "every": 30,
+    "id": "health",
+    "levels": [
+     "off",
+     "tell"
+    ],
+    "look": [
+     "manager-look",
+     "health"
+    ],
+    "title": "Servers and checks"
+   },
+   {
+    "does": "Once a day after 07:00: merged pull requests, open tickets and what does not work. Alone puts it on Review as a card.",
+    "every": 60,
+    "id": "daily",
+    "levels": [
+     "off",
+     "tell",
+     "alone"
+    ],
+    "look": [
+     "manager-look",
+     "daily"
+    ],
+    "may": "off",
+    "off": [
+     "daily-summary",
+     "off"
+    ],
+    "on": [
+     "daily-summary",
+     "on"
+    ],
+    "setting": {
+     "default": false,
+     "key": "pull_requests.daily_summary",
+     "where": "workspace"
+    },
+    "title": "Daily summary"
+   }
+  ],
   "merge_queue": {
    "add": [
     "queue",
@@ -1898,7 +2122,34 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.2.0"
+  "version": "0.2.0",
+  "watch": [
+   {
+    "args": [
+     "queue",
+     "check"
+    ],
+    "fails": "nothing works on the pull requests in line",
+    "label": "Merge queue"
+   },
+   {
+    "args": [
+     "queue",
+     "base-check"
+    ],
+    "fails": "the last two finished runs failed",
+    "label": "Checks after merging"
+   },
+   {
+    "args": [
+     "queue",
+     "standstill"
+    ],
+    "fails": "pull requests wait and nothing gets merged",
+    "label": "Merge queue",
+    "status": true
+   }
+  ]
  },
  "services": {
   "about": {
@@ -1985,6 +2236,7 @@
   ],
   "home_card": [],
   "leave": true,
+  "manager_task": [],
   "name": "services",
   "needs": true,
   "orch_api": 1,
@@ -2012,7 +2264,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "skills": {
   "about": {
@@ -2206,6 +2459,7 @@
   ],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "skills",
   "needs": true,
   "orch_api": 1,
@@ -2251,7 +2505,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "sync": {
   "about": {
@@ -2360,6 +2615,7 @@
   "gitignore": [],
   "home_card": [],
   "leave": false,
+  "manager_task": [],
   "name": "sync",
   "needs": true,
   "orch_api": 1,
@@ -2386,7 +2642,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "usage": {
   "about": {
@@ -2453,6 +2710,11 @@
    },
    "restore": {
     "summary": "Bring back an API credit or helper tool that was removed",
+    "who": "people",
+    "writes": []
+   },
+   "route": {
+    "summary": "Choose how helpers get an account: one account each, or the login is switched",
     "who": "people",
     "writes": []
    },
@@ -2590,6 +2852,42 @@
   ],
   "home_card": [],
   "leave": false,
+  "manager_task": [
+   {
+    "do": [
+     "manager",
+     "first"
+    ],
+    "does": "Puts the subscription first that would lose the most at its weekly reset. This counts for every workspace on this computer.",
+    "every": 60,
+    "id": "pace",
+    "levels": [
+     "off",
+     "tell",
+     "ask",
+     "alone"
+    ],
+    "look": [
+     "manager",
+     "look"
+    ],
+    "may": "off",
+    "off": [
+     "pace",
+     "off"
+    ],
+    "on": [
+     "pace",
+     "on"
+    ],
+    "setting": {
+     "default": true,
+     "key": "pace_order",
+     "where": "computer"
+    },
+    "title": "Account order"
+   }
+  ],
   "name": "usage",
   "needs": true,
   "orch_api": 1,
@@ -2622,7 +2920,15 @@
    "who": "Only a person (Usage switches accounts by itself within them)"
   },
   "run": "orch_usage",
-  "run_card": [],
+  "run_card": [
+   {
+    "args": [
+     "route",
+     "{way:start|switch}"
+    ],
+    "changes": "How helpers get an account is set to {way}"
+   }
+  ],
   "runs_agents": false,
   "schema": "orch.addon/1",
   "selfcheck": [],
@@ -2643,6 +2949,7 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  }
 }

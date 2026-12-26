@@ -9,6 +9,8 @@ from datetime import UTC, datetime, timedelta, tzinfo
 
 from . import poll, service, settings, store
 from . import prread as gh
+from .picture import CHECKED, DEFAULT_WHY, NO_RUNNER, START_GRACE, STOPPED, picture  # noqa: F401 - START_GRACE: tests
+from .runner import pr_key
 
 # D5: the notice when GitHub is not set up or not signed in (no command, nothing about "this computer")
 NOT_CONNECTED = "GitHub is not connected yet. Ask a helper in Chat to connect it. This page fills in within a minute after that."
@@ -19,9 +21,7 @@ NOT_CONNECTED_EMPTY = (
 # ORCH-3736 (B2): the not-connected page's one filled button starts the connection: Chat, where a helper connects it
 ASK_HELPER = {"label": "Ask in Chat", "to": "app:chat"}
 
-REPOS_SHOWN = 8  # kept for older callers; the page shows one table of every open pull request
 MOST_ROWS = 100
-CHECKS_TEXT = {"passed": "Passed", "running": "Running", "failed": "Failed", "none": "No checks"}
 MERGE_TEXT = {
     "ready": "Ready to merge",
     "blocked": "Blocked",
@@ -33,7 +33,6 @@ MERGE_TEXT = {
     "closed": "Closed",
 }
 PR_LINK = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/(\d+)")
-DEFAULT_WHY = ("waiting in line", "in the group being checked")
 # order on the page: what needs someone first, then the merge queue in its order, then the rest
 NEEDS, CHECKING, IN_LINE, OTHER, READY, DRAFT = range(6)
 
@@ -53,15 +52,11 @@ RECENT_GROUPS = 12  # the bars under "Merged lately"
 TONE = {"Checks failed": "bad", "Has a conflict": "warn", "Ready to merge": "good"}
 
 
-def checks_text(c: dict) -> str:
-    word = c.get("word") or "none"
-    if word == "failed" and c.get("failed_names"):
-        return ("Failed: " + ", ".join(c["failed_names"][:2]))[:200]
-    if word == "running" and c.get("running"):
-        return f"Running ({c['running']} left)"
-    if word == "passed" and c.get("passed"):
-        return f"Passed ({c['passed']})"
-    return CHECKS_TEXT.get(word, "No checks")
+def _key(url) -> str:
+    """One spelling per pull request: a row from a ticket's link keeps GitHub's capitals (Acme/App), the merge
+    queue keeps lower case. Compared by address, a queued pull request of such a repository showed twice, once
+    as "Not in the merge queue"."""
+    return pr_key(str(url or "")) or str(url or "")
 
 
 def _clean(text: str) -> str:
@@ -172,19 +167,10 @@ def _pr_state(r: dict, repair: str = "", has_ticket: bool = True) -> tuple[int, 
         return NEEDS, "Has a conflict", "Open the ticket to sort out the conflict."
     if status == "checks running":
         left = checks.get("running")
-        return OTHER, "Checks running", f"{left} checks left." if left else ""
+        return OTHER, "Checks running", f"{left} check{'' if left == 1 else 's'} left." if left else ""
     if status == "ready to merge":
         return READY, "Ready to merge", "Not in the merge queue."
     return OTHER, MERGE_TEXT.get(merge, "Not known yet"), ""
-
-
-START_GRACE = 120  # seconds: a pull request that just joined waits for the runner to start, that is no fault
-STOPPED = "The merge queue has stopped. Adding a pull request again starts it."
-
-
-def _stuck(waiting: list[dict], now: float) -> bool:
-    """The runner is down and someone has waited longer than it takes to start."""
-    return any((_since(r.get("added"), now) or 0) >= START_GRACE for r in waiting)
 
 
 def _tickets(root, data: dict, qrows: list[dict]) -> tuple[dict, dict, dict]:
@@ -208,38 +194,35 @@ def _tickets(root, data: dict, qrows: list[dict]) -> tuple[dict, dict, dict]:
     return poll.ticket_of(ts), ids, {t["id"]: t.get("key") or t["id"] for t in ts}
 
 
-def _queue_rows(root) -> list[dict]:
+def _entries(root) -> list[dict]:
     try:
-        rows = store.read(root)
+        return store.read(root)
     except Exception:  # noqa: BLE001 - a damaged queue file must not take the page down
         return []
+
+
+def _queue_rows(rows: list[dict]) -> list[dict]:
     running = [r for r in rows if r.get("state") == store.RUNNING]
     return running + [r for r in rows if r.get("state") == store.WAITING]
 
 
-def _queue_state(rows: list[dict], alive: bool, now: float) -> dict[str, dict]:
-    """{url: {order, state, note, in_line}} for every pull request in the merge queue; the place counts within
-    its own repository and base branch."""
-    out, places = {}, {}  # each repository and base branch has its own line
-    for r in rows:
-        why = _plain_why(r.get("why") or "")
-        line = (r.get("repo"), r.get("base"))
-        paused = False
-        if r.get("state") == store.RUNNING:
-            order, state, place = CHECKING, "Being checked", 0
+def _queue_group(r: dict) -> bool:
+    """The queue's own group pull request: it splits and closes those itself, so the page does not list them."""
+    return str(r.get("head") or "").startswith("orch-queue/")
+
+
+def _queue_state(root, rows: list[dict], alive: bool, now: float) -> dict[str, dict]:
+    """{url: {order, state, note, in_line}} for every pull request in the merge queue, from the queue's own
+    picture (picture.py: the same words as `queue list`)."""
+    out = {}
+    for r, p in zip(rows, picture(root, alive, rows, now), strict=True):
+        why, place, paused = _plain_why(p["why"]), p["place"], p["again_at"] is not None
+        if p["state"] == CHECKED:
+            order, state = CHECKING, "Being checked"
             where = "In the group being checked"
         else:
-            places[line] = place = places.get(line, 0) + 1
             order, state = IN_LINE, "In line"
-            where = _nth(place)[:1].upper() + _nth(place)[1:]
-            later = float(r.get("not_before") or 0)
-            if not alive and (_since(r.get("added"), now) or 0) >= START_GRACE:
-                why = STOPPED
-            elif later > now:
-                mins = max(1, round((later - now) / 60))
-                where += ", paused"
-                paused = True
-                why = f"{why or 'Paused'}; tries again by itself in {mins} min."
+            where = _nth(place)[:1].upper() + _nth(place)[1:] + (", paused" if paused else "")
         out[r["url"]] = {
             "order": (order, place),
             "state": state,
@@ -331,10 +314,11 @@ def queue_blocks(root, data: dict, alive: bool, now: float, tz: tzinfo | None = 
     except Exception:  # noqa: BLE001 - a damaged queue file must not take the page down
         every = []
     size = settings.max_group(root)
-    titles = {r.get("url"): r.get("title") for r in data["prs"].values() if r.get("title")}
+    pic = {p["url"]: p for p in picture(root, alive, every, now)}
+    titles = {_key(r.get("url")): r.get("title") for r in data["prs"].values() if r.get("title")}
 
     def name(r: dict) -> str:
-        return _cut(_clean(r.get("title") or titles.get(r.get("url")) or f"#{r.get('number')}"), 80)
+        return _cut(_clean(r.get("title") or titles.get(_key(r.get("url"))) or f"#{r.get('number')}"), 80)
 
     since = now - DAYS * 86400
     projects: dict[tuple[str, str], list[dict]] = {}
@@ -394,20 +378,24 @@ def queue_blocks(root, data: dict, alive: bool, now: float, tz: tzinfo | None = 
                 "value": "Nothing right now",
                 "text": "The next group starts by itself." if waiting else "Nothing waiting.",
             }
-        if not alive and _stuck(waiting, now):
+        # a group is only ever taken by a runner: one being checked with no runner alive is a queue that died
+        # at it, however long ago and with nobody in line (ORCH-5367)
+        if (running and not alive) or any(pic[r["url"]]["state"] == NO_RUNNER for r in waiting):
             check["tone"] = "warn"
             check["text"] = STOPPED
+            check.pop("progress", None)  # nothing is checked now: no bar that counts on, no live edge
+            check.pop("active", None)
         # 2. in line
         line = {"label": "In line", "value": f"{len(waiting)} waiting" if waiting else "Nobody waiting"}
         if waiting:
             longest = max((_since(r.get("added"), now) or 0 for r in waiting), default=0)
-            paused = sum(1 for r in waiting if float(r.get("not_before") or 0) > now)
+            paused = sum(1 for r in waiting if pic[r["url"]]["again_at"])
             line["text"] = (f"longest {minutes(longest)}" if longest else "just joined") + (
                 f" · {paused} paused" if paused else ""
             )
             items = []
             for i, r in enumerate(waiting[:CHIPS], 1):
-                later = float(r.get("not_before") or 0) > now
+                later = pic[r["url"]]["again_at"]
                 items.append(
                     _chip(
                         r,
@@ -483,13 +471,15 @@ def chart_blocks(root, data: dict, now: float, tz: tzinfo | None = None) -> list
     opened, merged = [0] * DAYS, [0] * DAYS
     merged_urls = set()
     for r in data["prs"].values():
+        if _queue_group(r):
+            continue
         i = _day(_stamp(r.get("created_at")), index, tz)
         if i is not None:
             opened[i] += 1
         i = _day(_stamp(r.get("merged_at")), index, tz)
         if i is not None:
             merged[i] += 1
-            merged_urls.add(r.get("url"))
+            merged_urls.add(_key(r.get("url")))
     q_merged, q_back = [0] * DAYS, [0] * DAYS
     for r in rows:
         i = _day(_stamp(r.get("ended")), index, tz)
@@ -497,9 +487,9 @@ def chart_blocks(root, data: dict, now: float, tz: tzinfo | None = None) -> list
             continue
         if r.get("state") == store.MERGED:
             q_merged[i] += 1
-            if r["url"] not in merged_urls:  # merged by the queue, GitHub's date not read yet
+            if _key(r["url"]) not in merged_urls:  # merged by the queue, GitHub's date not read yet
                 merged[i] += 1
-                merged_urls.add(r["url"])
+                merged_urls.add(_key(r["url"]))
         elif _sent_back(r):
             q_back[i] += 1
     first = {
@@ -558,8 +548,11 @@ def build(
 
         queue_alive = runner_alive(root)
     now = time.time() if now is None else now
-    qrows = _queue_rows(root)
-    owner, ids, keys = _tickets(root, data, qrows)
+    entries = _entries(root)
+    qrows = _queue_rows(entries)
+    sent_back = [e for e in entries if e.get("red_head")]
+    owner, ids, keys = _tickets(root, data, qrows + sent_back)
+    owner = {_key(u): t for u, t in owner.items()}
     repos = sorted(data["repos"].items(), key=lambda kv: kv[0].lower())
     every: list[dict] = []
     for repo, rec in repos:
@@ -567,9 +560,13 @@ def build(
         every += [
             r
             for r in data["prs"].values()
-            if r.get("repo") == repo and r.get("number") in nums and r.get("state") == "OPEN"
+            if r.get("repo") == repo
+            and r.get("number") in nums
+            and r.get("state") == "OPEN"
+            and not _queue_group(r)
         ]
-    queue = _queue_state(qrows, queue_alive, now)
+    queue = {_key(u): q for u, q in _queue_state(root, qrows, queue_alive, now).items()}
+    queued_for = {_key(q["url"]): q.get("ticket") for q in reversed(qrows)}  # the first entry of each wins
     runs: list = []  # the live helper runs, read once and only when a red pull request with a ticket needs them
 
     def repair(tk: dict | None) -> str:
@@ -577,27 +574,36 @@ def build(
             runs.append(_runs(root))
         return repair_note(tk, runs[0] if tk else None)
 
-    seen = {r["url"] for r in every}
+    seen = {_key(r["url"]) for r in every}
     for q in qrows:  # in the queue but not read from a ticket's links: still shown, with what the queue knows
-        if q["url"] not in seen:
+        if _key(q["url"]) not in seen:
             every.append(
                 {"url": q["url"], "repo": q.get("repo"), "number": q.get("number"), "title": q.get("title")}
             )
-            seen.add(q["url"])
+            seen.add(_key(q["url"]))
     several = len({r.get("repo") for r in every}) > 1
     rows = []
     for r in every:
-        tk = owner.get(r["url"])
-        q = queue.get(r["url"])
+        tk = owner.get(_key(r["url"]))
+        q = queue.get(_key(r["url"]))
         if q is None:
-            failed = r.get("status") == "checks failed"
-            order, state, note = _pr_state(r, repair(tk) if failed else "", tk is not None)
+            back = None
+            if r.get("status") != "draft":  # the queue's verdict, also before GitHub is read again
+                back = store.red_for(entries, r["url"], r.get("head_sha") or "")
+            if back:
+                if tk is None and (tid := ids.get(str(back.get("ticket") or ""))):
+                    tk = {"id": tid, "key": keys.get(tid, tid)}
+                order, state = NEEDS, "Checks failed"
+                note = f"{_clean(back.get('why'))} {repair(tk)}"
+            else:
+                failed = r.get("status") == "checks failed"
+                order, state, note = _pr_state(r, repair(tk) if failed else "", tk is not None)
             key, waited = (order, 0, -(r.get("number") or 0)), None
         else:
             state, note, waited = q["state"], q["note"], q["in_line"]
             key = (*q["order"], 0)
         if tk is None:  # the queue knows the ticket even when no link was read
-            tid = ids.get(str(next((x.get("ticket") for x in qrows if x["url"] == r["url"]), "") or ""))
+            tid = ids.get(str(queued_for.get(_key(r["url"])) or ""))
             tk = {"id": tid, "key": keys.get(tid, tid)} if tid else None
         why = note or ""
         if several:
@@ -605,8 +611,8 @@ def build(
         row = {
             "cells": {
                 "num": f"#{r.get('number')}",
-                "pr": _clean(r.get("title") or f"#{r.get('number')}")[:200],
-                "why": why[:200] or None,
+                "pr": _cut(_clean(r.get("title") or f"#{r.get('number')}"), 200),
+                "why": _cut(why, 200) or None,
                 "ticket": tk["key"] if tk else None,
                 "state": state[:200],
                 "in_line": waited,

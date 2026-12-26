@@ -31,7 +31,7 @@ def tws(tmp_path, monkeypatch):
     for k in ("ORCH_AGENT", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setattr(tickets, "agent_tool", lambda: None)
-    monkeypatch.setattr(tickets, "_helper_tool", lambda: None)
+    monkeypatch.setattr(tickets, "helper_tool", lambda: None)
     monkeypatch.setattr(signin, "SCRYPT_N", 2**14)  # the lowest the checker takes: fast tests
     signin.reset_memory()
     yield ws
@@ -106,7 +106,7 @@ def test_setup_link_only_before_the_first_person_and_once(tws):
 def test_setup_link_refused_to_an_agent(tws, monkeypatch):
     from orch import pagelaunch, tickets
 
-    monkeypatch.setattr(tickets, "_helper_tool", lambda: "unknown")  # an orch run with an unknown tool too
+    monkeypatch.setattr(tickets, "helper_tool", lambda: "unknown")  # an orch run with an unknown tool too
     monkeypatch.setattr(pagelaunch, "is_test_workspace", lambda root: False)
     with pytest.raises(Refused, match="Only a person"):
         signin.setup_link(tws)

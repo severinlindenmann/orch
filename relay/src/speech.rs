@@ -42,14 +42,17 @@ pub fn tts_failed(m: impl Into<String>) -> ApiError {
 /// A word that holds a link, or a view token or file key: the whole word becomes "link". A link may sit anywhere in a
 /// word (`(https://…)`, `"https://…"`, `<https://…>`, `see:https://…`) and its query or fragment may carry a view token
 /// (`?token=`) or a file key (`#k=`) that must never reach the speech provider (ORCH-3693). Marks are dropped before
-/// the check, so `https:*//…` is a link too.
+/// the check, so `https:*//…` is a link too. A view token or file key with no link around it, in any spelling
+/// (case, percent-encoded), is the push's own check (`phone::holds_secret_mark`, ORCH-5472): what is kept from
+/// Apple is kept from the speech provider. It runs on the word as written and as it would be spoken (without `#`).
 fn holds_link(w: &str) -> bool {
-    let probe: String = w
-        .chars()
-        .filter(|c| !matches!(c, '*' | '`'))
-        .collect::<String>()
-        .to_ascii_lowercase();
-    probe.replace('#', "").contains("://") || probe.contains("token=") || probe.contains("#k=")
+    let written: String = w.chars().filter(|c| !matches!(c, '*' | '`')).collect();
+    let spoken = written.replace('#', "");
+    let probe = written.to_ascii_lowercase();
+    probe.replace('#', "").contains("://")
+        || probe.contains("token=")
+        || crate::phone::holds_secret_mark(&written)
+        || crate::phone::holds_secret_mark(&spoken)
 }
 
 /// Strip links and markdown marks; whitespace runs become one space.

@@ -45,7 +45,7 @@ function load() {
   delete require.cache[require.resolve('../static/components.js')];
   require('../static/components.js');
   ready();
-  return {body, redraw: () => observed(), keys, press: target => (on.pointerdown || []).forEach(f => f({target}))};
+  return {body, redraw: () => observed(), keys, click: target => (on.click || []).forEach(f => f({target})), press: target => (on.pointerdown || []).forEach(f => f({target}))};
 }
 
 const pop = (cls, attrs, ...buttons) => new N('div', cls, attrs).append(...buttons.map(b => new N('button', '', {'aria-label': b})));
@@ -195,4 +195,33 @@ test('Escape the page closes an open menu with is taken: neither the menu nor th
   keys.forEach(f => f(e));  // document, capture: before the menu's own handler
   assert.equal(d.open, false);
   assert.equal(e.defaultPrevented, true);
+});
+
+// ORCH-4699: the Manager's three tabs draw into one panel. Pressing the tab that is open already hid it, and nothing
+// drew it again.
+const tabs = (...panels) => {
+  const {body, click} = load();
+  const list = new N('div', '', {role: 'tablist'}).append(...panels.map((p, i) => Object.assign(new N('button', '', {role: 'tab', 'aria-controls': p}), {id: 'tab-' + i})));
+  const drawn = [...new Set(panels)].map(p => Object.assign(new N('div'), {id: p, hidden: false}));
+  body.append(list, ...drawn);
+  document.getElementById = id => drawn.find(p => p.id === id) || null;
+  return {press: i => click(list.children[i]), chosen: () => list.children.map(b => b.getAttribute('aria-selected')), drawn};
+};
+
+test('tabs that share one panel never hide it, whichever is pressed', () => {
+  const t = tabs('pane', 'pane', 'pane');
+  for (const i of [0, 1, 1, 2]) {
+    t.press(i);
+    assert.equal(t.drawn[0].hidden, false, 'tab ' + i);
+    assert.equal(t.drawn[0].getAttribute('aria-labelledby'), 'tab-' + i);
+    assert.deepEqual(t.chosen(), [0, 1, 2].map(n => String(n === i)));
+  }
+});
+
+test('tabs with a panel each show only the one of the pressed tab', () => {
+  const t = tabs('a', 'b');
+  t.press(1);
+  assert.deepEqual(t.drawn.map(p => p.hidden), [true, false]);
+  t.press(0);
+  assert.deepEqual(t.drawn.map(p => p.hidden), [false, true]);
 });

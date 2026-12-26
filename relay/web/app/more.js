@@ -103,8 +103,8 @@
     }
     // own texts the host has not echoed yet: its copy names the text it came from (the words may differ, ORCH-5399)
     for (const it of D.messages) { const m = it.message; if (isDev(m.from) && m.to === g.host && m.ticket === g.ticket && !g.lines.some((l) => (l.origin ? l.origin === m.id : l.sender === 'you' && l.text === (m.body && m.body.text)))) items.push(bubble({ k: 'me', at: m.created_at, text: (m.body && m.body.text) || '', delivered: it.delivered_at, id: m.id })); }
-    // texts written here without a connection (ORCH-5462), shown until they went out as in every other chat
-    for (const o of P.out) if (o.to === g.host && o.ticket === g.ticket) items.push(bubble({ k: 'me', at: new Date(o.at).toISOString(), text: o.text, queued: true }));
+    // texts on their way from here (ORCH-5839, ORCH-5462), shown as in every other chat until the relay's list or the host's copy has them
+    for (const o of outLines(g.host, g.ticket)) if (!D.messages.some((it) => it.message.id === o.id) && !g.lines.some((l) => (l.origin ? l.origin === o.id : l.sender === 'you' && l.text === o.text))) items.push(bubble(o));
     const mute = groupMuted(g), reply = R.groupReplyTo(g);
     return `<header class="b-thread-h"><button type="button" class="btn ghost icon b-back" data-back aria-label="Back to chats">${ic('chevron-right', 18)}</button><span class="wsb s32 x-grp" aria-hidden="true">${ic('users', 16)}</span>
       <div class="grow"><h1 class="truncate">${esc(g.title)}</h1><span class="meta truncate" data-group-members>${esc(R.stripText(g.members.map((m) => m.name)))}</span></div>
@@ -139,8 +139,8 @@
     if (!t || !c) return;
     $('#team').close();
     try {
-      const how = await sendText(t.ws, { text: R.addText(c.name), ticket: t.ticket, team: { add: wsId } }, [], cid());
-      toast(how === 'queued' ? QUEUED_WORDS : 'Asked ' + ((wsById(t.ws) || {}).name || 'the workspace') + ' to add ' + c.name + '. It shows here once it is in.');
+      const how = await sendText(t.ws, { text: R.addText(c.name), ticket: t.ticket, team: { add: wsId } }, []).then(outcome);
+      if (how !== 'refused') toast(how === 'queued' ? QUEUED_WORDS : 'Asked ' + ((wsById(t.ws) || {}).name || 'the workspace') + ' to add ' + c.name + '. It shows here once it is in.');
       await refresh();
     } catch (x) { sendError(x); }
   }
@@ -166,6 +166,7 @@
     if (!m || !inp) return;
     inp.value = R.mentionInsert(m.name, inp.value);
     if (!V.mentions.includes(wsId)) V.mentions.push(wsId);
+    draftKeep();
     mentionList(); inp.focus();
   }
   // What a ticket text carries for the team: the picked members still named in it.
@@ -249,7 +250,7 @@
     if (V.view && V.view.src) URL.revokeObjectURL(V.view.src);
     V.view = v; V.pins = []; V.pinMode = false; V.pinEdit = null; V.backTo = V.kind === 'view' ? V.backTo : { kind: V.kind, id: V.id };
     go('view', v.blob || v.url || v.title);
-    if (v.kind === 'image' || v.kind === 'html') loadViewBlob(v);
+    if (v.blob) loadViewBlob(v);
   }
   async function loadViewBlob(v) {
     try {
@@ -260,6 +261,7 @@
       if (!r.ok) throw new Error();
       if (V.view !== v) return;
       if (v.kind === 'image') { v.src = URL.createObjectURL(await r.blob()); render(); }
+      else if (v.mime) { v.src = URL.createObjectURL(new Blob([await r.arrayBuffer()], { type: v.mime })); render(); }
       else { v.html = await r.text(); frameSend(); }
     } catch (x) { if (x instanceof Cut) return cut(); if (V.view === v) { v.failed = true; render(); } }
   }
@@ -270,12 +272,13 @@
     let body;
     if (v.failed) body = `<div class="empty-state"><span class="ico">${ic('x', 20)}</span><strong>This could not be opened</strong><p>The link may be wrong or the file gone. Open it on the computer.</p></div>`;
     else if (v.kind === 'image') body = v.src ? `<div class="x-view-img${V.pinMode ? ' x-pinning' : ''}" data-pin-surface><img src="${esc(v.src)}" alt="${esc(v.title)}" class="x-view-pic">${V.pins.map((p) => `<button type="button" class="x-pinmark" data-pin-edit="${p.n}" data-x="${p.place.x}" data-y="${p.place.y}" aria-label="Comment ${p.n}">${p.n}</button>`).join('')}</div>` : '<span class="skeleton x-view-wait" aria-busy="true" aria-label="Loading"></span>';
+    else if (v.mime) body = v.src ? `<div class="x-view-img"><${v.kind} class="x-view-pic" src="${esc(v.src)}" controls playsinline aria-label="${esc(v.title)}"></${v.kind}></div>` : '<span class="skeleton x-view-wait" aria-busy="true" aria-label="Loading"></span>';
     else body = `<iframe class="x-view-frame" src="/app/frame" title="${esc(v.title)}" sandbox="allow-scripts" referrerpolicy="no-referrer" data-frame></iframe>`;
     const pins = V.pins.length ? `<ol class="x-pins">${V.pins.map((p) => `<li class="card-row"><span class="x-pinmark static" aria-hidden="true">${p.n}</span><span class="grow">${V.pinEdit === p.n ? `<textarea class="input x-comment" data-pin-text="${p.n}" rows="2" maxlength="2000" aria-label="Comment ${p.n}" placeholder="What should change here?">${esc(p.text)}</textarea>` : esc(p.text || '(no words yet)')}</span>${V.pinEdit === p.n ? `<button type="button" class="btn outline sm" data-pin-save="${p.n}">Done</button>` : `<button type="button" class="btn ghost sm" data-pin-edit="${p.n}">Change</button>`}<button type="button" class="btn ghost icon" data-pin-del="${p.n}" aria-label="Delete comment ${p.n}">${ic('x', 16)}</button></li>`).join('')}</ol>` : '';
     const n = V.pins.filter((p) => String(p.text || '').trim()).length;
     const foot = canComment(v) && !v.failed ? `<div class="x-view-foot">${pins}<div class="actions"><button type="button" class="btn ${V.pinMode ? 'primary' : 'outline'}" data-pin-mode aria-pressed="${V.pinMode}">${ic('comment', 16)}${V.pinMode ? 'Click where it should change' : 'Add a comment'}</button><span class="grow"></span>${n ? `<button type="button" class="btn primary" data-feedback="changes">Send comments (${n})</button>` : `<button type="button" class="btn outline" data-feedback="approve"${(v.kind === 'image' && !v.src) ? ' disabled' : ''}>${ic('check', 16)}Looks good</button>`}</div></div>` : '';
     return `<header class="b-thread-h"><button type="button" class="btn ghost icon b-back" data-view-close aria-label="Close">${ic('chevron-right', 18)}</button>
-      <div class="grow"><h1 class="truncate">${esc(v.title)}</h1><span class="meta truncate">${esc(v.kind === 'image' ? 'Picture' : v.kind === 'pub' ? 'Published page' : 'Page')}${canComment(v) ? ' · comments go to the ticket' : ''}</span></div>${v.url ? `<a class="btn ghost sm" href="${esc(v.url)}" target="_blank" rel="noopener noreferrer">${ic('external', 14)}<span class="x-send-word">New tab</span></a>` : ''}</header>
+      <div class="grow"><h1 class="truncate">${esc(v.title)}</h1><span class="meta truncate">${esc(v.kind === 'image' ? 'Picture' : v.kind === 'video' ? 'Video' : v.kind === 'audio' ? 'Sound' : v.kind === 'pub' ? 'Published page' : 'Page')}${canComment(v) ? ' · comments go to the ticket' : ''}</span></div>${v.url ? `<a class="btn ghost sm" href="${esc(v.url)}" target="_blank" rel="noopener noreferrer">${ic('external', 14)}<span class="x-send-word">New tab</span></a>` : ''}</header>
       <div class="b-scroll x-view"><div class="x-view-box">${body}</div></div>${foot ? `<div class="b-compose">${foot}</div>` : ''}`;
   }
   // Drawn again without the frame: the page inside stays where it is, only the header and the comments change.
@@ -346,11 +349,11 @@
     if (!fb) return;
     V.sending = true;
     try {
-      const how = await sendText(t.ws, { text: R.feedbackText(v.title, fb), ticket: t.ticket, feedback: fb }, [], cid());
+      const how = await sendText(t.ws, { text: R.feedbackText(v.title, fb), ticket: t.ticket, feedback: fb }, []).then(outcome);
       V.sending = false;
+      if (how === 'refused') return; // said already; the comments stay on the page
       toast(how === 'queued' ? QUEUED_WORDS : fb.verdict === 'approve' ? 'Sent: looks good.' : 'Your comments went to the ticket.');
-      V.pins = []; V.pinEdit = null;
-      closeView();
+      if (V.view === v) { V.pins = []; V.pinEdit = null; closeView(); } // the person may be in another chat by now
       await refresh();
     } catch (x) { sendError(x); }
   }
@@ -365,16 +368,77 @@
     const base = { title: a.title || a.name || 'Result', artifact: a.id || null, rev: a.rev || null, ticket: t ? t.id : null };
     if (a.kind === 'image' && a.blob_id) return { ...base, kind: 'image', blob: a.blob_id };
     if (a.kind === 'file' && a.blob_id && /\.html?$/i.test(a.name || '')) return { ...base, kind: 'html', blob: a.blob_id };
+    const media = a.kind === 'file' && a.blob_id ? R.mediaOf(a.name) : null;
+    if (media) return { ...base, artifact: null, kind: media[0], mime: media[1], blob: a.blob_id }; // played, no comment pins
     const pub = (a.kind === 'html' || a.kind === 'file' || a.kind === 'link') && a.url ? R.publishLink(a.url) : null;
     if (pub) return { ...base, kind: 'pub', pub, url: a.url };
     return null;
+  }
+
+  // ---- the files of a ticket (ORCH-5924, ORCH-5925): opening a ticket asks its computer for the whole page, a click on
+  // the name of a file that is still there asks for that one file; the page that answers brings it (relay-api.md Load on open)
+  const pageOf = (t) => { const f = (F.tview.get(t.id) || {}).full; return f && f.view.files_total !== undefined ? f : null; };
+  function withFiles(t) {
+    const v = t.view || {}, p = pageOf(t);
+    return p ? { ...v, attachments: p.view.attachments || [], away: p.view.away || [], files_total: p.view.files_total } : v;
+  }
+  const PAGE_ASKED = new Map(), FILE_ASKED = new Map(); // ticket -> when; ticket + row -> 'wait' or why not
+  const rowKey = (t, f) => t.id + '|' + f.name + '|' + (f.at || '');
+  async function askPage(t, file) {
+    const req = { to: t.ws, client_id: cid(), ticket: t.ticket, load: true };
+    if (file) req.load_file = { name: file.name, ...(file.at ? { at: file.at } : {}) };
+    await api('POST', '/v1/phone/send', DKEY ? await signedText(req, []) : req);
+  }
+  function loadPage(t) {
+    if (!t || Date.now() - (PAGE_ASKED.get(t.id) || 0) < 60000) return;
+    PAGE_ASKED.set(t.id, Date.now());
+    askPage(t).catch((x) => { PAGE_ASKED.delete(t.id); if (x instanceof Cut) cut(); }); // what is here stays
+  }
+  function awayHtml(v, t) {
+    const rows = Array.isArray(v.away) ? v.away : [], rest = (v.files_total || 0) - (v.attachments || []).filter((a) => a.blob_id).length - rows.length;
+    if (!rows.length) return '';
+    const row = (f, i) => {
+      const s = FILE_ASKED.get(rowKey(t, f)), huge = f.size > 25 * 1024 * 1024, never = f.why === 'secret' || f.why === 'unreadable' || huge;
+      const words = s === 'wait' ? 'Fetching it from the computer…' : R.FILE_WHY[s || (huge ? 'size' : never ? f.why : '')] || 'On the computer · tap to open';
+      return `<button type="button" class="file-chip msg-file" data-fetch="${i}" data-fetch-ticket="${esc(t.id)}"${never || s === 'wait' ? ' disabled' : ''}${s === 'wait' ? ' aria-busy="true"' : ''}><span class="file-type">${esc((String(f.name).split('.').pop() || 'file').slice(0, 4).toUpperCase())}</span><span class="x-file-words"><strong class="truncate">${esc(f.name)}</strong><span class="meta">${esc(words)}</span></span></button>`;
+    };
+    return `<section class="x-sec" aria-labelledby="aw-h"><h2 id="aw-h" class="x-h2">On the computer</h2><div class="msg-files">${rows.map(row).join('')}</div>${rest > 0 ? `<p class="meta">${rest} older ${rest === 1 ? 'file is' : 'files are'} only on the computer.</p>` : ''}</section>`;
+  }
+  async function fetchFile(t, f) {
+    const k = rowKey(t, f), gen = V.gen;
+    if (FILE_ASKED.get(k) === 'wait') return;
+    // the page as it stands: from the feed (by revision), or from the list of an older workspace (by its newest update)
+    const look = () => { const n = tById(t.id) || t, p = pageOf(n); return { view: withFiles(n), mark: p ? 'r' + p.rev : 'a' + n.at, full: !!p || (n.view || {}).files_total !== undefined }; };
+    const was = look(), had = (was.view.attachments || []).map((a) => a.id);
+    const say = (s) => { if (s) FILE_ASKED.set(k, s); else FILE_ASKED.delete(k); render(); };
+    say('wait');
+    try {
+      await askPage(t, f);
+      for (const end = Date.now() + 90000, seen = { at: 0 }; Date.now() < end;) {
+        await new Promise((r) => setTimeout(r, 250));
+        if (F.conn !== 'live' && !F.filling) await feedCatchUp();
+        const p = look();
+        if (p.mark === was.mark || !p.full) continue;
+        const got = R.askedFile(p.view, f, had);
+        if (got && got.why) return say(got.why);
+        if (got) {
+          say('');
+          if (V.gen !== gen) return; // the person went on: the file waits on the ticket
+          const v = viewOf(got.file, t); if (v) openView(v); else { toast(got.file.name + ' is here. Tap it to open it.'); }
+          return;
+        }
+        seen.at = seen.at || Date.now();
+        if (Date.now() - seen.at > 8000) return say(R.askedLast(p.view, f));
+      }
+      say('silent');
+    } catch (x) { say(x && x.status === 422 ? 'relay' : 'silent'); if (x instanceof Cut) cut(); }
   }
 
   // ---- location: asked only after a click, sent once ----
   const geoOk = () => !!(navigator.geolocation && window.isSecureContext);
   const geoButton = () => (geoOk() ? `<button type="button" class="btn ghost icon" data-locate aria-label="Share my location"${V.locating ? ' aria-busy="true" disabled' : ''}>${ic('target', 18)}</button>` : '');
   function locate() {
-    if (V.locating || V.sending) return;
+    if (V.locating) return;
     const t = V.kind === 'ticket' ? tById(V.id) : null, g = V.kind === 'group' ? groupByKey(V.id) : null;
     const to = g ? g.host : t ? t.ws : V.id;
     if (!to) return;
@@ -383,13 +447,13 @@
       V.locating = false;
       const loc = R.locationOf(p.coords.latitude, p.coords.longitude);
       if (!loc) { render(); return toast('The location could not be read. Try again.', true); }
-      V.sending = true;
       try {
         const fields = { location: loc, ...(g ? { ticket: g.ticket, reply_to: R.groupReplyTo(g) } : t ? { ticket: t.ticket } : {}) };
-        const how = await sendText(to, fields, [], cid());
-        V.sending = false; toast(how === 'queued' ? QUEUED_WORDS : 'Your location was sent once. It is not followed.');
+        const how = await sendText(to, fields, []).then(outcome);
+        if (how !== 'refused') toast(how === 'queued' ? QUEUED_WORDS : 'Your location was sent once. It is not followed.');
         await refresh();
       } catch (x) { sendError(x); }
+      render();
     }, (err) => {
       V.locating = false; render();
       toast(err && err.code === 1 ? 'This browser may not share the location. Allow it in the browser to send it.' : 'The location could not be read. Try again.', true);
@@ -408,7 +472,8 @@
     if (d.teamAdd) { teamAdd(d.teamAdd); return true; }
     if (d.mention) { mentionPick(d.mention); return true; }
     if (d.viewPub) { const pub = R.publishLink(d.viewPub); if (pub) openView({ title: d.title || 'Page', kind: 'pub', pub, url: d.viewPub }); return true; }
-    if (d.view) { const t = tById(d.viewTicket), a = t && t.view && (t.view.attachments || [])[Number(d.view)]; const v = a && viewOf(a, t); if (v) openView(v); return true; }
+    if (d.view) { const t = tById(d.viewTicket), a = t && (withFiles(t).attachments || [])[Number(d.view)]; const v = a && viewOf(a, t); if (v) openView(v); return true; }
+    if (d.fetch) { const t = tById(d.fetchTicket), f = t && (withFiles(t).away || [])[Number(d.fetch)]; if (f) fetchFile(t, f); return true; }
     if (d.viewClose !== undefined) { closeView(); return true; }
     if (d.pinMode !== undefined) { if (V.pinEdit) pinTextSave(V.pinEdit); V.pinMode = !V.pinMode; render(); return true; }
     if (d.pinEdit) {

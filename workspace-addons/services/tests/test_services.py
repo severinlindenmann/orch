@@ -1149,6 +1149,21 @@ def test_a_code_alone_on_the_first_shown_line_is_still_hidden(cli, ws, stored_ke
         assert code == 0 and FAKE_CODE not in "\n".join(out["lines"]) and out["lines"][-1] == "••••••", out
 
 
+def test_a_full_disk_says_so_and_not_close_a_program(monkeypatch, capsys):
+    import errno
+
+    from orch_services import cli
+
+    def full(args):
+        raise OSError(errno.ENOSPC, "No space left on device", "/x/web.json")
+
+    monkeypatch.setattr(cli, "run", full)
+    assert cli.main(["list"]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("Refused: The disk is full, so orch could not save this."), err
+    assert "Close any program" not in err
+
+
 def test_add_says_when_its_command_names_a_share_port_without_port(cli, ws):
     """ORCH-5305: a service added by hand with the port only inside its command took a stopped share's port."""
     (ws / ".orch" / "config.toml").write_text(

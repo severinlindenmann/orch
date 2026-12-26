@@ -1171,9 +1171,14 @@ async fn parallel_uploads_never_pass_the_quota_one_in_flight_per_phone() {
     assert_eq!(first.await.unwrap().0, 201);
     // 20 MB used; 25 MB announced would pass the day's limit, 10 MB fits
     let (tx, over) = slow_upload(&t, &p, 25 * 1024 * 1024);
+    // refused on the announced size, before the body: no byte is sent and the upload stays open (`tx` lives on)
+    // until the relay's own answer is here
+    let (s, v) = tokio::time::timeout(std::time::Duration::from_secs(10), over)
+        .await
+        .expect("the relay answers before the body")
+        .unwrap();
+    assert_eq!((s, v["error"].as_str()), (429, Some("rate_limited")));
     drop(tx);
-    // refused before the body: the answer is 429 (a client may see the closed connection instead, 0)
-    assert!(matches!(over.await.unwrap().0, 429 | 0));
     let n: i64 = t
         .app
         .db

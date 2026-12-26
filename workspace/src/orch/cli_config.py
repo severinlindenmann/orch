@@ -73,10 +73,12 @@ KEYS = (
     "workflow.prepare_on_save",
     "workflow.prepare_daily_limit",
     "workflow.dispatcher",
+    "workflow.watchdog",
     "workflow.dispatcher_helpers",
     "workflow.budget_cap_percent",
     "workflow.ready_low",
     "workflow.ready_fill",
+    *(f"workflow.{k}" for k in config.WORK_LIMITS),
     "spaces.max_helpers",
     "workflow.copies",
     "workflow.copies_max",
@@ -87,6 +89,7 @@ KEYS = (
     "focus.terminal_typing",
     "update.auto",
     *config.INSIGHTS_KEYS,
+    *config.DATA_KEYS,
     *ghlimit.SETTING_KEYS,
     "github.accounts",
     "github.dev_expert",
@@ -148,9 +151,9 @@ def add_parsers(sub, common) -> None:
 
 def _actor(args) -> str:
     """Who runs this: --by, else the agent tool seen in the environment, else the person. An agent in the
-    environment counts as an agent whatever --by says."""
-    who = tickets.current_actor(getattr(args, "by", None))
-    return "agent:" + str(tickets.agent_tool()) if tickets.agent_tool() else who
+    environment, or anything inside an orch run (its tool may be one orch does not know), counts as an agent
+    whatever --by says."""
+    return tickets.acting_by(args)
 
 
 def _out(args, data, text: str) -> None:
@@ -515,10 +518,15 @@ def _config_rest(args, root: Path) -> None:
             "workflow.prepare_on_save": lambda: config.prepare_on_save_on(root),
             "workflow.prepare_daily_limit": lambda: config.prepare_daily_limit(root),
             "workflow.dispatcher": lambda: config.dispatcher_on(root),
+            "workflow.watchdog": lambda: config.watchdog_on(root),
             "workflow.dispatcher_helpers": lambda: config.dispatcher_helpers(root),
             "workflow.budget_cap_percent": lambda: config.budget_cap_percent(root),
             "workflow.ready_low": lambda: config.ready_low(root),
             "workflow.ready_fill": lambda: config.ready_fill(root),
+            **{
+                f"workflow.{k}": lambda k=k: "none" if (v := config.work_limit(root, k)) is None else v
+                for k in config.WORK_LIMITS
+            },
             "spaces.max_helpers": lambda: config.space_max_helpers(root),
             "workflow.copies": lambda: config.copies_mode(root),
             "workflow.copies_max": lambda: config.copies_max(root),
@@ -532,6 +540,7 @@ def _config_rest(args, root: Path) -> None:
             "insights.share_names": lambda: config.insights_share_names(root),
             "insights.keep_days": lambda: config.record_keep_days(root),
             "insights.max_mb": lambda: config.record_max_mb(root),
+            **{key: (lambda k=key: config.data_limit(root, k)) for key in config.DATA_KEYS},
             **{key: (lambda k=k: ghlimit.limits()[k]) for key, k in ghlimit.SETTING_KEYS.items()},
             "github.accounts": lambda: ",".join(f"{o}={x}" for o, x in sorted(ghmerge.accounts().items())),
             "github.dev_expert": lambda: devexpert.role(root),
@@ -867,6 +876,26 @@ def _config_rest(args, root: Path) -> None:
             + ("off (the Auto Reviewer checks them)." if value else "on.")
             + _nobody_runs_it(root, value),
         )
+    elif args.sub == "set" and args.key == "workflow.watchdog":
+        if args.value not in ("on", "off"):
+            raise Refused("Choose on or off.")
+        if args.value == "on" and not _actor(args).startswith("human:"):  # it starts paid helpers by itself
+            raise Refused(
+                "Only a person turns this on. Ask them with a card they run in one click: "
+                'orch ask <ticket> "Turn on the watchdog?" --run "orch config set workflow.watchdog on"'
+            )
+        from orch import managerservice
+
+        value = args.value == "on"
+        managerservice.set_watchdog(root, value, _actor(args))
+        _out(
+            args,
+            {"workflow.watchdog": value},
+            "The watchdog is on: when something orch depends on fails, one ticket opens and a helper "
+            "starts on it. It looks every few minutes while automation runs here."
+            if value
+            else "The watchdog is off: a failure opens no ticket by itself.",
+        )
     elif args.sub == "set" and args.key == "workflow.dispatcher":
         if args.value not in ("on", "off"):
             raise Refused("Choose on or off.")
@@ -952,6 +981,14 @@ def _config_rest(args, root: Path) -> None:
             if low
             else "Saved: filling To do from Backlog is off (workflow.ready_low is 0).",
         )
+    elif args.sub == "set" and args.key.removeprefix("workflow.") in config.WORK_LIMITS:
+        # who may raise it: settingrules.guard
+        n = config.set_work_limit(root, args.key.removeprefix("workflow."), args.value)
+        _out(
+            args,
+            {args.key: "none" if n is None else n},
+            f"Saved: {settingrules.RULES[args.key][1]}: {'no limit' if n is None else f'at most {n}'}.",
+        )
     elif args.sub == "set" and args.key == "workflow.away":
         if args.value not in ("on", "off"):
             raise Refused("Choose on or off.")
@@ -995,6 +1032,9 @@ def _config_rest(args, root: Path) -> None:
             "Saved: a release merges "
             + ("by itself once every check is green." if value else "only when you click Merge."),
         )
+    elif args.sub == "set" and args.key in config.DATA_KEYS:
+        v = config.set_data_limit(root, args.key, args.value)
+        _out(args, {args.key: v}, f"Saved: {args.key} = {v}. The next daily clean-up uses it.")
     elif args.sub == "set" and args.key in ("workflow.copies", "workflow.copies_max", "workflow.copy_setup"):
         if args.key == "workflow.copies":
             v = config.set_copies_mode(root, args.value)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import sys
 import tempfile
 import time
 import tomllib
@@ -33,10 +34,12 @@ def sdir(root: Path) -> Path:
 
 
 def load_config(root: Path) -> dict:
-    """The [automation] table of .orch/config.toml: interval, inbox_every, reports_every; and core's [diag] report_tickets. The agent is [workspace] agent (core)."""
+    """The [automation] table of .orch/config.toml: interval, inbox_every, reports_every; core's [diag] report_tickets and [workflow] watchdog. The agent is [workspace] agent (core)."""
     p = root / ".orch" / "config.toml"
-    try:  # always UTF-8 (the Windows default code page would misread it); a file that is not: the defaults
-        whole = tomllib.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
+    # always UTF-8 (the Windows default code page would misread it), with or without a byte order mark (the
+    # core reads it so too); a file that is not: the defaults
+    try:
+        whole = tomllib.loads(p.read_text(encoding="utf-8-sig")) if p.is_file() else {}
     except (tomllib.TOMLDecodeError, OSError, UnicodeDecodeError):
         whole = {}
     t = whole.get("automation")
@@ -44,6 +47,13 @@ def load_config(root: Path) -> dict:
     # core's [diag] report_tickets: new problem reports become tickets (orch diag tickets each reports_every s)
     core = whole.get("diag")
     cfg["report_tickets"] = isinstance(core, dict) and core.get("report_tickets") is True
+    # core's [workflow] watchdog: a failure opens one ticket with a helper on it (orch doctor watchdog)
+    flow = whole.get("workflow")
+    cfg["watchdog"] = isinstance(flow, dict) and flow.get("watchdog") is True
+    # or the Manager's task wants to know what it sees; core decides again whether a ticket opens
+    mgr = whole.get("manager")
+    if isinstance(mgr, dict) and mgr.get("on") is True and mgr.get("task_watchdog", "tell") != "off":
+        cfg["watchdog"] = True
     for k, d in (("interval", 60), ("inbox_every", 60), ("reports_every", 120)):
         try:
             cfg[k] = max(1, int(cfg.get(k, d)))
@@ -82,6 +92,11 @@ def _read_for_update(d: Path) -> dict:
     if isinstance(st, dict):
         return st
     _replace(p, d / "state.json.broken")
+    print(
+        "Automation could not read its state.json and started a new one; the old file is kept as "
+        "state.json.broken in .orch/addons/automation.",
+        file=sys.stderr,
+    )
     return {}
 
 

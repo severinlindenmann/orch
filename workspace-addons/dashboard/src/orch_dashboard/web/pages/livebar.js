@@ -26,7 +26,7 @@ const LIVEBAR_NEW = [
   {kind:'empty', title:'Empty helper', say:'Start a helper', what:'A helper with no ticket and no task yet'},
   {kind:'chat', title:'Chat helper', say:'Start a chat', what:'Ask anything, no ticket'},
   {kind:'terminal', title:'Plain terminal', say:'Open a terminal', what:'An empty terminal in this workspace'},
-  {kind:'manager', title:'Manager', say:'Start the manager', what:'Looks after all helpers'},
+  {kind:'manager', title:'Manager', say:'Start the manager', what:'Talk to it about your tickets and helpers'},
 ];
 // ORCH-3738 (UX audit 10 Dec, finding 7): a start is one menu, never four equal buttons, and each row says what it
 // costs. The plain terminal is a shell on this computer: it is offered only where the owner let people type into it
@@ -183,7 +183,10 @@ if (typeof module === 'object' && module.exports) {
     }
     function rows(a, all) {
       const q = bar.q.trim().toLowerCase();
-      const hit = o => !q || (o.key + ' ' + o.title + ' ' + o.name).toLowerCase().includes(q);
+      // a group row is found by any of its helpers too, as on the wall (liveGroupMatch)
+      const gs = groups(), inGroup = typeof liveGroupMatch === 'function' ? liveGroupMatch : null;
+      const hit = o => !q || (o.key + ' ' + o.title + ' ' + o.name).toLowerCase().includes(q)
+        || (!!o.group && !!inGroup && gs.some(g => g && g.id === o.group && inGroup(g, q)));
       const out = [];
       for (const x of liveBarGroups(all, needTotal())) {
         const list = x.rows.filter(hit), rest = x.g === 'wait' && !q ? waitRest(x) : null;
@@ -577,6 +580,7 @@ if (typeof module === 'object' && module.exports) {
       // The buttons at the right end (the layer's Open and Place): fn returns nodes, called on every repaint.
       end(fn) { bar.end = typeof fn === 'function' ? fn : null; paint(true); },
       repaint() { paint(true); },
+      startNew,  // ORCH-4697: Talk to it on the Manager page is the same start
       model: liveBarModel,
       // ORCH-3733: the phone tab of the live page (app.js paintTabbar), null while there is no bar. here: the shown page.
       tab(here) {

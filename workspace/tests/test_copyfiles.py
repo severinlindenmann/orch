@@ -23,7 +23,7 @@ def tid(proj, new_ticket):
 def copy(proj, tid, tmp_path, monkeypatch):
     c = tmp_path.parent / f"{tmp_path.name}_copies" / ".orch-work" / "ab12cd34" / tid
     c.mkdir(parents=True)
-    monkeypatch.setattr(tickets, "_own_copy", lambda root, t: Path(os.path.realpath(c)) if t == tid else None)
+    monkeypatch.setattr(tickets, "own_copy", lambda root, t: Path(os.path.realpath(c)) if t == tid else None)
     return c
 
 

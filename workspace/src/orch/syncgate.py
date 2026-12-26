@@ -1,7 +1,7 @@
 """The core write gate `.orch/run/sync.gate`: held by the sync step while it applies a merge to the live tree.
 
 Lock order is GATE -> ticket lock. A writer of synced files waits for the gate BEFORE it takes the ticket lock
-and checks again after taking it (tickets._locked); the sync step, while holding the gate, takes each ticket's
+and checks again after taking it (tickets.locked); the sync step, while holding the gate, takes each ticket's
 lock for every file it writes (its own thread passes the gate). So a writer is either finished before the step
 touches the file, or refused/waiting: nothing is written into a merge.
 
@@ -57,6 +57,8 @@ _NONCE = secrets.token_hex(8)  # per process (a forked child inherits it, but ha
 _STEP_RE = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 _STEP_FILE_RE = re.compile(r"step-[A-Za-z0-9_.-]{1,64}\.json")
 _OWNER_RE = re.compile(r"owner-[0-9a-f]{16}")
+_ORCH_PROGRAM = re.compile(r"orch(-[a-z0-9-]+)?(\.exe)?", re.I)  # orch, orch.exe, orch-sync
+_ORCH_MODULE = re.compile(r"orch(_[a-z0-9_]+)?")  # python -m orch, -m orch_sync (never torch, orchestra)
 _local = threading.local()  # the gates this thread holds: (resolved gate path, gate text)
 
 
@@ -143,11 +145,15 @@ def _looks_like_orch(pid: int) -> bool:
 
 
 def _cmd_is_orch(cmd: str) -> bool:
+    """The orch program, or an add-on of it. The sync step itself runs in an add-on's process, started as
+    `python -P -m orch_sync ...` (addons.command) or by its script `orch-sync`: read as "not orch", its live
+    hold counted as left behind on macOS and Linux, so writers passed it and a second step took it over."""
     toks = cmd.split()
-    names = {"orch", "orch.exe"}
-    if any(re.split(r"[\\/]", t)[-1] in names for t in toks):
-        return True  # the orch program itself (tool script or pipx/uv shim)
-    return any(a == "-m" and b.split(".")[0] == "orch" for a, b in zip(toks, toks[1:], strict=False))
+    if any(_ORCH_PROGRAM.fullmatch(re.split(r"[\\/]", t)[-1]) for t in toks):
+        return True  # the orch program itself (tool script or pipx/uv shim), or an add-on's script
+    return any(
+        a == "-m" and _ORCH_MODULE.fullmatch(b.split(".")[0]) for a, b in zip(toks, toks[1:], strict=False)
+    )
 
 
 def _stale(root: Path, rec: dict) -> bool:

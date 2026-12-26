@@ -301,7 +301,7 @@ _SKIP = {
 
 
 def _words(text: str) -> list[str]:
-    return list(dict.fromkeys(w for w in tickets._norm_words(text).split() if len(w) >= 4 and w not in _SKIP))
+    return list(dict.fromkeys(w for w in tickets.norm_words(text).split() if len(w) >= 4 and w not in _SKIP))
 
 
 def part_match(part: str, items: list[dict]) -> tuple[list[str], list[str]]:
@@ -497,7 +497,7 @@ def _decide(
     if ownerpick.carries_draft(ticket) or tickets.kind(ticket) == "draft":
         # ORCH-582/645: never accepted by an automation; ORCH-3520 (owner pick A): checked, then ready
         return draft_check(root, ticket, facts, sent_back, queue, items, proof)
-    if tickets._open_questions(ticket):
+    if tickets.open_questions(ticket):
         return {"verdict": "leave", "why": "a question on this ticket waits for your answer."}
     gaps = [c["text"] for c in items if not c.get("done") or not c.get("evidence")]
     # a part no task links to: with related work in the finished tasks it only gets a note on the accept; with
@@ -748,7 +748,7 @@ def draft_check(
     back once when the pick is not built, a pull request is not merged green, a task has no evidence or a
     promised follow-up has no ticket; else left for the owner, "ready" when everything was checked."""
     own = {"owner": True}
-    if tickets._open_questions(ticket):
+    if tickets.open_questions(ticket):
         return {"verdict": "leave", "why": "a question on this ticket waits for your answer.", **own}
     missing = [
         f"the step '{c['text']}' has no evidence" for c in items if not c.get("done") or not c.get("evidence")
@@ -955,6 +955,15 @@ def _send_back(root: Path, tid: str, why: str) -> dict:
 
 def run(root: Path, dry_run: bool = False, facts_of=None) -> dict:
     """One pass: {"off", "paused", "actions": [{ticket, key, verdict, why, done}]}. dry_run only says it."""
+    res = _run(root, dry_run, facts_of)
+    if not (dry_run or res["off"] or res["paused"]):
+        from orch import ownpasses
+
+        ownpasses.note_ran(root, "reviewer")
+    return res
+
+
+def _run(root: Path, dry_run: bool, facts_of) -> dict:
     from orch import autoreview
 
     facts_of = facts_of or pr_facts
@@ -994,12 +1003,14 @@ def run(root: Path, dry_run: bool = False, facts_of=None) -> dict:
             and not (ok_now and not mine.get("ok"))
         ):
             continue  # nothing changed since (ticket, kinds, switches); an ok since: look again
+        if not history.status_here(root, t):
+            continue  # ORCH-5310: sync put it in Review: it waits for the person, no line, no helper
         if autoreview.held(root, t):  # the owner undid a Reviewer verdict: theirs now, not even a line
             if not dry_run:
                 state[tid] = {**mine, "rev": t.get("revision"), "kinds": kinds, "mode": now_mode}
             continue
         drafty = ownerpick.carries_draft(t) or tickets.kind(t) == "draft"  # never accepted: draft_check
-        if not drafty and tickets._kids_count(root, tid)["open"]:
+        if not drafty and tickets.kids_count(root, tid)["open"]:
             continue  # ORCH-4615: it waits for its sub-tickets; looked at again once they are finished
         itself = (
             closes_itself(root, t, facts_of) if plain else None
@@ -1144,8 +1155,8 @@ def routine(root: Path, ticket: dict, q: dict, now: float | None = None) -> tupl
         return False, "a Chat question"
     if q.get("answer") is not None or q.get("taken_back") is not None:
         return False, "already settled"
-    if q.get("owner_only"):  # ORCH-425: the owner undid the Reviewer's answer
-        return False, "you took it back from the Reviewer"
+    if q.get("owner_only"):  # ORCH-425: the owner undid the Reviewer's answer; ORCH-5363: asked so
+        return False, "only you answer it"
     if ownerpick.is_draft_card(q):  # ORCH-582
         return False, "a draft for you to pick"
     if q.get("card") is not None or q.get("action") is not None:
@@ -1169,6 +1180,7 @@ def routine(root: Path, ticket: dict, q: dict, now: float | None = None) -> tupl
 
 
 QUOTE_STALE = "the person's words it quotes changed since: they answer it themselves"
+NOT_ASKED_HERE = "it was not asked like this on this computer"  # ORCH-5310: it came through sync
 
 
 def quote_stale(root: Path, ticket: dict, q: dict) -> bool:
@@ -1192,6 +1204,8 @@ def answer_routine(root: Path, dry_run: bool = False, now: float | None = None) 
             ok, why = routine(root, t, q, now)
             if ok and quote_stale(root, t, q):
                 ok, why = False, QUOTE_STALE
+            if ok and not history.shown_here(root, t, q):
+                ok, why = False, NOT_ASKED_HERE
             row = {"ticket": t["id"], "key": t.get("key") or t["id"], "question": q["id"], "routine": ok,
                    "why": why, "answer": q.get("recommended") if ok else None, "done": False}  # fmt: skip
             if ok and not dry_run:
@@ -1370,7 +1384,7 @@ def accepted(root: Path, since: str, only: str | None = None) -> list[dict]:
             else:
                 row.update(back=True, why=plain_verdict(txt[len(prefix) :]))
                 last = newest.get("ticket") is h
-                if last and t.get("status") in ("ready", "open") and not runs.running(root, t["id"]):
+                if last and t.get("status") in ("ready", "open") and not runs.snapshot(root, t["id"]).held:
                     row["undo"] = "back"
                 row["undone"] = last and t.get("status") == "review" and any("send-back" in u for u in undone)
             out.append(row)
