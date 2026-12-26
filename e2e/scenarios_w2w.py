@@ -136,9 +136,9 @@ def _state(item: dict) -> str:
 
 
 def _went(item: dict) -> str:
-    """Where a sent message went: its state, or under Read / Answered (ORCH-3017) the Delivered line."""
+    """Where a sent message went: its state, or under Read / Answered (ORCH-3017) / Working the Delivered line."""
     st = _state(item)
-    if st in ("Read", "Answered"):
+    if st in ("Read", "Answered", "Working", "Done"):  # ORCH-6261: where the request stands
         return next((d.get("value") or st for d in item.get("detail") or [] if d.get("label") == "Delivered"), st)
     return st
 

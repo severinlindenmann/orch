@@ -187,6 +187,8 @@ def test_the_asking_ticket_shows_one_state(proj, run, rel):
     assert "Waiting for an OK in " in state()
     they({"text": "Working on it", "request_state": "working", **ack})
     assert ": Working" in state()
+    they({"text": "Is Monday fine for you?"})  # their helper writes back while it works, no state in it
+    assert ": Answered" in state()
     they({"text": "Not taken on", "request_state": "declined"})
     assert ": Declined" in state()
     they({"text": "Working on it", "request_state": "working", **ack})

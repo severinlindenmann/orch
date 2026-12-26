@@ -357,7 +357,13 @@ def note_state(root: Path, m: dict) -> None:
     body = m.get("body")
     state = body.get("request_state") if isinstance(body, dict) else None
     reply = m.get("reply_to")
-    if state not in STATES or not isinstance(reply, str) or not re.fullmatch(r"m_[a-z0-9]{16}", reply):
+    if not isinstance(reply, str) or not re.fullmatch(r"m_[a-z0-9]{16}", reply):
+        return
+    if state is None and isinstance(body, dict) and not body.get("update"):
+        # their helper wrote back while it works, with no state: that is an answer to what we asked
+        if (relay.receipts(root)["request"].get(reply) or {}).get("state") in ("waiting", "working"):
+            state = "answered"
+    if state not in STATES:
         return
     sent = relay._receipt_for(root, m)
     if sent is not None:
