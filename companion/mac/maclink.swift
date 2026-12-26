@@ -177,7 +177,7 @@ final class MacLink {
     private var sentTicks: Set<String>?  // the ticks the relay was last sent
     private var unticks: [String: Int] = [:]  // workspace -> how often it was unticked (a tick under way sees it)
     private var signOuts = 0
-    private var runRead: Set<String> = []
+    private(set) var runRead: MacRunReads
     private var sessionCards: Set<String> = []  // open mac.session cards (closed when the rule goes Off)
 
     // wave 2: a watched session (ORCH-4580, design note ORCH-4660 §2)
@@ -210,6 +210,7 @@ final class MacLink {
         ticked = files.read("ticked.json", [String].self) ?? []
         limits = files.read("limits.json", MacLimits.self) ?? MacLimits()
         seen = files.read("seen.json", MacSeen.self) ?? MacSeen()
+        runRead = files.read("runread.json", MacRunReads.self) ?? MacRunReads()
         let dev = files.read("device.json", MacDevice.self)
         relay = MacRelay(keys: keys, tokens: tokens, device: dev)
         let puts = MacPuts(home: home)
@@ -341,6 +342,18 @@ final class MacLink {
         save()
     }
 
+    /// The relay no longer knows this Mac. A running session ends too: the "Helper is using your Mac" sign and the input
+    /// listener must not stay on for a helper that can do nothing any more (ORCH-5174).
+    func signedOutByRelay() {
+        endSession(.gone)
+        for id in sessionCards { closeCard(id); cards[id]?(.cancelled) }
+        online = false
+        problem = "Signed out by the relay. Sign in again."
+        relay.tokens.write(nil)
+        relay.device = nil
+        save()
+    }
+
     // MARK: the stream
 
     func startStream() {
@@ -353,11 +366,7 @@ final class MacLink {
                     try await self.relay.live(lastEventId: self.lastEventId) { ev in await self.handle(ev) }
                     wait = 1
                 } catch let e as MacHTTPError where e.status == 401 && e.code == "unauthorized" {
-                    self.online = false
-                    self.problem = "Signed out by the relay. Sign in again."
-                    self.relay.tokens.write(nil)
-                    self.relay.device = nil
-                    self.save()
+                    self.signedOutByRelay()
                     self.streamTask = nil
                     return
                 } catch {
@@ -680,9 +689,8 @@ final class MacLink {
         if r.action == "mac.session" { await takeSession(r, line: line); return }
         if macSessionActions.contains(r.action) { await takeInSession(r, line: line); return }
         guard let c = checked[r.ws] else { return }  // signed out since it came
-        let runKey = r.ws + " " + r.run
         let decision = macDecide(action: r.action, settings: settings, grants: grants, ws: r.ws, wsKey: c.short, ticket: r.ticket,
-                                 target: t.target, host: t.host, runRead: runRead.contains(runKey), now: now())
+                                 target: t.target, host: t.host, runRead: runRead.has(r.ws, r.run, now: now()), now: now())
         if case let .refuse(decided, reason) = decision {
             await answer(r, status: "refused", decided: decided, reason: reason, line: line)
             return
@@ -735,7 +743,7 @@ final class MacLink {
             }
         }
         // allowed: run it
-        if macReadingActions.contains(r.action) { runRead.insert(r.ws + " " + r.run) }
+        if macReadingActions.contains(r.action) { noteRead(r.ws, r.run) }
         let result: MacActionResult
         if r.action == "mac.status" {
             result = MacActionResult(status: "done", json: Array("{\"present\":\(MacCrypto.jstr(macPresence()))}".utf8))
@@ -745,6 +753,12 @@ final class MacLink {
             result = .failed("not_available")
         }
         await answer(r, status: result.status, decided: decided, reason: result.reason, line: line, result: result)
+    }
+
+    /// This run read something from the Mac: written down before the action runs, so a restart does not forget it.
+    func noteRead(_ ws: String, _ run: String) {
+        runRead.note(ws, run, now: now())
+        files.write("runread.json", runRead)
     }
 
     /// Why a request may not run any more after its card was answered (nil: it may).
@@ -841,7 +855,7 @@ final class MacLink {
         // the Mac may have changed while the card waited: check again, then start
         var why = "session_busy"
         let started: MacSession? = await MainActor.run {
-            guard !self.session.busy, !self.sys.screenClosed(), self.sys.trusted(), self.settings.on, self.usable(r.ws),
+            guard !self.session.busy, !self.sys.screenClosed(), self.sys.trusted(), self.settings.on, self.signedIn, self.usable(r.ws),
                   let f = macFeature(for: "mac.session"), self.settings.rule(f) != .off else { return nil }
             let s = MacSession(sid: MacCrypto.newId("ms_"), ws: r.ws, wsName: c.name, ticket: r.ticket, ticketTitle: r.ticketTitle,
                                run: r.run, apps: ask.apps, sites: ask.sites, marker: macNewMarker(),
@@ -932,7 +946,7 @@ final class MacLink {
     /// The owner's start in the menu: a slot for 5 minutes the first fitting `mac.session` of that workspace takes.
     @MainActor func offerSession(ws: String, minutes: Int, apps: [String], sites: [String]) {
         session.slot = MacSlot(ws: ws, minutes: max(1, min(15, minutes)), apps: apps.compactMap(macCleanBundle),
-                               sites: sites.compactMap(macCleanHost), until: macMono() + MacSlot.life)
+                               sites: sites.compactMap(macCleanSite), until: macMono() + MacSlot.life)
         onChange()
     }
 

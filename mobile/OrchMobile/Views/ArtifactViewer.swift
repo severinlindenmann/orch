@@ -284,14 +284,10 @@ struct ArtifactViewer: View {
 
     private func fileContent(_ bytes: Data, name: String, mime: String) throws -> ArtifactSurfaceContent {
         if mime.hasPrefix("text/html"), let html = String(data: bytes, encoding: .utf8) { return .publish(.page(html: html, name: name)) }
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("orch-preview-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let safe = ArtifactItem.previewName(name).safe
-        let url = folder.appendingPathComponent(safe)
-        do { try bytes.write(to: url, options: .atomic) }
-        catch { try? FileManager.default.removeItem(at: folder); throw error }
+        let url = try OpenedFiles.write(bytes, name: safe)
         if let temporaryDirectory { try? FileManager.default.removeItem(at: temporaryDirectory) }
-        temporaryDirectory = folder
+        temporaryDirectory = url.deletingLastPathComponent()
         shareURL = url   // the share icon in the top bar, also for PDFs and pictures
         if mime == "application/pdf" {
             pageCount = PDFDocument(data: bytes)?.pageCount
