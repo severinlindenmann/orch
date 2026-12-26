@@ -77,12 +77,16 @@ final class ConversationUITests: XCTestCase {
         timestamp.tap()
         let undo = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'undo-'")).firstMatch
         XCTAssertTrue(undo.waitForExistence(timeout: 5), "the undo window shows")
-        XCTAssertTrue(el(app, "request-chosen").exists, "the tapped answer shows at once, Undo under it")
+        XCTAssertEqual(el(app, "request-chosen").label, "TIMESTAMP", "the tapped answer shows at once, Undo under it")
         XCTAssertFalse(el(app, "request-option-date").exists, "the other options leave with the tap")
         undo.tap()
         XCTAssertTrue(el(app, "request-option-date").waitForExistence(timeout: 5), "back to the open question")
         el(app, "request-option-date").tap()
-        XCTAssertTrue(el(app, "request-state").waitForExistence(timeout: 20), "the card says it is answered")
+        let state = app.staticTexts["request-state"]
+        XCTAssertTrue(state.waitForExistence(timeout: 20), "the card says it is answered")
+        XCTAssertTrue(state.label.hasPrefix("Answered"), state.label)
+        XCTAssertTrue(app.staticTexts["DATE"].exists, "with the second answer")
+        XCTAssertFalse(app.staticTexts["TIMESTAMP"].exists, "the undone one was not sent")
     }
 
     /// ORCH-3430: under a General text the line says where it went; Move picks a place, Undo takes it back, and after the

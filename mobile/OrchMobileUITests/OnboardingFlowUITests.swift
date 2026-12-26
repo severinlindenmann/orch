@@ -39,7 +39,10 @@ final class OnboardingFlowUITests: XCTestCase {
         let answer = app.buttons["request-option-timestamp"]
         XCTAssertTrue(answer.waitForExistence(timeout: 10))
         answer.tap()
-        XCTAssertTrue(app.staticTexts["request-state"].waitForExistence(timeout: 15))
+        let state = app.descendants(matching: .any)["request-m_q1date0ts0000001"].staticTexts["request-state"]
+        XCTAssertTrue(state.waitForExistence(timeout: 15))
+        XCTAssertTrue(state.label.hasPrefix("Answered"), state.label)
+        XCTAssertTrue(app.staticTexts["TIMESTAMP"].exists, "the tapped answer")
     }
 
     func testAnswerCanBeUndone() {
