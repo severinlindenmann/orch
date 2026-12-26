@@ -347,6 +347,8 @@ ci.yml's `route` job (`scripts/mac_route.py`) decides once per run:
   switch in an emergency is `sudo bash scripts/mac-runner/uninstall.sh` plus removing the runner on GitHub.
   `this-mac-manual` sends only manual runs there (the trial before develop pushes and the nightly follow). The
   release keeper's test runs (`release-test/...` branches) always run on GitHub's machines, whatever the setting.
+  Beside them the keeper starts `release-programs.yml`: it only builds the relay and publish programs, with no
+  cache and no tests, and is the only hand-started run whose program a release may deploy (ORCH-5297).
 - **Offline = GitHub by itself**: the route reads the runner list with the repository secret
   `MAC_RUNNER_STATUS_TOKEN` (a fine-grained token for this repository only, "Administration: read"; it lives in
   GitHub, never on the Mac). No secret, no answer or no online runner with the label `orch-mac`: GitHub's machines.
@@ -420,7 +422,9 @@ The same `route` job decides (`scripts/edge_route.py`), with the Mac's rules:
   sends only the long runs that wait for nobody there: the nightly runs (ci.yml and the full e2e.yml) and manual
   runs (stress tests, measurements); develop pushes and pull requests stay on GitHub's machines. The release
   keeper's test runs (`release-test/...` branches) always run on GitHub's machines, whatever the setting: they
-  decide a release (22 Nov one failed on orch edge and blocked release 42). Clock jobs get twice their time limits
+  decide a release (22 Nov one failed on orch edge and blocked release 42). On those branches relay and publish
+  are built with no restored build cache: the program of such a run can be the one a release deploys, and only
+  a run the keeper started itself counts for that (ORCH-5297). Clock jobs get twice their time limits
   on orch edge (2 test workers per job there).
   Measured 22 Nov with 3 runners: a develop run takes 26 min on orch edge against about 10 on GitHub's machines,
   so every develop verdict would be 2.5x slower (manager for the owner: keep develop on GitHub; the repository is

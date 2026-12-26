@@ -135,6 +135,10 @@ TEST_TIMEOUT_H = 4  # dispatched runs that have not finished after this: say it 
 # #1508): `gh workflow run --ref develop` runs on develop's HEAD, which is often newer than the green commit a
 # release is cut from, so the keeper waited for runs that were never started. Removed when testing ends.
 TEST_BRANCH = "release-test/"
+# Builds the server programs of the commit on the test branch, with no cache and no tests (ORCH-5297): the
+# only hand-started workflow whose program a release may deploy.
+PROGRAMS = "release-programs.yml"
+OWN_RUNS_KEPT = 60  # ids of the keeper's own test runs kept in the state: far past the days GitHub lists
 KEEP_STAGED = 2  # newest prepared programs kept per server (rollback)
 PASSED = ("SUCCESS", "SKIPPED", "NEUTRAL")
 NOT_YET = ("PENDING", "EXPECTED")  # a commit status that has not reported: waited for, never a failed check
@@ -648,6 +652,9 @@ class World:
         self.root, self.cfg, self.sim, self.dry, self.did = root, cfg, sim, dry, []
         self.dispatched: list[tuple[str, str]] = []  # (workflow, ref) of every dispatch this pass
         self.left_branches: list[str] = []  # test branches whose deletion failed this pass (ORCH-1475)
+        # ids of the runs this keeper started itself, as GitHub named them at the start (ORCH-5297); kept in
+        # the state between passes. Only these count as "the keeper's own run", never a branch name alone.
+        self.own_runs: list[int] = []
         self.known_table = dict(known or {})
         self._bot_checked = False
         self.gh = shutil.which("gh") or "gh"
@@ -1548,28 +1555,34 @@ class World:
         return rec if same else None
 
     def built_run(self, part: str, sha: str) -> dict | None:
-        """The newest ci run that built the program of this release (no local build): a push to develop or
-        main, or the keeper's own run on the release's test branch; on the release commit or one before it;
-        with every file the program is built from (`built_from`) equal to the release's; a green "<part> /
-        test" job; its artifact still kept. A run somebody started by hand on another branch never counts,
-        whatever its files say (ORCH-5166). The run as a whole may be cancelled or red in another part."""
+        """The newest run that built the program of this release (no local build): a ci push run on develop or
+        main (green "<part> / test" job), or the build-only run (PROGRAMS, green "<part>" job) the keeper
+        started itself (`own_runs`) on the release's test branch; on the release commit or one before it; with
+        every file the program is built from (`built_from`) equal to the release's; its artifact still kept.
+        A run somebody started by hand never counts, whatever its files or its branch's name say (ORCH-5166,
+        ORCH-5297). Nor does the keeper's own ci test run: its jobs restore caches kept per branch name, which
+        whoever may push can fill first. A develop or main run restores only what develop and main saved. The
+        run as a whole may be cancelled or red in another part."""
         if self.sim is not None:
             return self.sim.get("built", {}).get(part)
-        rows: list[dict] = []
-        for flt in (
-            ["--event", "push", "--branch", "develop"],
-            ["--event", "push", "--branch", "main"],
-            ["--event", "workflow_dispatch"],
-        ):
-            rows += (
-                self._gh_json(
+        rows: list[tuple[dict, str]] = []  # (run, the job that built the program)
+        lists = [
+            ("ci.yml", f"{part} / test", ["--event", "push", "--branch", "develop"]),
+            ("ci.yml", f"{part} / test", ["--event", "push", "--branch", "main"]),
+        ]
+        if self.own_runs:
+            lists.append((PROGRAMS, part, ["--event", "workflow_dispatch"]))
+        for wf, job, flt in lists:
+            rows += [
+                (r, job)
+                for r in self._gh_json(
                     [
                         "run",
                         "list",
                         "--repo",
                         self.cfg.repo,
                         "--workflow",
-                        "ci.yml",
+                        wf,
                         "--status",
                         "completed",
                         *flt,
@@ -1580,10 +1593,10 @@ class World:
                     ]
                 )
                 or []
-            )
+            ]
         tried = 0
-        for r in sorted(rows, key=lambda x: str(x.get("createdAt") or ""), reverse=True):
-            if not release_build_run(r, sha):
+        for r, job in sorted(rows, key=lambda x: str(x[0].get("createdAt") or ""), reverse=True):
+            if not release_build_run(r, sha, self.own_runs):
                 continue
             if self._git("merge-base", "--is-ancestor", r["headSha"], sha).returncode != 0:
                 continue  # 1 = not the release commit or one before it, 128 = commit not here
@@ -1594,7 +1607,7 @@ class World:
             if tried > 10:
                 break
             if not any(
-                j.get("name") == f"{part} / test" and j.get("conclusion") == "success"
+                j.get("name") == job and j.get("conclusion") == "success"
                 for j in self.jobs(r["databaseId"]) or []
             ):
                 continue
@@ -1786,9 +1799,12 @@ class World:
         except (Refused, subprocess.TimeoutExpired, OSError):
             self.left_branches.append(br)
 
-    def dispatch(self, workflow: str, extra: list[str], ref: str = "develop") -> None:
+    def dispatch(self, workflow: str, extra: list[str], ref: str = "develop") -> int | None:
         """Starts one full-signal workflow on `ref`: the release's test branch, so the run is on the very
-        commit the keeper then waits for (ORCH-1475)."""
+        commit the keeper then waits for (ORCH-1475). Returns the id of the run GitHub made for this very
+        start (gh prints its address) and keeps it in `own_runs`: the only proof later that a run on the
+        test branch is the keeper's own (ORCH-5297). None when gh did not name it: that run then never
+        counts as the keeper's."""
         self.dispatched.append((workflow, ref))
 
         def go():
@@ -1798,8 +1814,31 @@ class World:
             )
             if r.returncode != 0:
                 raise Refused(f"dispatch {workflow}: {(r.stderr or r.stdout).strip()[:200]}")
+            return started_run(r.stdout or "", self.cfg.repo)
 
-        self.act(f"dispatch:{workflow}", go)
+        rid = self.act(f"dispatch:{workflow}", go)
+        if isinstance(rid, int) and not isinstance(rid, bool):
+            self.own_runs.append(rid)
+            return rid
+        return None
+
+    def start_programs(self, sha: str, ref: str) -> str | None:
+        """Starts the build-only run (PROGRAMS) of the server programs on the release's test branch, when this
+        workspace deploys servers and the commit has that workflow. A line when it could not be started: the
+        tests go on, and only a develop or main run can then give the program."""
+        if not self.cfg.servers:
+            return None
+        if self.sim is not None:
+            there = bool(self.sim.get("programs"))
+        else:
+            there = self._git("cat-file", "-e", f"{sha}:.github/workflows/{PROGRAMS}").returncode == 0
+        if not there:
+            return None
+        try:
+            self.dispatch(PROGRAMS, [], ref)
+        except (Refused, subprocess.TimeoutExpired, OSError) as e:
+            return f"the build of the server programs did not start: {str(e)[:160]}"
+        return None
 
     def new_ticket(
         self,
@@ -2373,14 +2412,30 @@ def holds(part: str) -> list[str]:
     return [f"{part}/", *BUILT_FROM.get(part, ())]
 
 
-def release_build_run(run: dict, sha: str) -> bool:
-    """A ci run whose program may be a release's: a push to develop or main, or the keeper's own run on the
-    test branch of this very commit (release-test/<n>-<sha8>, pushed at `sha`)."""
+def started_run(out: str, repo: str) -> int | None:
+    """The id of the run `gh workflow run` says it made: the number in the run address it prints, of this
+    repository only."""
+    m = re.search(rf"(?<![\w.-]){re.escape(repo)}/actions/runs/(\d+)(?!\d)", out)
+    return int(m[1]) if m else None
+
+
+def own_run(run: dict, own) -> bool:
+    """The run is one the keeper started itself: its id is among those GitHub named at the keeper's starts."""
+    rid = run.get("databaseId")
+    return isinstance(rid, int) and not isinstance(rid, bool) and rid in set(own or ())
+
+
+def release_build_run(run: dict, sha: str, own=()) -> bool:
+    """A run whose program may be a release's: a push to develop or main, or a run the keeper started
+    itself (`own`: the ids of its starts) on the test branch of this very commit (release-test/<n>-<sha8>,
+    pushed at `sha`). The branch's name is no proof: anyone who may push can make a branch of that name and
+    start a run on it by hand (ORCH-5297)."""
     branch, event = str(run.get("headBranch") or ""), run.get("event")
     if event == "push":
         return branch in ("develop", "main")
     return (
         event == "workflow_dispatch"
+        and own_run(run, own)
         and run.get("headSha") == sha
         and re.fullmatch(rf"{re.escape(TEST_BRANCH)}\d+-{re.escape(sha[:8])}", branch) is not None
     )
@@ -2560,17 +2615,21 @@ def run_state(
     known: dict[str, str],
     branch: str = "develop",
     strict: bool = False,
+    own=None,
 ) -> tuple[str, dict | None, list[str]]:
     """(green / red / pending / none, the run, known-red jobs that failed) for the newest run on `sha` of the
     given events (created after `since`). Judged job by job: a known-red job and the roll-up job do not count,
     so the run's own conclusion (red through them) is not the signal. `strict`: a failed read of the jobs is
-    Refused, never judged (see World.jobs)."""
+    Refused, never judged (see World.jobs). `own` (the ids of the runs the keeper started for this release):
+    only those runs are looked at, so a run somebody else started on the same branch decides nothing
+    (ORCH-5297)."""
     mine = [
         r
         for e in events
         for r in w.runs(workflow, e, branch)
         if r.get("headSha") == sha
         and r.get("event") in events
+        and (own is None or own_run(r, own))
         and (since is None or (ts(r.get("createdAt")) or since) >= since)
     ]
     if not mine:
@@ -3274,9 +3333,12 @@ def pass_once(w: World, st: dict, role: str, hold: str | None) -> list[str]:
     the state while they still fail (ORCH-1475)."""
     for br in st.pop("test_branches_left", None) or []:
         w.drop_test_branch(br)
+    w.own_runs = [x for x in st.get("own_runs") or [] if isinstance(x, int) and not isinstance(x, bool)]
     try:
         return _pass(w, st, role, hold)
     finally:
+        if w.own_runs:
+            st["own_runs"] = w.own_runs[-OWN_RUNS_KEPT:]
         if w.left_branches:
             st["test_branches_left"] = sorted(set(w.left_branches))[-20:]
 
@@ -3488,7 +3550,15 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
         for wf, _ in w.cfg.workflows:
             try:
                 s_, r_, n_ = run_state(
-                    w, wf, rel["sha"], since, ("workflow_dispatch",), known, tbr, strict=True
+                    w,
+                    wf,
+                    rel["sha"],
+                    since,
+                    ("workflow_dispatch",),
+                    known,
+                    tbr,
+                    strict=True,
+                    own=rel.get("runs"),
                 )
             except (Refused, subprocess.TimeoutExpired) as e:
                 # GitHub did not answer: say that, never "pending"; the test branch stays (ORCH-3381)
@@ -3586,12 +3656,16 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
     except (Refused, subprocess.TimeoutExpired, OSError) as e:
         return out + [f"release {n}: could not make the test branch for {sha[:8]}: {e}; again next pass"]
     try:
-        for wf, extra in w.cfg.workflows:
-            w.dispatch(wf, extra, rel["test_branch"])
+        started = [w.dispatch(wf, extra, rel["test_branch"]) for wf, extra in w.cfg.workflows]
     except (Refused, subprocess.TimeoutExpired, OSError):
         w.drop_test_branch(rel["test_branch"])  # not tracked by any release: never left behind
         raise
+    if started and all(started):  # gh named every run: only these are judged (else, as before: the newest)
+        rel["runs"] = started
     st["release"] = rel
+    failed = w.start_programs(sha, rel["test_branch"])  # not judged with the tests: it only builds
+    if failed:
+        out.append(f"release {n}: {failed}")
     names = " and ".join(_wf_name(wf) for wf, _ in w.cfg.workflows)
     return out + [f"release {n}: {len(un)} pull requests waiting; started {names} on {sha[:8]}"]
 
@@ -4200,7 +4274,8 @@ def helper_steps(prep: dict, script: str | None = None) -> str:
             )
         else:
             lines.append(
-                f"\n{part}: not prepared ({p.get('why') or 'unknown'}): fetch the CI artifact yourself."
+                f"\n{part}: not prepared ({p.get('why') or 'unknown'}): fetch the CI artifact yourself, "
+                "only from a ci run of a push to develop or main."
             )
         if p.get("needs"):
             lines.append(f" Look at: {'; '.join(p['needs'])}.")
