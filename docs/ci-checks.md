@@ -207,11 +207,11 @@ release check; a red one on develop opens the red-develop ticket. The click-thro
 20 to 22 Nov (ORCH-1106) and run and count there again since ORCH-1107 (24 develop runs in a row green with them);
 `brand/tests/test_ci_queue_skip.py` keeps `ci.yml`, `addons.yml` and this table in step.
 
-⁵ A queue group's Windows parts run the test files that import a changed module, the changed test files and the rule
-tests (`scripts/ci_windows_group.py`, ORCH-6235), in as few parts as their measured time needs. A change it cannot place
+⁵ A queue group's Windows parts run the test files that import a changed module, the changed test files, those that
+name another part of the project the group changed, and the rule tests (`scripts/ci_windows_group.py`, ORCH-6235), in as few parts as their measured time needs. A change it cannot place
 (shared test helpers, contracts, data files, a module no test imports, the CI files) runs all 16 parts. Replayed on the
-509 red Windows jobs of queue groups from 12 to 26 Dec, it left out no failure that a group had caused; 46 of 151 green
-groups would have run fewer parts, 19 percent less in all. A test that breaks through another module shows on the push to
+509 red Windows jobs of queue groups from 12 to 26 Dec, it left out no failure that a group had caused; 42 of 151 green
+groups would have run fewer parts, 16 percent less in all. A test that breaks through another module shows on the push to
 develop, which runs the whole suite, as do the nightly, the release check and pull requests into main.
 
 ⁴ `workspace-addons/browse/`, the orch modules the add-on imports itself (`procs`, `tickets`, `term`, `rulelog`, `addons`, `errors` in

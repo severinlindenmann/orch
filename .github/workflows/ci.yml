@@ -178,7 +178,7 @@ jobs:
       # Only a queue group: its Windows parts run the test files its change can break (ORCH-6235); empty = all of them.
       # The whole Windows suite runs on every push to develop, at night, in the release check and on pull requests to main.
       - id: pick
-        if: steps.place.outputs.queue == 'true' && steps.os.outputs.oscode == 'true'
+        if: github.base_ref == 'develop' && steps.place.outputs.queue == 'true' && steps.os.outputs.oscode == 'true'
         env:
           BASE: origin/${{ github.base_ref }}
         run: |

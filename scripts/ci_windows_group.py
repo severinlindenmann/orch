@@ -3,7 +3,8 @@
 
 A group that changes file, process or path code ran the whole Windows suite: 134 of its 320 machine minutes (23-26
 Dec). Now its Windows parts run every test file that reads a changed module (however many: no size limit), the changed
-test files, and the rule tests over the whole tree. Anything this cannot place (what all tests share, contracts, data
+test files, those that name another part of the project the group changed (an add-on, install.ps1, docs), and the rule
+tests over the whole tree. Anything this cannot place (what all tests share, contracts, data
 files, a module no test imports, the CI files themselves) runs the whole suite, as before. "Reads" is a direct import
 (ci_light.imports), not one through another module.
 
@@ -37,14 +38,21 @@ RUNS_ALL = re.compile(
     r"^(contracts/|\.github/(workflows/(ci|workspace)\.yml$|actions/|pytest/)"
     r"|scripts/(ci_windows_group|ci_light|touches_os_code|ci_known_red)\.py$)"
 )
-NAMED_BY = (  # files outside the core that some workspace tests read: the tests that name them
-    (re.compile(r"^workspace-addons/"), "workspace-addons"),
-    (re.compile(r"^workspace/src/orch_ui/"), "orch_ui"),
-    (re.compile(r"^install\.ps1$"), "install.ps1"),
-    (re.compile(r"^install\.sh$"), "install.sh"),
-)
+ADDON = re.compile(r"^workspace-addons/([^/]+)/")
+SKILL_TEXT = re.compile(r"^workspace/(README\.md|src/orch/(.+/)?skills/.+\.md)$")  # the rule tests read them
 SAFE_NAME = re.compile(r"^test_\w+\.py(::\w+)?$", re.ASCII)  # they reach a command line
 TEST_DEF = re.compile(r"^\s*(?:async )?def test_", re.MULTILINE)
+
+
+def outside(path: str) -> re.Pattern[str] | None:
+    """What a workspace test that reads this file of another part of the project says; None = cannot tell."""
+    if addon := ADDON.match(path):
+        return re.compile(rf"workspace-addons|\borch_{re.escape(addon.group(1).replace('-', '_'))}\b")
+    if path.startswith("workspace/src/orch_ui/"):
+        return re.compile("orch_ui")
+    if "/" in path:  # by its top folder, as a piece of a path
+        return re.compile(rf"""["'/ ]{re.escape(path.split("/")[0])}["'/]""")
+    return re.compile(re.escape(path)) if path.startswith("install.") or path.endswith(".md") else None
 
 
 def pick(files: list[str], texts: dict[str, str]) -> tuple[list[str] | None, str]:
@@ -53,10 +61,7 @@ def pick(files: list[str], texts: dict[str, str]) -> tuple[list[str] | None, str
     for f in files:
         if RUNS_ALL.match(f) or ci_light.BROAD.match(f):
             return None, f"{f} can change any test"
-        named = next((word for rx, word in NAMED_BY if rx.match(f)), None)
-        if named:
-            picked |= {name for name, text in texts.items() if named in text}
-        elif test := ci_light.TEST_FILE.match(f):
+        if test := ci_light.TEST_FILE.match(f):
             picked |= {test.group(1)} & set(texts)  # not there: deleted
         elif module := ci_light.CORE_MODULE.match(f):
             rx = ci_light.imports(module.group(1))
@@ -64,7 +69,11 @@ def pick(files: list[str], texts: dict[str, str]) -> tuple[list[str] | None, str
             if not found:
                 return None, f"no test imports {f}"
             picked |= found
-        elif f.startswith("workspace/") and not f.endswith(".md"):  # skill texts: the rule tests read them
+        elif f.startswith("workspace/src/orch_ui/") or not f.startswith("workspace/"):
+            if (rx := outside(f)) is None:
+                return None, f"{f} is not a file it knows"
+            picked |= {name for name, text in texts.items() if rx.search(text)}
+        elif not SKILL_TEXT.match(f):
             return None, f"{f} is not a module or a test"
     rules = ci_light.rule_tests(texts)
     picked |= {r for r in rules if "::" not in r and r in texts}

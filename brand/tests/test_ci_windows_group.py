@@ -19,6 +19,8 @@ TEXTS = {
     "test_runs.py": "from orch import runs, tickets\ndef test_a(): pass\n",
     "test_home.py": "import orch.home\ndef test_b(): pass\n",
     "test_addon.py": "D = 'workspace-addons/usage'\ndef test_c(): pass\n",
+    "test_usage_cli.py": "import orch_usage\n",
+    "test_docs.py": "P = ROOT / 'docs' / 'wording.md'\n",
     "test_no_scan.py": "def test_rule(): pass\n",
     "test_far.py": "def test_d(): pass\n",
 }
@@ -34,8 +36,12 @@ def test_the_files_that_read_a_changed_module_run_and_the_rule_tests_always():
     assert picked("workspace/tests/test_far.py", "workspace/src/orch/home.py") == [
         "test_far.py", "test_home.py", "test_no_scan.py",
     ]  # fmt: skip
-    assert picked("workspace-addons/usage/src/orch_usage/x.py") == ["test_addon.py", "test_no_scan.py"]
-    assert picked("relay/src/main.rs", "docs/x.md", "workspace/tests/test_deleted.py") == ["test_no_scan.py"]
+    assert picked("workspace-addons/usage/src/orch_usage/x.py") == [
+        "test_addon.py", "test_no_scan.py", "test_usage_cli.py",
+    ]  # fmt: skip
+    assert picked("docs/x.md") == ["test_docs.py", "test_no_scan.py"]
+    assert picked("relay/src/main.rs", "workspace/tests/test_deleted.py") == ["test_no_scan.py"]
+    assert picked("workspace/src/orch/builtin/relay/skills/orch-relay/SKILL.md") == ["test_no_scan.py"]
 
 
 def test_a_change_read_by_most_tests_is_still_picked_there_is_no_size_limit():
@@ -49,6 +55,7 @@ def test_a_change_read_by_most_tests_is_still_picked_there_is_no_size_limit():
     "workspace/pyproject.toml", "workspace/src/orch/nobodyreads.py", "workspace/src/orch/agents/claude.json",
     "workspace/src/orch/builtin/relay/x.py", "contracts/message.schema.json", ".github/workflows/workspace.yml",
     ".github/workflows/ci.yml", ".github/actions/setup-uv/action.yml", ".github/pytest/orch_aside.py",
+    "workspace/tests/fixtures/a.md", "workspace/src/orch/templates/x.md", "uv.lock", "pyproject.toml",
     "scripts/ci_windows_group.py", "scripts/ci_light.py", "scripts/touches_os_code.py",
 ])  # fmt: skip
 def test_what_it_cannot_place_runs_the_whole_suite(path):
@@ -86,7 +93,7 @@ def test_a_real_change_gives_one_line_of_json(monkeypatch, capsys):
 
 def test_only_a_queue_group_asks_and_every_other_run_has_the_whole_suite():
     step = next(s for s in CI.split("\n      - ") if s.startswith("id: pick\n"))
-    assert "if: steps.place.outputs.queue == 'true' && steps.os.outputs.oscode == 'true'" in step
+    assert "if: github.base_ref == 'develop' && steps.place.outputs.queue == 'true' && steps.os.outputs.oscode == 'true'" in step
     assert CI.count("ci_windows_group.py") == 1
     assert line(CI_JOBS["workspace"], "windows_pick") == "${{ needs.changes.outputs.winpick }}"
     # empty = all: the step is skipped, pytest gets no names, the plan has every part
