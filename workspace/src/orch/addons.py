@@ -144,8 +144,9 @@ def tier_of(name: str) -> dict:
 # Add-ons orch shipped once and took away (owner: Sheets 14 Dec, ORCH-4130; Context 22 Dec, ORCH-4745).
 # A workspace that still lists one loses it on update (_retire_removed): its skill and its block in the
 # instruction files go and it leaves the workspace's add-on list. The person's own files (the sheets/ folder)
-# and the add-on's folder under .orch/addons (Context's saved items) stay as they are, out of git. One whose parts went
-# into other add-ons (Insights, ORCH-4795) is named in their manifests (`[replaces.<name>]`, addonmoved.py).
+# and the add-on's folder under .orch/addons (Context's saved items) stay as they are, out of git. One whose
+# parts went into other add-ons (Insights, ORCH-4795) is named in their manifests (`[replaces.<name>]`,
+# addonmoved.py).
 REMOVED_ADDONS = ("context", "insights", "sheets")
 
 

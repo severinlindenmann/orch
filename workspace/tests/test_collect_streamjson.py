@@ -574,7 +574,9 @@ def test_the_step_text_of_a_windows_path_is_the_file_name_only():
     """ORCH-5581: it said the whole path, e.g. Read C:\\Users\\Jo\\ws\\README.md."""
     from orch.collect_streamjson import describe_tool
 
-    text = lambda name, inp: describe_tool(name, inp)[1]
+    def text(name, inp):
+        return describe_tool(name, inp)[1]
+
     assert text("Read", {"file_path": "C:\\Users\\Jörg Meier\\ws\\README.md"}) == "Read README.md"
     assert text("Grep", {"path": "src\\app", "pattern": "x"}) == "Search app"
     assert text("Read", {"file_path": "/home/jo/ws/README.md"}) == "Read README.md"
