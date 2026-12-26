@@ -79,6 +79,121 @@ def test_a_red_group_stops_the_one_on_top_and_costs_it_no_try(ws, world):
     nothing_left_behind(ws, world)
 
 
+def members(w) -> list[list[int]]:
+    return [g["members"] for g in w.groups.values()]
+
+
+def test_a_group_red_on_top_of_a_merged_one_is_split_not_run_again(ws, world):
+    """ORCH-4833: the group before it merged, so its red result holds for develop: no second run of [3, 4]."""
+    world.bad = {3}
+    logs: list[str] = []
+    add(ws, 1, 2, 3, 4)
+    make(ws, world, waiter=overlapping(world, {}), logs=logs).run()
+    assert members(world) == [[1, 2], [3, 4], [3], [4]], logs
+    assert states(ws) == {1: "merged", 2: "merged", 3: "out", 4: "merged"}
+    assert not world.landed(3)
+    nothing_left_behind(ws, world)
+
+
+def test_one_red_on_top_of_a_merged_group_leaves_the_queue(ws, world):
+    """ORCH-4833: a group of one has nothing to split: its red run on top of the merged group counts."""
+    world.bad = {3}
+    add(ws, 1, 2, 3)
+    make(ws, world, waiter=overlapping(world, {})).run()
+    assert members(world) == [[1, 2], [3]]
+    assert states(ws) == {1: "merged", 2: "merged", 3: "out"}
+    assert "failed" in store.find(store.read(ws), qs.url(3))["why"]
+    nothing_left_behind(ws, world)
+
+
+def red_first(w):
+    """A waiter in which the group on top is red before the group below it ended."""
+    top_red = threading.Event()
+
+    def waiter(u, before_merge, merge=True, stop=None):
+        if stop is None and w.groups[u]["members"] == [1, 2]:
+            assert top_red.wait(20)
+        o = prwait.run_one(u, merge, src=Src(w, u), before_merge=before_merge, queue=True, stop=stop)
+        if stop is not None:
+            assert o.status == "checks failed", o.line
+            top_red.set()
+        return o
+
+    return waiter
+
+
+def test_red_on_top_waits_for_the_group_before_it_to_merge(ws, world):
+    world.bad = {3}
+    add(ws, 1, 2, 3, 4)
+    make(ws, world, waiter=red_first(world)).run()
+    assert members(world) == [[1, 2], [3, 4], [3], [4]]
+    assert states(ws) == {1: "merged", 2: "merged", 3: "out", 4: "merged"}
+    nothing_left_behind(ws, world)
+
+
+def test_red_on_top_of_a_group_that_fails_goes_back_without_a_try(ws, world, monkeypatch):
+    """ORCH-4833: the lower group failed, so the red above it may be its fault: back in line, as before."""
+    world.bad = {1, 3}
+    logs: list[str] = []
+    back: list[list[str]] = []
+    real = store.back_to_front
+
+    def spy(root, urls, why, *a, **k):
+        if "on top of another group" in why:
+            back.append(list(urls))
+            rows = {r["url"]: r for r in store.read(root)}
+            assert not any(rows[u].get("tries") for u in urls)
+        return real(root, urls, why, *a, **k)
+
+    monkeypatch.setattr(store, "back_to_front", spy)
+    add(ws, 1, 2, 3, 4)
+    make(ws, world, waiter=red_first(world), logs=logs).run()
+    assert back and back[0] == [qs.url(3), qs.url(4)], logs
+    assert members(world)[:2] == [[1, 2], [3, 4]]
+    assert states(ws) == {1: "out", 2: "merged", 3: "out", 4: "merged"}
+    nothing_left_behind(ws, world)
+
+
+def test_one_red_on_top_that_got_a_new_commit_is_checked_again(ws, world, monkeypatch):
+    """Its red run was for the old commit: it is not thrown out for it."""
+    world.bad = {3}
+    add(ws, 1, 2, 3)
+    r = make(ws, world, waiter=overlapping(world, {}))
+    real = r.red_on_top
+
+    def pushed():
+        if world.bad:  # the fix is pushed before the red group is judged
+            world.bad = set()
+            old = world.head(3)
+            tree = out(world.bare, "rev-parse", f"{old}^{{tree}}")
+            new = out(world.bare, "commit-tree", tree, "-p", old, "-m", "fix")
+            out(world.bare, "update-ref", "refs/pull/3/head", new)
+        real()
+
+    monkeypatch.setattr(r, "red_on_top", pushed)
+    r.run()
+    assert states(ws) == {1: "merged", 2: "merged", 3: "merged"}
+    nothing_left_behind(ws, world)
+
+
+def test_an_error_while_splitting_the_group_on_top_leaves_nobody_running(ws, world):
+    world.bad = {3}
+    add(ws, 1, 2, 3, 4)
+    r = make(ws, world, waiter=overlapping(world, {}))
+    real, hit = r.split, []
+
+    def broken(*a, **k):
+        if not hit:
+            hit.append(1)
+            raise RuntimeError("a test hiccup")
+        return real(*a, **k)
+
+    r.split = broken
+    r.run()
+    assert hit and states(ws) == {1: "merged", 2: "merged", 3: "out", 4: "merged"}
+    nothing_left_behind(ws, world)
+
+
 def test_overlap_off_checks_one_group_at_a_time(ws, world):
     _config(ws, "[pull_requests]\noverlap = false\n")
     seen: dict = {}
