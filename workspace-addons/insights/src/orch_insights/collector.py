@@ -124,7 +124,9 @@ def describe_tool(name: str, inp: dict) -> tuple[dict, Any]:
         command = str(inp.get("command") or "").splitlines()
         return used, "Run " + (command[0] if command else "")
     verb = {"Grep": "Search", "Glob": "Find files"}.get(name, name)
-    path = next((inp[k] for k in ("file_path", "path", "pattern", "url") if inp.get(k)), "")
+    # ORCH-5581: on Windows a path has backslashes (as in _skill_read); in a pattern they are part of it
+    path = next((str(inp[k]).replace("\\", "/") for k in ("file_path", "path") if inp.get(k)), "")
+    path = path or next((inp[k] for k in ("pattern", "url") if inp.get(k)), "")
     return used, f"{verb} {PurePosixPath(str(path)).name}" if path else verb
 
 
