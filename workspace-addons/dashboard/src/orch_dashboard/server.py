@@ -13,6 +13,7 @@ import secrets
 import sys
 import threading
 import time
+from collections.abc import Callable
 from functools import partial
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1140,6 +1141,24 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if getattr(self, "session", None) is None:  # a server without a page session: nobody signs in
             return False
         return self.session.cookie_ok(self.headers, self._page_port())
+
+    def _sign_in_watch(self) -> Callable[[], bool]:
+        """For a stream that stays open: a question "has the sign-in it was opened with ended?" it asks again and
+        again. The answer of _signed_in() is kept for the whole request, which here goes on for hours (ORCH-6113), so
+        a session record is looked up anew: this one only (another device or person keeps theirs), at most once a
+        second, and without counting as a use of the sign-in."""
+        tok = None if self._frame else tokenlogin.current(self, need_page=False)
+        asked, over = 0.0, False
+
+        def signed_out() -> bool:
+            nonlocal asked, over
+            if tok is None:
+                return not (self._frame or self._signed_in())
+            if not over and time.monotonic() - asked >= 1:
+                asked, over = time.monotonic(), tokenlogin.alive(self, tok["sid"]) is None
+            return over
+
+        return signed_out
 
     def _can_act(self) -> bool:
         """The person's session (cookie + page secret), wherever the browser is; or a frame pass that may act,
@@ -2512,8 +2531,10 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             self.wfile.write(b)
             self.wfile.flush()
 
+        signed_out = self._sign_in_watch()
+
         def gone() -> bool:  # the page closed, or its sign-in ended
-            return _client_gone(getattr(self, "connection", None)) or not (self._frame or self._signed_in())
+            return _client_gone(getattr(self, "connection", None)) or signed_out()
 
         sock = getattr(self, "connection", None)
         if (
@@ -2725,8 +2746,10 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             elif not told and b.startswith(b"event: end\n"):
                 opened(w if isinstance(w, str) else "ended")
 
+        signed_out = self._sign_in_watch()
+
         def gone() -> bool:  # the page closed, or its sign-in ended (Sign out everywhere, a link used twice)
-            return _client_gone(getattr(self, "connection", None)) or not (self._frame or self._signed_in())
+            return _client_gone(getattr(self, "connection", None)) or signed_out()
 
         try:  # from here on the watch is given back whatever happens, also when the page left before the headers
             self.send_response(200)
@@ -2771,8 +2794,10 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             self.wfile.write(b)
             self.wfile.flush()
 
+        signed_out = self._sign_in_watch()
+
         def gone() -> bool:
-            return _client_gone(sock) or not (self._frame or self._signed_in())
+            return _client_gone(sock) or signed_out()
 
         try:
             self.send_response(200)
