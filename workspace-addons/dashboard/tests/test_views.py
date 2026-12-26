@@ -1033,6 +1033,38 @@ def test_a_pull_that_ends_after_an_action_is_only_the_fallback(tmp_path):
     assert p.last["publish"]["fetched"] > 0
 
 
+def _workspaces_view(tags, own_tags=None):
+    card = {
+        "id": "ws_bbbbbbbbbb",
+        "name": "Bank",
+        "online": True,
+        "tags": tags,
+        "messages": "both",
+        "you": {"tasks": "ask", "work": "no"},
+        "they": {"tasks": "ask", "work": "no"},
+    }
+    block = {"type": "workspaces", "items": [card]}
+    if own_tags is not None:
+        block["own"] = {"name": "Me", "tags": own_tags}
+    return {**example(), "blocks": [block]}
+
+
+@pytest.mark.parametrize("tag", ["sales", "month-end", "team2", "a-tag-of-24-characters-x"])
+def test_a_workspace_tag_the_contract_allows_passes_both_checks(tag):
+    """addon-view.schema.json and relay-api.md: a workspace tag is [a-z0-9-], 1 to 24 characters. A second
+    pattern of the same name (list item tags, letters only, 12 long) used to replace it, so one peer with the
+    tag "month-end" made the whole workspaces view fail."""
+    v = _workspaces_view([tag], own_tags=[tag])
+    assert not list(VALIDATOR.iter_errors(v))
+    assert check_view(v) is not None
+
+
+@pytest.mark.parametrize("tag", ["Sales", "a_b", "", "x" * 25])
+def test_a_workspace_tag_outside_the_contract_fails_both_checks(tag):
+    v = _workspaces_view([tag])
+    assert list(VALIDATOR.iter_errors(v)) and check_view(v) is None
+
+
 @pytest.mark.parametrize(
     "sample", sorted((CONTRACTS / "addon-view").glob("*kit*.json")), ids=lambda p: p.stem
 )
