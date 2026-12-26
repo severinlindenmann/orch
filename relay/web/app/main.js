@@ -307,7 +307,7 @@
     const g = f.dataset.group ? groupByKey(f.dataset.group) : null;
     const t = V.kind === 'ticket' ? tById(V.id) : null, to = g ? g.host : t ? t.ws : V.id, staged = V.staged.slice();
     // a group answer goes to the host's ticket and names its newest text; a ticket text carries the @ members
-    const where = g ? { ticket: g.ticket, reply_to: R.groupReplyTo(g) } : t ? { ticket: t.ticket, ...teamField(text) } : {};
+    const where = g ? { ticket: g.ticket, reply_to: R.groupReplyTo(g) } : t ? { ticket: t.ticket, ...teamField(text) } : { general: true }; // a workspace's own chat is its General chat: no new ticket (ORCH-6216)
     if (g && !where.reply_to) return;
     // only words: the box is free for the next text at once. With files it keeps them until they are up (V.up).
     if (!staged.length) { f.elements.text.value = ''; growBox(); }

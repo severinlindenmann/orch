@@ -14,15 +14,11 @@ struct WorkspaceView: View {
 
     static let activeOrder: [TopicStatus] = [.waitingOnYou, .review, .working, .paused, .backlog]
 
-    /// The Chat card's one status line: an unread helper reply wins, then working, then the last message; nothing yet invites a first message.
-    static func helperLine(name: String, anyWorking: Bool, lastLine: String, unread: Int = 0) -> String {
-        if anyWorking && unread == 0 { return "\(name) is working…" }
+    /// The line under General chat: its last message; nothing yet invites a first one. (A helper at work on a ticket
+    /// says so on that ticket's row, not here.)
+    static func helperLine(name: String, lastLine: String) -> String {
         let line = lastLine.trimmingCharacters(in: .whitespacesAndNewlines)
         return line.isEmpty ? "Talk to \(name)" : line
-    }
-
-    private var runningCount: Int {
-        summary?.topics.filter { $0.status == .working && !$0.isStarting }.count ?? 0
     }
 
     var body: some View {
@@ -37,6 +33,9 @@ struct WorkspaceView: View {
                 MobileModeBanner(workspaceId: workspaceId)
                 ToolAlertBanner(workspaceId: workspaceId)
             }.listRowBackground(Color.clear).listRowSeparator(.hidden).listRowInsets(EdgeInsets(top: 9, leading: 16, bottom: 9, trailing: 16))
+            // General chat is always there and always first (ORCH-6216)
+            generalRow.listRowBackground(Theme.bg).listRowSeparator(.hidden, edges: .top).listRowSeparatorTint(Theme.border)
+                .listRowInsets(EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16))
             if let pinned = StartRules.shown(StartRules.rows(model.workspaces.filter { $0.id == workspaceId })).first {
                 PinnedPages(row: pinned)
                     .listRowBackground(Color.clear).listRowSeparator(.hidden)
@@ -46,7 +45,6 @@ struct WorkspaceView: View {
             if !spaces.isEmpty { SpacesBlock(workspaceId: workspaceId, spaces: spaces) }
             Section {
                 if !spaces.isEmpty { SpacesBlock.heading("Chats") }
-                if parts?.general ?? true { generalRow }
                 ForEach(SpaceQuestionRules.rows(model.questions, answers: model.answers, workspace: workspaceId)
                     .filter { row in !spaces.contains { $0.id == row.space.id } }) {
                     SpaceQuestionsRow(workspaceId: workspaceId, row: $0)
@@ -129,7 +127,7 @@ struct WorkspaceView: View {
         withAnimation(Motion.smooth(reduceMotion)) { model.archiveChat(id) }
         toast = ArchiveToast(text: "Chat archived") { withAnimation(Motion.smooth(reduceMotion)) { model.moveBack(id) } }
     }
-    @ViewBuilder private func chatMenu(_ id: ConversationID, status: TopicStatus?) -> some View {
+    @ViewBuilder private func chatMenu(_ id: ConversationID, status: TopicStatus) -> some View {
         // A long swipe only shows the two buttons: it never archives or deletes on its own.
         Button { archive(id) } label: { Label("Archive", systemImage: "archivebox") }.tint(Theme.brand)
         if ArchiveStore.canDelete(status) {
@@ -139,12 +137,10 @@ struct WorkspaceView: View {
 
     private var generalRow: some View {
         NavigationLink { ChatRoomView(workspaceId: workspaceId).toolbar(.visible, for: .navigationBar) } label: {
-            ChatRowLabel(badgeName: name, icon: summary?.workspace.icon, color: summary?.workspace.color, title: "Your helper",
-                         status: nil, preview: Self.helperLine(name: name, anyWorking: runningCount > 0, lastLine: summary?.general.lastLine ?? "", unread: summary?.general.unread ?? 0),
+            ChatRowLabel(badgeName: name, icon: summary?.workspace.icon, color: summary?.workspace.color, title: ConversationRules.generalName,
+                         status: nil, preview: Self.helperLine(name: name, lastLine: summary?.general.lastLine ?? ""),
                          at: summary?.general.lastAt, unread: summary?.general.unread ?? 0)
         }.buttonStyle(PressStyle()).foregroundStyle(Theme.text).accessibilityIdentifier("general-\(workspaceId)").navigationLinkIndicatorVisibility(.hidden)
-            .swipeActions(edge: .trailing, allowsFullSwipe: false) { chatMenu(.general(workspace: workspaceId), status: nil) }
-            .contextMenu { chatMenu(.general(workspace: workspaceId), status: nil) }
     }
 
     /// An open question on a ticket this phone has no chat row for yet: its own row, so it can always be answered.

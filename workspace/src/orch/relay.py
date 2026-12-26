@@ -4822,6 +4822,9 @@ def _continue(
     elif frm and msg and (q := _chat_answers(root, tid, frm, msg)):
         text += f"\n(This answers your question {q['id']}: {_line(q['text'], 300)})"
     runs.pending_add(root, tid, who, "message", text, "phone", "p_" + mid[2:], phone=frm)
+    if general:  # ORCH-6216: the helper starts at once, as for a text from the dashboard (ORCH-6110)
+        with contextlib.suppress(OSError):
+            runs.chat_poke_path(root).touch()
 
     def op(t):
         r = t.setdefault("ext", {}).setdefault("relay", {})

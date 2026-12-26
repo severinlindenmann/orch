@@ -57,7 +57,7 @@ final class StatusRefsTests: XCTestCase {
         XCTAssertFalse(a.isArchived(key: "g", status: nil, lastAt: old, muted: false))
         for s in [TopicStatus.working, .waitingOnYou, .review, .backlog] { XCTAssertFalse(ArchiveStore.canDelete(s), "\(s)") }
         for s in [TopicStatus.done, .stopped, .didntWork] { XCTAssertTrue(ArchiveStore.canDelete(s), "\(s)") }
-        XCTAssertTrue(ArchiveStore.canDelete(nil))
+        XCTAssertFalse(ArchiveStore.canDelete(nil), "General is always there")
     }
 
     // MARK: references

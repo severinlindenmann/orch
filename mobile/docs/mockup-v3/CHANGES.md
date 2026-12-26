@@ -216,3 +216,13 @@ own message can be tapped (underlined). A long press on a message offers Reply. 
 A long chat shows only the rows on screen, and a text just sent is never left under the message box. A workspace row
 that says "Needs your OK" names the ticket that asks. Found tickets come newest first. One clock everywhere: 09:31. A
 text of three short lines is no longer folded.
+
+## 26 Dec General chat (ORCH-6216, owner: "fast, permanent and consistent")
+
+"Your helper" is **General chat**: the first row of its workspace, always there (no Archive, no Delete). The chat is
+titled "General chat" with "<workspace> · Online" under it and runs over all its days; a day line stands between them.
+It opens at its newest message from what the phone kept, also without a connection, and older messages join at the top
+while scrolling. With "Archive old chats automatically" on, messages older than the setting (3, 7, 14 or 30 days) stand
+behind a row at the top, **Older messages** with their number; the clock in the header opens the same list, and its
+search reads every day. The newest own text says its state in a word: Waiting, Sent, Delivered (the computer has it),
+Read (a helper has it); "is thinking…" shows only while a helper has it.

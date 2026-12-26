@@ -464,8 +464,8 @@ final class AppModel {
         // while the kept lists are still being read, writing would replace them with empty ones
         guard restoring == nil, let phone = credentials?.phoneId, contentRevision != snapshotRevision else { return }
         snapshotRevision = contentRevision
-        let cut = messages.count > LocalSnapshot.messageLimit
-        let kept = Array(messages.prefix(LocalSnapshot.messageLimit))
+        let kept = LocalSnapshot.kept(messages, wholeTo: messagesWholeTo)
+        let cut = messages.count > kept.count
         LocalSnapshotStore.save(LocalSnapshot(phoneId: phone, savedAt: lastUpdated ?? Date(), workspaces: workspaces.map(current), questions: questions,
             questionLog: questionLog, messages: kept, updates: updates, answers: answers,
             messagesNext: cut ? nil : messagesNext, feed: feedCursor.map { KeptFeed(cursor: $0, fold: v2) },
@@ -1018,10 +1018,13 @@ final class AppModel {
         catch RelayError.unauthorized { handle(RelayError.unauthorized); return }
         catch { return }
         await warmVerdicts(messages: page.items)
+        let known = Set(messages.map(\.id))
         merge(page.items)
+        let hadHole = await closeGap(after: page, known: known)
         // the relay answers again: the earlier-messages row may try again, at most once a minute
         if olderFailed, Date().timeIntervalSince(olderFailedAt ?? .distantPast) >= olderRetryAfter { olderFailed = false }
-        if messagesNext == nil || page.next == nil || messages.count <= page.items.count { messagesNext = page.next }
+        // (a list read to its beginning stays read: the first page's cursor would walk it all again)
+        if !hadHole, (messagesNext == nil && !readToTheStart) || page.next == nil || messages.count <= page.items.count { messagesNext = page.next }
         // A message we sent can be beyond the first page (lots of other traffic): page on until it is listed, at most 5 more pages.
         var cursor = page.next, extra = 0
         while extra < 5, let c = cursor, !unlistedSentClientIds().isEmpty {
@@ -1032,6 +1035,26 @@ final class AppModel {
             } catch RelayError.unauthorized { handle(RelayError.unauthorized); return } catch { break }
         }
         outbox.reconcile(with: messages)
+    }
+    /// Messages are missing between the newest ones and those kept from before (away for long, ORCH-6216): the list is
+    /// whole only down to this time. nil = no hole.
+    private(set) var messagesWholeTo: String?
+    /// How many more pages one refresh reads to meet what the phone kept; the rest comes when the person scrolls up.
+    static let gapPages = 5
+    /// The older pages were read until there was none left.
+    private var readToTheStart = false
+    /// General draws one running chat from the kept messages, so a hole in it would not be seen: read on until a message
+    /// the phone already had.
+    /// False: there was none.
+    private func closeGap(after page: ListResponse<PhoneMessage>, known: Set<String>) async -> Bool {
+        guard !known.isEmpty, page.next != nil, let end = page.items.last, !page.items.contains(where: { known.contains($0.id) }) else { return false }
+        messagesWholeTo = end.message.createdAt; messagesNext = page.next; readToTheStart = false
+        for _ in 0..<Self.gapPages where messagesWholeTo != nil {
+            guard messagesNext != nil, !loadingOlder else { return true }
+            await loadOlderMessages()
+            if olderFailed { return true }
+        }
+        return true
     }
     private var firstSeen: [String: Date] = [:]
     private var arrival: [String: Int] = [:]
@@ -1272,7 +1295,10 @@ final class AppModel {
         do {
             let page = try await client.messages(after: cursor, limit: pageSize)
             await warmVerdicts(messages: page.items)
+            let met = messagesWholeTo != nil && (page.next == nil || page.items.contains { arrival[$0.id] != nil })
             merge(page.items); messagesNext = page.next
+            readToTheStart = page.next == nil
+            if met { messagesWholeTo = nil } else if messagesWholeTo != nil, let end = page.items.last { messagesWholeTo = end.message.createdAt }
             scheduleSnapshot()
         } catch RelayError.unauthorized { handle(RelayError.unauthorized) } catch {
             if !Task.isCancelled && !(error is CancellationError) { olderFailed = true; olderFailedAt = Date() }
@@ -1552,17 +1578,21 @@ final class AppModel {
         return summary?.topics.first { $0.id == id }?.lastAt
     }
     private func change(_ edit: (inout ArchiveStore) -> Void) { var a = archive; edit(&a); archive = a; a.save() }
-    func archiveChat(_ id: ConversationID) { haptic(.firm); let at = lastAt(id); change { $0.archive(ReadState.key(id), lastAt: at) } }
+    func archiveChat(_ id: ConversationID) {
+        if case .general = id { return }   // always there (ORCH-6216)
+        haptic(.firm); let at = lastAt(id); change { $0.archive(ReadState.key(id), lastAt: at) }
+    }
     func moveBack(_ id: ConversationID) { let at = lastAt(id); change { $0.moveBack(ReadState.key(id), lastAt: at) } }
     /// Delete = this phone's copy only; the ticket and the workspace are untouched.
     func deleteChat(_ id: ConversationID) {
+        if case .general = id { return }
         guard let last = conversationItems(id).map(\.at).max() else { return }
         haptic(.warning)
         change { $0.erase(ReadState.key(id), upTo: last) }
     }
     func setAutoArchive(days: Int) { change { $0.autoDays = days } }
     /// What the list of one workspace shows, and what is archived.
-    func split(_ summary: WorkspaceSummary) -> (topics: [TopicSummary], general: Bool, archived: [ArchivedChat]) { archive.split(summary) }
+    func split(_ summary: WorkspaceSummary) -> (topics: [TopicSummary], archived: [ArchivedChat]) { archive.split(summary) }
     /// Read on every Chats list draw: built once per change (the archive and the minute are inputs of the cache too).
     var archivedCount: Int { cached(\.archivedCount, marks: true) { workspaceSummaries.reduce(0) { $0 + archive.split($1).archived.count } } }
 
@@ -2032,7 +2062,7 @@ final class AppModel {
         for t in undoTimers.values { t.cancel() }
         undoTimers = [:]; pendingAnswers = [:]; pendingAnswerAt = [:]; chosenAnswers = [:]; moves = [:]; moveTimers.values.forEach { $0.cancel() }; moveTimers = [:]; sendingAnswers = []; reconcileTask?.cancel(); reconcileTask = nil; summaryMemo = [:]
         outbox.wipe(); drafts.wipe(); contacts = [:]; contactsUnsaved = false; NotificationCenter.default.post(name: .orchTextMemoEmpty, object: nil)
-        speech.reset(); settings = PhoneSettings(); messagesNext = nil; olderFailed = false
+        speech.reset(); settings = PhoneSettings(); messagesNext = nil; messagesWholeTo = nil; readToTheStart = false; olderFailed = false
         SharedDropStore.shared()?.removeAll(); ShareUploadPass.save(nil)   // shared drops of this pairing never go up under the next one (ORCH-4003)
         liveFlushTask?.cancel(); liveFlushTask = nil; livePending = []; feedPulling = false
         v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; feedReread = false; v2CapsTold = false; v2Pending = [:]; v2Accepted = [:]; v2Failed = [:]; v2ChosenTimers.values.forEach { $0.cancel() }; v2ChosenTimers = [:]; v2Chosen = [:]; v2OwnWords = [:]; v2ClientIds = [:]; v2Choices = [:]; v2ReadSent = [:]; v2ReadApplied = [:]

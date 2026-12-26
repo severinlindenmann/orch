@@ -663,3 +663,7 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   and only the person brings it back, from a line at the end of the list. No other device hears of it. It takes the place
   of "the phone no longer hides workspaces" (ORCH-5922); the person-wide Hidden (ORCH-4525) stays as it is. Read all
   tells the person's other devices once its Undo is over. The web app has the same two in the `⋯` of a chat row.
+- 2026-12-26 (ORCH-6216, owner): **the phone's one chat with a workspace's helper is General chat, and it is always
+  there.** It stands first in its workspace and is never archived or deleted; "Archive old chats automatically" moves only
+  its messages older than the setting to Older messages, never an open question, an unsent text or something unread.
+  "Always on" means a text starts the helper at once, not that a helper runs while nobody writes.

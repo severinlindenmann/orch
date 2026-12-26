@@ -596,7 +596,7 @@
       const loc = R.locationOf(p.coords.latitude, p.coords.longitude);
       if (!loc) { render(); return toast('The location could not be read. Try again.', true); }
       try {
-        const fields = { location: loc, ...(g ? { ticket: g.ticket, reply_to: R.groupReplyTo(g) } : t ? { ticket: t.ticket } : {}) };
+        const fields = { location: loc, ...(g ? { ticket: g.ticket, reply_to: R.groupReplyTo(g) } : t ? { ticket: t.ticket } : { general: true }) }; // General chat, like a text there (ORCH-6216)
         const how = await sendText(to, fields, []).then(outcome);
         if (how !== 'refused') toast(how === 'queued' ? QUEUED_WORDS : 'Your location was sent once. It is not followed.');
         await refresh();
