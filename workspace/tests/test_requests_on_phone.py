@@ -51,7 +51,6 @@ def test_a_new_request_reaches_the_phone_once_and_its_yes_starts_the_helper(proj
         relay.REQUEST_YES,
         relay.REQUEST_ANSWER,
         relay.REQUEST_NO,
-        relay.REQUEST_ALWAYS,
     ]
     run("relay", "inbox")
     assert len(_asked(phone)) == 1, "once"

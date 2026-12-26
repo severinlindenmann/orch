@@ -20,6 +20,15 @@ final class WorkspaceRequestCardTests: XCTestCase {
         XCTAssertNil(try body(#"{"question_id":"q1","text":"Which day?","options":["A"],"request_card":"x"}"#).requestCard)
     }
 
+    func testTheFirstLineShowsAndTheWholeMessageIsKeptAsWritten() throws {
+        let b = try body(#"{"question_id":"q1","text":"New request","options":["Do it","Decline","Always start theirs"],"request_card":{"title":"Kitchen asks","said":"Send the menu. By Friday","more":"(shortened)","first":"Send the menu.","whole":"Send the menu.\n\n![x](https://example.org/x.png)","notes":{"Do it":"A helper works"}}}"#)
+        XCTAssertEqual(b.requestCard?.theirWords, "\"Send the menu.\"")
+        XCTAssertEqual(b.requestCard?.whole, "Send the menu.\n\n![x](https://example.org/x.png)")
+        let old = WorkspaceRequestCard(title: "Kitchen asks", said: "Send the menu", more: "(shortened)", notes: [:])
+        XCTAssertEqual(old.theirWords, "\"Send the menu\"\n(shortened)")
+        XCTAssertNil(old.whole)
+    }
+
     func testChangeSendsTheEditedAnswerAndOtherCardsTheWordsAsTyped() {
         let answer = WorkspaceRequestCard(title: "The answer", notes: ["Send": "Exactly this"])
         XCTAssertEqual(WorkspaceRequestCard.draft(in: "The answer for Kitchen.\n\nOn Monday.\n\nBring a bag."), "On Monday.\n\nBring a bag.")

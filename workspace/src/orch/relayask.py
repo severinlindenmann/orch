@@ -20,6 +20,54 @@ SEND, SEND_EDITED = "Send", "Send this:\n"  # the second: the person changed the
 ANSWER_MAX = 1800  # an edited answer comes back as one answer text (2000 from a phone)
 REASON_MAX = 200
 NOT_TAKEN_ON = "Not taken on"
+WHOLE_MAX = 19_000  # characters of their whole message on the card (the password check reads 20,000)
+CUT = "The message is longer than fits here."
+WHOLE_WIRE = 8000  # of it that goes to the phones with the question (one message is at most 64 KB)
+
+# ------------------------------------------------------------------ what the card says
+
+
+def by_rule(who: str) -> str:
+    return f"Started by itself: requests from {who} start by themselves here (Settings > Relay)"
+
+
+def request_notes(who: str) -> dict:
+    """What each choice does, shown on its tile."""
+    return {
+        DO: f"A helper here does the work. {who} gets the result. New messages from them on this "
+        "ticket go to the helper too.",
+        ANSWER: "A helper writes an answer. You read it and press Send.",
+        DECLINE: f'{who} is told "Not taken on". No helper starts.',
+    }
+
+
+def first_and_whole(root: Path, text) -> dict:
+    """ORCH-6262: {"first": the sender's first line, "whole": the whole message as they wrote it} for the
+    card, or {} when one short line is all of it. Data for a screen (shown as plain text, never drawn), with
+    passwords and saved keys as [hidden]; {} too when that cannot be checked."""
+    from orch import phone_results
+
+    raw = relay.clean_untrusted(str(text or ""), tickets.LONG_TEXT_MAX).strip()
+    if "\n" not in raw and len(raw) <= 300:
+        return {}
+    whole = phone_results.hidden(root, raw)
+    if whole is None or not whole.strip():
+        return {}
+    first = " ".join(next(x for x in whole.splitlines() if x.strip()).split())
+    first = first if len(first) <= 300 else first[:299].rstrip() + "…"
+    if len(whole) <= WHOLE_MAX:
+        return {"first": first, "whole": whole}
+    return {"first": first, "whole": whole[: WHOLE_MAX - 1].rstrip() + "…", "cut": CUT}
+
+
+def wire_card(info: dict) -> dict:
+    """The card as it goes to the phones: their whole message shortened to what one message can carry."""
+    card = {k: info[k] for k in ("title", "said", "more", "notes", "first", "whole", "cut") if info.get(k)}
+    if len(str(card.get("whole") or "")) > WHOLE_WIRE:
+        card["whole"] = str(card["whole"])[: WHOLE_WIRE - 1].rstrip() + "…"
+        card["cut"] = "More of it is on the ticket in the dashboard."
+    return card
+
 
 # ------------------------------------------------------------------ what the person chose
 
@@ -175,7 +223,23 @@ def card_words(q: dict) -> tuple[str, str] | None:
     if q["kind"] == KIND:
         return title, draft_words(q)
     said, more = str(info.get("said") or ""), str(info.get("more") or "")
+    if info.get("whole") and info.get("first"):  # ORCH-6262: the first line; the whole opens under it
+        said, more = str(info["first"]), ""
     return title, "\n".join(x for x in (f'"{said}"' if said else "", more) if x)
+
+
+def options(q: dict) -> list:
+    """What a card offers now: "Always start theirs" of a card from before ORCH-6262 is not one of them."""
+    opts = list(q.get("options") or [])
+    return [o for o in opts if o != relay.REQUEST_ALWAYS] if q.get("kind") == "relay:request" else opts
+
+
+def whole_message(q: dict) -> str:
+    """Their whole message, opened under the card's first line; "" when that line is all."""
+    info = q.get("request")
+    if q.get("kind") != "relay:request" or not isinstance(info, dict) or not info.get("first"):
+        return ""
+    return str(info.get("whole") or "")
 
 
 def draft_words(q: dict) -> str:
