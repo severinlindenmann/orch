@@ -30,6 +30,12 @@ def _artifacts(e, ws: str, tid: str) -> list[str]:
     return sorted(p.name for p in d.iterdir()) if d.is_dir() else []
 
 
+def _asks_again(e, ws: str) -> None:
+    """An earlier flow of the same run may have said Always here (MSG-C, MSG-G): its person takes that back."""
+    for g in e.orchj(ws, "relay", "always")["items"]:
+        e.person(ws, "relay", "always", "take-back", g["id"])
+
+
 def _share(e, dev, ws_id: str, text: str, name: str, data: bytes, ticket: str | None = None):
     from scenarios_phone_v3 import send, upload
 
@@ -156,6 +162,7 @@ def switched_off_and_on(e):
     """A message for a ticket whose automation is switched off waits; switched on again, its helper starts with it."""
     n = net(e)
     i = n.ids
+    _asks_again(e, F)
     t = e.orchj(M, "ticket", "new", "IN5: the garden plan")["id"]
     first = e.orchj(M, "relay", "send", i[F], "IN5 the first question", "--ticket", t, by="agent:e2e")["id"]
     n.tick(F)
@@ -185,6 +192,7 @@ def switched_off_and_on(e):
 def closed_without_a_result(e):
     """Fernscout's person takes a task and then closes it as Won't do: Management hears it and its helper goes on."""
     n = net(e)
+    _asks_again(e, F)
     t = e.orchj(M, "ticket", "new", "IN6: the winter stock")["id"]
     mid = e.orchj(M, "relay", "delegate", n.ids[F], "IN6 count the pots", "--check", "Count", "--ticket", t,
                   by="agent:e2e")["id"]
