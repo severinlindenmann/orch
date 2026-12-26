@@ -672,10 +672,13 @@ def _read_many(root: Path, ids: list[str]) -> list[dict]:
     out = []
     for tid in ids:
         try:
-            out.append(visible(root, core.load(root, tid)))
+            t = visible(root, core.load(root, tid))
         except (Refused, OSError, ValueError, KeyError, TypeError):
             continue
-    return json.loads(json.dumps(history.shown_json(root, out), ensure_ascii=False))
+        # one at a time (ORCH-5790): all of them at once were held as read, as text and as copies, three times 4,000
+        # tickets, and the process kept that memory
+        out.append(json.loads(json.dumps(history.shown_json(root, t), ensure_ascii=False)))
+    return out
 
 
 def _show_here(root: Path, tid: str):
@@ -1564,10 +1567,10 @@ def _hidden_files(root: Path) -> list[Path]:
     try:
         from orch import ticketindex
 
-        rows = ticketindex.rows(root, include_hidden=True)
+        hidden, _unknown = ticketindex.hidden_or_unknown(root)  # copies no row (ORCH-5790)
     except Exception:  # noqa: BLE001 - no index (or a broken one): every file, as before
         return _json_files(folder)
-    names = sorted(f"{r['id']}.json" for r in rows if r.get("hidden") and isinstance(r.get("id"), str))
+    names = sorted(f"{tid}.json" for tid in hidden)
     return [p for p in (folder / n for n in names) if p.is_file() and not p.is_symlink()]
 
 

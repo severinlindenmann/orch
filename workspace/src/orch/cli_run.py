@@ -25,6 +25,7 @@ from orch import (
     session_history,
     tend,
     term,
+    ticketindex,
     tickets,
 )
 from orch.errors import Refused
@@ -446,6 +447,10 @@ def _background_runs(root: Path) -> bool:
         return False
 
 
+def _line(root: Path) -> list[str]:
+    return [t for t, _ in runs_live.waiting_line(root)]
+
+
 def _line_place(root: Path, tid: str, line: list[str]) -> dict:
     """Where a start stands in the line for a free helper place, why it waits, and whether something here
     starts it by itself: {at, of, why, watched}."""
@@ -498,7 +503,8 @@ def status_of(root: Path, tid: str) -> tuple[dict, str]:
         # on every state build; the line read for each of them was 94% of that (1.6 s at 2,800 pending files)
         # and kept an idle dashboard near one full processor on a busy workspace.
         slots = any(i.get("via") == "slots" for i in queued)
-        line = [t for t, _ in runs_live.waiting_line(root)] if slots else []
+        # inside ticketindex.reuse() (a dashboard state build) once for all that wait in it (ORCH-5790)
+        line = ticketindex.once("line", root, lambda: _line(root)) if slots else []
         if tid in line:  # ORCH-2296: its start waits in line; say why, and who starts it
             data["line"] = _line_place(root, tid, line)
             text = _line_text(n, data["line"])

@@ -27,6 +27,7 @@ OPEN = ("open", "ready", "active", "waiting", "review")
 WATCH_AGAIN = 5  # seconds between two looks at the runs going on (watch_pass)
 WATCH_FULL = 30  # seconds between two whole passes while a run goes on, also when nothing asks for one sooner
 LINE_AGAIN = 31  # seconds to the next pass while the line moves: just over core's pace between two starts
+LINE_LOOK = timedelta(minutes=4)  # core moves the line itself this often, also when it looks stuck
 WAITS_AGAIN = timedelta(minutes=10)  # ORCH-4298: a wait core did not start is asked about again after this
 REPORT_STARTS = 2  # helpers started on new problem-report tickets per pass (the old watcher: 2)
 
@@ -906,7 +907,9 @@ class Scheduler:
             st = orchcli.run_status(self.root, tid)
             if not st or st.get("running") is not False:
                 continue
-            if st.get("pending") == 0 and not st.get("claim"):
+            # nothing waits, or only its own start in the line for a free helper place (ORCH-5790)
+            only_line = st.get("pending") == 1 and isinstance(st.get("line"), dict)
+            if (st.get("pending") == 0 or only_line) and not st.get("claim"):
                 self._no_input[tid] = files  # looked at again when one of its files changes
             held = st.get("stop_held_ids")  # a person stopped the run while these waited: no restart
             held = [i for i in held if isinstance(i, str)] if isinstance(held, list) else []  # else: no hold
@@ -1171,8 +1174,15 @@ class Scheduler:
             if not due:
                 self._waits_idle = None
             idle = getattr(self, "_waits_idle", None)
-            if not line and (not due or (idle and idle[0] == due and now - idle[1] < WAITS_AGAIN)):
+            waits = due and not (idle and idle[0] == due and now - idle[1] < WAITS_AGAIN)
+            if not line and not waits:
                 return []
+            # ORCH-5790: every place taken, as most of the time with a line: no process a minute to learn that
+            looked = getattr(self, "_line_looked", None)
+            fresh = looked is not None and timedelta(0) <= now - looked < LINE_LOOK
+            if not waits and fresh and orchcli.line_stands(self.root):
+                return []
+            self._line_looked = now
             res = orchcli.call(self.root, "run", "tend", "--wakes")
             acts = res.get("actions") if isinstance(res, dict) else None
             # one start at a time (core's pace): with more in line, the next pass comes sooner
@@ -1670,6 +1680,10 @@ class Scheduler:
     def run_forever(self, once: bool = False, sleep=None) -> None:
         stop = threading.Event()
         if not once and sleep is None:
+            with contextlib.suppress(ImportError, AttributeError):  # no orch in this Python, an older core
+                from orch import ticketindex
+
+                ticketindex.rest_between_full_looks()  # ORCH-5790: this process stays on
             from .listen import Listener  # LS-09: a long poll wakes the loop when something arrives
 
             threading.Thread(target=Listener(self.root, self.wake).run, args=(stop,), daemon=True).start()

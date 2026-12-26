@@ -484,3 +484,34 @@ def test_a_ticket_that_cannot_be_read_now_skips_the_pass(prws):
     poll.save(prws, data)
     (prws / ".orch" / "tickets" / "t_aaaaa7.json").mkdir()
     assert poll.once(prws, fetch=fake)["skipped"]
+
+
+def test_a_pass_in_this_orch_reads_only_the_tickets_that_changed(prws, monkeypatch):
+    """ORCH-5790: every pass parsed each open ticket with its history, also when nothing had changed."""
+    from orch import tickets
+
+    a = add_ticket(prws, "t_aaaaa1", [{"url": PR.format(1)}])
+    add_ticket(prws, "t_aaaaa2")
+    old = add_ticket(prws, "t_aaaaa3", [{"url": PR.format(3)}], status="done")
+    fake = FakeGitHub({"acme/app": [gql_pr(1), gql_pr(2)]})
+    poll.once(prws, fetch=fake)
+    first = poll.load(prws)
+    poll.state_file(prws).unlink()
+    monkeypatch.setattr(poll, "_in_core", lambda root: True)
+    monkeypatch.setattr(poll, "_kept", {})
+    read, real = [], tickets.load
+    monkeypatch.setattr(tickets, "load", lambda root, tid: read.append(tid) or real(root, tid))
+    n = len(_lists(prws))
+    poll.once(prws, fetch=fake)  # the first pass: every ticket
+    assert sorted(set(read)) == [a["id"], "t_aaaaa2", old["id"]] and len(_lists(prws)) == n
+    second = poll.load(prws)
+    assert (second["prs"], second["linked"], second["look"]) == (first["prs"], first["linked"], first["look"])
+    read.clear()
+    poll.once(prws, fetch=fake)
+    assert read == []
+    add_ticket(
+        prws, "t_aaaaa2", [{"url": PR.format(2)}], status="done"
+    )  # linked and finished between two passes
+    poll.once(prws, fetch=fake)
+    assert set(read) == {"t_aaaaa2"}
+    assert poll.load(prws)["linked"][PR.format(2)]["id"] == "t_aaaaa2"
