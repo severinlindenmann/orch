@@ -197,3 +197,11 @@ side by side: **Chat**, the one chat with its lead helper, with reports ("Finish
 cards, and **Needs you**, the same cards as the Needs you place, only of this Space. "Write your own" goes to the message
 box of the Chat part. On Needs you a question names its Space instead of its key. To-dos, notes and files of a Space are
 not on the phone. A Space of an older workspace keeps its one row of questions among the chats.
+
+## 26 Dec a strict walk through the app (ORCH-6217)
+
+No new look. A ticket is called **Ticket** on every screen, as the tab and docs/wording.md say ("topic" of 12 Nov is
+gone: New ticket, Ticket started, Make ticket, Ticket info). A link to another ticket opens in the tab the person is in,
+and Back returns to where it was tapped. Tickets > Recent goes on to the oldest one when its end is reached. Before the
+first load came no screen says that nothing waits: it shows the reason with Try again, or a spinner. An address in your
+own message can be tapped (underlined). A long press on a message offers Reply. A result on Needs you says when it came.
