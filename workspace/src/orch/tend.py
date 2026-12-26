@@ -37,6 +37,9 @@
 - ORCH-4650: a live session stopped on the tool's own question that it belongs to another account (Usage
   switched the subscription) is answered: it goes on with the account in use now.
 
+- ORCH-4860: the record of a helper that was killed (a restart, kill -9) is taken away a day after it was
+  last seen; until then `orch run list` shows it as ended.
+
 - ORCH-4845: a password or key kept for a Chat card whose time is over leaves the key store (chatkeys.settle),
   also while automation is paused.
 
@@ -79,6 +82,7 @@ from orch import (
     startwhen,
     stuck,
     tickets,
+    worklimits,
 )
 
 BY = "agent:helper-watcher"
@@ -440,16 +444,22 @@ def plan(root: Path, now: float | None = None, only: str | None = None, room: bo
     crowded = runs_live._crowded(root)
     noted = limitstop.read(root).get("tickets") or {}
     held_all = limitstop.active(root, now) is not None  # no automatic start has anywhere to go
+    from orch import managerparts
+
+    # tasks of the Manager while it is on: done here only on Alone
+    git_held, account_held = managerparts.holds(root, "git"), managerparts.holds(root, "account")
     out = []
     for rec in runs_live.records(root):
-        if runs.state(rec) != "alive" or (only is not None and rec["ticket"] != only):
+        if not runs.snapshot(root, rec=rec).alive or (only is not None and rec["ticket"] != only):
             continue
         tid = rec["ticket"]
         live_now = rec.get("mode") == "live" and not rec.get("closing")
         watchers = _old_watchers(rec, table) if live_now else []
         ending = {w["pid"] for w in watchers}
         hung_git = [g for g in _old_tool_git(rec, table) if g["pid"] not in ending]
-        if hung_git:  # ORCH-4651: under any helper, also a one-step run; never a reason for anything else
+        if (
+            hung_git and not git_held
+        ):  # ORCH-4651: under any helper, also a one-step run; never a reason for anything else
             key = runs_live.ref(root, tid)
             row = {"ticket": tid, "key": key, "run": rec["run"], "rec": rec, "tool_git": hung_git}
             out.append({**row, "action": "stop_tool_git"})
@@ -469,7 +479,8 @@ def plan(root: Path, now: float | None = None, only: str | None = None, room: bo
             )
         if only is None and runs_live.account_question(root, rec) is not None:  # the wrapper looks itself
             key = runs_live.ref(root, tid)
-            out.append({"ticket": tid, "key": key, "run": rec["run"], "action": "account", "rec": rec})
+            if not account_held:
+                out.append({"ticket": tid, "key": key, "run": rec["run"], "action": "account", "rec": rec})
             continue
         live = rec.get("live") or {}
         since = _ts(live.get("since"))
@@ -611,7 +622,7 @@ def _resumes(root: Path, now: float) -> list[dict]:
         if t.get("status") in FINISHED or any(w.get("kind") in WAIT_KINDS for w in waits):
             out.append({**row, "action": "unlimit"})  # the answer, the time or the other ticket wakes it
             continue
-        if rec and runs.state(rec) == "alive":
+        if runs.snapshot(root, rec=rec).alive:
             if why == "elsewhere" and rec.get("mode") != "live":
                 continue  # the one-step run that hit the limit is still closing: the next pass
             if rec.get("mode") != "live" or limit_of(root, rec) is None:
@@ -626,13 +637,17 @@ def _wakes(root: Path) -> list[dict]:
     """Tickets waiting on another ticket that is finished now, or on a pull request that is merged or closed
     now (the state on the ticket's link), with no run: start them again.
     Nothing else is read: no helper looks before the thing changed (ORCH-815)."""
+    from orch import ticketindex
+
     out = []
-    for t in tickets.list_all(root):
+    long: bool | None = None
+    # only the files of waiting tickets: all 10,000 were read here once a minute (ORCH-5790)
+    for t in ticketindex.load_where(root, lambda r: r.get("status") == "waiting"):
         if tickets.waits_for_kids(t) and tickets.children_wait(root, {**t, "status": "active"}) is None:
             out.append({"ticket": t["id"], "key": _key(t), "action": "kids", "t": t})  # ORCH-4302: missed
             continue
         ws = [w for w in tickets.active_waits(t) if w.get("kind") in ("ticket", "pr")]
-        if not ws or runs.held(root, t["id"]):  # the record of a killed helper is no run (ORCH-5501)
+        if not ws or runs.snapshot(root, t["id"]).held:  # the record of a killed helper is no run (ORCH-5501)
             continue
         # ORCH-5175: only a wait set on this computer starts a helper here; one that came through sync says
         # so once on the ticket and waits for a person
@@ -640,6 +655,11 @@ def _wakes(root: Path) -> list[dict]:
         # ORCH-4656: any one of several waits wakes it; one that fired wins over one that only asks
         rows = [r for r in (_wake_row(root, t, w) for w in here) if r is not None]
         row = next((r for r in rows if r["action"] == "wake"), rows[0] if rows else None)
+        if row is not None and row["action"] == "wake" and worklimits.is_new_build(t):
+            if long is None:  # ORCH-5932: read once per pass, and only when a build could start
+                long = worklimits.queue_long(root) is not None
+            if long:
+                continue  # it keeps waiting; a later pass starts it once the merge queue is shorter
         if row is None:
             away = [w for w in ws if w not in here and _wake_row(root, t, w) is not None]
             if away:
@@ -692,20 +712,8 @@ def _wake(root: Path, row: dict) -> str | None:
     runs.pending_add(root, tid, BY, "event", wake_text(row, root), VIA)
     from orch import spaces_work
 
-    try:
-        # ORCH-4502: a ticket of a space keeps to its helper limit; with no room it waits for a free one
-        got = spaces_work.start_or_line(root, tid, runs_live.AUTOMATION_BY)
-        if got == "line":
-            how = f"it {spaces_work.FREE_WORDS} of its space"
-        elif got == "started":
-            how = "a helper of its space"
-        else:
-            r = runs.start(root, tid, runs_live.AUTOMATION_BY)
-            how = f"run {r['run']}"
-    except runs.Busy:
-        how = "it waits in line for a free slot"
-    except Exception as e:  # noqa: BLE001 - the reason goes into the history
-        how = f"it could not start: {e}"
+    # ORCH-4502: a ticket of a space keeps to its helper limit; with no room it waits for a free one
+    how = spaces_work.start_woken(root, tid, runs_live.AUTOMATION_BY, row["w"])
     what = (
         f"which it waited on, is {row['other_status']}"
         if row.get("kind") == "pr"
@@ -721,7 +729,7 @@ def make_room(root: Path, now: float) -> list[dict]:
     """ORCH-4787: others wait in line for a free place: end each finished ticket's session that is quiet at
     its prompt for ROOM_SECONDS, by the rules of plan() (never one with a running command, input on its way
     or a person typing to it). Nothing while no start could go anyway (load, disk, the usage limit)."""
-    if runs_live._held(root) is not None or procs.helpers_busy(root) is not None:
+    if runs_live._held(root) is not None or runs_live.busy_words(own=True) is not None:
         return []
     out = []
     for rec in runs_live.records(root):
@@ -804,6 +812,37 @@ def wakes(root: Path, dry_run: bool = False, now: float | None = None) -> dict:
                     key = runs_live.ref(root, tid)
                     done.append({"ticket": tid, "key": key, "action": "start", "done": True})
     return {"paused": False, "actions": done, "queue": queue(root)}
+
+
+def line_stands(root: Path) -> bool:
+    """ORCH-5790: True only when a wakes pass surely moves nothing in the line for a free helper place now:
+    every start in it is held by the same rules start_waiting() asks, and no finished ticket's session could
+    make room. The background pass then starts no process for it. Anything unsure is False: the pass looks."""
+    from orch import spaces, spaces_work
+
+    try:
+        if any(spaces_work._line(sp) for sp in spaces.list_all(root, include_finished=False)):
+            return False
+        closed: list[str] = []
+        line = [tid for tid, _ in runs_live.waiting_line(root, closed)]
+        if closed or any(tickets.is_general(root, tid) for tid in line):
+            return False
+        if runs_live._held(root) is not None:
+            return True
+        if runs_live.busy_words(own=True) is None and any(
+            r.get("mode") == "live" and runs_live._status(root, r["ticket"]) in FINISHED
+            for r in runs_live.records(root)
+        ):
+            return False  # make_room() may end that session
+        if runs_live._full(root):
+            return True
+        for tid in line:
+            items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
+            if not items or runs_live.auto_hold(root, tid, items[0]["by"]) is None:
+                return False
+        return True
+    except Exception:  # noqa: BLE001 - cannot tell: the pass itself looks
+        return False
 
 
 WAKES_PASS = ("run", "wakes-pass")  # under .orch/: when the last wake pass ran
@@ -1014,12 +1053,17 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
         chatkeys.settle(root, now)  # also while paused: a password that is over is never kept for longer
     if brake.paused(root) is not None:
         return {"paused": True, "actions": [], "queue": queue(root)}
+    from orch import managerroles, ownpasses
+
+    if managerroles.stopped(root, "watcher"):  # a person switched the role off: a repeat's pass too
+        return {"paused": False, "off": True, "actions": [], "queue": queue(root)}
     state = _read_state(root)
     done = []
     if not dry_run:
         done += _computer_switch(root, state, now)
         done += _lift_holds(root, now)
         done += _free_stale_claims(root, now)
+        done += _clear_dead(root, now)
     rows = plan(root, now)
     for row in rows:
         tid, action = row["ticket"], row["action"]
@@ -1036,6 +1080,10 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
             limitstop.forget(root, [tid])
         elif action == "account":
             line = runs_live.answer_account(root, tid, row["run"]) or ""
+            if line:
+                from orch import managerparts
+
+                managerparts.did(root, "account", "Answered the account question of its helper", tid)
         elif action == "carry":
             line = _carry(root, row, now)
             state[f"carry:{tid}"] = {"run": row["run"], "at": _iso(now)}
@@ -1081,6 +1129,9 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
             stopped = _stop_seen(row["tool_git"], _old_tool_git(row["rec"], runwatch._ps_rows()))
             if stopped:  # no ticket line: the tool's own step, not the helper's work
                 text_ = f"Stopped a hung git step of the helper's own tool (running {', '.join(stopped)})."
+                from orch import managerparts
+
+                managerparts.did(root, "git", text_.rstrip("."), tid)
                 done.append({**public, "done": True, "text": text_})
             continue
         elif action == "forget":
@@ -1155,6 +1206,8 @@ def _run(root: Path, dry_run: bool, now: float | None) -> dict:
         disp = dispatcher.run(root, dry_run=dry_run, now=now)
     except Exception as e:  # noqa: BLE001 - a broken dispatcher never stops the watcher's own pass
         disp = {"on": True, "error": str(e)}
+    if not dry_run:
+        ownpasses.note_ran(root, "watcher")
     return {"paused": False, "actions": done, "queue": queue(root), "dispatcher": disp}
 
 
@@ -1177,6 +1230,22 @@ def _free_stale_claims(root: Path, now: float) -> list[dict]:
             tickets.log(root, tid, line, BY)
         key = runs_live.ref(root, tid)
         out.append({"ticket": tid, "key": key, "action": "free", "done": True, "text": line})
+    return out
+
+
+def _clear_dead(root: Path, now: float) -> list[dict]:
+    """ORCH-4860: the records of helpers killed more than a day ago go (runs.clear_dead)."""
+    out = []
+    for rec in runs_live.records(root):
+        tid = rec["ticket"]
+        try:
+            if not runs.clear_dead(root, tid, BY, now):
+                continue
+        except Exception:  # noqa: BLE001 - one broken record never stops the watcher's own pass
+            continue
+        key = runs_live.ref(root, tid)
+        line = "Took a helper that ended more than a day ago off the list."
+        out.append({"ticket": tid, "key": key, "action": "clear", "done": True, "text": line})
     return out
 
 
@@ -1295,6 +1364,8 @@ WORDS = {
 def text(result: dict, dry_run: bool = False) -> str:
     if result["paused"]:
         return "Automation is paused here: the helper watcher did nothing. Turn it back on: orch resume."
+    if result.get("off"):
+        return "The helper watcher is switched off here. Turn it on: orch manager may helpers alone"
     lines = []
     for a in result["actions"]:
         if a["action"] in ("forget", "unlimit"):

@@ -55,17 +55,27 @@ def _read_for_write(p: Path) -> dict:
     return doc if isinstance(doc, dict) else {}
 
 
+SECTIONS = ("workspace", "agents")  # read as tables by every command
+
+
 def read(root: Path) -> dict:
     p = path(root)
     if not p.is_file():
         return {}
     try:
         # utf-8-sig: Notepad and Set-Content -Encoding utf8 put a byte order mark first (ORCH-3724)
-        return tomllib.loads(p.read_text(encoding="utf-8-sig"))
+        doc = tomllib.loads(p.read_text(encoding="utf-8-sig"))
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
         raise Refused(
             f"{p} is not valid TOML ({e}). Fix it (save it as UTF-8), or remove the line you added last."
         ) from None
+    for name in SECTIONS:  # ORCH-5048: `workspace = "x"` (a section written as a key) crashed every command
+        if name in doc and not isinstance(doc[name], dict):
+            raise Refused(
+                f"{p} has a line '{name} = ...', but {name} is a section: write [{name}] on its own line "
+                "and its settings below it, or remove that line."
+            )
+    return doc
 
 
 # ---- THE trust rule: orch runs a settings-supplied agent command only if THIS person approved exactly that
@@ -340,6 +350,11 @@ def _copies_set(root: Path, key: str, value) -> None:
 # computer had its one changeover from an older orch: every workspace with an add-on turned on here then
 # keeps the switches it had on.
 OWN_SWITCHES = ("dispatcher", "reviewer", "auto_reviewer", "away", "reviewer_answers")
+# which of orch's own passes each belongs to (ownpasses.PASSES), the first being what a first "on" turns on
+ROLE_SWITCHES = {
+    "watcher": ("dispatcher",),
+    "reviewer": ("reviewer", "auto_reviewer", "away", "reviewer_answers"),
+}
 SWITCHES_SINCE = "switches_since"
 
 
@@ -398,6 +413,10 @@ def _set_switch(root: Path, key: str, value: bool, by: str | None) -> None:
     now = [k for k in OWN_SWITCHES if (value if k == key else k in here)]
     if value and now != here:
         _copies_set(root, "on_here", now)
+    if value:  # a person wants its role again: it is no longer switched off on the Manager page
+        for name, keys in ROLE_SWITCHES.items():
+            if key in keys and role_off(root, name) is not None:
+                set_role_off(root, name, None)
     set_key(root, "workflow", key, value)
     if not value and now != here:
         _copies_set(root, "on_here", now or None)
@@ -475,7 +494,7 @@ def live_idle_minutes(root: Path | None) -> int:
 
 
 HELPERS_MOST = 20  # the most a person can choose for both helper limits (owner, 22 Dec 2026, ORCH-4737)
-LIVE_MAX_CHOICES = range(2, HELPERS_MOST + 1)  # Settings > Limits > Helpers at once: No limit, or 2 to 20
+LIVE_MAX_CHOICES = range(2, HELPERS_MOST + 1)  # Settings > Limits > Never more than: No limit, or 2 to 20
 
 
 def live_max(root: Path | None) -> int | None:
@@ -564,6 +583,29 @@ def retention_snap(setting: str, value: int) -> int:
     if value <= 0:
         return RETENTION_FLOOR[setting]
     return max((v for v in RETENTION_ALLOWED[setting] if v <= value), default=RETENTION_FLOOR[setting])
+
+
+# Limits of orch's own data (datalimits.py, ORCH-5937): [data] in config.toml, a number of a fixed list. A
+# value that is not on the list is snapped DOWN to it, never below the lowest.
+DATA_KEYS = {  # setting -> (default, allowed)
+    "data.run_days": (30, (7, 30, 90, 365)),
+    "data.run_log_mb": (50, (10, 50, 200)),
+    "data.search_index_mb": (1024, (256, 512, 1024, 4096)),
+}
+
+
+def data_limit(root: Path | None, setting: str) -> int:
+    default, allowed = DATA_KEYS[setting]
+    v = _reserved(root, "data", setting.split(".", 1)[1], default)
+    return max((a for a in allowed if a <= v), default=min(allowed))
+
+
+def set_data_limit(root: Path, setting: str, value: str) -> int:
+    allowed = DATA_KEYS[setting][1]
+    if not (value.isascii() and value.isdigit()) or int(value) not in allowed:
+        raise Refused("Choose one of: " + ", ".join(str(a) for a in allowed) + ".")
+    set_key(root, "data", setting.split(".", 1)[1], int(value))
+    return int(value)
 
 
 RESERVED_DEFAULTS = {
@@ -803,7 +845,7 @@ def reviewer_on(root: Path | None) -> bool:
     """[workflow] reviewer (default off): the Reviewer accepts small work for the owner."""
     if root is None:
         return False
-    return file_switch(root, "workflow", "reviewer", False) is True
+    return _role_switch(root, "reviewer")
 
 
 def set_reviewer(root: Path, value: bool, by: str | None = None) -> bool:
@@ -892,7 +934,7 @@ def auto_reviewer_on(root: Path | None) -> bool:
     18 Nov: "Auto Reviewer checks every new ticket unless I turn it on"). Only a person turns it on."""
     if root is None:
         return False
-    return file_switch(root, "workflow", "auto_reviewer", False) is True
+    return _role_switch(root, "auto_reviewer")
 
 
 def set_auto_reviewer(root: Path, value: bool, by: str | None = None) -> bool:
@@ -910,7 +952,7 @@ def away_on(root: Path | None) -> bool:
     the owner keeps (autoreview.AWAY_STAYS). Only a person turns it on."""
     if root is None:
         return False
-    return file_switch(root, "workflow", "away", False) is True
+    return _role_switch(root, "away")
 
 
 def set_away(root: Path, value: bool, by: str | None = None) -> bool:
@@ -923,7 +965,7 @@ def reviewer_answers_on(root: Path | None) -> bool:
     with the helper's recommended option (reviewer.answer_routine). Only a person turns it on."""
     if root is None:
         return False
-    return file_switch(root, "workflow", "reviewer_answers", False) is True
+    return _role_switch(root, "reviewer_answers")
 
 
 def set_reviewer_answers(root: Path, value: bool, by: str | None = None) -> bool:
@@ -1143,8 +1185,85 @@ def set_prepare_daily_limit(root: Path, value: str) -> int:
     return n
 
 
-DISPATCHER_HELPERS_DEFAULT = 3
 DISPATCHER_HELPERS_CHOICES = AUTO_MAX_CHOICES
+
+
+# ---- what a person set by command (ORCH-4695): the Manager's rights and the watchdog. The workspace's file
+# says what holds, but never more than the last command of a person on this computer said. That is kept like
+# the permission mode: in the orch home, by the workspace's real path. So a line written into config.toml (by
+# a helper, or in a cloned repo) can only make it stricter. No record: nothing beyond the start value.
+
+
+def _by_person_file() -> Path:
+    from orch import addons
+
+    return addons.home() / "manager.json"
+
+
+def set_by_person(root: Path, table: str, key: str, value: str | int | bool) -> None:
+    """The caller has checked who asks. A helper may come here too, but only with something stricter."""
+    _keep_by_person(root, f"{table}.{key}", value)
+    set_key(root, table, key, value)
+
+
+def _keep_by_person(root: Path, name: str, value) -> None:
+    p = _by_person_file()
+    with _writing(p.with_name(".manager.lock"), p):
+        doc = _read_for_write(p)
+        mine = doc.get(_perm_key(root))
+        mine = dict(mine) if isinstance(mine, dict) else {}
+        if value is None:
+            mine.pop(name, None)
+        else:
+            mine[name] = value
+        doc[_perm_key(root)] = mine
+        _write_private(p, doc)
+
+
+def person_set(root: Path, table: str, key: str):
+    """What a person set last by command on this computer, or None (never, or it cannot be read)."""
+    try:
+        mine = json.loads(_by_person_file().read_text(encoding="utf-8")).get(_perm_key(root))
+    except (OSError, ValueError, AttributeError, Refused):
+        return None
+    return mine.get(f"{table}.{key}") if isinstance(mine, dict) else None
+
+
+def _role_switch(root: Path, key: str) -> bool:
+    """One of OWN_SWITCHES as every part of orch reads it: the file says on, and the person here did not
+    switch its whole role off (ORCH-4699), whatever sync or a helper writes into the file after that."""
+    if file_switch(root, "workflow", key, False) is not True:
+        return False
+    return all(role_off(root, name) is None for name, keys in ROLE_SWITCHES.items() if key in keys)
+
+
+def role_off(root: Path, name: str) -> list[str] | None:
+    """The role (ROLE_SWITCHES) was switched off as a whole on this computer (managerroles, ORCH-4699): the
+    switches it had on then, which "on" gives back. None: it was not, and its switches say everything."""
+    had = person_set(root, "roles", name)
+    return [k for k in had if k in ROLE_SWITCHES[name]] if isinstance(had, list) else None
+
+
+def set_role_off(root: Path, name: str, had: list[str] | None) -> None:
+    """Kept on this computer only, never in the workspace's file. The caller has checked who asks."""
+    _keep_by_person(root, f"roles.{name}", had)
+
+
+def _on_by_person(root: Path | None, table: str, key: str) -> bool:
+    if root is None or file_switch(root, table, key, False) is not True:
+        return False
+    return person_set(root, table, key) is True
+
+
+def watchdog_on(root: Path | None) -> bool:
+    """[workflow] watchdog (default off, ORCH-4655): a failure orch sees opens one ticket and starts a helper
+    on it (orch.watchdog). Only a person turns it on, by command: the line alone does not (person_set)."""
+    return _on_by_person(root, "workflow", "watchdog")
+
+
+def set_watchdog(root: Path, value: bool) -> bool:
+    set_by_person(root, "workflow", "watchdog", value)
+    return value
 
 
 def dispatcher_on(root: Path | None) -> bool:
@@ -1152,11 +1271,22 @@ def dispatcher_on(root: Path | None) -> bool:
     that follows the weekly budget pace and the machine load (orch.dispatcher). Only the owner turns it on."""
     if root is None:
         return False
-    return file_switch(root, "workflow", "dispatcher", False) is True
+    return _role_switch(root, "dispatcher")
 
 
 def set_dispatcher(root: Path, value: bool, by: str | None = None) -> bool:
     _set_switch(root, "dispatcher", value, by)
+    return value
+
+
+def manager_on(root: Path | None) -> bool:
+    """[manager] on (default off): the Manager looks after its tasks by itself (managerservice). Only a person
+    turns it on, by command: the line alone does not (person_set)."""
+    return _on_by_person(root, "manager", "on")
+
+
+def set_manager(root: Path, value: bool) -> bool:
+    set_by_person(root, "manager", "on", value)
     return value
 
 
@@ -1262,6 +1392,31 @@ def ready_fill(root: Path | None) -> int:
 
 def set_ready_fill(root: Path, value: str) -> int:
     return _set_workflow_number(root, "ready_fill", value, READY_FILL_CHOICES)
+
+
+# ORCH-5931, ORCH-5932 (worklimits.py): never more work than can be finished. The first values are the owner's
+WORK_LIMITS = {"findings_per_job": 8, "findings_unstarted": 50, "review_cards": 30, "queue_builds": 30}
+WORK_LIMIT_CHOICES = range(1, 1001)
+
+
+def work_limit(root: Path | None, key: str) -> int | None:
+    """One of WORK_LIMITS in [workflow]; None when a person turned it off (`none`)."""
+    if root is not None:
+        with contextlib.suppress(Refused):
+            if (read(root).get("workflow") or {}).get(key) == "none":
+                return None
+    return _workflow_number(root, key, WORK_LIMITS[key], WORK_LIMIT_CHOICES)
+
+
+def set_work_limit(root: Path, key: str, value: str) -> int | None:
+    v = value.strip().lower()
+    if v == "none":
+        set_key(root, "workflow", key, "none")
+        return None
+    if not (v.isascii() and v.isdigit()) or int(v) not in WORK_LIMIT_CHOICES:
+        raise Refused(f"Give none (no limit) or a number from 1 to {WORK_LIMIT_CHOICES[-1]}.")
+    set_key(root, "workflow", key, int(v))
+    return int(v)
 
 
 def set_live_idle_minutes(root: Path, value: str) -> int:

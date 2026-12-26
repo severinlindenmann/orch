@@ -3,6 +3,8 @@ tend`, which runs the dispatcher) and the Reviewer (`orch review tend`), ran onl
 up a script repeat for each by hand; everywhere else "Start tickets by themselves" and the Reviewer were
 on and did nothing.
 
+The Manager's task checks are a third pass (managerservice.py, ORCH-4694): started when a task is due.
+
 Now the background service that keeps time in a workspace asks once a minute (`orch run own-passes --from
 <its name>`), and this file decides, without an AI call:
 
@@ -20,8 +22,11 @@ Now the background service that keeps time in a workspace asks once a minute (`o
 - Never two at once: a pass holds its lock while it works and one that cannot have it does nothing. A
   pass ends after PASS_LIMIT, so one that hangs never keeps the next ones away.
 
-The state is `.orch/run/own-passes.json`: when the service last asked and who it is (runs() reads that,
-for the words next to the switches), and per pass when it last started."""
+The two roles are also tasks on the Manager page (managerroles.py, ORCH-4699). That is the same switch, not
+a second runner: these passes stay the only place that runs them, whether the Manager is on or off.
+
+The state is `.orch/run/own-passes.json`: when the service last asked, who it is and which passes a repeat
+runs (runs() reads that, for the words next to the switches), and per pass when it last started and ran."""
 
 from __future__ import annotations
 
@@ -34,7 +39,7 @@ from pathlib import Path
 
 from orch import brake, config, procs, runs
 
-PASSES = ("watcher", "reviewer")
+PASSES = ("watcher", "reviewer", "manager")
 WATCHER_EVERY = 5 * 60
 REVIEWER_EVERY = 15 * 60
 ASKED_FRESH = 10 * 60  # the service asks every minute; one long look of it is no reason to say it stopped
@@ -48,6 +53,12 @@ CAME_WORDS = (
     "A person turns it on here: {}"
 )
 STOPPED_WORDS = "Nothing happens by itself yet: automation is not running here. Start it: orch start"
+
+
+def _manager():
+    from orch import managerservice  # it reads this module's heartbeat: imported when needed
+
+    return managerservice
 
 
 def _path(root: Path) -> Path:
@@ -89,6 +100,12 @@ def _on(root: Path, name: str) -> list[str]:
 def wanted(root: Path, name: str) -> bool:
     """A switch of this pass is on, and a person turned on on this computer every one that is (ORCH-5821): one
     that came with the files, such as Away, never works along with the others."""
+    if name == "manager":  # its own switch, which counts only as a person set it (config.manager_on)
+        if config.manager_on(root):
+            return True
+        from orch import managercost  # switched off: what it started still counts against the limit
+
+        return managercost.at_work(root)
     on = _on(root, name)
     return bool(on) and set(on) <= set(config.switches_here(root))
 
@@ -129,6 +146,38 @@ def need(root: Path) -> dict | None:
         "since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at)),
         "cli": _turn_on(keys),
     }
+
+
+def asked_at(root: Path) -> float | None:
+    """When the service last asked here, or None."""
+    return _at(_read(Path(root)).get("asked"))
+
+
+def by_repeats(root: Path) -> list[str]:
+    """The passes a script repeat of this workspace runs, as the service said when it asked last."""
+    asked = _read(Path(root)).get("asked")
+    names = asked.get("repeats") if isinstance(asked, dict) else None
+    return [n for n in names if n in PASSES] if isinstance(names, list) else []
+
+
+def ran_at(root: Path, name: str) -> float | None:
+    """When a whole pass was last made here, whoever made it: orch itself, a repeat or a person."""
+    ran = _read(Path(root)).get("ran")
+    at = ran.get(name) if isinstance(ran, dict) else None
+    return _at({"at": at})
+
+
+def note_ran(root: Path, name: str) -> None:
+    """A whole pass is over. Only for the Manager page; never stops the pass."""
+    with contextlib.suppress(OSError):
+        runs.run_dir(Path(root)).mkdir(parents=True, exist_ok=True)
+        with one(root, "passes", 5.0) as got:
+            if not got:
+                return
+            state = _read(root)
+            ran = state.get("ran")
+            state["ran"] = {**(ran if isinstance(ran, dict) else {}), name: time.time()}
+            runs._atomic(_path(root), json.dumps(state, indent=1) + "\n")
 
 
 def _startable(root: Path, now: float) -> list[str]:
@@ -175,7 +224,9 @@ def ask(root: Path, source: str, repeats: tuple[str, ...] = (), now: float | Non
         if not got:  # another ask is at it
             return {"paused": paused, "started": started}
         state = _read(root)
-        state["asked"] = {"at": now, "from": source}
+        with contextlib.suppress(OSError):  # the Manager's record of a gap; never stops the other passes
+            _manager().beat(root, _at(state.get("asked")), now)
+        state["asked"] = {"at": now, "from": source, "repeats": list(repeats)}
         for name in PASSES:
             if not wanted(root, name):
                 state.pop(name, None)  # turned on again: due at once
@@ -186,6 +237,11 @@ def ask(root: Path, source: str, repeats: tuple[str, ...] = (), now: float | Non
             age = None if last is None or last > now else now - last  # a time in the future is not believed
             due = age is None or age >= (WATCHER_EVERY if name == "watcher" else REVIEWER_EVERY)
             row: dict = {"at": now}
+            if name == "manager":  # its tasks have their own times and events
+                try:
+                    due = _manager().wants_pass(root, now)
+                except Exception:  # noqa: BLE001 - one broken look never stops the other passes
+                    due = False
             if name == "watcher":
                 # "would" stays only when the last pass ended before it could say what it tried: not again
                 # every minute then, but at the next full look
@@ -237,6 +293,8 @@ def run(root: Path, name: str) -> dict:
         with one(root, name) as got:
             if not got:
                 return {"pass": name, "ran": False}
+            if name == "manager":
+                return {"pass": name, "ran": True, "result": _manager().run(root)}
             if name == "reviewer":
                 from orch import reviewer
 

@@ -622,3 +622,46 @@ def test_a_pass_reads_only_the_factory_tickets(ws, run):
     (ws / "no-full-list").unlink()
     (ws / "old-core").touch()
     assert watch.once(ws) == []
+
+
+def _turns(tmp_path, monkeypatch, end, once, at=None):
+    """The turns (one every INTERVAL seconds) in which the loop made a pass. `at`: {turn: what happens before it}."""
+    turn, passes = [0], []
+
+    def one(root):
+        passes.append(turn[0])
+        return once(turn[0])
+
+    def sleep(seconds):
+        assert seconds == watch.INTERVAL
+        turn[0] += 1
+        if turn[0] == end:
+            raise KeyboardInterrupt
+        (at or {}).get(turn[0], lambda: None)()
+
+    monkeypatch.setattr(watch, "once", one)
+    with pytest.raises(KeyboardInterrupt):
+        watch.loop(tmp_path, sleep=sleep)
+    return passes
+
+
+def test_a_quiet_workspace_is_looked_at_every_third_turn(tmp_path, monkeypatch):
+    """ORCH-5790: every 20 s a pass read all of Factory's tickets, also when nothing had been written."""
+    folder = tmp_path / ".orch" / "tickets"
+    folder.mkdir(parents=True)
+    assert _turns(tmp_path, monkeypatch, 8, lambda n: []) == [0, 3, 6]
+
+    def write():
+        (folder / "t_new00001.json").write_text("{}")
+        os.utime(folder, ns=(1, 10**18))
+
+    assert _turns(tmp_path, monkeypatch, 8, lambda n: [], {4: write}) == [0, 3, 4, 7]
+
+
+def test_a_pass_that_failed_or_started_something_is_followed_by_a_whole_one(tmp_path, monkeypatch):
+    def once(n):
+        if n == 0:
+            raise RuntimeError("the core did not answer")
+        return [{"order": "t_a", "why": "a stage is done"}] if n == 1 else []
+
+    assert _turns(tmp_path, monkeypatch, 6, once) == [0, 1, 2, 5]

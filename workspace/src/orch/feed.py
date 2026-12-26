@@ -98,6 +98,7 @@ _ORCH_NAMES = {
     "relay": "Relay",
     "doctor": "orch",
     "manager": "The manager",
+    "orch-manager": "The Manager",
     "dev-expert": "Development expert",
 }
 _ID_LIKE = re.compile(r"\b(?:t|ws|m|h|r|q|p|pr|ph|rp)_[A-Za-z0-9]{4,}\b|\bc\d{1,4}\b")
@@ -622,7 +623,9 @@ def _history_event(t: dict, line: dict, n: int, names: _Names) -> dict | None:
     return None
 
 
-def _history_events(root: Path, since: datetime, loaded: dict[str, dict], names: _Names) -> list[dict]:
+def _history_events(
+    root: Path, since: datetime, loaded: dict[str, dict], names: _Names, skip_by: str | None = None
+) -> list[dict]:
     from orch import history
 
     out = []
@@ -633,6 +636,8 @@ def _history_events(root: Path, since: datetime, loaded: dict[str, dict], names:
                 continue
             at = _when(line.get("at"))
             if at is None or at < since or _told_by_patch(lines, n):
+                continue
+            if skip_by is not None and line.get("by") == skip_by:
                 continue
             ev = _history_event(t, line, n, names)
             if ev is not None:
@@ -728,6 +733,12 @@ def _changed_tickets(root: Path, since: datetime) -> dict[str, dict]:
         if last is not None and last >= since:
             ids.append(r["id"])
     return ticketindex.load(root, ids)
+
+
+def changes(root: Path, since: datetime, *, skip_by: str) -> list[dict]:
+    """The events from the tickets' history alone since `since`, without the lines `skip_by` wrote (the
+    Manager never wakes itself, ORCH-4694)."""
+    return _history_events(root, since, _changed_tickets(root, since), _Names(root), skip_by)
 
 
 def read(

@@ -160,20 +160,34 @@ ticket when it is work.
 
 ## The Manager
 
-The Manager is not part of Chat. It is a helper that is always on, one per workspace, and it looks after your tickets
+The Manager is not part of Chat. It is a helper you can talk to, one per workspace, and it looks after your tickets
 and helpers: what is running, what waits for your answer, starting, reminding or stopping helpers, and tidying tickets.
 It has the rights of a normal helper and starts a separate helper for real work on a ticket. It asks you before
 anything that cannot be undone, costs money, touches production or is visible outside.
 
-**Use it:** open the **Live** page, press **New** and choose **Manager**. Write in **Message the Manager**. It uses
-paid helper time.
+**Its page:** **Manager** in the dashboard's menu. Turn it on there. You see what needs you, what it did (with Undo),
+what it used today, and its tasks with what each may do by itself: Off, Tells me, Asks first or Alone. Under **Cost**
+you set the most it may use a day; without a limit it uses no AI and only tells you what it finds. While it is on,
+Home shows a short report.
 
-Nothing ends its session by itself: it is not closed for being idle, and it does not count against the helper limit.
+The **Helper watcher** and the **Reviewer** are tasks with one switch, Off or Alone. They are the same switches as in
+Settings ("Start tickets by themselves"; for the Reviewer the ones under Review), and both work also while the Manager
+is off. Off stops the task on this computer, also when a repeat runs it. Alone gives back what was on before, except
+"Away for the night"; the first time it turns on only "Accept small finished work for me".
+
+**Talk to it:** press **Talk to it** on its page (needs the Live page), or open **Live**, press **New** and choose **Manager**. Write in **Message the Manager**. It uses
+paid helper time, which counts under the Manager's limit for the day when you set one.
+
+Its session closes when it is quiet. The next one is a new conversation that starts with the Manager's memory page, so
+no long conversation piles up. You can read and change that page. It does not count against the helper limit.
 
 | Command | What it does |
 |---|---|
-| `orch manager start [--fresh]` | start it (made the first time). `--fresh` ends its conversation and starts an empty one |
-| `orch manager stop` | stop it; the conversation is kept for the next start |
-| `orch manager status` | is it on, and the command to join it from a terminal |
+| `orch manager start [--fresh]` | start it (made the first time). `--fresh` ends the open conversation and starts a new one |
+| `orch manager stop` | stop it; what was said stays readable |
+| `orch manager status` | is it on, what it used today, and the command to join it from a terminal |
+| `orch manager limit [<dollars>]` | the most it may use a day; 0 means no AI. Only the owner changes it |
+| `orch manager cost` | what it used today, per task |
+| `orch manager memory [--set "<text>" \| --add "<line>"]` | read its memory page, write it new, or add a line |
 
 These are not locked to a person, but the Chat helper cannot run them.

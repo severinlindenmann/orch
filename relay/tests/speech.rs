@@ -151,6 +151,53 @@ async fn links_in_brackets_quotes_and_angles_never_reach_the_speaker() {
     }
 }
 
+/// A view token or a file key with no link around it, in any spelling, is kept from the speech provider as it is
+/// kept from Apple (ORCH-5472): the push's check (`phone::holds_secret_mark`) runs on every spoken word.
+#[tokio::test]
+async fn a_view_token_or_file_key_without_its_link_never_reaches_the_speaker() {
+    let r = rig().await;
+    r.key();
+    let cases = [
+        ("The token apv_FAKE9 opens it.", "The token link opens it."),
+        (
+            "key %23k%3DFAKE10 here, twice encoded %2523K%253DFAKE11 too",
+            "key link here, twice encoded link too",
+        ),
+        ("Open pub.example/f/f_4%23k%3DFAKE12 now.", "Open link now."),
+        (
+            "APV_FAKE13 or %61pv_FAKE14 or ap#v_FAKE15 or `apv_`FAKE16",
+            "link or link or link or link",
+        ),
+    ];
+    for (i, (text, spoken)) in cases.iter().enumerate() {
+        // once as the text, once as the summary that is read instead of it
+        for body in [
+            json!({"text": text, "speak": {"lang": "en"}}),
+            json!({"text": "x", "speak": {"lang": "en", "summary": text}}),
+        ] {
+            let id = r.speak_text(body);
+            r.get(&id, None, 10.0, "always").await.unwrap();
+        }
+        let calls = r.sp.calls.lock().unwrap();
+        assert_eq!(calls.len(), 2 * (i + 1));
+        for call in &calls[2 * i..] {
+            let sent = &call.1;
+            assert_eq!(sent, spoken);
+            for s in [
+                "FAKE",
+                "apv_",
+                "APV_",
+                "k=",
+                "k%3D",
+                "K%253D",
+                "pub.example",
+            ] {
+                assert!(!sent.contains(s), "{s} reached the speaker: {sent}");
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn language_voice_and_summary() {
     let r = rig().await;

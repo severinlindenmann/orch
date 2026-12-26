@@ -6,7 +6,7 @@ final class WontDoUITests: XCTestCase {
     @MainActor
     func testInvoiceTasksShowWontDoReason() {
         let app = XCUIApplication()
-        app.launchArguments = ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-openChat", "ws_reports001"]
+        app.launchArguments = ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-openChat", "ws_reports001"]
         app.launch()
         // Ticket chats sit under their workspace (draft A, ORCH-2599).
         let ticket = app.buttons["ticket-ws_reports001|t_9k2m4q"]

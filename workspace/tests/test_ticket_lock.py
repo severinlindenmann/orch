@@ -35,7 +35,7 @@ def _three_writers_on_a_dead_lock(proj, tid, monkeypatch):
 
     def writer():
         me = threading.current_thread().name
-        with tickets._locked(proj, tid):
+        with tickets.locked(proj, tid):
             with mutex:
                 state["inside"] += 1
                 state["most"] = max(state["most"], state["inside"])
@@ -82,7 +82,7 @@ def test_a_takeover_killed_halfway_does_not_block_the_ticket(proj, run, new_tick
         assert run("log", tid, "x")[0] == 0 and not list(d.glob(".lock-*"))
     lock.write_text("999999 -", encoding="utf-8")
     marker.write_text(tickets.procs.own_token(), encoding="utf-8")  # a live waiter is at it: left alone
-    assert tickets._break_stale(lock) is False and lock.exists() and marker.exists()
+    assert tickets.break_stale(lock) is False and lock.exists() and marker.exists()
 
 
 def test_a_fresh_lock_is_never_taken_for_the_dead_one(proj, new_ticket):
@@ -90,7 +90,7 @@ def test_a_fresh_lock_is_never_taken_for_the_dead_one(proj, new_ticket):
     tid = new_ticket()
     lock = proj / ".orch" / "tickets" / f".lock-{tid}"
     lock.write_text(tickets.procs.own_token(), encoding="utf-8")
-    assert tickets._break_stale(lock) is False
+    assert tickets.break_stale(lock) is False
     assert lock.read_text(encoding="utf-8") == tickets.procs.own_token()
     assert not lock.with_name(lock.name + ".take").exists()
 
@@ -98,6 +98,6 @@ def test_a_fresh_lock_is_never_taken_for_the_dead_one(proj, new_ticket):
 def test_a_writer_unlocks_only_its_own_lock(proj, new_ticket):
     tid = new_ticket()
     lock = proj / ".orch" / "tickets" / f".lock-{tid}"
-    with tickets._locked(proj, tid):
+    with tickets.locked(proj, tid):
         lock.write_text("424242 -", encoding="utf-8")  # another writer's lock sits there now
     assert lock.read_text(encoding="utf-8") == "424242 -"

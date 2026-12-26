@@ -85,7 +85,11 @@ PY_GLOBS = ["workspace/src/**/*.py", "workspace-addons/*/src/**/*.py"]
 # "quoted string" or >tag text<. Comments and identifiers are not UI text.
 STRING = re.compile(r"\"(?:[^\"\\\n]|\\.)*\"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`|>([^<>]+)<")
 # code that is not shown: skip files that only hold kit internals
-SKIP_FILES = {"workspace/src/orch_ui/static/tokens.css", "workspace/src/orch_ui/static/icons.js"}
+SKIP_FILES = {
+    "workspace/src/orch_ui/static/tokens.css",
+    "workspace/src/orch_ui/static/icons.js",
+    "workspace/src/orch_ui/static/novnc.js",  # noVNC as it is, a library: it shows no words
+}
 
 
 def ui_files():
@@ -295,6 +299,48 @@ def test_nudge_is_caught_in_any_case_and_in_the_documentation_pages():
     checked = {rel for rel, _ in ui_files()}
     assert {"workspace/src/orch/docs.json", "workspace/src/orch_ui/static/samples/docs-sample.js"} <= checked
     assert any(rel.startswith("workspace-addons/") and rel.endswith("/docs.json") for rel in checked)
+
+
+# The plain words of the last column of docs/wording.md: e2e/dash_page_health.cjs bans each one on every dashboard page,
+# also when its row is about the phone (ORCH-6151). Listed here so that shows in the light set, not in a queue group.
+PAGE_WIDE = """
+a warning box, about N min, Accept all, Add reference, Agent, Approval, Approve, Approved, Artifact,
+At its stop, Batch, Bot, Budget cap, Budget for this workspace, Bulk close, Bundle, Cancelled, Check result, CLI, Connector, Contacts, Cookies,
+Credential, Cron, Deleted, Disable, Dismiss, Draft, Drop box, Ends in, Expired, Expires, Follow, Helper access,
+Helpers at once, Hidden, Human, Human review needed, Idle, Ignore, Inbox for Needs you, Integration, Issue, Job, Kill switch,
+Launcher, Lease, Limit, Log in again, Logged out, Login ended, Logins and keys, Maybe, Memory, Muted, Mutex,
+Needs renewing, Node, Not answering, Nudge, Offline, On hold, Open a terminal, Open the session, Peer, Pending,
+Phone link, Ping, Plugin, Poke, Prepare new tickets right away, Prepare tickets when I save,
+Profile, Projects, Proof, Proposal, Quiet, Re-authenticate, Recommended,
+Reference, References, Regarding, Reject, Remember me, Remind me, Renew key, Request, Result to check, Retry,
+Rotate, Safe key entry, Schedule, Scheduler, Semaphore, Session, Shared, Shared pages, Sign, Sign-off,
+Signature, signed, Signed, Skip, Skipped, Snoozed, Start waiting tickets by budget,
+Stop, Stop all, Stopped working, Stuck, Subject, Subscribe,
+Subtask, Switches at, Target, Tip, Todo, Token, Unknown, Vault, Withdrawn, Working well,
+"""
+
+
+def page_wide_words(table: str) -> set[str]:
+    """The same reading as neverList() in e2e/dash_page_health.cjs."""
+    out: set[str] = set()
+    for line in table.splitlines():
+        cells = [c.strip() for c in line.split("|")]
+        if len(cells) < 6 or not cells[1] or re.fullmatch("-+", cells[1]) or cells[1] == "Thing":
+            continue
+        for w in (x.strip() for x in cells[-2].split(",")):
+            if w and w != "-" and not re.search(r"""[()"'<>`]""", w):
+                out.add(w)
+    return out
+
+
+def test_a_new_page_wide_word_is_said_out_loud():
+    now = page_wide_words((ROOT / "docs" / "wording.md").read_text(encoding="utf-8"))
+    listed = {w.strip() for w in PAGE_WIDE.replace("\n", ",").split(",") if w.strip()}
+    assert not now - listed, (
+        f"docs/wording.md: {sorted(now - listed)} is now banned on EVERY dashboard page (e2e/dash_page_health.cjs). "
+        "To ban it in one place only, add a note in brackets; else add it to PAGE_WIDE here and check the pages."
+    )
+    assert not listed - now, f"take {sorted(listed - now)} out of PAGE_WIDE: docs/wording.md no longer bans it"
 
 
 def docs_table_never(what: str) -> str:

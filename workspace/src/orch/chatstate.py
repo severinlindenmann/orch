@@ -38,6 +38,7 @@ PHONE_READER = "phone"  # the newest mark a phone sent, kept apart to show where
 PERSON = "human:workspace"  # whose mark a workspace sends: its own person's (a phone takes it as its own)
 BACK_OFF = 3600  # seconds without a send after the relay said the phones (or itself) do not read v2 yet
 CAPS_EVERY = 6 * 3600  # seconds between two looks at what the relay knows this workspace reads
+ASKS_EVERY = 600  # the same while the relay was not told yet what a phone may ask here (an older relay)
 # the relay's words for a refusal that is about this one chat (relay/src/feed.rs, ws_read and move_mark)
 NO_CHAT = "No such chat"
 TOO_FAR = "This chat has no line that far yet"
@@ -46,6 +47,21 @@ SEND_MAX = 20  # read marks per pull: a first run with many read chats sends the
 # what this workspace reads as v2 (§7.2): state, and the commands open a chat (ORCH-2678), make a ticket and
 # start a ticket with their decisions (commands.py, ORCH-2622); every other kind comes as v1, as today
 READS = {"versions": [1, 2], "actions": ["open_chat", "make_ticket", "start_ticket"]}
+CAPS_AGAIN = 600  # the same after a try that did not say everything (the relay was updated, or away)
+
+
+def reads(root: Path) -> dict:
+    """READS, with stop_ticket (ORCH-5928) for a relay that knows it: an older one refuses the whole list."""
+    from orch import onesend
+
+    more = ["stop_ticket"] if onesend.serves(root, "stop_ticket") else []
+    return {**READS, "actions": [*READS["actions"], *more]}
+
+
+def takes_stop(root: Path) -> bool:
+    """The relay hands a phone's Stop to this workspace: it knows the command and was told so (_declare)."""
+    want = reads(root)["actions"]
+    return "stop_ticket" in want and _load(root).get("caps_said") == [_own(root), *want]
 
 
 def _path(root: Path) -> Path:
@@ -106,20 +122,47 @@ def _read_msg(own: str, t: dict, up_to: int) -> dict:
 
 def _declare(root: Path, st: dict, now: float) -> None:
     """Tell the relay once that this workspace reads v2 state (PATCH /v1/me {msg}), only when the relay knows
-    the message standard (its whoami carries `msg`): an older relay would read the call as a profile edit."""
-    from orch import relay
+    the message standard (its whoami carries `msg`): an older relay would read the call as a profile edit. The
+    same for what a phone may ask here (`phone_asks`)."""
+    from orch import phone_find, relay
 
-    last = st.get("caps_at")
-    if isinstance(last, (int, float)) and 0 <= now - last < CAPS_EVERY:
+    def lately(key: str, secs: float) -> bool:
+        last = st.get(key)
+        return isinstance(last, (int, float)) and 0 <= now - last < secs
+
+    own, want = _own(root), reads(root)
+    said = [own, *want["actions"]]
+    # what changed since the last look (the relay was updated) is said now, not hours later
+    every = CAPS_EVERY if st.get("caps_said") == said else CAPS_AGAIN if st.get("caps_tried") == said else 0
+    caps_due = not lately("caps_at", every)
+    # ORCH-5923: right after an update of orch or of the relay the phones search here, not hours later
+    if not caps_due and (st.get("asks_said") == [own, *phone_find.ASKS] or lately("asks_at", ASKS_EVERY)):
         return
-    st["caps_at"] = now
+    st["asks_at"] = now
+    if caps_due:
+        st["caps_tried"] = said
+        st["caps_at"] = now
     who = relay.whoami(root)
+    asks = who.get("phone_asks") if isinstance(who, dict) else None
+    st.pop("asks_said", None)
+    if isinstance(asks, list):  # an older relay has none: it would read the call as a profile edit
+        # a failure here is tried again in ASKS_EVERY and never holds back the `msg` declaration below
+        with contextlib.suppress(relay.Refused, OSError, ValueError, TimeoutError):
+            if asks != phone_find.ASKS:
+                relay._api(root, "PATCH", "/v1/me", {"phone_asks": phone_find.ASKS})
+            st["asks_said"] = [own, *phone_find.ASKS]
+    if not caps_due:
+        return
     have = who.get("msg") if isinstance(who, dict) else None
     if not isinstance(have, dict):
         return  # an older relay: nothing to say
-    if sorted(have.get("versions") or []) == READS["versions"] and have.get("actions") == READS["actions"]:
+    if sorted(have.get("versions") or []) == want["versions"] and sorted(have.get("actions") or []) == sorted(
+        want["actions"]
+    ):
+        st["caps_said"] = said
         return  # with any action listed the relay would hand that kind over as v2, which is not read here
-    relay._api(root, "PATCH", "/v1/me", {"msg": READS})
+    relay._api(root, "PATCH", "/v1/me", {"msg": want})
+    st["caps_said"] = said
 
 
 def _refusal(root: Path, own: str, t: dict, up_to: int) -> Refused | None:
@@ -169,7 +212,7 @@ def sync(root: Path, now: float | None = None) -> list[str]:
         return []
     sent: list[str] = []
     tried = 0  # sends tried this pull, refused ones too: SEND_MAX bounds the calls, not only the successes
-    with tickets._locked(root, "chat-state"):
+    with tickets.locked(root, "chat-state"):
         st = _load(root)
         try:
             # before the phone check (ORCH-3076): another workspace's orch.msg/2 command needs this too, and a
@@ -294,7 +337,7 @@ def apply(root: Path, m: dict) -> str:
     from orch import ticketchats
 
     phone = min(up, len(ticketchats._chat_lines(root, t)))
-    with tickets._locked(root, "chat-state"):  # read on the phone: not sent back to the phones
+    with tickets.locked(root, "chat-state"):  # read on the phone: not sent back to the phones
         s = _load(root)
         done = s.get("sent") if isinstance(s.get("sent"), dict) else {}
         # only what the phone read counts as known there; a further dashboard mark still goes out

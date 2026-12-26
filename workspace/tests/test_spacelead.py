@@ -9,6 +9,7 @@ from pathlib import Path
 
 import jsonschema
 import pytest
+from fakes import helper_on
 
 from orch import history, modelpick, runs, runs_live, sessions, spacelead, spaces, tickets
 from orch.errors import Refused
@@ -46,7 +47,7 @@ def fake_start(monkeypatch):
         return {"run": "r_x", "notes": []}
 
     monkeypatch.setattr(runs, "start", start)
-    monkeypatch.setattr(runs, "running", lambda root, tid: tid in [s[0] for s in started])
+    helper_on(monkeypatch, lambda root, tid: tid in [s[0] for s in started])
     stopped = []
 
     def stop(root, tid, hold=False):
@@ -354,3 +355,13 @@ def test_a_fresh_lead_run_starts_with_the_leads_own_text(proj, space):
     tid = spacelead.ensure(proj, space["id"], H)
     p = runs.plan(proj, tid, agent="claude", mode="oneshot")["prompt"]
     assert 'lead helper of the space "World Trip"' in p and "--propose" in p
+
+
+@pytest.mark.parametrize("status", ["review", "done"])
+def test_a_ticket_finished_with_patch_reports_once(proj, space, run, status):
+    """ORCH-5449: orch ticket patch (and the Board) moved it without telling the lead."""
+    tid = in_space(run, space)
+    for _ in range(2):  # the second time it is finished already: nothing new
+        rev = tickets.load(proj, tid)["revision"]
+        ok(run, "ticket", "patch", tid, "--if-revision", str(rev), json.dumps({"status": status}))
+    assert [h["report"]["event"] for h in lead_lines(proj, space["id"])] == ["finished"]

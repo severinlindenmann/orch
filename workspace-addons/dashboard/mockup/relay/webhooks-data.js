@@ -125,7 +125,10 @@ WH.boot=render=>{
  document.addEventListener('click',e=>{const b=e.target.closest('[data-quote]');if(!b)return;const id=b.dataset.quote,on=!openQ.has(id);on?openQ.add(id):openQ.delete(id);
   document.querySelectorAll('.wh-quote[data-q="'+id+'"]').forEach(f=>{f.querySelector('blockquote').classList.toggle('is-capped',!on);f.querySelector('button').textContent=on?'Show less':'Show all of it'});WH.capCheck()});
  const empty=document.getElementById('wh-empty');
- if(empty&&window.UI&&UI.pageEmpty)empty.append(UI.pageEmpty({title:'No webhooks yet',text:'A webhook is an address another service calls to start work here, for example when a payment arrives or a form is sent. Helpers make them, and every call shows up on this page.',step:{label:'Ask a helper to make one',href:CHAT}}));
+ if(empty&&window.UI&&UI.pageEmpty)empty.append(UI.pageEmpty(new URLSearchParams(location.search).get('relay')==='none'
+  /* ORCH-4802: a relay never connected (?state=empty&relay=none): one step, no warning */
+  ?{title:'Connect the relay to use webhooks',text:'A webhook is an address another service calls to start work here, for example when a payment arrives or a form is sent.',step:{label:'Connect the relay',href:'relay.html'}}
+  :{title:'No webhooks yet',text:'A webhook is an address another service calls to start work here, for example when a payment arrives or a form is sent. Helpers make them, and every call shows up on this page.',step:{label:'Ask a helper to make one',href:CHAT}}));
  const off=document.getElementById('dialog-off');let offId=null;
  WH.askOff=id=>{const h=WH.item(id);offId=id;document.getElementById('off-title').textContent='Turn off '+h.name+'?';
   document.getElementById('off-text').textContent='Its address stops working at once and is deleted. '+h.from+' can no longer start work here. To use it again, a helper makes a new address.';off.showModal()};

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from conftest import CONTRACTS
+from fakes import helper_on
 
 from orch import runs, runs_live, tickets
 from orch.errors import Refused
@@ -264,14 +265,13 @@ def test_wait_until_and_on(proj, run, new_ticket, validate):
 def test_wait_clear_hands_back_to_dispatcher_unless_a_helper_runs(proj, run, new_ticket, monkeypatch):
     """ORCH-4047: after `orch wait --clear` a ticket with no run is To do (the dispatcher starts it), not
     Working with no helper; while a helper still runs on it, it stays Working."""
-    from orch import runs
 
     tid = new_ticket()
     assert run("wait", tid, "--on", "external:Monitor")[0] == 0
     assert run("wait", tid, "--clear")[0] == 0
     t = read(proj, tid)
     assert t["waiting_on"] is None and t["status"] == "ready"
-    monkeypatch.setattr(runs, "held", lambda root, key: True)
+    helper_on(monkeypatch, lambda root, key: True)
     assert run("wait", tid, "--on", "external:Monitor")[0] == 0
     assert run("wait", tid, "--clear")[0] == 0
     assert read(proj, tid)["status"] == "active"
@@ -490,7 +490,7 @@ def test_a_live_holders_lock_is_never_broken(proj, new_ticket):
     lock = proj / ".orch" / "tickets" / f".lock-{tid}"
     lock.write_text(tickets.procs.own_token(), encoding="utf-8")  # this process: alive
     with pytest.raises(Refused, match="busy"):
-        with tickets._locked(proj, tid, wait=0.3):
+        with tickets.locked(proj, tid, wait=0.3):
             pass
     assert lock.read_text(encoding="utf-8") == tickets.procs.own_token()
 
@@ -501,7 +501,7 @@ def test_a_nameless_lock_frees_in_seconds_not_half_a_minute(proj, run, new_ticke
     lock = proj / ".orch" / "tickets" / f".lock-{tid}"
     lock.write_text("", encoding="utf-8")
     with pytest.raises(Refused, match="busy"):  # just made: its writer is naming itself right now
-        with tickets._locked(proj, tid, wait=0.3):
+        with tickets.locked(proj, tid, wait=0.3):
             pass
     # the clock the lock code reads, not the kernel's file time (they differ at a fake clock)
     old = time.time() - 10
@@ -1333,3 +1333,19 @@ def test_finishing_with_an_empty_summary_keeps_the_old_one(proj, run, new_ticket
     code, _, err = run("ticket", "status", tid, "done", "--summary", "")
     assert code == 0, err
     assert read(proj, tid)["summary"] == "Where it stands"
+
+
+def test_done_when_is_not_split_at_an_abbreviation():
+    """ORCH-5160: 'no. 4711' became two parts and one of them showed as having no task."""
+    assert tickets.done_when_parts(
+        "Order no. 4711 is sent. The list, e.g. Inter, is short; Dr. Meier agrees"
+    ) == [
+        "Order no. 4711 is sent.",
+        "The list, e.g. Inter, is short",
+        "Dr. Meier agrees",
+    ]
+    assert tickets.done_when_parts("Say no. Then stop.") == ["Say no.", "Then stop."]  # a real sentence end
+    ps = tickets.proof_state(
+        _t([_c("c1", covers="Order no. 4711 is sent")], done_when="Order no. 4711 is sent")
+    )
+    assert ps["uncovered"] == []
