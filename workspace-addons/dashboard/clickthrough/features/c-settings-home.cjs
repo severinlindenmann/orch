@@ -2,7 +2,7 @@
 // list of the Marketplace (ORCH-4319, draft B): a card per tier, the filter and the find box narrow it, a row opens in
 // place; no Can do now / Cannot do; a tab opens its page. What helpers may do: a line changed there is
 // saved (reloaded, then put back), a set of rules is only shown until Apply. Working copies and Report a problem
-// have their own pages.
+// have their own pages. ORCH-5016: the pages sit under four headings; a phone opens Settings as that list.
 module.exports = {
   name: 'Settings home: the add-on list, What helpers may do, own pages',
   covers: ['page:settings/rules', 'page:settings/copies', 'page:settings/problems', 'auto_reviewer.set', 'reviewer_mode.set', 'away.set'],
@@ -52,8 +52,8 @@ module.exports = {
     await key('settings-row-open-lessons').click();
     must(!(await key('settings-why-lessons').count()), 'a second click did not close the row');
 
-    // phone width, by keyboard (ORCH-5118): the row of tabs scrolls sideways and cuts what is outside it, so the whole
-    // focus ring of every link lies inside the row
+    // phone width, by keyboard (ORCH-5118): each group of pages is a card that cuts what is outside it, so the whole
+    // focus ring of every link lies inside its card
     const size = page.viewportSize();
     await page.setViewportSize({ width: 360, height: 740 });
     const links = page.locator('.set-rail a');
@@ -87,6 +87,44 @@ module.exports = {
     await open('#settings/addons');
     await key('settings-home').waitFor();
     must((await key('settings-tab-home').getAttribute('aria-current')) === 'page', 'the add-on list is not under the Add-ons tab');
+
+    // ORCH-5016: the pages sit under four headings, the three helper pages together
+    const heads = await page.locator('.set-rail .set-rail-h').allTextContents();
+    must(heads.join('|') === 'Add-ons|Helpers|This workspace|Help', 'the four headings of Settings are not there: ' + heads.join('|'));
+    for (const id of ['agent', 'rules', 'limits']) must(await page.locator('[role=group]:has(.set-rail-h:text-is("Helpers")) [data-key="settings-tab-' + id + '"]').count() === 1, id + ' is not under Helpers');
+    must(!(await key('settings-back').isVisible()), 'a wide window shows Back to Settings');
+    await shot('groups');
+    // on a phone Settings opens as that list (each row with one line); a page hides the list and leads back to it
+    const wide = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await open('#settings');
+    await key('settings-tab-limits').waitFor();
+    must(!(await key('settings-home').isVisible()), 'a phone shows a page under the list of Settings');
+    must(/\d+ add-ons, \d+ on/.test(await key('settings-tab-home').textContent()), 'All add-ons does not say how many are on');
+    must(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the list of Settings is wider than the phone');
+    await key('settings-tab-limits').click();
+    await settle();
+    must(page.url().endsWith('#settings/limits'), 'the Limits row did not open #settings/limits');
+    must(await key('settings-panel-limits').isVisible() && !(await key('settings-tab-limits').isVisible()), 'the Limits page does not replace the list on a phone');
+    await key('settings-back').click();
+    await settle();
+    must(page.url().endsWith('#settings') && await key('settings-tab-limits').isVisible(), 'Back to Settings did not show the list');
+    await key('settings-tab-home').click();
+    await settle();
+    must(page.url().endsWith('#settings/addons') && await key('settings-home').isVisible(), 'All add-ons did not open the add-on list on a phone');
+
+    // every old address still opens its page, on a phone and in a wide window: [address, page]
+    const addresses = [['addons', 'home'], ['helper', 'agent'], ['rules', 'rules'], ['limits', 'limits'], ['safety', 'safety'],
+      ['general', 'general'], ['people', 'people'], ['signin', 'signin'], ['notify', 'notify'], ['copies', 'copies'],
+      ['inbox', 'inbox'], ['problems', 'problems'], ['about', 'about']];
+    for (const size of [{ width: 390, height: 844 }, wide]) {
+      await page.setViewportSize(size);
+      for (const [address, id] of addresses) {
+        await open('#settings/' + address);
+        await key('settings-panel-' + id).waitFor({ timeout: 10000 }).catch(() => null);
+        must(await key('settings-panel-' + id).isVisible(), '#settings/' + address + ' does not open its page at ' + size.width);
+      }
+    }
 
     // What helpers may do: Accept finished work for you = Asks first turns the Reviewer on in propose mode
     await open('#settings/rules');

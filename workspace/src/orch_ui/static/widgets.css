@@ -4254,14 +4254,19 @@ a.addon-tile:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 @media(prefers-reduced-motion:reduce){.msg-pending,.msg-dots i{animation:none}}
 
 /* Settings home (ORCH-4149, layout M picked on ORCH-4146, tabs like draft C on q4): every page of Settings is a tab
-   in a column on the left (a row of tabs on a phone); the Add-ons tab is the add-on list (see "Add-on list" below);
+   in a column on the left, under four headings (ORCH-5016: .set-rail-g, .set-rail-h; on a phone the column is the
+   list Settings opens with); the Add-ons tab is the add-on list (see "Add-on list" below);
    "What helpers may do" is one line per thing a helper may do with only the choices
    that exist. Gallery: "Settings home". Tokens only. */
 .settings-wide{width:100%}
 .settings .settings-layout.set-layout{grid-template-columns:200px minmax(0,1fr);gap:32px}
 .set-layout>.settings-content{display:grid;gap:16px;max-width:1080px}
-.settings .settings-nav.set-rail{display:flex;position:sticky;top:16px;flex-direction:column;flex-wrap:nowrap;gap:2px;border-bottom:0;overflow:visible}
-.settings .set-rail a{display:flex;align-items:center;min-height:40px;padding:8px 12px;text-decoration:none;color:var(--text-muted);white-space:normal;border:0;border-left:2px solid transparent;border-radius:0 8px 8px 0}
+.settings .settings-nav.set-rail{display:flex;position:sticky;top:16px;flex-direction:column;flex-wrap:nowrap;gap:12px;max-height:calc(100vh - 32px);border-bottom:0;overflow:hidden auto;scrollbar-width:thin}
+.set-rail-g{display:grid;gap:4px}
+.set-rail-l{display:grid;gap:2px}
+.set-rail-h{margin:0;padding:0 12px;font-size:12px;line-height:16px;font-weight:500;color:var(--text-muted)}
+.settings .set-rail a{display:flex;align-items:center;min-height:36px;padding:6px 12px;font-size:14px;font-weight:500;text-decoration:none;color:var(--text-muted);white-space:normal;border:0;border-left:2px solid transparent;border-radius:0 8px 8px 0}
+.set-rail-s,.set-rail-pick,.set-rail .chev,.settings .set-back{display:none}
 .settings .set-rail a:hover{color:var(--text);background:var(--surface-2)}
 .settings .set-rail a[aria-current=page]{color:var(--text);background:var(--surface-2);border-left-color:var(--brand);font-weight:500}
 .set-page-h{margin:0}
@@ -4293,11 +4298,22 @@ a.addon-tile:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
   .settings .card-row.ad-row>.grow{flex:1 1 100%}
   .settings .card-row.ad-row>.btn{margin-right:auto}
   .settings .card-row.ad-row>.switch{margin-left:0}
-  .settings .settings-nav.set-rail{position:static;flex-direction:row;gap:16px;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid var(--border)}
-  .settings .set-rail a{flex:none;min-height:44px;padding:8px 4px;white-space:nowrap;border-left:0;border-bottom:2px solid transparent;border-radius:0}
-  .settings .set-rail a:hover{background:none}
-  .settings .set-rail a:focus-visible{outline-offset:-2px} /* the row scrolls sideways and cuts what is outside the link (ORCH-5118) */
-  .settings .set-rail a[aria-current=page]{background:none;border-bottom-color:var(--brand)}
+  /* ORCH-5016: a phone opens Settings as the list of its pages (the rail, each row with one line); a page hides the
+     list and has a way back to it */
+  .settings[data-at=list] .settings-content,.settings[data-at=page] .set-rail{display:none}
+  .settings .settings-nav.set-rail{position:static;gap:16px;max-height:none;overflow:visible}
+  .set-rail-pick{display:block;margin:0}
+  .set-rail-g{gap:8px}
+  .set-rail-h{padding:0;font-size:14px;line-height:20px;font-weight:600;color:var(--text)}
+  .set-rail-l{gap:0;background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden}
+  .settings .set-rail a{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:0 12px;min-height:56px;padding:10px 16px;color:var(--text);border-left:0;border-radius:0}
+  .settings .set-rail a+a{border-top:1px solid var(--border)}
+  .settings .set-rail a[aria-current=page]{background:none}
+  .settings .set-rail a:hover,.settings .set-rail a:active{background:var(--surface-2)}
+  .settings .set-rail a:focus-visible{outline:2px solid var(--brand);outline-offset:-2px} /* the card of rows cuts what is outside it (ORCH-5118) */
+  .set-rail-s{display:block;grid-column:1;font-size:13px;line-height:18px;font-weight:400}
+  .set-rail .chev{display:block;grid-column:2;grid-row:1/span 2;color:var(--text-muted);transform:rotate(-90deg)}
+  .settings .set-back{display:inline-flex}
 }
 @container (max-width:480px){.may-row{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:720px){.settings .card-row.name-row:has(>.switch) .set-ctl,.settings .card-row.name-row:has(>.switch)>.grow{flex:1 1 0}}

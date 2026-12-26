@@ -1,15 +1,24 @@
 'use strict';
 // Settings layout M (ORCH-4149, the owner's pick on ORCH-4146 q2, words approved on q3; tabs like draft C and no
-// Can do now / Cannot do, owner on ORCH-4149 q4): every page of Settings is a tab on the left (SH_TABS). The first
+// Can do now / Cannot do, owner on ORCH-4149 q4): every page of Settings is a tab on the left (SH_TABS, under four headings: SH_GROUPS, ORCH-5016). The first
 // tab, Add-ons, is the Marketplace (ORCH-4319, the owner's pick B on ORCH-3575): ONE list of every add-on, grouped by
 // where it comes from (Built in, From orch; orch's marketplace index gives each add-on's tier), a find box and
 // All / On / Not added. Every row says where it comes from in words (no colour), opens in place for why and Remove,
 // and ends in its switch, or Add when it is not here yet. "What helpers may do" (#settings/rules) is draft C's table.
 // Mockup: workspace-addons/dashboard/mockup/settings/settings.html. Looks: master widgets.css "Add-on list" (gallery: Settings home).
 
-// The tabs of Settings, in order (draft C's left column): home is the Add-ons tab. The add-on with the phone panel
-// gets its own tab after People (settings.js adds it); Sign-in and Inbox are left out of a saved snapshot.
-const SH_TABS = ['home', 'rules', 'limits', 'safety', 'notify', 'agent', 'copies', 'people', 'inbox', 'signin', 'problems', 'general', 'about'];
+// The pages of Settings under four headings (ORCH-5016, option A: same pages and addresses, sorted): [heading, pages].
+// home is the add-on list. The add-on with the phone panel gets its own entry after it (settings.js adds it); Sign-in
+// and Inbox are left out of a saved snapshot. Safety rules stays with the helper pages while it is a page of its own.
+const SH_GROUPS = [
+  ['Add-ons', ['home', 'inbox']],
+  ['Helpers', ['agent', 'rules', 'limits', 'safety']],
+  ['This workspace', ['general', 'people', 'signin', 'notify', 'copies']],
+  ['Help', ['problems', 'about']],
+];
+const SH_TABS = SH_GROUPS.flatMap(g => g[1]);
+// What a page is called in the list where its page name would repeat its heading.
+const SH_TAB_NAMES = {home:'All add-ons', general:'Name and look'};
 // The pages of Settings: [address, name, line]
 const SH_PAGES = {
   agent:['Your helper', 'Which program does the work and what it needs.'],
@@ -337,6 +346,7 @@ if (typeof document === 'object' && document?.addEventListener) document.addEven
 });
 const shPermission = settings => ['ask', 'auto', 'full'].includes(settings?.permissions) ? settings.permissions : 'auto';
 function shPageLine(id, settings) {
+  if (id === 'home') { const list = shAddons(settings); return list.length + ' add-ons, ' + list.filter(r => r.state === 'on').length + ' on'; }
   if (id === 'rules') return PERMISSION_CHOICES.find(([v]) => v === shPermission(settings))?.[1] || '';
   if (id === 'copies' && settings?.copies_possible === false) return 'Not here: this folder has no saved earlier versions, so each helper works in the folder itself.';
   if (id === 'people') return settings?.people_list?.state && settings.people_list.state !== 'off' ? SH_PAGES.people[1] : 'Only you work here';
@@ -490,4 +500,4 @@ function settingsRulesPage(settings) {
     typeof finishingReviewCard === 'function' ? finishingReviewCard(settings) : null];
 }
 
-if (typeof module === 'object' && module.exports) module.exports = {RULES, RULE_PRESETS, rulePermission, ruleSteps, presetSteps, ruleChanges, SH_TIERS, SH_PAGES, SH_TABS, shPageLine, shHit, shTier, shAddons, ownMadeLine};
+if (typeof module === 'object' && module.exports) module.exports = {RULES, RULE_PRESETS, rulePermission, ruleSteps, presetSteps, ruleChanges, SH_TIERS, SH_PAGES, SH_TABS, SH_GROUPS, SH_TAB_NAMES, shPageLine, shHit, shTier, shAddons, ownMadeLine};
