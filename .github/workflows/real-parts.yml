@@ -1,0 +1,46 @@
+name: real-parts
+# The tests that need a real part next to the server, which no other job has (ORCH-5030): app containers on a real
+# container engine (publish) and the built orch Companion against the relay. They are #[ignore] in cargo test and run
+# here: from the ci nightly (ci.yml, job real-parts) and by hand. Never on a pull request or in a queue group.
+on:
+  workflow_call:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  containers:
+    # GitHub's machine only: its Docker engine starts and is thrown away with the job
+    runs-on: ubuntu-latest
+    timeout-minutes: 25  # cold cargo build plus two image pulls
+    defaults:
+      run:
+        working-directory: publish
+    env:
+      ORCH_PUBLISH_ENGINE_SOCKET: /var/run/docker.sock
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca  # stable branch, 5 Dec 2026
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2
+        with:
+          workspaces: publish
+      # pulled first: a deploy has 60 seconds until its app must answer
+      - run: docker pull -q python:3.12-slim
+      - run: cargo test --lib make_deletable -- --ignored
+      # one at a time: they count each other's containers and share the sandbox setting
+      - run: cargo test --test container -- --ignored --test-threads=1
+        if: "!cancelled()"
+  companion:
+    # GitHub's Mac only: the job builds and starts the app
+    runs-on: macos-latest
+    timeout-minutes: 30  # cold cargo build plus the app build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca  # stable branch, 5 Dec 2026
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2
+        with:
+          workspaces: relay
+      - run: companion/mac/build.sh "$RUNNER_TEMP/companion"
+      - run: cargo test --test mac_companion -- --ignored
+        working-directory: relay
+        env:
+          ORCH_COMPANION_BIN: ${{ runner.temp }}/companion/orch Companion.app/Contents/MacOS/orch-companion

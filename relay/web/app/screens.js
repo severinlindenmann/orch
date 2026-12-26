@@ -41,7 +41,8 @@
   }
 
   // The newest line of a workspace's own chat (no ticket), as the phone's list shows it (ORCH-3183): without it a
-  // new note from the workspace was invisible in the list until the chat was opened. Old texts and feed items both.
+  // new note from the workspace was invisible in the list until the chat was opened. Old texts and feed items both. A group's text stands in its
+  // own room, here as in the open chat (ORCH-5891).
   function wsLast(ws) {
     let best = null;
     const take = (at, text, me, who) => {
@@ -50,7 +51,7 @@
     };
     for (const it of D.messages) {
       const m = it && it.message;
-      if (m && !m.ticket && (m.from === ws || (isDev(m.from) && m.to === ws))) take(m.created_at, m.body && m.body.text, m.from !== ws);
+      if (m && !m.ticket && !(m.body && m.body.group) && (m.from === ws || (isDev(m.from) && m.to === ws))) take(m.created_at, m.body && m.body.text, m.from !== ws);
     }
     for (const m of v2Of(ws, null)) {
       if (m.kind !== 'message' || ['answer', 'decision', 'receipt'].includes(m.subtype)) continue; // a card's label
@@ -152,12 +153,13 @@
       const byId = new Map(D.messages.map((it) => [it.message.id, it.message]));
       const echo = (id) => { const b = (byId.get(id) || {}).body; return b && b.group && b.by === 'you' && b.origin ? b.origin : null; };
       for (const u of old(D.thread)) {
+        if (u.kind === 'note' && u.text === 'Ticket on your workspace') continue; // only its page: the answer to an opened ticket or a tapped file
         const o = echo(u.id);
         if (o && byId.has(o.id)) continue;
         if (o) { out.push({ k: o.from === 'dashboard' || isMine(o.from) ? 'me' : 'other', at: u.at, text: u.text, id: u.id, who: SOMEONE, delivered: true }); continue; }
         out.push({ k: u.kind === 'ack' || u.kind === 'working' ? 'sys' : 'helper', at: u.at, text: u.text, id: u.id, result: u.kind === 'result', speak: R.canSpeak({ text: u.text, speak: u.speak }, speakSetting()), who: wn });
       }
-      for (const it of old(D.messages)) { const m = it.message; if (isDev(m.from) && m.to === t.ws && m.ticket === t.ticket) out.push({ k: 'me', at: m.created_at, text: (m.body && m.body.text) || '', files: m.body && m.body.attachments, location: m.body && m.body.location, delivered: it.delivered_at, id: m.id }); }
+      for (const it of old(D.messages)) { const m = it.message; if (isDev(m.from) && m.to === t.ws && m.ticket === t.ticket && !(m.body && m.body.load)) out.push({ k: 'me', at: m.created_at, text: (m.body && m.body.text) || '', files: m.body && m.body.attachments, location: m.body && m.body.location, delivered: it.delivered_at, id: m.id }); }
     } else {
       for (const it of old(D.messages)) {
         const m = it.message;
@@ -240,8 +242,26 @@
   const recBar = () => `<div class="live-voice x-rec" data-rec role="status"><span class="live-voice-wave" aria-hidden="true">${'<i></i>'.repeat(9)}</span><span class="grow">${V.recBusy ? 'Writing down what you said…' : 'Listening… press again when you are done.'}</span><button type="button" class="btn ghost sm" data-rec-cancel>Delete</button></div>`;
 
   // ---- a ticket: the review card, steps, results and the ticket chat ----
+  // The helper at work and its Stop (ORCH-5928): one row on top of the ticket, the same words as on the phone.
+  function stopRow(t, w, chat) {
+    const run = t.view && t.view.run, cmd = lastStop(t.ws, t.ticket);
+    const later = !!cmd && chat.some((x) => (x.k === 'me' || (x.k === 'v2' && isDev(x.m.from))) && Date.parse(x.at) > Date.parse(cmd.at || cmd.sent));
+    const now = R.stopView(run || null, cmd, { online: reachable(w), later, closed: status(t) === 'done', ran: cmd && cmd.ran });
+    if (!now) return '';
+    const at = (iso) => (iso && !isNaN(Date.parse(iso)) ? when(iso) : ''), stopped = cmd ? at(cmd.at) : ''; // a time today, else the day
+    const doing = run ? [run.doing, at(run.since) && 'since ' + at(run.since), 'on ' + w.name].filter(Boolean).join(' · ') : '';
+    const busy = !!F.busy['stop|' + t.id], stop = `<button type="button" class="btn outline" data-stop-run="${esc(t.id)}"${busy || !DKEY ? ' disabled' : ''}>Stop</button>`;
+    const [head, text, button] = {
+      working: ['The helper is working', doing, stop],
+      stopping: ['Stopping…', doing, ''],
+      waiting: ['Will stop when the computer is back.', doing, ''],
+      again: ['Not stopped', cmd && cmd.reason ? cmd.reason : 'No answer yet. Press Stop again.', stop],
+      stopped: [!stopped ? 'Stopped' : /\d:\d/.test(stopped) ? 'Stopped at ' + stopped : 'Stopped · ' + stopped, 'What is done stays done.', `<button type="button" class="btn outline" data-continue-run="${esc(t.id)}"${V.sending ? ' disabled' : ''}>Continue</button>`],
+    }[busy ? 'stopping' : now];
+    return `<div class="banner" data-stop-row="${busy ? 'stopping' : now}"><div class="grow" role="status"><strong>${esc(head)}</strong>${text ? `<p>${esc(text)}</p>` : ''}</div>${button}</div>`;
+  }
   function ticketPane(t, w) {
-    const v = t.view || {}, st = status(t);
+    const v = withFiles(t), st = status(t);
     const qs = D.questions.filter((q) => q.message.from === t.ws && q.message.ticket === t.ticket);
     for (const q of Object.values(V.answeredQ)) if (q.message.from === t.ws && q.message.ticket === t.ticket && !qs.some((x) => x.message.id === q.message.id)) qs.push(q);
     const reviews = qs.filter(isReviewQ), asks = qs.filter((q) => !isReviewQ(q));
@@ -254,8 +274,9 @@
     }
     const files = Array.isArray(v.attachments) ? v.attachments : [];
     if (files.length) {
-      h += `<section class="x-sec" aria-labelledby="rs-h"><h2 id="rs-h" class="x-h2">Results</h2><div class="result-grid">${files.slice(0, 12).map((a, i) => resultCard(a, t, i)).join('')}</div>${v.files_total > files.length ? `<p class="meta">${v.files_total - files.length} more on the computer.</p>` : ''}</section>`;
+      h += `<section class="x-sec" aria-labelledby="rs-h"><h2 id="rs-h" class="x-h2">Results</h2><div class="result-grid">${files.map((a, i) => resultCard(a, t, i)).join('')}</div></section>`;
     }
+    h += awayHtml(v, t);
     // open cards stand at the top; once settled they are lines of the ticket chat
     const chat = lines(t, t.ws).filter((x) => !(x.k === 'v2' && isCard(x.m) && cardOpen(x.m)));
     for (const x of Array.isArray(v.history_tail) ? v.history_tail : []) {
@@ -265,10 +286,12 @@
       chat.push({ k: x.role !== 'person' ? 'helper' : x.name ? 'other' : 'me', at: x.at, text: x.text, id: 'h_' + (x.id || x.at), who: x.name, typed: true, delivered: true });
     }
     chat.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    const stop = stopRow(t, w, chat);
+    h = stop + h;
     h += `<section class="x-sec" aria-labelledby="tc-h"><h2 id="tc-h" class="x-h2">Ticket chat</h2><div class="x-log">${olderRow()}${chat.length ? linesHtml(chat) : '<p class="meta">Nothing written here yet.</p>'}</div></section>`;
     const word = reviews.some((q) => !V.answered[q.message.id]) ? 'review' : st;
     return `<header class="b-thread-h"><button type="button" class="btn ghost icon b-back" data-back aria-label="Back to tickets">${ic('chevron-right', 18)}</button>
-      <div class="grow"><h1 class="truncate">${esc(t.title)}</h1><span class="meta truncate">${t.key ? esc(t.key) + ' · ' : ''}${esc(w.name)}</span></div>${badge(word)}</header>
+      <div class="grow"><h1 class="truncate">${esc(t.title)}</h1><span class="meta truncate">${t.key ? esc(t.key) + ' · ' : ''}${esc(w.name)}</span></div>${word === 'working' && stop.includes('data-stop-row="stopped"') ? '' : badge(word)}</header>
       ${newsRow(t)}${teamStrip(t, w)}<div class="b-scroll" tabindex="0" aria-label="Ticket ${esc(t.title)}"><div class="x-col">${h}</div></div><div class="b-compose">${composerHtml(w, t)}</div>`;
   }
   function resultCard(a, t, i) {
@@ -355,7 +378,7 @@
     if (D.loaded && DEV && DEV.web) badgeSet(needN);
 
     // the list keeps an answer being typed and the scroll while it is drawn again
-    const list = $('#b-list'), lscroll = list.scrollTop, lfocus = document.activeElement && list.contains(document.activeElement) ? keepFocus() : null;
+    const list = $('#b-list'), lscroll = list.scrollTop, lfocus = document.activeElement && list.contains(document.activeElement) ? keepFocus(list) : null;
     const listTyped = keepTyped(list);
     list.innerHTML = listHtml(needN);
     listTyped();
@@ -369,7 +392,7 @@
     const keep = scroll && scroll.scrollTop + scroll.clientHeight < scroll.scrollHeight - 4 ? scroll.scrollTop : null;
     // at the end: a chat opens there, and a ticket read down to its end stays there when it is drawn again
     const atEnd = keep == null && (V.kind === 'chat' || V.kind === 'group' || !!(scroll && scroll.scrollTop > 0));
-    const pfocus = V.shown === key && document.activeElement && pane.contains(document.activeElement) ? keepFocus() : null;
+    const pfocus = V.shown === key && document.activeElement && pane.contains(document.activeElement) ? keepFocus(pane) : null;
     if (V.shown === key) { const o = $('#b-thread details[data-more][open]'); F.moreOpen = o ? o.dataset.more : null; }
     const firstDraw = V.shown !== key;
     // Details somebody opened stay open while the pane is drawn again (ORCH-4939)
@@ -377,7 +400,7 @@
     const typed = firstDraw ? null : keepTyped(pane);
     V.shown = key;
     const t = V.kind === 'ticket' ? tById(V.id) : null, w = V.kind === 'chat' ? wsById(V.id) : t ? wsById(t.ws) : null;
-    if (V.kind === 'view') { if (firstDraw || !pane.querySelector('[data-frame]')) pane.innerHTML = viewPane(); else viewRefresh(); }
+    if (V.kind === 'view') { if (firstDraw || !pane.querySelector('[data-frame], video, audio')) pane.innerHTML = viewPane(); else viewRefresh(); }
     else if (V.kind === 'group' && groupByKey(V.id)) pane.innerHTML = groupPane(groupByKey(V.id));
     else if (V.kind === 'chat' && w) pane.innerHTML = chatPane(w);
     else if (V.kind === 'ticket' && t && w) pane.innerHTML = ticketPane(t, w);
@@ -436,12 +459,12 @@
     return () => { for (const [sel, v] of got) { const n = root.querySelector(sel); if (n && !n.value) n.value = v; } };
   }
   // A field the person is typing in keeps its words, place and focus across a redraw (matched by id or data key).
-  function keepFocus() {
+  function keepFocus(root) {
     const el = document.activeElement;
     const sel = el.id ? '#' + CSS.escape(el.id) : el.name && el.closest('form') && el.closest('form').dataset.own ? `[data-own="${CSS.escape(el.closest('form').dataset.own)}"] [name="${el.name}"]` : el.dataset.comment ? `[data-comment="${CSS.escape(el.dataset.comment)}"]` : el.dataset.pinText ? `[data-pin-text="${CSS.escape(el.dataset.pinText)}"]` : el.name ? `[data-composer] [name="${el.name}"]` : null;
     if (!sel || !('value' in el)) return null;
     const v = el.value, s = el.selectionStart, e = el.selectionEnd;
-    return () => { const n = $(sel); if (!n) return; n.value = v; n.focus(); try { n.setSelectionRange(s, e); } catch (_) { /* not a text field */ } };
+    return () => { const n = root.querySelector(sel); if (!n) return; n.value = v; n.focus(); try { n.setSelectionRange(s, e); } catch (_) { /* not a text field */ } };
   }
 
   function toast(text, bad) {

@@ -3,8 +3,9 @@
 //! password and authenticator code, lists the workspace, ticks it after the two-code key check, takes a request from
 //! its stream, asks on its card, and sends signed and sealed answers back. Then wave 2 (ORCH-4580): a watched session
 //! on a test Mac, steps, a screen read, and the stops on the owner's move and the lock.
-//! Runs only when ORCH_COMPANION_BIN names a built app binary (macOS: `companion/mac/build.sh`, then
-//! `ORCH_COMPANION_BIN=".../orch Companion.app/Contents/MacOS/orch-companion" cargo test --test mac_companion`).
+//! Ignored by default: it needs a built app binary (macOS: `companion/mac/build.sh`, then
+//! `ORCH_COMPANION_BIN=".../orch Companion.app/Contents/MacOS/orch-companion" cargo test --test mac_companion -- --ignored`).
+//! The ci nightly runs it (.github/workflows/real-parts.yml, ORCH-5030).
 mod common;
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
@@ -298,11 +299,9 @@ impl App {
 }
 
 #[tokio::test]
+#[ignore = "needs a built orch Companion (ORCH_COMPANION_BIN)"]
 async fn companion_signs_in_ticks_after_the_codes_and_asks_on_its_card() {
-    let Ok(bin) = std::env::var("ORCH_COMPANION_BIN") else {
-        eprintln!("ORCH_COMPANION_BIN not set: skipped");
-        return;
-    };
+    let bin = std::env::var("ORCH_COMPANION_BIN").expect("ORCH_COMPANION_BIN names the built app");
     let t = start().await;
     // the workspace: key, owner, admin switch, This Mac on, seal statement
     let w = t.add_ws("Pilatus").await;

@@ -1,6 +1,7 @@
 """Sessions without a ticket in the dashboard's state (ORCH-364): read from the hidden ticket files, open by their run."""
 
 import json
+from types import SimpleNamespace
 
 from orch_dashboard.data import load_sessions, shape_sessions
 
@@ -124,7 +125,7 @@ def test_each_empty_helper_has_its_own_running_mode(ws, monkeypatch):
     _ticket(ws, "t_empty003", session="empty", number=3)
     modes = {"t_empty001": "full", "t_empty002": "ask"}  # number 3 is not on
     monkeypatch.setattr(adapters, "chosen", lambda root: "claude")
-    monkeypatch.setattr(runs, "running", lambda root, tid: tid in modes)
+    monkeypatch.setattr(runs, "snapshot", lambda root, tid: SimpleNamespace(held=tid in modes))
     monkeypatch.setattr(runs, "read", lambda root, tid: {"permissions": modes[tid]})
     row = load_session_modes(ws, load_sessions(ws))["empty"]
     assert {k: v["running"] for k, v in row["sessions"].items()} == modes
