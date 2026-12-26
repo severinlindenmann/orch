@@ -62,7 +62,7 @@ def _live(root: Path) -> list[tuple[dict, dict]]:
 
     out = []
     for rec in runs_live.records(root):
-        if runs.state(rec) != "alive":
+        if runs.snapshot(root, rec=rec).state != "alive":
             continue
         with contextlib.suppress(Refused, OSError, ValueError):
             t = tickets.load(root, rec["ticket"])
@@ -97,7 +97,7 @@ def _same_run(root: Path, t: dict, wish: dict) -> dict | None:
 
 def account_no(root: Path, t: dict, wish: dict) -> str | None:
     rec = _same_run(root, t, wish)
-    if rec and runs.state(rec) == "alive" and _asks_account(root, rec):
+    if rec and runs.snapshot(root, rec=rec).state == "alive" and _asks_account(root, rec):
         return None
     return "its helper no longer waits at that question"
 
@@ -137,7 +137,7 @@ def _named(rec: dict, t: dict, wish: dict) -> list[dict]:
 
 def git_no(root: Path, t: dict, wish: dict) -> str | None:
     rec = runs.read(root, t["id"])
-    if rec and runs.state(rec) == "alive" and _named(rec, t, wish):
+    if rec and runs.snapshot(root, rec=rec).state == "alive" and _named(rec, t, wish):
         return None
     return "no git step of its helper hangs any more"
 
