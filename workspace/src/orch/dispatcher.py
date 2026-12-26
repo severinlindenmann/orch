@@ -158,6 +158,10 @@ def pace(accounts: list[dict], now: float, cap_percent: float = 100.0) -> dict |
         reset = _ts(a.get("week_resets_at"))
         week_over = reset is not None and reset <= now  # the week reset already: room again (ORCH-2878)
         share = 1.0 if reset is None else min(1.0, max(0.0, (reset - now) / 3600.0 / WEEK_HOURS))
+        if week_over:
+            # a reading from before that reset says nothing about the new week: none of it is used, as for the
+            # 5-hour window below (a lagging 100 % read "used up" and the target was 0 until the next reading)
+            used = 0.0
         left += max(0.0, cap - used)
         want += cap * share
         cap_sum += cap

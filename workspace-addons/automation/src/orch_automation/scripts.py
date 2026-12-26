@@ -308,7 +308,12 @@ def busy(root: Path, tid: str, member: str | None = None) -> bool:
     if not rec:
         return False
     pid = rec.get("pid")
-    return runfiles.alive(pid) and runfiles.proc_start(pid) == rec.get("started")
+    if not runfiles.alive(pid):
+        return False
+    started = runfiles.proc_start(pid)
+    if started is None:
+        return True  # alive, but its start time cannot be read now (a busy computer): start nothing
+    return started == rec.get("started")
 
 
 def _claim(root: Path, tid: str, member: str | None = None) -> bool:

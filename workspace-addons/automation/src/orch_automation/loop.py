@@ -1322,7 +1322,11 @@ class Scheduler:
                 # tokens. last_run stays, so the next pass looks again and it starts as soon as the ref moves.
                 update_state(self.root, tid, change_wait=fmt(now))
                 if (parse(sched.get("next_run")) or now) <= now:  # once per interval, not every pass: core's
-                    roles.skipped(self.root, tid, fmt(now))  # the role page shows the skipped run (no cost)
+                    # the last run still works: a skipped line now would take its place as the current run
+                    # (its time limit gone, the run written down twice), so this planned time leaves no line
+                    going = roles.unfinished(self.root, tid) and orchcli.run_running(self.root, tid) is True
+                    if not going:
+                        roles.skipped(self.root, tid, fmt(now))  # the role page shows it (no cost)
                     nxt = next_after(cron, now, tz)  # health check must not call a waiting repeat stopped
                     if nxt:
                         orchcli.set_ext(self.root, t, next_run=fmt(nxt))
