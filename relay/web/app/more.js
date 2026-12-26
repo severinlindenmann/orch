@@ -79,7 +79,7 @@
   const ticketGroup = (ws, ticket) => groupList().find((g) => g.host === ws && g.id === 'grp_' + ticket);
   function groupMuted(g) { const s = V.settings; const m = s && Array.isArray(s.group_mutes) && s.group_mutes.find((x) => x.host === g.host && x.id === g.id); return m ? m.until || m.muted_until || 'forever' : null; }
   function groupsListHtml() {
-    const open = groupList().filter((g) => !g.closed), done = groupList().filter((g) => g.closed);
+    const all = groupList().filter((g) => !isHiddenHere(g.host)), open = all.filter((g) => !g.closed), done = all.filter((g) => g.closed);
     if (!open.length && !done.length) return '';
     const row = (g) => `<button type="button" class="b-row x-chat" role="listitem" data-open-group="${esc(g.key)}" aria-current="${V.kind === 'group' && V.id === g.key}"><span class="wsb s32 x-grp" aria-hidden="true">${ic('users', 16)}</span>
       <span class="grow"><span class="x-line"><strong class="truncate">${esc(g.title)}</strong>${g.at ? `<time class="meta">${esc(when(g.at))}</time>` : ''}</span>
@@ -183,7 +183,7 @@
   // ORCH-4249 "Your workspaces" (the relay page /login): every workspace the person has a right on, as even tiles:
   // what needs them there, Open dashboard, its pins; Offline and Address not set say why it does not open.
   function placesHtml() {
-    const { rows, summary } = R.placeRows(D.places, (id) => (wsById(id) ? wsNeeds(id) : null));
+    const { rows, summary } = R.placeRows(D.places, (id) => (wsById(id) && !isHiddenHere(id) ? wsNeeds(id) : null));
     if (!rows.length) return `<div class="empty-state"><span class="ico">${ic('pinned', 20)}</span><strong>No workspace yet</strong><p>Your relay admin gives you the workspaces you may open.</p></div>`;
     const at = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '');
     const badge = (r) => {
@@ -224,6 +224,7 @@
     const el = e.target;
     if (!el.dataset || !el.isConnected) return;
     if (el.dataset.placesHidden !== undefined) V.hiddenOpen = el.open;
+    else if (el.dataset.hiddenHere !== undefined) V.hereOpen = el.open;
     else if (el.dataset.placeMenu) { if (el.open) V.placeMenu = el.dataset.placeMenu; else if (V.placeMenu === el.dataset.placeMenu) V.placeMenu = null; }
   }, true);
   const placeMenus = (keep) => $$('[data-place-menu][open]').forEach((x) => { if (x !== keep) x.open = false; });
@@ -232,6 +233,152 @@
     const m = e.key === 'Escape' && $('[data-place-menu][open]');
     if (m) { m.open = false; m.querySelector('summary').focus(); }
   });
+
+  // ---- Read all and Hide in this browser (ORCH-6215): the ⋯ of a chat row, the same two as the phone's swipe ----
+  // Hiding is this browser's own choice, kept here: nothing is deleted, no computer and no other device hears of it, and
+  // only the person brings a workspace back, never a new message. The relay keeps a mute per browser: hiding uses it to
+  // keep the notifications away, and Show puts back the mute from before. A shared computer keeps the choice only while
+  // the page is open and gets no notifications, so nothing is muted there. Not `hidden` of the Start tab (ORCH-4525),
+  // which is the person's on every device.
+  const HERE = 'orch.app.here';
+  const H = { dev: null, hidden: {}, restoring: {} }; // workspace -> its mute from before ('' = none)
+  function hereLoad() {
+    if (!DEV || H.dev === DEV.id) return H;
+    let k = null; try { k = JSON.parse(lsGet(HERE) || 'null'); } catch (_) { /* not ours */ }
+    if (!k || k.dev !== DEV.id) k = {};
+    const map = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+    Object.assign(H, { dev: DEV.id, hidden: map(k.hidden), restoring: map(k.restoring) });
+    F.readAll = { marks: map(k.marks), news: map(k.news) };
+    return H;
+  }
+  function hereSave() {
+    const all = { dev: H.dev, hidden: H.hidden, restoring: H.restoring, marks: F.readAll.marks, news: F.readAll.news };
+    const empty = !['hidden', 'restoring', 'marks', 'news'].some((k) => Object.keys(all[k]).length);
+    lsSet(HERE, SHARED || empty || !H.dev ? null : JSON.stringify(all));
+  }
+  // signed out: nothing of it stays
+  function hereForget() { clearTimeout(V.readTimer); V.readTimer = null; V.readUndo = null; toast.undo = null; Object.assign(H, { dev: null, hidden: {}, restoring: {} }); F.readAll = { marks: {}, news: {} }; lsSet(HERE, null); }
+  const isHiddenHere = (ws) => hereLoad().hidden[ws] !== undefined;
+  const shownWs = () => D.ws.filter((w) => !isHiddenHere(w.id));
+  function hideHere(ws) {
+    const w = wsById(ws); if (!w || isHiddenHere(ws)) return;
+    // hidden again before the old mute was back: that one still counts, not the silence of the hiding
+    H.hidden[ws] = H.restoring[ws] !== undefined ? H.restoring[ws] : w.muted_until || '';
+    delete H.restoring[ws]; hereSave();
+    V.placeMenu = null;
+    if ((V.kind === 'chat' && V.id === ws) || (['ticket', 'group'].includes(V.kind) && String(V.id).startsWith(ws + '/')) || (V.kind === 'group' && (groupByKey(V.id) || {}).host === ws)) { V.kind = null; V.id = null; V.picked0 = false; }
+    render();
+    const line = $('[data-hidden-here] > summary'); if (line) line.focus({ preventScroll: true }); // the pressed button is gone
+    toast(w.name + ' is hidden in this browser only. No notifications here, nothing deleted.', false, () => showHere(ws, true));
+    hereSync();
+  }
+  function showHere(ws, quiet) {
+    if (!isHiddenHere(ws)) return;
+    H.restoring[ws] = H.hidden[ws]; delete H.hidden[ws]; hereSave();
+    render();
+    const row = $(`[data-open-chat="${CSS.escape(ws)}"]`); if (row) row.focus({ preventScroll: true });
+    if (!quiet) toast(((wsById(ws) || {}).name || 'The workspace') + ' is shown again.');
+    hereSync();
+  }
+  // the ⋯ of a chat row
+  const chatMenu = (w, unread) => `<details class="dropdown x-row-more" data-place-menu="${esc(w.id)}"${V.placeMenu === w.id ? ' open' : ''}><summary class="btn ghost icon sm" aria-label="More for ${esc(w.name)}">⋯</summary><div class="menu-pop">${unread ? `<button type="button" class="menu-item" data-read-all="${esc(w.id)}">Read all</button>` : ''}<button type="button" class="menu-item" data-hide-here="${esc(w.id)}">Hide in this browser</button></div></details>`;
+  // the quiet line at the end of Chats; open by itself when nothing else is left to show
+  function hiddenHereHtml() {
+    const away = D.ws.filter((w) => isHiddenHere(w.id)).sort((a, b) => a.name.localeCompare(b.name));
+    if (!away.length) return '';
+    const open = V.hereOpen || away.length === D.ws.length;
+    return `<details class="x-fold x-away"${open ? ' open' : ''} data-hidden-here><summary class="btn ghost sm"><span class="chev" aria-hidden="true"></span>${away.length} hidden in this browser</summary>
+      <p class="meta x-list-note">Hidden only in this browser: the chats, tickets and questions, with no notifications. Nothing is deleted, and your phone and computer still show them.</p>
+      <div class="card" role="list">${away.map((w) => `<div class="x-away-row" role="listitem">${wsb(w)}<strong class="grow truncate">${esc(w.name)}</strong><button type="button" class="btn outline sm" data-show-here="${esc(w.id)}" aria-label="Show ${esc(w.name)}">Show</button></div>`).join('')}</div></details>`;
+  }
+
+  // Read all: every chat of the workspace is read here at once. The signed read marks and the seen news, which the
+  // person's phone and other browsers take over, go out when the Undo is over: a mark never moves back there.
+  function readAll(ws) {
+    const w = wsById(ws); if (!w) return;
+    readUndoEnd();
+    const top = {}, R0 = F.readAll, marks = {}, news = {};
+    for (const m of F.rows) if (wsOfItem(m) === ws && !isDev(m.from) && !isStop(m) && m.chat && Number.isInteger(m.seq)) top[m.chat] = Math.max(top[m.chat] || 0, m.seq);
+    for (const [chat, upto] of Object.entries(top)) if (upto > readUpTo(chat)) marks[chat] = { ws, upto };
+    for (const n of (V.settings && V.settings.ticket_news) || []) if (n.workspace === ws && newsLeft(ws, n.ticket)) news[ws + '/' + n.ticket] = { ws, ticket: n.ticket, unseen: n.unseen };
+    V.placeMenu = null;
+    if (Object.keys(marks).length + Object.keys(news).length) {
+      V.readUndo = { ws, marks: Object.keys(marks).map((k) => [k, R0.marks[k]]), news: Object.keys(news).map((k) => [k, R0.news[k]]) };
+      Object.assign(R0.marks, marks); Object.assign(R0.news, news); hereSave();
+      V.readTimer = setTimeout(() => { readUndoEnd(); hereSync(); }, UNDO_MS);
+    }
+    render();
+    const more = $(`[data-place-menu="${CSS.escape(ws)}"] > summary`); if (more) more.focus({ preventScroll: true });
+    toast('Everything in ' + w.name + ' is read.', false, V.readUndo ? readAllUndo : null);
+  }
+  function readAllUndo() {
+    const u = V.readUndo; if (!u) return;
+    clearTimeout(V.readTimer); V.readTimer = null; V.readUndo = null;
+    for (const part of ['marks', 'news']) for (const [k, was] of u[part]) { if (was) F.readAll[part][k] = was; else delete F.readAll[part][k]; }
+    hereSave(); render();
+  }
+  function readUndoEnd() {
+    const u = V.readUndo; clearTimeout(V.readTimer); V.readTimer = null; V.readUndo = null;
+    if (u) noticesClear(u.ws);
+  }
+  // the notifications of a workspace that are already shown go too
+  async function noticesClear(ws) {
+    try { for (const n of await P.reg.getNotifications()) { const id = String(((n.data || {}).open || {}).id || ''); if (id === ws || id.startsWith(ws + '/')) n.close(); } } catch (_) { /* no notifications here */ }
+  }
+
+  // Tells the relay what this browser decided: the mutes of hidden and shown workspaces, and the marks of Read all.
+  // Quiet: what does not get through stays and goes with the next read of the page.
+  function hereSync() {
+    if (!DEV || P.offline) return Promise.resolve();
+    hereLoad();
+    if (hereSync.now) { hereSync.again = true; return hereSync.now; }
+    const run = hereSync.now = (async () => { do { hereSync.again = false; await hereTell(DEV); } while (hereSync.again && DEV); })()
+      .catch((x) => { if (x instanceof Cut) cut(); }).finally(() => { hereSync.now = null; });
+    return run;
+  }
+  const passes = (x) => !x.status || x.status >= 500 || x.status === 429; // try again later
+  async function hereTell(dev) {
+    const mute = async (ws, until) => {
+      await api('PATCH', '/v1/phone/workspaces/' + encodeURIComponent(ws), { muted_until: until });
+      const w = DEV === dev && wsById(ws); if (w) w.muted_until = until;
+    };
+    const before = (v) => (v === 'forever' || Date.parse(v) > Date.now() ? v : null);
+    for (const ws of Object.keys(H.hidden)) {
+      const w = wsById(ws); if (!w) continue;
+      noticesClear(ws);
+      const want = SHARED ? before(H.hidden[ws]) : 'forever';
+      if ((w.muted_until === 'forever') === (want === 'forever')) continue;
+      try { await mute(ws, want); } catch (x) { if (x instanceof Cut) throw x; if (passes(x)) break; }
+      if (DEV !== dev) return;
+    }
+    for (const [ws, was] of Object.entries(H.restoring)) {
+      if (!wsById(ws)) continue;
+      try { await mute(ws, before(was)); } catch (x) { if (x instanceof Cut) throw x; if (passes(x)) break; }
+      if (DEV !== dev) return;
+      if (H.restoring[ws] === was) { delete H.restoring[ws]; hereSave(); }
+    }
+    const held = new Set(V.readUndo ? [...V.readUndo.marks, ...V.readUndo.news].map(([k]) => k) : []);
+    let told = 0;
+    for (const [chat, r] of Object.entries(F.readAll.marks)) {
+      if (held.has(chat) || r.told || F.filling) continue;
+      let done = personMark(chat) >= r.upto;
+      if (!done && DKEY) try { await sendMark(r.ws, chat, r.upto); done = true; } catch (x) { if (x instanceof Cut) throw x; if (passes(x)) break; r.told = true; } // refused: it stays read here
+      if (DEV !== dev) return;
+      if (done && F.readAll.marks[chat] === r) delete F.readAll.marks[chat];
+      told++;
+    }
+    for (const [k, r] of Object.entries(F.readAll.news)) {
+      if (held.has(k) || !V.settings) continue;
+      const n = newsOf(r.ws, r.ticket);
+      if (n && n.unseen && n.unseen <= r.unseen) try { await newsPatch(r, { seen: true }); } catch (x) { if (x instanceof Cut) throw x; if (passes(x)) break; }
+      if (DEV !== dev) return;
+      if (F.readAll.news[k] === r) delete F.readAll.news[k];
+      told++;
+    }
+    if (told) { hereSave(); redraw(); }
+  }
+  // a shared computer keeps nothing for the next start: the marks go now
+  window.addEventListener('pagehide', () => { if (SHARED && V.readUndo) { readUndoEnd(); hereSync(); } });
   function startHtml() {
     if (Array.isArray(D.places)) return placesHtml();
     const rows = R.startRows(D.ws);
@@ -468,6 +615,10 @@
     if (d.teamOpen) { V.teamFor = d.teamOpen; teamDialog(); return true; }
     if (d.placeHide) { placeHide(d.placeHide, true); return true; }
     if (d.placeShow) { placeHide(d.placeShow, false); return true; }
+    if (d.readAll) { readAll(d.readAll); return true; }
+    if (d.hideHere) { hideHere(d.hideHere); return true; }
+    if (d.showHere) { showHere(d.showHere); return true; }
+    if (d.toastUndo !== undefined) { const undo = toast.undo; toast.undo = null; $('.toasts').innerHTML = ''; if (undo) undo(); return true; }
     if (d.teamAdd) { teamAdd(d.teamAdd); return true; }
     if (d.mention) { mentionPick(d.mention); return true; }
     if (d.viewPub) { const pub = R.publishLink(d.viewPub); if (pub) openView({ title: d.title || 'Page', kind: 'pub', pub, url: d.viewPub }); return true; }

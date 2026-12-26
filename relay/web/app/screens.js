@@ -23,13 +23,13 @@
   // ---- what waits for the person, from every workspace ----
   function openQs() { return D.questions.filter((q) => !V.answered[q.message.id] && wsById(q.message.from)); }
   function needsItems() {
-    const out = openQs().map((q) => ({ at: q.message.created_at, q }));
-    for (const w of D.ws) for (const m of F.rows) if (isCard(m) && wsOfItem(m) === w.id && cardOpen(m)) out.push({ at: m.created_at, m });
+    const out = openQs().filter((q) => !isHiddenHere(q.message.from)).map((q) => ({ at: q.message.created_at, q }));
+    for (const w of shownWs()) for (const m of F.rows) if (isCard(m) && wsOfItem(m) === w.id && cardOpen(m)) out.push({ at: m.created_at, m });
     return out.sort((a, b) => Date.parse(b.at || 0) - Date.parse(a.at || 0));
   }
   function wsNeeds(ws) { return openQs().filter((q) => q.message.from === ws).length + F.rows.filter((m) => isCard(m) && wsOfItem(m) === ws && cardOpen(m)).length; }
   function ticketsShown() {
-    return D.tickets.filter((t) => wsById(t.ws)).map((t) => ({ ...t, status: status(t), review: D.questions.some((q) => q.message.from === t.ws && q.message.ticket === t.ticket && isReviewQ(q) && !V.answered[q.message.id]) }));
+    return D.tickets.filter((t) => wsById(t.ws) && !isHiddenHere(t.ws)).map((t) => ({ ...t, status: status(t), review: D.questions.some((q) => q.message.from === t.ws && q.message.ticket === t.ticket && isReviewQ(q) && !V.answered[q.message.id]) }));
   }
 
   // The newest line of a workspace, its own chat and its tickets together, as the phone's chat list shows it.
@@ -76,21 +76,22 @@
     if (tab === 'start' && Array.isArray(D.places)) return h + startHtml();
     if (!D.ws.length) return h + `<div class="empty-state"><span class="ico">${ic('chat', 20)}</span><strong>No workspace is open for the web app yet</strong><p>Your relay admin turns it on for a workspace.</p></div>`;
     if (F.filling && !F.kept) h += `<span class="badge" role="status" data-feed-loading><span class="dot working" aria-hidden="true"></span> Loading messages…</span>`;
-    if (tab === 'chats') return h + chatsHtml() + groupsListHtml();
+    if (tab === 'chats') return h + chatsHtml() + groupsListHtml() + hiddenHereHtml();
     if (tab === 'tickets') return h + ticketsHtml();
     if (tab === 'start') return h + startHtml();
     return h + needsHtml();
   }
-  // the chats, the newest first
-  const chatOrder = () => D.ws.map((w) => ({ w, last: chatLast(w.id) })).sort((a, b) => Date.parse((b.last && b.last.at) || 0) - Date.parse((a.last && a.last.at) || 0));
+  // the chats, the newest first, without the ones hidden in this browser (more.js)
+  const chatOrder = () => shownWs().map((w) => ({ w, last: chatLast(w.id) })).sort((a, b) => Date.parse((b.last && b.last.at) || 0) - Date.parse((a.last && a.last.at) || 0));
   function chatsHtml() {
     const rows = chatOrder();
+    if (!rows.length) return '<p class="muted x-list-note" data-all-hidden>All workspaces are hidden in this browser.</p>';
     return `<div class="b-group" role="list">${rows.map(({ w, last }) => {
       const n = unreadOf(w.id, null) + D.tickets.filter((t) => t.ws === w.id).reduce((a, t) => a + unreadOf(t.ws, t.ticket), 0), need = wsNeeds(w.id);
-      return `<button type="button" class="b-row x-chat" role="listitem" data-open-chat="${esc(w.id)}" aria-current="${V.kind === 'chat' && V.id === w.id}">${wsb(w)}
+      return `<div class="x-chat-row" role="listitem"><button type="button" class="b-row x-chat" data-open-chat="${esc(w.id)}" aria-current="${V.kind === 'chat' && V.id === w.id}">${wsb(w)}
         <span class="grow"><span class="x-line"><strong class="truncate">${esc(w.name)}</strong>${last ? `<time class="meta">${esc(when(last.at))}</time>` : ''}</span>
         <span class="x-line"><span class="truncate muted">${last ? esc((last.me ? 'You' : last.who || 'Helper') + ': ' + last.text) : 'Write here to start something new.'}</span>${n ? `<span class="count" aria-label="${n} new">${n}</span>` : ''}</span>
-        <span class="x-line"><span class="meta">${esc(presenceWord(w))}</span>${need ? `<span class="badge needs">Needs you ${need}</span>` : ''}</span></span></button>`;
+        <span class="x-line"><span class="meta">${esc(presenceWord(w))}</span>${need ? `<span class="badge needs">Needs you ${need}</span>` : ''}</span></span></button>${chatMenu(w, n)}</div>`;
     }).join('')}</div>`;
   }
   function ticketsHtml() {
@@ -308,11 +309,11 @@
 
   // ---- new topic ----
   function newPane() {
-    const pick = V.newWs || (D.ws.find(reachable) || D.ws[0] || {}).id;
-    if (!D.ws.length) return `<header class="b-thread-h"><button type="button" class="btn ghost icon b-back" data-back aria-label="Back to chats">${ic('chevron-right', 18)}</button><div class="grow"><h1>New topic</h1></div></header><div class="b-scroll"><div class="empty-state"><strong>No workspace is open for the web app yet</strong><p>Your relay admin turns it on for a workspace.</p></div></div>`;
+    const can = shownWs(), pick = can.some((w) => w.id === V.newWs) ? V.newWs : (can.find(reachable) || can[0] || {}).id;
+    if (!can.length) return `<header class="b-thread-h"><button type="button" class="btn ghost icon b-back" data-back aria-label="Back to chats">${ic('chevron-right', 18)}</button><div class="grow"><h1>New topic</h1></div></header><div class="b-scroll"><div class="empty-state">${D.ws.length ? '<strong>All workspaces are hidden in this browser</strong><p>Show one again at the end of Chats, then start a topic there.</p>' : '<strong>No workspace is open for the web app yet</strong><p>Your relay admin turns it on for a workspace.</p>'}</div></div>`;
     return `<header class="b-thread-h"><button type="button" class="btn ghost icon b-back" data-back aria-label="Back to chats">${ic('chevron-right', 18)}</button><div class="grow"><h1>New topic</h1></div></header>
       <div class="b-scroll"><form class="x-col x-new" data-new>
-        <fieldset class="x-fs"><legend>Workspace</legend><div class="pick-list x-picklist">${D.ws.map((w) => `<label class="pick-row"><input type="radio" name="ws" value="${esc(w.id)}"${w.id === pick ? ' checked' : ''}><span class="grow"><strong>${esc(w.name)}</strong><br><span class="meta">${reachable(w) ? 'Online' : esc(presenceWord(w)) + '. It starts when the workspace is back.'}</span></span></label>`).join('')}</div></fieldset>
+        <fieldset class="x-fs"><legend>Workspace</legend><div class="pick-list x-picklist">${can.map((w) => `<label class="pick-row"><input type="radio" name="ws" value="${esc(w.id)}"${w.id === pick ? ' checked' : ''}><span class="grow"><strong>${esc(w.name)}</strong><br><span class="meta">${reachable(w) ? 'Online' : esc(presenceWord(w)) + '. It starts when the workspace is back.'}</span></span></label>`).join('')}</div></fieldset>
         ${micOk() ? `<div class="x-talk"><button type="button" class="x-mic" data-mic="new" aria-pressed="${V.rec === 'new'}" aria-label="Say what you need">${ic('mic', 32)}</button><p><strong>${V.rec === 'new' ? (V.recBusy ? 'Writing it down…' : 'Listening… tap again when you are done') : 'Say what you need'}</strong><br><span class="meta">Tap, talk, tap again. You see the words before you send.</span></p></div>` : ''}
         <div class="field"><label for="new-text">${micOk() ? 'Or type it' : 'What do you need?'}</label><textarea class="input" id="new-text" name="text" rows="4" maxlength="20000" placeholder="For example: check the prices of three laptops for the office"></textarea></div>
         <div class="row"><label class="btn outline">${ic('image', 16)}Add photos or files<input type="file" class="sr-only" data-attach multiple></label></div>
@@ -338,7 +339,7 @@
       <section class="card" aria-labelledby="se-n"><div class="card-h"><h2 id="se-n">Notifications</h2></div>
         ${DEV.web ? notifySetting() : ''}
         <div class="card-row x-set"><span class="grow"><span class="title">Mute all</span><p class="meta">Nothing rings for this browser until you turn this off.</p></span>${sw(s && s.mute_all_until, 'data-set="mute_all"', 'Mute all')}</div>
-        ${D.ws.map((w) => { const u = w.muted_until, val = muteValue(u); return `<div class="card-row x-set"><label class="grow" for="mu-${esc(w.id)}"><span class="title">${esc(w.name)}</span>${val === 'set' ? `<p class="meta">Muted until ${esc(when(u))}</p>` : ''}</label><select class="input x-select" id="mu-${esc(w.id)}" data-mute="${esc(w.id)}">${MUTES.map(([k, t]) => `<option value="${k}"${(val === 'forever' && k === 'forever') || (!val && !k) ? ' selected' : ''}>${esc(t)}</option>`).join('')}${val === 'set' ? `<option value="keep" selected>Muted until ${esc(when(u))}</option>` : ''}</select></div>`; }).join('')}
+        ${shownWs().map((w) => { const u = w.muted_until, val = muteValue(u); return `<div class="card-row x-set"><label class="grow" for="mu-${esc(w.id)}"><span class="title">${esc(w.name)}</span>${val === 'set' ? `<p class="meta">Muted until ${esc(when(u))}</p>` : ''}</label><select class="input x-select" id="mu-${esc(w.id)}" data-mute="${esc(w.id)}">${MUTES.map(([k, t]) => `<option value="${k}"${(val === 'forever' && k === 'forever') || (!val && !k) ? ' selected' : ''}>${esc(t)}</option>`).join('')}${val === 'set' ? `<option value="keep" selected>Muted until ${esc(when(u))}</option>` : ''}</select></div>`; }).join('')}
       </section>
       <section class="card" aria-labelledby="se-v"><div class="card-h"><h2 id="se-v">Voice</h2></div>
         <div class="card-row x-set"><label class="grow" for="se-speak"><span class="title">Read aloud</span><p class="meta">Whether a helper's text can be read to you.</p></label><select class="input x-select" id="se-speak" data-set="speak"${s ? '' : ' disabled'}>${[['auto', 'When the helper suggests it'], ['always', 'Always'], ['never', 'Never']].map(([k, t]) => `<option value="${k}"${s && s.speak === k ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
@@ -368,7 +369,7 @@
     if (V.kind === 'group' && !groupByKey(V.id)) V.kind = null;
     if (V.kind === 'view' && !V.view) V.kind = null;
     const wide = !matchMedia('(max-width:720px)').matches;
-    if (!V.kind && wide && D.loaded && !V.picked0 && D.ws.length && V.tab !== 'start') { V.picked0 = true; V.kind = 'chat'; V.id = chatOrder()[0].w.id; }
+    if (!V.kind && wide && D.loaded && !V.picked0 && shownWs().length && V.tab !== 'start') { V.picked0 = true; V.kind = 'chat'; V.id = chatOrder()[0].w.id; }
     document.body.dataset.view = V.kind || 'list';
     document.body.dataset.pane = V.kind && (V.kind !== 'settings' || V.tab === 'settings' || wide) ? 'thread' : 'list';
     document.body.dataset.tab = V.tab;
@@ -383,7 +384,7 @@
     list.innerHTML = listHtml(needN);
     listTyped();
     list.scrollTop = lscroll; if (lfocus) lfocus();
-    const off = D.ws.filter((w) => !reachable(w));
+    const off = shownWs().filter((w) => !reachable(w));
     $('#b-reach').innerHTML = off.length === 1 ? `<span class="badge"><span class="dot idle" aria-hidden="true"></span> ${esc(off[0].name)} is not reachable</span>` : off.length > 1 ? `<span class="badge"><span class="dot idle" aria-hidden="true"></span> ${off.length} workspaces are not reachable</span>` : '';
     connRender();
 
@@ -467,8 +468,11 @@
     return () => { const n = $(sel); if (!n) return; n.value = v; n.focus(); try { n.setSelectionRange(s, e); } catch (_) { /* not a text field */ } };
   }
 
-  function toast(text, bad) {
+  // undo: what the toast's Undo button does; that toast stays UNDO_MS, any other 5 seconds
+  const UNDO_MS = 8000;
+  function toast(text, bad, undo) {
     const box = $('.toasts');
-    box.innerHTML = `<div class="toast${bad ? ' bad' : ''}">${ic(bad ? 'x' : 'check', 16)}<span>${esc(text)}</span></div>`;
-    clearTimeout(toast.t); toast.t = setTimeout(() => { box.innerHTML = ''; }, 5000);
+    toast.undo = undo || null;
+    box.innerHTML = `<div class="toast${bad ? ' bad' : ''}">${ic(bad ? 'x' : 'check', 16)}<span class="grow">${esc(text)}</span>${undo ? '<button type="button" class="btn ghost sm" data-toast-undo>Undo</button>' : ''}</div>`;
+    clearTimeout(toast.t); toast.t = setTimeout(() => { box.innerHTML = ''; toast.undo = null; }, undo ? UNDO_MS : 5000);
   }

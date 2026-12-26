@@ -127,8 +127,8 @@
       await api('POST', '/app/shared', { on });
     } catch (x) { if (x instanceof Cut) return cut(); toast(x.message, true); return render(); }
     SHARED = on;
-    if (on) { const me = P.me; MEMKEY = DKEY; webMark(false); clearTimeout(F.saveT); F.saveT = null; await feedForget(); await keysDrop(); await offlineForget(); P.me = me; /* still signed in: notifications can be turned on again once this is off */ try { localStorage.removeItem(INSTALL_NO); } catch (_) { /* nothing kept */ } toast('Nothing is kept on this computer now. You are signed out when the browser closes.'); }
-    else { webMark(true); if (DKEY && await keyPut(DEV.id, DKEY).then(() => true, () => false)) MEMKEY = null; feedSave(); await swStart(); toast('This browser keeps your messages again, so the next start is quick.'); }
+    if (on) { const me = P.me; MEMKEY = DKEY; webMark(false); clearTimeout(F.saveT); F.saveT = null; await feedForget(); await keysDrop(); await offlineForget(); P.me = me; /* still signed in: notifications can be turned on again once this is off */ try { localStorage.removeItem(INSTALL_NO); } catch (_) { /* nothing kept */ } hereSave(); hereSync(); toast('Nothing is kept on this computer now. You are signed out when the browser closes.'); }
+    else { webMark(true); if (DKEY && await keyPut(DEV.id, DKEY).then(() => true, () => false)) MEMKEY = null; feedSave(); await swStart(); hereSave(); hereSync(); toast('This browser keeps your messages again, so the next start is quick.'); }
     render();
   }
 
