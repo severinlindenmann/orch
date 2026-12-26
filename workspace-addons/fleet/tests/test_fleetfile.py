@@ -84,8 +84,8 @@ def test_number_read_as_number_says_quotes(sample_text):
             "two different host names",
         ),
         (
-            'put: [/usr/local/bin/orch-store-put, orch-kunde-x, "{name}"]',
-            "put: [/usr/local/bin/orch-store-put]",
+            'put: [/usr/local/bin/orch-store-proton-pass, put, "{name}"]',
+            "put: [/usr/local/bin/orch-store-proton-pass]",
             "{name}",
         ),
     ],
@@ -105,6 +105,15 @@ def test_role_needs_release(sample_text):
     start = sample_text.index("  kiri:\n")
     end = sample_text.index("store:")
     assert "releases.kiri" in refused(sample_text[:start] + "\n" + sample_text[end:])
+
+
+def test_publish_needs_kiri_even_without_apps(sample_text):
+    """Setup installs Kiri for every publish server (found on a harness VM: apps none and no releases.kiri passed
+    the file check, then setup stopped with KeyError: 'kiri')."""
+    start = sample_text.index("  kiri:\n")
+    end = sample_text.index("store:")
+    text = (sample_text[:start] + "\n" + sample_text[end:]).replace("    apps: kiri\n", "    apps: none\n")
+    assert "role publish" in refused(text) and "releases.kiri" in refused(text)
 
 
 def test_secret_check_runs_first(sample_text):
@@ -138,6 +147,7 @@ def test_list_as_a_name_is_refused(sample_text):
         ("/home/kunde-b/workspace/", "/ at the end"),
         ("/home/kunde-b/./workspace", "without .."),
         ("/", "full path"),
+        ("//home/kunde-b/workspace", "without .."),
         ("/home/kunde-a/workspace/inner", "inside the folder of kunde-a"),
     ],
 )
@@ -148,5 +158,37 @@ def test_folder_rules(sample_text, folder, words):
 
 
 def test_store_program_needs_full_path(sample_text):
-    text = sample_text.replace("get: [/usr/bin/pass-cli,", "get: [pass-cli,")
+    text = sample_text.replace(
+        "get: [/usr/local/bin/orch-store-proton-pass,", "get: [orch-store-proton-pass,"
+    )
     assert "full path" in refused(text)
+
+
+def test_a_first_sign_in_needs_the_firewall(sample_text, tmp_path):
+    text = sample_text.replace("firewall: { enabled: true,", "firewall: { enabled: false,")
+    text = text.replace("apps: kiri", "apps: none")  # apps need the firewall too (own test)
+    assert "enabled: false" in text and "bootstrap:" in text
+    f = tmp_path / "fleet.yaml"
+    f.write_text(text)
+    with pytest.raises(Refused, match="first sign-in needs the firewall on"):
+        load(f, lambda t: None)
+
+
+def test_apps_need_the_firewall(sample_text, tmp_path):
+    """The firewall keeps apps apart: with it off, setup's isolation check could only fail at the end."""
+    text = sample_text.replace("firewall: { enabled: true,", "firewall: { enabled: false,")
+    assert "apps: kiri" in text
+    assert "apps: kiri needs the firewall on" in refused(text)
+    assert "needs the firewall on (it keeps apps" not in refused(text.replace("apps: kiri", "apps: none"))
+
+
+def test_a_model_key_needs_the_helper_tool(sample_text):
+    """Without a helper tool no workspace can take its key (ORCH-4567): the file names the one fleet installs."""
+    start = sample_text.index("  helper_tool:")
+    end = sample_text.index("store:")
+    text = sample_text[:start] + "\n" + sample_text[end:]
+    assert "releases needs 'helper_tool'" in refused(text)
+    no_keys = text.replace("source: api, item: model-key-kunde-a, ", "source: subscription, ").replace(
+        "source: api, item: model-key-kunde-b, ", "source: subscription, "
+    )
+    assert "helper_tool" not in refused(no_keys + "\nnope: 1\n")

@@ -14,7 +14,7 @@ YAML). Sample: `workspace-addons/fleet/src/orch_fleet/samples/fleet.yaml`.
 |---|---|
 | `version` | 1. A file with a higher number is refused with "update orch on this server". |
 | `install` | Name of the installation. The server keeps it; a file with another name is refused. |
-| `servers` | Exactly one entry in format 1 (more hosts come later): `name`, `roles` (relay, publish, workspaces), `private_if` (such as wt0), `private_wait` (seconds to wait for its address, default 120), `apps` (kiri or none), `relay.host` and `publish.host` for those roles (two different names), `firewall` (`enabled` default true, `keep_public_ssh` default false, `private_udp_port`, `rollback_after` seconds). |
+| `servers` | Exactly one entry in format 1 (more hosts come later): `name`, `roles` (relay, publish, workspaces), `private_if` (such as wt0), `private_wait` (seconds to wait for its address, default 120), `apps` (kiri or none), `relay.host` and `publish.host` for those roles (two different names), `firewall` (`enabled` default true, `keep_public_ssh` default false, `private_udp_port`, `rollback_after` seconds; `apps: kiri` needs it on, its rules keep apps apart). |
 | `releases` | `orch.commit` (40 characters) and, for each role, `relay`/`publish` and with apps `kiri`: `version` and `sha256` per processor type (x86_64, aarch64). Nothing defaults to "the newest". |
 | `store` | Where secrets are kept. `kind: file` (a root-only folder, default `/var/lib/orch-fleet/store`; warned about on every run) or `kind: command` with `get` and `put` as lists of words with `{name}` for the item name; the value goes on stdin. |
 | `groups` | Relay groups: `name`. |
@@ -25,7 +25,8 @@ Rules the add-on checks beyond the schema, each refused with the line number and
 - A name written twice in one place is refused.
 - No secret value in the file: orch's secret scan runs on the whole text first.
 - Workspace `name`, `user`, `folder`, `code` and dashboard ports are unique; ports 8102, 8103, 8410, 8411, 8412 belong
-  to relay and publish; system users (root, orch-relay, orch-publish, kiri) are refused.
+  to relay and publish, 8490 and 8491 to Kiri's own web routers (server setup moves them off 80 and 443, which are
+  Caddy's), 2019 to Caddy's admin address and 9100 to 9199 to publish's apps; system users (root, orch-relay, orch-publish, kiri) are refused.
 - Settings for a role the server does not have are refused, and a role needs its settings and release.
 - Once a workspace exists, its `user`, `folder` and `code` cannot change.
 

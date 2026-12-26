@@ -93,10 +93,7 @@ def test_checksum_change_shows(sample_text):
     old = "682fbae20f3428bcec4c117c57bea18d438c4758d972909b41dbe22884e0d6b8"
     changes = plan.plan(parse(sample_text.replace(old, "f" * 64)), state)
     (c,) = [c for c in changes if c.action == "change"]
-    assert (
-        c.key == "release/relay"
-        and "checksum x86_64 682fbae20f34... -> ffffffffffff..." in plan.lines(ff, [c])[1]
-    )
+    assert c.key == "release/relay" and f"checksum x86_64 {old} -> {'f' * 64}" in plan.lines(ff, [c])[1]
 
 
 def test_firewall_setting_change_shows(sample_text):

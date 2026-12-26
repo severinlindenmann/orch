@@ -1,5 +1,7 @@
 import json
+import os
 
+import pytest
 from conftest import SAMPLE
 
 from orch_fleet import plan, runstate
@@ -34,9 +36,10 @@ def test_plan_json(capsys):
     assert {p["action"] for p in data["plan"]} == {"add"}
 
 
-def test_apply_without_plan_is_refused_and_writes_nothing(capsys, state_dir):
+@pytest.mark.skipif(os.geteuid() == 0, reason="the refusal is for a normal user")
+def test_apply_without_root_is_refused_and_writes_nothing(capsys, state_dir):
     code, _, err = run(capsys, "apply", str(SAMPLE))
-    assert code == 2 and "--plan" in err
+    assert code == 2 and "as root" in err and "--plan" in err
     assert not state_dir.exists()
 
 
@@ -67,7 +70,7 @@ def test_file_store_warns(capsys, tmp_path, sample_text):
 def test_without_plan_reads_nothing(capsys, state_dir):
     state_dir.mkdir(mode=0o755)  # a state folder that would be refused if it were read
     code, _, err = run(capsys, "apply", "/nonexistent/fleet.yaml")
-    assert code == 2 and "Run it again with --plan" in err
+    assert code == 2 and "as root" in err
 
 
 def test_store_error_is_one_line(capsys, monkeypatch):
@@ -79,3 +82,9 @@ def test_store_error_is_one_line(capsys, monkeypatch):
     monkeypatch.setattr(store, "open_store", boom)
     code, _, err = run(capsys, "apply", str(SAMPLE), "--plan")
     assert code == 2 and err.strip() == "Refused: The store program /x is not installed on this server."
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="the refusal is for a normal user")
+def test_check_on_the_server_needs_root(capsys, state_dir):
+    code, _, err = run(capsys, "check", str(SAMPLE))
+    assert code == 2 and "as root" in err and "--server" in err

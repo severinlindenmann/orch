@@ -40,11 +40,11 @@ def fake_store(tmp_path):
         "cmd, name = sys.argv[1], sys.argv[2].replace('/', '__')\n"
         "if cmd == 'get':\n"
         "    p = db / name\n"
-        "    if not p.exists(): sys.exit(1)\n"
+        "    if not p.exists(): sys.exit(3)\n"
         "    print(p.read_text())\n"
         "elif cmd == 'put':\n"
         "    v = sys.stdin.read()\n"
-        "    if v == 'fail-me': print('error for value ' + v, file=sys.stderr); sys.exit(3)\n"
+        "    if v == 'fail-me': print('error for value ' + v, file=sys.stderr); sys.exit(4)\n"
         "    (db / name).write_text(v)\n"
         "    (db / (name + '.argv')).write_text(' '.join(sys.argv))\n"
     )
@@ -69,7 +69,7 @@ def test_command_store_errors_never_show_output(tmp_path):
     s = store.CommandStore([str(prog), "get", "{name}"], [str(prog), "put", "{name}"])
     with pytest.raises(store.StoreError) as e:
         s.put("item", "fail-me")
-    assert "fail-me" not in str(e.value) and "exit 3" in str(e.value)
+    assert "fail-me" not in str(e.value) and "exit 4" in str(e.value)
 
 
 def test_command_store_missing_program():
@@ -98,5 +98,5 @@ def test_plan_never_calls_the_store_program(capsys, tmp_path, sample_text):
     from orch_fleet.cli import main
 
     f = tmp_path / "fleet.yaml"
-    f.write_text(sample_text.replace("/usr/bin/pass-cli", "/nonexistent/pass-cli"))
+    f.write_text(sample_text.replace("/usr/local/bin/orch-store-proton-pass", "/nonexistent/orch-store"))
     assert main(["apply", str(f), "--plan"]) == 0  # the plan never calls the store program

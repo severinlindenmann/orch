@@ -15,12 +15,15 @@ from typing import Any
 import yaml
 
 FORMAT = 1
-# Ports relay and publish use on their own server (relay 8103/8412, publish 8102/8410/8411).
-RESERVED_PORTS = {8102, 8103, 8410, 8411, 8412}
+# Ports relay and publish use on their own server (relay 8103/8412, publish 8102/8410/8411), and Kiri's own web
+# routers (8490/8491, moved there by server setup so Caddy keeps 80 and 443), Caddy's admin address (2019) and publish's
+# apps (9100-9199).
+RESERVED_PORTS = {2019, 8102, 8103, 8410, 8411, 8412, 8490, 8491, *range(9100, 9200)}
 ROLES = ("relay", "publish", "workspaces")
 ARCHES = ("x86_64", "aarch64")
 
 NAME_RE = re.compile(r"[a-z][a-z0-9-]{0,39}")
+INSTALL_RE = re.compile(r"[a-z][a-z0-9-]{0,17}")  # relay/publish tags: fleet-<install>, 24 at most
 USER_RE = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
 CODE_RE = re.compile(r"[A-Z0-9]{2,4}")
 HOST_RE = re.compile(r"(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
@@ -192,7 +195,8 @@ def _check(data: Any, lines: dict) -> dict:
     c.mapping(data, (), top, ("version", "install", "servers", "releases"))
     if data["version"] != FORMAT:
         c.fail(("version",), f"version must be {FORMAT}.")
-    c.text(data["install"], ("install",), NAME_RE, "small letters, digits and -, starting with a letter")
+    c.text(data["install"], ("install",), INSTALL_RE,
+           "at most 18 small letters, digits and -, starting with a letter")  # fmt: skip
 
     servers = c.listof(data["servers"], ("servers",), 1)
     if len(servers) > 1:
@@ -238,9 +242,17 @@ def _check(data: Any, lines: dict) -> dict:
             c.integer(fw["private_udp_port"], (*sp, "firewall", "private_udp_port"), 1, 65535)
         if "rollback_after" in fw:
             c.integer(fw["rollback_after"], (*sp, "firewall", "rollback_after"), 60, 3600)
+        if s.get("apps") == "kiri" and fw.get("enabled") is False:
+            # the firewall's rules are what keep apps from SSH, the admin ports and the private network: setup's
+            # isolation check fails at the very end without them (seen on a harness VM)
+            c.fail((*sp, "firewall", "enabled"), "apps: kiri needs the firewall on (it keeps apps away from the "
+                   "admin ports and the private network): turn it on or set apps: none.")  # fmt: skip
 
     rel = c.mapping(
-        data["releases"], ("releases",), {"orch": 1, "relay": 1, "publish": 1, "kiri": 1}, ("orch",)
+        data["releases"],
+        ("releases",),
+        {"orch": 1, "relay": 1, "publish": 1, "kiri": 1, "helper_tool": 1},
+        ("orch",),
     )
     o = c.mapping(rel["orch"], ("releases", "orch"), {"commit": 1}, ("commit",))
     c.text(o["commit"], ("releases", "orch", "commit"), COMMIT_RE, "the full 40-character commit id")
@@ -252,12 +264,23 @@ def _check(data: Any, lines: dict) -> dict:
             )
     if s.get("apps") == "kiri" and "kiri" not in rel:
         c.fail(("releases",), "apps: kiri needs releases.kiri with version and sha256.")
-    for k in ("relay", "publish", "kiri"):
+    elif "publish" in roles and "kiri" not in rel:  # setup installs Kiri for every publish server
+        c.fail(("releases",), "the server has the role publish, which runs on Kiri, so releases needs "
+                              "releases.kiri with version and sha256.")  # fmt: skip
+    for k in ("relay", "publish", "kiri", "helper_tool"):
         if k in rel:
             _release(c, rel[k], ("releases", k))
+    keyed = [w for w in data.get("workspaces") or [] if isinstance(w, dict)
+             and isinstance(w.get("model"), dict) and w["model"].get("source") == "api"]  # fmt: skip
+    if keyed and "helper_tool" not in rel:
+        # without a helper tool no workspace can take its key (ORCH-4567): fleet installs the pinned one
+        c.fail(("releases",), "a workspace has a model key, so releases needs 'helper_tool' with version and "
+                              "sha256 (the helper tool fleet installs for all users).")  # fmt: skip
 
     if "store" in data:
-        st = c.mapping(data["store"], ("store",), {"kind": 1, "folder": 1, "get": 1, "put": 1}, ("kind",))
+        st = c.mapping(
+            data["store"], ("store",), {"kind": 1, "folder": 1, "get": 1, "put": 1, "bootstrap": 1}, ("kind",)
+        )
         if st["kind"] == "file":
             for k in ("get", "put"):
                 if k in st:
@@ -269,6 +292,14 @@ def _check(data: Any, lines: dict) -> dict:
         elif st["kind"] == "command":
             if "folder" in st:
                 c.fail(("store", "folder"), "folder belongs to kind file.")
+            if "bootstrap" in st and not str(c.text(st["bootstrap"], ("store", "bootstrap"))).startswith("/"):
+                c.fail(("store", "bootstrap"), "bootstrap must be a full path starting with /.")
+            fws = [s.get("firewall") for s in data["servers"] if isinstance(s, dict)]
+            if "bootstrap" in st and any(isinstance(f, dict) and f.get("enabled") is False for f in fws):
+                # the sign-in came in the user-data, which the metadata address serves to anyone the firewall
+                # does not keep out: without the firewall every workspace user could read it
+                c.fail(("store", "bootstrap"), "a first sign-in needs the firewall on (it keeps workspace users "
+                       "away from the metadata address that serves it).")  # fmt: skip
             for k in ("get", "put"):
                 if k not in st:
                     c.fail(("store",), f"kind command needs '{k}': the program and its words, as a list.")
@@ -306,7 +337,12 @@ def _check(data: Any, lines: dict) -> dict:
         if w["user"] in ("root", "orch-relay", "orch-publish", "kiri"):
             c.fail((*p, "user"), f"'{w['user']}' is a system user. Give the workspace its own user.")
         folder = c.text(w["folder"], (*p, "folder"))
-        if not folder.startswith("/") or posixpath.normpath(folder) != folder or folder.count("/") < 2:
+        if (
+            not folder.startswith("/")
+            or "//" in folder
+            or posixpath.normpath(folder) != folder
+            or folder.count("/") < 2
+        ):
             c.fail((*p, "folder"), "folder must be a full path such as /home/kunde-a/workspace, without .., "
                    "// or a / at the end.")  # fmt: skip
         c.text(w["code"], (*p, "code"), CODE_RE, "2 to 4 capital letters or digits, such as KA")
@@ -410,6 +446,16 @@ def parse(text: str, path: Path | str = "fleet.yaml", secret_check=None) -> Flee
         raise Refused("The fleet file is empty. Start with 'version: 1' and 'install: <name>'.")
     lines = _line_map(node)
     return FleetFile(Path(path), _check(data, lines), lines)
+
+
+def workspace_addons(w: dict) -> list[str]:
+    """The add-ons a workspace needs: its own list, and relay and publish when it is connected to them
+    (relay: true, a publish block); without them it cannot connect (harness VM, ORCH-4483)."""
+    out = list(w.get("addons", []))
+    for name, on in (("relay", w.get("relay")), ("publish", w.get("publish"))):
+        if on and name not in out:
+            out.append(name)
+    return out
 
 
 def load(path: Path | str, secret_check=None) -> FleetFile:

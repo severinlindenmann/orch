@@ -14,8 +14,8 @@
   },
   "install": {
    "type": "string",
-   "pattern": "^[a-z][a-z0-9-]{0,39}$",
-   "description": "Name of the installation; fixed once a server is set up with it."
+   "pattern": "^[a-z][a-z0-9-]{0,17}$",
+   "description": "Name of the installation (at most 18 characters: relay and publish tag their workspaces with fleet-<install>); fixed once a server is set up with it."
   },
   "servers": {
    "type": "array",
@@ -258,6 +258,42 @@
       "sha256"
      ],
      "description": "A pinned release: its version and the SHA-256 of the file per processor type."
+    },
+    "helper_tool": {
+     "type": "object",
+     "additionalProperties": false,
+     "patternProperties": {
+      "^x-": {}
+     },
+     "properties": {
+      "version": {
+       "type": "string",
+       "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+      },
+      "sha256": {
+       "type": "object",
+       "additionalProperties": false,
+       "patternProperties": {
+        "^x-": {}
+       },
+       "properties": {
+        "x86_64": {
+         "type": "string",
+         "pattern": "^[0-9a-f]{64}$"
+        },
+        "aarch64": {
+         "type": "string",
+         "pattern": "^[0-9a-f]{64}$"
+        }
+       },
+       "minProperties": 1
+      }
+     },
+     "required": [
+      "version",
+      "sha256"
+     ],
+     "description": "The helper tool (the agent program helpers run) fleet installs once for all users: its version and the SHA-256 of its build per processor type. Needed when a workspace has a model key."
     }
    },
    "required": [
@@ -330,6 +366,11 @@
         "type": "string",
         "pattern": "\\{name\\}"
        }
+      },
+      "bootstrap": {
+       "type": "string",
+       "pattern": "^/",
+       "description": "Root-only KEY=VALUE file with the store program's sign-in for the first run; deleted after a run that finished."
       }
      },
      "required": [
@@ -339,7 +380,7 @@
      ]
     }
    ],
-   "description": "Where secrets are kept. file: a root-only folder on the server. command: the operator's own store program; the value goes on stdin, {name} is the item name."
+   "description": "Where secrets are kept. file: a root-only folder on the server. command: the operator's own store program; the value goes on stdin, {name} is the item name, exit 3 means the item is missing and any other failure stops the run."
   },
   "groups": {
    "type": "array",
