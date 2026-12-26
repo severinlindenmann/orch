@@ -12,6 +12,7 @@ protocol RelayAPI: Sendable {
     func questions() async throws -> [Question]
     /// Newest first. `after` = the id of the last item of the previous page; `next` is the cursor for the page after this one.
     func messages(after: String?, limit: Int?) async throws -> ListResponse<PhoneMessage>
+    func ticketMessages(workspace: String, ticket: String, after: String?, limit: Int) async throws -> TicketMessagesPage
     func updates() async throws -> [TicketUpdate]
     func answer(_ request: AnswerRequest) async throws -> SendReceipt
     func send(_ request: SendRequest) async throws -> SendReceipt
@@ -201,6 +202,12 @@ struct URLSessionRelayClient: RelayAPI {
         if let limit { q.append("limit=\(limit)") }
         let path = "/v1/phone/messages" + (q.isEmpty ? "" : "?" + q.joined(separator: "&"))
         return try JSONCoding.decoder.decode(ListResponse<PhoneMessage>.self, from: try await request("GET", path))
+    }
+    func ticketMessages(workspace: String, ticket: String, after: String?, limit: Int) async throws -> TicketMessagesPage {
+        func escaped(_ v: String) -> String { v.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "-._~"))) ?? v }
+        var path = "/v1/phone/messages?workspace=\(escaped(workspace))&ticket=\(escaped(ticket))&limit=\(limit)"
+        if let after { path += "&after=\(escaped(after))" }
+        return try JSONCoding.decoder.decode(TicketMessagesPage.self, from: try await request("GET", path))
     }
     func updates() async throws -> [TicketUpdate] {
         let data = try await request("GET", "/v1/phone/updates")

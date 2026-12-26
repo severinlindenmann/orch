@@ -683,6 +683,111 @@ async fn phone_broadcast_history_starts_at_pairing_and_filters_in_sql() {
     assert!(m["next"].is_string());
 }
 
+async fn ticket_text(t: &T, ws: &Ws, mid: &str, extra: serde_json::Value) {
+    let mut m = json!({"schema": "orch.msg/1", "id": mid, "from": ws.id, "to": "phones", "type": "text",
+        "created_at": "2026-11-06T20:14:00Z", "body": {"text": mid}});
+    for (k, v) in extra.as_object().unwrap() {
+        m[k] = v.clone();
+    }
+    let (s, v) = t.call(ws, "POST", "/v1/messages", Some(m)).await;
+    assert_eq!(s, 201, "{v}");
+}
+
+#[tokio::test]
+async fn phone_messages_of_one_ticket() {
+    let t = start().await;
+    let (a, b) = (t.add_ws("A").await, t.add_ws("B").await);
+    let p = t.pair_phone(&[&a]).await;
+    let phone_text = |text: &str, extra: serde_json::Value| {
+        let cid = format!("{:0>8}-7437-445a-9d9b-d89cfa9280b1", text.len()); // one per text
+        let mut body = json!({"to": a.id, "text": text, "client_id": cid});
+        for (k, v) in extra.as_object().unwrap() {
+            body[k] = v.clone();
+        }
+        let (t, p) = (&t, &p);
+        async move {
+            let (s, v) = t.phone(p, "POST", "/v1/phone/send", Some(body)).await;
+            assert!(s == 200 || s == 201, "{s} {v}");
+            v["id"].as_str().unwrap().to_string()
+        }
+    };
+    // the phone's text that began this ticket (no ticket on it), and a General text the ticket later answers
+    let first = phone_text("began the ticket", json!({})).await;
+    let general = phone_text("general", json!({"general": true})).await;
+    let _other = phone_text("another text", json!({})).await;
+    ticket_text(
+        &t,
+        &a,
+        "m_old0000000000001",
+        json!({"ticket": "t_old001", "reply_to": first}),
+    )
+    .await;
+    ticket_text(
+        &t,
+        &a,
+        "m_old0000000000002",
+        json!({"ticket": "t_old001", "reply_to": general}),
+    )
+    .await;
+    phone_text("mine", json!({"ticket": "t_old001"})).await;
+    for i in 0..3 {
+        ticket_text(
+            &t,
+            &a,
+            &format!("m_new000000000000{i}"),
+            json!({"ticket": "t_new001"}),
+        )
+        .await;
+    }
+    ticket_text(&t, &b, "m_bbb0000000000001", json!({"ticket": "t_old001"})).await;
+
+    let texts = |v: &serde_json::Value| -> Vec<String> {
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x["message"]["body"]["text"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let path = format!("/v1/phone/messages?workspace={}&ticket=t_old001", a.id);
+    let (s, v) = t.phone(&p, "GET", &path, None).await;
+    assert_eq!((s, v["ticket"].as_str()), (200, Some("t_old001")));
+    assert_eq!(
+        texts(&v),
+        [
+            "mine",
+            "m_old0000000000002",
+            "m_old0000000000001",
+            "began the ticket"
+        ]
+    );
+    assert!(v["next"].is_null());
+    // paged by its own cursor
+    let (_, one) = t.phone(&p, "GET", &format!("{path}&limit=3"), None).await;
+    let next = one["next"].as_str().unwrap();
+    let (_, two) = t
+        .phone(&p, "GET", &format!("{path}&limit=3&after={next}"), None)
+        .await;
+    assert_eq!(texts(&two), ["began the ticket"]);
+    // a workspace that is not on the list, a ticket without its workspace, and the list without the filter
+    let (s, v) = t
+        .phone(
+            &p,
+            "GET",
+            &format!("/v1/phone/messages?workspace={}&ticket=t_old001", b.id),
+            None,
+        )
+        .await;
+    assert_eq!((s, texts(&v).len()), (200, 0));
+    let (s, _) = t
+        .phone(&p, "GET", "/v1/phone/messages?ticket=t_old001", None)
+        .await;
+    assert_eq!(s, 422);
+    let (_, all) = t.phone(&p, "GET", "/v1/phone/messages", None).await;
+    assert_eq!(texts(&all).len(), 9);
+    assert!(all.get("ticket").is_none());
+}
+
 #[tokio::test]
 async fn phone_message_queries_use_the_indexes() {
     let t = start().await;
@@ -732,6 +837,27 @@ async fn phone_message_queries_use_the_indexes() {
         }
         // any sort is of the (small) matched rows, never of the main table
     }
+    // one ticket's page reads by ticket, id and reply, never the whole table
+    let mut st = c
+        .prepare(&format!(
+            "EXPLAIN QUERY PLAN {}",
+            orch_relay::phone::TICKET_MESSAGES_SQL
+        ))
+        .unwrap();
+    let plan = st
+        .query_map(
+            rusqlite::params!["[]", i64::MAX, "ws_x", 0i64, 50i64, "t_x"],
+            |r| r.get::<_, String>(3),
+        )
+        .unwrap()
+        .map(|r| r.unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(plan.contains("INDEX msg_ticket"), "{plan}");
+    assert!(
+        !plan.contains("SCAN m") && !plan.contains("SCAN messages"),
+        "{plan}"
+    );
 }
 
 #[tokio::test]

@@ -835,6 +835,19 @@ actor MockRelay: RelayAPI {
     func messages(after: String?, limit: Int?) async throws -> ListResponse<PhoneMessage> {
         try await check()
         if empty { return ListResponse(items: [], next: nil) }
+        let all = listed()
+        var start = 0
+        if let after {
+            guard let i = all.firstIndex(where: { $0.id == after }) else { throw Self.invalid("after is not in this view") }
+            start = i + 1
+        }
+        let n = min(max(limit ?? 50, 1), 100)
+        let page = Array(all.dropFirst(start).prefix(n))
+        return ListResponse(items: page, next: start + n < all.count ? page.last?.id : nil)
+    }
+    /// Everything `/messages` lists, newest first.
+    private func listed() -> [PhoneMessage] {
+        if empty { return [] }
         inboxNoteIfOn()
         // The real relay lists work updates (texts with `update`) in /messages too.
         let updateTexts = updateLog.map { u in
@@ -845,14 +858,14 @@ actor MockRelay: RelayAPI {
         }
         let all = (received + sentMessages + updateTexts + generalReceipts + inboxNotes + Self.relayChanged.messages).filter { !removed.contains($0.workspaceId) }
             .sorted { ($0.message.createdAt, $0.id) > ($1.message.createdAt, $1.id) }
-        var start = 0
-        if let after {
-            guard let i = all.firstIndex(where: { $0.id == after }) else { throw Self.invalid("after is not in this view") }
-            start = i + 1
-        }
-        let n = min(max(limit ?? 50, 1), 100)
-        let page = Array(all.dropFirst(start).prefix(n))
-        return ListResponse(items: page, next: start + n < all.count ? page.last?.id : nil)
+        return all
+    }
+    func ticketMessages(workspace: String, ticket: String, after: String?, limit: Int) async throws -> TicketMessagesPage {
+        try await check()
+        let all = listed().filter { $0.workspaceId == workspace && $0.message.ticket == ticket }
+        let start = after.flatMap { a in all.firstIndex { $0.id == a } }.map { $0 + 1 } ?? 0
+        let page = Array(all.dropFirst(start).prefix(limit))
+        return TicketMessagesPage(items: page, next: start + limit < all.count ? page.last?.id : nil, ticket: ticket)
     }
     func updates() async throws -> [TicketUpdate] {
         try await check()
