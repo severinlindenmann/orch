@@ -142,7 +142,11 @@
     },
     "messages_response": {
       "type": "object", "required": ["items", "next"],
-      "properties": { "items": { "type": "array", "items": { "$ref": "#/$defs/message_item" } }, "next": { "type": ["string", "null"] } }
+      "properties": {
+        "items": { "type": "array", "items": { "$ref": "#/$defs/message_item" } },
+        "next": { "type": ["string", "null"] },
+        "ticket": { "type": "string", "description": "Only when the request asked for one ticket: that ticket. A relay that does not know the filter leaves it out and answers with all messages." }
+      }
     },
 
     "muted_until": { "oneOf": [{ "$ref": "#/$defs/time" }, { "const": "forever" }, { "type": "null" }] },

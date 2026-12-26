@@ -27,6 +27,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
             digest TEXT NOT NULL, payload BLOB NOT NULL, stored_at INTEGER NOT NULL, acked_at INTEGER);
         CREATE INDEX IF NOT EXISTS msg_to ON messages(to_addr, acked_at);
         CREATE INDEX IF NOT EXISTS msg_reply ON messages(reply_to);
+        CREATE INDEX IF NOT EXISTS msg_ticket ON messages(ticket, seq) WHERE ticket IS NOT NULL;
         CREATE INDEX IF NOT EXISTS msg_blob ON messages(blob_id);
         CREATE INDEX IF NOT EXISTS msg_stored ON messages(stored_at);
         DROP INDEX IF EXISTS msg_text_to;

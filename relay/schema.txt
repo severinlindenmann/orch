@@ -157,6 +157,7 @@ index msg_chat
 index msg_from
 index msg_reply
 index msg_stored
+index msg_ticket
 index msg_to
 index msg_type_from_to
 index msg_type_to_from
