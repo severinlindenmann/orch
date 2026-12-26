@@ -623,11 +623,11 @@ const reviewListOpen = new Set();    // the causes whose cards are listed
 let reviewDeck = null;               // the deck on screen (the list is drawn from it)
 const STUCK_CAUSE = {'helper:unmerged':'Pull request not merged', 'helper:idle':'Helper stopped working', 'helper:failing':'Checks keep failing',
   'helper:permission':'Helper waits for your OK', 'reviewer:unsure':'Waits for your check'};
-// A result's card leads with what changed (R6 A) or the Reviewer's words (ORCH-3597); its row names the ticket (the
-// key stays beside it), so the list reads as tickets (ORCH-4802) and two ready tickets are never one folded group.
+// ORCH-3597: a result card the Reviewer left or marked ready leads with its words, the same on every such card; its
+// row names the ticket instead (the key stays beside it), so two ready tickets are two rows, never one folded group
 function reviewRowTitle(it) {
   const t = clean(it?.ticketTitle || '');
-  return (it?.kind === 'check' || it?.reviewerAsk) && t ? t : clean(it?.title || '');
+  return it?.reviewerAsk && t && t !== it.title ? t : clean(it?.title || '');
 }
 // what a card waits for, when other cards can wait for the same: a kind of stopped work, else the card's own words
 function reviewCauseOf(it) {

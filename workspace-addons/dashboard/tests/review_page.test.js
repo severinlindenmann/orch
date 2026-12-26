@@ -152,11 +152,6 @@ test('ORCH-3597: two result cards the Reviewer marked ready are two rows named b
   assert.equal(rows[0].attrs.title, 'Plakat Herbstkampagne gestalten: ' + ready, "the Reviewer's words in the row's tip");
   assert.equal(buttons(queue).filter(b => b.attrs['data-review-group']).length, 0);
 });
-test('ORCH-4802: a result is listed by its ticket\'s name, not by the sentence its card leads with', () => {
-  const c = ctx({}), it = {kind:'check', title:'Most customers like our staff.', ticketTitle:'Summarise the customer survey', raw:{}};
-  assert.equal(c.reviewRowTitle(it), 'Summarise the customer survey');
-  assert.equal(c.reviewRowTitle({kind:'choice', title:'Which colour?', ticketTitle:'Poster'}), 'Which colour?');
-});
 test('O-06: no Compare button and no ticks in the list, and the kit is told to leave them out of its own lists', () => {
   const calls = [];
   const c = ctx({}, {window:{DashHelpers:helpers, UI:{reviewPage:(host, api, o) => { calls.push(o); return {destroy() {}, tick() {}}; }}}});

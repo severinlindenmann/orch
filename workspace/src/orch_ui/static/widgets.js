@@ -991,7 +991,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   return [why,it.ticket].filter(Boolean).join(' · ')};
  /* ORCH-3597: a card the Reviewer left or marked ready leads with its words ("Ready for you to accept: …"), the same on
     every such card: its row names the ticket and says the Reviewer's words in short underneath */
- const askRow=it=>!!((it.reviewerAsk||it.kind==='check')&&it.ticketTitle&&it.ticketTitle!==it.title);
+ const askRow=it=>!!(it.reviewerAsk&&it.ticketTitle&&it.ticketTitle!==it.title);
  const rowTitle=it=>askRow(it)?it.ticketTitle:it.title;
  const askSub=it=>[it.need||String(it.title||'').split(':')[0].trim(),it.ticket].filter(Boolean).join(' · ');
  const listRow=i=>{const it=items[i],a=ans[it.id],now=i===idx&&!pairNow()&&idx<items.length,r=btn('review-row'+(now?' is-current':'')+(a?' is-done':''),[]);

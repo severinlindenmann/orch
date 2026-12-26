@@ -54,7 +54,7 @@ const items=new URLSearchParams(location.search).has('one')?[window.SWIPE_ONE]:w
 let listFrom=0,listAll=false,listCur='';const listOpen=new Set(),CAUSE={'helper:unmerged':'Pull request not merged'};
 const mk=(tag,cls,txt)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(txt!=null)n.textContent=txt;return n};
 /* ORCH-3597: a card that leads with the Reviewer's words is named by its ticket in the list */
-const rowName=it=>(it.reviewerAsk||it.kind==='check')&&it.ticketTitle&&it.ticketTitle!==it.title?it.ticketTitle:it.title;
+const rowName=it=>it.reviewerAsk&&it.ticketTitle&&it.ticketTitle!==it.title?it.ticketTitle:it.title;
 const causeOf=it=>it.cause&&CAUSE[it.cause]?{key:'cause:'+it.cause,label:CAUSE[it.cause]}:{key:'title:'+it.kind+':'+String(rowName(it)).toLowerCase(),label:rowName(it)};
 function drawSide(follow){if(!deck)return;setTimeout(()=>bar.sync());const wait=deck.items.map((it,i)=>({it,i,now:i===deck.index,c:causeOf(it)})).filter(x=>!deck.answers[x.it.id]),n=new Map(),rows=[],gs=new Map();
  wait.forEach(x=>n.set(x.c.key,(n.get(x.c.key)||0)+1));
