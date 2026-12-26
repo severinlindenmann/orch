@@ -1754,6 +1754,7 @@ main.addEventListener('click', async event => {
     render();
   }
   if (action === 'addon-more') { const n = control.dataset.name; if (addonOpen.has(n)) addonOpen.delete(n); else addonOpen.add(n); render(); }
+  if (action === 'switch-here') turnOnHere(String(control.dataset.keys || '').split(' ').filter(Boolean), control);
   if (action === 'need') openNeed(array(state.needs).find(n => n.id === control.dataset.need), control);
   if (action === 'retry-addon') loadAddon(shownAddon(), true);
   if (action === 'start') {

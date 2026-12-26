@@ -47,7 +47,7 @@ refused.
     orch mcp import                            # the servers set up inside a helper tool (names only, no keys)
     orch mcp import <name>                     # move one in: its key goes to orch's key store (a person only)
     orch mcp remove <name>
-    orch mcp ok <name> --seen <version>        # a person's OK for a new or changed server (a person only)
+    orch mcp ok <name> --seen <version>        # a person's OK for a new or changed server, or a program the relay admin shared (a person only)
     orch mcp signin <name>                     # sign in once for every tool; or Sign in on the Skills page (a person only)
     orch mcp signout <name>
     orch mcp log --server <name>               # which helper used which tool, when, ok or refused; never the contents
