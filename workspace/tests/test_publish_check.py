@@ -222,3 +222,57 @@ def test_a_folder_leaves_out_a_secrets_folder(proj):
     (folder / "index.html").write_text("<p>Hello</p>")
     (folder / "secrets" / "db.txt").write_text("x")
     assert publish.check(proj, folder)["files"] == ["index.html"]
+
+
+# ORCH-6258: a folder follows the single file's rule on where it sits, also when reached through a link.
+@pytest.mark.parametrize(
+    "rel",
+    [
+        ".orch",
+        ".orch/secrets/site",
+        ".orch/tickets/t_abc123/evidence",
+        ".orch/tickets/t_abc123/files/.hidden",
+        "secrets/site",
+        ".drafts/site",
+        ".drafts",
+    ],
+)
+def test_a_folder_in_a_left_out_place_is_refused_like_its_files(proj, rel):
+    folder = proj / rel
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "index.html").write_text("<p>Hello</p>")
+    (proj / "plain").symlink_to(folder, target_is_directory=True)
+    for path in (folder, proj / "plain"):
+        with pytest.raises(Refused, match="Nothing was shared|workspace root"):
+            publish.check(proj, path)
+        with pytest.raises(Refused, match="Nothing was shared|workspace root"):
+            publish.share_file(proj, path, None, False)
+
+
+def test_ticket_files_and_dashboard_upload_folders_under_orch_still_share(proj):
+    for rel in (".orch/tickets/t_abc123/files", ".orch/tickets/t_abc123/files/site", ".orch/run/share/s-x1"):
+        folder = proj / rel
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "index.html").write_text("<p>Hello</p>")
+        assert publish.check(proj, folder)["files"], rel
+
+
+def test_a_folder_named_over_a_parent_step_still_shares(proj):
+    (proj / "work").mkdir()
+    (proj / "site").mkdir()
+    (proj / "site" / "index.html").write_text("<p>Hello</p>")
+    assert publish.check(proj, proj / "work" / ".." / "site")["files"] == ["index.html"]
+
+
+@pytest.mark.parametrize("rel", [".orch/secrets/app", ".orch/tickets/t_abc123/evidence", "secrets/app"])
+def test_an_app_folder_in_a_left_out_place_is_refused_too(proj, rel):
+    folder = proj / rel
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "app.toml").write_text('name = "demo"\nstack = "static"\n')
+    (folder / "index.html").write_text("<p>Hello</p>")
+    (proj / "plain").symlink_to(folder, target_is_directory=True)
+    for path in (folder, proj / "plain"):
+        with pytest.raises(Refused, match="Nothing was shared"):
+            publish.check(proj, path)
+        with pytest.raises(Refused, match="Nothing was shared"):
+            publish.pack(path, root=proj, name="demo")
