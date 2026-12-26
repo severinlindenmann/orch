@@ -994,3 +994,9 @@ def test_a_start_switch_during_a_look_is_kept_and_never_read_as_another_program(
     whats = [h["what"] for h in store.history(ws)]
     assert not [w for w in whats if w.startswith(("another program", "stopped switching"))]
     assert switching.held(ws) is None
+
+
+def test_a_damaged_add_on_list_is_not_read_as_turned_off(tmp_path):
+    (tmp_path / ".orch").mkdir()
+    (tmp_path / ".orch" / "addons.json").write_text('{"active": {"usa')
+    assert switching.addon_on(tmp_path) is None

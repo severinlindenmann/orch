@@ -172,8 +172,8 @@ test('ORCH-62: every ticket sits in its own status group, so group counts match 
   assert.deepEqual(groups.review, ['c3']);
   assert.deepEqual(groups.waiting, ['q'], 'only a ticket with an open question needs you');
   assert.deepEqual(groups.blocked, ['b']);
-  assert.equal(c.ticketGroups(items).find(g => g.status === 'blocked').title, 'Waiting for another ticket');
-  assert.equal(items.filter(t => c.inView(t, 'working')).length, groups.active.length, 'Working filter = Working group');
+  assert.equal(c.ticketGroups(items).find(g => g.status === 'blocked').title, 'Waiting');
+  assert.equal(items.filter(t => c.inView(t, 'working')).length, groups.active.length, 'Being built filter = Being built group');
   assert.ok(!c.inView(items[6], 'needs-you'), 'waiting for another ticket is not Needs you');
   assert.ok(c.inView(items[5], 'needs-you'));
 });
@@ -344,7 +344,7 @@ test('ORCH-236: a key typed without its dash finds the ticket ("dem36", "dem 36"
 test('ORCH-236 (owner, 17 Nov): no saved views: only the built-in chips, no + Save view', () => {
   const c = listCtx({URLSearchParams});
   const keys = nodes(c.viewChips()).map(n => n.attrs?.['data-key']).filter(Boolean);
-  assert.deepEqual(keys, ['view-chips', 'view-chip-all', 'view-chip-needs-you', 'view-chip-this-week', 'view-chip-stuck', 'view-chip-working', 'view-chip-waiting', 'view-chip-backlog', 'view-chip-done-week']);
+  assert.deepEqual(keys, ['view-chips', 'view-chip-all', 'view-chip-needs-you', 'view-chip-working', 'view-chip-built', 'view-chip-todo', 'view-chip-waiting', 'view-chip-quiet', 'view-chip-backlog', 'view-chip-done-week']);
   assert.doesNotMatch(listSrc, /Save view|orch\.tickets\.saved/);
 });
 test('ORCH-236 / O-12 improved: a task is edited in place, moved up and down (menu, Alt+arrows, drag) and removed; an empty Add says so', () => {

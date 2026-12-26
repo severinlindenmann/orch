@@ -114,3 +114,60 @@ test('a failed read keeps the last answer and says it is old', async () => {
   assert.equal(text(find(out, n => n.props['data-key'] === 'home-addon-printer-0-stale')[0]), 'It did not answer.');
   assert.equal(find(out, n => n.tag === 'blocks').length, 3, 'the old numbers stay');
 });
+
+// ORCH-4922: cards of several add-ons with the same title are one card; an optional card shows only with something to say
+const chips = (...labels) => ({state: 'ok', view: {blocks: labels.length ? [{type: 'chips', items: labels.map(label => ({label}))}] : []}});
+const HEALTH = [{name: 'pulls', dashboard: {label: 'Pull requests'}, home_card: [{title: 'Health', args: ['health'], size: 'wide', refresh: 60}]},
+  {name: 'watch', dashboard: {label: 'Monitor'}, home_card: [{title: 'Health', args: ['health'], size: 'wide', refresh: 60, optional: true}]}];
+const askUrl = name => '/api/addon-place?addon=' + name + '&place=home&i=0';
+async function healthPage(list, answers, store) {
+  const p = page({list, answers, store});
+  p.c.OrchBlocks.render = blocks => ({tag: 'blocks', props: {}, kids: blocks.flatMap(b => (b.items || []).map(i => i.label + ';'))});
+  const first = all(p.c.cards());
+  await new Promise(r => setTimeout(r, 0));
+  return {p, first, out: all(p.c.cards())};
+}
+test('Home: two add-ons with a Health card share one card, all chips in one row; Hide and Move act on both', async () => {
+  const {p, first, out} = await healthPage([...HEALTH, PRINTER], {[askUrl('pulls')]: chips('Relay: works'), [askUrl('watch')]: chips('Computers: 1 of 2 answers')});
+  assert.match(text(first), /^HealthPull requestsMove down/, 'until Monitor answered the card is as before');
+  const cards = find(out, n => n.props['data-addon-card']);
+  assert.equal(cards.filter(n => /^Health/.test(text(n))).length, 1);
+  assert.match(text(cards[0]), /^HealthPull requests · Monitor/);
+  const rows = find(cards[0], n => n.tag === 'blocks');
+  assert.equal(rows.length, 1);
+  assert.equal(text(rows[0]), 'Relay: works;Computers: 1 of 2 answers;');
+  const b = k => find(all(p.c.cards()), n => n.props['data-key'] === k)[0];
+  b('home-addon-pulls-0-down').onclick({preventDefault() {}});
+  assert.deepEqual(JSON.parse(p.store['orch.home.addonCards']).order, ['printer#0', 'pulls#0', 'watch#0', 'printer#1', 'printer#2']);
+  b('home-addon-pulls-0-hide').onclick({preventDefault() {}});
+  assert.deepEqual(JSON.parse(p.store['orch.home.addonCards']).hidden, ['pulls#0', 'watch#0']);
+  assert.match(text(all(p.c.cards())), /1 add-on card is hidden/);
+});
+test('Home: an optional card with nothing to say is not there, also while it loads', async () => {
+  const none = await healthPage([HEALTH[1]], {[askUrl('watch')]: chips()});
+  assert.equal(text(none.first), ''); assert.equal(text(none.out), '');
+  const alone = await healthPage([HEALTH[1]], {[askUrl('watch')]: chips('Computers: 2 of 2 answer')});
+  assert.match(text(alone.out), /^HealthMonitorHide this cardComputers: 2 of 2 answer;$/);
+  const both = await healthPage(HEALTH, {[askUrl('pulls')]: chips('Relay: works'), [askUrl('watch')]: chips()});
+  assert.match(text(both.out), /^HealthPull requestsHide this cardRelay: works;$/);
+});
+test('Home: one part of a shared card that cannot be read says so by name, the other still shows', async () => {
+  const {out} = await healthPage(HEALTH, {[askUrl('pulls')]: {state: 'error', view: null, message: 'It took too long to answer.'}, [askUrl('watch')]: chips('Computers: 2 of 2 answer')});
+  assert.match(text(out), /Pull requests: It took too long to answer\.Computers: 2 of 2 answer;$/);
+});
+test('Home: a kept answer with a newer one on its way is asked again in 3 seconds until it is there, not after a minute (ORCH-4922)', async () => {
+  const answers = {[askUrl('pulls')]: {...chips('Relay: works'), renewing: true}};
+  const p = page({list: [HEALTH[0]], answers});
+  const waits = [];
+  p.c.setTimeout = (_, ms) => waits.push(ms);
+  const ask = async () => { p.c.cards(); await new Promise(r => setTimeout(r, 0)); };
+  const later = ms => { p.c.placeViews.get('home-addon-pulls-0').at -= ms; };
+  await ask();
+  await ask(); assert.equal(p.asked.length, 1);
+  for (let n = 0; n < 5; n++) { later(3000); await ask(); }  // a read slower than 3 seconds: still the kept answer
+  assert.equal(p.asked.length, 6);
+  assert.deepEqual(waits, [3050, 3050, 3050, 3050, 3050, 60050], 'at most five in a row');
+  answers[askUrl('pulls')] = chips('Relay: works');  // the newer one is there: back to the card's own pace
+  later(60000); await ask();
+  assert.equal(waits.at(-1), 60050);
+});

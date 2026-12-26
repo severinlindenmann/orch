@@ -11,7 +11,19 @@ import shlex
 import sys
 from pathlib import Path
 
-from orch import cardtext, msgsummary, net, publish, relay, templates, term, tickets, webhookcheck, webhooklog
+from orch import (
+    cardtext,
+    msgsummary,
+    net,
+    publish,
+    relay,
+    service_guard,
+    templates,
+    term,
+    tickets,
+    webhookcheck,
+    webhooklog,
+)
 from orch.errors import Refused
 from orch.text import clean_untrusted
 
@@ -586,21 +598,6 @@ def _file_sha(root: Path, path: str) -> str:
     except cg.Unchecked:
         pass  # unreadable content: the person's own confirm comes later inside share_file
     return hashlib.sha256(data).hexdigest()
-
-
-def _group_title(root: Path, group: str, host: str | None = None) -> str:
-    """The group's name for a card (never its raw id); an unknown group is "a group chat". A joined group
-    matches on host AND id (an id is only unique per host)."""
-    from orch import chat_groups as cg
-
-    try:
-        v = cg.view(root)
-        for g in v["joined"] if host else v["hosted"]:
-            if g.get("id") == group and (not host or g.get("host") == host) and g.get("title"):
-                return str(g["title"])
-    except (Refused, OSError, KeyError):
-        pass
-    return "a group chat"
 
 
 def _said_line(r: dict) -> str:
@@ -1279,6 +1276,7 @@ def _run_relay(args, root: Path, out) -> None:
         sub not in ("connect", "invite", "status", "outbox", "view", "needs", "key", "signin", "link", "move")
         and not dry
         and not (sub == "webhook" and getattr(args, "wsub", None) in ("check", "released", "view"))
+        and not service_guard.visiting(root)  # ORCH-5361: a look from elsewhere sends nothing
     ):  # a preview sends nothing, not even the outbox; the webhook check is local only
         _resend_waiting(root)
         _key_once(root)
@@ -1765,7 +1763,17 @@ def _build_send(root: Path, args, sub: str, t: str | None) -> dict:
         {"kind": k, {"ticket": "key", "reference": "url", "proposal": "title"}.get(k, "path"): v}
         for k, _, v in (r.partition(":") for r in args.ref)
     ]
-    m = relay.send_text(root, args.workspace, text, t, args.update, args.reply_to, speak=speak, refs=refs)
+    m = relay.send_text(
+        root,
+        args.workspace,
+        text,
+        t,
+        args.update,
+        args.reply_to,
+        speak=speak,
+        refs=refs,
+        by=getattr(args, "by", None),
+    )
     if summary and m.get("id") and not m.get("dry_run"):
         from orch import chat
 
@@ -2016,8 +2024,18 @@ def _always(args, root, out) -> None:
         out(args, {"items": items}, "\n".join(grants.line(root, g) for g in items) or "No Always given here.")
     elif args.asub == "add":
         if len(args.args) != 2:
-            raise Refused("orch relay always add <sender> <action> [--scope workspace|chat:c_…|ticket:t_…]")
-        g = grants.give(root, args.args[0], args.args[1], args.scope, by)
+            raise Refused(
+                "orch relay always add <workspace name or id> <action> "
+                "[--scope workspace|chat:c_…|ticket:t_…], "
+                'for example: orch relay always add "Finance" make_ticket'
+            )
+        from orch import msgtrust
+
+        # the dashboard's "Always allow" on the Relay page (ORCH-4462): the signed-in page session's one-time
+        # grant is the same proof as a terminal; a helper is refused either way
+        person = msgtrust.require_person_via("giving an Always", root, by)
+        with msgtrust.as_person(True) if person else contextlib.nullcontext():
+            g = grants.give(root, args.args[0], args.args[1], args.scope, by)
         out(args, g, "Always given: " + grants.line(root, g).split("  ", 1)[1])
     else:
         if len(args.args) != 1:

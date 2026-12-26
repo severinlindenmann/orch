@@ -9,7 +9,7 @@ final class ComposerVisibleUITests: XCTestCase {
 
     private func launch(_ extra: [String], size: String?) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-fakePhoto", "YES", "-fakeLocation", "YES"] + extra
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-fakePhoto", "YES", "-fakeLocation", "YES"] + extra
         if let size { app.launchArguments += ["-UIPreferredContentSizeCategoryName", size] }
         app.launch()
         return app

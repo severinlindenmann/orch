@@ -92,7 +92,7 @@ if (typeof module === 'object' && module.exports) {
         h('p', {}, 'From now on a helper runs this here without asking you:'),
         h('pre', {className:'code-block', tabindex:'0', 'aria-label':'The command'}, cmd),
         h('p', {className:'meta'}, LIVE_ALLOW_WORDS),
-        h('p', {className:'meta'}, 'An edited script asks again. You can remove it in Settings, Helper, Allowed without asking.'));
+        h('p', {className:'meta'}, 'An edited script asks again. You can remove it in Settings, What helpers may do, Allowed without asking.'));
       const cancel = h('button', {type:'button', className:'btn outline sm', 'data-key':'live-allow-cancel'}, 'Cancel');
       const ok = h('button', {type:'button', className:'btn primary sm', 'data-key':'live-allow-ok'}, 'Allow without asking');
       body.append(h('div', {className:'row'}, cancel, ok));

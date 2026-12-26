@@ -87,7 +87,8 @@
           "title": {"type": "string", "minLength": 1, "maxLength": 40},
           "args": {"type": "array", "minItems": 1, "maxItems": 6, "items": {"type": "string", "pattern": "^([A-Za-z0-9][A-Za-z0-9_.-]{0,31}|--[a-z][a-z0-9-]{0,30})$"}},
           "size": {"enum": ["small", "wide"], "default": "small"},
-          "refresh": {"type": "integer", "minimum": 30, "maximum": 86400, "default": 300, "description": "Seconds between two reads while Home is open."}
+          "refresh": {"type": "integer", "minimum": 30, "maximum": 86400, "default": 300, "description": "Seconds between two reads while Home is open."},
+          "optional": {"type": "boolean", "default": false, "description": "true: the card shows only while its answer has a block or a notice (ORCH-4922)."}
         }
       }
     },
@@ -120,6 +121,12 @@
           "args": { "type": "array", "minItems": 1, "maxItems": 6, "items": { "type": "string", "pattern": "^([A-Za-z0-9][A-Za-z0-9_.-]{0,31}|--[a-z][a-z0-9-]{0,30})$" } }
         }
       }
+    },
+    "watch": {
+      "type": "array",
+      "maxItems": 3,
+      "description": "What the watchdog (setting workflow.watchdog) runs every few minutes to see a failure: `orch <name> <args>` ends with 0 = fine, 1 and one printed line = the problem, 3 = not known now; anything else is the check itself crashing.",
+      "items": { "$ref": "#/properties/selfcheck/items" }
     },
     "setup_check": {
       "type": "array",
@@ -174,7 +181,7 @@
       "type": "array", "maxItems": 8, "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{1,31}$" },
       "description": "Add-on names that must be active first. `orch addon add` refuses with the missing names; nothing is turned on by itself."
     },
-    "leave": { "type": "boolean", "default": false, "description": "true = the add-on has `orch <name> leave --json`: `orch uninstall` runs it first to stop and remove what the add-on put on the computer outside the workspace folder (exit 2 refuses the uninstall with its error line)." },
+    "leave": { "type": "boolean", "default": false, "description": "true = the add-on has `orch <name> leave --json`: `orch uninstall` runs it first to stop and remove what the add-on put on the computer outside the workspace folder (exit 2 refuses the uninstall with its error line). `leave --look --json` changes nothing and answers {\"left\": [names]}: `orch addon remove` asks it and names what stays on the computer." },
     "needs": { "type": "boolean", "default": false, "description": "true = the add-on has `orch <name> needs --json` (rows of needs.schema.json) for `orch needs`." },
     "merge_queue": {
       "type": "object", "required": ["read", "add"], "additionalProperties": false,

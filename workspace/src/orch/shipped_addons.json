@@ -172,7 +172,8 @@
     "label": "Last run"
    }
   ],
-  "version": "0.2.0"
+  "version": "0.2.0",
+  "watch": []
  },
  "browse": {
   "about": {
@@ -372,7 +373,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "context": {
   "acts": {},
@@ -481,7 +483,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "dashboard": {
   "acts": {},
@@ -586,7 +589,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.2.0"
+  "version": "0.2.0",
+  "watch": []
  },
  "factory": {
   "about": {
@@ -751,7 +755,8 @@
     "label": "Ready around"
    }
   ],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "files": {
   "about": {
@@ -876,7 +881,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "focus": {
   "about": {
@@ -997,7 +1003,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "insights": {
   "about": {
@@ -1114,7 +1121,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "lessons": {
   "about": {
@@ -1256,7 +1264,8 @@
   "ticket_panel": [],
   "ticket_text": true,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "monitor": {
   "about": {
@@ -1310,7 +1319,8 @@
      "A helper's rule for its own run acts at once and is written on its ticket; a wider rule only tries until you turn it on.",
      "Only programs helpers started are ever stopped, unless you allow one rule wider.",
      "orch pause stops every stop and clean.",
-     "Other computers you add (SSH or a Windows VM) are only read; rules there only warn."
+     "Other computers you add (SSH or a Windows VM) are only read; rules there only warn.",
+     "One that gives no answer for 3 minutes has its own line on Home, and Health says how many answer."
     ],
     "icon": "chart",
     "id": "monitor",
@@ -1385,7 +1395,18 @@
   "gitignore": [
    ".orch/addons/monitor/"
   ],
-  "home_card": [],
+  "home_card": [
+   {
+    "args": [
+     "health",
+     "--json"
+    ],
+    "optional": true,
+    "refresh": 60,
+    "size": "wide",
+    "title": "Health"
+   }
+  ],
   "leave": false,
   "name": "monitor",
   "needs": true,
@@ -1436,7 +1457,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "personal": {
   "about": {
@@ -1593,7 +1615,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "pull-requests": {
   "about": {
@@ -1602,6 +1625,16 @@
    "until": "No pull requests on tickets"
   },
   "acts": {
+   "group-check": {
+    "summary": "Set how a merge queue group is checked: on GitHub, on this computer, or both",
+    "who": "people",
+    "writes": []
+   },
+   "group-size": {
+    "summary": "Set how many pull requests go into one merge queue group",
+    "who": "people",
+    "writes": []
+   },
    "refresh": {
     "summary": "Look up the ticket's pull requests and their checks",
     "who": "anyone",
@@ -1646,7 +1679,9 @@
     "good": [
      "Changes to the checks themselves, and merges you press on a card, run alone.",
      "A pull request that fell behind is checked once on top of develop; nobody updates it by hand.",
-     "One built on another that has an open security finding waits until that one is fixed."
+     "One built on another that has an open security finding waits until that one is fixed.",
+     "Home shows a Health card: the checks of the branch and the merge queue, and each connected server that is turned on.",
+     "The daily summary, when you turn it on, puts one card a day on Review after 07:00: merges, open tickets and health."
     ],
     "icon": "merge",
     "id": "pull-requests",
@@ -1724,7 +1759,18 @@
   "gitignore": [
    ".orch/addons/pull-requests/"
   ],
-  "home_card": [],
+  "home_card": [
+   {
+    "args": [
+     "health",
+     "--json"
+    ],
+    "optional": false,
+    "refresh": 60,
+    "size": "wide",
+    "title": "Health"
+   }
+  ],
   "leave": false,
   "merge_queue": {
    "add": [
@@ -1898,7 +1944,25 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.2.0"
+  "version": "0.2.0",
+  "watch": [
+   {
+    "args": [
+     "queue",
+     "check"
+    ],
+    "fails": "nothing works on the pull requests in line",
+    "label": "Merge queue"
+   },
+   {
+    "args": [
+     "queue",
+     "base-check"
+    ],
+    "fails": "the last two finished runs failed",
+    "label": "Checks after merging"
+   }
+  ]
  },
  "services": {
   "about": {
@@ -2012,7 +2076,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "skills": {
   "about": {
@@ -2251,7 +2316,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "sync": {
   "about": {
@@ -2386,7 +2452,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "usage": {
   "about": {
@@ -2453,6 +2520,11 @@
    },
    "restore": {
     "summary": "Bring back an API credit or helper tool that was removed",
+    "who": "people",
+    "writes": []
+   },
+   "route": {
+    "summary": "Choose how helpers get an account: one account each, or the login is switched",
     "who": "people",
     "writes": []
    },
@@ -2622,7 +2694,15 @@
    "who": "Only a person (Usage switches accounts by itself within them)"
   },
   "run": "orch_usage",
-  "run_card": [],
+  "run_card": [
+   {
+    "args": [
+     "route",
+     "{way:start|switch}"
+    ],
+    "changes": "How helpers get an account is set to {way}"
+   }
+  ],
   "runs_agents": false,
   "schema": "orch.addon/1",
   "selfcheck": [],
@@ -2643,6 +2723,7 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  }
 }

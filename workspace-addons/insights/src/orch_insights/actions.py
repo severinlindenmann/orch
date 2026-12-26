@@ -193,6 +193,7 @@ def orch(
     try:
         r = _run(
             [*argv0(orch_bin), *argv], check=False, cwd=root, capture_output=True, text=True,
+            encoding="utf-8", errors="replace",  # the core writes UTF-8; Windows would read it in its code page
             timeout=timeout, stdin=subprocess.DEVNULL, env=env,
         )  # fmt: skip
     except subprocess.TimeoutExpired:

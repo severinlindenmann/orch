@@ -87,6 +87,22 @@ test('Status: every picked ticket moves through moveTicket (quietly), one notice
   assert.ok(undo, 'the notice carries Undo');
 });
 
+test('ORCH-5706: Undo for several hands moveTicket every wait of each ticket, not only the shown one', async () => {
+  const {c, moves} = ctx();
+  const on = {kind:'ticket', ref:'t_aaaaaa', on:'done'}, time = {kind:'time', until:'2030-01-07T08:00:00Z'};
+  c.state.tickets = c.state.tickets.map(t => t.id === 'a' ? {...t, status:'waiting', waiting_on:on} : t.id === 'c' ? {...t, status:'waiting', waiting_on:time, waits:[on, time]} : t);
+  let undo;
+  c.window.orch.toast = () => ({querySelector:() => null, querySelectorAll:() => [{textContent:'Dismiss', getAttribute:() => null, before(n) { undo = n; }}], remove() {}});
+  const real = c.h; c.h = (...a) => { const n = real(...a); n.addEventListener = (t, f) => { n.click = f; }; return n; };
+  c.pickTicket('a', true); c.pickTicket('c', true);
+  await c.bulkAction({dataset:{field:'status', value:'open'}});
+  moves.length = 0; undo.click();
+  await new Promise(r => setTimeout(r, 10));
+  const steps = Object.fromEntries(moves.map(([id, status, undoing, extra]) => [id, JSON.parse(JSON.stringify([status, undoing, extra.quiet, extra.waits]))]));
+  assert.deepEqual(steps.a, ['waiting', true, true, [{wait:{on:'t_aaaaaa', event:'done'}}]]);
+  assert.deepEqual(steps.c, ['waiting', true, true, [{patch:time}, {wait:{on:'t_aaaaaa', event:'done'}}]]);
+});
+
 test('Priority and Epic use ticket.edit with the same arguments as the ticket page; a failed one says so', async () => {
   const {c, toasts, calls} = ctx();
   c.pickTicket('a', true); c.pickTicket('b', true);

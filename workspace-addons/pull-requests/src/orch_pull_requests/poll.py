@@ -46,15 +46,18 @@ CACHED_ENV = (
 ID_RE = re.compile(r"^t_[a-z0-9]{6,16}$")
 REPO_IN_URL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?:/|$)")
 # GitHub's own pages, never an owner: a link to them (account settings, an organization, a user) is no repository
-# (ORCH-3387: github.com/settings/security was read as repository "settings/security")
+# (ORCH-3387: github.com/settings/security was read as repository "settings/security"; ORCH-5527: pasted pictures
+# under user-attachments, advisories and Copilot)
 NOT_OWNERS = frozenset(
     [
         "about",
         "account",
+        "advisories",
         "apps",
         "codespaces",
         "collections",
         "contact",
+        "copilot",
         "customer-stories",
         "dashboard",
         "enterprise",
@@ -62,6 +65,7 @@ NOT_OWNERS = frozenset(
         "explore",
         "features",
         "gist",
+        "github-copilot",
         "issues",
         "join",
         "login",
@@ -84,6 +88,7 @@ NOT_OWNERS = frozenset(
         "team",
         "topics",
         "trending",
+        "user-attachments",
         "users",
     ]
 )
@@ -159,15 +164,22 @@ def save(root: Path, data: dict) -> None:
 SKIPPED = "Could not read the ticket list; kept the last read."
 
 
+def _in_core(root: Path) -> bool:
+    """ORCH_BIN is this very orch, so its core can be asked in this process."""
+    from orch import procs, reads
+
+    cmd = _orch_cmd()
+    name = cmd[0] if os.path.dirname(cmd[0]) else shutil.which(cmd[0])
+    return cmd == procs.orch_python_argv() or reads.same_orch(name)
+
+
 def _here(root: Path, args: tuple):
     """(exit code, JSON) of a read the core answers in this process (orch.reads.call) when ORCH_BIN is this very
     orch, or None to start the command (ORCH-5741: the watcher started an orch every minute to list the tickets)."""
     try:
-        from orch import procs, reads
+        from orch import reads
 
-        cmd = _orch_cmd()
-        name = cmd[0] if os.path.dirname(cmd[0]) else shutil.which(cmd[0])
-        if cmd != procs.orch_python_argv() and not reads.same_orch(name):
+        if not _in_core(root):
             return None
         return reads.call(Path(root), [*args, "--json"], timeout=60.0)
     except Exception:  # noqa: BLE001 - whatever went wrong, the command gets its chance
@@ -222,17 +234,51 @@ def tickets(root: Path) -> list[dict] | None:
     return _listed(root, "--all")
 
 
+def _part(t: dict) -> dict:
+    """What a pass reads of a ticket."""
+    ext = (t.get("ext") or {}).get(EXT)
+    return {
+        **{k: t.get(k) for k in ("id", "key", "title", "status", "refs")},
+        "ext": {} if ext is None else {EXT: ext},
+    }
+
+
+_kept: dict[str, object] = {}  # workspace -> the core's ticketindex.Kept of this process
+
+
+def _changed_only(root: Path, look: set[str] | None) -> dict[str, dict] | None:
+    """{id: _part} of the tickets a pass is about (`look` None: of every ticket), by the core in this process: only
+    files that changed since the last pass are read, one at a time (ORCH-5790: the first pass held all 105 MB at
+    once, and the watcher kept that memory). None: the lists are asked as before (another orch, an older core)."""
+    try:
+        from orch import ticketindex
+
+        if not _in_core(root):
+            return None
+        kept = _kept.setdefault(str(root), ticketindex.Kept(_part))
+        rows = kept.read(
+            root,
+            lambda r: look is None or open_ticket(r) or EXT in (r.get("ext") or ()) or r["id"] in look,
+        )
+    except Exception:  # noqa: BLE001 - whatever went wrong, the lists get their chance
+        return None
+    return {t["id"]: t for t in rows}
+
+
 def watched(root: Path, data: dict) -> list[dict] | None:
     """The tickets a pass is about: those not finished, the finished ones with this add-on's data, and by name
     (data["look"], kept by the last pass) a ticket that was open then and one finished before its pull request
     was ever read. None as `tickets`. The first pass, without that list, reads every ticket once (ORCH-5741)."""
     look = data.get("look")
     if not isinstance(look, list):
-        return tickets(root)
-    rows, own = _listed(root), _listed(root, "--all", "--ext", EXT)
-    if rows is None or own is None:
-        return None
-    out = {t["id"]: t for t in [*own, *rows]}
+        every = _changed_only(root, None)
+        return tickets(root) if every is None else list(every.values())
+    out = _changed_only(root, {x for x in look if isinstance(x, str)})
+    if out is None:
+        rows, own = _listed(root), _listed(root, "--all", "--ext", EXT)
+        if rows is None or own is None:
+            return None
+        out = {t["id"]: t for t in [*own, *rows]}
     for tid in look:
         if not isinstance(tid, str) or not ID_RE.match(tid) or tid in out:
             continue
@@ -314,8 +360,12 @@ def ticket_of(ts: list[dict]) -> dict[str, dict]:
 # ---------------------------------------------------------------- one pass
 
 
-def read(root: Path, want: dict[str, list[int]], data: dict, fetch=gh.fetch) -> dict:
-    """Read each repository once and merge the answer into `data` (in place). Returns data."""
+def read(
+    root: Path, want: dict[str, list[int]], data: dict, fetch=gh.fetch, one_ticket: bool = False
+) -> dict:
+    """Read each repository once and merge the answer into `data` (in place). Returns data.
+    one_ticket: a look for one ticket (refresh_one), which asks only about that ticket's links: what the last
+    pass kept for the other tickets stays, in a repository of this login too (its open list ends at OPEN_MAX)."""
     stamp = now()
     for repo, nums in want.items():
         rec = data["repos"].setdefault(repo, {})
@@ -331,7 +381,7 @@ def read(root: Path, want: dict[str, list[int]], data: dict, fetch=gh.fetch) -> 
         rec["own"] = bool(got.get("own", True))
         shown = got["open"] if rec["own"] else [r for r in got["linked"].values() if r.get("state") == "OPEN"]
         fresh = {r["url"]: r for r in [*shown, *got["linked"].values()]}
-        if not rec["own"]:
+        if not rec["own"] or one_ticket:
             # a look for one ticket asks only about its own links: what the last pass kept for other tickets stays
             was = data.get("linked") or {}
             keep = [
@@ -422,14 +472,19 @@ def end_merged_in_queue(root: Path, data: dict) -> list[str]:
         rows = store.read(root)
     except Exception:  # noqa: BLE001 - a damaged queue file must not stop the refresh
         return []
-    done = []
-    for q in rows:
-        r = data["prs"].get(store.canonical(q.get("url") or "")) if q.get("url") else None
-        if q.get("state") == store.WAITING and r and r.get("state") == "MERGED":
-            from .runner import end_merged
+    waiting = [q for q in rows if q.get("state") == store.WAITING]
+    if not waiting:
+        return []
+    from .runner import end_merged, pr_key
 
-            if end_merged(root, q["url"]):
-                done.append(q["url"])
+    # by the pull request, not by its spelling: a row keeps the capitals of the ticket's link (Acme/App), the
+    # queue one spelling in lower case, so a look-up by address never found such a repository's rows
+    seen = {pr_key(u): r for u, r in data["prs"].items() if isinstance(r, dict)}
+    done = []
+    for q in waiting:
+        k = pr_key(q["url"])
+        if k and (seen.get(k) or {}).get("state") == "MERGED" and end_merged(root, q["url"]):
+            done.append(q["url"])
     return done
 
 
@@ -443,9 +498,7 @@ def keep_queue_verdict(root: Path, data: dict) -> None:
     for url, r in data["prs"].items():
         if r.get("state") != "OPEN" or r.get("status") in ("checks failed", "draft", "closed", "merged"):
             continue
-        mine = store.find(rows, store.canonical(url))
-        sha = r.get("head_sha")
-        if mine and mine.get("state") == store.OUT and sha and mine.get("red_head") == sha:
+        if store.red_for(rows, url, r.get("head_sha") or ""):
             r["status"] = "checks failed"
 
 
@@ -552,7 +605,7 @@ def refresh_one(root: Path, t: dict, cached: bool, fetch=gh.fetch) -> dict:
         want: dict[str, list[int]] = {}
         for ln in links(t):
             want.setdefault(ln["repo"], []).append(ln["number"])
-        read(root, want, data, fetch)
+        read(root, want, data, fetch, one_ticket=True)
         errors = [data["repos"][r].get("error") for r in want if data["repos"][r].get("error")]
         try:
             save(root, data)
