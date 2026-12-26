@@ -18,7 +18,9 @@ module.exports = {
     await dlg.getByRole('button', { name: 'Add 1 add-on' }).click();
     must((await dlg.innerText()).includes('This takes about a minute. orch restarts once at the end.'), 'the confirm step does not say what happens');
     await act('addon.add', () => dlg.getByRole('button', { name: 'Yes, add it' }).click());
-    must(await dlg.locator('.run-steps').count() === 1, 'the dialog shows no steps after Yes, add it');
+    // the page draws the steps a moment after the click's answer (ORCH-6302)
+    await dlg.locator('.run-steps').waitFor({ timeout: 20000 })
+      .catch(() => { throw new Error('the dialog shows no steps after Yes, add it'); });
     await dlg.locator('h2', { hasText: '1 add-on is on' }).waitFor({ timeout: 240000 })
       .catch(async () => { throw new Error('the run did not end with "1 add-on is on":\n' + (await dlg.innerText()).slice(0, 400)); });
     await dlg.getByRole('button', { name: 'Close' }).click();
