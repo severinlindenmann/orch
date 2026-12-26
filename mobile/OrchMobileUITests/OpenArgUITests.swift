@@ -5,7 +5,7 @@ final class OpenArgUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
     private func launch(_ open: String) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-open", open]
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-open", open]
         app.launch()
         return app
     }
@@ -35,7 +35,7 @@ final class OpenArgUITests: XCTestCase {
         XCTAssertTrue(app.buttons["general-ws_pilatus001"].waitForExistence(timeout: 20), "inside the workspace")
         app.terminate()
         app = XCUIApplication()
-        app.launchArguments += ["-relayMode", "mock", "-seedPaired", "YES"]
+        app.launchArguments += ["-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES"]
         app.launch()
         XCTAssertTrue(el(app, "new-chat").waitForExistence(timeout: 20), "Chats list after relaunch")
         XCTAssertFalse(app.buttons["general-ws_pilatus001"].exists)

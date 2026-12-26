@@ -6,7 +6,7 @@ final class PrepareUITests: XCTestCase {
     override func setUpWithError() throws { continueAfterFailure = false }
     private func launch(_ ticket: String) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-mockPrepare", "YES",
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-mockPrepare", "YES",
                                 "-openChat", "ws_pilatus001", "-openTicket", ticket]
         app.launch()
         return app

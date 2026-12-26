@@ -115,3 +115,36 @@ test('every area has its own icon, and the kit has it', async () => {
   const ids = ['usage', 'monitor', 'browse'].map(a => /\[rule_area\]\s*id = "([^"]+)"/.exec(fs.readFileSync(path.join(__dirname, `../../${a}/src/orch_${a}/orch-addon.toml`), 'utf8'))[1]);
   assert.deepEqual(ids, ['spending', 'computer', 'web']);
 });
+
+test('ORCH-5903: with only rows of what the rules did, the switch is there and shows them', async () => {
+  const c = page(many(3));
+  await c.rulesLoad();
+  let p = c.rulesPage();
+  assert.equal(byKey(p, 'rules-empty').length, 1, 'no person or helper changed a rule');
+  assert.equal(byKey(p, 'rules-did').length, 1);
+  c.rlUi.did = true;
+  p = c.rulesPage();
+  assert.equal(byKey(p, 'rules-empty').length, 0);
+  assert.equal(c.whats().length, 3);
+  const none = page([]);
+  await none.rulesLoad();
+  assert.equal(byKey(none.rulesPage(), 'rules-did').length, 0, 'nothing at all: nothing to filter');
+});
+
+test('ORCH-5904: the first look shows the answer the dashboard kept, and reads a fresh one at once', async () => {
+  const c = page([change('Away mode: on', 60)]), asked = c.fetch, tick = () => new Promise(done => setImmediate(done));
+  let down = false;
+  c.fetch = async url => {
+    if (url.includes('kept=1')) { const r = await asked(url), d = await r.json(); return {ok:true, json:async () => ({...d, kept:true})}; }
+    if (down) throw new TypeError('Failed to fetch');
+    return asked(url);
+  };
+  await c.rulesLoad(); await tick();
+  assert.deepEqual(c.asked, ['/api/rules?kept=1', '/api/rules']);
+  assert.equal(c.rlUi.data.kept, undefined);
+  // the fresh read fails: the page says so, it never leaves the older answer standing as today's
+  down = true; c.rlUi.data = null;
+  await c.rulesLoad(); await tick();
+  assert.equal(byKey(c.rulesPage(), 'rules-row').length, 0);
+  assert.equal(c.rlUi.failed, true);
+});

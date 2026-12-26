@@ -4,7 +4,8 @@ workspace, so two workspaces that each switched by their own rules swapped the a
 Folder: `<orch tool home>/usage/` (the same home as running.json; ORCH_HOME in tests). It holds what Usage kept per
 workspace before (accounts.json, history.jsonl, settings.json, switching.json, share.json, starts.json) plus:
 
-- `workspaces.json` {"<workspace path>": {"name", "seen"}}: every workspace whose Usage looked lately.
+- `workspaces.json` {"<workspace path>": {"name", "seen", "new"?}}: every workspace whose Usage looked lately;
+  `new` = its first look came after the route setting existed (used_before, ORCH-4910).
 - `switcher.json` {"workspace", "name", "since", "by"}: the one workspace whose Usage loop looks and switches.
   Its loop holds an OS lock on `switcher.lock` while it runs; a lock nobody holds means that loop is gone, so a
   dead owner frees it at once (no pid or clock guess). A person moves it with take_over(); a helper never does.
@@ -341,7 +342,21 @@ def note_workspace(root: Path, shared: Path) -> None:
         if prev.get("seen", "")[:15] == stamp[:15] and prev.get("name") == label(root):
             return  # once per ten minutes is enough
         d[k] = {"name": label(root), "seen": stamp}
+        if not prev or prev.get("new") is True:
+            d[k]["new"] = True  # kept on every later look, so used_before never takes it for an old one
         _write(p, d)
+
+
+def used_before(root: Path) -> bool:
+    """This workspace used Usage before `[usage] route` existed (ORCH-4396): it has its own files from before
+    ORCH-943, or a line in workspaces.json without `new`. The computer's accounts and settings say nothing about
+    one workspace: every first list or look writes them, and other workspaces share them (ORCH-4910)."""
+    loc = local_dir(root)
+    if any((loc / n).exists() for n in (MOVED, "accounts.json", "settings.json", "switching.json")):
+        return True
+    shared = shared_dir(root)
+    row = _read(shared / "workspaces.json").get(key(root)) if shared is not None else None
+    return isinstance(row, dict) and row.get("new") is not True
 
 
 def workspaces(shared: Path, at: datetime | None = None) -> dict[str, dict]:

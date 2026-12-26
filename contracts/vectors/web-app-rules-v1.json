@@ -1427,6 +1427,377 @@
     }
    ],
    "want": "m2"
+  },
+  {
+   "why": "a working helper has a Stop",
+   "fn": "stopView",
+   "args": [
+    {
+     "id": "r_abc123",
+     "since": "2026-12-24T14:02:00Z"
+    },
+    null,
+    {
+     "online": true,
+     "later": false,
+     "closed": false
+    }
+   ],
+   "want": "working"
+  },
+  {
+   "why": "nothing runs, nothing was stopped: nothing stands there",
+   "fn": "stopView",
+   "args": [
+    null,
+    null,
+    {
+     "online": true,
+     "later": false,
+     "closed": false
+    }
+   ],
+   "want": null
+  },
+  {
+   "why": "the Stop is on its way",
+   "fn": "stopView",
+   "args": [
+    {
+     "id": "r_abc123",
+     "since": "2026-12-24T14:02:00Z"
+    },
+    {
+     "run": "r_abc123",
+     "state": "open",
+     "age": 5
+    },
+    {
+     "online": true,
+     "later": false,
+     "closed": false
+    }
+   ],
+   "want": "stopping"
+  },
+  {
+   "why": "the workspace is stopping it",
+   "fn": "stopView",
+   "args": [
+    {
+     "id": "r_abc123",
+     "since": "2026-12-24T14:02:00Z"
+    },
+    {
+     "run": "r_abc123",
+     "state": "started",
+     "age": 600
+    },
+    {
+     "online": true,
+     "later": false,
+     "closed": false
+    }
+   ],
+   "want": "stopping"
+  },
+  {
+   "why": "the computer is off: the Stop waits, also for hours",
+   "fn": "stopView",
+   "args": [
+    {
+     "id": "r_abc123",
+     "since": "2026-12-24T14:02:00Z"
+    },
+    {
+     "run": "r_abc123",
+     "state": "open",
+     "age": 9000
+    },
+    {
+     "online": false,
+     "later": false,
+     "closed": false
+    }
+   ],
+   "want": "waiting"
+  },
+  {
+   "why": "no answer from a workspace that is there: Stop comes back",
+   "fn": "stopView",
+   "args": [
+    {
+     "id": "r_abc123",
+     "since": "2026-12-24T14:02:00Z"
+    },
+    {
+     "run": "r_abc123",
+     "state": "open",
+     "age": 200
+    },
+    {
+     "online": true,
+     "later": false,
+     "closed": false
+    }
+   ],
+   "want": "again"
+  },
+  {
+   "why": "stopped, also while the ticket page is one step behind",
+   "fn": "stopView",
+   "args": [
+    {
+     "id": "r_abc123",
+     "since": "2026-12-24T14:02:00Z"
+    },
+    {
+     "run": "r_abc123",
+     "state": "finished",
+     "age": 5
+    },
+    {
+     "online": true,
+     "later": false,
+     "closed": false
+    }
+   ],
+   "want": "stopped"
+  },
+  {
+   "why": "stopped, with Continue",
+   "fn": "stopView",
+   "args": [
+    null,
+    {
+     "run": "r_abc123",
+     "state": "finished",
+     "age": 5
+    },
+    {
+     "online": true,
+     "later": false,
+     "closed": false
+    }
+   ],
+   "want": "stopped"
+  },
+  {
+   "why": "the person wrote after the stop: the row is gone",
+   "fn": "stopView",
+   "args": [
+    null,
+    {
+     "run": "r_abc123",
+     "state": "finished",
+     "age": 5
+    },
+    {
+     "online": true,
+     "later": true,
+     "closed": false
+    }
+   ],
+   "want": null
+  },
+  {
+   "why": "a done ticket has nothing to continue",
+   "fn": "stopView",
+   "args": [
+    null,
+    {
+     "run": "r_abc123",
+     "state": "finished",
+     "age": 5
+    },
+    {
+     "online": true,
+     "later": false,
+     "closed": true
+    }
+   ],
+   "want": null
+  },
+  {
+   "why": "it was not allowed: the reason and Stop again",
+   "fn": "stopView",
+   "args": [
+    {
+     "id": "r_abc123",
+     "since": "2026-12-24T14:02:00Z"
+    },
+    {
+     "run": "r_abc123",
+     "state": "refused",
+     "age": 5
+    },
+    {
+     "online": true,
+     "later": false,
+     "closed": false
+    }
+   ],
+   "want": "again"
+  },
+  {
+   "why": "the helper had already finished",
+   "fn": "stopView",
+   "args": [
+    null,
+    {
+     "run": "r_abc123",
+     "state": "expired",
+     "age": 5
+    },
+    {
+     "online": true,
+     "later": false,
+     "closed": false
+    }
+   ],
+   "want": null
+  },
+  {
+   "why": "another run began after the stop: it has its own Stop",
+   "fn": "stopView",
+   "args": [
+    {
+     "id": "r_abc123",
+     "since": "2026-12-24T14:02:00Z"
+    },
+    {
+     "run": "r_older1",
+     "state": "finished",
+     "age": 5
+    },
+    {
+     "online": true,
+     "later": false,
+     "closed": false
+    }
+   ],
+   "want": "working"
+  },
+  {
+   "why": "an old Stop that waits never stands for a new run",
+   "fn": "stopView",
+   "args": [
+    {
+     "id": "r_abc123",
+     "since": "2026-12-24T14:02:00Z"
+    },
+    {
+     "run": "r_older1",
+     "state": "open",
+     "age": 5
+    },
+    {
+     "online": false,
+     "later": false,
+     "closed": false
+    }
+   ],
+   "want": "working"
+  },
+  {
+   "fn": "stopView",
+   "args": [
+    null,
+    {
+     "run": "r_abc123",
+     "state": "finished",
+     "age": 5
+    },
+    {
+     "online": true,
+     "later": false,
+     "closed": false,
+     "ran": "r_abc123"
+    }
+   ],
+   "want": "stopped",
+   "why": "the stopped run is the last one that ran"
+  },
+  {
+   "fn": "stopView",
+   "args": [
+    null,
+    {
+     "run": "r_abc123",
+     "state": "finished",
+     "age": 5
+    },
+    {
+     "online": true,
+     "later": false,
+     "closed": false,
+     "ran": "r_next01"
+    }
+   ],
+   "want": null,
+   "why": "another run came after it and ended by itself: that Stop is over"
+  },
+  {
+   "fn": "stopView",
+   "args": [
+    null,
+    {
+     "run": "r_abc123",
+     "state": "open",
+     "age": 5
+    },
+    {
+     "online": true,
+     "later": false,
+     "closed": false,
+     "ran": "r_next01"
+    }
+   ],
+   "want": null,
+   "why": "the same for a Stop without an answer"
+  },
+  {
+   "why": "a light page without a run takes the Stop away",
+   "fn": "ticketView",
+   "args": [
+    {
+     "title": "Offer",
+     "run": {
+      "id": "r_abc123",
+      "since": "2026-12-24T14:02:00Z"
+     }
+    },
+    {
+     "light": true,
+     "title": "Offer"
+    }
+   ],
+   "want": {
+    "title": "Offer"
+   }
+  },
+  {
+   "why": "a light page names the run",
+   "fn": "ticketView",
+   "args": [
+    {
+     "title": "Offer"
+    },
+    {
+     "light": true,
+     "run": {
+      "id": "r_abc123",
+      "since": "2026-12-24T14:02:00Z"
+     }
+    }
+   ],
+   "want": {
+    "title": "Offer",
+    "run": {
+     "id": "r_abc123",
+     "since": "2026-12-24T14:02:00Z"
+    }
+   }
   }
  ]
 }

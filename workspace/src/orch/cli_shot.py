@@ -85,7 +85,7 @@ def add_parsers(sub, common) -> None:
     x.add_argument(
         "--page",
         metavar="NAME[=PART][,...]",
-        help="several pages of one site in one run, after the address's # (e.g. home,tickets,"
+        help="several pages of one site or HTML file in one run, after its # (e.g. home,tickets,"
         "ticket=ticket/DM1-2, or one Review card: review?card=<card id>); files are named "
         "<name>-<page>-<width>.png",
     )
@@ -451,8 +451,6 @@ def shoot(
     pages: list[tuple[str, str]] | None = None,
 ) -> list[Path]:
     url = target_url(target)
-    if pages and not url.startswith(("http://", "https://")):
-        raise Refused("--page goes with an address (http://...), not a file.")
     browser = find_browser()
     out_dir.mkdir(parents=True, exist_ok=True)
     # One profile and one browser for the whole run (a sign-in link in the address is spent once; the

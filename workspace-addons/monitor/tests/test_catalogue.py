@@ -201,3 +201,74 @@ def test_an_unknown_folder_list_cleans_nothing(tree, monkeypatch):
     monkeypatch.setattr(catalogue, "process_dirs", lambda: None)
     res = catalogue.clean("test-homes", cands)
     assert not res[0]["ok"] and res[0]["why"] == "in use by a running program" and p.exists()
+
+
+# ---- Xcode build data, Simulator systems, orch's own data (ORCH-5937)
+PROJECT = "Shop-" + "abcdefghijklmnopqrstuvwxyzab"
+
+
+def _derived(home):
+    d = home / "Library" / "Developer" / "Xcode" / "DerivedData"
+    _mk(d / PROJECT, 15 * 24)
+    _mk(d / PROJECT.replace("Shop", "New"), 24)
+    _mk(d / "ModuleCache.noindex", 400 * 24)  # shared by all projects: never
+    return d
+
+
+def test_only_old_project_folders_of_xcode_can_go(tree, monkeypatch):
+    d = _derived(tree[0])
+    monkeypatch.setattr(catalogue, "_xcode_runs", lambda: False)
+    found = catalogue.find("xcode-build-data", cwds=[])
+    assert [Path(c.path).name for c in found] == [PROJECT]
+    assert [r["ok"] for r in catalogue.clean("xcode-build-data", found)] == [True]
+    assert sorted(p.name for p in d.iterdir()) == ["ModuleCache.noindex", PROJECT.replace("Shop", "New")]
+
+
+def test_build_data_stays_while_xcode_runs(tree, monkeypatch):
+    d = _derived(tree[0])
+    monkeypatch.setattr(catalogue, "_xcode_runs", lambda: False)
+    found = catalogue.find("xcode-build-data", cwds=[])
+    monkeypatch.setattr(catalogue, "_xcode_runs", lambda: True)
+    assert catalogue.find("xcode-build-data", cwds=[]) == []
+    assert catalogue.clean("xcode-build-data", found)[0]["why"] == "Xcode is running"  # started since it was found
+    assert (d / PROJECT).is_dir()
+
+
+def _simctl(monkeypatch, out, code=0):
+    calls = []
+
+    def run(argv, **kw):
+        calls.append(argv)
+        return type("R", (), {"returncode": code, "stdout": out, "stderr": ""})()
+
+    monkeypatch.setattr(catalogue, "_tool", lambda entry: "/usr/bin/xcrun")
+    monkeypatch.setattr(catalogue, "_cmd_run", run)
+    return calls
+
+
+def test_simulator_systems_are_what_simctl_itself_would_delete(monkeypatch):
+    calls = _simctl(monkeypatch, "Would delete:\n  iOS 27.0 - E0C73395-41F9-437D-B6D9-5A89D9090B05\n")
+    assert catalogue.measure("simulator-systems")["count"] == 1
+    assert calls[0][1:] == ["simctl", "runtime", "delete", "--notUsedSinceDays", "14", "--dry-run"]
+    calls.clear()
+    assert catalogue.clean("simulator-systems", [])[0]["ok"]
+    deletes = [c for c in calls if "--dry-run" not in c]
+    assert [c[1:] for c in deletes] == [["simctl", "runtime", "delete", "--notUsedSinceDays", "14"]]
+
+
+def test_an_xcode_without_that_command_has_nothing_to_clean(monkeypatch):
+    _simctl(monkeypatch, "Unrecognized option E0C73395-41F9-437D-B6D9-5A89D9090B05", code=1)
+    assert catalogue.find("simulator-systems") == []
+
+
+def test_orch_data_is_cleaned_by_the_core(tmp_path):
+    logs = tmp_path / ".orch" / "run" / "logs"
+    logs.mkdir(parents=True)
+    old = logs / "t_aaaaaa-r_11111111.log"
+    old.write_text("x" * 1000)
+    t = time.time() - 40 * 86400
+    os.utime(old, (t, t))
+    assert catalogue.measure("orch-data", tmp_path)["count"] == 1
+    found = catalogue.find("orch-data", tmp_path)
+    assert len(found) == 1 and catalogue.clean("orch-data", found, tmp_path)[0]["ok"]
+    assert not old.exists() and catalogue.find("orch-data", tmp_path) == []

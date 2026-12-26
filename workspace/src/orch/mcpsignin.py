@@ -122,24 +122,33 @@ def _save(root: Path, doc: dict) -> None:
     _write_file(_path(d, doc["name"]), doc)
 
 
-def forget(root: Path, name: str) -> bool:
-    """Remove the sign-in (and a pending one) of `name`. True when there was one."""
+def forget(root: Path, name: str, *, source: str | None = None) -> bool:
+    """Remove the sign-in (and a pending one) of `name`. True when there was one. source: only what belongs to
+    that source's server (or is unreadable), so the admin's sign-in stays when a workspace server goes."""
     d = _dir(root, create=False)
     if d is None:
         return False
-    from orch import mcpwaits, mcpweb
+    from orch import mcplist, mcpwaits, mcpweb
 
     gone = False
+    # hidden behind the admin's server of that name: a running sign-in and a waiting helper are the admin's
+    hidden = source == "workspace" and name in mcplist.admin_servers(root)
     try:
-        mcpweb.forget(root, name)  # first: a sign-in that waits for a yes cannot be kept after this
+        if not hidden:
+            mcpweb.forget(root, name)  # first: a sign-in that waits for a yes cannot be kept after this
     finally:  # the kept sign-in goes whatever happens to the rest
         with lock(root, name):  # never while a refresh writes: a signed-out server does not come back
             for suffix in (".json", ".pending.json"):
                 p = _path(d, name, suffix)
+                if source is not None:
+                    with contextlib.suppress(Refused):
+                        if (_read_file(p) or {}).get("source", source) != source:
+                            continue
                 with contextlib.suppress(FileNotFoundError):
                     p.unlink()
                     gone = gone or suffix == ".json"
-    mcpwaits.clear(root, name)
+    if not hidden:
+        mcpwaits.clear(root, name)
     return gone
 
 
@@ -171,6 +180,19 @@ def pending_drop(root: Path, name: str, state: str | None = None) -> None:
             return
         with contextlib.suppress(FileNotFoundError):
             _path(d, name, ".pending.json").unlink()
+
+
+def pending_sweep(root: Path, seconds: float) -> None:
+    """Drop every server's pending sign-in that is older than `seconds` (or unreadable)."""
+    d = _dir(root, create=False)
+    for p in d.glob("*.pending.json") if d is not None else ():
+        try:
+            created = float((_read_file(p) or {}).get("created") or 0)
+        except (Refused, TypeError, ValueError):
+            created = 0.0
+        if time.time() - created > seconds:
+            with contextlib.suppress(OSError):
+                p.unlink()
 
 
 # ------------------------------------------------------------------------------------- the target
@@ -385,6 +407,8 @@ def state(root: Path, name: str, source: str, server: dict | None) -> str | None
     since the sign-in), or None (no sign-in)."""
     from orch import mcplist
 
+    if not isinstance(name, str) or not mcplist.NAME_RE.match(name):
+        return None  # a name orch never uses (an entry written by hand) has no sign-in to renew
     try:
         rec = read(root, name)
     except Refused:

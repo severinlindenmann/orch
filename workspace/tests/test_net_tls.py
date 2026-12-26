@@ -20,7 +20,7 @@ from orch import net
 from orch.errors import Refused
 
 
-def _self_signed(tmp_path):
+def make_tls_files(tmp_path):
     key = ec.generate_private_key(ec.SECP256R1())
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
     now = datetime.datetime.now(datetime.UTC)
@@ -67,7 +67,7 @@ def untrusted_server(tmp_path):
 
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    ctx.load_cert_chain(*_self_signed(tmp_path))
+    ctx.load_cert_chain(*make_tls_files(tmp_path))
     srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield f"https://127.0.0.1:{srv.server_address[1]}", seen

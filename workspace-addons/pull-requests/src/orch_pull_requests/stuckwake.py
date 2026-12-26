@@ -180,7 +180,7 @@ def _at_work(root: Path, prs: dict) -> set[str]:
     for tid in {e.get("ticket") for es in prs.values() for e in es if e.get("by") == HERE}:
         with contextlib.suppress(Exception):
             busy = tickets.load(root, tid).get("status") in ("ready", "active")
-            if busy and (runs.held(root, tid) or runs.undelivered(root, tid)):
+            if busy and (runs.snapshot(root, tid).held or runs.undelivered(root, tid)):
                 out.add(tid)
     return out
 
@@ -218,7 +218,7 @@ def wake_text(rows: list[dict]) -> str:
 def _wake(root: Path, tid: str, rows: list[dict]) -> str | None:
     """Wake one ticket's helper for its stuck pull requests; None when it may not start now or no longer
     waits. The wakes are remembered before the start, so a failed start is never tried again."""
-    from orch import crashstop, history, runs, runs_live, tend, tickets
+    from orch import crashstop, history, runs, runs_live, spaces_work, tickets
 
     t = tickets.load(root, tid)
     keys = {r["pr"] for r in rows}
@@ -228,7 +228,7 @@ def _wake(root: Path, tid: str, rows: list[dict]) -> str | None:
     )
     if (
         wait is None
-        or runs.held(root, tid)
+        or runs.snapshot(root, tid).held
         or runs_live.person_stopped(root, tid)
         or crashstop.held(root, tid)
     ):
@@ -240,10 +240,7 @@ def _wake(root: Path, tid: str, rows: list[dict]) -> str | None:
     for r in rows:
         note(root, r["url"], r["head"], HERE, r["state"], tid)
     runs.pending_add(root, tid, BY, "event", wake_text(rows), VIA)
-    try:
-        return tend.start_again(root, tid, priority="low")
-    except Exception as e:  # noqa: BLE001 - the reason goes into the history
-        return f"it could not start: {e}"
+    return spaces_work.start_woken(root, tid, runs_live.AUTOMATION_BY, wait, priority="low")
 
 
 def run(root: Path, now: float | None = None) -> dict:

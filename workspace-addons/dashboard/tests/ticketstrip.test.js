@@ -331,6 +331,24 @@ test('ORCH-4886: the sign-in is said once: under the greyed Start with its Sign 
   }
   assert.ok(sentenceOf(c.detail({...base, status:'waiting', waiting_on:{kind:'external', ref:'the supplier'}})), 'another wait keeps its line');
 });
+test('ORCH-4992: while Start is greyed (helper not signed in) no line under the title says to press it', () => {
+  const codex = {name:'codex', label:'Codex', kind:'login', state:'renew', worked:false, helper:'codex', chosen:true, renew:true};
+  const line = (state, patch) => text(sentenceOf(ctx({state}).detail({...base, ...patch})));
+  const out = {runs:{}, logins:{items:[codex]}}, ok = {runs:{}, logins:{items:[{...codex, state:'works'}]}};
+  const done = [{id:'c1', text:'Read the page', done:true}, {id:'c2', text:'Change it'}], sent = [{id:'c1', text:'Use the new logo', origin:'change_request'}];
+  for (const [patch, off, on] of [
+    [{status:'open'}, 'No helper has worked on it yet.', 'Your helper begins when you press Start helper.'],
+    [{status:'ready'}, 'Not started. No helper has worked on it yet.', 'Not started. Your helper begins when you press Start helper.'],
+    [{status:'ready', checklist:done}, 'No helper is working on it right now.', 'No helper is working on it right now. Press Start helper to go on.'],
+    [{status:'ready', sessions:[{id:'s'}], checklist:sent}, 'Sent back. Your helper makes a new version when it starts.', 'Sent back. Your helper makes a new version when it starts; press Continue to begin now.'],
+    [{status:'open', prepare:{state:'not_prepared', at:'x'}}, 'Not prepared yet.', 'Not prepared yet. Start still works.'],
+    [{status:'open', prepare:{state:'waiting', at:'x'}}, 'In line to be prepared.', 'In line to be prepared. Start still works.'],
+  ]) {
+    assert.equal(line(out, patch), off);
+    assert.equal(line(ok, patch), on);
+  }
+  assert.match(line(out, {status:'open', prepare:{state:'prepared', at:'2026-11-19T09:41:00Z'}}), /^☰ Prepared [^.]+\.$/);
+});
 test('What I found: folded line with counts, sources with web links only, Could not open in sight with one action', () => {
   const c = ctx();
   const found = {sources:[{name:'MKT-214 Spring newsletter', link:'https://acme.example/browse/MKT-214', opened:true, lines:'One mail with the garden range.'},

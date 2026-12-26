@@ -218,3 +218,8 @@ def test_a_damaged_queue_file_decides_nothing(ws):
     (store.folder(ws) / "queue.json").write_text("{", encoding="utf-8")
     with pytest.raises(store.Refused):
         stuckwait.look(ws, now=T0)
+
+
+def test_the_address_is_only_what_matched():
+    ticket = {"status": "waiting", "waiting_on": {"kind": "pr", "ref": " https://github.com/o/r/pull/7\n"}}
+    assert stuckwait._waited(ticket) == {"o/r#7": "https://github.com/o/r/pull/7"}

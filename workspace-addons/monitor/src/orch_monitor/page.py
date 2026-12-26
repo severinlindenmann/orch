@@ -589,7 +589,7 @@ def from_api(
     acts = list((actions_doc or {}).get("actions") or [])
     last: dict = {}
     for a in sorted(acts, key=lambda a: a.get("at") or ""):
-        if a.get("do") in charts.DID:
+        if a.get("do") in charts.DID and not a.get("intent"):
             last[a.get("rule")] = {"at": a.get("at"), "text": charts.action_line(a, titles)}
     rules_in = []
     for r in (rules_doc or {}).get("rules") or []:
@@ -626,6 +626,6 @@ def from_api(
                 "text": charts.action_line(a, titles),
             }
             for a in acts
-            if a.get("do") in charts.DID and a.get("rule")
+            if a.get("do") in charts.DID and a.get("rule") and not a.get("intent")
         ],
     }

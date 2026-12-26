@@ -308,3 +308,36 @@ def test_a_card_that_could_not_be_made_is_asked_again_on_the_next_try(ws, monkey
     assert item["qid"] == q["id"]
     updaterequest.request(ws.root, MID, ticket=tid, by="agent:claude")
     assert len(tickets.load(ws.root, tid)["questions"]) == 1  # a third try makes no second card
+
+
+@pytest.mark.parametrize("allowed_later", [False, True])
+def test_a_dry_run_of_a_recorded_request_without_a_card_says_a_card_would_be_made(
+    ws, monkeypatch, capsys, allowed_later
+):
+    """ORCH-5332: the real run asks again for such a request, so the dry run may not say nothing changes."""
+    assert cli.main(["addon", "add", "relay", "--yes"]) == 0
+    inbox(ws.root)
+    tid = ticket(ws.root)
+    real = tickets.ask
+
+    def refused(*a, **kw):
+        raise Refused("orch could not write the ticket just now.")
+
+    monkeypatch.setattr(tickets, "ask", refused)
+    with pytest.raises(Refused):
+        updaterequest.request(ws.root, MID, ticket=tid, by="agent:claude")
+    monkeypatch.setattr(tickets, "ask", real)
+    if allowed_later:  # an Always given since: the recorded request still gets its card
+        always(ws.root)
+    dry = ["relay", "update-request", MID, "--ticket", tid, "--dry-run"]
+    before = updaterequest.listing()
+    capsys.readouterr()
+    assert cli.main(dry) == 0
+    out = capsys.readouterr().out
+    assert "one card" in out and "nothing would change" not in out
+    assert updaterequest.listing() == before and not tickets.load(ws.root, tid).get("questions")
+    updaterequest.request(ws.root, MID, ticket=tid, by="agent:claude")
+    assert len(tickets.load(ws.root, tid)["questions"]) == 1
+    capsys.readouterr()
+    assert cli.main(dry) == 0
+    assert "nothing would change" in capsys.readouterr().out

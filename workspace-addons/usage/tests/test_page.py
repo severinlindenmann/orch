@@ -537,7 +537,7 @@ def test_the_page_draws_the_daily_prepare_limit_under_today(cli, fake_switcher, 
     for words in (
         "Preparing new tickets: ",
         "Change in Settings",
-        "/#settings/helper",
+        "/#settings/limits",
         " in the last 24 hours",
         "full until ",
     ):

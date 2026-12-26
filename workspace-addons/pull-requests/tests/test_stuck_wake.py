@@ -49,7 +49,14 @@ def helpers(monkeypatch):
 
     h = Helpers()
     monkeypatch.setattr(runs, "start", h.start)
-    monkeypatch.setattr(runs, "held", lambda root, tid: tid in h.alive)
+    real = runs.snapshot
+
+    def snapshot(root, tid=None, **k):
+        got = real(root, tid, **k)
+        got.held = got.held or tid in h.alive
+        return got
+
+    monkeypatch.setattr(runs, "snapshot", snapshot)
     return h
 
 

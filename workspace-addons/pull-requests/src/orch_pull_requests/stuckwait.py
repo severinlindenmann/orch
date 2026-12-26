@@ -60,7 +60,7 @@ def _waited(ticket: dict) -> dict[str, str]:
     for w in tickets.active_waits(ticket):
         key = pr_key(str(w.get("ref") or "")) if w.get("kind") == "pr" else None
         if key:
-            out[key] = str(w["ref"])
+            out[key] = str(w["ref"]).strip()  # what pr_key matched: nothing else reaches the message
     return out
 
 

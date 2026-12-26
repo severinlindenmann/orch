@@ -27,7 +27,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import addons, health, net, procs, tickets
+from orch import addons, config, health, net, procs, tickets
 from orch.errors import Refused
 
 SCHEMA = "orch.setup-check/1"
@@ -266,9 +266,11 @@ def _path(root: Path) -> Path:
 
 def check(root: Path) -> dict:
     """Look now and keep the result for the dashboard."""
+    helper = config.agent_name(root)  # before the look: a change meanwhile makes this result an old one
     found = rows(root)
     doc = {
         "schema": SCHEMA,
+        "helper": helper,
         "checked_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "ok": all(r["ok"] is not False for r in found),
         "problems": sum(r["ok"] is False for r in found),
@@ -280,25 +282,41 @@ def check(root: Path) -> dict:
     return doc
 
 
-def last(root: Path) -> dict | None:
+def _kept(root: Path) -> dict | None:
     try:
         doc = net.read_json(_path(root), None)
     except Refused:
         return None
     if not isinstance(doc, dict) or doc.get("schema") != SCHEMA or not isinstance(doc.get("rows"), list):
         return None
+    return doc
+
+
+def _other_helper(root: Path, doc: dict) -> bool:
+    """ORCH-5692: another helper was picked since this look (or it does not say for which one it was)."""
+    return "helper" not in doc or doc["helper"] != config.agent_name(root)
+
+
+def last(root: Path) -> dict | None:
+    """The kept result. Its helper row is left out once another helper is picked: soon() looks again."""
+    doc = _kept(root)
+    if doc is None:
+        return None
+    other = _other_helper(root, doc)
     good = [
         r for r in doc["rows"]
         if isinstance(r, dict) and r.get("ok") in (True, False, None)
         and all(_words(r.get(k)) for k in ("id", "label", "fact"))
         and (r.get("next") is None or _words(r["next"]))
+        and not (other and r["id"] == "helper")
     ]  # fmt: skip
     return {**doc, "rows": good}
 
 
 def soon(root: Path) -> bool:
-    """A new look in the background when the kept one is older than STALE, asked for at most once per
-    ASK_EVERY. Never waits, never raises (the dashboard's Settings page calls it)."""
+    """A new look in the background when the kept one is older than STALE or was for another helper,
+    asked for at most once per ASK_EVERY. Never waits, never raises (the dashboard's Settings page calls
+    it)."""
     try:
         if os.environ.get("ORCH_NO_HEALTH_CHECK") or procs.bg_depth() >= 1:
             return False
@@ -312,7 +330,9 @@ def soon(root: Path) -> bool:
                 return float("inf")
 
         mark = _path(root).with_name("setup-check-asked")
-        if 0 <= age(_path(root)) < STALE or 0 <= age(mark) < ASK_EVERY:
+        kept = _kept(root)
+        fresh = 0 <= age(_path(root)) < STALE and not (kept and _other_helper(root, kept))
+        if fresh or 0 <= age(mark) < ASK_EVERY:
             return False
         mark.parent.mkdir(parents=True, exist_ok=True)
         mark.touch()

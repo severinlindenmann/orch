@@ -112,3 +112,28 @@ def test_view_check_keeps_a_good_contacts_block_and_drops_a_bad_one():
     ):
         v = views.check_view(_view({"type": "contacts", "items": [bad]}))
         assert v is None or v["blocks"] == []
+
+
+def test_give_always_builds_one_fixed_argv():
+    argv = actions.build_argv("contact.give_always", {"peer": "ws_abcdefghij", "action": "make_ticket"})
+    assert argv[:3] == ["relay", "always", "add"] and argv[-3:] == ["--", "ws_abcdefghij", "make_ticket"]
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"peer": "ws_abcdefghij", "action": "update_orch"},
+        {"peer": "ws_abcdefghij", "action": "--scope"},
+        {"peer": "Finance", "action": "make_ticket"},
+        {"peer": "ws_abcdefghij"},
+        {"peer": "ws_abcdefghij", "action": "make_ticket", "by": "agent:claude"},
+    ],
+)
+def test_give_always_refuses_anything_else(args):
+    with pytest.raises(actions.BadRequest):
+        actions.build_argv("contact.give_always", args)
+
+
+def test_giving_an_always_is_the_owners_signed_in_click_only():
+    assert "contact.give_always" in actions.PERSON_GRANT_OPS
+    assert not actions.everyone_may("contact.give_always", {"peer": "ws_abcdefghij"})

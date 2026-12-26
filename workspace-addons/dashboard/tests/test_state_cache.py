@@ -328,6 +328,40 @@ def test_the_safety_refresh_comes_less_often_after_a_costly_build(ws, monkeypatc
         cache.close()
 
 
+def test_a_page_nobody_uses_is_refreshed_less_often_until_the_next_click(ws, monkeypatch):
+    """ORCH-5790: at rest the refresh nobody asked for was nearly all the dashboard did."""
+
+    class Watcher:
+        mark = "a"
+
+        def fingerprint(self):
+            return self.mark
+
+        current = fingerprint
+
+    cache = state_cache.StateCache(ws, None, Watcher())
+    kicks = []
+    monkeypatch.setattr(cache, "kick", lambda *a, **kw: kicks.append(kw))
+    try:
+        cache.get()
+        cache.took = 0.5
+        cache.clicked -= state_cache.IDLE_AFTER + 1
+        assert cache._safety_age() == state_cache.SAFETY_AGE  # a small workspace: as before
+        cache.took = 30.0
+        cache.at -= 30.0 * state_cache.SAFETY_COST + 1
+        cache.get()
+        assert not kicks, "nobody uses the page and nothing changed: no build yet"
+        cache.revisions.mark = "b"  # a changed file does not wait for it
+        cache.get()
+        assert len(kicks) == 1
+        cache.revisions.mark = "a"
+        cache.active()  # a click: the old copy is due at once
+        cache.get()
+        assert len(kicks) == 2
+    finally:
+        cache.close()
+
+
 def _new_ticket(ws, tid, title):
     src = json.loads((ws / ".orch" / "tickets" / "t_7k3f9q.json").read_text())
     src.update(id=tid, title=title)
@@ -907,3 +941,11 @@ def test_after_a_rest_the_open_page_is_told_when_the_whole_state_is_there(ws, mo
             assert next_rev() and time.monotonic() < deadline
     srv.shutdown()
     srv.server_close()
+
+
+def test_a_copy_written_after_an_update_by_the_old_code_is_never_served(ws, monkeypatch):
+    """ORCH-5775: a dashboard that still ran after `orch update` stamped its copy with the new file's mark, so the
+    new dashboard took the old shape for its own."""
+    monkeypatch.setattr(state_cache, "_code_mark", lambda: "the new install")  # the files changed under it
+    state_cache.write_saved(ws, {"tickets": [], "rev": "old"})
+    assert state_cache.read_saved(ws) is None

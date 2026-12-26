@@ -30,6 +30,8 @@ def jobs_without_limit(text: str) -> list[str]:
             missing.append(name)
 
     for line in text.splitlines():
+        if line.startswith("#"):
+            continue  # a comment at the line start is no new top-level key: the jobs after it still count
         if TOP.match(line):
             if in_jobs:
                 close()

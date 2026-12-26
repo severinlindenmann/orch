@@ -367,6 +367,24 @@ def test_a_queue_that_does_not_run_says_so_once_someone_waited(prws):
     assert check["tone"] == "warn" and check["text"] == view.STOPPED
 
 
+def test_a_queue_that_died_while_it_checked_a_group_says_so(prws):
+    """ORCH-5367: every pull request is in the group being checked, nobody in line, and the runner is gone."""
+    from orch_pull_requests import store
+
+    _queue(prws, 1)
+    rows = store.read(prws)
+    store.claim(prws, rows)
+    late = _t(store.read(prws)[0]["taken"]) + 100 * 60
+    v = valid(view.build(prws, running=True, queue_alive=False, now=late))
+    check = v["blocks"][0]["stages"][0]
+    assert check["tone"] == "warn" and check["text"] == view.STOPPED
+    assert "progress" not in check and "active" not in check  # nothing is checked now: no bar, no live edge
+    # the same group with a runner alive is checked as before
+    v = valid(view.build(prws, running=True, queue_alive=True, now=late))
+    check = v["blocks"][0]["stages"][0]
+    assert "tone" not in check and check["text"] == "checks running 1 h 40 min" and check["active"] is True
+
+
 def test_a_pull_request_that_just_joined_is_no_warning(prws):
     _queue(prws, 1)
     v = valid(view.build(prws, running=True, queue_alive=False))

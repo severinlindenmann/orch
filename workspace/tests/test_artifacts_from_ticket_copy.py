@@ -119,3 +119,11 @@ def test_a_newer_draft_replaces_the_old_and_another_file_never_does(proj, run, t
         assert (
             outside.read_text(encoding="utf-8") == "keep me\n" and kept.read_text(encoding="utf-8") == "v3\n"
         )
+
+
+def test_a_helper_is_told_the_proof_file_rule_before_it_is_refused(proj, new_ticket):
+    """ORCH-6147: helpers wrote proof files to a scratch folder and learned the rule from the refusal."""
+    from orch import runs
+
+    text = runs.fresh_prompt(tickets.load(proj, new_ticket("t")), [], proj)
+    assert "temp or scratch folder" in text and "--file` refuses" in text

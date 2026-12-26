@@ -11,7 +11,7 @@ import threading
 import unicodedata
 from dataclasses import dataclass, replace
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from .runfiles import is_link
 
@@ -319,4 +319,5 @@ class Vault:
         settings = self.folder / ".obsidian"
         if is_link(settings) or not settings.exists():
             return None
-        return "obsidian://open?" + urlencode({"vault": self.folder.name, "file": note.id})
+        # Obsidian reads a space only as %20 (a "+" stays a plus), so not the form style urlencode writes
+        return "obsidian://open?" + urlencode({"vault": self.folder.name, "file": note.id}, quote_via=quote)

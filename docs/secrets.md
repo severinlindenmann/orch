@@ -54,10 +54,10 @@ A **profile** says which keys a command gets and who may use them. It holds key 
 makes one for you. For anything else, make your own:
 
 ```sh
-$ orch secret add shop-key --type key-file --file ./shop-key.pem
-$ orch secret profile set shop --files SHOP_KEY_FILE=shop-key --extra SHOP_KEY_FILE
-$ orch secret profile agents-enable shop
-$ orch secret file shop -- <command>
+$ orch secret add shop-key --type key-file --file ./shop-key.pem  # skip
+$ orch secret profile set shop --files SHOP_KEY_FILE=shop-key --extra SHOP_KEY_FILE  # skip
+$ orch secret profile agents-enable shop  # skip
+$ orch secret file shop -- <command>  # skip
 ```
 
 `agents-enable` lets helpers use the profile with any command. For a stored key that no profile uses yet, you can do this with one click on the

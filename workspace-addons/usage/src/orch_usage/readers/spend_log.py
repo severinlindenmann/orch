@@ -57,7 +57,11 @@ def _still_working(path: Path, row: dict) -> bool:
 
     try:
         rec = runs.read(path.parents[2], tid)
-        return bool(rec) and rec.get("run") == rid.rsplit(":", 1)[0] and runs.state(rec) != "dead"
+        return (
+            bool(rec)
+            and rec.get("run") == rid.rsplit(":", 1)[0]
+            and runs.snapshot(path.parents[2], rec=rec).held
+        )
     except (
         Refused,
         OSError,
