@@ -5624,7 +5624,10 @@ def _dropped_lately(t: dict) -> bool:
         return False
     import time
 
-    return time.time() - _epoch(t.get("updated_at")) < DROPPED_TOLD_DAYS * 86400
+    # when it was closed, not its last change: a note on an old closed ticket must not send this to anyone
+    moves = [h for h in t.get("history") or [] if str(h.get("text") or "").endswith("-> dropped")]
+    at = moves[-1].get("at") if moves else t.get("updated_at")
+    return time.time() - _epoch(at) < DROPPED_TOLD_DAYS * 86400
 
 
 def _handed_over_here(root: Path, r: dict) -> bool:
@@ -5769,7 +5772,8 @@ def _tell_dropped(root: Path, t: dict, r: dict, n: int, who: str) -> bool:
         rr = tk["ext"]["relay"]
         if rr.get("dropped_sent") is not None:
             return tickets.NO_WRITE
-        rr["dropped_sent"] = mid
+        rr["dropped_sent"], rr["results"] = mid, n + 1  # the next round gets its own message ids
+        rr.pop("failure_sent", None)
         tickets.add_history(tk, RECEIPT_BY, line, "relay")
 
     with contextlib.suppress(Refused, OSError):
@@ -5797,9 +5801,13 @@ def sync_peer_results(root: Path) -> list[str]:
         if finished and r.get("result_sent"):
             continue  # told already (the usual case: no file is read for it)
         dropped = _dropped_lately(t)  # ORCH-6226: closed as Won't do: the other workspace waited for ever
+        # a result that went out already stands: closing the ticket afterwards is only tidying up
+        tell_dropped = dropped and r.get("dropped_sent") is None and not r.get("result_sent")
+        again_open = t.get("status") != "dropped" and r.get("dropped_sent") is not None
         if (
             not finished
-            and not (dropped and r.get("dropped_sent") is None)
+            and not tell_dropped
+            and not again_open
             and not r.get("result_sent")
             and (r.get("failure_sent") or not _helper_not_started(t))
         ):
@@ -5809,9 +5817,16 @@ def sync_peer_results(root: Path) -> list[str]:
         n = r.get("results") if isinstance(r.get("results"), int) else 0
         who = _shown_name(root, r["from"], "the other workspace")
         if t.get("status") == "dropped":
-            if dropped and r.get("dropped_sent") is None and _tell_dropped(root, t, r, n, who):
+            if tell_dropped and _tell_dropped(root, t, r, n, who):
                 told.append(t["id"])
             continue
+        if again_open:  # opened again: closing it once more is told again
+
+            def reopened(tk):
+                tk["ext"]["relay"].pop("dropped_sent", None)
+
+            with contextlib.suppress(Refused, OSError):
+                tickets.apply_op(root, t["id"], reopened, by=tickets.SYSTEM)
         if not finished:
             if r.get("result_sent"):  # opened again: its next finish is told again
 

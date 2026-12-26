@@ -216,12 +216,36 @@ def test_a_task_closed_without_a_result_is_told_once(proj, run, rel):
     ) == 1
 
 
+def test_closing_after_the_result_went_out_says_nothing_more(proj, run, rel):
+    connect(run, rel)
+    tid = _taken(proj, run, rel)
+    _finish(proj, run, tid)
+    run("relay", "inbox")
+    n = len(_back(rel))
+    assert run("ticket", "status", tid, "dropped")[0] == 0
+    run("relay", "inbox")
+    assert len(_back(rel)) == n
+
+
+def test_a_task_opened_again_and_closed_again_is_told_again(proj, run, rel):
+    connect(run, rel)
+    tid = _taken(proj, run, rel)
+    for status in ("dropped", "ready", "dropped"):
+        assert run("ticket", "status", tid, status)[0] == 0
+        run("relay", "inbox")
+    sent = _back(rel)
+    assert len(sent) == 2 and sent[0]["id"] != sent[1]["id"]
+
+
 def test_a_task_closed_long_ago_tells_nobody_after_an_update(proj, run, rel):
     connect(run, rel)
     tid = _taken(proj, run, rel)
     assert run("ticket", "status", tid, "dropped")[0] == 0
     p = proj / ".orch" / "tickets" / f"{tid}.json"
-    p.write_text(json.dumps({**json.loads(p.read_text()), "updated_at": "2026-01-02T10:00:00Z"}))
+    t = json.loads(p.read_text())
+    for h in t["history"]:
+        h["at"] = "2026-01-02T10:00:00Z"
+    p.write_text(json.dumps(t))  # updated_at stays new: a later note on it changes nothing
     run("relay", "inbox")
     assert _back(rel) == []
 

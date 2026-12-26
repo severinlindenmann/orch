@@ -816,11 +816,13 @@ def _unqueue(root: Path, tid: str, gone: list[dict]) -> None:
     put queues ONE text for its whole group: it stays while another item of the group is still on the ticket."""
     from orch import inbox_place, runs
 
-    left = {e.get("batch") for e in _rows(root).values() if (e.get("ticket") or {}).get("id") == tid}
-    for e in gone:
-        if e.get("batch") not in left:
+    rows = _rows(root)
+    left = {e.get("batch") for e in rows.values() if (e.get("ticket") or {}).get("id") == tid}
+    batches = {e.get("batch") for e in gone} - left
+    for mid, e in rows.items():  # the whole group: the text has the id of the first item, maybe taken back before
+        if e.get("batch") in batches:
             with contextlib.suppress(Refused, OSError, ValueError):
-                runs.pending_discard(root, tid, inbox_place.wake_id(e["id"], tid))
+                runs.pending_discard(root, tid, inbox_place.wake_id(mid, tid))
 
 
 def back_to_inbox(root: Path, refs: list[str], *, by: str) -> dict:
