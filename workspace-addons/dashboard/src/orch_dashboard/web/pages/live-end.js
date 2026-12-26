@@ -67,14 +67,14 @@ function liveQuietWord(seconds) {
 }
 
 if (typeof module === 'object' && module.exports) {
-  module.exports = {LIVE_END_KINDS, LIVE_END_IDLE_STOP, liveEndLogin, liveEndModel, liveEndWords, liveEndIdleText, liveQuietWord, liveFailText};
+  module.exports = {LIVE_END_KINDS, LIVE_END_IDLE_STOP, liveEndLogin, liveEndModel, liveEndSessionArgs, liveEndWords, liveEndIdleText, liveQuietWord, liveFailText};
 } else {
   // --- the page ---
   // One menu at a time, wherever it is: 'pane:<id>', 'tile:<id>' or 'bar:<id>'; ask = the End question shows.
   const liveEnd = {open:'', ask:false, busy:''};
   const liveEndSession = id => (Array.isArray(window.LiveSessions?.list) ? window.LiveSessions.list : []).find(x => x && x.id === id) || null;
   // A session of the API, else what the layer knows (a ticket's pane before the first answer of the sessions API).
-  const liveEndOf = id => liveEndSession(id) || (typeof liveLayerSession === 'function' ? (x => x && x.running ? {id:x.id, kind:x.kind || '', status:'working', lines:[]} : null)(liveLayerSession(id)) : null);
+  const liveEndOf = id => liveEndSession(id) || (typeof liveLayerSession === 'function' ? (x => x && x.running ? {id:x.id, kind:x.kind || '', number:x.number, status:'working', lines:[]} : null)(liveLayerSession(id)) : null);
   const liveEndName = id => { const s = liveEndSession(id); return s ? (typeof liveName === 'function' ? liveName(s) : s.title) || s.key || '' : ''; };
   window.liveEndKey = () => [liveEnd.open, liveEnd.ask, liveEnd.busy];
   function liveEndRepaint(focus) {

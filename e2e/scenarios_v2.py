@@ -502,6 +502,10 @@ def n1(e):
     check(rows["needs-addon:r1"]["stale"] is False, "fresh row marked stale")
     check("core:down:needs-addon" in rows and rows["core:down:needs-addon"]["tone"] == "bad", f"no 'not running' row: {ids}")
     (w.root / "mode.txt").write_text("broken")
+    # an answer a moment old stands while nothing it is about changed (ORCH-5741): the add-on's own folder changes
+    own = w.root / ".orch" / "addons" / "needs-addon"
+    own.mkdir(parents=True, exist_ok=True)
+    (own / "changed").write_text("")
     rows = {r["id"]: r for r in w.j("needs", by=None)}
     check(rows["needs-addon:r1"]["stale"] is True, "a failing add-on's last rows must come back marked stale")
     text = w.o("needs", by=None)[1]
@@ -1140,7 +1144,7 @@ def g1_clean(e):
     w.sh(["git", "add", "-A"], check_rc=True)
     w.sh(["git", "commit", "-q", "--allow-empty", "-m", "init"], check_rc=True)  # orch's files stay out of git
     w.agent("--silent 4")
-    w.o("config", "set", "workflow.copies", "always", by=None)
+    w.person("config", "set", "workflow.copies", "always")  # more copies is a person's choice (ORCH-5172)
     reg = w.root / ".orch" / "run" / "worktrees.json"
 
     def listed() -> list[str]:

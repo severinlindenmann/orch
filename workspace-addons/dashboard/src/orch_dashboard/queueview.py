@@ -230,10 +230,15 @@ def gather(root: Path, now: float | None = None) -> dict | None:
     merges = False
     with contextlib.suppress(Exception):  # two queues at once: no word about who merges
         merges = mergequeue.Queue(root).provider is not None
-    # a Done or Dropped ticket that a listed one waits for: only its name is needed (ORCH-4959)
+    # a Done or Dropped ticket that a listed one waits for: only its name and state are needed (ORCH-4959, ORCH-5291)
     waited = {str((r["waiting_on"] or {}).get("ref") or "").lower() for r in rows}
     others = [
-        {"id": t["id"], "key": t.get("key") or t["id"], "title": str(t.get("title") or "")[:300]}
+        {
+            "id": t["id"],
+            "key": t.get("key") or t["id"],
+            "title": str(t.get("title") or "")[:300],
+            "status": t.get("status"),
+        }
         for t in unlisted
         if isinstance(t.get("id"), str) and {t["id"], str(t.get("key")).lower()} & waited
     ]
@@ -460,7 +465,10 @@ def build(f: dict) -> dict:
         t = named.get(a["on"]) or {}
         a["on_backlog"] = t.get("status") == "open"  # nothing starts it, so nothing after it starts either
         a["on_revision"] = t.get("revision")  # for its Move to To do, also before the state lists it
-        a["on_title"] = t.get("title") or t.get("key") or ("" if ID.fullmatch(on) else on)
+        key = str(t.get("key") or "")
+        a["on_ticket"] = None if not key or ID.fullmatch(key) else key  # the key a person knows, never the id
+        a["on_title"] = t.get("title") or a["on_ticket"] or ("" if ID.fullmatch(on) else on)
+        a["on_status"] = t.get("status")
 
     # ---- one schedule for every start
     limit = s.get("live_max") or math.inf

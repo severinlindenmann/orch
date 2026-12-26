@@ -16,7 +16,7 @@ import pytest
 from conftest import jrun
 from test_switching import T0, never_the_real_switcher, seed  # noqa: F401  (an autouse fixture)
 
-from orch_usage import computer, routing, store, switching
+from orch_usage import computer, page, routing, store, switching
 from orch_usage.cli import main
 
 
@@ -316,7 +316,7 @@ def test_two_loops_in_100_rounds_never_swap_the_account_back_and_forth(two, swit
         prev = seen[seen.index((i1, a1)) - 1][1]
         if a2 == prev:
             assert (i2 - i1) * 30 >= switching.BACK_MINUTES * 60, f"back to {a2} after {(i2 - i1) * 30} s"
-    flips = [r for r in store.history(two["a"]) if r["what"].startswith("another program switched back")]
+    flips = [r for r in store.history(two["a"]) if r["what"].startswith(page.OUTSIDE_SWITCH)]
     assert flips == []
 
 

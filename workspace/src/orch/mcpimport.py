@@ -32,7 +32,7 @@ DROPPED = frozenset(
 SWITCHES = frozenset({"enabled", "disabled"})
 ENV_KEYS = frozenset({"env", "env_vars"})
 HEADER_KEYS = frozenset({"headers", "http_headers", "env_http_headers", "bearer_token_env_var"})
-VAR = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}\Z")
+VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")  # anywhere in a value
 KEY_NAME = re.compile(
     r"(?i)(?:^|[^a-z])(?:[a-z]*key|[a-z]*token|[a-z]*secret|password|passwd|pwd|pat|auth|authorization|"
     r"bearer|credentials?|sig[a-z]*)\Z"
@@ -99,9 +99,14 @@ def slug(name: str) -> str:
 
 
 def _fill(value: str, env: dict) -> str | None:
-    """The value a tool would use: `${VAR}` and `${VAR:-default}` from the environment; None = not set."""
-    m = VAR.match(value.strip())
-    return (env.get(m[1]) or m[2] or None) if m else value
+    """The value a tool would use: every `${VAR}` and `${VAR:-default}` in it from the environment; None =
+    one of them is not set (the text with the variable's name in it is never the value)."""
+    if not VAR.search(value):
+        return value
+    parts = [(env.get(m[1]) or m[2]) for m in VAR.finditer(value)]
+    if not all(parts):
+        return None
+    return VAR.sub(lambda m: env.get(m[1]) or m[2], value.strip())
 
 
 def _names(words) -> str:

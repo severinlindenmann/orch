@@ -13,17 +13,17 @@ inside the Chat page's locked frame:
 - the page policy does not cover every request: a `<link rel="prerender">` fetches any address, with what the app knows
   in it (ORCH-4754). So the answer carries a second list, `Connection-Allowlist` (`allowlist`), which the browser holds
   against every connection of the page, before it is made: the declared domains, no redirects, nothing else. Chromium
-  has it since version 152 (tried: 151 lets the link out, 152 does not, also over plain http from another computer);
-  an older one gets no app page (`frame_request_ok`, by the version it says it is). Firefox and Safari do not know the
-  list; they were not tried.
+  has it since version 152 (tried: 151 lets the link out, 152 does not, also over plain http from another computer).
+  Firefox and Safari do not know the list. So Chat's apps show only in Chromium 152 or newer (`browser_ok`, by what the
+  browser says it is; ORCH-4673); in any other browser the card says so and the app page is not handed out.
 - no page policy covers peer connections (WebRTC), which reach any address: `OPENING` runs before the app and takes them
   away, and removes every frame the app makes before it loads, since a new frame would have them again.
 
 The browser test (clickthrough f-chat-mcp-app-sandbox) tries every way out in Chromium, and the prerender link in full
 Chromium with a control run without the list (the headless shell never prerenders); no other browser was tried.
 Known limits: an app can make the browser look up a host name or open a bare connection to it (preconnect), without a
-request; and a declared name is checked as text only, so one that points to an address of this network passes. The
-person sees the names before saying yes (ORCH-4673).
+request; and a declared name is checked as text only (`orch.mcpapps.domain`), so one that points to an address of this
+network passes. The person sees every name in full, wide ones (`*.`) marked, before saying yes (ORCH-4673).
 
 The same lock holds the own page or own piece of an add-on made in a workspace (ORCH-4744, `own_page`): its file from
 the copy the person said yes to, with nothing declared, so nothing outside at all.
@@ -37,14 +37,6 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-
-MAX_DOMAINS = 16  # per list
-# One label: letters, digits and inner dashes; punycode (xn--) is refused so a look-alike name cannot pass as ASCII.
-_LABEL = r"(?!xn--)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
-_HOST = re.compile(rf"(?:\*\.)?{_LABEL}(?:\.{_LABEL})+")
-# 10.0.0.1 and other endings that are a number: an address, not a name. A browser reads 0x7f.0x1 as 127.0.0.1.
-_TLD_NUM = re.compile(r".*\.(?:[0-9]+|0x[0-9a-f]*)")
-_LOCAL_END = (".localhost", ".local", ".internal", ".home.arpa", ".lan")
 
 NOT_FOUND = (404, b"not found", "text/plain; charset=utf-8", {})
 # Headers of every app page answer (challenge point 1; _send adds nosniff): no address leaks to the outside, no copy
@@ -92,39 +84,11 @@ _CHROMIUM = re.compile(r"Chrom(?:e|ium)/([0-9]{1,6})")  # Edge, Opera and the he
 _SHADOW = re.compile("shadowrootmode", re.IGNORECASE)
 
 
-def domain(entry) -> str | None:
-    """One declared domain as `https://host` (or `https://*.host`), or None when it is not a plain https host name.
-
-    Taken: `https://maps.example.org`, `https://*.example.org`, `maps.example.org` (https is added). Refused: other
-    schemes, ports, paths, queries, user@host, quotes, spaces, commas, semicolons, IP addresses, localhost and local
-    names, punycode, `*` alone and `*.tld`."""
-    if not isinstance(entry, str) or len(entry) > 253 + 10:
-        return None
-    s = entry.strip().lower()
-    if s.startswith("https://"):
-        s = s[len("https://") :]
-    elif "://" in s:
-        return None
-    s = s.rstrip("/")
-    if not _HOST.fullmatch(s) or _TLD_NUM.fullmatch(s):
-        return None
-    bare = s.removeprefix("*.")
-    if bare == "localhost" or bare.endswith(_LOCAL_END):
-        return None
-    return "https://" + s
-
-
 def domains(values) -> tuple[list[str], list]:
-    """(the declared domains orch takes, the entries it dropped). At most MAX_DOMAINS are taken, no doubles."""
-    taken: list[str] = []
-    dropped: list = []
-    for v in values if isinstance(values, list) else ([] if values is None else [values]):
-        d = domain(v)
-        if d is None or len(taken) >= MAX_DOMAINS:
-            dropped.append(v)
-        elif d not in taken:
-            taken.append(d)
-    return taken, dropped
+    """The declared domains orch takes and the ones it dropped: the core's rule, the same the person's yes is kept by."""
+    from orch import mcpapps
+
+    return mcpapps.domains(values)
 
 
 def policy(ui: dict | None) -> str:
@@ -217,6 +181,25 @@ def own_page(root: Path, name: str, file: str) -> tuple[int, bytes, str, dict, s
 
     html = addonown.page_html(root, name, file)
     return (*NOT_FOUND, None) if html is None else _locked(BRIDGE, html, None)
+
+
+def browser_ok(headers) -> bool:
+    """Does Chat show apps in this browser? Only in one where every way out was tried: Chromium (Chrome, Edge, ...)
+    that holds a page to its Connection-Allowlist."""
+    m = _CHROMIUM.search(headers.get("user-agent") or "")
+    return bool(m) and int(m[1]) >= ALLOWLIST_SINCE
+
+
+def answer(root: Path, tid: str, aid: str, headers) -> tuple[int, dict]:
+    """(code, JSON) for the Chat page as it starts one app: what the app gets, only after the person's yes."""
+    from orch import mcpapps
+
+    if not browser_ok(headers):
+        return 403, {"error": "Apps do not show in this browser.", "why": "browser"}
+    try:
+        return 200, mcpapps.shown(root, tid, aid)
+    except mcpapps.Refused as e:
+        return 403, {"error": str(e), "why": "gone"}
 
 
 def frame_request_ok(headers) -> bool:

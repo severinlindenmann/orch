@@ -62,8 +62,12 @@ Older manifests: `public = true` means `auth = false`, `public = false` means `a
 
 ### The app's own variables (keys, tokens, settings)
 
-API keys, tokens and settings never go in the folder (the upload leaves out `.env` and refuses a file with a key in
-it). Set them on the server instead; the app reads them like the variables above:
+API keys, tokens and settings never go in the folder. The upload leaves out every file whose name starts with `.`
+(`.env`) and every file whose name looks like a key or a secrets file (`secrets.*`, `credentials*.json`, `*.pem`,
+`*.key`, `id_rsa`), and `orch publish app` and `orch publish check` name the files they left out. What is inside the
+other files is not scanned; only the app's name and the paths inside are. A code file named `secrets.py` or
+`secrets.js` is left out too: give it another name. Set keys on the server instead; the app reads them like the
+variables above:
 
     orch publish env set weekly-report OPENAI_API_KEY      # type the value (not shown), or pipe it in
     orch publish env set weekly-report --from .env         # NAME=value lines of a local file (the file stays here)

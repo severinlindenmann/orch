@@ -334,7 +334,8 @@ def _move(root: Path, a: dict) -> dict:
     else:
         if not proofcheck.by_program(root, t, BY) and (gone := proofcheck.check(root, t)["missing"]):
             # asked before the move: a refused move counts as a round of the Reviewer's, every night
-            raise Refused(f"every step is done, but evidence is missing ({len(gone)} points)")
+            points = "1 point" if len(gone) == 1 else f"{len(gone)} points"
+            raise Refused(f"every step is done, but evidence is missing ({points})")
         tickets.set_status(root, t["id"], "review", BY)
         tickets.log(root, t["id"], line, BY)
     now = tickets.load(root, t["id"])

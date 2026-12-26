@@ -177,7 +177,9 @@ def dispatch(args, root: Path) -> bool:
         print(
             json.dumps(c, indent=2, ensure_ascii=False)
             if args.json
-            else _counts_text(c, _not_started_why(root, c))
+            else "\n".join(
+                [_counts_text(c, _not_started_why(root, c)), *(b["text"] for b in c["broken_files"])]
+            )
         )
         return True
     if args.cmd != "needs":
@@ -216,4 +218,6 @@ def dispatch(args, root: Path) -> bool:
             print("\n".join([*(_line(r, keys) for r in rows), *(_person_line(i, t) for i, t in more)]))
         if rest:  # ORCH-2431: nothing is lost, one line says where the parked ones are
             print(f"{rest} parked, not listed here: orch needs --parked")
+        for b in tickets.broken_files(root):  # ORCH-5108: never left out silently
+            print(b["text"])
     return True

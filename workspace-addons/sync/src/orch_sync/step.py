@@ -81,7 +81,7 @@ STATE = "run/sync/state.json"
 
 def write(root, relative, data):
     p = repo.safe(root, relative)
-    p.parent.mkdir(parents=True, exist_ok=True)
+    repo.make_folder(root, p.parent)
     try:
         mode = stat.S_IMODE(p.stat().st_mode)
     except FileNotFoundError:
@@ -366,7 +366,7 @@ def _read_tree_cached(root, head, index):
 def _save_stat_cache(root, index):
     try:
         target = repo.safe(root, STAT_CACHE)
-        target.parent.mkdir(parents=True, exist_ok=True)
+        repo.make_folder(root, target.parent)
         part = target.with_name(target.name + ".part")
         shutil.copy2(index, part)
         os.replace(part, target)
@@ -1183,7 +1183,7 @@ def _run(root, reason, now, remote_allowed):
                             remote = result.commit
                         validate_tree(root, result.commit)
             scratch_root = repo.safe(root, "run/tmp-sync")
-            scratch_root.mkdir(parents=True, exist_ok=True)
+            repo.make_folder(root, scratch_root)
             with tempfile.TemporaryDirectory(dir=scratch_root) as scratch:
                 index = Path(scratch) / "index"
                 with syncgate.hold(root):

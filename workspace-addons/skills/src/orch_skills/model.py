@@ -596,6 +596,7 @@ def services(root: Path, account_home: Path | None = None) -> list[dict]:
     asker = check[1] if check else None
     orch_list, reach = _orch_list(root, list(tl))
     own_out = _own_left_out(root)
+    apps = app_states(root)
     items = []
     for c in conns:
         if c.get("shadowed"):
@@ -642,6 +643,8 @@ def services(root: Path, account_home: Path | None = None) -> list[dict]:
         if marked:
             it["off_for_all"] = True  # no "<tool> still sees it": the handover leaves it out for every tool
         if listed is not None:
+            if c["name"] in apps:
+                it["apps"] = apps[c["name"]]
             _orch_signin(root, it, listed, reach, on)
         elif c.get("profile"):
             it["signin"] = (
@@ -684,6 +687,17 @@ def services(root: Path, account_home: Path | None = None) -> list[dict]:
 
 
 # ---- orch's own server list (ORCH-4405/4406/4407): one sign-in per server, handed to every tool -------------
+
+
+def app_states(root: Path) -> dict[str, dict]:
+    """Apps in Chat (ORCH-4673): the servers whose answers brought a small app, {name: {on, addresses, new, code}}."""
+    try:
+        from orch import mcpapps
+
+        return mcpapps.servers(root)
+    except Exception:  # noqa: BLE001 - an older core has no apps: no column
+        return {}
+
 
 ACCOUNT_OFF = "Off for helpers here, like all account connectors"
 TOOL_OFF = "Off for helpers here: not a workspace service. orch mcp import"

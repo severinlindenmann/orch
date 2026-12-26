@@ -25,6 +25,10 @@
   // A cut keeps a web mark until the next sign-in: the open page often notices it first, while nobody looks, and
   // the page loaded again must still say why (ORCH-5839).
   function endSession(state) {
+    // what still runs stops too: a text being read aloud, the microphone, an open file; the person's settings go
+    recDrop(); speakStop();
+    if (V.view && V.view.src) URL.revokeObjectURL(V.view.src);
+    Object.assign(V, { view: null, pins: [], pinMode: false, pinEdit: null, settings: null, settingsAsked: false });
     if (state === 'cut') markCut(); else webMark(false);
     feedReset(); feedForget(); dropDev(); keysDrop(); blobsDrop(); offlineForget();
     DEV = null; DKEY = null; MEMKEY = null; clearInterval(timer);
@@ -48,6 +52,7 @@
       await loadAll(); if (withThread !== false) await loadThread();
       if (!ifNew || was !== D.sig + JSON.stringify(D.thread)) render();
       badgeAgain(); snapSave(); pushStateSave(); if (P.out.length) outboxFlush();
+      newsLoad();
     } catch (e) { if (e instanceof Cut) cut(); } finally { busy = false; }
   }
   // The live stream says something came in the old format (ORCH-4939): read it now, at most once a second; a read

@@ -789,6 +789,17 @@ def _card_of_entry(e: dict) -> dict | None:
     return card(m, e["git"], e["git"]["commit"], e["hash"], packages)
 
 
+def _person_only() -> None:
+    """ORCH-5172: which code from a link runs as the person, on the whole computer, is their choice."""
+    from orch import addonown
+
+    if addonown.helper_here():
+        raise Refused(
+            "Only a person adds, updates or rolls back an add-on from a link. Ask them: Settings, Add-ons "
+            "(or put a card on your ticket with orch ask)."
+        )
+
+
 def add(
     root: Path,
     link_spec: str,
@@ -799,6 +810,7 @@ def add(
 ) -> dict:
     """Fetch, read, show the card and on yes install and turn the add-on on in this workspace. `commit`:
     exactly that version (the one a card showed); the link's branch or tag stays the one updates follow."""
+    _person_only()
     where = parse(link_spec)
     with fetched(where["link"], where["ref"], _pinned(commit)) as (repo, commit):
         folder = find_addon(repo, where["name"])
@@ -848,15 +860,17 @@ def add(
         entry["previous"] = {k: old[k] for k in ("source", "version", "hash", "git", "env") if k in old}
     elif old is not None and "previous" in old:
         entry["previous"] = old["previous"]
-    _save(root, entry)
+    _save(root, entry, replaced=old is not None and old.get("hash") != snap["hash"])
     c["updated"] = bool(diff is not None or (old is not None and old.get("hash") != snap["hash"]))
     if diff:
         c["changes"] = diff
     return c
 
 
-def _save(root: Path, entry: dict) -> None:
-    """Write the entry, record this person's yes for this workspace and turn it on here."""
+def _save(root: Path, entry: dict, replaced: bool = False) -> None:
+    """Write the entry, record this person's yes for this workspace and turn it on here. `replaced`: its code
+    changed (an update, Go back), so where it runs in the background it is restarted: `start` alone leaves a
+    running process as it is, on the old code."""
     name = entry["name"]
     reg = [e for e in addons.registry(ships_check=False) if e["name"] != name] + [entry]
     addons._save_registry(reg)
@@ -876,12 +890,19 @@ def _save(root: Path, entry: dict) -> None:
         if entry["git"].get("ref"):
             a[name]["source"]["ref"] = entry["git"]["ref"]
         addons._save_active(root, a)
-    for line in addons._start_added(root, [name]):
+    from orch import services
+
+    runs = {e["workspace"] for e in services.running() if e["addon"] == name}
+    lines = addons._restart_updated(root, only={name}) if replaced and runs else []
+    if not replaced or str(root.resolve()) not in runs:
+        lines += addons._start_added(root, [name])
+    for line in lines:
         print(line)
 
 
 def back(root: Path, name: str, yes: bool = False) -> dict:
     """Go back to the version before the last update (its copy and environment were kept)."""
+    _person_only()
     e = _entry(name)
     if e is None or not e.get("git"):
         raise Refused(f"{name} is not an add-on from a link on this computer.")
@@ -913,7 +934,7 @@ def back(root: Path, name: str, yes: bool = False) -> dict:
         "env": prev["env"],
         "previous": {k: e[k] for k in ("source", "version", "hash", "git", "env") if k in e},
     }
-    _save(root, entry)
+    _save(root, entry, replaced=True)
     back_card["went_back"] = True
     return back_card
 

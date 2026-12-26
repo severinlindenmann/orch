@@ -90,3 +90,19 @@ test('no notice while it runs or is off on purpose, and never two: a view with i
   assert.equal(find(page, 'page-stopped'), null);
   assert.match(text(page), /nothing is checked\.Start$/);
 });
+
+test("the page's own turn asks nothing while its last ask is still open (ORCH-5741)", async () => {
+  const {c, fetched} = context();
+  let turn, done;
+  c.setInterval = fn => { turn = fn; return 1; };
+  c.fetch = url => { fetched.push(url); return new Promise(ok => { done = () => ok({ok:true, json:async () => ({state:'ok', view:{blocks:[]}})}); }); };
+  const settle = () => new Promise(setImmediate);
+  c.startAddon('services');
+  turn(); turn();
+  assert.equal(fetched.length, 1);
+  done(); await settle();
+  assert.equal(fetched.length, 1, 'and none follows it by itself');
+  turn();
+  assert.equal(fetched.length, 2);
+  done(); await settle();
+});

@@ -162,7 +162,8 @@ def request(
         return dict(item), True
 
     item, new = _edit(add)
-    if new and item["state"] == "asking":
+    # no card yet: a new request, or one whose card was refused or never made (the command ended in between)
+    if item["state"] == "asking" and not item.get("qid") and item.get("ticket"):
         qid = _ask(root, item, peer, who)
         item = _edit(lambda items: _set(items, item, qid=qid)) or item
     return {**item, "peer": peer, "new": new, "text": _said(item, peer)}

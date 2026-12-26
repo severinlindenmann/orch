@@ -83,12 +83,12 @@ def build(root, settings, now=None):
     rows = []  # the choice below says the current setting; no extra row (owner sweep 14 Nov)
     if s["mode"] != "off" and not unreadable:
         # W-058d (owner 28 Nov): one line first: where the backup goes and when it last worked
-        rows.append(
-            {
-                "label": "Backed up to",
-                "value": clean(f"{place(s)}, last time {local_time(s['last_ok'])}", 120),
-            }
-        )
+        # ORCH-5656: before the first backup worked nothing is backed up there yet, and the row says so
+        last = local_time(s["last_ok"])
+        if last == "never":
+            rows.append({"label": "Backs up to", "value": clean(f"{place(s)}, not yet", 120)})
+        else:
+            rows.append({"label": "Backed up to", "value": clean(f"{place(s)}, last time {last}", 120)})
         rows.append({"label": "Status", "value": clean(text, 120), "tone": tone})
         rows.append({"label": "Last synced", "value": local_time(s["last_ok"])})
         if s.get("next_run"):

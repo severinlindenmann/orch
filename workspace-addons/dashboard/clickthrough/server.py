@@ -505,8 +505,9 @@ def read_lines() -> None:
             print("forgot update-info", flush=True)
         elif (
             line.strip() == "end-webhooks"
-        ):  # after each click-through: the stand-in relay has none, as at the start
+        ):  # after each click-through: the stand-in relay has no webhooks and no Web app, as at the start
             RELAY.webhooks.clear()
+            RELAY.me.pop("web_app", None)
             print("ended webhooks", flush=True)
 
 

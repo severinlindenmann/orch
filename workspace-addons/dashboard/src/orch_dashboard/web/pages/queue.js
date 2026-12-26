@@ -161,8 +161,10 @@ const qOn = a => a.on || a.on_key;
 const qKids = (d, id) => qArr(d.after).filter(a => qOn(a) === id);
 const qBelow = (d, id, seen = new Set()) => qKids(d, id).reduce((all, a) => { if (seen.has(a.id)) return all; seen.add(a.id); return all.concat(a.id, qBelow(d, a.id, seen)); }, []);
 // The ticket a waiting one follows when it has no row on this page (in Backlog or Review, waits itself): its name comes
-// with the waiting row, never its id (ORCH-4959)
-const qFollowed = a => ({id:qOn(a), title:a.on_title || 'Another ticket', nolink:!a.on});
+// with the waiting row, never its id (ORCH-4959), with its key in front (ORCH-5291)
+const qKeyed = (key, title) => key && key !== title ? key + ' ' + title : title;
+const qFollowed = a => ({id:qOn(a), title:qKeyed(a.on_ticket, a.on_title || 'Another ticket'), nolink:!a.on});
+const Q_STATE = {open:'is in Backlog', ready:'is in To do', active:'is Working', waiting:'is Waiting', review:'is in Review', done:'is Done', dropped:'is marked Won’t do'};
 function qTree(d, id, depth = 0) {
   const kids = qKids(d, id);
   if (!kids.length || depth > 20) return null;
@@ -281,10 +283,10 @@ function qChains(d, g, heads, wontRow) {
   const stands = a => {
     const n = qBelow(d, qOn(a)).length, stuck = ' · ' + (n === 1 ? '1 ticket waits for it and cannot start' : n + ' tickets wait for it and cannot start');
     const own = qArr(d.wont).find(x => x.id === a.on);
-    if (own) return {stuck:own.kind === 'stopped', row:wontRow(own, own.kind === 'stopped' ? stuck : ''), on:own};
+    if (own) return {stuck:own.kind === 'stopped', row:wontRow({...own, title:qKeyed(a.on_ticket, qName(own))}, own.kind === 'stopped' ? stuck : ''), on:own};
     const on = qFollowed(a);
     return a.on_backlog ? {stuck:true, on, row:qRow(on, {st:'is in Backlog' + stuck, warn:true, end:h('button', {type:'button', className:'btn outline sm', 'data-action':'queue-act', 'data-act':'todo', 'data-ticket':on.id, 'aria-label':'Move to To do: ' + qName(on), 'data-key':'queue-todo-' + on.id, disabled:snapshot}, 'Move to To do')})}
-      : {stuck:false, on, row:qRow(on)};
+      : {stuck:false, on, row:qRow(on, {st:Q_STATE[a.on_status] || ''})};
   };
   const all = heads.map(stands), draw = list => list.length ? h('div', {className:'queue-sub', role:'list'}, list.map(x => qChain(d, x.on, x.row))) : null;
   const going = all.filter(x => !x.stuck);

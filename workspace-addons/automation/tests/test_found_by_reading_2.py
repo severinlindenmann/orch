@@ -157,9 +157,7 @@ def test_a_stopped_script_names_no_time_limit_a_script_repeat_cannot_have(ws, mo
     tid = "t_scr00051"
     add_ticket(ws, tid, ext={"automation": {**REPEAT, "script": "hang"}})
     said = []
-    assert (
-        scripts.run(ws, tid, "hang", fmt(T(8)), lambda why, ran=False: said.append(why)) == scripts.TIMED_OUT
-    )
+    assert scripts.run(ws, tid, "hang", fmt(T(8)), lambda why, **_: said.append(why)) == scripts.TIMED_OUT
     assert len(said) == 1 and "was stopped" in said[0] and "Check what it waits for" in said[0]
     with pytest.raises(actions.Bad, match="has no time limit"):
         actions.act(ws, "limit", tid, by="human:tester", value="120")

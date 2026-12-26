@@ -1391,6 +1391,10 @@ def test_workflow_state_defaults_off_and_reads_core_config(tmp_path, monkeypatch
     config.set_agents_may_finish(ws, True, "human:tester")
     assert load_settings(ws, None)["agents_may_finish"] is True
     assert load_settings(ws, None)["reviewer_on"] is False
+    assert load_settings(ws, None)["file_problem"] is None
+    (ws / ".orch" / "config.toml").write_text("[workspace\n", encoding="utf-8")  # ORCH-5110
+    bad = load_settings(ws, None)["file_problem"]
+    assert bad["file"] == ".orch/config.toml" and bad["line"] == 1 and "Correct line 1" in bad["fix"]
 
 
 def test_human_env_drops_the_agent_variables(ws, monkeypatch):
@@ -2821,6 +2825,10 @@ def test_session_numbers_and_bind_argv_and_refusals():
     ]  # fmt: skip
     assert b("session.new", {"kind": "terminal", "session": "t_abcdef"}) == [
         "session", "new", "t_abcdef", *common,
+    ]  # fmt: skip
+    # ORCH-5536: a new permission mode on Empty helper 2 goes to that one, not to the kind (= number 1)
+    assert b("session.new", {"kind": "empty", "session": "t_abcdef", "permissions": "edits"}) == [
+        "session", "new", "t_abcdef", "--permission-mode", "edits", *common,
     ]  # fmt: skip
     assert b("session.end", {"kind": "terminal", "session": "t_abcdef"}) == [
         "session", "end", "t_abcdef", *common,

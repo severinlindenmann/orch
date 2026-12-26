@@ -36,8 +36,8 @@
   }
 
   /* ---------- parts ---------- */
-  const link = k => `<a class="queue-t" href="${TICKET}" title="${esc(name(k))}">${esc(name(k))}</a>`;
-  const row = (k, o) => `<div class="queue-row">${o.n ? `<span class="queue-n" aria-label="Place ${o.n} in line">${o.n}</span>` : ''}<div class="queue-main">${link(k)}<span class="queue-st${o.warn ? ' is-warn' : ''}">${esc(o.st || '')}</span></div>${o.end || ''}</div>`;
+  const link = (k, t = name(k)) => `<a class="queue-t" href="${TICKET}" title="${esc(t)}">${esc(t)}</a>`;
+  const row = (k, o) => `<div class="queue-row">${o.n ? `<span class="queue-n" aria-label="Place ${o.n} in line">${o.n}</span>` : ''}<div class="queue-main">${link(k, o.keyed ? `${k} ${name(k)}` : name(k))}<span class="queue-st${o.warn ? ' is-warn' : ''}">${esc(o.st || '')}</span></div>${o.end || ''}</div>`;
   const runSays = r => (r.signal === 'quiet' ? r.says.replace(/^Quiet/, 'no progress') : r.left != null ? `about ${dur(r.left)} left` : 'working');
   const lineSays = (x, P) => { const when = lineWhen(x, P); return x.trouble ? x.trouble + (when ? ` · ${when}` : '') : when; };
   const lineWhen = (x, P) => (idle ? 'waits until Automation runs' : here ? 'waits until you turn it on here' : P[x.key].off ? 'waits while Start tickets by themselves is off' : P[x.key].at != null ? `starts in about ${dur(P[x.key].at)}` : '');
@@ -89,7 +89,7 @@
       .concat(stuck.map(r => row(r.key, { st: runSays(r), warn: true, end: `<a class="btn outline sm" href="${TICKET}" aria-label="Open ${esc(name(r.key))}">Open</a>` })));
     const WONT = { hold: ['paused by you', 'back', 'Resume'], stopped: ['stopped by you', 'back', 'Resume'], backlog: ['in Backlog', 'todo', 'Move to To do'] };
     const wontRow = x => row(x.key, { st: WONT[x.why][0], end: `<button type="button" class="btn outline sm" data-act="${WONT[x.why][1]}" data-key="${x.key}">${WONT[x.why][2]}</button>` });
-    const stuckRow = x => { const n = below(x.key).length; return row(x.key, { st: `${x.why === 'backlog' ? 'is in Backlog' : WONT[x.why][0]} · ${n === 1 ? '1 ticket waits' : `${n} tickets wait`} for it and cannot start`, warn: true, end: `<button type="button" class="btn outline sm" data-act="${WONT[x.why][1]}" data-key="${x.key}">${WONT[x.why][2]}</button>` }); };
+    const stuckRow = x => { const n = below(x.key).length; return row(x.key, { keyed: true, st: `${x.why === 'backlog' ? 'is in Backlog' : WONT[x.why][0]} · ${n === 1 ? '1 ticket waits' : `${n} tickets wait`} for it and cannot start`, warn: true, end: `<button type="button" class="btn outline sm" data-act="${WONT[x.why][1]}" data-key="${x.key}">${WONT[x.why][2]}</button>` }); };
     const hs = heads(), wont = M.skipped.filter(x => x.why !== 'answer' && !hs.includes(x)), gs = groups();
     const reason = g => {
       const id = `wait-${g.id}`, on = !!ui.open[id], chains = g.id === 'ticket', sub = html => `<div class="queue-sub" role="list">${html}</div>`;

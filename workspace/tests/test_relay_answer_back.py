@@ -150,6 +150,7 @@ def test_another_company_never_gets_a_result_by_itself(proj, run, rel):
     tid = _request(proj, run, rel)
     told = " ".join(i["text"] for i in runs.undelivered(proj, tid))
     assert "Answer it: orch relay send" in told and "do not send them yourself" not in told
+    assert "add --summary" in told, "ORCH-5881: said before a long answer is refused"
     prompt = runs.fresh_prompt(tickets.load(proj, tid), [], proj)
     assert "made from a message of the workspace" not in prompt
     _finish(proj, run, tid)

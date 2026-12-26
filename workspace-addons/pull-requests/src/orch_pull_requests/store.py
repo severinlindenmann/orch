@@ -224,6 +224,35 @@ def _to_front(rows: list[dict], row: dict) -> None:
     rows.insert(at, row)
 
 
+def clicked(root: Path, url: str, seen: str | None, head: str | None) -> tuple[dict, int] | None:
+    """ORCH-6107: a person said Merge on the card of a waiting entry at commit seen; head: that commit while it is
+    still the pull request's newest one, else None (no turn at the front). It goes behind the fixes (first) and
+    the ones clicked before it, ahead of every other waiting entry. (the entry, how many wait ahead of it), or None
+    when it does not wait."""
+
+    def go(rows):
+        row = find(rows, url)
+        if row is None or row.get("state") != WAITING:
+            return None
+        row.pop("waited_turn", None)
+        row.update(click_seen=seen, clicked=head)
+        if head and not row.get("first"):
+            rows.remove(row)
+            at = next(
+                (
+                    i
+                    for i, r in enumerate(rows)
+                    if r.get("state") == WAITING and not r.get("first") and not r.get("clicked")
+                ),
+                len(rows),
+            )
+            rows.insert(at, row)
+        line = [r for r in rows if r.get("state") == WAITING]
+        return dict(row), next(i for i, r in enumerate(line) if r is row)
+
+    return change(root, go)
+
+
 def add(root: Path, url: str, ticket: str | None, by: str, first: bool = False, **extra) -> tuple[dict, bool]:
     """Put a pull request at the end of the line. Already waiting or running: that entry, not a second one.
     first: it fixes the red base branch; it goes ahead of every waiting entry not marked first.
@@ -253,6 +282,8 @@ def add(root: Path, url: str, ticket: str | None, by: str, first: bool = False, 
             "added": now(),
         }
         row.update(extra, state=WAITING, why="waiting in line")
+        if old and old.get("proved"):  # the commit its own queue group was green on (ORCH-6107)
+            row["proved"] = old["proved"]
         if first:
             row["first"] = True
             _to_front(rows, row)
