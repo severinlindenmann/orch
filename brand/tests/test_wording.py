@@ -85,7 +85,11 @@ PY_GLOBS = ["workspace/src/**/*.py", "workspace-addons/*/src/**/*.py"]
 # "quoted string" or >tag text<. Comments and identifiers are not UI text.
 STRING = re.compile(r"\"(?:[^\"\\\n]|\\.)*\"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`|>([^<>]+)<")
 # code that is not shown: skip files that only hold kit internals
-SKIP_FILES = {"workspace/src/orch_ui/static/tokens.css", "workspace/src/orch_ui/static/icons.js"}
+SKIP_FILES = {
+    "workspace/src/orch_ui/static/tokens.css",
+    "workspace/src/orch_ui/static/icons.js",
+    "workspace/src/orch_ui/static/novnc.js",  # noVNC as it is, a library: it shows no words
+}
 
 
 def ui_files():
