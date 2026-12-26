@@ -442,7 +442,7 @@ def reruns(runs_: list[dict], t: datetime, ended) -> list[dict]:
         except (TypeError, ValueError):
             attempt = 1
         if when and hours(t - when) <= FLAKY_H and attempt > 1 and r.get("conclusion") == "success":
-            # the run's own end, not its jobs': a cancelled checkout leaves the gate job "failure"
+            # the run's own end, not its jobs': a cancelled checkout still leaves the closing job "failure"
             if not any(ended(r.get("databaseId"), n) in (None, *RED) for n in range(1, attempt)):
                 continue
             out.append(
