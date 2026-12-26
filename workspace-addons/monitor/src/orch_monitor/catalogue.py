@@ -177,7 +177,7 @@ def _size(path: Path, budget: float = SIZE_BUDGET_S, remember: bool = False) -> 
 
 
 def _is_link(p: Path) -> bool:
-    from .runfiles import is_link
+    from orch.runfiles import is_link
 
     return is_link(p)
 

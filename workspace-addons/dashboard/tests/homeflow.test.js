@@ -53,12 +53,6 @@ test('"What changed" shows at most about 3 plain lines per ticket, never commit 
   assert.match(c.plainChanged('Fixed data._run_orch in server.py ' + 'and more words '.repeat(30)), /…$/);  // nothing plain: the first sentence, cut short
   assert.equal(c.plainChanged(''), '');
 });
-test('"What changed" says a head the note repeats once and ends a head with a full stop (ORCH-407)', () => {
-  const c = ctx({tickets:() => [], ticketOf:() => null});
-  assert.equal(c.changedText({head:'Merged on green CI', detail:'Merged on green CI: 28 of 28.'}), 'Merged on green CI: 28 of 28.');
-  assert.equal(c.changedText({head:'Menu written', detail:'Three dishes.'}), 'Menu written. Three dishes.');
-  assert.equal(c.changedText({head:'Menu written.', detail:''}), 'Menu written.');
-});
 test('wait words read right: "1 day" not "1 days", the top bar has no "ago", a time wait is "Waiting until" (ORCH-1465)', () => {
   const now = Date.parse('2026-11-22T06:00:00Z');
   assert.equal(helpers.ago('2026-11-21T06:00:00Z', now), '1 day ago');

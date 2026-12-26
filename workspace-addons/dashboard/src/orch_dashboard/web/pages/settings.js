@@ -49,38 +49,8 @@ const settingsText = (tag, attrs, value) => {
 };
 const addonOpen = new Set(), agentTests = Object.create(null);
 const short = text => { const first = String(text || '').split(/(?<=[.!?])\s/)[0]; return first.length > 70 ? first.slice(0, 67).replace(/\s+\S*$/, '') + '…' : first; };
-function addonSummary(addon) {
-  if (addon.name === 'dashboard') return 'This page';
-  const d = addon.detail;
-  if (!addon.active || !d) return short(addon.description);
-  if (!d.connected) return 'Not connected yet';
-  const n = array(d.workspaces).length;
-  return h('span', {className:'on-dot'}, 'Connected' + (n ? ' · ' + n + (n === 1 ? ' workspace' : ' workspaces') : ''));
-}
-function addonFacts(addon) {
-  const d = addon.detail, rows = [];
-  const row = (label, value) => h('div', {}, h('dt', {}, label), h('dd', {}, value));
-  rows.push(row('Address', [settingsText('span', {className:'mono'}, d.address), h('button', {type:'button', className:'ad-more', 'data-copy-text':d.address}, 'Copy')]));
-  rows.push(row('Status', h('span', {className:'on-dot'}, 'Connected')));
-  const ws = array(d.workspaces);
-  if (ws.length) rows.push(row('Can talk to', ws.map(w => h('span', {className:w.online ? 'on-dot' : 'off-dot'}, settingsText('span', {}, w.name), settingsText('span', {className:'meta'}, ' · ' + (w.online ? 'Reachable from your phone' : 'Not reachable from your phone'))))));
-  return h('dl', {}, rows);
-}
 const FULL_WARNING = 'Never asks: a helper can change or delete anything in this folder and run any command without asking.';
 const PERMISSION_CHOICES = [['ask', 'Asks first', 'Before it changes anything. Example: it asks before editing a file.'], ['auto', 'Asks for risky things', 'It works on its own and asks only when something is risky. Example: it asks before deleting.'], ['full', 'Never asks', 'It changes things without asking. Example: it deletes a file straight away. Only use this if you trust it.']];
-function permissionsCard(settings) {
-  const saved = PERMISSION_CHOICES.some(([value]) => value === settings.permissions) ? settings.permissions : 'auto';
-  const current = settingsPending.has('permissions') ? settingsPending.get('permissions') : saved;
-  const rows = PERMISSION_CHOICES.map(([value, label, hint]) => {
-    const radio = h('input', {type:'radio', name:'settings-permissions', value, 'data-key':'settings-permissions-' + value, 'data-settings-permissions':value, disabled:snapshot});
-    radio.checked = value === current;
-    return h('label', {className:'card-row agent-opt' + (value === current ? ' sel' : ''), 'data-key':'settings-permissions-row-' + value}, radio,
-      h('div', {className:'grow'}, settingsText('h3', {}, label), settingsText('p', {className:'meta'}, hint)));
-  });
-  return h('div', {className:'stack', 'data-key':'settings-permissions'}, h('h2', {className:'set-sub'}, 'What a helper may do', ' ', settingsSaving('permissions')),
-    h('div', {className:'card'}, h('div', {className:'permission-choices', role:'radiogroup', 'aria-label':'What a helper may do'}, rows),
-      current === 'full' ? h('p', {className:'card-row bad', role:'note'}, FULL_WARNING) : null));
-}
 // ORCH-3274: Allowed without asking (the words the owner picked, 6 Dec): the scripts a helper may run here without asking
 // (orch run allowed), each with when it was last used and Remove. Only the person adds one (after Run once, its line in
 // the chat) or removes one; GET /api/allowed reads the list for the sign-in link's session only.
@@ -246,22 +216,6 @@ async function diagSwitch() {
 async function diagDelete() {
   const result = await settingsSend('diag.delete_reports', {}, 'diag');
   if (result.ok) window.orch.toast('Reports deleted.', 'ok');
-}
-function workflowCard(settings) {
-  return h('div', {className:'stack', 'data-key':'settings-workflow'},
-    h('div', {className:'card'}, h('div', {className:'card-row'},
-      h('div', {className:'grow'}, settingsText('h3', {}, 'Let helpers finish tickets'),
-        settingsText('p', {}, 'A helper may mark its own ticket Done. When this is off it asks you to review first.'),
-        settingsText('p', {className:'meta'}, 'Example: the helper fixes a typo and closes the ticket; you find it under Done.')),
-      h('span', {className:'switch-text', 'aria-hidden':'true'}, settings.agents_may_finish ? 'On' : 'Off'), h('button', {type:'button', className:'switch', role:'switch', 'aria-label':'Let helpers finish tickets', 'aria-checked':!!settings.agents_may_finish, 'data-key':'settings-switch-workflow', 'data-action':'workflow-set', disabled:snapshot || settingsBusy.has('workflow')})),
-      reviewPanel('workflow', settings)));
-}
-// Auto Reviewer (ORCH-1798, owner 24 Nov): turned on here (off by default); the Review page shows its card only while
-// a switch is on. The rows are the Review page's own (review.js), so both places say and do the same.
-function autoReviewerCard() {
-  if (typeof reviewAutoRows !== 'function') return null;
-  return h('section', {className:'card', 'data-key':'settings-auto-reviewer'},
-    h('header', {className:'card-h'}, h('h3', {}, 'Auto Reviewer')), ...reviewAutoRows('settings'));
 }
 function reviewerIdleRow(settings) {
   const line = settings.reviewer_on && typeof switchIdle === 'function' ? switchIdle(settings, settings.passes_run, ['workflow.reviewer'], 'Nothing is accepted by itself', 'settings-reviewer-idle') : null;
@@ -459,23 +413,6 @@ async function peopleRight(box) {
   const rights = PEOPLE_RIGHTS.map(([id]) => id).filter(id => id === box.dataset.peopleRight ? box.checked : person.rights.includes(id));
   await settingsSend('people.rights', {id:person.id, rights, revision:list.revision}, 'people');
 }
-// ORCH-971: both switches are about merged pull requests, so a plain folder (no GitHub remote, no pull-requests
-// add-on) does not see them. A switch that is already on still shows, so the person can turn it off. #1228: with the
-// pull-requests add-on on, the release switch lives on its own settings page instead (releaseMergeRow).
-const releaseInAddon = settings => array(settings?.addons).some(a => a.name === 'pull-requests' && a.active);
-function prSwitchCards(settings) {
-  const has = settings.pull_requests === true;
-  return [has || settings.reviewer_on ? reviewerCard(settings) : null, !releaseInAddon(settings) && (has || settings.release_merge_on) ? releaseMergeCard(settings) : null];
-}
-// Put new versions live without my click (ORCH-79): off = the owner clicks Merge on the release card; on = a release
-// with every check green merges by itself (orch review tend-releases). Only a person can turn it on.
-function releaseMergeCard(settings) {
-  return h('div', {className:'stack', 'data-key':'settings-release-merge'},
-    h('div', {className:'card'}, h('div', {className:'card-row'},
-      h('div', {className:'grow'}, settingsText('h3', {}, 'Put new versions live without my click'),
-        settingsText('p', {className:'meta'}, RELEASE_MERGE_WORDS)),
-      h('span', {className:'switch-text', 'aria-hidden':'true'}, settings.release_merge_on ? 'On' : 'Off'), releaseMergeButton(settings))));
-}
 const RELEASE_MERGE_WORDS = 'A release where all tests passed goes live by itself with your GitHub login. You get the short highlights afterwards. Off: you decide on the card.';
 function releaseMergeButton(settings, key = 'settings-switch-release-merge') {
   return h('button', {type:'button', className:'switch', role:'switch', 'aria-label':'Put new versions live without my click', 'aria-checked':!!settings?.release_merge_on, 'data-key':key, 'data-action':'release-merge-set', disabled:snapshot || settingsBusy.has('release_merge')});
@@ -543,7 +480,7 @@ let copySetupEditing = false;
 // touches, then [Verb] [Cancel]; never a typed word. It opens in place, in the same look as the command review of
 // "+ Add your own helper" (.cmd-preview with its .acts row). Only its first button makes the change.
 let settingsReview = null, settingsReviewFrom = null;
-const SETTINGS_REVIEW_BUSY = {share:'share', workflow:'workflow', 'copies-switch':'copies', 'copies-clean':'copies-clean'};
+const SETTINGS_REVIEW_BUSY = {share:'share', 'copies-switch':'copies', 'copies-clean':'copies-clean'};
 const copiesModeOf = settings => ['off', 'together', 'always'].includes(settings.copies) ? settings.copies : 'together';
 function settingsReviewText(id, settings) {
   if (id === 'share') return settings.share === true
@@ -738,14 +675,6 @@ function syncPausedHelp(card) {
 // ---- The Sync page (fb18): where, what and when, the last 5 syncs, one plain error with one button. ----
 const syncSize = n => n >= 1e6 ? Math.round(n / 1e6) + ' MB' : n > 0 ? Math.max(1, Math.round(n / 1e3)) + ' KB' : '0 KB';
 const syncWhen = value => time(value);
-// W-058d (owner 28 Nov): where the copy goes, in a few words, and the one line the Backup page opens with:
-// "Backed up to <place>, last time <when>". The choice itself is edited on the add-on's Settings page only.
-function syncPlaceWords(card) {
-  if (!card) return 'Reading…';
-  if (card.mode === 'remote' && card.remote) return 'Your storage at ' + (syncHost(card.remote) || 'the address you gave');
-  if (card.mode === 'remote') return 'Your storage (no address yet)';
-  return card.mode === 'local' ? 'This computer only' : 'Off';
-}
 // ORCH-5508: the encrypted copy in the Backup page's words: where it is and its last good time. While it fails the
 // line never reads as if all were well; the problem itself is copyPageProblem.
 function copyWords(copy) {
@@ -1748,8 +1677,7 @@ async function settingsReviewRun() {
     const on = settings.share !== true;
     const result = await settingsSend('share.set', {on}, 'share');
     if (result.ok) window.orch.toast(on ? 'Shared. Your team can now see this workspace.' : 'Not shared any more.', 'ok');
-  } else if (id === 'workflow') await settingsSend('workflow.set', {on:!settings.agents_may_finish}, 'workflow');
-  else if (id === 'copies-switch') await settingsSend('copies.set', {mode:copiesModeOf(settings) === 'off' ? 'together' : 'off'}, 'copies');
+  } else if (id === 'copies-switch') await settingsSend('copies.set', {mode:copiesModeOf(settings) === 'off' ? 'together' : 'off'}, 'copies');
   else await settingsSend('copies.clean', {}, 'copies-clean');
   settingsReviewFocus(from);
 }

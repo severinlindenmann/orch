@@ -193,8 +193,8 @@ test('the review buttons show whenever the status is Review, an open question fi
     card:(key, title, suffix, children) => h('section', {'data-key':key}, title, suffix, children), emptyRow:text => h('p', {}, text),
     questions:t => (t.questions || []).filter(q => q.answer == null), capitalise:v => v, date:() => '', dueText:() => '', time:() => '', ticketTabs:new Map(), addons:() => [], tickets:() => [], ticketOf:() => null,
     statusChip:() => h('span', {}, 'Ready for review'), chip:text => h('span', {}, text), href:id => '#ticket/' + id, MOVE_CHOICES:[], moveTicket(){}, button:label => h('button', {}, label), locksX:0, loadArtifacts(){}, ticketArtifactPreview:() => null, agentBar:() => null,
-    surface:v => v, inlineField:() => null, ticketHistoryPanel:() => null, artifactsPanel:() => null, ticketParts:() => null, taskRows:() => null, addTaskRow:() => null, artifactCount:() => 0,
-    linksCard:() => null, fieldSections:() => null, selectTicketTab(){}, ticketLinks:() => null, addonRows:() => null, ticketDoneLine:() => null, mountQuestion(){}, state:{runs:{}}, snapshot:false,
+    surface:v => v, inlineField:() => null, ticketHistoryPanel:() => null, artifactsPanel:() => null, ticketParts:() => null, taskRows:() => null, addTaskRow:() => null, 
+    linksCard:() => null, fieldSections:() => null, selectTicketTab(){}, ticketLinks:() => null, addonRows:() => null, mountQuestion(){}, state:{runs:{}}, snapshot:false,
     repeatsAddon:() => null, fetch:() => new Promise(() => {})};
   vm.createContext(ctx); vm.runInContext(source, ctx); vm.runInContext(startSource, ctx);
   const text = JSON.stringify(ctx.detail({id:'t_test', title:'Test', status:'review', questions:[{id:'q1', text:'Which colour?', options:[]}]}));
@@ -228,8 +228,8 @@ test('Repeat (not Copy ticket) shows in the ticket menu only when the repeats ad
     card:(key, title, suffix, children) => h('section', {'data-key':key}, title, suffix, children), emptyRow:text => h('p', {}, text),
     questions:t => (t.questions || []).filter(q => q.answer == null), capitalise:v => v, date:() => '', dueText:() => '', time:() => '', ticketTabs:new Map(), addons:() => [], tickets:() => [], ticketOf:() => null,
     statusChip:() => h('span', {}, 'Ready for review'), chip:text => h('span', {}, text), href:id => '#ticket/' + id, MOVE_CHOICES:[], moveTicket(){}, button:label => h('button', {}, label), locksX:0, loadArtifacts(){}, ticketArtifactPreview:() => null, agentBar:() => null,
-    surface:v => v, inlineField:() => null, ticketHistoryPanel:() => null, artifactsPanel:() => null, ticketParts:() => null, taskRows:() => null, addTaskRow:() => null, artifactCount:() => 0,
-    linksCard:() => null, fieldSections:() => null, selectTicketTab(){}, ticketLinks:() => null, addonRows:() => null, ticketDoneLine:() => null, mountQuestion(){}, state:{runs:{}}, snapshot:false,
+    surface:v => v, inlineField:() => null, ticketHistoryPanel:() => null, artifactsPanel:() => null, ticketParts:() => null, taskRows:() => null, addTaskRow:() => null, 
+    linksCard:() => null, fieldSections:() => null, selectTicketTab(){}, ticketLinks:() => null, addonRows:() => null, mountQuestion(){}, state:{runs:{}}, snapshot:false,
     repeatsAddon:() => null, fetch:() => new Promise(() => {})};
   vm.createContext(ctx); vm.runInContext(source, ctx); vm.runInContext(startSource, ctx);
   const t = {id:'t_test', title:'Test', status:'open', questions:[]};
@@ -257,16 +257,10 @@ test('agent label uses adapter settings for missing and old claims', () => {
   assert.equal(helpers.agentLabel({}, {}), 'Helper');
   assert.equal(helpers.agentLabel(settings, {agent:'codex'}), 'Codex');
 });
-test('task outcomes and result cards use plain text without sizes', () => {
+test('task outcomes use plain text without sizes', () => {
   const ev = {type:'file',ref:'seating-plan.md',text:'seating-plan.md · 109 B',by:'agent:claude'};
   assert.equal(helpers.outcome({done:true,evidence:[]}), 'Completed.');
   assert.equal(helpers.outcome({done:true,evidence:[ev]}), 'Seating plan');
-  const c = context({clean:String, ticketActor:() => 'Claude', ticketPreviewTile:() => 'preview', ticketButton:l => l, previewFile(){}, snapshot:false, state:{}});
-  vm.runInContext(source.slice(source.indexOf('const KIND_WORD'), source.indexOf('function artifactsPanel')), c);
-  const card = c.ticketResultCard({id:'t_test'}, ev);
-  const text = JSON.stringify(card);
-  assert.match(text, /ticket-result/);
-  assert.doesNotMatch(text, /109|Helper says|Completed/);
 });
 
 test('next question stays above every tab and is shown once, with no second Answer in the header (ORCH-2140 W3)', () => {
@@ -299,7 +293,7 @@ test('result preview tiles keep HTML static and bound text excerpts', async () =
   const ctx = {h, window:{UI:{...kitState}, DashHelpers:helpers}, snapshot:false, route:() => ({kind:'home'}), render(){}, URL, TextDecoder, fetch:async () => new Response('line\n'.repeat(1000),{headers:{'Content-Type':'text/plain'}})};
   vm.createContext(ctx);
   vm.runInContext(source.slice(source.indexOf('const PREVIEW_EXT'),source.indexOf('function loadArtifacts')),ctx);
-  vm.runInContext(source.slice(source.indexOf('const ticketPreviewText'),source.indexOf('function ticketResultCard')),ctx);
+  vm.runInContext(source.slice(source.indexOf('const ticketPreviewText'),source.indexOf('// "Share with group"')),ctx);
   const html = ctx.ticketPreviewTile({id:'t_test'},{name:'plan.html'});
   assert.doesNotMatch(JSON.stringify(html), /iframe|<html|src/);
   const text = ctx.ticketPreviewTile({id:'t_test'},{name:'plan.txt'});
@@ -315,7 +309,7 @@ test('a listed file the server cannot find says it is missing in its preview til
   const ctx = {h, window:{UI:{...kitState}, DashHelpers:helpers}, snapshot:false, route:() => ({kind:'home'}), render(){}, URL, TextDecoder, fetch:async () => new Response('not found',{status:404})};
   vm.createContext(ctx);
   vm.runInContext(source.slice(source.indexOf('const PREVIEW_EXT'),source.indexOf('function loadArtifacts')),ctx);
-  vm.runInContext(source.slice(source.indexOf('const ticketPreviewText'),source.indexOf('function ticketResultCard')),ctx);
+  vm.runInContext(source.slice(source.indexOf('const ticketPreviewText'),source.indexOf('// "Share with group"')),ctx);
   const tile = ctx.ticketPreviewTile({id:'t_test'},{name:'orders-5000.csv'},'evidence');
   await new Promise(resolve => setTimeout(resolve,20));
   assert.match(JSON.stringify(tile), /This file is missing/);
@@ -326,7 +320,7 @@ test('task proof chips: only plain evidence files and http(s) links get a chip, 
   const opened = [];
   const button = (text, cls, click) => ({tag:'button', text, cls, click});
   const c = context({h, button, snapshot:false, safeHref:u => u, array:v => Array.isArray(v) ? v : [], clean:String, previewFile:(...a) => opened.push(a), proofLabel:ev => ev.ref});
-  vm.runInContext(source.slice(source.indexOf('const KIND_WORD'), source.indexOf('function ticketResultCard')), c);
+  vm.runInContext(source.slice(source.indexOf('const KIND_WORD'), source.indexOf('// "Share with group"')), c);
   vm.runInContext(source.slice(source.indexOf('// A small chip per proof'), source.indexOf('function taskRows')), c);
   vm.runInContext('globalThis.evidenceFile = evidenceFile', c);
   const t = {id:'t_a'}, base = '.orch/tickets/t_a/evidence/';
@@ -684,12 +678,12 @@ test('a file that is both an artifact and a proof shows once in the Files tab an
   const h = (tag, attrs = {}, ...kids) => ({tag, attrs, children:kids.flat(Infinity).filter(x => x != null && x !== false), append(...more){this.children.push(...more);}});
   const shot = {type:'file', ref:'.orch/tickets/t_both/evidence/shot.pdf', title:'Shot', at:'2026-11-01T10:00:00Z'};
   const t = {id:'t_both', title:'Both', status:'doing', checklist:[{id:'a', text:'One', done:true, evidence:[shot]}]};
-  const ctx = {repeatsAddon:() => null, window:{UI:{...kitState}, DashHelpers:helpers, orch:{toast(){}}}, document:{addEventListener(){}}, addEventListener(){}, h, array:v => Array.isArray(v) ? v : []};
+  const ctx = {repeatsAddon:() => null, window:{UI:{...kitState}, DashHelpers:helpers, orch:{toast(){}}}, document:{addEventListener(){}}, addEventListener(){}, h, array:v => Array.isArray(v) ? v : [], clean:v => String(v ?? ''), tickets:() => [t]};
   vm.createContext(ctx); vm.runInContext(source, ctx); vm.runInContext(startSource, ctx);
   ctx.snapshot = false;
   vm.runInContext("artifactData.set('t_both', {at:Date.now(), data:{files:[{name:'shot.pdf', size:10}]}});", ctx);
   ctx.tt = t;
-  assert.deepEqual(Array.from(vm.runInContext('[artifactEntries(tt).length, artifactCount(tt)]', ctx)), [1, 1]);
+  assert.deepEqual(Array.from(vm.runInContext('[ticketFileCount(tt), ticketFileEntries(tt).length]', ctx)), [1, 1]);
 });
 test('Results of a Done ticket shows the completion note, newest first, and nothing for other states', () => {
   const c = context({clean:v => String(v ?? ''), time:v => String(v).slice(11, 16), resultFiles:() => [], headerProof:() => null});

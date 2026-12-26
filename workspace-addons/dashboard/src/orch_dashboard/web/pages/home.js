@@ -132,7 +132,6 @@ const ticketLink = t => h('a', {href:href(t.id)}, window.DashHelpers.keyTag(t, h
 const STUCK_ROWS = ['helper:permission', 'helper:failing', 'reviewer:unsure'];
 const HELPER_ROWS = ['helper:unmerged', 'helper:idle', 'helper:gone', ...STUCK_ROWS];
 const isHelperRow = row => !!row && row.source === 'core' && HELPER_ROWS.includes(row.kind) && !!row.ticket;
-const isStuckRow = row => isHelperRow(row) && STUCK_ROWS.includes(row.kind);
 // The words sent to the helper are fixed here; the Review page's stuck card sends the same ones.
 const MERGE_ASK = 'The pull request of this ticket passed its checks but is still open. If the ticket or the workspace rules say to merge it, merge it now and record it on the ticket; if not, say on the ticket why it stays open.';
 const NUDGE = 'You have been idle for a while with open tasks on this ticket. Carry on with the next open task, or ask if something blocks you.';
@@ -427,13 +426,6 @@ function updateCheckCard() {
   return h('div', {className:'banner attn', 'data-key':'update-check', role:'status'},
     h('p', {className:'grow'}, what + (c.back_to ? ' Go back to release ' + c.back_to + '?' : '')), ...actions);
 }
-// What the helper wrote when work finished: the outcome, else the completion note.
-function changedWords(t) {
-  const o = typeof outcomeOf === 'function' ? outcomeOf(t) : {}, first = String(o.changed || o.why || '').split('\n')[0].trim();
-  if (first) return {head:first.length > 110 ? first.slice(0, 107) + '…' : first, detail:o.changed ? o.why || '' : ''};
-  const n = typeof completionNotes === 'function' ? completionNotes(t)[0] : null;
-  return n ? {head:n.head, detail:n.body} : null;
-}
 // Plain words only (ORCH-407, report r-1118-0544: whole helper summaries with commit ids, file
 // and test names, 8+ lines each): the sentences without technical names, in order, up to CHANGED_CHARS; when no
 // sentence is plain, the first one, cut short.
@@ -456,13 +448,6 @@ function plainChanged(text, max = CHANGED_CHARS) {
     out = out ? out + ' ' + s : s;
   }
   return cut(out);
-}
-// the head and its detail as sentences: a head the detail repeats is said once, a head without an end gets a full stop
-function changedText(words) {
-  const head = clean(words.head || '').trim(), detail = clean(words.detail || '').trim();
-  if (!detail) return head;
-  if (!head || detail.startsWith(head.replace(/…$/, ''))) return detail;
-  return head + (/[.!?…]$/.test(head) ? ' ' : '. ') + detail;
 }
 // What helpers need (ORCH-45, drawn and chosen on ORCH-43): a login, connection or key that runs out within three days
 // is a row in Needs you; one that stopped working or cannot be reached is the red banner at the top, naming the tickets

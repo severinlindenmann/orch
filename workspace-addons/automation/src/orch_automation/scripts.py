@@ -26,7 +26,7 @@ import tomllib
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import runfiles
+from orch import runfiles
 
 
 def _orch_cmd() -> list[str]:

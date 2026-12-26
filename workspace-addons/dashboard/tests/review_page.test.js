@@ -422,20 +422,15 @@ test('Auto Review: one small button at the top right that opens the switches, wh
   assert.equal(snap.reviewAutoMenu(), null, 'a read-only copy: no button');
   assert.equal(await snap.reviewSwitch('auto'), null);
 });
-test('Auto Review: says Off while every switch is off, still on Review to turn on; Settings draws the same rows (ORCH-1798, ORCH-4564)', () => {
+test('Auto Review: says Off while every switch is off, still on Review to turn on (ORCH-1798, ORCH-4564)', () => {
   const off = ctx({review:{cards:[], accepted:[]}, settings:{auto_reviewer_on:false, away_on:false}});
   const menu = off.reviewAutoMenu();
   const btn = nodes(menu).find(n => n.attrs?.['data-key'] === 'review-auto-btn');
   assert.match(text(btn), /Auto Review: Off/);
   assert.equal(btn.attrs['data-on'], null);
-  // Settings > General draws the same rows (its own keys), with both switches off
-  const src = read('pages/settings.js');
-  vm.runInContext(src.slice(src.indexOf('function autoReviewerCard'), src.indexOf('// Accept small finished work for me')), off);
-  const set = off.autoReviewerCard();
-  assert.equal(set.attrs['data-key'], 'settings-auto-reviewer');
-  assert.deepEqual(nodes(set).filter(n => n.attrs?.role === 'switch').map(n => [n.attrs['data-key'], n.attrs['data-action'], n.attrs['aria-checked']]),
-    [['settings-switch-auto', 'auto-reviewer-set', false], ['settings-switch-away', 'away-set', false], ['settings-switch-propose', 'reviewer-mode-set', false]]);
-  const words = text(set);
+  assert.deepEqual(nodes(menu).filter(n => n.attrs?.role === 'switch').map(n => [n.attrs['data-key'], n.attrs['data-action'], n.attrs['aria-checked']]),
+    [['review-switch-auto', 'auto-reviewer-set', false], ['review-switch-away', 'away-set', false], ['review-switch-propose', 'reviewer-mode-set', false]]);
+  const words = text(menu);
   assert.match(words, /shows in the ticket\u2019s history, and you can undo it/);
   for (const w of ['Words, names', 'deploy', 'recommendation']) assert.ok(!words.includes(w), 'no orch-only word: ' + w);
   const on = ctx({review:{cards:[], accepted:[]}, settings:{auto_reviewer_on:true, away_on:false}});

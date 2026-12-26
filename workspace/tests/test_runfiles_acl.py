@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from orch_automation import runfiles
+from orch import runfiles
 
 SID = "S-1-5-21-111-222-333-1001"
 
@@ -221,7 +221,7 @@ def test_pid_checks_never_trust_odd_values():
 
 
 def test_runs_args_matches_whole_words_with_spaces_in_the_path():
-    cmd = "/usr/bin/python3 -P -m orch_automation --dir /Users/jürg/Mein Ordner run"
+    cmd = "/usr/bin/python3 -P -m orch_demo --dir /Users/jürg/Mein Ordner run"
     assert runfiles.runs_args(cmd, ["--dir", "/Users/jürg/Mein Ordner", "run"])
     assert not runfiles.runs_args(cmd, ["--dir", "/Users/jürg/Mein", "run"])
     assert not runfiles.runs_args(cmd + "2", ["--dir", "/Users/jürg/Mein Ordner", "run"])

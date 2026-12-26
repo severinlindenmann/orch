@@ -15,8 +15,9 @@ import time
 import urllib.request
 from pathlib import Path
 
-from . import runfiles
-from .runfiles import alive, valid_pid
+from orch import runfiles
+from orch.runfiles import alive, valid_pid
+
 from .server import DEFAULT_PORT
 
 NONCE_RE = re.compile(r"^[0-9a-f]{32}$")

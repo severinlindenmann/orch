@@ -21,33 +21,23 @@ function listCtx(extra = {}) {
     button:(label, cls, fn) => { const b = h('button', {className:'btn ' + cls}, label); b.onclick = fn; return b; }, ...extra};
   vm.createContext(c); vm.runInContext(listSrc, c); return c;
 }
-test('Dash 21: no chip when it matches the section; Done shows the finish day; next step only with the actual question', () => {
+test('Dash 21: next step only with the actual question', () => {
   const c = listCtx();
-  assert.equal(c.ticketAttentionChip({status:'review'}, 'review'), null);
-  assert.equal(text(c.ticketAttentionChip({status:'review'}, 'active')), 'review');
-  assert.equal(c.ticketAttentionChip({status:'waiting', questions:[{text:'Which?'}]}, 'waiting'), null);
-  assert.match(text(c.ticketAttentionChip({status:'done', updated_at:'2026-11-12T10:00:00Z'}, 'done')), /^Finished /);
-  assert.doesNotMatch(text(c.ticketNext({id:'r', status:'review'})), /Next step|Read the result/);
-  assert.equal(c.ticketNext({id:'a', status:'active', checklist:[{text:'Draft it'}]}), null);
+  assert.doesNotMatch((c.ticketNextText({id:'r', status:'review'})), /Next step|Read the result/);
+  assert.equal(c.ticketNextText({id:'a', status:'active', checklist:[{text:'Draft it'}]}), '');
 });
 test('ORCH-69: board and list cards carry no Start helper or Resume button; a paused ticket keeps its Paused line', () => {
   const c = listCtx();
-  const paused = c.ticketNext({id:'p', status:'open', sessions:[{id:'s1'}], updated_at:'2026-11-12T10:00:00Z'});
+  const paused = c.ticketNextText({id:'p', status:'open', sessions:[{id:'s1'}], updated_at:'2026-11-12T10:00:00Z'});
   assert.match(text(paused), /^Paused /);
   assert.doesNotMatch(text(paused), /Continue|Start helper/);
-  assert.equal(c.ticketNext({id:'n', status:'open'}), null, 'a To do card has no button');
-  assert.equal(c.ticketNext({id:'t', status:'open', checklist:[{text:'typed by me'}]}), null, 'typed tasks alone: no button');
+  assert.equal(c.ticketNextText({id:'n', status:'open'}), '', 'a To do card has no button');
+  assert.equal(c.ticketNextText({id:'t', status:'open', checklist:[{text:'typed by me'}]}), '', 'typed tasks alone: no button');
 });
 test('ORCH-1696: a sent-back ticket reads Changes asked on the list, as on its ticket page, never Paused', () => {
   const c = listCtx();
-  const back = c.ticketNext({id:'b', status:'ready', sessions:[{id:'s1'}], updated_at:'2026-11-12T10:00:00Z', checklist:[{id:'c1', text:'Use the new logo', origin:'change_request'}]});
+  const back = c.ticketNextText({id:'b', status:'ready', sessions:[{id:'s1'}], updated_at:'2026-11-12T10:00:00Z', checklist:[{id:'c1', text:'Use the new logo', origin:'change_request'}]});
   assert.equal(text(back), 'Changes asked');
-});
-test('the list takes the finish day from the done history entry, like the ticket page', () => {
-  const c = listCtx();
-  vm.runInContext(ticketSrc.slice(ticketSrc.indexOf('function ticketDoneEvent'), ticketSrc.indexOf('function ticketDoneLine')), c);
-  const t = {status:'done', updated_at:'2026-12-20T10:00:00Z', history:[{at:'2026-11-03T10:00:00Z', text:'open -> done'}]};
-  assert.equal(text(c.ticketAttentionChip(t, 'done')), 'Finished ' + c.window.UI.stamp('2026-11-03T10:00:00Z', {time:false}));
 });
 test('Tickets toolbar: search and a Person choice when there is more than one owner', () => {
   const c = listCtx({tickets:() => [{id:'a', owner:'anna'}, {id:'b', owner:'ben'}]});
@@ -204,7 +194,7 @@ test('ORCH-62: a chip only for an Idle or Stuck helper, with how long nothing ra
 });
 test('ORCH-62: an open question reads "Question: ..." under the title', () => {
   const c = listCtx();
-  assert.match(text(c.ticketNext({id:'q', status:'waiting', questions:[{text:'Start the run?'}]})), /^Question: /);
+  assert.match((c.ticketNextText({id:'q', status:'waiting', questions:[{text:'Start the run?'}]})), /^Question: /);
 });
 
 test('ORCH-156: Properties has Part of: epics first, never itself or a ticket inside it; a change sends ticket.edit with parent', async () => {
@@ -365,7 +355,7 @@ test('O-15 C: a result to review says Result in its state mark at every width, n
   const c = listCtx({liveFocusButton:() => h('button', {className:'btn outline sm'}, 'Start')});
   assert.equal(text(c.shortSide({id:'r', status:'review'})), 'Result');
   assert.equal(text(c.shortSide({id:'o', status:'open'})), 'Backlog', 'no session button on a row');
-  assert.equal(c.ticketNext({id:'r', status:'review'}), null, 'no button under the title either');
+  assert.equal(c.ticketNextText({id:'r', status:'review'}), '', 'no button under the title either');
 });
 test('ORCH-1716: the Person choice lists each person once; picking one keeps every spelling of them', () => {
   const rows = [{id:'a', owner:'Severin'}, {id:'b', owner:'severin'}, {id:'c', owner:'lume'}, {id:'d', owner:'owner'}, {id:'e', owner:'human:Anna'}, {id:'f', owner:'agent:claude'}];
@@ -415,7 +405,6 @@ test('ORCH-5633: a Backlog ticket with a question is parked: no Needs you filter
   assert.equal(c.ticketGroupOf(backlog), 'open', 'List: the Backlog group');
   assert.equal(vm.runInContext('boardLane(backlog)', c), 'open', 'Board: the Backlog lane');
   assert.notEqual(c.ticketMarkState(backlog).word, 'Question');
-  assert.doesNotMatch(text(c.ticketAttentionChip(backlog, 'active')), /Needs you/, 'no Needs you chip');
   assert.doesNotMatch(text(vm.runInContext("boardSignal(backlog, 'open', [])", c)), /Question/, 'Board card: no Question word');
   // out of Backlog the same question needs the person again
   assert.ok(c.inView(todo, 'needs-you') && c.ticketGroupOf(todo) === 'waiting');
