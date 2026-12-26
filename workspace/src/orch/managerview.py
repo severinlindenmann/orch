@@ -7,7 +7,7 @@ import contextlib
 import time
 from pathlib import Path
 
-from orch import managercost, managerrights, managerservice, runcard, tickets
+from orch import managercost, managerrights, managerroles, managerservice, ownpasses, runcard, tickets
 
 DID_MAX = 30
 LATELY = 24 * 3600  # "Done lately": the last day
@@ -37,8 +37,18 @@ def _tasks(root: Path, every: list[managerservice.Task], rows: list[dict], cost:
     for t in every:
         r = last.get(t.id) or {}
         when = _every(t.every) + "".join(f", and {EVENTS[e]}" for e in t.on if e in EVENTS)
+        role = {}
+        if t.runs:  # it runs by itself, not by the Manager's looks, and what it costs is not in its limit
+            when += ", by a repeat of this workspace" if managerroles.repeat_runs(root, t.runs) else ""
+            at = ownpasses.ran_at(root, t.runs)
+            role = {
+                "role": True,
+                "ran": managerservice._iso(at) if at else None,
+                "note": managerroles.words(root, t.runs),
+            }
         out.append(
             {
+                **role,
                 "id": t.id,
                 "title": t.title,
                 "does": t.does,
@@ -52,6 +62,29 @@ def _tasks(root: Path, every: list[managerservice.Task], rows: list[dict], cost:
             }
         )  # fmt: skip
     return out
+
+
+def _release(root: Path) -> list[dict]:
+    """The release keeper's row: what it is and when it ran. Nothing on it can be set here."""
+    if (keeper := managerroles.release(root)) is None:
+        return []
+    hold = keeper["hold"]
+    return [
+        {
+            "role": True,
+            "ran": managerservice._iso(keeper["ran"]) if keeper["ran"] else None,
+            "note": f"New releases are on hold: {runcard.masked(root, hold)}" if hold else "",
+            "id": "release-keeper",
+            "title": "Release keeper",
+            "does": "Takes a release from checked work to your Merge card. It runs by its own repeat, as "
+            "before, so it is not switched here.",
+            "when": f"By its own repeat, cards on {keeper['ticket']}",
+            "may": "alone",
+            "levels": [],
+            "last": None,
+            "cost": 0,
+        }
+    ]
 
 
 def _did(root: Path, rows: list[dict]) -> list[dict]:
@@ -120,7 +153,7 @@ def view(root: Path, now: float | None = None) -> dict:
         "needs": _needs(root),
         "done": sum(now - managerservice._epoch(d["at"]) < LATELY for d in lately),
         "did": did,
-        "tasks": _tasks(root, list(every.values()), rows, cost),
+        "tasks": [*_tasks(root, list(every.values()), rows, cost), *_release(root)],
         "levels": dict(managerrights.LEVELS),
         "always": [{"id": k, "words": w, "on": k in on} for k, w in managerrights.ALWAYS.items()],
         "cost": cost,

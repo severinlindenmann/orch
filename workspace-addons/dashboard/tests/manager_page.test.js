@@ -44,6 +44,29 @@ test('on: the last and the next look, the three numbers, the tasks with only the
   assert.equal(key(p, 'mgr-always-del').checked, false);
 });
 
+test('a role with its own pass: its switch, when it ran, no Look now, no cost, and Set all to leaves it', () => {
+  const role = {id:'helpers', title:'Helper watcher', does:'Reminds helpers.', when:'Every 5 minutes', may:'alone', levels:['off', 'alone'], last:null, cost:0, role:true, ran:'2026-12-22T09:20:00Z', note:'On in Settings: Start tickets by themselves.'};
+  const x = page(view({tasks:[...view().tasks.map(t => ({...t, may:'tell'})), role]}));
+  x.mgUi.open.add('helpers');
+  const p = x.managerPage(), row = key(p, 'mgr-task-helpers');
+  assert.match(text(row), /Every 5 minutes · Last ran at 09:20/);
+  assert.match(text(key(p, 'mgr-note-helpers')), /Start tickets by themselves/);
+  assert.equal(key(p, 'mgr-may-helpers-tell'), undefined);
+  assert.equal(key(p, 'mgr-look-helpers'), undefined, 'the Manager never looks at it');
+  assert.equal(key(p, 'mgr-all-tell').attrs['aria-pressed'], 'true', 'the role does not count for Set all to');
+  x.at.tab = 'cost';
+  assert.doesNotMatch(text(key(x.managerPage(), 'mgr-by-task')), /Helper watcher/, 'its cost is not counted here');
+  assert.match(text(key(page(view({tasks:[{...role, ran:null}]})).managerPage(), 'mgr-task-helpers')), /Not run yet/);
+});
+
+test('the release keeper is a row to read: nothing to set, not counted', () => {
+  const keeper = {id:'release-keeper', title:'Release keeper', does:'Releases.', when:'By its own repeat, cards on A-3', may:'alone', levels:[], last:null, cost:0, role:true, ran:'2026-12-22T09:00:00Z', note:'New releases are on hold: walk first'};
+  const p = page(view({tasks:[...view().tasks, keeper]})).managerPage(), row = key(p, 'mgr-task-release-keeper');
+  assert.equal(all(row, n => n.attrs['data-mgr'] === 'may').length, 0);
+  assert.match(text(row), /By its own repeat, cards on A-3 · Last ran at 09:00/); assert.match(text(row), /on hold: walk first/); assert.match(text(row), /Not set here/);
+  assert.match(text(key(p, 'mgr-tasks')), /0 of 2 run alone\./);
+});
+
 test('what needs you: its words, one filled button, the answer goes the way of every question', async () => {
   const x = page(view({needs:[NEED, {...NEED, question:'q_2'}]})), p = x.managerPage();
   assert.equal(all(p, n => /btn sm primary/.test(n.attrs.className || '')).length, 1);

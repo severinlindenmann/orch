@@ -114,6 +114,8 @@ def level(root: Path, task) -> str:
     known = managerservice.find(root, task) if isinstance(task, str) else task
     if known is not None and known.own is not None and known.own(root):
         return "alone"
+    if known is not None and known.runs:  # its switch says it all
+        return "off"
     start, levels = "tell", LEVELS
     if known is not None:
         start, levels = known.may(root) if callable(known.may) else known.may, known.levels or LEVELS
@@ -179,6 +181,8 @@ def set_level(root: Path, task: str, value: str, by: str) -> list[str]:
         can = ", ".join(LEVELS[k] for k in every[task].levels)
         raise Refused(f"“{every[task].title}” can only be set to: {can}.")
     ids = [t for t in every if level(root, every[t]) != "off"] if task == "all" else [task]
+    # a role that can only be on or off keeps its switch when all others are set to something between
+    ids = [t for t in ids if not every[t].runs or value in every[t].levels]
     changed, failed = [], None
     for t in ids:
         # with `all`, a task that cannot have this level only tells
@@ -205,6 +209,10 @@ def _said(root: Path, task, to: str) -> bool:
     so that a wider word from before does not come back through the file."""
     if task.id == "watchdog" and config.person_set(root, "workflow", "watchdog") is True:
         return to == "alone"
+    if task.runs and to == "off":  # off already, but a repeat that is not running now would bring it back
+        from orch import managerroles
+
+        return managerroles.said_off(root, task.runs)
     if to == "alone":  # an AI run can want more than the job its start value covers
         return not task.judge or given_alone(root, task)
     return config.person_set(root, "manager", f"task_{task.id}") in (None, to)
@@ -214,7 +222,7 @@ def _set_one(root: Path, task, to: str, by: str) -> None:
     if task.own is not None:
         if task.own(root) != (to == "alone") or not _said(root, task, to):
             task.set_own(root, on=to == "alone", by=by)
-        if to == "alone":
+        if to == "alone" or task.runs:
             return  # its switch says it
     config.set_by_person(root, "manager", f"task_{task.id}", to)
 
