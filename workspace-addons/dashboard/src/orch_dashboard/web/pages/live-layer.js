@@ -410,6 +410,26 @@ function liveLayerHoldStep(held, {changed, mine, selecting, now}) {
   if (now - at < LIVE_LAYER_HOLD) return {hold:true, held:{at, done:false}};
   return {hold:false, held:{at:0, done:true}};
 }
+// ORCH-5080: the one fixed line of a ticket's pane, under its header: where the helper is ("Step 3 of 7 · the task",
+// Home's words for it), what it waits on (liveNow's words), and the ticket's newest link, so "where are we, are we blocked, which
+// address do I open" never needs a click or a scroll. Plain data: step is the core's {n, of} (DashHelpers.stepOf),
+// items the ticket's results (resultsItems). A pull request is not the link to open; a link that only works on the
+// workspace's own computer (plain, ORCH-4849) stays words. Nothing to say: null, and the line is not shown.
+const LIVE_WHERE_CUT = 90;
+function liveWhereModel(live, t, step, items) {
+  if (!t || typeof t !== 'object') return null;
+  const tasks = (Array.isArray(t.checklist) ? t.checklist : []).filter(Boolean);
+  const ok = step && Number.isInteger(step.n) && Number.isInteger(step.of) && step.n >= 1 && step.n <= step.of;
+  const task = ok ? String(tasks[step.n - 1]?.text || '').replace(/\s+/g, ' ').trim() : '';
+  const on = ok ? {n:step.n, of:step.of, text:'Step ' + step.n + ' of ' + step.of, task:task.length > LIVE_WHERE_CUT ? task.slice(0, LIVE_WHERE_CUT - 1) + '\u2026' : task} : null;
+  const w = Array.isArray(live?.waiting_on) ? live.waiting_on.filter(x => x && x.what && x.kind !== 'person').map(x => String(x.what)).join(', ') : '';
+  // waiting for the person or for a helper place is on the status pill beside it already: only what else it waits on
+  const waits = !w || ['needs-you', 'in-line', 'closed'].includes(live?.status) ? '' : /^until /.test(w) ? 'Waiting ' + w : 'Waiting for ' + w;
+  const links = (Array.isArray(items) ? items : []).filter(x => x && x.type === 'link' && (x.plain || /^https?:\/\//i.test(String(x.href || ''))));
+  const last = links.reduce((a, b) => !a || String(b.at || '') >= String(a.at || '') ? b : a, null);
+  const link = last ? {name:String(last.name || last.meta || last.href || ''), href:last.plain ? '' : String(last.href), more:links.length - 1} : null;
+  return on || waits || link ? {step:on, waits, link} : null;
+}
 // --- the page ---
 let liveLayer = null;
 let liveLayerPainted = '';
@@ -784,8 +804,38 @@ function livePane(key, where, s, o) {
         liveSplitMenu(s.menu, key, label, o.others, besideNone),
         s.menu === moreMenu ? liveMoreMenu(key, label, where, pinned, o.phone, besideMenu) : null)), true),
     n === 1 && where === 'right' && typeof chatFollowBar === 'function' ? chatFollowBar(key, s.menu === 'chats:' + key) : null,
+    // ORCH-5080: the fixed line under the header (step, what it waits on, the newest link); filled by liveWhereFill
+    sess && !sess.kind && sess.id ? h('div', {className:'live-where', 'data-live-where':sess.id, 'data-key':'live-where', role:'status', hidden:true}) : null,
     group ? h('div', {className:'live-gwrap', 'data-key':'live-gwrap'}, liveFoldable(liveGroupSwitcher(group, key, o.narrow), o.narrow), liveShelfWrap(livePaneBody(key, sess, label), sess, label, n))
       : liveShelfWrap(livePaneBody(key, sess, label), sess, label, n));
+}
+// The fixed line of each ticket's pane (ORCH-5080), written only when its words change so a poll never flickers it.
+function liveWhereFill(root = document) {
+  for (const el of root.querySelectorAll('[data-live-where]')) {
+    const id = el.dataset.liveWhere, t = typeof ticketOf === 'function' ? ticketOf(id) : null;
+    const live = window.LiveSessions?.get(id) || null;
+    const step = t && live?.status !== 'closed' && window.DashHelpers?.stepOf ? window.DashHelpers.stepOf(state?.counts, t) : null;
+    const m = liveWhereModel(live, t, step, t && typeof resultsItems === 'function' ? resultsItems(t, null) : []);
+    const sig = JSON.stringify(m);
+    if (el.dataset.sig === sig) continue;
+    el.dataset.sig = sig;
+    el.hidden = !m;
+    const typed = el.contains(document.activeElement);  // the link keeps the keyboard when the words around it change
+    if (!m) { el.replaceChildren(); continue; }
+    const bar = m.step ? h('span', {}) : null;
+    if (bar) bar.style.width = Math.round((m.step.n - 1) / m.step.of * 100) + '%';
+    el.replaceChildren(...[
+      m.step ? h('span', {className:'live-where-step', 'data-key':'live-where-step'},
+        h('span', {className:'progress', 'aria-hidden':'true'}, bar),
+        h('strong', {}, m.step.text), m.step.task ? h('span', {className:'live-where-task truncate', title:m.step.task}, m.step.task) : null) : null,
+      m.waits ? h('span', {className:'badge outline', 'data-key':'live-where-waits'}, m.waits) : null,
+      m.link ? h('span', {className:'live-where-link', 'data-key':'live-where-link'}, h('span', {className:'meta'}, 'Newest link'),
+        m.link.href ? h('a', {className:'btn sm outline', href:m.link.href, target:'_blank', rel:'noopener noreferrer', title:m.link.href + ' \u00b7 opens in a new tab'},
+          h('span', {className:'truncate'}, m.link.name), typeof iconEl === 'function' ? iconEl('external') : null)
+          : h('span', {className:'truncate', title:m.link.name}, m.link.name)) : null,
+    ].filter(Boolean));
+    if (typed) el.querySelector('a')?.focus({preventScroll:true});
+  }
 }
 // W-047: the pane of a session that is starting: the header the session's pane will have (a plain terminal's >_ icon,
 // its name, the folder) with Close, and the master's starting pane inside (spinner, Still starting, or the reason and
@@ -1122,6 +1172,7 @@ function liveAskItem(box, id, q, i, started = false) {
 // The live part of a pane, written in place on every answer of the sessions API: no repaint, so the keyboard place,
 // an open menu and the scroll of the lines stay.
 function liveLayerFill() {
+  liveWhereFill(document.getElementById('live-dock') || document);
   window.oneChatRefill?.();  // the same chat on the page (pages/onechat.js, ORCH-4701)
   for (const body of document.querySelectorAll('#live-dock [data-live-body]:not([data-one-chat])')) {  // onechat.js fills its own
     const live = window.LiveSessions?.get(body.dataset.liveBody) || null;
