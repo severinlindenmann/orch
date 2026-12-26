@@ -64,6 +64,29 @@ def _tasks(root: Path, every: list[managerservice.Task], rows: list[dict], cost:
     return out
 
 
+def _release(root: Path) -> list[dict]:
+    """The release keeper's row: what it is and when it ran. Nothing on it can be set here."""
+    if (keeper := managerroles.release(root)) is None:
+        return []
+    hold = keeper["hold"]
+    return [
+        {
+            "role": True,
+            "ran": managerservice._iso(keeper["ran"]) if keeper["ran"] else None,
+            "note": f"New releases are on hold: {runcard.masked(root, hold)}" if hold else "",
+            "id": "release-keeper",
+            "title": "Release keeper",
+            "does": "Takes a release from checked work to your Merge card. It runs by its own repeat, as "
+            "before, so it is not switched here.",
+            "when": f"By its own repeat, cards on {keeper['ticket']}",
+            "may": "alone",
+            "levels": [],
+            "last": None,
+            "cost": 0,
+        }
+    ]
+
+
 def _did(root: Path, rows: list[dict]) -> list[dict]:
     """What it did and would do, the newest first. What it asked stands under Needs you, not here."""
     undone = {r.get("undone") for r in rows if r.get("undone")}
@@ -130,7 +153,7 @@ def view(root: Path, now: float | None = None) -> dict:
         "needs": _needs(root),
         "done": sum(now - managerservice._epoch(d["at"]) < LATELY for d in lately),
         "did": did,
-        "tasks": _tasks(root, list(every.values()), rows, cost),
+        "tasks": [*_tasks(root, list(every.values()), rows, cost), *_release(root)],
         "levels": dict(managerrights.LEVELS),
         "always": [{"id": k, "words": w, "on": k in on} for k, w in managerrights.ALWAYS.items()],
         "cost": cost,

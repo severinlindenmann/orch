@@ -59,6 +59,14 @@ test('a role with its own pass: its switch, when it ran, no Look now, no cost, a
   assert.match(text(key(page(view({tasks:[{...role, ran:null}]})).managerPage(), 'mgr-task-helpers')), /Not run yet/);
 });
 
+test('the release keeper is a row to read: nothing to set, not counted', () => {
+  const keeper = {id:'release-keeper', title:'Release keeper', does:'Releases.', when:'By its own repeat, cards on A-3', may:'alone', levels:[], last:null, cost:0, role:true, ran:'2026-12-22T09:00:00Z', note:'New releases are on hold: walk first'};
+  const p = page(view({tasks:[...view().tasks, keeper]})).managerPage(), row = key(p, 'mgr-task-release-keeper');
+  assert.equal(all(row, n => n.attrs['data-mgr'] === 'may').length, 0);
+  assert.match(text(row), /By its own repeat, cards on A-3 · Last ran at 09:00/); assert.match(text(row), /on hold: walk first/); assert.match(text(row), /Not set here/);
+  assert.match(text(key(p, 'mgr-tasks')), /0 of 2 run alone\./);
+});
+
 test('what needs you: its words, one filled button, the answer goes the way of every question', async () => {
   const x = page(view({needs:[NEED, {...NEED, question:'q_2'}]})), p = x.managerPage();
   assert.equal(all(p, n => /btn sm primary/.test(n.attrs.className || '')).length, 1);

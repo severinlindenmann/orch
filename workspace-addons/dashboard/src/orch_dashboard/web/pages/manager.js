@@ -98,19 +98,19 @@ function mgTask(d, t) {
   const meta = [t.when, mgLastWords(t), t.cost ? mgUsd(t.cost) + ' today' : ''].filter(Boolean).join(' · ');
   return h('div', {className:'may-row' + (t.may === 'off' ? ' is-off' : ''), 'data-key':'mgr-task-' + t.id},
     h('div', {className:'may-name'}, h('div', {className:'may-h'}, h('button', {type:'button', className:'mgr-name', 'data-mgr':'open', 'data-task':t.id, 'aria-expanded':String(open), 'data-key':'mgr-open-' + t.id}, h('strong', {}, clean(t.title)))), h('p', {className:'meta'}, meta), t.note ? h('p', {className:'meta', 'data-key':'mgr-note-' + t.id}, clean(t.note)) : null),
-    h('div', {className:'may-ctl'}, h('div', {className:'segmented', role:'group', 'aria-label':clean(t.title)}, mgArr(t.levels).map(k =>
+    h('div', {className:'may-ctl'}, !mgArr(t.levels).length ? h('span', {className:'chip', 'data-key':'mgr-fixed-' + t.id}, 'Not set here') : h('div', {className:'segmented', role:'group', 'aria-label':clean(t.title)}, mgArr(t.levels).map(k =>
       h('button', {type:'button', className:'btn', 'aria-pressed':String(t.may === k), 'data-mgr':'may', 'data-task':t.id, 'data-level':k, 'data-key':'mgr-may-' + t.id + '-' + k, disabled:busy}, d.levels[k])))),
     open ? h('div', {className:'mgr-more', 'data-key':'mgr-more-' + t.id}, h('p', {}, clean(t.does)),
       mgArr(t.last?.found).length ? h('ul', {}, t.last.found.map(x => h('li', {}, clean(x)))) : null,
       d.on && !t.role ? h('div', {className:'mgr-acts'}, h('button', {type:'button', className:'btn outline sm', 'data-mgr':'look', 'data-task':t.id, 'data-key':'mgr-look-' + t.id, disabled:mgUi.busy.has('look')}, mgUi.busy.has('look') ? 'Looking…' : 'Look now')) : null) : null);
 }
 function mgTasks(d) {
-  const all = mgArr(d.tasks), alone = all.filter(t => t.may === 'alone').length;
+  const all = mgArr(d.tasks), set = all.filter(t => mgArr(t.levels).length), alone = set.filter(t => t.may === 'alone').length;
   const reach = (t, k) => t.levels.includes(k) ? k : 'tell';  // a task that only tells stays on Tells me
   const some = all.filter(t => !t.role);  // a role is on or off: "Set all to" leaves it as it is
   const same = ['tell', 'ask', 'alone'].find(k => some.every(t => t.may === reach(t, k)));
   return [h('section', {className:'card may-table', 'data-key':'mgr-tasks'},
-    h('div', {className:'may-sum'}, h('div', {className:'may-sum-h'}, h('h2', {}, 'All tasks'), h('span', {className:'meta'}, alone + ' of ' + all.length + (alone === 1 ? ' runs alone.' : ' run alone.')), h('span', {className:'grow'}),
+    h('div', {className:'may-sum'}, h('div', {className:'may-sum-h'}, h('h2', {}, 'All tasks'), h('span', {className:'meta'}, alone + ' of ' + set.length + (alone === 1 ? ' runs alone.' : ' run alone.')), h('span', {className:'grow'}),
       h('span', {className:'meta', id:'mgr-all-l'}, 'Set all to:'), h('div', {className:'mgr-acts', role:'group', 'aria-labelledby':'mgr-all-l'}, ['tell', 'ask', 'alone'].map(k => h('button', {type:'button', className:'btn outline sm', 'aria-pressed':String(same === k), 'data-mgr':'may', 'data-task':'all', 'data-level':k, 'data-key':'mgr-all-' + k, disabled:mgUi.busy.has('may')}, d.levels[k]))))),
     all.map(t => mgTask(d, t))),
   h('section', {className:'card', 'data-key':'mgr-always'}, h('header', {className:'card-h'}, h('h2', {}, 'Always asks you first'), h('span', {className:'muted'}, 'Also when a task runs alone')),

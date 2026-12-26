@@ -964,13 +964,12 @@ def run(root: Path, dry_run: bool = False, facts_of=None) -> dict:
 
 
 def _run(root: Path, dry_run: bool, facts_of) -> dict:
-    from orch import autoreview, managerroles
+    from orch import autoreview
 
     facts_of = facts_of or pr_facts
     answers_on = config.reviewer_answers_on(root)
     plain, auto, away = config.reviewer_on(root), autoreview.active(root), autoreview.away(root)
-    # a person switched the role off here (ORCH-4699): then a repeat's pass does nothing either
-    if (not plain and not answers_on and not auto) or managerroles.stopped(root, "reviewer"):
+    if not plain and not answers_on and not auto:
         return {"off": True, "paused": False, "actions": [], "answers": []}
     if brake.paused(root) is not None:
         return {"off": False, "paused": True, "actions": [], "answers": []}

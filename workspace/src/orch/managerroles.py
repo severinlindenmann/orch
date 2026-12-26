@@ -18,6 +18,7 @@ and its options. Its row only shows it (`release`)."""
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 
 from orch import config, ownpasses
@@ -105,3 +106,20 @@ def words(root: Path, name: str) -> str:
     if came and not stopped(root, name):
         return "It came turned on with this workspace's files. It does nothing here until you turn it on."
     return ""
+
+
+def release(root: Path) -> dict | None:
+    """The release keeper (`orch github release`) as a row to read, only where it is set up: {"ticket": key of
+    its role ticket, "ran": when its last pass ended or None, "hold": why no new release is cut or None}."""
+    from orch import releasekeeper, tickets
+
+    with contextlib.suppress(Refused, OSError, ValueError, KeyError):
+        cfg = releasekeeper.Cfg(Path(root))
+        if releasekeeper.missing(cfg):
+            return None
+        t = tickets.load(root, tickets.resolve(root, cfg.role))
+        ran = None
+        with contextlib.suppress(OSError):
+            ran = cfg.state_path.stat().st_mtime  # every pass writes it
+        return {"ticket": str(t.get("key") or t["id"]), "ran": ran, "hold": releasekeeper.hold_text(cfg)}
+    return None

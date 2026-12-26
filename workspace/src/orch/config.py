@@ -845,7 +845,7 @@ def reviewer_on(root: Path | None) -> bool:
     """[workflow] reviewer (default off): the Reviewer accepts small work for the owner."""
     if root is None:
         return False
-    return file_switch(root, "workflow", "reviewer", False) is True
+    return _role_switch(root, "reviewer")
 
 
 def set_reviewer(root: Path, value: bool, by: str | None = None) -> bool:
@@ -934,7 +934,7 @@ def auto_reviewer_on(root: Path | None) -> bool:
     18 Nov: "Auto Reviewer checks every new ticket unless I turn it on"). Only a person turns it on."""
     if root is None:
         return False
-    return file_switch(root, "workflow", "auto_reviewer", False) is True
+    return _role_switch(root, "auto_reviewer")
 
 
 def set_auto_reviewer(root: Path, value: bool, by: str | None = None) -> bool:
@@ -952,7 +952,7 @@ def away_on(root: Path | None) -> bool:
     the owner keeps (autoreview.AWAY_STAYS). Only a person turns it on."""
     if root is None:
         return False
-    return file_switch(root, "workflow", "away", False) is True
+    return _role_switch(root, "away")
 
 
 def set_away(root: Path, value: bool, by: str | None = None) -> bool:
@@ -965,7 +965,7 @@ def reviewer_answers_on(root: Path | None) -> bool:
     with the helper's recommended option (reviewer.answer_routine). Only a person turns it on."""
     if root is None:
         return False
-    return file_switch(root, "workflow", "reviewer_answers", False) is True
+    return _role_switch(root, "reviewer_answers")
 
 
 def set_reviewer_answers(root: Path, value: bool, by: str | None = None) -> bool:
@@ -1229,6 +1229,14 @@ def person_set(root: Path, table: str, key: str):
     return mine.get(f"{table}.{key}") if isinstance(mine, dict) else None
 
 
+def _role_switch(root: Path, key: str) -> bool:
+    """One of OWN_SWITCHES as every part of orch reads it: the file says on, and the person here did not
+    switch its whole role off (ORCH-4699), whatever sync or a helper writes into the file after that."""
+    if file_switch(root, "workflow", key, False) is not True:
+        return False
+    return all(role_off(root, name) is None for name, keys in ROLE_SWITCHES.items() if key in keys)
+
+
 def role_off(root: Path, name: str) -> list[str] | None:
     """The role (ROLE_SWITCHES) was switched off as a whole on this computer (managerroles, ORCH-4699): the
     switches it had on then, which "on" gives back. None: it was not, and its switches say everything."""
@@ -1263,7 +1271,7 @@ def dispatcher_on(root: Path | None) -> bool:
     that follows the weekly budget pace and the machine load (orch.dispatcher). Only the owner turns it on."""
     if root is None:
         return False
-    return file_switch(root, "workflow", "dispatcher", False) is True
+    return _role_switch(root, "dispatcher")
 
 
 def set_dispatcher(root: Path, value: bool, by: str | None = None) -> bool:

@@ -19,6 +19,7 @@ from orch import (
     managerview,
     ownpasses,
     procs,
+    releasekeeper,
     reviewer,
     tend,
     tickets,
@@ -405,6 +406,73 @@ def test_the_watchers_pass_says_that_it_is_switched_off(proj, run, clock, monkey
     code, out, _ = run("run", "tend")
     assert code == 0 and "orch manager may helpers alone" in out
     assert tend.run(proj, dry_run=True)["off"] is True
+
+
+# ---- the release keeper stays where it is ----
+
+
+@pytest.fixture
+def keeper(proj):
+    t = tickets.create(proj, "Role: releases", ME)
+    (proj / "clone").mkdir()
+    for k, v in (("keeper", t["key"]), ("repo", "a/b"), ("clone", str(proj / "clone"))):
+        config.set_key(proj, "github", f"release_{k}", v)
+    return t
+
+
+def test_the_release_keeper_is_shown_and_nothing_on_the_page_moves_it(proj, keeper, clock, monkeypatch):
+    ran = []
+    monkeypatch.setattr(releasekeeper, "run", lambda *a, **k: ran.append(a))
+    managerservice.switch(proj, True, ME)
+    row = next(t for t in managerview.view(proj)["tasks"] if t["id"] == "release-keeper")
+    assert row["levels"] == [] and row["ran"] is None and keeper["key"] in row["when"]
+    releasekeeper.set_hold(proj, "walk first")
+    releasekeeper._write_state(releasekeeper.Cfg(proj), {"phase": "idle"})
+    row = next(t for t in managerview.view(proj)["tasks"] if t["id"] == "release-keeper")
+    assert row["ran"] and row["note"] == "New releases are on hold: walk first"
+    assert "release-keeper" not in managerservice.tasks(proj)
+    with pytest.raises(Refused, match="no task"):
+        managerrights.set_level(proj, "release-keeper", "off", ME)
+    managerrights.set_level(proj, "all", "off", ME)
+    clock.minutes(30)
+    managerservice.run(proj)
+    assert ran == []  # only its own repeat runs it
+
+
+def test_without_a_release_keeper_there_is_no_row(proj):
+    assert "release-keeper" not in [t["id"] for t in managerview.view(proj)["tasks"]]
+
+
+@every_role
+def test_switched_off_no_other_part_of_orch_acts_for_the_role(proj, name):
+    """Some act outside the pass (a ticket that closes itself, a new ticket's review mark, the card limits):
+    all read the switches, so a switch in the file means nothing while the role is off here."""
+    reads = {
+        "dispatcher": config.dispatcher_on,
+        "reviewer": config.reviewer_on,
+        "auto_reviewer": config.auto_reviewer_on,
+        "away": config.away_on,
+        "reviewer_answers": config.reviewer_answers_on,
+    }
+    _turn_on(proj, name)
+    _off(proj, name)
+    for key in config.ROLE_SWITCHES[name]:
+        config.set_key(proj, "workflow", key, True)  # sync, or a helper
+        assert reads[key](proj) is False
+        config._set_switch(proj, key, True, ME)
+        assert reads[key](proj) is True
+        _off(proj, name)
+
+
+def test_a_finished_ticket_does_not_close_itself_while_the_reviewer_is_off(proj, monkeypatch):
+    monkeypatch.setattr(reviewer, "closes_itself", lambda *a, **k: "all is shown")
+    monkeypatch.setattr(tickets, "accept_for_owner", lambda *a, **k: "accepted")
+    t = tickets.create(proj, "Price list", ME)
+    _turn_on(proj, "reviewer")
+    assert reviewer.close_now(proj, t["id"]) == "accepted"
+    _off(proj, "reviewer")
+    config.set_key(proj, "workflow", "reviewer", True)
+    assert reviewer.close_now(proj, t["id"]) is None
 
 
 def test_the_reviewers_pass_of_a_repeat_is_held_too(proj, monkeypatch):
