@@ -28,7 +28,7 @@ module.exports = {
     const rows = page.locator('#settings-panel-home .mkt-row[data-key^="settings-row-"]:visible');  // not Get more's row
     const all = await rows.count();
     must(all > 0, 'the list shows no add-on');
-    must((await page.locator('#settings-panel-home .mkt-src').count()) === all, 'a row does not say where it comes from');
+    must(!(await page.locator('[data-tier-group="built-in"] .mkt-src').count()), 'a built-in row repeats the heading over it');
     must(await key('settings-get-more').isVisible(), 'no Get more card (Add from a link, ORCH-4320)');
     await shot('list');
     // On shows only the add-ons that are on; All brings every row back

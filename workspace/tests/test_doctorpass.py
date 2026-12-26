@@ -4,6 +4,7 @@ path only, and the schedule belongs to no ticket (ORCH-104)."""
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -680,6 +681,20 @@ def test_stop_pids_kills_one_that_ignores_term():
     time.sleep(0.5)  # the handler is set
     res = doctorpass.stop_pids([str(pid)], wait=0.4)
     assert res[0]["result"] == "stopped" and _gone(pid)
+
+
+def test_stop_never_asks_with_signal_0_on_windows(monkeypatch):
+    """On Windows `os.kill(pid, 0)` is no question: signal 0 is Ctrl+C there, sent to the console orch itself
+    runs in. `orch doctor stop` asks the way every other part of orch does (services.pid_alive)."""
+    from orch import services
+
+    sent, asked = [], []
+    monkeypatch.setattr(doctorpass, "_WINDOWS", True, raising=False)
+    monkeypatch.setattr(doctorpass.os, "kill", lambda pid, sig: sent.append((pid, sig)))
+    monkeypatch.setattr(services, "pid_alive", lambda pid: asked.append(pid) or len(asked) == 1)
+    res = doctorpass.stop_pids(["4242"], wait=0.1, sleep=lambda s: None)
+    assert res == [{"pid": "4242", "result": "stopped"}]
+    assert sent == [(4242, signal.SIGTERM)]
 
 
 def test_at_is_utc_text(ws):

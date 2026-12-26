@@ -1152,3 +1152,55 @@ def test_full_mode_switches_off_claudes_last_removal_question(proj):
     config.set_permissions(proj, "full")
     assert adapters.permission_env("claude", proj) == on
     assert adapters.permission_env("codex", proj) == {} and adapters.permission_env("generic", proj) == {}
+
+
+# ---- Windows: the words of a command a person typed into a setting
+
+
+def _windows_words(monkeypatch):
+    import ntpath
+    import types
+
+    monkeypatch.setattr(adapters, "os", types.SimpleNamespace(name="nt", path=ntpath))
+
+
+def test_windows_keeps_a_quoted_value_inside_a_word_together(monkeypatch):
+    """`mytool --system="be brief" -p` reached the tool as `--system="be` and `brief"` on Windows only."""
+    _windows_words(monkeypatch)
+    assert adapters.split_command('mytool --system="be brief" -p') == ["mytool", "--system=be brief", "-p"]
+
+
+def test_windows_words_keep_paths_as_typed(monkeypatch):
+    _windows_words(monkeypatch)
+    split = adapters.split_command
+    assert split(r'"C:\Program Files\tool\tool.exe" --dir C:\Users\me\x') == [
+        r"C:\Program Files\tool\tool.exe",
+        "--dir",
+        r"C:\Users\me\x",
+    ]
+    assert split(r"C:\Users\O'Brien\tool.exe 'two words' \\server\share\x") == [
+        r"C:\Users\O'Brien\tool.exe",
+        "two words",
+        r"\\server\share\x",
+    ]
+    assert split('  a   ""  b ') == ["a", "", "b"]
+    assert split("") == []
+    with pytest.raises(ValueError):
+        split('tool "never closed')
+
+
+def test_the_security_call_and_the_walk_command_keep_windows_paths(monkeypatch):
+    """Both settings were read by the POSIX rules everywhere: `C:\\tools\\scan.exe` lost its backslashes, so
+    setting it was refused with "Start each command with the full path of a program"."""
+    from orch import seccall, walkcall
+
+    _windows_words(monkeypatch)
+    assert seccall.commands(r"C:\tools\scan.exe --fast, C:\tools\b.exe") == [
+        [r"C:\tools\scan.exe", "--fast"],
+        [r"C:\tools\b.exe"],
+    ]
+    assert walkcall.command(r"C:\tools\walk.exe {commit} {out}") == [
+        r"C:\tools\walk.exe",
+        "{commit}",
+        "{out}",
+    ]

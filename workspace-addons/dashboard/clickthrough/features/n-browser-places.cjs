@@ -15,7 +15,9 @@ module.exports = {
     await addonOn('browse');
     await until(s => (s.addons || []).some(a => a.dashboard?.panel === 'browser'), 'the Browser tab');
     await open('#addon/browse');
-    await page.getByText('No helper is using a browser right now').waitFor({ timeout: 30000 });
+    // no site is allowed yet: the page asks for that first, and has no quiet line (ORCH-4802)
+    await page.getByText('Which sites may helpers open?').waitFor({ timeout: 30000 });
+    must(!(await page.getByText('No helper is using a browser right now').count()), 'the quiet line shows with no allowed site');
     must(!(await page.getByRole('button', { name: /Open the helper’s browser/ }).count()), 'a preview shows with no browser');
 
     const tid = JSON.parse(orch('ticket', 'new', 'Look up the opening hours of the bakery', '--json')).id;

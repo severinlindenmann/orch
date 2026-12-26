@@ -158,12 +158,36 @@ def chosen(root: Path) -> str:
 
 
 def split_command(cmd: str) -> list[str]:
-    if os.name == "nt":
-        return [
-            t[1:-1] if len(t) > 1 and t[0] == t[-1] and t[0] in "\"'" else t
-            for t in shlex.split(cmd, posix=False)
-        ]
-    return shlex.split(cmd)
+    """The words of a command a person typed into a setting. POSIX: the shell's rules. Windows: a backslash
+    is part of a path, never an escape; double quotes keep spaces together anywhere in a word
+    (`--system="be brief"`, `"C:\\Program Files\\tool.exe"`) and are taken away; a single quote does the same
+    only at the start of a word (`C:\\Users\\O'Brien\\tool.exe` stays one plain word). ValueError when a quote
+    does not close."""
+    if os.name != "nt":
+        return shlex.split(cmd)
+    words: list[str] = []
+    word: list[str] = []
+    started, quote = False, ""
+    for ch in cmd:
+        if quote:
+            if ch == quote:
+                quote = ""
+            else:
+                word.append(ch)
+        elif ch == '"' or (ch == "'" and not started):
+            quote, started = ch, True
+        elif ch.isspace():
+            if started:
+                words.append("".join(word))
+            word, started = [], False
+        else:
+            word.append(ch)
+            started = True
+    if quote:
+        raise ValueError("No closing quotation")
+    if started:
+        words.append("".join(word))
+    return words
 
 
 def allow_patterns(patterns) -> list[str]:
@@ -303,6 +327,23 @@ def find_binary(binary: str | None) -> str | None:
         if cand.is_file() and os.access(cand, os.X_OK):
             return str(cand)
     return None
+
+
+def missing_program(a: dict, mode: str, root: Path) -> str | None:
+    """The program of the person's own command when it is nowhere on this computer, else None (ORCH-5111).
+    `a`: a loaded adapter. A built-in tool says itself that it is missing (health, toolhold)."""
+    tpl = (a.get(mode) or {}).get("fresh")
+    if not isinstance(tpl, str):
+        return None
+    try:
+        words = split_command((a["command"] if tpl == "{command}" else a["interactive"]) or "")
+    except ValueError:  # an open quote: the start says so
+        return None
+    if not words or "{prompt}" in words[0]:
+        return None
+    # a helper starts in the workspace folder, so a path like ./agent.sh counts from there
+    here = root / words[0] if os.path.basename(words[0]) != words[0] else words[0]
+    return None if find_binary(str(here)) else words[0]
 
 
 def direct_program(binary: str) -> str:

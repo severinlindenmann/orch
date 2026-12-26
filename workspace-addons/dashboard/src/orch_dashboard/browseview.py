@@ -295,7 +295,6 @@ def person(root: Path, cmd: str, body: dict) -> tuple[int, str]:
 SITES_BODY_MAX = 400 * 1024  # a pasted list of a few thousand addresses
 SITES_TICKETS_MAX = 50
 OPEN_MAX = 2048
-NOT_PERSONS = "Only a person changes the allowed sites."
 
 
 def _part(name: str):
@@ -491,7 +490,15 @@ def open_own(root: Path, address) -> tuple[int, str]:
         return 409, "No site is allowed yet. Add one under Allowed sites first."
     if not netcheck.site_allowed(site, allowed):
         return 409, f"{site} is not on the allowed sites. Add it under Allowed sites first."
-    url = address.strip() if re.match(r"^https?://", address.strip(), re.IGNORECASE) else "https://" + site
+    typed = address.strip()
+    if re.match(r"^https?://", typed, re.IGNORECASE):
+        url = typed
+    else:
+        # no http(s):// in front: the site as stored, then the path and query as typed (ORCH-5654)
+        rest = re.search(
+            r"[/?#].*", re.sub(r"^[a-z][a-z0-9+.-]*://", "", typed, flags=re.IGNORECASE), re.DOTALL
+        )
+        url = "https://" + site + (rest.group(0) if rest else "")
     try:
         code, out = cli._browser(root, tid, "open", [url])
     except Exception as e:  # noqa: BLE001 - the add-on's own refusal says what to do (not downloaded, still starting)

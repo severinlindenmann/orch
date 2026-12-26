@@ -4,6 +4,7 @@ command, keys instead of internal ids."""
 import json
 
 import pytest
+from fakes import helper_on
 
 from orch import runwatch, ticketindex, tickets
 
@@ -83,9 +84,8 @@ def test_a_persons_changes_and_reopen_end_with_their_own_next_step(proj, run, ke
 
 
 def test_a_persons_next_step_watches_a_helper_that_is_already_on_it(proj, run, key, monkeypatch):
-    from orch import runs
 
-    monkeypatch.setattr(runs, "held", lambda root, tid: True)
+    helper_on(monkeypatch, lambda root, tid: True)
     out = run("ticket", "status", key, "ready", "--by", ME)[1]
     assert _next(out) == [f"Next: a helper is on it; watch it: orch run status {key}"]
 

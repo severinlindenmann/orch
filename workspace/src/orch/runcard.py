@@ -144,6 +144,10 @@ CONFIG_OPS: dict[str, dict] = {
                             "on": "orch starts To do tickets by itself, as many helpers as the weekly budget "
                                   "and the computer allow",
                             "off": "To do tickets start only when someone starts them"},
+    "workflow.watchdog": {"values": _ONOFF,
+                          "on": "When something orch depends on fails, one ticket opens and a helper "
+                                "starts on it",
+                          "off": "A failure opens no ticket by itself"},
     "workflow.release_merge": {"values": _ONOFF,
                                "on": "Releases with every check green merge without your click",
                                "off": "Releases wait for your Merge click"},
@@ -824,9 +828,10 @@ def _checked(
     """Every check before a run, read fresh under the lock. Returns the card's spec, or Refused."""
     from orch import tickets
 
-    q = next((x for x in tickets.load(root, tid).get("questions") or [] if x.get("id") == qid), None)
+    t = tickets.load(root, tid)
+    q = next((x for x in t.get("questions") or [] if x.get("id") == qid), None)
     if q is None:
-        _refuse(f"Ticket {tid} has no question {qid}.")
+        _refuse(f"Ticket {tickets.called(t)} has no question {qid}.")
     tickets.refuse_if_taken_back(q)
     card = card_of(q)
     if card is None:

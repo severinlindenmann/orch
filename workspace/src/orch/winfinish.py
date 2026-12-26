@@ -596,10 +596,10 @@ finally:
                 f.write(registry_before)
     if code != 0 and job.get("consents"):  # the consents this install recorded turn nothing on later
         try:
-            cpath, wid, names = job["consents"]
+            cpath, wid, dropped = job["consents"]  # never `names`: that is the page's list of step names
             with open(cpath, encoding="utf-8") as f:
                 items = json.load(f)
-            items = [e for e in items if not (e.get("workspace_id") == wid and e.get("name") in names)]
+            items = [e for e in items if not (e.get("workspace_id") == wid and e.get("name") in dropped)]
             with open(cpath + ".tmp", "w", encoding="utf-8") as f:
                 f.write(json.dumps(items, indent=2))
             os.replace(cpath + ".tmp", cpath)

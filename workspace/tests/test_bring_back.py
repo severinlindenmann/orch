@@ -85,6 +85,19 @@ def done_and_sweep(root, tid):
     worktrees.sweep(root)
 
 
+def _clock_of_the_files(monkeypatch, tmp_path):
+    """The merge window is the wall clock's, the merged files carry the kernel's stamp. At a fake clock
+    (scripts/at-clock.sh) the two are hours apart and what the merge wrote looks like somebody's edit
+    (ORCH-5100): these tests take the window from file stamps too."""
+    probe = tmp_path.parent / f"{tmp_path.name}-clock"
+
+    def time_ns():
+        probe.write_bytes(b"")
+        return probe.stat().st_mtime_ns
+
+    monkeypatch.setattr(worktrees.time, "time_ns", time_ns)
+
+
 def test_clean_merge(done_copy):
     root, tid, copy = done_copy
     done_and_sweep(root, tid)
@@ -2682,12 +2695,15 @@ def test_b13n_a_done_without_a_shown_tip_clears_an_old_binding(done_copy):
     assert "done_shown" not in worktrees._copy_authority(root, tid)
 
 
-def test_b13o_blob_swapped_between_the_check_and_the_merge_is_never_counted_merged(done_copy, monkeypatch):
+def test_b13o_blob_swapped_between_the_check_and_the_merge_is_never_counted_merged(
+    done_copy, monkeypatch, tmp_path
+):
     """The object check before the merge passed; the blob is rewritten after it. The merge writes the bad
     bytes: the check after the merge finds them, rolls back to where the project was, nothing is merged."""
     import zlib
     from pathlib import Path
 
+    _clock_of_the_files(monkeypatch, tmp_path)
     root, tid, copy = done_copy
     to_review(root, tid)
     blob = git(copy, "rev-parse", "HEAD:code.py")
@@ -3010,9 +3026,10 @@ def _swap_blob_before_merge(monkeypatch, root, copy):
     monkeypatch.setattr(worktrees, "_bb_merge", swap_then_merge)
 
 
-def test_b13w_a_swapped_blob_with_no_person_edit_is_rolled_back_completely(done_copy, monkeypatch):
+def test_b13w_a_swapped_blob_with_no_person_edit_is_rolled_back_completely(done_copy, monkeypatch, tmp_path):
     """Lane C step 9: the folder holds exactly what the merge wrote (bad bytes included): that is not a
     person's edit. The merge is rolled back, FILES_CHANGED says nothing was merged, EVIL is gone."""
+    _clock_of_the_files(monkeypatch, tmp_path)
     root, tid, copy = done_copy
     to_review(root, tid)
     _swap_blob_before_merge(monkeypatch, root, copy)

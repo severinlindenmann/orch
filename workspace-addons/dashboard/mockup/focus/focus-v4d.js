@@ -51,7 +51,7 @@
     rows: [{ kind: 'link', href: 'https://publish.example.org/f/f_8k2pq#k=demo', name: 'phone-widths.html' }, { kind: 'preview', href: 'http://127.0.0.1:8789/phone-widths.html' }]
   };
   var S = [
-    { k: 'ORCH-238', t: 'Add files and notes to a ticket', kind: 'ticket', s: 'wait', tool: 't1', up: 64, step: [3, 5], now: 'Waits for your answer.', qn: 4,
+    { k: 'ORCH-238', t: 'Add files and notes to a ticket', kind: 'ticket', s: 'wait', tool: 't1', up: 64, step: [3, 5], now: 'Waits for your answer.', task: 'Add files by dropping them on the ticket', qn: 4,
       q: { t: 'Keep the old file name when the same file is added twice?', why: 'The helper suggests keeping it: links people already shared keep working.', a: ['Keep the old name', 'Use the new name'] },
       /* ORCH-3274: a second open ask, pinned under the newest one: a run card with a script orch did not check (Run once) */
       more: [{ t: 'Run the check of the upload page?', run: 'sh tools/check-upload.sh' }],
@@ -64,11 +64,12 @@
       chat: [['e', 'Step 2 done: the heal works on a copy', '14:58'], ['h', 'Case 3 passed with a repeat heal. Starting the sandbox run.', '15:06', 1]],
       files: [] },
     { k: 'ORCH-228', t: 'Phone width and zoom', kind: 'ticket', s: 'run', tool: 't1', model: 'Opus', up: 38, step: [4, 5], now: 'Opening the pull request.',
+      task: 'Open the pull request and put it in the merge queue', wt: 'Waiting for the checks', lk: ['Phone widths, before and after', 'https://publish.example.org/f/f_8k2pq#k=demo'],
       lines: ['⏺ All 3 widths pass: 1280, 1920 and 390.', '⏺ Bash(git push -u origin fix/phone-width)', '  ⎿ branch fix/phone-width set up to track origin', '⏺ Writing the pull request text.', '⏺ Bash(gh pr create --base develop --draft)', '  ⎿ Creating pull request…'],
       feed: ['  ⎿ pull request 1318 opened as a draft', '⏺ Linking the pull request to the ticket.', '  ⎿ linked', '⏺ Waiting for the checks: 3 of 12 green.', '⏺ Waiting for the checks: 7 of 12 green.', '⏺ Waiting for the checks: 11 of 12 green.'],
       chat: [['e', 'Step 3 done: the page fits a phone at 390', '14:31'], ['h', 'I started two subagents to check the Home page at 390 and at 1280 in parallel.', '14:32', 0, 0], ['n', SUB.run, '14:33'], ['n', SUB.done, '14:34'], ['n', SUB.fail, '14:36'], ['h', 'The Home page no longer scrolls sideways on a phone. Here is the picture.', '14:40', 0, 0], ['h', 'Opening the pull request now. I will tell you when the checks are green.', '15:02', 0, 4, [], '', TALK]],
       files: [['img', 'home-390.png', 'Picture · 14:39'], ['html', 'phone-widths.html', 'Page · before and after'], ['chart', 'Width check', 'Chart · 3 widths'], ['table', 'widths.csv', 'Table · 3 rows', [['1280', 'fits'], ['1920', 'fits'], ['390', 'fits']]], ['pr', 'Pull request 1318', 'Draft · 3 of 12 checks green', [['State', 'Draft'], ['Checks', '3 of 12 green'], ['Changes', '6 files']]], ['link', 'Notes on phone widths', 'Link · team wiki']] },
-    { k: 'ORCH-232', t: 'Insights and usage counts', kind: 'ticket', s: 'run', tool: 't2', sum: true, up: 22, step: [2, 6], now: 'Running the tests.',
+    { k: 'ORCH-232', t: 'Insights and usage counts', kind: 'ticket', s: 'run', tool: 't2', sum: true, up: 22, step: [2, 6], now: 'Running the tests.', task: 'Count the skills used per day',
       lines: ['⏺ Bash(node --test tests/insights.test.js)', '  ⎿ ✔ counts skills per day (41 ms)', '  ⎿ ✔ counts keys that were never used (9 ms)', '  ⎿ ✔ empty workspace shows zero, not an error (6 ms)'],
       feed: ['  ⎿ ✔ week view adds up to the day view (17 ms)', '  ⎿ ✔ a failed call counts as failed (8 ms)', '  ⎿ ℹ tests 14 · pass 14 · fail 0', '⏺ Bash(uv run python -m pytest -q tests/test_insights.py)', '  ⎿ ......................  22 passed in 3.1s', '⏺ Tests are green. Drawing the usage chart next.', '⏺ Running the tests once more after the chart.'],
       chat: [['e', 'Step 1 done: counts are collected per day', '13:58'], ['h', 'The counts are in. I am running the tests before I draw the chart.', '15:04', 0, 0]],
@@ -446,7 +447,7 @@
     h += o.ctl ? ctlHTML(s, o) : (o.tools || '');
     ['place', 'model', 'more', 'end', 'stat', 'splitr', 'splitd'].forEach(function (kd) { if (pmOpen(s.k, kd)) h += paneMenu(s, kd, o); });
     /* ORCH-2199 (owner picks A a, H a): no second row: model, step, open time and Open ticket sit in the status pill's popover */
-    h += '</header><div class="mw-pb">' + (qOut ? '<div class="mw-qwrap">' + qHTML(s, o.quiet) + '</div>' : '') + '<div class="mw-pmain">';
+    h += '</header>' + whereHTML(s) + '<div class="mw-pb">' + (qOut ? '<div class="mw-qwrap">' + qHTML(s, o.quiet) + '</div>' : '') + '<div class="mw-pmain">';
     /* W-047 (owner, 28 Nov: "a loading animation, then open"): the pane opens at the click with the master's starting
        pane; the session then fades in where it was (.pane-settle), the pane keeps its size */
     if (s.boot) h += '<div class="pane-starting" data-state="starting" role="status" aria-busy="true"><span class="spinner" aria-hidden="true"></span><strong class="pane-starting-t">Starting ' + esc(s.k) + '…</strong><p class="meta pane-starting-m">It opens here in a moment.</p></div>';
@@ -459,6 +460,15 @@
     if (s.settle) { h = h.replace('<div class="mw-pmain">', '<div class="mw-pmain pane-settle">'); }
     h += '</div>' + (size === 'sm' || o.noshelf ? '' : shelf(s, o.mk, qSide ? qHTML(s, o.quiet) : '')) + '</div></section>';
     return h;
+  }
+  /* ORCH-5080 (owner pick A, 23 Dec): one fixed line under the header of a ticket's pane: step n of m with its task,
+     what it waits on when that is not the person, and the ticket's newest link. Nothing to say: no line. */
+  function whereHTML(s) {
+    if (s.kind !== 'ticket' || (!s.step && !s.wt && !s.lk)) return '';
+    var step = s.step && live(s) ? '<span class="live-where-step"><span class="progress" aria-hidden="true"><span style="width:' + Math.round((s.step[0] - 1) / s.step[1] * 100) + '%"></span></span><strong>Step ' + s.step[0] + ' of ' + s.step[1] + '</strong>' + (s.task ? '<span class="live-where-task truncate" title="' + esc(s.task) + '">' + esc(s.task) + '</span>' : '') + '</span>' : '';
+    var waits = s.wt && live(s) ? '<span class="badge outline">' + esc(s.wt) + '</span>' : '';
+    var link = s.lk ? '<span class="live-where-link"><span class="meta">Newest link</span><a class="btn sm outline" href="' + esc(s.lk[1]) + '" target="_blank" rel="noopener noreferrer"><span class="truncate">' + esc(s.lk[0]) + '</span></a></span>' : '';
+    return step || waits || link ? '<div class="live-where" role="status">' + step + waits + link + '</div>' : '';
   }
   function pmOpen(k, kind) { return st.pm === k + '|' + kind; }
   function pmBtn(s, kind, icon, label) { return btn('btn icon sm ghost', 'pm', icon, { 'data-k': s.k, 'data-kind': kind, 'aria-expanded': String(pmOpen(s.k, kind)), 'aria-label': label, title: label }); }
