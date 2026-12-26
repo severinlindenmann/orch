@@ -308,24 +308,33 @@ def test_the_same_refusal_twice_on_one_ticket_is_known_without_its_name(proj, ru
 
 
 def test_a_repeated_refusal_is_due_once_and_again_when_it_doubled(proj):
-    _lines(*[("Often.", f"t{i % 3}") for i in range(5)], *[("One ticket only.", "t1")] * 9, ("Rare.", "t1"))
+    _lines(*[("Often.", f"t{i % 3}") for i in range(6)], *[("One ticket only.", "t1")] * 9, ("Rare.", "t1"))
     _lines(*[(None, f"t{i}") for i in range(9)])  # an add-on's own refusal has no words to report
-    assert [(r["text"], r["times"], r["tickets"]) for r in refusals.due()] == [("Often.", 5, 3)]
+    assert [(r["text"], r["times"], r["tickets"]) for r in refusals.due()] == [("Often.", 6, 3)]
     assert refusals.due() == []
-    _lines(*[("Often.", "t1")] * 4)
+    _lines(*[("Often.", "t1")] * 5)
     assert refusals.due() == []
     _lines(("Often.", "t1"))
     again = refusals.due()
-    assert [r["times"] for r in again] == [10]
-    refusals.untold(again)  # as before: told at 5, so 10 is due again
-    assert json.loads((addons.home() / refusals.TOLD).read_text(encoding="utf-8")) == {"Often.": 5}
-    assert [r["times"] for r in refusals.due()] == [10]
+    assert [r["times"] for r in again] == [12]
+    refusals.untold(again)  # as before: told at 6, so 12 is due again
+    assert json.loads((addons.home() / refusals.TOLD).read_text(encoding="utf-8")) == {"Often.": 6}
+    assert [r["times"] for r in refusals.due()] == [12]
+
+
+def test_single_refusals_on_many_tickets_are_no_report(proj):
+    # ORCH-6067: 16 lines without a ticket and one each on 5 tickets were reported as "again and again"
+    _lines(*[("Guard.", f"t{i}") for i in range(5)], *[("Guard.", None)] * 16)
+    _lines(("Guard.", "t0"), ("Guard.", "t1"))
+    assert refusals.due() == []
+    _lines(("Guard.", "t2"))
+    assert [(r["text"], r["times"], r["tickets"]) for r in refusals.due()] == [("Guard.", 24, 5)]
 
 
 def test_a_loop_outside_helpers_is_not_counted_as_theirs(proj):
-    _lines(*[("Often.", f"t{i}") for i in range(3)], *[("Often.", None)] * 40)
+    _lines(*[("Often.", f"t{i}") for i in range(3)] * 2, *[("Often.", None)] * 40)
     (row,) = refusals.due()
-    assert (row["times"], row["by_helpers"], row["tickets"]) == (43, 3, 3)
+    assert (row["times"], row["by_helpers"], row["tickets"]) == (46, 6, 3)
 
 
 def test_a_ticket_that_is_not_found_is_in_the_debug_log(proj, run, tid):

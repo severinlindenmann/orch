@@ -348,6 +348,8 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   result (`PASS: foo() works`) unless a piece inside it mixes letters and digits (`PASS: f(<password>)`). A doc comment line of a code
   file (`///`, `//!`, a closed `/** ... */`) is documentation: only the token patterns and the stored-key check
   read it; a `/**` that is never closed is no comment.
+  ORCH-6067: a line of a program file named in a note (`secretrun.py:412`, `mcpoauth.py:120-188`: a code extension,
+  up to 5 digits right after the colon, only closing punctuation behind) is no value.
   In program code only a literal counts. A text that quotes program code
   is read as the code file would be, in four narrow places: the parameters of a named function on its line
   (`fn mac(secret: &[u8])`), a value that is a type (`&[u8]`, `Option<String>`, `[u8; 32]`, `auth::Token`), a call
