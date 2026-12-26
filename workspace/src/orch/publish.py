@@ -677,7 +677,8 @@ def left_out_words(why: str) -> str:
 
 def _left_out_why(root: Path | None, path: Path) -> str | None:
     """ORCH-4024: a single file follows the folder rule. Its own name, the name it links to and every folder
-    on the way must be ones a folder share would keep.
+    on the way (inside the workspace from the workspace folder, else the whole path) must be ones a folder
+    share would keep. Inside .orch only a ticket's files and the dashboard's upload folder are shared.
     None: it may be shared; "name": its own (or its link's) name is left out; else the folder that is."""
     real = path.resolve()
     if _left_out_name(path.name) or _left_out_name(real.name):
@@ -686,9 +687,8 @@ def _left_out_why(root: Path | None, path: Path) -> str | None:
 
 
 def _left_out_place(root: Path | None, folders: tuple[Path, ...]) -> str | None:
-    """The first folder on the way that is never shared, else None. Inside the workspace the way starts at
-    the workspace folder, else it is the whole path. Inside .orch only a ticket's files and the dashboard's
-    upload folder are shared. `folders`: where a thing sits as written and where its links lead."""
+    """The first folder on the way that is never shared, else None: the rule of _left_out_why for folders.
+    `folders`: where a thing sits as written and where its links lead."""
     for folder in folders:
         dirs: tuple[str, ...] = Path(os.path.normpath(folder)).parts[1:]
         if root is not None:
