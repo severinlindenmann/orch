@@ -125,7 +125,7 @@ function png(name) {
   await page.locator('.x-chat', { hasText: 'orch development' }).waitFor({ timeout: 20000 });
   await page.locator('.x-chat', { hasText: 'Needs you 3' }).waitFor({ timeout: 20000 });
   must(true, 'Chats: one row per workspace, orch development shows Needs you 3');
-  await page.locator('#b-thread h1', { hasText: 'orch development' }).waitFor();
+  await page.locator('#b-thread .b-thread-h', { hasText: 'orch development' }).waitFor();
   await page.getByRole('button', { name: 'Which price list should I use?' }).count();
   await page.locator('#b-thread .qcard', { hasText: 'Which price list should I use?' }).waitFor();
   must(true, 'the chat shows the ticket questions as cards');
@@ -150,7 +150,7 @@ function png(name) {
   must(await p2.locator('.x-install [data-install-go]').count() === 0, 'install row on iPhone Safari: no Install button');
   await s2('home-390');
   await p2.locator('.x-chat', { hasText: 'orch development' }).click();
-  await p2.locator('#b-thread h1', { hasText: 'orch development' }).waitFor();
+  await p2.locator('#b-thread .b-thread-h', { hasText: 'orch development' }).waitFor();
   must(!(await p2.locator('#tabbar').isVisible()), 'phone: an open chat takes the whole screen');
   await s2('chat-390'); await s2('chat-390-full', true);
   await p2.getByRole('button', { name: 'Back to chats' }).click();
@@ -253,7 +253,7 @@ function png(name) {
   await page.getByText('Sent. A helper starts once Altyca office has it.').waitFor();
   const topic = (await inboxOf(office)).find((m) => m.type === 'text' && m.body.text === 'Check the prices of three monitors for the office.');
   must(topic && !topic.ticket && topic.body.human_review === false, 'New ticket: sent to the picked workspace, no ticket, the helper finishes by itself');
-  await page.locator('#b-thread h1', { hasText: 'Altyca office' }).waitFor();
+  await page.locator('#b-thread .b-thread-h', { hasText: 'Altyca office' }).waitFor();
 
   // ---- Settings: mute, the shared computer ----
   await page.locator('.b-me summary').click();
@@ -267,7 +267,7 @@ function png(name) {
   must((await shared.getAttribute('aria-checked')) === 'false', 'Settings: not a shared computer yet');
   await shared.click();
   await page.getByText('Nothing is kept on this computer now.', { exact: false }).waitFor();
-  const me = await (await page.request.get(PUB + '/app/me', { headers: { 'X-Orch-App': '1' } })).json();
+  const me = await page.evaluate(async () => (await fetch('/app/me', { headers: { 'X-Orch-App': '1' } })).json()); // asked by the page: a request beside it leaves the Secure cookie out over http
   must(me.shared === true, 'Settings: This is a shared computer is on at the relay too');
   const kept = await page.evaluate(() => localStorage.getItem('orch.app.web'));
   must(kept === null, 'shared computer: this browser no longer marks itself as kept');

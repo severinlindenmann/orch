@@ -153,7 +153,7 @@ try {
   must(await until(async () => (await waiting()) === 1, 2000), 'a send that hangs shows in the chat at once');
   await page.screenshot({ path: OUT + '/badline-3-dead-390.png' });
   await page.locator('[data-back]').first().click().catch(() => {}); await page.locator(`.x-chat[data-open-chat="${other.id}"]`).click({ timeout: 3000 }).catch(() => {});
-  must(await until(async () => (await page.locator('#b-thread h1').first().innerText({ timeout: 500 }).catch(() => '')) === 'Front desk', 2000), 'while a send hangs, another chat still opens');
+  must(await until(async () => (await page.locator('#b-thread .b-thread-h').first().innerText({ timeout: 500 }).catch(() => '')).includes('Front desk'), 2000), 'while a send hangs, another chat still opens');
   await box.fill('and can be written in'); await box.fill(''); await page.locator('[data-back]').first().click(); await chat(ws);
   must(await until(async () => (await page.locator('[data-queued]', { hasText: 'Waits for the connection' }).count()) === 1, 16000), 'after 15 seconds without an answer the text says that it waits');
   await page.screenshot({ path: OUT + '/badline-4-waits-390.png' });
