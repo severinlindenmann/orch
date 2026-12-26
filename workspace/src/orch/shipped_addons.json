@@ -1646,7 +1646,8 @@
     "good": [
      "Changes to the checks themselves, and merges you press on a card, run alone.",
      "A pull request that fell behind is checked once on top of develop; nobody updates it by hand.",
-     "One built on another that has an open security finding waits until that one is fixed."
+     "One built on another that has an open security finding waits until that one is fixed.",
+     "Home shows a Health card: the checks of the branch and the merge queue, and each connected server that is turned on."
     ],
     "icon": "merge",
     "id": "pull-requests",
@@ -1724,7 +1725,17 @@
   "gitignore": [
    ".orch/addons/pull-requests/"
   ],
-  "home_card": [],
+  "home_card": [
+   {
+    "args": [
+     "health",
+     "--json"
+    ],
+    "refresh": 60,
+    "size": "wide",
+    "title": "Health"
+   }
+  ],
   "leave": false,
   "merge_queue": {
    "add": [
