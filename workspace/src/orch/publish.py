@@ -683,12 +683,18 @@ def _left_out_why(root: Path | None, path: Path) -> str | None:
     real = path.resolve()
     if _left_out_name(path.name) or _left_out_name(real.name):
         return "name"
-    for p in {path.absolute(), real}:
-        dirs: tuple[str, ...] = p.parent.parts[1:]
+    return _left_out_place(root, (path.absolute().parent, real.parent))
+
+
+def _left_out_place(root: Path | None, folders: tuple[Path, ...]) -> str | None:
+    """The first folder on the way that is never shared, else None: the rule of _left_out_why for folders.
+    `folders`: where a thing sits as written and where its links lead."""
+    for folder in folders:
+        dirs: tuple[str, ...] = Path(os.path.normpath(folder)).parts[1:]
         if root is not None:
             for top in {root.absolute(), root.resolve()}:
                 try:
-                    dirs = p.parent.relative_to(top).parts
+                    dirs = Path(os.path.normpath(folder)).relative_to(top).parts
                 except ValueError:
                     continue
                 if dirs[:1] == (".orch",):
@@ -758,6 +764,9 @@ def bundle(folder: Path, report: dict | None = None, root: Path | None = None) -
     `report` gets "files" (bundled paths) and "skipped" (secret-looking files left out)."""
     if (folder / ".orch").exists():
         raise Refused("This folder is the workspace root. Share a folder inside it.")
+    # ORCH-6258: where the folder itself sits follows the single file's rule
+    if why := _left_out_place(root, (folder.absolute(), folder.resolve())):
+        raise Refused(left_out_words(why))
     files, skipped = [], []
     for dirpath, dirs, names in os.walk(folder):
         dirs[:] = sorted(d for d in dirs if not _left_out_dir(d))
@@ -1966,6 +1975,8 @@ def pack(
     `report` gets "skipped": the secret-looking files left out, as bundle() reports them (ORCH-5479)."""
     if (folder / ".orch").exists():
         raise Refused("This folder is the workspace root. Publish an app folder inside it.")
+    if why := _left_out_place(root, (folder.absolute(), folder.resolve())):  # ORCH-6258: as bundle()
+        raise Refused(left_out_words(why))
     buf = io.BytesIO()
     scanned: list[str] = []
     skipped: list[str] = []
