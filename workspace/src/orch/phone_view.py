@@ -157,11 +157,35 @@ def _last_word(name: str) -> str:
     return re.split(r"[^a-z0-9]+", words.strip(" _-."))[-1].rstrip("0123456789")
 
 
+# A test failure or traceback line (ORCH-5875): Python's missing-key error and the name that was missing
+# (`KeyError: 'revision'`, also ForeignKeyError and `pkg.KeyError`). The class name splits into "key error",
+# which names no secret. Narrow: only the names in _KEY_ERRORS (after no module that names a secret), `:`,
+# one quoted name (at most 40 characters: up to four pieces of letters joined by _ . -, no digits), then
+# nothing but closing marks and at most six lower-case words to the end of the line. A short letters-only word
+# there passes: it reads as the missing name.
+_KEY_ERRORS = frozenset({"KeyError", "ForeignKeyError", "MissingKeyError"})  # exact class names only
+_MISSING_NAME = re.compile(
+    r"(?P<q>[\"'])(?=[^\"'\n]{1,40}+(?P=q))"
+    r"_{0,2}+[A-Za-z]{1,20}+(?:[_.-][A-Za-z]{1,20}+){0,3}+_{0,2}+(?P=q)"
+    r"[`)\]}.,]*+(?:[ \t]++[a-z]{1,20}+[`)\]}.,]*+){0,6}+[ \t\r]*+(?=\n|\Z)"
+)
+
+
+def _missing_key_line(name: str, text: str, pos: int) -> bool:
+    """Is this head a KeyError and the missing name (see _KEY_ERRORS)?"""
+    module, _, cls = name.rpartition(".")
+    if cls not in _KEY_ERRORS or (module and secret_name(module)):
+        return False
+    return _MISSING_NAME.match(text, pos) is not None
+
+
 def _code_or_prose(text: str, head) -> bool:
     """Is this `name: value` head code or prose rather than a label (see _CODE_FILE, _PROSE)?"""
     if head.group("sep") != ":" or "\n" in head.group(2):
         return False
     pos, name = head.end(), head.group(1)
+    if _missing_key_line(name, text, pos):
+        return True
     if _CODE_FILE.search(name) and (_LINE_REF.match(text, pos) or _TWO_WORDS.match(text, pos)):
         return True
     if _PROSE.match(text, pos) is None or _AUTH_SCHEME.match(text, pos) is not None:
