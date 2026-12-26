@@ -223,6 +223,7 @@ enum ChatBuilder {
             if let cut = d.erased[ReadState.ticketKey($0.ticket.workspace, $0.ticket.ticket ?? "")], $0.ticket.at <= cut { return false }
             return ($0.ticket.key ?? "").lowercased().contains(q) || $0.ticket.displayTitle.lowercased().contains(q) || ($0.ticket.ticket ?? "").lowercased() == q
         }
+        r.chats.sort { $0.ticket.at > $1.ticket.at }   // newest first, across the workspaces
         r.chats += oldHits(q, d)
         let inputs = ConversationInputs(messages: d.messages), ix = d.erased.isEmpty ? nil : ConversationBuilder.index(inputs)
         for m in d.messages where m.message.body.update == nil || m.message.body.update?.kind == "result" {
@@ -259,7 +260,7 @@ enum ChatBuilder {
     /// Display time: "9:41" today, otherwise a short date.
     static func timeText(_ iso: String, now: Date = Date(), calendar: Calendar = .current) -> String {
         guard let d = SharedISO.iso.date(from: String(iso.prefix(while: { $0 != "~" }))) else { return "" }
-        if calendar.isDate(d, inSameDayAs: now) { return SharedISO.formatter("H:mm").string(from: d) }
+        if calendar.isDate(d, inSameDayAs: now) { return SharedISO.formatter("HH:mm", localeId: "en_GB").string(from: d) }
         if calendar.isDate(d, inSameDayAs: calendar.date(byAdding: .day, value: -1, to: now) ?? now) { return "Yesterday" }
         return SharedISO.formatter("d MMM").string(from: d)
     }

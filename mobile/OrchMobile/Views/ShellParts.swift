@@ -80,6 +80,8 @@ enum ShellTime {
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) { return "Yesterday" }
         return formatted(date, calendar.isDate(date, inSameDayAs: now) ? "HH:mm" : "d MMM", timeZone: calendar.timeZone)
     }
+    /// "09:35", the one clock of every screen.
+    static func clock(_ date: Date) -> String { formatted(date, "HH:mm") }
     static func day(_ iso: String?) -> String {
         guard let date = date(iso) else { return "" }
         if Calendar.current.isDateInToday(date) { return "today" }

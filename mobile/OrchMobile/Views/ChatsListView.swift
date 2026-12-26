@@ -289,6 +289,13 @@ enum WorkspacesListRules {
         }.map(\.element)
     }
 
+    /// The chat the words "Needs your OK" are about (ORCH-6217): the newest one that waits. Before, they stood in front of
+    /// the newest chat of all, and named a ticket that asked nothing. nil = the question is not in a ticket's chat.
+    static func waiting(_ summary: WorkspaceSummary) -> Preview? {
+        summary.topics.filter { $0.status == .waitingOnYou }.max { ($0.lastAt ?? "") < ($1.lastAt ?? "") }
+            .map { Preview(title: $0.title, text: ChatsRowRules.preview($0.lastLine), working: false) }
+    }
+
     /// The newest chat of the workspace: its title, then its last line ("working…" while the helper is busy and
     /// nothing is unread). "No chats yet" when the workspace has no message at all.
     static func preview(_ summary: WorkspaceSummary) -> Preview {

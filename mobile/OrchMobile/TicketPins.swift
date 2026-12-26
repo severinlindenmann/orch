@@ -49,8 +49,8 @@ enum TicketTabRules {
     }
 
     /// "PIL-31 · Pilatus · Working on it"
-    static func line(key: String?, workspace: String, state: String) -> String {
-        [key ?? "", workspace, state].filter { !$0.isEmpty }.joined(separator: " · ")
+    static func line(key: String?, workspace: String, state: String, time: String = "") -> String {
+        [key ?? "", workspace, state, time].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 

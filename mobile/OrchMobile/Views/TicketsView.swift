@@ -70,7 +70,7 @@ struct TicketsView: View {
         if !recent.isEmpty {
             Eyebrow(text: TicketTabRules.recent).padding(.top, pins.isEmpty ? 0 : 8)
             ForEach(recent, id: \.id) { t in
-                row(t.workspace, t.ticket ?? "", title: t.displayTitle, key: t.key, state: TicketTabRules.state(t), section: "recent")
+                row(t.workspace, t.ticket ?? "", title: t.displayTitle, key: t.key, state: TicketTabRules.state(t), time: ShellTime.short(t.at), section: "recent")
                     // the end of the list came on screen: the next ones follow, down to the oldest (ORCH-6217)
                     .onAppear { if t.id == recent.last?.id, recent.count == limit { limit += TicketTabRules.recentStep } }
             }
@@ -85,7 +85,7 @@ struct TicketsView: View {
         if !here.isEmpty {
             Eyebrow(text: TicketTabRules.onThisPhone)
             ForEach(here) { r in
-                row(r.ticket.workspace, r.ticket.ticket ?? "", title: r.ticket.displayTitle, key: r.ticket.key, state: TicketTabRules.state(r.ticket), section: "here")
+                row(r.ticket.workspace, r.ticket.ticket ?? "", title: r.ticket.displayTitle, key: r.ticket.key, state: TicketTabRules.state(r.ticket), time: ShellTime.short(r.ticket.at), section: "here")
             }
         }
         OlderTicketsSection(query: searched, hits: elsewhere) { hit in
@@ -94,7 +94,7 @@ struct TicketsView: View {
         }
     }
 
-    private func row(_ workspace: String, _ ticket: String, title: String, key: String?, state: String, section: String, forgotten: PinnedTicket? = nil) -> some View {
+    private func row(_ workspace: String, _ ticket: String, title: String, key: String?, state: String, time: String = "", section: String, forgotten: PinnedTicket? = nil) -> some View {
         let pinned = model.isPinned(workspace, ticket)
         return Button {
             // a pinned ticket the phone let go of gets its short line back first, as a found one does
@@ -104,7 +104,7 @@ struct TicketsView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).themeFont(16, .semibold).lineLimit(3)
-                    Text(TicketTabRules.line(key: key, workspace: model.senderName(workspace), state: state)).themeFont(13).foregroundStyle(Theme.muted)
+                    Text(TicketTabRules.line(key: key, workspace: model.senderName(workspace), state: state, time: time)).themeFont(13).foregroundStyle(Theme.muted)
                 }.multilineTextAlignment(.leading)
                 Spacer(); ShellChevron()
             }.orchCard().contentShape(Rectangle())

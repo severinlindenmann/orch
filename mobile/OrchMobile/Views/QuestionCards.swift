@@ -33,7 +33,7 @@ struct QuestionCard: View, Equatable {
                 if chosen != nil {
                     HStack(spacing: 4) {
                         Text("Answered")
-                        if let at = model.answerTime(for: q.id) ?? model.pendingAnswerAt[q.id] { Text(at.formatted(date: .omitted, time: .shortened)) }
+                        if let at = model.answerTime(for: q.id) ?? model.pendingAnswerAt[q.id] { Text(ShellTime.clock(at)) }
                     }.themeFont(13).foregroundStyle(Theme.muted).accessibilityIdentifier("question-answered-\(q.id)")
                 } else if !insideCard {
                     HStack(spacing: 6) {
@@ -246,7 +246,7 @@ struct QuestionCard: View, Equatable {
             if model.answeredElsewhere.contains(q.id) {
                 HStack(spacing: 4) {
                     Text("Answered on your computer")
-                    if let at = model.answeredElsewhereAt[q.id] { Text(at.formatted(date: .omitted, time: .shortened)) }
+                    if let at = model.answeredElsewhereAt[q.id] { Text(ShellTime.clock(at)) }
                 }.themeFont(13).foregroundStyle(Theme.muted).frame(minHeight: 44, alignment: .leading)
             }
         }.accessibilityElement(children: .contain).accessibilityIdentifier("answered-\(q.id)")

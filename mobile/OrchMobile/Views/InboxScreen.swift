@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 /// to pick part of a drop ("3 of 4 selected"); a bar above the tab bar then names the ticket. "+" drops from the gallery,
 /// camera, files or a voice note.
 struct InboxScreen: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(AppModel.self) private var model
     @AppStorage("inboxWorkspace") private var chosenWorkspace = ""
     @AppStorage("inboxSaidNothingIsRead") private var saidNothingIsRead = false
@@ -201,7 +202,9 @@ struct InboxScreen: View {
         let rows = waiting.filter { $0.kind != "picture" }
         let refusal = model.inboxRefusal(ws, items: Set(g.items.map(\.id)))
         return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
+            // very large letters: under each other, else "workspace" broke in the middle of the word
+            let head = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
+            head {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(InboxRules.title(waiting)).themeFont(19, .semibold)
                     Text([Self.time(g.cameAt), InboxRules.from(g)].joined(separator: " · ")).themeFont(15).foregroundStyle(Theme.muted)
@@ -210,7 +213,7 @@ struct InboxScreen: View {
                             .accessibilityIdentifier("inbox-selected-\(g.batch)")
                     }
                 }
-                Spacer(minLength: 8)
+                if !typeSize.isAccessibilitySize { Spacer(minLength: 8) }
                 if g.mine == true { Label("In the workspace", systemImage: "checkmark").themeFont(13).foregroundStyle(Theme.brand) }
             }
             if !pictures.isEmpty {

@@ -21,7 +21,8 @@ struct WorkspaceListRow: View, Equatable {
 
     var body: some View {
         let _ = PerfCount.add(.listRow)
-        let line = WorkspacesListRules.preview(summary)
+        let asks = slim && summary.openQuestions > 0
+        let line = (asks ? WorkspacesListRules.waiting(summary) : nil) ?? WorkspacesListRules.preview(summary)
         return NavigationLink(value: ChatRoute.workspace(summary.id)) {
             HStack(alignment: .top, spacing: 14) {
                 LiveWorkspaceBadge(name: name, workspace: summary.workspace, size: slim ? 40 : 52)
@@ -39,7 +40,7 @@ struct WorkspaceListRow: View, Equatable {
                                 Label("Computer not reachable", systemImage: "wifi.slash").themeFont(15).foregroundStyle(Theme.warn)
                                     .labelStyle(.titleAndIcon).accessibilityElement(children: .combine).accessibilityIdentifier("unreachable-\(summary.id)")
                             }
-                            previewText(line, needsYou: slim && summary.openQuestions > 0)
+                            previewText(line, needsYou: asks)
                                 .lineLimit(unreachable || slim ? 1 : ChatsRowRules.detailLines(typeSize.isAccessibilitySize, 2))
                         }.frame(maxWidth: .infinity, alignment: .leading)
                         ShellBadge(count: summary.unread, muted: muted).padding(.top, 2)

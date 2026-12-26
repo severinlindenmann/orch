@@ -652,7 +652,7 @@ struct ConversationView: View {
     }
     private func messages(_ items: [ConvItem]) -> some View {
         let language = LanguageLabel.conversationLanguage(items)
-        let rows = rows(items)
+        let rows = rows(items), files = ticket?.view?.tappable ?? []   // once, not per row
         let waiting = Dictionary(model.outbox.items.compactMap { o in QueuedNote.text(for: o).map { (o.clientId, $0) } }, uniquingKeysWith: { a, _ in a })
         arrivals.note(chat: "\(resolved)|\(historyDay ?? "")", rows: rows.map(\.id))
         return ScrollViewReader { proxy in
@@ -668,15 +668,19 @@ struct ConversationView: View {
                     }
                     if items.isEmpty { emptyState }
                     ForEach(Array(rows.enumerated()), id: \.element.id) { n, row in
-                        if n == 0 || rowDay(row) != rowDay(rows[n - 1]) {
-                            dayDivider(row)
-                        }
-                        Group {
-                            switch row {
-                            case .item(let item, let index): self.row(item, index: index, items: items, language: language, waiting: waiting)
-                            case .chip(let chip): chipView(chip)
+                        // One view per row, always (ORCH-6217): with the day line beside it a row was one view or two, and the
+                        // lazy list built every row of a long chat only to count them (0.6 s before 400 messages showed).
+                        VStack(spacing: 8) {
+                            if n == 0 || rowDay(row) != rowDay(rows[n - 1]) {
+                                dayDivider(row)
                             }
-                        }.slideIn(row.id, arrivals).id(row.id)
+                            Group {
+                                switch row {
+                                case .item(let item, let index): self.row(item, index: index, items: items, language: language, waiting: waiting, files: files)
+                                case .chip(let chip): chipView(chip)
+                                }
+                            }.slideIn(row.id, arrivals)
+                        }.id(row.id)
                     }
                     // Only the place to scroll to. It does not say whether the list is at its end: a lazy row comes and
                     // goes with the layout, and the jump row below changes the layout (ORCH-2672).
@@ -719,6 +723,12 @@ struct ConversationView: View {
                     case nil: break
                     }
                     rememberRead(bottomSeen: atBottom)   // while scrolled up, new messages stay unread
+                }
+                // The room for the messages got smaller or bigger (the news line after a sent text, the keyboard, a taller message
+                // box): whoever was at the end stays there. The line itself changes before the new layout is there, and the
+                // text just sent stayed half under the message box (ORCH-6217).
+                .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height - $0.contentInsets.top - $0.contentInsets.bottom } action: { _, _ in
+                    if atBottom && listResting { proxy.scrollTo("conversation-bottom", anchor: .bottom) }
                 }
                 // the news row comes or goes above the chat: whoever was at the end stays there
                 .onChange(of: newsShown) { _, _ in if atBottom { proxy.scrollTo("conversation-bottom", anchor: .bottom) } }
@@ -766,17 +776,17 @@ struct ConversationView: View {
             .accessibilityLabel("\(chip.label). Open ticket").accessibilityIdentifier("started-chip-\(chip.ticket)")
     }
     /// The bubble, and under this phone's own General text where it went (ORCH-3430, "Sorted for you").
-    @ViewBuilder private func row(_ item: ConvItem, index: Int, items: [ConvItem], language: String, waiting: [String: String]) -> some View {
+    @ViewBuilder private func row(_ item: ConvItem, index: Int, items: [ConvItem], language: String, waiting: [String: String], files: [TicketSnapshot.Attachment]) -> some View {
         if item.side == .me, isGeneral, let sorted = item.sorted {
             VStack(alignment: .trailing, spacing: 2) {
-                bubbleRow(item, index: index, items: items, language: language, waiting: waiting)
+                bubbleRow(item, index: index, items: items, language: language, waiting: waiting, files: files)
                 SortedUnder(item: item, sorted: sorted, workspace: resolved.workspace, readOnly: historyDay != nil)
             }
         } else {
-            bubbleRow(item, index: index, items: items, language: language, waiting: waiting)
+            bubbleRow(item, index: index, items: items, language: language, waiting: waiting, files: files)
         }
     }
-    @ViewBuilder private func bubbleRow(_ item: ConvItem, index: Int, items: [ConvItem], language: String, waiting: [String: String]) -> some View {
+    @ViewBuilder private func bubbleRow(_ item: ConvItem, index: Int, items: [ConvItem], language: String, waiting: [String: String], files: [TicketSnapshot.Attachment]) -> some View {
         let retry: () -> Void = { Task { await model.retrySend(item.clientId ?? "") } }
         let discard: () -> Void = { model.discardSend(item.clientId ?? "") }
         let replyHere: () -> Void = { reply = ReplyPreview(messageId: item.id, title: "Answering \(workspaceName)", quote: item.preview) }
@@ -820,7 +830,7 @@ struct ConversationView: View {
                 } else {
                     MessageBubble(item: item, conversationId: resolved, conversationLanguage: language, workspaceName: workspaceName,
                                   quotedText: item.replyTo.flatMap { key in items.first { $0.id == key }?.preview },
-                                  onRetry: historyDay == nil ? retry : nil, onDiscard: historyDay == nil ? discard : nil, onOpenArtifact: openArtifact, attachments: ticket?.view?.tappable ?? [], onReply: canReply ? replyHere : nil, waitNote: wait,
+                                  onRetry: historyDay == nil ? retry : nil, onDiscard: historyDay == nil ? discard : nil, onOpenArtifact: openArtifact, attachments: files, onReply: canReply ? replyHere : nil, waitNote: wait,
                                   hugsContent: MessageBubble.hugs(item), readOnly: historyDay != nil,
                                   day: Calendar.current.startOfDay(for: Date()))
                         .steady()
@@ -874,6 +884,8 @@ struct ConversationView: View {
         if space != nil {
             // before the first page came nothing is known yet: the strip above says Loading…
             if let view = ticket?.view, view.light != true { SpaceNothingSaid() }
+        } else if historyDay == nil && model.hasOlderMessages && !model.olderFailed {
+            EmptyView()   // earlier messages are still on their way (the row above says so): nobody knows yet that there are none
         } else if topicSummary != nil {
             Text("Updates and results show up in this ticket.").themeFont(13).foregroundStyle(Theme.muted)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 8)
