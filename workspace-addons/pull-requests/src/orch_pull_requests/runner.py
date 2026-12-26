@@ -111,6 +111,7 @@ count. The verdict of each pull request goes on its ticket when it has one.
 
 from __future__ import annotations
 
+import collections
 import contextlib
 import hashlib
 import re
@@ -301,6 +302,7 @@ class Runner:
         self._since_lone = LONE_EVERY - 1
         self._rest: list[list[dict]] = []  # the parts of a red group that run after the ones run now
         self._resume: list[list[list[dict]]] = []  # what a stopped runner left of a split (recover)
+        self._said_none: str | None = None  # the last "No group ..." line (say_no_group)
         self._fix_alone = False  # a split made way for a fix: the fix runs in a round of its own
 
     def take(self, kind: str, what: str = "") -> bool:
@@ -444,6 +446,8 @@ class Runner:
                     self.new_code = True
                     return rounds
                 batch = self.next_batch()
+                if not batch:
+                    self.tidy()  # no group takes a turn: nothing to get ahead of
                 if batch is None:
                     if self._shadow is not None and self._shadow.running():
                         # nothing waits, so nothing is held up: the runner stays until the side-by-side check of
@@ -469,7 +473,7 @@ class Runner:
                     left = [b for b in batch if _state(self.root, b["url"]) == RUNNING]
                     self.retry(left, f"the merge queue hit an error ({e.__class__.__name__}: {str(e)[:120]})")
                 finally:
-                    self.tidy()
+                    self.tidy_when_idle()
                 self.red_on_top()
                 failed = 0
             except Exception as e:  # noqa: BLE001 - a locked or damaged queue file must not end the runner
@@ -633,7 +637,26 @@ class Runner:
 
     def next_batch(self, follow: Lead | None = None) -> list[dict] | None:
         with self._looking:
-            return self._next_batch(follow)
+            got = self._next_batch(follow)
+        if got:
+            self._said_none = None
+        else:
+            self.say_no_group(follow)
+        return got
+
+    def say_no_group(self, follow: Lead | None = None) -> None:
+        """One line when a round starts no group, with what holds the line, so the time without a group can be
+        counted from runner.log. Said again only when it changes."""
+        rows = self.mine()
+        if not rows:  # nothing waits: no time is lost, and the runner says so itself when it ends
+            return
+        why = collections.Counter(_short_why(r) for r in rows)
+        held = "; ".join(f"{n} x {text}" for text, n in why.most_common(5))
+        where = f"on top of {follow.url}" if follow is not None else "starts"
+        line = f"No group {where}: {len(rows)} in line: {held}."
+        if line != self._said_none:
+            self._said_none = line
+            self.log(line)
 
     def _next_batch(self, follow: Lead | None = None) -> list[dict] | None:
         """Up to max_group waiting pull requests of the first one's repository and base, marked running.
@@ -2036,12 +2059,14 @@ class Runner:
 
         self._live.add(branch)
         try:
+            self.tidy()  # the groups before this one, now that its checks run (tidy_when_idle)
             lead = self._ahead
             if lead is not None:  # this group is the one on top: it waits for the one before it
                 return self.wait_checks(
                     repo, url, lambda head: self._after_lead(lead) or before(head), inside, stop=lead.failed
                 )
             if not self.may_follow(inside):
+                self.log(f"No group on top of {url}: {self.no_follow_why(inside)}.")
                 return self.wait_checks(repo, url, before, inside)
             me = Lead(repo, base, url, sha, threading.Event(), beside=self.red_part(inside))
             got: list = []
@@ -2065,7 +2090,7 @@ class Runner:
             return got[0]
         finally:
             self._live.discard(branch)
-            self.tidy()  # merged: its branch goes; not merged: the group pull request is closed
+            self.tidy_when_idle()  # merged: its branch goes; not merged: the group pull request is closed
 
     # -- a group red only in known flaky checks (ORCH-1340) --------------------------------------------------
     def wait_checks(self, repo: str, url: str, before, inside: list[dict], stop=None):
@@ -2150,6 +2175,13 @@ class Runner:
         if not settings.overlap(self.root) or any(e.get("lone") or e.get("proof") for e in inside):
             return False
         return not self.red_base(inside[0]["repo"], inside[0]["base"])
+
+    def no_follow_why(self, inside: list[dict]) -> str:
+        if not settings.overlap(self.root):
+            return "checking on top is off"
+        if any(e.get("lone") or e.get("proof") for e in inside):
+            return "this group runs a pull request that must prove itself alone"
+        return f"{inside[0]['base']} is red"
 
     @staticmethod
     def red_part(inside: list[dict]) -> bool:
@@ -2335,6 +2367,13 @@ class Runner:
                 return v
             self.sleep(5)
         return last
+
+    def tidy_when_idle(self) -> None:
+        """tidy() now only when nothing waits in line. Each close and delete takes a place of the write limit, and
+        the next group's push and mark would wait its 20 seconds behind them: with others in line, the next
+        group goes first and tidies once its checks run (wait_group), or the round that starts no group does."""
+        if not store.waiting(self.root):
+            self.tidy()
 
     def tidy(self) -> None:
         """Close group pull requests and delete group branches that are no longer used. What gets no room in
@@ -2627,6 +2666,16 @@ def rerun_seen(row: dict, head: str) -> tuple[set[str], dict[str, int]]:
 def _proof_key(base: str, head: str) -> str:
     """What a green queue group of its own proved: this commit, for this base branch."""
     return f"{base}:{head}"
+
+
+def _short_why(row: dict) -> str:
+    """An entry's reason without what differs between pull requests, so equal reasons count together."""
+    text = re.sub(
+        r"https://\S+/pull/\d+,? ?|\(.*?\)|#\d+|ORCH-\d+|\b[0-9a-f]{7,40}\b",
+        "",
+        str(row.get("why") or "waits"),
+    )
+    return " ".join(text.split()).strip(" .:")[:80] or "waits"
 
 
 def _taken(r: dict, v: dict, b: str, proof: bool, lone: str) -> dict:
