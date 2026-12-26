@@ -1179,16 +1179,52 @@ def set_prepare_daily_limit(root: Path, value: str) -> int:
 DISPATCHER_HELPERS_CHOICES = AUTO_MAX_CHOICES
 
 
+# ---- what a person set by command (ORCH-4695): the Manager's rights and the watchdog. The workspace's file
+# says what holds, but never more than the last command of a person on this computer said. That is kept like
+# the permission mode: in the orch home, by the workspace's real path. So a line written into config.toml (by
+# a helper, or in a cloned repo) can only make it stricter. No record: nothing beyond the start value.
+
+
+def _by_person_file() -> Path:
+    from orch import addons
+
+    return addons.home() / "manager.json"
+
+
+def set_by_person(root: Path, table: str, key: str, value: str | int | bool) -> None:
+    """The caller has checked who asks. A helper may come here too, but only with something stricter."""
+    p = _by_person_file()
+    with _writing(p.with_name(".manager.lock"), p):
+        doc = _read_for_write(p)
+        mine = doc.get(_perm_key(root))
+        doc[_perm_key(root)] = {**(mine if isinstance(mine, dict) else {}), f"{table}.{key}": value}
+        _write_private(p, doc)
+    set_key(root, table, key, value)
+
+
+def person_set(root: Path, table: str, key: str):
+    """What a person set last by command on this computer, or None (never, or it cannot be read)."""
+    try:
+        mine = json.loads(_by_person_file().read_text(encoding="utf-8")).get(_perm_key(root))
+    except (OSError, ValueError, AttributeError, Refused):
+        return None
+    return mine.get(f"{table}.{key}") if isinstance(mine, dict) else None
+
+
+def _on_by_person(root: Path | None, table: str, key: str) -> bool:
+    if root is None or file_switch(root, table, key, False) is not True:
+        return False
+    return person_set(root, table, key) is True
+
+
 def watchdog_on(root: Path | None) -> bool:
     """[workflow] watchdog (default off, ORCH-4655): a failure orch sees opens one ticket and starts a helper
-    on it (orch.watchdog). Only a person turns it on."""
-    if root is None:
-        return False
-    return file_switch(root, "workflow", "watchdog", False) is True
+    on it (orch.watchdog). Only a person turns it on, by command: the line alone does not (person_set)."""
+    return _on_by_person(root, "workflow", "watchdog")
 
 
 def set_watchdog(root: Path, value: bool) -> bool:
-    set_key(root, "workflow", "watchdog", value)
+    set_by_person(root, "workflow", "watchdog", value)
     return value
 
 
@@ -1206,14 +1242,13 @@ def set_dispatcher(root: Path, value: bool, by: str | None = None) -> bool:
 
 
 def manager_on(root: Path | None) -> bool:
-    """[manager] on (default off): the Manager looks after its tasks by itself (managerservice)."""
-    if root is None:
-        return False
-    return file_switch(root, "manager", "on", False) is True
+    """[manager] on (default off): the Manager looks after its tasks by itself (managerservice). Only a person
+    turns it on, by command: the line alone does not (person_set)."""
+    return _on_by_person(root, "manager", "on")
 
 
 def set_manager(root: Path, value: bool) -> bool:
-    set_key(root, "manager", "on", value)
+    set_by_person(root, "manager", "on", value)
     return value
 
 

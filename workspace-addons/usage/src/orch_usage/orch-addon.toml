@@ -25,6 +25,20 @@ can = "See what each account spent, and set its limits"
 until = "No limits on what helpers spend"
 turn_on = "person"
 
+# A task of the Manager while it is on (ORCH-4698); Alone is the switch `orch usage pace`
+[[manager_task]]
+id = "pace"
+title = "Account order"
+does = "Puts the subscription first that would lose the most at its weekly reset. This counts for every workspace on this computer."
+every = 60
+levels = ["off", "tell", "ask", "alone"]
+may = "off"
+look = ["manager", "look"]
+do = ["manager", "first"]
+setting = { where = "computer", key = "pace_order", default = true }
+on = ["pace", "on"]
+off = ["pace", "off"]
+
 # Its row in the setup check (orch doctor workspace, ORCH-4729)
 [[setup_check]]
 label = "Usage"

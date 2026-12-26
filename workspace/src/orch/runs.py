@@ -2603,7 +2603,8 @@ def plan(
     person = adapters.person_for(name, root, perm)  # the person's own tool config, read once for this start
     adapters.check_start_folder(name, root)
     items = undelivered(root, tid) if items is None else items
-    fresh = fresh or prepare
+    # ORCH-4696: the Manager's chat starts from its memory page, never from the long conversation it had
+    fresh = fresh or prepare or ticket.get("manager") is True
     sid = None if fresh else tickets.sessions_for(root, tid, ticket, name, host())
     cold_note = None
     folder = workdir_for(root, read(root, tid), tid)
@@ -2619,7 +2620,7 @@ def plan(
                     f"{subscription.get('account')}."
                 )
             sid = None  # the tool never saved that conversation: resuming it can only fail, start fresh
-    # the Chat and the Manager keep their conversation: a fresh start there is the person's choice (ORCH-147)
+    # the Chat keeps its conversation: a fresh start there is the person's choice (ORCH-147)
     if sid and tickets.hidden_kind(ticket) is None:
         cold_note = _session_over(root, name, sid, folder, tickets.session_row(ticket, name, host()))
         sid = None if cold_note else sid
@@ -3072,16 +3073,25 @@ def start(
     if prepare and not _prepare:
         return start_prepare(root, tid, by, agent=agent)
     tickets.load(root, tid)  # an unknown ticket is refused before anything is planned or spawned
+    if tickets.is_manager(root, tid):  # ORCH-4696: every way its chat starts is under the day's limit
+        from orch import manager
+
+        manager.before_start(root, tid, agent)
     over_limit = over_limit or tickets.is_general(root, tid)
     ok, why = people.start_allowed(root, tid, by)  # ORCH-1161: the Start work tick, at the moment of starting
     if not ok:
         raise Refused(f"No helper started: {why}. Someone who may start work can start it.")
     # R8.6: paused, or over the daily cap, for an automatic start; counted below once it really began (#1293)
     brake.check_start(root, tid, by, count=False)
+    if by in runs_live.MANAGED:
+        runs_live.refuse_managed(root, tid, by)
     if not _helper_at_work(root, tid, take_over):  # one still at work only gets the message
         runs_live.refuse_closed(root, tid)
     gone = refuse_if_held(root, tid, take_over)  # ORCH-2510: no second helper next to a live outside session
-    if by != runs_live.AUTOMATION_BY:  # an explicit start (any caller) ends a person's stop hold
+    if by not in (
+        runs_live.AUTOMATION_BY,
+        runs_live.MANAGER_BY,
+    ):  # an explicit start (any caller) ends a person's stop hold
         runs_live.clear_held(root, tid)
     worktrees.schedule_sweep(root)  # B12: copies nobody needs, in a detached run; never waits, never raises
     from orch import health

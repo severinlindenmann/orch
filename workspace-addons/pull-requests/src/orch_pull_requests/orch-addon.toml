@@ -73,6 +73,26 @@ label = "Checks after merging"
 fails = "the last two finished runs failed"
 args = ["queue", "base-check"]
 
+[[manager_task]]                           # tasks of the Manager while it is on (ORCH-4698)
+id = "health"
+title = "Servers and checks"
+does = "Tells you when the relay, the publish server, the checks after merging or the merge queue do not work."
+every = 30
+levels = ["off", "tell"]
+look = ["manager-look", "health"]
+
+[[manager_task]]
+id = "daily"
+title = "Daily summary"
+does = "Once a day after 07:00: merged pull requests, open tickets and what does not work. Alone puts it on Review as a card."
+every = 60
+levels = ["off", "tell", "alone"]
+may = "off"
+look = ["manager-look", "daily"]
+setting = { where = "workspace", key = "pull_requests.daily_summary", default = false }
+on = ["daily-summary", "on"]
+off = ["daily-summary", "off"]
+
 # The Merge queue card on its Settings page (ORCH-5019): `orch pull-requests act <verb> --by X --json -- <value>`,
 # the same as `orch pull-requests queue set`.
 [acts.group-size]

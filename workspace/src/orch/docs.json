@@ -956,14 +956,15 @@
     },
     {
      "who": "helper",
-     "text": "One manager helper per workspace is always there",
-     "detail": "It keeps its conversation across stops and never waits its turn.",
+     "text": "One Manager per workspace is there to talk to",
+     "detail": "It keeps a memory page, closes when it is quiet and never waits its turn.",
      "end": true
     }
    ],
    "good": [
     "The rounds come from the Automation add-on; without it, orch only does what you start.",
-    "With the watchdog on, a failure (a server down, checks red twice) opens one ticket and a helper starts on it."
+    "With the watchdog on, a failure (a server down, checks red twice) opens one ticket and a helper starts on it.",
+    "While the Manager is on, these jobs are its tasks: each one is off, tells you, asks you first or runs alone."
    ],
    "related": [
     "line",

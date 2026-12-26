@@ -96,10 +96,13 @@ def _on(root: Path, name: str) -> list[str]:
 
 def wanted(root: Path, name: str) -> bool:
     """A switch of this pass is on, and a person turned on on this computer every one that is (ORCH-5821): one
-    that came with the files, such as Away, never works along with the others.
-    The Manager has its own switch."""
-    if name == "manager":
-        return config.manager_on(root)
+    that came with the files, such as Away, never works along with the others."""
+    if name == "manager":  # its own switch, which counts only as a person set it (config.manager_on)
+        if config.manager_on(root):
+            return True
+        from orch import managercost  # switched off: what it started still counts against the limit
+
+        return managercost.at_work(root)
     on = _on(root, name)
     return bool(on) and set(on) <= set(config.switches_here(root))
 
@@ -206,7 +209,7 @@ def ask(root: Path, source: str, repeats: tuple[str, ...] = (), now: float | Non
             row: dict = {"at": now}
             if name == "manager":  # its tasks have their own times and events
                 try:
-                    due = bool(_manager().due(root, now))
+                    due = _manager().wants_pass(root, now)
                 except Exception:  # noqa: BLE001 - one broken look never stops the other passes
                     due = False
             if name == "watcher":

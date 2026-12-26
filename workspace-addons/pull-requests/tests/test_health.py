@@ -249,3 +249,18 @@ def test_the_card_command_and_the_manifest(ws, on, capsys):
     assert m["home_card"] == [
         {"title": "Health", "args": ["health", "--json"], "size": "wide", "refresh": 60, "optional": False}
     ]
+
+
+def test_the_managers_task_names_only_what_does_not_work(ws, on, monkeypatch, capsys):
+    """ORCH-4698: `orch pull-requests manager-look health`."""
+    monkeypatch.setattr(cli, "_root", lambda *_: ws)
+    chips = [{"label": "Relay: no answer", "tone": "bad"}, {"label": "Merge queue: works", "tone": "good"}]
+    card = {
+        "blocks": [{"type": "chips", "items": chips}],
+        "notice": "Not checked for a while.",
+        "notice_tone": "warn",
+    }
+    monkeypatch.setattr(health, "view", lambda root, now=None: card)
+    assert cli.main(["manager-look", "health"]) == 0
+    found = json.loads(capsys.readouterr().out)["found"]
+    assert [f["key"] for f in found] == ["Relay", "old"] and found[0]["line"] == "Relay: no answer"

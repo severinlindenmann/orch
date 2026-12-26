@@ -804,6 +804,11 @@ def may_start(root: Path, tid: str, by: str, *, line: bool = False, free: bool =
     return Hold(why, whole_line=False) if why else None
 
 
+def line_by(item: dict) -> str:
+    """Who asked for this place in line: the Manager's own name before the tool its process ran inside."""
+    return str(item.get("own") or item.get("by") or "")
+
+
 def line_hold(root: Path, tid: str) -> str | None:
     """Why the start waiting in line on this ticket is held right now (it was no person's) by auto_hold or by
     an add-on (startask.hold, ORCH-4807), else None: `orch run status` and Home say it instead of "a place is
@@ -818,7 +823,7 @@ def line_hold(root: Path, tid: str) -> str | None:
             return tool
         if h := _outside_session(root, tid, items):  # ORCH-5661: said, also for a person's start
             return f"{holders.line(h)}; it starts when that session ends"
-        by = str(items[0].get("by") or "")
+        by = line_by(items[0])
         if brake.is_person(by):
             return None
         why = auto_hold(root, tid, by)
@@ -828,6 +833,14 @@ def line_hold(root: Path, tid: str) -> str | None:
     return None
 
 
+def refuse_managed(root: Path, tid: str, by: str) -> None:
+    """When it begins, its switch, the pause, its task and the day's limit are looked at again."""
+    from orch import managerservice
+
+    if (why := managerservice.start_over(root, tid, by)) is not None:
+        raise Refused(f"No helper started: {why}.")
+
+
 def line_why(root: Path, tid: str) -> Hold | None:
     """Why the ticket waiting in line does not start now (may_start for its place, else the used-up limit of
     what it would run on, else the add-on that holds its start: line_hold), else None."""
@@ -835,7 +848,7 @@ def line_why(root: Path, tid: str) -> Hold | None:
         items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
         if not items:
             return None
-        hold = may_start(root, tid, str(items[0].get("by") or ""), line=True)
+        hold = may_start(root, tid, line_by(items[0]), line=True)
         if hold is None and (why := _line_limit(root, tid)):  # ORCH-4784: its account is used up
             hold = Hold(why, whole_line=False)
         if hold is None and (why := line_hold(root, tid)):
@@ -854,6 +867,8 @@ def auto_place(root: Path, tid: str, by: str, queue, skip: bool = False):
         yield
         return
     with procs.file_lock(runs.run_dir(root) / "auto.lock") as got:
+        if by in MANAGED:
+            refuse_managed(root, tid, by)  # off or paused since the start was asked for
         why = (
             auto_hold(root, tid, by) if got else "another helper that orch started by itself is just starting"
         )
@@ -953,6 +968,12 @@ def _queue_for_slot(
         mine = [i for i in items if i.get("via") == "slots" and not i.get("delivered_at")]
         want = PRIORITIES.index(priority)
         made = False
+        if by not in MANAGED and any(i.get("own") for i in mine):
+            # someone else asks for it too: it is theirs from now on, with their phone and time, and stays
+            # in line when the Manager is turned off
+            want = min([_rank(i) for i in mine] + [want])
+            runs._pending_write(root, tid, [i for i in items if i not in mine])
+            mine = []
         if mine:
             want = min([_rank(i) for i in mine] + [want])  # queued again: never lower
         else:
@@ -966,6 +987,8 @@ def _queue_for_slot(
         kept_now = history.is_person_line(by) and _waits_for_later(root, tid, mine)
         changed = False
         for i in mine:
+            if made and by in MANAGED:  # `by` names the tool when this process runs inside one
+                i["own"], changed = by, True
             if history.is_person_line(by):  # also on a place it already had (_waits_for_later)
                 i["person_at"], changed = runs._iso(time.time()), True
             if made:
@@ -2090,10 +2113,15 @@ def check_account(root: Path, tid: str, run: str, memo: dict, now: float | None 
     memo["account_at"] = now
     if brake.paused(root) is not None or not _look_due(memo, "account", time.time()):
         return False
+    from orch import managerparts
+
+    if managerparts.holds(root, "account"):
+        return False
     line = answer_account(root, tid, run, stop=stop, memo=memo)
     if line:
         with contextlib.suppress(Exception):
             tickets.log(root, tid, line, AUTOMATION_BY)
+        managerparts.did(root, "account", "Answered the account question of its helper", tid)
     return line is not None
 
 
@@ -2922,6 +2950,8 @@ def _held_path(root: Path, tid: str) -> Path:
 
 HELD_MAX = 64 * 1024  # a hold file larger than this is no hold
 AUTOMATION_BY = "agent:automation"  # the automation host's own starts (orch_automation.orchcli.BY)
+MANAGER_BY = "agent:orch-manager"  # the Manager's starts (managerrights); agent:manager is anyone's name
+MANAGED = (MANAGER_BY, "agent:watchdog")  # they begin only while the Manager may start them (refuse_managed)
 
 
 def _held_dir_ok(path: Path) -> bool:
@@ -3274,8 +3304,6 @@ def cleanup(root: Path) -> list[str]:
                 continue
         if st != "alive" or live.get("state") not in ("idle", "attention") or runs.undelivered(root, tid):
             continue
-        if tickets.is_manager(root, tid):
-            continue  # ORCH-147: the Manager is always on; only the person stops it or starts it fresh
         try:
             idle = time.time() - runs._parse(live["since"])
         except (KeyError, ValueError):
@@ -3678,7 +3706,13 @@ def start_waiting(root: Path, quick: bool = False) -> list[str]:
         items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
         if not items or runs.snapshot(root, tid).held:
             continue
-        hold = may_start(root, tid, items[0]["by"], line=True)
+        by = line_by(items[0])
+        if by in MANAGED:
+            from orch import managerservice
+
+            if managerservice.leave_if_over(root, tid):
+                continue
+        hold = may_start(root, tid, by, line=True)
         if hold and hold.whole_line:
             break
         if hold:
@@ -3699,9 +3733,9 @@ def start_waiting(root: Path, quick: bool = False) -> list[str]:
             if prepare:
                 answered = any(isinstance(i.get("start"), dict) and i["start"].get("answered") for i in items)
                 if (
-                    runs.start_prepare(root, tid, items[0]["by"], answered=True)
+                    runs.start_prepare(root, tid, by, answered=True)
                     if answered  # ORCH-4155: Prepare goes on with the person's answer
-                    else runs.start(root, tid, items[0]["by"], prepare=True)
+                    else runs.start(root, tid, by, prepare=True)
                 ).get("skipped"):
                     continue  # a guard said no (ORCH-741); its place in line is gone
             else:
@@ -3721,7 +3755,7 @@ def start_waiting(root: Path, quick: bool = False) -> list[str]:
                     kw["take_over"] = True  # ORCH-5661: the take-over it was asked with
                 if isinstance(s.get("retry_of"), str):
                     kw["_retry_of"] = s["retry_of"]  # ORCH-5512: the one retry stays the only one
-                runs.start(root, tid, items[0]["by"], **kw)
+                runs.start(root, tid, by, **kw)
             started.append(tid)
         if quick and tid not in started and (name := _start_held_by(root, tid)):
             said_no.add(name)

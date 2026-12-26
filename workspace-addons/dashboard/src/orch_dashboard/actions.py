@@ -775,6 +775,54 @@ def _away_set(a):
     return ["config", "set", "workflow.away", "on" if a["on"] else "off"], [], []
 
 
+# ---- the Manager (ORCH-4697): each click is one `orch manager ...`; the core says who may (the owner, a person)
+
+
+def _manager_word(v) -> str:
+    if not isinstance(v, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", v):
+        raise BadRequest("Pick one of the choices shown.")
+    return v
+
+
+def _manager_on(a):
+    _only(a, ("on",))
+    if type(a.get("on")) is not bool:
+        raise BadRequest("Say on or off.")
+    return ["manager", "on" if a["on"] else "off"], [], []
+
+
+def _manager_may(a):
+    _only(a, ("task", "level"))
+    return ["manager", "may", _manager_word(a.get("task")), _manager_word(a.get("level"))], [], []
+
+
+def _manager_always(a):
+    _only(a, ("line", "on"))
+    if type(a.get("on")) is not bool:
+        raise BadRequest("Say on or off.")
+    return ["manager", "always", _manager_word(a.get("line")), "on" if a["on"] else "off"], [], []
+
+
+def _manager_limit(a):
+    _only(a, ("dollars",))
+    n = a.get("dollars")
+    if type(n) is not int or not 0 <= n <= 500:
+        raise BadRequest("Pick whole dollars from 0 to 500.")
+    return ["manager", "limit", str(n)], [], []
+
+
+def _manager_undo(a):
+    _only(a, ("id",))
+    if not isinstance(a.get("id"), str) or not re.fullmatch(r"m_[0-9a-f]{8}", a["id"]):
+        raise BadRequest("There is nothing to undo there.")
+    return ["manager", "undo", a["id"]], [], []
+
+
+def _manager_check(a):
+    _only(a, ("task",))
+    return ["manager", "check", _manager_word(a.get("task"))], [], []
+
+
 def _reviewer_mode_set(a):
     """Review > Nothing closes by itself (owner, 25 Nov 2026): `orch config set workflow.reviewer_mode propose|accept`;
     only a person turns accept back on (the CLI refuses an agent)."""
@@ -2967,6 +3015,12 @@ OPS = {
     "auto_reviewer.set": _auto_reviewer_set,
     "reviewer_mode.set": _reviewer_mode_set,
     "away.set": _away_set,
+    "manager.on": _manager_on,
+    "manager.may": _manager_may,
+    "manager.always": _manager_always,
+    "manager.limit": _manager_limit,
+    "manager.undo": _manager_undo,
+    "manager.check": _manager_check,
     "pause.resume": _pause_resume,
     "review.undo": _review_undo,
     "live.set": _live_set,
@@ -3602,6 +3656,8 @@ def _op_timeout(op, args) -> int:
         return 300
     if op == "card.run":  # the command may run 2 minutes (runcard.TIMEOUT) before it is stopped
         return 150
+    if op == "manager.check":  # a look may hold one or two short AI answers (ORCH-4697)
+        return 240
     if op == "checks.approve":  # the approved check runs once at once (checkfiles.TIMEOUT_MAX: 2 minutes)
         return 150
     if op in ("run.start", "space.run"):
@@ -3969,6 +4025,11 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
             "prepare.set",
             "auto_reviewer.set",
             "away.set",
+            "manager.on",
+            "manager.may",
+            "manager.always",
+            "manager.limit",
+            "manager.undo",
             "reviewer_mode.set",
             "review.undo",
             "live.set",
