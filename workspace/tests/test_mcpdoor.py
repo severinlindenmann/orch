@@ -223,6 +223,7 @@ def test_a_refused_call_has_its_body_read_before_the_close(door, case):
 def test_a_refused_body_is_waited_for_only_so_long_and_so_far(door, monkeypatch):
     monkeypatch.setattr(mcpdoor._Handler, "body_drain_wait", 0.2)
     with knock(door, "wrong key", 4) as s:  # the body never comes
+        s.settimeout(5)
         assert s.recv(1) == b""
     monkeypatch.setattr(mcpdoor._Handler, "body_drain_wait", 60)
     with knock(door, "wrong key", mcpdoor._Handler.body_drain_max + 1) as s:  # too big: not waited for
