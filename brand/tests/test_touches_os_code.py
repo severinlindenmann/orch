@@ -168,4 +168,6 @@ def test_the_cli_smoke_stays_on_every_pull_request_that_touches_the_cli():
 def test_the_os_code_list_has_one_home():
     # ci.yml asks the script; no second file list for "os code" in a workflow
     assert CI.count("touches_os_code.py --base") == 1
-    assert "procs" not in CI and "winacl" not in CI
+    # (the filter `wall` names the four orch modules the browser add-on imports, ORCH-4971: not a list of os code)
+    rest = re.sub(r"^ +wall: \[.*\]$", "", CI, flags=re.MULTILINE)
+    assert "procs" not in rest and "winacl" not in rest
