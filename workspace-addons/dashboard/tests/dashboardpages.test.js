@@ -474,7 +474,7 @@ test('settings: the folder is shown by its name with Copy path, no raw path and 
     const name = nodes(ws, n => n.attrs?.['data-key'] === 'settings-folder-name')[0];
     assert.equal(name.textContent, folder.split('/').pop());
     assert.equal(name.attrs.title, folder, 'the full path only on hover');
-    assert.equal(nodes(ws, n => n.attrs?.['data-key'] === 'settings-copy-path')[0].attrs['data-copy'], folder);
+    assert.equal(nodes(ws, n => n.attrs?.['data-key'] === 'settings-copy-path')[0].attrs['data-copy-text'], folder);
     assert.equal(nodes(ws, n => String(n.textContent ?? '').includes('/Users/')).length, 0, 'no raw path on the page');
     assert.equal(nodes(page, n => n.tag === 'details' || n.tag === 'summary').length, 0, 'Settings has no fold (no More toggle)');
   }

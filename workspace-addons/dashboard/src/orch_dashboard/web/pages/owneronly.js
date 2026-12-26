@@ -35,7 +35,7 @@ const OWNER_CONTROLS = [
   ['[data-native]:not([data-native$="-copy"], [data-native$="-open"], [data-native="link-text"])', 'link.share'],
 ];
 // What stays open in Settings: finding, opening and closing, copying, this person's own sign-in, reporting a problem.
-const OWNER_SETTINGS_OPEN = 'input[type="search"], [aria-expanded], [data-action="settings-filter"], [data-copy], [data-native], #settings-panel-signin *, [data-action^="report"], [data-key^="report"]';
+const OWNER_SETTINGS_OPEN = 'input[type="search"], [aria-expanded], [data-action="settings-filter"], [data-copy], [data-copy-text], [data-native], #settings-panel-signin *, [data-action^="report"], [data-key^="report"]';
 const OWNER_SETTINGS = '.settings-content';
 const OWNER_FIELDS = 'button, input, select, textarea';
 
