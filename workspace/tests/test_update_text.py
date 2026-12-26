@@ -940,6 +940,19 @@ def test_orch_start_stops_an_addon_of_its_workspace_in_the_band_so_it_comes_back
     assert stopped == []
 
 
+def test_the_snapshot_keeps_a_fix_release(proj, source):  # noqa: F811
+    """ORCH-5068: a fix release ("33.1") was dropped when the snapshot was read back. An update from 33.1
+    then said 'Updated orch to 34' instead of '33.1 → 34', a failed self-check offered no way back to 33.1,
+    and an update that changed nothing could lose the number from installed.json."""
+    _snap(proj, sha=A40, release="33.1")
+    assert addons._load_snapshot(proj, "n1")["release"] == "33.1"
+    _snap(proj, sha=A40, release=33)
+    assert addons._load_snapshot(proj, "n1")["release"] == 33
+    for junk in (True, "9", "x", 0, -1, 33.5, ["33"]):
+        _snap(proj, sha=A40, release=junk)
+        assert addons._load_snapshot(proj, "n1")["release"] is None, junk
+
+
 def test_an_add_on_added_without_its_version_gets_no_0_0_0_line(proj, run, source, monkeypatch, uv_calls):  # noqa: F811
     # ORCH-3653: `orch addon add <name> --yes` from GitHub lists the add-on as 0.0.0 until its first update;
     # that update must not print "Updating dashboard 0.0.0 → 0.3.2", a version it never had.
