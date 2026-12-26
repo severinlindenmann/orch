@@ -256,7 +256,7 @@ test('page health: every main page at 1280, 1920 and 390 px', {timeout: 420_000}
         for (const t of o.tiny) problems.push(`${vp.label} ${at}: tap target too small: ${t}`);
         for (const f of o.small) problems.push(`${vp.label} ${at}: field text under ${FIELD_FONT_MIN} px (an iPhone zooms the page): ${f}`);
         for (const c of o.cut) problems.push(`${vp.label} ${at}: cut off at the right edge: ${c}`);
-        for (const w of o.words) problems.push(`${vp.label} ${at}: never-list word ${w}`);
+        for (const w of o.words) problems.push(`${vp.label} ${at}: never-list word ${w} (a plain word in docs/wording.md counts on every page; to ban it in one place only, add a note in brackets there)`);
         for (const l of o.leaks) problems.push(`${vp.label} ${at}: program value on screen: ${l}`);
       };
       for (const hash of pages(state)) {
@@ -312,7 +312,9 @@ test('page health: every main page at 1280, 1920 and 390 px', {timeout: 420_000}
         // Pulse: marks closer than a finger share the room, so a tap beside one picks the nearest (ORCH-5731)
         if (PHONE(vp) && name === 'pulse') for (const p of await pulseTaps(page)) problems.push(`${vp.label} pulse: ${p}`);
         if (PHONE(vp) && name === 'board') {
-          const card = page.locator('.ticket-tile').first(), id = await card.getAttribute('data-ticket'), box = await card.boundingBox();
+          const card = page.locator('.ticket-tile').first(), id = await card.getAttribute('data-ticket');
+          await card.evaluate(el => el.scrollIntoView({block: 'center'}));  // on a small phone it can start behind the bottom bar (ORCH-4985)
+          const box = await card.boundingBox();
           await page.mouse.click(box.x + box.width / 3, box.y + 6);  // the card's upper edge, above the words
           if (!(await page.evaluate(() => location.hash)).includes(id)) problems.push(`${vp.label} board: a tap on a card does not open its ticket`);
         }

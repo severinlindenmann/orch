@@ -443,7 +443,7 @@ impl From<&str> for StartFail {
     }
 }
 
-/// Starts the process under `key` and waits for the health check.
+/// Starts the process under `key` and waits for the health check. Returns the app's own variables it started with.
 async fn start_and_check(
     st: &State,
     key: &str,
@@ -452,7 +452,7 @@ async fn start_and_check(
     m: &Manifest,
     port: u16,
     poll_ms: u64,
-) -> Result<(), StartFail> {
+) -> Result<Vec<(String, String)>, StartFail> {
     let image = if m.stack == "docker" {
         let v = vdir_of(st, name, dir).ok_or("no version folder")?;
         Some(
@@ -518,7 +518,7 @@ async fn start_and_check(
             break;
         }
         if health_ok(st, port, &path).await {
-            return Ok(());
+            return Ok(spec.env);
         }
         if Instant::now() > deadline {
             if !st.runner.is_alive(key) {
@@ -529,8 +529,10 @@ async fn start_and_check(
         tokio::time::sleep(Duration::from_millis(poll_ms)).await;
     }
     let secs = started.elapsed().as_secs();
+    // what this start wrote, not the whole log: that also holds the lines of the version still running
+    let output = st.runner.output(key);
     st.runner.stop(key).await;
-    let log = std::fs::read_to_string(st.cfg.log_path(name)).unwrap_or_default();
+    let log = output.map(|o| o.text()).unwrap_or_default();
     let mut out = util::tail(&log, 4000);
     if let Some(code) = &ended {
         let code = code.as_deref().unwrap_or("no exit code");
@@ -620,6 +622,8 @@ async fn deploy_now(
                 ApiError::internal("The old variables of this name could not be cleared.")
             })?;
         }
+        // from here on a stop counts against this deploy
+        st.stopped.lock().unwrap().remove(name);
         existing
     };
     let root = st.cfg.app_root(name);
@@ -778,25 +782,28 @@ async fn deploy_inner(
     drop(test_res);
     let mut port = 0;
     let mut _port_res = None;
+    let mut started_env = None;
     if m.stack != "static" {
         let r = reserve_port(st).await?;
         port = r.port.unwrap_or_default();
         _port_res = Some(r);
-        if let Err(f) = start_and_check(st, &format!("{name}~new"), name, &dir, &m, port, 150).await
-        {
-            let why = if f.ended && m.stack == "docker" {
-                "The app stopped by itself before it answered its health check: check that the image runs your server."
-            } else if f.ended {
-                "The app stopped by itself before it answered its health check."
-            } else if container_mode() {
-                "The app did not answer its health check. Does the app listen on $HOST (not 127.0.0.1)?"
-            } else {
-                "The app did not answer its health check."
-            };
-            return Err(
-                ApiError::new(422, "health_failed", kept(why, existing.is_some()))
-                    .with_output(f.log),
-            );
+        match start_and_check(st, &format!("{name}~new"), name, &dir, &m, port, 150).await {
+            Ok(env) => started_env = Some(env),
+            Err(f) => {
+                let why = if f.ended && m.stack == "docker" {
+                    "The app stopped by itself before it answered its health check: check that the image runs your server."
+                } else if f.ended {
+                    "The app stopped by itself before it answered its health check."
+                } else if container_mode() {
+                    "The app did not answer its health check. Does the app listen on $HOST (not 127.0.0.1)?"
+                } else {
+                    "The app did not answer its health check."
+                };
+                return Err(
+                    ApiError::new(422, "health_failed", kept(why, existing.is_some()))
+                        .with_output(f.log),
+                );
+            }
         }
     }
     // switch, under the global lock: read the row again, the app may have changed while this deploy ran
@@ -822,6 +829,16 @@ async fn deploy_inner(
     if !same {
         return Err(ApiError::conflict(
             "The app was changed or deleted while this deploy ran. Deploy again.",
+        ));
+    }
+    if st.stopped.lock().unwrap().contains(name) {
+        return Err(ApiError::conflict(
+            "The app was stopped while this deploy ran, so it stays stopped. Deploy again to start it.",
+        ));
+    }
+    if started_env.is_some_and(|e| crate::appenv::for_process(&st.cfg, name) != Ok(e)) {
+        return Err(ApiError::conflict(
+            "The app's variables were changed while this deploy ran. Deploy again.",
         ));
     }
     // settings changed during the build (link, reach, expiry) are the base for the new row
@@ -1120,15 +1137,16 @@ pub(crate) async fn start_existing(st: &State, a: &AppRow) -> ApiResult<&'static
             "The restart could not be saved, so the app is as it was. Try again in a few minutes.",
         )
     })?;
+    st.stopped.lock().unwrap().remove(&a.name);
     st.runner.stop(&a.name).await;
     st.sleep.sleeping.lock().unwrap().remove(&a.name);
     st.sleep.cooldown.lock().unwrap().remove(&a.name);
     touch(st, &a.name);
     if docker_off {
         // keep the reason where the owner looks: the app's log
-        let _ = std::fs::write(
-            st.cfg.log_path(&a.name),
-            "This server doesn't run apps with their own Dockerfile.\n",
+        crate::runner::append_log(
+            &st.cfg.log_path(&a.name),
+            b"This server doesn't run apps with their own Dockerfile.\n",
         );
         return Ok("failed");
     }
@@ -1137,7 +1155,10 @@ pub(crate) async fn start_existing(st: &State, a: &AppRow) -> ApiResult<&'static
     }
     if let Err(e) = allowed {
         tracing::warn!(app = %a.name, workspace = %a.workspace, "app not started: the systemd sandbox runs apps for one workspace only");
-        let _ = std::fs::write(st.cfg.log_path(&a.name), format!("{}\n", e.message));
+        crate::runner::append_log(
+            &st.cfg.log_path(&a.name),
+            format!("{}\n", e.message).as_bytes(),
+        );
         return Ok("failed");
     }
     let Some((m, port)) = start else {
@@ -1166,6 +1187,7 @@ pub async fn restart(st: &State, name: &str, owner: Option<&str>) -> ApiResult<V
 /// Ends the app's process, awake or asleep. Caller holds app_lock and writes the row.
 pub(crate) async fn halt(st: &State, name: &str) {
     st.runner.stop(name).await;
+    st.runner.stop(&format!("{name}~wake")).await;
     st.sleep.sleeping.lock().unwrap().remove(name);
 }
 
@@ -1191,6 +1213,7 @@ pub async fn stop(st: &State, name: &str, owner: Option<&str>) -> ApiResult<Valu
             "The app could not be stopped and still runs. Try again in a few minutes.",
         )
     })?;
+    st.stopped.lock().unwrap().insert(name.to_string());
     halt(st, name).await;
     Ok(json!({"name": name, "status": "stopped"}))
 }
@@ -1276,6 +1299,9 @@ pub async fn remove(st: &State, name: &str) -> ApiResult<()> {
         let _ = std::fs::remove_file(to);
     }
     st.runner.stop(name).await;
+    // a wake under way: its process must not outlive the app
+    st.runner.stop(&format!("{name}~wake")).await;
+    st.stopped.lock().unwrap().remove(name);
     st.sleep.sleeping.lock().unwrap().remove(name);
     st.sleep.activity.lock().unwrap().remove(name);
     st.sleep.cooldown.lock().unwrap().remove(name);
@@ -1412,12 +1438,21 @@ pub async fn resume_all(st: &State) {
         .into_iter()
         .filter(|a| a.status == "running" && a.stack != "static")
     {
+        let _g = st.app_lock.lock().await;
+        // read again under the lock: stopped, deleted, redeployed or restarted while the apps before it started
+        let found = db::get_app(&st.db.lock().unwrap(), &a.name);
+        let a = match found {
+            Ok(Some(a)) if a.status == "running" && a.stack != "static" => a,
+            _ => continue,
+        };
+        if st.runner.is_alive(&a.name) {
+            continue;
+        }
         if st.cfg.idle_secs > 0 && (a.stack != "docker" || crate::runner::docker_apps_enabled()) {
             // scale to zero: apps start on their first request (saves memory after a restart)
             st.sleep.sleeping.lock().unwrap().insert(a.name.clone());
             continue;
         }
-        let _g = st.app_lock.lock().await;
         if let Err(e) = start_existing(st, &a).await {
             tracing::error!(app = %a.name, "app not started again: {}", e.message);
         }
@@ -1827,16 +1862,17 @@ async fn handle_inner(st: State, name: String, req: Request) -> Response {
                 .as_deref()
                 .is_some_and(|h| util::ct_eq(&util::sha256_hex(t), h))
         };
+        // only the right view link is orch's: any other `token` parameter belongs to the app and is
+        // judged by the cookie below (ORCH-5616)
+        let view_link = |p: &str| p.strip_prefix("token=").is_some_and(ok);
         let qtoken = query
             .split('&')
-            .find_map(|p| p.strip_prefix("token="))
-            .map(str::to_string);
-        // only the app's own view link counts: any other `token=` is a parameter of the app's page (a reset or
-        // invite link) and goes on to the cookie check below
-        if let Some(t) = qtoken.filter(|t| ok(t)) {
+            .find(|p| view_link(p))
+            .and_then(|p| p.strip_prefix("token="));
+        if let Some(t) = qtoken {
             let rest_q: Vec<&str> = query
                 .split('&')
-                .filter(|p| !p.starts_with("token=") && !p.is_empty())
+                .filter(|p| !view_link(p) && !p.is_empty())
                 .collect();
             let loc = format!(
                 "/a/{name}/~{cap}/{rest}{}",
@@ -1943,8 +1979,9 @@ fn moved_to_own_host(st: &State, name: &str, req: &Request) -> Option<Response> 
         .strip_prefix("/a/")
         .and_then(|r| r.find('/').map(|i| &r[i + 1..]))
         .unwrap_or("");
-    // an open app needs no secret address on its own host: an old `~<cap>` address moves to the plain path
-    let after = if app.public && after.starts_with('~') {
+    // an open app needs no secret address on its own host: an old `~<cap>` address moves to the plain path.
+    // Only on the private network did an open app have one; on the internet a `~` path is the app's own
+    let after = if app.public && capped(&app) && after.starts_with('~') {
         after.find('/').map_or("", |i| &after[i + 1..])
     } else {
         after
@@ -2057,14 +2094,8 @@ fn sanitize_own_host(resp: &mut Response) {
     }
 }
 
-pub(crate) fn not_here() -> Response {
-    crate::web::notice(
-        404,
-        "link",
-        "This app isn\u{2019}t available",
-        "Check the link or ask the sender for a new one.",
-        false,
-    )
+pub(crate) fn not_here(st: &State) -> Response {
+    crate::web::on_app_host(st, notice_gone())
 }
 
 /// A request on an app's own host name: the whole path belongs to the app. Its own origin, so no
@@ -2087,11 +2118,12 @@ pub async fn serve_host(
         .flatten()
         .filter(|a| a.workspace == ah.workspace && a.reach == reach);
     let Some(app) = app else {
-        return not_here();
+        return not_here(&st);
     };
     let query = req.uri().query().unwrap_or("").to_string();
     let rest = req.uri().path().trim_start_matches('/').to_string();
-    let mut resp = host_inner(&st, &app, &ah.host, rest, query, req).await;
+    let resp = host_inner(&st, &app, &ah.host, rest, query, req).await;
+    let mut resp = crate::web::on_app_host(&st, resp);
     if !app.public {
         resp.headers_mut()
             .insert(header::CACHE_CONTROL, "private, no-store".parse().unwrap());
@@ -2143,33 +2175,33 @@ async fn host_inner(
             .iter()
             .any(|c| util::ct_eq(c, &cap));
         // a view token in the address or an old `~<cap>` address: keep it in a host-only cookie and
-        // move to the clean address (temporary, not cached, no referrer)
+        // move to the clean address (temporary, not cached, no referrer). Only the right one is orch's:
+        // any other `token` parameter or `~` path belongs to the app and is judged by the cookie below
+        // (ORCH-5616)
         let mut redeem = false;
         if let Some((c, inner)) = split_cap(&rest) {
-            if !util::ct_eq(c, &cap) {
-                return private_page();
+            if util::ct_eq(c, &cap) {
+                redeem = true;
+                rest = inner.to_string();
             }
-            redeem = true;
-            rest = inner.to_string();
         }
-        // only the app's own view link is taken out of the address: any other `token=` is a parameter of the
-        // app's page (a reset or invite link), kept for the app; it opens nothing (cookie check below)
-        let link = query
-            .split('&')
-            .find_map(|p| p.strip_prefix("token="))
-            .is_some_and(|t| {
+        let view_link = |p: &str| {
+            p.strip_prefix("token=").is_some_and(|t| {
                 app.view_token_hash
                     .as_deref()
                     .is_some_and(|h| util::ct_eq(&util::sha256_hex(t), h))
-            });
-        redeem |= link;
+            })
+        };
+        if query.split('&').any(view_link) {
+            redeem = true;
+        }
         if redeem {
             if req.method() != axum::http::Method::GET && req.method() != axum::http::Method::HEAD {
                 return private_page();
             }
             let rest_q: Vec<&str> = query
                 .split('&')
-                .filter(|p| !(link && p.starts_with("token=")) && !p.is_empty())
+                .filter(|p| !view_link(p) && !p.is_empty())
                 .collect();
             // absolute on the app's own host: a path such as `//elsewhere` stays a path here
             let loc = format!(
@@ -2602,10 +2634,23 @@ impl Drop for Reserved {
 }
 
 /// Starts a sleeping app for a request. One wake per app at a time (others wait for it), at most 4 wakes at once.
-/// The global app_lock is only taken briefly (re-check before, commit after), never during the start.
+/// The start runs in a task of its own, like a deploy: when the visitor goes away meanwhile, it still finishes
+/// or cleans up, and no process stays under `<name>~wake` (ORCH-5027).
 async fn wake(st: &State, name: &str) -> Result<AppRow, Box<Response>> {
     let lock = wake_lock(st, name);
-    let _w = lock.lock().await;
+    // waiting for an earlier wake ends with the visitor; only the wake itself is a task
+    let turn = lock.lock_owned().await;
+    let (st, name) = (st.clone(), name.to_string());
+    tokio::spawn(async move {
+        let _turn = turn;
+        wake_now(&st, &name).await
+    })
+    .await
+    .unwrap_or_else(|_| Err(wake_503()))
+}
+
+/// The global app_lock is only taken briefly (re-check before, commit after), never during the start.
+async fn wake_now(st: &State, name: &str) -> Result<AppRow, Box<Response>> {
     let t0 = Instant::now();
     // a failed wake is not retried for 30 s
     if st
@@ -2672,7 +2717,14 @@ async fn wake(st: &State, name: &str) -> Result<AppRow, Box<Response>> {
     let dir = PathBuf::from(&row.code_dir);
     let key = format!("{name}~wake");
     if let Err(f) = start_and_check(st, &key, name, &dir, &m, port, 25).await {
-        return Err(wake_fail(st, name, f.log));
+        // stopped or deleted meanwhile (that ends this start): say so, and no cooldown for it
+        let _g = st.app_lock.lock().await;
+        let found = db::get_app(&st.db.lock().unwrap(), name);
+        return Err(match found {
+            Ok(None) => Box::new(notice_gone()),
+            Ok(Some(r)) if r.status == "stopped" => Box::new(paused_page()),
+            _ => wake_fail(st, name, f.log),
+        });
     }
     // commit: still the same app, still asleep, not stopped/deleted/redeployed meanwhile
     let _g = st.app_lock.lock().await;

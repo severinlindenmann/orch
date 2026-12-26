@@ -831,7 +831,11 @@ function render(arrived = new Set()) {
   // icons in the one-row person block (ORCH-1880), their words on hover
   reconcile(document.getElementById('side-settings'), fragment(!snapshot && state.settings ? h('a', {className:'nav-item nav-icon-only', href:'#settings', 'aria-label':'Settings', title:'Settings', 'aria-current':here === '#settings' ? 'page' : null}, navIcon('settings')) : null,
     snapshot ? null : h('a', {className:'nav-item nav-icon-only', href:'#docs', 'aria-label':'Documentation', title:'Documentation', 'aria-current':here === '#docs' ? 'page' : null}, navIcon('book'))));
-  if (changed) {
+  // ORCH-4506: another tab of the same Space keeps the head and the tabs; only the page under them changes, and glides
+  const tabSwitch = r.kind === 'space' && typeof spaceTabFrom === 'function' ? spaceTabFrom(main, r) : null;
+  const moving = !changed && !tabSwitch && r.kind === 'space' && typeof spaceRowsFrom === 'function' ? spaceRowsFrom(main) : null;
+  if ((changed || tabSwitch) && main.style.minHeight) main.style.minHeight = '';
+  if (changed && !tabSwitch) {
     for (const [host, mounted] of mounts) { if (main.contains(host)) leaveMount(host, mounted); }
     main.replaceChildren();
   }
@@ -847,6 +851,7 @@ function render(arrived = new Set()) {
     throw err;
   }
   if (tileRects) boardGlide(main, tileRects);
+  if (moving) spaceRowsGlide(main, moving);
   for (const [host, mounted] of mounts) if (!host.isConnected) leaveMount(host, mounted);
   if (typeof armLoadMore === 'function') armLoadMore(main);  // lists draw more rows as their end scrolls into view (ORCH-523)
   if (typeof liveDockSync === 'function') liveDockSync();  // the layer of the live page, outside main
@@ -882,7 +887,7 @@ function render(arrived = new Set()) {
   if (!changed && renderedRoute === r.hash && r.kind === 'home') {
     main.querySelectorAll('[data-need-row]').forEach(row => { if (arrived.has(row.dataset.needRow)) window.orch.needsIn(row); });
   }
-  if (changed) window.orch.enter(main);
+  if (changed && !tabSwitch) window.orch.enter(main);
   window.paintLiveBar?.();  // the live bar under every page (pages/livebar.js)
   renderedRoute = r.hash;
   if (!active?.isConnected && activeKey && !document.querySelector('dialog[open]')) {
@@ -902,7 +907,8 @@ function render(arrived = new Set()) {
   const lost = !document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected;
   if (soft && changed && !document.querySelector('dialog[open]') && (r.kind !== renderedKind || lost)) soft.arrive(main, title);
   renderedKind = r.kind;
-  window.scrollTo(...(changed ? (soft ? soft.scrollAfterChange() : [0, 0]) : scroll));
+  const to = changed || tabSwitch ? (soft ? soft.scrollAfterChange() : [0, 0]) : scroll;
+  if (tabSwitch) spaceTabGlide(main, tabSwitch, scroll, to); else window.scrollTo(...to);
   if (soft) { soft.hold(false); if (changed || first) soft.said(first ? '' : was, r.hash, r.kind); }
 }
 // Pointing at an add-on in the menu starts fetching its view, so the click finds it ready.
@@ -1227,10 +1233,12 @@ async function refresh() {
     const base = state?.rev && !wantFull ? served || state : null;
     const have = base?.rev ? '?have=' + encodeURIComponent(base.rev) : '';
     wantFull = false;
+    // ORCH-5935: the first read after the person came back says so, and the server treats it like a reload
+    const back = window.orchCameBack; window.orchCameBack = false;
     // ORCH-3569: the page's first read was started by session.js while the scripts loaded; taken once
     const early = !state && !have ? window.orchFirstState : null;
     window.orchFirstState = null;
-    const res = (early && await early.catch(() => null)) || await fetch('/api/state' + have, {cache:'no-store', headers:{'X-Orch-Poll':'1'}});
+    const res = (early && await early.catch(() => null)) || await fetch('/api/state' + have, {cache:'no-store', headers:{'X-Orch-Poll':'1', ...(back ? {'X-Orch-Back':'1'} : {})}});
     if (res.status === 401) { if (!signedOut) toSignIn(); return; }  // no sign-in: no shapes that never fill
     if (signedOut) return;  // the late check found no sign-in meanwhile: the sign-in covers the page
     // ORCH-3967: orch was updated and this server restarts; the page reloads into its "restarting" page
@@ -1905,7 +1913,10 @@ else {
     const whenShown = fn => () => { if (document.visibilityState !== 'hidden') fn(); };
     let poll = setInterval(whenShown(refresh), 3000), pending;
     const cadence = up => { clearInterval(poll); poll = setInterval(whenShown(refresh), up ? 20000 : 3000); };
-    document.addEventListener('visibilitychange', whenShown(refresh));
+    const comeBack = whenShown(() => { window.orchCameBack = true; refresh(); });
+    document.addEventListener('visibilitychange', comeBack);
+    // its window picked again without having been hidden (a second screen): the same, not twice in a row
+    window.addEventListener?.('focus', () => { if (Date.now() - lastFetch > 2000) comeBack(); });
     if (typeof EventSource !== 'undefined') {
       const onRev = () => { clearTimeout(pending); pending = setTimeout(whenShown(refresh), 50); };
       sharedEvents(window, onRev, cadence);

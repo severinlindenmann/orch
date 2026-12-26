@@ -339,7 +339,8 @@ def _kept(lines: list[str]) -> list[str]:
 def link_sent(root: Path, mid: str, ticket: str) -> dict | None:
     """ORCH-3932: give a message we sent (no ticket yet) its ticket afterwards, so an answer to it and every
     later reply find that ticket (relay._sent_ticket). Returns the entry as it is now, or None when the sent
-    log has no message `mid` (gone, or never ours). The caller holds relay.lock."""
+    log has no message `mid` (gone, or never ours). The caller holds relay.lock; the log's own lock is taken
+    inside it (ORCH-5793: a send at the same moment lost its line)."""
     path = _sent_path(root)
     if path is None or not path.is_file():
         return None
@@ -412,6 +413,20 @@ def _here(root: Path, live: list[dict], peer: str, kind: str) -> str | None:
     if grant != "always" and grants.fits(root, peer, grants.V1_ACTION[kind]) is not None:
         return "always"
     return grant
+
+
+def _always_ids(root: Path, peer: str) -> dict:
+    """The live whole-workspace Always of `peer` for the card's two rights, by grant id: the card's Take back
+    (ORCH-4462)."""
+    from orch import grants
+
+    mine = [g for g in grants.listing(root, peer) if g.get("scope") == {"of": "workspace"}]
+    out = {}
+    for right, kind in (("tasks", "delegate"), ("work", "start")):
+        ids = [str(g.get("id")) for g in mine if g.get("action") == grants.V1_ACTION[kind]]
+        if ids := [i for i in ids if re.fullmatch(r"g_[a-z0-9]{16}", i)][:8]:
+            out[right] = ids
+    return out
 
 
 def _state(allowed, grant: str | None) -> str:
@@ -498,6 +513,8 @@ def _cards(root: Path, got: list[dict], gave: list[dict]) -> dict:
         }
         if files != texts:  # ORCH-5368: texts may be allowed where files are not
             card["files"] = files
+        if always := _always_ids(root, pid):
+            card["always"] = always
         if w.get("description"):  # UNTRUSTED when the workspace wrote it: shown as plain text only
             card["description"] = plain(w["description"], 200)
         if not card["online"] and (seen := _stamp(w.get("last_seen"))):

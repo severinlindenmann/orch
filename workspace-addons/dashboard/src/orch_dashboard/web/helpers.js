@@ -111,6 +111,11 @@
     if (w.kind === 'external' && ref) return 'Waits: ' + ref;
     return '';
   }
+  // ORCH-4985: the lines a Waiting group is split into (reason of orch.standing.wait_reason, name), in this order; the
+  // Tickets list and the Queue tab say them the same
+  const WAIT_LINES = [['computer', 'The computer is busy'], ['ticket', 'For another ticket'], ['tickets', 'For its sub-tickets'], ['pr', 'For a pull request'],
+    ['time', 'At a set time'], ['signin', 'Its account is logged out'], ['review', 'For a review'], ['other', 'For something else']];
+  const WAIT_NOTE = n => n === 1 ? 'it starts by itself when it has room' : 'they start by themselves when it has room';
   const FIELD_WORD = {title: 'the title', owner: 'the owner', due: 'the due day', note: 'the note', summary: 'the summary',
     status: 'the status', done_when: 'the Done when line'};
 
@@ -144,6 +149,11 @@
   function quietWords(since, now) {
     const at = since ? new Date(since) : null;
     return at && !isNaN(at) ? 'Quiet since ' + whenWords(at, now || new Date()) : '';
+  }
+  /* ORCH-5734: the one quiet line of Home and Review for results whose pull request is on its way in (in the merge
+     queue, being repaired for it, or its checks only just passed). True with no merge queue too. */
+  function mergingWords(n) {
+    return n + (n === 1 ? ' waits' : ' wait') + ' to be merged, nothing to do';
   }
   /* Past its day (day-only) or its time (with a time), on a ticket that is not closed. */
   function dueLate(due, status, now) {
@@ -203,6 +213,9 @@
     return relay && !relay.detail.connected ? 'Not connected' : '';
   }
 
+  // what core adds to the end of such a line, in its own words (relay.py landed_why, _route_peer_text)
+  const LANDED_NOTE = /\s*\(landed (?:here|in Chat): [^()]*\)$/;
+  const FILE_NOTE = /\s*\((?:on this ticket as .+?|the file is not on this ticket: [^()]*)\)$/;
   function historyLine(entry, checklist) {
     const text = String((entry && entry.text) ?? '').trim();
     let m;
@@ -239,6 +252,8 @@
     if (/^Check c\d+ done/i.test(text) || /^(Checked|Done)\b.*\bc\d+/.test(text) || /^Task .* done/i.test(text)) return 'Finished a task';
     if (/^Added task|^Added check/i.test(text)) return 'Added a task';
     if (/^Linked|^Link added/i.test(text)) return 'Added a link';
+    // ORCH-5760: another workspace's message or file: its words, without the log's own notes on where it landed
+    if (/^agent:relay from ws_/.test(String((entry && entry.by) || '')) && /^(?:Message|File) from /.test(text)) return text.replace(LANDED_NOTE, '').replace(FILE_NOTE, '');
     // ORCH-2140: one word for this step, also on older history lines that said Check
     return plainNames(text).replace(/ moved it to Review$/, ' sent it to Review').replace(/ sent it to Check\b/, ' sent it to Review').replace(/the owner's Check$/, "the owner's review");
   }
@@ -1347,5 +1362,5 @@
     return {home: page('home'), tickets: page('tickets'), inbox: page('inbox'), review: page('review'), live: liveOpen || liveHere,
       more: !!menuOpen || (!over && !!here && !liveHere && !['#home', '#tickets', '#inbox', '#review'].includes(here))};
   }
-  return {fromPhone, menuShown, menuStep, calendar, historyChange, applyStateDelta, prOf, waitWords, waitsOf, waitOf, durationWords, moneyWords, spendWords, costLine, startCostWords, spendTotal, stuckWords, weekStart, inThisWeek, ticketKey, keyTag, kindWord, kindTag, helperState, helperRows, helperShown, helpersWorking, HELPER_WORDS, dueWords, quietWords, dueLate, stepsText, updatedText, resolved, agentLabel, askerLabel, childrenOf, creationOrder, parentOf, parentChoices, laneSorted, laneReorder, plainFileName, cleanOutcome, outcome, plainNames, scrubText, relaySender, historyWho, historyView, dedupeHistory, footerState, STATUS_WORD, STATUS_ORDER, STATUS_CHOICES, MOVE_CHOICES, LANES, laneOf, laneMove, statusWord, changesAsked, columnOf, helperAlive, backgroundWhy, needsYou, needsYouCount, isNotice, isBringBack, isFactoryDraft, factoryDrafts, FACTORY_DRAFT_WORDS, uniqueNeeds, computerBusy, inNeeds, firstColumnWithTickets, columnChipLabel, phoneParts, cronHuman, ongoingKind, ongoingLine, workCount, flushPending, historyLine, winningAnswer, needAction, agentRows, serviceLinks, agentLine, startFailure, plainStartReason, plainWhy, answerText, factoryStart, factoryStartOptions, questionPreview, shownStatus, personName, isOwnLine, ownerName, ageWords, listedName, setPersonNames, doneAt, askedAt, showsAnswerChip, treeRows, proofMark, fileProofLabel, stamp, ago, needName, needListName, needKindWord, needApprove, needNever, needStoppedWord, needStoppedLine, needFix, needEnds, needState, needStopsWord, needHow, needSignIn, questionCommands, questionWords, needItems, helperStartReason, helperSignedOut, SIGN_IN_WHY, needWarnings, needTickets, needsYouFrom, countsOf, stepOf, progressOf, WONT_DO, noLiveWhy, NO_LIVE_WORDS, phoneTabMarks, workStopped};
+  return {fromPhone, menuShown, menuStep, calendar, historyChange, applyStateDelta, waitWords, waitsOf, waitOf, durationWords, moneyWords, spendWords, costLine, startCostWords, spendTotal, stuckWords, weekStart, inThisWeek, ticketKey, keyTag, kindWord, kindTag, helperState, helperRows, helperShown, helpersWorking, HELPER_WORDS, dueWords, quietWords, dueLate, stepsText, updatedText, resolved, agentLabel, askerLabel, childrenOf, creationOrder, parentOf, parentChoices, laneSorted, laneReorder, plainFileName, cleanOutcome, outcome, plainNames, scrubText, relaySender, historyWho, historyView, dedupeHistory, footerState, STATUS_WORD, STATUS_ORDER, STATUS_CHOICES, MOVE_CHOICES, LANES, laneOf, laneMove, statusWord, changesAsked, columnOf, helperAlive, backgroundWhy, needsYou, needsYouCount, isNotice, isBringBack, isFactoryDraft, factoryDrafts, FACTORY_DRAFT_WORDS, uniqueNeeds, computerBusy, inNeeds, firstColumnWithTickets, columnChipLabel, phoneParts, cronHuman, ongoingKind, ongoingLine, workCount, flushPending, historyLine, winningAnswer, needAction, agentRows, serviceLinks, agentLine, startFailure, plainStartReason, plainWhy, answerText, factoryStart, factoryStartOptions, questionPreview, shownStatus, personName, isOwnLine, ownerName, ageWords, listedName, setPersonNames, doneAt, askedAt, showsAnswerChip, treeRows, proofMark, fileProofLabel, stamp, ago, needName, needListName, needKindWord, needApprove, needNever, needStoppedWord, needStoppedLine, needFix, needEnds, needState, needStopsWord, needHow, needSignIn, questionCommands, questionWords, needItems, helperStartReason, helperSignedOut, SIGN_IN_WHY, needWarnings, needTickets, needsYouFrom, countsOf, stepOf, progressOf, WONT_DO, noLiveWhy, NO_LIVE_WORDS, phoneTabMarks, WAIT_LINES, WAIT_NOTE, workStopped, prOf, mergingWords};
 });

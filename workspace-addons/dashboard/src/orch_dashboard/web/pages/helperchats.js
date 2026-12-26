@@ -392,8 +392,10 @@ chatSend = async function () {
     return {ok:true, text:''};
   }
   const key = hcDraftKey();  // the chat it is sent in: the person may open another one while it goes out
+  const failed = chatUi.failed.length;
   const r = await hcSendWithoutChats();
-  if (r?.ok !== false) { hcDrafts[key] = ''; hcSaveDrafts(); hcAfterNew(); }
+  const unsent = chatUi.failed.length > failed;  // it stands in the chat with Try again: no new chat to open
+  if (r?.ok !== false) { hcDrafts[key] = ''; hcSaveDrafts(); if (unsent) hcUi.lastNew = false; else hcAfterNew(); }
   return r;
 };
 // A new chat gets its place in the list from its first message: open it there.
@@ -404,9 +406,10 @@ function hcAfterNew() {
   hcUi.conv = 'pending';
   setTimeout(() => { if (hcUi.conv === 'pending') { hcUi.conv = null; render(); } }, 15000);
 }
+const HC_RETRY_MS = 15000;  // a message the server could not take now: the next try (ORCH-5239)
 async function hcFlush() {
   const q = hcQueue.find(x => !x.refused);
-  if (hcBusy() || !q || hcUi.flushing) return;
+  if (hcBusy() || !q || hcUi.flushing || Date.now() < (hcUi.retryAt || 0)) return;
   hcUi.flushing = true;
   try {
     const picks = array(q.mentions).map(m => ({kind:m.kind, id:m.id}));
@@ -414,6 +417,7 @@ async function hcFlush() {
     const i = hcQueue.indexOf(q);  // it may have been removed meanwhile
     if (r?.ok) { if (i >= 0) hcQueue.splice(i, 1); }
     else if ([400, 403, 422].includes(r?.status)) q.refused = String(r.text || 'orch did not take it').slice(0, 300);  // for good: it stays with its reason, the next one goes
+    else { hcUi.retryAt = Date.now() + HC_RETRY_MS; setTimeout(render, HC_RETRY_MS); }  // every drawing asks: without a pause it is sent without end
     hcSaveQueue();
   } finally { hcUi.flushing = false; render(); }
 }

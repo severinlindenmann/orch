@@ -432,8 +432,11 @@ def move(
         if row["own_signin"]:
             row["entry"]["signin"] = "computer"
         key = row["key"]
-        # orch's own sign-in is never replaced by the tool's older key
-        row["kept"] = mcpsignin.state(root, new, "workspace", _shape(row["entry"])) == "signed-in"
+        # orch's own sign-in is never replaced by the tool's older key; one left of a removed server does
+        # not count: a server new on the list starts signed out (mcplist.put forgets it, ORCH-4847)
+        row["kept"] = (
+            old is not None and mcpsignin.state(root, new, "workspace", _shape(row["entry"])) == "signed-in"
+        )
         if key and not row["kept"]:
             why = key_problem(root, new, key)
             var = key.get("env")

@@ -665,10 +665,13 @@ def _read_many(root: Path, ids: list[str]) -> list[dict]:
     out = []
     for tid in ids:
         try:
-            out.append(visible(root, core.load(root, tid)))
+            t = visible(root, core.load(root, tid))
         except (Refused, OSError, ValueError, KeyError, TypeError):
             continue
-    return json.loads(json.dumps(history.shown_json(root, out), ensure_ascii=False))
+        # one at a time (ORCH-5790): all of them at once were held as read, as text and as copies, three times 4,000
+        # tickets, and the process kept that memory
+        out.append(json.loads(json.dumps(history.shown_json(root, t), ensure_ascii=False)))
+    return out
 
 
 def _show_here(root: Path, tid: str):
@@ -693,7 +696,7 @@ def load_tickets(root: Path, orch_bin: str | None = None) -> tuple[list[dict], i
     uses load_live_tickets."""
     tickets, skipped, rows = _shape_items(root, orch_bin, _raw_list(root, orch_bin))
     _add_parts(tickets, _parts(rows))
-    return tickets, skipped
+    return with_dead_ends(tickets), skipped
 
 
 def load_live_tickets(root: Path, orch_bin: str | None = None) -> tuple[list[dict], int, dict]:
@@ -712,7 +715,7 @@ def load_live_tickets(root: Path, orch_bin: str | None = None) -> tuple[list[dic
         tickets, skipped, _ = _shape_items(root, orch_bin, keep_items, True)
         counts = ticket_counts(rows)
     _add_parts(tickets, _parts(rows))
-    return tickets, skipped, counts
+    return with_dead_ends(tickets), skipped, counts  # every open ticket is among the live ones
 
 
 def _rows_of(items: list[tuple]) -> list[dict]:
@@ -967,6 +970,7 @@ def _mark_tickets(root: Path, tickets: list[dict]) -> None:
     add_artifact_marks(tickets)
     add_quiet(tickets)
     add_stuck(tickets)
+    add_stands(tickets)
     add_keys(root, tickets)
 
 
@@ -1044,6 +1048,45 @@ def add_stuck(tickets: list[dict]) -> None:
             why = None
         if why:
             t["stuck"] = why
+
+
+def add_stands(tickets: list[dict]) -> None:
+    """`stands` (ORCH-4985): built, its pull request needs work, what it waits for (orch.standing, the rule the
+    Queue tab and `orch ticket list` use), and `quiet_week`. Read here, while the row still has its links."""
+    try:
+        from orch import standing
+    except ImportError:
+        return
+    for t in tickets:
+        t.pop("stands", None)
+        t.pop("quiet_week", None)
+        try:
+            if facts := standing.facts(t):
+                t["stands"] = facts
+            if standing.quiet_week(t):
+                t["quiet_week"] = True
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue  # odd fields in a hand-edited file: the ticket stands by its status
+
+
+def with_dead_ends(tickets: list[dict]) -> list[dict]:
+    """The tickets, each Waiting one that can never start by itself with `held_by`: the ticket in Backlog it
+    waits for ({"id", "key", "title"}). Only a changed ticket is a new dict: a click's answer shares the rest
+    with the last state."""
+    try:
+        from orch import standing
+
+        held = standing.cannot_start(tickets)
+    except (ImportError, TypeError, AttributeError):
+        return tickets
+    out = []
+    for t in tickets:
+        by = held.get(t["id"])
+        view = {k: by.get(k) for k in ("id", "key", "title")} if by else None
+        if view != t.get("held_by"):
+            t = {**t, "held_by": view} if view else {k: v for k, v in t.items() if k != "held_by"}
+        out.append(t)
+    return out
 
 
 def _with_links(root: Path, tickets: list[dict]) -> list[dict]:
@@ -1557,10 +1600,10 @@ def _hidden_files(root: Path) -> list[Path]:
     try:
         from orch import ticketindex
 
-        rows = ticketindex.rows(root, include_hidden=True)
+        hidden, _unknown = ticketindex.hidden_or_unknown(root)  # copies no row (ORCH-5790)
     except Exception:  # noqa: BLE001 - no index (or a broken one): every file, as before
         return _json_files(folder)
-    names = sorted(f"{r['id']}.json" for r in rows if r.get("hidden") and isinstance(r.get("id"), str))
+    names = sorted(f"{tid}.json" for tid in hidden)
     return [p for p in (folder / n for n in names) if p.is_file() and not p.is_symlink()]
 
 
@@ -1797,24 +1840,31 @@ def load_inbox(root: Path, orch_bin: str | None, view: str = "waiting") -> dict 
 
 
 RULES_PAGE_LIMIT = 200
+_RULES_KEPT: dict[tuple, dict] = {}  # (orch, workspace) -> the last answer of the first page
 
 
-def load_rule_changes(root: Path, orch_bin: str | None, before: str | None = None) -> dict | None:
+def load_rule_changes(
+    root: Path, orch_bin: str | None, before: str | None = None, kept: bool = False
+) -> dict | None:
     """ORCH-4334: the Rules page (`orch config changes --json --did`): who changed what helpers may do, newest first,
     with what the rules did by themselves (the page filters those in the browser). `before` = the next page of older
     rows. None with an older core or when the read failed. The read runs each area's "rule now" line, so it may take
-    a few seconds."""
+    a few seconds. `kept`: the last answer at once when there is one, marked `kept: true` (ORCH-5904); the page then
+    reads a fresh one."""
+    key = (orch_bin, str(root))
+    if kept and not before and key in _RULES_KEPT:
+        return {**_RULES_KEPT[key], "kept": True}
     args = ["config", "changes", "--json", "--did", "--limit", str(RULES_PAGE_LIMIT)]
     if before:
         if not re.fullmatch(r"[0-9TZ:+.\-]{10,40}", before):
             return None
         args += ["--before", before]
     d = run_orch(orch_bin, args, root, timeout=20.0)
-    return (
-        d
-        if isinstance(d, dict) and isinstance(d.get("changes"), list) and isinstance(d.get("areas"), list)
-        else None
-    )
+    if not (isinstance(d, dict) and isinstance(d.get("changes"), list) and isinstance(d.get("areas"), list)):
+        return None
+    if not before:
+        _RULES_KEPT[key] = d
+    return d
 
 
 def load_chat_day(root: Path, orch_bin: str | None, day: str) -> dict | None:
@@ -1943,7 +1993,7 @@ def _place_title(v) -> str | None:
 
 
 def _home_cards(v) -> list:
-    """`home_card` of `orch addon list --json`: [{title, args, size, refresh}], at most 3 (ORCH-4320)."""
+    """`home_card` of `orch addon list --json`: [{title, args, size, refresh, optional}], at most 3 (ORCH-4320)."""
     out = []
     for c in v[:3] if isinstance(v, list) else []:
         if not isinstance(c, dict):
@@ -1961,6 +2011,7 @@ def _home_cards(v) -> list:
                     "args": args,
                     "size": "wide" if c.get("size") == "wide" else "small",
                     "refresh": r if ok_r else 300,
+                    **({"optional": True} if c.get("optional") is True else {}),
                 }
             )
     return out
@@ -2295,6 +2346,15 @@ def _helpers_now(root) -> dict | None:
         return None
 
 
+def _has_merge_queue(root: Path) -> bool:
+    """The workspace has a merge queue (as the Queue tab asks it): what is built is merged without a person."""
+    with contextlib.suppress(Exception):  # an older core, or two queues at once
+        from orch import mergequeue
+
+        return mergequeue.Queue(root).provider is not None
+    return False
+
+
 def _passes_run(root) -> bool | None:
     """ORCH-5761: something here runs what "Start waiting tickets" and the Reviewer promise (core ownpasses: the
     background service asked lately and is up). None with an older core: the page then says nothing."""
@@ -2458,6 +2518,9 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
         "live_max": live_max(root),  # Settings > Helper > Helpers at once: None = no limit (the default)
         "setting_rules": _setting_rules(root),  # ORCH-4150: who may change each setting, and its value
         "ask_when": _ask_when(root),  # ORCH-4150: When helpers ask you
+        "merge_queue": _has_merge_queue(
+            root
+        ),  # ORCH-4985: who merges what is built (the Tickets list's words)
         "helpers_now": _helpers_now(root),  # ORCH-4530: Now: 2 of 3 working, 1 in line: why
         "passes_run": _passes_run(root),  # ORCH-5761: a switch that is on really works here
         "budget": _budget(root),  # ORCH-4150: Budget for this workspace (read only; set in Usage)
@@ -3178,7 +3241,7 @@ def _patch_one(root: Path, orch_bin: str | None, state: dict, tid: str) -> tuple
             kids = kids if known else [tid, *kids]  # newest first, as _parts lists them
         part = {"children": kids, "parts_done": max(0, done), "parts_total": max(0, total)}
         tickets = [{**x, **part} if x["id"] == parent else x for x in tickets]
-    out["tickets"] = tickets
+    out["tickets"] = with_dead_ends(tickets)  # what waits for the clicked ticket may start now, or no longer
     # ORCH-1047: a question of this ticket that is no longer open (answered, taken back) leaves the needs list at
     # once; the cached list would bring an answered question back on Home until the background build runs, and a
     # click on it is refused ("q1 is already answered.").
@@ -3497,11 +3560,17 @@ def _build() -> str | None:
 
 
 def start_line(root: Path) -> dict | None:
-    """{"waiting": [ticket ids], "why": plain reason or None, "limit": n or None}, or None when nothing waits."""
+    """{"waiting": [ticket ids], "why": plain reason or None, "limit": n or None, "by_hand": [the ids a person
+    asked for], only when there are any}, or None when nothing waits."""
     try:
         from orch import runs_live
 
-        return runs_live.line_status(root)
+        line = runs_live.line_status(root)
+        # ORCH-4985: a built ticket a person sent back is not "built"
+        ids = line["waiting"] if line and hasattr(runs_live, "by_hand") else []
+        if mine := [i for i in ids if runs_live.by_hand(root, i)]:
+            line = {**line, "by_hand": mine}
+        return line
     except Exception:  # noqa: BLE001 - an older orch or an unreadable line: Home simply shows no line
         return None
 

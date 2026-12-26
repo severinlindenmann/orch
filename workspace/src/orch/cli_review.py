@@ -482,8 +482,10 @@ def _option(root: Path, spec: str, tid: str | None = None) -> dict:
     drive = re.fullmatch(r"(.*):([A-Za-z])", title)
     if drive and tail[:1] in ("\\", "/"):  # a Windows full path, C:\x\a.png: the colon after C is the path's
         title, tail = drive.group(1), f"{drive.group(2)}:{tail}"
+    # a web address in the title, no file: "Link https://example.com/a.md", also with a port (:8080/a.md)
+    link = tail.startswith("//") or ("://" in title and re.match(r"\d+/", tail) is not None)
     is_file = Path(tail).suffix.lower() in review.FILE_TYPES
-    if title and is_file and (" " not in tail.strip() or _spaced_path(root, tail.strip(), tid)):
+    if title and not link and is_file and (" " not in tail.strip() or _spaced_path(root, tail.strip(), tid)):
         out = {
             "id": ident.strip(),
             "title": title.strip(),

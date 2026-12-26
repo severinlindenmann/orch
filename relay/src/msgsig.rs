@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
 
 pub const SIG_TAG: &[u8] = b"orch-sig-v1";
-pub const PURPOSES: [&str; 4] = ["msg", "report", "key-rotate", "key-withdraw"];
+pub const PURPOSES: [&str; 5] = ["msg", "push", "report", "key-rotate", "key-withdraw"];
 pub const MAX_SIGNED_BYTES: usize = 262_144;
 pub const MAX_DEPTH: usize = 32;
 pub const MAX_SAFE_INT: i64 = (1 << 53) - 1;

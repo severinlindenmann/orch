@@ -630,6 +630,8 @@ def say(
         tickets.PERSON_VIA,
         "p_" + mid[2:],
     )
+    with contextlib.suppress(OSError):
+        runs.chat_poke_path(root).touch()
     if picked:
         with contextlib.suppress(Exception):  # the message is sent; what each mention did is kept on it
             _set_fields(root, mid, {"mentions": chatpick.act(root, picked, text, mid, who)})
@@ -712,7 +714,7 @@ def _two_chats_line(waiting: dict | None, mid: str) -> str:
     return (
         f"(orch: the person wrote this in another chat while their message {waiting['id']} still waits for your "
         f"answer. Answer each with orch chat reply --reply-to: {waiting['id']} for the earlier one, {mid} for "
-        "this one.)"
+        f"this one. {msgsummary.HINT})"
     )
 
 
@@ -867,7 +869,7 @@ def _ticket_text(text: str) -> str:
 
 def ticket_hint(key: str) -> str:
     """orch's own line before a person's ticket chat message in the helper's input: where to answer."""
-    return f'This message was written in the ticket\'s chat. Answer there: orch chat reply --ticket {key} "<your answer>"'
+    return f'This message was written in the ticket\'s chat. Answer there: orch chat reply --ticket {key} "<your answer>". {msgsummary.HINT}'
 
 
 def input_id(mid: str) -> str:

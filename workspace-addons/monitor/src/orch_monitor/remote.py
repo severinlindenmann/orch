@@ -492,6 +492,7 @@ class Board:
         self.looks: dict[str, dict] = {}
         self.pending: dict[str, Future] = {}
         self.next_at: dict[str, float] = {}
+        self.before: dict[str, dict] = {}  # the looks saved before this loop started: last_seen and down_since go on
         self._pool: ThreadPoolExecutor | None = None
 
     def _collect(self, wait: bool) -> bool:
@@ -503,11 +504,13 @@ class Board:
                 look = f.result(timeout=WINVM_TIMEOUT_S + 5 if wait else 0)
             except Exception:  # noqa: BLE001
                 look = {"name": name, "at": time.time(), "state": "down", "error": "The look failed."}
-            prev = self.looks.get(name) or {}
+            prev = self.looks.get(name) or self.before.get(name) or {}
             if look.get("state") == "up":
                 look["last_seen"] = look["at"]
             elif prev.get("last_seen"):
                 look["last_seen"] = prev["last_seen"]
+            if look.get("state") == "down":  # the first look without an answer, kept until it answers (ORCH-4922)
+                look["down_since"] = prev.get("down_since") or look["at"]
             self.looks[name] = look
             self.pending.pop(name, None)
             changed = True
@@ -517,6 +520,7 @@ class Board:
         """Pick up finished looks, start the ones that are due. True when a look changed."""
         names = {c["name"] for c in computers}
         changed = self._collect(False)
+        self.before = {n: x for n, x in self.before.items() if n in names}
         for n in [n for n in self.looks if n not in names]:
             self.looks.pop(n)
             changed = True
@@ -563,6 +567,8 @@ def doc_entry(c: dict, look: dict | None, history: list, now: float) -> dict:
         "last_seen": iso(look.get("last_seen")),
         "checked_at": iso(look.get("at")),
     }
+    if look.get("state") == "down" and look.get("down_since"):
+        entry["down_since"] = iso(look["down_since"])
     if look.get("error"):
         entry["problem"] = look["error"]
     if s is None:

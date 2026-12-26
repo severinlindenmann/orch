@@ -342,6 +342,18 @@ async fn opening_a_ticket_turns_nothing_on() {
     assert!(x.sent().is_empty());
 }
 
+/// ORCH-5928: who stops a helper has not asked for its news; a Start still does.
+#[tokio::test]
+async fn a_stop_turns_nothing_on_and_a_start_does() {
+    let x = setup().await;
+    for (subtype, on) in [("stop_ticket", 0), ("start_ticket", 1)] {
+        let m =
+            json!({"kind": "command", "subtype": subtype, "to": x.ws.id, "ticket": {"id": TICKET}});
+        news::own_line(&x.t.app.db.lock().unwrap(), &x.phone.0, &m).unwrap();
+        assert_eq!(x.list().await.len(), on, "{subtype}");
+    }
+}
+
 #[tokio::test]
 async fn it_ends_seven_days_after_my_last_line() {
     let x = setup().await;

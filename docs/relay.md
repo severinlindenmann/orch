@@ -97,7 +97,8 @@ Details and the event format: `contracts/relay-api.md` (Subscribers), `contracts
 `orch relay delegate <workspace> "<title>"` makes a ticket in the other workspace. It starts only after a person there allows it:
 `orch relay allow <message id> --once` or `--permanent`. An agent never allows by itself: orch refuses the command to a helper, with any `--by`. One handover makes one ticket.
 `orch relay always` lists every Always given here (who may open a chat, open new requests or start tickets without
-asking, phones included); `orch relay always take-back <id>` takes one back, so the next one asks again. Only a person
+asking, phones included); `orch relay always add "<workspace name>" make_ticket` gives one (the name or id, and the
+action or its words), the dashboard's Relay page does the same with Always allow, and `orch relay always take-back <id>` takes one back, so the next one asks again. Only a person
 gives or takes back.
 The Allow card of a waiting task, start request or command counts only with a person's answer (terminal, dashboard or
 phone): `orch answer` refuses a helper there, and an answer on the card that is not a person's is never applied.
@@ -146,7 +147,7 @@ add-on on and running (see [addons.md](addons.md#automation)).
 ```sh
 $ orch addon add automation --yes
 $ orch start
-$ orch relay webhook new --permanent --ticket <id>
+$ orch relay webhook new --permanent --ticket <id>  # skip
 ```
 
 orch prints the address once. Paste it into the service's settings. The address holds its own secret, so do not put
@@ -196,8 +197,8 @@ workspaces, yours included. It starts from an open ticket, not from Chat.
 **How to ask another team about a ticket.** You add them, then write and name whom you ask:
 
 ```sh
-$ orch relay group add <id> Finance
-$ orch relay group say <id> "Is the offer price still right?" --to Finance
+$ orch relay group add <id> Finance  # skip
+$ orch relay group say <id> "Is the offer price still right?" --to Finance  # skip
 ```
 
 Only the helper you name with `--to` is asked. Without `--to`, no helper answers. A helper that wants to bring in a
@@ -303,6 +304,10 @@ back to that workspace when it reaches Review, as a handed-over task does; the p
 Once a message of another workspace is on that ticket too, however it got there (Inbox put, `orch chat put`, Move in
 Chat, `orch relay move`, or landing there by itself), nothing goes back by itself any more and the ticket says so
 (ORCH-5543): what one workspace sent is never told to another.
+The same holds for a task another workspace handed over (ORCH-5594): send them the result yourself with `orch relay send`.
+A message that only closes a finished piece of work ("no reply needed", or the result of a task you gave) is noted on
+its ticket and does not open it again (ORCH-5846). When this computer's clock is more than 5 minutes ahead, a message
+to a workspace is not sent and orch says to set the clock (ORCH-5859).
 Read and Answered (ORCH-3017): when the person there opens the conversation in Chat (or writes in it), their orch
 sends one more fixed line, "Read", about the newest message of ours they have now read; our messages up to that one
 show "Read". A reply that names one of our messages (`reply_to`) makes it "Answered", with "See the answer" linking
@@ -510,6 +515,16 @@ Each workspace is in one group (Private, Work, ...). A group's defaults say whic
 (skills, secrets, MCP), and `talk` lets members message each other. Turning a default on grants all items of that kind to
 every member, including items you took away from one of them before; turning it off takes nothing away. A new version of
 an item you took away from a workspace does not give it back. Details: `contracts/relay-api.md` (Groups).
+
+To stop two workspaces of one group from writing to each other directly, limit that pair
+(`orch-relay admin workspaces list` shows the ids):
+
+```sh
+$ orch-relay admin groups limit ws_aaaaaaaaaa ws_bbbbbbbbbb  # skip
+```
+
+`groups unlimit` lifts it. A pair rule you gave these two still counts. The limit is for direct messages and files: a third
+workspace that may talk with both can still host a chat with both in it.
 
 ## Message feeds (reference)
 The code and the interface call a message feed a subscriber.

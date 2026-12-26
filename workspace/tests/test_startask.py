@@ -513,6 +513,38 @@ def test_a_key_start_is_checked_for_its_credit_even_when_a_helper_looked_busy(pr
     assert runs.read(proj, tid) is None
 
 
+@pytestmark_wrap
+@pytest.mark.parametrize("asker", [MUST], indirect=True)
+def test_a_picked_key_that_cannot_be_used_waits_while_the_switch_is_on(proj, gen, asker, monkeypatch):
+    """ORCH-5550: with Only API keys on, a picked key that is gone still started on the subscription."""
+    monkeypatch.setattr(runs_live, "available", lambda adapter: False)
+    monkeypatch.setattr(runs_live, "_pressure", lambda root: None)  # busy CI runner
+    monkeypatch.setattr(runs_live, "auto_hold", lambda *a, **k: None)  # several starts right after another
+    gen("--silent 0.2")
+    asker({"go": True, "account": "OpenAI credit", "keyname": "gone-key", "say": "On the key."})
+    _switch(proj)
+    tid = _new(proj)
+    with pytest.raises(runs.Busy, match="waits in line: OpenAI credit cannot be used here: There is no key"):
+        runs.start(proj, tid, "agent:automation")
+    t = tickets.load(proj, tid)
+    assert runs.read(proj, tid) is None and t["status"] == "waiting"
+    assert t["waiting_on"]["hold"] == "hello" and "no key named gone-key" in t["waiting_on"]["ref"]
+    with pytest.raises(Refused, match="No helper sent: OpenAI credit cannot be used here"):
+        runs.start(proj, _new(proj), "human:t", addons_win=True)
+
+    # a person's own start goes ahead with the reason, as with every wait
+    mine = _new(proj)
+    r = runs.start(proj, mine, "human:t")
+    assert any(n.startswith("Started anyway: OpenAI credit cannot be used here") for n in r["notes"])
+    _wait(proj, mine)
+
+    _switch(proj, False)  # without the switch nothing changes
+    usual = _new(proj)
+    r = runs.start(proj, usual, "agent:automation")
+    assert any(n.startswith("Not started on OpenAI credit: There is no key") for n in r["notes"])
+    _wait(proj, usual)
+
+
 def test_a_start_without_a_credit_does_not_name_one(proj, asker):
     startask.ask(proj, _new(proj), "agent:automation", None, "generic", False)
     assert "credit" not in json.loads((proj / "asked.json").read_text())

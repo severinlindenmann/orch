@@ -46,7 +46,7 @@ function ownerGrey(el) {
 }
 function ownerPaint() {
   if (!ownerOnly.may) return;
-  const shown = typeof shownAddon === 'function' ? shownAddon() : null;
+  const shown = typeof shownAddon === 'function' && typeof route === 'function' ? shownAddon() : null;  // route(): app.js, the last script (ORCH-5653)
   for (const [sel, op] of OWNER_CONTROLS) if (!ownerMay(ownerOnly.may, op)) document.querySelectorAll(sel).forEach(ownerGrey);
   document.querySelectorAll('[data-addon-act], [data-addon-prompt]').forEach(el => {
     if (!ownerMay(ownerOnly.may, 'addon.act', {addon:shown, verb:el.dataset.verb})) ownerGrey(el);

@@ -22,7 +22,7 @@ test('the owner may do everything; another person only what the server lists', (
 });
 
 function page(hits) {
-  const ctx = {seen:0, requestAnimationFrame:f => f(), shownAddon:() => 'services',
+  const ctx = {seen:0, requestAnimationFrame:f => f(), shownAddon:() => 'services', route:() => ({}),
     MutationObserver:class { constructor(f) { ctx.changed = f; } observe() { ctx.seen++; } disconnect() { ctx.seen--; } },
     document:{body:{}, querySelectorAll:sel => hits[sel] || []}};
   vm.createContext(ctx);
@@ -49,6 +49,20 @@ test('for another person the owner controls are greyed with why, again after a r
   start.disabled = false;  // a redraw took it away
   c.changed();
   assert.equal(start.disabled, true);
+});
+
+test('ORCH-5653: signed in while the page scripts still load (settings.js is there, app.js with route() is not)', () => {
+  const start = {disabled:false}, c = page({[OWNER_CONTROLS[0][0]]:[start]});
+  delete c.route;
+  c.shownAddon = () => c.route().id;  // as pages/settings.js: route() comes with app.js, the last script
+  c.ownerOnlySet(MAY);
+  assert.equal(start.disabled, true);
+  c.route = () => ({id:'services'});
+  const list = {disabled:false, dataset:{verb:'list'}}, stop = {disabled:false, dataset:{verb:'stop'}};
+  const all = c.document.querySelectorAll;
+  c.document.querySelectorAll = sel => sel.startsWith('[data-addon-act]') ? [list, stop] : all(sel);
+  c.changed();
+  assert.deepEqual([list.disabled, stop.disabled], [false, true]);
 });
 
 test('login.js hands the list over, before the dashboard draws who is signed in', () => {

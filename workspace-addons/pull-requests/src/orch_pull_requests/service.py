@@ -8,6 +8,7 @@ recorded start time. The watcher ends by itself when the add-on is no longer on 
 
 from __future__ import annotations
 
+import contextlib
 import os
 import subprocess
 import sys
@@ -119,6 +120,11 @@ def watch(root: Path, tend, sleep=time.sleep, rounds: int | None = None, log=pri
         return 0
     try:
         log(f"Merge when green watcher for {root.name} started (pid {os.getpid()}).")
+        if sleep is time.sleep:  # the real watcher
+            with contextlib.suppress(ImportError, AttributeError):  # no orch in this Python, an older core
+                from orch import ticketindex
+
+                ticketindex.rest_between_full_looks()  # ORCH-5790: this process stays on
         n = 0
         while (rounds is None or n < rounds) and (root / ".orch").is_dir() and still_on(root):
             n += 1

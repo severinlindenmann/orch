@@ -497,6 +497,29 @@ def retention_snap(setting: str, value: int) -> int:
     return max((v for v in RETENTION_ALLOWED[setting] if v <= value), default=RETENTION_FLOOR[setting])
 
 
+# Limits of orch's own data (datalimits.py, ORCH-5937): [data] in config.toml, a number of a fixed list. A
+# value that is not on the list is snapped DOWN to it, never below the lowest.
+DATA_KEYS = {  # setting -> (default, allowed)
+    "data.run_days": (30, (7, 30, 90, 365)),
+    "data.run_log_mb": (50, (10, 50, 200)),
+    "data.search_index_mb": (1024, (256, 512, 1024, 4096)),
+}
+
+
+def data_limit(root: Path | None, setting: str) -> int:
+    default, allowed = DATA_KEYS[setting]
+    v = _reserved(root, "data", setting.split(".", 1)[1], default)
+    return max((a for a in allowed if a <= v), default=min(allowed))
+
+
+def set_data_limit(root: Path, setting: str, value: str) -> int:
+    allowed = DATA_KEYS[setting][1]
+    if not (value.isascii() and value.isdigit()) or int(value) not in allowed:
+        raise Refused("Choose one of: " + ", ".join(str(a) for a in allowed) + ".")
+    set_key(root, "data", setting.split(".", 1)[1], int(value))
+    return int(value)
+
+
 RESERVED_DEFAULTS = {
     ("focus", "live_session"): DEFAULT_FOCUS_LIVE_SESSION,
     ("focus", "session_typing"): DEFAULT_FOCUS_SESSION_TYPING,
@@ -1193,6 +1216,31 @@ def ready_fill(root: Path | None) -> int:
 
 def set_ready_fill(root: Path, value: str) -> int:
     return _set_workflow_number(root, "ready_fill", value, READY_FILL_CHOICES)
+
+
+# ORCH-5931, ORCH-5932 (worklimits.py): never more work than can be finished. The first values are the owner's
+WORK_LIMITS = {"findings_per_job": 8, "findings_unstarted": 50, "review_cards": 30, "queue_builds": 30}
+WORK_LIMIT_CHOICES = range(1, 1001)
+
+
+def work_limit(root: Path | None, key: str) -> int | None:
+    """One of WORK_LIMITS in [workflow]; None when a person turned it off (`none`)."""
+    if root is not None:
+        with contextlib.suppress(Refused):
+            if (read(root).get("workflow") or {}).get(key) == "none":
+                return None
+    return _workflow_number(root, key, WORK_LIMITS[key], WORK_LIMIT_CHOICES)
+
+
+def set_work_limit(root: Path, key: str, value: str) -> int | None:
+    v = value.strip().lower()
+    if v == "none":
+        set_key(root, "workflow", key, "none")
+        return None
+    if not (v.isascii() and v.isdigit()) or int(v) not in WORK_LIMIT_CHOICES:
+        raise Refused(f"Give none (no limit) or a number from 1 to {WORK_LIMIT_CHOICES[-1]}.")
+    set_key(root, "workflow", key, int(v))
+    return int(v)
 
 
 def set_live_idle_minutes(root: Path, value: str) -> int:

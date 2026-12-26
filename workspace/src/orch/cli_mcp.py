@@ -112,12 +112,12 @@ def _out(args, data, text: str) -> None:
 def _where(server: dict | None) -> str:
     s = server or {}
     if s.get("url"):
-        return s["url"]
+        return mcplist.plain_url(str(s["url"]))
     cmd = s.get("command")
     parts = cmd if isinstance(cmd, list) else [cmd or "", *(s.get("args") or [])]
-    # quoted as a shell would read it, control characters shown escaped: the person sees exactly what runs
-    shown = mcplist.CONTROL.sub(lambda m: f"\\x{ord(m.group()):02x}", shlex.join(str(p) for p in parts if p))
-    return shown.encode("utf-8", "backslashreplace").decode()  # half a character (mcplist.UNREADABLE) too
+    # quoted as a shell would read it, hidden and look-alike letters and half a character shown escaped: the
+    # person sees what runs
+    return mcplist.plain(shlex.join(str(p) for p in parts if p))
 
 
 SIGNIN_WORDS = {
@@ -140,12 +140,13 @@ def _signin(root: Path, e: dict) -> str | None:
 
 
 def _line(e: dict, raw: dict | None) -> str:
-    head = f"{e['name']}  ({'admin' if e['source'] == 'admin' else 'workspace'}): {STATE_WORDS[e['state']]}"
+    source = "admin" if e["source"] == "admin" else "workspace"
+    head = f"{mcplist.plain(e['name'])}  ({source}): {STATE_WORDS[e['state']]}"
     if e.get("signin"):
         head += f", {SIGNIN_WORDS[e['signin']]}"
     elif e.get("own_signin"):
         head += f", {OWN_SIGNIN}"
-    tail = f" - {e['why']}" if e["why"] else ""
+    tail = f" - {mcplist.plain(e['why'])}" if e["why"] else ""
     where = _where(e["server"] or raw)
     ver = f"  [version {mcplist.short(e['version'])}]" if e["state"] == "needs-ok" else ""
     off = _blocked_text(e.get("blocked_tools"))

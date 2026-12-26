@@ -184,7 +184,7 @@ def test_agent_start_is_ignored(ws, run, proposal):
     log = [
         h["text"]
         for h in core(ws, "ticket", "show", order)["history"]
-        if "ignored the agent answer" in h["text"]
+        if "ignored the helper's answer" in h["text"]
     ]
     assert len(log) == 1
     run("crew", "add", order, "booking-form", code=2)

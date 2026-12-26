@@ -618,7 +618,22 @@ const proofKey = (t, ev) => evidenceFile(t, ev)?.name ?? (ev.ref ? (ev.type || e
 const attachedInput = t => new Set(array(t.history).filter(e => e && /^human:/.test(String(e.by || '')) && /^Attached /.test(String(e.text || ''))).map(e => String(e.text).slice(9)));
 const allArtifactFiles = t => uniqueBy(array(artifactData.get(t.id)?.data?.files), f => f.name);
 const inputFiles = t => { const own = attachedInput(t); return allArtifactFiles(t).filter(f => own.has(f.name)); };
-const artifactFiles = t => { const own = attachedInput(t); return allArtifactFiles(t).filter(f => !own.has(f.name)); };
+// ORCH-5860: the files another workspace sent to this ticket, each with core's line for it. No helper here made them, so
+// they are no result. Older lines name the file only in "File from <name>: ... (on this ticket as <file>)"; a message
+// kept whole is named in "(shortened, the whole message is in message-<8 letters>.txt)". Only core writes these endings.
+const PEER_WHOLE = /\(shortened, the whole message is in (message-[0-9a-f]{8}\.txt)\)$/;
+function peerFiles(t) {
+  const out = new Map();
+  for (const e of array(t.history)) {
+    if (!/^agent:relay from ws_/.test(String(e?.by || ''))) continue;
+    const text = String(e.text || '').trim(), line = text.replace(PEER_LANDED, '');
+    const kept = text.startsWith('Attached ') ? [null, text.slice(9)] : text.startsWith('File from ') ? PEER_KEPT.exec(line) : PEER_WHOLE.exec(line);
+    if (kept && !out.has(kept[1])) out.set(kept[1], e);
+  }
+  return out;
+}
+const outsideFiles = t => { const theirs = peerFiles(t); return allArtifactFiles(t).filter(f => theirs.has(f.name)); };
+const artifactFiles = t => { const own = attachedInput(t), theirs = peerFiles(t); return allArtifactFiles(t).filter(f => !own.has(f.name) && !theirs.has(f.name)); };
 // Every file of the ticket the way the Files tab groups them (the results and the files its steps proved), so the
 // Overview cards and the Files tab never disagree about whether a result file exists (ORCH-184).
 const resultFiles = t => ticketFileGroups(t).flatMap(g => g.files.map(file => ({kind:g.kind, file})));
@@ -680,7 +695,8 @@ const viewerKind = name => window.FileViewer ? window.FileViewer.kindOf(name) : 
 const viewerWord = kind => window.FileViewer ? window.FileViewer.word(kind) : 'File';
 function ticketFileEntries(t) {
   // The files the person attached themselves belong in the tab and its count too (their Overview card stays), so "Files 0" never reads as lost files.
-  const mine = inputFiles(t), groups = mine.length ? [...ticketFileGroups(t), {label:'What was asked', kind:'artifacts', files:mine}] : ticketFileGroups(t);
+  const mine = inputFiles(t), theirs = outsideFiles(t), groups = [...ticketFileGroups(t), ...(mine.length ? [{label:'What was asked', kind:'artifacts', files:mine}] : []),
+    ...(theirs.length ? [{label:PEER_ROLE, kind:'artifacts', files:theirs}] : [])];
   const entries = groups.flatMap(g => g.files.map(file => fileEntry(t, g, file)));
   // A web page with its own stylesheet, script and pictures in a folder is ONE website, not four files.
   const sites = new Map(entries.filter(f => f.fileKind === 'page' && f.name.includes('/')).map(f => [f.name.slice(0, f.name.lastIndexOf('/') + 1), f]));
@@ -699,9 +715,10 @@ function ticketFileEntries(t) {
   }
   return kept;
 }
+const PEER_ROLE = 'From another workspace';
 function fileEntry(t, group, file) {
   const kind = viewerKind(file.name);
-  const role = attachedInput(t).has(file.name) ? 'Attached by you' : group.kind === 'evidence' ? 'Evidence' : 'Result', task = group.kind === 'evidence' ? group.label : '';
+  const role = attachedInput(t).has(file.name) ? 'Attached by you' : group.kind === 'artifacts' && peerFiles(t).has(file.name) ? PEER_ROLE : group.kind === 'evidence' ? 'Evidence' : 'Result', task = group.kind === 'evidence' ? group.label : '';
   const at = file.mtime ? createdText(file.mtime) : '';
   return {tid:t.id, kind:group.kind, name:file.name, size:file.size, mtime:file.mtime || '', fileKind:kind, role, task, taskN:group.kind === 'evidence' ? group.n || 0 : 0, created:at,
     title:titleOf(file), named:!!oneLineTitle(file.title),
@@ -819,7 +836,7 @@ const ticketFileCount = t => treeFileEntries(t).length;
 // preview (the list as a narrow column, the picked file large beside it, drawn by the same viewer, FileViewer.inline).
 // Built from the master's file explorer (.files, .files-mid, .files-head, .files-row, .files-preview).
 // Who added a file, in one word: You (a person attached it) or Helper (results and the files tasks proved).
-const fileWho = f => f.role === 'Attached by you' ? 'You' : 'Helper';
+const fileWho = f => f.role === 'Attached by you' ? 'You' : f.role === PEER_ROLE ? 'Another workspace' : 'Helper';
 const FILES_VIEW_KEY = 'orch.ticket.files.view';
 const filesUI = {q:'', sort:'changed', dir:-1, view:null, pick:new Map(), sub:new Map()};
 function filesView() {
@@ -841,6 +858,8 @@ const FILE_COLS = [['name', 'Name', ''], ['kind', 'Kind', 'kindcol'], ['size', '
 const FILE_LINE = /^(?:Added file|Attached) (.+)$/;
 function fileOrigin(t, f) {
   const short = shortName(f), line = array(t.history).filter(e => { const m = FILE_LINE.exec(String(e?.text || '').trim()); return m && (m[1] === f.name || m[1] === short); }).pop();
+  const theirs = f.role === PEER_ROLE ? peerFiles(t).get(f.name) : null;
+  if (theirs) return {who:ticketActor(theirs.by, undefined, t), run:null, at:timeOf(theirs.at)};
   let by = line?.by || '', at = timeOf(line?.at);
   if (!line && f.kind === 'evidence') {
     const task = array(t.checklist).find(c => array(c.evidence).some(ev => evidenceFile(t, ev)?.name === f.name));
@@ -883,6 +902,7 @@ function sortedEntries(list, origin) {
 // What a file is on this ticket, as small tags after its name.
 function fileTags(f) {
   if (f.role === 'Attached by you') return [['Added by you', '']];
+  if (f.role === PEER_ROLE) return [[PEER_ROLE, '']];
   if (f.kind === 'evidence') return [[f.taskN ? 'Evidence for task ' + f.taskN : 'Evidence', f.task ? 'Task: ' + f.task : '']];
   return [['Result', '']];
 }
@@ -894,7 +914,7 @@ function fileSections(t, all) {
   const hit = f => !q || (f.title + ' ' + f.name + ' ' + fileFromWords(f)).toLowerCase().includes(q);
   const top = all.filter(f => !under.has(f) && (hit(f) || (kids.get(f) || []).some(hit)));
   const loose = q ? [...under].filter(f => hit(f) && !top.some(o => (kids.get(o) || []).includes(f))) : [];
-  const sections = [['Result', f => f.role === 'Result'], ['Evidence for tasks', f => f.kind === 'evidence' && f.role !== 'Attached by you'], ['Added by you', f => f.role === 'Attached by you']]
+  const sections = [['Result', f => f.role === 'Result'], ['Evidence for tasks', f => f.kind === 'evidence' && f.role !== 'Attached by you'], ['Added by you', f => f.role === 'Attached by you'], [PEER_ROLE, f => f.role === PEER_ROLE]]
     .map(([label, fits]) => ({label, files:sortedEntries([...top, ...loose].filter(fits), origin)})).filter(s => s.files.length);
   return {sections, kids:f => q ? (kids.get(f) || []).filter(hit) : kids.get(f) || [], origin, count:sections.reduce((n, s) => n + s.files.length + s.files.reduce((m, f) => m + (q ? (kids.get(f) || []).filter(hit).length : (kids.get(f) || []).length), 0), 0)};
 }
@@ -1335,7 +1355,7 @@ function ticketTasksPanel(t) {
   const list = array(t.checklist), p = window.DashHelpers.progressOf(state?.counts, t), total = p.total, skipped = p.wont_do, done = p.done;
   const canAdd = !snapshot && t.status !== 'done';
   return [h('div', {className:'tab-head', 'data-key':'tasks-head'}, total ? ticketTaskBar(list) : null,
-    h('strong', {}, total ? done + ' of ' + (total - skipped) + ' tasks done' : 'No tasks yet.'), skipped ? h('span', {className:'meta'}, skipped + ' ' + window.DashHelpers.WONT_DO.toLowerCase()) : null,
+    h('strong', {}, total ? done + ' of ' + (total - skipped) + (total - skipped === 1 ? ' task done' : ' tasks done') : 'No tasks yet.'), skipped ? h('span', {className:'meta'}, skipped + ' ' + window.DashHelpers.WONT_DO.toLowerCase()) : null,
     !snapshot && list.length > 1 ? h('span', {className:'meta task-hint'}, 'Drag a task to move it · click its text to change it') : null),
   total ? taskList(t) : null,
   canAdd ? addTaskRow(t, 'tasks') : null];
@@ -2384,6 +2404,8 @@ function ticketPrepareSentence(m) {
 }
 function ticketStripModel(t, run, fresh) {
   const noTool = typeof ticketNoHelperTool === 'function' && ticketNoHelperTool();  // ORCH-2388: then no line names a Start button
+  // ORCH-4992: Start is greyed (the reason and Sign in stand under it): no line says to press it
+  const startOff = window.DashHelpers.helperStartReason(typeof state === 'object' && state ? state.logins : null), noStart = noTool || !!startOff;
   const q = questions(t)[0], asked = window.DashHelpers.askedAt(t, typeof needsList === 'function' ? needsList() : []), at = asked ? time(asked) : '';
   // the pill and its word come from the kit's one rule (ORCH-71): every page shows the same for the same ticket
   // ORCH-415: a helper that may be stuck is passed too (helperState gives null when none runs), so the pill never says no helper
@@ -2402,6 +2424,9 @@ function ticketStripModel(t, run, fresh) {
   if (q) return m('Waiting for your answer' + (at ? ' since ' + at : '') + '.');
   // ORCH-235: a dated or outside wait says what it waits for and until when, never "Needs you"
   // (a helper that waits has the same word, ORCH-4858: its own line further down says for what)
+  // ORCH-5430: a person started it all the same and every helper place is taken: that start is what comes next, so it is
+  // said instead of "Starts when ... is in Review" (the words of the Live page, pages/livesessions.js)
+  if (s.word === 'Waiting' && !s.helper && ['ticket', 'time', 'pr'].includes(t.waiting_on?.kind) && array(state?.start_line?.waiting).includes(t.id)) return m('Waits in line for a free helper place.');
   if (s.word === 'Waiting' && !s.helper) return {...m((clean(window.DashHelpers.waitWords(t, tickets(), v => localStamp(v), state?.starts_waits)) || 'Waiting, with no date or reason given') + '.'), signin:t.waiting_on?.signin === true};
   if (t.status === 'review') {
     // a person moved it to Check by hand: say who, never that a helper finished
@@ -2416,8 +2441,8 @@ function ticketStripModel(t, run, fresh) {
   if (t.bring_back?.state === 'waiting') return m('Helper has changes waiting for you.');
   const prep = ticketPrepare(t);
   if (prep) {
-    const said = {waiting:'In line to be prepared. Start still works.', preparing:'Preparing: reading the links and filling in the ticket.',
-      prepared:'Prepared' + (prep.at ? ' ' + time(prep.at) : '') + '.' + (noTool ? '' : ' Press ' + ticketStartWord(t) + ' to begin.'), not_prepared:'Not prepared yet. Start still works.'}[prep.state];
+    const said = {waiting:'In line to be prepared.' + (startOff ? '' : ' Start still works.'), preparing:'Preparing: reading the links and filling in the ticket.',
+      prepared:'Prepared' + (prep.at ? ' ' + time(prep.at) : '') + '.' + (noStart ? '' : ' Press ' + ticketStartWord(t) + ' to begin.'), not_prepared:'Not prepared yet.' + (startOff ? '' : ' Start still works.')}[prep.state];
     // ORCH-3774: Save while the helper is signed out starts nothing; the one line says what it waits for
     if (prep.state === 'waiting' && prep.signin === true && typeof prep.why === 'string' && prep.why) return {...m(clean(prep.why).replace(/[.]?$/, '.')), prepare:prep.state, signin:true};
     return {...m(said), prepare:prep.state};
@@ -2427,15 +2452,15 @@ function ticketStripModel(t, run, fresh) {
     if (s.helper) return m(((window.UI?.helperWhy ? window.UI.helperWhy(s.helper.detail) : s.helper.detail) || s.word) + '.');
     return m(openChanges(t).length ? 'Helper is working on your change.' : 'Helper is working.');
   }
-  if (window.DashHelpers.changesAsked(t) && (fresh || !run?.running)) return m('Sent back. Your helper makes a new version when it starts' + (noTool ? '.' : '; press ' + ticketStartWord(t) + ' to begin now.'));
+  if (window.DashHelpers.changesAsked(t) && (fresh || !run?.running)) return m('Sent back. Your helper makes a new version when it starts' + (noStart ? '.' : '; press ' + ticketStartWord(t) + ' to begin now.'));
   // ORCH-2149 (4): a just-saved ticket says 'Not started' (Home's word for it, docs/wording.md), not the lane's
   // name 'Backlog', which read as jargon; the line under the title then does not say it a second time
   // ORCH-2388: with no helper tool there is no Start to press; the line says what is true
-  const begins = typeof settingsFileProblem === 'function' && settingsFileProblem() ? 'No helper can start: orch cannot read its settings file.' : noTool ? 'No helper is set up yet.' : 'Your helper begins when you press ' + ticketStartWord(t) + '.';
+  const begins = typeof settingsFileProblem === 'function' && settingsFileProblem() ? 'No helper can start: orch cannot read its settings file.' : noTool ? 'No helper is set up yet.' : startOff ? 'No helper has worked on it yet.' : 'Your helper begins when you press ' + ticketStartWord(t) + '.';
   // ORCH-3735 (UX audit 10 Dec, finding 4): a ticket with a task done or in progress was started, whatever its lane
   // says: the line never says Not started next to "2 of 3 tasks done"
   const begun = array(t.checklist).some(c => c && !c.wont_do && (c.done || c.state === 'doing'));
-  if (fresh && begun) return m(noTool ? begins : 'No helper is working on it right now. Press ' + ticketStartWord(t) + ' to go on.');
+  if (fresh && begun) return m(noTool ? begins : 'No helper is working on it right now.' + (startOff ? '' : ' Press ' + ticketStartWord(t) + ' to go on.'));
   if (fresh && t.status === 'open' && s.word === 'Backlog') return {...m(begins), word:'Not started'};
   if (fresh) return m('Not started. ' + begins);
   if (ticketPaused(t, run)) return m('Paused' + (at ? ' ' + at : '') + '.');
@@ -3339,7 +3364,7 @@ function ticketStartWhenAwayCard(t) {
 function ticketPlanFirstLine(t, planShown) {
   if (!t.plan_first || planShown || ['done', 'dropped'].includes(t.status)) return null;
   const planned = array(t.questions).some(q => String(q.text || '').startsWith('Plan ready') && q.answer != null);
-  return h('p', {className:'meta ticket-plan-first', 'data-key':'plan-first-' + t.id}, planned ? 'You asked to see the plan first. You have approved it.' : 'You asked to see the plan first. The helper waits for your OK before work starts.');
+  return h('p', {className:'meta ticket-plan-first', 'data-key':'plan-first-' + t.id}, planned ? 'You asked to see the plan first. You said yes to it.' : 'You asked to see the plan first. The helper waits for your OK before work starts.');
 }
 // W-029 (owner accepted, 28 Nov): Done from the Actions menu and from the state word go the same way as the command
 // line: with "I review the result" on and a result nobody accepted yet, the person sees the result with Looks good
