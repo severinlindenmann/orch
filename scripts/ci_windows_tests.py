@@ -35,6 +35,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ci_light  # noqa: E402
+
 # folder -> its test files that a Windows job runs (brand/tests/test_ci_windows_tests.py checks it against addons.yml)
 SUITES = {
     "workspace": re.compile(r"^tests/test_[^/]+\.py$"),
