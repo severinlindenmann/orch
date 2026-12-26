@@ -23,6 +23,7 @@ def add_parsers(sub, common) -> None:
     g = x.add_mutually_exclusive_group()
     g.add_argument("--put", action="store_true", help="what was put on tickets")
     g.add_argument("--bin", action="store_true", help="what was deleted (gone after 7 days)")
+    g.add_argument("--came", action="store_true", help="what came into spaces, and where it went")
     g.add_argument("--all", action="store_true", help="waiting, put and in the bin")
     x = s.add_parser("drop", parents=[common], help="drop files and words into the Inbox")
     x.add_argument("files", nargs="*", help="files to drop (kept as they are, with their metadata)")
@@ -78,6 +79,19 @@ def add_parsers(sub, common) -> None:
     x.add_argument("--complete", action="store_true", help="a mail item holds the whole mail already")
     x.add_argument("--delete", action="store_true", help="then move the items to the bin here")
     x.add_argument("--dry-run", action="store_true", help="show what would leave; send nothing")
+    x = s.add_parser("space", parents=[common], help="give items to a space (a person only)")
+    x.add_argument("items", nargs="+", help="item ids (m_...) or group ids (b_...), then the space last")
+    x.add_argument("--always", action="store_true", help="always for this sender, from now on")
+    x.add_argument("--out", action="store_true", help="take the items out of their space (no space named)")
+    x = s.add_parser("through", parents=[common], help="let blocked items through (a person only)")
+    x.add_argument("items", nargs="+", help="item ids (m_...) or group ids (b_...)")
+    x = s.add_parser("gatekeeper", parents=[common], help="turn the Gatekeeper on or off (a person only)")
+    x.add_argument("state", choices=["on", "off"])
+    x = s.add_parser("level", parents=[common], help="what a space may do by itself (a person only)")
+    x.add_argument("space", help="a space's name or id")
+    x.add_argument("value", choices=["sort", "suggest"])
+    x = s.add_parser("rules", parents=[common], help="the senders that always go to a space")
+    x.add_argument("--forget", nargs=2, metavar=("SOURCE", "SENDER"), help="drop one rule (a person only)")
     x = s.add_parser("delete", parents=[common], help="move items to the bin (gone after 7 days)")
     x.add_argument("items", nargs="+", help="item ids (m_...) or group ids (b_...)")
     x = s.add_parser("restore", parents=[common], help="take items out of the bin again (Undo of delete)")
@@ -123,6 +137,7 @@ def dispatch(args, root: Path) -> bool:
     who = tickets.acting_by(args)
     if args.sub == "list":
         view = "put" if args.put else "bin" if args.bin else "all" if args.all else "waiting"
+        view = "came" if args.came else view
         d = inbox_drop.listing(root, view)
         _out(args, d, inbox_drop.text_list(d))
     elif args.sub == "drop":
@@ -198,6 +213,8 @@ def dispatch(args, root: Path) -> bool:
         _out(args, r, inbox_forward.text(r))
         if any(t["state"] == "failed" for t in r["targets"]):
             raise Refused("Not every workspace got it. Run the same command again for the rest.")
+    elif args.sub in ("space", "through", "gatekeeper", "level", "rules"):
+        _spaces(args, root, who)
     elif args.sub == "delete":
         r = inbox_drop.delete(root, args.items, by=who)
         n = len(r["deleted"])
@@ -232,3 +249,41 @@ def dispatch(args, root: Path) -> bool:
             text += "\n" + inbox_drop.OUTSIDE_NOTE
         _out(args, r, text)
     return True
+
+
+def _spaces(args, root: Path, who: str) -> None:
+    """ORCH-6223: the Gatekeeper and spaces as a target."""
+    from orch import inbox_gate, inbox_space, spaces
+
+    if args.sub == "space":
+        items = list(args.items)
+        ref = None if args.out else items.pop()
+        if not items:
+            raise Refused("Name the items and then the space: orch inbox space <item> ... <space>")
+        r = inbox_space.assign(root, items, ref, by=who, always=args.always)
+        n = len(r["items"])
+        text = f"{n} item{'s' if n != 1 else ''} " + (
+            f"given to {r['name']}." if ref else "out of the space."
+        )
+        if r["rules"]:
+            text += " Always for this sender from now on."
+    elif args.sub == "through":
+        r = inbox_gate.let_through(root, args.items, by=who)
+        n = len(r["let_through"])
+        text = f"{n} item{'s' if n != 1 else ''} let through."
+    elif args.sub == "gatekeeper":
+        r = {"gatekeeper": inbox_space.set_gatekeeper(root, args.state == "on", by=who)["gatekeeper"]}
+        text = f"Gatekeeper {args.state}."
+    elif args.sub == "level":
+        r = inbox_space.set_level(root, args.space, args.value, by=who)
+        text = f"{r['name']}: {r['level']}."
+    else:
+        if args.forget:
+            inbox_space.set_rule(root, args.forget[0], args.forget[1], None, by=who)
+        names = {s["id"]: s["name"] for s in spaces.list_all(root)}
+        r = {"rules": inbox_space.settings(root)["rules"]}
+        text = (
+            "\n".join(f"{x['source']} {x['from']} -> {names.get(x['space'], x['space'])}" for x in r["rules"])
+            or "No rules yet."
+        )
+    _out(args, r, text)

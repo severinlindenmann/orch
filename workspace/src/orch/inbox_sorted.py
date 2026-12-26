@@ -41,6 +41,7 @@ REASONS = {
     # ORCH-3061: put on a ticket later (inbox_place): guessed from the content, or put there by a person
     "guess": "guessed from the content",
     "put": "put here by hand",
+    "space": "sorted by its space",  # ORCH-6223: inbox_space
     # ORCH-3062: one point of a call transcript (inbox_points), not on a ticket yet: it stays with the call
     "point": "a point from a call",
     # ORCH-4001: the Inbox. A drop waits there (no ticket, no helper); Delete moves it to the bin for 7 days;
@@ -55,6 +56,9 @@ DECISIONS = ("route", "place")  # how: the router on arrival, or put on a ticket
 # ORCH-3059: lines ABOUT an item that never move it: a guess where it belongs (a small model, or the program
 # when it already knows) and a person's "right" / "wrong" for that guess. items() reads them as `guess`.
 GUESS_LINES = ("suggest", "mark")
+# ORCH-6223: what the Gatekeeper (inbox_gate) found, or that a person let it through; it never moves the item
+GATE_LINES = ("gate",)
+ABOUT_LINES = GUESS_LINES + GATE_LINES
 GUESS_WHY_MAX = 120
 
 # ORCH-4001: a Delete, its Undo or the 14-day clean-up says nothing about whether a guess was right
@@ -248,12 +252,14 @@ def place(
         "secret",
         "sent_for",
         "relay_message",
+        "space",
+        "hops",
     ):
         if k in item:
             entry[k] = item[k]
     if attached:
         entry["attached"] = list(attached)
-    return _append(root, entry, ("decision", "ticket", "reason", "batch"))
+    return _append(root, entry, ("decision", "ticket", "reason", "batch", "space"))
 
 
 def add_drop(root: Path, entry: dict) -> dict | None:
@@ -282,6 +288,7 @@ def add_drop(root: Path, entry: dict) -> dict | None:
         "secret",
         "sent_for",
         "relay_message",
+        "hops",
     ):
         if k in entry:
             line[k] = entry[k]
@@ -313,12 +320,12 @@ def _append(root: Path, entry: dict, same: tuple[str, ...]) -> dict | None:
     """Add one line under the list's lock. None (nothing written) when the newest line of the same kind
     (a move, or a guess line) already says the same in `same`, or the list is busy or cannot be written."""
     path = _month_file(root, entry["at"])
-    guess_line = entry["decision"] in GUESS_LINES
+    kind = _kind(entry)
     try:
         with procs.file_lock(_dir(root) / ".lock", wait=5.0) as got:
             if not got:
                 return None  # busy for 5 s: the item is still on its ticket; the list misses this one line
-            last = _last(root, entry["id"], lambda e: (e.get("decision") in GUESS_LINES) == guess_line)
+            last = _last(root, entry["id"], lambda e: _kind(e) == kind)
             if last is not None and all(last.get(k) == entry.get(k) for k in same):
                 return None
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -333,6 +340,24 @@ def _append(root: Path, entry: dict, same: tuple[str, ...]) -> dict | None:
     except OSError:
         return None
     return entry
+
+
+def _kind(e: dict) -> str:
+    d = e.get("decision")
+    return "guess" if d in GUESS_LINES else "gate" if d in GATE_LINES else "move"
+
+
+def gate(root: Path, item: dict, verdict: str, reasons: list[str], *, by: str) -> dict | None:
+    """ORCH-6223: keep what the Gatekeeper found for one item (safe, blocked), or a person's let_through."""
+    entry = {
+        "schema": SCHEMA,
+        "id": item["id"],
+        "at": tickets.now(),
+        "decision": "gate",
+        "gate": {"verdict": verdict, "reasons": list(reasons)},
+        "by": _line(by, 80),
+    }
+    return _append(root, entry, ("decision", "gate"))
 
 
 def _last_byte(path: Path) -> bytes:
@@ -359,7 +384,7 @@ def items(root: Path) -> list[dict]:
             seen.setdefault(e["id"], []).append(e)
     out = []
     for lines in seen.values():
-        hist = [e for e in lines if e.get("decision") not in GUESS_LINES]
+        hist = [e for e in lines if e.get("decision") not in ABOUT_LINES]
         if not hist:
             continue  # a guess about an item the list does not hold (a hand edit): nothing to show
         cur = dict(hist[-1])
@@ -367,6 +392,9 @@ def items(root: Path) -> list[dict]:
         cur["earlier"] = hist[:-1]
         if g := _guess_of(lines):
             cur["guess"] = g
+        for e in lines:  # the newest wins
+            if e.get("decision") == "gate" and isinstance(e.get("gate"), dict):
+                cur["gate"] = e["gate"]
         out.append(cur)
     out.sort(key=lambda e: (e["came_at"], e["id"]), reverse=True)
     return out
@@ -388,7 +416,7 @@ def _guess_of(lines: list[dict]) -> dict | None:
     moved = [
         e
         for e in after
-        if e.get("decision") not in GUESS_LINES
+        if e.get("decision") not in ABOUT_LINES
         and history.is_person_line(e)
         and e.get("reason") not in NOT_A_VERDICT
     ]

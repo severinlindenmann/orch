@@ -67,7 +67,7 @@ LIMITS = {
 }
 SOURCE_TIMES = 3  # all senders of one source together get 3 times one sender's daily room
 INLINE = ("image/png", "image/jpeg", "image/webp", "image/gif")  # safe to show on a page (orch's own sniff)
-HOW = ("guess", "agent", "named", "person")
+HOW = ("guess", "agent", "named", "person", "space")
 WAITING, BIN = ("drop",), ("deleted", "expired")
 BY = tickets.SYSTEM
 VIA = "inbox"
@@ -249,6 +249,7 @@ def drop(
     _msg_ticket: str | None = None,
     _sent_for: str | None = None,
     _relay_message: str | None = None,
+    _hops: int = 0,
 ) -> dict:
     """Keep words and files as Inbox items (one item per file, one for the words), in one group. Returns
     {batch, items: [{id, new, name?}], put?}. `ticket`: the sender named a ticket in its own field: a
@@ -321,6 +322,8 @@ def drop(
             line["sent_for"] = _sent_for
         if _relay_message and source == "workspace":
             line["relay_message"] = _relay_message
+        if _hops:
+            line["hops"] = _hops
         if from_name:
             line["from_name"] = " ".join(clean_untrusted(from_name, 200).split())[:100]
         if data is None:
@@ -546,6 +549,8 @@ def _note(
             "Take it off before you share the ticket's files."
         )
     why = {"guess": "guessed from the content", "agent": "put here by a helper"}.get(how, "put here by hand")
+    if how == "space":
+        why = "sorted by its space"
     if how == "named":
         why = "the sender picked this ticket"
     if reason == "together":
@@ -578,13 +583,14 @@ def put(
     by: str,
     reason: str | None = None,
     to_closed: bool = False,
+    why: str = "",
 ) -> dict:
     """Put Inbox items (ids or group ids) on ticket `ref` as ONE note with all their files. Items on this
     ticket already are skipped; an item on another ticket is refused (move it with orch chat move). Returns
     {ticket, key, put: [ids], skipped: [ids], files: [names], failed: [names], started, why_not}.
     to_closed (ORCH-4281, the drop place on a ticket page): a person may add to a closed ticket too; it stays
     closed and nothing starts or wakes for it."""
-    from orch import inbox_place, inbox_suggest
+    from orch import inbox_gate, inbox_place, inbox_space, inbox_suggest
 
     if how not in HOW:
         raise ValueError(f"unknown way {how!r}")
@@ -602,6 +608,7 @@ def put(
         raise Refused(f"{key} is closed. Open it again first, or pick another ticket: orch ticket list")
     rows = _rows(root)
     items = _expand(root, refs, rows)
+    inbox_gate.refuse_blocked(items)
     todo, skipped = [], []
     for e in items:
         on = (e.get("ticket") or {}).get("id")
@@ -617,6 +624,8 @@ def put(
         if how == "guess":
             if not inbox_suggest.may_go_by_itself(root, e, tid):
                 raise Refused(f"The sender of {e['id']} may not reach {key}.")
+        if how == "space" and not inbox_space.may_put(root, e, tid):
+            raise Refused(f"{e['id']} may not go on {key} by itself: a person puts it there.")
         todo.append(e)
     have = set(((t.get("ext") or {}).get("relay") or {}).get("messages") or [])
     todo = [e for e in todo if e["id"] not in have]
@@ -664,6 +673,13 @@ def put(
     if not todo:
         raise Refused("None of the files could be saved on the ticket: " + "; ".join(res["failed"]))
     note = _note(root, todo, res["files"], res["failed"], how, reason)
+    # ORCH-6223: what came in by a space keeps it, so the space's "Came in" list shows where it went
+    todo = [
+        {**e, "space": {**e["space"], "state": "done", **({"why": why} if why else {})}}
+        if e.get("space")
+        else e
+        for e in todo
+    ]
     wrote: list[str] = []
 
     def op(tk):
@@ -680,12 +696,12 @@ def put(
 
     tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
     res["put"] = wrote
-    why = reason or inbox_place.REASON_OF[how]
+    went = reason or inbox_place.REASON_OF[how]
     for e in todo:
         if e["id"] in wrote:
             with contextlib.suppress(OSError, ValueError, Refused):
                 to = {"id": tid, "key": t.get("key")}
-                inbox_sorted.place(root, e, to, why, by=by, attached=attached.get(e["id"]))
+                inbox_sorted.place(root, e, to, went, by=by, attached=attached.get(e["id"]))
     if not wrote:
         res["why_not"] = "they were on this ticket already"
         return res
@@ -695,6 +711,9 @@ def put(
         return res
     if any(e.get("source") not in OWN for e in todo):
         res["why_not"] = "from outside: a helper starts only when you press Start"
+        return res
+    if how == "space":
+        res["why_not"] = "a space starts no helper"
         return res
     ok, why_not = inbox_place.may_start(root, first, _message(root, first["id"]), t, how, by)
     if ok:
@@ -741,6 +760,9 @@ def new(root: Path, refs: list[str], *, title: str = "", by: str) -> dict:
         raise Refused("Only a person makes a new ticket from Inbox items. Propose it on your ticket instead.")
     rows = _rows(root)
     items = _expand(root, refs, rows)
+    from orch import inbox_gate
+
+    inbox_gate.refuse_blocked(items)
     for e in items:
         if (e.get("ticket") or {}).get("id"):
             raise Refused(f"{e['id']} is on {(e.get('ticket') or {}).get('key')} already: orch chat move")
@@ -752,22 +774,43 @@ def new(root: Path, refs: list[str], *, title: str = "", by: str) -> dict:
     _refuse_unsavable(root, items)
     # the mark is in the ticket's first write: no moment where it looks like the person's own words
     ext = tickets.outside_ext() if any(not is_own(e) for e in items) else None
-    t = tickets.create(root, name, by, ext=ext)
+    in_space = {(e.get("space") or {}).get("id") for e in items}
+    space = in_space.pop() if len(in_space) == 1 else None
+    t = tickets.create(root, name, by, ext=ext, space=space)
     res = put(root, [e["id"] for e in items], t["id"], how="person", by=by, reason="new")
-    asked = [e for e in items if e["id"] in res["put"] and e.get("source") == "workspace"]
-    asked = [e for e in asked if isinstance(e.get("relay_message"), str)]
-    if asked:  # ORCH-4711: made from what another workspace sent: its result goes back there at Review
-        from orch import relay
-
-        def op(tk):
-            if len({e["from"] for e in asked}) > 1:  # what one sent is never told to another
-                tickets.add_history(tk, BY, SEVERAL, VIA)
-                return
-            r = tk.setdefault("ext", {}).setdefault("relay", {})
-            relay.add_ask(r, asked[0]["from"], asked[0]["relay_message"])
-
-        tickets.apply_op(root, t["id"], op, by=tickets.SYSTEM)
+    _ask_back(root, t["id"], [e for e in items if e["id"] in res["put"]])
     return {**res, "new": True, "title": t.get("title")}
+
+
+def _ask_back(root: Path, tid: str, items: list[dict]) -> None:
+    """ORCH-4711: made from what another workspace sent: its result goes back there at Review."""
+    asked = [e for e in items if e.get("source") == "workspace" and isinstance(e.get("relay_message"), str)]
+    if not asked:
+        return
+    from orch import relay
+
+    def op(tk):
+        if len({e["from"] for e in asked}) > 1:  # what one sent is never told to another
+            tickets.add_history(tk, BY, SEVERAL, VIA)
+            return
+        r = tk.setdefault("ext", {}).setdefault("relay", {})
+        relay.add_ask(r, asked[0]["from"], asked[0]["relay_message"])
+        if hops := max(int(e.get("hops") or 0) for e in asked):
+            r["hops"] = hops
+
+    tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
+
+
+def new_for_space(root: Path, items: list[dict], space: str, title: str) -> dict:
+    """ORCH-6223: a space makes one new ticket in Backlog for a group it was given. It is marked as from
+    outside whatever the source, so nothing starts it by itself; its items go on it with `put`."""
+    _refuse_unsavable(root, items)
+    name = " ".join(clean_untrusted(title, 400).split())[:120] or "From the Inbox"
+    ext = tickets.outside_ext()
+    ext["relay"]["inbox_batch"] = str(items[0].get("batch") or items[0]["id"])  # a retry finds this ticket
+    t = tickets.create(root, name, BY, ext=ext, space=space)
+    _ask_back(root, t["id"], items)
+    return t
 
 
 # ------------------------------------------------------------------ delete, restore, clean-up
@@ -839,6 +882,8 @@ def back_to_inbox(root: Path, refs: list[str], *, by: str) -> dict:
     for e in items:
         tid = e["ticket"]["id"]
         was_guess = e.get("reason") == "guess"
+        if e.get("space"):  # ORCH-6223: undone: it waits for a person, never sorted or ruled again
+            e = {**e, "space": {**e["space"], "state": "undone"}}
         if inbox_sorted.place(root, e, None, "drop", by=by):
             back.append(e["id"])
             by_ticket.setdefault(tid, []).append(e)
@@ -946,7 +991,8 @@ def _touched(e: dict) -> bool:
 
 def leaves_at(e: dict) -> str | None:
     """When an outside item nobody touched leaves the Inbox (None: it stays until a person acts)."""
-    if e.get("source") in OWN or e.get("reason") not in WAITING or _touched(e):
+    # ORCH-6223: what a space has waits for a person (nothing gets lost)
+    if e.get("source") in OWN or e.get("reason") not in WAITING or _touched(e) or e.get("space"):
         return None
     came = _at(e.get("came_at"))
     return _iso(came + timedelta(days=OUTSIDE_DAYS)) if came else None
@@ -1020,6 +1066,13 @@ def _view_item(root: Path, e: dict, now: datetime, sent: dict) -> dict:
     }
     if e.get("secret"):
         out["secret"] = True
+    from orch import inbox_gate
+
+    if g := e.get("gate"):  # ORCH-6223: blocked, with the reason in plain words
+        out["gate"] = {
+            "verdict": g.get("verdict"),
+            "words": inbox_gate.words(g.get("reasons") or []) if g.get("verdict") == "blocked" else "",
+        }
     if to := sent.get(e["id"]):
         out["forwarded"] = to  # ORCH-6211: the workspaces it was forwarded to
     if not e.get("files"):
@@ -1039,8 +1092,8 @@ def listing(root: Path, view: str = "waiting", *, clean: bool = True) -> dict:
     """The Inbox grouped by drop: view waiting (default), put (put on a ticket in the last PUT_KEEP_DAYS
     days, newest first), bin, or all.
     Returns {view, groups: [{batch, source, from, from_name, came_at, items: [...]}], counts}."""
-    if view not in ("waiting", "put", "bin", "all"):
-        raise Refused("Choose waiting, put, bin or all.")
+    if view not in ("waiting", "put", "bin", "all", "came"):
+        raise Refused("Choose waiting, put, came, bin or all.")
     if clean:
         with contextlib.suppress(OSError, ValueError, Refused):
             tidy(root)
@@ -1066,6 +1119,8 @@ def listing(root: Path, view: str = "waiting", *, clean: bool = True) -> dict:
             "put": on and (_at(e.get("at")) or now) >= put_since,
             "bin": in_bin,
             "all": e.get("reason") in WAITING or on or in_bin,
+            # ORCH-6223: what came into a space: what arrived, where it went and why
+            "came": bool(e.get("space")) and (_at(e.get("came_at")) or now) >= now - timedelta(days=30),
         }[view]
         if want:
             keep.append(e)
@@ -1091,10 +1146,25 @@ def listing(root: Path, view: str = "waiting", *, clean: bool = True) -> dict:
     out = sorted(groups.values(), key=lambda g: g["came_at"], reverse=True)
     for g in out:
         g["items"].sort(key=lambda x: (x["came_at"], x["id"]))
-    from orch import config
+    from orch import config, inbox_space, spaces
 
     sure = config.sort_sure_all(root)
+    cfg = inbox_space.settings(root)
+    open_spaces = spaces.list_all(root, include_finished=False)
+    names = {s["id"]: s["name"] for s in spaces.list_all(root)} if keep else {}
+    for g in out:
+        for it in g["items"]:
+            row = next(e for e in keep if e["id"] == it["id"])
+            if sp := row.get("space"):
+                it["space"] = {**sp, "name": names.get(sp["id"], sp["id"])}
+            elif row.get("reason") in WAITING and open_spaces and (fit := inbox_space.proposed(root, row)):
+                it["space_proposed"] = fit
     return {
+        "gatekeeper": cfg["gatekeeper"],
+        "spaces": [
+            {"id": s["id"], "name": s["name"], "level": inbox_space.level(root, s["id"], cfg)}
+            for s in open_spaces
+        ],
         "view": view,
         "forward_to": inbox_forward.offered(root),
         "groups": out,
@@ -1141,6 +1211,7 @@ def text_list(d: dict) -> str:
     head = {
         "waiting": f"{c['waiting']} waiting in the Inbox",
         "put": "Put on tickets",
+        "came": "Came in",
         "bin": f"{c['bin']} in the bin (gone after {BIN_DAYS} days)",
         "all": "The whole Inbox",
     }[d["view"]]
@@ -1152,8 +1223,13 @@ def text_list(d: dict) -> str:
         lines.append(f"{g['came_at'][:16].replace('T', ' ')}  {g['source']}  {who}  [{g['batch']}]")
         for it in g["items"]:
             ln = f"  {it['id']}  {it['summary']}"
+            if (gate := it.get("gate")) and gate["verdict"] == "blocked":
+                # its words stay off this list: a helper reads it, and they may be aimed at one
+                ln = f"  {it['id']}  Blocked by Gatekeeper: {gate['words']}"
             if it.get("secret"):
                 ln += "  (a secret is hidden)"
+            if sp := it.get("space"):
+                ln += f"\n      {sp['name']}: {sp['state']}" + (f" ({sp['why']})" if sp.get("why") else "")
             if to := it.get("forwarded"):
                 sent = [t["name"] for t in to if t["state"] == "sent"]
                 other = [f"{t['name']} ({t['state']})" for t in to if t["state"] != "sent"]

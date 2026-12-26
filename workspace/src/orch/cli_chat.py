@@ -238,8 +238,13 @@ def dispatch(args, root: Path) -> bool:
     elif args.sub == "sort":
         if args.max < 1:
             raise Refused("--max is a count: 1 or more.")
+        from orch import inbox_space
+
+        # ORCH-6223: first the Gatekeeper and the spaces, so the guess below leaves their items alone
+        spaced = inbox_space.run(root, args.max)
         r = inbox_suggest.run(root, args.max)
-        _out(args, r, inbox_suggest.text(r))
+        said = [x for x in (inbox_space.text(spaced), inbox_suggest.text(r)) if x]
+        _out(args, {**r, "spaces": spaced}, "\n".join(said))
     elif args.sub == "guess":
         who = tickets.acting_by(args)
         if not who.startswith("human:"):  # the count tells the owner whether guessing is safe: theirs alone
