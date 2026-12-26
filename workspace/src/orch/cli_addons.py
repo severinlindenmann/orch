@@ -40,6 +40,12 @@ def add_parsers(sub, common) -> None:
     x.add_argument("--purge", action="store_true", help="also delete its data folder and settings")
     x = a.add_parser("uninstall", parents=[common], help="uninstall an add-on")
     x.add_argument("name")
+    x = a.add_parser(
+        "dismiss",
+        parents=[common],
+        help="put away the Home row about an add-on that is part of another one now",
+    )
+    x.add_argument("name")
     x = a.add_parser("list", parents=[common], help="the add-ons and whether each is on here")
     x.add_argument("--catalog", action="store_true", help=argparse.SUPPRESS)  # installation choices
     x = a.add_parser("outdated", parents=[common], help="add-ons from a link that have a newer version")
@@ -239,6 +245,12 @@ def dispatch(args, root: Path) -> bool:
     if args.cmd != "addon":
         return False
     sub = getattr(args, "sub", None)
+    if sub == "dismiss":
+        from orch import addonmoved
+
+        done = addonmoved.dismiss(root, args.name)
+        _out(args, done, "Put away. You can turn it on later in Settings, Add-ons.")
+        return True
     if sub == "list":
         rows = addons.listing(root, catalog=args.catalog)
         have = [r for r in rows if r["installed"]]

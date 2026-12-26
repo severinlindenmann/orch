@@ -2329,6 +2329,36 @@ def _setting_rules(root) -> list[dict]:
         return []
 
 
+_DETAIL_FRESH = (
+    300.0  # seconds the size of the kept details is not measured again (it walks the whole record)
+)
+_detail_mb: dict[str, tuple[float, int | None]] = {}
+
+
+def _recorded(root) -> dict | None:
+    """This workspace > What helpers did (ORCH-4795): how long and how much is kept, what is shared, and why sharing
+    cannot be turned on here. None when the core cannot say."""
+    try:
+        from orch import config, record
+
+        key, now = str(root), time.monotonic()
+        at, size = _detail_mb.get(key, (float("-inf"), None))
+        if now - at > _DETAIL_FRESH:
+            got = record.record_sizes(root)
+            size = -(-got.value["detail"] // (1024 * 1024)) if got.status == "ok" else None
+            _detail_mb[key] = (now, size)
+        return {
+            "keep_days": config.record_keep_days(root),
+            "max_mb": config.record_max_mb(root),
+            "share_counts": config.insights_share_counts(root),
+            "share_names": config.insights_share_names(root),
+            "share_blocked": config.share_counts_blocked(root),
+            "detail_mb": size,
+        }
+    except Exception:  # noqa: BLE001  never let the record break the Settings page
+        return None
+
+
 def _ask_when(root) -> dict | None:
     """When helpers ask you (ORCH-4150): the list helpers read before they ask, and whether it is the workspace's
     own. None with an older core."""
@@ -2549,6 +2579,7 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
         "copies_max": copies_max(root),
         "live_max": live_max(root),  # Settings > Limits > Never more than: None = no limit (the default)
         "setting_rules": _setting_rules(root),  # ORCH-4150: who may change each setting, and its value
+        "recorded": _recorded(root),  # ORCH-4795: What helpers did
         "ask_when": _ask_when(root),  # ORCH-4150: When helpers ask you
         "merge_queue": _has_merge_queue(
             root

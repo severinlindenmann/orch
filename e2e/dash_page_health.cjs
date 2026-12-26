@@ -213,7 +213,7 @@ test('page health: every main page at 1280, 1920 and 390 px', {timeout: 420_000}
   delete state._note; delete state.chat_activity; delete state.act_answer;
   state.addons.push({name: 'lessons', dashboard: {label: 'Lessons', icon: 'book', order: 50, title: 'Lessons', subtitle: 'What your helpers learned.'}});
   // the crowded case of report r-1117-1256-ws-2: every add-on in the menu, the build badge, an uncovered Done-when part
-  for (const [name, icon] of [['contacts', 'phone'], ['factory', 'pen'], ['focus', 'target'], ['insights', 'chart'], ['sync', 'cloud'], ['publish', 'link']])
+  for (const [name, icon] of [['contacts', 'phone'], ['factory', 'pen'], ['focus', 'target'], ['usage', 'chart'], ['sync', 'cloud'], ['publish', 'link']])
     state.addons.push({name, dashboard: name === 'contacts' ? {label: 'Relay', icon, panel: 'phone'} : {label: name[0].toUpperCase() + name.slice(1), icon}});
   // a live page (Pulse is there with it), a Space, and one task so a Board card shows its count
   state.addons.push({name: 'terminals', dashboard: {label: 'Live', icon: 'terminal'}, page: {live_session: true}});

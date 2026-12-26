@@ -34,7 +34,7 @@
  "workspace-addons/fleet/src/orch_fleet/pinned.py": {
   "Agent": 1
  },
- "workspace-addons/insights/src/orch_insights/collector.py": {
+ "workspace/src/orch/collect_streamjson.py": {
   "Agent": 1
  },
  "workspace-addons/lessons/src/orch_lessons/store.py": {

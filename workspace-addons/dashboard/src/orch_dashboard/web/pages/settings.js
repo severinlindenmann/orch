@@ -1362,7 +1362,8 @@ function settingsPage() {
       // Folder: its name plainly and Copy path; the full path only on hover (ORCH-1693: no raw path at first level).
       h('div', {className:'card-row name-row folder-row'}, h('span', {className:'set-label'}, 'Folder'), h('div', {className:'grow set-ctl'},
         settingsText('strong', {title:String(settings.folder || ''), 'data-key':'settings-folder-name'}, folderName(settings.folder) || state.workspace)),
-        snapshot || !settings.folder ? null : settingsText('button', {type:'button', className:'btn outline sm', 'data-copy-text':String(settings.folder), 'data-key':'settings-copy-path'}, 'Copy path'))))]),
+        snapshot || !settings.folder ? null : settingsText('button', {type:'button', className:'btn outline sm', 'data-copy-text':String(settings.folder), 'data-key':'settings-copy-path'}, 'Copy path')))),
+      settingsTab === 'general' && typeof recordedSection === 'function' ? recordedSection(settings) : null]),
     panel('rules', settingsTab === 'rules' && typeof settingsRulesPage === 'function' ? settingsRulesPage(settings) : []),
     // ORCH-4150: Limits (pages/settings-limits.js); ORCH-5017: every cap sits on Limits
     panel('limits', settingsTab === 'limits' && typeof settingsLimitsPage === 'function' ? settingsLimitsPage(settings) : []),
@@ -1712,10 +1713,10 @@ function openAgentForm(control) {
   nameIn.focus();
 }
 // The catalogue ("Add add-ons": pick several, one run) is pages/addon-add.js (ORCH-1739).
-function settingsConfirm(title, text, cls, label, send) {
+function settingsConfirm(title, text, cls, label, send, tone = 'primary') {
   const {d, actions} = dialog(title, 'dialog', 'settings-other');
   d.querySelector('h2').textContent = title;
-  const confirm = h('button', {type:'button', className:'btn primary'}, label);
+  const confirm = h('button', {type:'button', className:'btn ' + tone}, label);
   let pending = false;
   d.addEventListener('cancel', event => { if (pending) event.preventDefault(); });
   confirm.addEventListener('click', async () => {

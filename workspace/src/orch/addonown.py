@@ -38,6 +38,7 @@ NOT_LIGHT = {
     "page": "its own page server",
     "setup": "a setup command",
     "api-credits": "API credits",
+    "replaces": "the place of an add-on that left orch",
 }
 NOT_LIGHT_TRUE = {
     "background": "a background process",

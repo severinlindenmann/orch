@@ -107,9 +107,9 @@ if out="$(orch addon uninstall "$ADDON" 2>&1)"; then echo "$out"; echo "$ADDON w
 echo "$out"
 case "$out" in *"not remove it"*) ;; *) exit 1 ;; esac
 step "an add-on from orch: add, remove, uninstall"
-run_wait orch addon add insights --yes
-run_wait orch addon remove insights
-run_wait orch addon uninstall insights
+run_wait orch addon add context --yes
+run_wait orch addon remove context
+run_wait orch addon uninstall context
 step "uninstall orch"
 uv tool uninstall orch-workspace
 hash -r
