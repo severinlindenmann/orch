@@ -149,6 +149,9 @@ allows each session on the Mac's card; at most 15 minutes, a sign on the Mac all
     orch personal mac session end                     # always, when you are done
 
 Apps are named by bundle id (a browser needs `--site helvetia.ch`).
+After a right-click or while a menu is open no key is sent (`menu_open`): press escape or click elsewhere first. In an
+Open or Save window only escape is sent (`file_window`): ask the person to save or pick the file, ⌘S on a file that
+already has a name works.
 Browser reads require focus inside the active page. They omit browser controls, other tabs and embedded pages;
 if the active page cannot be identified or changes during the read, no text is returned.
 Read the screen before each click and add `--read` to a step to get the screen back. The session stops at once when the person moves the mouse, clicks or
