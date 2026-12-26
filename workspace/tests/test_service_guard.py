@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from orch import addons, cli, home, pagelaunch, procs, runs, service_guard, services, worktrees
+from orch import addons, cli, home, inbox_forward, pagelaunch, procs, runs, service_guard, services, worktrees
 
 COMMANDS = [
     ["start", "--no-open"],
@@ -320,6 +320,9 @@ OTHER = [
     lambda w: ["publish", "app", "folder"],
     lambda w: ["publish", "delete", "f_abc"],
     lambda w: ["publish", "stop", "demo"],
+    # ORCH-6211: forward sends items and files with that workspace's own keys too
+    lambda w: ["inbox", "forward", "m_abc", "--to", "Demo"],
+    lambda w: ["inbox", "forward", "m_abc", "--to", "Demo", "--dry-run"],  # shows what the items hold
 ]
 
 
@@ -467,6 +470,12 @@ def test_no_claim_and_no_start_reaches_another_workspace_below_the_commands(two,
     ):
         with pytest.raises(Refused, match="belongs to another workspace"):
             act()
+    # and neither does a forward of the other workspace's Inbox: refused before an item is looked up
+    read = []
+    monkeypatch.setattr(inbox_forward, "_items", lambda *a: read.append(a))
+    with pytest.raises(Refused, match="belongs to another workspace"):
+        inbox_forward.forward(two.b, ["m_abc"], ["Demo"], by="agent:claude")
+    assert read == []
     assert not list(runs.run_dir(two.b).glob("tickets/*.json"))
 
 
