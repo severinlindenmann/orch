@@ -380,9 +380,84 @@ class UpdateTest(unittest.TestCase):
                 made = subprocess.run(['sh', str(ROOT / 'relay/deploy/versions-file.sh'), service, '0.2.0', '22222222',
                                        str(sums)], text=True, capture_output=True, check=True).stdout
                 (server.root / f'github/{service}-latest/{service}-latest.json').write_text(made)
+                deploy = ROOT / service / 'deploy'
+                for name, file in (('service_file', f'orch-{service}.service'), ('update_command', 'orch-server-update')):
+                    digest = hashlib.sha256((deploy / file).read_bytes()).hexdigest()
+                    self.assertIn(f'"sha256_{name}": "{digest}"', made)
                 result = server.run()
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(server.bin.read_text(), new)
+
+    def with_deploy_files(self, server, unit='[Service]\nnew=1\n', command='#!/bin/sh\n# new\n'):
+        """The release names the checksums of its service file and update command (versions-file.sh, ORCH-5187)."""
+        latest = server.root / 'github' / f'{server.service}-latest' / f'{server.service}-latest.json'
+        text = latest.read_text().rstrip().removesuffix('}').rstrip()
+        text += f',\n  "sha256_service_file": "{hashlib.sha256(unit.encode()).hexdigest()}"'
+        text += f',\n  "sha256_update_command": "{hashlib.sha256(command.encode()).hexdigest()}"\n}}\n'
+        latest.write_text(text)
+        installed = server.root / 'etc/systemd/system' / f'{server.name}.service'
+        installed.parent.mkdir(parents=True, exist_ok=True)
+        installed.write_text(unit)
+        own = server.root / 'opt/orch/bin/orch-server-update'
+        own.write_text(command)
+        return installed, own
+
+    def test_says_when_the_service_file_or_the_update_command_is_not_the_releases(self):
+        """ORCH-5187 (B3): an update replaces the program only, and nothing said that the rest stayed old."""
+        for service in ('relay', 'publish'):
+            for stale in ('unit', 'command', 'both'):
+                with self.subTest(service=service, stale=stale):
+                    server = Server(self, service)
+                    server.release()
+                    unit, command = self.with_deploy_files(server)
+                    if stale != 'command':
+                        unit.write_text('[Service]\nold=1\n')
+                    if stale != 'unit':
+                        command.write_text('#!/bin/sh\n# old\n')
+                    before = unit.read_text(), command.read_text()
+                    updated = server.run()  # right after an update, and at every later look
+                    looked = server.run('--check', FAKE_UID='1000')
+                    for result in (updated, looked):
+                        self.assertEqual((result.returncode, result.stderr), (0, ''))
+                        line = [x for x in result.stdout.splitlines() if 'sha256sum --check' in x]
+                        self.assertEqual(len(line), 1, result.stdout)
+                        tar = f'{service}-deploy-{service}-v0.2.0.tar.gz'
+                        self.assertIn(f'{SOURCE}{service}-v0.2.0/{tar}', line[0])
+                        self.assertEqual(str(unit) in result.stdout, stale != 'command')
+                        self.assertEqual(f'restart {server.name}' in line[0], stale != 'command')
+                        self.assertEqual(f'install -m 0755 deploy/orch-server-update {command}' in line[0], stale != 'unit')
+                        self.assertEqual(subprocess.run(['sh', '-n', '-c', line[0]]).returncode, 0)
+                    self.assertEqual((unit.read_text(), command.read_text()), before)  # it only says so
+
+    def test_says_nothing_about_the_deploy_files_when_there_is_nothing_to_do(self):
+        def quiet(server, *args):
+            result = server.run(*args)
+            self.assertEqual((result.returncode, result.stderr), (0, ''))
+            self.assertNotIn('sha256sum --check', result.stdout)
+
+        server = Server(self)
+        server.release()
+        unit, _ = self.with_deploy_files(server)
+        quiet(server)  # both are the release's
+        unit.unlink()  # a service file kept somewhere else is the admin's own
+        quiet(server, '--check')
+        old = Server(self)
+        old.release()
+        unit, _ = self.with_deploy_files(old)
+        unit.write_text('old')
+        quiet(old, '--check')  # a newer program waits: first the update, then its files
+        before = Server(self)
+        before.release()  # a release made before the versions file named the two
+        quiet(before)
+
+    def test_a_shared_update_command_is_taken_from_the_newer_release(self):
+        server = Server(self)
+        server.release()
+        _, command = self.with_deploy_files(server)
+        command.write_text('old')
+        self.assertNotIn('orch-publish', server.run().stdout)
+        shutil.copy(server.bin, server.bin.with_name('orch-publish'))
+        self.assertIn('orch-publish on this server uses the same update command', server.run().stdout)
 
     def test_versions_file_refuses_bad_input(self):
         with tempfile.TemporaryDirectory() as directory:
