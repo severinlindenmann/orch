@@ -28,6 +28,7 @@ from orch import (
     diag,
     history,
     net,
+    ownerpick,  # noqa: F401  (tickets.ownerpick stays, as before the move)
     people,
     personid,
     procs,
@@ -36,6 +37,7 @@ from orch import (
 )
 from orch.errors import LockBusy, Refused
 from orch.session_ids import SESSION_ID_RE as SESSION_ID_RE
+from orch.session_ids import valid_session_id as valid_session_id
 from orch.text import clean_untrusted
 
 STATUSES = ("open", "active", "waiting", "ready", "review", "done", "dropped")

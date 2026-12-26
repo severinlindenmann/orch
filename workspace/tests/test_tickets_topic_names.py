@@ -65,3 +65,24 @@ def test_a_name_replaced_on_tickets_reaches_the_moved_code():
             if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in mine:
                 bad.append(f"{topic}.py:{n.lineno}: {n.func.id}")
     assert not bad, "write tickets.<name> there:\n" + "\n".join(bad)
+
+
+def test_every_name_other_code_reads_from_tickets_is_there():
+    """An import tickets.py itself no longer needs may still be read as tickets.<name> (valid_session_id)."""
+    repo = CORE.parents[2]
+    # a list, dict, folder or count called tickets, and test_mcpwaits' own look for a name that may be missing
+    plain = {*dir([]), *dir({}), "mkdir", "most_common", "path_of"}
+    roots = [repo / "workspace" / "src", repo / "workspace" / "tests"]
+    roots += [d for a in ("src", "tests") for d in (repo / "workspace-addons").glob(f"*/{a}")]
+    bad, seen = [], 0
+    for p in (p for r in roots for p in r.rglob("*.py")):
+        text = p.read_text(encoding="utf-8")
+        if not re.search(r"^\s*(from orch import .*|    )\btickets\b", text, re.M):
+            continue
+        for n in ast.walk(ast.parse(text)):
+            if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "tickets":
+                seen += 1
+                if n.attr not in plain and not hasattr(tickets, n.attr):
+                    bad.append(f"{p.relative_to(repo).as_posix()}:{n.lineno}: tickets.{n.attr}")
+    assert seen > 1000
+    assert not bad, "tickets.py has no such name:\n" + "\n".join(bad)
