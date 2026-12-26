@@ -48,12 +48,13 @@ def test_a_move_back_after_a_wrong_move_gives_the_message_to_that_ticket(proj, r
 
 
 def test_a_move_back_tells_a_helper_that_had_read_it(proj, run, rel, new_ticket):
-    """Read on the right ticket before the slip (the same input id is queued once): a short line says it is
-    back, so the helper that was told to leave it knows."""
+    """Read on the right ticket before the slip (the same input id is queued once): the whole message comes
+    again as a new input (ORCH-5541), so the helper that was told to leave it knows it is its own again."""
     mid = "m_moveback0000002a"
     right, wrong, _ = _three_moves(proj, run, rel, new_ticket, mid, read_on_right=True)
     told = runs.undelivered(proj, right)[-1]  # after the line that told it to leave the message
-    assert mid in told["text"] and "moved back to this ticket" in told["text"]
+    assert mid in told["text"] and "Here: Mo 8h" in told["text"]
+    assert told["id"] != "p_" + mid[2:]  # a new input: the first one was read already
     assert runs.undelivered(proj, wrong) == []
 
 

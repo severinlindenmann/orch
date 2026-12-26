@@ -420,6 +420,8 @@ pub fn sync(c: &Connection, key: &crate::crypto::Key) -> rusqlite::Result<()> {
 
 // ---------- the switch and the veto ----------
 
+/// `on` is the admin's switch; the workspace's own off is `off_here` (relay-api.md). `workspace_off` is its older
+/// name, which the admin page reads. The routes add the `url` (`admin::web_app_url`).
 pub fn switch_json(c: &Connection, ws: &str) -> Value {
     c.query_row(
         "SELECT web_app, web_app_by, web_app_at, web_app_veto, web_app_veto_at FROM workspaces WHERE id=?1",
@@ -430,10 +432,10 @@ pub fn switch_json(c: &Connection, ws: &str) -> Value {
             let veto: bool = r.get::<_, i64>(3)? == 1;
             let vat: Option<i64> = r.get(4)?;
             Ok(json!({"on": on, "by": r.get::<_, Option<String>>(1)?, "at": at.map(fmt_time),
-                "workspace_off": veto, "workspace_off_at": vat.map(fmt_time)}))
+                "off_here": veto, "workspace_off": veto, "workspace_off_at": vat.map(fmt_time)}))
         },
     )
-    .unwrap_or(json!({"on": false, "workspace_off": false}))
+    .unwrap_or(json!({"on": false, "off_here": false, "workspace_off": false}))
 }
 
 /// The admin turns the Web app on or off for a workspace.

@@ -138,7 +138,7 @@ pub fn parse_body(b: &Bytes) -> Res<Value> {
     serde_json::from_slice(b).map_err(|e| invalid(format!("Body is not valid JSON: {e}")))
 }
 
-fn whoami_body(c: &rusqlite::Connection, id: &str) -> Res<Value> {
+fn whoami_body(app: &AppState, c: &rusqlite::Connection, id: &str) -> Res<Value> {
     let mut card = c.query_row(
         &format!("SELECT {} FROM workspaces WHERE id=?1", store::WS_CARD_COLS),
         [id],
@@ -163,7 +163,9 @@ fn whoami_body(c: &rusqlite::Connection, id: &str) -> Res<Value> {
     o.insert("serves".into(), crate::feed::serves(c)?);
     o.insert("signing_key".into(), crate::signkeys::info(c, id));
     // ORCH-4140: whether the relay admin turned the web app on for it, and its own veto
-    o.insert("web_app".into(), crate::webapp::switch_json(c, id));
+    let mut web_app = crate::webapp::switch_json(c, id);
+    web_app["url"] = crate::admin::web_app_url(app).into();
+    o.insert("web_app".into(), web_app);
     o.insert(
         "signing_key_state".into(),
         crate::signgate::state_info(c, id),
@@ -175,7 +177,7 @@ fn whoami_body(c: &rusqlite::Connection, id: &str) -> Res<Value> {
 async fn whoami(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
     let c = app.db.lock().unwrap();
     let id = auth::workspace(&c, &h)?;
-    Ok(Json(whoami_body(&c, &id)?))
+    Ok(Json(whoami_body(&app, &c, &id)?))
 }
 
 /// `PATCH /v1/me`: a workspace proposes a new description and/or tags. Nothing changes until the owner approves
@@ -191,11 +193,12 @@ async fn put_web_app_veto(
     let Some(off) = v["off"].as_bool() else {
         return Err(invalid("`off` is true or false."));
     };
-    let r = {
+    let mut r = {
         let c = app.db.lock().unwrap();
         let ws = auth::workspace(&c, &h)?;
         crate::webapp::set_veto(&c, &app.key, &ws, off)?
     };
+    r["url"] = crate::admin::web_app_url(&app).into();
     app.notify.notify_waiters();
     Ok(Json(r))
 }
@@ -215,7 +218,7 @@ async fn patch_me(
         }
         let caps = crate::msgv2::parse_caps(caps)?;
         crate::msgv2::set_caps(&c, &me, &caps)?;
-        let mut out = whoami_body(&c, &me)?;
+        let mut out = whoami_body(&app, &c, &me)?;
         out["msg"] = caps;
         return Ok((StatusCode::OK, Json(out)));
     }
@@ -244,7 +247,7 @@ async fn patch_me(
         if !peers.is_empty() {
             app.notify.notify_waiters();
         }
-        return Ok((StatusCode::OK, Json(whoami_body(&c, &me)?)));
+        return Ok((StatusCode::OK, Json(whoami_body(&app, &c, &me)?)));
     }
     let desc = match v.get("description") {
         None => None,
@@ -276,7 +279,7 @@ async fn patch_me(
         .as_ref()
         .is_none_or(|t| *t == store::parse_list(&cur_tags));
     if same_desc && same_tags {
-        let mut out = whoami_body(&c, &me)?;
+        let mut out = whoami_body(&app, &c, &me)?;
         out["status"] = "unchanged".into();
         return Ok((StatusCode::OK, Json(out)));
     }
@@ -296,7 +299,7 @@ async fn patch_me(
     if n == 0 {
         return Err(unauthorized());
     }
-    let mut out = whoami_body(&c, &me)?;
+    let mut out = whoami_body(&app, &c, &me)?;
     out["status"] = "pending".into();
     Ok((StatusCode::ACCEPTED, Json(out)))
 }
