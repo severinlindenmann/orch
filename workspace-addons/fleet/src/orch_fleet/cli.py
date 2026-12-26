@@ -1,0 +1,71 @@
+"""orch fleet apply <fleet.yaml> --plan (contract: contracts/addons/fleet/README.md).
+
+This version shows the plan: what a run would add, change or keep, from the saved state. Applying it on a server
+comes with the next parts of the fleet add-on; until then a run without --plan is refused and changes nothing.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from . import plan as planmod
+from . import runstate, store
+from .fleetfile import Refused, load
+
+
+def _secret_check(text: str) -> None:
+    try:
+        from orch import secretscan
+    except ImportError:  # the core is always there when orch runs the add-on; never a silent pass
+        raise Refused("Could not check the fleet file for secrets. Update orch and try again.") from None
+    found = secretscan.find(text)
+    if found:
+        raise Refused("The fleet file holds what looks like a secret value: "
+                      + secretscan.refusal(found, None, text)
+                      + " Put the value in the store and write only the item name in the file.")  # fmt: skip
+
+
+def _parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="orch fleet", description="Set up a whole orch installation from one file."
+    )
+    sub = p.add_subparsers(dest="cmd", required=True)
+    a = sub.add_parser("apply", help="show (--plan) what the fleet file would change on this server")
+    a.add_argument("file", help="the fleet file (fleet.yaml)")
+    a.add_argument("--plan", action="store_true", help="only show what would change; change nothing")
+    a.add_argument("--json", action="store_true", help="machine-readable output")
+    return p
+
+
+def _apply(args) -> int:
+    if not args.plan:  # before anything is read: this version changes nothing on a server
+        raise Refused("This version of the fleet add-on shows the plan only. Run it again with --plan.")
+    ff = load(Path(args.file), _secret_check)
+    changes = planmod.plan(ff, runstate.read_state())
+    warn = store.open_store(ff.data.get("store")).warn
+    if args.json:
+        print(json.dumps({"ok": True, "install": ff.install, "plan": [c.as_json() for c in changes],
+                          "warnings": [warn] if warn else []}, indent=1))  # fmt: skip
+    else:
+        for line in planmod.lines(ff, changes):
+            print(line)
+        if warn:
+            print(f"Note: {warn}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    try:
+        if args.cmd == "apply":
+            return _apply(args)
+    except (Refused, store.StoreError) as e:
+        if getattr(args, "json", False):
+            print(json.dumps({"ok": False, "refused": str(e)}))
+        else:
+            print(f"Refused: {e}", file=sys.stderr)
+        return 2
+    return 2

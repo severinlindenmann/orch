@@ -110,3 +110,9 @@ name = "files"
 path = "workspace-addons/files"
 tier = "orch"
 why = "Preview: not finished yet"
+
+[[addon]]
+name = "fleet"
+path = "workspace-addons/fleet"
+tier = "orch"
+why = "Preview: sets up a Linux server and its workspaces from one file; not finished yet"
