@@ -496,6 +496,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   workspaces and publish keep the check, and `orch ask` still refuses a question that asks a person for a password.
   Sync (ORCH-4774): the copy it commits and pushes shows a password from these texts as [hidden]; the text on the
   computer that wrote it stays as written, and sync does not pause for it.
+- 2026-12-22 (ORCH-4655, owner 18 Dec): **the watchdog.** `workflow.watchdog` (off by default, only a person turns it
+  on): a server or background part down twice in a row, a failure an add-on's `[[watch]]` check names or a crashed part
+  of the automation loop opens ONE ticket (high, Ready) with a helper; new failures go on it until it is done.
 - 2026-12-22 (ORCH-4904, owner pick B on q1, `security`): **orch does not ask its own repeat questions.** A security
   review with a problem makes no card: the release waits (as before) and one line under Answered names the pull request
   and the finding, with Release anyway; only a person's click on it lets the release go. A Usage rule the person said is

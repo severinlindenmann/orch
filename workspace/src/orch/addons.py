@@ -63,7 +63,7 @@ TOP_KEYS = frozenset(
     "ticket_fields acts ticket_ext_inert selfcheck setup_check checks_own_stop before_start docs "
     "before_start_required ticket_text "
     "api-credits setup run_card event_formats merge_queue chat_notes about permissions min_orch home_card "
-    "ticket_panel rule_area starts_waiting read_commands".split()
+    "ticket_panel rule_area starts_waiting read_commands watch".split()
 )
 # [permissions] (ORCH-4320): what an add-on says it uses outside its own folder, shown on the add card and
 # marked when an update adds one. Declared, not enforced: an add-on runs as the person.
@@ -1860,6 +1860,7 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
     if "min_orch" in m and not (isinstance(m["min_orch"], str) and MIN_ORCH_RE.fullmatch(m["min_orch"])):
         raise _bad('min_orch is a version such as "0.30"')
     _check_selfcheck(m)
+    _check_selfcheck(m, "watch")
     _check_setup_check(m)
     if "merge_queue" in m:
         q = m["merge_queue"]
@@ -2622,11 +2623,12 @@ def run_setup(root: Path, names) -> list[str]:
     return lines
 
 
-def _check_selfcheck(m: dict) -> None:
-    """[[selfcheck]] of a manifest: what orch runs after an update to see the add-on still works."""
-    sc = m.get("selfcheck", [])
+def _check_selfcheck(m: dict, table: str = "selfcheck") -> None:
+    """[[selfcheck]] of a manifest: what orch runs after an update to see the add-on still works. [[watch]]
+    (same fields): what the watchdog runs every few minutes to see a failure (orch.watchdog)."""
+    sc = m.get(table, [])
     if not isinstance(sc, list) or len(sc) > 3:
-        raise _bad("selfcheck has at most 3 entries")
+        raise _bad(f"{table} has at most 3 entries")
     for row in sc:
         args = row.get("args") if isinstance(row, dict) else None
         if (
@@ -2636,8 +2638,8 @@ def _check_selfcheck(m: dict) -> None:
             or not _text_ok(row.get("fails"), 80)
             or not _args_ok(args)
         ):
-            raise _bad("a [[selfcheck]] entry needs label, fails and args (the command after orch <name>)")
-    m["selfcheck"] = sc
+            raise _bad(f"a [[{table}]] entry needs label, fails and args (the command after orch <name>)")
+    m[table] = sc
 
 
 def _check_setup_check(m: dict) -> None:

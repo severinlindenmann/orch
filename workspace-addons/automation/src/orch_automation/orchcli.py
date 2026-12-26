@@ -65,12 +65,12 @@ def refusal(default: str) -> str:
     return default if not error or error.startswith("ext.") else error
 
 
-def call(root: Path, *args: str, by: bool | str = True, stdin: str | None = None):
+def call(root: Path, *args: str, by: bool | str = True, stdin: str | None = None, timeout: int = 120):
     """Run `orch <args> --json`. Returns parsed JSON, or None on failure / no JSON.
     `by`: True = the scheduler (BY), a string = that actor (a person pressing a dashboard button), False = no --by.
     `stdin`: text for orch to read (a ticket's texts with --texts-stdin, ORCH-3417), never shown as an argument."""
     try:
-        return _call(root, args, by, stdin)
+        return _call(root, args, by, stdin, timeout)
     finally:
         if tuple(args[:2]) not in _ONLY_READ:
             _changed()
@@ -81,7 +81,7 @@ def _changed() -> None:
     CHANGES += 1
 
 
-def _call(root: Path, args: tuple, by: bool | str, stdin: str | None):
+def _call(root: Path, args: tuple, by: bool | str, stdin: str | None, timeout: int):
     if by is False and "--" not in args and stdin is None:
         got = _here(root, args)
         if got is not None:
@@ -100,7 +100,7 @@ def _call(root: Path, args: tuple, by: bool | str, stdin: str | None):
         extra = {"input": stdin} if stdin is not None else {}
         # orch reads and prints UTF-8; without this Windows uses its own code page both ways (ORCH-5450)
         extra |= {"text": True, "encoding": "utf-8", "errors": "replace"}
-        p = _run(cmd, cwd=root, capture_output=True, timeout=120, **extra)
+        p = _run(cmd, cwd=root, capture_output=True, timeout=timeout, **extra)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if p.returncode != 0:

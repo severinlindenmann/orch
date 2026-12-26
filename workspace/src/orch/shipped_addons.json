@@ -172,7 +172,8 @@
     "label": "Last run"
    }
   ],
-  "version": "0.2.0"
+  "version": "0.2.0",
+  "watch": []
  },
  "browse": {
   "about": {
@@ -365,7 +366,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "context": {
   "acts": {},
@@ -468,7 +470,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "dashboard": {
   "acts": {},
@@ -573,7 +576,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.2.0"
+  "version": "0.2.0",
+  "watch": []
  },
  "factory": {
   "about": {
@@ -730,7 +734,8 @@
     "label": "Ready around"
    }
   ],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "files": {
   "about": {
@@ -852,7 +857,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "focus": {
   "about": {
@@ -969,7 +975,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "insights": {
   "about": {
@@ -1082,7 +1089,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "lessons": {
   "about": {
@@ -1219,7 +1227,8 @@
   "ticket_panel": [],
   "ticket_text": true,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "monitor": {
   "about": {
@@ -1400,7 +1409,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "personal": {
   "about": {
@@ -1553,7 +1563,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "pull-requests": {
   "about": {
@@ -1862,7 +1873,25 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.2.0"
+  "version": "0.2.0",
+  "watch": [
+   {
+    "args": [
+     "queue",
+     "check"
+    ],
+    "fails": "nothing works on the pull requests in line",
+    "label": "Merge queue"
+   },
+   {
+    "args": [
+     "queue",
+     "base-check"
+    ],
+    "fails": "the last two finished runs failed",
+    "label": "Checks after merging"
+   }
+  ]
  },
  "services": {
   "about": {
@@ -1968,7 +1997,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "skills": {
   "about": {
@@ -2200,7 +2230,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "sync": {
   "about": {
@@ -2335,7 +2366,8 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  },
  "usage": {
   "about": {
@@ -2585,6 +2617,7 @@
   "ticket_panel": [],
   "ticket_text": false,
   "ticket_view": [],
-  "version": "0.1.0"
+  "version": "0.1.0",
+  "watch": []
  }
 }
