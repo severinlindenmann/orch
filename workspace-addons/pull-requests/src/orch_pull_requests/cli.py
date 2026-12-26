@@ -322,17 +322,26 @@ def _checks_tend(root: Path) -> dict:
 
 
 def _watch_round(root: Path) -> None:
-    """One minute of the watcher: Merge when green, then (when turned on) the failed checks. A failure of one
-    part never skips the other."""
-    from . import checks
+    """One minute of the watcher: Merge when green, then (when turned on) the failed checks, then the stuck
+    waits (ORCH-6171). A failure of one part never skips another."""
+    from . import checks, stuckwake
 
     err = None
     try:
         _tend(root)
-    except Exception as e:  # noqa: BLE001 - raised again after the second part ran
+    except Exception as e:  # noqa: BLE001 - raised again after the other parts ran
         err = e
     if checks.is_on(root):
-        _checks_tend(root)
+        try:
+            _checks_tend(root)
+        except Exception as e:  # noqa: BLE001
+            err = err or e
+    try:  # last: the two above tell a helper first, and their wake counts (stuckwake.note)
+        got = stuckwake.run(root)
+        if got["woke"]:
+            print(f"Stuck pull requests: woke the helper of {', '.join(got['woke'])}.", flush=True)
+    except Exception as e:  # noqa: BLE001
+        err = err or e
     if err is not None:
         raise err
 

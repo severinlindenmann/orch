@@ -2222,8 +2222,18 @@ class Runner:
             how = self.wake(self.root, tid, text.replace(f"--ticket {e['ticket']}", f"--ticket {tid}"))
         except Exception as x:  # noqa: BLE001 - the reason goes into the history
             how = f"the helper could not be woken ({x.__class__.__name__})"
+        else:
+            _note_wake(self.root, e["url"], e.get("head"), "queue")
         with contextlib.suppress(CoreRefused, OSError, KeyError, ValueError):
             tickets.note_history(self.root, tid, BY, f"{e['url']} {what}: {how}.")
+
+
+def _note_wake(root: Path, url: str, head: str | None, by: str) -> None:
+    """A helper was told about this commit: a stuck wait on it does not wake it again (ORCH-6171)."""
+    from . import stuckwake  # stuckwake imports runner
+
+    with contextlib.suppress(Exception):  # a lost note costs one more wake, never the queue's round
+        stuckwake.note(root, url, head, by)
 
 
 def _tell_ticket(root: Path, tid: str, url: str, line: str, status: str, merged: bool) -> None:
