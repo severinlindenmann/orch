@@ -290,6 +290,11 @@ def test_an_addon_command_honours_its_own_dir(tmp_path):
     assert cli._addon_dir_root(["status", "--", "--dir", str(ws)], here) == here  # after `--` it is a value
     assert cli._addon_dir_root(["--dir", str(tmp_path), "status"], here) == here  # not a workspace
     assert cli._addon_dir_root(["status"], here) == here
+    # ORCH-5414: the short forms the add-ons' parsers take, and a folder inside the workspace: the checks
+    # read the workspace the add-on will use
+    (ws / "sub").mkdir()
+    for front in (["--di", str(ws)], [f"--di={ws}"], ["--d", str(ws)], ["--dir", str(ws / "sub")]):
+        assert cli._addon_dir_root([*front, "stop"], here) == ws.resolve(), front
 
 
 @posix

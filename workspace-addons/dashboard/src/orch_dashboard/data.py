@@ -1670,9 +1670,12 @@ def _signin_shown(root: Path, tid: str) -> bool:
 
 
 def load_session_modes(root: Path, sessions: list[dict]) -> dict | None:
-    """ORCH-818: {kind: {current, label, choices: [{mode, label, allowed}], full_warned, running, running_label}}
-    for the Manager, Empty helper and Chat helper: the Start choice's permission row and the pane header's mode
-    in words (core sessionmode.py). None when this orch has no such modes or no tool (the row is left out)."""
+    """ORCH-818: {kind: {current, label, choices: [{mode, label, allowed}], full_warned, running, running_label,
+    sessions}} for the Manager, Empty helper and Chat helper: the Start choice's permission row and the pane
+    header's mode in words (core sessionmode.py). sessions: {id: {running, running_label}} of each one that is
+    on, so every Empty helper's pane shows its own mode (ORCH-5536); running is that of the kind's first one,
+    the one a start without a session reaches. None when this orch has no such modes or no tool (the row is
+    left out)."""
     try:
         from orch import adapters, sessionmode
         from orch import runs as core_runs
@@ -1682,17 +1685,24 @@ def load_session_modes(root: Path, sessions: list[dict]) -> dict | None:
         name = adapters.chosen(root)
     except Exception:  # noqa: BLE001 - no tool here: nothing to choose
         return None
-    ids = {s["kind"]: s["id"] for s in sessions}
+    ids: dict[str, list[str]] = {}
+    for s in sorted(sessions, key=lambda s: s.get("number", 1)):
+        ids.setdefault(s["kind"], []).append(s["id"])
     out = {}
     for kind in sessionmode.KINDS:
         try:
             row = sessionmode.offer(root, kind, name)
-            run = None
-            if kind in ids and core_runs.running(root, ids[kind]):
-                v = (core_runs.read(root, ids[kind]) or {}).get("permissions")
-                run = v if v in sessionmode.RANK else None
-            row["running"] = run
-            row["running_label"] = sessionmode.label(name, run, root) if run else None
+            each = {}
+            for tid in ids.get(kind, []):
+                if not core_runs.running(root, tid):
+                    continue
+                v = (core_runs.read(root, tid) or {}).get("permissions")
+                if v in sessionmode.RANK:
+                    each[tid] = {"running": v, "running_label": sessionmode.label(name, v, root)}
+            first = each.get(ids[kind][0], {}) if kind in ids else {}
+            row["running"] = first.get("running")
+            row["running_label"] = first.get("running_label")
+            row["sessions"] = each
         except Exception:  # noqa: BLE001, S112 - one kind that cannot be read shows no row
             continue
         out[kind] = row
@@ -3267,7 +3277,7 @@ def _index_first(root: Path, orch_bin) -> None:
 
 
 def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_settings: bool) -> dict:
-    from .actions import actor_name, computer_user
+    from .actions import actor_name, computer_user, computer_user_before
 
     _index_first(root, orch_bin)
     # The independent `orch ... --json` reads run side by side; .result() in the old order raises as before.
@@ -3334,6 +3344,8 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         "workspace": root.name,
         "who": actor_name(root),
         "login": computer_user(),  # the computer's login name: old lines recorded under it are the person's own
+        # ORCH-5509: the login as the dashboard spelled it before (jürg was j_rg): those lines stay the person's own
+        **({"login_before": before} if (before := computer_user_before()) else {}),
         "now": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "me": _me(root) if with_settings else None,
         "people": people.load(root)

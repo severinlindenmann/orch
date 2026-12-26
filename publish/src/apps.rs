@@ -1904,7 +1904,7 @@ async fn handle_inner(st: State, name: String, req: Request) -> Response {
         let Some(path) = percent_decode(&rest) else {
             return text(404, "Not found.");
         };
-        return serve_static(&st, &app, &path, range_of(&req)).await;
+        return serve_static(&st, &app, &path, range_of(&req), plain_load(&req)).await;
     }
     proxy(&st, &app, &rest, &query, req, false).await
 }
@@ -2210,7 +2210,7 @@ async fn host_inner(
         let Some(path) = percent_decode(&rest) else {
             return text(404, "Not found.");
         };
-        return serve_static(st, app, &path, range_of(&req)).await;
+        return serve_static(st, app, &path, range_of(&req), plain_load(&req)).await;
     }
     proxy(st, app, &rest, &query, req, true).await
 }
@@ -2754,9 +2754,27 @@ fn range_of(req: &Request) -> Option<String> {
     crate::ranges::range_header(req.headers())
 }
 
+/// A load the browser does not check against CORS (`<img>`, `<audio>`, `<video>` without `crossorigin`): only
+/// such a load may be sent on to the store, which answers without `Access-Control-Allow-Origin`. A script's
+/// `fetch()`, a `crossorigin` picture (canvas, WebGL) or Web Audio says `Sec-Fetch-Mode: cors` (a browser too
+/// old for that header still sends `Origin`), and a redirect would end blocked in the sandboxed page (ORCH-5481).
+fn plain_load(req: &Request) -> bool {
+    match req.headers().get("sec-fetch-mode") {
+        Some(m) => m.as_bytes().eq_ignore_ascii_case(b"no-cors"),
+        None => !req.headers().contains_key(header::ORIGIN),
+    }
+}
+
 /// A static app's file. `st` finds a big file the mover put in S3 (ORCH-4026): it streams from there, or
-/// for pictures, audio and video of an app open to everyone, the browser gets a short presigned redirect.
-async fn serve_static(st: &State, app: &AppRow, rest: &str, range: Option<String>) -> Response {
+/// for pictures, audio and video of an app open to everyone, the browser gets a short presigned redirect
+/// when the load is a `plain` one (see `plain_load`).
+async fn serve_static(
+    st: &State,
+    app: &AppRow,
+    rest: &str,
+    range: Option<String>,
+    plain: bool,
+) -> Response {
     let root = PathBuf::from(&app.code_dir);
     let mut p = root.clone();
     let mut parts = Vec::new();
@@ -2783,7 +2801,7 @@ async fn serve_static(st: &State, app: &AppRow, rest: &str, range: Option<String
     if !p.is_file() {
         if st.s3.is_some() && !parts.is_empty() {
             if let Some(o) = crate::bigfiles::app_object(st, app, &parts.join("/")) {
-                let open = app.public && app.reach != "private";
+                let open = plain && app.public && app.reach != "private";
                 return crate::bigfiles::serve_object(
                     st,
                     &o,
