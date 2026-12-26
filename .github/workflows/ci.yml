@@ -70,6 +70,7 @@ jobs:
       w2w: ${{ steps.f.outputs.w2w }}
       story: ${{ steps.f.outputs.story }}
       addons: ${{ steps.f.outputs.addons }}
+      wall: ${{ steps.f.outputs.wall }}
       publish: ${{ steps.f.outputs.publish }}
       relay: ${{ steps.f.outputs.relay }}
       transcription: ${{ steps.f.outputs.transcription }}
@@ -127,11 +128,17 @@ jobs:
             # the story run's own files and the dashboard's pages (ORCH-5736): with w2w, what MSG-STORY clicks through
             story: ['workspace-addons/dashboard/src/**', 'workspace/src/orch_ui/static/**', 'e2e/scenarios_story.py', 'e2e/story_walk.cjs', 'e2e/fixtures/story-agent/**', '.github/workflows/e2e-story.yml']
             addons: ['workspace-addons/**', 'workspace/**', 'contracts/**', 'e2e/focus_insights*', 'e2e/scenarios_services.py', 'e2e/dash_services_tab.cjs', '.github/workflows/addons.yml']
-            publish: ['publish/**', 'contracts/**', 'workspace/src/orch_ui/static/tokens.css', 'workspace/src/orch/templates/**', '.github/workflows/publish.yml']
-            relay: ['relay/**', 'contracts/**', 'workspace/src/orch_ui/static/tokens.css', '.github/workflows/relay.yml']
+            # what the browser add-on's network wall reads (ORCH-4971): the add-on, the orch modules it imports itself, the
+            # job and the actions it sets itself up with
+            wall: ['workspace-addons/browse/**', 'workspace/src/orch/procs.py', 'workspace/src/orch/tickets.py', 'workspace/src/orch/term.py', 'workspace/src/orch/rulelog.py', 'workspace/src/orch/addons.py', 'workspace/src/orch/errors.py', '.github/workflows/browse-wall.yml', '.github/actions/setup-uv/**', '.github/actions/playwright-chromium/**', '.github/actions/apt-install/**']
+            publish: ['publish/**', 'contracts/**', 'workspace/src/orch_ui/static/tokens.css', 'workspace/src/orch/templates/**', 'workspace-addons/dashboard/mockup/publish/portal-demo.js', 'workspace/src/orch_ui/static/date.js', '.github/workflows/publish.yml']
+            # each server: also the files its program holds from other folders (brand/tests/test_ci_server_files.py)
+            relay: ['relay/**', 'contracts/**', 'workspace/src/orch_ui/static/tokens.css', 'workspace/src/orch_ui/static/components.css', 'workspace/src/orch_ui/static/widgets.css', 'workspace/src/orch_ui/static/motion.css', 'workspace/src/orch_ui/static/icons.js', 'workspace-addons/dashboard/mockup/relay/portal-demo.js', '.github/workflows/relay.yml']
             transcription: ['transcription/**', 'contracts/transcription*', 'contracts/vectors/transcription*', 'contracts/vectors/publish-blob*', '.github/workflows/transcription.yml']
-            # only the contracts the phone tests read (blocks, crypto, look, relay-api, message, chat-groups, vectors, examples, review)
-            mobile: ['mobile/**', 'contracts/blocks*', 'contracts/crypto.md', 'contracts/look*/**', 'contracts/look*', 'contracts/relay-api*', 'contracts/message.schema.json', 'contracts/chat-groups*', 'contracts/vectors/**', 'contracts/examples/**', 'contracts/review/**', '.github/workflows/mobile.yml']
+            # only what the phone's code and tests read: named examples, no .md. In the week of 18 to 25 Dec the whole of
+            # contracts/examples/ stood here: 124 of 181 phone runs of single pull requests tested files the phone never opens.
+            # brand/tests/test_ci_phone_filter.py finds a phone test that reads a contract file missing here.
+            mobile: ['mobile/**', 'contracts/blocks*.json', 'contracts/look*.json', 'contracts/look/**', 'contracts/message.schema.json', 'contracts/chat-groups*.json', 'contracts/vectors/**', 'contracts/examples/message/**', 'contracts/examples/ticket/**', 'contracts/review/*.json', '.github/workflows/mobile.yml']
             # the dashboard's pages and what takes their pictures (ORCH-312)
             dashshots: ['workspace-addons/dashboard/src/**', 'workspace/src/orch_ui/static/**', 'workspace/src/orch/cli_shot.py', 'workspace/src/orch/dashshots.py', 'e2e/dash_ci_shots.py', '.github/workflows/dash-shots.yml']
             # orch at 10,000 tickets against develop (ORCH-1609): the CLI, the add-on pages it measures, its scripts
@@ -162,7 +169,11 @@ jobs:
         if: github.event_name == 'pull_request' && steps.place.outputs.light != 'true'
         env:
           BASE: origin/${{ github.base_ref }}
-        run: echo "oscode=$(python3 scripts/touches_os_code.py --base "$BASE" --pr --why)" >> "$GITHUB_OUTPUT"
+        # two lines: inside the echo a crash of the script left the step green with an empty answer, and the group
+        # ran no Windows parts without a word (ORCH-5140)
+        run: |
+          oscode="$(python3 scripts/touches_os_code.py --base "$BASE" --pr --why)"
+          echo "oscode=$oscode" >> "$GITHUB_OUTPUT"
       # A light pull request with new or changed test files that Windows runs in its group: job windows-tests (ORCH-4807)
       - id: win
         if: steps.place.outputs.light == 'true'
@@ -414,6 +425,13 @@ jobs:
       linux_runs_on: ${{ needs.route.outputs.edge || '["ubuntu-latest"]' }}
       clickthroughs: ${{ needs.changes.outputs.proven != 'true' }}
       mac_jobs_runs_on: ${{ needs.route.outputs.linux || '"ubuntu-latest"' }}
+  # The browser add-on's network wall (ORCH-4971): a queue group or an unproven push runs it only when it changes what
+  # the wall reads (filter `wall`). The nightly, the release check (the keeper's manual run) and a pull request into
+  # main always run it, whatever files changed: that catches a break through anything the filter does not name.
+  browse-wall:
+    needs: changes
+    if: (github.event_name == 'schedule' || inputs.nightly) || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.base_ref == 'main') || (needs.changes.outputs.wall == 'true' && needs.changes.outputs.light != 'true' && needs.changes.outputs.proven != 'true')
+    uses: ./.github/workflows/browse-wall.yml
   # publish, relay and transcription: in the queue group (by path), not on a light pull request (ORCH-1118 q6)
   publish:
     needs: [changes, route]
@@ -443,8 +461,9 @@ jobs:
     uses: ./.github/workflows/mobile.yml
     with:
       runs_on: '"macos-latest"'
-  # The add-on suites, the page tests and the workspace tests that name a day at 22:30 and 23:59:40 UTC: a test that
-  # only passes by day goes red here, on its pull request, not on develop at night (ORCH-390, #1371, #1421).
+  # The add-on suites, the page tests and the workspace tests that name a day at a fake hour: a test that only passes
+  # by day goes red here, in its queue group, not on develop at night (ORCH-390, #1371, #1421). A queue group runs
+  # 23:59:40 UTC only (ORCH-4970); every other run, the nightly and the release check among them, 22:30 too.
   # Quarantined from 27 Nov (ORCH-2363) and back with ORCH-2427.
   clock:
     needs: [changes, route]
@@ -452,6 +471,12 @@ jobs:
     uses: ./.github/workflows/clock.yml
     with:
       runs_on: ${{ needs.route.outputs.edge || '["ubuntu-latest"]' }}
+      at: ${{ needs.changes.outputs.queue == 'true' && '["23:59:40"]' || '["22:30:00", "23:59:40"]' }}
+  real-parts:
+    # publish on a real container engine and the relay with the built orch Companion: nightly only (ORCH-5030)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && (github.event_name == 'schedule' || inputs.nightly) }}
+    uses: ./.github/workflows/real-parts.yml
   brand:
     # words from docs/wording.md (R7.5), design tokens and a time limit on every CI job; pure text checks, a few seconds.
     # Always on GitHub's machines: brand/tests/test_edge_runner.py runs the edge runner's own hooks and setup, which
@@ -530,7 +555,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
   gate:
     if: "${{ always() && !(startsWith(github.head_ref, 'orch-queue/') && github.event.pull_request.head.repo.full_name == github.repository && vars.GROUP_CHECK == 'local' && contains(github.event.pull_request.body, 'orch-group-check: local')) }}"
-    needs: [changes, light, windows-tests, contracts, workspace, cli-smoke, e2e-smoke, e2e-w2w, addons, publish, relay, transcription, mobile, clock, brand, dash-shots, perf]
+    needs: [changes, light, windows-tests, contracts, workspace, cli-smoke, e2e-smoke, e2e-w2w, addons, browse-wall, publish, relay, transcription, mobile, clock, real-parts, brand, dash-shots, perf]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

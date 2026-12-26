@@ -93,13 +93,17 @@ Home: the question is body text; answering moves the card out, the next one in, 
 
 ## Why no helper starts (17 Nov 2026, ORCH-266)
 
+- `home.html?addon-record`: one amber banner at the top when this computer's record of the add-ons that are on was
+  damaged (ORCH-5696): "The record of your add-ons was damaged. These are off now: Relay, Publish." and `Turn on again`
+  (Settings, Add-ons). It goes by itself once they are on again or removed here. With nothing off here it says "All
+  add-ons of this workspace are still on. Turning one on again repairs it." and `Open add-ons`.
 - `home.html?line`: one amber banner at the top while tickets wait in line and orch names a reason, as one short
   line and never the list of waiting tickets (ORCH-1100, owner picked design B on 20 Nov 2026): "Helper limit
   reached." with `Allow more helpers` (Settings › Helper), "Computer too busy to start more work.", "Usage limit
   reached." or "Disk almost full."; any other reason is shown as orch words it. Nothing shows for the short pause
   between two starts, when nothing waits, or in a shared copy.
 
-- ORCH-1741 (owner 23 Nov, "39 things wait on you"): a ticket in Review whose pull request waits in the merge queue (or that a helper is repairing for the queue) is no result row and no count: one quiet line "N in the merge queue, nothing to do" under the list. It comes back as a result to check when the queue gives up on the pull request. A ticket never shows two rows: an open question or "passed its checks but was not merged" takes the place of its result row; the Check card also says why the Reviewer left it and what to do (ORCH-3457: "Look at the pictures: Close it if it looks right, or press Keep working."). Merged work with nothing open and a security review with an ok close by themselves.
+- ORCH-1741 (owner 23 Nov, "39 things wait on you"): a ticket in Review whose pull request waits in the merge queue (or that a helper is repairing for the queue) is no result row and no count: one quiet line "N wait to be merged, nothing to do" under the list (ORCH-5734: the same words as on Review, true with no merge queue too). It comes back as a result to check when the queue gives up on the pull request. A ticket never shows two rows: an open question or "passed its checks but was not merged" takes the place of its result row; the Check card also says why the Reviewer left it and what to do (ORCH-3457: "Look at the pictures: Close it if it looks right, or press Keep working."). Merged work with nothing open and a security review with an ok close by themselves.
 
 ## Polish pass (25 Nov 2026, ORCH-2086)
 
@@ -139,6 +143,14 @@ Home: the question is body text; answering moves the card out, the next one in, 
   update has waited six hours): how many changes, that it updates itself at the next quiet moment, why not now, and one
   "Update now" that opens Settings > About & updates. Same banner as the note after an update; it has no "Got it" and
   goes away when the update ran.
+
+## ORCH-4802
+
+- Needs you: an open question stands before finished results, so the three rows never hide what holds up work (uxcore-1).
+- A result row is headed by its ticket; the second line says what waits ("Result ready" and its first sentence, or the card's own need) (uxcore-5).
+- Comment opens the result's card on Review with the comment box open and focused (uxcore-9).
+- Monitor's hold row says why new helpers wait and what happens next, with Open Monitor (uxcore-12).
+- Phone: More leaves out the pages that are tabs at the bottom (uxcore-13, open home.html at 390 and tap More).
 
 ## Up to three short answers in a Needs you row (22 Dec, ORCH-4890, owner pick A)
 

@@ -21,7 +21,8 @@ MSG-L  no legacy after the cut-over (S10, ORCH-2836): runs only once the relay s
 MSG-M  a message to another workspace shows Delivered, Read and Answered (linking the reply) on the sender's side,
        and the same for the reply on the other side (ORCH-3017)
 MSG-N  a workspace takes another workspace's orch.msg/2 with its envelope: a command and its state back, and the
-       fan-out copies of a group chat's item (the owner's states and the relay's own) (ORCH-2872)"""
+       fan-out copies of a group chat's item (the owner's states and the relay's own) (ORCH-2872)
+MSG-O  Accept tapped on a review round from a device: the ticket leaves Review, the owner says answered (ORCH-5607)"""
 from __future__ import annotations
 
 import base64
@@ -923,3 +924,50 @@ def msg_n(e, f: Fan):
     return (f"Management's command in the new format: taken by Fernscout, its state ({back[-1]['state']['value']}) taken by Management; "
             f"group chat: {len(own)} owner state(s) with an envelope + {len(relays)} from the relay taken by Management; "
             f"nothing refused, nobody Not valid")
+
+
+# ---- MSG-O -----------------------------------------------------------------------------------------------------
+
+
+@fan_scenario("MSG-O")
+def msg_o(e, f: Fan):
+    """O. A review round answered on a device (ORCH-5607). The helper finishes a ticket (Review); Personal's pass
+    sends the round once, to `person`, as a request with Accept and Ask for changes. The person taps Accept on the
+    phone: the relay settles it at once, and Personal's next pass checks the signature and accepts the ticket as
+    the dashboard's Accept does. Before the fix the workspace answered "The workspace did not accept it" (the
+    round is no ticket question) and the ticket stayed in Review."""
+    from scenarios_w2w import P
+
+    ph = f.phone("phone")
+    tid = f.ticket("O1 repot the fern")
+    e.orch(P, "ticket", "status", tid, "review", by="agent:e2e")  # the scripted helper is done
+    f.n.tick(P)
+    got: list[dict] = []
+
+    def find():
+        nonlocal got
+        got = [m for m in ph.feed() if m.get("kind") == "request" and m.get("subtype") == "review"
+               and ((m.get("ticket") or {}).get("id") == tid or m.get("ticket") == tid)]
+        return bool(got)
+
+    check(wait_for(find, 20, 0.5), f"the review round of {tid} is not in the phone's feed: "
+                                   f"{[(m.get('kind'), m.get('subtype'), m.get('summary')) for m in ph.items][-6:]}")
+    item = got[-1]
+    opts = [o.get("id") for o in item["request"]["options"]]
+    check(item["to"] == "person" and opts == ["accept", "changes"], f"the round as sent: {item.get('to')} {opts}")
+    r = ph.answer(item, "accept", "accept", f.ids[P])  # the tap on Accept (MessageV2.swift V2Build.answer)
+    check(r.status == 201, f"the phone's Accept: {r}")
+    check(f.n.ticket(P, tid)["status"] == "review", "the ticket left Review before the workspace ran its pass")
+    f.pre_inbox = [{k: m.get(k) for k in ("id", "schema", "kind", "subtype", "from", "to", "reply_to", "relay")}
+                   for m in f.inbox(P)]
+    f.n.tick(P)
+    status = f.n.ticket(P, tid)["status"]
+    check(status == "done", f"Accept on the phone did not move the ticket on (status {status}): {f.diag()[:3000]}")
+
+    def owner_answered():
+        st = fold(ph.feed(), item["id"])
+        return st.get("value") == "answered" and st.get("where") == "phone" and not st.get("relay")
+
+    check(wait_for(owner_answered, 30, 1),
+          f"the owner's state of the round: {[(m['state'].get('value'), m['state'].get('reason'), bool(m.get('relay'))) for m in states(ph.items, item['id'])]}")
+    return f"review round {item['id']} of {tid}: Accept on the phone -> ticket done, owner state answered on the phone"

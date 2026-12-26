@@ -75,17 +75,6 @@ POLL_SECONDS = 1.0
 PING_SECONDS = 15.0
 
 
-def _ticket_title(root, tid: str) -> str:
-    """The ticket's title for the proof card (plain text, capped; the card shows it as text only)."""
-    from orch import tickets
-
-    try:
-        t = tickets.load(root, tid).get("title")
-    except Refused:
-        return tid
-    return t[:200] if isinstance(t, str) and t.strip() else tid
-
-
 class RecordError(Refused):
     """A refusal with a contract error code (`{"error", "code"}`, exit 2)."""
 
@@ -942,6 +931,23 @@ def prune(root: Path, fold, now: str | None = None) -> dict:
     when = now or _today().strftime("%Y-%m-%dT%H:%M:%SZ")
     drain_spooled(root)  # ORCH-3657: a finished run's waiting lines must not keep it from retention
     return record.apply_retention(root, when, config.record_keep_days(root), config.record_max_mb(root), fold)
+
+
+def prune_details(root: Path, now: str, live: frozenset[str] = frozenset()) -> dict:
+    """Retention for the detail folders only, with the effective settings (ORCH-5937): the run files stay,
+    because the counts are built from them and no code folds them into counts/<day>.json yet."""
+    from orch import config
+
+    drain_spooled(root)
+    return record.apply_retention(
+        root,
+        now,
+        config.record_keep_days(root),
+        config.record_max_mb(root),
+        lambda _run, _events: None,
+        details_only=True,
+        live=live,
+    )
 
 
 DELETE_NOT_SAVED = "The deletion could not be noted in the record, so nothing was deleted. Try again later."

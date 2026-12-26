@@ -407,6 +407,7 @@ def blocked(
     return {"count": len(items), "items": items, "tickets": [i["ticket"] for i in items if i.get("ticket")]}
 
 
+@ticketindex.reuse()  # Monitor asks every few seconds: one look at the ticket files for all runs (ORCH-5790)
 def live_runs(root) -> dict:
     """{ticket id: {running, state, helper}} for every run this workspace knows (runwatch.list_runs)."""
     from orch import runwatch

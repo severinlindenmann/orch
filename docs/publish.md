@@ -259,8 +259,11 @@ On its host name the app gets every path (nothing of publish itself answers ther
   and never an `orch_` name; `Clear-Site-Data` is dropped (it reaches every `*.severin.io` name); other headers pass;
 - a private app (view link) keeps its link: the view token or an old `~<key>` address is turned into a host-only
   `orch_app` cookie (HttpOnly, SameSite=Lax, Secure on https) and the browser moves to the clean address; a new view
-  link logs everyone out. orch cookies never reach the app; `Authorization` passes as before (Bearer only, no orch keys);
+  link logs everyone out. Only the right view link is taken: any other `token` parameter or `~` path is the app's own
+  and reaches it unchanged for a signed-in visitor. orch cookies never reach the app; `Authorization` passes as before (Bearer only, no orch keys);
 - `/a/<name>/...` on the shared address answers `307` to `https://<host>/...` (path and query kept, not cached).
+- The server's own notice pages there (private, paused, expired, offline) take their style from
+  `<public address>/_/style.css`; that path on the app's host belongs to the app.
 
 Outside the server: a DNS record for the name pointing at the publish server, and a Caddy site that proxies it to the
 same port as the main site (Caddy sets up https itself and keeps the `Host` header), see `deploy/publish.caddy`.
@@ -401,7 +404,7 @@ below a shared domain can set a cookie for that domain with JavaScript.
   a `Dockerfile`; the host builds `orch-app-<instance>-<name>:<version>-<random>`, runs it, and removes the old image after the switch.
   The Dockerfile may not use `--mount`, `--network`, `--security`, `--device` or parser directives; a built image with `dev.kiri.*` / `orch.*` labels or a `VOLUME` is refused. One image build runs at a time.
   Containers carry the labels `orch.publish.app` and `orch.publish.instance` (a hash of the data folder, so a second server on the same engine never touches them). At server start, before it answers requests, leftover step containers and containers of unknown apps of this instance are removed.
-  Real-engine test: `ORCH_PUBLISH_TEST_ENGINE=1 cargo test --test container -- --ignored`.
+  Real-engine test: `cargo test --test container -- --ignored --test-threads=1` (nightly in CI: `real-parts.yml`).
   Scale to zero: `ORCH_PUBLISH_IDLE_SECS` (default 900 in container mode, 0 = never; other modes never sleep) stops a python/node/docker
   app that got no request for that long (the sweeper looks every `ORCH_PUBLISH_SLEEP_SWEEP_SECS`, default 30). The next request starts it
   again (one start per app, other requests wait for it; health is polled every 25 ms) and is answered when the app is healthy; if it cannot
@@ -704,8 +707,11 @@ How HTML stays safe (for security review):
   reach the internet, like any web page the user opens, but it holds nothing but its own content).
 - Inside the frame, `frame.js` writes the page with `document.write` and serves the folder's files: relative `src`,
   `href`, CSS `url()` and `@import` become blob: URLs, and `fetch()` / `XMLHttpRequest` of a relative path answer
-  from the folder. Links to other pages of the folder open them in the frame; links to other sites (`http(s):`, `//`,
-  `mailto:`, `tel:`), also ones the page's script makes later, get `target="_blank" rel="noopener noreferrer"`.
+  from the folder. Links are sorted when they are clicked, so ones the page's script makes later count too (ORCH-4822):
+  another page of the folder opens in the frame (a link to a folder is its `index.html`), any other file downloads (a
+  tab of its own would inherit the frame's sandbox, and Chrome shows no PDF there), `#part` scrolls, a file that is
+  not in the folder says so on the page; links to other sites (`http(s):`, `//`, `mailto:`, `tel:`) get
+  `target="_blank" rel="noopener noreferrer"`. A script that sets `location` to a file of the folder is not covered.
   Not supported: ES module imports between files (`import "./x.js"`), service workers.
 - The PDF frame is not sandboxed (Chrome's viewer refuses sandboxed frames). It is shown only when the bytes start
   with `%PDF-` (else the download card), and its blob is always typed `application/pdf` by the page, never by the

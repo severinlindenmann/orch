@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
 import signal
+import sqlite3
 import sys
 import time
 from pathlib import Path
@@ -27,9 +29,14 @@ def find_workspace(start: Path) -> Path | None:
 def _serve(args, root: Path) -> int:
     try:
         server = make_server(root, args.port)
-    except OSError:
+    except OSError as error:
         if not args.auto_port:
-            raise
+            if error.errno != errno.EADDRINUSE:
+                raise
+            raise RuntimeError(
+                f"Port {args.port} is in use: the Files page may already run here, or another program has it. "
+                "Open the page: orch files open. Another port: orch files serve --port <number>"
+            ) from None
         server = make_server(root, 0)
     if args.ready_file:
         service.write_ready(Path(args.ready_file), server.server_address[1])
@@ -225,9 +232,24 @@ def main(argv=None) -> int:
         if args.cmd == "index":
             return _index(args, root)
         return _serve(args, root) if args.cmd == "serve" else _manage(args, root)
-    except (RuntimeError, OSError) as error:
+    except (RuntimeError, OSError, sqlite3.OperationalError) as error:
+        if isinstance(error, OSError):  # a full disk or quota: the start file answers it (ORCH-5423)
+            from orch.errors import disk_full
+
+            if disk_full(error):
+                raise
+        said = str(error)
+        if said == "database or disk is full":  # SQLite's own error: the start file answers it too
+            raise OSError(errno.ENOSPC, said) from None
+        if isinstance(error, sqlite3.OperationalError):  # a full disk can end in this one too
+            if said != "disk I/O error":
+                raise
+            said = (
+                "Files could not write its search list: the disk is probably full. Free some disk space (empty "
+                "the trash, delete large files you no longer need), then try again."
+            )
         if getattr(args, "json", False):
-            print(json.dumps({"error": str(error)}))
+            print(json.dumps({"error": said}))
         else:
-            print(str(error), file=sys.stderr)
+            print(said, file=sys.stderr)
         return 2

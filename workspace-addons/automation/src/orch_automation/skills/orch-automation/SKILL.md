@@ -84,6 +84,15 @@ as soon as the branch moves.
 
 Turn it on only when the person asked for it.
 
+**The watchdog** (a workspace setting, no agent for the checks; a person turns it on)
+
+    orch doctor watchdog --dry-run           # what it sees now; no ticket, no helper
+    orch ask <id> "Turn on the watchdog?" --run "orch config set workflow.watchdog on"
+
+On, the loop looks every 10 minutes: a connected server or an add-on's background part down twice in a row, a check an
+add-on declares, a part of the loop that crashed. The first failure opens one ticket (high, To do) with a helper; new
+ones go on that ticket until it is done.
+
 **Start from outside**
 
 If the relay is connected, an allowed `start` or `delegate` from another workspace or the owner's phone starts a run on

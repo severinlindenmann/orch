@@ -123,6 +123,7 @@ def isolated_orch_home(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("USERPROFILE", str(fake))
     monkeypatch.setenv("ORCH_HOME", str(fake / "toolhome"))  # under the faked home = a trusted folder
     monkeypatch.setenv("ORCH_HOME_STRICT", "1")
+    monkeypatch.setenv("ORCH_NO_DETACHED_CLEAN", "1")  # no clean-up that outlives its test
     if "orch.addons" in sys.modules:
         monkeypatch.setattr(sys.modules["orch.addons"], "real_home", lambda: fake)
     if "orch.adapters" in sys.modules:

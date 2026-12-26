@@ -16,7 +16,6 @@ except ImportError:  # pragma: no cover - only without the core on the path
     UNEXPANDED = "${{"
 
 PR_URL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/pull/([0-9]{1,9})")
-CHECK_WORDS = ("passed", "running", "failed", "none")
 MERGE_WORDS = ("ready", "blocked", "behind", "conflict", "draft", "unknown", "merged", "closed")
 # the word on a ticket's link, most important first (ticket_links statuses in orch-addon.toml)
 STATUS_WORDS = (

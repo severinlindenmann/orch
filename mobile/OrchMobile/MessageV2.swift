@@ -204,11 +204,11 @@ enum V2 {
         return f.string(from: date)
     }
 
-    /// §5.3: SHA-256 of the canonical JSON of `{subtype, target, chat, title, task, ticket, members, limits}` (missing
+    /// §5.3: SHA-256 of the canonical JSON of `{subtype, target, chat, title, task, ticket, members, limits, run}` (missing
     /// ones left out, as the relay does).
     static func paramsSha(subtype: String, chat: String, command: [String: JSONValue]) -> String {
         var p: [String: JSONValue] = ["subtype": .string(subtype), "target": command["target"] ?? .null, "chat": .string(chat)]
-        for k in ["title", "task", "ticket", "members", "limits"] { if let v = command[k] { p[k] = v } }
+        for k in ["title", "task", "ticket", "members", "limits", "run"] { if let v = command[k] { p[k] = v } }
         return sha256(JSONValue.object(p).canonical)
     }
 }
@@ -225,6 +225,8 @@ struct V2Message: Codable, Equatable, Sendable, Identifiable {
     init(raw: JSONValue, workspaceName: String?, fromName: String?, signed: Bool?) {
         self.raw = raw; self.workspaceName = workspaceName; self.fromName = fromName; self.signed = signed
     }
+    /// A workspace's message whose signature was checked before (it came with a notification, ORCH-5927).
+    init(checked raw: JSONValue, workspaceName: String?) { self.init(raw: raw, workspaceName: workspaceName, fromName: nil, signed: true) }
 
     init?(_ item: PhoneItem) {
         guard item.message["schema"]?.string == V2.schema, let id = item.message["id"]?.string, !id.isEmpty else { return nil }
@@ -328,6 +330,9 @@ struct CommandCard: Codable, Equatable, Sendable, Identifiable {
     var expiresAt: String? { message.command?["expires_at"]?.string }
     var sender: String { message.from }
     var fromPhone: Bool { sender.hasPrefix("ph_") }
+    /// A Stop of a helper (ORCH-5928): it shows on the ticket's own pill, never as a card.
+    var isStop: Bool { action == "stop_ticket" }
+    var stopRun: String { message.command?["run"]?.string ?? "" }
     /// The ticket a start_ticket names (an existing ticket of the target), else nil (a new ticket).
     var commandTicket: String? { message.command?["ticket"]?["id"]?.string }
     var commandTicketOwner: String? { message.command?["ticket"]?["owner"]?.string }
@@ -381,6 +386,9 @@ struct RequestCard: Codable, Equatable, Sendable, Identifiable {
             return Option(id: id, label: label, recommended: o["recommended"] == .bool(true))
         }
     }
+    /// Ask for changes on a review round. It goes with the person's words: without them the workspace has nothing to do
+    /// and the round ends as "No longer needed" (ORCH-5666).
+    var changesOption: Option? { isReview ? options.first { $0.label == "changes" } : nil }
     /// The workspace takes own words here (ORCH-5780); an older one never says so, then only its options answer.
     var showsWriteOwn: Bool { message.request?["free_text"] == .bool(true) && !isReview }
     /// Discard: only on a plain question of a ticket (`q<n>`), whose workspace takes it (the same mark as own words).
@@ -390,6 +398,11 @@ struct RequestCard: Codable, Equatable, Sendable, Identifiable {
     }
     /// The ticket file that shows an option (`body.previews`, as on the older card).
     func previewId(for option: Option) -> String? { message.raw["body"]?["previews"]?[option.label]?.string }
+    /// The Space the question's ticket is in (`body.space`, as on the older card; ORCH-4228).
+    var space: SpaceRef? {
+        guard let s = message.raw["body"]?["space"], let id = s["id"]?.string, let name = s["name"]?.string else { return nil }
+        return SpaceQuestionRules.usable(SpaceRef(id: id, name: name))
+    }
     /// Counts as a question that needs the person's OK (ORCH-5781): open, and no review round (the Review bar has those)
     /// or offer to make a ticket.
     var needsOK: Bool { !isReview && message.raw["body"]?["proposal"] == nil && isOpen }
@@ -471,6 +484,9 @@ struct V2Fold: Codable, Equatable, Sendable {
     var old: [String: OldTicket]? = nil
     /// "<workspace>|<ticket>" -> when the person opened this finished ticket here: it stays as long as a fresh one.
     var opened: [String: String]? = nil
+    /// ORCH-5923: what the computers answered to this phone's last searches, by the search's client_id. Optional: folds kept
+    /// by an older app have none.
+    var found: [String: FoundAnswer]? = nil
 
     struct ReadMark: Codable, Equatable, Sendable { var upTo: Int; var at: String; var ticket: String?; var workspace: String }
     struct ItemState: Codable, Equatable, Sendable { var value: String; var where_: String?; var rev: Int; var reason: String? }
@@ -478,6 +494,10 @@ struct V2Fold: Codable, Equatable, Sendable {
     /// snapshot. An older full page never replaces a newer one; an older light one never overlays a newer snapshot.
     private var fullRevs: [String: Int] = [:]
     private var anyRevs: [String: Int] = [:]
+    /// The newest revision that came with the ticket's whole file list (an answer to Load on open, not an ordinary page).
+    /// Optional: folds kept by an older app have none.
+    private var listRevs: [String: Int]? = nil
+    func listRev(_ key: String) -> Int? { listRevs?[key] }
     /// The newest full page's revision of "<workspace>|<ticket>" (ORCH-3541: Load on open ends when a newer one came).
     func fullRev(_ key: String) -> Int? { fullRevs[key] }
     /// Forget the ticket pages of some workspaces, with their revisions, so a later read of the feed brings them back.
@@ -486,6 +506,7 @@ struct V2Fold: Codable, Equatable, Sendable {
         tickets = tickets.filter { keep($0.key) }
         fullRevs = fullRevs.filter { keep($0.key) }
         anyRevs = anyRevs.filter { keep($0.key) }
+        listRevs = listRevs?.filter { keep($0.key) }
         old = old?.filter { keep($0.key) }   // their one-line rest too (ORCH-5789): its title was never checked either
     }
 
@@ -569,6 +590,12 @@ struct V2Fold: Codable, Equatable, Sendable {
             let at = min(st["at"]?.string ?? m.createdAt, m.createdAt.isEmpty ? (st["at"]?.string ?? "") : m.createdAt)
             if let old = reads[chat], old.upTo >= up { return }
             reads[chat] = ReadMark(upTo: up, at: at, ticket: t, workspace: owner)
+        case "found":
+            guard Self.toPerson(m), let answer = FoundAnswer(m) else { return }
+            var kept = found ?? [:]
+            kept[answer.find] = answer
+            for old in kept.values.sorted(by: { ($0.at, $0.find) > ($1.at, $1.find) }).dropFirst(FoundAnswer.keep) { kept[old.find] = nil }
+            found = kept
         default: break
         }
     }
@@ -593,6 +620,7 @@ struct V2Fold: Codable, Equatable, Sendable {
             let key = "\(m.from)|\(t)", light = m.state?["ticket_view"]?["light"] == .bool(true)
             if rev < (light ? anyRevs[key] : fullRevs[key]) ?? Int.min { return }
             if !light { fullRevs[key] = max(rev, fullRevs[key] ?? rev) }
+            if snap.filesTotal != nil { listRevs = (listRevs ?? [:]).merging([key: rev], uniquingKeysWith: max) }
             anyRevs[key] = max(rev, anyRevs[key] ?? rev)
         }
         // ORCH-3550: the newest full page says whether this workspace keeps a key sent from here; one without it
@@ -620,11 +648,12 @@ struct V2Fold: Codable, Equatable, Sendable {
                                      view: TicketSnapshot?, at: String?) {
         let key = "\(m.from)|\(t)"
         let old = tickets[key]
-        let merged = view.map {
+        var merged = view.map {
             $0.overlaid(on: old?.ticketView).keepingChat(of: old?.ticketView).keepingLinkKeys(of: old?.ticketView)
                 .keepingLoadedFiles(of: old?.ticketView)
         }
             ?? old?.ticketView
+        if view != nil { merged?.ran = view?.run?.id ?? old?.ticketView?.ran }   // never the sender's word
         let when = at ?? m.createdAt
         tickets[key] = TicketUpdate(id: m.id, workspace: m.from, workspaceName: m.workspaceName ?? old?.workspaceName ?? "",
                                     ticket: t, kind: kind ?? old?.kind ?? "note", title: title ?? old?.title,
@@ -675,7 +704,7 @@ enum FeedKeep {
     }
 }
 
-/// One line of a finished ticket the phone no longer keeps.
+/// One line of a finished ticket the phone no longer keeps, or of one a search found on a computer (ORCH-5923).
 struct OldTicket: Codable, Equatable, Sendable {
     var title: String
     var key: String?
@@ -689,7 +718,7 @@ struct OldTicket: Codable, Equatable, Sendable {
     func ticket(id: String) -> Ticket? {
         guard let bar = id.firstIndex(of: "|") else { return nil }
         return Ticket(id: id, workspace: String(id[..<bar]), workspaceName: workspaceName, ticket: String(id[id.index(after: bar)...]),
-                      title: title, text: "", status: .done, kind: kind, at: at, question: nil, key: key, view: view)
+                      title: title, text: "", status: Ticket.Status(ticketStatus: status) ?? .done, kind: kind, at: at, question: nil, key: key, view: view)
     }
     var view: TicketSnapshot { TicketSnapshot(title: title, status: status ?? "done", running: false, light: true) }
 }
@@ -739,7 +768,7 @@ extension V2Fold {
             let title = [t.ticketView?.title, t.title, t.text].compactMap { $0 }.first { !$0.isEmpty } ?? ""
             lines[key] = OldTicket(title: String(title.prefix(200)), key: t.key, status: t.ticketView?.status, kind: t.kind, at: t.at,
                                    workspaceName: t.workspaceName, rev: anyRevs[key])
-            fullRevs[key] = nil; anyRevs[key] = nil
+            fullRevs[key] = nil; anyRevs[key] = nil; listRevs?[key] = nil
         }
         if lines.count > FeedKeep.oldMax {
             lines = Dictionary(uniqueKeysWithValues: lines.sorted { ($0.value.at, $0.key) > ($1.value.at, $1.key) }.prefix(FeedKeep.oldMax).map { ($0.key, $0.value) })
@@ -940,6 +969,8 @@ enum V2Build {
         if option.kind == .listed {
             a["option"] = .string(option.id); a["label"] = .string(option.label)
             if option.id == "other" { a["text"] = .string(option.label) }   // an option called "Other": read as own words
+        } else if option.kind == .own, let changes = r.changesOption {   // what should change, beside the choice (ORCH-5666)
+            a["option"] = .string(changes.id); a["label"] = .string(changes.label); a["text"] = .string(option.label)
         } else {
             a["option"] = .string("other"); a["text"] = .string(option.label)
         }
@@ -1011,6 +1042,21 @@ enum V2Build {
             "schema": .string(V2.schema), "id": .string(V2.stableId(seed + "|" + target)), "from": .string(phone),
             "to": .string(target), "chat": .string(chat), "ticket": .object(t), "created_at": .string(V2.now(now)),
             "kind": .string("command"), "subtype": .string("start_ticket"), "summary": .string(title), "command": .object(cmd),
+        ])
+    }
+
+    /// Stop the helper on a ticket of `workspace` (§5.7, ORCH-5928): exactly the run the ticket's page names.
+    static func stopCommand(workspace: String, ticket: String, ticketKey: String?, run: String, phone: String, now: Date = Date()) -> JSONValue {
+        let chat = V2.chatId(workspace: workspace, ticket: ticket), own: [String: JSONValue] = ["id": .string(ticket), "owner": .string(workspace)]
+        var cmd: [String: JSONValue] = ["target": .string(workspace), "title": .string("Stop the helper"), "task": .string(""),
+                                        "ticket": .object(own), "run": .string(run)]
+        cmd["params_sha256"] = .string(V2.paramsSha(subtype: "stop_ticket", chat: chat, command: cmd))
+        var t = own
+        if let k = ticketKey, k.range(of: "^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,6}$", options: .regularExpression) != nil { t["key"] = .string(k) }
+        return .object([
+            "schema": .string(V2.schema), "id": .string(V2.newId()), "from": .string(phone), "to": .string(workspace),
+            "chat": .string(chat), "ticket": .object(t), "created_at": .string(V2.now(now)), "kind": .string("command"),
+            "subtype": .string("stop_ticket"), "summary": .string("Stop the helper"), "command": .object(cmd),
         ])
     }
 

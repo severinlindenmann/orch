@@ -36,7 +36,7 @@ def _waits_on_merged_pr(t):
 @pytest.fixture
 def starts(monkeypatch):
     got = []
-    monkeypatch.setattr(spaces_work, "start_or_line", lambda root, tid, by: None)
+    monkeypatch.setattr(spaces_work, "start_or_line", lambda root, tid, by, agent=None: None)
     monkeypatch.setattr(runs, "start", lambda root, tid, by, **k: got.append(tid) or {"run": "r_x"})
     return got
 

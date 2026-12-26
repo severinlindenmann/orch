@@ -14,6 +14,28 @@ for (const c of V.cases) {
   });
 }
 
+// ORCH-FOUND: found by reading. A group's member list comes from another workspace: it is data, never trusted.
+test('groupsOf: a group whose member list holds something that is no member is dropped, the other groups stay', () => {
+  const ws = { ws_a: 'Fernscout', ws_b: 'Personal' };
+  const msg = (id, host, members) => ({ message: { id, from: host, to: 'phones', ticket: 't_' + id, created_at: '2026-12-20T10:00:00Z',
+    body: { text: 'hello', group: { id: 'grp_t_' + id, host, seq: 1, title: 'Plan', members } } } });
+  const good = msg('m1', 'ws_a', [{ ws: 'ws_a', name: 'Fernscout' }, { ws: 'ws_b', name: 'Personal' }]);
+  for (const junk of [null, 'ws_b', 7, {}, { ws: 5 }]) {
+    const bad = msg('m2', 'ws_b', [{ ws: 'ws_b', name: 'Personal' }, junk]);
+    let groups;
+    assert.doesNotThrow(() => { groups = R.groupsOf([good, bad], ws, 'ph_me'); }, 'the list is still drawn: ' + JSON.stringify(junk));
+    assert.strictEqual(R.groupDrop(bad, ws), 'limit', 'refused: ' + JSON.stringify(junk));
+    assert.deepStrictEqual(groups.map((g) => g.key), ['ws_a/grp_t_m1']);
+  }
+});
+
+// ORCH-FOUND: a name that starts with an emoji or another character outside the basic plane keeps it whole.
+test('initials: a first character that takes two code units is not cut in half', () => {
+  assert.strictEqual(R.initials('🚀 Rocket'), '🚀R');
+  assert.strictEqual(R.initials('𝒪rch'), '𝒪');
+  assert.strictEqual(R.initials('orch development'), 'OD');
+});
+
 // ORCH-4249: Your workspaces (placeRows)
 test('placeRows: state, needs, local link, pins and the summary line', () => {
   const pins = [{ kind: 'app', title: 'Bookings', url: 'https://pub.example/a/x' }, { kind: 'evil', title: 'x', url: 'javascript:alert(1)' }];
@@ -90,4 +112,29 @@ test('groupsOf: my devices are me, another person is not, a second copy is left 
   const items = [copy('m1', 1, { id: 'o1', from: 'ph_browser' }), copy('m2', 2, { id: 'o2', from: 'ph_myphone' }), copy('m3', 3, { id: 'o3', from: 'ph_ben' }), copy('m4', 4, { id: 'o1', from: 'ph_browser' })];
   const lines = R.groupsOf(items, { [host]: 'Alpha' }, ['ph_browser', 'ph_myphone'])[0].lines;
   assert.deepStrictEqual(lines.map((l) => [l.sender, l.origin]), [['you', 'o1'], ['you', 'o2'], ['other', 'o3']]);
+});
+
+// ORCH-5924: a tap on the name of a file that is still on the computer
+test('askedFile: the page that brings the file, one that says why not, and one that answers an earlier ask', () => {
+  const row = { name: 'shot.png', at: '2026-12-25T09:00:00Z', why: 'local' }, had = ['a_1'];
+  const shot = { id: 'a_2', name: 'shot.png', at: row.at, blob_id: 'b_1', kind: 'image' };
+  assert.deepStrictEqual(R.askedFile({ attachments: [shot] }, row, had), { file: shot });
+  assert.strictEqual(R.askedFile({ attachments: [{ ...shot, id: 'a_1' }], away: [row] }, row, had), null, 'another file of that name was there before');
+  assert.strictEqual(R.askedFile({ away: [row] }, row, had), null, 'the answer to an earlier ask');
+  assert.deepStrictEqual(R.askedFile({ away: [{ ...row, why: 'secret' }] }, row, had), { why: 'secret' });
+  assert.strictEqual(R.askedLast({ away: [row] }, row), 'old');
+  assert.strictEqual(R.askedLast({ away: [{ ...row, why: 'size' }] }, row), 'size');
+  assert.strictEqual(R.askedLast({ away: [] }, row), 'gone');
+  for (const w of ['secret', 'size', 'old', 'gone', 'silent', 'unreadable']) assert.ok(R.FILE_WHY[w], w);
+});
+test('keepFiles: a result page keeps the files of the page the person opened', () => {
+  const old = { attachments: [{ id: 'a_1' }, { id: 'a_2' }], away: [{ name: 'x.png', why: 'local' }], files_total: 3 };
+  const got = R.keepFiles(old, { title: 'T', attachments: [{ id: 'a_2' }, { id: 'a_3' }] });
+  assert.deepStrictEqual(got.attachments.map((a) => a.id), ['a_2', 'a_3', 'a_1']);
+  assert.deepStrictEqual([got.away, got.files_total, got.title], [old.away, 3, 'T']);
+  const page = { attachments: [], files_total: 0 };
+  assert.strictEqual(R.keepFiles(old, page), page, 'a page that names all files replaces them');
+});
+test('mediaOf: what the browser plays itself', () => {
+  assert.deepStrictEqual(['walk.MP4', 'memo.m4a', 'a.mp3', 'a.pdf', 'a.zip', ''].map((n) => (R.mediaOf(n) || [null])[0]), ['video', 'audio', 'audio', null, null, null]);
 });

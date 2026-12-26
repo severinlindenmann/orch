@@ -428,6 +428,14 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
   failing.clear();click(byText(d.querySelector('[data-load-error=links]'),'button','Try again'));await wait();await settle();
   check('ORCH-5655 groups: Try again reads the links again',()=>{assert.equal(d.querySelector('[data-load-error]'),null);assert.equal(cell(),'None')});
   w.portalDemo.groups[0].talk=true;w.fetch=real}
+ // ORCH-5668: the relay answers the reports in pages; every count is of all of them.
+ {const real=w.fetch,one=w.portalDemo.problems[0],page=(ids,status,next)=>({status:200,ok:true,text:async()=>JSON.stringify({items:ids.map(id=>({...one,id,status})),next,readers:[]})});
+  w.fetch=async(url,...rest)=>{const u=new w.URL(url,w.location.href);return u.pathname!=='/admin/api/problems'?real(url,...rest):u.searchParams.get('after')==='p2'?page(['pb_3'],'new',null):page(['pb_1','pb_2'],'new','p2')};
+  await go('problems');
+  check('ORCH-5668 problems: New, Taken, Done and All count the reports of every page',()=>assert.deepEqual([...d.querySelectorAll('#app .segmented button')].map(b=>b.textContent),['New 3','Taken 0','Done 0','All 3']));
+  await go('overview');
+  check('ORCH-5668 overview: the new reports of every page are counted',()=>assert.match(d.querySelector('#needs').textContent,/3 new problem reports/));
+  w.fetch=real}
  let finish;w.fetch=(...args)=>new Promise(resolve=>{finish=()=>resolve(demoFetch(...args))});const late=api.route();api.signOut();w.fetch=demoFetch;finish();await late;
  check('PFX-04 sign out clears key and late requests cannot restore content',()=>{assert.equal(w.sessionStorage.getItem('orch_admin'),null);assert.ok(d.querySelector('[name=token]'));assert.equal(d.querySelector('[name=token]').value,'');assert.equal(d.querySelector('dialog[open]'),null)});
  check('ORCH-3049 the version is gone after sign out',()=>assert.equal(d.querySelector('#ver').textContent,''));

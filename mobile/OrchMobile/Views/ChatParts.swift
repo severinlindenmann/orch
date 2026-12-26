@@ -564,7 +564,7 @@ struct MessageBubble: View {
             else { messageText.themeFont(17).fixedSize(horizontal: false, vertical: true) }
         }.textSelection(.enabled)
             .environment(\.openURL, OpenURLAction { url in
-                guard let id = MessageLinks.viewerId(url) else { return .systemAction }
+                guard let id = MessageLinks.viewerId(url) else { return InAppLink.follow(url) }
                 onOpenArtifact(id)
                 return .handled
             })

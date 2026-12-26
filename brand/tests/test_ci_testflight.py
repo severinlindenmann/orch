@@ -97,3 +97,37 @@ def test_it_revokes_the_dev_cert_it_made():
     assert WF.index("tf_certs.py revoke-new") < WF.index("- name: Remove the key")  # needs the key
     for block in _run_blocks():
         assert "tf_certs.py prune" not in block.split("::warning::")[0]  # the wide cleanup is by hand only
+
+
+def test_the_key_comes_from_the_testflight_environment_only():
+    """ORCH-5168: a hand start or a tag takes this file from any branch, so the key must not be a repository secret.
+
+    The job names the environment that holds it; GitHub then gives the key only to the refs the environment allows.
+    """
+    jobs = WF.split("\njobs:\n", 1)[1]
+    assert re.findall(r"^  ([\w-]+):$", jobs, re.MULTILINE) == ["upload"]  # no second job that could take the key
+    head = jobs[: jobs.index("\n    steps:\n")]
+    assert re.search(r"^    environment: testflight$", head, re.MULTILINE)
+    readme = (ROOT / "mobile" / "scripts" / "README-testflight.md").read_text(encoding="utf-8")
+    for step in ("environments/testflight", "deployment-branch-policies", "gh secret delete", "mobile-v*"):
+        assert step in readme  # the owner's one-time GitHub setup stays written down
+
+
+def test_the_job_with_the_key_loads_only_fixed_package_versions():
+    """ORCH-5168: `uv run --with pyjwt` took whatever was newest on the day, in the job that holds the key."""
+    req = "testflight-requirements.txt"
+    script = (ROOT / "mobile" / "scripts" / "testflight.sh").read_text(encoding="utf-8")
+    for text in (WF, script):
+        assert not re.search(r"--with[ =]", text)  # no loose package beside the key
+        runs = [line for line in text.splitlines() if "uv run" in line and not line.lstrip().startswith("#")]
+        assert len(runs) == 2
+        for line in runs:
+            assert "--with-requirements" in line and req in line, line
+    pins = [
+        line.strip()
+        for line in (ROOT / "mobile" / "scripts" / req).read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.startswith("#")
+    ]
+    for pin in pins:
+        assert re.fullmatch(r"[a-z0-9-]+==\d+(\.\d+)+", pin), pin
+    assert {"pyjwt", "cryptography"} <= {pin.split("==")[0] for pin in pins}

@@ -5,7 +5,7 @@ final class OwnerTF1SettingsUITests: XCTestCase {
 
     func testVoiceRowBlankSpaceOpensVoiceSettings() {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES"]
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES"]
         app.launch()
 
         let settings = app.buttons["settings-button"]

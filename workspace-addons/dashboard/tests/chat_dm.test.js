@@ -221,9 +221,9 @@ test('opening a workspace before the contacts load shows its name and a loading 
   let view = JSON.stringify(c.chatDmThread());
   assert.match(view, /Pilatus/); assert.match(view, /Loading…/); assert.doesNotMatch(view, /"Workspace"/);
   vm.runInContext("chatDm.loaded = true", c);
-  assert.match(JSON.stringify(c.chatDmThread()), /not in your contacts/);
+  assert.match(JSON.stringify(c.chatDmThread()), /cannot write to this workspace/);
   vm.runInContext(`chatDm.contacts = [{ws:'${WS}',name:'Pilatus',can:{chat:true}}]`, c);
-  assert.doesNotMatch(JSON.stringify(c.chatDmThread()), /not in your contacts|Loading…/);
+  assert.doesNotMatch(JSON.stringify(c.chatDmThread()), /cannot write to this workspace|Loading…/);
 });
 
 // ORCH-3018: one list newest first, like a messenger; ORCH-3954 (owner, 11 Dec): the workspace chats are pinned on
@@ -286,6 +286,49 @@ test('O-18: opening a workspace conversation marks it read once, by the person\'
   assert.equal(vm.runInContext('chatDmUnread(chatDm.contacts[0])', c), 0);   // hidden until the contacts say so
   vm.runInContext("Object.assign(chatDm.contacts[0], {unread:1, last_at:'2026-11-28T11:00:00Z'})", c);
   assert.equal(vm.runInContext('chatDmUnread(chatDm.contacts[0])', c), 1);   // a newer message counts again
+});
+test('ORCH-5654: a refused chat.read is not a read: the count shows again and the next look tries once more', async () => {
+  for (const answer of [async () => ({ok:false, status:409, text:'Not now.'}), async () => { throw new Error('no answer'); }]) {
+    const c = context(), sent = [];
+    let renders = 0, reply = answer;
+    c.render = () => { renders += 1; };
+    c.window.orchAct = async (op, args) => { sent.push(op); return reply(); };
+    vm.runInContext("chatUi.open = 'chat'; Object.assign(chatDm.contacts[0], {unread:3, last_at:'2026-11-28T10:00:00Z'})", c);
+    await vm.runInContext(`chatDmMarkRead('${WS}')`, c);
+    assert.equal(vm.runInContext('chatDmUnread(chatDm.contacts[0])', c), 3, 'the number is back');
+    assert.equal(renders, 1, 'and the menu is painted with it');
+    reply = async () => ({ok:true});
+    await vm.runInContext(`chatDmMarkRead('${WS}')`, c);
+    assert.deepEqual(sent, ['chat.read', 'chat.read'], 'a new try is not blocked');
+    assert.equal(vm.runInContext('chatDmUnread(chatDm.contacts[0])', c), 0);
+  }
+});
+test('ORCH-5654: a failed look at the contacts does not end the looks for the menu number; an empty list does', async () => {
+  const c = context(), looks = [];
+  let now = 1000000, answer = async () => { throw new Error('restarting'); };
+  c.Date = {now:() => now};
+  c.route = () => ({kind:'home'});
+  c.document.hidden = false;
+  c.fetch = async url => { looks.push(url); return answer(); };
+  const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+  vm.runInContext("chatUi.open = 'chat'", c);
+  assert.equal(c.chatBadge(), null); await settle();
+  assert.equal(looks.length, 1);
+  assert.equal(vm.runInContext('chatDm.quiet', c), false, 'no answer: the looks go on');
+  assert.equal(c.chatBadge(), null); await settle();
+  assert.equal(looks.length, 1, 'never more than one look a minute');
+  now += 60000; answer = async () => ({ok:false, status:503});
+  c.chatBadge(); await settle();
+  assert.equal(looks.length, 2); assert.equal(vm.runInContext('chatDm.quiet', c), false, 'a refused look neither');
+  now += 60000; answer = async () => ({ok:true, json:async () => [{ws:WS, name:'Home', unread:2, last_at:'2026-11-28T10:00:00Z'}]});
+  c.chatBadge(); await settle();
+  assert.equal(looks.length, 3);
+  assert.equal(c.chatBadge().children[0], 2, 'the message that came after the failed look is counted');
+  now += 60000; answer = async () => ({ok:true, json:async () => []});
+  c.chatBadge(); await settle();
+  assert.equal(vm.runInContext('chatDm.quiet', c), true, 'nothing connected: the looks end until Chat is opened');
+  now += 60000; c.chatBadge(); await settle();
+  assert.equal(looks.length, 4);
 });
 test('Draft A (ORCH-2538): a long helper message shows its own short line, about 12 lines and one Details row', () => {
   const c = context();

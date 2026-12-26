@@ -86,19 +86,10 @@ final class StartTests: XCTestCase {
 
     // MARK: Hide workspaces (ORCH-4525)
 
-    func testHiddenOnesStandApartAndAnOlderRelayOffersNoHide() throws {
-        let item = #"{"id":"ws_pilatus001","name":"P","description":"","tags":[],"online":true,"last_seen":null,"open_questions":0,"muted_until":null,"dashboard_url":"https://p.example""#
-        func row(_ more: String) throws -> StartRow {
-            StartRules.rows([try JSONCoding.decoder.decode(Workspace.self, from: Data((item + more + "}").utf8))])[0]
-        }
-        let away = try row(#","hidden":true"#), here = try row(#","hidden":false"#), older = try row("")
-        XCTAssertEqual(StartRules.listed([away, here, older]), [here, older])
-        XCTAssertEqual(StartRules.away([away, here, older]), [away])
-        XCTAssertNil(older.hidden, "an older relay: no Hide")
-        XCTAssertNil(try row(#","hidden":"yes""#).hidden, "an odd value is read as none")
-        let bare = StartRow(id: "c", name: "C", icon: nil, color: nil, dashboard: nil, tiles: [], hidden: true)
-        XCTAssertEqual(StartRules.away([bare]), [bare], "also one with nothing to open can be shown again")
-        XCTAssertEqual(StartRules.awayTitle(3), "Hidden (3)")
+    /// ORCH-5922: the phone has no Hidden list any more, so a workspace hidden earlier must still show its pinned row.
+    func testAWorkspaceHiddenEarlierKeepsItsPinnedRow() {
+        let row = StartRow(id: "a", name: "A", icon: nil, color: nil, dashboard: URL(string: "https://a.example"), tiles: [], hidden: true)
+        XCTAssertEqual(StartRules.shown([row]), [row])
     }
 
     @MainActor

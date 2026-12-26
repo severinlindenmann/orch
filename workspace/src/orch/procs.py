@@ -31,16 +31,20 @@ def _launcher_children(pid: int) -> list[int]:
 RUN_WITHIN_GRACE = 5.0  # after the kill: how long the output may still take to end
 
 
-def run_within(argv: list[str], *, timeout: float, capture_output: bool = True, **popen):
+def run_within(argv: list[str], *, timeout: float, capture_output: bool = True, input=None, **popen):
     """`subprocess.run(argv, capture_output=True, timeout=...)` whose timeout really ends the call AND the
     program (ORCH-3072). On Windows `subprocess.run` kills only the venv launcher and then reads the output
     with no limit, while the real Python behind it holds the output and keeps running: the caller hung, and
     the orch command it had given up on could still do its work later. Here the launcher's real-python child
     is ended too (not the rest of the tree: a helper it already started keeps running) and the last read is
-    limited. Raises subprocess.TimeoutExpired like `subprocess.run`."""
+    limited. `input`: what the program reads, as with `subprocess.run` (Popen itself takes no `input`: a
+    caller that handed one over got a TypeError here, on Windows only). Raises subprocess.TimeoutExpired like
+    `subprocess.run`."""
+    if input is not None:
+        popen["stdin"] = subprocess.PIPE
     p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **popen)
     try:
-        out, err = p.communicate(timeout=timeout)
+        out, err = p.communicate(input, timeout=timeout)
     except subprocess.TimeoutExpired:
         for child in _launcher_children(p.pid):  # the child first, while its parent still says whose it is
             with contextlib.suppress(OSError, subprocess.SubprocessError):
@@ -154,9 +158,8 @@ def background_popen_kwargs() -> dict[str, int | bool]:
 #   2. a busy computer: while the 1-minute load per core is over `workspace.background_load`, heavy
 #      background work (checks, looks, cleanups) is not started (it is started by a later command);
 #   3. no start from inside: a background process carries ORCH_BG_DEPTH and never starts another one.
-# Helpers (ORCH-2502): the starts no person made have a limit of their own, `workspace.auto_max` (default 2),
-# and wait while the 5-minute load per core is over `workspace.background_load` (helpers_busy below; the
-# count and the line they wait in are runs_live's: auto_hold).
+# Helpers have a rule of their own (runs_live.may_start, ORCH-4929): how many at once and when the computer is
+# too busy for one more. `workspace.background_load` is only about background tasks.
 
 BG_DEPTH = "ORCH_BG_DEPTH"  # set for every background process orch starts: how deep under a command it runs
 BG_MAX_DEFAULT = 4  # background processes at once per workspace ([workspace] background_max)
@@ -278,31 +281,6 @@ def _load_per_core() -> float | None:
         return os.getloadavg()[0] / (os.cpu_count() or 1)
     except (OSError, AttributeError):
         return None
-
-
-def _load5_per_core() -> float | None:
-    """The 5-minute load average per core; None where the system has none (Windows). Tests replace this."""
-    try:
-        return os.getloadavg()[1] / (os.cpu_count() or 1)
-    except (OSError, AttributeError):
-        return None
-
-
-def helpers_busy(root: Path | None) -> float | None:
-    """ORCH-2502: the 5-minute load per core while it is over `workspace.background_load`, else None. While
-    it is, orch starts no helper by itself (runs_live.auto_hold): a helper is the heaviest thing orch
-    starts, and the 5-minute number still shows the helpers that started a moment ago. Over as soon as the
-    1-minute load is back under the limit (ORCH-4787). The same limit as
-    the background work's, the same switch for the test runners; Windows reports no load."""
-    if os.environ.get("ORCH_NO_LOAD_HOLD") == "1":
-        return None
-    load = _load5_per_core()
-    most = bg_limits(root)[1]
-    if load is None or load <= most:
-        return None
-    # ORCH-4787: the 5-minute number stays high for minutes after an overload; the last minute says it ended
-    last = _load_per_core()
-    return None if last is not None and last <= most else load
 
 
 def bg_busy(root: Path | None) -> bool:
@@ -611,8 +589,8 @@ def _helper_words(root: Path) -> str:
     except Exception:  # noqa: BLE001  doctor never fails on this line
         return ""
     now = "none works now" if n == 0 else f"{n} work{'s' if n == 1 else ''} now"
-    held = helpers_busy(root)
-    wait = "" if held is None else f"; none starts while the 5-minute load per core is {held:.1f}"
+    held = runs_live.busy_words(own=True)
+    wait = f"; none starts now: {held}" if held else ""
     return (
         f" It starts no more helpers by itself while {most} work, yours counted too ({now}{wait}); "
         f"change it with: orch config set workspace.auto_max <1-{config.HELPERS_MOST}>."
