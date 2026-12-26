@@ -734,7 +734,7 @@ test('Pull requests add-on page: the Merge queue card shows the two settings and
   const size = nodes(card, n => n.attrs?.['data-key'] === 'queue-size')[0];
   assert.equal(size.attrs['aria-label'], 'Pull requests in one group');
   assert.equal(size.value, '8'); assert.equal(size.children.length, 20);
-  const pressed = () => nodes(c.mergeQueueSection(c.state.settings.merge_queue), n => n.attrs?.['data-action'] === 'queue-check').map(n => [n.attrs['data-value'], n.attrs['aria-pressed']]);
+  const pressed = () => nodes(c.mergeQueueSection(c.state.settings.merge_queue_choices), n => n.attrs?.['data-action'] === 'queue-check').map(n => [n.attrs['data-value'], n.attrs['aria-pressed']]);
   assert.deepEqual(pressed(), [['github', 'true'], ['shadow', 'false'], ['local', 'false']]);
   assert.match(text(nodes(card, n => n.attrs?.['data-key'] === 'queue-bases-row')[0]), /Merges into.*main and master are never merged by the queue\..*develop/s);
   assert.doesNotMatch(text(card), /max_group|group_check|shadow|config\.toml/, 'plain words, no key names');
@@ -749,7 +749,7 @@ test('Pull requests add-on page: the Merge queue card shows the two settings and
   const none = p => nodes(p, n => n.attrs?.['data-key'] === 'settings-card-merge-queue').length;
   assert.equal(none(c.addonDetailPage({name:'publish', label:'Publish', active:true})), 0);
   assert.equal(none(c.addonDetailPage({...addon, active:false})), 0);
-  c.state.settings.merge_queue = null;
+  c.state.settings.merge_queue_choices = null;
   assert.equal(none(c.addonDetailPage(addon)), 0);
 });
 
