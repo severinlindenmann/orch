@@ -1,4 +1,4 @@
-"""orch pull-requests queue add|list|remove|run, needs, health, tend, failed-checks, helper-stopped, start|stop|status (contract: contracts/addons/pull-requests/README.md)."""
+"""orch pull-requests queue add|list|remove|run, needs, health, tend, failed-checks, helper-stopped, daily-summary, start|stop|status (contract: contracts/addons/pull-requests/README.md)."""
 
 from __future__ import annotations
 
@@ -301,9 +301,9 @@ def _tend(root: Path) -> dict:
 
 def _round(root: Path) -> None:
     """One round of the background watcher: read the linked pull requests (the Pull requests page and the live
-    state on tickets), then the Merge when green and failed-checks round, then the Health card's checks. A failed
-    read never stops that round."""
-    from . import health, poll, signin
+    state on tickets), then the Merge when green and failed-checks round, then the Health card's checks and the
+    daily summary card. A failed read never stops that round."""
+    from . import daily, health, poll, signin
 
     try:
         signin.use(root, _github)  # after a restart gh may use another login than the set one (ORCH-6159)
@@ -318,10 +318,12 @@ def _round(root: Path) -> None:
     try:
         _watch_round(root)
     finally:  # last: a slow server never holds up a merge
-        try:
-            health.tend(root, _github)
-        except Exception as e:  # noqa: BLE001 - the Health card never ends the round
-            print(f"Health: {e.__class__.__name__}: {str(e)[:200]}", flush=True)
+        # health first: the daily card says its answers
+        for name, part in (("Health", health.tend), ("Daily summary", daily.tend)):
+            try:
+                part(root, _github)
+            except Exception as e:  # noqa: BLE001 - neither ends the round
+                print(f"{name}: {e.__class__.__name__}: {str(e)[:200]}", flush=True)
 
 
 def _page_cmd(args, root: Path) -> int:
@@ -421,6 +423,21 @@ def _stopped_cmd(args, root: Path) -> int:
         "the merge queue (the Merge when green watcher, every minute)."
         if on
         else "Helper stopped: off."
+    )
+    print(json.dumps({"on": on}) if args.json else text, flush=True)
+    return 0
+
+
+def _daily_cmd(args, root: Path) -> int:
+    """daily-summary on|off|status: one summary card on Review a day, after 07:00."""
+    from . import daily
+
+    on = daily.set_on(root, args.state == "on") if args.state in ("on", "off") else daily.is_on(root)
+    text = (
+        "Daily summary: on. Once a day after 07:00 one card on Review: merged pull requests, open tickets and "
+        "health (the background service makes it, orch start)."
+        if on
+        else "Daily summary: off."
     )
     print(json.dumps({"on": on}) if args.json else text, flush=True)
     return 0
@@ -528,6 +545,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     hs.add_argument("state", nargs="?", choices=("on", "off", "status"), default="status")
     hs.add_argument("--json", action="store_true")
+    ds = sub.add_parser("daily-summary", help="one summary card on Review a day, after 07:00")
+    ds.add_argument("state", nargs="?", choices=("on", "off", "status"), default="status")
+    ds.add_argument("--json", action="store_true")
     w = sub.add_parser("watch")  # hidden: no help= keeps it out of the --help list
     w.add_argument("--root", help=argparse.SUPPRESS)
     args = p.parse_args(argv)
@@ -539,6 +559,8 @@ def main(argv: list[str] | None = None) -> int:
             return _checks_cmd(args, root)
         if args.cmd == "helper-stopped":
             return _stopped_cmd(args, root)
+        if args.cmd == "daily-summary":
+            return _daily_cmd(args, root)
         if args.cmd == "needs":
             got = needs_rows(root)
             print(json.dumps(got) if args.json else "\n".join(f"{r['title']}: {r['text']}" for r in got)
