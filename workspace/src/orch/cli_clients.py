@@ -11,7 +11,19 @@ import shlex
 import sys
 from pathlib import Path
 
-from orch import cardtext, msgsummary, net, publish, relay, templates, term, tickets, webhookcheck, webhooklog
+from orch import (
+    cardtext,
+    msgsummary,
+    net,
+    publish,
+    relay,
+    service_guard,
+    templates,
+    term,
+    tickets,
+    webhookcheck,
+    webhooklog,
+)
 from orch.errors import Refused
 from orch.text import clean_untrusted
 
@@ -1264,6 +1276,7 @@ def _run_relay(args, root: Path, out) -> None:
         sub not in ("connect", "invite", "status", "outbox", "view", "needs", "key", "signin", "link", "move")
         and not dry
         and not (sub == "webhook" and getattr(args, "wsub", None) in ("check", "released", "view"))
+        and not service_guard.visiting(root)  # ORCH-5361: a look from elsewhere sends nothing
     ):  # a preview sends nothing, not even the outbox; the webhook check is local only
         _resend_waiting(root)
         _key_once(root)
