@@ -538,7 +538,9 @@ Half-set or invalid settings stop the start (fail closed). With files in S3, cle
 bucket or prefix, stops the start too and says how many files are there (they could not be served). The endpoint and
 the key may change (the same bucket on a new address).
 
-The store side: a bucket and a key with read, write, list and delete on it; no CORS needed. Set a lifecycle rule that
+The store side: a bucket and a key with read, write, list and delete on it; no CORS needed (publish sends the
+browser to the store only for a plain `<img>`, `<audio>` or `<video>` load; what a script reads, such as `fetch()`
+or a `crossorigin` picture, streams through publish with its own headers). Set a lifecycle rule that
 aborts unfinished multipart uploads after a day: publish aborts its own on failure, but not while the store is off.
 
 What moves: shared files (`/f/`, ciphertext only; the key stays in the link) and files of static apps. Never: pages

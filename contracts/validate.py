@@ -6,7 +6,7 @@ chat-groups.schema.json and the host rules in cg_rules), and the transcription A
 against transcription-api.schema.json, the relay's reading of each answer, the result-key HKDF). Every examples/<kind>/ folder needs at least one valid-* and one invalid-* file.
 
 Run: uv run --python ">=3.11" --with jsonschema --with rfc3339-validator --with cryptography python contracts/validate.py [<kind> ...]
-With kinds (message-standard, review-card, activity, secrets, jobs, blocks, phone-results, inventory, addon-manifest, screen, counts, human, proposal, diag, tool-alert, phone-discard, sorted-phone, inbox-phone) only those draft-02 checks run.
+With kinds (message-standard, review-card, activity, secrets, jobs, blocks, phone-results, inventory, addon-manifest, screen, counts, human, proposal, diag, tool-alert, phone-discard, sorted-phone, inbox-phone, reach) only those draft-02 checks run.
 """
 import base64
 import hashlib
@@ -3263,7 +3263,16 @@ def kind_context_item():
         _expect(f"context-item receive {c['name']}", got, c["want"])
 
 
+def kind_reach():
+    for folder, name in (("reach-request", "request"), ("reach-run-body", "run_body"), ("reach-end-body", "end_body"),
+                         ("reach-result", "result"), ("reach-result-body", "result_body")):
+        check = _w("reach", name)
+        _examples(folder, lambda d, check=check: _msgs(check, d))
+    _core_clean("reach")
+
+
 KINDS = {
+    "reach": kind_reach,
     "review-card": kind_review_card,
     "activity": kind_activity,
     "secrets": kind_secrets,

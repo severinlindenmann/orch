@@ -105,7 +105,8 @@ def disk_free_pct(disk: dict[str, Any]) -> float:
 
 def disk_tone(disk: dict[str, Any]) -> str:
     free_pct, free = disk_free_pct(disk), float(disk.get("free_gb") or 0)
-    if free_pct < DISK_FULL_PCT or free < DISK_RESERVE_GB:
+    # ORCH-5390: a rule holds new helpers for this disk (the built-in one under 10 GB free, until 12): never "Fine"
+    if disk.get("held") or free_pct < DISK_FULL_PCT or free < DISK_RESERVE_GB:
         return FULL
     days = disk.get("full_in_days")
     if free_pct < DISK_NEAR_PCT or (days is not None and days <= DAYS_NEAR):

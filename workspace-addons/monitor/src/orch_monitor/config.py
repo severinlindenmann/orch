@@ -23,7 +23,7 @@ def read(root: Path) -> tuple[dict, list[str]]:
     """(the clean table, problems in plain words)."""
     p = Path(root) / ".orch" / "config.toml"
     try:
-        whole = tomllib.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
+        whole = tomllib.loads(p.read_text(encoding="utf-8-sig")) if p.is_file() else {}
     except (OSError, tomllib.TOMLDecodeError, UnicodeDecodeError):
         return dict(DEFAULTS), ["The workspace's config.toml can not be read; Monitor uses its defaults."]
     t = whole.get("monitor") if isinstance(whole.get("monitor"), dict) else {}

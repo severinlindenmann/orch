@@ -910,3 +910,14 @@ def test_a_share_never_starts_next_to_a_listening_server(folder, base, host):
 
     with listener(host, base, reuse=True), pytest.raises(OSError):
         share_server.make(folder, base, "m")
+
+
+def test_the_share_names_are_read_past_a_byte_order_mark_without_the_core(tmp_path, monkeypatch):
+    """ORCH-5500: the share server runs alone (`-I`) and reads config.toml itself then."""
+    from orch_services import share_server
+
+    monkeypatch.setitem(sys.modules, "orch", None)  # import orch fails, as with -I
+    (tmp_path / ".orch").mkdir()
+    text = '[services]\nshare_name = "Desk.example.test"\n'
+    (tmp_path / ".orch" / "config.toml").write_text(text, encoding="utf-8-sig")
+    assert share_server.set_names(tmp_path) == {"desk.example.test"}

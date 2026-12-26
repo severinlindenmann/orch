@@ -33,7 +33,8 @@ steps are marked `continue-on-error`, so its check stays green and only a warnin
 A pull request into develop on its own runs one **light** job (`scripts/ci_light.py`, about 5 minutes): words and
 style, ruff, the workspace tests that import the modules it changed (or a quarter of the suite as a sample when it
 changes what all tests share, a module no test imports, or more than a quarter of the suite; the test files it changed
-run by name next to that sample, unless they alone are more than a quarter: ORCH-4834), the rule tests that
+run by name next to that sample, unless they alone are more than a quarter: ORCH-4834; the sample leaves out the files
+that already ran whole: ORCH-4872), the rule tests that
 read the whole tree (`RULE_TESTS` plus every file named `test_no_*`, `test_*_lint`, `test_*_seams`, `test_*_scan_doors`,
 `test_*names*` or `test_spawn_argv`, and the node ids in `RULE_NODES`; about 25 s; they made most red queue groups on
 18-19 Nov), the suites of the add-ons it changed, the click-throughs it changed. A new rule test runs on every pull request by its file name alone.
@@ -82,6 +83,14 @@ never runs in a queue group, so a group gets no job more. The nightly full e2e r
 red story is a red run. Making it required on pull requests, or running it in queue groups, is the owner's choice.
 The heavy jobs run once in the queue group only: the workspace parts (Linux, and Windows for file,
 process or path code), the page smoke, the add-on suites and click-throughs, clock, relay, publish and transcription.
+
+**New and changed tests once on Windows (ORCH-4807).** From 15 to 22 Dec tests that fail only on Windows closed 45
+queue groups; group 5768 held eight pull requests and was red by one new test each from two of them. So a ready pull
+request that adds or changes a test file runs exactly those files in one Windows job, `windows-tests`
+(`scripts/ci_windows_tests.py`), and the final ci check waits for it, so a red one never joins a group. Only files a
+Windows job runs later too count (`SUITES`: the workspace tests, Factory, and the two Backup files of `sync-windows`).
+A file too long for the job (`BUDGET_S`, by the measured times in `workspace/tests/ci_times_windows.json`) runs only
+its changed tests; the log names it. Code that breaks an old, unchanged test on Windows is still found in the group.
 
 The merge queue can run `python scripts/ci_light.py --rules` (the whole-tree checks above that take seconds) on a
 group's merged tree on this computer before it pushes the group. It is **off** in the orch workspace (22 Dec: its
@@ -136,6 +145,7 @@ Increasing `max_group` does not help a PR that must run alone.
 |---|---|---|---|---|---|
 | final ci check (last job of `ci.yml`) | required | required | runs | runs | required |
 | light (words, style, ruff, tests of the changed code and add-ons) | required | | | | |
+| windows-tests (the new and changed test files, once on Windows, one job of about 10 minutes at most; ORCH-4807) | required when it adds or changes a test file that a Windows job runs, not while known red | | | | |
 | banned-words (rules) | required | required | | | skipped for `release/*` (already checked) |
 | headless-launch (rules): every browser start goes through `e2e/headless.cjs` / `.py` (ORCH-615) | runs (the queue stops on it) | required | | | runs |
 | contract-vectors (rules): every vector in `contracts/vectors` has a consumer replay test; changed examples that are not additive are warnings (R9.4, `scripts/check_contracts.py`) | runs (the queue stops on it) | required | | | runs |
@@ -156,7 +166,7 @@ Increasing `max_group` does not help a PR that must run alone.
 | publish, relay (with the relay browser page click-through, #2495), transcription | (ORCH-1118 q6) | required | runs unless proven | | required |
 | mobile | required (smoke set) | not run (owner, 20 Nov: ORCH-1118) | runs, full suite, also when proven | runs, with phone UI tests | required |
 | brand (words, tokens, CI time limits, Windows-safe paths: ORCH-872) | in light | required, always | runs unless proven | runs | required |
-| full e2e (`e2e` workflow, 03:17 UTC in winter, started by orch: see below; two jobs, `e2e (1/2)` = `rest` and `e2e (2/2)` = `long`, each under the 60-minute limit: `e2e/parts.py`, ORCH-2399) | | | | runs | |
+| full e2e (`e2e` workflow, 03:17 UTC in winter, started by orch: see below; two jobs, `e2e (1/2)` = `rest` and `e2e (2/2)` = `long`, each under the 60-minute limit and about as long as the other: `e2e/parts.py`, ORCH-2399, ORCH-4972) | | | | runs | |
 | perf at 10,000 seeded tickets (`perf` workflow: commands, pages, idle minute with the dashboard's share of one processor, ORCH-2507; nightly 02:41 UTC (started by orch, ORCH-3137) against the owner's limits in `e2e/perf/limits.json`, ORCH-525; a queue group that touches `workspace/`, `workspace-addons/` or `e2e/perf/` fails only on more than 30% slower than develop's numbers, R8.3, ORCH-1609: per row the slowest of develop's three newest perf runs, because one develop run is one machine: against develop's newest run from a fast one the same group measured Search at +36% (red) and then +26% (green) on 4 Dec, ORCH-3112; develop's times are first rewritten for the speed of the runner at hand, measured by a fixed piece of work on every perf run: `scripts/perf_calibrate.py`, ORCH-2399; its `own-load` job, nightly and by hand only, measures the processor and memory of all of orch's own processes while stand-in helpers work and while nothing goes on, `e2e/perf/own_load.py`, and fails on more than 30% above develop's three newest good runs, ORCH-5741) | | required, when it touches orch | | runs | |
 
 On a pull request and a release, a check runs only when the change touches files it reads (paths filter in
@@ -310,6 +320,10 @@ The macOS workspace part, the dashboard click-throughs, the page smoke, the dash
 checks can run on a GitHub runner on the development Mac instead of GitHub's machines.
 ci.yml's `route` job (`scripts/mac_route.py`) decides once per run:
 
+- **The full phone suite is two jobs** (ORCH-4972): `mobile / test (1/2)` and `mobile / test (2/2)`, each on a Mac
+  of its own, each with its own build. Part 2 runs the UI classes listed as `PART2` in `mobile.yml`; part 1 runs
+  everything else (the unit tests and every other UI class, a new one too). A red run keeps `mobile-red-run-1` or
+  `-2`. The pull request smoke set, a hunt and the w2w walk stay one job (`mobile / test (1/1)`).
 - **The phone suite stays on GitHub's Mac** (owner 23 Nov, after the trial): on this Mac's runner the phone build
   and UI tests did not finish in 75 minutes (GitHub: 45-48) and held the one runner and the xcodebuild lock that
   helpers' phone builds need, so the `mobile` job never follows the route.

@@ -571,7 +571,7 @@ def warn_hours(root: Path) -> float:
     try:
         import tomllib
 
-        v = tomllib.loads(p.read_text(encoding="utf-8")).get("usage", {}).get("warn_hours")
+        v = tomllib.loads(p.read_text(encoding="utf-8-sig")).get("usage", {}).get("warn_hours")
     except (OSError, ValueError, ImportError, AttributeError):
         return WARN_HOURS
     if isinstance(v, (int, float)) and not isinstance(v, bool) and 1 <= v <= 72:

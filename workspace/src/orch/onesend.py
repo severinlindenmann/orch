@@ -515,6 +515,10 @@ def wire(root: Path, msg: dict) -> dict:
         return msg
     if msg.get("schema") == SCHEMA_V2:
         return _ready(root, {**msg, "to": PERSON})
+    if isinstance(msg.get("body"), dict) and "inbox_view" in msg["body"]:
+        # no chat item (ORCH-5946): made for this one phone (another person's shows only their own drops), and
+        # the Inbox tab reads it from the phone's own list, never from the feed every device gets
+        return msg
     m = to_person(root, msg)
     return msg if m is None else _ready(root, m)
 

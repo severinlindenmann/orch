@@ -7,8 +7,9 @@ import os
 import subprocess
 
 import pytest
+from conftest import ensure_keys
 
-from orch import ghmerge, review, tickets
+from orch import ghmerge, history, review, tickets
 
 PR = "https://github.com/acme/app/pull/12"
 HEAD = "a" * 40
@@ -36,6 +37,9 @@ class FakeGh:
         self.review_err = ""  # #1764: GitHub refuses the APPROVE review with this text
         self.lost = 0  # this many next merges land on GitHub but their answer gets lost on the way back
         self.author = "helper-bot"  # who wrote the pull request (ORCH-1118)
+        self.listed = None  # the pull request's own whole file list (ORCH-6186; None: refused)
+        self.base_now = "develop"  # its base branch once that list was read
+        self.count = None  # how many files GitHub says it changes (None: as many as listed)
         self.quarantine_runs = None  # run ids of the quarantine workflow on the head (None: no such workflow)
 
     def __call__(self, argv, env=None, **kw):
@@ -62,6 +66,13 @@ class FakeGh:
             return subprocess.CompletedProcess(argv, 0, json.dumps({"baseRefName": "develop"}), "")
         if args[:2] == ["api", f"repos/acme/app/compare/develop...{self.head}"]:
             return subprocess.CompletedProcess(argv, 0, json.dumps(self.files), "")
+        if args[:3] == ["api", "--paginate", "repos/acme/app/pulls/12/files?per_page=100"]:
+            out = "".join(json.dumps(f, ensure_ascii=False) + "\n" for f in self.listed or [])
+            return subprocess.CompletedProcess(argv, 1 if self.listed is None else 0, out, "")
+        if args[:2] == ["pr", "view"] and args[3:] == ["--json", "headRefOid,baseRefName,changedFiles"]:
+            n = len(self.listed or []) if self.count is None else self.count
+            facts = json.dumps({"headRefOid": self.head, "baseRefName": self.base_now, "changedFiles": n})
+            return subprocess.CompletedProcess(argv, 0, facts, "")
         if args[0] == "api" and args[1].startswith("repos/acme/app/contents/"):
             name, _, ref = args[1].removeprefix("repos/acme/app/contents/").partition("?ref=")
             if ref == self.head and name in self.whole:
@@ -833,6 +844,52 @@ def test_a_workflow_name_that_is_no_plain_path_is_not_read_whole(monkeypatch):
     assert ghmerge._whole_texts(read, "gh", "acme/app", HEAD, many) == {}
 
 
+def _many(n: int, *last) -> list:
+    return [{"filename": f"src/f{i}.py", "status": "modified"} for i in range(n - len(last))] + list(last)
+
+
+def test_a_workflow_past_githubs_compare_limit_is_found_in_the_whole_list(gh):
+    """ORCH-6186: compare lists 300 files; the queue counts the workflow after them, so the card must too."""
+    gh.files, gh.listed = _many(300), _many(400, _wf_file("    timeout-minutes: 30 # a\u2028b"))
+    for how in ({}, {"own": True}, {"must_read": True}):
+        wf = ghmerge.workflow_check(PR, HEAD, **how)
+        assert [f["name"] for f in wf["files"]] == [WF] and wf["safe"] is False
+
+
+def test_a_large_change_without_a_workflow_is_no_workflow_change(gh):
+    gh.files, gh.listed = _many(300), _many(400)
+    assert ghmerge.workflow_check(PR, HEAD, must_read=True) is None
+    gh.files = _many(299)
+    gh.calls.clear()
+    assert ghmerge.workflow_check(PR, HEAD) is None
+    assert not any("--paginate" in c for c in gh.calls)  # a whole compare needs no second read
+
+
+@pytest.mark.parametrize("cut", ["refused", "short", "twice", "most", "odd", "rename", "base", "other"])
+def test_a_large_change_not_read_whole_counts_as_a_workflow_change(gh, cut):
+    gh.files, gh.listed = _many(300), _many(400)
+    if cut == "refused":
+        gh.listed = None
+    elif cut == "short":
+        gh.count = 401
+    elif cut == "twice":
+        gh.listed = [*_many(399), {"filename": "src/f0.py", "status": "modified"}]
+    elif cut == "most":
+        gh.listed = _many(ghmerge.FILES_MOST)
+    elif cut == "base":  # pointed at another base branch while the list was read
+        gh.base_now = "main"
+    elif cut == "other":  # compare saw a workflow that the list does not have
+        gh.files = _many(300, _wf_file("x"))
+    elif cut == "odd":
+        gh.listed = [*_many(399), "no file"]
+    else:
+        gh.listed = _many(400, {"filename": "src/b.py", "status": "renamed", "previous_filename": None})
+    wf = ghmerge.workflow_check(PR, HEAD)
+    assert wf["safe"] is False and ghmerge.UNSEEN_FILES in ghmerge.workflow_words(wf)
+    with pytest.raises(ghmerge.GitHubUnreachable):  # a card nobody looks at is not made on half a list
+        ghmerge.workflow_check(PR, HEAD, must_read=True)
+
+
 class FakeClock:
     """ghmerge's time: sleeping only moves the clock, so the retries of a few minutes take no real time."""
 
@@ -1172,6 +1229,60 @@ def test_a_renewal_that_fails_or_comes_too_late_changes_nothing(tk, run, gh, mon
     assert mergecards.renew(root, tid, q, PR, seen) is False and _open(tickets.load(root, tid)) == []
 
 
+def _sync_rewrites(root, tid, fn):
+    """What a sync apply does: the ticket file changes, core made nothing."""
+    p = tickets.ticket_path(root, tid)
+    t = json.loads(p.read_text(encoding="utf-8"))
+    fn(t)
+    p.write_text(json.dumps(t, indent=2), encoding="utf-8")
+
+
+def _synced_card(root, run, tid):
+    ensure_keys(root)
+    history.enable_sync(root, adopt=True)
+    FakeGh.tid = tid
+    assert _ask(run, tid)[0] == 0
+
+
+def test_with_sync_on_a_merge_card_asked_here_is_still_renewed(tk, run, gh):
+    root, tid = tk
+    _synced_card(root, run, tid)
+    _moved(gh, GREEN)
+    t = _look(root)
+    (q,) = _open(t)
+    assert q["id"] == "q2" and q["action"]["head"] == NEW and history.asked_here(root, t, q)
+
+
+def test_a_merge_card_not_asked_here_is_never_renewed(tk, run, gh, monkeypatch):
+    root, tid = tk
+    _synced_card(root, run, tid)
+    _sync_rewrites(root, tid, lambda t: t["questions"][0].update(text="Merge it?", asked_by="agent:peer"))
+    before = tickets.load(root, tid)["questions"]
+    _moved(gh, GREEN)
+    prepared = []  # nothing is read from GitHub for a new card
+    monkeypatch.setattr(ghmerge, "summary", lambda *a: prepared.append(a))
+    t = _look(root)
+    assert prepared == []
+    assert t["questions"] == before and not history.asked_here(root, t, t["questions"][0])
+
+
+def test_a_merge_card_that_loses_its_proof_during_the_renewal_is_left_alone(tk, run, gh, monkeypatch):
+    root, tid = tk
+    _synced_card(root, run, tid)
+    card = _q(root, tid)
+    summary = ghmerge.summary
+
+    def meanwhile(url, head):  # taken back here, then opened again through sync, word for word
+        tickets.take_back(root, tid, "q1", "Not needed", "agent:x")
+        _sync_rewrites(root, tid, lambda t: t.update(questions=[card]))
+        return summary(url, head)
+
+    monkeypatch.setattr(ghmerge, "summary", meanwhile)
+    _moved(gh, GREEN)
+    t = _look(root)
+    assert t["questions"] == [card] and not history.asked_here(root, t, card)
+
+
 def test_needs_looks_at_the_pull_request_of_an_open_merge_card(tk, run, gh, monkeypatch):
     from orch import stuck
 
@@ -1180,3 +1291,25 @@ def test_needs_looks_at_the_pull_request_of_an_open_merge_card(tk, run, gh, monk
     looks = []
     monkeypatch.setattr(stuck, "_spawn_look", looks.append)
     assert stuck._unmerged_rows(root, tickets.list_all(root), 10_000.0) == [] and looks == [root]
+
+
+def test_the_new_card_keeps_the_step_it_belongs_to(tk, run, gh):
+    """ORCH-5881: a card tied to a step with --check stays tied after a new commit replaces it."""
+    root, tid = tk
+    FakeGh.tid = tid
+    assert run("check", "add", tid, "Release it", "--by", "agent:x")[0] == 0
+    assert _ask(run, tid, "--check", "c1")[0] == 0
+    _moved(gh, GREEN)
+    (q,) = _open(_look(root))
+    assert q["id"] == "q2" and tickets.checks_of(q) == ["c1"]
+
+
+def test_a_removed_step_never_blocks_the_new_card(tk, run, gh):
+    root, tid = tk
+    FakeGh.tid = tid
+    assert run("check", "add", tid, "Release it", "--by", "agent:x")[0] == 0
+    assert _ask(run, tid, "--check", "c1")[0] == 0
+    assert run("check", "remove", tid, "c1", "--by", "agent:x")[0] == 0
+    _moved(gh, GREEN)
+    (q,) = _open(_look(root))
+    assert q["id"] == "q2" and tickets.checks_of(q) == []
