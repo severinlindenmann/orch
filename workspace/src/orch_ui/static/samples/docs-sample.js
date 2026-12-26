@@ -2829,7 +2829,8 @@ window.DOCS_SAMPLE = {
    "good": [
     "Changes to the checks themselves, and merges you press on a card, run alone.",
     "A pull request that fell behind is checked once on top of develop; nobody updates it by hand.",
-    "One built on another that has an open security finding waits until that one is fixed."
+    "One built on another that has an open security finding waits until that one is fixed.",
+    "Home shows a Health card: the checks of the branch and the merge queue, and each connected server that is turned on."
    ],
    "related": [
     "review"
