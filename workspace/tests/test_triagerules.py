@@ -150,6 +150,17 @@ def test_missing_proof_stays_and_costs_no_round(proj):
     assert reviewer.rounds(proj, t["id"]) == before
 
 
+@pytest.mark.parametrize(("missing", "words"), [(["a"], "(1 point)"), (["a", "b"], "(2 points)")])
+def test_missing_proof_is_counted_in_plain_words(proj, monkeypatch, missing, words):
+    """ORCH-5697: one missing point read "(1 points)"."""
+    t = _mk(proj, "Fix the parser bug", status="ready", checklist=[_step(1)])
+    monkeypatch.setattr(triagerules.proofcheck, "by_program", lambda *a, **k: False)
+    monkeypatch.setattr(triagerules.proofcheck, "check", lambda *a, **k: {"missing": missing})
+    r = triagerules.run(proj, ME, T)
+    assert not r["moved"] and _get(proj, t)["status"] == "ready"
+    assert [k["why"] for k in r["kept"]] == [f"every step is done, but evidence is missing {words}"]
+
+
 # ---- rule 3: the day has passed
 
 

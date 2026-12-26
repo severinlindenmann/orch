@@ -27,7 +27,7 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
-VERSION = 13  # a changed row or entry shape rebuilds the index (13: started)
+VERSION = 14  # a changed row or entry shape rebuilds the index (14: conversations)
 NOTE_HEAD = 200
 _STAMP_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")  # as orch writes times
 _FILE_RE = re.compile(r"^(t_.*)\.json$", re.S)  # as tickets.list_all globs: t_*.json
@@ -175,7 +175,7 @@ def done_at(t: dict):
 
 def _row(t: dict) -> dict:
     """The index row of one parsed ticket file."""
-    from orch import tickets
+    from orch import tickets, usage
 
     steps = [x for x in t.get("checklist") or [] if isinstance(x, dict)]
     stamps = [h["at"] for h in t.get("history") or [] if isinstance(h, dict) and isinstance(h.get("at"), str)]
@@ -231,6 +231,8 @@ def _row(t: dict) -> dict:
         "note_head": note[:NOTE_HEAD] if isinstance(note, str) else None,
         "done_at": done_at(t),  # the Tickets page's Done order and "since" filter (ORCH-3569)
         "closed_at": t.get("closed_at"),
+        # who shares a conversation's cost and time (ORCH-5544)
+        "conversations": [sid for _, sid in usage._conversations(t)],
     }
 
 

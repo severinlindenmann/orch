@@ -3074,8 +3074,12 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 else DEVICE_LINK_SIGN_IN
             )
             return self._send(403, said.encode(), "text/plain; charset=utf-8")
-        from orch import pagelaunch
+        from orch import pagelaunch, services
 
+        base = pagelaunch.remote_base(self.root, "dashboard")
+        closed = services.network_problems(self.root, "dashboard", os.getpid())
+        if closed:  # no link to an address that did not open (ORCH-5419); the page shows a 403's sentence
+            return self._send(403, " ".join(closed).encode(), "text/plain; charset=utf-8")
         token = pagelaunch.write_launch_token(self.root, "dashboard", life=pagelaunch.PRINTED_LIFE)
         if not token:
             return self._send(503, b"The link could not be made. Try again.", "text/plain")
@@ -3084,7 +3088,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             json.dumps(
                 {
                     "fragment": "#launch=" + token,
-                    "base": pagelaunch.remote_base(self.root, "dashboard"),
+                    "base": base,
                     "valid_seconds": pagelaunch.PRINTED_LIFE,
                 }
             ).encode(),

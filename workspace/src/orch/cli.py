@@ -1907,32 +1907,35 @@ def run(args: argparse.Namespace) -> None:
         normalprio.lift_self()  # ORCH-3615: what it restarts inherits this process's priority
         if not args.project_only:  # first: with another ORCH_HOME there is nothing to update
             addons.tool_env_change_ok()
-        if args.to:
-            if args.project_only or args.after_install:
-                raise Refused("--to goes with a plain orch update.")
-            addons.switch_to(args.to)
-        elif not args.project_only and not args.after_install:
-            how, text = addons.leave_pin_if_newer()
-            if how == "stay":
-                _out(args, {"ok": True, "updated": False, "held": addons.pinned()}, text)
-                return
-            if text:
-                print(text, file=sys.stderr)
-        if not args.project_only and not args.after_install and not args.json:
-            from orch import updateinfo
-
-            for line in updateinfo.announce_lines(root):  # the versions, before the install starts
-                print(line, file=sys.stderr)
+        if args.to and (args.project_only or args.after_install):
+            raise Refused("--to goes with a plain orch update.")
         report, notes = [], []
-        done = addons.update(
-            root,
-            args.project_only,
-            args.after_install,
-            json_output=args.json,
-            report=report,
-            nonce=args.update_nonce,
-            notes=notes,
-        )
+        with contextlib.ExitStack() as hold:
+            if not args.project_only and not args.after_install:
+                hold.enter_context(addons.hold_as_before_on_failure())  # a failed install changes no hold
+            if args.to:
+                addons.switch_to(args.to)
+            elif not args.project_only and not args.after_install:
+                how, text = addons.leave_pin_if_newer()
+                if how == "stay":
+                    _out(args, {"ok": True, "updated": False, "held": addons.pinned()}, text)
+                    return
+                if text:
+                    print(text, file=sys.stderr)
+            if not args.project_only and not args.after_install and not args.json:
+                from orch import updateinfo
+
+                for line in updateinfo.announce_lines(root):  # the versions, before the install starts
+                    print(line, file=sys.stderr)
+            done = addons.update(
+                root,
+                args.project_only,
+                args.after_install,
+                json_output=args.json,
+                report=report,
+                nonce=args.update_nonce,
+                notes=notes,
+            )
         if args.after_install:
             pass
         elif args.project_only and (args.json or not report):

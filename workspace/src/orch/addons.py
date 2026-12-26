@@ -301,6 +301,35 @@ def _unpin() -> None:
         pass
 
 
+@contextlib.contextmanager
+def hold_as_before_on_failure():
+    """Around an update that may leave, change or begin a hold (switch_to, leave_pin_if_newer): they write
+    the hold before the install runs. When that install fails, orch is still what it was, so the hold is put
+    back as it was: a held release stays held (without its hold it would count as a development build that
+    never sees an update again), and a go-back that did not happen leaves no hold. When the install itself
+    worked and only a step after it failed (the recorded install source changed), the hold stays as this
+    update wrote it: orch IS the new build then. On Windows the install finishes after this command; a
+    failure there is not seen here."""
+    try:
+        before = _pin_path().read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        before = None
+    source = _install_origin().get("ref")
+    try:
+        yield
+    except BaseException:
+        try:
+            if _install_origin().get("ref") != source:
+                pass  # the install happened: what the update wrote fits the orch that is in place now
+            elif before is None:
+                _pin_path().unlink(missing_ok=True)
+            else:
+                _write_atomic(_pin_path(), before)
+        except OSError:
+            pass
+        raise
+
+
 def pinned() -> dict | None:
     """{"release", "sha", "left", "repo"} while this install is held at a release it went back to (the
     install source's ref is that release's commit), else None. A pin whose commit is no longer the source's
@@ -344,6 +373,8 @@ def go_back_to(number: int | str) -> None:
         raise Refused(f"Release {number} was not found. The newest releases are: {have}.")
     current = updateinfo.installed()["release"]
     held = pinned()
+    if current is None and not held and line:
+        current = line[0][0]  # no release recorded for this install: it leaves the newest one that is out
     left = max((x for x in (current, held and held["left"], number) if x), key=updateinfo.vkey)
     _SWITCH_TO, _SWITCH_REPO = sha, r
     _write_atomic(_pin_path(), json.dumps({"release": number, "sha": sha, "left": left, "repo": r}))
@@ -3872,7 +3903,7 @@ def _pending_install(started: float) -> dict | None:
         return None
 
 
-def _stored_release() -> int | None:
+def _stored_release() -> int | str | None:
     from orch import updateinfo
 
     return updateinfo.installed()["release"]
@@ -3912,8 +3943,9 @@ def _load_snapshot(root: Path, nonce: str | None) -> dict | None:
         return None
     path.unlink(missing_ok=True)
     d["sha"] = _sha_or_none(d.get("sha"))
-    rel = d.get("release")
-    d["release"] = rel if isinstance(rel, int) and not isinstance(rel, bool) and rel > 0 else None
+    from orch import updateinfo
+
+    d["release"] = updateinfo.as_version(d.get("release"), stored=True)  # 33, or "33.1" for a fix release
     return d
 
 
