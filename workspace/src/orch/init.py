@@ -279,7 +279,10 @@ def recommended(root: Path, yes: bool = False, interactive: bool = False) -> lis
     ]
     mans = addons.discover()
     installed = (set(addons.installed_names()) & set(mans)) | set(addons.CORE_ADDONS)
-    for name, m in addons.shipped_recommended().items():  # shipped with orch, not installed yet
+    # Shipped with orch, not installed yet. Read from the list inside the package: asking the repo fetched all
+    # of it once per shipped add-on, about a minute with nothing on the screen (ORCH-4633).
+    fetch = not addons.bundled_manifests()
+    for name, m in addons.shipped_recommended(fetch=fetch).items():
         mans[name] = m
         rows.append({"name": name})
     if not rows:
@@ -302,6 +305,10 @@ def recommended(root: Path, yes: bool = False, interactive: bool = False) -> lis
     before = set(addons.active(root))  # whatever is on already stays on, whatever fails
     now: list[str] = []  # turned on at once (already installed); the rest wait for the one reinstall
     out = io.StringIO()
+    missing = [n for n in names if n not in installed]
+    if missing:  # to stderr, so init --json stays clean
+        sys.stderr.write(f"Installing {', '.join(missing)} (up to a minute) ...\n")
+        sys.stderr.flush()
     try:
         # one reinstall for all of them (on Windows a second background install is refused while one runs)
         batch = addons.batch_install(root) if set(names) - installed else contextlib.nullcontext()
