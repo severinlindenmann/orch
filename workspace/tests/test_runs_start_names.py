@@ -1,4 +1,5 @@
-"""ORCH-4934: the start of a helper lives in runs_start.py; its old names on runs still work."""
+"""ORCH-4934: the start of a helper lives in runs_start.py and what it is told in runs_prompt.py; their
+old names on runs still work."""
 
 import ast
 import subprocess
@@ -7,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from orch import runs, runs_start
+from orch import runs, runs_prompt, runs_start
 
 
 def _defined(module) -> list[str]:
@@ -22,15 +23,25 @@ def _defined(module) -> list[str]:
     return names
 
 
-def test_every_moved_name_is_still_on_runs():
-    moved = _defined(runs_start)
-    assert {"plan", "start", "wrap", "_wrap", "wrap_live", "start_prepare", "fresh_prompt"} <= set(moved)
-    assert [n for n in moved if getattr(runs, n, None) is not getattr(runs_start, n)] == []
+@pytest.mark.parametrize(
+    ("module", "some"),
+    [
+        (runs_start, {"plan", "start", "wrap", "_wrap", "wrap_live", "start_prepare"}),
+        (runs_prompt, {"fresh_prompt", "resume_prompt", "prepare_prompt", "_clip", "PLAN_READY", "THEIRS"}),
+    ],
+)
+def test_every_moved_name_is_still_on_runs(module, some):
+    moved = _defined(module)
+    assert some <= set(moved)
+    assert [n for n in moved if getattr(runs, n, None) is not getattr(module, n)] == []
 
 
-@pytest.mark.parametrize("first", ["orch.runs", "orch.runs_start"])
+@pytest.mark.parametrize("first", ["orch.runs", "orch.runs_start", "orch.runs_prompt"])
 def test_either_module_can_be_imported_first(first):
-    code = f"import {first}; from orch import runs, runs_start; assert runs.start is runs_start.start"
+    code = (
+        f"import {first}; from orch import runs, runs_prompt, runs_start; "
+        "assert runs.start is runs_start.start and runs.fresh_prompt is runs_prompt.fresh_prompt"
+    )
     subprocess.run([sys.executable, "-c", code], check=True)
 
 
@@ -46,3 +57,16 @@ def test_replacing_a_name_on_runs_reaches_the_moved_code(proj, new_ticket, monke
     monkeypatch.setattr(runs, "plan", plan)
     with pytest.raises(Asked):
         runs.start(proj, new_ticket(), "agent:t", agent="claude", mode="oneshot")
+
+
+@pytest.mark.parametrize(("name", "prepare"), [("fresh_prompt", False), ("prepare_prompt", True)])
+def test_replacing_a_prompt_on_runs_reaches_the_plan(proj, new_ticket, monkeypatch, name, prepare):
+    class Asked(Exception):
+        pass
+
+    def prompt(*a, **kw):
+        raise Asked
+
+    monkeypatch.setattr(runs, name, prompt)
+    with pytest.raises(Asked):
+        runs.plan(proj, new_ticket(), agent="claude", mode="oneshot", prepare=prepare)
