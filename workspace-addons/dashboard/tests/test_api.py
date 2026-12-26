@@ -894,9 +894,9 @@ def test_event_handler_flushes_initial_and_changed_revision_without_a_listener(w
     thread = threading.Thread(target=handler._events)
     thread.start()
     try:
-        assert initial.wait(1)
+        assert initial.wait(10)
         (ws / ".orch/tickets/new.json").write_text("{}")
-        assert changed.wait(1)
+        assert changed.wait(10)  # the watcher rests 16 looks long (ORCH-5741): over 1 s on a busy runner
         assert frames[0].startswith(b"event: rev\ndata: ")
         assert frames[0] != frames[1]
     finally:
