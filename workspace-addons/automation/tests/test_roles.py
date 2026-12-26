@@ -235,12 +235,13 @@ def test_automation_page_shows_the_same_totals(ws):
         [json.loads((ws / ".orch" / "tickets" / f).read_text()) for f in ("t_role01.json", "t_fnd001.json")],
     )
     cells = table["rows"][0]["cells"]
+    # ORCH-5369: every cell names its number, so the phone's one line without column names still reads
     assert cells == {
         "role": cells["role"],
-        "runs": "2 (1 skipped)",
-        "findings": "1",
-        "tickets": "1 fixed · 0 open · 0 dropped",
-        "files": "none",
+        "runs": "2 runs (1 skipped)",
+        "findings": "1 finding",
+        "tickets": "tickets: 1 fixed, 0 open, 0 dropped",
+        "files": "no files",
     }
     assert table["rows"][0]["link"] == t["id"]
 
@@ -330,6 +331,80 @@ def test_finding_files_show_on_the_current_run_and_evidence_files_say_so(ws):
     assert r["outcome"] == "running" and r["files"] == [
         {"name": "shot.png", "state": "unknown", "kind": "evidence"}
     ]
+
+
+def _script_role(ws, tid="t_scr002", **automation):
+    ext = json.loads(json.dumps(REPEAT))
+    ext["automation"].update(automation)
+    return add_ticket(ws, tid, title="Count the cellar", ext=ext)
+
+
+def test_a_failed_script_run_says_the_script_failed_and_leads_to_what_it_printed(ws):
+    """ORCH-5369: it read "stopped early" and the page "The helper wrote no result": no helper was there."""
+    t = _script_role(ws, script="count-cellar")
+    at = datetime.now(UTC) - timedelta(seconds=30)
+    history(ws, t["id"], at.strftime("%Y-%m-%dT%H:%M:%SZ"), 2, 2)
+    art = ws / ".orch" / "tickets" / t["id"] / "artifacts"
+    art.mkdir(parents=True)
+    (art / "count-cellar-output.txt").write_text("ls: cannot access 'cellar': No such file or directory\n")
+    end = at.timestamp() + 3
+    os.utime(art / "count-cellar-output.txt", (end, end))
+    r = roles.runs(ws, t)[0]
+    assert r["outcome"] == "failed" and r["words"] == "the script failed" and r["tone"] == "bad"
+    assert r["text"] == "The script count-cellar failed (exit code 2). Open what it printed to see why."
+    assert [f["name"] for f in r["files"]] == ["count-cellar-output.txt"]
+    assert "helper" not in (r["words"] + r["text"]).lower()
+
+
+def test_a_script_run_names_only_the_output_of_its_own_failure(ws):
+    """An older failure's output file is not this run's; a script stopped at its limit says so; a good run is plain."""
+    t = _script_role(ws, group={"good": "0 * * * *", "second": "0 * * * *"})
+    old = datetime.now(UTC) - timedelta(days=2)
+    art = ws / ".orch" / "tickets" / t["id"] / "artifacts"
+    art.mkdir(parents=True)
+    (art / "second-output.txt").write_text("old")
+    os.utime(art / "second-output.txt", (old.timestamp(), old.timestamp()))
+    history(ws, t["id"], "2026-11-01T00:00:00Z", 1, 0, script="good")
+    history(ws, t["id"], "2026-11-01T00:05:00Z", 3600, 124, script="second")
+    late, good = roles.runs(ws, t)
+    assert good["outcome"] == "none" and good["words"] == "finished"
+    assert good["text"] == "The script good ran and ended without an error."
+    assert late["outcome"] == "failed" and late["files"] == []
+    assert late["text"] == "The script second was stopped at its time limit."
+
+
+def test_a_helper_run_that_ended_badly_still_reads_stopped_early(ws):
+    t = _role(ws)
+    history(ws, t["id"], "2026-11-01T00:00:00Z", 60, 1)
+    r = roles.runs(ws, t)[0]
+    assert r["outcome"] == "stopped" and r["words"] == "stopped early" and r["text"] == ""
+
+
+def test_a_repeat_of_scripts_only_is_marked_so_the_page_shows_no_helper_setting(ws):
+    one = _script_role(ws, "t_scr003", script="count-cellar")
+    two = _script_role(ws, "t_scr004", group={"good": "0 * * * *", "second": "0 * * * *"})
+    assert cli._role_schedule(ws, one)["script"] is True and cli._role_schedule(ws, two)["script"] is True
+    assert cli._role_schedule(ws, _role(ws))["script"] is False
+
+
+def test_list_says_automation_is_stopped_and_how_to_start_it(ws, capsys, monkeypatch):
+    """ORCH-5369: `orch automation list` named a next time while nothing would start it."""
+    _role(ws)
+    monkeypatch.setattr(cli.service, "running_pid", lambda root, **kw: None)
+    assert cli.main(["--dir", str(ws), "list"]) == 0
+    out = capsys.readouterr().out
+    assert "next " in out
+    assert out.rstrip().endswith(
+        "Automation is stopped: nothing starts by itself. Start it: orch automation start"
+    )
+    monkeypatch.setattr(cli.service, "running_pid", lambda root, **kw: 4242)
+    assert cli.main(["--dir", str(ws), "list"]) == 0
+    assert "Automation is stopped" not in capsys.readouterr().out
+    held = ws / ".orch/run/paused.json"
+    held.parent.mkdir(parents=True, exist_ok=True)
+    held.write_text("{}")
+    assert cli.main(["--dir", str(ws), "list"]) == 0
+    assert capsys.readouterr().out.rstrip().endswith("nothing starts by itself until orch resume.")
 
 
 def test_the_run_history_keeps_thirty_days_and_each_run_its_number(ws):

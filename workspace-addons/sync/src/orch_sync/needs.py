@@ -626,11 +626,11 @@ def rows(root):
                 copy["last_ok"] or copy["since"],
                 "orch sync copy now",
                 None,
-                title="Encrypted copy",
-                tone="warn",
+                title="Your encrypted copy is 3 days late or more",
+                tone="needs-you",
             )
         )
-    if copy["on"] and not copy["code_seen"] and not copy["key_damaged"]:
+    if copy["on"] and not copy["code_seen"] and not copy["no_key"] and not copy["key_damaged"]:
         out.append(
             row(
                 "copy",
@@ -640,7 +640,7 @@ def rows(root):
                 copy["since"],
                 "orch sync copy code",
                 None,
-                title="Encrypted copy",
+                title="Write down the recovery code of your encrypted copy",
                 tone="needs-you",
             )
         )

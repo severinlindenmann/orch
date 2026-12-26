@@ -9,6 +9,9 @@ Read `.agents/skills/orch-relay/workspaces.json` (next to this file). Pick by de
 
     orch relay send <workspace> "<text>" --ticket <id>{{#files}} [--file <path>]{{/files}}
 
+A text over 200 characters needs `--summary "<what they must know or do>"` (one or two lines, at most 200
+characters); the text opens under Details. Answers with `--reply-to` too.
+
 From a ticket's helper run, a text or file to another workspace goes out for that ticket by itself (no `--ticket`
 needed), so the answer comes back to it; `--no-ticket` sends it for none. The Chat helper must give `--ticket <id>`
 or `--no-ticket` for a new text to another workspace (an answer with `--reply-to` needs neither).
