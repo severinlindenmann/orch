@@ -273,7 +273,8 @@ const OrchBlocks = (() => {
     const room = window.UI && window.UI.pageRoom;
     return room && typeof room.under === 'function' ? !!room.under(ROOM_NARROW) : !!w && w < ROOM_NARROW;
   }
-  // One short row: {title, link, hover, facts: [text | node], side: [node], below: [node]}. `side` stays at the right of
+  // One short row: {title, link, hover, facts: [text | node], said: [text], side: [node], below: [node]}. `said` is the
+  // quiet line's hover text when a fact's node holds more than its words (a link's hidden note). `side` stays at the right of
   // the name (a switch, one or two buttons); `below` is a line of whole buttons under the quiet line (never squeezed
   // beside the name, never broken inside a word).
   function shortRow(o) {
@@ -285,7 +286,7 @@ const OrchBlocks = (() => {
     if (facts.length) {
       const f = el('span', 'short-fact');
       facts.forEach((x, i) => { if (i) f.append(' · '); f.append(x); });
-      f.title = facts.map(x => typeof x === 'string' ? x : x.textContent).join(' · ');
+      f.title = (o.said || facts.map(x => typeof x === 'string' ? x : x.textContent)).join(' · ');
       grow.append(f);
     }
     if (arr(o.below).length) { const acts = el('div', 'row'); acts.append(...o.below); grow.append(acts); }
@@ -410,6 +411,7 @@ const OrchBlocks = (() => {
     if (row.childNodes.length) s.append(row);
     if (arr(p.facts).length) s.append(splitFacts(p.facts, it));
     if (p.note) s.append(el('p', 'muted', p.note));
+    if (arr(p.meters).length) s.append(levels(p.meters, p.look));
     if (p.log) s.append(splitLog(p.log, it));
     const dg = p.danger, da = dg && dg.action, dargs = da && da.args || {};
     if (dg && da && da.op === 'addon.act' && VERB.test(String(dargs.verb)) && dargs.target === it.id && dg.confirm && arr(dg.confirm.lines).length) {
@@ -611,6 +613,15 @@ const OrchBlocks = (() => {
     return p;
   }
   const WSC_MSG = {both: 'Messages and files: both ways', out: 'Messages and files: only from here', in: 'Messages and files: only to here', none: 'No messages or files yet'};
+  const WSC_WAY = {both: 'both ways', out: 'only from here', in: 'only to here'};
+  // ORCH-5368: `files` is sent only when files go another way than messages
+  function wscMsg(w) {
+    const m = WSC_WAY[w.messages] ? w.messages : 'none', f = w.files === undefined ? m : WSC_WAY[w.files] ? w.files : 'none';
+    if (m === f) return WSC_MSG[m];
+    if (f === 'none') return 'Messages: ' + WSC_WAY[m] + ' · No files';
+    if (m === 'none') return 'Files: ' + WSC_WAY[f] + ' · No messages';
+    return 'Messages: ' + WSC_WAY[m] + ' · Files: ' + WSC_WAY[f];
+  }
   function drawWorkspaces(b) {
     const s = el('section', 'blk blk-wsc panel-stack'), items = arr(b.items), phones = arr(b.phones), key = String(b.title || 'workspaces');
     if (b.own && b.own.name) {
@@ -640,15 +651,19 @@ const OrchBlocks = (() => {
         const card = el('article', 'card wsc-card'); card.setAttribute('aria-label', w.name); card.dataset.tags = arr(w.tags).join(' ');
         const c = wscColor(w); if (c) card.dataset.c = c;
         const hd = el('header', 'wsc-card-h'), nm = el('div', 'grow');
-        nm.append(el('h3', '', w.name), wscOnline(w.online, w.seen));
+        nm.append(el('h3', '', w.name));
+        if (!b.unreachable) nm.append(wscOnline(w.online, w.seen));
         hd.append(wscBadge(w, 46, 'wsc-tile'), nm);
         const body = el('div', 'wsc-card-b');
         body.append(el('p', w.description ? 'wsc-desc' : 'wsc-desc muted', w.description || 'No description yet. The admin sets it.'));
         const tg = el('div', 'wsc-tags');
         if (arr(w.tags).length) for (const x of w.tags) { const t = el('button', 'chip wsc-tag', x); t.type = 'button'; t.dataset.tag = x; t.setAttribute('aria-label', 'Show workspaces with the tag ' + x); tg.append(t); }
         else tg.append(el('span', 'badge dashed', 'No tags yet'));
-        const both = el('p', 'wsc-both' + (w.messages === 'both' ? '' : ' is-not'));
-        both.append(icon('send'), icon('file'), el('span', '', WSC_MSG[w.messages] || WSC_MSG.none));
+        const all2 = w.messages === 'both' && (w.files === undefined || w.files === 'both');
+        const both = el('p', 'wsc-both' + (all2 ? '' : ' is-not'));
+        if (!(w.messages === 'none' && w.files && w.files !== 'none')) both.append(icon('send'));
+        if (w.files !== 'none') both.append(icon('file'));
+        both.append(el('span', '', wscMsg(w)));
         const two = el('div', 'wsc-rights2'); two.append(wscRights('You may', w.you), wscRights(w.name + ' may', w.they));
         body.append(tg, both, two);
         if (w.last) { const p = el('p', 'meta wsc-last'); p.append(shownLink2(w.link) ? linked('', w.link, ['Last message ' + w.last]) : 'Last message ' + w.last); body.append(p); }
@@ -687,7 +702,8 @@ const OrchBlocks = (() => {
       for (const p of phones) {
         const card = el('article', 'card pad wsc-phone'); card.setAttribute('aria-label', p.name);
         const badge = el('span', 'wsb s46'); badge.setAttribute('aria-hidden', 'true'); badge.append(icon(p.kind === 'browser' ? 'monitor' : 'phone'));
-        const g = el('div', 'grow'); g.append(el('h3', '', p.name), wscOnline(p.online, p.seen, p.kind === 'browser' ? 'A browser' : 'Phone'));
+        const g = el('div', 'grow'); g.append(el('h3', '', p.name));
+        if (!b.unreachable) g.append(wscOnline(p.online, p.seen, p.kind === 'browser' ? 'A browser' : 'Phone'));
         if (Number.isInteger(p.days_left)) g.append(el('p', 'meta', p.days_left === 1 ? 'Ends in 1 day unless used' : 'Ends in ' + p.days_left + ' days unless used'));
         card.append(badge, g, linked('btn outline sm', 'app:chat', [icon('chat'), 'Open in Chat']));
         pg.append(card);
@@ -721,10 +737,123 @@ const OrchBlocks = (() => {
   function convDraft(id, text) { if (WS_ID.test(String(id))) convDrafts.set(String(id), String(text).slice(0, 2000)); }
   function convSent(id) { convDrafts.delete(String(id)); }
 
+  // ---- The building kit (ORCH-4744, the owner picked draft D): one sentence on top, levels as bars or dials, a board
+  // of things as rows, tiles, bars or dials, and the add-on's own piece in a closed frame (pages/addon-own.js).
+  // A level always says itself in words; only warn and bad change its colour.
+  const LEVEL = {warn: ' is-near', 'needs-you': ' is-near', bad: ' is-full'};
+  function level(m, look) {
+    const max = Number(m.max) > 0 ? Number(m.max) : 100, share = Math.max(0, Math.min(100, Number(m.value) / max * 100)) || 0;
+    const words = m.text || (max === 100 ? m.value + '%' : m.value + ' of ' + max), d = el('div', look === 'dials' ? 'vb-dial' : 'vb-bar');
+    const near = LEVEL[tone(m.tone)] || '';
+    const mark = look === 'dials' ? el('div', 'vb-ring' + near) : el('div', 'progress' + near), inner = el('span', '', look === 'dials' ? Math.round(share) + '%' : '');
+    mark.setAttribute('role', 'img'); mark.setAttribute('aria-label', m.label + ': ' + words);
+    if (look === 'dials') mark.style.setProperty('--p', share.toFixed(1)); else inner.style.setProperty('--value', share.toFixed(1) + '%');
+    mark.append(inner);
+    const name = el(look === 'dials' ? 'strong' : 'span', '', m.label), said = el('span', 'vb-words', words);
+    d.append(...(look === 'dials' ? [mark, name, said] : [name, mark, said]));
+    return d;
+  }
+  function levels(items, look) {
+    const box = el('div', look === 'dials' ? 'vb-dials' : 'vb-bars');
+    box.append(...arr(items).map(m => level(m, look)));
+    return box;
+  }
+  const STATE_KIT = {good: 'ok', warn: 'warn', 'needs-you': 'warn', bad: 'bad', neutral: 'idle'};
+  const vbState = c => { const s = el('span', 'vb-st'), d = el('span', 'dot ' + STATE_KIT[tone(c.tone)]); d.setAttribute('aria-hidden', 'true'); s.append(d, el('span', '', c.label)); return s; };
+  const boardButtons = it => arr(it.actions).map(x => splitButton(x, it, 'btn outline sm')).filter(Boolean);
+  function boardItem(it, look) {
+    const tile = look === 'tiles', row = el(tile ? 'article' : 'li', tile ? 'card vb-tile' : look === 'rows' ? 'vb-row' : 'vb-thing');
+    row.dataset.tone = tone(it.state.tone);
+    const ic = iconNode(it.icon, 'vb-ic'), name = el('div', 'vb-name');
+    name.append(el('h3', '', it.title)); if (it.subtitle) name.append(el('span', 'subline', it.subtitle));
+    const acts = boardButtons(it), foot = el('div', 'vb-acts'); foot.append(...acts);
+    const text = it.text ? el('p', 'vb-text', it.text) : null, note = it.note ? el('span', 'meta', it.note) : null;
+    const many = arr(it.meters).length ? levels(it.meters, look === 'dials' ? 'dials' : 'bars') : null;
+    if (many && it.old) many.classList.add('is-old');
+    if (tile) {
+      const top = el('header', 'vb-tile-top'), body = el('div', 'vb-tile-body');
+      top.append(vbState(it.state)); if (ic) top.append(ic);
+      body.append(name); if (text) body.append(text);
+      row.append(top, body);
+      if (note || acts.length) { const f = el('footer', 'vb-tile-foot'); if (note) f.append(note); f.append(...acts); row.append(f); }
+      return row;
+    }
+    const head = look === 'rows' ? row : el('div', 'vb-head');
+    head.append(ic || el('span', 'vb-ic is-none'), name, vbState(it.state));
+    if (look === 'rows') { if (text || note) { const w = el('div', 'vb-say'); if (text) w.append(text); if (note) w.append(note); row.append(w); } if (acts.length) row.append(foot); return row; }
+    row.append(head); if (text) row.append(text); if (many) row.append(many); if (note) row.append(note); if (acts.length) row.append(foot);
+    return row;
+  }
+  function drawBoard(b) {
+    const look = ['tiles', 'bars', 'dials'].includes(b.look) ? b.look : 'rows', tiles = look === 'tiles';
+    const s = el('section', 'blk vb-board' + (tiles ? ' blk-above' : '')), head = blkHead(b), all = arr(b.items).filter(it => it && it.state && typeof it.title === 'string');
+    if (head) s.append(head);
+    if (!all.length) { const none = b.empty ? emptyState(b.empty) : el('p', 'blk-none', 'Nothing here yet.'), c = tiles ? el('div', 'card') : null; if (c) c.append(none); s.append(c || none); return s; }
+    const box = el(tiles ? 'div' : 'ul', tiles ? 'vb-tiles' : 'vb-list');
+    box.append(...all.map(it => boardItem(it, look))); s.append(box);
+    if (b.more > 0) s.append(el('p', 'blk-more', `+${b.more} more`));
+    return s;
+  }
+  function drawMeter(b) {
+    const s = el('section', 'blk'), head = blkHead(b), box = el('div', 'vb-pad');
+    if (head) s.append(head);
+    if (!arr(b.items).length) { s.append(b.empty ? emptyState(b.empty) : el('p', 'blk-none', 'Nothing here yet.')); return s; }
+    box.append(levels(b.items, b.look)); s.append(box);
+    if (b.more > 0) s.append(el('p', 'blk-more', `+${b.more} more`));
+    return s;
+  }
+  // Every button of a view as {verb, target, label, title, confirm, safe}: the only things an own page can press.
+  function viewButtons(blocks) {
+    const out = [], take = (x, it) => {
+      const a = x && x.action, args = a && a.args || {};
+      if (a && a.op === 'addon.act' && VERB.test(String(args.verb)) && it.id != null && args.target === it.id) out.push({verb: args.verb, target: it.id, label: String(x.label), title: String(it.title), confirm: x.confirm || null, safe: x.safe === true});
+    };
+    for (const b of arr(blocks)) {
+      if (b.type === 'board') arr(b.items).forEach(it => arr(it.actions).forEach(x => take(x, it)));
+      if (b.type === 'split') arr(b.groups).flatMap(g => arr(g.items)).forEach(it => [it.action, ...arr(it.question && it.question.buttons), ...arr(it.panel && it.panel.buttons)].forEach(x => take(x, it)));
+    }
+    return out;
+  }
+  // What the normal blocks call wrong, in words, worst first: orch writes it above an own page, which cannot hide it.
+  function viewWrong(blocks) {
+    const rank = {bad: 0, 'needs-you': 1, warn: 1}, seen = new Map();
+    let any = false;
+    const put = (t, words) => { any = true; if (rank[tone(t)] != null && !seen.has(words)) seen.set(words, tone(t)); };
+    for (const b of arr(blocks)) {
+      if (b.type === 'board') arr(b.items).forEach(it => { put(it.state.tone, it.title + ': ' + it.state.label); if (rank[tone(it.state.tone)] == null) arr(it.meters).forEach(m => { if (m.tone) put(m.tone, it.title + ': ' + m.label + ' ' + (m.text || m.value)); }); });
+      if (b.type === 'split') arr(b.groups).flatMap(g => arr(g.items)).forEach(it => put(it.state.tone, it.title + ': ' + it.state.label));
+      if (b.type === 'stat' && b.tone) put(b.tone, b.label + ': ' + b.value);
+      if (b.type === 'meter') arr(b.items).forEach(m => { if (m.tone) put(m.tone, m.label + ': ' + (m.text || m.value)); });
+      if (b.type === 'chips') arr(b.items).forEach(c => put(c.tone, c.label));
+      if (b.type === 'list') arr(b.items).forEach(it => { if (it.tone) put(it.tone, it.title); arr(it.chips).forEach(c => put(c.tone, it.title + ': ' + c.label)); });
+    }
+    if (!seen.size) for (const b of arr(blocks)) if (b.type === 'headline') put(b.tone, b.title);
+    const words = [...seen].sort((x, y) => rank[x[1]] - rank[y[1]]);
+    return {any, tone: words.length ? words[0][1] : 'good', words: words.map(w => w[0])};
+  }
+
   const draw = {
+    headline(b) {
+      const d = el('div', 'vb-line');
+      d.append(el('h2', '', b.title));
+      if (b.text) d.append(b.tone && b.tone !== 'neutral' ? vbState({label: b.text, tone: b.tone}) : el('p', 'muted', b.text));
+      return d;
+    },
+    meter: drawMeter,
+    board: drawBoard,
+    own(b) {   // drawn empty here; the page starts the frame in it (a redraw keeps a running one, by its key)
+      const s = el('section', 'blk'), head = blkHead(b), box = el('div', 'vb-own');
+      if (head) s.append(head);
+      box.dataset.ownFile = String(b.file); box.dataset.key = 'own-' + b.file;
+      box.setAttribute('role', 'group'); box.setAttribute('aria-label', String(b.title || 'Own piece'));
+      s.append(box);
+      return s;
+    },
     stat(b) {
       const d = el('div', 'stat t-' + tone(b.tone));
-      d.append(el('span', 'stat-value', b.value), el('span', 'stat-label', b.label));
+      const v = el('span', 'stat-value' + (String(b.value).length > 12 ? ' is-long' : ''), b.value);
+      d.append(v, el('span', 'stat-label', b.label));
+      if (b.text) d.append(el('span', 'stat-text', b.text));
       return d;
     },
     list(b) {
@@ -1062,22 +1191,28 @@ const OrchBlocks = (() => {
     const later = [];
     rowsList.forEach((r, n) => {
       const links = r.links && typeof r.links === 'object' ? r.links : {}, tones = r.tones && typeof r.tones === 'object' ? r.tones : {};
-      const main = cols.find(c => !(Object.prototype.hasOwnProperty.call(links, c.key) && shownLink2(links[c.key]))) || cols[0] || {};
-      const facts = [];
+      const ownLink = c => Object.prototype.hasOwnProperty.call(links, c.key) && shownLink2(links[c.key]);
+      const main = cols.find(c => !ownLink(c)) || cols[0] || {};
+      const facts = [], saids = [];
       for (const c of cols) {
         if (c.key === main.key) continue;
         const td = cell(c, (r.cells || {})[c.key]), text = td.textContent;
         if (!text || /cell-none/.test(td.className)) continue;
         const said = facts.length ? c.label + ': ' + text : text;
-        facts.push(c.type === 'text' && TONES.includes(tones[c.key]) ? toneChip(tones[c.key], said) : said);
+        const fact = c.type === 'text' && TONES.includes(tones[c.key]) ? toneChip(tones[c.key], said) : said;
+        // ORCH-5656: a cell keeps its own link here too (contracts/addon-manifest.md: a link of its own per cell)
+        facts.push(ownLink(c) ? linked('cell-ref', links[c.key], [fact]) : fact);
+        saids.push(said);
       }
-      if (r.subtitle) facts.push(String(r.subtitle));
+      if (r.subtitle) { facts.push(String(r.subtitle)); saids.push(String(r.subtitle)); }
       const side = [];
       for (const a of arr(r.actions)) { const btn = rowButton(a); if (btn) side.push(...openFirst(btn)); }
       const sw = r.toggle ? toggleEl(r.toggle) : null;
       if (sw) side.push(sw);
       const title = String((r.cells || {})[main.key] ?? '');
-      const row = shortRow({title, link: typeof r.link === 'string' && (TICKET.test(r.link) || HTTPS.test(r.link)) ? r.link : null, hover: title + (r.subtitle ? ' · ' + r.subtitle : ''), facts, side});
+      // every cell has a link of its own: the name keeps its own, as in the wide table
+      const rowLink = ownLink(main) ? links[main.key] : typeof r.link === 'string' && (TICKET.test(r.link) || HTTPS.test(r.link)) ? r.link : null;
+      const row = shortRow({title, link: rowLink, hover: title + (r.subtitle ? ' · ' + r.subtitle : ''), facts, said: saids, side});
       if (n >= show) { row.hidden = true; later.push(row); }
       list.append(row);
     });
@@ -1113,7 +1248,7 @@ const OrchBlocks = (() => {
   }
   // a kit icon by a checked name, through icon() above (parsed as SVG); an unknown name draws nothing
   function iconNode(id, cls) {
-    if (typeof window === 'undefined' || !window.icon || !/^[a-z][a-z-]{0,23}$/.test(String(id)) || !window.icon(id, 16, '')) return null;
+    if (typeof window === 'undefined' || !window.icon || !/^[a-z][a-z-]{0,23}$/.test(String(id)) || !/<(path|rect|circle|polyline|line|ellipse)\b/.test(window.icon(id, 16, ''))) return null;   // a name the kit does not have draws nothing
     const s = el('span', cls); s.setAttribute('aria-hidden', 'true'); s.append(icon(id));
     return s;
   }
@@ -1135,6 +1270,10 @@ const OrchBlocks = (() => {
     });
     return b;
   }
+  // What each row's menu is about now, by the key on its "…" button. A redraw keeps the row nodes on screen and gives them
+  // new texts and attributes, also when the order changed, but never new handlers: a handler asks here by the button's
+  // key of now, so "More for A" never opens the menu of the row that stood there before (ORCH-5476).
+  const menuItems = new Map();
   function menuRow(it, menuFor) {
     const acts = arr(it.actions), pinA = acts.find(isPin), first = acts.find(a => !isPin(a));
     const li = el('li', 'mrow' + (pinA && /unpin$/.test(pinA.action.op) ? ' is-pinned' : ''));
@@ -1160,11 +1299,13 @@ const OrchBlocks = (() => {
     const more = el('button', 'btn ghost icon sm mrow-more'); more.type = 'button';
     const mi = iconNode('more'); if (mi) more.append(mi); else more.textContent = '…';
     more.setAttribute('aria-haspopup', 'dialog'); more.setAttribute('aria-label', 'More for ' + it.title); more.title = 'More';
-    more.dataset.fkey = 'more:' + (pin ? pin.dataset.fkey.slice(4) : String(it.title));
-    more.onclick = () => menuFor(it, more);
+    more.dataset.fkey = 'more:' + (pin ? pin.dataset.fkey.slice(4) : vis && keyOf(vis, '') !== ':' ? keyOf(vis, '') : String(it.title));
+    menuItems.set(more.dataset.fkey, it);
+    const openMenu = () => menuFor(menuItems.get(more.dataset.fkey) || it, more);
+    more.onclick = openMenu;
     box.append(more); li.append(box);
     // a narrow page: a tap on the row (not on a button) opens its menu, the thumb's way in
-    li.onclick = e => { if (tight() && !e.target.closest('button,a,select,input')) menuFor(it, more); };
+    li.onclick = e => { if (tight() && !e.target.closest('button,a,select,input')) openMenu(); };
     return li;
   }
   // The row menu: a modal dialog (focus goes in, Esc and a click beside it close, focus goes back to "…").
@@ -1393,26 +1534,40 @@ const OrchBlocks = (() => {
   };
   function serverPagedList(b, p) {
     const shown = arr(b.items).length;
+    // ORCH-5505: a shared copy holds pages 1 to `pagesHeld` and asks nobody: Next ends there, and a line says so
+    const held = Number.isInteger(opts.pagesHeld) && opts.pagesHeld >= 1 && opts.pagesHeld < p.of ? opts.pagesHeld : null, last = held || p.of;
     const s = draw.list({...b, at: p.from});
     s.dataset.listPage = String(p.at);
     const nav = el('nav', 'row blk-pager'); nav.setAttribute('aria-label', b.title + ': pages');
     const go = (label, to) => {
       const btn = el('button', 'btn outline sm', label); btn.type = 'button'; btn.dataset.addonPage = String(to);
-      if (to < 1 || to > p.of) { btn.disabled = true; btn.setAttribute('aria-disabled', 'true'); }
+      if (to < 1 || to > last) { btn.disabled = true; btn.setAttribute('aria-disabled', 'true'); }
       return btn;
     };
     const total = Number.isInteger(b.count) && b.count >= p.from + shown ? b.count : p.from + shown;
     const where = el('span', 'meta', `${shown ? p.from + 1 : p.from}\u2013${p.from + shown} of ${total} \u00b7 page ${p.at} of ${p.of}`); where.setAttribute('role', 'status');
     nav.append(go('Previous page', p.at - 1), go('Next page', p.at + 1), where);
     s.append(nav);
+    if (held) { const note = el('p', 'meta', `This shared copy holds ${held > 1 ? 'pages 1 to ' + held : 'page 1'} of ${p.of}.`); note.dataset.key = 'pages-held'; s.append(note); }
     return s;
   }
   // A pager button was pressed (the page binds the click): remember the page; the page then draws the view again.
   function listGo(title, to) { if (typeof title !== 'string' || !Number.isInteger(to) || to < 0) return false; listAt.set(title, to); return true; }
 
-  // Stats sit together in one row; everything else follows in order. Unknown types are skipped.
+  // Columns (ORCH-4744): what stands before the first block with a `column` goes over the whole width, then the columns,
+  // then the rest. A page with search or folding lists keeps one column: those redraw themselves in one place.
   function render(blocks, options) {
     opts = options || {};
+    const all = arr(blocks), first = all.findIndex(b => b && b.column), lay = opts.layout;
+    if (!['two', 'side'].includes(lay) || first < 0 || usesMenus(all, opts.find)) return renderFlow(all);
+    const root = document.createDocumentFragment(), cols = el('div', 'vb-cols is-' + lay);
+    for (const n of [1, 2]) { const c = el('div', 'vb-col'); c.append(renderFlow(all.filter(b => b && b.column === n))); if (c.childNodes.length) cols.append(c); }
+    if (cols.childNodes.length < 2) cols.className = 'vb-cols';
+    root.append(renderFlow(all.slice(0, first)), cols, renderFlow(all.slice(first).filter(b => b && !b.column)));
+    return root;
+  }
+  // Stats sit together in one row; everything else follows in order. Unknown types are skipped.
+  function renderFlow(blocks) {
     const find = opts.find && typeof opts.find === 'object' && typeof opts.find.placeholder === 'string' ? opts.find : null;
     if (usesMenus(blocks, find)) {   // ORCH-3484: search, menu lists, fold and sort (one live host, drawn again in place)
       const host = el('div', 'blk-menus'); host.dataset.menus = '';
@@ -1477,6 +1632,6 @@ const OrchBlocks = (() => {
     return root;
   }
   const appHash = to => typeof to === 'string' && APP.test(to) ? '#' + to.slice(4) : null;
-  return {render, duration, appHash, splitPick, splitLogShow, convDraft, convSent, roomNarrow, listOlder, listHasOlder, listGo};
+  return {render, duration, appHash, splitPick, splitLogShow, convDraft, convSent, roomNarrow, listOlder, listHasOlder, listGo, viewButtons, viewWrong, vbState};
 })();
 if (typeof module !== 'undefined') module.exports = OrchBlocks;

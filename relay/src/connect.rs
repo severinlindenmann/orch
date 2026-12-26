@@ -34,7 +34,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
 /// belonged to it and go, and so does an open connect code. False: no such workspace.
 pub fn relink(c: &Connection, id: &str, new_hash: &str) -> rusqlite::Result<bool> {
     let n = c.execute(
-        "UPDATE workspaces SET token_hash=?2, unlinked_at=NULL, idle_warned_at=NULL, linked_at=?3,
+        "UPDATE workspaces SET token_hash=?2, unlinked_at=NULL, unlinked_hash=NULL, idle_warned_at=NULL, linked_at=?3,
            pending_description=NULL, pending_tags=NULL, pending_at=NULL, pending_rev=NULL,
            sign_key=NULL, sign_key_at=NULL WHERE id=?1",
         params![id, new_hash, now()],

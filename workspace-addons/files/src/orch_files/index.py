@@ -25,7 +25,7 @@ from pathlib import Path
 from . import extract, walk
 from .state import load as person_state
 
-SCHEMA = 4
+SCHEMA = 5  # 5: every name and text is folded here (an index made before is built again)
 MAX_TEXT_READ = extract.TEXT_LIMIT
 MAX_HITS = 200
 TEXT_BATCH = 64
@@ -42,6 +42,8 @@ def db_path(root: Path) -> Path:
 
 def fold(s: str) -> str:
     """Lower case without accents: Müller -> muller, Ærø -> ærø (only marks are dropped)."""
+    if s.isascii():
+        return s.lower()  # most text: no marks to drop
     n = unicodedata.normalize("NFKD", s)
     return "".join(c for c in n if not unicodedata.combining(c)).casefold()
 
@@ -74,12 +76,16 @@ def connect(root: Path, write: bool = False) -> sqlite3.Connection:
     elif not p.exists():
         raise FileNotFoundError(p)
     con = sqlite3.connect(str(p), timeout=10, check_same_thread=False)
-    con.row_factory = sqlite3.Row
-    con.execute("PRAGMA busy_timeout=10000")
-    if write:
-        con.execute("PRAGMA journal_mode=WAL")
-        con.execute("PRAGMA synchronous=NORMAL")
-        _ensure(con)
+    try:
+        con.row_factory = sqlite3.Row
+        con.execute("PRAGMA busy_timeout=10000")
+        if write:
+            con.execute("PRAGMA journal_mode=WAL")
+            con.execute("PRAGMA synchronous=NORMAL")
+            _ensure(con)
+    except BaseException:
+        con.close()  # never left open: on Windows an open file cannot be deleted and built again
+        raise
     return con
 
 
@@ -119,9 +125,10 @@ def _ensure(con: sqlite3.Connection) -> None:
 
 
 def _folds(con: sqlite3.Connection) -> bool:
-    """True when the text must be folded here (the SQLite of this computer cannot drop accents itself)."""
-    row = con.execute("SELECT v FROM meta WHERE k='tokenizer'").fetchone()
-    return not (row and "remove_diacritics" in row[0])
+    """Always: the words looked for are folded here (fold), so the names and the text must be folded the same
+    way. SQLite's own remove_diacritics drops the marks of Latin letters only and keeps ß: with it alone
+    "Straße", "район", "Ελλάδα" or a Japanese or Korean name was never found, not even by its own name."""
+    return True
 
 
 def _put(
@@ -207,8 +214,10 @@ def _ticket_of(path: str, tid: str, size: int) -> tuple[dict | None, bool]:
     if not isinstance(t, dict):
         return None, True
     titles: dict[str, str] = {}
-    for c in t.get("checklist") or []:
-        for ev in (c or {}).get("evidence") or [] if isinstance(c, dict) else []:
+    checklist = t.get("checklist")
+    for c in checklist if isinstance(checklist, list) else []:  # a wrong shape never stops the index pass
+        evs = c.get("evidence") if isinstance(c, dict) else None
+        for ev in evs if isinstance(evs, list) else []:
             if isinstance(ev, dict) and ev.get("type") == "file" and ev.get("title") and ev.get("ref"):
                 titles.setdefault(str(ev["ref"]).rsplit("/", 1)[-1], str(ev["title"])[:160])
     return {
@@ -277,12 +286,37 @@ def leave_out(root: Path) -> tuple[str, ...]:
         return ()
 
 
+def damaged(error: BaseException) -> bool:
+    """True when SQLite says the index file itself is broken ("file is not a database", "database disk image is
+    malformed"): a crash, a full disk or a half-finished sync. A busy or locked index is not damaged."""
+    return type(error) is sqlite3.DatabaseError
+
+
+def _forget(root: Path) -> None:
+    """Delete the index files, so the next pass builds them again. Only while no other pass runs."""
+    with _LOCK, _one_pass(root, 0) as got:
+        if got:
+            for p in cache_dir(root).glob("index.db*"):
+                with contextlib.suppress(OSError):
+                    p.unlink()
+
+
 def refresh(
     root: Path, text_seconds: float | None = None, on_progress=None, wait: float | None = None
 ) -> Progress:
     """Bring the index up to date. Names of every file first; then the text of files not read yet, newest first,
     for at most `text_seconds` (None: all of them). `wait`: seconds to wait for a refresh another process runs
-    (REFRESH_WAIT); Busy after that. Returns what was done."""
+    (REFRESH_WAIT); Busy after that. Returns what was done. A damaged index file is deleted and built again, once."""
+    try:
+        return _refresh(root, text_seconds, on_progress, wait)
+    except sqlite3.DatabaseError as e:
+        if not damaged(e):
+            raise
+    _forget(root)
+    return _refresh(root, text_seconds, on_progress, wait)
+
+
+def _refresh(root: Path, text_seconds: float | None, on_progress, wait: float | None) -> Progress:
     root = Path(root).resolve()
     t0 = time.monotonic()
     asked = time.time()
@@ -602,8 +636,10 @@ def search(root: Path, q: str, limit: int = 50, names_only: bool = False) -> dic
                 for r in rest:
                     if r["id"] in seen:
                         continue
-                    line = _line(_body(con, r["id"]), long + short)
-                    if short and not all(s in fold(r["name"]) or (line and s in fold(line)) for s in short):
+                    body = _body(con, r["id"])
+                    # the line shown holds a long word when one does; a short word may be on any line of the text
+                    line = _line(body, long) or _line(body, short)
+                    if not all(s in fold(r["name"]) or _line(body, [s]) for s in short):
                         continue
                     seen.add(r["id"])
                     items.append({**_row(r), "found": "text", "line": line})

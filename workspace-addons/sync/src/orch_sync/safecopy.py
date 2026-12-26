@@ -15,6 +15,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import shutil
 import stat
 import tempfile
@@ -24,6 +25,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from orch import history, net, procs, statefile
+from orch import home as orch_home
 
 from . import paths, repo
 
@@ -65,11 +67,52 @@ Do not rename or change the files in here.
 
 
 class NotThere(repo.Refused):
-    """The copy's folder is gone. `plain` says it for a page, where no command helps."""
+    """The copy can't go on here: its folder or its key is gone, or this workspace folder is a duplicate.
+    `plain` says it for a page, where no command helps."""
 
     def __init__(self, text, plain):
         super().__init__(text)
         self.plain = plain
+
+
+class KeyDamaged(repo.Refused):
+    """The key's file is there, but what is in it is not a key (ORCH-5508). Trying again never helps: the way on is
+    a new copy with a new key, which only a chosen folder starts (turn_on). `plain` says it for a page."""
+
+    def __init__(self):
+        way = "start a new copy with a new recovery code. The copies made so far still open with the code you wrote down."
+        super().__init__(
+            f"The key of the encrypted copy is damaged (.orch/secrets/{KEY}), so no new copy can be made. "
+            f"Run orch sync copy on <folder> to {way}"
+        )
+        self.plain = f"The key of the encrypted copy is damaged, so no new copy can be made. Choose the folder again to {way}"
+
+
+def _typed(folder):
+    """The folder as it goes into a command: iCloud's own path has a space."""
+    return f'"{folder}"' if os.name == "nt" else shlex.quote(str(folder))
+
+
+def _no_key(folder):
+    """On, but .orch/secrets did not come along: the workspace folder was moved without it."""
+    return NotThere(
+        "The key of this encrypted copy is not on this computer, so nothing can be added to it. "
+        f"Your recovery code still opens it. Start a new copy: orch sync copy on {_typed(folder)}",
+        "The key of this encrypted copy is not on this computer, so nothing can be added to it. Your recovery "
+        "code still opens it. Press Change and choose the folder again to start a new one.",
+    )
+
+
+def _duplicate(root):
+    """The refusal for a duplicate of a workspace folder, else None. It carries the first one's key, so its days
+    would go among the first one's: a restore would bring back the wrong tickets, and the right days fall out."""
+    state, old = orch_home.binding_check(Path(root))
+    if state != "copy":
+        return None
+    text = (
+        f"This folder is a copy of {old}, so it makes no encrypted copy: it would mix with the one of {old}."
+    )
+    return NotThere(text, text)
 
 
 class Stopped(Exception):
@@ -141,19 +184,36 @@ class Box:
             return None
 
 
-def _key(root, create=False):
+def _key(root, create=False, renew=False):
+    """The key, or None when there is none yet. renew: a damaged key's file is set aside under a new name (never
+    deleted: it may still hold the old code) and a new key is made; only turn_on asks for that."""
     repo.safe(root, f"secrets/{KEY}")  # no link on the way
     p = net.secrets_dir(Path(root)) / KEY
     if p.exists():
-        rec = net.read_json(p, None)
+        try:
+            text = p.read_text(encoding="utf-8")
+        except OSError:  # held by another program right now (antivirus, a sync app): the key itself is fine
+            raise repo.Refused(
+                f"The key of the encrypted copy can't be read right now: .orch/secrets/{KEY}. Try again."
+            ) from None
+        except ValueError:
+            text = ""
+        try:
+            rec = json.loads(text)
+        except ValueError:
+            rec = None
         if (
             isinstance(rec, dict)
             and isinstance(rec.get("code"), str)
             and re.fullmatch(r"[0-9a-f]{8}", str(rec.get("id")))
         ):
             return rec
-        # never replaced by a new one: the copies in the folder need the old code
-        raise repo.Refused(f"The key of the encrypted copy can't be read: .orch/secrets/{KEY}")
+        # never replaced by itself: the copies in the folder need the old code
+        if not (create and renew):
+            raise KeyDamaged
+        procs.replace(
+            p, p.with_name(f"sync-copy.damaged-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}.json")
+        )
     if not create:
         return None
     raw = base64.b32encode(os.urandom(CODE_BYTES)).decode()
@@ -170,6 +230,8 @@ def recovery_code(root, seen=True):
     """The code for the person's own eyes; remembers that it was shown (until then Needs reminds them). The page
     asks with seen=False and says it once the person pressed "I wrote it down" (written_down)."""
     rec = _key(root)
+    if not rec and (s := settings(root)):
+        raise _no_key(s["folder"])
     if not rec:
         raise repo.Refused("There is no encrypted copy yet. Turn it on: orch sync copy on <folder>")
     if seen and not rec.get("seen"):
@@ -282,21 +344,28 @@ def turn_on(root, folder, now=None):
         raise repo.Refused(
             "Pick a folder outside this workspace, so the copy survives when the workspace is lost."
         )
-    rec = _key(root, create=True)
+    if twin := _duplicate(root):
+        raise twin
+    try:
+        rec, renewed = _key(root, create=True), False
+    except KeyDamaged:
+        # the person chose a folder: the way on from a damaged key. Its file stays beside the new one.
+        rec, renewed = _key(root, create=True, renew=True), True
     target = _target(root, chosen, rec)
+    fresh = not target.is_dir()
     try:
         target.mkdir(exist_ok=True)
         _put(target / "README.txt", README.encode())
     except OSError as e:
         raise repo.Refused(f"orch can't write in {chosen} ({e.strerror}). Pick another folder.") from None
     old = settings(root)
-    if not old or old["folder"] != str(chosen):
+    if fresh or renewed or not old or old["folder"] != str(chosen):
         _save(
             root,
             SETTINGS,
             {"folder": str(chosen), "since": _iso(now or time.time()), "place": place_name(chosen)},
         )
-        _save(root, STATE, {})  # a new place: the first copy there is due now
+        _save(root, STATE, {})  # a new copy (a new place, a new key): its first day is due now
     return status(root)
 
 
@@ -330,18 +399,26 @@ def copying(root):
 
 def status(root):
     s, state = settings(root), _read(root, STATE)
+    damaged = False
     try:
-        rec, problem = _key(root), None
+        rec, error, problem = _key(root), None, None
     except (repo.Refused, OSError) as e:
-        rec, problem = None, str(e)
+        rec, error, problem, damaged = None, str(e), getattr(e, "plain", None), isinstance(e, KeyDamaged)
+    no_key = bool(s) and rec is None and error is None
+    if no_key:
+        gone = _no_key(s["folder"])
+        error, problem = str(gone), gone.plain
     return {
         "on": bool(s),
         "folder": s["folder"] if s else None,
         "since": s.get("since") if s else None,
         **{k: state.get(k) for k in ("last_ok", "last_try", "files", "bytes", "left_out")},
-        "last_error": problem or state.get("last_error"),
-        "problem": problem or state.get("problem") or state.get("last_error"),  # the same without a command
+        "last_error": error or state.get("last_error"),
+        # the same without a command
+        "problem": problem or error or state.get("problem") or state.get("last_error"),
+        "no_key": no_key,
         "code_seen": bool(rec and rec.get("seen")),
+        "key_damaged": damaged,  # no code to write down and nothing to try again: a new copy is the way on
     }
 
 
@@ -509,15 +586,19 @@ def _tidy(box, target, have):
 
 def _copy(root, now, stop):
     s, rec = settings(root), _key(root)
-    if not s or not rec:
+    if not s:
         raise repo.Refused("The encrypted copy is off. Turn it on: orch sync copy on <folder>")
     folder = Path(s["folder"])
+    if not rec:
+        raise _no_key(folder)
+    if twin := _duplicate(root):
+        raise twin
     target = _target(root, folder, rec)
     # never made again by itself: a disk that is not plugged in leaves an empty folder where the copy was
     if not target.is_dir():
         raise NotThere(
             f"The copy's folder is not there: {target}. Is the disk or cloud drive connected? "
-            f"To start again there: orch sync copy on {folder}",
+            f"To start again there: orch sync copy on {_typed(folder)}",
             "The copy is no longer in its folder. Press Change and choose the folder again to start a new one."
             if folder.is_dir()
             else "The folder is not there. Connect the disk or the cloud drive, then try again.",
@@ -575,16 +656,23 @@ def run(root, now=None, stop=lambda: False):
                 repo.safe(root, ASKED).touch()  # the next start makes it
             raise
         except Exception as e:
-            why = {"last_error": _why(e), "problem": getattr(e, "plain", None)}
+            why = {"last_error": _why(e, root), "problem": getattr(e, "plain", None)}
             _save(root, STATE, {**before, "last_try": _iso(now), **why})
+            if isinstance(e, OSError):  # said in the same plain words in a terminal
+                raise repo.Refused(why["last_error"]) from e
             raise
         _save(root, STATE, {**result, "last_ok": _iso(now), "last_try": _iso(now), "last_error": None})
     return status(root)
 
 
-def _why(e):
+def _why(e, root):
     if isinstance(e, repo.Refused):
         return str(e)
+    if isinstance(e, PermissionError) and e.filename and repo.safe(root, "") in Path(e.filename).parents:
+        from .act import plain
+
+        name = plain(Path(e.filename).name)  # a file name may hold control characters
+        return f"orch is not allowed to read a file of this workspace: {name}. Allow it, then try again."
     if isinstance(e, PermissionError):
         return "orch is not allowed to use the copy's folder. Allow it in the computer's privacy settings, or pick another folder."
     if isinstance(e, OSError):

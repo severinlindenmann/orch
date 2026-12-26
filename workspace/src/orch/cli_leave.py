@@ -119,6 +119,16 @@ def _launcher_row() -> dict:
     )
 
 
+def settings_checks(root: Path) -> list[dict]:
+    """One problem row when .orch/config.toml cannot be read, else one per value orch does not use."""
+    from orch import settingsfile
+
+    bad = settingsfile.problem(root)
+    if bad:
+        return [_row("settings file", False, bad["text"], bad["fix"])]
+    return [_row(f"setting {v['key']}", False, v["text"], v["fix"]) for v in settingsfile.ignored(root)]
+
+
 def install_checks(root: Path) -> list[dict]:
     rows = [_launcher_row()]
     if (root / ".git").exists():
@@ -160,7 +170,11 @@ def install_checks(root: Path) -> list[dict]:
             "Run: orch init",
         )
     )
-    agents = skills.detected_agents(root)
+    rows += settings_checks(root)
+    try:
+        agents = skills.detected_agents(root)
+    except (Refused, OSError):  # the settings file cannot be read (its own row): the other checks still run
+        agents = skills.detected_agents(None)
     if linked:  # ORCH-3309: every skill that is on reaches every agent kind, the workspace's own too
         try:
             missing = skills.missing_links(root, agents)
@@ -327,7 +341,7 @@ def addon_checks(root: Path) -> list[dict]:
         err = (
             "its package is not installed"
             if m is None
-            else _import_fails(root, m["run"], addons.python_of(m), addons.addon_env(m, dict(os.environ)))
+            else _import_fails(root, addons.load_check(m), addons.addon_env(m, dict(os.environ)))
         )
         if err:
             rows.append(
@@ -335,7 +349,9 @@ def addon_checks(root: Path) -> list[dict]:
                     f"add-on {name}",
                     False,
                     f"The add-on {name} is on here but cannot be loaded ({err}).",
-                    f"Run: orch addon add {name} (it installs it again).",
+                    f"Fix .orch/own-addons/{name}/main.py, then turn it on again: orch addon add {name}"
+                    if (m or {}).get("script")
+                    else f"Run: orch addon add {name} (it installs it again).",
                 )
             )
             continue
@@ -381,9 +397,15 @@ def background_checks(root: Path) -> list[dict]:
 
 def login_checks(root: Path) -> list[dict]:
     """ORCH-3403: a helper login (or another check of `orch logins`) that stopped working, from the same saved
-    result dashboard Home shows. Doctor runs no tool here; `orch logins` checks again."""
+    result dashboard Home shows. Only the chosen helper's login is asked again, when it is saved as signed out
+    or was never asked: doctor says "sign in, then run orch doctor again", so the second run must see it."""
     from orch import health, phone_alerts
 
+    try:
+        if chosen := adapters.chosen(root):
+            health.ask_again(root, chosen)
+    except Exception:  # noqa: BLE001  no usable helper chosen: the saved result is all there is
+        pass
     try:
         items = phone_alerts.known(root, (health.last(root) or {}).get("items") or [])
     except Exception:  # noqa: BLE001  no guarded home or no saved result: nothing to say
@@ -410,6 +432,16 @@ def login_checks(root: Path) -> list[dict]:
     return rows
 
 
+def _page_on(root: Path) -> bool:
+    """The page people sign in to is turned on in this workspace (as nextstep and orch login ask)."""
+    from orch import pagelaunch
+
+    try:
+        return pagelaunch.LAUNCH_SERVERS[0] in addons.active(root)
+    except (Refused, OSError, ValueError):
+        return False
+
+
 def _login_fix(root: Path, it: dict) -> str:
     """The one next step for a failing login: the check's own words, its sign-in command, the tool's own
     sign-in (renew.spec), else check again."""
@@ -420,6 +452,8 @@ def _login_fix(root: Path, it: dict) -> str:
     if health.sign_in_ok(it.get("sign_in")):
         return f"Open a terminal and run: {it['sign_in']}"
     sp = renew.spec(root, it["name"]) if it.get("helper") else None
+    if sp and not _page_on(root):  # ORCH-5353: no dashboard here, so no button to press: the terminal only
+        return f"Open a terminal and run: {shlex.join(sp['argv'])}"
     if sp:
         button = "Sign in" if health.never_signed_in(it) else "Renew"  # the button's own words (renew.js)
         return f"Press {button} on dashboard Home, or open a terminal and run: {shlex.join(sp['argv'])}"
@@ -466,11 +500,12 @@ def gateway_checks(root: Path) -> list[dict]:
     return rows
 
 
-def _import_fails(root: Path, module: str, python: str | None = None, env: dict | None = None) -> str | None:
-    """Import the add-on's package the way orch starts it (own process, -P), or None when it loads."""
+def _import_fails(root: Path, cmd: list[str], env: dict | None = None) -> str | None:
+    """Load the add-on's code the way orch starts it (own process; addons.load_check), or None when it
+    loads."""
     try:
         r = subprocess.run(
-            [python or sys.executable, "-P", "-c", f"import {module}"],
+            cmd,
             cwd=root,
             env=env,  # an add-on from a link: only the cleaned environment (ORCH-4320)
             capture_output=True,
@@ -573,7 +608,10 @@ def doctor(root: Path) -> dict:
         from orch import init as init_mod
 
         # what orch init no longer prints (ORCH-4900); its label column becomes "Label: fact"
-        rows += [_row("setup", True, re.sub(r" {2,}", ": ", f)) for f in init_mod.setup_facts(root)]
+        try:
+            rows += [_row("setup", True, re.sub(r" {2,}", ": ", f)) for f in init_mod.setup_facts(root)]
+        except (Refused, OSError):
+            pass  # they come from the settings file, which has its own problem row (ORCH-5110)
         rows.append(_row("background work", True, procs.power_words(root)))  # ORCH-2407: the limits, in words
     mac = folder_row(root)  # report r-1119-1255-ws-6: launchd jobs die in Documents
     if mac:
@@ -641,8 +679,10 @@ def _home_keys(root: Path) -> list[str]:
     except Refused:
         return []
     done = []
+    from orch.workspace_move import FOLDER_KEYED
+
     key = config._perm_key(root)
-    for fn in ("permissions.json", "copies.json"):
+    for fn in FOLDER_KEYED:
         if adapters._drop_json_key(home / fn, [], key):
             done.append(fn)
     ports = home / "ports.json"

@@ -8,7 +8,7 @@ function context(items, extra = {}) {
   const h = (tag, attrs, ...children) => ({tag, attrs, children:children.flat(Infinity).filter(c => c != null)});
   const c = vm.createContext({window:{DashHelpers:helpers}, localStorage:{getItem(){}}, h,
     fragment:(...children) => h('fragment', {}, children), array:v => Array.isArray(v) ? v : [],
-    tickets:() => items, ticketOf:id => items.find(t => t.id === id), questions:t => (t.questions || []).filter(q => q.answer == null),
+    tickets:() => items, ticketsAndDropped:() => items, ticketOf:id => items.find(t => t.id === id), questions:t => (t.questions || []).filter(q => q.answer == null),
     shown:t => t, clean:v => v, name:() => '', href:id => '#ticket/' + id, snapshot:true,
     chip:(text, cls) => h('span', {className:'chip ' + cls}, text), statusChip:t => h('span', {}, t.status),
     needsList:() => [], state:{}, starting:new Set(), sorted:v => v, STATUS_CHOICES:helpers.STATUS_CHOICES,
@@ -1071,4 +1071,24 @@ test('ORCH-3737: Home\'s "All N tickets" opens a Tickets list whose header says 
     const head = nodes(c.ticketTable(c.filteredTickets()), n => n.tag === 'th' && /^Ticket · /.test(n.children.join('')))[0];
     assert.equal(head.children.join(''), 'Ticket · ' + n, storedTopOn ? 'also when Top tickets only was left on' : 'the same N');
   }
+});
+
+test('ORCH-5451: an ask list orch cannot read is named, never shown as the default list', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings-limits.js'), 'utf8');
+  const h = (tag, attrs, ...children) => ({tag, attrs, children:children.flat(Infinity).filter(c => c != null)});
+  const c = vm.createContext({h, snapshot:false, array:v => Array.isArray(v) ? v : [], settingsBusy:new Set(), settingsSaving:() => null,
+    settingsText:(tag, a, t) => h(tag, a, t), namedSection:(key, title, ...cards) => h('div', {}, h('h2', {}, title), ...cards)});
+  vm.runInContext(src, c);
+  const all = (n, f) => !n || typeof n !== 'object' ? [] : [...(f(n) ? [n] : []), ...(n.children || []).flatMap(x => all(x, f))];
+  const text = n => typeof n === 'string' ? n : (n.children || []).map(text).join(' ');
+  const keys = n => all(n, x => x.attrs?.['data-key']).map(x => x.attrs['data-key']);
+  const card = ask_when => vm.runInContext('askWhenCard', c)({ask_when});
+  const bad = card({lines:[], own:true, other:true, unreadable:'it is not saved as UTF-8 text; save it again as UTF-8'});
+  assert.match(text(bad), /cannot read \.orch\/ask-when\.md: it is not saved as UTF-8 text; save it again as UTF-8\./);
+  assert.ok(!/default list\. Helpers ask you/.test(text(bad)) && !keys(bad).includes('set-ask-list'));
+  assert.ok(!keys(bad).includes('set-ask-open') && keys(bad).includes('set-ask-reset'), 'no Edit that Save would refuse, but a way out');
+  const link = card({lines:[], own:true, other:true, unreadable:'it is a link; put a plain text file there', by_hand:true});
+  assert.ok(!keys(link).includes('set-ask-reset') && !keys(link).includes('set-ask-open'), 'no button that can only be refused');
+  const own = card({lines:['Money'], own:true, other:false});
+  assert.ok(keys(own).includes('set-ask-open') && keys(own).includes('set-ask-list') && !keys(own).includes('set-ask-unreadable'));
 });

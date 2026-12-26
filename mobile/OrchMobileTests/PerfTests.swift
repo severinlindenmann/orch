@@ -213,10 +213,29 @@ final class PerfTests: XCTestCase {
         await m.reloadMessages()
         XCTAssertEqual(m.messages.count, Self.messageCount + 2)
         XCTAssertEqual(m.messages.first?.id, "m_top")
-        let keys = m.messages.map { ($0.message.createdAt, $0.id) }
-        XCTAssertTrue(zip(keys, keys.dropFirst()).allSatisfy { $0 > $1 }, "still newest first")
-        XCTAssertTrue(m.messages.contains { $0.id == "m_late" })
+        let times = m.messages.map(\.message.createdAt), ids = m.messages.map(\.id)
+        XCTAssertTrue(zip(times, times.dropFirst()).allSatisfy { $0 >= $1 }, "still newest first")
+        XCTAssertEqual(ids.firstIndex(of: "m_late").map { $0 + 1 }, ids.firstIndex(of: "m_perf300"), "of one second: as the relay lists them, not by id (ORCH-5844)")
         XCTAssertEqual(Set(m.messages.map(\.id)).count, m.messages.count, "no duplicates")
+    }
+
+    /// ORCH-5844: texts of one second stand in the order the relay lists them, never by their random ids, and a list kept
+    /// in the wrong order is put right by the next page.
+    func testTextsOfOneSecondKeepTheOrderTheyWereWrittenIn() async throws {
+        let m = await loadedModel()
+        func mine(_ id: String, _ text: String, at: Int = 60_000) -> PhoneMessage {
+            PhoneMessage(message: TextMessage(id: id, from: "ph_perf01", to: "ws_perf0", type: "text", createdAt: iso(at),
+                                              ticket: nil, body: TextBody(text: text, general: true)), workspaceName: "Perf workspace 0", clientId: "c" + id)
+        }
+        let first = mine("m_c", "twelve trays"), second = mine("m_a", "no, fourteen"), third = mine("m_b", "for Friday")
+        let older = mine("m_z", "older", at: 59_999), chat = ConversationID.general(workspace: "ws_perf0")
+        m.testMerge([first, second, third, older])   // as an older app kept them: wrong
+        m.testMerge([third, second, first, older])   // the relay's page, newest first
+        XCTAssertEqual(m.messages.prefix(4).map(\.id), ["m_b", "m_a", "m_c", "m_z"])
+        XCTAssertEqual(m.conversationItems(chat).suffix(4).map(\.text), ["older", "twelve trays", "no, fourteen", "for Friday"])
+        let fourth = mine("m_0", "thanks")
+        m.testMerge([fourth, third])   // the page now ends inside that second: the known places stay
+        XCTAssertEqual(m.messages.filter { $0.message.createdAt == iso(60_000) }.map(\.id).filter { $0 != "m_0" }, ["m_b", "m_a", "m_c"])
     }
 
     /// Step 6: the queue is in memory at once, the file follows on a background queue; the last state wins.

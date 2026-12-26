@@ -350,7 +350,7 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  click(d.querySelector('[data-ws-row=ws_demo_b]'));await new Promise(r=>setTimeout(r,10));
  check('ORCH-3439 a row opens the workspace panel with the Dashboard address',()=>{const s=d.querySelector('dialog.sheet[open]');assert.ok(s);assert.match(s.textContent,/Studio/);assert.ok(s.querySelector('[name=dashboard]'));assert.match(w.location.hash,/open=ws_demo_b/)});
  d.querySelectorAll('dialog[open]').forEach(x=>x.close());await new Promise(r=>setTimeout(r,20));w.history.replaceState(null,'','#workspaces?open=ws_demo_a');await api.route();await settle();
- check('ORCH-3439 a link with open= opens that workspace',()=>{const s=d.querySelector('dialog.sheet[open]');assert.ok(s);assert.equal(s.querySelector('[name=dashboard]').value,'https://marketing.example.com')});
+ check('ORCH-3439 a link with open= opens that workspace',()=>{const s=d.querySelector('dialog.sheet[open]');assert.ok(s);assert.equal(s.querySelector('[name=dashboard]').value,'https://marketing.example.com\nhttps://marketing.example.com:8443')});
  {const f=[...d.querySelectorAll('dialog.sheet[open][aria-label=Marketing] form')].find(f=>f.elements.dashboard);f.elements.dashboard.value='';f.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));await new Promise(r=>setTimeout(r,20));d.querySelector('dialog.sheet[open][aria-label=Marketing]').close();await new Promise(r=>setTimeout(r,20))}
  check('ORCH-3439 a changed address shows in the table when a linked panel closes',()=>{assert.equal(w.portalDemo.workspaces[0].dashboard_url,null);assert.match(d.querySelector('[data-ws-row=ws_demo_a]').textContent,/Not set/)});
  w.portalDemo.workspaces[0].dashboard_url='https://marketing.example.com';
@@ -372,6 +372,7 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
    assert.ok(asked.some(u=>/\/people\?limit=15&offset=0/.test(u)));assert.ok(!asked.some(u=>/\/admin\/api\/people$/.test(u)),'no request for every person');
    assert.deepEqual([...d.querySelectorAll('#app .segmented button')].map(b=>b.textContent),['All 42','Set up 21','Not set up yet 21']);assert.equal(d.querySelector('#top-add').textContent,'Add person');
    assert.match(d.querySelector('tr[data-list-row=rp_anna]').textContent,/Annaanna@example.com2 workspacesSet up/);assert.match(d.querySelector('tr[data-list-row=rp_ben]').textContent,/Ben–MarketingNot set up yet/)})}
+ check('ORCH-5372 a Browsers cell with browsers is a block cell (no lone dot on a phone), a dash is not',()=>{const cell=id=>d.querySelector('tr[data-list-row='+id+'] td[data-label=Browsers]');assert.equal(cell('rp_anna').className,'cell-block');assert.equal(cell('rp_ben').className,'')});
  {const qs=d.querySelector('[name=peopleSearch]');qs.value='tester 3';qs.dispatchEvent(new w.Event('input',{bubbles:true}));await new Promise(r=>setTimeout(r,320));await settle();
   check('ORCH-3440 people search goes to the relay and the counts follow it',()=>{assert.equal(d.querySelectorAll('tr[data-list-row]').length,10);assert.match(w.location.hash,/q=tester/);assert.equal(d.querySelector('#app .segmented button').textContent,'All 10')})}
  click(byText(app(),'.segmented button','Not set up yet 5'));await wait();
@@ -410,7 +411,23 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  click([...toasts.at(-1).querySelectorAll('button')].find(b=>b.textContent==='Undo'));await wait();await wait();
  check('ORCH-3440 Undo puts back only its own switch',()=>assert.deepEqual([w.portalDemo.rules[0].text,w.portalDemo.rules[0].delegate,w.portalDemo.rules[0].start],[true,false,false]));
  w.portalDemo.rules=[];
- check('P-004 absent address leaves peer link hidden',()=>assert.equal(d.querySelector('#other-portal').hidden,true));
+ check('ORCH-5655 the page the server sends has no link to another admin page and no code for one',()=>{assert.equal(d.querySelector('#other-portal'),null);assert.doesNotMatch(html,/other-portal|admin-url/)});
+ // ORCH-5655: a read that failed shows an error line with Try again, never the text of an empty list.
+ {const failing=new Set(['/problems','/messages/busiest']),real=w.fetch,cell=()=>d.querySelector('tr[data-list-row='+w.portalDemo.groups[0].id+'] td[data-label="Messages inside the group"]').textContent;
+  w.fetch=async(url,...rest)=>failing.has(new w.URL(url,w.location.href).pathname.replace('/admin/api',''))?{status:500,ok:false,text:async()=>'{}'}:real(url,...rest);
+  w.portalDemo.problems[0].status='new';await go('overview');
+  check('ORCH-5655 overview: reports that could not be read are an error row with Try again, not "Nothing needs you."',()=>{const n=d.querySelector('#needs'),row=n.querySelector('[data-load-error=problems]');assert.ok(row,'error row');
+   assert.match(row.textContent,/Problem reports could not be loaded/);assert.match(row.textContent,/Something went wrong on our side/);assert.ok(byText(row,'button','Try again'));assert.doesNotMatch(n.textContent,/Nothing needs you/)});
+  check('ORCH-5655 overview: a busiest list that could not be read is an error with Try again, not "No messages this week."',()=>{const c=[...d.querySelectorAll('#app section.card')].find(x=>x.querySelector('h2')?.textContent==='Busiest links');
+   assert.match(c.textContent,/Busiest links could not be loaded/);assert.ok(byText(c,'button','Try again'));assert.doesNotMatch(c.textContent,/No messages this week/)});
+  failing.clear();click(byText(d.querySelector('[data-load-error=problems]'),'button','Try again'));await wait();await settle();
+  check('ORCH-5655 overview: Try again reads both again',()=>{assert.equal(d.querySelector('[data-load-error]'),null);assert.doesNotMatch(text(),/could not be loaded/);assert.match(d.querySelector('#needs').textContent,/1 new problem report/);assert.match(text(),/Marketing → Studio/)});
+  failing.add('/rules');w.portalDemo.groups[0].talk=false;await go('groups');
+  check('ORCH-5655 groups: links that could not be read are an error line with Try again, and no group says "No"',()=>{const e=d.querySelector('[data-load-error=links]');assert.ok(e,'error line');assert.match(e.textContent,/The links between workspaces could not be loaded/);
+   assert.ok(byText(e,'button','Try again'));assert.equal(cell(),'Not loaded')});
+  failing.clear();click(byText(d.querySelector('[data-load-error=links]'),'button','Try again'));await wait();await settle();
+  check('ORCH-5655 groups: Try again reads the links again',()=>{assert.equal(d.querySelector('[data-load-error]'),null);assert.equal(cell(),'None')});
+  w.portalDemo.groups[0].talk=true;w.fetch=real}
  let finish;w.fetch=(...args)=>new Promise(resolve=>{finish=()=>resolve(demoFetch(...args))});const late=api.route();api.signOut();w.fetch=demoFetch;finish();await late;
  check('PFX-04 sign out clears key and late requests cannot restore content',()=>{assert.equal(w.sessionStorage.getItem('orch_admin'),null);assert.ok(d.querySelector('[name=token]'));assert.equal(d.querySelector('[name=token]').value,'');assert.equal(d.querySelector('dialog[open]'),null)});
  check('ORCH-3049 the version is gone after sign out',()=>assert.equal(d.querySelector('#ver').textContent,''));

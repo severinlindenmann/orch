@@ -388,6 +388,21 @@ def test_an_open_pull_request_with_a_cut_file_list_counts_as_matched(tmp_path):
     assert out["did"] == ["security-review:#9"]
 
 
+def test_an_open_pull_request_that_moves_a_file_out_of_a_matched_path_is_reviewed(tmp_path):
+    # ORCH-5490: gh lists only the new path; the old one (previousPath) counts, an unknown one is matched
+    base = dict(heads={"develop": DEV, "main": MAIN, "unreleased": []}, changes=[])
+    for d in "abc":
+        (tmp_path / d).mkdir()
+
+    def did(folder, **f):
+        one = dict(pr(9, []), files=[{"changeType": "RENAMED", **f}])
+        return go(tmp_path / folder, **base, open_prs=[one])["did"]
+
+    assert did("a", path="attic/a.rs", previousPath="relay/a.rs") == ["security-review:#9"]
+    assert did("b", path="attic/a.rs") == ["security-review:#9"]
+    assert did("c", path="docs/b.md", previousPath="docs/a.md") == []
+
+
 def test_ci_workflow_tests_are_never_left_out():
     assert secreview.matched([".github/workflows/tests/run.yml"], secreview.DEFAULT_PATHS) != []
 
@@ -963,7 +978,7 @@ def test_an_old_review_in_backlog_is_moved_to_ready(proj):
     e = {"tid": tid, "key": "SEC-2", "sha": "h2"}
     assert secreview._held_line(w, tid) == secreview.BACKLOG_LINE  # named while it sits there
     assert secreview._unpark(w, 2, e) == [
-        "#2: the security review SEC-2 was in Backlog; moved to Ready so it starts by itself"
+        "#2: the security review SEC-2 was in Backlog; moved to To do so it starts by itself"
     ]
     assert tickets.load(proj, tid)["status"] == "ready"
     assert secreview._unpark(w, 2, e) == []  # nothing to do the next time
@@ -992,6 +1007,6 @@ def test_a_dry_run_only_says_it_would_move_the_review(proj):
     w = _real_world(proj)
     w.dry = True
     assert secreview._unpark(w, 2, {"tid": tid, "key": "SEC-2"}) == [
-        "#2: would move the security review SEC-2 from Backlog to Ready"
+        "#2: would move the security review SEC-2 from Backlog to To do"
     ]
     assert tickets.load(proj, tid)["status"] == "open"

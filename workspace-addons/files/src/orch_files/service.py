@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import hmac
 import json
@@ -123,16 +124,17 @@ def _record(root: Path) -> dict | None:
     return {"pid": pid, "port": port, "nonce": nonce, "started": started}
 
 
-def running(root: Path) -> dict | None:
+def running(root: Path, *, slow_ok: bool = False) -> dict | None:
     """Return the verified background process, or drop the stale file and return None. Our own process that
-    only does not answer just now is not returned, but keeps its record (else the next stop misses it)."""
+    only does not answer just now keeps its record (else the next stop misses it); only `slow_ok` callers
+    (status) get it, with "slow": True, never as proven."""
     rec = _record(root)
     if rec:
         got = _is_ours(root, rec["pid"], rec["port"], rec["nonce"], rec["started"]) or _settled(root, rec)
         if got is True:
             return {"pid": rec["pid"], "port": rec["port"]}
         if got == SLOW:
-            return None
+            return {"pid": rec["pid"], "port": rec["port"], "slow": True} if slow_ok else None
     runfiles.remove(_dir(root) / "server.json")  # stale or not ours: ignored, rewritten on the next start
     return None
 
@@ -247,8 +249,13 @@ def refresh_in_background(root: Path) -> bool:
 
 def stop(root: Path) -> str:
     """Return stopped, not running, or not verified; never signal an unverified process."""
-    with _one_at_a_time(root):
-        return _stop(root)
+    try:
+        with _one_at_a_time(root):
+            return _stop(root)
+    except OSError as e:
+        if e.errno != errno.ENOSPC:
+            raise
+        return _stop(root)  # a full disk takes no lock file; stopping needs no space (ORCH-5551)
 
 
 def _stop(root: Path) -> str:

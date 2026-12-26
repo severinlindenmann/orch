@@ -71,6 +71,19 @@ def _key(args) -> str:
     return _name(t, tid) if t else tid
 
 
+def _failed_start(t: dict, n: str, root) -> str | None:
+    """ORCH-5711: the ticket waits because its helper could not start or crashed twice: a person starts it.
+    One that stopped on the usage limit before it got going starts again by itself."""
+    from orch import counts, limitstop
+
+    if not counts.failed_start(t):
+        return None
+    start = f"orch run start {n}"
+    if root is not None and t.get("id") in (limitstop.read(root).get("tickets") or {}):
+        return f"nothing now, the helper continues by itself; a person can start it sooner: {start}"
+    return f"a person starts the helper again: {start}"
+
+
 def work_on(t: dict | None, fallback: str = "<ticket>", root=None) -> str:
     """The one most useful next command for a ticket, from what it holds now. root: the workspace, so the last
     step says Review, or Done where helpers may finish (`workflow.agents_may_finish`)."""
@@ -83,6 +96,8 @@ def work_on(t: dict | None, fallback: str = "<ticket>", root=None) -> str:
         return "orch ticket list"
     if t.get("status") == "review":
         return "nothing more for you on this ticket. The person finds it with: orch review list"
+    if again := _failed_start(t, n, root):
+        return again
     checks = t.get("checklist") or []
     if not checks:
         return f'add one task per step: orch check add {n} "<step>"'
@@ -139,7 +154,16 @@ def _new(data, args) -> str:
 
 def _triage(data, args) -> str:
     if (data or {}).get("ticket"):
+        if data.get("paused") and not data.get("started"):
+            return f"a person starts it: orch run start {data['ticket']}"
         return f"watch it: orch run status {data['ticket']}"
+    if isinstance(data, dict) and isinstance(data.get("card"), dict):
+        c = data["card"]
+        return f"the person answers line by line: orch answer {c['key']} {c['question']} '1a 2c'"
+    if isinstance(data, dict) and data.get("moved"):
+        return "orch triage --undo  (puts them back)"
+    if isinstance(data, dict) and ("moved" in data or "undone" in data or "due" in data):
+        return "orch ticket list  (see your tickets)"
     if isinstance(data, dict) and "rows" in data and not data["rows"]:  # the read-only list came back empty
         return "orch ticket list  (see your tickets)"
     return "orch triage --start  (a helper goes through the list and tidies the tickets)"
@@ -165,6 +189,16 @@ def _run_status(data, args) -> str:
     if place := d.get("line"):  # ORCH-2296: a start that waits in line; another start is refused the same way
         return "see the line: orch run list" if place.get("watched") else "start the line: orch run tend"
     return f"orch run start {n}"
+
+
+def _session(data) -> str:
+    """How the next command names the session the last one was on: `empty`, `empty 2` (ORCH-5536: never the
+    kind alone for number 2 and up, that is number 1)."""
+    d = data if isinstance(data, dict) else {}
+    kind, n = d.get("kind"), d.get("number")
+    if not isinstance(kind, str):
+        return "<kind>"
+    return f"{kind} {n}" if isinstance(n, int) and n > 1 else kind
 
 
 def _run_start(data, args) -> str:
@@ -411,7 +445,7 @@ def _relay_names(args) -> list[str]:
     from orch import relay
 
     try:
-        return [w["name"] for w in relay._directory(args.orch_root) if w.get("name")]
+        return relay.shown_names(args.orch_root)
     except Exception:  # a hint must never break the command it follows
         return []
 
@@ -600,6 +634,16 @@ def _space_reports(d, args) -> str:
     return "orch space show <space>"
 
 
+def _publish_domain(data, args) -> str:
+    d = data if isinstance(data, dict) else {}
+    if (d.get("domain") or {}).get("status") != "waiting":
+        return "orch publish list"
+    # a private app's DNS entries are right already; its domain works again once the app is public (ORCH-5325)
+    if d.get("reach") == "private":
+        return f"to make the domain work again: orch publish settings {args.name} --public"
+    return f"after the DNS entries are made: orch publish domain {args.name} --check"
+
+
 HINTS = {
     "chat daily": _chat_daily,
     "chat points": _chat_points,
@@ -641,9 +685,11 @@ HINTS = {
     "manager status": "orch manager start",
     "session new": "open it from the bar in Focus, or: orch session list",
     "session list": "orch session new <empty|chat|terminal|manager>",
-    "session close": "start it again any time: orch session new <kind>",
-    "session end": "start it again any time: orch session new <kind>",
-    "session stop": "send it a message to go on, or end it: orch session end <kind>",
+    "session close": lambda data, args: f"start it again any time: orch session new {_session(data)}",
+    "session end": lambda data, args: f"start it again any time: orch session new {_session(data)}",
+    "session stop": lambda data, args: (
+        f"send it a message to go on, or end it: orch session end {_session(data)}"
+    ),
     "session bind": "the session works on that ticket now; see it: orch session list",
     "session unbind": "bind it again any time: orch session bind <ticket> --session <kind> [number]",
     "run start": _run_start,
@@ -659,6 +705,7 @@ HINTS = {
     "run stop": _on_ticket,
     "run history": lambda d, a: f"continue one: orch run start {_one(a)} --session <id>",
     "run tend": "orch run list",
+    "run own-passes": "orch run list",
     "run allowed": _on_ticket,
     "run allowed-list": "run one of them: orch run allowed <ticket> -- <command>",
     "agents": "choose one for this folder: orch config agent <name>",
@@ -805,11 +852,7 @@ HINTS = {
     "publish extend": "orch publish list",
     "publish app": "orch publish list",
     "publish settings": "orch publish list  (the app's link and settings now)",
-    "publish domain": lambda d, a: (
-        f"after the DNS entries are made: orch publish domain {a.name} --check"
-        if ((d or {}).get("domain") or {}).get("status") == "waiting"
-        else "orch publish list"
-    ),
+    "publish domain": _publish_domain,
     "publish list": "share another file: orch publish file <path>",
     "publish pin": "see it on top: orch publish pins",
     "publish unpin": "orch publish pins",
@@ -906,6 +949,12 @@ HINTS = {
     ),
     "relay problem done": "orch relay problem list",
     "relay problem back": "orch relay problem list",
+    "rules show": 'orch rules add services|people|style "<line>"  (what every helper here must know)',
+    "rules add": "keep working; later: orch rules show",
+    "rules keep": "the other old lines: orch rules old",
+    "rules change": "the other old lines: orch rules old",
+    "rules remove": "the other old lines: orch rules old",
+    "rules old": 'still true: orch rules keep "<words>"; else: orch rules change "<words>" "<new line>"',
     "mcp list": "add a server once for every helper tool: orch mcp add <name> -- <program> [args]",
     "mcp add": "see it and whether it waits for a person's OK: orch mcp list",
     "mcp import": lambda d, a: (

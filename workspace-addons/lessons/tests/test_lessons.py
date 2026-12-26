@@ -104,20 +104,17 @@ def test_cap_truncates_and_hints(cli, ws):
     for i in range(30):
         _, o = jrun(cli, "add", f"Lesson {i:02d} " + "ü" * 150)
         ids.append(o["lesson"]["id"])
-    assert "3 KB" in o["next"]
+    assert o["next"].startswith("Saved.")
     _, data = jrun(cli, "list")
     validator(LIST).validate(data)
-    assert data["shown"] < 30 and data["bytes"] > 3072
+    assert data["shown"] < 30 and data["bytes"] > store.CAP
     assert sum(1 for x in data["lessons"] if x["shown"]) == data["shown"]
-    assert len(extra(ws).read_bytes()) <= 3072
-    assert len(agents(ws).encode()) <= 3072 + 200
+    assert len(extra(ws).read_bytes()) <= store.CAP == 1024
+    assert len(agents(ws).encode()) <= store.CAP + 200
     # newest first: the last added is shown
     assert data["lessons"][0]["text"].startswith("Lesson 29")
     _code, view = jrun(cli, "view")
-    assert view["notice_tone"] == "warn"
-    # E2E r12 #22: the notice's one button says what it does and leads to the old lessons, not "← Add-ons"
-    assert view["notice"].startswith("The list is too long")
-    assert view["header"]["link"] == {"label": "Review old lessons", "to": "app:addon/lessons"}
+    assert "notice" not in view  # a long list is fine: a ticket gets the lessons that fit it
     validator(VIEW).validate(view)
 
 

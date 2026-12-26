@@ -33,6 +33,7 @@
       await S.audio.play();
     } catch (x) {
       if (x instanceof Cut) return cut();
+      if (S.id !== id) return; // another text is read by now: this one's failure is not its end
       speakStop(); toast(x.message, true);
     }
   }
@@ -71,7 +72,7 @@
   function wsNames() { const o = {}; for (const w of D.ws) o[w.id] = w.name; return o; }
   let GC = { src: null, ws: null, out: [] };
   function groupList() {
-    if (GC.src !== D.messages || GC.ws !== D.ws) GC = { src: D.messages, ws: D.ws, out: R.groupsOf(D.messages, wsNames(), DEV && DEV.id) };
+    if (GC.src !== D.messages || GC.ws !== D.ws) GC = { src: D.messages, ws: D.ws, out: R.groupsOf(D.messages, wsNames(), [...ownIds()]) };
     return GC.out;
   }
   const groupByKey = (k) => groupList().find((g) => g.key === k);
@@ -90,16 +91,20 @@
   function groupPane(g) {
     const items = [];
     for (const l of g.lines) {
-      if (l.quiet && !l.task) continue;
+      // quiet = helpers among themselves. The host marks its copy of a person's text quiet too, but a person's words
+      // stay: without this my own text went away as soon as the host had it (ORCH-5399)
+      if (l.quiet && !l.task && l.sender !== 'you' && l.sender !== 'other') continue;
       if (l.event) { const t = R.groupEventText(l.event, g.hostName, g.names[l.event.ws] || 'Workspace', null); if (t) items.push(`<p class="sys-line">${esc(t)}</p>`); continue; }
       if (l.task) items.push(`<p class="sys-line">${esc((g.names[l.task.ws] || 'Workspace') + ': ' + (l.task.title ? l.task.title + ' · ' : '') + R.taskLabel(l.task.status, g.names[l.task.ws] || 'Workspace'))}</p>`);
       if (!l.text) continue;
       const mine = l.sender === 'you', ws = l.sender.split(':')[1];
-      const who = mine ? '' : l.sender === 'other' ? 'From your other device' : (g.names[ws] || 'Workspace');
+      const who = mine ? '' : l.sender === 'other' ? SOMEONE : (g.names[ws] || 'Workspace');
       items.push(`<div class="thread-line msg-row${mine ? ' mine' : ''}">${mine ? '' : `<span class="avatar helper" aria-hidden="true">${ic('spark', 14)}</span>`}<div class="msg-bubble">${who ? `<span class="msg-from">${esc(who)}</span>` : ''}<span class="thread-line-text">${rich(l.text)}</span><div class="x-foot"><span class="msg-time">${esc(when(l.at))}</span></div></div></div>`);
     }
-    // own texts the host has not echoed yet
-    for (const it of D.messages) { const m = it.message; if (isDev(m.from) && m.to === g.host && m.ticket === g.ticket && !g.lines.some((l) => l.sender === 'you' && l.text === (m.body && m.body.text))) items.push(bubble({ k: 'me', at: m.created_at, text: (m.body && m.body.text) || '', delivered: it.delivered_at, id: m.id })); }
+    // own texts the host has not echoed yet: its copy names the text it came from (the words may differ, ORCH-5399)
+    for (const it of D.messages) { const m = it.message; if (isDev(m.from) && m.to === g.host && m.ticket === g.ticket && !g.lines.some((l) => (l.origin ? l.origin === m.id : l.sender === 'you' && l.text === (m.body && m.body.text)))) items.push(bubble({ k: 'me', at: m.created_at, text: (m.body && m.body.text) || '', delivered: it.delivered_at, id: m.id })); }
+    // texts written here without a connection (ORCH-5462), shown until they went out as in every other chat
+    for (const o of P.out) if (o.to === g.host && o.ticket === g.ticket) items.push(bubble({ k: 'me', at: new Date(o.at).toISOString(), text: o.text, queued: true }));
     const mute = groupMuted(g), reply = R.groupReplyTo(g);
     return `<header class="b-thread-h"><button type="button" class="btn ghost icon b-back" data-back aria-label="Back to chats">${ic('chevron-right', 18)}</button><span class="wsb s32 x-grp" aria-hidden="true">${ic('users', 16)}</span>
       <div class="grow"><h1 class="truncate">${esc(g.title)}</h1><span class="meta truncate" data-group-members>${esc(R.stripText(g.members.map((m) => m.name)))}</span></div>
@@ -248,7 +253,9 @@
   }
   async function loadViewBlob(v) {
     try {
-      const r = await fetch('/v1/phone/blobs/' + encodeURIComponent(v.blob), { headers: webHeaders(), credentials: 'same-origin', cache: 'no-store' });
+      // an old browser link signs in with its token, as for every other file (cards.js loadBlob)
+      const h = DEV.web ? webHeaders() : { 'X-Orch-Phone': DEV.id, Authorization: 'Bearer ' + DEV.token };
+      const r = await fetch('/v1/phone/blobs/' + encodeURIComponent(v.blob), { headers: h, credentials: DEV.web ? 'same-origin' : 'omit', cache: 'no-store' });
       if (r.status === 401) throw new Cut();
       if (!r.ok) throw new Error();
       if (V.view !== v) return;
@@ -404,7 +411,13 @@
     if (d.view) { const t = tById(d.viewTicket), a = t && t.view && (t.view.attachments || [])[Number(d.view)]; const v = a && viewOf(a, t); if (v) openView(v); return true; }
     if (d.viewClose !== undefined) { closeView(); return true; }
     if (d.pinMode !== undefined) { if (V.pinEdit) pinTextSave(V.pinEdit); V.pinMode = !V.pinMode; render(); return true; }
-    if (d.pinEdit) { if (V.pinEdit) pinTextSave(V.pinEdit); V.pinEdit = Number(d.pinEdit); render(); const t = $(`[data-pin-text="${d.pinEdit}"]`); if (t) t.focus(); return true; }
+    if (d.pinEdit) {
+      // saving the open comment can take it away (no words) and number the rest anew: the pressed one is found again
+      const p = V.pins.find((x) => x.n === Number(d.pinEdit));
+      if (V.pinEdit) pinTextSave(V.pinEdit);
+      V.pinEdit = p && V.pins.includes(p) ? p.n : null; render();
+      const t = V.pinEdit ? $(`[data-pin-text="${V.pinEdit}"]`) : null; if (t) t.focus(); return true;
+    }
     if (d.pinSave) { pinTextSave(Number(d.pinSave)); render(); return true; }
     if (d.pinDel) { V.pins = V.pins.filter((p) => p.n !== Number(d.pinDel)); V.pins.forEach((p, i) => { p.n = i + 1; }); V.pinEdit = null; render(); return true; }
     if (d.feedback) { sendFeedback(d.feedback); return true; }

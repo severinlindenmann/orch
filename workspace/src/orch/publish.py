@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import io
 import json
 import mimetypes
@@ -25,6 +26,7 @@ from orch import locks, macheld, net, secretscan, term
 from orch.errors import Refused
 
 MAGIC = b"OPF1"
+MAGIC2 = b"OPF2"
 MAX_FILE = 100 * 1024 * 1024  # until the publish server said its own limit (file_limit)
 MAX_APP = 100 * 1024 * 1024
 NAME_RE = re.compile(r"^[a-z0-9-]{2,40}$")  # existing apps (stop, remove, ...)
@@ -46,18 +48,55 @@ def b64u_decode(text: str) -> bytes:
     return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
 
 
-# ---- OPF1 blob (crypto.md section 1) ------------------------------------------------------------
+# ---- the encrypted blob (crypto.md section 1): OPF2 in pieces, OPF1 in one block for older servers ------
 
 
 NOTE_MAX = 280
+PIECE = 1024 * 1024
+
+
+def _header(name: str, mime: str, size: int, note: str | None) -> bytes:
+    head = {"name": name, "type": mime, "size": size}
+    if note:
+        head["note"] = note
+    return json.dumps(head, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def _count_iv(k: int) -> bytes:
+    return k.to_bytes(12, "big")
+
+
+class SealedPieces:
+    """The OPF2 blob of `content` (ORCH-5321): pieces of 1 MB, each locked on its own while it is sent, so the
+    person who opens the link sees a video start at once. `key` is the link's key; it only locks a new inner
+    key, made here for every upload, so a replaced file never uses a key and number pair again. It can be read
+    again from the start (a retry): the same bytes in memory give the same blob."""
+
+    def __init__(
+        self, content: bytes, name: str, mime: str, key: bytes | None = None, note: str | None = None
+    ):
+        self.content, self.key = content, key or os.urandom(32)
+        inner, iv = os.urandom(32), os.urandom(12)
+        self._gcm = AESGCM(inner)
+        header = _header(name, mime, len(content), note)
+        start = (
+            MAGIC2 + iv + AESGCM(self.key).encrypt(iv, inner, MAGIC2) + struct.pack(">I", len(header) + 16)
+        )
+        self.start = start + self._gcm.encrypt(_count_iv(0), header, start)
+        self.size = len(self.start) + len(content) + 16 * -(-len(content) // PIECE)
+
+    def __iter__(self):
+        bind = hashlib.sha256(self.start).digest()
+        yield self.start
+        view = memoryview(self.content)
+        for i, at in enumerate(range(0, len(view), PIECE)):
+            yield self._gcm.encrypt(_count_iv(i + 1), view[at : at + PIECE], bind)
 
 
 class Sealed:
     """The OPF1 blob of `content`, encrypted piece by piece while it is sent, so a big file is in memory once,
     not four times (ORCH-5204). It can be read again from the start (a retry): one key and IV over the same
     bytes give the same blob. `net.call` sends it like any body that has `size`."""
-
-    PIECE = 1024 * 1024
 
     def __init__(
         self,
@@ -69,10 +108,7 @@ class Sealed:
         note: str | None = None,
     ):
         self.content, self.key, self.iv = content, key or os.urandom(32), iv or os.urandom(12)
-        head = {"name": name, "type": mime, "size": len(content)}
-        if note:
-            head["note"] = note
-        header = json.dumps(head, ensure_ascii=False, separators=(",", ":")).encode()
+        header = _header(name, mime, len(content), note)
         self.head = struct.pack(">I", len(header)) + header
         self.size = len(MAGIC) + len(self.iv) + len(self.head) + len(content) + 16
 
@@ -81,8 +117,8 @@ class Sealed:
         enc.authenticate_additional_data(MAGIC)
         yield MAGIC + self.iv + enc.update(self.head)
         view = memoryview(self.content)
-        for at in range(0, len(view), self.PIECE):
-            yield enc.update(view[at : at + self.PIECE])
+        for at in range(0, len(view), PIECE):
+            yield enc.update(view[at : at + PIECE])
         yield enc.finalize() + enc.tag
 
 
@@ -100,8 +136,30 @@ def encrypt(
     return b"".join(sealed), sealed.key
 
 
+def _decrypt_pieces(blob: bytes, key: bytes) -> tuple[dict, bytes]:
+    try:
+        inner = AESGCM(AESGCM(key).decrypt(blob[4:16], blob[16:64], MAGIC2))
+        at = 68 + struct.unpack(">I", blob[64:68])[0]
+        if not 68 + 17 <= at <= 68 + 65536 + 16 or len(blob) < at:
+            raise Refused(BROKEN)
+        header = json.loads(inner.decrypt(_count_iv(0), blob[68:at], blob[:68]).decode("utf-8"))
+        size = header.get("size") if isinstance(header, dict) else None
+        if type(size) is not int or size < 0 or len(blob) != at + size + 16 * -(-size // PIECE):
+            raise Refused(BROKEN)
+        bind = hashlib.sha256(blob[:at]).digest()
+        pieces = [
+            inner.decrypt(_count_iv(i + 1), blob[a : a + PIECE + 16], bind)
+            for i, a in enumerate(range(at, len(blob), PIECE + 16))
+        ]
+    except (InvalidTag, ValueError, struct.error):
+        raise Refused(BROKEN) from None
+    return header, b"".join(pieces)
+
+
 def decrypt(blob: bytes, key: bytes) -> tuple[dict, bytes]:
-    """Reader rules of crypto.md. Any failure raises Refused('wrong key or broken file')."""
+    """Reader rules of crypto.md, both formats. Any failure raises Refused('wrong key or broken file')."""
+    if blob[:4] == MAGIC2 and len(key) == 32:
+        return _decrypt_pieces(blob, key)
     if len(blob) < 32 or blob[:4] != MAGIC or len(key) != 32:
         raise Refused(BROKEN)
     try:
@@ -275,6 +333,16 @@ def file_limit(root: Path | None, size: int = 0) -> int:
     return limit
 
 
+def _seal(root: Path, content: bytes, name: str, mime: str, key: bytes | None, note: str | None):
+    """The blob to upload, in pieces when the server takes that (ORCH-5321). Asked at each share and not kept:
+    a server that was updated, or set back to an older version, counts at once."""
+    who = _api(root, "GET", "/v1/whoami")
+    formats = who.get("file_formats") if isinstance(who, dict) else None
+    if isinstance(formats, list) and MAGIC2.decode() in formats:
+        return SealedPieces(content, name, mime, key=key, note=note)
+    return Sealed(content, name, mime, key=key, note=note)
+
+
 def _refuse_too_big(root: Path | None, size: int, what: str) -> None:
     limit = file_limit(root, size)
     if size > limit:
@@ -312,17 +380,46 @@ def _ledger_path(root: Path) -> Path:
     return _keys_path(root).with_name("shares.json")
 
 
+class _Held(Refused):
+    """A file this computer keeps for publish is there but can't be read right now."""
+
+
+HELD_WAITS = (0.05, 0.2, 0.5)  # a virus scanner or a sync program lets go within moments
+
+
+def _read_to_change(path: Path) -> dict:
+    """The JSON file a write is about to change (read, change, write back). net.read_json gives an empty
+    answer for a file that another program holds (antivirus, OneDrive, a Windows sharing violation), and the
+    write would then save over everything in it (ORCH-5514). Here a held file is tried again a few times and
+    then refused, so no write ever follows a failed read. A missing or broken file is empty, as before."""
+    import time
+
+    for wait in (*HELD_WAITS, None):
+        try:
+            d = net.read_json_for_write(path, {})
+            return d if isinstance(d, dict) else {}
+        except OSError:
+            if wait is None:
+                raise _Held(
+                    f"Another program is using {path.name} right now, so nothing was changed. "
+                    "Try again in a moment."
+                ) from None
+            time.sleep(wait)
+    return {}  # never reached
+
+
 def _now_iso() -> str:
     import datetime as dt
 
     return dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _ledger(root: Path) -> dict:
+def _ledger(root: Path, to_change: bool = False) -> dict:
     """What this workspace shared, kept on this computer next to the keys: {"synced_at", "files": {id: {name,
     note, ticket, shared_at, expires_at, size}}}. It is what the Publish page lists when publish can't be
-    reached. No key and no secret in it; a missing or odd file reads as empty."""
-    d = net.read_json(_ledger_path(root), {})
+    reached. No key and no secret in it; a missing or odd file reads as empty. `to_change`: the caller writes
+    it back, so a file that can't be read right now is refused (_read_to_change)."""
+    d = _read_to_change(_ledger_path(root)) if to_change else net.read_json(_ledger_path(root), {})
     files = d.get("files") if isinstance(d, dict) else None
     apps = d.get("apps") if isinstance(d, dict) else None
     return {
@@ -336,7 +433,7 @@ def _ledger(root: Path) -> dict:
 
 
 def _remember(root: Path, ident: str, **fields) -> None:
-    led = _ledger(root)
+    led = _ledger(root, to_change=True)
     row = {**led["files"].get(ident, {}), **{k: v for k, v in fields.items() if v is not None}}
     if led["files"].get(ident) != row:
         led["files"][ident] = row
@@ -344,7 +441,7 @@ def _remember(root: Path, ident: str, **fields) -> None:
 
 
 def _forget(root: Path, ident: str) -> None:
-    led = _ledger(root)
+    led = _ledger(root, to_change=True)
     if led["files"].pop(ident, None) is not None:
         net.write_json(_ledger_path(root), led, True)
 
@@ -364,11 +461,12 @@ def _pin_kind(ident: str) -> str:
     raise Refused("Give a shared file's id (f_...) or an app's name. See them with: orch publish list")
 
 
-def pins(root: Path) -> list[dict]:
+def pins(root: Path, to_change: bool = False) -> list[dict]:
     """What the person pinned on the Publish page, oldest first so rows never jump: [{"kind", "id", "at"}].
     Kept on this computer next to the share record, no server call: pinning works while publish is down. A pin
-    of something that ended stays until it is unpinned or deleted here; the page simply does not show it."""
-    d = net.read_json(_pins_path(root), {})
+    of something that ended stays until it is unpinned or deleted here; the page simply does not show it.
+    `to_change`: the caller writes the list back (_read_to_change)."""
+    d = _read_to_change(_pins_path(root)) if to_change else net.read_json(_pins_path(root), {})
     rows = d.get("pins") if isinstance(d, dict) else None
     out, seen = [], set()
     for p in rows if isinstance(rows, list) else []:
@@ -393,7 +491,7 @@ MAX_PINS = 200  # pins of shares that ended stay (the person unpins them); this 
 def pin(root: Path, ident: str, on: bool = True) -> dict:
     """Pin (or unpin) a shared file by id or an app by name. Both are safe to repeat."""
     kind = _pin_kind(ident)
-    rows = pins(root)
+    rows = pins(root, to_change=True)
     was = any(p["kind"] == kind and p["id"] == ident for p in rows)
     if on and not was:
         if len(rows) >= MAX_PINS:
@@ -434,12 +532,13 @@ def _remember_app(root: Path, app: dict) -> None:
     if not isinstance(app, dict) or not NAME_RE.match(str(app.get("name", ""))):
         return
     try:
-        raw = net.read_json(_ledger_path(root), {})
-        raw = raw if isinstance(raw, dict) else {}  # every other key of the list stays as it is
+        raw = _read_to_change(_ledger_path(root))  # every other key of the list stays as it is
         row = {k: app[k] for k in APP_KEEP if k in app}
-        raw["apps"] = [a for a in _ledger(root)["apps"] if a.get("name") != row["name"]] + [row]
+        raw["apps"] = [a for a in _ledger(root, to_change=True)["apps"] if a.get("name") != row["name"]] + [
+            row
+        ]
         net.write_json(_ledger_path(root), raw, True)
-    except (OSError, ValueError, TypeError):
+    except (_Held, OSError, ValueError, TypeError):
         pass
 
 
@@ -447,7 +546,10 @@ def _sync_ledger(root: Path, files: list, apps: list | None = None) -> None:
     """The server's list is the truth: the record follows it (new files in, stopped or ended files out)."""
     import datetime as dt
 
-    led, names = _ledger(root), net.read_json(_names_path(root), {})
+    try:
+        led, names = _ledger(root, to_change=True), _read_to_change(_names_path(root))
+    except _Held:
+        return  # the record can't be read right now: it stays as it is and follows on the next list
     rows = {}
     for f in files:
         if not isinstance(f, dict) or not re.fullmatch(r"f_[a-z0-9]+", str(f.get("id"))):
@@ -473,7 +575,12 @@ def _sync_ledger(root: Path, files: list, apps: list | None = None) -> None:
             if isinstance(a, dict) and NAME_RE.match(str(a.get("name", "")))
         ]
     if rows != led["files"] or seen != led["apps"] or not fresh:
-        net.write_json(_ledger_path(root), {"synced_at": _now_iso(), "files": rows, "apps": seen}, True)
+        try:
+            net.write_json(_ledger_path(root), {"synced_at": _now_iso(), "files": rows, "apps": seen}, True)
+        except OSError:
+            # a full disk, a folder that cannot be written: a list only reads, so it still answers with what
+            # the server said; the record stays as it is and follows on the next list
+            return
 
 
 def _is_past(iso) -> bool:
@@ -749,12 +856,62 @@ def check(root: Path, path: Path) -> dict:
     shown: dict = {}
     if path.is_dir() and (path / "app.toml").is_file():
         manifest = read_manifest(path)
-        pack(path, root=root, name=manifest["name"])
+        pack(path, root=root, name=manifest["name"], report=shown)
         kind = "app"
     else:
         _file_content(root, path, shown)
         kind = "folder" if path.is_dir() else "file"
+    if kind == "app":
+        shown["name"] = manifest["name"]
     return {"ok": True, "kind": kind, **shown}
+
+
+def _must_be_free(root: Path, *paths) -> None:
+    """Refuses now when one of the files a share writes afterwards can't be read: nothing is uploaded yet."""
+    for p in paths:
+        _read_to_change(p(root))
+
+
+def _keep(path: Path, ident: str, value: str) -> None:
+    d = _read_to_change(path)
+    if d.get(ident) != value:
+        d[ident] = value
+        net.write_json(path, d, True)
+
+
+def _drop(path: Path, ident: str) -> None:
+    """After a delete the server confirmed. Best effort: a left-over entry of a file that is gone harms
+    nothing, a file saved over an unread one does."""
+    try:
+        d = _read_to_change(path)
+    except _Held:
+        return
+    if d.pop(ident, None) is not None:
+        net.write_json(path, d, True)
+
+
+def _save_token(root: Path, name: str, res: dict) -> dict:
+    """After the server made or dropped an app's private link: keep that on this computer, and give the saved
+    links. The change is done by now, so a file that is held never fails the call: a new link that can't be
+    saved is still given, with a line that says so."""
+    new = res.get("view_token")
+    try:
+        tokens = _read_to_change(_tokens_path(root))
+    except _Held:
+        if not new:
+            return net.read_json(_tokens_path(root), {})
+        print(
+            f"The change was made, but the private link of {name} could not be saved: another program is "
+            "using view-tokens.json. Keep the link shown here.",
+            file=sys.stderr,
+        )
+        return {name: new}
+    if new:
+        tokens[name] = new
+        net.write_json(_tokens_path(root), tokens, True)
+    elif res.get("auth") is False and tokens.pop(name, None) is not None:
+        net.write_json(_tokens_path(root), tokens, True)
+    return tokens
 
 
 def share_file(
@@ -791,7 +948,7 @@ def share_file(
         _file_id(replace)
         if days is not None or permanent:
             raise Refused("A replaced file keeps its expiry. Use orch publish extend to change it.")
-        k = net.read_json(_keys_path(root), {}).get(replace)
+        k = _read_to_change(_keys_path(root)).get(replace)
         if not k:
             raise Refused(
                 f"Can't replace {replace}: its key is only kept on the computer that shared it. "
@@ -801,8 +958,9 @@ def share_file(
     shown: dict = {}
     content, mime = _file_content(root, path, shown)
     name = path.resolve().name if path.is_dir() else path.name
+    _must_be_free(root, _keys_path, _names_path, _ledger_path)  # before anything is uploaded
     if preview is None and replace:  # what was chosen for this link stays: off, the first page, a mosaic
-        preview = _ledger(root)["files"].get(replace, {}).get("preview")
+        preview = _ledger(root, to_change=True)["files"].get(replace, {}).get("preview")
         if preview == "off" and said:  # a text was asked for: on again
             preview = "on"
     keep = preview or "on"
@@ -811,32 +969,44 @@ def share_file(
     except Refused:  # the new file is of another kind: only its kind now, the choice stays for the next one
         preview = "on"
     if replace:
-        # same key, so the link keeps working; a fresh random IV for the new content
-        blob = Sealed(content, name, mime, key=key, note=note)
+        # same link key, so the link keeps working; a fresh inner key for the new content
+        blob = _seal(root, content, name, mime, key, note)
         res = _api(root, "PUT", f"/v1/files/{replace}?size={len(content)}", blob)
     else:
         q = _life(days, permanent)
-        blob = Sealed(content, name, mime, note=note)
+        blob = _seal(root, content, name, mime, None, note)
         res = _api(root, "POST", "/v1/files" + (f"?{q}&" if q else "?") + f"size={len(content)}", blob)
     k = b64u(blob.key)
-    keys = net.read_json(_keys_path(root), {})
-    keys[res["id"]] = k
-    net.write_json(_keys_path(root), keys, True)
-    names = net.read_json(_names_path(root), {})
-    names[res["id"]] = name
-    net.write_json(_names_path(root), names, True)
-    # the record the Publish page lists (note and ticket stay on this computer; a replaced file keeps its own)
-    _remember(
-        root,
-        res["id"],
-        name=name,
-        size=res.get("size", len(content)),
-        expires_at=res.get("expires_at"),
-        note=note,
-        ticket=tid,
-        **({} if replace else {"shared_at": _now_iso()}),
-        preview=keep,
-    )
+    try:
+        _keep(_keys_path(root), res["id"], k)
+    except _Held as e:
+        if not replace:  # a replaced link keeps its key, which is the one already saved
+            # a link nobody can open again is worse than no link: the upload is taken back
+            try:
+                _api(root, "DELETE", f"/v1/files/{res['id']}")
+            except Refused:
+                raise Refused(
+                    f"{e} The file was uploaded as {res['id']}, but its key could not be saved: "
+                    f"stop it with orch publish delete {res['id']} and share the file again."
+                ) from None
+            raise Refused(f"{e} Nothing was shared.") from None
+    try:  # the key is saved and the link works: the name and the record never fail the share
+        _keep(_names_path(root), res["id"], name)
+        # the record the Publish page lists (note and ticket stay on this computer; a replaced file keeps
+        # its own)
+        _remember(
+            root,
+            res["id"],
+            name=name,
+            size=res.get("size", len(content)),
+            expires_at=res.get("expires_at"),
+            note=note,
+            ticket=tid,
+            **({} if replace else {"shared_at": _now_iso()}),
+            preview=keep,
+        )
+    except _Held:
+        pass
     res["link"] = f"{res['url']}#k={k}"
     res["name"] = name
     if path.is_dir():
@@ -898,22 +1068,24 @@ def share_raw(
         raise Refused("The file is empty.")
     macheld.refuse_if_held(root, content, path.name)
     name = unicodedata.normalize("NFC", path.name)
+    _must_be_free(root, _names_path, _ledger_path)  # before anything is uploaded
     q = urllib.parse.urlencode({"name": name, "hours": hours})
     # the server answers after it stored the whole file: more time than a small call
     res = _api(root, "POST", f"/v1/files/raw?{q}", content, timeout=600)
-    names = net.read_json(_names_path(root), {})
-    names[res["id"]] = name
-    net.write_json(_names_path(root), names, True)
-    _remember(
-        root,
-        res["id"],
-        name=name,
-        size=res.get("size", len(content)),
-        expires_at=res.get("expires_at"),
-        ticket=tid,
-        shared_at=_now_iso(),
-        raw=True,
-    )
+    try:  # the link works without them (no key): the name and the record never fail the share
+        _keep(_names_path(root), res["id"], name)
+        _remember(
+            root,
+            res["id"],
+            name=name,
+            size=res.get("size", len(content)),
+            expires_at=res.get("expires_at"),
+            ticket=tid,
+            shared_at=_now_iso(),
+            raw=True,
+        )
+    except _Held:
+        pass
     res["name"], res["link"] = name, res["url"]
     return res
 
@@ -1433,13 +1605,12 @@ def _groups(rows: list, down: bool, as_of) -> list:
 def delete(root: Path, ident: str) -> str:
     if ident.startswith("f_"):
         _api(root, "DELETE", f"/v1/files/{ident}")
-        keys = net.read_json(_keys_path(root), {})
-        if keys.pop(ident, None) is not None:
-            net.write_json(_keys_path(root), keys, True)
-        names = net.read_json(_names_path(root), {})
-        if names.pop(ident, None) is not None:
-            net.write_json(_names_path(root), names, True)
-        _forget(root, ident)
+        _drop(_keys_path(root), ident)
+        _drop(_names_path(root), ident)
+        try:
+            _forget(root, ident)
+        except _Held:
+            pass  # the next list takes it out of the record
         _unpin_gone(root, "file", ident)
         return "file"
     _app_name(ident)
@@ -1450,7 +1621,10 @@ def delete(root: Path, ident: str) -> str:
 
 def _unpin_gone(root: Path, kind: str, ident: str) -> None:
     """A delete the server confirmed is the one time a pin goes by itself."""
-    rows = pins(root)
+    try:
+        rows = pins(root, to_change=True)
+    except _Held:
+        return  # the pin of something that is gone stays; the page does not show it
     keep = [p for p in rows if not (p["kind"] == kind and p["id"] == ident)]
     if len(keep) != len(rows):
         net.write_json(_pins_path(root), {"pins": keep}, True)
@@ -1499,6 +1673,7 @@ def app_settings(
         raise Refused(
             "Say what to change: --public/--private, --auth/--no-auth, --days/--permanent or --new-token."
         )
+    _must_be_free(root, _tokens_path)  # before the server makes a link that could not be saved
     try:
         res = _api(root, "PATCH", f"/v1/apps/{name}?{'&'.join(q)}")
     except Refused as e:
@@ -1507,14 +1682,11 @@ def app_settings(
                 "Your publish server can't change app settings yet. Ask your admin to update it."
             ) from None
         raise
-    tokens = net.read_json(_tokens_path(root), {})
-    if res.get("view_token"):
-        tokens[name] = res["view_token"]
-        net.write_json(_tokens_path(root), tokens, True)
-    elif res.get("auth") is False and tokens.pop(name, None) is not None:
-        net.write_json(_tokens_path(root), tokens, True)
-    res.pop("view_token", None)
+    _save_token(root, name, res)
+    new = res.pop("view_token", None)
     _app_links(root, [res])
+    if new and res.get("url") and not res.get("stable_url"):  # also when it could not be saved
+        res["link"] = f"{res['url']}/?token={new}"
     res["link"] = res.get("link") or res.get("url")
     return res
 
@@ -1595,6 +1767,19 @@ def domain_text(app: dict) -> str:
         return (
             f"{d['host']} works: {d.get('url') or 'https://' + d['host']} (the default link stays).\n"
             "Keep its TXT entry: the server looks it up again now and then."
+        )
+    if app.get("reach") == "private":
+        # an app on the private network answers nothing on its own domain. Its DNS entries are right already:
+        # say why, never ask for the entries again (ORCH-5325)
+        why = (
+            _plain(str(d["problem"]), 400)
+            if d.get("problem")
+            else (f"{name} is on the private network now, so nothing answers on its own domain.")
+        )
+        return (
+            f"{d['host']} does not work right now.\n{why}\n"
+            f"Make the app public again: orch publish settings {name} --public\n"
+            f"Or remove the domain: orch publish domain {name} --remove"
         )
     lines = [f"{d['host']} is waiting for its DNS entries."]
     if d.get("problem"):
@@ -1774,13 +1959,16 @@ def pack(
     auth: bool | None = None,
     root: Path | None = None,
     name: str | None = None,
+    report: dict | None = None,
 ) -> bytes:
     """tar.gz of the folder. `reach` ("public" | "private") and `auth` override app.toml (None keeps it).
-    `name`: the app name, scanned with the paths inside (the contents are not: ORCH-4021)."""
+    `name`: the app name, scanned with the paths inside (the contents are not: ORCH-4021).
+    `report` gets "skipped": the secret-looking files left out, as bundle() reports them (ORCH-5479)."""
     if (folder / ".orch").exists():
         raise Refused("This folder is the workspace root. Publish an app folder inside it.")
     buf = io.BytesIO()
     scanned: list[str] = []
+    skipped: list[str] = []
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         for dirpath, dirs, files in os.walk(folder):
             dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
@@ -1790,6 +1978,7 @@ def pack(
                 if p.is_symlink() or f in SKIP_DIRS or f.startswith(".") or not p.is_file():
                     continue
                 if SECRET_NAMES.match(f):  # key files stay out of an app, as of a folder (ORCH-4021, R5.2)
+                    skipped.append(rel)
                     continue
                 raw = p.read_bytes()
                 # mac.md §2.1: a file from This Mac never leaves. Checked on the bytes as they are on disk,
@@ -1809,10 +1998,24 @@ def pack(
                 scanned.append(rel)
                 tar.addfile(info, io.BytesIO(raw))
     scan_names(root, scanned, name, "app")  # the names only: contents are not scanned (ORCH-4021, R5.2)
+    if report is not None:
+        report["skipped"] = sorted(_shown_skipped(root, r) for r in skipped)
     data = buf.getvalue()
     if len(data) > MAX_APP:
         raise Refused("The app folder is bigger than 100 MB.")
     return data
+
+
+def app_left_out(skipped: list[str], app: str = "<app>") -> str:
+    """The lines for an app's left-out files with the next step, "" when none (ORCH-5479): the app runs on
+    the server without them, so a code file named secrets.py must be renamed and a key set on the server."""
+    if not skipped:
+        return ""
+    return (
+        f"\nLeft out (look like secrets): {', '.join(skipped)}\n"
+        "The app runs without them. If one is code the app needs, rename it (for example secrets.py to "
+        f"app_secrets.py) and deploy again. Set a key or token with: orch publish env set {app} NAME"
+    )
 
 
 def manifest_auth(m: dict) -> bool:
@@ -1869,25 +2072,25 @@ def deploy(
     q = [x for x in (_life(days, permanent), "new_token=1" if new_token else "") if x]
     # helpers take turns per app (ORCH-4723). app.toml is read again once it is this helper's turn: another
     # helper may have changed it during the wait, and the answer must say who can open the app that went up
+    shown: dict = {}
     with locks.during(root, f"deploy:{m['name']}", say=lambda line: print(line, file=sys.stderr, flush=True)):
         name, m = m["name"], read_manifest(folder)
         if m["name"] != name:
             raise Refused(
                 f"The app's name changed from {name} to {m['name']} while waiting. Deploy it again."
             )
+        _must_be_free(root, _tokens_path)  # before the server makes a link that could not be saved
         res = _api(
             root,
             "PUT",
             f"/v1/apps/{m['name']}" + (f"?{'&'.join(q)}" if q else ""),
-            pack(folder, reach, auth, root, m["name"]),
+            pack(folder, reach, auth, root, m["name"], shown),
         )
+    res["skipped"] = shown["skipped"]  # the files that stayed behind are named, never silent (ORCH-5479)
     needs_link = auth if auth is not None else manifest_auth(m)
     res.setdefault("reach", reach or m.get("reach", "public"))
     res["auth"] = needs_link
-    tokens = net.read_json(_tokens_path(root), {})
-    if res.get("view_token"):
-        tokens[m["name"]] = res["view_token"]
-        net.write_json(_tokens_path(root), tokens, True)
+    tokens = _save_token(root, m["name"], {**res, "auth": None})  # a deploy never forgets a saved link
     _remember_app(root, {**res, "name": res.get("name") or m["name"]})
     if not needs_link:
         res["link"] = res.get("stable_url") or res["url"]

@@ -25,7 +25,7 @@ publish and relay are built into orch (no separate package) but are also off unt
 | publish (built in) | Share a file or a small app by private link ([publish.md](publish.md)) |
 | relay (built in) | Messages and tasks between workspaces and phones ([relay.md](relay.md)) |
 
-`orch init --recommended` turns on the dashboard, Focus and automation. `orch addon list` shows what each add-on does. The built-in clients appear there only after you turn them on.
+`orch init --recommended` turns on five: dashboard, focus, automation, lessons and monitor. `orch addon list` shows what each add-on does. The built-in clients appear there only after you turn them on.
 
 ## Turn on and off
 
@@ -103,19 +103,34 @@ and your browser opens it. Sessions without a ticket from the command line: `orc
 ## Lessons
 
 Helpers write down what they learned in this workspace, one plain line each (for example "Run the web tests with
-npm run test:web"). Every later helper reads the newest lessons at its start (at most 3 KB). You see, edit or delete
-them in one list (Settings, Add-ons, Lessons). Lessons stay on this computer: they are not synced or sent anywhere.
+npm run test:web"). A later helper gets the lessons that fit its ticket (at most 5). You see, edit or delete them
+in one list (Settings, Add-ons, Lessons). A lesson can say where it belongs: a rule or a readme shows as a suggested
+change with one button, Use it, and nothing waits for it. Lessons about orch itself go to the people who build orch,
+only from a workspace that already shares its problem reports; all other lessons stay on this computer.
 
 ```sh
 $ orch addon add lessons --yes
 $ orch lessons add "Run the web tests with npm run test:web" --ticket <id>
+$ orch lessons add "Offers go out with the customer's logo" --target rules
+$ orch lessons for <ticket>
 $ orch lessons list
 $ orch lessons edit <id> "<new text>"
 $ orch lessons rm <id>
 ```
 
-A secret in the text is refused. When the lessons are over 3 KB, helpers see only the newest; the helper merges or
-removes old ones itself. Files: `.orch/addons/lessons/` (gitignored).
+A secret in the text is refused. Nearly the same lesson is saved once and counted. A lesson that fitted none
+of the last 300 tickets goes to the archive. Files: `.orch/addons/lessons/` (gitignored).
+
+## Monitor
+
+Watches the computer orch runs on: processor, memory, disks and the programs helpers start. Rules say what counts as too
+much and what happens then; a small program checks, never an AI. Full guide: [monitor.md](monitor.md).
+
+```sh
+$ orch addon add monitor --yes
+$ orch monitor now
+$ orch monitor rules
+```
 
 ## Files (preview)
 
@@ -154,7 +169,7 @@ $ orch addon add pull-requests --yes
 $ orch pull-requests queue add <pull request url> --ticket <id>          # in line; the verdict goes on the ticket
 $ orch pull-requests queue add <pull request url> --ticket <id> --wait   # the same, and wait: exit 0 = merged
 $ orch pull-requests queue list
-$ orch pull-requests queue remove <pull request url>
+$ orch pull-requests queue remove <pull request url>   # also while it is being checked: its group ends, the others go on
 ```
 
 `queue add` starts the runner in the background; it stops when the queue is empty. A helper does not wait: it puts

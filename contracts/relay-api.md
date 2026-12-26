@@ -32,7 +32,7 @@ Workspace tokens work only on `/v1/` workspace routes, phone tokens only on `/v1
 | text with `body.inbox` / `body.inbox_view` | rules in "The Inbox on the phone" (`inbox`: only a phone sends it, through `POST /v1/phone/send`, with general true and a client_id and nothing else; a workspace message with it → `422 invalid`. `inbox_view`: a workspace note to one phone, at most 16 KB, every thumb a blob of the sender with its size) |
 | question with `body.digest` / `card` / `card_files` | as question, plus the rules in "Review cards on the phone" (card size, file blobs uploaded by the sender, sizes and hashes, indexes) |
 | text (phone fields) | `body.client_id`, `attachments`, `voice`, `location` and `feedback` are set only by the relay on the texts it builds for `POST /v1/phone/send`; a workspace text with any of them → `422 invalid` |
-| text, question | to a workspace: pair rule `text` from → to. `to: "ph_…"`: that phone is paired (signed in) and the sender is on its list, else `403 not_allowed` naming the phone and why (`The phone "<name>" (ph_…) is not paired with <name>. In the relay admin, open Phones and tick <name> …`; signed out, removed or unknown: **Silent phones and workspaces**). A workspace unlinked for silence takes nothing: `403 not_allowed`. `to: "phones"` = every paired phone with the sender on its list (none = stored, reaches nobody). Only text and questions go to phones |
+| text, question | to a workspace: pair rule `text` from → to. `to: "ph_…"`: that phone is paired (signed in) and the sender is on its list, else `403 not_allowed` naming the phone and why (`The phone "<name>" (ph_…) is not paired with <name>. In the relay admin, open People and give its person a right on <name> …`, or `… <name> was taken off its list …` when the phone or the workspace dropped it; signed out, removed or unknown: **Silent phones and workspaces**). A workspace unlinked for silence takes nothing: `403 not_allowed`. `to: "phones"` = every paired phone with the sender on its list (none = stored, reaches nobody). Only text and questions go to phones |
 | answer | `reply_to` is a `question` that `to` sent to `from` (questions to `phones` / `ph_…` are answered by phones only, `POST /v1/phone/answer`). `ticket` (absent when the question has none: a ticket proposal) and `question_id` are copied from that question, not trusted from the sender. No pair rule of its own is needed, but the two must still be connected (a rule or a talk group, either way) and `to` not unlinked, else `403 not_allowed`; the same for `allow` |
 | file | pair rule `files`, and the blob was uploaded by the sender; `size` and `sha256` must match the stored blob |
 | delegate / start | pair rule `delegate` / `start`. The relay does **not** check the allow; the receiver does (local-files.md) |
@@ -77,7 +77,7 @@ server reads to know orch with this relay's return address (`mcp-return.md`). No
 | POST | `/v1/webhooks` | `{mode: "once"\|"permanent", ticket?, verify?: "github"\|"stripe", secret?, inbox?: true}` | `201 {id, url, verify?, secret?, inbox?}`; `url` = `https://relay.severin.io/webhook/<id>?token=whk_…` (shown once). `inbox: true` makes an Inbox address (see `/inbox/<id>` below): its `url` is `https://relay.severin.io/inbox/<id>?token=whk_…`; `inbox` that is not true or false, or together with `verify` → `422`; at most 20 Inbox addresses and 200 other webhooks that still take calls per workspace (more → `422`). `verify` makes a verified webhook (Message standard v2, Webhooks in): `github` without `secret` gets a `whs_…` secret made by the relay, returned once as `secret` (paste it into GitHub's Secret field); `stripe` needs the endpoint's secret from Stripe as `secret` (16 to 200 visible characters), never echoed. A `secret` without `verify` → `422` |
 | GET | `/v1/webhooks` | – | list of `{id, mode, ticket, created_at, last_call_at, verify, inbox}` (own only; `verify` null = plain; the secret is never listed) |
 | DELETE | `/v1/webhooks/<id>` | – | `204` |
-| GET | `/v1/subscribers` | – | `{items: [{id, name, kinds: {updates, questions, results, files}, created_at, mode: "push"\|"pull", state: "ok"\|"failing"\|"reading", fails_in_a_row, last_ok_at, last_at, deliveries: [{at, what, ok, status}]}], next: null}`: the subscribers whose **current** scope holds the calling workspace (read-only; see "Subscribers seen by a workspace") |
+| GET | `/v1/subscribers` | – | `{items: [{id, name, kinds: {updates, questions, results, files}, created_at, mode: "push"\|"pull", state: "ok"\|"failing"\|"reading", fails_in_a_row, stopped, last_ok_at, last_at, deliveries: [{at, what, ok, status}]}], next: null}`: the subscribers whose **current** scope holds the calling workspace (read-only; see "Subscribers seen by a workspace") |
 | POST | `/v1/transcribe` | Same as `/v1/phone/transcribe`, with workspace auth (agents transcribe audio files) | Same as `/v1/phone/transcribe` |
 | GET | `/v1/refresh` | – | Full snapshot of everything assigned to this workspace now: `{version, skills: [{name, version, files: {"<relative path>": "<base64>"}}], mcp: {"<name>": {…server config…}}, credentials: {"<NAME>": "<value>"} (the reserved `orch-transcription` is `{url, token}`, see below); a model gateway the admin shared with this workspace is `gateway-<name>`: `{kind, url, token, models, headers?}` with THIS workspace's own key only, see Model gateways below), workspaces: <workspaces.schema.json>}` (its `phones` = the paired phones that may reach this workspace). What is missing was unassigned and gets removed locally (local-files.md) |
 | DELETE | `/v1/phones/<ph_id>` | – | `204`. The calling workspace takes itself off that phone's list (ORCH-1162: the owner cut a lost phone or removed its person): the same as the phone dropping it (`DELETE /v1/phone/workspaces/<ws>`) or the admin unticking it, mutes included, and the workspace gets a refresh-hint. Every phone read is filtered by the list at read time, so the phone sees nothing of this workspace any more, old messages included, and can't send to it. It only takes access away: only the admin ticks the workspace again (while the workspace keeps the phone cut, its next refresh takes itself off again: the workspace's cut wins). An unknown phone, a phone without this workspace on its list and a second call all answer `404` (no phone id is confirmed) |
@@ -90,6 +90,14 @@ chat-groups.md section 1). The sending workspace's orch sets it; the relay passe
 nothing. It is a display hint and never a right: the receiver's Chat folds a long text a helper wrote (summary
 first, then Details) and shows a person's as written. A text without it, or with any other value, is treated as
 before (folded when long); an older receiver ignores the field. Example body: `{"text": "…", "via": "helper"}`.
+
+ORCH-5124 (additive, no new field): a receiver also reads `via: "dashboard"` on a
+text with no `ticket` and no `reply_to` as "a person typed this in Chat" and keeps it a line of the conversation
+(no ticket, no card, no helper, no `Passed on` receipt; `Read` follows as usual), or passes it to the one ticket
+of its own that waits for an answer from the sender (as a reply link to that ticket's question would). It never
+makes a new ticket, a card or a right: the only work it can continue is a ticket that itself asked the sender. A sender sets `dashboard` only for words a person wrote (the dashboard's Chat,
+`orch chat send`, a person's own `orch relay send`); a text without the field, or with `helper`, is handled as
+before on every receiver.
 
 ### Receipts between workspaces (ORCH-2348)
 
@@ -112,7 +120,8 @@ with `body.update.kind = "ack"` and `reply_to` = the id of the message it is abo
   1:1 `delegate` or `start`. Same form as above (`ack`, `reply_to` = the task, `body.general: true`, no `ticket`);
   it follows the `Delivered` the task got while it waited, so a task has at most these two. No reason and no name
   goes back. The sender shows "Declined" on that message and on the ticket it was about; it replaces Delivered and
-  is never replaced. A sender that does not know the line yet reads it as Delivered (every line it does not know
+  is never replaced. The ticket that handed the task over gets it back once (ORCH-5722): its helper is started
+  with "Declined: <the task's title>", as for Not started, so it does not keep waiting. A sender that does not know the line yet reads it as Delivered (every line it does not know
   counts as that). Not sent for a task of a group (chat-groups.md has its own note) or one put aside by a helper
   (`orch relay done`).
 - `Read` (ORCH-3017): the one fixed line the receiver's orch sends when its person reads the conversation with the
@@ -129,6 +138,8 @@ with `body.update.kind = "ack"` and `reply_to` = the id of the message it is abo
   any other update; a sender that hears nothing shows `Sent` as before.
 - A receipt is not an answer. The sender's orch asks its own person once (a ticket question, three options) when a
   text or file about an open ticket has had no answer from that workspace for 3 days.
+  Once that workspace has written on the ticket (or the message replies to one of its messages), only a message with
+  a question mark in its words is waited on: a closing thank-you never becomes a question (ORCH-5079).
 
 ### Result of a handed-over task (ORCH-2530)
 
@@ -436,9 +447,20 @@ as used. Proofs are remembered for 90 days (the message retention). The delivere
 | POST | `/v1/phone/transcribe` | Body = the audio bytes, `Content-Type: audio/m4a` (also `audio/wav`, `audio/webm`), max 10 MB / 2 min, optional `?language=de` (`de`, `en`, `de-CH`, …; else the language is detected, or `de-CH` when the phone's `swiss_german` setting is on: our service gets `language=de-CH`) | `200 {text, language, duration}` (`duration` in seconds). `503 transcription_off` when the admin has not set up our transcription service (the app then uses on-device speech; since ORCH-3437 a Deepgram key alone no longer transcribes), `502 transcription_failed` when our service fails or is unreachable (no fallback to another service), `429 rate_limited` after 30 calls a minute per phone, `413 too_large`, `422 invalid` (type, empty, language) |
 | POST | `/v1/phone/signout` | – | `204`. Deletes the token and the push registration; the old token gets `401` from now on |
 | GET | `/v1/phone/speech/<message_id>` | optional `?lang=de\|en` | `200` `audio/mpeg`: the text read aloud (see Speech). `404` unless the message is a text to this phone or to `phones` from a workspace on its list (the `/v1/phone/messages` filter), or (since the cut-over, ORCH-2836) a `message` that workspace sent into this device's feed (the `/v1/feed` filter; spoken text = `summary`, then `details`; the hint is its `body.speak`) **and** (it has `body.speak` and the phone's `speak` setting is not `never`, or the setting is `always`). Empty spoken text → `404`. `?lang` other than `de`/`en` → `422 invalid`. `402 tts_cap_reached`, `503 tts_off`, `502 tts_failed` |
-| GET | `/v1/phone/settings` | – | `{speak, swiss_german, tts_cap_usd, tts_used_usd_month, mute_all_until, group_mutes}` (`mute_all_until`: `null`, a time or `"forever"`; `group_mutes`: the ACTIVE group mutes `[{host, id, muted_until}]`; both absent from an older relay = off/none). Defaults: `auto`, `false`, `10`. `tts_used_usd_month` = read-aloud cost of this phone in the current calendar month (UTC) |
+| GET | `/v1/phone/settings` | – | `{speak, swiss_german, tts_cap_usd, tts_used_usd_month, mute_all_until, group_mutes, ticket_news}` (`ticket_news`: **What rings**, absent from an older relay; `mute_all_until`: `null`, a time or `"forever"`; `group_mutes`: the ACTIVE group mutes `[{host, id, muted_until}]`; both absent from an older relay = off/none). Defaults: `auto`, `false`, `10`. `tts_used_usd_month` = read-aloud cost of this phone in the current calendar month (UTC) |
 | PATCH | `/v1/phone/settings` | `{speak?: auto\|always\|never, swiss_german?: bool, tts_cap_usd?: 0..100, mute_all_until?: <time> \| null \| "forever", msg?: {versions, actions?}}` (at least one; `msg`: what the phone reads, **Phones read v2**) | `200` the settings as for GET. A bad value → `422 invalid`; unknown fields are ignored (common.md) |
+| PATCH | `/v1/phone/tickets/<ws>/<ticket>` | `{news?: bool, seen?: true}` (at least one) | `200 {ticket_news}` (**What rings**). `news` turns the ticket's news on or off for the person of this phone; `seen`: the newest is read. A workspace that is not on the phone's list → `404 not_found`; a bad value → `422 invalid` |
 | POST | `/v1/phone/invitations/redeem` | `{code}` (phone auth) | `200 {workspaces: [{id, name}]}` = the invitation's workspaces, now all on this phone's list (ones already there stay). The code comes from the same `orch://pair?relay=…&code=pc_…` link or QR as pairing and works once: unknown → `404 not_found`, used or expired → `410 gone` (also an invitation of the other kind: a phone never redeems a browser's invitation, nor back). The phone entry the admin made with that invitation is removed (it was never paired); the added workspaces get a refresh-hint. At most 10 calls a minute per phone, else `429 rate_limited` |
+
+**Compressed answers** (ORCH-5789). The list answers `GET /v1/feed`, `/v1/phone/workspaces`, `/questions`, `/messages`,
+`/items` and `/updates` come as `Content-Encoding: gzip` when the request's `Accept-Encoding` takes gzip and the JSON has at
+least 1 KB; the JSON inside is the same, and a client that does not ask gets it as before. Compression must not tell a secret
+by the size of an answer (someone's text next to a secret makes it shorter when it repeats a part of it), so the relay
+compresses **every item alone** (one sender's text never changes the size of another sender's item) and sends an item
+**as it is** when any text of it, or of its signed copy, holds a file key `#k=`, an `apv_` token, a link with a query,
+fragment, user part or `~` address, or a kept key (`keep_key`). What stays: the size of an item without such a secret says how
+well its own words compress. No other answer is compressed (sign-in, settings, files, the live streams, the admin page), and
+the server in front of the relay must not compress either.
 
 ## Silent phones and workspaces (ORCH-2798)
 
@@ -455,14 +477,29 @@ rule at runtime (no one deletes anything by hand):
   and a refresh-hint to the workspaces that list it (phone) or are connected to it (workspace), so their dashboards and
   `orch relay status` show the warning. Nothing is ever removed less than the full warning time after the warning, so a
   relay that turns this on (or was down) never removes a long-silent phone or workspace at once.
+- **Contact clears the warning and tells the workspaces** (ORCH-5605): the same workspaces get a refresh-hint within
+  half a minute, so they stop showing it.
+- **After a downtime** (ORCH-5605): the relay keeps the time of its last look. When it starts and that is more than
+  30 minutes ago (or unknown), every open warning counts from the start: the full warning time again, and a
+  refresh-hint with the new day.
+- **Browsers and Macs** (ORCH-5605): a browser of the web app that turned notifications on gets the warning as a web
+  push `{"type": "idle_warning", "phone", "idle_until"}`; its worker shows fixed words with that day. A browser the
+  relay cannot warn (no notification address) is not marked and not removed by this rule; its web session (14 idle
+  days, **Web app**) or the end of the old links ends it. A Mac has no notification address either and no other end:
+  its workspaces show the warning, then the Mac is signed out (its token gets `401`, open requests `not_delivered`).
+  Its entry stays, and a new sign-in on the Mac brings the same device id back.
 - **Phone or browser removed**: its row, pair codes and mutes go (as the admin's Remove does). Its token gets `401`; it
   must be paired again with a new code (relay admin > Phones). A send to it is refused `403 not_allowed`, naming it:
   `The phone "<name>" (ph_…) was removed after <n> days without contact, so nothing is kept for it. Pair it again …`
   (the relay remembers a removed phone's name for 90 days, `removed_devices`; the admin's Remove says "was removed in
   the relay admin").
-- **Workspace unlinked**: its token stops working (`401`), `unlinked_at` is set; name, rules and history stay. It is not
-  listed in any directory, and every message to it (workspace v1/v2, phone send) is refused `403 not_allowed`
-  (`<name> was unlinked from the relay …`). The admin's **Replace access key** (`POST /admin/api/workspaces/<id>/token`)
+- **Workspace unlinked**: its token stops working (`401`), `unlinked_at` is set; name, rules and history stay. A call
+  that still carries the access key it had gets `401` with `{"error": "unlinked", "message": "The relay unlinked this
+  workspace after a long time without contact. Ask your relay admin for a new access key, then connect again."}`
+  (ORCH-5605; any other key gets the plain `401 unauthorized`; an older workspace reads it as any 401). It is not
+  listed in any directory, and every message to it (workspace v1/v2, phone send, an answer to its question from a
+  workspace, a phone or a device) is refused `403 not_allowed` (`<name> was unlinked from the relay …`). A call to one
+  of its webhook or Inbox addresses is refused `403 not_allowed` too, without its name; nothing is stored. The admin's **Replace access key** (`POST /admin/api/workspaces/<id>/token`)
   links it again; the limit then counts from that moment.
 - **Fields** (admin `GET /admin/api/phones` and `/admin/api/workspaces` items, and the directory cards in
   `/v1/refresh` → `workspaces.workspaces[]` and `workspaces.phones[]`; workspaces.schema.json): `last_contact` (time or
@@ -538,7 +575,9 @@ check it (older acks without `reply_to` stay valid), in General the schema does;
 `ticket` and its `key`, which moves the phone's text into that topic. Started ends (back to ✓✓) when a later text on that
 ticket is a `result`, `failure`, `stopped` or `question` update, a question, or carries a `ticket_view` with `running: false`
 or `status: "waiting"`; a later `ack`/`working`
-for the same text starts it again. **In General** the same receipts work without a
+for the same text starts it again. The workspace sends the `ack` in the
+call that waits for the relay (`orch relay inbox --since`), not in its next automation pass, which starts the helper (ORCH-5826).
+**In General** the same receipts work without a
 ticket: a workspace text with `body.general: true`, no `ticket`, `reply_to` = the phone's General text and `body.update.kind`
 `ack` or `working` (only those two; no `title` needed, no `ticket_view`). These are stored and listed in
 `/v1/phone/messages`, never pushed, and not part of `/v1/phone/updates` (that view is per ticket).
@@ -578,7 +617,8 @@ preview) and, for permission questions (options `Once` / `Always` / `No`), optio
 <scope>"). A question that belongs to a task (`orch ask --check`) carries `about` (the task's text, one line, at
 most 120 characters) and `task` (its id); the phone shows "About: <task>" on the card and groups its Review cards by
 ticket (the ticket whose oldest card waited longest first), then task, then oldest first, as the dashboard does. An
-older phone ignores both.
+older phone ignores both. Another workspace's new request ("Work on it") and its `delegate` or `start` that needs Allow
+go to `phones` too, once, as a normal question; only a phone's answer counts for them, a subscriber's is ignored (ORCH-5815).
 A question of a ticket in a Space (ORCH-4413, Space Review 2) carries `space: {"id": "s_…", "name": "<the Space's
 name>"}` (the name one line, at most 80 characters, hidden and cut like the title). The phone shows the open questions
 of one Space as ONE row on the workspace screen ("World Trip 2027", "3 waiting") that opens the Space's questions, each
@@ -622,7 +662,7 @@ that note (a bare `changes` is nothing to send: history line only). Attributed `
 
 **Relay rules** (`422` unless noted; every entry of vectors/proposal-result-v1.json `relay` is replayed against the relay itself): the schema shape and canonical `text` hold, and `type` is `text`; `to` is `phones` for made and a `ph_…` for refused/decided (a `to` workspace is refused); `reply_to` is a question this sender sent whose `body.proposal` is `make_ticket` (`404` for any message not sent by this sender, including unknown ids, so no id is confirmed; `403 not_allowed` for the sender's own message that is no proposal question); a `ph_…` target must be paired with the sender (else `403 not_allowed`) and, for refused and decided, must be the phone whose answer to that proposal the relay stored (the relay keeps only the first answer per question; a later one is `409 already_answered`; else `403 not_allowed`); at most one made-or-refused per `reply_to` (a second one with another id is `409 conflict`; the same message id again is the normal `200 duplicate`); `decided` is allowed after a made. A phone cannot send the field: `POST /v1/phone/send` has no such field, it is ignored, and the stored text never carries it. It is stored and listed like any text, but the relay never pushes it, it never uses the text push budget, and (phone rule, below) it is not an unread message.
 
-**Phone card.** `make` shows "Making ticket..." until the result arrives. After 2 minutes, or when the workspace is not live (mobile-mode heartbeat), it shows "Waiting for <workspace>..." and still accepts a late result. Results apply only to the proposal in `reply_to` (an unknown `reply_to` is ignored); for one `reply_to` a `made` is final: a later `refused` or `decided` never replaces it. `decided` with a key shows the ticket, without a key it closes the card. Results never count as unread or badge. An old phone keeps the old card and the plain line in the chat.
+**Phone card.** `make` shows "Making ticket..." until the result arrives. After 2 minutes, or when the workspace is not live, it shows "Waiting for <workspace>..." and still accepts a late result. Results apply only to the proposal in `reply_to` (an unknown `reply_to` is ignored); for one `reply_to` a `made` is final: a later `refused` or `decided` never replaces it. `decided` with a key shows the ticket, without a key it closes the card. Results never count as unread or badge. An old phone keeps the old card and the plain line in the chat.
 
 **Review cards on the phone** (Review stack; message.schema.json `$defs/question` `digest`/`card`/`card_files`, `$defs/review_card`,
 `$defs/verdict`, `$defs/review_result`; phone-api.schema.json `answer_request.verdict`; vectors/review-card-v1.json and the
@@ -766,7 +806,8 @@ why}`; `why` = `local` not meant for the phone (never read or uploaded), `kind` 
 check cannot read it, `secret` (the name is kept so the person knows which file to open on the computer; no content goes),
 `size` over the budget, `count` over 50), with `files_total`. The phone shows an `away` row as On the computer only and never
 downloads it; attachments download only when tapped (`GET /v1/phone/blobs/<id>`). Any other ticket (or a phone it does not
-list) gets no answer; the phone shows "Loading…" without a page and "Computer not reachable" after 30
+list) gets no answer. The workspace answers in the call that waits for the relay (`orch relay inbox --since`), not in its next
+automation pass; the phone shows "Loading…" without a page and "Computer not reachable" after 30
 seconds, and asks again at most once a minute per ticket.
 
 *Share into the Inbox (ORCH-4004; message.schema.json body `drop`, local-files.md The Inbox).* The phone's "Send to orch"
@@ -877,10 +918,21 @@ Work updates (`body.update` on a text, message.schema.json): the relay pushes a 
 `failure` or `stopped` as above (push body = `update.title` + ": " + the first line of the text, max 120 chars); `ack`, `working`
 and `note` are stored and listed (`/v1/phone/messages`, `/v1/phone/updates`) but **never pushed**. A text without `update` is
 pushed as before, except a text with `body.proposal_result`, `body.review_result` or `body.taken_back`, which is never pushed. The filter runs in the relay, not in the sender.
+**What rings** (ORCH-5921; vectors/ticket-news-v1.json). A phone rings for what needs its person and for the **news** of the tickets that person wrote in or started on a phone:
+- Always, as above: a question, `failure`, `stopped`, a text without `update`, and a `result` whose ticket is in Review (or whose message says no ticket status).
+- Only while the news of the ticket are on: a `result` whose ticket is done ("Done: …"), and the helper's new chat lines. Those lines come as `state` `ticket` messages (their `history_tail`), which are themselves never pushed; the relay counts the new ones and pushes fixed words: `<key> · 1 new line` / `<key> · 3 new lines`, never the words of a line. The payload carries the count in `"news"`, and no `envelope`, `text_id` or `message_id`.
+- A `result` that does not ring is stored and listed as usual.
+
+News turn **on** with an own text, file or voice note in a ticket, an answer to its question (not a plain accept of a result), and for a ticket that a phone's text or its "Make ticket" started. Opening a ticket, a read mark or a move turns nothing on. They are the person's (every device of the relay account; a phone without a person: that phone's). They turn **off** when the ticket is done and the person has seen it on any device, 7 days after the person's last own line, or by `PATCH … {news: false}`; after that only an own line or `{news: true}` turns them on again. Reading on the workspace's dashboard sets `unseen` to 0 and turns nothing off.
+`ticket_news` lists what is on, newest first, at most 200: `[{workspace, ticket, until, unseen}]`; `unseen` = new lines and results since the person last looked. An app shows the ticket as unread while `unseen` is above 0 and sends `{seen: true}` once its newest was on screen.
+News of one ticket stand in one notification: `apns-collapse-id` (web: `tag`) is the same for the ticket, and only the first since the person last looked makes a sound. The mutes and the text push budget apply. A phone that cannot check a push with `news` shows "News in <key>" or "3 new lines in <key>" from the count and a valid `key`.
 **Tool warning** (`body.tool_alert`, tool-alert.md, vectors/tool-alert-v1.json): a workspace text to `phones` that warns a tool login, connection or key runs out soon or stopped working. The relay keeps and pushes it like any text without `update`; nothing in the relay changes. Phones show it as a row on the workspace, never as a bubble.
 **Text push budget** (per sending workspace and phone, kept in the relay's memory): at most 1 text push per 10 s and 30 per hour
 window (the window starts with the first push after the last one ended) for each (workspace, phone) pair; a text over the budget is still stored and listed, only its push is skipped.
+Texts with `update.kind` = `result` ("Done: …", "Ready for your review: …") have a budget of their own, with the same two limits, so a run
+of them never silences a text that waits for the person (ORCH-5808).
 Questions are not limited by it. The budget applies after the update-kind filter (quiet kinds never use it up).
+**One ticket in Review, one push:** a ticket that enters Review sends a `result` text ("Ready for your review: …") and then its review question (`body.review`). The question is not pushed to a phone that got the push of that ticket's `result` text in the 10 minutes before; a phone that did not (text budget) gets the push of the question. In the old format (`orch.msg/1`) the review question is never pushed. Stored and listed as usual.
 **Ticket key**: a message may carry `key` (the display key of its `ticket`, e.g. `DM1-12`, message.schema.json). A `key` that does not match `^[A-Z0-9]{2,4}-[1-9][0-9]{0,8}$` is dropped
 on intake (the message is kept, without a key). The relay keeps a valid key
 like any top-level field (so `/v1/phone/questions` and `/v1/phone/messages` show it in `message.key`), copies the question's
@@ -888,7 +940,7 @@ like any top-level field (so `/v1/phone/questions` and `/v1/phone/messages` show
 puts it first in the push body: `"DM1-12 · <body as above>"` (still max 120 chars). Pushes with a ticket also carry `"ticket"`
 and `"key"`. The phone only displays the key; `ticket` stays the reference.
 Pushes go to the phones the message is for: `phones` = every paired phone with the sender on its list, `ph_…` = that phone.
-**Muted:** no push to a phone while ANY of these is active (`"forever"` or a time in the future; a past time is off): its **mute all** (`mute_all_until`, every push of any kind, Mobile-mode pushes included), its mute of the **sending workspace** (`muted_until`), or its mute of the **group** named in the message's `body.group` or `body.group_ref` (`PATCH /v1/phone/groups/…`, matched on host AND id). The message is stored and listed as usual; only the push is skipped. The phone computes durations in local time and sends UTC ("1 hour", "Until tomorrow 8:00", "Until I turn it back on" = `"forever"`). A group mute also silences that group's approval questions (`group_ref`; the owner's mute choice, no exemption). Mute all covers every APNs push the relay sends (texts, questions, Mobile-mode pushes); refresh hints are not APNs pushes and are unaffected. When a workspace leaves a phone's list (phone `DELETE`, admin untick or delete) that phone's group mutes of that host are deleted (they free the cap and do not come back on a re-invitation); `muted_until: null` for such a host still answers `200`. Signout and phone removal delete mute all and all group mutes. vectors/mute-v1.json.
+**Muted:** no push to a phone while ANY of these is active (`"forever"` or a time in the future; a past time is off): its **mute all** (`mute_all_until`, every push of any kind), its mute of the **sending workspace** (`muted_until`), or its mute of the **group** named in the message's `body.group` or `body.group_ref` (`PATCH /v1/phone/groups/…`, matched on host AND id). The message is stored and listed as usual; only the push is skipped. The phone computes durations in local time and sends UTC ("1 hour", "Until tomorrow 8:00", "Until I turn it back on" = `"forever"`). A group mute also silences that group's approval questions (`group_ref`; the owner's mute choice, no exemption). Mute all covers every APNs push the relay sends (texts, questions); refresh hints are not APNs pushes and are unaffected. When a workspace leaves a phone's list (phone `DELETE`, admin untick or delete) that phone's group mutes of that host are deleted (they free the cap and do not come back on a re-invitation); `muted_until: null` for such a host still answers `200`. Signout and phone removal delete mute all and all group mutes. vectors/mute-v1.json.
 
 Admin prompt for a workspace (shown once): `orch addon add relay --yes` then `orch relay connect https://relay.severin.io --workspace ws_…`,
 which asks for the token `orn_…` (hidden typing) or reads it from standard input; the text gives the token on its own
@@ -992,11 +1044,14 @@ subscribers that listen to it, so its Webhooks page can show what goes out. List
 caller's **own** events of the last 3 days, newest first, at most 50 (`deliveries[].what` = the event label, e.g.
 `DM1-12 result`; `ok`; `status` = a class: `ok`, `http_4xx`, `http_5xx`, `http_other`, `refused`, `timeout`,
 `no_answer`, never the receiver's answer or error text). `state`, `fails_in_a_row`, `last_ok_at` and `last_at` are
-worked out from those rows only (`reading` for pull). Never shown: the token, the push address or secret, the
+worked out from those rows only (`reading` for pull). `fails_in_a_row` counts failed **tries** since the last delivery
+(three failed tries of one event = 3). `stopped` (added 24 Dec 2026, ORCH-5426; missing = false) is true when the relay
+gave up on one of the caller's own events after the last retry and the admin has not started the push again; when it
+stopped on another workspace's event, the caller is not told. Never shown: the token, the push address or secret, the
 subscriber's workspace and group lists, `can_answer`, `can_download`, `last_seen`, the activity log, or anything of
 another workspace's events. One delivery row per event and way (`push`, or `pull` for `/events` and streams); a retry or a
 re-read updates it. Only the rows of the way the subscriber uses now are shown. Rows go with the subscriber, the
-workspace and after 3 days. Example: `vectors/workspace-subscribers-v1.json`.
+workspace and after 3 days; only the row a receiver is stopped on stays until the push is started again. Example: `vectors/workspace-subscribers-v1.json`.
 
 ## Problems (shared problem reports)
 
@@ -1129,10 +1184,10 @@ names it right.
 
 | Method | Path | Request | Response |
 |---|---|---|---|
-| POST | `/app/signin/start` | `{state, code_challenge, code_challenge_method: "S256"}`, header `X-Orch-App: 1`, same origin | `200 {url}` = the relay's own sign-in page; sets `__Host-orch_app_flow` (binds the flow to this browser, SameSite=Lax, 10 min). 20 starts per address in 10 min (`429`), 500 open flows at most |
+| POST | `/app/signin/start` | `{state, code_challenge, code_challenge_method: "S256"}`, header `X-Orch-App: 1`, same origin | `201 {url}` = the relay's own sign-in page; sets `__Host-orch_app_flow` (binds the flow to this browser, SameSite=Lax, 10 min). 20 starts per address in 10 min (`429`; an IPv6 address counts as its /64). 500 open flows at most: a full list never refuses a new start, it drops the oldest one of the network that holds the most (IPv6: per /48) |
 | GET | `/app/signin/back?code=&state=` | – | the app page (`no-store`, `no-referrer`); it sets no cookie and spends nothing: the page itself posts the code |
 | POST | `/app/signin/finish` | `{code, state, code_verifier, shared?}`, `X-Orch-App: 1`, same origin, with the flow cookie | `200 {device, name, person}` and the session cookie `__Host-orch_app` (Secure, HttpOnly, SameSite=Strict, Path=/; only its hash is stored; no `Max-Age` on a shared computer). Code, state, binding cookie and PKCE must all fit, else `400 invalid_grant`; the code is spent on the first try. With the person's `devices` switch off: `403 devices_off`, and the page shows its `message`. A history line and a "new browser" push to the person's phones |
-| GET | `/app/me` | session cookie | `{kind: "web", device, name, person, shared, has_key, stepped_up, workspaces: [{id, name}]}` (an old browser link: `kind: "browser"` with `old_link_ends`) or `401` |
+| GET | `/app/me` | session cookie | `{kind: "web", device, devices, name, person, shared, has_key, stepped_up, workspaces: [{id, name}]}` (`devices`, additive, ORCH-5459: the ids of the person's phones and browsers, this one included; a `ph_…` sender not in it is another person's) (an old browser link: `kind: "browser"` with `old_link_ends`) or `401` |
 | POST | `/app/key` | `{public_key, t, proof}`: Ed25519 over `orch-web-key-v1\n{device}\n{public_key}\n{t}` with the new key | `200`. A first key needs nothing more; a new key for a device that has one (re-key, e.g. another profile copy) needs a fresh code (`403 step_up_needed`) |
 | POST | `/app/stepup` | `{code}` (authenticator or recovery code) | `200 {until}`: the session counts as fresh for 10 minutes. A wrong code → `403` |
 | POST | `/app/signout` | session cookie | `204`; ends the device, its sessions and its key |
@@ -1244,7 +1299,7 @@ A failed rule is `403 not_reachable` ("This Mac cannot be reached from this work
 
 | Method | Path | Request | Response |
 |---|---|---|---|
-| POST | `/v1/computer/signin` | `{code_challenge, code_challenge_method: "S256", state, name, sign_key, proof}`. `code_challenge`: 43 of base64url; `state`: 22-128 of `[A-Za-z0-9_-]`; `name`: the Mac's name, 1-60 printable characters (no control, direction or zero-width characters); `sign_key`: 33 bytes SEC1 compressed P-256, base64url; `proof`: base64url of 64 bytes, the sign key's signature over `"orch-mac-signin" 0x00 <relay origin> 0x00 <code_challenge> 0x00 <state>` (msgsig.md "Version 2"). The seal key is not sent here: the device id is not known yet (see `PUT /v1/computer/seal-key`) | `201 {flow: "sf_…", url: "<public origin>/signin/sf_…", expires}` (10 min). `422 invalid` for a bad field; `401 bad_proof` when the proof does not match the key (a flow cannot carry a key the caller does not hold); `429 rate_limited` after 10 starts per address in an hour (no `retry_after`) |
+| POST | `/v1/computer/signin` | `{code_challenge, code_challenge_method: "S256", state, name, sign_key, proof}`. `code_challenge`: 43 of base64url; `state`: 22-128 of `[A-Za-z0-9_-]`; `name`: the Mac's name, 1-60 printable characters (no control, direction or zero-width characters); `sign_key`: 33 bytes SEC1 compressed P-256, base64url; `proof`: base64url of 64 bytes, the sign key's signature over `"orch-mac-signin" 0x00 <relay origin> 0x00 <code_challenge> 0x00 <state>` (msgsig.md "Version 2"). The seal key is not sent here: the device id is not known yet (see `PUT /v1/computer/seal-key`) | `201 {flow: "sf_…", url: "<public origin>/signin/sf_…", expires}` (10 min). `422 invalid` for a bad field; `401 bad_proof` when the proof does not match the key (a flow cannot carry a key the caller does not hold); `429 rate_limited` after 10 starts per address (IPv6: per /64) in an hour (no `retry_after`). 500 open flows at most in all: a full list drops the oldest one of the network that holds the most (IPv6: per /48), it never refuses a new start |
 | POST | `/v1/computer/token` | `{code, code_verifier}` | `200 {device: "ph_…", token: "mc_…", person: {id, name}}`. The code works once, for 60 s, only with the verifier; it is spent on the first try. Any problem with the code (unknown, used, ended, not a Mac flow, wrong verifier, no authenticator code typed in this sign-in): `400 invalid_grant`. After a good code: `403 devices_off` (the person's phones and browsers are off), `403 blocked` (the admin blocked this key), `409 other_person` (this key is signed in for another person now; after a sign-out another person may sign in and the Mac gets a new device id, ORCH-4851) |
 
 The sign key is registered here and nowhere else. Signing in again with a known key of the same person **keeps the
@@ -1335,7 +1390,7 @@ header; the Mac and the workspace count again on their side):
 | requests per Mac (all workspaces) | 600 a day | |
 | bytes of files per sender | 1 GB a day | per workspace and per Mac, counted on upload; an upload whose `Content-Length` would pass the day is refused before it is read |
 | uploads at once | 2 per sender | more → `429 busy` (when the relay itself is short of upload room: `503 busy`); each upload may take 5 minutes (`408 request_timeout`) |
-| sign-in starts | 10 an hour per address | `POST /v1/computer/signin` |
+| sign-in starts | 10 an hour per address (IPv6: per /64), 500 open in all | `POST /v1/computer/signin`; past 500 the oldest of the busiest network goes, nobody is refused |
 | streams | 2 per Mac | `429 too_many_streams` |
 
 `mac.cancel` and `mac.check` are not counted in the request limits; they have their own fixed limit of 20 a minute per
@@ -1405,7 +1460,7 @@ relay stores the row once and fans it out as a read view (§12.1, §12.2). A mes
 
 **Push (ORCH-2836).** A message or request to `person` or a chat is pushed to every phone that reaches the sending
 workspace, with the summary alone (§4.6) and the same rules as before (mutes, the text budget, quiet update kinds);
-a `state` is never pushed (§6.1). A `state` `grant` to `person` is recorded, so a device may take that Always back.
+a `state` is never pushed (§6.1); new chat lines in a `ticket` state can ring as news of that ticket (**What rings**). A `state` `grant` to `person` is recorded, so a device may take that Always back.
 The push carries the workspace's `envelope` (signed push, ORCH-1296) only when the message holds nothing beyond its
 summary that a push may not carry (ORCH-3183), read as an allowlist: only the routing fields, `summary`, a question's
 `request` and the body fields `update`, `by`, `group`, `group_ref`, `question_id`, `general`, `speak`; so never with
@@ -1418,7 +1473,7 @@ opens the chat the item is in.
 |---|---|---|---|
 | PUT | `/v1/chats/<chat>` (workspace auth) **new in §12** | `{ticket: "t_…", members: [ws…]}` | `200 {chat, host, members}`. Only the host: `<chat>` must be `c_` + the first 16 hex characters of SHA-256(`"<caller>/<ticket>"`), else `403 not_host`; the caller is a member, 2 to 8 members, no repeats (`422`); every member connected with the host by `talk` both ways, else `403 not_allowed`. The same call again replaces the list (members that left stop getting the chat's items at once) |
 | GET | `/v1/feed?after=&limit=` (device auth: `X-Orch-Phone` + `Authorization: Bearer`, origin rule) **new in §12** | – | `{items: [{cursor, workspace_name, from_name?, message}], next, more}`: the device's rows oldest first in store order (§12.2): items to `person` of a workspace on its list, items of its workspaces' group chats, command cards and device writes to its workspaces, and the state of all of them. `message` is the stored `orch.msg/2` with the relay's `via` and, on state it settled, `relay`. `workspace_name` names the workspace the item belongs to (a command card's target); `from_name` (additive, ORCH-2854) names the sending workspace, so a card says who asks even when that workspace is not on the device's list; left out for a device's own write or a workspace the relay does not know. Filtered by the device's list at read time; only rows since the device was paired. `limit` 1 to 200 (default 100); `next` = the cursor to send as `after` (`null` = nothing new); `more` = call again now. A bad `after` → `422`. **Newest ticket snapshot only** (additive, ORCH-3535): of the quiet ticket snapshots (`state` `ticket` from the ticket's own workspace, with `state.rev`) the feed keeps only the newest per (workspace, ticket), ordered by `state.rev` (the workspace counts it up per ticket), never by arrival: an older revision that comes late is left out itself. A full snapshot covers every older one; a light one (`ticket_view.light`) covers only older light ones (it overlays the last full page). The row, its signed bytes and every other reader stay; questions, results, failures and other messages are never left out or changed. A snapshot without `state.rev` stays |
-| GET | `/v1/feed/live` (device auth) **new in §12** | `Last-Event-ID` = a cursor (or `?after=`) | `200 text/event-stream`: `id: <cursor>`, `event: msg`, `data: <the feed item on one line>`; first everything after the cursor, then live. `: ping` every 25 s. Closed when the device is cut. At most 2 open streams per device (`429 too_many_streams`). The browser uses it; the phone may use push plus `/v1/feed` |
+| GET | `/v1/feed/live` (device auth) **new in §12** | `Last-Event-ID` = a cursor (or `?after=`) | `200 text/event-stream`: `id: <cursor>`, `event: msg`, `data: <the feed item on one line>`; first everything after the cursor, then live. `event: changed`, `data: {}`, no `id` (additive, ORCH-4939): a workspace on the device's list sent something in the old format (`orch.msg/1`, not a feed item) since the stream opened; read `/v1/phone/*` again. A client that does not know the event ignores it. `: ping` every 25 s. Closed when the device is cut. At most 2 open streams per device (`429 too_many_streams`). The browser uses it; the phone may use push plus `/v1/feed` |
 | POST | `/v1/feed/messages` (device auth) **new in §12** | one `orch.msg/2` from the device to one workspace on its list, with the msgsig.md `envelope` (purpose `msg`, the device's key) | an answer or decision: `201 {id, settled: {value, rev, where, at}}` (settled at once, §12.3); `409 already_answered` / `409 already_decided` `{settled: {value, where, at}}`; same `client_id` and content → `200 {…, duplicate: true}`, other content → `409`. A read mark: `201 {id, read_up_to}` or `200 {kept: true}`. A device without a key → `403 no_key`; wrong key or signature → `422 bad_signature`; not on its list → `403 not_allowed`; beyond the chat's last `seq` → `422`; a chat the relay does not know → `404` |
 
 **As built (ORCH-2829, ORCH-2830).** Details the table leaves open:

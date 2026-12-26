@@ -277,11 +277,16 @@ def _manage(args, root: Path) -> int:
             result = service.stop(root)
             data, msg = {"stopped": result == "stopped", "note": result}, f"Personal: {result}."
         else:
-            cur = service.running(root)
+            cur = service.running(root, slow_ok=True)
             data = {"running": bool(cur)}
             if cur:
                 data.update(pid=cur["pid"], url=service.url(cur["port"]))
+            busy = bool(cur and cur.get("slow"))
+            if busy:
+                data["busy"] = True
             msg = f"Personal: {data['url']}" if cur else "Personal is not running."
+            if busy:
+                msg = "Personal is busy and does not answer. Try again, or first: orch personal stop"
     except RuntimeError as e:
         raise Refused(str(e)) from None
     print(json.dumps(data) if args.json else msg)
@@ -444,6 +449,8 @@ def _meeting_text(d: dict) -> str:
     out = [d["data_note"], f"# {d['title']}", f"{_when(d['started'])} · {d['minutes']} min · {d['source']}"]
     if d["people"]:
         out.append("With: " + ", ".join(d["people"]))
+    if d.get("cut_words"):
+        out.append(d["cut_words"])
     out += ["", "Summary:", d["summary"] or "No summary yet."]
     if d["steps"]:
         out += ["", "Next steps:"]

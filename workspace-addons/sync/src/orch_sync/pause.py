@@ -227,6 +227,33 @@ def findings(root, path, data):
     return [f for f in scan.scan_blob(path, data) if f.code != "cannot-check" or not allowed]
 
 
+def unchecked(root, path):
+    """A ticket's file whose only trouble is that it cannot be checked for passwords (a PDF, a zip, another
+    binary), with nothing to choose between: "here" (a copy on this computer), "incoming" (only the other
+    computer's), else None. ORCH-5713."""
+    from . import step
+
+    if not paths.ARTIFACT.fullmatch(path):
+        return None
+    try:
+        live = repo.safe(root, path)
+        saved = repo.safe(root, "run/sync/theirs/" + path)
+        mine = live.read_bytes() if live.is_file() else None
+        theirs = saved.read_bytes() if saved.is_file() else None
+        synced = step.blob(root, step.entries(root, step.oid(root, "HEAD")).get(path))  # none yet: None
+        if mine is None and synced is not None:
+            return None  # removed here: a choice between a removal and a copy
+        if mine is not None and theirs not in (None, mine, synced):
+            return None  # changed on both computers
+        data = theirs if mine is None else mine
+        issues = findings(root, path, data) if data is not None else []
+    except (OSError, ValueError):
+        return None
+    if not issues or any(f.code != "cannot-check" for f in issues):
+        return None
+    return "incoming" if mine is None else "here"
+
+
 def local_decisions(doc, local):
     """A chosen remote ticket with what only this machine decides taken from its own copy: the key and old
     keys (ext.sync) and Done (a peer's Done never becomes Done here by a choice). The peer's other fields
@@ -453,7 +480,7 @@ def delete_them(root, path, args=None, *, now=None):
         step.write(root, "run/sync/delete-files.json", step.encoded(store))
         state["paused"] = None
         step.write(root, "run/sync/state.json", step.encoded(state))
-    return step._run(root, "resolved", now, cli.remote_allowed())
+        return step._run(root, "resolved", now, cli.remote_allowed())
 
 
 def left_bytes(root, path):
@@ -489,8 +516,8 @@ def left_out_names(root):
 
 
 def leave_out(root, path, args, *, now=None):
-    """Not synced, by a person's choice: a file of this computer that may contain a password or access key stays
-    here only. Bound to its bytes; the pause for it ends and sync looks again."""
+    """Not synced, by a person's choice: a file of this computer that may contain a password or access key, or
+    that cannot be checked for one, stays here only. Bound to its bytes; the pause for it ends and sync looks again."""
     from . import step
 
     now = now or datetime.now(UTC).isoformat().replace("+00:00", "Z")
@@ -501,13 +528,16 @@ def leave_out(root, path, args, *, now=None):
             not paths.allowed(path)
             or not paused
             or path not in paused["files"]
-            or "secret" not in paused["reason"]
+            or ("secret" not in paused["reason"] and unchecked(root, path) != "here")
         ):
             raise repo.Refused("This file is not waiting for a choice")
         data = left_bytes(root, path)
         hashed = hashlib.sha256(data).hexdigest()
         left = cli.read(root, "left-out")
-        left[path] = records.make(root, "left-out", f"{path}:{hashed}", {"path": path, "sha256": hashed})
+        why = "cannot-check" if unchecked(root, path) == "here" else "secret"
+        left[path] = records.make(
+            root, "left-out", f"{path}:{hashed}", {"path": path, "sha256": hashed, "why": why}
+        )
         step.write(root, "run/sync/left-out.json", step.encoded(left))
         paused["files"].remove(path)
         state["paused"] = paused if paused["files"] else None
@@ -579,7 +609,7 @@ def take_remote(root, args, *, now=None):
             repo.safe(root, "run/sync/pending.json").unlink()
         state["paused"] = None
         step.write(root, "run/sync/state.json", step.encoded(state))
-    return step._run(root, "took the other computer's history", now, cli.remote_allowed())
+        return step._run(root, "took the other computer's history", now, cli.remote_allowed())
 
 
 def send_mine(root, args, *, now=None):
@@ -680,7 +710,8 @@ def keep_key(root, key, tid, args, *, now=None):
     from . import merge, step
 
     now = now or datetime.now(UTC).isoformat().replace("+00:00", "Z")
-    with step.step_lock(root), syncgate.hold(root), ExitStack() as locks:
+    with step.step_lock(root), ExitStack() as locks:
+        locks.enter_context(syncgate.hold(root))
         state = cli.read(root, "state")
         paused = state["paused"] = verified_pause(root, state) or {}
         candidates = paused.get("key_clashes", {}).get(key, [])
@@ -831,4 +862,7 @@ def keep_key(root, key, tid, args, *, now=None):
         paused["files"] = [p for p in paused["files"] if p not in selected_docs]
         state["paused"] = paused if paused["files"] else None
         step.write(root, "run/sync/state.json", step.encoded(state))
-    return state if state["paused"] else step._run(root, "key chosen", now, cli.remote_allowed())
+        if state["paused"]:
+            return state
+        locks.close()  # the write hold and the ticket locks end here; the pass still runs under the step lock
+        return step._run(root, "key chosen", now, cli.remote_allowed())

@@ -18,6 +18,7 @@ from orch.errors import Refused
 
 STATE_WORDS = {
     "on": "helpers get it",
+    "off": "off here",
     "needs-ok": "needs a person's OK",
     "shadowed": "not used",
     "bad-name": "not used",
@@ -115,7 +116,8 @@ def _where(server: dict | None) -> str:
     cmd = s.get("command")
     parts = cmd if isinstance(cmd, list) else [cmd or "", *(s.get("args") or [])]
     # quoted as a shell would read it, control characters shown escaped: the person sees exactly what runs
-    return mcplist.CONTROL.sub(lambda m: f"\\x{ord(m.group()):02x}", shlex.join(str(p) for p in parts if p))
+    shown = mcplist.CONTROL.sub(lambda m: f"\\x{ord(m.group()):02x}", shlex.join(str(p) for p in parts if p))
+    return shown.encode("utf-8", "backslashreplace").decode()  # half a character (mcplist.UNREADABLE) too
 
 
 SIGNIN_WORDS = {
@@ -242,11 +244,13 @@ RESULT_WORDS = {"ok": "ok", "error": "error", "refused": "refused (blocked)", "n
 
 def _log(args, root: Path) -> None:
     from orch import mcpdoor, net, tickets
+    from orch.cli_run import _name
 
     tid = tickets.resolve(root, args.ticket) if args.ticket else None
     rows = mcpdoor.read_calls(root, ticket=tid, server=args.server, last=args.last)
+    names = {t: _name(root, t) for t in {str(r.get("ticket")) for r in rows}}  # PIL-5, as everywhere else
     lines = [
-        f"{net.when(r.get('at'))}  {r.get('ticket')}  {r.get('server')} {r.get('tool')}: "
+        f"{net.when(r.get('at'))}  {names[str(r.get('ticket'))]}  {r.get('server')} {r.get('tool')}: "
         f"{RESULT_WORDS.get(r.get('result'), 'unknown')}, {r.get('ms')} ms"
         for r in rows
     ]
@@ -329,6 +333,8 @@ def _moved(g: dict) -> str:
             f"{why}. Blocked tools: {no}. Is it what you want to run? "
             f"orch mcp ok {name} --seen {g['needs_ok']}"
         )
+    elif mcplist.blocked(g["server"]):  # as orch mcp add and ok name them
+        out.append(_blocked_text(mcplist.blocked(g["server"])))
     if g["key"] == "waits":
         out.append(f"Its key moves after that: orch mcp import {name}")
     elif g["key"] == "moved":

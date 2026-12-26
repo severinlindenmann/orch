@@ -291,11 +291,11 @@ def _listed_key(root: Path, peer: str) -> bytes | None:
     return raw if data.get("schema") == LISTED_SCHEMA and msgsig.public_key_ok(raw) else None
 
 
-def keep_listed(root: Path, directory: dict) -> list[dict]:
+def keep_listed(root: Path, directory: dict, notes: list[dict] | None = None) -> list[dict]:
     """Called by `orch relay refresh` with the directory exactly as the relay answered it (not read back from
     the workspace folder): keep every listed signing key in the guarded home, replacing the last copy. Then
     the first-contact messages that waited for this (held as not_accepted) are checked again from the start.
-    Returns the release notes."""
+    Returns the release notes; `notes` gets them one by one, so the caller has them when a later one fails."""
     from orch import home as orch_home
 
     keys = {}
@@ -308,15 +308,15 @@ def keep_listed(root: Path, directory: dict) -> list[dict]:
     with orch_home._key_lock(d):
         rec = {"schema": LISTED_SCHEMA, "at": _iso(_now_ms()), "keys": keys}
         orch_home._write_private(d / LISTED, json.dumps(rec, sort_keys=True) + "\n")
-    notes = []
+    notes = [] if notes is None else notes
     waiting = held(root)
     for peer in sorted({x["peer"] for x in waiting if x["why"] == "not_accepted" and x["peer"] in keys}):
-        notes += release(root, peer, only="not_accepted")
+        release(root, peer, only="not_accepted", notes=notes)
     # the list is new now: every message that waited for it gets its answer (let in, held for a person, or
     # refused as a forgery), never a second wait (ORCH-2749)
     for peer in sorted({x["peer"] for x in waiting if x["why"] == NOT_LISTED and x["peer"]}):
-        for n in release(root, peer, only=NOT_LISTED):
-            notes.append(n)
+        start = len(notes)
+        for n in release(root, peer, only=NOT_LISTED, notes=notes)[start:]:
             if n["result"] == "refused":  # never silent (relay._pull logs the ones refused on arrival)
                 diag.log(
                     "relay.message_refused", "warn", root=root, id=n["id"], sender=peer, code=n.get("why")
@@ -675,22 +675,37 @@ def _check(root: Path, st: dict, m: dict, env, keys: dict[str, list[bytes]], now
     return s
 
 
+LATE = "expired"  # _try_hint: the listed key signed it, but its hour is over
+
+
 def _try_hint(root: Path, st: dict, m: dict, env, peer: str, now_ms: int, me: str) -> str | None:
-    """A key not accepted: does it verify with the key the relay lists for `peer`? Returns the held reason, or
-    None (then it is refused)."""
+    """A key not accepted: does it verify with the key the relay lists for `peer`? Returns the held reason,
+    LATE (then it is refused as expired), or None (then it is refused as an unknown key)."""
     hint = _hint_key(root, peer)
     if hint is None:
         return None
+    c = st["contacts"].get(peer) or {}
     try:
         _check(root, st, m, env, {peer: [hint]}, now_ms, me)
-    except msgsig.SigError:
-        return None
-    c = st["contacts"].get(peer) or {}
+    except msgsig.SigError as e:
+        # a first contact made with the listed key, only too late: refused as late like an accepted
+        # sender's, so the sender hears Not started (ORCH-5606); never for a changed key or a withdrawn one
+        return LATE if e.code == "expired" and not c.get("keys") and not c.get("withdrawn") else None
     if c.get("withdrawn"):
         return "withdrawn"
     # ORCH-2154 (owner): every key change reads Changed, like the phone. The workspace cannot tell a change
     # the old key vouched for from one without it (the relay keeps that statement), so it never says which.
     return "changed" if c.get("keys") else "not_accepted"
+
+
+def _read_fine(st: dict, peer: str, *hints: str) -> None:
+    """ORCH-5613: the "needs an orch update" and "from a newer orch" hints end once they are no longer true:
+    a message of `peer` verified and was read (both sides are up to date), or a person accepted its key (it
+    has one, so it signs). The refusals themselves stay on the refused list."""
+    c = st["contacts"].get(peer)
+    for h in hints if c else ():
+        c.pop(h, None)
+        c.pop(f"last_{h}", None)
 
 
 def _refuse(st: dict, m: dict, code: str, peer: str | None = None, newer: bool = False) -> Verdict:
@@ -789,6 +804,7 @@ def _group_author(root: Path, st: dict, m: dict, now_ms: int, hold_unlisted: boo
     if st["seen"].get(akey, [0, m.get("id")])[1] != m.get("id"):
         return _refuse(st, m, "replayed", author)
     st["seen"][akey] = [s["created_ms"], m.get("id"), now_ms]
+    _read_fine(st, author, "unsigned", "newer")
     return None
 
 
@@ -918,13 +934,24 @@ def _device_first_contact(root: Path, m: dict, env, now_ms: int) -> str | None:
         return "pinned"
 
 
-def check_incoming(root: Path, m: dict, now_ms: int | None = None, *, hold_unlisted: bool = False) -> Verdict:
+def check_incoming(
+    root: Path,
+    m: dict,
+    now_ms: int | None = None,
+    *,
+    hold_unlisted: bool = False,
+    relay_ms: int | None = None,
+) -> Verdict:
     """The receiver's whole decision for one message from the relay (see the module text).
     hold_unlisted (the relay pull only): a message whose key our copy of the relay's list does not vouch for
     yet is held as `not_listed` instead of refused. The sender may have joined after our last refresh
     (ORCH-2749): the pull refreshes at once and the refresh checks it again from the start (`keep_listed`),
-    then it is let in or refused. Nothing in a not_listed message is verified, so nothing reads or runs it."""
+    then it is let in or refused. Nothing in a not_listed message is verified, so nothing reads or runs it.
+    relay_ms: the relay's own time when it handed the message over. A computer that just woke can be an hour
+    behind (ORCH-5840), so a message is judged by the later of the two clocks; everything written down here
+    keeps our own, so a wrong time from a relay never empties the replay list."""
     now_ms = _now_ms() if now_ms is None else now_ms
+    judged_ms = max(now_ms, relay_ms or 0)
     typ, frm = m.get("type"), str(m.get("from", ""))
     env = m.get("envelope")
     fan = _fanout_v2(root, m, env)
@@ -955,11 +982,13 @@ def check_incoming(root: Path, m: dict, now_ms: int | None = None, *, hold_unlis
         if not _PEER.fullmatch(frm):
             return _refuse(st, m, "wrong_sender")
         try:
-            s = _check(root, st, m, env, {frm: _accepted(st, frm)}, now_ms, me)
+            s = _check(root, st, m, env, {frm: _accepted(st, frm)}, judged_ms, me)
         except msgsig.SigError as e:
             if e.code != "unknown_key":
                 return _refuse(st, m, e.code, newer=e.newer)
-            why = _try_hint(root, st, m, env, frm, now_ms, me)
+            why = _try_hint(root, st, m, env, frm, judged_ms, me)
+            if why == LATE:
+                return _refuse(st, m, "expired")
             if why is None and hold_unlisted:
                 return Verdict("held", NOT_LISTED, m, frm)
             if why is None:
@@ -980,7 +1009,7 @@ def check_incoming(root: Path, m: dict, now_ms: int | None = None, *, hold_unlis
             ]
             c["accepted_after_bad"] = int(c.get("not_valid", 0))
             try:
-                s = _check(root, st, m, env, {frm: [hint]}, now_ms, me)
+                s = _check(root, st, m, env, {frm: [hint]}, judged_ms, me)
             except msgsig.SigError as e2:  # pragma: no cover - verified a moment ago by _try_hint
                 return _refuse(st, m, e2.code)
         signed = msgsig.read_envelope(env).signed
@@ -992,7 +1021,9 @@ def check_incoming(root: Path, m: dict, now_ms: int | None = None, *, hold_unlis
             out.update({k: m[k] for k in ("via", "seq") if k in m})
         else:
             out = _from_signed(m, s, me)
-            out["created_at"] = _iso(s["created_ms"])
+            # a phone whose clock is ahead (ORCH-5840): its text stands at the time it came, not in the future
+            ahead = s["created_ms"] > judged_ms + msgsig.FUTURE_SKEW_MS
+            out["created_at"] = _iso(judged_ms if ahead else s["created_ms"])
             out["signed"] = {
                 "origin": s["origin"],
                 "created_ms": s["created_ms"],
@@ -1010,12 +1041,13 @@ def check_incoming(root: Path, m: dict, now_ms: int | None = None, *, hold_unlis
                 # the relay sent it again (a lost ack); "dropped": a held person action that is never run
                 return Verdict("duplicate", "dropped" if old[3:] == ["dropped"] else "seen", out, frm)
             return _refuse(st, m, "replayed")
-        ga = _group_author(root, st, m, now_ms, hold_unlisted)
+        ga = _group_author(root, st, m, judged_ms, hold_unlisted)
         if ga is not None:
             return ga
         st["seen"][key] = [s["created_ms"], digest, now_ms]  # marked before anything acts
         cut = now_ms - SEEN_KEEP_MS
         st["seen"] = {k: v for k, v in st["seen"].items() if max(v[0], v[2]) >= cut}
+        _read_fine(st, frm, "unsigned", "newer")
         return Verdict("ok", "", out, frm)
 
 
@@ -1087,7 +1119,7 @@ def held(root: Path, peer: str | None = None) -> list[dict]:
     return sorted(out, key=lambda x: (x["at"], x["id"]))
 
 
-def release(root: Path, peer: str, only: str | None = None) -> list[dict]:
+def release(root: Path, peer: str, only: str | None = None, notes: list[dict] | None = None) -> list[dict]:
     """After Accept: every held message of `peer` is checked again from the start (signature, to, freshness,
     replay). The ones that pass are saved to .orch/inbox for the normal handling; a held person action (an
     allow or an answer) is dropped, never run by itself: the sender sends it again. Returns notes.
@@ -1095,7 +1127,7 @@ def release(root: Path, peer: str, only: str | None = None) -> list[dict]:
     from orch import home as orch_home
     from orch import net
 
-    notes = []
+    notes = [] if notes is None else notes
     d = _held_dir(root)
     for x in held(root):
         f = d / f"{x['id']}.json"
@@ -1141,6 +1173,8 @@ def release(root: Path, peer: str, only: str | None = None) -> list[dict]:
         else:
             f.unlink(missing_ok=True)
             notes.append({"id": x["id"], "result": v.kind, "why": v.code})
+            if only is not None and v.kind == "refused" and v.code == "expired":
+                notes[-1]["message"] = m  # the refresh tells its sender Not started (relay._after_release)
     return notes
 
 
@@ -1207,6 +1241,7 @@ def accept(
         c["keys"] = [{"pub": raw.hex(), "accepted_at": _iso(_now_ms()), "by": by, "via": via}]
         c.pop("withdrawn", None)
         c["accepted_after_bad"] = int(c.get("not_valid", 0))
+        _read_fine(st, peer, "unsigned")
         if own is not None:
             if own:
                 c["name"] = own

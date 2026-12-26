@@ -2,6 +2,7 @@
 
 import json
 import re
+import unicodedata
 
 from . import authority, handover, orchcli
 from .render import START_OPTIONS, question_text
@@ -55,7 +56,15 @@ ORDER_NOTE = (  # the start text; the person's whole idea follows it in the note
     "This ticket is a Factory order: write a short draft with orch factory draft, ask the open questions, "
     "then wait. Don't build it; the person presses Plan the run."
 )
-PERSON = re.compile(r"human:[A-Za-z0-9_.@ -]{1,64}")
+# A person in a `by` field under the core's one name rule (orch.personid.ACTOR_RE, ORCH-3473): letters of any language,
+# digits, spaces and . _ @ ' -. Written out here because the add-on also runs where the core is not importable; a test
+# holds it to personid.valid_actor.
+_PERSON = re.compile(r"human:(?! )[\w .@'-]{1,64}(?<! )")
+
+
+def is_person(by) -> bool:
+    """`by` names a person: human:Jürg Müller and human:O'Brien count like human:lume (ORCH-5509)."""
+    return isinstance(by, str) and bool(_PERSON.fullmatch(unicodedata.normalize("NFC", by)))
 
 
 def _idea_title(text):
@@ -69,7 +78,7 @@ def idea_act(root, text, by):
     person who pressed the button): a new order whose draft v1 is the idea, recorded as that person, then the
     manager run is started to write the first real draft. `--by` is a record, never proof: the dashboard runs this
     only for a click with a page session. Agents file ideas with `orch factory idea` as themselves."""
-    if not isinstance(by, str) or not PERSON.fullmatch(by):
+    if not is_person(by):
         raise Refused("Only a person's click files an idea here. Agents use orch factory idea.", "refused")
     text = " ".join(str(text or "").split())
     if not text:
@@ -114,7 +123,7 @@ def start_act(root, order, by):
     Start; nothing here answers it or starts a run. Returns {"order", "question"}."""
     from . import flow
 
-    if not isinstance(by, str) or not PERSON.fullmatch(by):
+    if not is_person(by):
         raise Refused("Only a person's click starts a parked order here.", "refused")
     store = Store(root)
     with store.locked():
@@ -310,8 +319,11 @@ def describe(store, ticket):
     return {
         "order": ticket["id"],
         "title": ticket["title"],
-        # a closed order shows its ticket's status (done / dropped), never a stale "running" (#2739)
-        "stage": ticket["status"] if authority.closed(ticket) else ext.get("stage"),
+        # a closed order shows its ticket's status (done / dropped), never a stale "running" (#2739); a shipped one
+        # stays shipped (its ticket is closed by the shipping, ORCH-5115)
+        "stage": ticket["status"]
+        if authority.closed(ticket) and ext.get("stage") != "shipped"
+        else ext.get("stage"),
         "proposal": ext.get("proposal", {}).get("n"),
         "questions": [q for q in qs if q.get("answer") is None],
         "started": authority.from_ticket(store, ticket),
@@ -326,7 +338,7 @@ def listing(root):
     """Every order; one that cannot be read is listed with its problem instead of hiding the others."""
     store = Store(root)
     result = []
-    for t in orchcli.tickets(root):
+    for t in orchcli.own_tickets(root):
         if factory_ext(t).get("role") != "order":
             continue
         try:

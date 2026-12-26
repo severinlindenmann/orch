@@ -27,6 +27,10 @@ Example: a helper on ticket `MKT-3` should post to a Teams channel. The webhook 
    $ orch secret env teams-webhook -- <command>
    ```
 
+**A helper asked you for the key?** Paste it as your answer. When orch knows the key by its form (for example a GitHub
+token), it keeps it for that ticket and the answer says `[key github-token]`. Any other password stays in the answer as
+you wrote it, so use the steps above for those.
+
 Pipe the key in, as above. If you type it instead, it shows on your screen, and you end it with Ctrl-D.
 
 With `--ticket`, the name uses only lower-case letters, digits and dashes (at most 32), and starts with a letter.

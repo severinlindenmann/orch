@@ -154,7 +154,10 @@ def combined(root: Path) -> str:
         return ""
     files = sorted(p for p in d.glob("*.md") if p.is_file() and not is_link(p))
     files.sort(key=lambda p: (p.name.startswith("addon-"), p.name))  # core first, then add-ons by name
-    parts = []
+    from orch import workrules
+
+    rules = workrules.text(root) if files else ""  # ORCH-4724: first, they win over orch's general rules
+    parts = [rules] if rules else []
     for p in files:
         if _skill_hidden(root, p.name):
             continue  # a retired skill (or one not for this system) is not offered: its block goes too
@@ -304,9 +307,13 @@ ORCH_IGNORE = [
     # the reference template `orch init` writes (#1867): orch's own file, rewritten when missing; the checks a
     # workspace adds next to it stay visible to git
     "checks/_template.json",
+    "workspace-rules.md",  # ORCH-4724: names of people and accounts; personal like the tickets
     # which messages the relay took (ORCH-2313): it was missing here, so in a git repository every write of
     # it was refused without a word and a message another command had sent kept showing as not sent
     "relay-posted.json",
+    # goals, to-dos and their files, and who changed which rule (ORCH-5384): the person's, as the tickets are
+    "spaces/",
+    "rule-changes.jsonl",
 ]
 
 

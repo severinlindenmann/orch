@@ -20,6 +20,9 @@ def _out(args, data, text: str) -> None:
 
 def add_parsers(sub, common) -> None:
     x = sub.add_parser("start", parents=[common], help="start the add-ons that run in the background here")
+    x.add_argument(
+        "addon", nargs="?", metavar="ADD-ON", help="start only this one; the others stay as they are"
+    )
     x.add_argument("--no-open", action="store_true", help="do not open the dashboard in the browser")
     x.add_argument(
         "--install-service",
@@ -178,8 +181,11 @@ def _services_cmd(args, root: Path) -> None:
     if args.cmd == "restart":  # this workspace only: stop, then the same start as orch start (no page opened)
         if not (root / ".orch").is_dir():
             raise Refused("No orch workspace here. Run orch restart inside a workspace folder.")
-        from orch import runs_live
+        from orch import runs_live, settingsfile
 
+        bad = settingsfile.problem(root)  # the start would refuse: then everything stays down (ORCH-5110)
+        if bad:
+            raise Refused(f"{bad['text']} Nothing was stopped. {bad['fix']} Then run orch restart again.")
         stopped = services.stop(root.resolve())
         runs_live.stop_hidden(root.resolve())
         if not args.json:
@@ -203,15 +209,23 @@ def _services_cmd(args, root: Path) -> None:
             # it from a script outside a run (pagelaunch)
             if tickets._helper_tool() is not None and not pagelaunch.is_test_workspace(root):
                 raise Refused("Only a person can print a sign-in link. Run orch start in your own terminal.")
+        # ORCH-5049: a Start button that names one add-on starts that one only
+        one = getattr(args, "addon", None)
+        if one and one not in services.background(root):
+            raise Refused(f"No add-on '{one}' that is on here runs in the background. See them: orch status")
         from orch import worktrees
 
         worktrees.schedule_sweep(root)  # B12: copies nobody needs, in a detached run (never raises)
         service = None
         if getattr(args, "install_service", False):  # orch restart comes here too, without the flag
+            if one:  # the service starts every add-on at once: never beside "only this one"
+                raise Refused(
+                    "--install-service starts every add-on. Run orch start --install-service without a name."
+                )
             if not (root / ".orch").is_dir():
                 raise Refused("No orch workspace here. Run it inside a workspace folder.")
             service = autostart.install(root)  # its first start is this start: below finds them running
-        rows = services.start(root)
+        rows = services.start(root, only={one}) if one else services.start(root)
         _warn_rows(rows)
         launch = _launch_urls(root, rows) if args.print_launch_url else []
         if args.json:
@@ -238,6 +252,7 @@ def _services_cmd(args, root: Path) -> None:
         url = services.local_url(row.get("url")) if row else None
         args._next_data = {"link": bool(url)}  # the next step names a link only when one was printed
         opens = not args.no_open and not args.print_launch_url and not args.json
+        opens = opens and (not one or one in pagelaunch.LAUNCH_SERVERS)  # one by name: only a page of orch
         if url and opens and term.is_terminal(sys.stdout):
             # a person opens the page: the launch token (URL fragment) lets it start a proof session (H1)
             pagelaunch.open_browser(pagelaunch.launch_url(root, row.get("addon"), url))
@@ -279,7 +294,7 @@ def _services_cmd(args, root: Path) -> None:
             if rec is not None:
                 lines.append(brake.paused_words(rec))
             elif (back := brake.resumed(root)) is not None:  # ORCH-2556: a lifted pause names who lifted it
-                lines.append(brake.resumed_words(back))
+                lines.append(brake.resumed_words(back, root))
         _out(
             args,
             ws,
@@ -622,6 +637,9 @@ def _login(args, root: Path) -> None:
         None,
     )
     if row is None:
+        page = pagelaunch.LAUNCH_SERVERS[0]
+        if page not in addons.active(root):  # orch status and orch start know of no page either: a circle
+            raise Refused(f"The {page} is not turned on in this workspace. Turn it on: orch addon add {page}")
         raise Refused(
             "No page runs in this workspace, so there is nothing to sign in to. See why: orch status"
         )

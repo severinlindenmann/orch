@@ -13,13 +13,14 @@ const TICKETS=[
 const EVENTS={review:'is in Review',done:'is Done'};
 const find=k=>TICKETS.find(t=>t.key===k)||TICKETS[0];
 const helper=()=>'your helper';  // ORCH-3743: never the tool's name
+const byHand=P.get('auto')==='off';  // ORCH-5105: ?auto=off, nothing here starts it by itself
 const saveBtn=$('#save-btn'),saveLine=$('[data-save-line]');let savedLine=saveLine.textContent,on=false;
 function setURL(k,v){const u=new URL(location.href);if(v==null)u.searchParams.delete(k);else u.searchParams.set(k,v);try{history.replaceState(null,'',u)}catch{}}
 const already=(t,e)=>e==='review'?t.status==='Review':false;
 
 const box=mk('div','start-when');box.id='start-when';box.hidden=true;
 const head=mk('div','start-when-head'),rm=mk('button','btn ghost sm','Remove');rm.type='button';
-head.append(mk('h3','','Start by itself when'),rm);
+head.append(mk('h3','',byHand?'Wait until':'Start by itself when'),rm);
 const row=mk('div','start-when-row');
 const l1=mk('label','','Ticket'),sel=mk('select','input');sel.id='start-when-ticket';l1.htmlFor=sel.id;
 TICKETS.forEach(t=>{const o=mk('option','',t.key+' · '+t.title+' · '+t.status);o.value=t.key;sel.append(o)});l1.append(sel);
@@ -34,7 +35,7 @@ $('#epic-add').after(btn);$('.new-ticket-file-hint').after(box);
 function say(){
   const t=find(sel.value),e=ev.value,who=helper(),now=already(t,e);
   line.className='meta start-when-line'+(now?' warn':'');
-  line.textContent=now?t.key+' is already in Review: '+who+' starts as soon as you save.':t.key+' is '+t.status+' now. This ticket waits; '+who+' starts when '+t.key+' '+EVENTS[e]+' and gets its summary and results.';
+  line.textContent=now?t.key+' is already in Review: '+who+' starts as soon as you save.':t.key+' is '+t.status+' now. This ticket waits'+(byHand?'. When '+t.key+' '+EVENTS[e]+', open this ticket and press Start now.':'; '+who+' starts when '+t.key+' '+EVENTS[e]+' and gets its summary and results.');
   if(on){saveBtn.textContent=now?'Save and start':'Save and wait';saveLine.textContent=now?'Your helper begins at once. This uses paid helper time.':'Costs nothing now. When it starts it uses paid helper time.'}
 }
 function use(yes){
