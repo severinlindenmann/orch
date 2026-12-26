@@ -7812,6 +7812,22 @@ def _own_copy(root: Path, tid: str) -> Path | None:
         return None
 
 
+def _proof_source(root: Path, tid: str, path: str) -> Path:
+    """The file a `--file` names, as a full path. ORCH-6123: when nothing is there from the current folder,
+    the spellings a card takes work too: artifacts/<name> is this ticket's own file, and .orch/tickets/...
+    counts from the workspace folder (a helper often stands in a repository below it)."""
+    given = Path(os.path.expanduser(path))
+    if not given.is_absolute() and not os.path.exists(given):
+        other = None
+        if given.parts[:1] == ("artifacts",):
+            other = artifacts_path(root, tid).joinpath(*given.parts[1:])
+        elif given.parts[:2] == (".orch", "tickets"):
+            other = Path(root) / given
+        if other is not None and os.path.exists(other):
+            given = other
+    return Path(os.path.abspath(given))
+
+
 def _attach_file(
     root: Path, tid: str, path: str, title: str | None, role: str | None, summary: str | None = None
 ) -> dict:
@@ -7829,7 +7845,7 @@ def _attach_file(
     if summary:  # checked before anything is copied
         summary = parse_evidence(json.dumps({"type": "file", "ref": "x", "summary": summary}))["summary"]
     base = Path(os.path.realpath(root))
-    given = Path(os.path.abspath(os.path.expanduser(path)))
+    given = _proof_source(root, tid, path)
     rel = None
     src_base = base
     for b in (Path(os.path.abspath(root)), base):
