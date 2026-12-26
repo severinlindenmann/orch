@@ -1187,13 +1187,16 @@ def test_permissions_setting_is_read_and_logged(ws, act_orch):
 def test_full_is_only_sent_after_the_yes_dialog():
     """The page asks (Yes/No) before it sends Full, and the op itself refuses Full without confirm."""
     js = webjs.all_js()
-    sender = js[js.index("const mode = perm.dataset.settingsPermissions;") :]
-    sender = sender[: sender.index("return;\n    }")]
-    assert "settingsConfirm(" in sender and "confirm:true" in sender
-    assert (
-        sender.index("settingsConfirm(") < sender.rindex("send")
-        and "if (mode !== 'full') { await send(); return; }" in sender
-    )
+    ask = js[js.index("function ruleConfirm(steps, run)") :]
+    ask = ask[: ask.index("\n}")]
+    full = next(line for line in ask.splitlines() if "mode === 'full'" in line)
+    # the question comes first and gets `run`; the caller is told not to send by itself
+    assert "settingsConfirm('Let the helper do everything?'" in full
+    assert full.rstrip().endswith("'Yes, use Full', run); return true; }")
+    assert "mode === 'full' ? {mode, confirm:true} : {mode}" in js  # only Full carries the confirm
+    # every way to send steps goes through the question
+    calls = [line for line in js.splitlines() if "ruleConfirm(" in line and "function ruleConfirm" not in line]
+    assert calls and all("if (!ruleConfirm(" in line for line in calls), calls
     assert actions.build_argv("config.permissions", {"mode": "ask"})[:3] == [
         "config",
         "set",
