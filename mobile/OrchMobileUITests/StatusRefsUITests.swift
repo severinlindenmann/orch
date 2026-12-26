@@ -6,7 +6,7 @@ final class StatusRefsUITests: XCTestCase {
 
     private func launch(_ chat: String?) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES"] + (chat.map { ["-openChat", $0] } ?? [])
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES"] + (chat.map { ["-openChat", $0] } ?? [])
         app.launch()
         return app
     }
@@ -75,7 +75,7 @@ final class StatusRefsUITests: XCTestCase {
         shot(app, "5-reference-opened")
     }
 
-    /// Mobile mode off: no empty banner row. General sits right below the header (workspace screen) and the search field right
+    /// Mobile mode off: no empty banner row. The pinned row, then General sit right below the header (workspace screen) and the search field right
     /// below the title row (chats list).
     func testNoEmptyBannerGapWithMobileModeOff() {
         let app = launch("ws_pilatus001")
@@ -83,12 +83,15 @@ final class StatusRefsUITests: XCTestCase {
         XCTAssertTrue(general.waitForExistence(timeout: 20))
         XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'mobile-mode-banner-'")).firstMatch.exists)
         let nav = app.navigationBars.firstMatch
-        XCTAssertLessThan(general.frame.minY - nav.frame.maxY, 40, "General sits right below the header")
+        let pinned = el(app, "start-ws_pilatus001")   // ORCH-5922: the pinned pages sit between the header and General
+        XCTAssertTrue(pinned.exists, "the pinned row shows")
+        XCTAssertLessThan(pinned.frame.minY - nav.frame.maxY, 40, "the pinned row sits right below the header")
+        XCTAssertLessThan(general.frame.minY - pinned.frame.maxY, 40, "General sits right below the pinned row")
         shot(app, "7-workspace-no-gap")
         app.terminate()
 
         let chats = XCUIApplication()
-        chats.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES"]
+        chats.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES"]
         chats.launch()
         let search = el(chats, "chat-search"), top = chats.staticTexts["Workspaces"].firstMatch   // the title sits between the buttons and the search field
         XCTAssertTrue(search.waitForExistence(timeout: 20))

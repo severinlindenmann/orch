@@ -1,0 +1,359 @@
+[
+ {
+  "name": "to do",
+  "place": "ready",
+  "busy": false,
+  "ticket": {
+   "id": "t_aaaaaa",
+   "title": "T",
+   "status": "ready"
+  }
+ },
+ {
+  "name": "to do with a finished pull request",
+  "place": "built",
+  "busy": false,
+  "ticket": {
+   "id": "t_aaaaaa",
+   "title": "T",
+   "status": "ready",
+   "refs": [
+    {
+     "kind": "github-pr",
+     "url": "https://github.com/o/r/pull/7",
+     "status": "draft"
+    }
+   ],
+   "checklist": [
+    {
+     "id": "c1",
+     "text": "Build it",
+     "done": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "to do with work left on its pull request",
+  "place": "ready",
+  "busy": false,
+  "ticket": {
+   "id": "t_aaaaaa",
+   "title": "T",
+   "status": "ready",
+   "refs": [
+    {
+     "kind": "github-pr",
+     "url": "https://github.com/o/r/pull/7",
+     "status": "draft"
+    }
+   ],
+   "checklist": [
+    {
+     "id": "c1",
+     "text": "Build it",
+     "done": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "failed checks",
+  "place": "trouble",
+  "busy": false,
+  "ticket": {
+   "id": "t_aaaaaa",
+   "title": "T",
+   "status": "ready",
+   "refs": [
+    {
+     "kind": "github-pr",
+     "url": "https://github.com/o/r/pull/7",
+     "status": "checks failed"
+    }
+   ],
+   "checklist": [
+    {
+     "id": "c1",
+     "text": "Build it",
+     "done": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "a conflict in Review",
+  "place": "trouble",
+  "busy": false,
+  "ticket": {
+   "id": "t_aaaaaa",
+   "title": "T",
+   "status": "review",
+   "refs": [
+    {
+     "kind": "github-pr",
+     "url": "https://github.com/o/r/pull/7",
+     "status": "conflict"
+    }
+   ],
+   "checklist": [
+    {
+     "id": "c1",
+     "text": "Build it",
+     "done": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "Review with a pull request that waits",
+  "place": "built",
+  "busy": false,
+  "ticket": {
+   "id": "t_aaaaaa",
+   "title": "T",
+   "status": "review",
+   "refs": [
+    {
+     "kind": "github-pr",
+     "url": "https://github.com/o/r/pull/7",
+     "status": "checks running"
+    }
+   ],
+   "checklist": [
+    {
+     "id": "c1",
+     "text": "Build it",
+     "done": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "Review without one",
+  "place": "review",
+  "busy": false,
+  "ticket": {
+   "id": "t_aaaaaa",
+   "title": "T",
+   "status": "review",
+   "checklist": [
+    {
+     "id": "c1",
+     "text": "Build it",
+     "done": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "built, a helper works on it",
+  "place": "active",
+  "busy": true,
+  "ticket": {
+   "id": "t_aaaaaa",
+   "title": "T",
+   "status": "active",
+   "refs": [
+    {
+     "kind": "github-pr",
+     "url": "https://github.com/o/r/pull/7",
+     "status": "draft"
+    }
+   ],
+   "checklist": [
+    {
+     "id": "c1",
+     "text": "Build it",
+     "done": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "built, no helper on it",
+  "place": "built",
+  "busy": false,
+  "ticket": {
+   "id": "t_aaaaaa",
+   "title": "T",
+   "status": "active",
+   "refs": [
+    {
+     "kind": "github-pr",
+     "url": "https://github.com/o/r/pull/7",
+     "status": "draft"
+    }
+   ],
+   "checklist": [
+    {
+     "id": "c1",
+     "text": "Build it",
+     "done": true
+    }
+   ]
+  }
+ },
+ {
+  "name": "working",
+  "place": "active",
+  "busy": false,
+  "ticket": {
+   "id": "t_aaaaaa",
+   "title": "T",
+   "status": "active",
+   "checklist": [
+    {
+     "id": "c1",
+     "text": "Build it",
+     "done": false
+    }
+   ]
+  }
+ },
+ {
+  "name": "to do, a helper just started",
+  "place": "active",
+  "busy": true,
+  "ticket": {
+   "id": "t_aaaaaa",
+   "title": "T",
+   "status": "ready"
+  }
+ },
+ {
+  "name": "a question wins over built",
+  "place": "needs",
+  "busy": false,
+  "ticket": {
+   "id": "t_aaaaaa",
+   "title": "T",
+   "status": "ready",
+   "refs": [
+    {
+     "kind": "github-pr",
+     "url": "https://github.com/o/r/pull/7",
+     "status": "draft"
+    }
+   ],
+   "checklist": [
+    {
+     "id": "c1",
+     "text": "Build it",
+     "done": true
+    }
+   ],
+   "questions": [
+    {
+     "id": "q1",
+     "text": "Blue?",
+     "answer": null
+    }
+   ]
+  }
+ },
+ {
+  "name": "waits for a ticket",
+  "place": "waiting",
+  "busy": false,
+  "ticket": {
+   "id": "t_aaaaaa",
+   "title": "T",
+   "status": "waiting",
+   "waiting_on": {
+    "kind": "ticket",
+    "ref": "ORCH-1"
+   }
+  }
+ },
+ {
+  "name": "waits for the computer",
+  "place": "waiting",
+  "busy": false,
+  "ticket": {
+   "id": "t_aaaaaa",
+   "title": "T",
+   "status": "waiting",
+   "waiting_on": {
+    "kind": "external",
+    "ref": "Too busy: This computer load 1.2",
+    "hold": "watcher"
+   }
+  }
+ },
+ {
+  "name": "its helper could not start",
+  "place": "needs",
+  "busy": false,
+  "ticket": {
+   "id": "t_aaaaaa",
+   "title": "T",
+   "status": "waiting",
+   "waiting_on": {
+    "kind": "external",
+    "ref": "x",
+    "start": true
+   }
+  }
+ },
+ {
+  "name": "waiting with a question",
+  "place": "needs",
+  "busy": false,
+  "ticket": {
+   "id": "t_aaaaaa",
+   "title": "T",
+   "status": "waiting",
+   "questions": [
+    {
+     "id": "q1",
+     "text": "Blue?",
+     "answer": null
+    }
+   ]
+  }
+ },
+ {
+  "name": "backlog with a pull request",
+  "place": "open",
+  "busy": false,
+  "ticket": {
+   "id": "t_aaaaaa",
+   "title": "T",
+   "status": "open",
+   "refs": [
+    {
+     "kind": "github-pr",
+     "url": "https://github.com/o/r/pull/7",
+     "status": "draft"
+    }
+   ]
+  }
+ },
+ {
+  "name": "done",
+  "place": null,
+  "busy": false,
+  "ticket": {
+   "id": "t_aaaaaa",
+   "title": "T",
+   "status": "done"
+  }
+ },
+ {
+  "name": "in Backlog with an open question",
+  "place": "open",
+  "busy": false,
+  "ticket": {
+   "id": "t_aaaaaa",
+   "title": "T",
+   "status": "open",
+   "questions": [
+    {
+     "id": "q1",
+     "text": "Which?"
+    }
+   ]
+  }
+ }
+]

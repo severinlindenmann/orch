@@ -4,6 +4,9 @@ Mac"; the Mac is tests/mac_testmac.py."""
 
 import hashlib
 import json
+import os
+import subprocess
+import sys
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -47,7 +50,7 @@ class FakeRelay:
                 "items": [self.mac.device_row(self.ticked)] if self.mac else [],
             }
         if (method, path) == ("POST", "/v1/mac/blobs"):
-            bid = f"b_{len(self.blobs)}"
+            bid = f"b_{len(self.blobs):016d}"  # the form the relay makes
             self.blobs[bid] = bytes(body)
             return 201, {"blob_id": bid, "size": len(body), "sha256": hashlib.sha256(body).hexdigest()}
         if (method, path) == ("POST", "/v1/mac/requests"):
@@ -87,7 +90,7 @@ class FakeRelay:
             status, res, f, reason = self.mac.run(outer, obj, file)
             m, sealed_blob = self.mac.result(outer, status, res, f, reason)
             if sealed_blob:
-                bid = f"b_{len(self.blobs)}"
+                bid = f"b_{len(self.blobs):016d}"  # the form the relay makes
                 self.blobs[bid] = sealed_blob
                 m["sealed"]["blob_id"] = bid
             env = self.mac.sign_result(m)
@@ -177,7 +180,19 @@ def ws_statement(env, pub):
     return verify_ws(env, "seal-key", pub)
 
 
+def claim(ticket="t_abc123", run="r_run0001", **kw):
+    """The claim orch keeps of a run; by default held by this process, the parent of every command here."""
+    from pathlib import Path
+
+    from orch import procs, runs
+
+    me = {"pid": os.getpid(), "pid_started": procs.pid_started(os.getpid())}
+    rec = {"schema": "orch.run/1", "ticket": ticket, "run": run, "host": runs.host(), **me, **kw}
+    runs._write(Path(os.environ["ORCH_ROOT"]), rec)
+
+
 def helper(monkeypatch, ticket="t_abc123"):
+    claim(ticket)
     monkeypatch.setenv("ORCH_RUN", "r_run0001")
     monkeypatch.setenv("ORCH_AGENT", "claude")
     monkeypatch.setenv("ORCH_TICKET", ticket)
@@ -243,6 +258,109 @@ def test_ticket_and_run_come_from_the_helpers_run_never_from_its_arguments(ws, r
     req = list(relay.requests.values())[-1]
     assert req["seen_obj"]["ticket"] == {"id": "t_abc123", "title": "Offerte Helvetia v2"}
     assert req["seen_obj"]["run"] == "r_run0001"
+
+
+def _other_ticket(ws):
+    (ws / ".orch" / "tickets" / "t_other1.json").write_text(
+        json.dumps({"id": "t_other1", "key": "DM1-13", "title": "Löhne 2027", "status": "active"}),
+        encoding="utf-8",
+    )
+
+
+def test_a_helper_cannot_name_another_ticket_or_run_through_the_variables(ws, rig, monkeypatch):
+    """ORCH-5174 C1: a helper sets ORCH_TICKET and ORCH_RUN in its own shell; the Mac's rules rest on both."""
+    relay, pub, _ = rig
+    mac.check_code_b(ws, _check(ws, relay, pub))
+    helper(monkeypatch)
+    _other_ticket(ws)
+    before = len(relay.requests)
+    monkeypatch.setenv("ORCH_RUN", "r_fresh01")  # a run id of its own making: "a run that read asks again"
+    with pytest.raises(mac.Refused, match="not the ticket this helper works on"):
+        mac.send(ws, api.who_from_env(), "mac.status", {})
+    monkeypatch.setenv("ORCH_TICKET", "t_other1")  # a ticket nobody works on
+    with pytest.raises(mac.Refused, match="not the ticket this helper works on"):
+        mac.send(ws, api.who_from_env(), "mac.status", {})
+    # another helper's live run, both variables right: this command does not run inside it
+    from orch import procs
+
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        claim("t_other1", "r_other01", pid=other.pid, pid_started=procs.pid_started(other.pid))
+        monkeypatch.setenv("ORCH_RUN", "r_other01")
+        with pytest.raises(mac.Refused, match="not the ticket this helper works on"):
+            mac.send(ws, api.who_from_env(), "mac.status", {})
+        with pytest.raises(mac.Refused, match="not the ticket this helper works on"):
+            mac.session_of(ws, api.who_from_env())
+    finally:
+        other.kill()
+        other.wait()
+    assert len(relay.requests) == before  # nothing left this workspace
+
+
+def test_a_helper_that_clears_its_variables_is_still_in_its_run(ws, rig, monkeypatch):
+    """Without the variables it looks like the person; its process parents still say which run it is."""
+    relay, pub, _ = rig
+    mac.check_code_b(ws, _check(ws, relay, pub))
+    claim()
+    _other_ticket(ws)
+    who = api.Who(helper=False, by="human:anna")
+    monkeypatch.setenv("ORCH_TICKET", "t_other1")  # as `--ticket` does for the person
+    with pytest.raises(mac.Refused, match="not the ticket this helper works on"):
+        mac.send(ws, who, "mac.status", {})
+    # the person at a terminal, inside no run: any ticket, and no run id from a variable
+    claim(pid=None, pid_started=None)
+    monkeypatch.setenv("ORCH_RUN", "r_fresh01")
+    r = mac.send(ws, who, "mac.status", {})
+    relay.mac_answers(pub)
+    assert relay.requests[r["id"]]["seen_obj"]["ticket"]["id"] == "t_other1"
+    assert relay.requests[r["id"]]["seen_obj"]["run"] == ""
+
+
+def test_a_session_that_claimed_its_ticket_by_hand_asks_with_the_claims_run(ws, rig, monkeypatch):
+    from orch import procs
+
+    relay, pub, _ = rig
+    mac.check_code_b(ws, _check(ws, relay, pub))
+    me = {"claimant_pid": os.getpid(), "claimant_started": procs.pid_started(os.getpid())}
+    claim(run="r_hand001", pid=None, pid_started=None, hand=True, **me)
+    monkeypatch.setenv("ORCH_AGENT", "claude")  # such a session has no ORCH_RUN
+    monkeypatch.setenv("ORCH_TICKET", "t_abc123")
+    r = mac.send(ws, api.who_from_env(), "mac.status", {})
+    relay.mac_answers(pub)
+    assert relay.requests[r["id"]]["seen_obj"]["run"] == "r_hand001"
+
+
+def test_where_parents_cannot_be_read_the_named_run_must_still_be_the_live_one(ws, rig, monkeypatch):
+    from orch import record_hook
+
+    relay, pub, _ = rig
+    mac.check_code_b(ws, _check(ws, relay, pub))
+    who = helper(monkeypatch)
+    monkeypatch.setattr(record_hook, "_parents", lambda: None)  # Windows
+    assert mac.send(ws, who, "mac.status", {})["id"]
+    monkeypatch.setenv("ORCH_RUN", "r_fresh01")
+    with pytest.raises(mac.Refused, match="not the ticket this helper works on"):
+        mac.send(ws, who, "mac.status", {})
+
+
+@pytest.mark.parametrize(
+    "bad", ["../../admin/api/people", "b_../x", "b_0123456789ABCDEF", "b_0123456789abcde", "", None, 7]
+)
+def test_a_blob_id_of_another_form_never_goes_into_the_relays_address(ws, monkeypatch, bad):
+    """ORCH-5174 C8."""
+    from orch import net
+
+    asked = []
+    monkeypatch.setattr(net, "call", lambda method, url, *a, **k: (asked.append(url), (200, b"x"))[1])
+    monkeypatch.setattr(net, "auth_headers", lambda cfg: {})
+    monkeypatch.setattr(
+        mac, "_relay", lambda: type("R", (), {"_cfg": staticmethod(lambda r: {"url": "https://r"})})
+    )
+    with pytest.raises(mc.Bad):
+        mac._fetch_blob(ws, bad, 1)
+    assert asked == []
+    mac._fetch_blob(ws, "b_0123456789abcdef", 1)
+    assert asked == ["https://r/v1/mac/blobs/b_0123456789abcdef"]
 
 
 def test_the_second_lock_and_https_only(ws, rig, monkeypatch, capsys):

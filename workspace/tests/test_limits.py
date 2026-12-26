@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from orch import cardkinds, cli, limits, msgsummary, tickets
+from orch import cardkinds, cli, limits, msgsummary, runs, tickets
 from orch.errors import Refused
 
 SKILL = Path(__file__).resolve().parents[1] / "skills" / "orch"  # SKILL.md and its topics/ pages
@@ -163,3 +163,13 @@ def test_the_output_refusal_says_why_and_where_the_log_goes(proj, run, new_ticke
         "check", "record", tid, "c1", "--cmd", "pytest", "--exit", "0", "--output", "logs/test.log"
     )
     assert code == 0, err
+
+
+def test_the_start_instructions_and_the_run_brief_name_the_question_limit(proj, new_ticket):
+    """ORCH-6133: helpers were refused for long questions; where they learn to ask did not say the limit."""
+    words = f"at most {cardkinds.QUESTION_WORDS_MAX} words"
+    assert words in _flat((SKILL / "AGENTS-block.md").read_text(encoding="utf-8"))
+    recipe = (SKILL / "SKILL.md").read_text(encoding="utf-8").split("**Ask**")[1].split("**Wait**")[0]
+    assert words in _flat(recipe)
+    ticket = tickets.load(proj, new_ticket())
+    assert words in runs.fresh_prompt(ticket, [], proj)

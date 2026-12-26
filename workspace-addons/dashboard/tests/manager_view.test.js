@@ -77,10 +77,11 @@ test('tickets list: Due and Time · cost columns, stuck chip and line, This week
   assert.match(text(row('a')), /Past its due date/);
   assert.doesNotMatch(text(row('c')), /Blocked/);
   const chips = nodes(c.viewChips(), n => n.attrs?.['data-key']?.startsWith('view-chip-')).map(text);
-  assert.ok(chips.includes('This week'));
+  assert.ok(!chips.some(c => /This week|Blocked/.test(c)), 'ORCH-4985: a chip only while its link is open');
   const stuckIds = c.filterTickets(items, '', false, '', '', 'stuck').map(t => t.id);
   assert.ok(stuckIds.includes('a') && !stuckIds.includes('f') && !stuckIds.includes('c'));
   c = context(items, '#tickets?view=this-week', {});
+  assert.ok(nodes(c.viewChips(), n => n.attrs?.['data-key'] === 'view-chip-this-week')[0].attrs['aria-current'], 'the open view has its chip');
   const week = c.filteredTickets().map(t => t.id);
   assert.deepEqual(week.sort(), ['a', 'b', 'e']);
   const total = nodes(c.ticketTable(c.filteredTickets()), n => n.attrs?.['data-key'] === 'week-total')[0];

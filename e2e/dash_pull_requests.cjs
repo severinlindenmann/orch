@@ -176,8 +176,11 @@ test('Ticket page: the pull request link and Details show the live state', {time
     await withPage(chromium, size, 'loaded', async page => {
       await page.goto(BASE + '/#ticket/' + GH.ticket.id);
       await page.getByText('Invoice CSV export').first().waitFor();
-      // on a phone the references sit in the Properties sheet, closed until its button opens it
-      if (size[0] < 800) await page.locator(`[data-key="props-open-${GH.ticket.id}"]`).click();
+      // on a phone the references sit in the Properties sheet, opened from the Actions menu
+      if (size[0] < 800) {
+        await page.locator(`[data-key="ticket-actions-${GH.ticket.id}"]`).click();
+        await page.locator(`[data-key="props-open-${GH.ticket.id}"]`).click();
+      }
       await page.locator('.ref-state', {hasText: /^Checks failed$/}).first().waitFor();   // the link's live state
       const fields = page.locator('.addon-fields');
       for (const word of ['#418', 'Failed', 'Blocked']) await fields.getByText(word, {exact: true}).waitFor();

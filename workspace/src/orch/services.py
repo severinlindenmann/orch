@@ -188,6 +188,10 @@ def running(strict: bool = False) -> list[dict]:
         return []
     alive = [e for e in entries if pid_alive(e["pid"])]
     if len(alive) != len(entries):
+        up = {(e["workspace"], e["addon"]) for e in alive}
+        for e in entries:
+            if (e["workspace"], e["addon"]) not in up:
+                _drop_heartbeat(Path(e["workspace"]), e["addon"])
         with contextlib.suppress(OSError):  # only tidying (a full disk): they drop on a later look
             _save(alive)
     return alive
@@ -275,8 +279,14 @@ def _retire(root: Path, stopped: list[str] | None = None) -> list[str]:
     it is that add-on's background process for this folder (`-m orch_<name> --dir <folder> serve|run|watch`),
     then dropped from the list. Lines for what was done; `stopped` gets the add-on names."""
     root = root.resolve()
+    if addons.list_problem(root):  # "nothing is on" is not known: no process is stopped for it (ORCH-5552)
+        return []
     keep, lines = _services(root), []
     on = set(addons.active(root))
+    bad = addons.consent_problem(root)  # "off" may be only a lost entry: no process is stopped for it
+    if bad and not bad["off"]:  # which ones went off is not known (ORCH-5696)
+        return lines
+    keep = {*keep, *(bad["off"] if bad else ())}
     entries = running()
     gone: set[int] = set()
     for e in entries:
@@ -525,6 +535,7 @@ def _start(
 ) -> list[dict]:
     """Start the background process of every active add-on here. One row per add-on."""
     root = _workspace_root(root).resolve()
+    addons.list_readable(root, "Nothing was started.")  # else "Nothing to start" and no more (ORCH-5552)
     skills.ensure_gitignore(root)  # .orch/run/ (runtime files of the add-ons) stays out of git
     running(strict=True)  # refuses before anything stops or starts when the list can't be read (ORCH-3981)
     if retire:
@@ -600,6 +611,9 @@ def _stop(root: Path, only: set[str] | None = None, restart: bool = False) -> li
     """Stop every background process of this workspace. An add-on that is no longer on here is not run:
     its process sees that and ends by itself. `restart`: they are started again right after (see _call)."""
     root = root.resolve()
+    # which processes belong to an add-on that is on is not known: none would be stopped, and all of them
+    # would leave the list of running ones (ORCH-5552)
+    addons.list_readable(root, "Nothing was stopped.")
     workspace_rows(root)  # notes that they were running now
     orphans: list[str] = []
     _retire(root, orphans)
@@ -741,6 +755,15 @@ def problem_lines(row: dict) -> list[str]:
 
 
 HEARTBEAT_MAX_S = 120  # an add-on loop that touched its heartbeat file this recently is alive
+_HEARTBEAT_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")
+
+
+def _drop_heartbeat(root: Path, name: str) -> None:
+    """ORCH-5109: a listed process is gone, so the heartbeat it left behind counts no more (it read as running
+    for two more minutes). A loop started by hand beside it touches the file again with its next round."""
+    if _HEARTBEAT_NAME.fullmatch(name):
+        with contextlib.suppress(OSError):
+            root.joinpath(".orch", "run", name, "alive").unlink()
 
 
 def _heartbeat(root: Path, name: str) -> bool:
@@ -748,7 +771,7 @@ def _heartbeat(root: Path, name: str) -> bool:
     running services. An add-on loop may touch `.orch/run/<add-on>/alive` while it works: younger than
     HEARTBEAT_MAX_S means alive. A few seconds "in the
     future" count as now (Windows: a file's time can be a little ahead of time.time())."""
-    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", name):
+    if not _HEARTBEAT_NAME.fullmatch(name):
         return False
     try:
         age = time.time() - root.joinpath(".orch", "run", name, "alive").stat().st_mtime

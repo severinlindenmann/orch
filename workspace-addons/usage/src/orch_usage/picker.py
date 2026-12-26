@@ -72,7 +72,6 @@ OPEN = ("held", "started")
 ASKED_HOURS = 1  # the core says it within seconds of the answer; an older question began nothing
 COUNTED = ("held", "started", "done")
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
-DAY_WORDS = dict(zip(DAYS, ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")))
 # Dollars held for one start until its real spend is known: medians per ticket from our own records (ORCH-656).
 ESTIMATE = {"opus": 3.70, "sonnet": 1.05, "haiku": 0.40}
 ESTIMATE_DEFAULT = 2.40

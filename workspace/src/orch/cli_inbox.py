@@ -110,11 +110,16 @@ def _out(args, data, text: str) -> None:
 
 def _read(path: str) -> tuple[str, bytes]:
     p = Path(path)
-    if not p.is_file():
-        raise Refused(f"No file {path}.")
-    if p.stat().st_size > inbox_drop.FILE_MAX:
-        raise Refused(f"{p.name} is over 25 MB. Choose a smaller file.")
-    return p.name, p.read_bytes()
+    shown = path if len(path) <= 200 else path[:200] + "..."
+    try:
+        if not p.is_file():
+            raise Refused(f"No file {shown}.")
+        if p.stat().st_size > inbox_drop.FILE_MAX:
+            raise Refused(f"{p.name} is over 25 MB. Choose a smaller file.")
+        return p.name, p.read_bytes()
+    except OSError as e:  # ORCH-5048: a name too long for a file, or a file this account may not read
+        why = e.strerror or "not readable"
+        raise Refused(f"Could not read {shown} ({why}). Give a file you can open.") from None
 
 
 def dispatch(args, root: Path) -> bool:

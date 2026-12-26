@@ -1019,7 +1019,7 @@ def test_a_helper_cannot_forge_the_click_in_the_ticket_file(tk, run, signin_here
 def test_a_sign_in_program_others_can_change_is_refused(tk, monkeypatch, tmp_path):
     root, _ = tk
     folder = tmp_path / "bin"
-    folder.mkdir()
+    folder.mkdir(mode=0o755)  # also where the account's umask is 002 (ORCH-4979)
     exe = folder / "codex"
     exe.write_text("#!/bin/sh\n")
     exe.chmod(0o755)

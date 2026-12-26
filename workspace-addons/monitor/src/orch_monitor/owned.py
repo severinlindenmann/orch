@@ -73,7 +73,7 @@ def live_runs(root: Path) -> list[dict]:
         if f.is_symlink():
             continue
         rec = runs.read(root, f.stem)
-        if not rec or runs.state(rec) != "alive":
+        if not runs.snapshot(root, rec=rec).alive:
             continue
         roots = [p for p in (rec.get("pid"), rec.get("agent_pid")) if isinstance(p, int) and p > 1]
         out.append({"ticket": rec.get("ticket") or f.stem, "run": rec.get("run"), "roots": roots})

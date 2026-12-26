@@ -34,7 +34,7 @@ def _rows(root):
 
 @pytest.fixture
 def wakes(starts, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(spaces_work, "start_or_line", lambda root, tid, by: None)
+    monkeypatch.setattr(spaces_work, "start_or_line", lambda root, tid, by, agent=None: None)
     return starts
 
 

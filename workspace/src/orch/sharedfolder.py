@@ -3,7 +3,7 @@
 Not a lock, and not shown to the person (ORCH-3046: where helpers always share the folder, a line about
 it said nothing). It is computed from the run records in .orch/run/tickets when somebody looks, so a
 run that starts a second later is not in it, and nothing is blocked or waited for. Liveness is
-runs.state(), the one place that decides alive / dead / maybe-stale (a maybe-stale run has no pid to
+runs.snapshot(), the one place that decides alive / dead / maybe-stale (a maybe-stale run has no pid to
 look at and does not count). The start folder is the run record's `folder` (the workspace root today;
 a copy's path once copies exist). A record without it was started in the root.
 """
@@ -52,7 +52,7 @@ def alive_in(root: Path, folder: Path | str | None, exclude_ticket: str | None =
             continue
         try:
             rec = runs.read(root, f.stem)
-            if not rec or runs.state(rec) != "alive" or _folder(root, rec) != where:
+            if not runs.snapshot(root, rec=rec).alive or _folder(root, rec) != where:
                 continue
         except Exception:  # noqa: BLE001 - a stray or broken record must not break the page
             continue

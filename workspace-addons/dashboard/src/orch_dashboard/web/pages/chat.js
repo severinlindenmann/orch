@@ -239,6 +239,8 @@ function chatList() {
 let chatMoreRows = () => [];
 // The helper's chats (ORCH-4585, pages/helperchats.js): the hooks it fills. Without that file the page is as before.
 let chatHelperChats = () => false;       // true: the helper thread is one chat of the list (no day lines, no past days)
+// the open one of them: a message that failed stays with the chat it was written in (ORCH-5239)
+const chatOpenOne = () => chatHelperChats() && typeof hcSelected === 'function' ? hcSelected() : 'chat';
 let chatAnswerTools = (m, ctx) => null;  // under a helper answer: Copy, Try again, Good / Not good, follow-up questions
 let chatThreadEnd = g => null;           // at the end of the helper thread: the card that makes a ticket, space or epic
 let chatAboveBox = g => null;            // above the helper's box: messages waiting their turn
@@ -334,7 +336,7 @@ function chatRefs(refs, prefix, mid, readOnly = false) {
     if (ref.kind === 'proposal' && ref.made?.id) return chatTicketCard({kind:'ticket', id:ref.made.id, key:ref.made.key, title:ref.title}, key, readOnly, true);
     if (ref.kind === 'proposal') return ref.made ? null : chatButton('Make ticket: ' + clean(ref.title).slice(0, 80), 'make-ticket', {className:'btn outline', 'data-key':key, 'data-id':mid, disabled:snapshot || readOnly || chatUi.pending.has(mid)});
     if (ref.kind === 'ticket' && ref.id) return chatTicketCard(ref, key, readOnly);
-    if (ref.kind === 'reference' && chatHttp(ref.url)) return h('a', {className:'chat-card', 'data-key':key, href:chatHttp(ref.url), target:'_blank', rel:'noopener noreferrer'}, chatText('strong', '', ref.title || 'Reference'), chatText('small', '', new URL(ref.url).hostname));
+    if (ref.kind === 'reference' && chatHttp(ref.url)) return h('a', {className:'chat-card', 'data-key':key, href:chatHttp(ref.url), target:'_blank', rel:'noopener noreferrer'}, chatText('strong', '', ref.title || 'Link'), chatText('small', '', new URL(ref.url).hostname));
     if (ref.kind === 'connection' && ref.id) return chatKeyCard(ref, key, readOnly);
     if (ref.kind === 'file') return h('div', {'data-key':key, className:'chat-file-ref'}, chatButton(clean(ref.title || 'File') + ' · ' + clean(String(ref.path || '').split('/').pop()), 'file', {className:'file-card', 'data-id':key, 'aria-expanded':String(chatUi.files.has(key)), 'aria-controls':key + '-path'}), h('small', {className:'chat-file-path', id:key + '-path', hidden:!chatUi.files.has(key)}, clean(ref.path)));
     return null;
@@ -485,11 +487,13 @@ function chatDue(due, status = '') {
   const shift = n => { const d = new Date(state?.now || Date.now()); d.setDate(d.getDate() + n); return chatLocalDay(d); };
   return due === shift(0) ? 'today' : due === shift(1) ? 'tomorrow' : due === shift(-1) ? 'yesterday' : date(due);
 }
+// A ticket's word, the same as on its own chip: one that only waits is Waiting, not Needs you (app.js, ORCH-5159).
+const chatStatusWord = t => !t?.status ? '' : typeof statusWord === 'function' ? statusWord(t) : window.DashHelpers?.statusWord ? window.DashHelpers.statusWord(t.status) : '';
 function chatTicketCard(ref, key, readOnly, made = false) {
   const ticket = ticketOf(ref.id), due = chatDue(ticket?.due, ticket?.status), title = chatPlainTitle(ref.title || ticket?.title, ref.key || ticket?.key, !!due);
   const open = chatObjects(ticket?.questions).filter(q => q.answer == null), q = open[0];
   // A person's OK is the one status that gets the accent colour.
-  const word = open.length ? 'Needs your OK' : ticket?.status ? window.DashHelpers.statusWord(ticket.status) : '';
+  const word = open.length ? 'Needs your OK' : chatStatusWord(ticket);
   const steps = array(ticket?.checklist), done = steps.filter(c => window.DashHelpers.resolved ? window.DashHelpers.resolved(c) : c?.done).length;
   const fact = open.length ? clean(q?.text) : steps.length ? done + ' of ' + steps.length + (steps.length === 1 ? ' step' : ' steps') + ' done' : '';
   const pending = q ? chatUi.pending.has('answer-' + ticket.id + '-' + q.id) : false;
@@ -650,7 +654,7 @@ async function chatMove(id, to, label) {
   let r = null;
   try { r = await window.orchAct('chat.move', {id, to}); } catch { r = null; }
   chatUi.pending.delete('move-' + id);
-  if (!r?.ok) { window.orch.toast('Could not move it. Try again.', 'error'); render(); return; }
+  if (!r?.ok) { window.orch.toast(clean(r?.text || '') || 'Could not move it. Try again.', 'error'); render(); return; }
   const said = to === 'chat' ? 'Kept in Chat' : to === 'new' ? 'Made a new ticket' : 'Moved to ' + (label || 'the ticket');
   const back = before.kind === 'ticket' ? before.id : 'chat', backLabel = chatPlace(before);
   window.orch.toast(said, 'ok', back !== to ? () => chatMove(id, back, backLabel) : undefined);
@@ -763,7 +767,7 @@ function chatThread(g) {
   const said = g || lastMine !== messages.length - 1 || readOnly ? null : writing ? chatState('', 'Your helper is writing…')
     : stopped && waiting ? chatState('saved', 'Saved. Your helper reads it when it starts.')
     : stalled ? chatStalled(last) || chatState('saved', 'Your helper has not answered yet. It may be busy or still starting.') : null;
-  const failed = g || readOnly ? [] : chatUi.failed;
+  const failed = g || readOnly ? [] : chatUi.failed.filter(f => f.chat === chatOpenOne());
   const pastDays = !g && !phoneOnly && !chatHelperChats() ? chatPastDays() : [];
   const logKey = 'log-' + (g?.id || 'chat');
   // W-045: nothing today and no earlier day open: "Show earlier messages" belongs to the welcome block
@@ -939,6 +943,7 @@ async function chatSend() {
   if (snapshot || g?.done || g?.closed || chatUi.sending.has(id) || (!g && chatHelperBlocked())) return {ok:false, text:''};
   const raw = chatUi.drafts[id], text = String(raw || '').trim(), files = g ? [] : array(chatUi.outFiles);
   if (!text && !files.length) return {ok:false, text:''};
+  const chat = chatOpenOne();  // before it goes out: another chat may be open when the answer comes
   chatUi.sending.add(id); chatUi.outgoing.set(id, {id:'out-' + Date.now().toString(36), text, files, at:new Date().toISOString()}); render();
   const ok = g ? await chatOperation('group.say', {ticket:g.ticket, text}, 'Could not send to the group.') : await chatSay(text, files);
   chatUi.sending.delete(id);
@@ -946,7 +951,7 @@ async function chatSend() {
   const out = chatUi.outgoing.get(id);
   if (ok && out) { out.sent = true; setTimeout(() => { if (chatUi.outgoing.get(id) === out) { chatUi.outgoing.delete(id); render(); } }, 15000); }
   else chatUi.outgoing.delete(id);
-  if (!g && !ok) chatUi.failed.push({id:'f' + Date.now().toString(36), text, files, at:new Date().toISOString()});
+  if (!g && !ok) chatUi.failed.push({id:'f' + Date.now().toString(36), chat, text, files, at:new Date().toISOString()});
   if (ok || !g) {
     if (ok && !g) chatUi.newConversation = false;
     // ORCH-3707/3929: the box empties at Send (composer). Words typed meanwhile stay; only this thread's box is cleared
@@ -997,7 +1002,7 @@ async function chatClick(event) {
   if (action === 'retry-day') { chatArchive.delete(control.dataset.day); return chatLoad(control.dataset.day); }
   if (action === 'retry-say') {
     const f = chatUi.failed.find(x => x.id === control.dataset.id);
-    if (!f || chatUi.sending.has('chat')) return;
+    if (!f || f.chat !== chatOpenOne() || chatUi.sending.has('chat')) return;
     chatUi.failed = chatUi.failed.filter(x => x !== f);
     chatUi.drafts.chat = f.text; chatUi.outFiles = f.files;
     try { await chatSend(); } finally { chatUi.outFiles = []; }
@@ -1144,10 +1149,17 @@ async function chatDmMarkRead(ws) {
   const c = chatDmContact(ws);
   if (snapshot || !c || !chatCount(c.unread) || chatDmReadNow.get(ws) === c.last_at) return;  // nothing new, or sent: no write
   chatDmReadNow.set(ws, c.last_at);
-  try { await (typeof act === 'function' ? act : window.orchAct)('chat.read', {workspace:ws}, {quiet:true}); } catch { /* the count comes back with the next contacts */ }
+  // ORCH-5654: a refused or lost chat.read is not a read: the mark is taken back, so the count shows again and the
+  // next look at the conversation tries once more (a mark a newer message has replaced meanwhile stays)
+  let r = null;
+  try { r = await (typeof act === 'function' ? act : window.orchAct)('chat.read', {workspace:ws}, {quiet:true}); } catch { /* no answer: not read */ }
+  if (r?.ok || chatDmReadNow.get(ws) !== c.last_at) return;
+  chatDmReadNow.delete(ws);
+  if (chatUi.open !== ws && typeof render === 'function') render();  // while it is open it shows no number anyway
 }
 // The menu's Chat number away from the Chat page: one quiet look at the contacts, at most once a minute, never while
-// a look runs, the tab is hidden or nothing is connected (an empty answer ends the looks until Chat is opened).
+// a look runs, the tab is hidden or nothing is connected (an empty answer ends the looks until Chat is opened; a look
+// that failed does not, ORCH-5654: the next one is a minute later).
 // ORCH-5724: a line from another workspace makes no ticket and no card (ORCH-5124), so nothing else says it came: the
 // state's dm_mark changes with it, and a new mark is looked at once, whatever the minute or an empty answer say.
 const CHAT_DM_PEEK = 60000;
@@ -1159,7 +1171,7 @@ function chatDmPeek(now = false) {
   chatDm.lastPeek = Date.now(); chatDm.peeking = true; chatDm.mark = mark;
   const before = chatDm.contacts.reduce((n, c) => n + chatDmUnread(c), 0);
   fetch('/api/chat/contacts').then(r => r.ok ? r.json() : null).then(list => {
-    if (!Array.isArray(list)) { chatDm.quiet = true; return; }
+    if (!Array.isArray(list)) return;
     chatDm.contacts = chatObjects(list).filter(c => chatDmId(c.ws)); chatDm.loaded = true;
     chatDm.quiet = !chatDm.contacts.length;
     if (chatDm.contacts.reduce((n, c) => n + chatDmUnread(c), 0) !== before) render();
@@ -1328,7 +1340,7 @@ function chatDmContacts() {
       const picks = [];
       for (const t of found.rows) {
         const row = h('button', {type:'button', className:'chat-contact', 'data-key':'pick-' + t.id}, chatText('strong', '', chatPlainTitle(t.title, t.key) || t.key),
-          chatText('small', 'chat-muted', [t.key, window.DashHelpers?.statusWord ? window.DashHelpers.statusWord(t.status) : ''].filter(Boolean).join(' · ')));
+          chatText('small', 'chat-muted', [t.key, chatStatusWord(t)].filter(Boolean).join(' · ')));
         row.addEventListener('click', () => done(() => { if (typeof tcSelect === 'function') tcSelect(t.id); else location.hash = '#chat/' + encodeURIComponent(t.id); }));
         picks.push(row);
       }
@@ -1446,7 +1458,7 @@ function chatDmThread() {
         array(c?.tags).length ? h('p', {className:'chat-member-chips chat-tags'}, array(c.tags).slice(0, 6).map(t => chatText('small', 'chat-member-chip', clean(t)))) : null))),
     chatDm.error ? chatButton('Could not load messages · Try again', 'retry-dm') : null,
     h('div', {className:'chat-log', 'data-key':'log-' + ws, role:'log', 'aria-live':'polite'}, !c && !messages.length && !chatDm.error ?
-      (chatDm.loaded ? chatEmpty('This workspace is not in your contacts', 'Go back to your chats and pick one from the list.') : chatSkeleton()) : null,
+      (chatDm.loaded ? chatEmpty('You cannot write to this workspace', 'Go back to your chats and pick one from the list.') : chatSkeleton()) : null,
       c && !messages.length && !chatDm.error && chatDm.threads.has(ws) ? chatText('p', 'chat-empty', c.can?.chat ? 'No messages yet. Write the first one below.' : 'No messages yet.') : null,
       messages.map((m, i, all) => chatDmLine(m, messages[i - 1], c, title, i === messages.length - 1, chatDmById(all)))),
     !snapshot && c?.can?.chat ? h('div', {className:'chat-composer-area', 'data-key':'composer-' + ws}, chatBox(ws, {label:'Message ' + title, attach:false, max:2000})) : null,

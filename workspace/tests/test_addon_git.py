@@ -573,6 +573,7 @@ def _places_manifest(tmp_path, extra: str):
         '[[home_card]]\ntitle = "<b>"\nargs = ["card"]\n',
         '[[home_card]]\ntitle = "P"\nargs = ["card"]\nsize = "huge"\n',
         '[[home_card]]\ntitle = "P"\nargs = ["card"]\nrefresh = 5\n',
+        '[[home_card]]\ntitle = "P"\nargs = ["card"]\noptional = "yes"\n',
         '[[home_card]]\ntitle = "P"\nargs = ["card"]\nhtml = "x"\n',
         "".join(f'[[home_card]]\ntitle = "P{i}"\nargs = ["card"]\n' for i in range(4)),
         '[[ticket_panel]]\ntitle = "Jobs"\nargs = ["panel"]\n',  # no {ticket}
@@ -593,7 +594,7 @@ def test_places_get_their_defaults(tmp_path):
         '[[ticket_panel]]\ntitle = "Print jobs"\nargs = ["panel", "{ticket}", "--json"]\n',
     )
     assert m["home_card"] == [
-        {"title": "Printer", "args": ["card", "--json"], "size": "small", "refresh": 300}
+        {"title": "Printer", "args": ["card", "--json"], "size": "small", "refresh": 300, "optional": False}
     ]
     assert m["ticket_panel"] == [
         {"title": "Print jobs", "args": ["panel", "{ticket}", "--json"], "when": "ext"}

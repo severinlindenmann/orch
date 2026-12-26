@@ -123,9 +123,17 @@ struct SharedDropStore: Sendable {
     }
     func setPairedPhone(_ id: String?) {
         guard let id else { try? FileManager.default.removeItem(at: phoneURL); return }
+        try? makeRoot()   // before the early return: a folder made by an older version is marked at the next start too
         guard pairedPhone() != id else { return }
-        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         try? Data(id.utf8).write(to: phoneURL, options: .atomic)
+    }
+    /// The folder, kept out of device and iCloud backups with all it holds: originals, texts, names of workspaces and
+    /// topics (ORCH-5174). Not BackupExclusion: the share extension is built without that file.
+    private func makeRoot() throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        var folder = root, values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? folder.setResourceValues(values)
     }
     /// Sign-out: every drop, the pairing mark and the share sheet's lists go.
     func removeAll() { try? FileManager.default.removeItem(at: root) }
@@ -140,7 +148,7 @@ struct SharedDropStore: Sendable {
     }
     func setContext(_ c: ShareContext) {
         guard context() != c else { return }
-        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try? makeRoot()
         try? JSONEncoder().encode(c).write(to: contextURL, options: .atomic)
     }
 
@@ -149,7 +157,7 @@ struct SharedDropStore: Sendable {
         (try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: choiceURL)))?["workspace"]
     }
     func setLastWorkspace(_ id: String) {
-        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try? makeRoot()
         try? JSONEncoder().encode(["workspace": id]).write(to: choiceURL, options: .atomic)
     }
 
@@ -173,7 +181,7 @@ struct SharedDropStore: Sendable {
             guard size > 0 else { throw Problem.notAFile(f.name) }
             guard size <= maxFileBytes else { throw Problem.tooBig(f.name) }
         }
-        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        try makeRoot()
         let tmp = root.appendingPathComponent(".tmp-" + id, isDirectory: true)
         try fm.createDirectory(at: tmp, withIntermediateDirectories: true,
                                attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
