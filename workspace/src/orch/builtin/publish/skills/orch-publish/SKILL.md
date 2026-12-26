@@ -51,7 +51,9 @@ The profile change waits for the owner's approval. Then this skill is rewritten 
     orch publish extend <f_id> --days 30               # keep the same link longer
     orch publish file report-v2.pdf --replace <f_id>   # new content behind the same link (only on the computer that shared it)
 
-It prints the full link on its own line (it ends in `#k=` and a long key). Give the user that whole line.
+It prints the full link on its own line (it ends in `#k=` and a long key). Give the user that whole line;
+`orch publish list` shows it again on the computer that shared it. A file you made for a ticket can be shared
+straight from the ticket's artifacts folder.
 
 **The preview chats show is on by default and NOT encrypted**: a small copy of a photo or picture, else only the kind of
 file, never its name. Decide before you share:
