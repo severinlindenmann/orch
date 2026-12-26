@@ -61,9 +61,12 @@ final class PhoneWalkUITests: XCTestCase {
         app.terminate()
         app = launch(["-mockFail", "YES"])
         Thread.sleep(forTimeInterval: 5)
-        for t in ["Needs you", "Tickets", "Workspaces", "Inbox"] { tab(app, t); Thread.sleep(forTimeInterval: 1); snap(app, "no-network-new-\(t)") }
-        for untrue in ["Nothing needs you.", "No tickets yet.", "No chats yet", "Nothing waiting"] {
-            XCTAssertFalse(app.staticTexts[untrue].exists, "nothing was loaded, so nobody knows: \(untrue)")
+        let untrue = ["Needs you": "Nothing needs you.", "Tickets": "No tickets yet.", "Workspaces": "No chats yet", "Inbox": "Nothing waiting"]
+        for t in ["Needs you", "Tickets", "Workspaces", "Inbox"] {
+            tab(app, t); Thread.sleep(forTimeInterval: 1); snap(app, "no-network-new-\(t)")
+            // nothing was loaded, so nobody knows (a combined element carries the words in its label)
+            let line = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", untrue[t] ?? "")).firstMatch
+            XCTAssertFalse(line.exists, "\(t) says \(untrue[t] ?? "")")
         }
     }
 
