@@ -35,6 +35,7 @@ module.exports = {
     comesBack = false;
     await act('mcp.signin.start', () => signIn.click());
     await dlg.getByText('Waiting for you to sign in').waitFor({ timeout: 20000 });
+    await dlg.getByText('You sign in at ' + new URL(standins.mcp).host).waitFor({ timeout: 5000 });  // ORCH-5830
     await shot('waiting', dlg);
     await act('mcp.signin.cancel', () => dlg.getByRole('button', { name: 'Cancel' }).click());
     // 1b. ORCH-4621: the dashboard is open at its https name: the browser comes back there, nothing to paste. The page

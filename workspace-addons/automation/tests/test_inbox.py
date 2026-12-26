@@ -465,6 +465,22 @@ def test_workspace_text_core_passed_on_starts_one_helper_and_records_its_run(ws)
     assert Scheduler(ws).tick(T(9)) == [] and len(runs_started(ws)) == 2
 
 
+def test_an_answer_starts_the_stopped_tickets_helper_before_it_is_continued_empty(ws):
+    """ORCH-6165: a helper asked another workspace and ended with tasks open. The pass that brings the answer
+    starts the helper with it first: core is asked to continue stopped tickets only after that, so no helper is
+    started before the answer is on the ticket."""
+    relay_on(ws, [])
+    step = {"id": "c1", "text": "ask them", "done": False, "evidence": []}
+    add_ticket(
+        ws, "t_ask00001", status="ready", started=True, checklist=[step], updated_at="2026-11-04T07:58:00Z"
+    )
+    (ws / "ended-t_ask00001").write_text("")
+    _pickups(ws, [{"id": "m_1", "from": "ws_a", "ticket": "t_ask00001", "general": False}])
+    assert Scheduler(ws).tick(T(8)) == ["t_ask00001"]
+    order = [" ".join(c["args"][:3]) for c in calls(ws)]
+    assert order.index("run start t_ask00001") < order.index("run tend --wakes")
+
+
 def test_workspace_text_on_a_running_ticket_starts_nothing_and_a_paused_one_says_why(ws):
     relay_on(ws, [])
     add_ticket(ws, "t_busy0001", title="Busy")  # no ended- file: the fake says a run holds it

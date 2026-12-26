@@ -13,6 +13,8 @@ struct GroupRoomView: View {
     /// Message rows on screen now: read goes only up to the last of these while scrolled up. A plain box, not state: a
     /// row scrolling in or out draws nothing again (ORCH-4238).
     @State private var visible = VisibleRows()
+    /// Which messages slide in (a plain box, as `visible`).
+    @State private var arrivals = Arrivals()
     /// iOS 18 scroll position: a jump to the bottom edge holds while lazy rows get their real heights, so one is enough.
     @State private var position = ScrollPosition(idType: String.self)
     /// False until the room has scrolled to where it opens (an open approval card): the list starts at the bottom, and
@@ -27,6 +29,7 @@ struct GroupRoomView: View {
         Group {
             if let group {
                 let rows = transcript(group)
+                let _ = arrivals.note(chat: group.ticket ?? "", rows: rows.map(\.id))
                 ScrollViewReader { proxy in
                     VStack(spacing: 0) {
                         header(group)
@@ -45,7 +48,7 @@ struct GroupRoomView: View {
                                         case .outgoing(let item):
                                             outgoingView(item, group: group)
                                         }
-                                    }.id(row.id)
+                                    }.slideIn(row.id, arrivals).id(row.id)
                                     .onAppear { if let id = row.groupMessage?.id { visible.ids.insert(id); markRead(group) } }
                                     .onDisappear { if let id = row.groupMessage?.id { visible.ids.remove(id) } }
                                 }

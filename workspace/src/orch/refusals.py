@@ -305,7 +305,8 @@ def summary(days: int = DAYS, limit: int = 10) -> dict:
     for r in _rows(days):
         at, cmd, text = r["at"], str(r["cmd"]), r.get("text")
         key = str(text) if text else f"(orch {cmd} says why itself)"
-        g = groups.setdefault(key, {"times": 0, "ws": set(), "tickets": set(), "cmds": Counter(), "last": at})
+        new = {"times": 0, "by_helpers": 0, "ws": set(), "tickets": set(), "cmds": Counter(), "last": at}
+        g = groups.setdefault(key, new)
         total += 1
         g["times"] += 1
         g["cmds"][cmd] += 1
@@ -315,6 +316,7 @@ def summary(days: int = DAYS, limit: int = 10) -> dict:
             spaces.add(r["ws"])
         if r.get("ticket"):
             g["tickets"].add(r["ticket"])
+            g["by_helpers"] += 1
     top = sorted(groups.items(), key=lambda kv: (-kv[1]["times"], kv[0]))
     return {
         "days": days,
@@ -327,6 +329,7 @@ def summary(days: int = DAYS, limit: int = 10) -> dict:
                 "times": g["times"],
                 "workspaces": len(g["ws"]),
                 "tickets": len(g["tickets"]),
+                "by_helpers": g["by_helpers"],
                 "commands": [c for c, _ in g["cmds"].most_common(3)],
                 "last": g["last"],
             }

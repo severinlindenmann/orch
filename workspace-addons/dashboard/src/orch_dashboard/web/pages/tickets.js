@@ -350,7 +350,7 @@ const blockedTitle = items => items.filter(ticketWaitsOnly).every(t => t.waiting
 // "Waits for ORCH-56" under a ticket that waits for another one; "Waits until 18:00" for a time.
 function waitsLine(t) {
   if (!ticketWaitsOnly(t)) return null;
-  const text = clean(window.DashHelpers.waitWords(t, tickets(), window.UI?.stamp, state?.starts_waits));
+  const text = clean(window.DashHelpers.waitWords(t, ticketsAndDropped(), window.UI?.stamp, state?.starts_waits));
   return text ? h('p', {className:'meta ticket-sub', 'data-key':'waits-' + t.id}, text) : null;
 }
 // `section`: the group or column the row sits in; its own status chip is left out there. Done shows when it finished.
@@ -753,7 +753,7 @@ function boardSignal(t, lane, parts) {
     return h('button', {type:'button', className:'tile-sig tile-link', 'data-action':'board-pair', 'data-ticket':t.id, 'data-other':other?.id || '', title:'Waits for ' + clean(other?.key || t.waiting_on.ref || '') + ' ' + clean(other?.title || '')}, 'Waits for: ' + clean(other?.title || t.waiting_on.ref || 'another ticket'));
   }
   if (ticketWaitsOnly(t)) {
-    const text = clean(window.DashHelpers.waitWords(t, tickets(), window.UI?.stamp, state?.starts_waits)).replace(/^Waits /, '').replace(/^until /, 'Until ');
+    const text = clean(window.DashHelpers.waitWords(t, ticketsAndDropped(), window.UI?.stamp, state?.starts_waits)).replace(/^Waits /, '').replace(/^until /, 'Until ');
     if (text) return h('span', {className:'tile-sig', title:text}, text);
   }
   if (ticketIsPaused(t) && ['open', 'ready'].includes(status) && !state.runs?.[t.id]?.running) return h('span', {className:'tile-sig'}, window.DashHelpers.changesAsked(t) ? 'Changes asked' : 'Paused');

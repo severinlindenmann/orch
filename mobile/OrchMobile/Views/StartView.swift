@@ -10,6 +10,7 @@ enum MainTab: Hashable { case chats, start, inbox }
 struct StartView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var reach: [String: DashboardReach] = [:]
     @State private var viewing: ArtifactItem?
     @State private var browsing: BrowserPage?
@@ -39,13 +40,17 @@ struct StartView: View {
                             .accessibilityIdentifier("start-empty")
                     }
                     TapProblemLine()
-                    ForEach(rows) { row in hideable(row) }
+                    ForEach(rows) { row in hideable(row).transition(.opacity) }
                     if !away.isEmpty { awayList }
                     if StartRules.showsPrivateHint(reach.filter { dotIds.contains($0.key) }) {
                         Text(StartRules.privateHint).themeFont(13).foregroundStyle(Theme.muted)
                             .accessibilityIdentifier("start-private-hint")
                     }
                 }.padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 24)
+                    // a hidden card leaves and the ones under it close the gap
+                    .animation(Motion.smooth(reduceMotion), value: rows.map(\.id))
+                    .animation(Motion.smooth(reduceMotion), value: awayOpen)
+                    .bannerMotion()
             }
             .background(Theme.bg.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)

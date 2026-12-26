@@ -292,7 +292,7 @@ struct VoiceNoteRow: View {
                 .accessibilityIdentifier("voice-note-play")
                 .accessibilityLabel(state.label(duration: length)).accessibilityValue(state.value)
             GeometryReader { proxy in
-                Waveform(seed: blobId, progress: player.progress).frame(height: 44)
+                Waveform(seed: blobId, progress: player.progress, playing: player.isPlaying).frame(height: 44)
                     .waveformScrub(width: proxy.size.width) { player.seek(to: $0) }
             }.frame(height: 44).allowsHitTesting(player.isAvailable)
                 .accessibilityElement(children: .ignore).accessibilityLabel("Voice message position")

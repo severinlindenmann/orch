@@ -293,7 +293,8 @@ function acceptTicketOf(it) {
 // its answer is saved a few seconds later (the Undo time), so the menu badge and the heading still counted it. The
 // answered card's item is taken out of the state's one count (counts.needs_you.items, what needsToday() adds up) while
 // its answer waits or is being saved; Undo or a refusal puts it back. Work that stopped and a Factory draft are not
-// answers: they stay counted.
+// answers: they stay counted. ORCH-5656: a result the Reviewer left for the person is its Check card (the core sends
+// only that item for the ticket, stopped: reviewer:unsure, counts.py), so its answer takes it out like any result.
 const reviewHeld = new Set();  // review card ids answered here whose answer is not in the server's state yet
 function reviewHeldItem(i) {
   if (!i || typeof i.ticket !== 'string') return false;
@@ -1045,8 +1046,9 @@ function reviewSwitchRow(key, where = 'review') {
 }
 // One set of rows for both places (R4.3): the Review card and Settings > General.
 function reviewAutoRows(where = 'review') {
-  const s = state?.settings, idle = !!s && (s.auto_reviewer_on === true || s.away_on === true) && s.passes_run === false && typeof autoIdle === 'function';
-  return [idle ? h('div', {className:'card-row', 'data-key':where + '-auto-idle-row'}, h('div', {className:'grow'}, autoIdle('Nothing is checked by itself', where + '-auto-idle', 'outline'))) : null, reviewSwitchRow('auto', where), reviewSwitchRow('away', where), reviewSwitchRow('propose', where),
+  const s = state?.settings, idle = !!s && (s.auto_reviewer_on === true || s.away_on === true) && typeof switchIdle === 'function'
+    ? switchIdle(s, s.passes_run, ['workflow.auto_reviewer', 'workflow.away'], 'Nothing is checked by itself', where + '-auto-idle', 'outline') : null;
+  return [idle ? h('div', {className:'card-row', 'data-key':where + '-auto-idle-row'}, h('div', {className:'grow'}, idle)) : null, reviewSwitchRow('auto', where), reviewSwitchRow('away', where), reviewSwitchRow('propose', where),
     h('div', {className:'card-row', 'data-key':where + '-auto-note'}, h('p', {className:'meta'}, REVIEW_AUTO_NOTE))];
 }
 function reviewAutoOn() {

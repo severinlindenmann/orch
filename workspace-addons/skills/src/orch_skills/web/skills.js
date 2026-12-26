@@ -341,7 +341,7 @@
       : h('p', {className: 'muted', text: it.note ? 'Off here. ' + it.note + '.' : 'Nothing: it is off here.'});
     const box = h('div', {className: 'stack'},
       h('div', {className: 'row'}, badge(it), h('span', {className: 'meta', text: from(it)})),
-      needs(it) ? h('div', {className: 'banner warn stack', role: 'group', 'aria-label': 'How to fix it', tabindex: '-1', 'data-fix': ''}, looks(it).map(l => h('div', {},
+      needs(it) ? h('div', {className: 'banner attn stack', role: 'group', 'aria-label': 'How to fix it', tabindex: '-1', 'data-fix': ''}, looks(it).map(l => h('div', {},
         h('p', {}, h('strong', {text: l.say})), l.fix ? h('p', {text: l.fix}) : null))) : null,
       it.newer ? h('div', {className: 'banner info', role: 'status'}, h('p', {text: it.newer + '.'})) : null,
       it.kind === 'login' ? (it.switch ? h('div', {className: 'stack'},

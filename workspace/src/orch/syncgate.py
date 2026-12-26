@@ -41,7 +41,7 @@ import threading
 import time
 from pathlib import Path
 
-from orch import procs
+from orch import procs, statefile
 from orch.errors import LockBusy, Refused
 
 WAIT_SECONDS = 30.0  # a writer waits this long, then says "busy" (it never breaks a live gate)
@@ -251,11 +251,11 @@ def hold(root: Path, step_id: str = "sync"):
     if not re.fullmatch(r"[A-Za-z0-9_.-]{1,50}", step_id):
         raise Refused("A sync step id has 1 to 50 letters, digits, dots, dashes or underscores.")
     p = gate_path(root)
-    p.parent.mkdir(parents=True, exist_ok=True)
+    statefile.make_folder(root, p.parent)
     me = os.getpid()
     sid = f"{step_id}-{secrets.token_hex(4)}"
     sp = step_path(root, sid)
-    sp.parent.mkdir(parents=True, exist_ok=True)
+    statefile.make_folder(root, sp.parent)
     start = procs.pid_started(me) or "-"
     step_text = json.dumps({"pid": me, "step_id": sid, "start_time": start})
     text = json.dumps(
@@ -422,7 +422,7 @@ def _gate_lock(root: Path):
     """The gate lock around every gate change (yields False when it stays busy for TAKEOVER_WAIT). Retries
     back off and always sleep, also when a break did not help."""
     lk = lock_path(root)
-    lk.parent.mkdir(parents=True, exist_ok=True)
+    statefile.make_folder(root, lk.parent)
     token = f"{procs.own_token()} {_NONCE} {threading.get_ident()}"
     end = time.monotonic() + TAKEOVER_WAIT
     delay = POLL_SECONDS / 4

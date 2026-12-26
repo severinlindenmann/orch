@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 
 from orch import net, relay, thanks, tickets
-from orch.errors import Refused
+from orch.errors import LockBusy, Refused
 from orch.text import at_word, clean_untrusted
 
 SENT_LOG = ("run", "relay", "sent.jsonl")  # under .orch/, which is not tracked by git
@@ -26,6 +26,11 @@ NOT_SENT_MAX = 100  # lines kept there
 # the ticket that asked. Lines to a workspace are kept 30 days on top (at most SENT_PEER_MAX of them).
 SENT_PEER_DAYS = 30
 SENT_PEER_MAX = 10000  # a size bound only: far above the messages a workspace sends to others in 30 days
+# ORCH-5409: the relay tells us after 90 days that a message was never confirmed. Past the 30 days a line to
+# a workspace stays as a short one (id, to, type, time, ticket) until that note can no longer come: 90 days
+# and a month for a workspace that was off. Short lines are in no conversation or list (_sent skips them).
+SENT_ID_DAYS = 120
+SENT_ID_KEYS = ("id", "to", "type", "at", "ticket", "update")
 SENT_TEXT_MAX = 20000  # a text's own limit on the wire (message.schema.json): the sent log keeps all of it
 SENT_LINES_MAX = 20  # newest messages to other workspaces `orch ticket show` lists for one ticket
 THREAD_MAX = 500  # newest relay items of one workspace's conversation in Chat (the stored thread's own cap)
@@ -238,7 +243,7 @@ def record_sent(root: Path, msg: dict) -> None:
     if path is None:
         return
     try:
-        with _logs_lock(root):
+        with _sent_locked(root):
             have = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
             have.append(json.dumps(entry))
             net.write_atomic(path, ("\n".join(_kept(have)) + "\n").encode("utf-8"), True)
@@ -309,10 +314,23 @@ def _not_sent(root: Path) -> list[dict]:
     ]
 
 
+@contextlib.contextmanager
+def _sent_locked(root: Path):
+    """_logs_lock for the line of a message that left (record_sent, link_sent): of two sends at the same
+    moment one line was lost, and with it the ticket a later reply belongs to. A log that stays busy is
+    written anyway: that line is worth more than the order."""
+    with contextlib.ExitStack() as held:
+        with contextlib.suppress(LockBusy):
+            held.enter_context(_logs_lock(root))
+        yield
+
+
 def _kept(lines: list[str]) -> list[str]:
-    """The last SENT_MAX lines, and before them the lines to a workspace from the last SENT_PEER_DAYS days."""
+    """The last SENT_MAX lines, and before them the lines to a workspace from the last SENT_PEER_DAYS days;
+    older ones, up to SENT_ID_DAYS, as a short line (`short`: only what a late note of the relay needs)."""
     older, recent = lines[:-SENT_MAX], lines[-SENT_MAX:]
-    cut = dt.datetime.now(dt.UTC) - dt.timedelta(days=SENT_PEER_DAYS)
+    now = dt.datetime.now(dt.UTC)
+    cut, cut_id = now - dt.timedelta(days=SENT_PEER_DAYS), now - dt.timedelta(days=SENT_ID_DAYS)
     keep = []
     for ln in older:
         try:
@@ -320,8 +338,12 @@ def _kept(lines: list[str]) -> list[str]:
             at = dt.datetime.fromisoformat(str(e["at"]).replace("Z", "+00:00"))
         except (ValueError, KeyError, TypeError):
             continue
-        if str(e.get("to", "")).startswith("ws_") and at.tzinfo is not None and at >= cut:
+        if not str(e.get("to", "")).startswith("ws_") or at.tzinfo is None or at < cut_id:
+            continue
+        if at >= cut or e.get("short") is True:
             keep.append(ln)
+        else:
+            keep.append(json.dumps({**{k: e[k] for k in SENT_ID_KEYS if k in e}, "short": True}))
     return keep[-SENT_PEER_MAX:] + recent
 
 
@@ -332,27 +354,34 @@ def link_sent(root: Path, mid: str, ticket: str) -> dict | None:
     path = _sent_path(root)
     if path is None or not path.is_file():
         return None
-    lines = path.read_text(encoding="utf-8").splitlines()
-    hit = None
-    for i, ln in enumerate(lines):
-        try:
-            e = json.loads(ln)
-        except ValueError:
-            continue
-        if isinstance(e, dict) and e.get("id") == mid and isinstance(e.get("to"), str):
-            hit = (i, e)
-    if hit is None:
-        return None
-    i, e = hit
-    if e.get("ticket") == ticket:
+    with _sent_locked(root):
+        lines = path.read_text(encoding="utf-8").splitlines()
+        hit = None
+        for i, ln in enumerate(lines):
+            try:
+                e = json.loads(ln)
+            except ValueError:
+                continue
+            if (
+                isinstance(e, dict)
+                and e.get("id") == mid
+                and isinstance(e.get("to"), str)
+                and not e.get("short")
+            ):
+                hit = (i, e)
+        if hit is None:
+            return None
+        i, e = hit
+        if e.get("ticket") == ticket:
+            return e
+        e = {**e, "ticket": ticket[:40], "linked_at": tickets.now()}
+        lines[i] = json.dumps(e)
+        net.write_atomic(path, ("\n".join(lines) + "\n").encode("utf-8"), True)
         return e
-    e = {**e, "ticket": ticket[:40], "linked_at": tickets.now()}
-    lines[i] = json.dumps(e)
-    net.write_atomic(path, ("\n".join(lines) + "\n").encode("utf-8"), True)
-    return e
 
 
-def _sent(root: Path) -> list[dict]:
+def _sent(root: Path, short: bool = False) -> list[dict]:
+    """The messages this workspace sent. `short`: also the old ones kept only as a short line (_kept)."""
     out = []
     path = _sent_path(root)
     try:
@@ -364,7 +393,9 @@ def _sent(root: Path) -> list[dict]:
             e = json.loads(ln)
         except ValueError:
             continue
-        if isinstance(e, dict) and isinstance(e.get("to"), str) and e.get("type") in KINDS:
+        if not isinstance(e, dict) or not isinstance(e.get("to"), str) or e.get("type") not in KINDS:
+            continue
+        if short or not e.get("short"):
             out.append(e)
     return out
 

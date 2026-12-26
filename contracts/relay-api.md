@@ -785,7 +785,9 @@ Phone → workspace: `POST /v1/phone/send` with `{to, client_id, general: true, 
 files, ticket, reply_to, team or human_review): `item` = one of this phone's own General texts, `move.to` = a ticket id of
 that workspace, `chat` (Keep in Chat) or `new` (a new ticket named after the item). The relay stores the body `{client_id,
 general, move}` (with the phone's envelope like any send, the `move` key included). The app waits 5 seconds with Undo
-before it sends (the answers' Undo, ORCH-3434), and sends at once when it leaves the screen.
+before it sends (the answers' Undo, ORCH-3434), and sends at once when it leaves the screen. A Move the workspace
+refuses (the ticket was closed meanwhile) is answered with the text's line as it is, `why` = `Not moved: <reason>`
+(ORCH-5510), so the phone stops waiting and shows the reason.
 
 *Load on open (ORCH-3541, B1; message.schema.json `load`, ticket_view `away`, `files_total`; vectors/phone-v3-v1.json).*
 Titles first: the phone gets a light row per open ticket (`ticket_view.light`: title, status, last line); the full page and

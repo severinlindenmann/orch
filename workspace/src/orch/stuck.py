@@ -154,7 +154,9 @@ def look(root: Path, tickets_: list[dict], now: float | None = None) -> int:
     pulls = data.get("pulls") or {}
     cards = mergecards.open_cards(tickets_)
     wanted = {url for _, _, url in _left_open(root, tickets_)} | {url for _, _, url in cards}
-    stale = [u for u in sorted(wanted) if now - float((pulls.get(u) or {}).get("at") or 0) >= CHECK_EVERY]
+    # read longest ago first: with more than fit in CHECK_EVERY the last ones were never read (ORCH-6208)
+    last = {u: float((pulls.get(u) or {}).get("at") or 0) for u in wanted}
+    stale = [u for u in sorted(wanted, key=lambda u: (last[u], u)) if now - last[u] >= CHECK_EVERY]
     n = 0
     for url in stale[:MAX_PULLS]:
         old = pulls.get(url) or {}

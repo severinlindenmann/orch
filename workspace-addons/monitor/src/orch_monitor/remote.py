@@ -97,7 +97,10 @@ def load(root: Path) -> tuple[list[dict], list[str]]:
     """(the computers, problems in plain words). A broken entry is skipped, never a crash."""
     data = store.read_json(path(root), {}) or {}
     out, bad, seen = [], [], set()
-    for raw in data.get("computers", []) if isinstance(data, dict) else []:
+    listed = data.get("computers") if isinstance(data, dict) else None
+    if listed is not None and not isinstance(listed, list):
+        bad.append('computers.json: "computers" is a list of computers.')
+    for raw in listed if isinstance(listed, list) else []:
         try:
             c = clean_entry(raw)
         except ValueError as e:
@@ -475,6 +478,11 @@ def look_from_dict(d: dict) -> dict:
 def saved(root: Path) -> dict:
     data = store.read_json(store.base(root) / "remote.json", {}) or {}
     return {n: look_from_dict(d) for n, d in (data.get("looks") or {}).items() if isinstance(d, dict)}
+
+
+def recent(root: Path, now: float) -> dict:
+    """The saved looks that still count (not older than STALE_S)."""
+    return {n: x for n, x in saved(root).items() if isinstance(x.get("at"), (int, float)) and now - x["at"] <= STALE_S}
 
 
 def save_looks(root: Path, looks: dict) -> None:

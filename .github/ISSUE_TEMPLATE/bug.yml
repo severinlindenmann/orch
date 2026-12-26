@@ -1,0 +1,33 @@
+name: Something does not work
+description: A bug, or a place where you got stuck
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what came instead. Paste the text from the terminal if there is any.
+      placeholder: |
+        I ran: orch init --recommended
+        I expected: the dashboard opens
+        Instead: ...
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: Your computer
+      options: [macOS, Linux, Windows]
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: What `orch doctor` and `orch --version` say
+      description: Read it through first and take out names or paths you do not want to share. Never paste a password or a key.
+      render: text
+  - type: input
+    id: agent
+    attributes:
+      label: Which agent do you use?
+      placeholder: Claude Code, Codex, Copilot, another one, or none yet

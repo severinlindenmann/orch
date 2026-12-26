@@ -172,6 +172,9 @@ def _detail_ok(d):
     # Copy copies `value`: a row that shows `lines` instead must not carry a hidden value to copy.
     if isinstance(d, dict) and d.get("copy") and ("lines" in d or "value" not in d):
         return False
+    # ORCH-5665: a value too long to show is cut below; Copy would then copy the cut text, so it is not offered
+    if isinstance(d, dict) and d.get("copy") and isinstance(d.get("value"), str) and len(d["value"]) > 200:
+        d.pop("copy")
     return (
         _keys_only(d, ("label", "value", "lines", "tone", "copy"))
         and _display(d, "label", 30)

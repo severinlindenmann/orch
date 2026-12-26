@@ -2,6 +2,7 @@
 
 import json
 from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
 import pytest
 from test_usage import SID, SID2, env, make, projects, write  # noqa: F401 - env is a fixture
@@ -155,3 +156,44 @@ def test_a_shared_conversation_that_cannot_be_read_breaks_nothing(proj, env, mon
 def test_a_run_of_a_tool_that_keeps_no_conversation_counts_from_start_to_end(proj, env, clock):  # noqa: F811
     t = make(proj, "A", [SID])  # its file is not there
     assert _run(proj, t, clock, 0, 52)["minutes"] == 52
+
+
+def test_one_ticket_alone_keeps_only_its_part_after_500_later_sessions(proj, env):  # noqa: F811
+    """ORCH-5544: the computer's own list of sessions keeps 500 records; the other ticket drops out of it."""
+    a, b = shared(proj, "A", "B")
+    write(
+        projects(env) / "-p" / f"{SID}.jsonl",
+        typed(0, notice(a)),
+        step(2, "m1", M),
+        typed(3, notice(b)),
+        step(5, "m2", 2 * M),
+    )
+    full = usage.spend(proj, [a, b], env)
+    assert full[a["id"]]["cost"] == pytest.approx(4.0)
+    other = make(proj, "Other", [])
+    for _ in range(tickets.OWN_SESSIONS_MAX):
+        tickets.record_session(proj, other["id"], "claude", str(uuid4()), "h")
+    for t in (a, b):
+        assert usage.spend(proj, [t], env) == {t["id"]: full[t["id"]]}
+    assert usage.ticket_usage(proj, a, env)["opus"]["in"] == M
+
+
+def test_a_ticket_another_computer_worked_on_shares_the_conversation_too(proj, env):  # noqa: F811
+    """Its ticket file is here (synced), but this computer never recorded its session."""
+    a, _ = make(proj, "A", [SID]), make(proj, "B", [SID])  # no record_session: not in own-sessions.json
+    write(projects(env) / "-p" / f"{SID}.jsonl", step(0, "m1", 2 * M))
+    assert usage.spend(proj, [a], env)[a["id"]]["cost"] == pytest.approx(4.0)
+
+
+@pytest.mark.parametrize("line", ["Prepare orch ticket {}: A.", "Continue orch ticket {}: A."])
+def test_a_prepare_or_continue_line_names_the_ticket(proj, env, line):  # noqa: F811
+    a, b = shared(proj, "A", "B")
+    write(
+        projects(env) / "-p" / f"{SID}.jsonl",
+        typed(0, notice(a)),
+        step(1, "m1", M),
+        typed(2, line.format(b["id"])),
+        step(3, "m2", 2 * M),
+    )
+    got = usage.spend(proj, [a, b], env)
+    assert got[a["id"]]["cost"] == pytest.approx(4.0) and got[b["id"]]["cost"] == pytest.approx(8.0)

@@ -63,7 +63,11 @@ def add_parsers(sub, common) -> None:
     )
     r = s.add_parser("remove", parents=[common], help="remove a workspace server")
     r.add_argument("name")
-    o = s.add_parser("ok", parents=[common], help="a person's OK for a new or changed workspace server")
+    o = s.add_parser(
+        "ok",
+        parents=[common],
+        help="a person's OK for a new or changed server, or a program the relay admin shared",
+    )
     o.add_argument("name")
     o.add_argument(
         "--seen", help="the short version orch mcp list showed: refused when the server changed since"
@@ -170,8 +174,16 @@ def dispatch(args, root: Path) -> bool:
             if mode == "off"
             else "Helpers get these servers and the tools' own servers too (workspace.tool_mcp on)."
         )
-        raw = mcplist.workspace_servers(root)
-        text = "\n".join(_line(e, raw.get(e["name"]) if e["source"] == "workspace" else None) for e in found)
+        raw = {"workspace": mcplist.workspace_servers(root), "admin": mcplist.admin_servers(root)}
+        text = "\n".join(
+            _line(
+                e,
+                raw[e["source"]].get(e["name"])
+                if e["source"] == "workspace" or e["state"] == "needs-ok"
+                else None,
+            )
+            for e in found
+        )
         text = text or "No MCP servers in this workspace yet."
         if any(e["state"] == "needs-ok" for e in items):
             text += "\nA person gives a new server its OK with: orch mcp ok <name> --seen <version>"
@@ -244,11 +256,13 @@ RESULT_WORDS = {"ok": "ok", "error": "error", "refused": "refused (blocked)", "n
 
 def _log(args, root: Path) -> None:
     from orch import mcpdoor, net, tickets
+    from orch.cli_run import _name
 
     tid = tickets.resolve(root, args.ticket) if args.ticket else None
     rows = mcpdoor.read_calls(root, ticket=tid, server=args.server, last=args.last)
+    names = {t: _name(root, t) for t in {str(r.get("ticket")) for r in rows}}  # PIL-5, as everywhere else
     lines = [
-        f"{net.when(r.get('at'))}  {r.get('ticket')}  {r.get('server')} {r.get('tool')}: "
+        f"{net.when(r.get('at'))}  {names[str(r.get('ticket'))]}  {r.get('server')} {r.get('tool')}: "
         f"{RESULT_WORDS.get(r.get('result'), 'unknown')}, {r.get('ms')} ms"
         for r in rows
     ]
@@ -419,7 +433,7 @@ def _signin_cmd(args, root: Path) -> None:
         _out(
             args,
             got,
-            f"Open this address in a browser and allow orch:\n  {got['url']}\n"
+            f"You sign in at {got['host']}\nOpen this address in a browser and allow orch:\n  {got['url']}\n"
             f"The browser then shows an address that does not load. Copy it and paste it here:\n"
             f"  orch mcp signin {name} --finish",
         )
@@ -429,6 +443,7 @@ def _signin_cmd(args, root: Path) -> None:
     got = mcpoauth.start(root, name, port=None, client_key=args.client, bind=True)
     sock = got.pop("sock")
     try:
+        print(f"You sign in at {got['host']}", file=sys.stderr)
         print(f"Sign in to {name} in your browser:\n  {got['url']}", file=sys.stderr)
         if not args.no_browser:
             import webbrowser

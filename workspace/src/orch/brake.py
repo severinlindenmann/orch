@@ -17,7 +17,8 @@ CAP_PER_DAY = 20  # automatic starts per ticket in a rolling 24 hours (a default
 WINDOW = 24 * 3600
 
 PAUSED_REFUSAL = "Automation is paused in this workspace. Turn it back on with: orch resume."
-_ACTOR = re.compile(r"[a-z]{1,8}:[A-Za-z0-9_.@ -]{1,64}|unknown")  # who: `kind:name`, plain characters only
+# who: `kind:name` under the one name rule (personid, ORCH-3473): any letters, digits, space . _ @ ' -
+_ACTOR = re.compile(r"[a-z]{1,8}:(?! )[\w .@'-]{1,64}(?<! )|unknown")
 REASON_MAX = 200  # one short line: why it was paused (e.g. "Disk almost full: 8 GB free")
 
 
@@ -133,12 +134,21 @@ def resumed(root: Path, now: float | None = None) -> dict | None:
     return d if age < WINDOW else None
 
 
-def resumed_words(rec: dict) -> str:
-    """'Automation was turned back on by <who> on <day, time>[ (<who> had stopped it)]. ...'"""
+def resumed_words(rec: dict, root: Path | None = None) -> str:
+    """'Automation was turned back on by <who> on <day, time>[ (<who> had stopped it)]. ...'
+    With `root`, a sign-in id or a person id reads as the person's name (people.show), never the raw id."""
+
+    def who(by: str) -> str:
+        if root is None:
+            return by
+        from orch import people
+
+        return people.show(root, by)
+
     when = datetime.fromisoformat(rec["at"]).astimezone().strftime("%d %b %H:%M")
-    line = f"Automation was turned back on by {rec['by']} on {when}"
+    line = f"Automation was turned back on by {who(rec['by'])} on {when}"
     if rec.get("paused_by"):
-        line += f" ({rec['paused_by']} had stopped it)"
+        line += f" ({who(rec['paused_by'])} had stopped it)"
     return line + ". Pause it again with: orch pause"
 
 
