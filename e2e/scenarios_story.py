@@ -5,8 +5,8 @@ workspaces, every person step a click in the real dashboard page, once on a comp
     sh e2e/run.sh MSG-STORY          pictures and report.md in e2e/out/story (or $E2E_SHOTS/story)
 
 It needs Playwright with Chromium (PW_DIR=<folder with node_modules/playwright>; skipped without it, in CI red)
-and builds the relay and publish servers first. About 5 minutes once they are built. On a spare computer (skill extra-power;
-clickthrough/spare.cjs puts the pinned Playwright there and says its folder):
+and builds the relay and publish servers first. About 5 minutes once they are built.
+On a spare computer (skill extra-power; clickthrough/spare.cjs puts the pinned Playwright there and says its folder):
 `extra-power run --name story -- sh -c 'PW_DIR=$(node workspace-addons/dashboard/clickthrough/spare.cjs) sh e2e/run.sh MSG-STORY'`,
 then `extra-power fetch story e2e/out/story`.
 
@@ -98,7 +98,8 @@ def story(e):
     pw, node = find_pw_dir(), find_node(e.path)
     if not pw or not node:
         why = "no Playwright (PW_DIR) or no node on this machine"
-        raise Fail(why) if os.environ.get("CI") else Skip(why)  # a story that did not run is never a green check
+        # in CI a story that did not run is never a green check
+        raise Fail(why) if os.environ.get("CI") else Skip(why)
     out = Path(os.environ["E2E_SHOTS"]) / "story" if os.environ.get("E2E_SHOTS") else HERE / "out" / "story"
     out.mkdir(parents=True, exist_ok=True)
     for old in out.glob("*"):
