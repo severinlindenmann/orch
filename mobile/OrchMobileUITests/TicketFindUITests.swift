@@ -39,11 +39,14 @@ final class TicketFindUITests: XCTestCase {
         new.tap()
         let type = app.buttons["nt-type"]
         XCTAssertTrue(type.waitForExistence(timeout: 10)); type.tap()
-        let field = app.descendants(matching: .any)["composer-field"].firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 10)); field.tap(); field.typeText("Compare three quotes for the flyer")
-        app.buttons["composer-send"].tap()
+        let field = app.descendants(matching: .any)["topic-field"].firstMatch   // the New ticket screen's own field, not a chat's
+        XCTAssertTrue(field.waitForExistence(timeout: 10)); field.tap(); expectKeyboardFocus(field)
+        field.typeText("Compare three quotes for the flyer")
+        app.buttons["topic-start"].tap()
         let back = app.buttons["chat-back"]
-        XCTAssertTrue(back.waitForExistence(timeout: 15), "the new chat opens in this tab"); snap(app, "07-tickets-new-chat")
+        XCTAssertTrue(back.waitForExistence(timeout: 15), "the new chat opens in this tab")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Compare three quotes'")).firstMatch.waitForExistence(timeout: 10), "it shows the sent text")
+        snap(app, "07-tickets-new-chat")
         XCTAssertTrue(back.isHittable); back.tap()
         XCTAssertTrue(new.waitForExistence(timeout: 10), "Back returns to Tickets")
     }
