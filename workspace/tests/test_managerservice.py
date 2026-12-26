@@ -16,8 +16,8 @@ HOUR = 3600
 @pytest.fixture(autouse=True)
 def sample_only(monkeypatch):
     """These tests are about the service itself, with its first task as the sample."""
-    for tid in [t for t in managerservice.TASKS if t != "questions"]:
-        monkeypatch.delitem(managerservice.TASKS, tid)
+    # another table, not lines taken out of this one: they would come back in another order for the next test
+    monkeypatch.setattr(managerservice, "TASKS", {"questions": managerservice.TASKS["questions"]})
 
 
 @pytest.fixture

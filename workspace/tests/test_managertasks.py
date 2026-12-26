@@ -133,7 +133,8 @@ def test_the_offer_appears_after_enough_yes_and_a_no_starts_again(on):
     for _ in range(managerearn.NEEDED):
         _yes(on, "low")
     assert _state(on) == [("ready", "offer")]
-    assert managerview.view(on)["tasks"][1]["earned"][0]["yes"] == managerearn.NEEDED
+    row = next(t for t in managerview.view(on)["tasks"] if t["id"] == "low")
+    assert row["earned"][0]["yes"] == managerearn.NEEDED
     with pytest.raises(Refused):
         managerearn.allow(on, "low", "ready", True, "agent:claude")
     managerearn.allow(on, "low", "ready", True, ME)
