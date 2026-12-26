@@ -205,6 +205,30 @@ def test_a_red_test_run_that_still_runs_is_waited_for_then_run_again(tmp_path, c
     assert done["did"] == ["rerun:5"]
 
 
+def test_a_red_test_run_that_is_red_again_opens_the_ticket(tmp_path, capsys):
+    runs = {
+        "ci.yml": [run(DEV, "workflow_dispatch")],
+        "e2e.yml": [run(DEV, "workflow_dispatch", "failure", rid=9)],
+    }
+    jobs = {"9": [{**job("e2e (2/2)", "failure"), "databaseId": 90}]}
+    out = red_twice(tmp_path, capsys, state={"release": in_testing()}, runs=runs, jobs=jobs)
+    assert out["did"] == ["ticket:e2e run is red on develop (release 31 blocked)"]
+    assert out["state"]["release"] is None and out["state"]["skip_sha"] == DEV
+
+
+def test_a_refused_rerun_of_a_test_run_opens_the_ticket_at_once(tmp_path, capsys):
+    runs = {
+        "ci.yml": [run(DEV, "workflow_dispatch")],
+        "e2e.yml": [run(DEV, "workflow_dispatch", "failure", rid=9)],
+    }
+    jobs = {"9": [{**job("e2e (2/2)", "failure"), "databaseId": 90}]}
+    out = go(
+        tmp_path, capsys, state={"release": in_testing()}, runs=runs, jobs=jobs, results={"rerun": False}
+    )
+    assert out["did"] == ["rerun:9", "ticket:e2e run is red on develop (release 31 blocked)"]
+    assert out["state"]["release"] is None
+
+
 def test_red_run_opens_one_top_ticket_and_skips_the_commit(tmp_path, capsys):
     runs = {"ci.yml": [run(DEV, "workflow_dispatch")], "e2e.yml": [run(DEV, "workflow_dispatch", "failure")]}
     out = go(tmp_path, capsys, state={"release": in_testing()}, runs=runs)
@@ -2973,6 +2997,7 @@ def test_a_run_red_only_by_a_time_limit_runs_again_once(tmp_path, capsys):
     assert out["did"] == ["rerun:77"]
     assert out["state"]["release"]["phase"] == "testing" and out["state"]["release"]["retried"] == ["77"]
     assert "time limit" in out["lines"][-1]
+    assert out["state"]["release"]["second_try"] == [WIN12]
     again = go(
         tmp_path,
         capsys,
@@ -3760,3 +3785,16 @@ def test_a_status_github_still_expects_is_not_a_failed_check():
     ]
     assert rk.failed_checks(rollup) == []
     assert rk.failed_runs(rollup) == []
+
+
+def test_the_release_note_names_what_needed_a_second_try(tmp_path, capsys, monkeypatch):
+    notes = []
+    monkeypatch.setattr(rk.World, "note", lambda self, ref, text: notes.append(text))
+    go(
+        tmp_path,
+        capsys,
+        state={"release": gate(phase="card", second_try=["e2e (2/2)", "mobile / test"])},
+        open_release=None,
+        prs=pr("MERGED"),
+    )
+    assert "\nGreen only on the second try: e2e (2/2), mobile / test." in notes[-1]
