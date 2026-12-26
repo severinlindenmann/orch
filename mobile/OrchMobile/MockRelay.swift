@@ -202,8 +202,8 @@ actor MockRelay: RelayAPI {
                 let m = q.message
                 guard let ticket = m.ticket else { continue }
                 v2Log.append(MockV2.ticketRequest(m.id, ticket: ticket, question: m.body.text, options: m.body.options,
-                                                  recommended: m.body.recommended, questionId: m.body.questionId,
-                                                  from: m.from, workspaceName: q.workspaceName, at: m.createdAt))
+                                                  at: m.createdAt, recommended: m.body.recommended, questionId: m.body.questionId,
+                                                  from: m.from, workspaceName: q.workspaceName))
                 // `-mockSigningKey YES`: signed like the other requests, so it waits for Accept too
                 if UserDefaults.standard.bool(forKey: "mockSigningKey"), let last = v2Log.indices.last { v2Log[last] = MockV2.signed(v2Log[last]) }
                 guard !updateLog.contains(where: { $0.workspace == m.from && $0.ticket == ticket }) else { continue }
