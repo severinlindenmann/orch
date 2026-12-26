@@ -18,6 +18,7 @@ from orch import (
     net,
     nextstep,
     ownpasses,
+    people,
     runs,
     runs_live,
     runwatch,
@@ -962,6 +963,8 @@ def dispatch(args, root: Path) -> bool:
             from orch import health
 
             signed_out = health.signed_out(root, agent)
+            if signed_out and not people.start_allowed(root, tid, by)[0]:
+                signed_out = None  # ORCH-4926: runs.start below refuses it now, nothing waits for the sign-in
             if signed_out and tickets.wait_for_signin(root, tid, signed_out["line"], "orch"):
                 # the saved check may be old: a sign-in since then goes on at once
                 health.soon(root, force=True)

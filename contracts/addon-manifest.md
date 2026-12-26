@@ -337,7 +337,9 @@ Any add-on can say which helper tool, model and account a start uses, or that th
 - `before_start_required = "<key>"` in the manifest (ORCH-5454): while the add-on's own setting `[<name>] <key>` is
   `true`, no answer counts as `{"go": false}` without `until`: an automatic start waits in line with a plain reason
   and is asked about again, a person's own start goes ahead with the note. For a switch that promises something an
-  unanswered start would break. A config file that is not valid TOML but names the key counts as on. A start on an
+  unanswered start would break. The same wait counts when the key an answer named (`keyname`) cannot be used for this
+  start (ORCH-5550: it is gone, or the helper tool cannot start on it); with the setting off that start goes on as
+  usual with a note. A config file that is not valid TOML but names the key counts as on. A start on an
   API key (`credit`) is not held by a missing answer.
 - Only a real new start asks: when a helper already holds the ticket (the message goes to it), nothing is called.
 - A start on an API key adds `credit` (its label) to the request. Its answer may only refuse it: `go: false` refuses
