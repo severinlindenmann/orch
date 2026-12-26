@@ -800,7 +800,9 @@ def test_a_bad_rule_file_is_listed_and_the_disk_hold_stays(env, bad):
 
 def test_the_same_failed_look_is_logged_once_and_the_log_is_capped(env, tmp_path):
     root = env["root"]
-    from orch_monitor import runfiles, service
+    from orch import runfiles
+
+    from orch_monitor import service
 
     log = service._dir(root) / "monitor.log"
 
@@ -826,7 +828,9 @@ def test_the_same_failed_look_is_logged_once_and_the_log_is_capped(env, tmp_path
 def test_a_full_disk_still_cuts_the_log(env, monkeypatch):
     import shutil
 
-    from orch_monitor import runfiles, service
+    from orch import runfiles
+
+    from orch_monitor import service
 
     log = service._dir(env["root"]) / "monitor.log"
 

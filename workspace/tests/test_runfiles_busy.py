@@ -6,9 +6,8 @@ import json
 import os
 
 import pytest
-from orch import procs
 
-from orch_usage import runfiles
+from orch import procs, runfiles
 
 
 @pytest.fixture

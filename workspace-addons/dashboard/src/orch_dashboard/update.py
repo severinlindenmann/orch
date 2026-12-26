@@ -58,7 +58,7 @@ def start_restart(root: Path, orch_bin, env, session=None, start=None, now=None)
     RESTART_HOLD seconds is refused."""
     if pagelaunch is None:
         return 503, "Restarting is not available in this install."
-    from . import runfiles
+    from orch import runfiles
 
     mark = runfiles.run_dir(root, "dashboard") / "restart.json"
     now = time.time() if now is None else now
@@ -134,7 +134,7 @@ def ticket_release(root: Path, tid: str) -> dict | None:
 def _record_update(root: Path, pid: int) -> None:
     """The detached update's pid, kept in the add-on's run folder (display and cleanup only)."""
     try:
-        from . import runfiles
+        from orch import runfiles
 
         runfiles.write_json(runfiles.run_dir(root, "dashboard") / "update.json", {"pid": pid})
     except (OSError, RuntimeError, ImportError):

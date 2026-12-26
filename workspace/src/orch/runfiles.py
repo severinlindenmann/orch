@@ -1,9 +1,14 @@
-"""Runtime files of a background process in .orch/run/<name>/ (gitignored). A repo can still force-add files there,
-so nothing read from them is trusted alone: no symlinks are followed, a pid counts only when > 1, and the caller checks
-the process's identity before it signals anything. (Same file in orch_automation, orch_dashboard and orch_focus.)"""
+"""Runtime files of a background process in .orch/run/<name>/ (gitignored): the one way for every add-on that runs
+a service (ORCH-4756; each add-on had its own copy, and a fix reached only some of them). Add-ons import this.
+
+A repo can still force-add files there, so nothing read from them is trusted alone: no symlinks are followed, a pid
+counts only when > 1, and the caller checks the process's identity before it signals anything. Something other than a
+regular file in the place of a record or a log is refused, never waited on. Plain stdlib; `orch.procs` is imported only
+for a write."""
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import stat
@@ -168,7 +173,7 @@ def in_orch_area(p: Path, root: Path | None = None) -> bool:
 
 
 def check_orch_area(p: Path, root: Path | None = None) -> None:
-    """The add-on makes private folders and grants rights ONLY inside a workspace's .orch folder: never the
+    """orch makes private folders and grants rights ONLY inside a workspace's .orch folder: never the
     current folder, the workspace root, the Public folder or a profile folder. Refused otherwise (no fallback)."""
     if not in_orch_area(p, root):
         raise RuntimeError(
@@ -216,15 +221,6 @@ def read_json(p: Path) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def _replace(src, dst) -> None:
-    """os.replace that waits out a reader holding the target open on Windows: the core's one way."""
-    try:
-        from orch.procs import replace
-    except ImportError:  # no orch in this Python (the add-on's own test env)
-        replace = os.replace
-    replace(src, dst)
-
-
 def write_json(p: Path, data: dict) -> None:
     """Atomic write: a new file in the same folder, then rename over p (a symlink at p is replaced, never followed)."""
     try:
@@ -234,12 +230,11 @@ def write_json(p: Path, data: dict) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f)
-        _replace(tmp, p)
+        from orch import procs
+
+        procs.replace(tmp, p)  # Windows: waits out a reader holding the file (ORCH-3845)
     finally:  # a failed replace (Windows: target open elsewhere) must not leave the temp file behind
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
+        remove(Path(tmp))
 
 
 def open_append(p: Path):
@@ -253,8 +248,10 @@ def open_append(p: Path):
         fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_APPEND | NOFOLLOW | NONBLOCK, 0o600)
     except PermissionError as e:
         raise _denied(p.parent, e) from e
-    except OSError as e:  # a FIFO with no reader (ENXIO) or a folder (EISDIR)
-        raise not_file from e
+    except OSError as e:  # a FIFO with no reader or a folder; anything else (a full disk) is said as it is
+        if e.errno in (errno.ENXIO, errno.EISDIR):
+            raise not_file from e
+        raise
     if not stat.S_ISREG(os.fstat(fd).st_mode):
         os.close(fd)
         raise not_file
