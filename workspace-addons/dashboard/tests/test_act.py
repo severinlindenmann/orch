@@ -2925,6 +2925,27 @@ def test_gatekeeper_and_space_actions():
             ops[op](args)
 
 
+def test_a_give_during_a_sort_pass_is_sorted_by_the_next_one(tmp_path, monkeypatch):
+    from orch import inbox_space
+
+    assert actions.INBOX_RULE_SOURCES == inbox_space.RULE_SOURCES
+    started, go, calls = threading.Event(), threading.Event(), []
+
+    def run(argv, **kw):
+        calls.append(argv[-4:])
+        started.set()
+        go.wait(10)
+
+    monkeypatch.setattr(actions, "_run", run)
+    first = actions.sort_now(tmp_path, "orch")
+    assert started.wait(10)
+    second = actions.sort_now(tmp_path, "orch")  # given while the first pass runs: waits, then runs
+    assert actions.sort_now(tmp_path, "orch") is None  # the waiting one takes this too
+    go.set()
+    first.join(10), second.join(10)
+    assert calls == [["chat", "sort", "--spaces", "--json"]] * 2
+
+
 def test_inbox_back_and_sort_validation():
     """ORCH-4002: Undo of a put (inbox.back) takes item and group ids; Settings > Inbox (inbox.sort) one or two
     known sources, on as a real true/false and a level from 50 to 100; nothing else reaches the command."""

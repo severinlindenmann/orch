@@ -69,6 +69,9 @@ module.exports = {
     await came.waitFor({ timeout: 30000 });
     must((await came.innerText()).includes(s.fly), 'Came in does not name the ticket it went on');
     await shot('inbox-came-in');
+    await came.getByRole('button', { name: /^Open The proof/ }).click();
+    must(await page.locator('dialog[open] .drop-actions').count() === 0, 'an item on a ticket still offers to put it somewhere');
+    await page.keyboard.press('Escape');
     await reload();
     await act('inbox.back', () => came.getByRole('button', { name: /^Undo/ }).click());
     await reload();

@@ -1238,6 +1238,7 @@ def hide_blocked(d: dict) -> dict:
         "bin_until",
         "gate",
     )
+    d.pop("rules", None)  # the senders are words from outside too
     for g in d["groups"]:
         hit = False
         for n, it in enumerate(g["items"]):

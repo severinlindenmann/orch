@@ -1542,23 +1542,37 @@ def _inbox_space(a):
     return ["inbox", "space"], [], [*_inbox_items(a), _inbox_sid(a["space"])]
 
 
-def sort_now(root: Path, orch_bin: str) -> threading.Thread:
+_SORT_ONE = threading.Lock()  # core runs one pass at a time and a second one returns at once: here it waits
+_SORT_NEXT = threading.Lock()  # held by the one that waits; it takes what every later click gave too
+
+
+def sort_now(root: Path, orch_bin: str) -> threading.Thread | None:
     """ORCH-6223: the space looks at once at what a person just gave it (`orch chat sort --spaces`), also when no
-    loop runs. In the background: the click's answer does not wait. Core keeps the limits and one pass at a time."""
+    loop runs. In the background: the click's answer does not wait. Core keeps the limits."""
     from .relaypull import env_for
 
+    if not _SORT_NEXT.acquire(blocking=False):
+        return None
+    try:
+        env = env_for(root, orch_bin)
+    except Exception:
+        _SORT_NEXT.release()
+        raise
+
     def work():
-        with contextlib.suppress(OSError, subprocess.SubprocessError):
-            _run(
-                [*argv0(orch_bin), "chat", "sort", "--spaces", "--json"],
-                cwd=root,
-                env=env_for(root, orch_bin),
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=300,
-                check=False,
-            )
+        with _SORT_ONE:
+            _SORT_NEXT.release()
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                _run(
+                    [*argv0(orch_bin), "chat", "sort", "--spaces", "--json"],
+                    cwd=root,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=300,
+                    check=False,
+                )
 
     t = threading.Thread(target=work, daemon=True, name="inbox-sort")
     t.start()

@@ -248,7 +248,7 @@ function inboxTile(g, it, view) {
 }
 // ---- the list (look B): what came, where it goes and why, the click
 const inboxSpaces = () => inboxArr(inboxUi.data.get('waiting')?.spaces);
-const inboxMay = op => typeof ownerMay !== 'function' || ownerMay(typeof ownerOnly === 'object' ? ownerOnly.may : null, op);
+const inboxMay = op => typeof ownerMay !== 'function' || ownerMay(typeof ownerOnly === 'object' ? ownerOnly?.may : null, op);
 const inboxSay = v => { const t = clean(v || '').trim(); return t ? t.charAt(0).toUpperCase() + t.slice(1) + (/[.!?…]$/.test(t) ? '' : '.') : ''; };
 const inboxSpaceName = sp => h('span', {className:'sp-name'}, h('span', {className:'space-icon sm', 'aria-hidden':'true'}, clean(sp.icon || '') || iconEl('space')), clean(sp.name || ''));
 // which group of the list an item is in
@@ -292,7 +292,7 @@ function inboxPlan(g, items, k, busy) {
   const named = t => { const tk = ticketOf(t.id); return {id:t.id, key:clean(t.key || tk?.key || ''), title:clean(tk?.title || '')}; };
   const eyebrow = t => h('span', {className:'eyebrow'}, t), target = t => h('span', {className:'drop-target'}, h('span', {className:'mono'}, t.key), t.title || null);
   const chip = (t, cls = '') => h('span', {className:'chip' + (cls ? ' ' + cls : '')}, t);
-  const first = items[0], state = inboxState(first), sp = first.space, other = inboxElse(ids, k, busy);
+  const first = items[0], state = inboxState(first), sp = first.space, blocked = state === 'blocked' || sp?.state === 'waiting', other = blocked ? null : inboxElse(ids, k, busy);
   if (state === 'blocked') {
     const why = [...new Set(items.map(it => clean(it.gate?.words || '')).filter(Boolean))].join(', '), may = inboxMay('inbox.through');
     return {line:[h('span', {className:'chip warning'}, iconEl('shield'), 'Blocked by Gatekeeper')], why:[inboxSay(why), 'Nothing was done with it.', may ? '' : 'Only the owner lets it through.'].filter(Boolean).join(' '),
@@ -347,7 +347,7 @@ function inboxElseRows(ids, query) {
     tks.length ? head('Tickets') : null,
     ...tks.map(t => row('put', {'data-ticket':t.id, 'data-label':clean(t.key || t.title), 'data-key':'else-ticket-' + t.id}, h('span', {}, h('span', {className:'mono'}, clean(t.key || '')), clean(t.title || '')))),
     ...(q ? [] : [head('Or'), row('start', {}, INBOX_START), row('new', {}, 'New ticket'), inboxForwardTo().length ? row('forward', {}, 'Forward') : null,
-      inIt.size && !inIt.has('') ? row('space', {}, 'Take it back') : null, row('delete', {}, 'Delete')])].filter(Boolean);
+      items.length && items.every(it => it.space && it.space.state !== 'undone') ? row('space', {}, 'Take it back') : null, row('delete', {}, 'Delete')])].filter(Boolean);
 }
 const INBOX_RULED = {mail:'Mail', webhook:'What comes', workspace:'What comes', tool:'What comes', phone:'What comes'};  // inbox_space.RULE_SOURCES
 function inboxOffer(g) {
@@ -378,7 +378,7 @@ function inboxGate(rows) {
   const on = inboxUi.data.get('waiting')?.gatekeeper === true, may = inboxMay('inbox.gatekeeper');
   return h('section', {className:'card ib-card gate-card', 'aria-label':'Gatekeeper', 'data-on':String(on), 'data-blocked':String(rows.length), 'data-key':'gatekeeper'},
     h('div', {className:'card-row gate-head'}, h('span', {className:'gate-ic'}, iconEl('shield')),
-      h('div', {className:'grow'}, h('h2', {}, 'Gatekeeper'), h('p', {className:'meta'}, on ? 'Checks everything from outside before a space or a helper takes it.' : 'Off: things from outside are only proposed. Nothing goes on a ticket by a space until you click.')),
+      h('div', {className:'grow'}, h('h2', {}, 'Gatekeeper'), h('p', {className:'meta'}, on ? 'Checks everything from outside before a space or a helper takes it.' : 'Off: a space only suggests where things from outside go. You click.')),
       h('span', {className:'switch-text', 'aria-hidden':'true'}, on ? 'On' : 'Off'),
       h('button', {type:'button', className:'switch', role:'switch', 'aria-label':'Gatekeeper', 'aria-checked':String(on), disabled:!may || inboxUi.busy.has('gate'), title:may ? null : 'Only the owner changes this.', 'data-inbox-act':'gate', 'data-on':String(!on), 'data-key':'gate-switch'})),
     rows.map(inboxRow));
@@ -454,12 +454,14 @@ function inboxBinLine(g, busy) {
     h('div', {className:'drop-actions'}, h('button', {type:'button', className:'btn outline sm', 'data-inbox-act':'restore', 'data-items':g.items.map(it => it.id).join(' '), disabled:busy, 'data-key':'restore-' + g.batch}, 'Put back in the Inbox')));
 }
 // the bar of picked items (several drops at once): Put N on the first one's proposed ticket, Other ticket, New ticket, Delete
+// picked, and still waiting for a click (one the Gatekeeper blocked or a space took since then is no longer in the bar)
+const inboxPickable = it => inboxUi.picked.has(it.id) && inboxState(it) === 'click';
 function inboxBar() {
   if (inboxUi.view !== 'waiting' || !inboxUi.picked.size || !window.UI?.bulkBar) return null;
-  const items = inboxGroups('waiting').flatMap(g => g.items).filter(it => inboxUi.picked.has(it.id));
+  const items = inboxGroups('waiting').flatMap(g => g.items).filter(inboxPickable);
   if (!items.length) return null;
   // picks from drops that propose different tickets get no main ticket: one guess must not carry the others along
-  const byDrop = inboxGroups('waiting').map(g => g.items.filter(it => inboxUi.picked.has(it.id))).filter(l => l.length);
+  const byDrop = inboxGroups('waiting').map(g => g.items.filter(inboxPickable)).filter(l => l.length);
   const aims = new Set(byDrop.map(l => { const q = inboxProposal(l); return q.kind === 'ticket' ? q.id : q.kind; }));
   const ids = items.map(it => it.id).join(' '), p = aims.size > 1 ? {kind:'mixed'} : inboxProposal(items), n = items.length;
   const actions = [
@@ -553,7 +555,7 @@ async function inboxSend(ids, to, more = {}) {
   return ok;
 }
 function inboxForwardDialog(ids) {
-  const items = inboxGroups('waiting').flatMap(g => g.items).filter(it => ids.includes(it.id));
+  const items = inboxGroups('waiting', true).flatMap(g => g.items).filter(it => ids.includes(it.id));
   const {d, actions} = dialog('Forward', 'dialog sheet-phone');
   const all = inboxArr(inboxUi.data.get('waiting')?.forward_to), proposed = new Set(inboxSuggested(items).map(w => w.id));
   const boxes = all.map(w => {
@@ -593,7 +595,7 @@ function inboxPick(ids) {
   d.classList.add('chat-page', 'chat-contacts');
   const search = h('input', {type:'search', className:'input', 'data-key':'inbox-pick-search', placeholder:spaces.length ? 'Search spaces and tickets' : 'Search tickets', autocomplete:'off'});
   const list = h('div', {className:'chat-contact-list stack', 'data-key':'inbox-pick-list'});
-  const items = inboxGroups('waiting').flatMap(g => g.items).filter(it => ids.includes(it.id));
+  const items = inboxGroups('waiting', true).flatMap(g => g.items).filter(it => ids.includes(it.id));
   const p = inboxProposal(items);
   let query = '';
   const row = (t, k) => {
@@ -616,7 +618,9 @@ function inboxPick(ids) {
 }
 // one item opened: the picture big (only pictures show here), then Time, Place, Camera, From and File, its proposal and buttons
 function inboxOpen(id) {
-  const g = inboxArr(inboxUi.data.get(inboxServerView(inboxUi.view))?.groups).find(x => inboxArr(x.items).some(it => it.id === id));
+  // a row under Came in is in the came list only
+  const views = inboxUi.view === 'waiting' ? ['waiting', 'came'] : [inboxServerView(inboxUi.view)];
+  const g = views.flatMap(v => inboxArr(inboxUi.data.get(v)?.groups)).find(x => inboxArr(x.items).some(it => it.id === id));
   const it = inboxArr(g?.items).find(x => x.id === id);
   if (!it) return;
   const f = inboxArr(it.files)[0], meta = f?.meta || {}, name = inboxItemName(it), [from] = inboxFrom(g);
@@ -630,7 +634,7 @@ function inboxOpen(id) {
     fact('From', from.replace(/^from /, '').replace(/^./, c => c.toUpperCase())),
     fact('File', f ? inboxType(f) + ' · ' + inboxSize(f.size) : 'Text'));
   const file = f && f.here && !f.inline ? h('a', {className:'btn outline sm', href:inboxFileUrl(it, f), download:clean(f.name || 'file'), 'data-key':'item-download'}, 'Download ' + clean(f.name || 'file')) : null;
-  const decide = inboxUi.view === 'waiting' ? inboxDecide(g, [it], inboxUi.busy.has(g.batch)) : null;
+  const decide = inboxUi.view === 'waiting' && !it.ticket?.id ? inboxDecide(g, [it], inboxUi.busy.has(g.batch)) : null;
   const note = inboxUi.view === 'waiting' && g.items.length > 1 ? h('p', {className:'meta'}, 'One of ' + g.items.length + ' in this drop. The buttons here move only this one.') : null;
   d.append(...[view, words, facts, file, decide, note].filter(Boolean));
   d.addEventListener('click', e => { if (e.target.closest('[data-inbox-act]')) window.orch.close(d); }, true);
