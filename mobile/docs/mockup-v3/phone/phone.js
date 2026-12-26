@@ -293,7 +293,7 @@ const HIDE_SAY = 'Hidden only on this phone, with no notifications. Nothing is d
 function hiddenLine() {
   const away = WS.filter(w => state.hidden[w.id]), all = away.length === WS.length;
   if (!away.length) return '';
-  return `<button class="w-hidline" data-act="hidline" aria-expanded="${state.hiddenOpen || all}">${away.length} hidden on this phone${ic('next', 'w-chev')}</button>${state.hiddenOpen || all ? `<p class="w-foot w-hidsay">${HIDE_SAY}</p><div class="w-card">${away.map(w => `<div class="w-cell w-hidrow">${av(w)}<span>${esc(w.name)}</span><button class="w-btn w-ghost" data-act="wsshow" data-id="${w.id}" aria-label="Show ${esc(w.name)}">Show</button></div>`).join('')}</div>` : ''}`;
+  return `<button class="w-hidline" data-act="hidline" aria-expanded="${state.hiddenOpen || all}">${ic('eyeoff')}<span>${away.length} hidden on this phone</span>${ic('next', 'w-chev')}</button>${state.hiddenOpen || all ? `<div class="w-card">${away.map(w => `<div class="w-cell w-hidrow">${av(w)}<span>${esc(w.name)}</span><button class="w-btn w-ghost" data-act="wsshow" data-id="${w.id}" aria-label="Show ${esc(w.name)}">Show</button></div>`).join('')}</div><p class="w-foot w-hidsay">${HIDE_SAY}</p>` : ''}`;
 }
 function scrHome() {
   const rows = WS.filter(w => !state.hidden[w.id]).map(w => {
@@ -305,7 +305,7 @@ function scrHome() {
     const row = `<a class="w-row" href="#/ws/${w.id}" data-wsrow="${w.id}">${av(w, w.offline ? 'w-off' : '')}<span class="w-rc"><span class="w-r1"><b>${esc(w.name)}</b><time class="${n ? 'hot' : ''}">${time}</time></span><span class="w-r2"><span class="w-pv">${pv}</span>${n ? `<span class="w-ub">${n}</span>` : ''}</span></span></a>`;
     const acts = [n ? ['readall', 'chats', 'Read all', 'Read all'] : null, ['wshide', 'eyeoff', 'Hide', 'Hide on this phone']].filter(Boolean);
     const menu = state.wsMenu === w.id ? `<div class="w-card w-ctxmenu w-wsmenu" role="menu">${acts.map(([a, i, , l]) => `<button class="w-cell" role="menuitem" data-act="${a}" data-id="${w.id}"><span>${l}</span>${ic(i)}</button>`).join('')}</div>` : '';
-    return `<div class="w-swrow${state.swipe === w.id ? ' on' : ''}" data-n="${acts.length}"><div class="w-swacts">${acts.map(([a, i, t, l]) => `<button class="${a === 'wshide' ? 'w-quiet' : ''}" data-act="${a}" data-id="${w.id}" aria-label="${l}"${state.swipe === w.id ? '' : ' tabindex="-1" aria-hidden="true"'}>${ic(i)}<span>${t}</span></button>`).join('')}</div>${row}</div>${menu}`;
+    return `<div class="w-swrow${state.swipe === w.id ? ' on' : ''}" data-n="${acts.length}"><div class="w-swacts">${[...acts].reverse().map(([a, i, t, l]) => `<button class="${a === 'wshide' ? 'w-quiet' : ''}" data-act="${a}" data-id="${w.id}" aria-label="${l}"${state.swipe === w.id ? '' : ' tabindex="-1" aria-hidden="true"'}>${ic(i)}<span>${t}</span></button>`).join('')}</div>${row}</div>${menu}`;
   }).join('');
   return `<div class="w-scr"><header class="w-nb"><div class="w-nbrow"><a class="w-act w-gear" href="#/settings" aria-label="Settings">${ic('gear')}</a><a class="w-act" href="#/new" aria-label="New chat">${ic('compose')}</a></div><h1 class="w-lt">Workspaces</h1></header>
   <div class="w-body"><a class="w-searchlink" href="#/search" aria-label="Search chats and messages">${ic('search')}<span>Search</span></a>${rows ? `<div class="w-list">${rows}</div>` : '<p class="w-foot">All workspaces are hidden on this phone.</p>'}${hiddenLine()}
