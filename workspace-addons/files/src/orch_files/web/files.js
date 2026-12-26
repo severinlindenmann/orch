@@ -40,7 +40,7 @@
   const dotLast = (a, b) => (a.startsWith('.') ? 1 : 0) - (b.startsWith('.') ? 1 : 0);
   const leaf = path => path === '' ? (S.status.workspace || 'Your folders') : path.split('/').pop();
   const fileUrl = u => Frame.url(P + '/' + u);
-  const VERSION = /^(.+?)[-_ .]?v(?:ersion)?[-_ ]?(\d{1,3})$/i;
+  const VERSION = /^(.+?)[-_ .]v(?:ersion)?[-_ ]?(\d{1,3})$/i;  // as index.py VERSION: nov2.md is a name, not a version
   const versionOf = name => { const m = /^(.*?)(?:\.([^.]+))?$/.exec(name), v = VERSION.exec(m[1]); return v ? {key: v[1].toLowerCase() + '.' + (m[2] || '').toLowerCase(), n: +v[2]} : null; };
 
   async function api(path, opts) {

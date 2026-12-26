@@ -459,7 +459,9 @@
     const say = words => { status.textContent = words; status.hidden = false; };
     go.addEventListener('click', async () => {
       go.disabled = true; say('Starting your helper…');
-      const result = await askDashboard({type: 'orch.run', ticket: order.id}, 120000);
+      // ORCH-5398: longer than the 180 seconds the dashboard gives the start (a slow computer waits for the copy
+      // step's lock), so its answer is never thrown away and a start still going is never called failed.
+      const result = await askDashboard({type: 'orch.run', ticket: order.id}, 200000);
       if (!result.ticket) { go.disabled = false; say(result.error || 'Your helper did not start. Try again.'); return; }
       say(result.queued ? 'Your helper waits in line for a free place.' : 'Your helper is starting.');
       setTimeout(() => { go.disabled = false; render(true); }, 8000);  // the page then says what the record says
@@ -641,7 +643,7 @@
     return list(rows);
   }
   const mayDecide = {routine: 'Routine improvements', taste: 'Taste decisions within your house rules'};
-  const alwaysAsks = ['Shipping: the final Ship stop.', 'Anything that cannot be undone.', 'Scope changes and budget beyond the limits.', 'New connections or credentials.', 'Anything touching another workspace.', 'Creating, renewing or widening Autopilot.'];
+  const alwaysAsks = ['Shipping: the final Ship stop.', 'Anything that cannot be undone.', 'Scope changes and budget beyond the limits.', 'New logins, connections or keys.', 'Anything touching another workspace.', 'Creating, renewing or widening Autopilot.'];
   // The proposal's Time + budget card: only the rows that have a value (never "$—" or "Ready around —"). Your time is
   // in the summary line above, so the card does not say it again (report r-1119-2059, ORCH-965).
   function timeBudget(time, b) {
@@ -943,6 +945,11 @@
     document.body.append(d);
     d.showModal();
   }
+  // Beside Ship it: what it does and how to undo it (R7.3), from the proposal the person started, as on the question card.
+  function shipWords(order, stop) {
+    const ship = stop.stage === 'ship' ? order.proposal?.ship : null;
+    return ship ? [group('banner', group('grow', node('strong', 'What putting it live does'), p(ship.does), meta('Undo: ' + text(ship.undo))))] : [];
+  }
   function stopPage(order, round, reach = []) {
     const stop = array(order.stops).find(s => String(s.n) === round);
     if (!stop) throw Object.assign(new Error('Stop not found'), {gone: true});
@@ -970,14 +977,14 @@
     if (array(stop.asks).length) view.append(otherViews(order, stop, canAsk ? () => askDialog(order, stop, reach) : null));
     if (stop.autopilot_waits) view.append(p('Autopilot waits for you on this stop, because you asked for a view.'));
     view.append(group('grid-2', card('Checked', list(data.checked)), card('Not checked', list(data.not_checked))),
-      card('Changed during the run', list(data.changed_during_run)), answer(stop.state === 'open' ? order : {...order, open: null}));
+      card('Changed during the run', list(data.changed_during_run)), ...shipWords(order, stop), answer(stop.state === 'open' ? order : {...order, open: null}));
   }
   function autopilot(data) {
     view.append(inner(heading('Autopilot', 'What your helper may decide on its own. Putting it live still asks you.'), 'Factory', '#/'));
-    const grants = card('Grants');
+    const grants = card('What you allowed');
     for (const grant of array(data.grants)) grants.append(group('f-record', node('h3', (grant.live ? 'Active until ' : 'Ended ') + when(grant.until)),
       node('h3', 'May decide'), list(array(grant.may).map(x => mayDecide[x] || capital(x))), node('h3', 'Limits'), limits(grant.limits), group('actions', ticket(grant.order, 'Open order ticket', false))));
-    if (!array(data.grants).length) grants.append(meta('No grants recorded.'));
+    if (!array(data.grants).length) grants.append(meta('Nothing yet. Your helper asks you at every pause.'));
     const decisions = card('What it decided');
     for (const d of array(data.decisions)) decisions.append(group('f-record', node('h3', d.answer), p('Decided by your helper · ' + noIso(d.why)), meta(when(d.at)), group('actions', ticket(d.order, 'Open order ticket', false))));
     if (!array(data.decisions).length) decisions.append(meta('Your helper has not decided anything on its own yet.'));

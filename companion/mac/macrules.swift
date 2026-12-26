@@ -106,24 +106,43 @@ func macDecide(action: String, settings: MacSettings, grants: [MacGrant], ws: St
     return .ask
 }
 
-/// The Mac's own limits (design note §6; a Mac can only lower the relay's): 600 a day, 3 ask cards at once,
+/// Which runs read something from this Mac (they ask again): kept in a file, so a restart of Companion does not forget
+/// it (ORCH-5174); a run is dropped 7 days after its last read, as long as an "Always" lasts.
+struct MacRunReads: Codable, Equatable {
+    var items: [String: Double] = [:]  // "ws run" -> last read
+    static let life = MacGrant.life
+    mutating func note(_ ws: String, _ run: String, now: Double) {
+        items = items.filter { now - $0.value < MacRunReads.life }
+        items[ws + " " + run] = now
+    }
+    func has(_ ws: String, _ run: String, now: Double) -> Bool {
+        items[ws + " " + run].map { now - $0 < MacRunReads.life } ?? false
+    }
+}
+
+/// The Mac's own limits (design note §6; a Mac can only lower the relay's): 600 a day and 300 of them for one workspace
+/// (the relay's own two numbers, so one workspace cannot use up the day of the others), 3 ask cards at once,
 /// 5 "No" to one workspace in 10 minutes pause it for 15 minutes.
 struct MacLimits: Codable, Equatable {
     var day: String = ""
     var today: Int = 0
+    var todayWs: [String: Int]? = [:]  // ws -> its share of `today` (nil in a file from before ORCH-5174)
     var noes: [String: [Double]] = [:]  // ws -> times of the person's No
     var paused: [String: Double] = [:]  // ws -> until
     static let perDay = 600
+    static let perDayWs = 300
     static let cards = 3
 
     /// Count one request (not cancel or check). Returns a refusal reason or nil.
     mutating func take(ws: String, now: Double, openCards: Int, wantsCard: Bool) -> String? {
         let d = MacLimits.dayKey(now)
-        if d != day { day = d; today = 0 }
+        if d != day { day = d; today = 0; todayWs = [:] }
+        let mine = todayWs?[ws] ?? 0
         if let until = paused[ws], now < until { return "paused" }
-        if today >= MacLimits.perDay { return "rate_limited" }
+        if today >= MacLimits.perDay || mine >= MacLimits.perDayWs { return "rate_limited" }
         if wantsCard && openCards >= MacLimits.cards { return "busy" }
         today += 1
+        todayWs = (todayWs ?? [:]).merging([ws: mine + 1]) { $1 }
         return nil
     }
 
@@ -379,8 +398,17 @@ func macLogicSelftest() -> Int {
     check(l.take(ws: "a", now: now + 1000, openCards: 0, wantsCard: false) == nil, "pause ends")
     var l2 = MacLimits()
     for _ in 0..<MacLimits.perDay { _ = l2.take(ws: "a", now: now, openCards: 0, wantsCard: false) }
-    check(l2.take(ws: "b", now: now, openCards: 0, wantsCard: false) == "rate_limited", "600 a day")
-    check(l2.take(ws: "b", now: now + 86400, openCards: 0, wantsCard: false) == nil, "next day")
+    check(l2.take(ws: "a", now: now, openCards: 0, wantsCard: false) == "rate_limited", "300 a day for one workspace")
+    check(l2.take(ws: "b", now: now, openCards: 0, wantsCard: false) == nil, "one workspace does not use up the day of another")
+    for _ in 0..<MacLimits.perDay { _ = l2.take(ws: "b", now: now, openCards: 0, wantsCard: false) }
+    check(l2.today == 600 && l2.take(ws: "c", now: now, openCards: 0, wantsCard: false) == "rate_limited", "600 a day")
+    check(l2.take(ws: "a", now: now + 86400, openCards: 0, wantsCard: false) == nil, "next day")
+    let before = try? JSONDecoder().decode(MacLimits.self, from: Data("{\"day\":\"2026-12-22\",\"today\":7,\"noes\":{},\"paused\":{\"a\":5}}".utf8))
+    check(before?.today == 7 && before?.paused["a"] == 5, "a limits file from before the count per workspace is read")
+    var reads = MacRunReads()
+    reads.note("ws_a", "r_1", now: now)
+    check(reads.has("ws_a", "r_1", now: now + 60) && !reads.has("ws_a", "r_2", now: now) && !reads.has("ws_b", "r_1", now: now), "reads per run")
+    check(!reads.has("ws_a", "r_1", now: now + MacRunReads.life), "reads are kept 7 days")
     var seen = MacSeen()
     check(!seen.seen("ws_a", "mq_1", now: now) && seen.seen("ws_a", "mq_1", now: now + 10), "seen")
     check(!seen.seen("ws_b", "mq_1", now: now + 10), "seen per sender")

@@ -56,6 +56,10 @@ needed) in the `[services]` table of `.orch/config.toml` once.
     orch services auto <id> off     # on = start at login: only a person
     orch services important <id> on # the person relies on it: Stop on the page asks once first
 
+While helpers or remote sign-in are active, you may stop, restart and remove only the services your own ticket made
+(`--ticket` at `add` or `share`). For any other service, ask the person with `orch ask`; do not try again and do not
+use another command to get around it. A job taken over with Manage with orch is the person's, never your own.
+
 **Health check and a service that keeps stopping** (one pass, then it ends)
 
     orch services check

@@ -1,0 +1,374 @@
+"""The Manager as a service (ORCH-4694): switched on or off per workspace, its tasks are checked without AI,
+by clock and by event, and every look is on record.
+
+It keeps no clock of its own: it is one of orch's own passes (ownpasses.py). The background service asks
+once a minute, `due` says whether a task wants a look, and `run` looks in a background process.
+
+- A task's check is a function here that reads the workspace and says what it found. No command comes from a
+  file.
+- An event only means "look now": the check reads how things are. A task compares events with the time of its
+  own last look, so none is lost while it pauses, and the Manager's own history lines never count.
+- One look per task at a time (a lock). A look is marked before its check runs, so one that never ended is
+  put on record as failed.
+- The switch is `[manager] on` in .orch/config.toml. What it saw is this computer's, in .orch/run/manager/:
+  state.json and record.jsonl.
+- Stopped: the service's once-a-minute question is the heartbeat (own-passes.json). No question, or a task
+  long overdue although the service asks, is "stopped since"."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import math
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+from orch import brake, config, ownpasses, procs, runs, tickets
+
+BY = "orch:manager"  # who writes the Manager's own history lines: they never wake it
+PAUSE_BETWEEN = 5 * 60  # an event brings a task's next look at the earliest this long after its last one
+LATE = 10 * 60  # no question from the service, or a task this far overdue: stopped
+EVENT_WINDOW = 7 * 24 * 3600  # events older than this are never looked for (the activity reader's limit)
+KEEP_LINES = 5000
+FOUND_MAX = 50
+
+
+def _open_questions(root: Path, now: float) -> list[tuple[str, str]]:
+    """The sample task: every question that waits for an answer."""
+    out = []
+    for t in tickets.list_all(root):
+        if t.get("status") in ("done", "dropped"):
+            continue
+        for q in t.get("questions") or []:
+            if not isinstance(q, dict) or q.get("answer") is not None or q.get("taken_back"):
+                continue
+            text = " ".join(str(q.get("text") or "").split())[:120]
+            out.append(
+                (f"{t['id']}:{q.get('id')}", f"{t.get('key') or t['id']} waits for your answer: {text}")
+            )
+    return out
+
+
+@dataclass(frozen=True)
+class Task:
+    id: str
+    title: str
+    every: int  # minutes between two looks by the clock
+    on: tuple[str, ...]  # event kinds of the activity stream (feed.KINDS) that bring a look sooner
+    check: Callable[[Path, float], list[tuple[str, str]]]  # [(key of the thing, one line about it)]
+
+
+TASKS = {t.id: t for t in (Task("questions", "Questions that wait", 60, ("question",), _open_questions),)}
+
+
+# ---- files ------------------------------------------------------------------------------------------------
+
+
+def _dir(root: Path) -> Path:
+    return runs.run_dir(Path(root)) / "manager"
+
+
+def _lock(root: Path, name: str, wait: float):
+    return procs.file_lock(_dir(root) / f"{name}.lock", wait)
+
+
+def _state(root: Path) -> dict:
+    try:
+        data = json.loads((_dir(root) / "state.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+@contextlib.contextmanager
+def _change(root: Path):
+    """The state for one change, saved when the block ends; the record is written under the same lock."""
+    with _lock(root, "state", 10.0) as got:
+        if not got:
+            raise OSError("The Manager's files are busy; try again in a moment.")
+        state = _state(root)
+        yield state
+        runs._atomic(_dir(root) / "state.json", json.dumps(state, indent=1) + "\n")
+
+
+def _task_row(state: dict, tid: str) -> dict:
+    rows = state.get("tasks")
+    if not isinstance(rows, dict):
+        rows = state["tasks"] = {}
+    row = rows.get(tid)
+    if not isinstance(row, dict):
+        row = rows[tid] = {}
+    return row
+
+
+def _num(value) -> float:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0.0
+
+
+def _iso(at: float) -> str:
+    return datetime.fromtimestamp(at, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _epoch(text) -> float:
+    try:
+        return datetime.fromisoformat(str(text).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0.0
+
+
+def _clock(at: float, now: float) -> str:
+    """A time as a person reads it, in this computer's time: 14:02, or with the day when it is not today."""
+    then = datetime.fromtimestamp(at)
+    today = then.date() == datetime.fromtimestamp(now).date()
+    return then.strftime("%H:%M" if today else "%d %b %H:%M")
+
+
+def record(root: Path, limit: int | None = None) -> list[dict]:
+    """What was looked at, oldest first; a broken line is left out."""
+    try:
+        lines = (_dir(root) / "record.jsonl").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    out = []
+    for line in lines:
+        with contextlib.suppress(ValueError):
+            row = json.loads(line)
+            if isinstance(row, dict):
+                out.append(row)
+    return out if limit is None else out[-limit:] if limit > 0 else []
+
+
+def _write(root: Path, row: dict) -> None:
+    """One more line on record (the caller holds the state lock); the oldest leave when it grows too long."""
+    path = _dir(root) / "record.jsonl"
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        lines = []
+    lines.append(json.dumps(row, ensure_ascii=False))
+    runs._atomic(path, "\n".join(lines[-KEEP_LINES:]) + "\n")
+
+
+# ---- the switch -------------------------------------------------------------------------------------------
+
+
+def is_on(root: Path) -> bool:
+    return config.manager_on(root)
+
+
+def switch(root: Path, value: bool, by: str, now: float | None = None) -> dict:
+    """Turn the Manager on or off here. Only a person turns it on. Turning it off also ends its session."""
+    now = time.time() if now is None else now
+    if value and not brake.is_person(by):
+        raise tickets.Refused(
+            "Only a person turns the Manager on. Ask them with a card they run in one click: "
+            'orch ask <ticket> "Turn on the Manager?" --run "orch manager on"'
+        )
+    was = is_on(root)
+    session = False
+    if value != was:
+        if not value:  # first: whatever happens to the files below, its session is not left open
+            from orch import manager
+
+            session = manager.stop(root)["stopped"]
+        with _change(root) as state:  # the files are ours before the switch moves: never half done
+            config.set_manager(root, value)
+            state.clear()  # nothing from before counts: every task is due, no old event is replayed
+            if value:
+                state["on_since"] = now
+            _write(
+                root,
+                {
+                    "at": _iso(now),
+                    "why": "you" if brake.is_person(by) else "helper",
+                    "switch": "on" if value else "off",
+                    "by": by,
+                },
+            )
+    return {"on": value, "changed": value != was, "session_stopped": session}
+
+
+def _since(root: Path, state: dict, now: float) -> float:
+    """When it was switched on here; a switch made by hand in the file counts from when it is first seen."""
+    since = _num(state.get("on_since"))
+    if since:
+        return since
+    with _change(root) as fresh:
+        return fresh.setdefault("on_since", now)
+
+
+# ---- due and looking --------------------------------------------------------------------------------------
+
+
+def _events(root: Path, task: Task, row: dict, on_since: float, now: float) -> list[str]:
+    """The ids of the task's events since its last look that this look has not seen."""
+    from orch import feed
+
+    since = max(_num(row.get("looked")) or on_since, now - EVENT_WINDOW)
+    since = math.floor(since)  # history times have whole seconds
+    seen = set(row.get("seen") or [])
+    found = feed.changes(root, datetime.fromtimestamp(since, UTC), skip_by=BY)
+    return [e["id"] for e in found if e["kind"] in task.on and e["id"] not in seen]
+
+
+def due(root: Path, now: float | None = None) -> list[tuple[str, str]]:
+    """[(task id, "clock" | "event")] that want a look now, the one looked at longest ago first."""
+    root = Path(root)
+    if not is_on(root):
+        return []
+    now = time.time() if now is None else now
+    state = _state(root)
+    on_since = _since(root, state, now)
+    out = []
+    for task in TASKS.values():
+        row = (state.get("tasks") or {}).get(task.id) or {}
+        looked = _num(row.get("looked"))
+        if not looked or looked > now or now - looked >= task.every * 60:  # a future time is not believed
+            out.append((looked, task.id, "clock"))
+        elif task.on and now - looked >= PAUSE_BETWEEN and _events(root, task, row, on_since, now):
+            out.append((looked, task.id, "event"))
+    return [(tid, why) for _, tid, why in sorted(out)]
+
+
+def look(root: Path, tid: str, why: str, now: float | None = None) -> dict | None:
+    """One look of one task, on record; None when another look of it is at work or the Manager is off."""
+    root = Path(root)
+    task = TASKS.get(tid)
+    if task is None:
+        raise tickets.Refused(f"The Manager has no task {tid}. See them with: orch manager tasks")
+    now = time.time() if now is None else now
+    with _lock(root, f"task-{tid}", 0.0) as free:
+        if not free or not is_on(root):
+            return None
+        state = _state(root)
+        on_since = _since(root, state, now)
+        row = (state.get("tasks") or {}).get(tid) or {}
+        _note_dead(root, tid)
+        seen = _events(root, task, row, on_since, now) if task.on else []
+        with _change(root) as state:
+            row = _task_row(state, tid)
+            row["looked"], row["seen"] = now, seen  # before the check: one that hangs goes last next time
+            row["running"] = {"at": now, "why": why}
+        entry: dict = {
+            "at": _iso(now),
+            "task": tid,
+            "why": why,
+            "found": [],
+            "new": [],
+            "did": [],
+            "ok": True,
+        }
+        try:
+            found = task.check(root, now)
+        except Exception as error:  # noqa: BLE001 - a check that fails is a look on record, never a dead pass
+            entry["ok"], entry["error"] = (
+                False,
+                f"{type(error).__name__}: {' '.join(str(error).split())}"[:300],
+            )
+            found = None
+        with _change(root) as state:
+            row = _task_row(state, tid)
+            row.pop("running", None)
+            if found is not None:
+                before = set(row.get("keys") or [])
+                row["keys"] = [k for k, _ in found]
+                row["ok_at"] = now
+                entry["found"] = [line for _, line in found][:FOUND_MAX]
+                entry["new"] = [line for k, line in found if k not in before][:FOUND_MAX]
+                entry["count"] = len(found)
+            _write(root, entry)
+        return entry
+
+
+def _note_dead(root: Path, tid: str) -> None:
+    """The caller holds the task's lock, so a look still marked as running never ended."""
+    if not ((_state(root).get("tasks") or {}).get(tid) or {}).get("running"):
+        return
+    with _change(root) as state:
+        mark = _task_row(state, tid).pop("running", None)
+        if isinstance(mark, dict):
+            _write(
+                root,
+                {
+                    "at": _iso(_num(mark.get("at"))),
+                    "task": tid,
+                    "why": mark.get("why"),
+                    "found": [],
+                    "new": [],
+                    "did": [],
+                    "ok": False,
+                    "error": "This look did not end.",
+                },
+            )
+
+
+def run(root: Path, now: float | None = None) -> dict:
+    """The Manager's own pass: every due task, one after the other. The switch and the pause are asked again
+    before each."""
+    looks = []
+    for tid, why in due(root, now):
+        if brake.paused(root) is not None:
+            break
+        if (entry := look(root, tid, why, now)) is not None:
+            looks.append(entry)
+    return {"looks": looks}
+
+
+# ---- stopped ----------------------------------------------------------------------------------------------
+
+
+def beat(root: Path, asked_before: float | None, now: float) -> None:
+    """The service asked (ownpasses). After a gap, the record says from when to when nothing was looked at."""
+    root = Path(root)
+    if not is_on(root):
+        return
+    state = _state(root)
+    start = max(asked_before or 0.0, _num(state.get("on_since")) or now)
+    if now - start <= LATE:
+        return
+    with _change(root) as state:
+        state["back_at"] = now
+        _write(root, {"at": _iso(now), "why": "clock", "gap_from": _iso(start), "gap_to": _iso(now)})
+
+
+def status(root: Path, now: float | None = None) -> dict:
+    """{"on", "state": off|running|paused|stopped, "since" (of that state), "words"}."""
+    root = Path(root)
+    now = time.time() if now is None else now
+    if not is_on(root):
+        return {"on": False, "state": "off", "since": None, "words": "The Manager is off."}
+    state = _state(root)
+    on_since = _since(root, state, now)
+    asked = ownpasses.asked_at(root)
+
+    def out(kind: str, since: float, words: str) -> dict:
+        return {"on": True, "state": kind, "since": _iso(since), "words": words}
+
+    if (rec := brake.paused(root)) is not None:
+        at = _epoch(rec.get("at")) or now
+        return out("paused", at, f"The Manager is paused since {_clock(at, now)}. Go on with: orch resume")
+    start = "Start it: orch start"
+    heard = asked if asked and asked >= on_since else None
+    if now - (heard or on_since) > LATE:
+        at = heard or on_since
+        return out("stopped", at, f"The Manager stopped: nothing runs since {_clock(at, now)}. {start}")
+    if heard:  # the service asks: is every task looked at in time?
+        resumed = brake.resumed(root, now) or {}
+        base = max(on_since, _num(state.get("back_at")), _epoch(resumed.get("at")))
+        for task in TASKS.values():
+            row = (state.get("tasks") or {}).get(task.id) or {}
+            done = _num(row.get("ok_at"))
+            if now - max(done, base) > task.every * 60 + LATE:
+                at = done or on_since
+                return out(
+                    "stopped",
+                    at,
+                    f"The Manager stopped: no look at “{task.title}” worked since {_clock(at, now)}. "
+                    "See why: orch manager record",
+                )
+        return out("running", on_since, "The Manager is on.")
+    words = ownpasses.missing(root)
+    return out("running", on_since, "The Manager is on." + (f" {words}" if words else ""))

@@ -221,3 +221,23 @@ def test_a_loop_stopped_on_purpose_is_never_started_by_before_start(env, monkeyp
     monkeypatch.setattr(service, "start", lambda r: started.append(r) or 1)
     service.mark_stopped(root)
     assert cli.before_start(root, now=T0 + 9999) == {"go": True} and started == []
+
+
+def test_stop_of_a_loop_that_already_died_keeps_it_stopped(env, monkeypatch):
+    """ORCH-5043: stop said 'not verified' for a record of a dead process and left no stopped mark, so the next
+    helper start brought the loop back although the person had stopped it."""
+    import subprocess
+    import sys
+
+    from orch_monitor import service
+
+    root = env["root"]
+    p = subprocess.Popen([sys.executable, "-c", "pass"])
+    p.wait()
+    rec = {"pid": p.pid, "nonce": "a" * 32, "started": "gone", "port": None}
+    service.runfiles.write_json(service._dir(root) / "monitor.json", rec)
+    assert service.stop(root) == "not running"
+    assert not (service._dir(root) / "monitor.json").exists()
+    started = []
+    monkeypatch.setattr(service, "start", lambda r: started.append(r) or 1)
+    assert cli.before_start(root, now=T0 + 9999) == {"go": True} and started == []

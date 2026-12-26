@@ -19,6 +19,9 @@ module.exports = {
     if (!names(strip)) problems.push('the ticket page names only one wait: ' + strip.replace(/\s+/g, ' ').slice(0, 200));
     await shot('two-waits-ticket', null, SHOTS);
     await open('#tickets'); await reload();
+    // ORCH-4985: a waiting ticket stands under what it waits for first, folded: open that line
+    const fold = page.locator('main .short-part[aria-expanded=false]', { hasText: 'time' }).first();
+    await fold.click({ timeout: 10000 });
     const line = page.locator('main .short-fact:visible', { hasText: '1 May 2031' }).first();
     await line.waitFor({ timeout: 10000 });
     const said = await line.innerText();

@@ -409,7 +409,7 @@ function ticketForm(t, {host = null} = {}) {
       } else helperBox.append(el('p', 'new-ticket-helper-fixed', helpers[0].label));
     }
     // ORCH-4500 (owner picked F, 18 Dec): a Space card on top of the right column, shown only while the workspace has
-    // an open space. Automatic: orch puts the ticket in the one space it clearly fits and the ticket says so, with Undo.
+    // an open space. It always starts on Automatic, also when opened from a Space (ORCH-6148). Automatic: orch puts the ticket in the one space it clearly fits and the ticket says so, with Undo.
     const openSpaces = (typeof state !== 'undefined' && Array.isArray(state?.spaces) ? state.spaces : []).filter(sp => sp && /^s_[a-z0-9]{6,16}$/.test(sp.id) && !sp.finished);
     if (openSpaces.length) {
       spaceBox = el('section', 'form-fields new-ticket-helper new-ticket-space');
@@ -417,8 +417,6 @@ function ticketForm(t, {host = null} = {}) {
       for (const [value, label] of [['auto', 'Automatic'], ['', 'No space'], ...openSpaces.map(sp => [sp.id, (sp.icon ? sp.icon + ' ' : '') + sp.name])]) {
         const o = el('option', '', label); o.value = value; spacePick.append(o);
       }
-      const newTicketSpace = (/^#space\/(s_[a-z0-9]{6,16})/.exec(newTicketFrom || '') || [])[1];
-      if (newTicketSpace && openSpaces.some(sp => sp.id === newTicketSpace)) spacePick.value = newTicketSpace;  // opened from a Space
       const spaceLabel = el('label', 'new-ticket-space-row'); spaceLabel.htmlFor = spacePick.id; spaceLabel.append(el('span', 'new-ticket-side-title', 'Space'), spacePick);
       const spaceHint = el('p', 'meta', 'orch adds it when one space clearly fits.');
       spacePick.addEventListener('change', () => { spaceHint.hidden = spacePick.value !== 'auto'; });
@@ -747,11 +745,13 @@ function ticketForm(t, {host = null} = {}) {
   if (!t && ticketDraft) {
     const draft = ticketDraft;
     inputs.text.value = draft.text; pastedText = draft.pasted; inputs.done_when.value = draft.done;
-    for (const text of draft.steps) { const step = d.newStep?.(); if (step) step.input.value = text; }
+    const back = [];
+    for (const text of draft.steps) { const step = d.newStep?.(); if (step) { step.input.value = text; back.push(step); } }
     updateAttachments(); updateValidity(); grow();
     const note = el('p', 'meta new-ticket-draft', 'Your unsent text from before is back. ');
     note.append(button('Discard', 'new-ticket-link', () => {
       ticketDraft = null; inputs.text.value = ''; inputs.done_when.value = ''; pastedText = ''; updateAttachments(); updateValidity(); grow(); note.remove();
+      for (const step of back) if (step.box.isConnected) step.remove.click();  // the parts that came back with it (ORCH-5239)
     }));
     fields.prepend(note);
   }

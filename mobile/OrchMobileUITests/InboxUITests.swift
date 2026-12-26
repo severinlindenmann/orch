@@ -6,7 +6,7 @@ import XCTest
 final class InboxUITests: XCTestCase {
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-undoSeconds", "4", "-startTab", "inbox"]
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-undoSeconds", "4", "-startTab", "inbox"]
         app.launch()
         return app
     }

@@ -1,0 +1,45 @@
+name: browse-wall
+# The browser add-on's network wall, 8.5 minutes: its own workflow since ORCH-4971 (owner 22 Dec). As a job of addons.yml
+# it ran in every queue group and ended many of them last, though 15 of 211 groups changed the browser add-on.
+# ci.yml (job browse-wall) calls it when a change touches what the wall reads (filter `wall` there), and always in the
+# nightly and the release check. brand/tests/test_ci_queue_skip.py keeps that so.
+on:
+  workflow_call:
+jobs:
+  wall:
+    # The browser add-on's network wall in a closed Linux test world (wall/linux-world.sh, ORCH-1492): network
+    # namespaces, canaries on every local range, a routed attacker, a packet capture; a leak run (only the proxy
+    # setting holds the browser back) and a hard run (nftables lets the browser reach only the filter).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: workspace-addons/browse
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /home/runner/ms-playwright-browse
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-uv
+      - run: uv sync
+      # as in browse: the browser and its Ubuntu packages kept between runs (ORCH-2974)
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: ./.github/actions/playwright-chromium
+        with:
+          browser: chromium-headless-shell
+      - run: uv run python -m playwright install chromium-headless-shell  # finds the one above
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: nftables tcpdump
+      - name: Leak run and hard run in the test world
+        run: |
+          mkdir -p "$RUNNER_TEMP/browse-wall"
+          sudo -E WALL_OUT="$RUNNER_TEMP/browse-wall" bash wall/linux-world.sh
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browse-wall-record
+          path: ${{ runner.temp }}/browse-wall
+          retention-days: 14
+          if-no-files-found: ignore

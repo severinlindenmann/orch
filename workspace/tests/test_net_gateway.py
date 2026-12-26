@@ -100,3 +100,19 @@ def test_an_older_saved_address_with_a_password_is_never_printed(monkeypatch):
     finally:
         srv.shutdown()
     assert "Sup3r" not in str(e.value) and "anna" not in str(e.value)
+
+
+def test_a_401_without_words_says_what_to_do():
+    """ORCH-5111: 'The server answered 401.' had no next step."""
+    text = net._status_text("https://relay.example/v1/whoami", 401)
+    assert text.startswith("The server answered 401") and "token" in text and "connect again" in text
+
+
+def test_a_token_of_the_wrong_shape_says_what_a_right_one_looks_like(tmp_path):
+    """ORCH-5111: '(it starts with orn_)' read as if the pasted token starts with it."""
+    with pytest.raises(Refused) as e:
+        net.connect_service(tmp_path, "relay", "orch-relay", "https://relay.example", "w", "abc", "orn_")
+    assert str(e.value) == (
+        "That token does not look right: a right one starts with orn_. Copy the whole token and try again."
+    )
+    assert list(tmp_path.iterdir()) == []

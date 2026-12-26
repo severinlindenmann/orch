@@ -311,7 +311,7 @@ struct MessageReaderView: View {
                     Divider().overlay(Theme.border)
                     MarkdownView(text: text, size: 18).textSelection(.enabled).padding(16)
                         .environment(\.openURL, OpenURLAction { url in
-                            guard let id = MessageLinks.viewerId(url) else { return .systemAction }
+                            guard let id = MessageLinks.viewerId(url) else { return InAppLink.follow(url) }
                             onOpenArtifact(id); return .handled
                         })
                 }

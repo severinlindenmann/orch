@@ -1922,3 +1922,36 @@ def test_for_each_ref_runs_without_filters_only_with_the_names_format():
     assert safegit.filters_off_refusal(["for-each-ref", "--format=%(refname)", "refs/heads/orch/"]) is None
     assert safegit.filters_off_refusal(["for-each-ref", "--format=%(contents)", "refs/heads/"]) is not None
     assert safegit.filters_off_refusal(["for-each-ref", "--shell", "refs/heads/"]) is not None
+
+
+def test_origin_takes_only_a_plain_branch_name_and_runs_no_hook(tmp_path):
+    def g(cwd, *a):
+        subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True)
+
+    g(tmp_path, "init", "-q", "--bare", "o.git")
+    g(tmp_path, "init", "-q", "-b", "work", "p")
+    p = tmp_path / "p"
+    g(
+        p,
+        "-c",
+        "user.name=T",
+        "-c",
+        "user.email=t@example.invalid",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "x",
+    )
+    g(p, "remote", "add", "origin", str(tmp_path / "o.git"))
+    (p / ".git" / "hooks").mkdir(exist_ok=True)
+    hook = p / ".git" / "hooks" / "pre-push"
+    hook.write_text(f"#!/bin/sh\ntouch '{tmp_path}/ran'\nexit 1\n")
+    hook.chmod(0o755)
+
+    assert safegit.origin("push", "work", p) == (0, "")
+    assert safegit.origin("fetch", "work", p) == (0, "")
+    assert not (tmp_path / "ran").exists()
+    for bad in ("--all", "+work", "a:b", "a..b", "", "x@{1}"):
+        assert safegit.origin("push", bad, p)[0] == safegit.REFUSED
+    assert safegit.origin("clone", "work", p)[0] == safegit.REFUSED

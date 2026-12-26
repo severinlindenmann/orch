@@ -7,7 +7,7 @@ import XCTest
 
     private func open(_ ws: String, _ extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-open", "general:\(ws)"] + extra
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-open", "general:\(ws)"] + extra
         app.launch()
         let history = el(app, "chat-history")
         XCTAssertTrue(history.waitForExistence(timeout: 20), "Earlier button")

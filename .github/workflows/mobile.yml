@@ -191,8 +191,10 @@ jobs:
       - name: The walk ran and passed (a skipped walk is not a green one)
         if: inputs.w2w
         run: |
-          grep -E "Test Case .*W2WPhoneE2ETests.* (passed|failed)" xcb.log | tail -n 6
-          grep -q "W2WPhoneE2ETests testThePersonWritesAnswersAndGetsTheResultOfAHandedOverTask\]' passed" xcb.log
+          grep -E "Test Case .*W2WPhoneE2ETests.* (passed|failed)" xcb.log | tail -n 12
+          for t in testThePersonWritesAnswersAndGetsTheResultOfAHandedOverTask testAQuestionComesAsANotificationAndInTheListAndTheHelperGoesOn testThePersonTalksToASecondWorkspace; do
+            grep -q "W2WPhoneE2ETests $t\]' passed" xcb.log || { echo "$t did not pass"; exit 1; }
+          done
       - name: Stop the harness
         if: always() && inputs.w2w
         run: |

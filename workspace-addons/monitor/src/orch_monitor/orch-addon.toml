@@ -44,6 +44,13 @@ order = 38
 path = "/"
 label = "Open Monitor"
 
+[[home_card]]                              # ORCH-4922: do the other computers answer; nothing without any
+title = "Health"
+args = ["health", "--json"]
+size = "wide"
+refresh = 60                               # reads the loop's last looks, asks no computer
+optional = true
+
 # The dashboard runs these as the person: `orch monitor act <verb> --by X --json -- <target>`.
 [acts.on]
 summary = "Turn a rule on (a stop or clean rule after its try run)"

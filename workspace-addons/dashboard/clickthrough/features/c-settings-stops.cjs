@@ -1,4 +1,4 @@
-// Where a subscription stops has one word and one place (owner, ORCH-4914): Settings > Your helper only links to the
+// Where a subscription stops has one word and one place (owner, ORCH-4914): Settings > Limits only links to the
 // Usage page; there Change rules has one row per window and per model week, saved with the one Save, still there after a
 // reload; empty is no stop, or for the 5 hours the default 90 % (ORCH-4848). The Usage page lists which account each
 // helper started on today, and why (ORCH-4397). The account switcher is a stand-in (made-up accounts, no login); the
@@ -21,7 +21,7 @@ const acct = (n, org, active, five, week, fable) => ({
 
 module.exports = {
   name: 'Usage Change rules: stop per subscription and model, linked from Settings; started today',
-  covers: ['page:settings/agent', 'addon.act'],
+  covers: ['page:settings/limits', 'addon.act'],
   async run({ page, open, reload, act, must, home, workspace, orchAsPerson, python, addonOn, addonOff, slowOk }) {
     const k = key => page.locator(`[data-key="${key}"]`);
     const stub = path.join(home, 'bin', 'cswap');
@@ -70,10 +70,11 @@ for h, key, title, model, on, why in [
         await page.setViewportSize(size);
       };
       // Settings: no field to set a stop, one link to the place that has them
-      await open('#settings/helper');
+      // (ORCH-5017: the link sits on Limits, in the Money card, the row "Where each account stops")
+      await open('#settings/limits');
       const link = k('settings-stops-link');
       await link.waitFor({ timeout: 30000 });
-      must(await k('settings-section-stops').locator('input').count() === 0, 'Settings still has a field for a stop');
+      must(await k('set-row-stops').locator('input, select, button').count() === 0, 'Settings still has a field for a stop');
       if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, `settings-${page.viewportSize().width}.png`), fullPage: true });
       await link.click();
       const frame = page.frameLocator('iframe.embed');

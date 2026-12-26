@@ -371,6 +371,16 @@ async function oneFilledPerPage(browser, stage) {
   await card3.getByRole('button', { name: 'Accept', exact: true }).click();
   await card3.locator('[data-chosen]', { hasText: 'Accept' }).waitFor();
   must((await inboxOf(ws3)).some((m) => m.subtype === 'answer' && m.reply_to === rv.id && m.answer.option === 'accept'), 'the workspace still gets the wire word accept');
+  // ORCH-5666: Ask for changes asks for the words first, then sends them beside the choice
+  const rv2 = await wsV2(ws3, { to: 'person', chat: chatB, ticket: tB, seq: ++seqB, kind: 'request', subtype: 'review', summary: 'Is this done? Third server test', request: { options: [{ id: 'accept', label: 'accept' }, { id: 'changes', label: 'changes' }], respondents: ['human:owner'] }, body: { question_id: 'review-2', review: true } });
+  const card4 = pv.locator(`#b-thread .qcard[data-item="${rv2.id}"]`);
+  await card4.getByRole('button', { name: 'Ask for changes' }).click();
+  await pv.locator('.toasts', { hasText: 'Write what should change' }).waitFor();
+  must(!(await inboxOf(ws3)).some((m) => m.reply_to === rv2.id), 'Ask for changes without words sends nothing');
+  await card4.locator('textarea').fill('Use the new price.');
+  await card4.getByRole('button', { name: 'Ask for changes' }).click();
+  await card4.locator('[data-chosen]', { hasText: 'Ask for changes' }).waitFor();
+  must((await inboxOf(ws3)).some((m) => m.subtype === 'answer' && m.reply_to === rv2.id && m.answer.option === 'changes' && m.answer.text === 'Use the new price.'), 'the workspace gets the words with the choice');
   // read marks: the browser sent its own (seen in the phone's feed); the dashboard's mark shows here
   let bm = [];
   for (let i = 0; i < 25 && !bm.some((m) => m.state.read_up_to === seqB); i++) {
