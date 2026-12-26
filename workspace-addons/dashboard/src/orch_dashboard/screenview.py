@@ -32,7 +32,7 @@ from . import browseview
 PASS_SECONDS = 30
 MAX_PASSES = 50
 LOOK_SECONDS = 1.0  # signed out? who has the browser?
-SIGNIN_SECONDS = 5.0  # still the owner, and still known to the relay that signed them in?
+SIGNIN_SECONDS = 5.0  # still the owner, and still let in by the relay?
 BEAT_SECONDS = 15.0
 RENEW_SECONDS = 10.0
 INPUT_MAX = 32 * 1024

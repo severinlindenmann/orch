@@ -652,3 +652,37 @@ def test_another_person_neither_watches_nor_controls_the_shared_browser(live, sh
         assert "stop" not in shared_screen.asked and len(shared_screen.views) == 1
     finally:
         mine.close()
+
+
+def test_another_workspace_or_a_helper_without_a_sign_in_never_sees_the_shared_browser(live, shared_screen):
+    """The owner's sign-in counts in its own workspace only, and a helper on this computer has none."""
+    root, port = live
+    other = root.parent / "other"
+    (other / ".orch" / "tickets").mkdir(parents=True)
+    srv = make_server(other, 0, orch_bin=None)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    ask = {"mode": "control", "ticket": "", "move": True}
+    anna, _, _ = set_up(port, signin.setup_link(root))
+    mine = ScreenView(port, anna)
+    try:
+        stream = mine.until("hello")["stream"]
+        given = anna.json("POST", "/api/browse/screen/pass", ask)[1]["pass"]
+        owner_there, _, _ = set_up(srv.server_address[1], signin.setup_link(other))
+        for who in (owner_there, Browser(port), Browser(port, f"127.0.0.1:{port}", "http")):
+            b = Browser(port, who.host, who.scheme)
+            b.cookie, b.page = who.cookie, who.page
+            assert b.req("GET", "/api/browse/list")[0] in (401, 403)
+            assert b.req("POST", "/api/browse/screen/pass", ask)[0] in (401, 403)
+            body = {"stream": stream, "n": 0, "data": "AAAA"}
+            assert b.req("POST", "/api/browse/screen/input", body)[0] in (401, 403)
+            act = {"stream": stream, "action": "stop", "epoch": 1}
+            assert b.req("POST", "/api/browse/screen/act", act)[0] in (401, 403)
+            assert ScreenView(port, b, given=given).status in (401, 403)
+        # the pass names nothing there either: it was given for this workspace's sign-in
+        assert ScreenView(srv.server_address[1], owner_there, given=given).status == 403
+        assert "stop" not in shared_screen.asked and len(shared_screen.views) == 1
+        assert not mine.over.is_set()
+    finally:
+        mine.close()
+        srv.shutdown()
+        srv.server_close()
