@@ -170,7 +170,7 @@ def log_end(text: str, root: Path | None = None, lines: int = LOG_LINES) -> str:
     when `root` is given); backticks are replaced so the text cannot leave its quoted block."""
     rows = []
     for raw in (text or "").splitlines()[-SCAN_LINES:]:
-        line = raw.split("\t")[-1] if "\t" in raw else raw  # gh: job, step, then the line
+        line = raw.split("\t", 2)[-1]  # gh: job, step, then the line (which may hold tabs of its own)
         line = STAMP.sub("", ANSI.sub("", line)).rstrip()
         if line.strip():
             rows.append(line)
@@ -415,7 +415,7 @@ def tend(root: Path, gh, take=None, wake_fn=None, clock=time.time, log=print, ro
                 out["told"].append(url)
                 line = f"Checks of {url} failed at {head[:7]} ({names}), only in a broken test, not its change: {how}."
             else:
-                text = wake_text(gh, url, head, [r for r, _ in mine], list(mem["reran"]), root, logs=not fork,
+                text = wake_text(gh, url, head, [r for r, _ in mine], _reran(mem), root, logs=not fork,
                                  read=read, broken_=[(r, t) for r, t in theirs if not t.get("aside")])  # fmt: skip
                 how = wake_fn(root, tid, text)
                 out["woke"].append(url)
@@ -437,6 +437,12 @@ def tend(root: Path, gh, take=None, wake_fn=None, clock=time.time, log=print, ro
         _publish(gh, take, bdata, repo, log, out)
     broken.write(root, bdata)
     return out
+
+
+def _reran(mem: dict) -> list[str]:
+    """The checks that really ran again at this commit: a rerun GitHub refused never ran, so the wake does not
+    call its failure "again after one rerun"."""
+    return [n for n, x in (mem.get("reran") or {}).items() if isinstance(x, dict) and x.get("ok")]
 
 
 def _nothing_new(c: dict | None, mem: dict | None) -> bool:

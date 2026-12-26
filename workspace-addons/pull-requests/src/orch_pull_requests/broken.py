@@ -91,7 +91,7 @@ def _clean(text: str) -> list[str]:
 
     rows = []
     for raw in (text or "").splitlines():
-        line = raw.split("\t")[-1] if "\t" in raw else raw
+        line = raw.split("\t", 2)[-1]  # gh: job, step, then the line (which may hold tabs of its own)
         line = STAMP.sub("", ANSI.sub("", line)).rstrip()
         if line.strip():
             rows.append(line)
