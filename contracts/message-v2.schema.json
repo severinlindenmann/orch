@@ -254,8 +254,60 @@
             "enum": [
               "open_chat",
               "make_ticket",
-              "start_ticket"
+              "start_ticket",
+              "stop_ticket"
             ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "kind",
+          "subtype"
+        ],
+        "properties": {
+          "kind": {
+            "const": "command"
+          },
+          "subtype": {
+            "const": "stop_ticket"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "command": {
+            "required": [
+              "ticket",
+              "run"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "members"
+                  ]
+                },
+                {
+                  "required": [
+                    "limits"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "command": {
+            "not": {
+              "required": [
+                "run"
+              ]
+            }
           }
         }
       }
@@ -888,7 +940,12 @@
         },
         "ticket": {
           "$ref": "#/$defs/ticket_ref",
-          "description": "start_ticket on an existing ticket."
+          "description": "start_ticket on an existing ticket; stop_ticket: the ticket whose helper stops."
+        },
+        "run": {
+          "type": "string",
+          "pattern": "^r_[a-z0-9]{6,16}$",
+          "description": "Only stop_ticket (ORCH-5928, section 5.7): the run to stop, as `ticket_view.run.id` showed it. Another run on that ticket is never stopped by it."
         },
         "members": {
           "type": "array",
@@ -915,7 +972,7 @@
         "params_sha256": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$",
-          "description": "SHA-256 of the canonical JSON of {subtype, target, chat, title, task, ticket, members, limits}; an Allow is bound to it (§5.3)."
+          "description": "SHA-256 of the canonical JSON of {subtype, target, chat, title, task, ticket, members, limits, run}; an Allow is bound to it (§5.3)."
         },
         "expires_at": {
           "type": "string",

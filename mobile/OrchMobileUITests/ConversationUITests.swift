@@ -6,7 +6,7 @@ final class ConversationUITests: XCTestCase {
 
     private func launch(_ extra: [String]) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-fakeVoice", "YES"] + extra
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-fakeVoice", "YES"] + extra
         app.launch()
         // -openChat lands on the workspace page (General row + topics): open General when that is what we asked for.
         if !extra.contains("-openTicket"), let g = Optional(app.buttons["general-ws_pilatus001"]), g.waitForExistence(timeout: 15) { g.tap() }
@@ -41,7 +41,7 @@ final class ConversationUITests: XCTestCase {
         app.terminate()
 
         let again = XCUIApplication()
-        again.launchArguments += ["-relayMode", "mock", "-seedPaired", "YES", "-fakeVoice", "YES", "-openChat", "ws_pilatus001"]
+        again.launchArguments += ["-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-fakeVoice", "YES", "-openChat", "ws_pilatus001"]
         again.launch()
         let general = again.buttons["general-ws_pilatus001"]
         if general.waitForExistence(timeout: 15) { general.tap() }
@@ -72,18 +72,21 @@ final class ConversationUITests: XCTestCase {
 
     func testQuestionUndoThenAnswered() {
         let app = launch(["-openChat", "ws_pilatus001", "-openTicket", "t_7k3f9q", "-undoSeconds", "6"])   // 6 s: a busy CI Mac was slower than 3 s to tap Undo
-        let timestamp = el(app, "answer-TIMESTAMP")
+        let timestamp = el(app, "request-option-timestamp")
         XCTAssertTrue(timestamp.waitForExistence(timeout: 20))
         timestamp.tap()
         let undo = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'undo-'")).firstMatch
         XCTAssertTrue(undo.waitForExistence(timeout: 5), "the undo window shows")
-        XCTAssertTrue(app.staticTexts["Answered"].exists, "ORCH-3434 pick A: the card reads Answered on the tap, Undo under it")
-        XCTAssertFalse(el(app, "answer-DATE").exists, "the other options leave with the tap")
+        XCTAssertEqual(el(app, "request-chosen").label, "TIMESTAMP", "the tapped answer shows at once, Undo under it")
+        XCTAssertFalse(el(app, "request-option-date").exists, "the other options leave with the tap")
         undo.tap()
-        XCTAssertTrue(el(app, "answer-DATE").waitForExistence(timeout: 5), "back to the open question")
-        el(app, "answer-DATE").tap()
-        XCTAssertTrue(el(app, "question-show-other").waitForExistence(timeout: 20), "answered card with Show other options")
-        XCTAssertTrue(app.staticTexts["Answered"].exists)
+        XCTAssertTrue(el(app, "request-option-date").waitForExistence(timeout: 5), "back to the open question")
+        el(app, "request-option-date").tap()
+        let state = app.staticTexts["request-state"]
+        XCTAssertTrue(state.waitForExistence(timeout: 20), "the card says it is answered")
+        XCTAssertTrue(state.label.hasPrefix("Answered"), state.label)
+        XCTAssertTrue(app.staticTexts["DATE"].exists, "with the second answer")
+        XCTAssertFalse(app.staticTexts["TIMESTAMP"].exists, "the undone one was not sent")
     }
 
     /// ORCH-3430: under a General text the line says where it went; Move picks a place, Undo takes it back, and after the

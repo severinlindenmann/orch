@@ -8,7 +8,7 @@ final class FeedQuestionUITests: XCTestCase {
 
     private func launch(_ extra: [String]) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-mockFeed", "YES"] + extra
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-mockFeed", "YES"] + extra
         app.launch()
         return app
     }
@@ -73,7 +73,7 @@ final class FeedQuestionUITests: XCTestCase {
         let app = launch(["-mockSigningKey", "YES", "-open", "workspace:\(ws)"])
         let accept = app.buttons["accept-workspace"]
         XCTAssertTrue(accept.waitForExistence(timeout: 20))
-        XCTAssertTrue(text(app, "3 messages wait until you accept.").waitForExistence(timeout: 10))
+        XCTAssertTrue(text(app, "4 messages wait until you accept.").waitForExistence(timeout: 10))
         shot(app, "feed-waits-until-accept")
         accept.tap()
         XCTAssertTrue(accept.waitForNonExistence(timeout: 10))
