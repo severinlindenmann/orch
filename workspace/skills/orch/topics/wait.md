@@ -10,6 +10,9 @@
     orch wait <id> --on pr:<pull request url>            # a pull request the ticket links, until merged or closed
     orch wait <id> --clear                               # stop waiting
 
+While a question of the ticket is open, your wait does not hide it: the question stays on the person's list and
+the wait counts after the answer. Only the person parks a question (Not now).
+
 orch only records the wait. An add-on may wake the ticket when it is due; if none does, tell the user when to come back.
 Waiting on another ticket or a pull request costs nothing. Where something here starts waiting tickets (the helper
 watcher; if not, `orch needs` lists the ticket and the person starts it) it looks without a helper and starts you

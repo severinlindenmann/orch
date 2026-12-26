@@ -2448,7 +2448,7 @@ def run(args: argparse.Namespace) -> None:
             t,
             (
                 _wait_said(root, t, args)
-                if args.clear or len(tickets.waits_of(t)) > 1
+                if args.clear or len(tickets.waits_of(t)) > 1 or t.get("kept_question")
                 else f"{t.get('key') or t['id']} is waiting"
                 + (
                     f" until {net.when(t['waiting_on']['until'])} (local time)"
@@ -3118,7 +3118,10 @@ def _wait_said(root: Path, t: dict, args) -> str:
     name = t.get("key") or t["id"]
     if args.clear and not ws:
         return f"{name} wait cleared"
-    line = f"{name} " + ("is waiting " if t.get("status") == "waiting" else "keeps the waits ")
+    if q := t.get("kept_question"):  # ORCH-6250
+        line = f"{name}: {q} is still open and stays on the person's list; after the answer it waits "
+    else:
+        line = f"{name} " + ("is waiting " if t.get("status") == "waiting" else "keeps the waits ")
     line += "; ".join(tickets.wait_words(w, root) for w in ws)
     line += " (any one wakes it)" if len(ws) > 1 else ""
     if t.get("replaced_wait"):
