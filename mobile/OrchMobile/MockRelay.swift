@@ -193,7 +193,7 @@ actor MockRelay: RelayAPI {
         self.latency = latency ?? .milliseconds(ms > 0 ? ms : 150)
         // The sample questions of tickets move from the older list to the feed, with their ticket's page (title and key), as
         // a workspace of today sends them (onesend.py `to_person`). Same message ids. Here in `init`: no method call yet.
-        if today && !empty {
+        if today, !empty {   // a comma: `&&` would capture self and end the access to its properties here
             var plain = all.filter { $0.message.id == "m_q1date0ts0000001" || $0.message.id == "m_q2friday00000002" }
             all.removeAll { q in plain.contains { $0.id == q.id } }
             if UserDefaults.standard.bool(forKey: "mockTeamChat") { plain.append(Self.teamAskQuestion) }
