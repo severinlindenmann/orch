@@ -23,7 +23,7 @@ publish and relay are built into orch (no separate package) but are also off unt
 | monitor | Watches this computer and the programs helpers start, with your rules for what is too much ([monitor.md](monitor.md)) |
 | sync | Keeps a copy of tickets and files on this or another computer. Never secrets |
 | publish (built in) | Share a file or a small app by private link ([publish.md](publish.md)) |
-| relay (built in) | Messages and tasks between workspaces and phones ([relay.md](relay.md)) |
+| relay (built in) | Messages, answers and tasks between workspaces and phones ([relay.md](relay.md)) |
 
 `orch init --recommended` turns on five: dashboard, focus, automation, lessons and monitor. `orch addon list` shows what each add-on does. The built-in clients appear there only after you turn them on.
 

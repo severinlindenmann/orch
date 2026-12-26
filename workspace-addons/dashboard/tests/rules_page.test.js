@@ -115,3 +115,20 @@ test('every area has its own icon, and the kit has it', async () => {
   const ids = ['usage', 'monitor', 'browse'].map(a => /\[rule_area\]\s*id = "([^"]+)"/.exec(fs.readFileSync(path.join(__dirname, `../../${a}/src/orch_${a}/orch-addon.toml`), 'utf8'))[1]);
   assert.deepEqual(ids, ['spending', 'computer', 'web']);
 });
+
+test('ORCH-4802: nothing changed yet: one card with every area and one "No changes yet", no banner and no empty box', () => {
+  const c = {h, clean:String, iconEl:() => null, fragment:(...k) => h('fragment', {}, k), heading:(t, s) => h('header', {}, t, ' ', s),
+    snapshot:false, route:() => ({kind:'rules'}), render(){}, now:() => new Date('2026-12-22T12:00:00Z'), parse:v => v ? new Date(v) : null,
+    date:String, tickets:() => [], RULES_PAGE_NAME:'Rules', document:{addEventListener(){}}, window:{}, fetch:async () => { throw new Error('no fetch'); }};
+  vm.createContext(c);
+  vm.runInContext(src + '\nthis.rlUi = rlUi;', c);
+  c.rlUi.data = {started:'2026-12-01T10:00:00Z', week_start:'2026-12-21T00:00:00Z', changes:[], areas:[
+    {id:'ask', label:'When helpers must ask', now:'Helpers ask first.', page:'#settings/rules', page_label:'Change in Settings'},
+    {id:'browse', label:'Web pages helpers may read', now:'None.', page:'#addon/browse', page_label:'Change on Browse page'}]};
+  c.rlUi.at = Date.now();
+  const p = c.rulesPage(), said = text(p);
+  assert.match(said, /^Rules What helpers may do here, and who changed itWhat helpers may do hereNo changes yetWhen helpers must askHelpers ask first\.Change in Settings →/);
+  assert.equal(said.split('No changes yet').length, 2);
+  assert.doesNotMatch(said, /Nothing has changed|recorded|areas?\b.*this week/);
+  assert.equal(byKey(p, 'rules-strip').length, 0);
+});

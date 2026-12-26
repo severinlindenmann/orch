@@ -128,23 +128,7 @@ function ctxWith(files, over = {}, more = {}) {
 }
 const ONLY_SPACES = () => ({counts:{needs_you:{count:4, items:ITEMS.filter(i => i.space), outside:0, spaces:{[TRIP.id]:3, [OLD.id]:1}, stopped:0, queue:[]}}});
 
-test('ORCH-5456 Pulse: questions that wait only in Spaces are one row per Space, never "Nothing needs you now."', () => {
-  const c = ctxWith(['pages/pulse.js'], ONLY_SPACES());
-  c.needsList = () => ROWS.filter(r => r.ticket !== 't_tax001');
-  assert.equal(c.pulseNeedsItems().length, 0, 'nothing outside Spaces');
-  const el = c.pulseNeedsCard(c.pulseNeedsItems(), vm.runInContext('pulseSpaces()', c));
-  assert.equal(byKey(el, 'pulse-needs-none'), undefined, text(el));
-  assert.doesNotMatch(text(el), /Nothing needs you/);
-  assert.equal(text(byKey(el, 'pulse-needs-n')), '4', 'the card\'s number counts what waits in the Spaces');
-  assert.match(text(byKey(el, 'needs-space-' + TRIP.id)), /World Trip 2027.*3 waiting in this Space/);
-  assert.equal(byKey(el, 'needs-space-open-' + TRIP.id).attrs.href, '#space/' + TRIP.id + '/review');
-  // with nothing anywhere the card still says so
-  const none = ctxWith(['pages/pulse.js'], {counts:{needs_you:{count:0, items:[], stopped:0, queue:[]}}});
-  none.needsList = () => []; none.tickets = () => [];
-  assert.match(text(none.pulseNeedsCard(none.pulseNeedsItems(), vm.runInContext('pulseSpaces()', none))), /Nothing needs you now\./);
-});
-
-test('ORCH-5456 Pulse: the line above the card and the "Needs you" chip count what waits in the Spaces too', () => {
+test('ORCH-5456 Pulse: the line on top and the "Needs you" chip count what waits in the Spaces too', () => {
   const c = ctxWith(['pages/pulse.js'], ONLY_SPACES());
   c.needsList = () => ROWS.filter(r => r.ticket !== 't_tax001');
   c.window.UI = {...c.window.UI, statusIcon:() => null, pageNotice:() => null, pageEmpty:o => h('div', {'data-key':o.dataKey}, o.title), state:() => null};
@@ -155,6 +139,14 @@ test('ORCH-5456 Pulse: the line above the card and the "Needs you" chip count wh
   since = text(byKey(page, 'pulse-since'));
   assert.match(since, /3 questions wait for you and 1 result is ready to check/);
   assert.equal(chip, 4);
+  // ORCH-4802: the line leads to what waits: Home lists two Spaces, one Space opens its own Review, else the main Review
+  const to = p => byKey(p, 'pulse-since-review')?.attrs.href;
+  assert.equal(to(page), '#home');
+  c.pulseSpaces = () => [{space:TRIP, n:3}];
+  assert.equal(to(c.pulsePage()), '#space/' + TRIP.id + '/review');
+  c.needsList = () => ROWS;
+  c.pulseNeedsItems = scope => scope ? [] : [{ticket:'t_tax001', question:'q1'}];
+  assert.equal(to(c.pulsePage()), '#review');
   assert.equal(byKey(page, 'pulse-empty'), undefined, 'not "All quiet" while Spaces wait');
 });
 

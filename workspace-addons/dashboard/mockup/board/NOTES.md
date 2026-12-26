@@ -257,5 +257,10 @@ so the CLI, the page and the phone say the same thing.
   first, "ORCH-12 · title · status"), When it (is in Review / is Done), Remove, one line what happens; Save ticket
   becomes Save and wait ("Nothing starts now. When it starts it may cost money.") and Start now steps aside. The other
   ticket already in Review: the line warns and Save reads Save and start. Looks: kit `.start-when`.
+
+## ORCH-4802
+- Triage menu: says a start uses paid helper time; with a signed-out helper it says why and Start triage is off (uxcore-17).
+- List: Due and Time · cost show only when some loaded ticket has one (`list.html?columns=plain`, uxcore-19).
+- Phone list: no second heading line, Triage beside the title, search plus one Filter menu (view, Person, Part of, Show), the view chips on one scrolling row (uxcore-10).
 - 24 Dec 2026 (ORCH-5705): a ticket with two waits names both in the list; on a phone the line wraps (kit short row
   `factWrap`) and is never cut.

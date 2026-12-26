@@ -700,6 +700,7 @@ dialog.report-dialog{width:min(520px,calc(100% - 32px))}
 .blk.card .blk-table th:last-child,.blk.card .blk-table td:last-child{padding-right:16px}}
 .blk-above>.blk-head{padding:0 4px 8px}.blk-above>.blk-head .blk-title,.blk-above>.blk-title{padding:0;font-size:14px;line-height:20px}
 .blk-above{display:block;margin-top:8px}
+.blk-above>.blk-title:has(+.blk-empty){padding-bottom:var(--s2)}
 .blk-above .blk-list{padding:0}
 .blk-pair{display:grid;grid-template-columns:minmax(0,1fr) 296px;gap:24px;align-items:start}
 /* An add-on's blocks inside a card of another page (ORCH-4320: a Home card, a ticket panel): the card's padding
@@ -997,6 +998,12 @@ a.helper-title:hover{text-decoration:underline}
   body:has(>.tabbar):not(:has(.sidebar[data-open=true])) .topbar .menu-open-only{display:none}
   body:has(>.tabbar):not(:has(.sidebar[data-open=true])) .topbar-actions{margin-left:auto}
   body:has(>.tabbar):not(:has(.sidebar[data-open=true])) .topbar-search:not([hidden]){display:inline-flex}
+  /* ORCH-4802: More does not repeat what is a tab below it, so the pages only it reaches come first */
+  body:has(>.tabbar [data-tab=home]) .sidebar a.nav-item[data-tab-twin=home],
+  body:has(>.tabbar [data-tab=tickets]) .sidebar a.nav-item[data-tab-twin=tickets],
+  body:has(>.tabbar [data-tab=inbox]) .sidebar a.nav-item[data-tab-twin=inbox],
+  body:has(>.tabbar [data-tab=review]) .sidebar a.nav-item[data-tab-twin=review],
+  body:has(>.tabbar [data-tab=live]) .sidebar a.nav-item[data-tab-twin=live]{display:none}
   .topbar a.badge{position:relative}.topbar a.badge::after{content:"";position:absolute;inset:calc(-1 * var(--s3)) 0}  /* small to look at, 44 px to tap */
   body:has(>.tabbar) .page{padding-bottom:calc(var(--touch) + var(--s7) + env(safe-area-inset-bottom))}
   body:has(>.tabbar) .toasts{bottom:calc(var(--touch) + var(--s4) + env(safe-area-inset-bottom))}
@@ -2458,7 +2465,12 @@ button.gtree-row:hover{background:var(--surface-2)}
 }
 /* the answers: one bar pinned to the bottom of the screen; "If you approve" on top, Later under the answers */
 .swipe-actions{position:sticky;bottom:0;z-index:3;display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:var(--s2) var(--s3);padding:var(--s3) 0 var(--s2);background:var(--bg);box-shadow:0 -1px 0 var(--border),0 -12px 16px -12px color-mix(in srgb,var(--bg) 80%,transparent)}
-.swipe-bar-then{order:-1;flex:1 1 100%;margin:0;text-align:center;overflow-wrap:anywhere}
+.swipe-bar-then{margin:0;padding:var(--s3) var(--s5) 0;overflow-wrap:anywhere}
+.swipe-card>.swipe-bar-then:has(+.swipe-foot.empty){padding-bottom:var(--s5)}
+/* ORCH-4802: a phone keeps Review's top short so the card starts high: Auto Review beside the title, the groups as one
+   row that scrolls sideways */
+@media(max-width:720px){.page-heading:has(~.review-layout){flex-wrap:nowrap}.page-heading:has(~.review-layout)>.page-heading-actions{flex:none;width:auto;flex-wrap:nowrap;margin-left:auto}
+ .segmented.review-groups{flex-wrap:nowrap;width:100%;overflow-x:auto;scrollbar-width:none}.segmented.review-groups .btn{flex:none}}
 .swipe-bar-then[hidden]{display:none}
 .swipe-actions>.swipe-later-row{flex:1 1 100%;position:static;height:auto;margin:0;background:none}
 /* a result's files: tiles that open the file large in the page; a PDF tile shows its first page over the icon */
@@ -2570,10 +2582,11 @@ dialog.review-viewer[data-kind=pdf] .review-viewer-body{position:relative;overfl
 .swipe-card .swipe-foot:not(.empty){padding-bottom:var(--s4)}
 /* the answers, the same in one card and on each side of Compare */
 .swipe-actions{display:grid;justify-content:stretch;gap:var(--s2);padding:var(--s3) var(--s1) max(var(--s3),env(safe-area-inset-bottom))}
-.swipe-actions .swipe-bar-then,.swipe-pair-bar .swipe-then{margin:0;max-width:70ch;font-size:14px;line-height:20px;color:var(--text-muted);text-align:left;overflow-wrap:anywhere}
-.swipe-actions .swipe-bar-then b,.swipe-pair-bar .swipe-then b{color:var(--text)}
+/* ORCH-4802: the lines stand in the card, not in the pinned bar */
+.swipe-card>.swipe-bar-then,.swipe-pair-bar .swipe-then{margin:0;max-width:70ch;font-size:14px;line-height:20px;color:var(--text-muted);text-align:left;overflow-wrap:anywhere}
+.swipe-card>.swipe-bar-then b,.swipe-pair-bar .swipe-then b{color:var(--text)}
 /* ORCH-2593 (owner picked draft C): a finished-work card says what is left above its two buttons, then what each does */
-.swipe-actions .swipe-bar-then:has(.swipe-left),.swipe-then:has(.swipe-left){display:grid;gap:var(--s2);max-width:none}
+.swipe-then:has(.swipe-left){display:grid;gap:var(--s2);max-width:none}
 .swipe-left{display:flex;align-items:flex-start;gap:var(--s2);padding:var(--s2) var(--s3);border:1px solid var(--border);border-left:2px solid var(--done);border-radius:var(--radius);background:var(--surface);color:var(--text)}
 .swipe-left.open{border-left-color:var(--warning)}
 .swipe-left svg{flex:none;margin-top:var(--space-0);color:var(--done)}
@@ -2586,7 +2599,7 @@ dialog.review-viewer[data-kind=pdf] .review-viewer-body{position:relative;overfl
 /* a phone: the bar stays short so it never covers the card's own links (W-042): what is left on one line, smaller
    effect lines, the fill alone marks the suggested button */
 @media (max-width:480px){.swipe-left{padding:var(--s1) var(--s2)}.swipe-left-text{display:block}.swipe-left-text>span::before{content:' · '}
- .swipe-actions .swipe-bar-then:has(.swipe-left){gap:var(--s1)}.swipe-left-then{font-size:12px;line-height:16px}.swipe-act.suggested .act-sug{display:none}}
+ .swipe-card>.swipe-bar-then:has(.swipe-left){gap:var(--s1)}.swipe-left-then{font-size:12px;line-height:16px}.swipe-act.suggested .act-sug{display:none}}
 .swipe-actions>.swipe-acts-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s3);position:static;height:auto;margin:0;background:none}
 .swipe-acts-row>.swipe-later{min-height:var(--touch);margin-right:auto}
 .swipe-answers{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:var(--s3);margin-left:auto}
@@ -3764,7 +3777,8 @@ dialog .actions .actions-note{flex:1;min-width:0}
    .page-notice D5: when something is wrong: ONE notice right under the page name: what happened (bold), what still
                 works, and one green button (Start Factory, Try again). The page keeps its name and what it can show.
    .settings-btn D6: an add-on's one Settings button (gear + "Settings", outline), first in the page top's buttons.
-                It opens that add-on's part of Settings. UI.pageEmpty, UI.pageNotice and UI.settingsButton build them. */
+                It opens that add-on's part of Settings; at phone width it is the gear alone on the title's line.
+                UI.pageEmpty, UI.pageNotice and UI.settingsButton build them. */
 .page-empty{display:flex;flex-direction:column;align-items:flex-start;gap:var(--s2);padding:var(--card-padding)}
 .page-empty>h2{font-size:var(--fs-3);line-height:1.4;font-weight:600;color:var(--text);margin:0}
 .page-empty>p{margin:0;color:var(--text-muted);max-width:var(--reading-width)}
@@ -3776,6 +3790,12 @@ dialog .actions .actions-note{flex:1;min-width:0}
 .page-notice>.btn{flex:none}
 .page-header+.page-notice,.page-heading+.page-notice{margin-top:var(--s4)}
 .settings-btn .ic{width:16px;height:16px}
+/* ORCH-4802: at phone width the page top's Settings is a 44px gear on the title's line, not a row of its own; its word
+   stays for a screen reader. The page's other buttons keep their row. */
+@media(max-width:599px){:is(.page-heading,.page-header):has(.settings-btn){position:relative}:is(.page-heading,.page-header):has(.settings-btn) h1{padding-right:52px}
+:is(.page-heading,.page-header) .settings-btn{position:absolute;top:-6px;right:0;width:44px;height:44px;min-height:44px;padding:0;justify-content:center}
+.settings-btn .ic{width:20px;height:20px}:is(.page-heading,.page-header) .settings-btn>span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+:is(.page-heading-actions,.actions):has(>.settings-btn:only-child){display:contents}}
 /* Pick several and change them at once (25 Nov, ORCH-2034; Tickets list). A checkbox per row (.pick-cell, .row-pick:
    32 px target), a picked row tinted (tr.is-picked), and the bar that stays at the foot of the screen while rows are
    picked (.bulk-bar, UI.bulkBar): "3 selected", the actions as menus that open upwards, Clear. aria-busy while saving. */
@@ -4263,11 +4283,13 @@ a.addon-tile:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 .settings .settings-nav.set-rail{display:flex;position:sticky;top:16px;flex-direction:column;flex-wrap:nowrap;gap:2px;border-bottom:0;overflow:visible}
 .settings .set-rail a{display:flex;align-items:center;min-height:40px;padding:8px 12px;text-decoration:none;color:var(--text-muted);white-space:normal;border:0;border-left:2px solid transparent;border-radius:0 8px 8px 0}
 .settings .set-rail a:hover{color:var(--text);background:var(--surface-2)}
+.settings .set-rail-group{padding:var(--s3) 12px var(--s1);color:var(--text-muted);font-size:var(--fs-12);font-weight:600}
 .settings .set-rail a[aria-current=page]{color:var(--text);background:var(--surface-2);border-left-color:var(--brand);font-weight:500}
 .set-page-h{margin:0}
 .settings .stack-sm>.btn,.settings .card.pad>.btn{justify-self:start;align-self:flex-start}
 .settings .ui-select:has(>.copies-max),.settings .card-row>.row:has(>.ui-select>.copies-max){flex:none}
-.settings .ui-select:has(>.copies-max) .ui-select-trigger{white-space:nowrap}
+.settings .ui-select:has(>.copies-max) .ui-select-trigger{white-space:nowrap;min-width:88px}
+.settings .card-row:has(>.row>.ui-select){flex-wrap:wrap}.settings .card-row:has(>.row>.ui-select)>.grow{flex:1 1 220px}
 .settings .set-ctl:has(>.on-dot:not(:has(*))){flex:none;overflow-wrap:normal}
 .set-home{gap:24px}
 .may-table{container-type:inline-size}
@@ -4293,6 +4315,7 @@ a.addon-tile:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
   .settings .card-row.ad-row>.grow{flex:1 1 100%}
   .settings .card-row.ad-row>.btn{margin-right:auto}
   .settings .card-row.ad-row>.switch{margin-left:0}
+  .settings .set-rail-group{display:none}
   .settings .settings-nav.set-rail{position:static;flex-direction:row;gap:16px;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid var(--border)}
   .settings .set-rail a{flex:none;min-height:44px;padding:8px 4px;white-space:nowrap;border-left:0;border-bottom:2px solid transparent;border-radius:0}
   .settings .set-rail a:hover{background:none}
@@ -4484,7 +4507,6 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .pulse-n{color:var(--text-muted);font-size:var(--fs-body);line-height:20px;white-space:nowrap}
 .pulse-n b{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
 .pulse-last{color:var(--text-muted);overflow:hidden;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2}
-.pulse-go{justify-self:start;display:inline-flex;align-items:center;min-height:var(--s5);padding:0;border:0;background:none;color:var(--warning);font:inherit;font-weight:600;text-align:left;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
 .pulse-fold{display:flex;align-items:center;gap:var(--s2);width:100%;min-height:var(--touch);padding:var(--s2) var(--s4);border:0;border-top:1px solid var(--border);background:none;color:var(--text-muted);font:inherit;text-align:left;cursor:pointer}
 .pulse-fold:hover{background:var(--surface-2);color:var(--text)}
 .pulse-fold:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
@@ -4507,7 +4529,7 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .chip-row{display:flex;flex-wrap:wrap;gap:var(--s2);min-width:0}
 @media(max-width:1100px){.pulse{--pulse-l:184px;--pulse-r:184px}}
 @media(max-width:720px){.pulse-tools>.grow{display:none}.pulse-tools>.chip-row{flex:1 0 100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:var(--s1)}.pulse-tools>.chip-row .chip-btn{flex:none;min-height:var(--touch)}.pulse-tools>.segmented{flex:1 1 0;min-width:0;flex-wrap:nowrap}.pulse-tools>.segmented .btn{flex:1 1 0;justify-content:center;min-height:var(--touch);padding-inline:var(--s2);white-space:nowrap}.pulse-tools>.btn{min-height:var(--touch)}}
-@media(max-width:720px){.pulse-row{grid-template-columns:minmax(0,1fr);padding-block:var(--s1)}.pulse-row.is-head{display:none}.pulse-l{border-right:0;padding:var(--s2) var(--s3) 0}button.pulse-l,.pulse-go{min-height:var(--touch)}.pulse-tr .pulse-mark{top:0;width:var(--touch);height:100%;transform:translateX(-50%)}.pulse-tr .pulse-mark::after{top:75%}.pulse-tr .pulse-mark.is-needs::before{bottom:calc(25% + var(--s2))}.pulse-tr{height:var(--touch);margin-inline:calc(var(--touch) / 2)}.pulse-r{border-left:0;padding:0 var(--s3) var(--s2)}.since-line{font-size:var(--fs-body);line-height:20px}}
+@media(max-width:720px){.pulse-row{grid-template-columns:minmax(0,1fr);padding-block:var(--s1)}.pulse-row.is-head{display:none}.pulse-l{border-right:0;padding:var(--s2) var(--s3) 0}button.pulse-l{min-height:var(--touch)}.pulse-tr .pulse-mark{top:0;width:var(--touch);height:100%;transform:translateX(-50%)}.pulse-tr .pulse-mark::after{top:75%}.pulse-tr .pulse-mark.is-needs::before{bottom:calc(25% + var(--s2))}.pulse-tr{height:var(--touch);margin-inline:calc(var(--touch) / 2)}.pulse-r{border-left:0;padding:0 var(--s3) var(--s2)}.since-line{font-size:var(--fs-body);line-height:20px}}
 /* Activity line (ORCH-4232): time, kind icon, ticket with its short title, one sentence, an end mark. Tiers: a person
    is stronger, a helper plain, orch and small updates step back, needs you in the warning colour. .is-fold = several
    lines of one helper folded into one. Built by UI.actRow; on a phone the sentence goes under time and ticket. */
@@ -4635,9 +4657,9 @@ button.pulse-l:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
 .show-menu>summary[data-hiding]>.ic-wrap .ic,.show-menu>summary[data-hiding]>.ic{color:var(--brand)}
 .show-menu>.show-pop{left:auto;right:0;z-index:60;gap:var(--s1);width:calc(var(--s9)*5);max-width:calc(100vw - var(--s6));padding:var(--s3)}
 .show-pop .eyebrow,.show-pop .show-note{margin:0}
-/* Phone (ORCH-5733): the button stands at the left of its row, so a menu hung on its right edge left the screen; like the
-   state menu it hangs on the left edge, and moves with its button when the page scrolls. */
-@media (max-width:720px){.show-menu>.show-pop{left:0;right:auto;max-width:calc(100vw - var(--s4)*2)}}
+/* On a phone the menu is the Filter button at the right edge (ORCH-4802): it hangs on the button's right side and moves
+   with it when the page scrolls (ORCH-5733); never wider than the screen. */
+@media (max-width:720px){.show-menu>.show-pop{max-width:calc(100vw - var(--s4)*2)}}
 /* State menu (ORCH-4564): a quiet button that says whether a feature runs ("Auto Review: On", a dot that is green while on)
    and opens its switches in place; the rows are ordinary .card-row lines. */
 .state-menu{flex:none}
@@ -5372,6 +5394,17 @@ p.queue-sep{padding-top:var(--s2)}
   .chain-row::before{width:calc(var(--ind) - 5px)}
   .chain-row::after{left:-5px;top:16.5px;border-width:3.5px;border-left-width:5px}
   .chain-main{display:grid;gap:2px;padding-top:6px}
+}
+/* ORCH-4802: a phone's first screen belongs to the list. .heading-tight drops the heading's second line and keeps its
+   action in the heading row; .chip-scroll keeps view chips on one row that scrolls sideways; .search-grow gives a
+   search the rest of its row, beside one Filter menu. */
+@media(max-width:720px){
+  .page-heading.heading-tight{flex-wrap:nowrap}
+  .page-heading.heading-tight p{display:none}
+  .page-heading.heading-tight .page-heading-actions{width:auto}
+  .row.view-chips.chip-scroll{flex-wrap:nowrap;overflow-x:auto}
+  .row.view-chips.chip-scroll>*{flex:none}
+  .board-toolbar .search-field.search-grow{flex:1 1 0;width:auto;min-width:0}
 }
 
 /* ---- Building kit of an add-on's page (ORCH-4744, draft D picked by the owner): blocks headline, meter, board and own,

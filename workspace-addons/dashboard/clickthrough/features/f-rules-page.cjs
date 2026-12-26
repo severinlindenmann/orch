@@ -14,7 +14,7 @@ module.exports = {
       + 'rulelog.record(r, "review", "Second look on bigger work: on", "agent:standin", before="off", after="on")\n'
       + 'rulelog.record(r, "review", "Switched the Reviewer to unsure", "orch:review", kind="did", before="sure", after="unsure")');
     await open('#rules');
-    await seen(['Every change to what helpers may do here, newest first, with who made it.', 'Protected machines', 'Away mode', 'Severin', 'Anna']);
+    await seen(['What helpers may do here, and who changed it', 'Protected machines', 'Away mode', 'Severin', 'Anna']);
     must(await page.locator('main h1', { hasText: 'Rules' }).count() === 1, 'the page has no Rules title');
     must((await page.locator('a.nav-item[aria-current=page]', { hasText: 'Rules' }).count()) === 1, 'the menu does not mark Rules');
     must(await page.locator('.rlog-item', { hasText: 'Second look on bigger work' }).count() === 1, 'the helper change is not in the list');

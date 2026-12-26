@@ -43,3 +43,6 @@ Not here yet (later Spaces tickets): the lead helper card and its first plan, "+
   a column head orders by it ("Sorted by … · Back to newest first"), a phone has a Sort menu; Links: every link of the
   space's tickets (on a ticket, evidence of a step, in a note), one row per address with "also on"; Copy link per row.
   Space notes fold to one line with their first words. The drafts A, B and C of that round are deleted.
+
+## ORCH-4802
+- `index.html?spaces=none`: no Space yet is one empty page with one New space; the dashed card comes once a Space exists.

@@ -20,6 +20,7 @@ class N {
   get firstChild() { return this.children[0]; }
   adopt(c) { if (!(c instanceof N)) c = Object.assign(new N("#text"), {own: String(c)}); if (c.tag === '#fragment') return c.children.splice(0).flatMap(x => { x.parent = null; return this.adopt(x); }); c.parent?.children.splice(c.parent.children.indexOf(c), 1); c.parent = this; return [c]; }
   append(...c) { c.forEach(x => this.children.push(...this.adopt(x))); }
+  insertBefore(x, ref) { const add = this.adopt(x); this.children.splice(ref ? this.children.indexOf(ref) : this.children.length, 0, ...add); return x; }
   prepend(...c) { c.reverse().forEach(x => this.children.unshift(...this.adopt(x))); }
   replaceChildren(...c) { this.children.forEach(x => { x.parent = null; }); this.children = []; this.own = ''; this.append(...c); }
   remove() { if (this.parent) { this.parent.children.splice(this.parent.children.indexOf(this), 1); this.parent = null; } }
@@ -414,11 +415,14 @@ test('a PDF tile shows its first page through the browser\'s own PDF view (FileV
   host.querySelector('.swipe-file').click();
   assert.equal(viewed[0].shots[0].preview.type, 'pdf');
 });
-test('the "If you close it" line is in the pinned answers bar, not at the card\'s end', () => {
+test('the "If you close it" line stands at the end of the card, above its foot; the pinned bar holds only the buttons (ORCH-4802)', () => {
   const {host} = deck([check('a', {then: 'The ticket is done.'})]);
   const bar = host.querySelector('.swipe-actions');
-  assert.match(bar.querySelector('.swipe-bar-then').textContent, /Close it: The ticket is done\.Keep working: /);
-  assert.equal(host.querySelector('.swipe-card').querySelector('.swipe-then'), null);
+  assert.equal(bar.querySelector('.swipe-bar-then'), null);
+  const card = host.querySelector('.swipe-card'), line = card.querySelector('.swipe-bar-then');
+  assert.match(line.textContent, /Close it: The ticket is done\.Keep working: /);
+  const foot = card.querySelector('.swipe-foot');
+  if (foot) assert.equal(card.children.indexOf(line), card.children.indexOf(foot) - 1);
 });
 
 test('more than six files: five tiles and a "+N more" tile that shows the rest, none dropped (ORCH-421)', () => {

@@ -338,6 +338,29 @@ test('Review opens at the card the ticket page asked for (#review?card=...)', ()
   assert.equal(calls[0].startId, 'core:q:t_abcdef:q2');
 });
 
+test("ORCH-4802: Home's Comment opens the comment box once, when the card is drawn, and leaves the address", () => {
+  const calls = [], addresses = [], id = 'core:review:t_abcdef';
+  const location = {hash:'#review?card=' + encodeURIComponent(id) + '&comment=1'};
+  const history = {state:null, replaceState:(state, title, hash) => { location.hash = hash; addresses.push(hash); }};
+  const UI = {reviewPage:(host, api, o) => { calls.push(o); return {destroy() {}, tick() {}}; }};
+  const c = ctx({}, {location, history, setTimeout:() => 0, window:{DashHelpers:helpers, UI}});
+  c.reviewDrawSide = c.reviewSetWaiting = c.reviewTicketFollow = c.reviewGroupFollow = () => {};
+  const mount = () => { const host = h('div'); c.mountReview({querySelectorAll: sel => sel === '[data-review-host]' ? [host] : [], querySelector: () => h('div')}); return calls.at(-1); };
+  let opened = 0;
+  const deck = ids => ({items:ids.map(x => ({id:x})), index:0, openComment:() => { opened++; }});
+  const first = mount();
+  first.onChange(null);
+  first.onChange(deck(['core:q:t_other:q1']));
+  assert.equal(opened, 0, 'the card is not drawn yet');
+  assert.deepEqual(addresses, [], 'and the wish stays in the address');
+  first.onChange(deck([id]));
+  first.onChange(deck([id]));
+  assert.equal(opened, 1);
+  assert.equal(location.hash, '#review?card=' + encodeURIComponent(id));
+  mount().onChange(deck([id]));
+  assert.equal(opened, 1, 'a reload or Back does not open it again');
+});
+
 test('"What the Reviewer did": hidden when empty, a link and the why line per row, one tap sends back with a note (ORCH-77)', async () => {
   const row = (ticket, extra = {}) => ({ticket, key:'ORCH-' + ticket.slice(-2), title:'Fix ' + ticket, why:'pull request #12 merged, 17 checks green.', sent_back:false, ...extra});
   const c = ctx({review:{cards:[], accepted:[]}}, {iconEl:n => n});
@@ -1022,6 +1045,22 @@ test('ORCH-3780: an empty Review on a workspace with no tickets offers New ticke
   assert.match(read('pages/review.js'), /reviewNoTickets\(\) \? \{step:\{label:'New ticket', href:'#new'\}\}/);
   const kitSrc = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/review.js'), 'utf8');
   assert.match(kitSrc, /see=e\.step\|\|\{label:'See answers'/, 'the kit takes the page\'s own empty step');
+});
+
+test('ORCH-4802: the card group on screen stands in the Review address and comes back from it', () => {
+  const calls = [], moved = [];
+  const c = ctx({}, {location:{hash:'#review?group=time'}, snapshot:false, array:v => Array.isArray(v) ? v : [], route:() => ({kind:'review'}),
+    history:{state:null, replaceState:(s, t, url) => moved.push(url)}, window:{DashHelpers:helpers, UI:{reviewPage:(host, api, o) => { calls.push(o); return {destroy() {}, tick() {}}; }}}});
+  c.route = () => ({kind:'review'});
+  const host = h('div'), main = {querySelectorAll:sel => sel === '[data-review-host]' ? [host] : [], querySelector:() => h('div')};
+  c.mountReview(main);
+  assert.equal(calls[0].group, 'time');
+  calls[0].onGroup('quick');
+  calls[0].onGroup('');
+  assert.deepEqual(moved, ['#review?group=quick', '#review']);
+  const kit = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/review.js'), 'utf8');
+  assert.match(kit, /if\(firstGroup\)\{const g=firstGroup;firstGroup='';if\(all\.some/, 'the group asked for is applied once the cards are read');
+  assert.match(read('app.js'), /ticket\|tab\|term\|group/, 'a group switch is no page change');
 });
 // ---- ORCH-5059: Review in one look: ordered by what really waits, the cards of one ticket in one row ----
 const WAIT = (group, holds = '') => ({group, name:{work:'Work waits', result:'Look at the result', can_wait:'Can wait'}[group], holds});

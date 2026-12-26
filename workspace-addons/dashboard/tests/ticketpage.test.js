@@ -770,6 +770,11 @@ test('a sent-back ticket says it was sent back, not "Not started" (ORCH-460)', (
   assert.match(ctx.ticketStripModel({...asked, checklist:[]}, null, true).sentence, /^Not started\./);
 });
 
+test('ORCH-4802: the warnings are handed out of the pinned bar, and the bar has an edge', () => {
+  assert.match(source, /ticketChangesEditor\(t, notes\)/);
+  assert.match(fs.readFileSync(require('node:path').join(__dirname, '../../../workspace/src/orch_ui/static/components.css'), 'utf8'), /\.card-pinned-actions\{[^}]*box-shadow:0 -1px 0/);
+});
+
 test("ORCH-5663: a task with a link keeps its strike-through (won't do) and its spinner (helper on it); the Edit task button has neither", () => {
   const h = (tag, attrs = {}, ...kids) => ({tag, attrs, children:kids.flat(Infinity).filter(x => x != null && x !== false)});
   const t = {id:'t_test', status:'active', checklist:[

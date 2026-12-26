@@ -89,6 +89,20 @@ test('ORCH-3495: a list below its edge says how many and which (UI.moreBelow), a
   assert.match(app, /window\.UI\?\.moreBelow\?\.\(null, \{page: true/);
 });
 
+// ORCH-4802: a squeezed settings pick (quiet hours at phone width) keeps room for its chosen value.
+test('a settings pick is wide enough to show its value', () => {
+  const widgets = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
+  assert.match(widgets, /\.settings \.ui-select:has\(>\.copies-max\) \.ui-select-trigger\{[^}]*min-width:88px/);
+  assert.ok(widgets.includes('.settings .card-row:has(>.row>.ui-select){flex-wrap:wrap}'), 'the pick drops under its words instead of past the card');
+});
+
+// ORCH-4802: the page top's Settings button takes no row of its own at phone width.
+test('at phone width Settings is a 44px gear on the title line', () => {
+  const widgets = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
+  assert.match(widgets, /@media\(max-width:599px\)\{:is\(\.page-heading,\.page-header\):has\(\.settings-btn\)\{position:relative\}/);
+  assert.match(widgets, /\.settings-btn\{position:absolute;top:-6px;right:0;width:44px;height:44px/);
+});
+
 // ORCH-4886: "why:" is Usage's short label; its colon must never end the sentence under a greyed Start button.
 test('ORCH-4886: only the Usage row adds a colon after .start-why', () => {
   const widgets = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
@@ -104,7 +118,7 @@ test('ORCH-4755: Pulse rows, the state on a ticket and the headings in Live are 
   const widgets = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
   const phone = widgets.split('@media(max-width:720px){').slice(1);
   const has = re => phone.some(block => re.test(block));
-  assert.ok(has(/^[^@]*button\.pulse-l,\.pulse-go\{min-height:var\(--touch\)\}\.pulse-tr \.pulse-mark\{top:0;width:var\(--touch\);height:100%/), 'Pulse');
+  assert.ok(has(/^[^@]*button\.pulse-l\{min-height:var\(--touch\)\}\.pulse-tr \.pulse-mark\{top:0;width:var\(--touch\);height:100%/), 'Pulse');
   assert.ok(has(/^[^@]*\.wall-bt\{min-height:var\(--touch\)\}/), 'Live');
   assert.ok(has(/^[^@]*summary\.pill:after\{[^}]*height:var\(--touch\)/), 'the state on a ticket');
 });

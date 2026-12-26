@@ -1,6 +1,6 @@
 'use strict';
 // Settings, add-on pages and add-on actions.
-let settingsTab = 'home', settingsAddon = null;
+let settingsTab = 'home', settingsAddon = null, settingsAtSafety = false;
 // D6 (26 Nov): where an add-on's settings were opened from ({hash, label}), so "Back to <add-on name>" returns there in one
 // hop. Opened from Settings › Add-ons (or a fresh load): Back goes to that list.
 let settingsBack = null;
@@ -1257,6 +1257,14 @@ function settingsPage() {
   if (settingsTab === 'phone' && !phoneAddon) settingsTab = 'home';
   // W-059: the add-on with the phone panel has one Settings page, its tab: its add-on address shows that tab too
   if (settingsTab === 'addons' && phoneAddon && settingsAddon === phoneAddon.name) settingsTab = 'phone';
+  // ORCH-4802: an old link to Safety rules opens What helpers may do, at that card
+  const toSafety = settingsTab === 'safety';
+  if (toSafety) settingsTab = 'rules';
+  if (!toSafety) settingsAtSafety = false;
+  else if (!settingsAtSafety && typeof document === 'object') setTimeout(() => {
+    const at = document.querySelector('[data-key="settings-section-safety"]');
+    if (at) { settingsAtSafety = true; at.scrollIntoView({block:'start'}); }
+  }, 0);
   const agents = array(settings.agents).map(agent => {
     const radio = h('input', {type:'radio', 'aria-label':agent.label, name:'settings-agent', value:agent.name, 'data-key':'settings-agent-' + agent.name, 'data-settings-agent':agent.name, disabled:settingsBusy.has('agent') || (!agent.found && agent.status !== 'your command')});
     radio.checked = !!agent.chosen;
@@ -1286,16 +1294,18 @@ function settingsPage() {
   const home = settingsTab === 'home', inDetail = settingsTab === 'addons' && !!detailAddon;
   const pageName = home ? 'Add-ons' : phoneAddon && settingsTab === 'phone' ? phoneAddon.dashboard.label : SETTINGS_PAGE_NAMES[settingsTab] || '';
   // the tabs: the add-on list and an add-on's own page belong to the Add-ons tab
-  const tabs = (typeof SH_TABS === 'object' ? SH_TABS : ['home', 'rules', 'limits', 'safety', 'agent', 'copies', 'people', 'inbox', 'signin', 'problems', 'general', 'about'])
-    .filter(id => !(id === 'signin' && snapshot) && !(id === 'inbox' && (snapshot || typeof inboxSettingsPanel !== 'function'))).flatMap(id => id === 'people' && phoneAddon ? [id, 'phone'] : [id]);
+  const groups = (typeof SH_GROUPS === 'object' ? SH_GROUPS : [['', ['home', 'rules', 'limits', 'agent', 'copies', 'general', 'people', 'notify', 'inbox', 'signin', 'problems', 'about']]])
+    .map(([name, ids]) => [name, (name === 'Connections and help' && phoneAddon ? ['phone', ...ids] : ids)
+      .filter(id => !(id === 'signin' && snapshot) && !(id === 'inbox' && (snapshot || typeof inboxSettingsPanel !== 'function')))]);
   const current = settingsTab === 'addons' ? 'home' : settingsTab;
   const tabLabel = id => id === 'home' ? 'Add-ons' : id === 'phone' ? phoneAddon.dashboard.label : SETTINGS_PAGE_NAMES[id];
   const tabHref = id => id === 'home' ? '#settings' : '#settings/' + (SETTINGS_TAB_ADDRESS[id] || id);
   // keyed by the open tab: a new row per tab, so the master tab row brings the open tab into view on a phone
-  const nav = h('nav', {className:'tabs settings-nav set-rail', 'aria-label':'Settings', 'data-key':'settings-tabs-' + current}, tabs.map(id =>
-    h('a', {href:tabHref(id), 'aria-current':current === id ? 'page' : null, 'data-key':'settings-tab-' + id}, tabLabel(id))));
+  const nav = h('nav', {className:'tabs settings-nav set-rail', 'aria-label':'Settings', 'data-key':'settings-tabs-' + current}, groups.flatMap(([name, ids]) => [
+    name ? h('span', {className:'set-rail-group', 'data-key':'settings-group-' + name}, name) : null,
+    ...ids.map(id => h('a', {href:tabHref(id), 'aria-current':current === id ? 'page' : null, 'data-key':'settings-tab-' + id}, tabLabel(id)))]));
   return fragment(h('div', {className:'settings stack settings-wide', 'data-key':'settings-root', 'data-page':settingsTab},
-    heading('Settings', typeof settingsHomeLine === 'function' ? settingsHomeLine(settings) : ''),
+    heading('Settings', home && typeof settingsHomeLine === 'function' ? settingsHomeLine(settings) : ''),
     typeof ownerSettingsNote === 'function' ? ownerSettingsNote() : null,
     h('div', {className:'settings-layout set-layout'}, nav, h('div', {className:'settings-content'},
     pageName && !inDetail ? h('h2', {className:'set-page-h', 'data-key':'settings-page-name'}, pageName) : null,
@@ -1309,9 +1319,8 @@ function settingsPage() {
         settingsText('strong', {title:String(settings.folder || ''), 'data-key':'settings-folder-name'}, folderName(settings.folder) || state.workspace)),
         snapshot || !settings.folder ? null : settingsText('button', {type:'button', className:'btn outline sm', 'data-copy':String(settings.folder), 'data-key':'settings-copy-path'}, 'Copy path'))))]),
     panel('rules', settingsTab === 'rules' && typeof settingsRulesPage === 'function' ? settingsRulesPage(settings) : []),
-    // ORCH-4150: Limits and Safety rules (pages/settings-limits.js); Helpers at once moved from Your helper to Limits
+    // ORCH-4150: Limits (pages/settings-limits.js); Helpers at once moved from Your helper to Limits
     panel('limits', settingsTab === 'limits' && typeof settingsLimitsPage === 'function' ? settingsLimitsPage(settings) : []),
-    panel('safety', settingsTab === 'safety' && typeof settingsSafetyPage === 'function' ? settingsSafetyPage(settings) : []),
     panel('notify', settingsTab === 'notify' && typeof settingsNotifyPage === 'function' ? settingsNotifyPage(settings) : []),
     panel('copies', copiesCard(settings)),
     panel('problems', [diagCard(settings, false), typeof reportTicketsCard === 'function' ? reportTicketsCard(settings) : null]),
@@ -1767,6 +1776,7 @@ function pageNotice({what, still = '', action = null, tone = 'attn', dataKey = n
 // the frame address's fragment (kit/frame.js takes it out at once); one orch did not ship gets no pass.
 const SHIPPED_SANDBOX = 'allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads';
 const framePasses = new Map(), framePassAsks = new Map(), framePassFailed = new Map(), frameFresh = new Map();
+const framePassTimers = new Map();  // add-on -> the one retry waiting for its pause to end (ORCH-4802)
 let frameGen = 0;  // a dashboard restart (framesForget) ends every pass ask still under way: its answer is the old run's
 // The server ends a pass after its life (`life` seconds, framepass.py LIFE): one kept longer is asked for again
 // before a page opens with it, so its first call never answers 401 (ORCH-1004). The frame on screen keeps its pass
@@ -1775,7 +1785,7 @@ function framePass(name) {
   const kept = framePasses.get(name);
   if (kept && (Date.now() < kept.until || frameShown()?.getAttribute('src')?.includes('#orch-frame=' + kept.pass + '&'))) return kept;
   if (kept) framePasses.delete(name);
-  if (framePassAsks.has(name) || Date.now() - (framePassFailed.get(name) || 0) < 10000) return null;
+  if (framePassAsks.has(name) || Date.now() - (framePassFailed.get(name) || 0) < 10000) return null;  // the pause after a refused or lost ask
   const asked = Date.now(), gen = frameGen;  // the server's clock for the pass starts before its answer arrives
   const ask = fetch('/api/frame-pass', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({addon:name})})
     .then(r => r.ok ? r.json() : null)
@@ -1787,7 +1797,20 @@ function framePass(name) {
       else framePassFailed.set(name, Date.now());
     })
     .catch(() => { if (gen === frameGen) framePassFailed.set(name, Date.now()); })
-    .finally(() => { if (framePassAsks.get(name) === ask) framePassAsks.delete(name); if (gen === frameGen && framePasses.has(name)) render(); });
+    .finally(() => {
+      if (framePassAsks.get(name) === ask) framePassAsks.delete(name);
+      if (gen !== frameGen) return;
+      // a refused ask draws the page too (it says so), and once more after the pause, which asks again: one retry per
+      // add-on, and only while its page is still the one on screen
+      clearTimeout(framePassTimers.get(name)); framePassTimers.delete(name);
+      if (framePasses.has(name)) framePassFailed.delete(name);
+      else framePassTimers.set(name, setTimeout(() => {
+        framePassTimers.delete(name);
+        const r = route();
+        if (framePassFailed.has(name) && r.kind === 'page' && r.id === name) render();
+      }, 10100));
+      render();
+    });
   framePassAsks.set(name, ask);
   return null;
 }
@@ -1818,16 +1841,30 @@ function pageFrame(r) {
   if (stopped) return stopped;
   const shipped = !!addons().find(a => a.name === r.id)?.shipped, base = '/addon/' + r.id + '/' + r.path;
   const entry = shipped && frameEntry(r.path), p = entry ? framePass(r.id) : null;
-  if (entry && !p) { const wait = skeletonFor('page'); wait.dataset.key = 'embed-skeleton'; return wait; }
+  if (entry && !p) {
+    if (framePassFailed.has(r.id)) return framePassNotice(r.id);
+    return frameWait(r);
+  }
   const kept = entry && frameKeep && frameKeep.id === r.id && frameKeep.hash === r.hash && frameKeep.pass === p.pass && frameShown()?.getAttribute('src') === frameKeep.src ? frameKeep.src : null;
   if (!kept) frameKeep = null;
   const src = kept || (entry ? base + '#orch-frame=' + p.pass + '&orch-file=' + p.file + '&orch-chan=' + p.chan + (r.inner ? '&' + r.inner : '') : base + (r.inner ? '#' + r.inner : ''));
   const frame = h('iframe', {className:'embed' + (shellAddons.has(r.id) ? ' embed-shell' : ''), 'data-key':'embed', src, title:addonLabel(addons().find(a => a.name === r.id)), allow:'fullscreen', sandbox:shipped ? SHIPPED_SANDBOX : 'allow-scripts'});  // allow alone: both log a warning (ORCH-186)
   frame.addEventListener('load', () => frameTakesKeys(frame));
   // A skeleton shows until the add-on page has painted, then goes (no blank frame on add-on switch).
-  const skeleton = framesLoaded.has(src) ? null : skeletonFor('page');
-  if (skeleton) { skeleton.dataset.key = 'embed-skeleton'; frame.classList.add('embed-loading'); frame.addEventListener('load', () => framePainted(frame, src), {once:true}); frameSlow(frame, src); }
+  const skeleton = framesLoaded.has(src) ? null : frameWait(r);
+  if (skeleton) { frame.classList.add('embed-loading'); frame.addEventListener('load', () => framePainted(frame, src), {once:true}); frameSlow(frame, src); }
   return fragment(frameSlowNotice(r, src), skeleton, frame);
+}
+// ORCH-4802: while a framed page loads, its name stands where the page's own head will (grey bars below it), so the
+// page never looks like another one. The name only: each page writes its own line under it.
+function frameWait(r) {
+  return h('div', {className:'stack', 'data-key':'embed-skeleton'}, heading(addonLabel(addons().find(a => a.name === r.id)), ''), skeletonFor('section'));
+}
+// ORCH-4802: no pass, no page: say it instead of grey bars that never end.
+function framePassNotice(name) {
+  const again = button('Try again', 'primary sm', () => { framePassFailed.delete(name); render(); });
+  again.dataset.key = 'frame-pass-retry';
+  return fragment(pageNotice({tone:'error', what:'Can’t show ' + addonLabel(addons().find(a => a.name === name)) + ' right now.', still:'It did not answer. Nothing here was changed.', action:again, dataKey:'frame-pass-failed'}));
 }
 // D5 (26 Nov): a page that takes too long says so in the one notice, with Try again, instead of grey bars that never end.
 // Drawn by pageFrame itself (so a redraw keeps it) once the frame for that address has loaded for FRAME_SLOW_MS without luck.
@@ -1902,7 +1939,7 @@ globalThis.addEventListener?.('message', e => {
   const src = frame.getAttribute('src') || '';
   framesLoaded.delete(src);  // the starting page was no load of the add-on page: the new frame gets its skeleton
   if (!document.querySelector('[data-key="embed-skeleton"]')) {
-    const wait = skeletonFor('page'); wait.dataset.key = 'embed-skeleton'; frame.before(wait);
+    frame.before(frameWait(r));
   }
   frame.classList.add('embed-loading');
   frameRetrying.add(frame);
@@ -1918,6 +1955,7 @@ globalThis.addEventListener?.('message', e => {
 function framesForget() {
   frameGen++; framePassAsks.clear();
   framePasses.clear(); framePassFailed.clear(); frameFresh.clear(); frameRetries.clear(); frameKeep = null;
+  framePassTimers.forEach(t => clearTimeout(t)); framePassTimers.clear();
   frameShown()?.remove();
 }
 // A page that is the dashboard's own shell (three columns, no header) says so once; its frame then fills the page.
@@ -3086,7 +3124,7 @@ function signinLoad(force) {
     if (route().kind === 'settings') render();
   });
 }
-function signinDate(sec) { const d = new Date(sec * 1000); return isNaN(d) ? '' : d.toLocaleDateString([], {day:'numeric', month:'short', year:'numeric'}); }
+function signinDate(sec) { return window.UI?.stamp ? window.UI.stamp(new Date(sec * 1000), {time:false}) : ''; }
 async function signinEnd(body, own) {
   const res = await fetch('/session/end', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)}).catch(() => null);
   if (!res || !res.ok) {

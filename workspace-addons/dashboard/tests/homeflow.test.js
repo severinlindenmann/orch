@@ -135,7 +135,7 @@ test('Home A: blocked work first, one line and one action each; Needs you lists 
   assert.equal(text(key(needs, 'need-open-core:q:t2:q1')), 'Open to decide');
   // a result closes in its row through the Review path, Comment opens its card
   assert.equal(key(needs, 'need-close-core:review:r1').attrs['data-result'], 'core:review:r1');
-  assert.equal(key(needs, 'need-comment-core:review:r1').attrs.href, '#review?card=' + encodeURIComponent('core:review:r1'));
+  assert.equal(key(needs, 'need-comment-core:review:r1').attrs.href, '#review?card=' + encodeURIComponent('core:review:r1') + '&comment=1', 'Comment opens the card with the comment box open');
   assert.equal(text(key(page, 'review-all')), 'All 6 in Review →');
   assert.equal(key(page, 'review-all').attrs.href, '#review');
   // a filled Renew in Blocked now is the one filled button: no Needs you row fills its suggested answer
@@ -152,6 +152,21 @@ test('Home A: blocked work first, one line and one action each; Needs you lists 
   const order = ['blocked', 'needs-card', 'needs-notes-card'].map(k => nodes(page).findIndex(n => n.attrs?.['data-key'] === k));
   assert.deepEqual(order, order.slice().sort((a, b) => a - b)); assert.ok(order.every(i => i > -1));
   assert.ok(!key(page, 'tiles') && !key(page, 'review-line') && !key(page, 'finished-today'), 'the number row, the Review line and Finished are gone');
+});
+test('ORCH-4802: an open question stands before finished results, so the three rows never hide what holds up work', () => {
+  const list = [{id:'t1', key:'PIL-1', title:'Newsletter', status:'waiting', questions:[{id:'q1', text:'Which colour for 1?', options:['Blue', 'Green']}]},
+    ...['r1', 'r2', 'r3'].map(id => ({id, key:'PIL-' + id, title:'Result ' + id, status:'review'}))];
+  const c = homeCtx(list, [ask(1, 't1')], {review:cards(qcard('t1', true), rcard('r1'), rcard('r2'), rcard('r3')),
+    counts:{needs_you:{stopped:0, queue:[], items:[{ticket:'r1'}, {ticket:'r2'}, {ticket:'r3'}, {ticket:'t1', question:'q1'}]}, in_progress:[], not_started:[]}});
+  const needs = key(c.home(), 'needs-card');
+  assert.deepEqual(keys(needs, /^need-core:/).map(n => n.attrs['data-key']), ['need-core:q:t1:q1', 'need-core:review:r1', 'need-core:review:r2']);
+});
+test('ORCH-4802: "New helpers wait" says why, what happens next and has Open Monitor', () => {
+  const c = homeCtx([{id:'o1', title:'Plan the trip', status:'ready'}], [], {}, {age:() => '5 min ago'});
+  const row = c.noteRow({id:'monitor:hold-1', source:'monitor', kind:'monitor:hold', ticket:null, tone:'bad', since:at,
+    title:'New helpers wait: this computer is busy', text:'They start by themselves when it calms down.'});
+  assert.equal(text(row), 'New helpers wait: this computer is busyThey start by themselves when it calms down.Open Monitor');
+  assert.equal(key(row, 'need-monitor:hold-1-open').attrs.href, '#addon/monitor');
 });
 test('ORCH-4890: up to three short answers answer on Home; four, long ones or a question that is not one tap open first', () => {
   const row = (options, oneTap = true) => {
@@ -186,32 +201,36 @@ test('Home A: with nothing blocked there is no Blocked card; the first row fills
   // a result whose card cannot be closed yet (a question still open on it) opens on Review
   const one = homeCtx([{id:'r1', key:'PIL-1', title:'Result', status:'review'}], [], {review:cards(rcard('r1', {blocked:'A question on this ticket still waits for your answer.', need:'A question on this ticket still waits for your answer'})),
     counts:{needs_you:{stopped:0, queue:[], items:[{ticket:'r1'}]}}}).home();
-  assert.match(text(key(one, 'need-core:review:r1')), /^checkA question on this ticket still waits for your answer\.PIL-1 ?ResultOpen to decide$/);
+  assert.match(text(key(one, 'need-core:review:r1')), /^checkResultPIL-1 ?A question on this ticket still waits for your answerOpen to decide$/);
+  // ORCH-4802: two results never read the same: the ticket is the title, the second line says what waits and what came out
+  const said = homeCtx([done('r3', 'Order new chairs', at, 'Twelve chairs ordered, they arrive on Friday.')].map(t => ({...t, key:'PIL-3', status:'review'})), [], {review:cards(rcard('r3')),
+    counts:{needs_you:{stopped:0, queue:[], items:[{ticket:'r3'}]}}}).home();
+  assert.match(text(key(said, 'need-core:review:r3')), /^checkOrder new chairsPIL-3 ?Result ready: Twelve chairs ordered, they arrive on Friday\./);
   // a result the Reviewer left for the person (the core's stopped: reviewer:unsure item) is a result row with Close it
   const unsure = homeCtx([{id:'r2', key:'PIL-2', title:'Paint the room', status:'review'}], [], {review:cards(rcard('r2', {ask:'Look at the result: Close it if it is right, or press Keep working.'})),
     counts:{needs_you:{stopped:1, queue:[], items:[{ticket:'r2', question:null, stopped:'reviewer:unsure', row:'core:unsure:r2'}]}}}).home();
-  assert.match(text(key(unsure, 'need-core:review:r2')), /^checkThe result is ready to check\.PIL-2 ?Paint the roomComment$/, 'never the card\'s words about Review\'s buttons');
+  assert.match(text(key(unsure, 'need-core:review:r2')), /^checkPaint the roomPIL-2 ?Result readyComment$/, 'never the card\'s words about Review\'s buttons');
   assert.equal(key(unsure, 'need-close-core:review:r2').attrs['data-result'], 'core:review:r2');
   // ORCH-5634: a result the card itself would keep working on (suggest 'no': a step left, no picture of the result, a part
   // without proof) never offers a one-tap Close it: the row says what is left and opens Review to decide
   const leftRow = more => { const p = homeCtx([{id:'r3', key:'PIL-3', title:'Paint the room', status:'review'}], [], {review:cards(rcard('r3', more)), counts:{needs_you:{stopped:0, queue:[], items:[{ticket:'r3'}]}}}).home();
     return {row:key(p, 'need-core:review:r3'), close:key(p, 'need-close-core:review:r3'), open:key(p, 'need-open-core:review:r3')}; };
   for (const [more, says] of [
-    [{suggest:'no', left:{tone:'warn', title:'1 step is left', text:'Keep working finishes it.'}}, '1 step is left.'],
-    [{suggest:'no', left:{tone:'bad', title:'No picture of the result', text:'Look at the work itself before you close it.'}}, 'No picture of the result.'],
-    [{suggest:'wait', left:{tone:'warn', title:'Pull request #12 is not merged yet', text:'Press Later and wait for the merge.'}}, 'Pull request #12 is not merged yet.'],
-    [{suggest:'no', need:'A part you asked for may be missing', left:{tone:'warn', title:'1 part has no proof'}}, 'A part you asked for may be missing.']]) {
+    [{suggest:'no', left:{tone:'warn', title:'1 step is left', text:'Keep working finishes it.'}}, '1 step is left'],
+    [{suggest:'no', left:{tone:'bad', title:'No picture of the result', text:'Look at the work itself before you close it.'}}, 'No picture of the result'],
+    [{suggest:'wait', left:{tone:'warn', title:'Pull request #12 is not merged yet', text:'Press Later and wait for the merge.'}}, 'Pull request #12 is not merged yet'],
+    [{suggest:'no', need:'A part you asked for may be missing', left:{tone:'warn', title:'1 part has no proof'}}, 'A part you asked for may be missing']]) {
     const r = leftRow(more);
     assert.ok(!r.close, says + ' no one-tap Close it');
-    assert.ok(text(r.row).startsWith('check' + says + 'PIL-3'), text(r.row));
-    assert.match(text(r.row), /Paint the roomOpen to decide$/);
+    // ORCH-4802: the ticket is the title, what is left is the line under it
+    assert.match(text(r.row), new RegExp('^checkPaint the roomPIL-3 ?' + says + 'Open to decide$'));
     assert.equal(r.open.attrs.href, '#review?card=' + encodeURIComponent('core:review:r3'));
     assert.equal(nodes(r.row).find(n => n.attrs?.['data-tone']).attrs['data-tone'], 'attn');
   }
   // nothing left (suggest 'ok'): still one tap
   const clear = leftRow({suggest:'ok', left:{tone:'ok', title:'All steps are done'}});
   assert.equal(clear.close.attrs['data-result'], 'core:review:r3'); assert.ok(!clear.open);
-  assert.match(text(clear.row), /^checkThe result is ready to check\.PIL-3 ?Paint the roomComment$/);
+  assert.match(text(clear.row), /^checkPaint the roomPIL-3 ?Result readyComment$/);
   // a read-only copy answers nothing: Open goes to the ticket
   const copy = homeCtx(list, calm, {review:cards(qcard('t1', true)), counts:{needs_you:{stopped:0, queue:[], items:[{ticket:'t1', question:'q1'}]}}}, {snapshot:true}).home();
   assert.equal(key(copy, 'need-open-core:q:t1:q1').attrs.href, '#ticket/t1');

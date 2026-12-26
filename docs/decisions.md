@@ -68,6 +68,10 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-22 (ORCH-4723, owner): Helpers take turns on a shared thing through one general lock, `orch lock` (browser,
   mailbox, app deploy). Owner picked the full version over the small one (q1). A lock always ends by itself, and a
   person never waits for one.
+- 2026-12-22 (ORCH-4802, owner "Merge all 63" on q2): **On Review the bottom bar holds only the buttons.** The lines
+  that explain them stand at the end of the card and a warning stands under the title; this replaces the pinned lines
+  of ORCH-477. Also accepted: the Settings headings "Helpers", "Workspace and people" and "Connections and help", and
+  "Not confirmed" for a message its receiver never confirmed.
 - 2026-12-23 (ORCH-4747, owner): **a whole agent session may run on the owner's spare computers.** The only secret it may
   bring is an Anthropic API key with a spend limit, never a subscription login. Push and pull requests stay on the home
   computer. The sign-in part is replaced by the next line.

@@ -140,6 +140,14 @@ Home: the question is body text; answering moves the card out, the next one in, 
   "Update now" that opens Settings > About & updates. Same banner as the note after an update; it has no "Got it" and
   goes away when the update ran.
 
+## ORCH-4802
+
+- Needs you: an open question stands before finished results, so the three rows never hide what holds up work (uxcore-1).
+- A result row is headed by its ticket; the second line says what waits ("Result ready" and its first sentence, or the card's own need) (uxcore-5).
+- Comment opens the result's card on Review with the comment box open and focused (uxcore-9).
+- Monitor's hold row says why new helpers wait and what happens next, with Open Monitor (uxcore-12).
+- Phone: More leaves out the pages that are tabs at the bottom (uxcore-13, open home.html at 390 and tap More).
+
 ## Up to three short answers in a Needs you row (22 Dec, ORCH-4890, owner pick A)
 
 - The first Needs you row is a plain question with three short answers: one click answers it (5 s Undo), the suggested one

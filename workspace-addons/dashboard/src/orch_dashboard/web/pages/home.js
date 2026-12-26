@@ -32,7 +32,11 @@ function noteRow(row) {
   const t = ticketOf(row.ticket), source = !t && row.source ? addonName(row.source) : '', when = typeof age === 'function' ? age(row.since) : '';
   const meta = [t ? [window.DashHelpers.ticketKey(t), clean(t.title)].filter(Boolean).join(' ') : source, when].filter(Boolean).join(' · ');
   const said = shortQuestion(needQuestion(row)), title = source && String(said).trim().toLowerCase() === String(row.source).toLowerCase() ? source : window.DashHelpers.plainWhy(said, 'The helper');
-  return listRow(key, clean(title), meta, t ? h('a', {className:'btn outline sm', href:href(t.id), 'data-key':key + '-open'}, 'Open') : null, {'data-need-row':row.id});
+  // ORCH-4802: Monitor's row has no ticket: what happens next is its second line, and Monitor is one click away
+  const watch = !t && row.source === 'monitor';
+  const open = t ? h('a', {className:'btn outline sm', href:href(t.id), 'data-key':key + '-open'}, 'Open')
+    : watch ? h('a', {className:'btn outline sm', href:'#addon/monitor', 'data-key':key + '-open'}, 'Open Monitor') : null;
+  return listRow(key, clean(title), watch && row.kind === 'monitor:hold' ? clean(row.text) : meta, open, {'data-need-row':row.id});
 }
 // The Factory page's address of an order's draft or proposal (the Review card links there); the ticket without that page.
 function factoryOrderHref(id, part) {
@@ -424,6 +428,13 @@ function changedWords(t) {
   const n = typeof completionNotes === 'function' ? completionNotes(t)[0] : null;
   return n ? {head:n.head, detail:n.body} : null;
 }
+// The first plain sentence of a result waiting to be checked: what the helper wrote changed, else the last finished
+// task's own line. '' when there is none.
+function resultSentence(t) {
+  const task = array(t.checklist).filter(c => c && c.done && !c.wont_do).at(-1);
+  const words = typeof outcomeOf === 'function' && outcomeOf(t).changed || (task ? window.DashHelpers.outcome(task) : '');
+  return words === 'Completed.' ? '' : plainChanged(String(words).split('\n')[0], 90);
+}
 // Plain words only (ORCH-407, report r-1118-0544: whole helper summaries with commit ids, file
 // and test names, 8+ lines each): the sentences without technical names, in order, up to CHANGED_CHARS; when no
 // sentence is plain, the first one, cut short.
@@ -547,12 +558,13 @@ function reviewCardOf(id) { return array(state?.review?.cards).find(c => c && c.
 const needAddress = id => '#review?card=' + encodeURIComponent(id);
 // the row of a Needs you item: its round icon, its words and where it comes from, and its buttons at the end
 const fullName = t => [typeof t.key === 'string' && !/^t_/.test(t.key) ? t.key : '', clean(t.title)].filter(Boolean).join(' ');
-function needItemRow(id, tone, icon, title, t, side) {
+// The second line names the ticket; a result row, whose title is the ticket, says there what waits (fact).
+function needItemRow(id, tone, icon, title, t, side, fact) {
   return h('div', {className:'short-row short-wrap home-need-row', 'data-key':'need-' + id, 'data-need-row':id, 'data-counts':'1'},
     h('span', {className:'short-ic', 'data-tone':tone, 'aria-hidden':'true'}, iconEl(icon)),
     // a long question or ticket name is cut (two lines, one line) and says itself whole on hover
     h('span', {className:'grow'}, h('span', {className:'short-title', title}, title),
-      h('span', {className:'short-fact', title:fullName(t)}, window.DashHelpers.keyTag(t, h), clean(t.title))),
+      h('span', {className:'short-fact', title:fact ? fullName(t) + ' · ' + fact : fullName(t)}, window.DashHelpers.keyTag(t, h), fact || clean(t.title))),
     h('span', {className:'short-side'}, side));
 }
 // A question: the plain ones (the core's one_tap: no money, nothing that cannot be undone, nothing sent out) with up to
@@ -571,20 +583,22 @@ function needQuestionRow(item, fill) {
   return needItemRow(id, 'attn', 'comment', shortQuestion(clean(q.text)), t, side);
 }
 // A result to check: the card's own OK word (Close it) answers it through the Review page's path (review.answer, after the
-// same 5 s Undo); Comment opens its card on Review. A card that cannot be closed yet (a question still open) opens there.
+// same 5 s Undo); Comment opens its card on Review with the comment box open. A card that cannot be closed yet (a question still open) opens there.
 // So does one the card itself would keep working on (ORCH-5634: its suggest is 'no', a step left, a part without proof,
 // no picture of the result), or whose pull request is not merged yet (ORCH-5893, 'wait'): the row says what is left and never offers a one-tap Close it.
 function needResultRow(item, fill) {
   const t = ticketOf(item.ticket);
   if (!t) return null;
   // the card's short need ("A part you asked for may be missing") when it has one; its long ask names Review's buttons
-  const id = 'core:review:' + t.id, card = reviewCardOf(id), need = clean(card?.card?.need || '').replace(/\.?$/, '.');
-  const open = ['no', 'wait'].includes(card?.card?.suggest), left = open ? clean(card.card.left?.title || '').replace(/\.?$/, '.') : '';
+  const id = 'core:review:' + t.id, card = reviewCardOf(id), need = clean(card?.card?.need || '').replace(/\.$/, '');
+  const open = ['no', 'wait'].includes(card?.card?.suggest), left = open ? clean(card.card.left?.title || '').replace(/\.$/, '') : '';
+  // ORCH-4802: the ticket is the row's title (the only thing that differs between results); what waits is the second line
+  const said = need || left ? '' : resultSentence(t);
   const here = !snapshot && card && !card.card?.blocked && !open && typeof card.digest === 'string';
   const side = here ? [h('div', {'data-result':id, 'data-fill':fill ? '1' : null, 'data-key':'need-close-' + id}),
-    h('a', {className:'btn outline sm', href:needAddress(id), 'data-key':'need-comment-' + id}, 'Comment')]
+    h('a', {className:'btn outline sm', href:needAddress(id) + '&comment=1', 'data-key':'need-comment-' + id}, 'Comment')]
     : h('a', {className:'btn outline sm', href:snapshot ? href(t.id) : needAddress(id), 'data-key':'need-open-' + id}, snapshot ? 'Open' : 'Open to decide');
-  return needItemRow(id, open ? 'attn' : 'ok', 'check', need.length > 1 ? need : left.length > 1 ? left : 'The result is ready to check.', t, side);
+  return needItemRow(id, open ? 'attn' : 'ok', 'check', clean(t.title), t, side, need || left || 'Result ready' + (said ? ': ' + said : ''));
 }
 // ORCH-4412: one row per Space that waits ("World Trip 2027 · 3 waiting"), so a Space not opened for days is never
 // forgotten; it opens that Space's Review.
@@ -595,7 +609,8 @@ function spaceWaitRow({space:sp, n}) {
 }
 function needsCard(items, waiting, filled, spaces = []) {
   const rows = [];
-  for (const i of items) {
+  // ORCH-4802: an open question holds up work, so it stands before the finished results (each kept in the core's order)
+  for (const i of [...items].sort((a, b) => !!b.question - !!a.question)) {
     if (rows.length >= NEEDS_SHOWN) break;
     const fill = filled && !rows.length;
     // a result the Reviewer left for the person (stopped: reviewer:unsure) is its Check card on Review: a result row too

@@ -422,7 +422,7 @@ function ticketSelect(label, key, choices, value, onChange) {
 function viewChips() {
   const current = savedView(), filtered = !!(ticketSearch || ticketPerson || ticketGroup);
   const chip = (label, active, attrs) => h('a', Object.assign({className:'chip view-chip' + (active ? ' active' : ''), 'aria-current':active ? 'true' : null}, attrs), label);
-  return h('div', {className:'view-chips row', role:'group', 'aria-label':'Ticket views', 'data-key':'view-chips'},
+  return h('div', {className:'view-chips row chip-scroll', role:'group', 'aria-label':'Ticket views', 'data-key':'view-chips'},
     TICKET_VIEWS.map(([id, text]) => chip(id ? (id === 'stuck' ? stuckLabel() : text) : 'All', id === current && !filtered, {href:ticketAddress({view:id}), 'data-key':'view-chip-' + (id || 'all')})));
 }
 // O-14, improved 28 Nov, then ORCH-4223 (Spaces 2, draft D2 the owner approved 15 Dec): what the list leaves out is ONE
@@ -430,26 +430,30 @@ function viewChips() {
 // line is shown. Space tickets (unticked at first) and Sub-tickets (the former Top tickets only, ticked at first), each
 // with its number; the same menu on the List, the Board and the Calendar. A line shows only where it has something to
 // do (a ticket in an open Space, a ticket with sub-tickets), or while it hides, so it can be ticked again.
-function showMenu() {
+function showLines(prefix = '') {
   const all = tickets(), parents = new Set(all.map(c => c.parent).filter(Boolean));
   const subsHere = ticketTop || all.some(t => parents.has(t.id) || (t.key && parents.has(t.key)));
   const spacesHere = all.some(t => spaceOf(t));
   if (!subsHere && !spacesHere) return null;
   const spaceN = spacesHidden(), subN = topHidden();
   const hidden = (ticketSpaces ? 0 : spaceN) + (ticketTop ? subN : 0);
-  const label = hidden ? hidden + ' hidden' : 'All tickets';
   const opt = (id, words, on, n) => {
-    const box = h('input', {type:'checkbox', checked:on ? '' : null, 'data-show-opt':id, 'data-key':'show-opt-' + id, 'aria-describedby':id === 'spaces' ? 'show-note' : null});
+    const box = h('input', {type:'checkbox', checked:on ? '' : null, 'data-show-opt':id, 'data-key':prefix + 'show-opt-' + id, 'aria-describedby':id === 'spaces' ? prefix + 'show-note' : null});
     box.addEventListener('change', event => showOption(id, !!(event?.currentTarget || event?.target)?.checked));
-    return h('label', {className:'show-opt', 'data-key':'show-' + id}, box, h('span', {}, words, ' ', h('span', {className:'meta', 'data-key':'show-count-' + id}, '(' + n + ')')));
+    return h('label', {className:'show-opt', 'data-key':prefix + 'show-' + id}, box, h('span', {}, words, ' ', h('span', {className:'meta', 'data-key':prefix + 'show-count-' + id}, '(' + n + ')')));
   };
-  return h('details', {className:'menu show-menu', 'data-key':'show-menu'},
-    h('summary', {className:'btn outline', 'aria-label':'What the list shows: ' + label, 'data-hiding':hidden ? 'true' : null, 'data-key':'show-menu-btn'}, iconEl('filter'), h('span', {'data-key':'show-menu-label'}, label), h('span', {className:'chev', 'aria-hidden':'true'})),
-    h('div', {className:'menu-pop show-pop', role:'group', 'aria-label':'What the list shows'},
-      h('p', {className:'eyebrow'}, 'Show'),
-      spacesHere ? opt('spaces', 'Space tickets', ticketSpaces, spaceN) : null,
-      subsHere ? opt('subs', 'Sub-tickets', !ticketTop, subN) : null,
-      spacesHere ? h('p', {className:'meta show-note', id:'show-note'}, 'Their questions wait in their Space\u2019s Review.') : null));
+  return {hidden, lines:[h('p', {className:'eyebrow'}, 'Show'),
+    spacesHere ? opt('spaces', 'Space tickets', ticketSpaces, spaceN) : null,
+    subsHere ? opt('subs', 'Sub-tickets', !ticketTop, subN) : null,
+    spacesHere ? h('p', {className:'meta show-note', id:prefix + 'show-note'}, 'Their questions wait in their Space\u2019s Review.') : null]};
+}
+function showMenu() {
+  const show = showLines();
+  if (!show) return null;
+  const label = show.hidden ? show.hidden + ' hidden' : 'All tickets';
+  return h('details', {className:'menu show-menu wide-only', 'data-key':'show-menu'},
+    h('summary', {className:'btn outline', 'aria-label':'What the list shows: ' + label, 'data-hiding':show.hidden ? 'true' : null, 'data-key':'show-menu-btn'}, iconEl('filter'), h('span', {'data-key':'show-menu-label'}, label), h('span', {className:'chev', 'aria-hidden':'true'})),
+    h('div', {className:'menu-pop show-pop', role:'group', 'aria-label':'What the list shows'}, show.lines));
 }
 // A tick in the Show menu: ticked = shown. The menu stays open, so both lines can be changed at once.
 function showOption(id, on) {
@@ -457,7 +461,9 @@ function showOption(id, on) {
   else if (id === 'subs') { ticketTop = !on; storeTop(!on); }
   else return;
   writeTicketAddress(); render();
-  if (typeof document === 'object') document.querySelector('[data-key="show-opt-' + id + '"]')?.focus();  // the keyboard stays on the tick after the redraw
+  if (typeof document !== 'object') return;
+  const wide = document.querySelector('[data-key="show-opt-' + id + '"]');  // the keyboard stays on the tick after the redraw
+  (wide?.offsetParent === null ? document.querySelector('[data-key="phone-show-opt-' + id + '"]') : wide)?.focus();
 }
 function stuckLabel() {
   const n = ticketParents(tickets()).filter(isStuck).length;
@@ -476,14 +482,32 @@ function changeTicketSearch(value) {
     render();
   }, 80);
 }
+// Person and Part of, where there is a choice; `prefix` names the phone's copies in its Filter menu
+function ticketSelects(prefix = '') {
+  const people = ticketOwners(tickets()), picked = ticketPerson ? ownerKey(ticketPerson) : '';
+  const person = people.length > 1 || ticketPerson ? ticketSelect('Person', prefix + 'ticket-person', [['', 'Everyone'], ...people], picked, value => { ticketPerson = value; writeTicketAddress(); render(); }) : null;
+  const all = tickets(), parents = new Set(all.map(c => c.parent).filter(Boolean)), heads = all.filter(t => parents.has(t.id) || (t.key && parents.has(t.key))).sort((a, b) => String(a.title).localeCompare(String(b.title)));
+  const group = heads.length || ticketGroup ? ticketSelect('Part of', prefix + 'ticket-group', [['', 'Any ticket'], ...heads.map(t => [t.id, boardShort(t.title, 40)])], ticketGroup, value => { ticketGroup = value; writeTicketAddress(); render(); }) : null;
+  return {group, person};
+}
+// ORCH-4802: on a phone the layout, Part of, Person and Show are one Filter menu beside the search, so tickets show
+// on the first screen; the button says how many the list hides
+function phoneFilter() {
+  const {group, person} = ticketSelects('phone-'), show = showLines('phone-');
+  const label = show?.hidden ? 'Filter \u00b7 ' + show.hidden + ' hidden' : 'Filter';
+  const narrowed = !!(show?.hidden || ticketPerson || ticketGroup || ticketView !== 'list');
+  return h('details', {className:'menu show-menu phone-only', 'data-key':'phone-filter'},
+    h('summary', {className:'btn outline', 'data-hiding':narrowed ? 'true' : null, 'data-key':'phone-filter-btn'}, iconEl('filter'), h('span', {}, label), h('span', {className:'chev', 'aria-hidden':'true'})),
+    h('div', {className:'menu-pop show-pop', role:'group', 'aria-label':'Filter the tickets'},
+      h('p', {className:'eyebrow'}, 'View'), layoutToggle('phone-view-', '', false), person, group, show?.lines));
+}
 function ticketFilters() {
   const input = h('input', {className:'input', type:'search', placeholder:'Search tickets', 'aria-label':'Search tickets', 'data-key':'ticket-search', value:ticketSearch});
   input.addEventListener('input', event => changeTicketSearch(event.currentTarget.value));
-  const people = ticketOwners(tickets()), picked = ticketPerson ? ownerKey(ticketPerson) : '';
-  const person = people.length > 1 || ticketPerson ? ticketSelect('Person', 'ticket-person', [['', 'Everyone'], ...people], picked, value => { ticketPerson = value; writeTicketAddress(); render(); }) : null;
-  const all = tickets(), parents = new Set(all.map(c => c.parent).filter(Boolean)), heads = all.filter(t => parents.has(t.id) || (t.key && parents.has(t.key))).sort((a, b) => String(a.title).localeCompare(String(b.title)));
-  const group = heads.length || ticketGroup ? ticketSelect('Part of', 'ticket-group', [['', 'Any ticket'], ...heads.map(t => [t.id, boardShort(t.title, 40)])], ticketGroup, value => { ticketGroup = value; writeTicketAddress(); render(); }) : null;
-  return [group, person, h('span', {className:'grow'}), h('label', {className:'search-field'}, input), showMenu()];
+  const {group, person} = ticketSelects();
+  // the box hides the select on a phone, together with whatever the kit draws over it
+  const wide = node => node && h('span', {className:'wide-only'}, node);
+  return [wide(group), wide(person), h('span', {className:'grow wide-only'}), h('label', {className:'search-field search-grow'}, input), showMenu()];
 }
 // The Person choices: one [key, name] per person (ownerKey), named as "You: ..." says when it is the person, else the
 // first spelling that starts with a capital letter.
@@ -603,7 +627,7 @@ function dueCell(t) {
 }
 function spendCell(t) { const words = window.DashHelpers.spendWords(t.spend); return h('span', {className:'meta', title:words ? undefined : 'Not recorded'}, words || '–'); }
 // One table row (a ticket or a part under its parent). `section` is the group it sits in.
-function treeBranch(rows, index, section) {
+function treeBranch(rows, index, section, cols) {
   const row = rows[index], t = row.ticket;
   if (!treeSeen.has(t.id)) { treeSeen.add(t.id); treeExpanded.add(t.id); }
   const open = treeExpanded.has(t.id), children = [];
@@ -619,9 +643,9 @@ function treeBranch(rows, index, section) {
     pickCell(t), h('td', {className:'ticket-cell title-cell'}, h('div', {className:'ticket-line'},
       row.children ? h('button', {type:'button', className:'btn ghost icon sm', 'data-action':'tree', 'data-ticket':t.id, 'aria-expanded':open, 'aria-label':(open ? 'Collapse ' : 'Expand ') + clean(t.title)}, iconEl('down')) : null,
       h('a', {href:ticketOpenHref(t), className:'truncate', title:clean(t.title)}, window.DashHelpers.keyTag(t, h), clean(t.title)), window.DashHelpers.kindTag(t, h), titleTag(t), spaceChip(t), prepareWord(t), row.parentMissing && !inRelease ? partOfTag(t) : null), sub),
-    h('td', {className:'due-cell'}, dueCell(t)),
+    cols.due ? h('td', {className:'due-cell'}, dueCell(t)) : null,
     h('td', {className:'steps'}, stepsCell(t, row)),
-    h('td', {className:'numeric spend-cell'}, spendCell(t)),
+    cols.spend ? h('td', {className:'numeric spend-cell'}, spendCell(t)) : null,
     h('td', {className:'meta when' + (t.quiet_since ? ' quiet' : ''), title:whenTitle(at)}, t.quiet_since ? window.DashHelpers.quietWords(t.quiet_since, now()) : at && window.DashHelpers.ago ? (shown(t).status === 'done' ? 'Finished ' : '') + window.DashHelpers.ago(at, Date.now()) : ''),
     h('td', {className:'ticket-mark nowrap'}, ticketMark(t)),
     h('td', {className:'ticket-actions'}, h('div', {className:'ticket-actions-row'}, ticketMenu(t, 'tree'))));
@@ -629,7 +653,7 @@ function treeBranch(rows, index, section) {
   node.classList.add('row-click');
   // the ⋯ menu (a details with its summary) is not a click on the row: it opens the menu, never the ticket (ORCH-2581)
   node.addEventListener('click', e => { if (!e.target.closest('a,button,select,input,label,summary,details,[role="menu"]')) location.hash = ticketOpenHref(ticketOf(t.id) || t); });
-  return fragment(node, open ? children.map(i => treeBranch(rows, i, section)) : null);
+  return fragment(node, open ? children.map(i => treeBranch(rows, i, section, cols)) : null);
 }
 // ORCH-742 (look B): a saved ticket in Backlog says quietly where Prepare stands; Prepared means described, not checked
 function prepareWord(t) {
@@ -663,8 +687,15 @@ let ticketView = 'list';
 try { ticketView = storedTicketView(); } catch (_) { /* no storage: the list */ }
 const boardMore = new Set();
 // Two steady rows at every width (as the mockup): layout, Part of, Person and search; then the view chips on their own row.
+const layoutToggle = (prefix, cls = '', icons = true) => h('div', {className:'view-toggle' + cls, role:'group', 'aria-label':'How to show tickets'}, [['list', 'List', 'text'], ['board', 'Board', 'table'], ['calendar', 'Calendar', 'calendar']].map(([id, label, icon]) => h('button', {type:'button', className:'btn ghost seg', 'aria-pressed':ticketView === id, 'data-action':'view', 'data-view':id, 'data-key':prefix + id}, icons ? iconEl(icon) : null, label)));
 const viewToggle = () => h('div', {className:'board-toolbar row', 'data-key':'board-tools'},
-  h('div', {className:'view-toggle', role:'group', 'aria-label':'How to show tickets'}, [['list', 'List', 'text'], ['board', 'Board', 'table'], ['calendar', 'Calendar', 'calendar']].map(([id, label, icon]) => h('button', {type:'button', className:'btn ghost seg', 'aria-pressed':ticketView === id, 'data-action':'view', 'data-view':id, 'data-key':'view-' + id}, iconEl(icon), label))), ticketFilters(), viewChips());
+  layoutToggle('view-', ' wide-only'), ticketFilters(), phoneFilter(), viewChips());
+// The Tickets heading: on a phone without its second line, with Triage beside it (ORCH-4802)
+function ticketsHeading() {
+  const head = heading('Tickets', 'Every ticket, from Backlog to Done.', {actions:fragment(triageButton())});
+  head?.classList?.add('heading-tight');
+  return head;
+}
 /* ORCH-576 (owner picked draft C, 18 Nov): every status is a row of small tiles, the most urgent row first. A tile is
    the title (2 lines) and one line: tasks, ONE signal, the ticket it is part of, one add-on icon, ⋯. Kit: .status-row,
    .ticket-tile, .parts-bar, .kind-tag, .scope-bar (widgets.css). Drag, the ⋯ menu and the moves are the same as before. */
@@ -1188,7 +1219,11 @@ const searchMore = () => searchServed() && hits.next != null ? () => searchPage(
 function ticketTable(visible) {
   const rel = shelfReleases(visible), groups = ticketGroups(visible.filter(t => !rel.inRelease.has(t.id)));
   if (!foldSeen) { foldSeen = true; if (groupCount('done', groups.find(g => g.status === 'done')?.tickets.length || 0) > 5) foldedGroups.add('done'); }
-  const body = [], cols = picking() ? 8 : 7;
+  // ORCH-4802: Due and Time · cost are columns only when some loaded ticket has one; a column of dashes takes the
+  // title's room
+  const loaded = [...tickets(), ...visible];
+  const has = {due:loaded.some(t => t.due), spend:loaded.some(t => window.DashHelpers.spendWords(t.spend))};
+  const body = [], cols = (picking() ? 8 : 7) - (has.due ? 0 : 1) - (has.spend ? 0 : 1);
   releaseFolds(rel.groups);
   for (const group of rel.groups) {
     const status = group.status, rows = window.DashHelpers.treeRows(group.tickets);
@@ -1198,7 +1233,7 @@ function ticketTable(visible) {
     body.push(h('tr', {className:'group-row', 'data-key':'group-' + status}, h('th', {colSpan:cols}, h('div', {className:'group-head'}, toggle, folded ? null : releaseOpen(group)))));
     if (folded) continue;
     const roots = rows.map((row, i) => ({row, i})).filter(({row}) => row.depth === 0), cap = capOf('list-' + status);
-    for (const {i} of roots.slice(0, cap)) body.push(treeBranch(rows, i, status));
+    for (const {i} of roots.slice(0, cap)) body.push(treeBranch(rows, i, status, has));
     if (roots.length > cap) body.push(h('tr', {className:'group-row', 'data-key':'more-row-' + status}, h('td', {colSpan:cols}, moreMark('list-' + status, roots.length - cap))));
   }
   for (const status of groupOrder()) {
@@ -1213,18 +1248,18 @@ function ticketTable(visible) {
     body.push(h('tr', {className:'group-row', 'data-key':'group-' + status}, h('th', {colSpan:cols}, h('div', {className:'group-head'}, toggle))));
     if (folded) continue;
     const cap = capOf('list-' + status), fetchMore = status === 'done' && moreFinished(group.tickets.length) ? loadFinished : null;
-    for (const {i} of roots.slice(0, cap)) body.push(treeBranch(rows, i, status));
+    for (const {i} of roots.slice(0, cap)) body.push(treeBranch(rows, i, status, has));
     if (roots.length > cap || fetchMore) body.push(h('tr', {className:'group-row', 'data-key':'more-row-' + status}, h('td', {colSpan:cols}, moreMark('list-' + status, roots.length - cap, fetchMore))));
   }
   const more = searchMore();
   if (more) body.push(h('tr', {className:'group-row', 'data-key':'more-row-search'}, h('td', {colSpan:cols}, moreMark('search', 0, more))));
   // This week: one total line of helper time and money under the table
-  if (savedView() === 'this-week') {
+  if (savedView() === 'this-week' && has.spend) {
     const total = window.DashHelpers.spendTotal(visible);
-    body.push(h('tr', {className:'group-row', 'data-key':'week-total'}, h('th', {colSpan:cols - 4}, h('span', {className:'meta'}, 'This week')),
+    body.push(h('tr', {className:'group-row', 'data-key':'week-total'}, h('th', {colSpan:(picking() ? 1 : 0) + (has.due ? 3 : 2)}, h('span', {className:'meta'}, 'This week')),
       h('th', {className:'numeric'}, h('span', {className:'meta'}, window.DashHelpers.spendWords(total) || '–')), h('th', {colSpan:3})));
   }
-  const heads = [[searchHead(unfiltered() ? Math.max(0, workCount() - (ticketSpaces ? 0 : spacesHidden())) : visible.length), ''], ['Due', ''], ['Tasks', ''], ['Time · cost', 'numeric'], ['Last change', ''], ['State', '']];
+  const heads = [[searchHead(unfiltered() ? Math.max(0, workCount() - (ticketSpaces ? 0 : spacesHidden())) : visible.length), ''], ...(has.due ? [['Due', '']] : []), ['Tasks', ''], ...(has.spend ? [['Time · cost', 'numeric']] : []), ['Last change', ''], ['State', '']];
   return h('div', {className:'table-wrap', 'data-key':'ticket-table'}, h('table', {className:'ticket-table'},
     h('thead', {}, h('tr', {}, pickAll(visible), heads.map(([label, cls]) => h('th', {scope:'col', className:cls || null}, label)), h('th', {scope:'col'}, h('span', {className:'sr-only'}, 'Actions')))),
     h('tbody', {}, body)));
@@ -1570,8 +1605,8 @@ function list() {
   if (!tickets().length) return fragment(heading('Tickets'), brokenFilesBanner(), ticketsEmpty());
   // the needs-you number shows only on the Review badge of the menu (ORCH-1616, owner: less noise)
   // ORCH-4520: the Queue tab is its own page under the same heading and tabs (no views, filters or layouts)
-  if (ticketShelf === 'queue' && typeof queuePage === 'function') return fragment(heading('Tickets', 'Every ticket, from Backlog to Done.', {actions:fragment(triageButton())}), brokenFilesBanner(), shelfTabs(), queuePage());
-  const top = [heading('Tickets', 'Every ticket, from Backlog to Done.', {actions:fragment(triageButton())}), brokenFilesBanner(), shelfTabs(), tickets().length ? viewToggle() : null, searchSaid(visible.length)];
+  if (ticketShelf === 'queue' && typeof queuePage === 'function') return fragment(ticketsHeading(), brokenFilesBanner(), shelfTabs(), queuePage());
+  const top = [ticketsHeading(), brokenFilesBanner(), shelfTabs(), tickets().length ? viewToggle() : null, searchSaid(visible.length)];
   // ORCH-2581: Ongoing with nothing in it says how a ticket gets there
   if (!visible.length && ticketShelf === 'ongoing' && !(ticketSearch || ticketMine || ticketPerson || ticketGroup || savedView())) return fragment(top, window.UI.state({kind:'empty', title:'Nothing ongoing',
     text:'Tickets that never finish land here: the ones that repeat by themselves, and the ones you keep open from a ticket’s ⋯ menu.', action:{label:'Show work', onClick:() => { location.hash = ticketAddress({shelf:''}); }}}));
@@ -1634,6 +1669,8 @@ function triageCounts() {
 }
 const triageTotal = n => [...triagePicked].reduce((sum, id) => sum + (n[id] || 0), 0);
 const triageTitle = total => total ? (total === 1 ? '1 ticket' : total + ' tickets') + ' for a helper' : 'Pick a lane with tickets';
+// ORCH-4802: a signed-out helper cannot triage: the menu says so before the click, not after it
+const triageOff = () => window.DashHelpers.helperStartReason(state?.logins);
 // ORCH-4983: orch tidies the list by fixed rules (orch triage, core triagerules.py): the menu shows the numbers before
 // the click (/api/triage, read when it opens), Triage now does it, Undo takes it back. A helper only where a person asks.
 // [rule, words for several, words for one, what happens to several, to one]; the last four go on the card
@@ -1700,14 +1737,15 @@ function triageButton() {
   const n = triageCounts();
   if (snapshot || !tickets().length) return null;
   const title = h('strong', {'data-key':'triage-title'}, triageTitle(triageTotal(n)));
-  const start = triageStart(); start.disabled = triageStarting || !triageTotal(n);
+  const off = triageOff();
+  const start = triageStart(); start.disabled = triageStarting || !!off || !triageTotal(n);
   const boxes = TRIAGE_LANES.filter(([id]) => n[id]).map(([id, label]) => {
     const box = h('input', {type:'checkbox', 'data-key':'triage-lane-' + id});
     box.checked = triagePicked.has(id);
     box.addEventListener('change', () => {
       if (box.checked) triagePicked.add(id); else triagePicked.delete(id);
       const total = triageTotal(triageCounts());
-      title.textContent = triageTitle(total); start.disabled = triageStarting || !total;
+      title.textContent = triageTitle(total); start.disabled = triageStarting || !!off || !total;
     });
     return h('label', {className:'check-label'}, box, label + ' · ' + n[id]);
   });
@@ -1721,7 +1759,8 @@ function triageButton() {
         h('div', {className:'stack'},
           h('div', {className:'row between'}, title, start),
           h('div', {className:'grid-2', role:'group', 'aria-label':'Lanes to go through'}, boxes),
-          h('p', {className:'meta'}, 'A helper updates, groups and closes them. Each change gets a line.')))));
+          h('p', {className:'meta'}, 'A helper updates, groups and closes them. Each change gets a line.'),
+          h('p', {className:'meta', 'data-key':'triage-cost'}, off || window.DashHelpers.startCostWords(null, '') + '.')))));
   menu.addEventListener('toggle', () => { if (menu.open && !triageBusyRule && triageState !== 'loading') loadTriage(); });
   return menu;
 }

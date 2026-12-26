@@ -24,3 +24,10 @@ test('a card\'s own answer buttons sit in a footer joined to the card', () => {
   assert.match(l, /margin-top:calc\(-1 \* var\(--s4\)\)/);
   assert.match(l, /border:1px solid var\(--border\)/);
 });
+
+test('ORCH-4802: the pinned answer bar holds the buttons only; the lines stand in the card, a warning under its title', () => {
+  const js = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/widgets.js'), 'utf8');
+  assert.ok(!/acts\.append\([^)]*\bthenEl\b/.test(js), 'the lines are appended to the bar again');
+  assert.match(js, /const placeThen=\(\)=>\{if\(!cur\)return;[\s\S]*?\.swipe-left\.open[\s\S]*?cur\.insertBefore\(thenEl,ft\)/);
+  assert.ok(!css.includes('.swipe-actions .swipe-bar-then'), 'a rule still styles the lines in the bar');
+});
