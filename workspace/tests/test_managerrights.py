@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from orch import brake, config, managerrights, managerservice, people, runs, tickets
+from orch import brake, config, managercost, managerrights, managerservice, people, runs, tickets, worklimits
 from orch.errors import Refused
 
 ME = "human:t"
@@ -114,6 +114,23 @@ def test_never_more_than_the_workspace_allows_helpers(proj, task, starts):
     config.set_dispatcher(proj, True)
     t2 = tickets.create(proj, "Opening hours", ME, ready=True)
     assert _do(proj, task, _wish(t2, "start"))[0]["how"] == "alone" and starts[0][0] == t2["id"]
+
+
+def test_no_build_starts_by_itself_behind_a_long_merge_queue(proj, task, starts, monkeypatch):
+    """ORCH-5932 holds for the Manager too: it asks, and a start the person says yes to runs."""
+    managerrights.set_level(proj, task, "alone", ME)
+    config.set_dispatcher(proj, True)
+    config.set_key(proj, "manager", "limit_usd", 100)
+    monkeypatch.setattr(managercost, "countable", lambda root, agent=None: True)
+    monkeypatch.setattr(worklimits, "queue_long", lambda root: {"waiting": 57, "limit": 30})
+    build = tickets.create(proj, "Price list", ME, ready=True)
+    look = tickets.create(proj, "Why is the price list slow", ME, ready=True)
+    assert _do(proj, task, _wish(build, "start"))[0]["how"] == "asked" and starts == []
+    assert _do(proj, task, _wish(look, "start"))[0]["how"] == "alone"
+    tickets.answer(
+        proj, build["id"], _asked(proj, build)[0]["id"], "Start the helper", ME, "dashboard", person=True
+    )
+    assert [tid for tid, _ in starts] == [look["id"], build["id"]]
 
 
 def test_a_run_that_read_something_from_outside_only_asks(proj, task):
@@ -241,6 +258,33 @@ def test_only_the_owner_changes_the_rights(proj, task, monkeypatch, run):
     assert anna
     with pytest.raises(Refused, match="Only the owner"):
         managerrights.set_level(proj, task, "alone", f"human:{pid}")
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        ("manager", "may", "low", "alone"),
+        ("manager", "limit", "50"),
+        ("manager", "always", "money", "off"),
+        ("manager", "check", "low"),
+        ("config", "set", "workflow.watchdog", "on"),
+        ("config", "set", "workflow.ready_low", "5"),
+    ],
+)
+def test_a_helper_whose_tool_orch_does_not_know_is_no_person(proj, task, monkeypatch, run, words):
+    """Any command can be a helper: inside an orch run, --by human: makes nobody a person."""
+    monkeypatch.setenv("ORCH_RUN", "r_1")
+    code, _, err = run(*words, "--by", ME)
+    assert code == 2, err
+    assert managerrights.level(proj, task) == "tell" and managercost.limit(proj) == 0
+    assert "money" in managerrights.always(proj) and not config.watchdog_on(proj)
+    assert not config.ready_low(proj) and not [r for r in managerservice.record(proj) if "found" in r]
+
+
+def test_a_helper_whose_tool_orch_does_not_know_cannot_turn_it_on(proj, monkeypatch, run):
+    monkeypatch.setattr(tickets, "agent_tool", lambda: None)
+    monkeypatch.setenv("ORCH_RUN", "r_1")
+    assert run("manager", "on", "--by", ME)[0] == 2 and not managerservice.is_on(proj)
 
 
 def test_undo_takes_a_move_back(proj, task, run):

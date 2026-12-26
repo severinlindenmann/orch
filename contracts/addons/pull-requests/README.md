@@ -59,7 +59,8 @@ merges, so sync holds a changed block until a person allows it.
   `queue_when_helper_stops` (below).
 - `orch pull-requests manager-look health|daily` (manifest `[[manager_task]]`, ORCH-4698): `{"found": [{"key", "line"}]}`:
   what the Health card shows as not working, or what the day's summary would say. Reads only.
-- `orch pull-requests daily-summary on|off|status [--json]`: `on`/`off` write the setting `daily_summary` (below).
+- `orch pull-requests daily-summary on|off|status [--json] [--by]`: `on`/`off` write the setting `daily_summary` (below);
+  only a person turns it on.
 
 ## Settings (`.orch/config.toml`, section `[pull_requests]`)
 - `bases` (list, default `["develop"]`): the base branches the queue merges into. `main` and `master` are dropped

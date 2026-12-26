@@ -434,10 +434,14 @@ def _daily_cmd(args, root: Path) -> int:
     if args.state == "on":
         from orch import managerrights, managerservice, tickets
 
+        by = tickets.acting_by(args)
         if managerservice.is_on(root):  # it is then what the Manager may do alone: the owner's choice
-            tool = tickets.agent_tool()
-            by = f"agent:{tool}" if tool else tickets.current_actor(args.by)
             managerrights.owner_only(root, by)
+        elif not by.startswith("human:"):  # it would be on Alone once the Manager is turned on
+            raise tickets.Refused(
+                "Only a person turns the daily summary on. Ask them with a card they run in one click: "
+                'orch ask <ticket> "Turn on the daily summary?" --run "orch pull-requests daily-summary on"'
+            )
     on = daily.set_on(root, args.state == "on") if args.state in ("on", "off") else daily.is_on(root)
     text = (
         "Daily summary: on. Once a day after 07:00 one card on Review: merged pull requests, open tickets and "

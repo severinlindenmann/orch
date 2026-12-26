@@ -7,7 +7,8 @@ A task of the Manager hands in what it wants (a list of wishes); it never acts i
 - Only the actions in ACTIONS are known. Anything else becomes a question, whose yes makes a ticket.
 - ALWAYS, the "always asks you first" list, holds on every level: spending above the limit, production,
   deleting, sending out, its own rights. Only the owner takes a line off.
-- Never more than the workspace allows helpers: with "Start tickets by themselves" off, a start is asked.
+- Never more than the workspace allows helpers: with "Start tickets by themselves" off, or a long merge queue
+  in front of a new build (worklimits), a start is asked.
 - A run that read words from outside asks at most, and never moves or starts a ticket that carries them.
 - The facts are checked when a wish comes in and again on the person's yes, which counts only while the ticket
   says what it said when the person was asked.
@@ -30,7 +31,18 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from orch import brake, config, dispatcher, history, managerparts, people, runs, runs_live, tickets
+from orch import (
+    brake,
+    config,
+    dispatcher,
+    history,
+    managerparts,
+    people,
+    runs,
+    runs_live,
+    tickets,
+    worklimits,
+)
 from orch.errors import Refused
 from orch.managerservice import BY
 from orch.refs import local_refs
@@ -296,14 +308,14 @@ class Action:
     do: Callable[[Path, dict | None, dict], str]
     needs_ticket: bool = True
     spends: Callable[[Path], bool] = lambda root: False  # it can start AI work
-    most: Callable[[Path], str] = lambda root: "alone"  # what the workspace allows helpers
+    most: Callable[[Path, dict | None], str] = lambda root, t: "alone"  # what the workspace allows helpers
     # a job of orch's own (managerparts): it acts on orch's programs or settings and gives nobody the ticket's
     # words, so they do not count. Only its task hands it in, never an AI run.
     own: bool = False
 
 
-def _starts_most(root: Path) -> str:
-    return "alone" if config.dispatcher_on(root) else "ask"
+def _starts_most(root: Path, t: dict | None) -> str:
+    return "alone" if config.dispatcher_on(root) and worklimits.may_build(root, t or {})[0] else "ask"
 
 
 ACTIONS = {
@@ -496,10 +508,10 @@ def _holds(root: Path, act: Action, t: dict | None, wish: dict) -> list[str]:
     return [k for k in ALWAYS if k in hit and k in on]
 
 
-def _may(root: Path, task: str, act: Action, held: list[str], unsure: bool) -> str:
+def _may(root: Path, task: str, act: Action, t: dict | None, held: list[str], unsure: bool) -> str:
     """`unsure`: words from outside, or a file nobody could look into."""
     lvl = level(root, task)
-    if lvl == "alone" and (held or unsure or act is OTHER or act.most(root) != "alone"):
+    if lvl == "alone" and (held or unsure or act is OTHER or act.most(root, t) != "alone"):
         return "ask"
     return lvl
 
@@ -538,7 +550,7 @@ def handle(root: Path, task: str, wishes: list, *, outside: bool) -> list[dict]:
         seen = _seen(root, _about(act, t), wish)  # before the words are judged
         held = _holds(root, act, t, wish)
         unread = act.needs_ticket and not act.own and _files(root, t["id"])[2]
-        how = _may(root, task, act, held, wish["outside"] or unread)
+        how = _may(root, task, act, t, held, wish["outside"] or unread)
         row = _row(task, act, t, wish, held)
         if how == "tell":
             row["how"] = "told"

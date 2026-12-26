@@ -252,11 +252,18 @@ def broken(monkeypatch):
     return parts, starts
 
 
+@pytest.fixture
+def room(proj, monkeypatch):
+    """The Manager may use AI today, and orch can read what a helper costs."""
+    monkeypatch.setattr(managercost, "countable", lambda root, agent=None: True)
+    config.set_key(proj, "manager", "limit_usd", 100)
+
+
 def _watchdog_tickets(proj):
     return [t for t in tickets.list_all(proj) if t["title"].startswith("Watchdog")]
 
 
-def test_the_watchdog_on_alone_opens_one_ticket_with_a_helper(proj, broken):
+def test_the_watchdog_on_alone_opens_one_ticket_with_a_helper(proj, broken, room):
     managerrights.set_level(proj, "watchdog", "alone", ME)
     assert config.watchdog_on(proj) is True  # one switch, wherever it is set
     _look(proj, "watchdog")
@@ -265,6 +272,32 @@ def test_the_watchdog_on_alone_opens_one_ticket_with_a_helper(proj, broken):
     _look(proj, "watchdog")
     (t,) = _watchdog_tickets(proj)
     assert t["priority"] == "high" and broken[1] == [t["id"]] and _done(proj) == ["Opened a ticket"]
+
+
+def test_the_watchdogs_helper_stays_under_the_limit_of_the_day(proj, broken, room):
+    """The Manager is on: a start nobody said yes to needs room under its limit, and counts there."""
+    starts = broken[1]
+    config.set_key(proj, "manager", "limit_usd", 0)
+    managerrights.set_level(proj, "watchdog", "alone", ME)
+    for _ in range(4):
+        _look(proj, "watchdog")
+    (t,) = _watchdog_tickets(proj)
+    said = [h for h in tickets.load(proj, t["id"])["history"] if "limit" in h["text"]]
+    assert starts == [] and len(said) == 1  # the ticket is there, and says once why nobody is on it
+    config.set_key(proj, "manager", "limit_usd", 100)
+    _look(proj, "watchdog")
+    assert starts == [t["id"]]
+    row = managercost._read(proj)["helpers"][t["id"]]
+    assert row["task"] == "watchdog" and row["alone"] is True  # at the limit it is stopped like the others
+
+
+def test_the_watchdogs_helper_after_a_yes_counts_as_the_persons(proj, broken):
+    managerrights.set_level(proj, "watchdog", "ask", ME)
+    _look(proj, "watchdog"), _look(proj, "watchdog")
+    (_, q), *_ = managerrights.questions(proj)
+    tickets.answer(proj, tickets.manager_id(proj), q["id"], "Open the ticket", ME, "dashboard", person=True)
+    (t,) = _watchdog_tickets(proj)
+    assert managercost._read(proj)["helpers"][t["id"]]["alone"] is False
 
 
 def test_the_watchdog_on_ask_opens_it_after_the_yes(proj, broken):

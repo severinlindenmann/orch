@@ -235,7 +235,7 @@ def test_off_until_turned_on(ws, capsys):
     assert daily.tend(ws, Hub(), at(22, 7)) is None and cards(ws) == []
     assert cli.main(["daily-summary"]) == 0
     assert capsys.readouterr().out == "Daily summary: off.\n"
-    assert cli.main(["daily-summary", "on", "--json"]) == 0
+    assert cli.main(["daily-summary", "on", "--json", "--by", "human:anna"]) == 0
     assert json.loads(capsys.readouterr().out) == {"on": True}
     assert daily.tend(ws, Hub(), at(22, 7))
     assert cli.main(["daily-summary", "off"]) == 0
@@ -285,13 +285,18 @@ def test_the_card_goes_on_the_managers_record(ws, on, monkeypatch):
     assert said == [("pull-requests-daily", tid)]
 
 
-def test_a_helper_does_not_turn_it_on_while_the_manager_is_on(ws, on, monkeypatch, capsys):
+def test_a_helper_does_not_turn_it_on(ws, on, monkeypatch, capsys):
     """Its switch is then what the Manager may do alone."""
     from orch import managerservice
 
     daily.set_on(ws, False)
     monkeypatch.setattr(cli, "_root", lambda *_: ws)
-    monkeypatch.setattr(tickets, "agent_tool", lambda: "claude")
-    assert cli.main(["daily-summary", "on"]) == 0 and daily.set_on(ws, False) is False
-    monkeypatch.setattr(managerservice, "is_on", lambda root: True)
-    assert cli.main(["daily-summary", "on", "--by", "human:anna"]) != 0 and daily.is_on(ws) is False
+    for on_now in (False, True):
+        monkeypatch.setattr(managerservice, "is_on", lambda root, v=on_now: v)
+        with monkeypatch.context() as m:
+            m.setattr(tickets, "agent_tool", lambda: "claude")
+            assert cli.main(["daily-summary", "on", "--by", "human:anna"]) != 0 and not daily.is_on(ws)
+        with monkeypatch.context() as m:  # its tool may be one orch does not know
+            m.setattr(tickets, "agent_tool", lambda: None)
+            m.setenv("ORCH_RUN", "r_1")
+            assert cli.main(["daily-summary", "on", "--by", "human:anna"]) != 0 and not daily.is_on(ws)

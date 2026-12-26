@@ -151,9 +151,9 @@ def add_parsers(sub, common) -> None:
 
 def _actor(args) -> str:
     """Who runs this: --by, else the agent tool seen in the environment, else the person. An agent in the
-    environment counts as an agent whatever --by says."""
-    who = tickets.current_actor(getattr(args, "by", None))
-    return "agent:" + str(tickets.agent_tool()) if tickets.agent_tool() else who
+    environment, or anything inside an orch run (its tool may be one orch does not know), counts as an agent
+    whatever --by says."""
+    return tickets.acting_by(args)
 
 
 def _out(args, data, text: str) -> None:

@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 from orch import (
+    brake,
     manager,
     managercost,
     managerrights,
@@ -27,7 +28,7 @@ def add_parsers(sub, common) -> None:
     s.add_parser("on", parents=[common], help="turn the Manager on in this workspace (a person only)")
     s.add_parser("off", parents=[common], help="turn it off: its tasks stop and its session ends")
     s.add_parser("tasks", parents=[common], help="what it looks after, and when")
-    x = s.add_parser("check", parents=[common], help="look at one task now")
+    x = s.add_parser("check", parents=[common], help="look at one task now (a person only)")
     x.add_argument("task", help="its name, as orch manager tasks shows it")
     x = s.add_parser("record", parents=[common], help="what it saw and did")
     x.add_argument("--limit", type=int, default=20, help="the last N entries (default 20)")
@@ -127,6 +128,10 @@ def dispatch(args, root: Path) -> bool:
         row = managerrights.undo(root, args.id, _who(args))
         _out(args, row, f"Undone: {row['text']} ({row['key']}).")
     elif args.sub == "check":
+        if not brake.is_person(_who(args)):  # it can act and use the day's limit
+            raise tickets.Refused(
+                "Only a person starts a look. The Manager looks by itself: orch manager tasks"
+            )
         if not managerservice.is_on(root):
             raise tickets.Refused("The Manager is off here. Turn it on: orch manager on")
         entry = managerservice.look(root, args.task, "you")
@@ -176,9 +181,9 @@ def dispatch(args, root: Path) -> bool:
 
 
 def _who(args) -> str:
-    """--by, else the person or helper seen; a helper in the environment counts as one whatever --by says."""
-    tool = tickets.agent_tool()
-    return "agent:" + str(tool) if tool else tickets.current_actor(getattr(args, "by", None))
+    """--by, else the person or helper seen; a helper in the environment, or anything inside an orch run (its
+    tool may be one orch does not know), counts as a helper whatever --by says."""
+    return tickets.acting_by(args)
 
 
 def _cost_name(root: Path, task: str) -> str:

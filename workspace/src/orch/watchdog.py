@@ -16,8 +16,9 @@ already on it is not repeated; one that went away is said once. A problem still 
 Done opens a new one only after AGAIN_AFTER (its cause may take a while to go away); after Won't do only
 once it went away and came back.
 
-While the Manager is on this is one of its tasks (managerparts): on Alone it works as above; on Tells me or
-Asks first a pass only looks, and what would have opened a ticket waits in `pending` (open_pending, on a yes).
+While the Manager is on this is one of its tasks (managerparts): on Alone it works as above, and its helper
+starts only with room under the Manager's limit a day; on Tells me or Asks first a pass only looks, and what
+would have opened a ticket waits in `pending` (open_pending, on a yes).
 
 State: .orch/run/watchdog.json {"at", "ticket", "started", "down": [keys], "problems": {key: {"title",
 "ticket", "at"}}, "pending": {key: {"title", "at"}}, "yes": the person said yes
@@ -44,6 +45,7 @@ CHECKS_BUDGET = (
     60  # no new check starts after this: with a helper's start a pass stays under the loop's 300 s
 )
 CLOSED = ("done", "dropped")
+NO_ROOM = "The Manager's limit for today has no room for a helper."
 FINE, PROBLEM, NOT_KNOWN = 0, 1, 3
 SERVERS = {"relay": "The relay", "publish": "The publish server"}
 DONE_WHEN = "Every problem on this ticket is fixed or has its own ticket, and the watchdog no longer sees it"
@@ -220,12 +222,23 @@ def _note(problems: list[dict]) -> str:
     )[:4000]
 
 
-def _start(root: Path, tid: str) -> str | None:
+def _start(root: Path, tid: str, yes: bool) -> str | None:
     """Start the helper; None when it went, else why not (tried again on the next pass). Also when every
-    helper place is taken: a failure must not wait behind the work it holds up (like a red develop)."""
+    helper place is taken: a failure must not wait behind the work it holds up (like a red develop).
+    While the Manager is on, what the helper costs counts under its limit a day, and a start the person did
+    not say `yes` to needs room there."""
+    from orch import managercost, managerservice
+
+    counted = managerservice.is_on(root)
     try:
+        if counted:
+            if not yes and managercost.no_room_for_helper(root):
+                return NO_ROOM
+            managercost.follow(root, tid, "watchdog", alone=not yes)
         runs.start(root, tid, BY, priority="high", over_limit=True)
     except Exception as e:  # noqa: BLE001 - no agent, the daily cap, a busy ticket: never ends the pass
+        if counted:
+            managercost.release(root, tid)
         return plain(e) or type(e).__name__
     return None
 
@@ -393,8 +406,15 @@ def _hand_over(root: Path, st: dict, new: list[dict], now: float, is_open: bool,
         from orch import counts
 
         helper = counts.live_runs(root).get(tid, {}).get("state", "dead") != "dead"
-        why = None if helper else _start(root, tid)
+        why = None if helper else _start(root, tid, st.get("yes") is True)
         st["started"] = res["started"] = why is None
+        if (
+            why == NO_ROOM and st.get("no_room") != tid
+        ):  # said once: the person starts it, or changes the limit
+            tickets.log(
+                root, tid, f"No helper started yet. {why} Start one yourself, or change the limit.", BY
+            )
+            st["no_room"] = tid
         res["why"] = why
     net.write_json(_path(root), st)
 

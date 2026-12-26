@@ -75,6 +75,13 @@ def test_the_command_line_switches_it_and_refuses_a_helper(proj, run, monkeypatc
     assert code == 2 and "orch manager on" in err
 
 
+def test_a_helper_never_starts_a_look(proj, run, monkeypatch):
+    _on(proj)
+    monkeypatch.setattr(tickets, "agent_tool", lambda: "claude")
+    code, _, err = run("manager", "check", "questions", "--by", "human:t")
+    assert code == 2 and "Only a person" in err and _tried(managerservice.record(proj)) == []
+
+
 def test_the_sample_task_runs_by_the_clock(proj):
     now = time.time()
     _on(proj, now)
