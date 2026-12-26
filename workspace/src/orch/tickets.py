@@ -1980,6 +1980,12 @@ def _git_head(root: Path) -> str | None:
     return out if rc == 0 and re.fullmatch(r"[0-9a-f]{40,64}", out or "") else None
 
 
+def called(ticket: dict) -> str:
+    """The ticket as a person names it (WS-1), for a sentence they read; its inside id only when it has no
+    short name (ORCH-5693)."""
+    return ticket.get("key") or ticket["id"]
+
+
 def evidence_hints(root: Path | None, ticket: dict, cids: list[str]) -> list[str]:
     """One ready-to-run `orch check done` line per step that is done without evidence (R2.2, R2.7). The ref is
     a suggestion only: the pull request linked on the ticket, else the last commit here, else a note to fill
@@ -2479,7 +2485,8 @@ def answer_for_owner(root: Path, tid: str, qid: str, digest: str, why: str, away
         q = next((x for x in ticket["questions"] if x["id"] == qid), None)
         if q is None:
             raise Refused(
-                f"Ticket {tid} has no question {qid}. See its questions with: orch ticket show {tid}"
+                f"Ticket {called(ticket)} has no question {qid}. "
+                f"See its questions with: orch ticket show {called(ticket)}"
             )
         refuse_if_taken_back(q)
         if q["answer"] is not None:
@@ -2593,7 +2600,8 @@ def undo_reviewer_answer(root: Path, tid: str, qid: str, by: str) -> dict:
         q = next((x for x in ticket["questions"] if x["id"] == qid), None)
         if q is None:
             raise Refused(
-                f"Ticket {tid} has no question {qid}. Look at the ticket again to see its questions."
+                f"Ticket {called(ticket)} has no question {qid}. "
+                f"Look at the ticket again to see its questions."
             )
         if not _reviewer_answer_stored(q):
             raise Refused(f"{qid} was not answered by the Reviewer, so there is nothing to undo.")
@@ -2670,7 +2678,10 @@ def take_back_itself(root: Path, tid: str, qid: str, by: str) -> dict:
     def op(ticket):
         q = next((x for x in ticket["questions"] if x["id"] == qid), None)
         if q is None:
-            raise Refused(f"Ticket {tid} has no question {qid}. See it with: orch ticket show {tid}")
+            raise Refused(
+                f"Ticket {called(ticket)} has no question {qid}. "
+                f"See it with: orch ticket show {called(ticket)}"
+            )
         if not itself_open(q):
             why = (q.get("itself") or {}).get("why") if isinstance(q.get("itself"), dict) else None
             why = why or (f"the answer is {q['answer']}" if q.get("answer") else None)
@@ -2716,7 +2727,8 @@ def merged_for_owner(root: Path, tid: str, qid: str, url: str, head: str, line: 
         q = next((x for x in ticket["questions"] if x["id"] == qid), None)
         if q is None:
             raise Refused(
-                f"Ticket {tid} has no question {qid}. See its questions with: orch ticket show {tid}"
+                f"Ticket {called(ticket)} has no question {qid}. "
+                f"See its questions with: orch ticket show {called(ticket)}"
             )
         refuse_if_taken_back(q)
         if q["answer"] is not None:
@@ -3894,7 +3906,7 @@ def prepare_state(root: Path, ticket: dict) -> dict | None:
         from orch import runs, runs_live
 
         try:
-            gone = not runs.running(root, ticket["id"]) and ticket["id"] not in {
+            gone = not runs.snapshot(root, ticket["id"]).held and ticket["id"] not in {
                 t for t, _ in runs_live.waiting_line(root)
             }
         except Exception:  # noqa: BLE001 - a reader never fails on this
@@ -4697,8 +4709,8 @@ def _item(ticket: dict, cid: str) -> dict:
     if item is None:
         have = f" This ticket has {ids[0]}..{ids[-1]}." if ids else " This ticket has no checks yet."
         raise Refused(
-            f"Ticket {ticket['id']} has no check {cid}. Checks are named c1, c2, ...{have} "
-            f"Run `orch ticket show {ticket['id']}` to see them."
+            f"Ticket {called(ticket)} has no check {cid}. Checks are named c1, c2, ...{have} "
+            f"Run `orch ticket show {called(ticket)}` to see them."
         )
     return item
 
@@ -5980,7 +5992,10 @@ def ask(
             f"An option is at most {OPTION_MAX} characters. "
             "Shorten it and put the details in the question or on the ticket."
         )
-    if recommended is not None and options and recommended not in options:
+    # a run card's one option is its other answer; its suggestion is a verdict (ok = run it, no = the other
+    # answer), as on every card without a choice (ORCH-5067: `orch ask --run ... --suggest ok` was refused)
+    run_verdict = isinstance(card, dict) and card.get("kind") == "run" and recommended in ("ok", "no")
+    if recommended is not None and options and recommended not in options and not run_verdict:
         raise Refused(
             "The suggested answer must be one of the options. "
             "Pick one of the options you gave, or leave it out."
@@ -6435,7 +6450,7 @@ def _release_wait(root: Path, tid: str, ticket: dict, qid: str) -> None:
             ticket["waiting_on"] = None
             if ticket["status"] == "waiting":  # Working only while an agent runs; else Ready to go on
                 chat = hidden_kind(ticket) is not None  # the Chat and Manager tickets are never Working
-                ticket["status"] = "ready" if chat or not runs.running(root, tid) else "active"
+                ticket["status"] = "ready" if chat or not runs.snapshot(root, tid).held else "active"
                 _keep_waits_after_question(ticket, qid, root)
 
 
@@ -6613,7 +6628,7 @@ def take_back(
     def op(ticket):
         q = next((x for x in ticket["questions"] if x["id"] == qid), None)
         if q is None:
-            raise Refused(f"Ticket {tid} has no question {qid}. See the open ones: orch needs.")
+            raise Refused(f"Ticket {called(ticket)} has no question {qid}. See the open ones: orch needs.")
         if (old := q.get("taken_back")) is not None:
             if isinstance(old, dict) and old.get("reason") == reason:
                 return NO_WRITE
@@ -6715,10 +6730,12 @@ def answered_in_conversation(root: Path, tid: str, qid: str, words: str, by: str
     def op(ticket):
         q = next((x for x in ticket["questions"] if x["id"] == qid), None)
         if q is None:
-            raise Refused(f"Ticket {tid} has no question {qid}. See the open ones: orch needs.")
+            raise Refused(f"Ticket {called(ticket)} has no question {qid}. See the open ones: orch needs.")
         refuse_if_taken_back(q)
         if q["answer"] is not None:
-            raise Refused(f"{qid} is already answered. See the ticket for the answer: orch ticket show {tid}")
+            raise Refused(
+                f"{qid} is already answered. See the ticket for the answer: orch ticket show {called(ticket)}"
+            )
         if q.get("action") or q.get("kind") not in (None, "plain"):
             raise Refused(f"{qid} does something when it is answered: the person answers it on the card.")
         _refuse_owner_only(q, False)
@@ -6813,7 +6830,8 @@ def answer(
         q = next((x for x in ticket["questions"] if x["id"] == qid), None)
         if q is None:
             raise Refused(
-                f"Ticket {tid} has no question {qid}. See its questions with: orch ticket show {tid}"
+                f"Ticket {called(ticket)} has no question {qid}. "
+                f"See its questions with: orch ticket show {called(ticket)}"
             )
         refuse_if_taken_back(q)
         if q["answer"] is not None:
@@ -7134,13 +7152,15 @@ def wait(
     event: str | None = None,
     workspace: str | None = None,
     also: bool = False,
+    agent: str | None = None,
 ) -> dict:
     """Generic waiting: the core records waiting_on and never promises that something wakes the ticket.
     event (ORCH-4060): for a wait on a ticket, review (the default) or done; see orch/startwhen.py.
     workspace (ORCH-4062): the ticket is one of that connected workspace; it is asked by relay (orch/watch.py)
     to tell this workspace when the event happens.
     also (ORCH-4656): keep the waits the ticket has and add this one (`waits`); without it the new wait
-    replaces them. clear with --until/--on removes only that wait; the ticket keeps waiting on the others."""
+    replaces them. clear with --until/--on removes only that wait; the ticket keeps waiting on the others.
+    agent (ORCH-4850): the helper tool the person picked for the start this wait ends in."""
     if event is not None and not (isinstance(on, str) and on.startswith("ticket:")):
         raise Refused("--event goes with --on ticket:<key>.")
     if workspace is not None and not (isinstance(on, str) and on.startswith("ticket:")):
@@ -7154,7 +7174,7 @@ def wait(
 
         # ORCH-4047: a cleared wait hands the ticket back to the dispatcher (To do); Working only while a
         # helper still runs on it, else it showed Working with no run and nothing ever started it
-        back = "active" if runs.held(root, load(root, tid)["id"]) else "ready"
+        back = "active" if runs.snapshot(root, load(root, tid)["id"]).held else "ready"
 
         def op(ticket):
             from orch import parked
@@ -7179,6 +7199,8 @@ def wait(
         return apply_op(root, tid, op, by=by)[0]
     w, note, link = _new_wait(root, tid, until, on, event, workspace)
     _no_secret_in_wait(root, w)
+    if agent:
+        w["agent"] = agent
 
     if _preparing_agent(root, tid, by):
         raise Refused(PREPARE_NO_STATUS)
@@ -7231,7 +7253,7 @@ def wait(
     if w.get("workspace"):  # after the wait is kept: the watch goes (or waits in the outbox)
         from orch import watch
 
-        line = watch.send_watch(root, tid)
+        line = watch.send_watch(root, tid, w)
         if line:
             out = {**load(root, tid), "watch_note": line}
     return out
@@ -7293,6 +7315,11 @@ def _clear_one(
         if not sep or kind not in WAIT_KINDS or kind in ("time", "question"):
             raise Refused("--on needs <kind>:<ref>, kind ticket, pr or external. For a time: --until.")
         ref = waiting_value(kind, ref)["ref"]
+        if workspace is not None:  # named as a person names it: the wait keeps the workspace's id
+            from orch import relay
+
+            with contextlib.suppress(Refused):  # an id as it is, also when it left the relay's list
+                workspace = relay.resolve(root, workspace)
 
         def match(x):
             return (
@@ -7437,7 +7464,7 @@ def clear_wait_if(root: Path, tid: str, expected: dict, by: str, line: str = "Wa
     stay on the ticket and count again when the run it woke ends."""
     from orch import runs  # runs imports tickets
 
-    back = "active" if runs.held(root, load(root, tid)["id"]) else "ready"
+    back = "active" if runs.snapshot(root, load(root, tid)["id"]).held else "ready"
 
     def op(ticket):
         if ticket.get("status") != "waiting" or expected not in active_waits(ticket):
@@ -7745,12 +7772,12 @@ def run_started(root: Path, tid: str, run: str, agent: str) -> None:
     apply_op(root, tid, op, by=SYSTEM, keep_revision=True)
 
 
-def run_ended(root: Path, tid: str, run: str, failed: bool = False) -> None:
+def run_ended(root: Path, tid: str, run: str, ended: str | None = None, failed: bool = False) -> None:
     """The run ended: its record gets the end time and its whole working minutes (ORCH-4717: a live session
     that stood open over night is not work); the time from start to end where the agent tool keeps no
-    conversation. `failed`: it ended with an error (ORCH-5458). A run with no record (it never got going) or
-    one that ended already is left alone."""
-    ended, minutes = now(), None
+    conversation. A run with no record (it never got going) or one that ended already is left alone.
+    ended: when it ended, when that is not now. failed: it ended with an error (ORCH-5458)."""
+    ended, minutes = ended or now(), None
     with contextlib.suppress(Exception):  # read before the ticket's lock is taken: a long file takes a moment
         from orch import usage
 
@@ -7770,7 +7797,7 @@ def run_ended(root: Path, tid: str, run: str, failed: bool = False) -> None:
         r = _run_entry(t, run)
         if r is None or r.get("ended"):
             return NO_WRITE
-        r["ended"] = ended
+        r["ended"] = max(ended, str(r.get("started") or ""))  # last seen before its first line: not before it
         if minutes is not None:
             r["minutes"] = minutes
         if failed:

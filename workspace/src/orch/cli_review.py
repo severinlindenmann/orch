@@ -1031,7 +1031,9 @@ def _answer(args, root: Path) -> None:
     t = _ticket(root, args)
     tid, key = t["id"], args.key
     if not KEY_RE.fullmatch(key):
-        raise ReviewError("not_found", f"'{key[:20]}' is not a question of {tid}. Use q3 or review.")
+        raise ReviewError(
+            "not_found", f"'{key[:20]}' is not a question of {tickets.called(t)}. Use q3 or review."
+        )
     if args.note is not None and len(args.note.encode("utf-8")) > review.MAX_NOTE_BYTES:
         raise ReviewError("too_large", "A note is at most 8 KB.")
     if key == "review":
@@ -1044,7 +1046,7 @@ def _answer(args, root: Path) -> None:
     else:
         q = next((x for x in t.get("questions") or [] if x.get("id") == key), None)
         if q is None:
-            raise ReviewError("not_found", f"{tid} has no question {key}.")
+            raise ReviewError("not_found", f"{tickets.called(t)} has no question {key}.")
         _guard(tickets.refuse_if_taken_back, q)  # said first, before anything is asked of the person
         current = tickets.question_digest(q)
     given = args.digest
@@ -1176,10 +1178,10 @@ def _wait(args, root: Path) -> None:
         raise ReviewError("not_found", f"{t.get('key') or tid} has no such card to wait for.")
     end = time.monotonic() + max(args.timeout, 0)
     while True:
-        q = next(
-            x for x in history.shown_ticket(root, tickets.load(root, tid))["questions"] if x["id"] == q0["id"]
-        )
+        shown = history.shown_ticket(root, tickets.load(root, tid))
+        q = next(x for x in shown["questions"] if x["id"] == q0["id"])
         if q.get("answer") is not None:
+            q = review.applies_now(shown, q)  # the person changed it since: the answer that counts now
             break
         if time.monotonic() >= end:
             raise ReviewError("busy", f"No answer yet on {q0['id']}. Try again later.")

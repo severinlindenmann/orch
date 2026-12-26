@@ -1,4 +1,4 @@
-"""orch pull-requests queue add|list|remove|run, needs, health, tend, failed-checks, helper-stopped, start|stop|status (contract: contracts/addons/pull-requests/README.md)."""
+"""orch pull-requests queue add|list|remove|run, needs, health, tend, failed-checks, helper-stopped, daily-summary, start|stop|status (contract: contracts/addons/pull-requests/README.md)."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 from . import store
+from .picture import block_now, block_text, picture
 from .store import FINISHED, MERGED, Refused
 
 POLL_SECS = 15
@@ -178,14 +179,12 @@ def blocking(root: Path, rows: list[dict] | None = None) -> list[dict]:
     now = time.time()
     return [
         b for b in store.blocks(root)
-        if open_at & {(b["repo"], b["base"]), (b["repo"], None)} and float(b.get("retry_at") or 0) > now
+        if open_at & {(b["repo"], b["base"]), (b["repo"], None)} and block_now([b], b["repo"], b["base"], now)
     ]  # fmt: skip
 
 
 def needs_rows(root: Path) -> list[dict]:
     """`orch pull-requests needs --json`: one row per check that blocks the queue (contracts/needs.schema.json)."""
-    from .runner import block_text
-
     out = []
     for b in blocking(root):
         key = re.sub(r"[^A-Za-z0-9_.:-]", ".", f"{b['repo']}:{b['base']}")[:180]
@@ -239,9 +238,10 @@ def _key(root: Path, tid: str) -> str:
         return tid
 
 
-def _show(row: dict, root: Path | None = None) -> str:
+def _show(row: dict, root: Path | None = None, why: str | None = None) -> str:
+    """One line of the list. why: the picture's words for an entry that waits, else the entry's own."""
     t = f"  [{_key(root, row['ticket']) if root else row['ticket']}]" if row.get("ticket") else ""
-    return f"{row['state']:8} {row['url']}{t}  {row.get('why') or ''}"
+    return f"{row['state']:8} {row['url']}{t}  {why or row.get('why') or ''}"
 
 
 def _merged_on_github(root: Path, url: str) -> None:
@@ -286,7 +286,8 @@ def _wait(root: Path, url: str, max_wait: float, json_out: bool) -> int:
         if not runner_alive(root):
             start_runner(root)
         if time.monotonic() > end:
-            print(f"{url} still waits in the merge queue ({row.get('why')}); stopped waiting.")
+            why = next((p["why"] for p in picture(root, runner_alive(root)) if p["url"] == url), "")
+            print(f"{url} still waits in the merge queue ({why or row.get('why')}); stopped waiting.")
             return 1
         time.sleep(POLL_SECS)
 
@@ -300,9 +301,9 @@ def _tend(root: Path) -> dict:
 
 def _round(root: Path) -> None:
     """One round of the background watcher: read the linked pull requests (the Pull requests page and the live
-    state on tickets), then the Merge when green and failed-checks round, then the Health card's checks. A failed
-    read never stops that round."""
-    from . import health, poll, signin
+    state on tickets), then the Merge when green and failed-checks round, then the Health card's checks and the
+    daily summary card. A failed read never stops that round."""
+    from . import daily, health, poll, signin
 
     try:
         signin.use(root, _github)  # after a restart gh may use another login than the set one (ORCH-6159)
@@ -317,10 +318,12 @@ def _round(root: Path) -> None:
     try:
         _watch_round(root)
     finally:  # last: a slow server never holds up a merge
-        try:
-            health.tend(root, _github)
-        except Exception as e:  # noqa: BLE001 - the Health card never ends the round
-            print(f"Health: {e.__class__.__name__}: {str(e)[:200]}", flush=True)
+        # health first: the daily card says its answers
+        for name, part in (("Health", health.tend), ("Daily summary", daily.tend)):
+            try:
+                part(root, _github)
+            except Exception as e:  # noqa: BLE001 - neither ends the round
+                print(f"{name}: {e.__class__.__name__}: {str(e)[:200]}", flush=True)
 
 
 def _page_cmd(args, root: Path) -> int:
@@ -353,6 +356,50 @@ def _page_cmd(args, root: Path) -> int:
         raise Refused(f"There is no ticket {args.target}.")
     print(json.dumps(poll.refresh_one(root, t, os.environ.get(poll.CACHED_ENV) == "1")))
     return 0
+
+
+def _queue_set(args, root: Path, size: int | None, check: str | None) -> int:
+    """`orch pull-requests queue set [--max-group N] [--group-check github|shadow|local]` (ORCH-5019): how many
+    pull requests go into one queue group and how a group is checked. A person's choice; without a value it
+    only says how it is set. The Merge queue card of the add-on's Settings page runs the same through
+    `act group-size|group-check`."""
+    from . import settings
+
+    changed = False
+    if size is not None or check is not None:
+        _person_only(getattr(args, "by", None))
+        changed = settings.set_queue(root, size, check)
+    q = settings.queue(root)
+    if size is None and check is None:
+        nxt = "Change it with: orch pull-requests queue set --max-group <1-20> --group-check <github|shadow|local>"
+    else:
+        nxt = "Saved. It counts from the next group." if changed else "Already like that. Nothing changed."
+    if args.json:
+        print(json.dumps({**q, "changed": changed, "next": nxt}))
+    else:
+        print(f"{settings.queue_text(q)}\n{nxt}")
+    return 0
+
+
+def _person_only(by: str | None) -> None:
+    """The merge queue's settings are a person's: a helper is refused whatever --by says."""
+    from orch import tickets
+
+    who = tickets.current_actor(by) if by else _actor()
+    if os.environ.get("ORCH_RUN") or tickets.agent_tool() or not who.startswith("human:"):
+        raise Refused(
+            "Only a person changes the merge queue's settings. Ask the user to do it on the Pull requests "
+            "add-on's Settings page, or to run: orch pull-requests queue set"
+        )
+
+
+def _act_queue(args, root: Path) -> int:
+    """`act group-size -- <1-20>` and `act group-check -- <github|shadow|local>`: the card's two controls."""
+    if args.verb == "group-size":
+        if not re.fullmatch(r"[0-9]{1,2}", args.target):
+            raise Refused("Pick a number from 1 to 20 for the pull requests in one group.")
+        return _queue_set(args, root, int(args.target), None)
+    return _queue_set(args, root, None, args.target)
 
 
 def _checks_tend(root: Path) -> dict:
@@ -425,6 +472,21 @@ def _stopped_cmd(args, root: Path) -> int:
     return 0
 
 
+def _daily_cmd(args, root: Path) -> int:
+    """daily-summary on|off|status: one summary card on Review a day, after 07:00."""
+    from . import daily
+
+    on = daily.set_on(root, args.state == "on") if args.state in ("on", "off") else daily.is_on(root)
+    text = (
+        "Daily summary: on. Once a day after 07:00 one card on Review: merged pull requests, open tickets and "
+        "health (the background service makes it, orch start)."
+        if on
+        else "Daily summary: off."
+    )
+    print(json.dumps({"on": on}) if args.json else text, flush=True)
+    return 0
+
+
 def _switch_cmd(args, root: Path) -> int:
     """tend, start, stop, status, watch: the Merge when green switch and its background watcher."""
     from . import service
@@ -479,12 +541,20 @@ def main(argv: list[str] | None = None) -> int:
     he = sub.add_parser("health", help="the Health card on Home: relay, publish, the checks and the queue")
     he.add_argument("--json", action="store_true")
     q.add_parser("snapshot", help="read the queue and its base branches without contacting GitHub")
+    qs = q.add_parser(
+        "set", help="how many pull requests go into one group and how a group is checked (a person's choice)"
+    )
+    qs.add_argument("--max-group", type=int, metavar="N", help="pull requests in one group, 1 to 20")
+    qs.add_argument("--group-check", metavar="HOW", help="github, shadow (both, GitHub decides) or local")
+    qs.add_argument("--by", help="who asked")
+    qs.add_argument("--json", action="store_true")
     au = q.add_parser(
         "audit",
         help="merges past the queue, times it stood still, check runs per merge, minutes to merged, the busiest hour and group start to merged, for the last hours",
     )
     au.add_argument("--hours", type=float, default=14, help="how far back (default 14: one night)")
     au.add_argument("--json", action="store_true")
+    q.add_parser("base-check", help="exit 1 when the checks after merging failed twice in a row")
     gt = q.add_parser(
         "local-checks",
         help="the local check: side by side with GitHub (same verdict?) and minutes from built to merged",
@@ -511,11 +581,14 @@ def main(argv: list[str] | None = None) -> int:
         sub.add_parser(name, help=text).add_argument("--json", action="store_true")
     for name, text in (("poll", "read the linked pull requests now"), ("view", "the Pull requests page")):
         sub.add_parser(name, help=text).add_argument("--json", action="store_true")
-    ac = sub.add_parser("act", help="what the ticket page's Refresh does (run through orch, which writes)")
-    ac.add_argument("verb", choices=["refresh"])
+    ac = sub.add_parser(
+        "act",
+        help="the pages' clicks: Refresh on a ticket (run through orch, which writes), the Merge queue card",
+    )
+    ac.add_argument("verb", choices=["refresh", "group-size", "group-check"])
     ac.add_argument("--by", help="who asked (recorded on the ticket by orch)")
     ac.add_argument("--json", action="store_true")
-    ac.add_argument("target", help="ticket id or key")
+    ac.add_argument("target", help="ticket id or key; for the Merge queue card its new value")
     fc = sub.add_parser(
         "failed-checks", help="rerun a cancelled or timed-out job once, wake the helper on a failure"
     )
@@ -526,17 +599,24 @@ def main(argv: list[str] | None = None) -> int:
     )
     hs.add_argument("state", nargs="?", choices=("on", "off", "status"), default="status")
     hs.add_argument("--json", action="store_true")
+    ds = sub.add_parser("daily-summary", help="one summary card on Review a day, after 07:00")
+    ds.add_argument("state", nargs="?", choices=("on", "off", "status"), default="status")
+    ds.add_argument("--json", action="store_true")
     w = sub.add_parser("watch")  # hidden: no help= keeps it out of the --help list
     w.add_argument("--root", help=argparse.SUPPRESS)
     args = p.parse_args(argv)
     try:
         root = _root(getattr(args, "root", None))
+        if args.cmd == "act" and args.verb != "refresh":
+            return _act_queue(args, root)
         if args.cmd in ("poll", "view", "act"):
             return _page_cmd(args, root)
         if args.cmd == "failed-checks":
             return _checks_cmd(args, root)
         if args.cmd == "helper-stopped":
             return _stopped_cmd(args, root)
+        if args.cmd == "daily-summary":
+            return _daily_cmd(args, root)
         if args.cmd == "needs":
             got = needs_rows(root)
             print(json.dumps(got) if args.json else "\n".join(f"{r['title']}: {r['text']}" for r in got)
@@ -579,24 +659,37 @@ def main(argv: list[str] | None = None) -> int:
                 entries = None
             print(json.dumps({"bases": settings.bases(root), "entries": entries}))
             return 0
+        if args.sub == "set":
+            return _queue_set(args, root, args.max_group, args.group_check)
         if args.sub == "list":
             rows = store.read(root)
-            stopped = blocking(root, rows)
+            stopped, alive = blocking(root, rows), runner_alive(root)
+            waits = picture(root, alive, rows)
             if args.json:
-                print(
-                    json.dumps({"entries": rows, "running": runner_alive(root), "blocked": stopped}, indent=1)
-                )
+                got = {"entries": rows, "running": alive, "blocked": stopped, "waits": waits}
+                print(json.dumps(got, indent=1))
             elif not rows:
                 print("The merge queue is empty.")
             else:  # what waits, and the last 50 that ended (the file keeps more for the audit)
-                from .runner import block_text
-
+                why = {p["url"]: p["why"] for p in waits}
                 done = [x for x in rows if x.get("state") in FINISHED]
                 shown = done[-50:] + [x for x in rows if x.get("state") not in FINISHED]
-                print("\n".join(_show(x, root) for x in rows if x in shown))
+                print(
+                    "\n".join(
+                        _show(x, root, None if x.get("state") in FINISHED else why.get(x["url"]))
+                        for x in rows
+                        if x in shown
+                    )
+                )
                 for b in stopped:  # last, where it is seen first in a terminal (ORCH-3947)
                     print(f"{b['repo']}: {block_text(b)[0].upper()}{block_text(b)[1:]}.")
             return 0
+        if args.sub == "base-check":
+            from . import basecheck
+
+            code, line = basecheck.check(root, _github)
+            print(line)
+            return code
         if args.sub == "audit":
             from . import audit
 
@@ -662,5 +755,7 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as e:  # the core's Refused (ticket not found ...) is plain words too
         if e.__class__.__name__ == "Refused":
             print(str(e), file=sys.stderr)
+            if getattr(args, "json", False):  # the same contract as above: the refusal is on stdout too
+                print(json.dumps({"error": str(e)}))
             return 2
         raise

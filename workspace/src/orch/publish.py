@@ -252,11 +252,6 @@ def parse_connect_text(text: str, service: str = "publish") -> tuple[str, str, s
     )
 
 
-def connect_text(root: Path, text: str) -> dict:
-    """`orch publish connect --paste` and the Publish page: the same connect, from the admin's whole text."""
-    return connect(root, *parse_connect_text(text))
-
-
 def _cfg(root: Path) -> dict:
     try:
         return net.load_service(root, "publish")
@@ -595,10 +590,19 @@ def _is_past(iso) -> bool:
     return (t if t.tzinfo else t.replace(tzinfo=dt.UTC)) <= dt.datetime.now(dt.UTC)
 
 
+def _link_secrets(root: Path, path: Path) -> dict:
+    """The saved file keys or view tokens, for the links a list shows. None for a helper run of another
+    workspace: it may see what is shared there, not open it (ORCH-5873)."""
+    from orch import service_guard
+
+    return {} if service_guard.visiting(root) else net.read_json(path, {})
+
+
 def local_files(root: Path) -> list:
     """The shared files this computer knows of, without asking the server: the record, plus files only the key
     file knows (shared before the record existed). Ended links are left out."""
-    led, keys = _ledger(root), net.read_json(_keys_path(root), {})
+    led, keys = _ledger(root), net.read_json(_keys_path(root), {})  # which files there are
+    shown = _link_secrets(root, _keys_path(root))
     names = net.read_json(_names_path(root), {})
     out = []
     for ident in [*led["files"], *[k for k in keys if k not in led["files"]]]:
@@ -612,8 +616,8 @@ def local_files(root: Path) -> list:
         for k in ("note", "ticket", "shared_at", "raw"):
             if row.get(k):
                 f[k] = row[k]
-        if ident in keys:
-            f["key"] = keys[ident]
+        if ident in shown:
+            f["key"] = shown[ident]
         out.append(f)
     return out
 
@@ -654,10 +658,6 @@ def _orch_share_rest(parts: tuple[str, ...]) -> tuple[str, ...] | None:
         if len(parts) >= len(want) and all(w is None or w == p for w, p in zip(want, parts, strict=False)):
             return parts[len(want) :]
     return None
-
-
-def _left_out_file(root: Path | None, path: Path) -> bool:
-    return _left_out_why(root, path) is not None
 
 
 def left_out_words(why: str) -> str:
@@ -1164,7 +1164,7 @@ def list_all(root: Path, timeout: float = 120, quick: bool = False) -> dict:
                 "as_of": led["synced_at"] or max(seen, default=None),
             },
         )
-    keys = net.read_json(_keys_path(root), {})
+    keys = _link_secrets(root, _keys_path(root))
     names = net.read_json(_names_path(root), {})
     _sync_ledger(root, files, apps)
     mine = _ledger(root)["files"]
@@ -1183,7 +1183,7 @@ def _app_links(root: Path, apps: list) -> list:
     """An app that needs its private link gets it ("link", with the view token saved on this computer). An
     open private-network app gets its stable address (ORCH-2638): phones and scripts reach it there, the
     plain one only redirects a page visit."""
-    tokens = net.read_json(_tokens_path(root), {})
+    tokens = _link_secrets(root, _tokens_path(root))
     for a in apps:
         if a.get("stable_url"):
             a["link"] = a["stable_url"]
@@ -1200,17 +1200,6 @@ def _plain(text: str, limit: int = 200) -> str:
     """Text for a view block: no < or >, 1-200 characters."""
     t = " ".join(str(text).replace("<", "").replace(">", "").split())[:limit]
     return t or "(unnamed)"
-
-
-def _expires(iso) -> str:
-    """'Expires 13 Dec 2026, 12:47' in local time (the expiry is shown once, never repeated)."""
-    import datetime as dt
-
-    try:
-        t = dt.datetime.fromisoformat(str(iso).replace("Z", "+00:00")).astimezone()
-    except ValueError:
-        return "Expires later"
-    return f"Expires {t.day} {t:%b %Y, %H:%M}"
 
 
 def ends(iso) -> tuple[str, bool]:

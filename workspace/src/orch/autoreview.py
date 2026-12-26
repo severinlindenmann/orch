@@ -580,7 +580,7 @@ def _undo_send_back(root: Path, tid: str, by: str) -> dict:
         raise Refused("There is nothing of the Reviewer's to undo on this ticket.")
     with runs.locked(root, tid):  # a run that starts meanwhile takes this lock too: checked inside it
         rec = runs.read(root, tid)
-        if rec and runs.state(rec) != "dead":
+        if runs.snapshot(root, rec=rec).held:
             raise Refused(
                 "A helper already works on what the Reviewer asked. Send it a note on the ticket instead."
             )

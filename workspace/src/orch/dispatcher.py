@@ -12,7 +12,7 @@ Off until the owner turns it on (`orch config set workflow.dispatcher on`). Each
    may switch to any account, so these look at all rows at their own caps). Unknown budget: N. Never more
    than N, the helper limit (`workspace.live_max`) or 20 (config.HELPERS_MOST).
 2. Holds every new start while automation is paused, a usage-limit stop is noted, the computer is busy
-   (load above LOAD_PER_CORE per core, or runs_live's own load and disk check) or the disk is almost full.
+   (runs_live.busy_words, the one rule) or the disk is almost full.
 3. Starts tickets while fewer helpers work than the target: the ticket's priority first (high, normal,
    low; ORCH-813), then work of a started Factory run, then Ready; inside each, the earliest due date,
    then the oldest. Without a priority set the order is as before. A ticket in Backlog is never picked
@@ -58,7 +58,6 @@ from __future__ import annotations
 import contextlib
 import json
 import math
-import os
 import re
 import time
 from datetime import datetime
@@ -71,7 +70,6 @@ BY = "agent:dispatcher"
 WEEK_HOURS = 168.0
 BUDGET_FRESH_SECONDS = 15 * 60
 BUDGET_MAX_BYTES = 64 * 1024
-LOAD_PER_CORE = 1.25  # no new helper above this 1-minute load per core (runs_live holds every start at 2.5)
 MAX_STARTS = 2  # at most this many new helpers per pass: the load of a new helper shows a little later
 HARD_MAX = config.HELPERS_MOST
 PICKABLE = ("ready", "open")  # Ready; Backlog only for the work of a started Factory run (candidates)
@@ -158,6 +156,10 @@ def pace(accounts: list[dict], now: float, cap_percent: float = 100.0) -> dict |
         reset = _ts(a.get("week_resets_at"))
         week_over = reset is not None and reset <= now  # the week reset already: room again (ORCH-2878)
         share = 1.0 if reset is None else min(1.0, max(0.0, (reset - now) / 3600.0 / WEEK_HOURS))
+        if week_over:
+            # a reading from before that reset says nothing about the new week: none of it is used, as for the
+            # 5-hour window below (a lagging 100 % read "used up" and the target was 0 until the next reading)
+            used = 0.0
         left += max(0.0, cap - used)
         want += cap * share
         cap_sum += cap
@@ -231,16 +233,6 @@ def budget_hold(root: Path, now: float | None = None, own_login: bool = False) -
     return f"every account is at its weekly or 5-hour limit{tail}"
 
 
-# ---------------------------------------------------------------- load
-
-
-def _load() -> tuple[float, int] | None:
-    try:
-        return os.getloadavg()[0], os.cpu_count() or 1
-    except (OSError, AttributeError):
-        return None
-
-
 def budget_summary(root: Path, now: float | None = None) -> dict | None:
     """Budget for this workspace (Settings > Limits, ORCH-4150): the week of the accounts helpers use now, as
     the dispatcher paces it: {"used": combined week %, "word": "on pace" | "behind pace" | "ahead of pace" |
@@ -289,10 +281,11 @@ def target(root: Path, now: float | None = None, load=None) -> dict:
     else:
         from orch import limitstop
 
-        held = limitstop.held_words(root) or runs_live._pressure(root)
-        got = (load or _load)() if held is None else None
-        if got is not None and got[0] > LOAD_PER_CORE * got[1]:
-            held = f"the computer is busy (load {got[0]:.1f} on {got[1]} cores)"
+        held = (
+            limitstop.held_words(root)
+            or runs_live._pressure(root)
+            or runs_live.busy_words(own=True, load=load)
+        )
     return {
         "target": n,
         "helpers": h,
@@ -380,7 +373,7 @@ def why_not(root: Path, t: dict, queued: set[str] | None = None) -> str | None:
         return "a person holds it"
     if _held_by_person(root, tid):
         return "a person stopped its helper"
-    if runs.held(root, tid):  # a dead record is no helper (ORCH-3720)
+    if runs.snapshot(root, tid).held:  # a dead record is no helper (ORCH-3720)
         return "a helper is on it"
     if holders.holder(root, tid):  # ORCH-3558: the same check that refuses its start, on every pass
         return "a session of its own works on it"
@@ -648,7 +641,7 @@ def _pass(root: Path, dry_run: bool, now: float | None, load) -> dict:
     for c in found[: want * 3]:
         if len(res["started"]) >= want:
             break
-        if runs_live._full(root) or runs_live._held(root, BY):
+        if runs_live.may_start(root, c["ticket"], BY):
             break  # a start now would only wait in line
         res["tried"].append(c["ticket"])
         try:

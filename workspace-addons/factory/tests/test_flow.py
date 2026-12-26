@@ -711,7 +711,7 @@ def test_start_text_shows_what_matters(ws, run):
         "Pauses: build, ship",
         "Team: manager claude, builder codex, reviewer claude",
         "Time limit: 2 h 30 min active",
-        "Goes live: Merges the reviewed page into develop. (undo: A revert task.)",
+        "Goes live: Merges the reviewed page into develop (undo: A revert task)",
         "Handover: photos → ws_design0001",
         "Unsure: Bookings go to Anna's calendar",
     ):
@@ -1135,7 +1135,7 @@ def test_start_text_keeps_the_shape_the_home_card_reads():
 
     p = json.loads((CONTRACTS / "examples/factory-proposal/valid-run.json").read_text())
     text = render.start_text(p, 1)
-    m = re.match(r"^Start '(.+?)'\? ~([^.]+?)\. Goal: (.+?)\. Done means: ", text, re.DOTALL)
+    m = re.match(r"^Start '(.+?)'\? ~([^.]+?)\. Goal: (.+?)\.? Done means: ", text, re.DOTALL)
     assert m, text[:200]
     assert m.group(1) == render.clean(p["title"])
     assert m.group(3) == render.clean(p["goal"]).rstrip(". ")

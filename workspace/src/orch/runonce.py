@@ -587,7 +587,7 @@ def once(
         t = tickets.load(root, tid)
         q = next((x for x in t.get("questions") or [] if x.get("id") == qid), None)
         if q is None:
-            raise Refused(f"Ticket {tid} has no question {qid}.")
+            raise Refused(f"Ticket {tickets.called(t)} has no question {qid}.")
         tickets.refuse_if_taken_back(q)
         card = runcard.card_of(q)
         if card is None:

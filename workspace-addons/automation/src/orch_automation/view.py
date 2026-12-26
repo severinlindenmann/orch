@@ -113,7 +113,7 @@ def cron_human(expr: str, tz=None, now: datetime | None = None, local=None) -> s
         if m in ("*", "*/1"):
             return "Every minute"
         if m.startswith("*/") and m[2:].isdigit():
-            return f"Every {int(m[2:])} minutes"
+            return "Every minute" if int(m[2:]) == 1 else f"Every {int(m[2:])} minutes"
         if m.isdigit():
             return "Every hour" if int(m) == 0 else f"Every hour at {int(m)} past"
     if dom == mon == dow == "*" and m.isdigit() and h.startswith("*/") and h[2:].isdigit():
@@ -623,26 +623,40 @@ def _sources(tickets: list[dict], ls: dict, running: bool) -> list[dict]:
     return rows
 
 
+RUNS_READ = 200  # the newest run lines the page reads in full
+
+
 def _runs(root: Path) -> list[dict]:
-    out = []
+    """The newest RUNS_READ run lines, oldest first, and before them the newest older line of every ticket (of
+    each of its scripts, for a group): a repeat every 5 minutes fills RUNS_READ lines in hours, and a daily
+    repeat's "Last time" must still say how its own last run ended."""
     try:
         lines = (root / ".orch" / "addons" / "automation" / "runs.jsonl").read_text().splitlines()
     except OSError:
-        return out
-    for line in lines[-200:]:
+        return []
+    out: list[dict] = []
+    older: dict[tuple, dict] = {}
+    cut = len(lines) - RUNS_READ
+    for i, line in enumerate(lines):
         try:
             r = json.loads(line)
         except ValueError:
             continue
         # a run the quick check skipped started nothing: it is on the role page, not in Recent starts
-        if (
+        if not (
             isinstance(r, dict)
             and parse(r.get("at"))
             and isinstance(r.get("exit"), int)
             and not r.get("skipped")
         ):
+            continue
+        if i >= cut:
             out.append(r)
-    return out
+        elif isinstance(r.get("ticket"), str):
+            older[(r["ticket"], r.get("script") if isinstance(r.get("script"), str) else None)] = r
+    seen = {(r.get("ticket"), r.get("script") if isinstance(r.get("script"), str) else None) for r in out}
+    kept = [r for key, r in older.items() if key not in seen]
+    return sorted(kept, key=lambda r: parse(r["at"])) + out
 
 
 SHOW = 5  # rows a table shows before "Show more"

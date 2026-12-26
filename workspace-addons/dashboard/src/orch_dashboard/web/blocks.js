@@ -213,7 +213,7 @@ const OrchBlocks = (() => {
       if (arr(r.lines).length) arr(r.lines).forEach(l => dd.append(el('p', 'acc-line', l)));
       else dd.append(String(r.value ?? ''));  // Copy only exists for the value that is shown
       if (r.copy && r.value && !arr(r.lines).length) {
-        const c = el('button', 'btn ghost xs', 'Copy'); c.type = 'button'; c.dataset.copy = String(r.value);
+        const c = el('button', 'btn ghost xs', 'Copy'); c.type = 'button'; c.dataset.copyText = String(r.value);
         c.setAttribute('aria-label', 'Copy ' + r.label); dd.append(' ', c);
       }
       d.append(dt, dd); dl.append(d);
@@ -1395,6 +1395,7 @@ const OrchBlocks = (() => {
   // One list of a `menu`/`fold` list's joined pages.
   function menuList(b, items, isFound) {
     const s = el('section', 'blk blk-compact blk-menu card'), title = String(b.title || '');
+    s.dataset.key = 'mlist:' + title;   // its fold and sort handlers are for this list, also when a list above it goes (ORCH-5074)
     const head = el('div', 'blk-head');
     const h = el('h2', 'blk-title', b.title); head.append(h);
     head.append(el('span', 'blk-count meta', String(Number.isInteger(b.count) && !isFound ? b.count : items.length)));

@@ -137,7 +137,7 @@ People read a short key, e.g. `DM1-12`; the id (`t_…`) stays the identity ever
 agent = "my-agent"          # who does the work here: a built-in adapter (agents.json) or an [agents.<name>] entry
 code = "MEC"                # ticket keys MEC-1, MEC-2, … (Ticket keys, above)
 live_idle_minutes = 60      # default 60: a live session idle this long, or on a ticket Done this long, is closed (Continue resumes); not while a command it started runs, at most a day
-live_max = 4                # default: no line = no limit; 2 to 20 = that many helpers at once, the next waits in line (Settings > Limits)
+live_max = 4                # default: no line = no limit; 2 to 20 = that many helpers at once, the next waits in line (Settings > Limits > Never more than)
 auto_max = 3                # default 3 (1 to 20): helpers orch starts by itself at once; the next waits in line (below)
 background_max = 4          # default 4 (1 to 64): background tasks orch itself runs at once in this workspace (below)
 background_load = 1.5       # default 1.5: orch starts no background task while the 1-minute load per processor core is over this
@@ -165,8 +165,8 @@ prompt = "stdin"            # optional: the task goes on stdin instead of the co
   `orch config set workspace.background_load 1.5`.
 - **Helpers orch starts by itself** (ORCH-2502): a start no person made (a repeat, a wait that is over, a role of
   orch's own, a problem report, the dispatcher: every `orch run start` whose `--by` is not a person) passes one check
-  in core. At most `auto_max` such helpers work at once (default 3); none starts while the computer's 5-minute load per
-  processor core is over `background_load` (over at once when the 1-minute load is back under it, ORCH-4787); and one starts at a time, 30 seconds apart, so the work that became due
+  in core. At most `auto_max` such helpers work at once (default 3); none starts while the computer's 1-minute load per
+  processor core is over 1.25; and one starts at a time, 30 seconds apart, so the work that became due
   during a pause or a night starts one after the other. A start that is held, also by an add-on that is asked before a
   start (addon-manifest.md, Before a helper starts), keeps one place in the line
   (`.orch/run/pending/<ticket>.jsonl`, `via: "slots"`) and starts by itself when a place is free; `orch run status`
@@ -321,7 +321,8 @@ Reject absolute paths, `..`, drive letters, and symlinks or hard links in archiv
    is about and to ask that workspace, not its person; `orch ticket show <their key>` refuses with that copy.
    ORCH-3932: `orch relay move <message> --ticket <id>` keeps `{from, peer_ticket?, peer_key?}` in the ticket's
    `ext.relay.peers` (at most 20): that sender counts as linked to the ticket, and its later message naming the same
-   ticket of theirs lands there. `orch relay link <sent message> --ticket <id>` writes `ticket` and `linked_at` into
+   ticket of theirs lands there, before the ticket made from their message; moving the message on takes the link off
+   the ticket it leaves (ORCH-5541). `orch relay link <sent message> --ticket <id>` writes `ticket` and `linked_at` into
    that line of `.orch/run/relay/sent.jsonl` (only a line with no ticket, or the Chat's).
    ORCH-5122: a message that never went out (the relay refused it, a secret was found, its phone is gone) leaves
    `sent.jsonl`; its line is kept in `.orch/run/relay/not-sent.jsonl` (not tracked, the newest 100) with `not_sent`:
@@ -362,8 +363,8 @@ One JSON line per decision, schema `orch.sorted/1`:
 - **Plain file:** appends under `.orch/inbox/sorted/.lock`; a line cut by a crash is skipped by readers and the next
   line starts fresh. Writing the list never blocks the message: a failed write only misses that line.
 - **Read:** `orch chat sorted [words] [--from <id or name>] [--ticket <key|id|chat>] [--source <source>] [--since
-  YYYY-MM-DD] [--limit N] [--json]`: every item once, newest first, the current decision with `came_at` (first
-  decision) and `earlier` (the decisions before). The Chat helper may run it (read only). `--json` is the shape a
+  YYYY-MM-DD] [--limit N] [--json]`: every item once, newest first, the current decision with `came_at` (when
+  it arrived) and `earlier` (the decisions before). The Chat helper may run it (read only). `--json` is the shape a
   later Chat stream or page reads.
 
 ### Guesses (ORCH-3059, suggest only)
@@ -426,7 +427,9 @@ automatic sort, ORCH-3063) puts an item from the list on an open ticket (not Cha
   taken back, and the dispatcher never moves such a ticket from Backlog to Ready. The same mark goes on a ticket
   that gets a mail, a chat, a call (its transcript, summary, next steps or to-dos), a webhook call, or a message,
   status or answer of another workspace. An add-on sets it with `tickets.outside_ext()` (a new ticket's first write)
-  or `tickets.mark_outside()` (before the words go on a ticket). A Chat line of orch with such words (a call's card)
+  or `tickets.mark_outside()` (before the words go on a ticket). A ticket the person's New ticket made for an item
+  keeps the item's id in `ext.relay.made_for` (ORCH-5528): when the item moves off it and nobody worked on it, it is
+  dropped (`ext.relay.made_off: true`); moving the item back opens it again. A Chat line of orch with such words (a call's card)
   has `outside: true`; a ticket made from a chat that holds one, or another workspace's words, is marked too.
   The first line of a chat that goes on from another (Start a fresh chat, or the next message after a ticket was made) has `continues: <chat id>`; the older chat counts as well.
 - **List line:** `{"decision": "place", "ticket": {…}, "reason": "guess|put|named|together", "by": …}` plus the item's own
@@ -503,7 +506,10 @@ phone text, ORCH-4003 sends it), the dashboard's Inbox page (drag and drop, op `
 - **Items and groups:** each file is one item and the words are one more, all with one `batch` (`b_…`) per drop; a
   group's parts can still be picked one by one. The item id is a content hash (`m_` + 16 hex of source, sender and
   content), so a retry (also the phone's) stays one item, and a dropped item that is on a ticket stays there. A person's
-  own drop of something in the bin takes it out again, in the new group (ORCH-5453).
+  own drop of something in the bin takes it out again, in the new group (ORCH-5453), and so does the same thing sent
+  again from outside (ORCH-5465): it arrives anew (a second `route` line; `came_at` is that time, so an outside item
+  has its 14 days again and counts for the sender's day). The same relay message once more (same `batch`) is a retry
+  and leaves the bin alone.
 - **Files** are kept byte for byte, with their metadata (owner 11 Dec, ORCH-3998), in
   `.orch/inbox/files/<item>/<name>` (under the gitignored `.orch/inbox/`); the words in `.orch/inbox/drops/<item>.json`
   (`type: "drop"`, `body: {batch, text}` or `{batch, name, size, mime}`; a folder of its own, so the relay's

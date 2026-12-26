@@ -15,7 +15,8 @@ ON = {
     "off_here": False,
     "url": "https://relay.example.org/app",
 }
-OFF = {**ON, "on": False, "off_here": True}
+# the relay's real answer after an off here: `on` is the admin's switch and stays on (ORCH-5464)
+OFF = {**ON, "off_here": True, "workspace_off": True, "workspace_off_at": "2026-12-14T10:00:00Z"}
 
 
 def _keep(root, state):
@@ -38,6 +39,18 @@ def test_the_row_says_day_and_address_without_https(tmp_path):
     }
     _keep(tmp_path, OFF)
     assert mobile.web_app_detail(tmp_path, "relay")["off_here"] is True
+
+
+@pytest.mark.parametrize("older", [False, True])
+def test_after_an_off_the_row_is_off_with_the_relays_real_answer(tmp_path, monkeypatch, older):
+    """The page shows "Off for this workspace" and "Turn on again" from off_here. older: a relay that says only
+    workspace_off, without the address."""
+    answer = {k: v for k, v in OFF.items() if not older or k not in ("off_here", "url")}
+    monkeypatch.setattr(relay, "_api", lambda *a, **k: (200, answer))
+    code, _, out = actions.run_op(tmp_path, "orch", "relay.web_app", {"off": True}, session=True)
+    assert code == 200 and out["off_here"] is True
+    assert out["address"] == ("" if older else "relay.example.org/app")
+    assert mobile.web_app_detail(tmp_path, "relay") == out
 
 
 def test_only_the_relay_has_the_row(tmp_path):

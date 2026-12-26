@@ -641,6 +641,7 @@ def test_the_line_says_what_an_add_on_waits_for(proj, held_start):
     tid = _new(proj)
     held_start(tid)
     assert runs_live.line_status(proj) == {"waiting": [tid], "why": BUSY.rstrip("."), "limit": None}
+    assert runs_live.line_why(proj, tid).why == BUSY.rstrip(".")  # `orch run status` says the same
 
 
 # ---------------------------------------------------------------- ORCH-5433: told once the start has begun
@@ -662,7 +663,7 @@ def test_a_start_that_waits_in_line_is_told_only_once_it_began(proj, gen, asker,
     assert _valid("answer", ans) == []
     asker(ans)
     monkeypatch.setattr(runs_live, "_full", lambda root: "2 of 2")
-    monkeypatch.setattr(runs_live, "busy_words", lambda hit, ref: "waits in line")
+    monkeypatch.setattr(runs_live, "limit_words", lambda n, ticket: "waits in line")
     with pytest.raises(runs.Busy):
         runs.start(proj, tid, "agent:automation")
     assert json.loads((proj / "asked.json").read_text())["tells"] is True
@@ -696,7 +697,7 @@ def test_a_credit_an_add_on_picked_is_asked_for_again_from_the_line(proj, gen, a
     monkeypatch.setattr(runs_live, "_pressure", lambda root: None)
     monkeypatch.setattr(runs_live, "auto_hold", lambda root, tid, by: None)
     monkeypatch.setattr(runs_live, "_full", lambda root: "2 of 2")
-    monkeypatch.setattr(runs_live, "busy_words", lambda hit, ref: "waits in line")
+    monkeypatch.setattr(runs_live, "limit_words", lambda n, ticket: "waits in line")
     monkeypatch.setattr(keystart, "check", lambda root, name, credit, picked=False: dict(credit))
     gen("--silent 0.2")
     tid = _new(proj)

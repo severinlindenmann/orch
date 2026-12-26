@@ -8,7 +8,7 @@ const vm = require('node:vm');
 
 const web = path.join(__dirname, '../src/orch_dashboard/web');
 const file = path.join(web, 'pages/owneronly.js');
-const {ownerMay, OWNER_CONTROLS} = require(file);
+const {ownerMay, OWNER_CONTROLS, OWNER_SETTINGS_OPEN} = require(file);
 const MAY = {ops:['ticket.edit', 'session.new'], acts:[['services', 'list']], why:'Only the owner can do this.'};
 
 test('the owner may do everything; another person only what the server lists', () => {
@@ -69,4 +69,12 @@ test('login.js hands the list over, before the dashboard draws who is signed in'
   const src = fs.readFileSync(path.join(web, 'login.js'), 'utf8'), html = fs.readFileSync(path.join(web, 'index.html'), 'utf8');
   assert.ok(src.indexOf('ownerOnlySet?.(me.may)') > 0 && src.indexOf('ownerOnlySet?.(me.may)') < src.indexOf('if (me.own_name)'));
   assert.ok(html.indexOf('pages/owneronly.js') > 0 && html.indexOf('pages/owneronly.js') < html.indexOf('src="login.js"'));
+});
+
+test('Copy path and the Copy beside an address stay usable for a person who is not the owner', () => {
+  // ORCH-5143: these buttons copy their words with data-copy-text (data-copy is a link)
+  const open = OWNER_SETTINGS_OPEN.split(',').map(s => s.trim());
+  assert.ok(open.includes('[data-copy-text]') && open.includes('[data-copy]'));
+  const settings = fs.readFileSync(path.join(web, 'pages', 'settings.js'), 'utf8');
+  assert.match(settings, /'data-copy-text':String\(settings\.folder\)/);
 });

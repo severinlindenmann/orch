@@ -1375,7 +1375,7 @@ def accepted(root: Path, since: str, only: str | None = None) -> list[dict]:
             else:
                 row.update(back=True, why=plain_verdict(txt[len(prefix) :]))
                 last = newest.get("ticket") is h
-                if last and t.get("status") in ("ready", "open") and not runs.running(root, t["id"]):
+                if last and t.get("status") in ("ready", "open") and not runs.snapshot(root, t["id"]).held:
                     row["undo"] = "back"
                 row["undone"] = last and t.get("status") == "review" and any("send-back" in u for u in undone)
             out.append(row)

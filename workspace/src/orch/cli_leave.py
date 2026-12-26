@@ -42,6 +42,11 @@ def add_parsers(sub, common) -> None:
     p.add_argument("--no-cleanup", action="store_true", help="checks only")
     p.add_argument("--simulate", help=argparse.SUPPRESS)  # tests: a JSON file of probe results
     dsub.add_parser("soon", parents=[common], help="start a pass in the background when one is due")
+    p = dsub.add_parser(
+        "watchdog", parents=[common], help="look for failures now: one ticket and a helper for what is wrong"
+    )
+    p.add_argument("--dry-run", action="store_true", help="only say what it sees; no ticket, no helper")
+    p.add_argument("--crashed", action="append", default=[], help=argparse.SUPPRESS)  # the caller's own parts
     dsub.add_parser(
         "workspace", parents=[common], help="the setup check: is this workspace ready for helpers (read-only)"
     )
@@ -170,6 +175,8 @@ def install_checks(root: Path) -> list[dict]:
         rows.append(_row("this folder", False, "orch is not set up in this folder.", "Run: orch init"))
         return rows
     rows.append(_row("this folder", True, "orch is set up in this folder."))
+    if bad := addons.consent_problem(root):  # add-ons read as off, and nothing else says why (ORCH-5696)
+        rows.append(_row("add-on record", False, bad["text"], bad["fix"]))
     linked = _skill_linked(root, ".agents/skills", "orch")
     rows.append(
         _row(
@@ -180,6 +187,9 @@ def install_checks(root: Path) -> list[dict]:
         )
     )
     rows += settings_checks(root)
+    bad = addons.list_problem(root)
+    if bad:  # every add-on reads as off then, and nothing else says why (ORCH-5552)
+        rows.append(_row("add-on list", False, bad["text"], bad["fix"]))
     try:
         agents = skills.detected_agents(root)
     except (Refused, OSError):  # the settings file cannot be read (its own row): the other checks still run
@@ -431,7 +441,8 @@ def background_checks(root: Path) -> list[dict]:
             False,
             f"The add-on {r['addon']} is on here, but its background part is not running, so its work does"
             " not happen.",
-            "Run: orch start",
+            "Run: orch start (if it does not start, report it: orch report problem "
+            f'"{r["addon"]} does not start", or turn it off here: orch addon remove {r["addon"]}).',
         )
         for r in rows
         if not r.get("running") and not r.get("idle")
@@ -653,6 +664,11 @@ def doctor(root: Path) -> dict:
     late = doctorpass.overdue_row(root)  # once, after the run checks (it sat inside their loop: ORCH-104)
     if late:
         rows.append(late)
+    from orch import watchdog
+
+    looked = watchdog.doctor_row(root)  # ORCH-4655: on, but nothing runs it
+    if looked:
+        rows.append(looked)
     if (root / ".orch").is_dir():
         from orch import init as init_mod
 
@@ -1005,6 +1021,11 @@ def _doctor_sub(args, root: Path) -> None:
         _out(
             args, {"started": started}, "A pass started in the background." if started else "No pass is due."
         )
+    elif cmd == "watchdog":
+        from orch import watchdog
+
+        res = watchdog.run_pass(root, crashed=args.crashed, dry_run=args.dry_run)
+        _out(args, res, watchdog.text(root, res))
     elif cmd == "workspace":
         from orch import setupcheck
 

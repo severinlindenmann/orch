@@ -279,6 +279,8 @@ def _run_orch(orch_bin: str, args: list[str], root: Path, timeout: float):
             cwd=root,
             capture_output=True,
             text=True,
+            encoding="utf-8",  # the core writes UTF-8; Windows would read it in its code page
+            errors="replace",
             timeout=timeout,
             env=_child_env(env, orch_bin),
         )
@@ -1497,7 +1499,7 @@ def _space_lead(root: Path, sp: dict) -> dict | None:
 
 
 def load_places(root: Path) -> dict | None:
-    """{held, max}: the helpers holding a place against Settings > Helper > Helpers at once, as the core checks the
+    """{held, max}: the helpers holding a place against Settings > Limits > Never more than, as the core checks the
     limit (runs_live.places). None with an older core or an unreadable run folder: the page counts as before."""
     try:
         from orch import runs_live
@@ -1744,7 +1746,7 @@ def load_session_modes(root: Path, sessions: list[dict]) -> dict | None:
             row = sessionmode.offer(root, kind, name)
             each = {}
             for tid in ids.get(kind, []):
-                if not core_runs.running(root, tid):
+                if not core_runs.snapshot(root, tid).held:
                     continue
                 v = (core_runs.read(root, tid) or {}).get("permissions")
                 if v in sessionmode.RANK:
@@ -2222,7 +2224,10 @@ def _addon_detail(root: Path, name: str) -> dict | None:
     )[:50]:
         if isinstance(w, dict) and isinstance(w.get("name"), str):
             out["workspaces"].append({"name": w["name"][:60], "online": w.get("online") is True})
-    web_app = mobile.web_app_detail(root, name) if url else None
+    refused = mobile.relay_refused(root, name) if url else ""
+    if refused:  # ORCH-5547: saved, but the server takes it no more: every page reads "not connected"
+        out["connected"], out["refused"] = False, refused
+    web_app = mobile.web_app_detail(root, name) if url and not refused else None
     if web_app:
         out["web_app"] = web_app
     return out
@@ -2520,7 +2525,9 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
         "people_list": person_list(root),  # Settings, People: the workspace's person list (orch people)
         "agents_may_finish": agents_may_finish(root),
         "release_merge_on": release_merge_on(root),  # Settings: "Merge releases without my click"
-        "prepare_on_save": prepare_on_save_on(root),  # Settings: "Prepare tickets when I save" (ORCH-741)
+        "prepare_on_save": prepare_on_save_on(
+            root
+        ),  # Settings > Limits: "Prepare new tickets when I save" (ORCH-741)
         "prepare_daily_limit": prepare_daily_limit(root),
         "prepare_cost": _prepare_cost(root),  # ORCH-3411: "about $0.50", next to the switch and on New ticket
         "auto_reviewer_on": auto_reviewer_on(root),  # ORCH-424: new tickets start without human review
@@ -2531,9 +2538,12 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
         "reviewer_on": reviewer_on(root),  # Settings: "Accept small finished work for me" (workflow.reviewer)
         # ORCH-971: the two pull-request switches above show only where the workspace has pull requests
         "pull_requests": _has_pull_requests(root, rows),
+        "merge_queue_choices": _merge_queue(
+            root, rows
+        ),  # ORCH-5019: the Merge queue card on its add-on's Settings page
         "copies": copies_mode(root),
         "copies_max": copies_max(root),
-        "live_max": live_max(root),  # Settings > Helper > Helpers at once: None = no limit (the default)
+        "live_max": live_max(root),  # Settings > Limits > Never more than: None = no limit (the default)
         "setting_rules": _setting_rules(root),  # ORCH-4150: who may change each setting, and its value
         "ask_when": _ask_when(root),  # ORCH-4150: When helpers ask you
         "merge_queue": _has_merge_queue(
@@ -2686,6 +2696,33 @@ def _core_addons() -> tuple[str, ...]:
         return tuple(CORE_ADDONS)
     except Exception:  # noqa: BLE001 - without the core list the CLI still refuses, in plain words
         return ()
+
+
+def _merge_queue(root: Path, rows) -> dict | None:
+    """The merge queue's two everyday settings as they count now (ORCH-5019), for the card on the pull-requests
+    add-on's Settings page; None while that add-on is off. Read from `[pull_requests]` in .orch/config.toml with
+    the add-on's own rules (its settings.py: a value outside the choices means the default; main and master are
+    never a base), because the dashboard never imports add-on code. The card's clicks go through the add-on."""
+    if not any(r["name"] == "pull-requests" and r.get("active") is True for r in _addon_rows(rows)):
+        return None
+    try:
+        from orch import config
+
+        t = config.read(root).get("pull_requests")
+    except Exception:  # noqa: BLE001 - an unreadable file means the defaults, as in the add-on
+        t = None
+    t = t if isinstance(t, dict) else {}
+    size, check, bases = t.get("max_group"), t.get("group_check"), t.get("bases")
+    if isinstance(size, bool) or not isinstance(size, int) or not 1 <= size <= 20:
+        size = 5
+    check = check.strip().lower() if isinstance(check, str) else ""
+    if not isinstance(bases, list) or not bases or not all(isinstance(b, str) and b.strip() for b in bases):
+        bases = ["develop"]
+    return {
+        "max_group": size,
+        "group_check": check if check in ("github", "shadow", "local") else "github",
+        "bases": [b.strip()[:80] for b in bases if b.strip().lower() not in ("main", "master")][:10],
+    }
 
 
 def _has_pull_requests(root: Path, rows) -> bool:
@@ -3483,6 +3520,8 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         "signins": signins,
         # Home: tickets waiting in line for a helper and why none starts now (ORCH-266); live page only
         "start_line": start_line(root) if with_settings else None,
+        # Home: the computer's record of the add-ons that are on is damaged (ORCH-5696); live page only
+        "addon_record": addon_record(root) if with_settings else None,
     }
     add_warmth(root, tickets, state["runs"])
     if (
@@ -3594,6 +3633,17 @@ def start_line(root: Path) -> dict | None:
         return None
 
 
+def addon_record(root: Path) -> dict | None:
+    """{"kind": closed | damaged | repaired, "off": [add-ons that went off here]}, or None when all is well."""
+    try:
+        from orch import addons
+
+        bad = addons.consent_problem(root)
+    except Exception:  # noqa: BLE001 - an older orch: Home simply shows no line
+        return None
+    return {"kind": bad["kind"], "off": bad["off"]} if bad else None
+
+
 _STARTED = time.time()  # this process: the live server imports data.py when it starts
 
 
@@ -3686,11 +3736,14 @@ LINKS_TIMEOUT = 10.0  # two short calls to publish plus a Python start; 5 s was 
 
 
 def load_links(root: Path, orch_bin: str | None) -> dict:
-    if not publish_connected(root, orch_bin):
-        _LINKS_LAST.pop(str(root), None)
-        return {"links": [], "apps": []}
+    # The quick list first (ORCH-5704): it answers at once also while publish is down. publish_connected asks the
+    # server with every retry, so it is only asked when the list gave nothing: publish off or not connected, or cut off.
     raw = run_orch(orch_bin, ["publish", "list", "--quick", "--json"], root, timeout=LINKS_TIMEOUT)
-    if not isinstance(raw, dict):  # the CLI gave nothing at all: say so, never "no links"
+    if not isinstance(raw, dict):
+        if not publish_connected(root, orch_bin):
+            _LINKS_LAST.pop(str(root), None)
+            return {"links": [], "apps": []}
+        # the CLI gave nothing at all: say so, never "no links"
         last = _LINKS_LAST.get(str(root))
         return {**last, "unreachable": True} if last else {"links": [], "apps": [], "unreachable": True}
     out = _links_from(root, raw)

@@ -722,9 +722,10 @@ def test_board_moves_use_ticket_patch_with_the_revision_and_keyboard_menu():
     move = move[: move.index("function list()")]
     assert (
         # `extra` (Accept's shown review tip, B13g) goes first: it never overrides ticket, status or revision
-        "actRetry('ticket.patch', () => ({...extra, ticket:id, data:{status, ...more}, if_revision:(ticketOf(id) || t).revision || revision})"
+        "patch = data => actRetry('ticket.patch', () => ({...extra, ticket:id, data, if_revision:(ticketOf(id) || t).revision || revision})"
         in move
     )
+    assert "if (!waits) result = await patch({status, ...more});" in move  # a move is that one call
     assert "extra = {...extra, review_tip:'none'}" in move  # a Done from a view that showed no tip says so
     assert "if (!t || same ||" in move  # dropping on the same column does nothing
     card = js[js.index("function boardCard") : js.index("function board()")]

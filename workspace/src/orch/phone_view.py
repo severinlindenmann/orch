@@ -1240,7 +1240,7 @@ def internal_wakeup(entry: dict) -> bool:
 def _agent(root: Path, ticket: dict, h=None) -> tuple[str | None, bool]:
     """(agent display name, running now); `h`: the value hider for the name."""
     rec = runs.read(root, ticket["id"])
-    running = bool(rec) and runs.state(rec) != "dead"
+    running = runs.snapshot(root, rec=rec).held
     name = (rec or {}).get("agent") if running else None
     if not name:
         sessions = sorted(ticket.get("sessions") or [], key=lambda s: str(s.get("last_used", "")))
@@ -1254,7 +1254,12 @@ def _run_view(root: Path, ticket: dict, h) -> dict | None:
     from orch import chatstate
 
     rec = runs.read(root, ticket["id"])
-    if not rec or runs.state(rec) == "dead" or tickets.is_hidden(ticket) or not chatstate.takes_stop(root):
+    if (
+        not rec
+        or runs.snapshot(root, rec=rec).state == "dead"
+        or tickets.is_hidden(ticket)
+        or not chatstate.takes_stop(root)
+    ):
         return None
     rid, since = str(rec.get("run") or ""), str(rec.get("started_at") or "")
     if not re.fullmatch(r"r_[a-z0-9]{6,16}", rid) or not _TIME.fullmatch(since):
@@ -1787,10 +1792,11 @@ def blob_ids_in(doc) -> set[str]:
     return out
 
 
-def _upload(root: Path, data: bytes, state: dict, own: bool = False) -> dict | None:
+def _upload(root: Path, data: bytes, state: dict, own: bool = False, strict: bool = False) -> dict | None:
     """Upload a proof file once (cached by relay, workspace, content): {blob_id, size} or None.
     own: the page goes to the own phones only and `data` just passed that check (_scan_verdict), or did
-    before (_own_known): remembered with the blob, and not read a second time on the way out."""
+    before (_own_known): remembered with the blob, and not read a second time on the way out.
+    strict: the relay's refusal is raised as it came, so the caller can tell "away or busy" from "refused"."""
     from orch import relay
 
     sha = blob_scope(root) + hashlib.sha256(data).hexdigest()
@@ -1803,6 +1809,8 @@ def _upload(root: Path, data: bytes, state: dict, own: bool = False) -> dict | N
         send = relay._call if own else relay._api
         blob = send(root, "POST", "/v1/blobs", data, 300)[1]
     except Refused:
+        if strict:
+            raise
         return None
     if not isinstance(blob, dict) or blob.get("sha256") != sha[-64:] or blob.get("size") != len(data):
         return None
@@ -2218,24 +2226,6 @@ def with_own_link_keys(root: Path, obj, in_text: bool = False):
         return o
 
     return walk(obj)
-
-
-def _not_sent(root: Path, tid: str, state: dict | None, name: str, sha: str, verdict: str) -> None:
-    """A file the scan refused: one line in the ticket history per name and content, never a failed send."""
-    why = (
-        "it looks like it holds a password or key"
-        if verdict == "secret"
-        else "it can't be checked for passwords"
-    )
-    if state is None:
-        return
-    skipped = state.setdefault("secret_skipped", [])
-    key = f"{name}:{sha}"
-    if key not in skipped:
-        with contextlib.suppress(Exception):
-            tickets.log(root, tid, f"{name} was not sent to the phone: {why}.", "orch")
-        skipped.append(key)
-        del skipped[:-200]
 
 
 _ICON = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
@@ -3586,6 +3576,21 @@ def sync_reviews(root: Path) -> list[str]:
 
 
 CARD_TRIES = 3  # a card the relay keeps refusing is given up after this many sends (the plain question stays)
+
+
+def _passing_fault(e: Exception) -> bool:
+    """A send that failed because the relay was away or busy (no answer, 429, 502-504), not because it
+    refused the card: such a try does not count towards CARD_TRIES, or three pulls during a short relay
+    fault would keep the card from the phones for good."""
+    if not isinstance(e, Refused):
+        return True  # OSError: the network or a file hiccup
+    if not hasattr(e, "status"):
+        return False  # orch's own refusal (held back): the same at every try
+    if e.status is None:
+        return not getattr(e, "blocked", False)
+    return e.status in (429, 502, 503, 504)
+
+
 _CARD_NAME = re.compile(
     r"[^./\\\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c]"
     r"[^/\\\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c]{0,254}"
@@ -3656,7 +3661,7 @@ def _card_files(root: Path, tid: str, card: dict, shown: dict, state: dict) -> t
             _note_skipped(root, tid, data, name, verdict, state)
         if verdict != "ok":
             refs[src] = "too_large" if verdict == "too_large" else "held_back"
-        elif (blob := _upload(root, data, state)) is None:
+        elif (blob := _upload(root, data, state, strict=True)) is None:
             raise Refused("A card file could not be uploaded.")
         else:
             refs[src] = len(files)
@@ -3861,12 +3866,15 @@ def _send_card(root: Path, ticket: dict, q: dict, again: bool = False) -> bool:
             digest=digest if wire else None,
             phone_missing=missing,
         )
-    except (Refused, OSError):
+    except (Refused, OSError) as e:
+        passing = _passing_fault(e)
 
-        def undo(st, key=key, digest=digest):
+        def undo(st, key=key, digest=digest, passing=passing):
             rec = st.get("cards", {}).get(key)
             if rec and rec.get("digest") == digest and not rec.get("done"):
                 rec["digest"] = None  # retried at the next pull (up to CARD_TRIES)
+                if passing:  # the relay was away or busy: that is not the relay refusing this card
+                    rec["tries"] = max(0, rec.get("tries", 1) - 1)
 
         with contextlib.suppress(Refused):
             update_state(root, undo)

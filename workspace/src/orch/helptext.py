@@ -84,6 +84,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "doctor workspace": ("orch doctor workspace", "orch doctor workspace --json"),
     "doctor pass": ("orch doctor pass --dry-run", "orch doctor pass"),
     "doctor soon": ("orch doctor soon",),
+    "doctor watchdog": ("orch doctor watchdog --dry-run", "orch doctor watchdog"),
     "doctor setup": ("orch doctor setup", "orch doctor setup checks.json"),
     "doctor clean": ("orch doctor clean", "orch doctor clean --apply"),
     "doctor data": ("orch doctor data", "orch doctor data --clean"),

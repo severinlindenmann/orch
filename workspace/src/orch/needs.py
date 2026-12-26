@@ -31,7 +31,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from orch import addons, diag, history, procs, readworker, services, ticketindex, tickets
+from orch import addons, diag, history, ownerpick, procs, readworker, services, ticketindex, tickets
 from orch.errors import Refused
 
 PULL_TIMEOUT = 2  # the longest an add-on is waited for: first answer, background refresh
@@ -201,7 +201,7 @@ def _stranded_row(root: Path, t: dict, title: str, now: str, by_hand) -> list[di
 
     if brake.paused(root) is not None or limitstop.active(root) is not None:
         return []
-    if (rec := runs.read(root, t["id"])) and runs.state(rec) != "dead":
+    if runs.snapshot(root, t["id"]).held:
         return []  # a helper is starting or running
     if any(i.get("via") == "slots" and not i.get("delivered_at") for i in runs._pending_read(root, t["id"])):
         return []  # one is in line for a free slot
@@ -296,6 +296,8 @@ def core_rows(root: Path, now: str | None = None, only: str | None = None) -> li
                             else {}
                         ),
                         "digest": tickets.question_digest(q),  # the question as shown: bound into the proof
+                        # a draft is picked by a person on the review page; `orch answer` refuses it
+                        **({"draft": True} if ownerpick.is_draft_card(q) else {}),
                     },
                 }
             )
@@ -920,7 +922,8 @@ def addon_rows(root: Path, name: str, m: dict) -> list[dict]:
 
 def _option_labels(q: dict) -> list[str]:
     """One short line per option: "A Title" when a card option has its own title."""
-    pv = (q.get("card") or {}).get("preview") or {}
+    card = q.get("card") if isinstance(q.get("card"), dict) else {}  # a hand-edited card may be text
+    pv = card.get("preview") if isinstance(card.get("preview"), dict) else {}
     titles = {o.get("id"): o.get("title") for o in pv.get("options") or [] if isinstance(o, dict)}
     out = []
     for o in q.get("options") or []:

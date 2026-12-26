@@ -808,7 +808,7 @@ def _release_merge_set(a):
 
 
 def _prepare_set(a):
-    """Settings > Prepare tickets when I save: `orch config set workflow.prepare_on_save` (ORCH-741)."""
+    """Settings > Limits > Prepare new tickets when I save: `orch config set workflow.prepare_on_save` (ORCH-741)."""
     _only(a, ("on",))
     if type(a.get("on")) is not bool:
         raise BadRequest("Say on or off.")
@@ -816,7 +816,7 @@ def _prepare_set(a):
 
 
 def _live_set(a):
-    """Settings > Helper > Helpers at once: null = no limit, else 2 to 20; `orch config set workspace.live_max`."""
+    """Settings > Limits > Never more than: null = no limit, else 2 to 20; `orch config set workspace.live_max`."""
     _only(a, ("max",))
     if "max" not in a:
         raise BadRequest("Pick No limit or a number from 2 to 20.")
@@ -1331,6 +1331,8 @@ def chat_key(root: Path, orch_bin: str | None, args, session: bool) -> tuple[int
             cwd=root,
             capture_output=True,
             text=True,
+            encoding="utf-8",  # the core writes UTF-8; Windows would read it in its code page
+            errors="replace",
             timeout=30,
             env=env,
         )
@@ -1372,6 +1374,8 @@ def copy_code(root: Path, orch_bin: str | None, args, session: bool) -> tuple[in
             cwd=root,
             capture_output=True,
             text=True,
+            encoding="utf-8",  # the core writes UTF-8; Windows would read it in its code page
+            errors="replace",
             timeout=30,
             stdin=subprocess.DEVNULL,
             env=human_env(root, orch_bin),
@@ -1653,13 +1657,37 @@ def _run_start(a):
     return ["run", "start", _tid(a.get("ticket"))], flags, []
 
 
+PR_ADDRESS = re.compile(r"https://github\.com/[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}/pull/[0-9]{1,9}")
+
+
+def _wait_other(a):
+    """A wait for a pull request or for something outside (`orch wait <id> --on pr:<url>|external:<words>`). The
+    core refuses a pull request the ticket does not link or that is finished."""
+    _only(a, ("ticket", "on", "also", "kind"))
+    on, kind = a.get("on"), a["kind"]
+    if kind == "pr":
+        good = isinstance(on, str) and PR_ADDRESS.fullmatch(on)
+    else:
+        good = kind == "external" and _page_wait({"kind": kind, "ref": on})
+    if not good:
+        raise BadRequest("Pick what it waits for.")
+    return (
+        ["wait", _tid(a.get("ticket"))],
+        [f"--on={kind}:{on}"] + (["--also"] if _flag(a.get("also")) else []),
+        [],
+    )
+
+
 def _ticket_wait(a):
     """ORCH-4520, the Queue tab: start this ticket after another one (`orch wait <id> --on ticket:<ref> --event
     review|done`), or no longer wait (`--clear`: it is back in To do). The core refuses a loop, itself, a Dropped
     ticket and an event that already happened. workspace (its id) and also (keep the waits it has): Undo sets
     every wait again as it was (ORCH-4846). clear with on (and workspace) takes only that wait away; the ticket
-    keeps the others (ORCH-5474: Change what it waits for)."""
-    _only(a, ("ticket", "on", "event", "clear", "workspace", "also"))
+    keeps the others (ORCH-5474: Change what it waits for). kind pr or external: on is the pull request's address
+    or the words of the outside thing, so Undo of a move sets those again too (ORCH-5706)."""
+    _only(a, ("ticket", "on", "event", "clear", "workspace", "also", "kind"))
+    if a.get("kind") is not None:
+        return _wait_other(a)
     tid = _tid(a.get("ticket"))
     on, ws = a.get("on"), a.get("workspace")
     clear = _flag(a.get("clear"))
@@ -2043,6 +2071,8 @@ def addon_review_target(
             cwd=root,
             capture_output=True,
             text=True,
+            encoding="utf-8",  # the core writes UTF-8; Windows would read it in its code page
+            errors="replace",
             timeout=30,
             stdin=subprocess.DEVNULL,
             env=human_env(root, orch_bin),
@@ -2778,6 +2808,8 @@ def space_todo(root: Path, orch_bin: str | None, args, session: bool = False) ->
                 cwd=root,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",  # the core writes UTF-8; Windows would read it in its code page
+                errors="replace",
                 stdin=subprocess.DEVNULL,
                 timeout=60,
                 env=human_env(root, orch_bin),
@@ -3537,6 +3569,8 @@ def share_file(root: Path, orch_bin: str | None, args, session: bool = False) ->
             cwd=root,
             capture_output=True,
             text=True,
+            encoding="utf-8",  # the core writes UTF-8; Windows would read it in its code page
+            errors="replace",
             timeout=min(SHARE_SECONDS, 90 + size // (100 * 1024)),
             stdin=subprocess.DEVNULL,
             env=human_env(root, orch_bin),
@@ -3870,13 +3904,11 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
             cwd=root,
             capture_output=True,
             text=True,
+            encoding="utf-8",  # the core writes UTF-8; Windows would read it in its code page
+            errors="replace",
             timeout=_op_timeout(op, args),
             # a Save's or a new ticket's text goes as UTF-8 bytes whatever this computer's language setting is
-            **(
-                {"input": text_in, "encoding": "utf-8"}
-                if text_in is not None
-                else {"stdin": subprocess.DEVNULL}
-            ),
+            **({"input": text_in} if text_in is not None else {"stdin": subprocess.DEVNULL}),
             env=env,
         )
     except subprocess.TimeoutExpired:
@@ -3989,6 +4021,8 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
     if op == "review.answer":  # JSON the page reads: the code decides what it says (changed = look again)
         return 422, review_error(out, r.stderr, r.returncode), None
     msg = out.get("error") if isinstance(out, dict) else None
+    if op == "addon.start" and (failed := start_failed(out)):
+        return 422, failed, None
     if (
         op in ("ticket.new", "ticket.edit")
         and isinstance(out, dict)
@@ -4001,6 +4035,27 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
     if op == "run.start" and isinstance(out, dict) and (held := held_answer(out.get("held"))):
         return 422, str(msg)[:500], {"held": held}  # ORCH-3412: the page offers Take over
     return (409 if conflict else 422), str(msg)[:500], out if conflict else None
+
+
+def start_failed(out) -> str | None:
+    """The add-ons Start could not start, by the names a person reads, and what to press next (ORCH-5109): the
+    core's own sentence names terminal commands. None when no add-on is named (the core's refusal stands)."""
+    from orch import addons as core_addons
+
+    rows = out.get("addons") if isinstance(out, dict) else None
+    names = [
+        core_addons.display_title(r["addon"])
+        for r in (rows if isinstance(rows, list) else [])
+        if isinstance(r, dict) and r.get("error") and isinstance(r.get("addon"), str)
+    ]
+    if not names:
+        return None
+    shown = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+    it = "it" if len(names) == 1 else "them"
+    return (
+        f"{shown} could not start. Press Report a problem in the menu, "
+        f"or turn {it} off in Settings > Add-ons."
+    )[:500]
 
 
 def secret_refusal(out: dict) -> tuple[int, str, dict | None]:
@@ -4055,6 +4110,8 @@ def addon_read(root: Path, orch_bin: str | None, addon, verb) -> tuple[int, str,
             cwd=root,
             capture_output=True,
             text=True,
+            encoding="utf-8",  # the core writes UTF-8; Windows would read it in its code page
+            errors="replace",
             timeout=_op_timeout("addon.act", args),
             stdin=subprocess.DEVNULL,
             env=human_env(root, orch_bin),

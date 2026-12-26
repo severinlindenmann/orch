@@ -311,12 +311,14 @@
     const raw = String(owner || '').trim().replace(/^(?:human|agent):/, '');
     return listedName(owner) || (me && o && (o === 'owner' || (login && o === login)) ? me : raw);
   }
+  /* From an hour on: "18 h" up to 23 h, then days. 23 h 40 min is "1 day", never "24 h" (ORCH-5010). */
+  const hoursOrDays = m => { const hrs = Math.round(m / 60); return hrs < 24 ? hrs + ' h' : (d => d + (d === 1 ? ' day' : ' days'))(Math.max(1, Math.round(m / 1440))); };
   /* A time since something began, as a person says it: "5 min", "18 h", "3 days" (never 1107 min). */
   function ageWords(seconds) {
     const n = Number(seconds);
     if (!Number.isFinite(n) || n < 0) return '';
     const m = Math.max(1, Math.floor(n / 60));
-    return m < 60 ? m + ' min' : m < 1440 ? Math.round(m / 60) + ' h' : (d => d + (d === 1 ? ' day' : ' days'))(Math.round(m / 1440));
+    return m < 60 ? m + ' min' : hoursOrDays(m);
   }
 
   /* ORCH-3739: a line another workspace's message made ("agent:relay from ws_<id>") names that workspace: the name core
@@ -591,7 +593,7 @@
   const noPrefix = v => String(v || '').replace(/^(agent|human):/, '');
   const capital = v => String(v || '').charAt(0).toUpperCase() + String(v || '').slice(1);
   const minutes = ms => Math.max(0, Math.round(ms / 60000));
-  const span = ms => { const m = minutes(ms); return m < 1 ? 'just now' : m < 60 ? m + ' min' : m < 1440 ? Math.round(m / 60) + ' h' : (d => d + (d === 1 ? ' day' : ' days'))(Math.round(m / 1440)); };
+  const span = ms => { const m = minutes(ms); return m < 1 ? 'just now' : m < 60 ? m + ' min' : hoursOrDays(m); };
 
   function agentLabel(settings, claim = {}) {
     claim = claim || {};
@@ -801,7 +803,7 @@
      Time limit: 13 h active. …"); Home shows its title, goal and time only and links to the whole proposal. Null when the
      text is not in that shape (the card then shows the question as it always did). */
   function factoryStart(text) {
-    const m = /^Start '(.+?)'\? ~([^.]+?)\. Goal: (.+?)\. Done means: /s.exec(String(text || ''));
+    const m = /^Start '(.+?)'\? ~([^.]+?)\. Goal: (.+?)\.? Done means: /s.exec(String(text || ''));
     if (!m) return null;
     const head = m[2].split(' · '), cap = /\. Time limit: (.+?) active\. /.exec(String(text))?.[1];
     const usd = head.map(x => /^(?:target|AI cost about) \$([0-9.]+)$/.exec(x)?.[1]).find(Boolean);
@@ -846,8 +848,9 @@
 
   /* When a ticket was finished: the history entry that marked it done, else done_at, else the last change. Every page
      (Home, Tickets, the board, the ticket) takes the day and time from here, so one ticket never has two dates (ORCH-184). */
+  /* "Linked c2 to Done when" names the Done when line, not a move to Done (ORCH-5010). */
   function doneAt(ticket) {
-    const t = ticket || {}, event = arr(t.history).slice().reverse().find(e => e && (e.kind === 'done' || /(?:->|to) done\b|^Done\b/i.test(e.text || '')));
+    const t = ticket || {}, event = arr(t.history).slice().reverse().find(e => e && (e.kind === 'done' || /(?:->|to) done\b(?! when\b)|^Done\b/i.test(e.text || '')));
     return (event && event.at) || t.done_at || t.completed_at || t.updated_at || '';
   }
 
@@ -1031,24 +1034,24 @@
     }
     return n;
   }
-
   /* A cron line in plain words for the common shapes (else the line itself): "30 7 * * *" -> "Every day at 07:30". */
   function cronHuman(value) {
     const raw = String(value == null ? '' : value).trim(), f = raw.split(/\s+/);
     if (f.length !== 5) return raw;
-    const [mi, hr, dom, mon, dow] = f, num = x => /^\d{1,2}$/.test(x);
+    // a number in its own range: a minute to 59, an hour to 23, a day of the month 1 to 31 (ORCH-5010: never "at 99:99")
+    const [mi, hr, dom, mon, dow] = f, num = (x, lo = 0, hi = 59) => /^\d{1,2}$/.test(x) && +x >= lo && +x <= hi;
     const at = () => String(hr).padStart(2, '0') + ':' + String(mi).padStart(2, '0');
     const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
     const every = /^\*\/(\d{1,2})$/.exec(mi);
-    if (every && hr === '*' && dom === '*' && mon === '*' && dow === '*') return 'Every ' + every[1] + ' minutes';
+    if (every && num(every[1], 1) && hr === '*' && dom === '*' && mon === '*' && dow === '*') return +every[1] === 1 ? 'Every minute' : 'Every ' + +every[1] + ' minutes';
     if (num(mi) && hr === '*' && dom === '*' && mon === '*' && dow === '*') return 'Every hour at :' + String(mi).padStart(2, '0');
     const hours = /^\*\/(\d{1,2})$/.exec(hr), step = hours ? +hours[1] : 0;
     if (num(mi) && step && 24 % step === 0 && step < 24 && dom === '*' && mon === '*' && dow === '*') return (step === 1 ? 'Every hour' : 'Every ' + step + ' hours') + ' at :' + String(mi).padStart(2, '0');
-    if (!num(mi) || !num(hr) || mon !== '*') return raw;
+    if (!num(mi) || !num(hr, 0, 23) || mon !== '*') return raw;
     if (dom === '*' && dow === '*') return 'Every day at ' + at();
     if (dom === '*' && dow === '1-5') return 'Weekdays at ' + at();
     if (dom === '*' && /^[0-7]$/.test(dow)) return 'Every ' + days[+dow] + ' at ' + at();
-    if (num(dom) && dow === '*') return 'Every month on day ' + dom + ' at ' + at();
+    if (num(dom, 1, 31) && dow === '*') return 'Every month on day ' + +dom + ' at ' + at();
     return raw;
   }
 

@@ -48,7 +48,7 @@ def starts(monkeypatch):
         runs, "start", lambda root, tid, by, **kw: calls.append(tid) or {"run": "r_1", "notes": []}
     )
     monkeypatch.setattr(dispatcher, "working", lambda root: 0)
-    monkeypatch.setattr(dispatcher, "_load", lambda: (1.0, 8))
+    monkeypatch.setattr(runs_live, "_load", lambda: (1.0, 8))
     for name in ("_pressure", "_full"):
         monkeypatch.setattr(runs_live, name, lambda root: None)
     monkeypatch.setattr(runs_live, "_held", lambda root, by="": None)

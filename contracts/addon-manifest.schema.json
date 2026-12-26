@@ -122,6 +122,12 @@
         }
       }
     },
+    "watch": {
+      "type": "array",
+      "maxItems": 3,
+      "description": "What the watchdog (setting workflow.watchdog) runs every few minutes to see a failure: `orch <name> <args>` ends with 0 = fine, 1 and one printed line = the problem, 3 = not known now; anything else is the check itself crashing.",
+      "items": { "$ref": "#/properties/selfcheck/items" }
+    },
     "setup_check": {
       "type": "array",
       "maxItems": 2,

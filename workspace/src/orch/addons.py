@@ -63,7 +63,7 @@ TOP_KEYS = frozenset(
     "ticket_fields acts ticket_ext_inert selfcheck setup_check checks_own_stop before_start docs "
     "before_start_required ticket_text "
     "api-credits setup run_card event_formats merge_queue chat_notes about permissions min_orch home_card "
-    "ticket_panel commands outside_workspace rule_area starts_waiting read_commands".split()
+    "ticket_panel commands outside_workspace rule_area starts_waiting read_commands watch".split()
 )
 # [permissions] (ORCH-4320): what an add-on says it uses outside its own folder, shown on the add card and
 # marked when an update adds one. Declared, not enforced: an add-on runs as the person.
@@ -543,10 +543,6 @@ def _untrusted_rule(h: Path, root: Path | None = None) -> str | None:
         if any((p / m).exists() for m in (".orch", ".agents", ".git")):
             return "marker-folder"
     return None
-
-
-def _trusted_home(h: Path, root: Path | None = None) -> bool:
-    return _untrusted_rule(h, root) is None
 
 
 _TRACE_MAX = 256 * 1024
@@ -1890,6 +1886,7 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
     if "min_orch" in m and not (isinstance(m["min_orch"], str) and MIN_ORCH_RE.fullmatch(m["min_orch"])):
         raise _bad('min_orch is a version such as "0.30"')
     _check_selfcheck(m)
+    _check_selfcheck(m, "watch")
     _check_setup_check(m)
     if "merge_queue" in m:
         q = m["merge_queue"]
@@ -2197,16 +2194,152 @@ def consent_path() -> Path:
     return home() / "consent.json"
 
 
-def _consents() -> list[dict]:
+DAMAGED = ".damaged"  # consent.json.damaged, consent.json.damaged-2 ...: copies kept before a repair
+
+
+def _read_consents() -> tuple[list[dict], str | None, bytes | None]:
+    """(entries, what is wrong with the file or None, the bytes of a damaged file or None). A damaged file
+    (cut off by a crash, a full disk or a sync) still gives every entry that is whole: one bad end
+    does not turn every add-on off in every workspace (ORCH-5696). Wrong and no bytes: it did not open."""
     try:
-        data = json.loads(consent_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        raw = consent_path().read_bytes()
+    except (FileNotFoundError, NotADirectoryError):
+        return [], None, None
+    except OSError as e:
+        return [], e.strerror or type(e).__name__, None
+    text = raw.decode("utf-8", "replace")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError):
+        data = None
+    if isinstance(data, list):
+        return [e for e in data if isinstance(e, dict)], None, None
+    whole, at, read = [], text.find("{"), json.JSONDecoder()
+    while at >= 0:
+        end = at + 1
+        try:
+            e, end = read.raw_decode(text, at)
+        except (ValueError, RecursionError):
+            e = None
+        if isinstance(e, dict) and all(
+            isinstance(e.get(k), str) for k in ("workspace_id", "workspace", "name")
+        ):
+            whole.append(e)
+        at = text.find("{", end)
+    return whole, "it is damaged", raw
+
+
+def _consents() -> list[dict]:
+    return _read_consents()[0]
+
+
+def _damaged_copies() -> list[Path]:
+    p = consent_path()
+    try:
+        return sorted(p.parent.glob(f"{p.name}{DAMAGED}*"))
+    except OSError:
         return []
-    return [e for e in data if isinstance(e, dict)] if isinstance(data, list) else []
+
+
+def _went_off(root: Path, copies: list[Path] | None) -> list[str]:
+    """The add-ons this workspace lists that have no entry on this computer. `copies`: only when the workspace
+    is older than the last damage; one set up later (a fresh clone) lost nothing by it."""
+    try:
+        if read_local_id(root) is None:
+            return []
+        if copies is not None:
+            made = (root / ".orch" / ".local-id").stat().st_mtime
+            if not copies or made > max(c.stat().st_mtime for c in copies):
+                return []
+    except OSError:
+        return []
+    return sorted(n for n in listed(root) if not _stale_consent(root, n))
+
+
+def _record_words() -> str:
+    from orch import macfolders
+
+    return f"The record of the add-ons turned on on this computer ({macfolders.shown(consent_path())})"
+
+
+def _closed(why: str) -> dict:
+    return {
+        "kind": "closed",
+        "text": f"{_record_words()} cannot be opened: {why}. So every add-on shows as off.",
+        "fix": "Close the program that holds the file or make it readable for you, then try again.",
+        "off": [],
+    }
+
+
+def consent_problem(root: Path | None = None) -> dict | None:
+    """{"kind", "text", "fix", "off"} when the record of the add-ons turned on on this computer cannot be read
+    or is damaged, or was damaged and add-ons of this workspace are off since then; else None (ORCH-5696)."""
+    from orch import macfolders
+
+    _, why, raw = _read_consents()
+    what = _record_words()
+    if why and raw is None:
+        return _closed(why)
+    copies = _damaged_copies()
+    if not why and not copies:
+        return None
+    off = _went_off(root, None if why else copies) if root is not None else []
+    if not why and not off:
+        return None
+    text = f"{what} {'is' if why else 'was'} damaged."
+    if off:
+        text += f" Off here because of it: {', '.join(off)}."
+    if not why:
+        text += f" The damaged file is kept: {macfolders.shown(copies[-1])}."
+    if off:
+        fix = f"Turn on again: orch addon add {' '.join(off)}"
+    else:
+        on = sorted(active(root)) if root is not None else []
+        fix = (
+            "To repair it, turn one add-on on again in a workspace: "
+            f"orch addon add {on[0] if on else '<name>'} (the damaged file is kept)"
+        )
+    return {"kind": "damaged" if why else "repaired", "text": text, "fix": fix, "off": off}
+
+
+def _consents_to_change() -> list[dict]:
+    """The entries, for a caller that saves them changed. Refused while the record cannot be opened: what is
+    saved then would lose every entry in it."""
+    entries, why, raw = _read_consents()
+    if why and raw is None:
+        bad = _closed(why)
+        raise Refused(f"{bad['text']} Nothing was changed. {bad['fix']}")
+    return entries
+
+
+def _keep_damaged() -> None:
+    """A copy of a damaged record beside it, before the repaired one takes its place (never over a copy)."""
+    raw = _read_consents()[2]
+    if raw is None:
+        return
+    copies = _damaged_copies()
+    if any(c.read_bytes() == raw for c in copies):
+        return
+    p, n = consent_path(), 1
+    while True:
+        f = p.with_name(f"{p.name}{DAMAGED}{'' if n == 1 else f'-{n}'}")
+        try:
+            with open(f, "xb") as out:
+                try:
+                    out.write(raw)
+                    out.flush()
+                except OSError:
+                    out.close()
+                    f.unlink(missing_ok=True)  # half a copy is none; the damaged file itself stays
+                    raise
+            return
+        except FileExistsError:
+            n += 1
 
 
 def _write_consents(items: list[dict]) -> None:
     consent_path().parent.mkdir(parents=True, exist_ok=True)
+    _keep_damaged()
     _write_atomic(consent_path(), json.dumps(items, indent=2))
 
 
@@ -2482,7 +2615,7 @@ def record_consent(root: Path, name: str, reg: list[dict] | None = None) -> None
     # replace this workspace's record; prune records of workspaces that no longer exist
     keep = [
         e
-        for e in _consents()
+        for e in _consents_to_change()
         if isinstance(e.get("workspace"), str)
         and Path(e["workspace"]).is_dir()
         and not _said_here(e, root, wid, name)
@@ -2492,7 +2625,7 @@ def record_consent(root: Path, name: str, reg: list[dict] | None = None) -> None
 
 def drop_consent(root: Path, name: str) -> None:
     wid = workspace_id(root)
-    _write_consents([e for e in _consents() if not _said_here(e, root, wid, name)])
+    _write_consents([e for e in _consents_to_change() if not _said_here(e, root, wid, name)])
 
 
 def _stale_consent(root: Path, name: str) -> bool:
@@ -2541,12 +2674,57 @@ def listed(root: Path) -> dict[str, dict]:
     return {k: v for k, v in a.items() if isinstance(k, str) and NAME_RE.match(k) and isinstance(v, dict)}
 
 
+LIST_FILE = ".orch/addons.json"
+
+
+def list_problem(root: Path) -> dict | None:
+    """{"file", "text", "fix"} when .orch/addons.json is there but cannot be read (cut in half by a sync, a
+    git conflict, held by another program), else None. listed() answers {} for such a file, which reads as
+    "every add-on is off": whoever would then write the list, stop a process or end its own loop asks here
+    first (ORCH-5552)."""
+    try:
+        data = json.loads(activation_path(root).read_text(encoding="utf-8"))
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError as e:
+        why = e.strerror or type(e).__name__
+    except ValueError:  # not JSON, or not UTF-8
+        why = "it is cut off or not complete"
+    else:
+        if isinstance(data, dict) and isinstance(data.get("active", {}), dict):
+            return None
+        why = "it does not hold a list of add-ons"
+    return {
+        "file": LIST_FILE,
+        "text": f"The add-on list {LIST_FILE} cannot be read: {why}.",
+        "fix": (
+            "Bring back a good copy of it (from git or a backup), or delete it and turn your add-ons on "
+            "again: orch addon add <name>"
+        ),
+    }
+
+
+def list_readable(root: Path, done: str = "Nothing was changed.") -> None:
+    """Refuse, with the file and the way back, when the add-on list cannot be read: before a command that
+    would save the list (and lose the entries it could not read) or act on "nothing is on"."""
+    bad = list_problem(root)
+    if bad:
+        raise Refused(f"{bad['text']} {done} {bad['fix']}")
+
+
+def still_on(root: Path, name: str) -> bool:
+    """For an add-on's background process: is it still turned on here? Also yes while the add-on list
+    cannot be read, so a damaged file ends no running process."""
+    return name in active(root) or list_problem(root) is not None
+
+
 def active(root: Path) -> dict[str, dict]:
     """The switch: listed in .orch/addons.json AND turned on by the user on this machine (consent record)."""
     return {k: v for k, v in listed(root).items() if consented(root, k)}
 
 
 def _save_active(root: Path, a: dict[str, dict]) -> None:
+    list_readable(root)  # never over a list that could not be read: `a` would lack its entries
     p = activation_path(root)
     p.parent.mkdir(parents=True, exist_ok=True)
     procs.write_text_atomic(p, json.dumps({"active": a}, indent=2) + "\n")
@@ -2584,10 +2762,11 @@ def not_on_message(root: Path, name: str) -> str:
                 f"This folder is a copy of {old}, so {name} is off here. Work in {old}, or turn it on here "
                 f"too: orch addon add {name}"
             )
-        return (
-            f"Add-on {name} is listed for this workspace but not turned on here. "
-            f"Turn it on: orch addon add {name}"
-        )
+        here = f"Add-on {name} is listed for this workspace but not turned on here."
+        bad = consent_problem(root)
+        if bad and name not in bad["off"]:  # the record comes first: adding would be refused or not enough
+            return f"{here} {bad['text']} {bad['fix']}"
+        return f"{here} {bad['text'] + ' ' if bad else ''}Turn it on: orch addon add {name}"
     return f"The {name} add-on is not turned on in this workspace. Turn it on: orch addon add {name}"
 
 
@@ -2672,11 +2851,12 @@ def run_setup(root: Path, names) -> list[str]:
     return lines
 
 
-def _check_selfcheck(m: dict) -> None:
-    """[[selfcheck]] of a manifest: what orch runs after an update to see the add-on still works."""
-    sc = m.get("selfcheck", [])
+def _check_selfcheck(m: dict, table: str = "selfcheck") -> None:
+    """[[selfcheck]] of a manifest: what orch runs after an update to see the add-on still works. [[watch]]
+    (same fields): what the watchdog runs every few minutes to see a failure (orch.watchdog)."""
+    sc = m.get(table, [])
     if not isinstance(sc, list) or len(sc) > 3:
-        raise _bad("selfcheck has at most 3 entries")
+        raise _bad(f"{table} has at most 3 entries")
     for row in sc:
         args = row.get("args") if isinstance(row, dict) else None
         if (
@@ -2686,8 +2866,8 @@ def _check_selfcheck(m: dict) -> None:
             or not _text_ok(row.get("fails"), 80)
             or not _args_ok(args)
         ):
-            raise _bad("a [[selfcheck]] entry needs label, fails and args (the command after orch <name>)")
-    m["selfcheck"] = sc
+            raise _bad(f"a [[{table}]] entry needs label, fails and args (the command after orch <name>)")
+    m[table] = sc
 
 
 def _check_setup_check(m: dict) -> None:
@@ -3606,6 +3786,7 @@ def _activate(root: Path, name: str) -> None:
     if m is None:
         raise Refused(f"The add-on '{name}' is not installed or its {MANIFEST} is not valid.")
     _check_requires(root, m)
+    list_readable(root)  # before the skill and the instruction files change
     _apply_project(root, m)
     _set_gitignore(root, name, m["gitignore"])
     a = listed(root)
@@ -3777,9 +3958,11 @@ def remove(root: Path, name: str, purge: bool = False) -> list[str]:
     """Turn the add-on off here. Returns the names of what it leaves on this computer (`leave` add-ons)."""
     if not NAME_RE.match(name):
         raise Refused(f"'{name}' is not an add-on name.")
+    list_readable(root)
     a = listed(root)
     if name not in a:
         raise Refused(f"The {name} add-on is not turned on in this workspace.")
+    _consents_to_change()  # before its process stops and its files go
     if purge:
         _purge_check(root, name)  # refuse before anything is changed
     m = discover().get(name) if consented(root, name) else None  # never run a package nobody turned on here

@@ -46,15 +46,18 @@ CACHED_ENV = (
 ID_RE = re.compile(r"^t_[a-z0-9]{6,16}$")
 REPO_IN_URL = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?:/|$)")
 # GitHub's own pages, never an owner: a link to them (account settings, an organization, a user) is no repository
-# (ORCH-3387: github.com/settings/security was read as repository "settings/security")
+# (ORCH-3387: github.com/settings/security was read as repository "settings/security"; ORCH-5527: pasted pictures
+# under user-attachments, advisories and Copilot)
 NOT_OWNERS = frozenset(
     [
         "about",
         "account",
+        "advisories",
         "apps",
         "codespaces",
         "collections",
         "contact",
+        "copilot",
         "customer-stories",
         "dashboard",
         "enterprise",
@@ -62,6 +65,7 @@ NOT_OWNERS = frozenset(
         "explore",
         "features",
         "gist",
+        "github-copilot",
         "issues",
         "join",
         "login",
@@ -84,6 +88,7 @@ NOT_OWNERS = frozenset(
         "team",
         "topics",
         "trending",
+        "user-attachments",
         "users",
     ]
 )
@@ -355,8 +360,12 @@ def ticket_of(ts: list[dict]) -> dict[str, dict]:
 # ---------------------------------------------------------------- one pass
 
 
-def read(root: Path, want: dict[str, list[int]], data: dict, fetch=gh.fetch) -> dict:
-    """Read each repository once and merge the answer into `data` (in place). Returns data."""
+def read(
+    root: Path, want: dict[str, list[int]], data: dict, fetch=gh.fetch, one_ticket: bool = False
+) -> dict:
+    """Read each repository once and merge the answer into `data` (in place). Returns data.
+    one_ticket: a look for one ticket (refresh_one), which asks only about that ticket's links: what the last
+    pass kept for the other tickets stays, in a repository of this login too (its open list ends at OPEN_MAX)."""
     stamp = now()
     for repo, nums in want.items():
         rec = data["repos"].setdefault(repo, {})
@@ -372,7 +381,7 @@ def read(root: Path, want: dict[str, list[int]], data: dict, fetch=gh.fetch) -> 
         rec["own"] = bool(got.get("own", True))
         shown = got["open"] if rec["own"] else [r for r in got["linked"].values() if r.get("state") == "OPEN"]
         fresh = {r["url"]: r for r in [*shown, *got["linked"].values()]}
-        if not rec["own"]:
+        if not rec["own"] or one_ticket:
             # a look for one ticket asks only about its own links: what the last pass kept for other tickets stays
             was = data.get("linked") or {}
             keep = [
@@ -463,14 +472,19 @@ def end_merged_in_queue(root: Path, data: dict) -> list[str]:
         rows = store.read(root)
     except Exception:  # noqa: BLE001 - a damaged queue file must not stop the refresh
         return []
-    done = []
-    for q in rows:
-        r = data["prs"].get(store.canonical(q.get("url") or "")) if q.get("url") else None
-        if q.get("state") == store.WAITING and r and r.get("state") == "MERGED":
-            from .runner import end_merged
+    waiting = [q for q in rows if q.get("state") == store.WAITING]
+    if not waiting:
+        return []
+    from .runner import end_merged, pr_key
 
-            if end_merged(root, q["url"]):
-                done.append(q["url"])
+    # by the pull request, not by its spelling: a row keeps the capitals of the ticket's link (Acme/App), the
+    # queue one spelling in lower case, so a look-up by address never found such a repository's rows
+    seen = {pr_key(u): r for u, r in data["prs"].items() if isinstance(r, dict)}
+    done = []
+    for q in waiting:
+        k = pr_key(q["url"])
+        if k and (seen.get(k) or {}).get("state") == "MERGED" and end_merged(root, q["url"]):
+            done.append(q["url"])
     return done
 
 
@@ -591,7 +605,7 @@ def refresh_one(root: Path, t: dict, cached: bool, fetch=gh.fetch) -> dict:
         want: dict[str, list[int]] = {}
         for ln in links(t):
             want.setdefault(ln["repo"], []).append(ln["number"])
-        read(root, want, data, fetch)
+        read(root, want, data, fetch, one_ticket=True)
         errors = [data["repos"][r].get("error") for r in want if data["repos"][r].get("error")]
         try:
             save(root, data)

@@ -960,7 +960,7 @@ def test_make_ticket_convo_across_days_idempotent(proj, monkeypatch):
         assert chat.read_day(proj, day)["messages"][0]["moved_to"]["id"] == t["id"]
     assert "moved_to" not in chat.read_day(proj, "2026-11-07")["messages"][0]
     assert chat.read_day(proj, "2026-11-09")["messages"][0]["refs"][0]["made"]["id"] == t["id"]
-    assert not runs.running(proj, t["id"])
+    assert not runs.snapshot(proj, t["id"]).held
     assert not runs.human_waiting(proj, t["id"])
 
 

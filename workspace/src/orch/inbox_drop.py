@@ -223,15 +223,15 @@ def _write_file(root: Path, mid: str, name: str, data: bytes) -> None:
 
 
 def _dropped_again(e: dict | None, source: str, batch: str, named: bool) -> bool:
-    """ORCH-5453: a person's own drop of something the Inbox knows already and that is on no ticket, handed in
-    once more: it waits again, in the new group. From the bin (the ticket page's Undo puts it there), or still
-    waiting in another group when the page names the group it will put on a ticket. A phone's retry has the
-    same group and changes nothing; what came from outside never leaves the bin by a retry."""
-    if e is None or source not in OWN or not _is_drop(e) or (e.get("ticket") or {}).get("id"):
+    """Something the Inbox knows already and that is on no ticket, handed in once more: it waits again, in the
+    new group. From the bin, whoever sent it (ORCH-5465: else it is said to be in the Inbox, yet shows
+    nowhere), or a person's own that still waits in another group when the page names the group it will put on
+    a ticket (ORCH-5453). A retry of one phone or relay message has the same group and changes nothing."""
+    if e is None or not _is_drop(e) or (e.get("ticket") or {}).get("id"):
         return False
     other = e.get("batch") != batch
     if e.get("reason") in BIN:
-        return source == "computer" or other
+        return source == "computer" or not named or other
     return e.get("reason") in WAITING and source == "computer" and named and other
 
 
@@ -295,6 +295,8 @@ def drop(
     if batch is None:  # a retry of a whole drop keeps its group; otherwise a new group
         old = {rows[p[0]].get("batch") for p in parts if p[0] in rows}
         batch = old.pop() if not fresh and len(old) == 1 and None not in old else new_batch()
+    if source in OUTSIDE:  # out of the bin again counts as sent today, like a new one
+        fresh += [p for p in parts if _dropped_again(rows.get(p[0]), source, batch, named)]
     _check_limit(root, rows, source, frm, len(fresh), sum(len(d) for _, _, _, d in fresh if d is not None))
     from orch import phone_view
 
@@ -350,7 +352,7 @@ def drop(
         if _msg_ticket:
             msg["ticket"] = _msg_ticket
         _write_message(root, msg)
-        if again:
+        if again and rows[mid].get("reason") not in BIN:
             saved = inbox_sorted.place(root, {**rows[mid], **line}, None, "drop", by=by)
         else:
             saved = inbox_sorted.add_drop(root, line)
@@ -432,12 +434,14 @@ def from_phone(root: Path, msg: dict, who: str, fetch, final: bool = False, *, b
             missing.append(_safe_name(att.get("name") or "file"))
             continue
         files.append((str(att.get("name") or "file"), raw))
-    if missing and not text.strip():
-        text = "Files that could not be fetched: " + ", ".join(missing)
+    notes = []  # what did not come with it is always said, also under words of its own (ORCH-5465)
+    if missing:
+        notes.append("Files that could not be fetched: " + ", ".join(missing))
     if over:
-        text = (
-            text.rstrip() + "\n" if text.strip() else ""
-        ) + f"{over} more files were not taken (at most {PARTS_MAX})."
+        notes.append(f"{over} more files were not taken (at most {PARTS_MAX}).")
+    if notes:
+        note = "\n".join(notes)
+        text = "\n".join(x for x in (text.strip()[: TEXT_MAX - len(note) - 1].rstrip(), note) if x)
     batch = "b_" + hashlib.sha256(str(msg.get("id")).encode()).hexdigest()[:16]
     ticket = msg.get("ticket") if isinstance(msg.get("ticket"), str) else None
     if ticket and (not tickets.resolve(root, ticket) or tickets.load(root, ticket).get("general") is True):
@@ -509,12 +513,6 @@ def _quote(text: str) -> str:
     if len(t) > WORDS_MAX:
         t = t[: WORDS_MAX - 1].rstrip() + "…"
     return "\n".join(f"> {ln}" for ln in t.splitlines() or [""])
-
-
-def _meta_line(item: dict) -> str:
-    f = (item.get("files") or [{}])[0]
-    size = int(f.get("size") or 0)
-    return f"{f.get('name')} ({size // 1024} KB)" if size >= 1024 else f"{f.get('name')} ({size} bytes)"
 
 
 def _note(
@@ -962,8 +960,10 @@ def _gone(e: dict, now: datetime | None = None) -> bool:
 
 
 def _touched(e: dict) -> bool:
-    """A person did something with the item after it arrived (a move, a delete and its undo, a check)."""
-    later = [*(e.get("earlier") or []), e][1:]
+    """A person did something with the item after it arrived (a move, a delete and its undo, a check). Sent
+    again from the bin, it arrived anew."""
+    lines = [*(e.get("earlier") or []), e]
+    later = lines[inbox_sorted.arrival(lines) + 1 :]
     return any(history.is_person_line(x) for x in later) or bool((e.get("guess") or {}).get("checked_by"))
 
 

@@ -6,6 +6,7 @@ and merge."""
 import json
 
 import pytest
+from fakes import helper_on
 
 from orch import releasekeeper as rk
 from orch import runs, secreview, tickets
@@ -232,7 +233,7 @@ def test_a_running_review_is_named(keeper, monkeypatch):
     _entry(keeper, 7, sha=HEAD, tid=tid)
     # ORCH-4786: open, but nobody works on it (its helper was stopped): it no longer says "is on it"
     assert held(keeper) == f"{secreview.QUEUE_WAIT} ({key} is in line, no helper works on it right now)"
-    monkeypatch.setattr(runs, "held", lambda root, t: t == tid)
+    helper_on(monkeypatch, lambda root, t: t == tid)
     assert held(keeper) == f"{secreview.QUEUE_WAIT} ({key} is on it)"
 
 

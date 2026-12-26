@@ -306,7 +306,8 @@ progress row and card (FX-06), Compare in the kit's own phone list (O-06).
 - 23 Dec (ORCH-5059, owner picked A): Review in one look. The line under each number names what waits (`UI.review.waitsLine`). The list and the
   deck go by what really waits: Work waits, Look at the result, Can wait (`orch/attention.py` `waits_of`, facts only:
   the asking ticket has an open step, another ticket waits on it, or orch holds a release). The sentence under Review
-  reads "N answers get work moving again. The other M can wait.", and a wide page shows three numbers over the cards
+  reads "N answers get work moving again. K results to look at. The other M can wait." (only the parts that have a
+  card; the numbers of the three tiles, ORCH-5716), and a wide page shows three numbers over the cards
   (kit `.stat-row`, `UI.stat`); a phone keeps the sentence alone. A row under Work waits says what it holds. In the
   product's list the cards of one ticket are one row with Open (each card keeps its own answer).
 - 23 Dec (ORCH-5197, owner picked A on ORCH-5059): the questions of one ticket with the same words and the same answers

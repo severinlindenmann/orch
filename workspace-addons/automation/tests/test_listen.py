@@ -456,3 +456,20 @@ def test_stop_ends_the_long_poll_and_starts_no_other(ws, monkeypatch):
     assert p.poll() is not None and not orchcli._WAITS
     assert "not be reached" not in str(listen.read(ws).get("note"))
     assert orchcli.relay_since(ws, 0) is None  # nothing new starts once it is stopping
+
+
+def test_write_leaves_no_temp_file_when_the_replace_fails(ws, monkeypatch):
+    """ORCH-5596: Windows refuses the replace while another program holds listen.json."""
+    import pytest
+
+    def busy(*a, **k):
+        raise PermissionError(5, "Access is denied")
+
+    monkeypatch.setattr(listen, "_replace", busy)
+    with pytest.raises(PermissionError):
+        listen._write(ws, listening=True)
+    assert [p.name for p in listen.sdir(ws).iterdir() if p.name.startswith(".listen-")] == []
+    monkeypatch.undo()
+    listen._write(ws, listening=True)
+    assert listen.read(ws)["listening"] is True
+    assert [p.name for p in listen.sdir(ws).iterdir() if p.name.startswith(".listen-")] == []
