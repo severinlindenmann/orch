@@ -364,7 +364,14 @@ def drop(
         ids = [x["id"] for x in out]
         if source in OWN:
             how = "named" if _msg_ticket else "person" if str(by).startswith("human:") else "agent"
-            res["put"] = put(root, ids, tid, how=how, by=by)
+            try:
+                res["put"] = put(root, ids, tid, how=how, by=by)
+            except Refused as e:
+                if not _msg_ticket:
+                    raise
+                # ORCH-6226: a phone's share is kept by now (its ticket was closed meanwhile, say): it waits,
+                # and the phone hears that, never "Not saved"
+                res["put_refused"] = str(e).splitlines()[0]
         else:  # an outside sender names a ticket: a proposal only, a person decides; only a linked ticket
             t = tickets.load(root, tid)
             fresh_rows = _rows(root)
@@ -804,6 +811,20 @@ def restore(root: Path, refs: list[str], *, by: str) -> dict:
     return {"restored": out}
 
 
+def _unqueue(root: Path, tid: str, gone: list[dict]) -> None:
+    """ORCH-6226: what a put queued for the ticket's helper is taken back with it, while no helper read it.
+    One put queues ONE text for its whole group: it stays while another item of the group is on the ticket."""
+    from orch import inbox_place, runs
+
+    rows = _rows(root)
+    left = {e.get("batch") for e in rows.values() if (e.get("ticket") or {}).get("id") == tid}
+    batches = {e.get("batch") for e in gone} - left
+    for mid, e in rows.items():  # the whole group: the text has the id of its first item
+        if e.get("batch") in batches:
+            with contextlib.suppress(Refused, OSError, ValueError):
+                runs.pending_discard(root, tid, inbox_place.wake_id(mid, tid))
+
+
 def back_to_inbox(root: Path, refs: list[str], *, by: str) -> dict:
     """ORCH-4002: Undo of a put (the "put by themselves today - Undo" strip, the Undo after Put on): items
     put on a ticket go back to waiting in the Inbox while their Inbox copy is still there (7 days). They leave
@@ -847,6 +868,7 @@ def back_to_inbox(root: Path, refs: list[str], *, by: str) -> dict:
                     inbox_sorted.mark(root, e["id"], False, by=by)
     for tid, gone in by_ticket.items():
         kept: list[str] = []
+        _unqueue(root, tid, gone)
 
         def op(tk, gone=gone, kept=kept):
             ids = [e["id"] for e in gone]

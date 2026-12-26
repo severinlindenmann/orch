@@ -4,6 +4,7 @@ import os
 import time
 from datetime import UTC, datetime
 
+import pytest
 from conftest import T, add_ticket, calls, runs_started
 
 from orch_automation.loop import Scheduler
@@ -803,6 +804,26 @@ def test_queued_input_on_a_running_or_not_ready_ticket_starts_nothing(ws):
     add_ticket(ws, "t_queue003", status="waiting")
     (ws / "ended-t_queue003").write_text("")
     (ws / "pending-t_queue003").write_text(json.dumps(["p_x00000002"]))
+    assert Scheduler(ws).tick(T(8)) == [] and runs_started(ws) == []
+
+
+@pytest.mark.parametrize("status", ["review", "active", "open"])
+def test_a_phone_text_another_reader_took_still_gets_its_helper(ws, status):
+    """ORCH-6226: a helper's own `orch relay inbox` took the text first, so the inbox pass never saw it."""
+    ext = {"relay": {"phone": True, "messages": ["m_ph0ne00001"]}}
+    add_ticket(ws, "t_queue006", status=status, ext=ext)
+    (ws / "ended-t_queue006").write_text("")
+    (ws / "pending-t_queue006").write_text(json.dumps(["p_ph0ne00001"]))
+    assert Scheduler(ws).tick(T(8)) == ["t_queue006"]
+    assert Scheduler(ws).tick(T(8, 1)) == [] and len(runs_started(ws)) == 1
+
+
+def test_other_queued_input_on_a_ticket_in_review_starts_nothing(ws):
+    add_ticket(
+        ws, "t_queue007", status="review", ext={"relay": {"phone": True, "messages": ["m_ph0ne00001"]}}
+    )
+    (ws / "ended-t_queue007").write_text("")
+    (ws / "pending-t_queue007").write_text(json.dumps(["p_other00001"]))
     assert Scheduler(ws).tick(T(8)) == [] and runs_started(ws) == []
 
 

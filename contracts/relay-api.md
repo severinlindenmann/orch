@@ -150,11 +150,14 @@ own ticket (message.schema.json, unchanged).
 - Finished (the receiver's ticket reaches Review or Done): the files its helper marked as result (at most 3, 10 MB
   each, only when the pair's rule lets files through) as `file` messages, then one `text` with
   `body.update.kind = "result"` whose first line is `Finished: <the task's title as it was handed over>`, then the
-  ticket's summary. Once per finish; a ticket opened again tells its next finish with new ids. The ids are the same
+  ticket's summary, then how many result files went with it and how many could not be sent (too big, a secret inside,
+  no right for files, more than 3). Once per finish; a ticket opened again tells its next finish with new ids. The ids are the same
   for a second try of the same finish, so the relay drops a repeat.
 - The helper there could not start: one `text` with `body.update.kind = "failure"`, first line
   `Not started: <title>`. Once per finish.
-- The sender passes both on to the ticket the task was handed over from (as any `result` or `failure` text: its
+- The task was closed there without a result (Won't do, ORCH-6226): one `text` with `body.update.kind = "failure"`,
+  first line `Not done: <title>`. Once, and never the reason.
+- The sender passes these on to the ticket the task was handed over from (as any `result` or `failure` text: its
   helper is started with it) and shows the task as `Finished` or `Not started`; after the `allow` for the task it
   shows `Allowed`. An older sender shows the text on its ticket and keeps `Waiting for <name>` or `Sent`.
 - Only for a hand-over message that is in the receiver's own inbox, of type `delegate` or `start`, from exactly

@@ -448,6 +448,8 @@ async function inboxDropFiles(files, text) {
   if (!r.ok) { window.orch.toast(r.text || 'That did not work. Try again.', 'error'); return; }
   inboxShow('waiting');
   inboxReload();
+  const failed = inboxArr(r.state?.drop_result?.failed);  // ORCH-6226: some went in, some did not: said, never "3 files in the Inbox"
+  if (failed.length) { window.orch.toast(`${failed.length} of ${files.length + (text ? 1 : 0)} not added: ${clean(failed[0])}`, 'error'); return; }
   window.orch.toast(files.length ? (files.length === 1 ? clean(files[0].name) : files.length + ' files') + ' in the Inbox' : 'In the Inbox', 'ok');
 }
 
