@@ -230,7 +230,8 @@ One headed Chromium per workspace that keeps its logins; helpers attach to it at
   (`-unixsock` with `-rfbport 0` still opened a port on every IPv6 address), and it uses no shared memory (`-noshm`: its end is a kill, which
   left 42 pieces a view behind until the computer had none for another view). A watcher's keys, mouse and clipboard are dropped
   twice, by `-viewonly` and by orch, which passes on whole messages that ask for pictures only; a controller's keys and mouse
-  pass, its clipboard does not. At most 4 watchers; one that does not read for 20 s is ended; watching is not use. Needs
+  pass, its clipboard does not. A letter the screen's keyboard does not have (an umlaut) is named to x11vnc 0.15 s
+  before it is first pressed: the browser lost it otherwise. At most 4 watchers; one that does not read for 20 s is ended; watching is not use. Needs
   x11vnc from the system's packages (`view` in `state.json` says whether there is a view).
 - **Control** (`hold.py`): one person, on one page, with the lock of the ticket browser's take over (`takeover.Control`): `helper ->
   finishing -> person`, `paused` when the page goes away or says nothing for its lease. `{"do": "state"|"renew"|"give"|"stop",

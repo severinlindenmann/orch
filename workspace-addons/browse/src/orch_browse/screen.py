@@ -34,6 +34,9 @@ STALL_SECONDS = 20  # a viewer that does not read for this long is ended
 ASK_SECONDS = 5
 TAKE_SECONDS = 40  # the dashboard waits this long for control: helpers finish, a window opens
 RELEASE_SECONDS = 0.3
+LETTER_SECONDS = (
+    0.15  # the browser learns a letter the keyboard does not have (an umlaut) before it is pressed
+)
 CHUNK = 65536
 CLIP_MAX = 1 << 20
 NO_BROWSER = "No browser is open."
@@ -152,20 +155,32 @@ class WatchFilter:
 
 
 class ControlFilter(WatchFilter):
-    """Also keys and the mouse, never the clipboard. It knows what is held down."""
+    """Also keys and the mouse, never the clipboard. It knows what is held down, and which letters are new."""
 
     def __init__(self) -> None:
         super().__init__()
         self.keys: set[int] = set()
+        self.known: set[int] = set()
+        self.new: list[int] = []
         self.mouse = (0, 0, 0)  # buttons, x, y
 
     def _input(self, said: bytes) -> bytes:
         if said[0] == 4:
             down, key = struct.unpack(">xBxxI", said)
             (self.keys.add if down else self.keys.discard)(key)
+            # beyond the plain letters; 0xFF00 to 0xFFFF are Enter, Shift and the like, which every keyboard has
+            if down and key > 0x7E and not 0xFF00 <= key <= 0xFFFF and key not in self.known:
+                self.known.add(key)
+                self.new.append(key)
         else:
             self.mouse = struct.unpack(">xBHH", said)
         return said
+
+    def ahead(self) -> bytes:
+        """The new letters of the last feed, let go before they are pressed: x11vnc then puts them on the keyboard.
+        It did so only as each was pressed, and the browser, still with the old keyboard, lost it in 8 of 14 tries."""
+        new, self.new = self.new, []
+        return b"".join(struct.pack(">BBxxI", 4, 0, k) for k in new)
 
     def releases(self) -> bytes:
         """The messages that let go of everything."""
@@ -352,15 +367,26 @@ class Views:
                     raise Ended("somebody else controls")
                 return only.feed(data)
 
-            async def pass_on(source, to, change=lambda b: b) -> None:
+            async def pass_on(source, to) -> None:
                 while data := await source.read(CHUNK):
-                    to.write(change(data))
+                    to.write(data)
                     async with asyncio.timeout(STALL_SECONDS):
                         await to.drain()
 
+            async def listen() -> None:
+                while data := await reader.read(CHUNK):
+                    out = said(data)
+                    if page and (ahead := only.ahead()):
+                        wishes.write(ahead)
+                        await asyncio.sleep(LETTER_SECONDS)
+                        said(b"")  # still in control?
+                    wishes.write(out)
+                    async with asyncio.timeout(STALL_SECONDS):
+                        await wishes.drain()
+
             ways = {
                 asyncio.create_task(pass_on(pictures, writer)),
-                asyncio.create_task(pass_on(reader, wishes, said)),
+                asyncio.create_task(listen()),
             }
             try:
                 await asyncio.wait(ways, return_when=asyncio.FIRST_COMPLETED)

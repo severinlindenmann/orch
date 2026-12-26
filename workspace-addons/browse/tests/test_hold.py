@@ -24,6 +24,18 @@ def test_control_passes_keys_and_mouse_never_the_clipboard_and_lets_go():
     assert f.releases() == b""
 
 
+def test_a_letter_the_keyboard_does_not_have_is_named_before_it_is_pressed():
+    def key(k, down=1):
+        return struct.pack(">BBxxI", 4, down, k)
+
+    f = screen.ControlFilter()
+    typed = key(ord("a")) + key(0xF6) + key(0xF6, 0) + key(ENTER) + key(0x0100_20AC)
+    assert f.feed(HELLO + typed).endswith(typed)  # what was typed goes on as it was
+    assert f.ahead() == key(0xF6, 0) + key(0x0100_20AC, 0) and f.ahead() == b""
+    f.feed(key(0xF6))
+    assert f.ahead() == b""  # once a view
+
+
 def test_only_the_view_in_control_starts_without_viewonly():
     assert "-viewonly" in screen.command("x", ":5", paths.Path("/x"))
     args = screen.command("x", ":5", paths.Path("/x"), control=True)
@@ -231,10 +243,11 @@ def control(root, page="p1", ticket=A, move=False) -> Viewer:
 
 
 def go_to(you: Viewer, address: str) -> None:
-    """Into the address bar. It takes the keyboard a moment after Ctrl+L: the first letter was lost now and then."""
+    """Into the address bar. Right after Ctrl+L it loses the first letter now and then: that is a space here, which it
+    does not need."""
     you.key(0xFFE3, ord("l"))
     time.sleep(0.3)
-    you.type(address)
+    you.type(" " + address)
     you.key(ENTER)
 
 

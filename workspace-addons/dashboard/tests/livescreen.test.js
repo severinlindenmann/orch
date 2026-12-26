@@ -73,6 +73,19 @@ test('a view: the pass in a header, input in order, the lease, give back', async
   assert.deepEqual(said.at(-1), {why: ''});
 });
 
+test('a view that closes takes its last request with it: no refusal in the browser’s log', async () => {
+  const p = page();
+  const link = ls.screenConnect('t_abc123', 'watch', false, {data() {}, control() {}, end() {}});
+  await tick(); await tick();
+  p.down(part(1, '{"type":"hello","stream":"s2","mode":"watch"}'));
+  await tick();
+  link.send(new Uint8Array([1]));
+  const {signal} = p.calls.at(-1)[1];
+  assert.equal(signal.aborted, false);
+  link.close();
+  assert.equal(signal.aborted, true);
+});
+
 test('a refusal comes back in its own words', async () => {
   page({refuse: '/api/browse/screen/pass'});
   let why = '';

@@ -12,7 +12,7 @@ const liveScreen = {ui:null, ticket:'', hidden:new Set()};
 
 const screenOn = () => (browseOn() && browseList.doc?.screen) || null;
 const screenHere = id => { const s = screenOn(); return !!s && (s.tickets || []).includes(id); };
-const screenPost = (what, body) => fetch('/api/browse/screen/' + what, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+const screenPost = (what, body, signal) => fetch('/api/browse/screen/' + what, {method:'POST', signal, headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
 const screenBase64 = bytes => { let s = ''; for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode(...bytes.subarray(i, i + 8192)); return btoa(s); };
 
 // Bytes in, whole parts out: part(kind, bytes) for each.
@@ -43,7 +43,7 @@ function screenConnect(ticket, mode, move, on) {
     for (const b of out) { all.set(b, at); at += b.length; }
     out = [];
     try {
-      const r = await screenPost('input', {stream, n, data:screenBase64(all)});
+      const r = await screenPost('input', {stream, n, data:screenBase64(all)}, stop.signal);   // ends with the view: a late one is refused
       n += 1;
       if (!r.ok) { end({why:(await r.text()).slice(0, 200)}); return; }
     } catch (e) { end({why:'The dashboard could not be reached. Try again.'}); return; }

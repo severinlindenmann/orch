@@ -112,7 +112,7 @@ module.exports = {
       await page.getByRole('button', { name: 'Watch the browser' }).click();
       await phase('live', 'helper');
 
-      await open('#browser');   // the Browser page has the same view
+      await open('#addon/browse');   // the Browser page has the same view
       await page.getByRole('heading', { name: 'The shared browser' }).waitFor();
       await phase('live', 'helper');
       await page.waitForTimeout(1500);
