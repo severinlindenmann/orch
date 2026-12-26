@@ -58,7 +58,8 @@ TITLE = "Security review: pull request #{n}"
 DONE_WHEN = "The pull request has a recorded security verdict (orch review security)"
 
 # Paths (fnmatch, lower case; * also crosses folders) whose change needs a security review: the two servers
-# and what they accept, sign-in and sessions, secrets, what leaves this computer, and CI (it holds secrets).
+# and what they accept, sign-in and sessions, secrets, what leaves this computer, CI (it holds secrets), and
+# the security check itself.
 DEFAULT_PATHS = (
     "relay/*",
     "publish/*",
@@ -85,6 +86,13 @@ DEFAULT_PATHS = (
     "*pairing*",
     "workspace-addons/*/server.py",
     ".github/workflows/*",
+    # what decides what is held (ORCH-5592): a change that weakens the hold waits for a review like the rest
+    "*/secreview.py",
+    "*/secdelta.py",
+    "*/seccall.py",
+    "*/releasekeeper.py",
+    "workspace-addons/pull*/runner.py",  # the merge queue: it asks for the hold
+    "workspace-addons/pull*/github.py",
 )
 _TEST = re.compile(r"(^|/)(tests?|e2e|[A-Za-z]*Tests)/|(^|/)test_[^/]*$|\.test\.[cm]?[jt]s$|_test\.(rs|go)$")
 _PAT = re.compile(r"^[A-Za-z0-9_.*?/\-\[\]]{1,120}$")
@@ -299,6 +307,26 @@ def _write_verdicts(root: Path, data: dict) -> None:
     runs._atomic(_verdict_path(root), _verdict_text(keep_))
 
 
+FOUND_KEEP = 50  # findings in older commits remembered for one pull request
+
+
+def _carry(cur: dict | None, rec: dict) -> dict:
+    """`rec` with what the reviews of the pull request's other commits found (ORCH-5890): the verdict file has
+    one record a pull request, the newest, and another pull request can still point at an older commit."""
+    cur = cur or {}
+    found = [x for x in cur.get("found") or [] if isinstance(x, dict)]
+    if cur.get("verdict") == "problems":
+        found.append({k: cur[k] for k in ("sha", "verdict", "line", "at", "fixed_by") if k in cur})
+    found = [x for x in found if x.get("sha") != rec.get("sha")]
+    return {**rec, "found": found[-FOUND_KEEP:]} if found else rec
+
+
+def _was_bad(cur: dict | None, sha: str) -> bool:
+    """An earlier review of this pull request found problems in `sha`: only the review helper or a person
+    (verdict) replaces that, never a kept OK or a first look."""
+    return any(isinstance(x, dict) and x.get("sha") == sha for x in (cur or {}).get("found") or [])
+
+
 def _keeper_entry(root: Path, n: int) -> dict | None:
     return entries(root).get(str(n))
 
@@ -428,7 +456,7 @@ def verdict(root: Path, n: int, word: str, line: str, by: str, sha: str = "") ->
     rec = {"sha": e["sha"], "verdict": word, "line": why, "by": by, "at": tickets.now()}
     with _verdict_lock(root):
         data = _load_verdicts(root)
-        data[str(n)] = rec
+        data[str(n)] = _carry(data.get(str(n)), rec)
         _write_verdicts(root, data)
     with contextlib.suppress(Refused, OSError, ValueError):
         if e.get("tid"):
@@ -451,7 +479,9 @@ def keep(root: Path, n: int, rec: dict, expect: str | None) -> bool:
             return False
         if expect is None and cur and cur.get("sha") == rec.get("sha"):
             return False  # a verdict for this very commit exists: it stands
-        data[str(n)] = dict(rec)
+        if _was_bad(cur, str(rec.get("sha"))):
+            return False
+        data[str(n)] = _carry(cur, dict(rec))
         _write_verdicts(root, data)
     return True
 
@@ -463,7 +493,10 @@ def withdraw(root: Path, n: int, sha: str) -> bool:
         cur = data.get(str(n))
         if not (cur and cur.get("sha") == sha and cur.get("kept_from")):
             return False
-        data.pop(str(n), None)
+        left = _carry(cur, {"sha": "", "verdict": "", "at": tickets.now()})  # what was found stays
+        data.pop(str(n))
+        if left.get("found"):
+            data[str(n)] = left
         _write_verdicts(root, data)
     return True
 
@@ -483,9 +516,9 @@ def store_call_verdict(root: Path, n: int, sha: str, line: str, by: str) -> dict
     with _verdict_lock(root):
         data = _load_verdicts(root)
         cur = data.get(str(n))
-        if cur and cur.get("sha") == sha:
+        if cur and cur.get("sha") == sha or _was_bad(cur, sha):
             return None
-        data[str(n)] = rec
+        data[str(n)] = _carry(cur, rec)
         _write_verdicts(root, data)
     with contextlib.suppress(Refused, OSError, ValueError):
         if e.get("tid"):
@@ -710,6 +743,8 @@ def _start_one(w, sec: dict, role: str, pr: dict, hits: list[str], window: str, 
     }
     if since:
         entry["since"] = since
+    if owner_ok := (sec["prs"].get(str(n)) or {}).get("owner_ok"):
+        entry["owner_ok"] = owner_ok  # it names its commit: another pull request may still be at it
     if call:
         entry["call"] = True
 
@@ -1028,6 +1063,8 @@ def _reuse(
     v = verdicts.get(str(n))
     if _effective(e, v) != "ok" or not e.get("sha") or e.get("kept") == "group" or e.get("members"):
         return None, [], None  # a group's OK leans on its members: never carried to another head
+    if _same_commit(verdicts, sec["prs"], n, str(e["sha"])):
+        return None, [], None  # another number's review found problems in that commit: a whole review
     r = w.keep_check(n, str(e["sha"]), head, pats)
     if r.get("kind") == "same":
         line = f"kept: only develop came in since {str(e['sha'])[:12]}"
@@ -1105,27 +1142,53 @@ def _fix_hits(files: list[str], of: int) -> list[str]:
     return [f for f in files if not _TEST.search(f)] or [f"the fix of the security finding of #{of}"]
 
 
-def _same_commit(verdicts: dict, n: int, sha: str) -> list[int]:
-    """The other pull requests whose review found problems in this very commit. Two pull requests can end in
-    the same commit (one took the other's branch in), and then each has its own review: an OK under one number
-    never hides what the review under the other one found (#5832 and #6160)."""
+def _same_commit(verdicts: dict, prs: dict, n: int, sha: str) -> list[tuple[int, dict]]:
+    """What the reviews of other pull requests found in this very commit: [(number, its finding)], without the
+    ones the owner let out. Two pull requests can end in the same commit (one took the other's branch in), and
+    then each has its own review: an OK under one number never hides what the review under the other one found
+    (#5832 and #6160), also not once the other one has a newer commit and a verdict for that (ORCH-5890)."""
     out = []
     for k, v in verdicts.items():
-        with contextlib.suppress(TypeError, ValueError):
-            if isinstance(v, dict) and v.get("verdict") == "problems" and sha and v.get("sha") == sha:
-                if int(k) != n:
-                    out.append(int(k))
-    return sorted(out)
+        if not sha or not isinstance(v, dict) or not str(k).isdecimal() or int(k) == n:
+            continue
+        if (prs.get(str(k)) or {}).get("owner_ok") == sha:
+            continue
+        found = [x for x in [v, *(v.get("found") or [])] if isinstance(x, dict)]
+        x = next((x for x in found if x.get("sha") == sha and x.get("verdict") == "problems"), None)
+        if x:
+            out.append((int(k), x))
+    return sorted(out, key=lambda kx: kx[0])
+
+
+def _as_found(w, sec: dict, verdicts: dict, pr: dict, heads: dict[int, str]) -> dict:
+    """The verdict that counts for a merged pull request in whose commit another number's review found
+    problems (its row's "found"): a finding no merged fix with an OK fixed, else the first one. The fix is the
+    linked one, or the pull request that had the finding, merged here with an OK at a newer commit on top of
+    this one (a rewritten branch says nothing about it)."""
+    n, head = str(pr["number"]), pr["headRefOid"]
+    own = verdicts.get(n) or {}
+    got = [own] if own.get("sha") == head and own.get("verdict") == "problems" else []
+    for k, x in pr["found"]:
+        line = f"reviewed as #{k}: {x.get('line') or ''}"
+        fix = x.get("fixed_by") or (k if heads.get(k) and w.builds_on(k, heads[k], head) else 0)
+        got.append({"sha": head, "verdict": "problems", "line": line, "fixed_by": fix})
+    return next((x for x in got if _fix(sec, verdicts, x, heads)[0] is None), got[0])
 
 
 def _merged_rows(
-    w, pats: tuple[str, ...], fixers: dict[int, int] | None = None, verdicts: dict | None = None
+    w,
+    pats: tuple[str, ...],
+    fixers: dict[int, int] | None = None,
+    verdicts: dict | None = None,
+    entries: dict | None = None,
 ) -> tuple[list[dict], list[str]]:
     """What is really in the next release: every first-parent change on develop since main, its full file
     list (renames as both names) and its pull request. A matched change no pull request can be found for, or
     whose merged head is unknown, holds the release. A pull request linked as the fix of a "problems" verdict
     (fixers) counts as matched, also as a member of a merge queue group (#1568). A pull request whose review
-    found problems in a commit merged here under another number is in the release as well (_same_commit)."""
+    found problems in a commit merged here under another number is in the release as well (_same_commit); when
+    it has moved on to a newer commit (entries: the keeper's reviews), the one merged here carries the finding
+    as "found" instead."""
     from orch.releasekeeper import queue_merge
 
     prs: dict[int, dict] = {}
@@ -1160,15 +1223,27 @@ def _merged_rows(
         row = prs.setdefault(int(n), {"number": int(n), "title": c.get("title"), "url": c.get("url")})
         row["headRefOid"] = head
         row["hits"] = sorted(set(row.get("hits") or []) | set(hits))
-    if any(isinstance(v, dict) and v.get("verdict") == "problems" for v in (verdicts or {}).values()):
-        for n, row in list(prs.items()):
-            head = str(row.get("headRefOid") or "")
-            inside = [(n, head)] + [(m, str(mh)) for m, mh, _ in w.group_steps(n, head, pats) or []]
-            for m, mh in inside:
-                for k in _same_commit(verdicts or {}, m, mh):
-                    url = f"https://github.com/{w.cfg.repo}/pull/{k}"
-                    twin = {"number": k, "title": f"the same commit as #{m}", "url": url, "headRefOid": mh}
-                    prs.setdefault(k, {**twin, "hits": row["hits"]})
+    vs = [v for v in (verdicts or {}).values() if isinstance(v, dict)]
+    if any(v.get("verdict") == "problems" or v.get("found") for v in vs):
+        inside = {n: (str(row.get("headRefOid") or ""), row["hits"]) for n, row in prs.items()}
+        for n, (head, hits) in list(inside.items()):
+            for m, mh, _ in w.group_steps(n, head, pats) or []:
+                inside.setdefault(int(m), (str(mh), hits))
+
+        def row_of(k: int, head: str, hits: list[str], title: str) -> dict:
+            url = f"https://github.com/{w.cfg.repo}/pull/{k}"
+            return prs.setdefault(
+                k, {"number": k, "title": title, "url": url, "headRefOid": head, "hits": hits}
+            )
+
+        for m, (mh, hits) in inside.items():
+            for k, x in _same_commit(verdicts or {}, entries or {}, m, mh):
+                if ((entries or {}).get(str(k)) or {}).get("sha", mh) == mh:
+                    row_of(k, mh, hits, f"the same commit as #{m}")
+                    continue
+                row_of(m, mh, hits, f"the same commit as #{k}").setdefault("found", []).append((k, x))
+                if k in inside:  # its newer commit is merged here too: with an OK that is the fix
+                    row_of(k, *inside[k], f"the newer commit of #{k}")
     return list(prs.values()), holds
 
 
@@ -1187,8 +1262,12 @@ def tend(w, st: dict, role: str) -> tuple[list[str], list[str]]:
     lines: list[str] = _limit_answered(w, sec, role, window)
     waiting: dict[str, str] = {}  # merged pull requests the limit holds back: {number: merged head}
     fixers = _fixers(verdicts)
-    merged, holds = _merged_rows(w, pats, fixers, verdicts)
+    merged, holds = _merged_rows(w, pats, fixers, verdicts, sec["prs"])
     heads = {int(p["number"]): str(p.get("headRefOid") or "") for p in merged}
+
+    def with_found(vs: dict) -> dict:  # what counts for a merged row; a group's OK leans on its members' own
+        return {**vs, **{str(p["number"]): _as_found(w, sec, vs, p, heads) for p in merged if p.get("found")}}
+
     rows = [(p, True) for p in merged]
     unmerged = w.open_prs()
     rows += [(p, False) for p in unmerged if not p.get("isDraft")]
@@ -1235,6 +1314,7 @@ def tend(w, st: dict, role: str) -> tuple[list[str], list[str]]:
         if (
             is_merged
             and fixers
+            and not pr.get("found")  # a finding in the group's own commit is not its members'
             and e
             and e.get("sha") == head
             and _effective(e, verdicts.get(str(n))) is None
@@ -1276,21 +1356,20 @@ def tend(w, st: dict, role: str) -> tuple[list[str], list[str]]:
                 continue
         if _effective(e, verdicts.get(str(n))) is None and _open(w, e.get("tid")):
             lines += _unpark(w, n, e)
-        got = _effective(e, verdicts.get(str(n)))
+        counted = with_found(verdicts) if pr.get("found") else verdicts
+        got = _effective(e, counted.get(str(n)))
         fix, why_not = (
-            _fix(sec, verdicts, verdicts.get(str(n)), heads)
-            if got == "problems" and is_merged
-            else (None, "")
+            _fix(sec, counted, counted.get(str(n)), heads) if got == "problems" and is_merged else (None, "")
         )
         if fix:
             got = "fixed"  # counts like an OK, quietly
             fixed_now.add(n)
         if got == "problems" and (is_merged or e.get("card_sha") == e.get("sha")):
             # a line or card put there before for an open pull request still takes its answer
-            lines += _line(w, sec, role, n, e, verdicts.get(str(n)) or {})
-            got = _effective(e, verdicts.get(str(n)))
+            lines += _line(w, sec, role, n, e, counted.get(str(n)) or {})
+            got = _effective(e, counted.get(str(n)))
         elif got == "problems":
-            lines += _tell_ticket(w, n, e, verdicts.get(str(n)) or {}, by_pr)
+            lines += _tell_ticket(w, n, e, counted.get(str(n)) or {}, by_pr)
         if not is_merged:
             continue
         if e.get("sha") != head:
@@ -1307,7 +1386,7 @@ def tend(w, st: dict, role: str) -> tuple[list[str], list[str]]:
             holds.append(f"#{n} (security review {e.get('key') or ''} {what})".replace("  ", " "))
     if waiting:
         lines += _limit_card(w, sec, role, window, cap, waiting)
-    lines += _end_lines(w, sec, role, verdicts, set(heads) | open_numbers, fixed_now)
+    lines += _end_lines(w, sec, role, with_found(verdicts), set(heads) | open_numbers, fixed_now)
     # what still counts: open (drafts too), in the next release, and the members a group's OK leans on
     live = set(heads) | {int(p["number"]) for p in unmerged}
     for e in [sec["prs"].get(str(n)) or {} for n in live]:
@@ -1425,14 +1504,14 @@ def queue_hold(root: Path, repo: str, base: str, number: int, head: str, files) 
     head = str(head or "").strip().lower()
     if not head:
         return f"{QUEUE_WAIT}: GitHub did not say which commit it would merge"
-    e = entries(root).get(str(n)) or {}
+    known = entries(root)
+    e = known.get(str(n)) or {}
     v = verdicts.get(str(n)) or {}
     if str(e.get("owner_ok") or "").lower() == head:
         return None
-    for k in _same_commit(verdicts, n, head):  # the same commit, found bad under another number
-        other = entries(root).get(str(k)) or {}
-        if int(verdicts[str(k)].get("fixed_by") or 0) <= 0 and other.get("owner_ok") != head:
-            line = " ".join(str(verdicts[str(k)].get("line") or "").split())[:160]
+    for k, x in _same_commit(verdicts, known, n, head):  # the same commit, found bad under another number
+        if int(x.get("fixed_by") or 0) <= 0:
+            line = " ".join(str(x.get("line") or "").split())[:160]
             return QUEUE_PROBLEMS + f" (reviewed as #{k}: {line})"
     if str(v.get("sha") or "").lower() == head:
         if v.get("verdict") == "ok":

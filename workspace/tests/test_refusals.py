@@ -299,6 +299,49 @@ def test_the_same_refusal_twice_on_one_ticket_is_known_without_its_name(proj, ru
     assert refusals.here(proj, 7) == 2 and refusals.here(proj / "elsewhere", 7) == 0
 
 
+SECRET = (  # what the log held on 24 and 25 Dec: one refusal, a report and a ticket for each wording
+    "The text has … on line … at column …, after the name …. Remove it and try again.",
+    "The text has … on line … at column …. Remove it and try again.",
+    "The … has … in … at column …, after the name …, so nothing was …. Remove it and try again.",
+    "The evidence file '…' has … on line … at column …, after the name … (and … more), so nothing was …. "
+    "Remove it and try again.",
+    "The … has … in … (its …), so nothing was …. Remove it and send again.",
+)
+
+
+def test_every_wording_of_the_secret_check_is_one_refusal(proj):
+    _lines(*[(SECRET[0], f"t{i}") for i in range(3)], (SECRET[1], "t1"), (SECRET[2], "t2"))
+    assert [(r["times"], r["tickets"]) for r in refusals.due()] == [(5, 3)]
+    _lines(*[(SECRET[3], f"t{i}") for i in range(3)], (SECRET[4], "t1"))
+    assert refusals.due() == []  # 9 in all: told at 5, so not before 10
+    assert refusals.summary()["different"] == 1
+
+
+def test_a_refusal_told_in_an_older_wording_is_not_told_again(proj):
+    _lines(*[(SECRET[1], f"t{i}") for i in range(6)])
+    path = addons.home() / refusals.TOLD
+    path.write_text(json.dumps({SECRET[0]: 4, SECRET[1]: 5}), encoding="utf-8")
+    assert refusals.due() == []
+
+
+def test_the_advice_to_keep_a_key_is_the_same_refusal():
+    # the log cuts a long refusal, so the advice may end anywhere
+    text = SECRET[2] + " To give a helper a password or token, keep it as a key: save the ticket with…"
+    assert refusals.same(text) == refusals.SECRET_CHECK
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Ticket … has no copy folder yet: it is made when its helper starts. Start the helper again.",
+        "… is a link; orch will not use it. Remove it and try again.",
+        "The summary has … characters. Make it shorter.",
+    ],
+)
+def test_other_refusals_keep_their_own_words(text):
+    assert refusals.same(text) == text
+
+
 def test_a_repeated_refusal_is_due_once_and_again_when_it_doubled(proj):
     _lines(*[("Often.", f"t{i % 3}") for i in range(5)], *[("One ticket only.", "t1")] * 9, ("Rare.", "t1"))
     _lines(*[(None, f"t{i}") for i in range(9)])  # an add-on's own refusal has no words to report

@@ -81,7 +81,7 @@ $ orch skill check
 The words `list`, `show` and `allow` are reserved, but nothing is built. Each one only says so and changes nothing.
 
 ```sh
-$ orch conn list
+$ orch conn list  # refused
 ```
 
 ## orch tools
@@ -112,7 +112,7 @@ no subcommands. A helper usually runs it, then adds the pictures to a Task as Ev
 | `--page <names>` | Several pages of one site in one run |
 
 ```sh
-$ orch shot page.html --width 1280,390 --out pictures
+$ orch shot page.html --width 1280,390 --out pictures  # skip
 ```
 
 ## orch work-check
