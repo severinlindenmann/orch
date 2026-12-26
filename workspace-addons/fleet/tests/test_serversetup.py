@@ -343,8 +343,24 @@ def test_binary_key_goes_into_the_store_as_hex_and_comes_back_as_the_same_bytes(
 
     rebuilt = FakeServer(tmp_path / "root2")  # a new server: the key comes back from the store before install
     paths = serversetup.Paths(rebuilt.root)
-    assert serversetup.restore_keys(ff, "publish", st, paths) == 2  # admin-token and app-env.key
+    assert (
+        serversetup.restore_keys(ff, "publish", st, paths) == 3
+    )  # admin-token, app-env.key and app-backup.key
     assert (rebuilt.root / "etc/orch-publish/app-env.key").read_bytes() == raw
+
+
+def test_publish_keys_are_made_raw_before_install_so_every_release_reads_them(tmp_path, server, state_dir):
+    """A newer install.sh writes these keys as text, which publish 0.3.2 refused ("exactly 32 random bytes")."""
+    ff = _ff(tmp_path)
+    st = store.FileStore(tmp_path / "store")
+    _setup(ff, server, st, state_dir)
+    etc = server.root / "etc/orch-publish"
+    made = {n: (etc / n).read_bytes() for n in ("app-env.key", "app-backup.key")}
+    assert [len(v) for v in made.values()] == [32, 32] and len(set(made.values())) == 2
+    for name, raw in made.items():
+        assert serversetup.key_bytes(st.get(f"kunde-x/publish/{name}")) == raw
+    serversetup.make_keys("publish", serversetup.Paths(server.root))  # never replaced
+    assert {n: (etc / n).read_bytes() for n in made} == made
 
 
 def test_every_key_of_relay_and_publish_comes_back_byte_for_byte(tmp_path, server, state_dir):
@@ -356,6 +372,7 @@ def test_every_key_of_relay_and_publish_comes_back_byte_for_byte(tmp_path, serve
         ("relay", "admin-token"): b"relay-token\n",
         ("publish", "admin-token"): b"publish-token",
         ("publish", "app-env.key"): bytes(range(0xBB, 0xBB + 32)),  # the Debian 13 VM's first byte
+        ("publish", "app-backup.key"): b"0a" * 32,  # the text form of a newer install.sh
     }
     for (role, name), raw in keys.items():
         etc = server.root / f"etc/orch-{role}"

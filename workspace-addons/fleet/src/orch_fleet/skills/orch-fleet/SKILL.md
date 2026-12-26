@@ -63,7 +63,7 @@ and run the setup again.
 
 ## Where secrets go (store)
 
-Setup keeps the relay and publish keys (master key, admin tokens, app key) and reads the model keys from the store of
+Setup keeps the relay and publish keys (master key, admin tokens, app key, app backup key) and reads the model keys from the store of
 the file. Workspace tokens are never kept: a rebuild gives each workspace a new one.
 
 - `kind: file`: a root-only folder on the server. Simple, but the secrets sit on the same server: every run says so.
