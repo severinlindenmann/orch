@@ -49,6 +49,11 @@ OFF_RECHECK = 30  # seconds between those reads
 TIME_LIMITS = (30, 45, 60, 75, 90, 120, 180)  # minutes a repeat's run may take (ext.automation.time_limit)
 
 
+def switched_on(t: dict | None) -> bool:
+    """A person has not switched the automation of this ticket off here."""
+    return (((t or {}).get("ext") or {}).get("automation") or {}).get("paused") is not True
+
+
 def workspace_paused(root: Path) -> bool:
     """`orch pause` (core's runaway brake, R8.6) is on in this workspace: core's .orch/run/paused.json."""
     return (Path(root) / ".orch" / "run" / "paused.json").exists()
@@ -592,6 +597,7 @@ class Scheduler:
                 "retry",
                 t,
                 status=here and len(_runs(t)) <= (plan.get("runs") or 0),
+                switch=switched_on(t),
                 running=lambda tid=tid: orchcli.run_running(self.root, tid),
             ):
                 update_state(self.root, tid, **{RETRY: None})
@@ -666,6 +672,7 @@ class Scheduler:
                 "hold_over",
                 t,
                 status=t.get("status") in OPEN and t.get("status") != "waiting",
+                switch=switched_on(t),
                 running=lambda tid=tid: orchcli.run_running(self.root, tid),
             ):
                 continue
@@ -696,7 +703,7 @@ class Scheduler:
             for q in self.own_questions(t, answered=False, words=paused_cause):
                 if orchcli.take_back(self.root, t, q, PAUSE_OVER) is None:
                     continue  # not closed: look again next pass
-                may = t["id"] not in started and startrule.ask("pause_over", t)
+                may = t["id"] not in started and startrule.ask("pause_over", t, switch=switched_on(t))
                 if may and self.start_due(t["id"], "automation runs again", now) == "started":
                     started.append(t["id"])
         return started
@@ -933,7 +940,7 @@ class Scheduler:
             or (t.get("status") == "waiting" and (t.get("waiting_on") or {}).get("kind") == "question")
             or bool(phone_inputs(t))
         )
-        if tid in skip or not startrule.ask("queued", t, status=reads):
+        if tid in skip or not startrule.ask("queued", t, status=reads, switch=switched_on(t)):
             self._give_back_locked(tid, state)
             return False
         if (
@@ -1347,7 +1354,9 @@ class Scheduler:
         cron = sched.get("cron")
         if (sched.get("script") or "group" in sched) and fixcheck.holds_repeat(self.root, t):
             return  # ORCH-4566: a failed script's repeat waits while its card is open (switch on)
-        repeats = sched.get("recurring") is True and startrule.ask("repeat", t, status=scheduled(t))
+        repeats = sched.get("recurring") is True and startrule.ask(
+            "repeat", t, status=scheduled(t), switch=switched_on(t)
+        )
         if repeats and "group" in sched:
             # a group repeat never starts an agent, even when none of its entries can be read
             if self.group_due(t, now):
@@ -1436,7 +1445,7 @@ class Scheduler:
             if tid in (skip or []):
                 continue
             t = orchcli.ticket(self.root, tid)
-            if not startrule.ask("report", t):
+            if not startrule.ask("report", t, switch=switched_on(t)):
                 update_state(self.root, tid, report_start="skipped")
                 continue
             update_state(self.root, tid, report_start="tried")  # first: never twice
@@ -1586,7 +1595,7 @@ class Scheduler:
                 self._picked(mid, run=runs_by_ticket[tid])
                 continue
             t = orchcli.ticket(self.root, tid) or {"id": tid}
-            if not startrule.ask("peer_text", t):
+            if not startrule.ask("peer_text", t, switch=switched_on(t)):
                 if not was_off:
                     self._picked(mid, why=SWITCHED_OFF)
                 continue
@@ -1719,7 +1728,7 @@ class Scheduler:
             # by that one id, so a body naming another webhook can never pick an unchecked ticket
             checked_id = frm.split(":", 1)[1] if frm.startswith("webhook:") else str(body.get("webhook_id"))
             t = self._webhook_ticket(m, checked_id)
-            if not startrule.ask("webhook", t):
+            if not startrule.ask("webhook", t, switch=switched_on(t)):
                 continue  # a finished or switched-off ticket: the call stays in the inbox
             groups.setdefault(t["id"], []).append((m, checked_id))
         started = []

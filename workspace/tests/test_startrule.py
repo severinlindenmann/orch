@@ -28,8 +28,7 @@ from orch.startrule import AUTO, CLOSED, FREE, IDLE, LINE, NEVER, SENDER, STATUS
 
 ROOT = Path(__file__).resolve().parents[2]
 ME = "human:tester"
-OFF = {"status": "ready", "ext": {"automation": {"paused": True}}}
-GOOD = {"sender": True, "auto": True, "running": False, "line": None}
+GOOD = {"sender": True, "auto": True, "switch": True, "running": False, "line": None}
 
 # ---------------------------------------------------------------- the table
 
@@ -67,6 +66,7 @@ SAYS_NO = {
     SENDER: {"sender": (False, "not you")},
     AUTO: {"auto": False},
     STATUS: {"status": False},
+    SWITCH: {"switch": False},
     IDLE: {"running": True},
     FREE: {"running": True},
     LINE: {"line": "it is in Backlog"},
@@ -84,18 +84,14 @@ def test_each_fact_a_kind_looks_at_can_say_no(kind):
     for look in TODAY[kind]:
         if look == TAKES:
             continue
-        got = (
-            ask(kind, OFF, **GOOD)
-            if look == SWITCH
-            else ask(kind, {"status": "ready"}, **{**GOOD, **SAYS_NO[look]})
-        )
+        got = ask(kind, {"status": "ready"}, **{**GOOD, **SAYS_NO[look]})
         assert not got and got.code == look and got.why
 
 
 @pytest.mark.parametrize("kind", TODAY)
 def test_a_fact_the_path_does_not_bring_is_a_no(kind):
     """Not brought, or not found out (None): never a start. Only FREE asks for a helper that is known."""
-    looks = [x for x in TODAY[kind] if x not in (TAKES, FREE, SWITCH)]
+    looks = [x for x in TODAY[kind] if x not in (TAKES, FREE)]
     assert bool(ask(kind, {"status": "ready"})) is (not [x for x in looks if x != STATUS])
     if STATUS in looks:
         assert ask(kind, None, **GOOD).code == STATUS
@@ -170,7 +166,7 @@ ASKS |= {
 ALSO = {
     ("workspace/src/orch/inbox_drop.py", "put"): ("outside", "space"),
     ("workspace/src/orch/runs.py", "human_waiting"): ("waiting_text",),
-    ("workspace/src/orch/relay.py", "_starts_by_itself"): ("peer_request",),
+    ("workspace/src/orch/relay.py", "_request_ticket"): ("peer_request",),
     ("workspace/src/orch/inbox_chat.py", "_answer_for_a_wait"): ("peer_moved",),
 }
 # not something that came in: a person pressed it, orch goes on with its own work, or it is the way to the
@@ -426,7 +422,11 @@ def test_a_new_request_of_a_workspace(proj, block, off, monkeypatch):
     monkeypatch.setattr(relay, "may_give_tasks", lambda root, frm: True)
     if off:
         block("peer_request")
-    assert relay._starts_by_itself(proj, "ws_aaaaaaaaaa") is (not off)
+    msg = {"id": "m_1", "type": "text", "from": "ws_aaaaaaaaaa", "body": {"text": "Count the cups"}}
+    for _ in range(2):  # the second time as after a crash: the ticket is found again
+        tid, question = relay._request_ticket(proj, msg, "Kitchen", "Count the cups", "agent:relay")
+        cards = [q["id"] for q in tickets.load(proj, tid)["questions"]]
+        assert cards == ([question] if off else []) and bool(question) is off  # off: it waits for the OK
 
 
 @BOTH

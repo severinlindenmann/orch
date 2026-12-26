@@ -8354,11 +8354,6 @@ def _peer_file_drop(root: Path, msg: dict, who: str, words: str) -> tuple[str, s
     )
 
 
-def _starts_by_itself(root: Path, frm: str) -> bool:
-    """A new request of this workspace starts its helper without the person's OK card."""
-    return bool(startrule.ask("peer_request", None, sender=lambda: may_give_tasks(root, frm)))
-
-
 def _request_ticket(root: Path, msg: dict, who: str, words: str, by: str) -> tuple[str, str | None]:
     """(ticket, question id or None): the ticket made for a workspace's new request (one per message; a
     re-run after a crash finds it). A workspace the person lets give tasks gets it started; any other waits
@@ -8369,9 +8364,8 @@ def _request_ticket(root: Path, msg: dict, who: str, words: str, by: str) -> tup
         r = (t.get("ext") or {}).get("relay") or {}
         if r.get("request_message") == mid:
             asked = any(x.get("kind") == "relay:request" for x in t.get("questions") or [])
-            if not asked and not _starts_by_itself(
-                root, frm
-            ):  # a crash before its card: ask now, never skip it
+            # a crash before its card: ask now, never skip it
+            if not asked and not startrule.ask("peer_request", None, sender=may_give_tasks(root, frm)):
                 return t["id"], _ask_request(root, t["id"], who, msg, by)
             return t["id"], _waiting_request(root, t["id"])
     line = " ".join(words.split())
@@ -8389,7 +8383,7 @@ def _request_ticket(root: Path, msg: dict, who: str, words: str, by: str) -> tup
     if pt := _peer_ticket(msg):
         ext["peer_ticket"], ext["peer_key"] = pt  # their next message about it finds this ticket
     tid = tickets.create(root, title, by, ext={"relay": ext})["id"]
-    if _starts_by_itself(root, frm):
+    if startrule.ask("peer_request", None, sender=may_give_tasks(root, frm)):
         tickets.apply_op(
             root,
             tid,

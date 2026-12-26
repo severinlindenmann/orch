@@ -122,11 +122,6 @@ WHY = {
 }
 
 
-def switched_off(ticket: dict | None) -> bool:
-    """A person switched the automation of this ticket off here."""
-    return (((ticket or {}).get("ext") or {}).get("automation") or {}).get("paused") is True
-
-
 def _value(fact: Any) -> Any:
     return fact() if callable(fact) else fact
 
@@ -145,12 +140,13 @@ def ask(
     sender: Any = None,
     auto: Any = None,
     status: Any = None,
+    switch: Any = None,
     running: bool | None | Callable[[], bool | None] = None,
     line: str | None | Callable[[], str | None] = "not looked at",
     closed: bool = False,
 ) -> Answer:
     """May a helper start on `ticket` for something of this kind that came in? See RULES.
-    sender, auto, status: a bool, (bool, reason) or a function giving one. No status: the ticket is OPEN.
+    sender, auto, status, switch: a bool, (bool, reason) or a function giving one. No status: it is OPEN.
     running: a helper is on the ticket (None: not known). line: the reason that holds it, None for none.
     closed: what arrived was only noted on a closed ticket."""
     rule = RULES[kind]
@@ -167,7 +163,7 @@ def ask(
         elif look == STATUS:
             ok, why = ((ticket or {}).get("status") in OPEN, "") if status is None else _said(_value(status))
         elif look == SWITCH:
-            ok = not switched_off(ticket)
+            ok, why = _said(_value(switch))
         elif look == TAKES:
             if _value(running) is True:
                 return Answer(True, TAKES)
