@@ -171,6 +171,7 @@ def add_parsers(sub, common) -> None:
     x.add_argument("--limit", type=int, default=20, help="at most this many (default 20; 0 = all)")
     x = s.add_parser("sort", parents=[common], help="guess the ticket for items orch could not place")
     x.add_argument("--max", type=int, default=inbox_suggest.PASS_MAX, help="at most this many guesses now")
+    x.add_argument("--spaces", action="store_true", help="only what waits for the Gatekeeper or a space")
     x = s.add_parser("guess", parents=[common], help="say whether a guess was right or wrong")
     x.add_argument("id", help="the item's id (the last part of its line in orch chat sorted)")
     x.add_argument("verdict", choices=("right", "wrong"))
@@ -238,8 +239,16 @@ def dispatch(args, root: Path) -> bool:
     elif args.sub == "sort":
         if args.max < 1:
             raise Refused("--max is a count: 1 or more.")
+        from orch import inbox_space
+
+        # ORCH-6223: first the Gatekeeper and the spaces, so the guess below leaves their items alone
+        spaced = inbox_space.run(root, args.max)
+        if args.spaces:
+            _out(args, {"spaces": spaced}, inbox_space.text(spaced) or "Nothing waits for a space.")
+            return
         r = inbox_suggest.run(root, args.max)
-        _out(args, r, inbox_suggest.text(r))
+        said = [x for x in (inbox_space.text(spaced), inbox_suggest.text(r)) if x]
+        _out(args, {**r, "spaces": spaced}, "\n".join(said))
     elif args.sub == "guess":
         who = tickets.acting_by(args)
         if not who.startswith("human:"):  # the count tells the owner whether guessing is safe: theirs alone
@@ -531,6 +540,10 @@ def _sorted(args, root: Path) -> None:
         since=args.since,
         limit=args.limit or None,
     )
+    if not tickets.acting_by(args).startswith("human:"):
+        from orch import inbox_keeper
+
+        found = inbox_keeper.for_helper(root, found)  # ORCH-6223: nothing an unchecked item says
     filtered = any((args.words, args.sender, args.ticket, args.source, args.since))
     if found:
         text = "\n".join(inbox_sorted.line(e) for e in found)

@@ -659,6 +659,12 @@ HINTS = {
     "inbox restore": lambda data, args: "orch inbox list",
     "inbox back": lambda data, args: "they wait in the Inbox again: orch inbox list",  # ORCH-4002
     "inbox sort": "orch inbox list",  # ORCH-4002: Settings > Inbox
+    # ORCH-6223: the Gatekeeper and spaces as a target
+    "inbox space": "orch inbox list",
+    "inbox through": "orch inbox list",
+    "inbox gatekeeper": "orch inbox list",
+    "inbox level": "orch inbox list",
+    "inbox rules": "orch inbox list",
     "init": _init,
     "update": _update,
     "start": _start,

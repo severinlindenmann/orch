@@ -527,7 +527,7 @@ phone text, ORCH-4003 sends it), the dashboard's Inbox page (drag and drop, op `
   inbox restore <items>` takes them back while they are in it (7 days, then their files go). An outside item nobody
   touched leaves for the bin after 14 days (`leaves_at`, `leaves_soon` the day before); own drops stay. The Inbox
   copy of a put item's files goes 7 days after the put (the ticket has its own copy); the list keeps every line.
-- **Read:** `orch inbox list [--put|--bin|--all] [--json]`: `{view, groups: [{batch, source, from, from_name,
+- **Read:** `orch inbox list [--put|--came|--bin|--all] [--json]`: `{view, groups: [{batch, source, from, from_name,
   came_at, items: [{id, summary, came_at, at, where, reason, ticket, by, files: [{name, size, mime, inline, here}],
   text?, guess?, secret?, leaves_at?, leaves_soon?, bin_until?}]}], counts: {waiting, bin, put_today,
   put_by_itself_today}, sure: {default, by_source}, sort_on}`. Dashboard: `GET /api/inbox?view=…`, `GET
@@ -545,6 +545,24 @@ phone text, ORCH-4003 sends it), the dashboard's Inbox page (drag and drop, op `
   [{to, name, at, state: sent|waiting|failed}]` per item and `forward_to` (the targets, empty while the relay is off).
   **Proposal** (guessing on): the guess for a waiting drop may carry `forward: [{id, name}]`, at most 3, from the
   same model call; never for source `workspace` or a partner. orch never sends it: a person does.
+- **Gatekeeper** (ORCH-6223, off until a person turns it on): items from outside are checked before anything takes
+  them by itself: program hints, then a small model without tools on all the text (words, sender, file names, text
+  files), at most 200 calls or 1 dollar a day (`.orch/inbox/keeper-day.json`). The finding is a line about the item that
+  never moves it: `{"decision": "keeper", "keeper": {"verdict": "safe|blocked|let_through", "reasons": ["command", …]}}`.
+  Blocked: a hint, a failed check, the day's limit, a file it cannot read (every picture and PDF), what looks like a key, more than 48000
+  characters. A blocked item is refused by every put, new, forward and move until a person runs `orch inbox through`;
+  a helper's listing shows none of its words, nor those of an item not checked yet.
+- **A space as target** (ORCH-6223): `orch inbox space <items> <space> [--always] | --out`, a person only. The item
+  keeps `reason: "drop"` and gets `space: {id, via: person|rule, state, why?, to?, title?, tries?, day}`; states:
+  `waiting`, `suggested`, `nothing`, `unsure`, `limit` (again the next day), `error`, `undone` (never sorted again),
+  `done` (on a ticket, reason `space`). `.orch/inbox/spaces.json` is a person's file: `{gatekeeper, levels: {space:
+  sort|suggest}, rules: [{source, from, space}]}`; damaged = Gatekeeper on, suggest only, no rules. `orch chat sort`
+  runs the pass: rules, Gatekeeper, then one group at a time. The model may only answer a ticket of that space, a new
+  ticket, nothing or unsure; a program carries it out. Per space and day 50 sorts and 10 new tickets, all spaces
+  together 1 dollar (`space-day.json`). A space never starts a helper; its new tickets carry `ext.relay.outside`
+  and `inbox_batch` (a retry finds them). Gatekeeper off: what came from outside is only suggested.
+- **`hops`** (`body.hops`, additive): how often a workspace message was passed on by itself. A result sent back
+  carries the ticket's count plus one; a new request with 2 or more waits in the Inbox and no rule takes it.
 - **Sorting by itself:** drops get guesses like Chat items (`computer` drops may reach any open ticket; a mail,
   webhook or tool too, ORCH-4499). `workflow.sort_on` takes `computer` too. How sure a guess must be is per source:
   `orch config set workflow.sort_sure "80, phone:70"` (default 80 for every source, 50 to 100; only a person lowers

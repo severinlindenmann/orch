@@ -4404,6 +4404,62 @@ body[data-live-narrow] .drop-wall{grid-template-columns:minmax(0,1fr)}
 /* On a phone the bar of picked items sits above the bottom tab bar and never covers a card's last buttons. */
 .inbox-page .bulk-bar .bar-narrow{display:none}
 @media(max-width:720px){.inbox-page .bulk-bar{bottom:calc(var(--touch) + var(--s6) + env(safe-area-inset-bottom));flex-wrap:nowrap;gap:var(--s2)}.inbox-page .bulk-bar .bulk-actions{flex-wrap:nowrap;min-width:0}.inbox-page .bulk-bar .bar-wide{display:none}.inbox-page .bulk-bar .bar-narrow{display:block}.inbox-page .bulk-bar .bulk-actions>.btn{white-space:nowrap}.inbox-page:has(.bulk-bar) .drop-wall{padding-bottom:var(--s9)}}
+/* Inbox list (ORCH-6223, the owner picked look B): one .ib-card per group, a .ib-row per drop in three columns: what came
+   (.ib-lead: pick box, thumb, title, words), where it goes and why (.ib-where), the buttons (.ib-acts); .ib-under spans
+   the row (tiles of a drop with several items, .sp-offer after a give to a space). .keeper-card: the Gatekeeper's switch and
+   what it blocked. .came-row: where a space put an item, with Undo. .sp-name: a space named where a ticket is named. */
+.ib-list{display:grid;gap:var(--s3)}
+.ib-list>.section-title{margin-top:var(--s1)}
+.ib-row,.came-row{display:grid;gap:var(--s2) var(--s4);align-items:center;padding:var(--s3) var(--s4)}
+.ib-row{grid-template-columns:minmax(0,4fr) minmax(0,5fr) minmax(0,calc(var(--s9)*5 + var(--s6)))}
+.came-row{grid-template-columns:minmax(0,4fr) minmax(0,5fr) auto}
+.ib-row+.ib-row,.card-row+.ib-row,.came-row+.came-row{border-top:1px solid var(--border)}
+.ib-row[aria-busy=true]{opacity:.6}
+.ib-lead,.ib-what{display:flex;align-items:flex-start;gap:var(--s2);min-width:0}
+.ib-lead>.row-pick{margin:-6px 0 0 -8px}
+.ib-lead>.ib-what,.ib-what>.ib-words{flex:1}
+.ib-words,.ib-where{display:grid;gap:2px;min-width:0;justify-items:start}
+.ib-thumb{width:var(--s8);height:var(--s8);flex:none;object-fit:cover;border-radius:var(--r1);background:var(--surface-3)}
+.ib-title{max-width:100%;min-height:24px;padding:0;border:0;background:none;color:var(--text);font:inherit;font-weight:600;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+button.ib-title{cursor:pointer}
+button.ib-title:hover{text-decoration:underline}
+.ib-quote{color:var(--text-muted);font-size:var(--fs-meta);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.ib-words .drop-warn{color:var(--warning);font-size:var(--fs-meta)}
+.ib-line{display:flex;align-items:center;flex-wrap:wrap;gap:var(--s1) var(--s2);min-width:0;max-width:100%}
+.ib-line .eyebrow{color:var(--text-muted);font-size:var(--fs-meta)}
+.ib-line .drop-target{min-width:0;font-weight:600;overflow-wrap:anywhere}
+.ib-line .mono,.ib-other .mono{margin-right:var(--s1);font-size:var(--fs-meta)}
+.ib-line .drop-picked{color:var(--brand);font-weight:600;font-size:var(--fs-meta)}
+.ib-acts{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:var(--s2);min-width:0}
+.ib-acts .btn{max-width:100%}
+.ib-acts .btn>span:not(.chev,.ic-wrap){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ib-under{grid-column:1/-1}
+.ib-under.drop-tiles{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}
+.ib-under .drop-tile-media{aspect-ratio:auto;height:96px}
+.ib-under .drop-tile-text{-webkit-line-clamp:3}
+.ib-other .menu-pop .eyebrow{margin:var(--s1) var(--s3) 0;color:var(--text-muted);font-size:var(--fs-meta)}
+.ib-other .menu-item{justify-content:space-between}
+.ib-other .menu-item>span:first-child{min-width:0;overflow-wrap:anywhere}
+.ib-else-list{display:grid}
+.ib-else-list>.meta{margin:0;padding:var(--s2) var(--s3)}
+.sp-name{display:inline-flex;align-items:center;gap:var(--s2);min-width:0;font-weight:600;overflow-wrap:anywhere}
+.sp-name .space-icon.sm{width:var(--s5);height:var(--s5);font-size:var(--fs-body)}
+.sp-offer{display:flex;align-items:center;flex-wrap:wrap;gap:var(--s2) var(--s3);padding:var(--s2) var(--s3);border:1px solid var(--border);border-radius:var(--radius);background:var(--surface-2);font-size:var(--fs-meta);color:var(--text-muted)}
+.sp-offer>.grow{flex:1 1 calc(var(--s9)*2);margin:0}
+.sp-offer strong{color:var(--text)}
+.sp-offer.is-done>.ic-wrap{color:var(--success)}
+.keeper-head{flex-wrap:nowrap;padding-block:var(--s3)}
+.keeper-head h2{margin:0;font-size:var(--fs-body);line-height:20px}
+.keeper-ic{display:inline-flex;color:var(--success)}
+.keeper-card[data-on=false] .keeper-ic{color:var(--text-faint)}
+.keeper-card:not([data-blocked="0"]){border-left:2px solid var(--warning)}
+.came-h{gap:var(--s3)}
+.came-to{color:var(--text);font-weight:500;text-decoration:none;overflow-wrap:anywhere}
+.came-to:hover{text-decoration:underline}
+.came-none{margin:0;padding:var(--s3) var(--s4);border-top:1px solid var(--border)}
+@media(max-width:1099px){.ib-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.ib-row>.ib-acts{grid-column:1/-1}}
+@media(max-width:899px){.ib-row{grid-template-columns:minmax(0,1fr)}.ib-acts{justify-content:flex-start}.came-row{grid-template-columns:minmax(0,1fr) auto}.came-row>.ib-where{grid-column:1;grid-row:2}.came-row>.ib-acts{grid-column:2;grid-row:1/3}.came-h .grow{flex-basis:100%;order:3}.came-h .segmented{flex:none;margin-left:auto}}
+body[data-live-narrow] .ib-row{grid-template-columns:minmax(0,1fr)}
 /* One item opened: the picture big, then Time, Place, Camera, From, File in one row of facts. */
 .item-facts{display:grid;gap:var(--s2);margin:0;padding-bottom:var(--s3);border-bottom:1px solid var(--border)}
 .item-facts>div{display:grid;grid-template-columns:96px minmax(0,1fr);gap:var(--s3);align-items:baseline;min-width:0}
