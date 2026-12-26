@@ -230,11 +230,13 @@ def test_a_cost_nobody_can_read_is_said(on, costs, monkeypatch):
 )
 def test_a_damaged_file_counts_as_the_limit_reached(on, text):
     managercost.set_limit(on, 5, ME)
-    managercost._path(on).write_text(text)
+    if text.startswith('{"'):  # this workspace's part is damaged, else the whole file
+        text = json.dumps({config._perm_key(on): json.loads(text)})
+    managercost._path().write_text(text)
     assert managercost.today(on)["state"] == "full"
     with pytest.raises(Refused, match="cannot be read"):
         managercost.reserve(on, "low", 0.1)
-    assert managercost._path(on).read_text() == text
+    assert managercost._path().read_text() == text
 
 
 def test_off_and_on_again_is_no_new_day(on):
@@ -348,10 +350,13 @@ def test_a_helper_starts_the_chat_only_with_room_under_the_limit(on, costs, monk
     mid = tickets.ensure_manager(on, ME)
     monkeypatch.setattr(managercost, "_helper_most", lambda root: 3.0)
     monkeypatch.setattr(managercost, "countable", lambda root, agent=None: agent != "blind")
-    monkeypatch.setattr(tickets, "acting_by_helper", lambda: True)
+    helper = {"on": True}
+    monkeypatch.setattr(tickets, "acting_by_helper", lambda: helper["on"])
     with pytest.raises(Refused, match="Only a person"):
         manager.before_start(on, mid)
+    helper["on"] = False
     managercost.set_limit(on, 5, ME)
+    helper["on"] = True
     with pytest.raises(Refused, match="Only a person"):
         manager.before_start(on, mid, "blind")  # the tool it would run on, not the usual one
     manager.before_start(on, mid)

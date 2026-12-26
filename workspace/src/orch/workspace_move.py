@@ -36,6 +36,7 @@ FOLDER_KEYED = (
     "people.json",
     "spare-signin.json",
     "manager.json",
+    "manager-spend.json",
 )
 
 

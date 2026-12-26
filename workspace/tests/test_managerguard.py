@@ -1,6 +1,7 @@
 """ORCH-4695, the outside security review of 26 Dec: ways to give the Manager more than a person gave it."""
 
 import shlex
+import shutil
 import sys
 import threading
 
@@ -17,6 +18,7 @@ from orch import (
     runs,
     runs_live,
     tickets,
+    usage,
     watchdog,
 )
 from orch.errors import Refused
@@ -182,7 +184,7 @@ def test_off_after_an_off_by_hand_ends_the_persons_on(on):
 def test_the_record_is_forgotten_with_the_workspace():
     from orch import workspace_move
 
-    assert config._by_person_file().name in workspace_move.FOLDER_KEYED
+    assert {config._by_person_file().name, managercost._path().name} <= set(workspace_move.FOLDER_KEYED)
 
 
 def test_another_workspace_or_no_record_gives_nothing(on, tmp_path):
@@ -282,6 +284,31 @@ def test_a_later_start_nobody_said_yes_to_stops_at_the_limit(room, monkeypatch):
     managercost.reserve(room, "low", 97.0)
     monkeypatch.setattr(managercost, "_costs", lambda root, tids: dict.fromkeys(tids, 5.0))
     assert managercost.hold(room)["stopped"] and up == set()
+
+
+def test_nothing_in_the_workspace_gives_the_day_back(room):
+    managercost.set_limit(room, 5, ME)
+    t = _todo(room)["id"]
+    managercost.follow(room, t, "low", alone=True, room=True)
+    shutil.rmtree(managerservice._dir(room))
+    assert managercost.today(room)["held"] == 3.0
+    with pytest.raises(managercost.NoRoom):
+        managercost.follow(room, _todo(room, "Opening hours")["id"], "low", alone=True, room=True)
+
+
+def test_a_helper_that_still_runs_keeps_its_room(room, monkeypatch):
+    t = _todo(room)["id"]
+    managercost.follow(room, t, "low", alone=True)
+    monkeypatch.setattr(runs, "running", lambda root, tid: tid == t)
+    tickets.set_status(room, t, "review", ME)
+    assert managercost.today(room)["held"] == 3.0
+    monkeypatch.setattr(runs, "running", lambda root, tid: False)
+    assert managercost.today(room)["held"] == 0
+
+
+def test_a_helper_never_costs_nothing(on, monkeypatch):
+    monkeypatch.setattr(usage, "estimate_range", lambda root: {"cost": [0, 0]})
+    assert managercost._helper_most(on) == managercost.HELPER_USD
 
 
 def test_a_start_that_fails_gives_back_only_its_own_room(room, monkeypatch):

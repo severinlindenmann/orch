@@ -11,8 +11,9 @@
 - From STEP_DOWN of the limit it stops using the big model. At the limit it starts no AI, the helpers it
   started by itself and its chat are stopped (what was said is kept), its chat takes no new start, and the
   record says so once. Its checks go on without AI.
-- The numbers are this computer's, in .orch/run/manager/spend.json, apart from the switch: off and on again
-  does not give a new day. A file that cannot be read counts as the limit reached."""
+- The numbers are this computer's, in manager-spend.json of the orch home by the workspace's real path: not in
+  the workspace, where a helper could empty them, and apart from the switch: off and on again does not give a
+  new day. A file that cannot be read counts as the limit reached."""
 
 from __future__ import annotations
 
@@ -20,7 +21,7 @@ import contextlib
 import json
 from pathlib import Path
 
-from orch import adapters, brake, config, runs, runs_live, tickets, usage
+from orch import adapters, brake, config, procs, runs, runs_live, tickets, usage
 from orch.errors import Refused
 
 STEP_DOWN = 0.8
@@ -62,10 +63,21 @@ def set_limit(root: Path, value: int, by: str) -> bool:
 # ---- the day's numbers ------------------------------------------------------------------------------------
 
 
-def _path(root: Path) -> Path:
-    from orch import managerservice
+def _path() -> Path:
+    from orch import addons
 
-    return managerservice._dir(root) / "spend.json"
+    return addons.home() / "manager-spend.json"
+
+
+def _doc() -> dict:
+    """Every workspace's numbers. {} without a file; one that cannot be read raises."""
+    try:
+        doc = json.loads(_path().read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(doc, dict):
+        raise ValueError("no object")
+    return doc
 
 
 def _blank(day: str) -> dict:
@@ -76,17 +88,17 @@ def _read(root: Path) -> dict | None:
     """Today's numbers; None when the file is damaged."""
     day = tickets.local_day()
     try:
-        d = json.loads(_path(root).read_text(encoding="utf-8"))
+        d = _doc().get(config._perm_key(root))
+        if d is None:
+            return _blank(day)
         if not isinstance(d["day"], str) or not isinstance(d["helpers"], dict):
             return None
-        numbers = [d.get("count", 0), *d["runs"].values()]
+        numbers = [d.get("count", 0), d.get("helper_usd", 0), *d["runs"].values()]
         for h in d["helpers"].values():
             numbers += [h["base"], h.get("most", 0)]
         if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not v >= 0 for v in numbers):
             return None
-    except FileNotFoundError:
-        return _blank(day)
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    except (Refused, OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
     if d["day"] == day:
         return d
@@ -119,8 +131,8 @@ def _will_start(root: Path, tid: str) -> bool:
 def _roll(root: Path) -> None:
     """The first look of a new day is written down: what a helper had cost by then stays its start value."""
     try:
-        day = json.loads(_path(root).read_text(encoding="utf-8")).get("day")
-    except (OSError, ValueError, AttributeError):
+        day = _doc()[config._perm_key(root)].get("day")
+    except (Refused, OSError, ValueError, KeyError, AttributeError):
         return
     if day != tickets.local_day():
         with contextlib.suppress(Refused, OSError), _change(root):
@@ -130,18 +142,15 @@ def _roll(root: Path) -> None:
 @contextlib.contextmanager
 def _change(root: Path):
     """Today's numbers for one change; a damaged file stays as it is (and holds everything)."""
-    from orch import managerservice
-
-    with managerservice._lock(root, "spend", 10.0) as got:
+    p = _path()
+    with procs.file_lock(p.with_name(".manager-spend.lock"), 10.0) as got:
         if not got:
             raise OSError("The Manager's files are busy; try again in a moment.")
         d = _read(root)
         if d is None:
-            raise Refused(
-                f"The Manager's cost file cannot be read, so it uses no AI. Remove it: {_path(root)}"
-            )
+            raise Refused(f"The Manager's cost file cannot be read, so it uses no AI. Remove it: {p}")
         yield d
-        runs._atomic(_path(root), json.dumps(d, indent=1) + "\n")
+        config._write_private(p, {**_doc(), config._perm_key(root): d})
 
 
 def _costs(root: Path, tids: list[str]) -> dict[str, float]:
@@ -233,6 +242,9 @@ def _sum(root: Path, d: dict) -> tuple[dict, float, bool]:
 
 
 def _finished(root: Path, tid: str) -> bool:
+    """Its helper costs nothing more: the ticket is through and none runs on it."""
+    if runs.running(root, tid):
+        return False
     try:
         return tickets.load(root, tid).get("status") in ("review", *tickets.CLOSED)
     except (Refused, OSError, ValueError):
@@ -293,17 +305,14 @@ def correct(root: Path, task: str, most: float, real: float | None) -> None:
 
 def _helper_most(root: Path) -> float:
     """What a helper may cost here: the upper end of this workspace's finished tickets, once a day."""
-    from orch import managerservice
-
-    day = tickets.local_day()
-    kept = managerservice._state(root).get("helper_usd")
-    if isinstance(kept, dict) and kept.get("day") == day and isinstance(kept.get("usd"), (int, float)):
-        return float(kept["usd"])
-    usd = HELPER_USD
+    if (kept := (_read(root) or {}).get("helper_usd", 0)) > 0:
+        return float(kept)
+    usd = 0.0
     with contextlib.suppress(Exception):
         usd = float((usage.estimate_range(root) or {}).get("cost", [0, HELPER_USD])[1])
-    with contextlib.suppress(OSError), managerservice._change(root) as state:
-        state["helper_usd"] = {"day": day, "usd": usd}
+    usd = usd if usd > 0 else HELPER_USD  # never nothing: a start always needs room
+    with contextlib.suppress(Refused, OSError), _change(root) as d:
+        d["helper_usd"] = usd
     return usd
 
 

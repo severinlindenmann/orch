@@ -150,7 +150,7 @@ def always(root: Path) -> set[str]:
 
 def owner_only(root: Path, by: str) -> None:
     """Only the owner, whatever --by says: never a helper, another person of the list or their phone."""
-    if not brake.is_person(by):
+    if not brake.is_person(by) or tickets.acting_by_helper():
         raise Refused(OWNER_ONLY)
     try:
         doc = people.load(root)
