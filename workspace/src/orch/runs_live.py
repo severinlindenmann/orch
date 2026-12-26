@@ -10,8 +10,8 @@ process (the wrapper). Input waits in the pending file and is pasted (bracketed 
 only when the agent says it is idle (the wrapper then checks that it was submitted: watch_submit): the tool's
 own hooks call `orch run event --kind idle` (also when an error such as a usage limit or a login that changed
 ended the turn: the tool then fires its failure hook instead of the normal one, ORCH-689), a generic agent
-calls `orch run done`. Any number of live sessions per workspace, unless Settings > Helper > Helpers at
-once (workspace.live_max) sets a limit; then a start waits in line for a slot. A session idle (or
+calls `orch run done`. Any number of live sessions per workspace, unless Settings > Limits > Never more
+than (workspace.live_max) sets a limit; then a start waits in line for a slot. A session idle (or
 waiting for a person) for an hour (workspace.live_idle_minutes: the tool's prompt cache is gone then; 10
 minutes once the ticket is in Review, Done or Dropped, ORCH-4721; such a session does not count toward the
 limit, nor does one idle while it only waits for pull request checks) is closed on the next `orch run` call
@@ -74,7 +74,7 @@ STORM_AT = 20  # this many copies of one command at once are named in the reason
 DISK_STOP_GB = 5.0  # ... or while less than this much disk is free
 PACE_SECONDS = 30  # with no limit set: at most one new helper in this time, the rest wait in line
 HARD_EXTRA = 4  # most sessions over a set limit that finished tickets or check waiters may keep open
-WHERE_TO_CHANGE = "Settings > Limits > Helpers at once"
+WHERE_TO_CHANGE = "Settings > Limits > Never more than"
 FINISHED = ("review", "done", "dropped")
 PASTE_DELAY = 0.3
 # Windows: a tool loading MCP servers, plugins and a long resumed session, with every process start scanned,
@@ -497,7 +497,7 @@ def places(root: Path) -> dict:
 
 
 def max_live(root: Path) -> int | None:
-    """How many helpers may work at once (Settings > Helper): None is no limit, the default."""
+    """How many helpers may work at once (Settings > Limits > Never more than): None is no limit."""
     from orch import config
 
     return config.live_max(root)
@@ -2905,6 +2905,11 @@ def _close(root: Path, rec: dict, interrupt: bool) -> None:
     if tree:
         with contextlib.suppress(Exception):
             runs._end_pids([p for p in tree if p not in (rec.get("pid"), rec.get("agent_pid"))], 2.0)
+    if rec.get("mode") == "live":  # ORCH-4850: the wrapper is gone before its own last look at the spend
+        from orch import livespend
+
+        with contextlib.suppress(Exception):
+            livespend.finish(root, run)
     runs.release(root, tid, run)
     runs.settle(root, tid, f"agent:{rec.get('agent')}", ignore_input=True)  # what waits stays queued
     (runs.run_dir(root) / f"hooks-{run}.json").unlink(missing_ok=True)

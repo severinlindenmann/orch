@@ -73,6 +73,11 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | the most dollars an API credit or helper tool may spend | Limit ("Limit $100 a month", "No limit") | `orch usage limit <account> '$100'` | Stop |
 | private network | private network (VPN) | - | NetBird (any product name) |
 | the card for a ticket's result to look at (owner, 26 Nov, ORCH-2178) | Test results | `test_results` | Check result |
+| how many helpers work before orch starts no more by itself; a person's own Start still goes (owner pick A, ORCH-4530; one name on Settings and Queue, ORCH-5017) | Helpers working at once (Settings > Limits, Tickets > Queue) | `workspace.auto_max` | Helpers at once (it named this number on Queue and the hard limit on Settings) |
+| the hard limit for every start, a person's own too (ORCH-16, ORCH-5017) | Never more than (Settings > Limits, Queue > More settings); in a sentence "the helper limit" | `workspace.live_max` | Helpers at once |
+| orch starts To do tickets on its own (ORCH-5017) | Start tickets by themselves (Settings > Limits, Tickets > Queue) | `workflow.dispatcher` | Start waiting tickets by budget |
+| a helper writes title, description and first steps when a ticket is saved without starting it (ORCH-741, ORCH-5017) | Prepare new tickets when I save (Settings > Limits, Queue > More settings); its cap: Tickets prepared per day | `workflow.prepare_on_save`, `workflow.prepare_daily_limit` | Prepare tickets when I save, Prepare new tickets right away |
+| how much of the week's budget orch uses before it starts no new ticket by itself (ORCH-4520, ORCH-5017) | Use of the weekly budget ("up to 80 %"; Settings > Limits, Queue > More settings) | `workflow.budget_cap_percent` | Budget cap, Budget for this workspace |
 | the card for a finished ticket no check ran on (owner, 22 Dec, ORCH-4896) | Result; asks "You decide: Is <ticket> done?"; "All N steps are done, each with evidence." ("tested" only when a check ran) | `result` | Document (for a finished ticket) |
 | the card with ideas to sort (owner, 22 Dec, ORCH-4896) | Ideas | `ideas` (`orch ask --idea`) | Document (for ideas) |
 | the click that puts something live on Review (owner, 22 Dec, ORCH-4896) | Put it live (button, the strip after the click, Answered) | `put_live`, stored answer `Merge` | Merge (on a Review card that puts something live) |

@@ -287,3 +287,21 @@ def test_a_settled_question_names_the_ticket_still_waited_on_by_its_key(proj, ru
     _ask_and_answer(run, tid)
     line = next(h["text"] for h in tickets.load(proj, tid)["history"] if "it still waits" in h["text"])
     assert f"on ticket {key}" in line and other not in line
+
+
+@pytest.mark.parametrize("answer, status", [("Remove the wait", "waiting"), ("Start anyway", "ready")])
+def test_the_answer_about_one_wait_settles_only_that_one(proj, run, new_ticket, starts, answer, status):
+    other, tid = new_ticket("crew"), new_ticket("lead")
+    assert run("wait", tid, "--on", f"ticket:{other}")[0] == 0
+    assert run("wait", tid, "--until", LATER, "--also")[0] == 0
+    w = next(x for x in tickets.waits_of(tickets.load(proj, tid)) if x["kind"] == "ticket")
+    from orch import startwhen
+
+    why = "unknown" if answer == startwhen.REMOVE else "dropped"
+    # the time is the one in waiting_on; the other wait may ask all the same
+    assert startwhen.ask(proj, tickets.load(proj, tid), w, why, "X-1", "agent:automation")
+    qid = tickets.load(proj, tid)["questions"][-1]["id"]
+    tickets.answer(proj, tid, qid, answer, "human:me", "dashboard")
+    t = tickets.load(proj, tid)
+    assert t["status"] == status and _kinds(t) == ["time"]
+    assert starts == ([] if answer == startwhen.REMOVE else [tid])

@@ -1121,6 +1121,25 @@ function askReplacedBy(t, from) {
   return Promise.resolve();
 }
 const movePending = new Map();
+/* ORCH-5706: the calls that set every wait of a Waiting ticket again, for Undo of a move: the time first, then each
+   ticket, pull request or outside thing, a question of its own last. [] when one of them cannot be set from a page (a
+   start orch holds, an epic's sub-tickets): Undo then says so instead of leaving a part out in silence. */
+function waitSteps(t) {
+  const w0 = t.waiting_on, kept = Array.isArray(t.waits) ? t.waits : [], all = !kept.length ? [w0] : w0.kind === 'question' ? [...kept, w0] : kept;
+  const only = (w, ...keys) => Object.keys(w).every(k => ['kind', 'ref', ...keys].includes(k));
+  const first = [], then = [], last = [];
+  for (const w of all) {
+    if (w?.kind === 'time' && only(w, 'until')) first.push({patch:w});
+    else if (w?.kind === 'question' && only(w)) last.push({patch:w});
+    else if (w?.kind === 'external' && only(w)) then.push(all.length === 1 ? {patch:w} : {wait:{kind:'external', on:w.ref}});
+    else if (w?.kind === 'pr' && only(w)) then.push({wait:{kind:'pr', on:w.ref}});
+    else if (w?.kind === 'ticket' && only(w, 'on', 'at', 'workspace') && ['review', 'done'].includes(w.on)) then.push({wait:{on:w.ref, event:w.on, ...(w.workspace ? {workspace:w.workspace} : {})}});
+    else return [];
+  }
+  return [...first, ...then, ...last];
+}
+// What Undo needs to put a ticket back in the lane it is in now: its waits, or the ticket that replaces it.
+const undoOf = t => t.status === 'waiting' && t.waiting_on ? {data:{waiting_on:t.waiting_on}, waits:waitSteps(t)} : t.status === 'dropped' && t.superseded_by ? {data:{superseded_by:t.superseded_by}} : {data:{}};
 // Optimistic: the card moves and the notice (with Undo) shows at once; a failed save puts the card back.
 // `extra`: more arguments of the change (Accept on a ticket in Review sends the review tip it showed).
 function offerStart(id) {
@@ -1178,12 +1197,14 @@ function moveTicket(id, status, undoing = false, extra = {}) {
   if (status === 'done' && !extra.review_tip) extra = {...extra, review_tip:'none'}; // this view showed no review tip
   const more = extra.data || {};  // ORCH-152: a wait date or the replacing ticket, written with the status
   if ('data' in extra) { extra = {...extra}; delete extra.data; }
+  const waits = extra.waits;  // ORCH-5706: Undo sets every wait again (waitSteps)
+  if ('waits' in extra) { extra = {...extra}; delete extra.waits; }
   const t = ticketOf(id), lock = 'status-' + id;
   const same = t && t.status === status && Object.keys(more).every(k => JSON.stringify(t[k] ?? null) === JSON.stringify(more[k]));
   if (!t || same || snapshot || locks.has(lock) || changeUnavailable()) return Promise.resolve();
   const previous = t.status, revision = t.revision;
   // Undo puts back what the lane needed: the wait of a waiting ticket, the replacing ticket of a Superseded one.
-  const before = previous === 'waiting' && t.waiting_on ? {waiting_on:t.waiting_on} : previous === 'dropped' && t.superseded_by ? {superseded_by:t.superseded_by} : {};
+  const back = undoOf(t), before = back.data;
   locks.add(lock);
   const set = (value, fields = {}) => { state.tickets = state.tickets.map(x => x.id === id ? {...x, status:value, ...(value !== 'waiting' ? {waiting_on:null} : {}), ...(value !== 'dropped' ? {superseded_by:undefined} : {}), ...fields} : x); };
   document.querySelectorAll('[data-key="ticket-' + id + '"],[data-key="family-' + id + '"]').forEach(n => n.classList.add('status-leaving'));
@@ -1195,16 +1216,29 @@ function moveTicket(id, status, undoing = false, extra = {}) {
   const toast = quiet ? null : window.orch.toast(undoing ? 'Moved back' : 'Moved to ' + label, 'ok');
   if (!undoing && toast?.querySelector) {
     const undo = h('button', {type:'button', className:'btn ghost sm', 'data-action':'undo-move'}, 'Undo');
-    undo.addEventListener('click', async () => { toast.remove(); await movePending.get(id); moveTicket(id, previous, true, {data:before}); });
+    undo.addEventListener('click', async () => { toast.remove(); await movePending.get(id); moveTicket(id, previous, true, back); });
     toastAction(toast, undo);
   }
   const run = (async () => {
-    let result;
-    try { result = await actRetry('ticket.patch', () => ({...extra, ticket:id, data:{status, ...more}, if_revision:(ticketOf(id) || t).revision || revision}), () => { const now = ticketOf(id); return !!now && now.status === previous; }); }
+    let result, saved = 0;
+    const patch = data => actRetry('ticket.patch', () => ({...extra, ticket:id, data, if_revision:(ticketOf(id) || t).revision || revision}), () => { const now = ticketOf(id); return !!now && (saved > 0 || now.status === previous); });
+    try {
+      if (!waits) result = await patch({status, ...more});
+      else if (!waits.length) result = {ok:false, status:400, text:'What it waited for cannot be set again from here.'};
+      else for (const step of waits) {
+        result = step.patch ? await patch({status, waiting_on:step.patch}) : await actRetry('ticket.wait', () => ({ticket:id, ...step.wait, ...(saved ? {also:true} : {})}), () => !!ticketOf(id));
+        if (!result.ok) break;
+        saved++;
+      }
+    }
     catch (err) { result = {ok:false, status:0, text:String(err?.message || err)}; }
     await fade;
     locks.delete(lock);
-    if (!result.ok) { set(previous, before); toast?.remove?.(); window.orch.toast(changeError(result), 'error'); }
+    if (!result.ok) {
+      if (!saved) set(previous, before);  // a wait that was set before the refused one stays
+      toast?.remove?.();
+      window.orch.toast((undoing ? (t.key || String(t.title || '')) + ' could not be put back as it was. ' : '') + changeError(result), 'error');
+    }
     unfade();
     render();
     // ORCH-248 (owner 17 Nov): a move to Working by hand starts no helper; offer Start instead of the silent fall back to To do.
@@ -1438,10 +1472,10 @@ async function bulkStatus(lane) {
     const open = list.flatMap(t => window.DashHelpers.childrenOf(tickets(), t)).filter(k => activeTicket(k) && !picked.has(k.id)), unmerged = unmergedWords(list);
     if ((open.length || unmerged) && !await confirmOpenKids({title:ticketsWord(list.length) + ' selected'}, [...new Map(open.map(k => [k.id, k])).values()], unmerged)) return;
   }
-  const was = new Map(list.map(t => [t.id, {status:t.status, data:t.status === 'waiting' && t.waiting_on ? {waiting_on:t.waiting_on} : t.status === 'dropped' && t.superseded_by ? {superseded_by:t.superseded_by} : {}}]));
+  const was = new Map(list.map(t => [t.id, {status:t.status, back:undoOf(t)}]));
   const ok = await bulkRun(list, async t => { await moveTicket(t.id, status, false, {quiet:true, data:lane === 'dropped' && !t.superseded_by ? {} : more}); return ticketOf(t.id)?.status === status; });
   bulkNotice('Moved ' + ticketsWord(ok.length) + ' to ' + word, ok, list.length - ok.length,
-    () => bulkRun(ok, async t => { const b = was.get(t.id); await moveTicket(t.id, b.status, true, {quiet:true, data:b.data}); return true; }));
+    () => bulkRun(ok, async t => { const b = was.get(t.id); await moveTicket(t.id, b.status, true, {...b.back, quiet:true}); return true; }));
 }
 // priority and epic: ticket.edit, as the ticket page's Priority and Part of fields
 // A 409 (the ticket changed since this page read it, e.g. by the status just set) reads the state again and tries once

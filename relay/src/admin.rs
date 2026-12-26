@@ -334,7 +334,7 @@ async fn put_web_app(
     Ok(Json(r))
 }
 
-fn web_app_url(app: &AppState) -> String {
+pub(crate) fn web_app_url(app: &AppState) -> String {
     format!("{}/app", app.cfg.public_url.trim_end_matches('/'))
 }
 

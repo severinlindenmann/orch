@@ -178,6 +178,78 @@ def test_move_to_a_new_ticket_uses_the_summary(proj):
     assert r["changed"] and tickets.load(proj, r["to"]["id"])["title"] == "Fernscout wants a demo in January"
 
 
+def _new_ticket(proj, mid, words="Please book the Linde for Friday"):
+    _item(proj, mid, words)
+    return inbox_chat.move(proj, mid, "new", by=YOU)["to"]["id"]
+
+
+def test_undo_of_new_ticket_drops_the_ticket_it_made_and_undo_again_brings_it_back(proj):
+    """ORCH-5528: each New ticket + Undo left one more open ticket on the board."""
+    mid = "m_move0000000000021"
+    tid = _new_ticket(proj, mid)
+    for _ in range(2):  # Undo, and Undo of that Undo, as often as the person clicks
+        r = inbox_chat.move(proj, mid, "chat", by=YOU)
+        t = tickets.load(proj, tid)
+        assert r["changed"] and r["to"]["kind"] == "chat" and t["status"] == "dropped"
+        assert "was made only for it" in inbox_chat.text(r)
+        assert [x["id"] for x in tickets.list_all(proj) if x["status"] not in tickets.CLOSED] == []
+        r = inbox_chat.move(proj, mid, tid, by=YOU)
+        assert r["to"]["id"] == tid and tickets.load(proj, tid)["status"] == "open"
+        assert _row(proj, mid)["ticket"]["id"] == tid
+
+
+def _step(proj, tid):
+    tickets.check_add(proj, tid, "Call the Linde", YOU)
+
+
+def _status(proj, tid):
+    tickets.set_status(proj, tid, "active", YOU)
+
+
+def _comment(proj, tid):
+    tickets.log(proj, tid, "For six people, please.", YOU)
+
+
+def _sub(proj, tid):
+    tickets.create(proj, "Ask for the menu", YOU, parent=tid)
+
+
+def _note(proj, tid):
+    rev = tickets.revision(tickets.load(proj, tid))
+    tickets.patch(proj, tid, rev, '{"note": "For six people"}', YOU)
+
+
+def _second_item(proj, tid):
+    _item(proj, "m_move0000000000023", "and a cake")
+    inbox_chat.move(proj, "m_move0000000000023", tid, by=YOU)
+
+
+@pytest.mark.parametrize("work", [_step, _status, _comment, _sub, _note, _second_item])
+def test_undo_of_new_ticket_keeps_a_ticket_somebody_worked_on(proj, work):
+    mid = "m_move0000000000022"
+    tid = _new_ticket(proj, mid)
+    work(proj, tid)
+    before = tickets.load(proj, tid)["status"]
+    r = inbox_chat.move(proj, mid, "chat", by=YOU)
+    assert r["changed"] and r["to"]["kind"] == "chat"  # the item still moves back
+    assert tickets.load(proj, tid)["status"] == before != "dropped"
+
+
+def test_undo_of_new_ticket_keeps_a_ticket_a_helper_is_on(proj, monkeypatch):
+    tid = _new_ticket(proj, "m_move0000000000024")
+    monkeypatch.setattr(runs, "held", lambda root, t: t == tid)
+    inbox_chat.move(proj, "m_move0000000000024", "chat", by=YOU)
+    assert tickets.load(proj, tid)["status"] == "open"
+
+
+def test_a_ticket_the_person_made_is_never_dropped_by_a_move(proj):
+    a = _ticket(proj, "Lunch", status="open")
+    _item(proj, "m_move0000000000025", "lunch")
+    inbox_chat.move(proj, "m_move0000000000025", a, by=YOU)
+    inbox_chat.move(proj, "m_move0000000000025", "chat", by=YOU)
+    assert tickets.load(proj, a)["status"] == "open"
+
+
 def test_only_a_person_moves(proj):
     a = _ticket(proj, "Lunch")
     _item(proj, "m_move0000000000005", "lunch")

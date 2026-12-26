@@ -108,7 +108,17 @@ def _service_line(r: dict, w: int = 12, here: bool = False) -> str:
         return f"  {r['addon']:<{w}}not running (last seen {seen}) - start it: orch start"
     url = services.local_url(r.get("url"))
     how = " - open it: orch login" if here and url and r["addon"] == pagelaunch.LAUNCH_SERVERS[0] else ""
-    return f"  {r['addon']:<{w}}" + (url + how if url else f"running (pid {r.get('pid')})")
+    pid = r.get("pid")  # none: a loop started by hand, known only by its heartbeat (ORCH-3906)
+    return f"  {r['addon']:<{w}}" + (url + how if url else f"running (pid {pid})" if pid else "running")
+
+
+def _failed_start_words(names: list[str]) -> str:
+    """The add-ons `orch start` could not start, and what to do other than starting again (ORCH-5109)."""
+    off = " or ".join(f"orch addon remove {n}" for n in names)
+    return (
+        f"{', '.join(names)} did not start: report it with "
+        f'orch report problem "{names[0]} does not start", or turn it off here with {off}'
+    )
 
 
 def _status_line(r: dict, w: int = 12, here: bool = False) -> str:
@@ -231,6 +241,7 @@ def _services_cmd(args, root: Path) -> None:
             service = autostart.install(root)  # its first start is this start: below finds them running
         rows = services.start(root, only={one}) if one else services.start(root)
         _warn_rows(rows)
+        bad = [r["addon"] for r in rows if r.get("error")]
         launch = _launch_urls(root, rows) if args.print_launch_url else []
         if args.json:
             data = {"workspace": str(root.resolve()), "addons": rows}
@@ -238,6 +249,8 @@ def _services_cmd(args, root: Path) -> None:
                 data["service"] = service
             if args.print_launch_url:
                 data["launch"] = [{"addon": a, "url": u} for a, u in launch]
+            if bad:
+                data["error"] = _failed_start_words(bad)
             print(json.dumps(data, indent=2))
         elif not rows:
             print("No add-on that is on here runs in the background. Nothing to start.")
@@ -260,9 +273,11 @@ def _services_cmd(args, root: Path) -> None:
         if url and opens and term.is_terminal(sys.stdout):
             # a person opens the page: the launch token (URL fragment) lets it start a proof session (H1)
             pagelaunch.open_browser(pagelaunch.launch_url(root, row.get("addon"), url))
-        bad = [r for r in rows if r.get("error")]
-        if bad:
-            raise Refused(", ".join(r["addon"] for r in bad) + " did not start (see above).")
+        if bad and args.json:  # its one JSON document is printed already, with the error in it
+            print(f"Refused: {_failed_start_words(bad)}", file=sys.stderr)
+            args._exit = 2
+        elif bad:
+            raise Refused(_failed_start_words(bad))
     elif args.cmd == "status":
         ws = services.status()
         if (root / ".orch").is_dir():  # this workspace: one row per background add-on, stopped ones too
@@ -289,6 +304,8 @@ def _services_cmd(args, root: Path) -> None:
             from orch import cli_config
 
             lines += cli_config.private_lines(root)
+        if not args.json and (bad := addons.consent_problem(root if (root / ".orch").is_dir() else None)):
+            lines.append(f"{bad['text']} {bad['fix']}")  # ORCH-5696
         from orch import updateinfo
 
         if (root / ".orch").is_dir() and not args.json:

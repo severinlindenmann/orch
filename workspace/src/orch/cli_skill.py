@@ -35,8 +35,13 @@ def _entries_for_paths(paths: list[str]) -> list[dict]:
         p = Path(raw).expanduser()
         if p.name == "SKILL.md":
             p = p.parent
-        if not p.is_dir():
-            raise Refused(f"{raw} is not a skill folder. Give the folder that holds SKILL.md.")
+        try:
+            folder = p.is_dir()
+        except OSError:  # ORCH-5048: a name too long for a folder
+            folder = False
+        if not folder:
+            shown = raw if len(raw) <= 200 else raw[:200] + "..."
+            raise Refused(f"{shown} is not a skill folder. Give the folder that holds SKILL.md.")
         out.append(skillmeta._entry(p.name, p, "path"))
     return out
 

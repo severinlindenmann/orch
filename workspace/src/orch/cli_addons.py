@@ -265,6 +265,8 @@ def dispatch(args, root: Path) -> bool:
         text = "\n".join(
             f"  {r['name']:<{w}}{_on_word(r):<6}{where(r):<{tw}}{r['description']}" for r in have
         )
+        if bad := addons.consent_problem(root):  # stderr: --json stays the plain list (ORCH-5696)
+            print(f"{bad['text']} {bad['fix']}", file=sys.stderr)
         text = text or "No add-ons are installed. Turn one on with: orch addon add <name>"
         if avail:
             text += "\n\nAvailable (not installed yet; add one with: orch addon add <name>)\n" + "\n".join(

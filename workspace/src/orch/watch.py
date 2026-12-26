@@ -48,6 +48,7 @@ BACKOFF = (3600, 6 * 3600, 24 * 3600)
 GIVE_UP = 3 * 24 * 3600
 TITLE_MAX = 120
 SEEN_KEEP = 200
+EVENTS_KEEP = 20  # events kept on one waiting ticket, one per ticket it watches
 STATE = ("run", "relay", "watches.json")  # under .orch/: the watches this workspace sent (not tracked by git)
 BY = "agent:relay"
 WORDS = {"review": "in Review", "done": "Done", "dropped": "Dropped"}
@@ -239,12 +240,13 @@ def _body(text: str, part: dict) -> dict:
     return {"text": text, "watch": {"v": 1, **part}, "update": {"kind": "note"}}
 
 
-def send_watch(root: Path, tid: str) -> str:
-    """Send the watch for the ticket's wait on another workspace's ticket. Returns a line for the person."""
+def send_watch(root: Path, tid: str, w: dict | None = None) -> str:
+    """Send the watch for one wait of the ticket on another workspace's ticket: `w`, else its newest such
+    wait. The watches of its other waits stay. Returns a line for the person."""
     from orch import relay
 
     t = tickets.load(root, tid)
-    w = _ws_wait(t)
+    w = w or next(reversed(_ws_waits(t)), None)
     if w is None:
         return ""
     key, ws = t.get("key") or t["id"], str(w["workspace"])
@@ -255,7 +257,9 @@ def send_watch(root: Path, tid: str) -> str:
     r = {"tid": t["id"], "for": key, "ref": w["ref"], "workspace": ws, "at": w.get("at"), "mid": mid}
 
     def rec(d):
-        d["sent"] = [x for x in d["sent"] if x.get("tid") != t["id"]]
+        # one record per watched ticket (ORCH-4850); _unwatch_gone takes back one whose wait was replaced
+        same = ("tid", "workspace", "ref")
+        d["sent"] = [x for x in d["sent"] if any(x.get(k) != r[k] for k in same)]
         d["sent"].append(r)
 
     _edit(root, rec)  # first: an event that comes back at once finds the record
@@ -277,22 +281,28 @@ def send_watch(root: Path, tid: str) -> str:
     return f"Asked {_name(root, ws)} to tell this workspace when {w['ref']} is {word}."
 
 
-def _ws_wait(t: dict | None) -> dict | None:
-    """The ticket's wait on another workspace's ticket among the waits that can wake it (ORCH-4656: one of
-    several), else None."""
-    return next(
-        (w for w in tickets.active_waits(t or {}) if w.get("kind") == "ticket" and w.get("workspace")), None
-    )
+def _ws_waits(t: dict | None) -> list[dict]:
+    """Every wait of the ticket on a ticket of another workspace (ORCH-4656: it may have several), also those
+    kept while a run or a question goes on: they count again after it, so their watches stay (ORCH-4850)."""
+    return [w for w in tickets.waits_of(t or {}) if w.get("kind") == "ticket" and w.get("workspace")]
 
 
-def _same_wait(t: dict, r: dict) -> bool:
-    w = _ws_wait(t)
-    return (
-        isinstance(w, dict)
-        and w.get("workspace") == r.get("workspace")
-        and w.get("ref") == r.get("ref")
-        and w.get("at") == r.get("at")
-    )
+def _fits(x: dict, w: dict, at: str = "at") -> bool:
+    """The record (a sent watch, or with at="wait_at" an event) belongs to exactly this wait."""
+    return (x.get("workspace"), x.get("ref"), x.get(at)) == (w.get("workspace"), w.get("ref"), w.get("at"))
+
+
+def _wait_for(t: dict | None, r: dict) -> dict | None:
+    """The ticket's wait this sent watch is for, else None (the wait is gone)."""
+    return next((w for w in _ws_waits(t) if _fits(r, w)), None)
+
+
+def _events(t: dict | None) -> list[dict]:
+    """The events that came for the ticket's waits, one per watched ticket. `watch_event`: the one an older
+    orch kept (before ORCH-4850)."""
+    r = ((t or {}).get("ext") or {}).get("relay") or {}
+    evs = r.get("watch_events") if isinstance(r.get("watch_events"), list) else []
+    return [e for e in [*evs, r.get("watch_event")] if isinstance(e, dict)]
 
 
 def look(t: dict, w: dict) -> dict | None:
@@ -300,13 +310,8 @@ def look(t: dict, w: dict) -> dict | None:
     for exactly this wait (same ref, workspace and time set), else None (no polling of a foreign ticket)."""
     from orch import startwhen
 
-    ev = ((t.get("ext") or {}).get("relay") or {}).get("watch_event")
-    if not (
-        isinstance(ev, dict)
-        and ev.get("workspace") == w.get("workspace")
-        and ev.get("ref") == w.get("ref")
-        and ev.get("wait_at") == w.get("at")
-    ):
+    ev = next((e for e in _events(t) if _fits(e, w, "wait_at")), None)
+    if ev is None:
         return None
     other = f"{w['ref']} ({ev.get('name') or w.get('workspace')})"
     if ev.get("event") == "dropped":
@@ -337,16 +342,17 @@ def wake_text(row: dict) -> str:
 def wake_now(root: Path, tid: str) -> str | None:
     """Right after an event came: start the waiting ticket now, through the same compare-and-clear as the
     watcher's pass (only the call that clears the wait starts it). Returns the history line, if it started."""
-    from orch import runs, runs_live, startwhen
+    from orch import runs, runs_live, spaces_work, startwhen
 
     t = tickets.load(root, tid)
-    w = _ws_wait(t)
-    if w is None:
-        return None
-    row = startwhen.look(root, t, w)
+    if not tickets.active_waits(t):
+        return None  # a run or a question goes on: the event is kept and counts when it waits again
+    rows = [{"w": w, **row} for w in _ws_waits(t) if (row := startwhen.look(root, t, w)) is not None]
+    row = next((r for r in rows if r["action"] == "wake"), rows[0] if rows else None)
     if row is None:
         return None
-    row = {"ticket": tid, "key": t.get("key") or tid, "t": t, "w": w, **row}
+    w = row["w"]
+    row = {"ticket": tid, "key": t.get("key") or tid, "t": t, **row}
     if row["action"] == "ask":
         with contextlib.suppress(Exception):
             startwhen.ask(root, t, w, row["why"], row["other"], BY)
@@ -356,13 +362,7 @@ def wake_now(root: Path, tid: str) -> str | None:
     if not tickets.wake_wait(root, tid, w, BY):
         return None  # another pass or a click cleared it first and starts it: never twice
     runs.pending_add(root, tid, BY, "event", wake_text(row), "start-when")
-    try:
-        r = runs.start(root, tid, runs_live.AUTOMATION_BY)
-        how = f"run {r['run']}"
-    except runs.Busy:
-        how = "it waits in line for a free slot"
-    except Exception as e:  # noqa: BLE001 - the reason goes into the history
-        how = f"it could not start: {e}"
+    how = spaces_work.start_woken(root, tid, runs_live.AUTOMATION_BY, w)
     line = (
         f"Started the helper: {row['other']}, the ticket it waited on, is "
         f"{WORDS.get(row['other_status'], 'finished')} ({how})."
@@ -413,19 +413,22 @@ def _waits_on(root: Path, t: dict, ws: str, ref: str) -> bool:
     """Does t, directly or through its own wait chain here, wait on ticket `ref` of workspace `ws`?"""
     from orch import startwhen
 
-    seen, cur = set(), t
+    seen, todo = {t["id"]}, [t]
     for _ in range(startwhen.CHAIN_MAX):
-        w = next((x for x in tickets.active_waits(cur) if x.get("kind") == "ticket"), None)  # ORCH-4656
-        if not isinstance(w, dict) or w.get("kind") != "ticket":
+        if not todo:
             return False
-        if w.get("workspace"):
-            return w.get("workspace") == ws and w.get("ref") == ref
-        nxt = startwhen._load(root, str(w.get("ref") or ""))
-        if nxt is None or nxt["id"] in seen:
-            return False
-        seen.add(nxt["id"])
-        cur = nxt
-    return True  # too long to follow: treated as a loop
+        for w in tickets.active_waits(todo.pop()):  # ORCH-4850: every wait of a ticket, not only its first
+            if w.get("kind") != "ticket":
+                continue
+            if w.get("workspace"):
+                if w.get("workspace") == ws and w.get("ref") == ref:
+                    return True
+                continue
+            nxt = startwhen._load(root, str(w.get("ref") or ""))
+            if nxt is not None and nxt["id"] not in seen:
+                seen.add(nxt["id"])
+                todo.append(nxt)
+    return bool(todo)  # too long to follow: treated as a loop
 
 
 def _contact_count(root: Path, ws: str) -> int:
@@ -547,7 +550,6 @@ def _got_event(root: Path, frm: str, part: dict, m: dict) -> tuple[str, str | No
         return f"an event from {who} that could not be read: ignored", None, []
     re_ = part.get("re") if isinstance(part.get("re"), str) else ""
     t = _find(root, for_)
-    w = _ws_wait(t) or {}
     state = _read(root)
     seen_key = f"{t['id'] if t else ''}|{frm}|{ref}|{ev}|{re_}"
     told = t is not None and seen_key in state.get("seen", [])
@@ -555,17 +557,17 @@ def _got_event(root: Path, frm: str, part: dict, m: dict) -> tuple[str, str | No
     ack = ("send", frm, t["id"] if t else None, _body(f"Got it: {ref} is {WORDS[ev]}.", ack_part))
     if told:  # sent again (our ack did not reach them yet): confirmed again, nothing more
         return f"{who}: {ref} is {WORDS[ev]} (told already)", t["id"], [ack]
+    mine = {"tid": t["id"] if t else None, "workspace": frm, "ref": ref, "mid": re_}
     r = next(
-        (x for x in state.get("sent", []) if isinstance(x, dict) and t and x.get("tid") == t["id"]), None
+        (
+            x
+            for x in state.get("sent", [])
+            if isinstance(x, dict) and t and all(x.get(k) == v for k, v in mine.items())
+        ),
+        None,
     )
-    if not (
-        t is not None
-        and r is not None
-        and _same_wait(t, r)
-        and r.get("workspace") == frm
-        and r.get("ref") == ref
-        and r.get("mid") == re_
-    ):
+    w = _wait_for(t, r) if r is not None else None
+    if t is None or w is None:
         # not for a watch this workspace sent and still has: no answer at all (nothing to learn from it, and
         # no ack for every made-up event); the other side gives up after its retries
         return f"{who}: {ref} is {WORDS[ev]}; nothing here waits on it", None, []
@@ -584,8 +586,12 @@ def _got_event(root: Path, frm: str, part: dict, m: dict) -> tuple[str, str | No
     }
 
     def op(tk):
+        r = tk.setdefault("ext", {}).setdefault("relay", {})
+        rest = [e for e in _events(tk) if (e.get("workspace"), e.get("ref")) != (frm, ref)]
+        r["watch_events"] = [*rest, rec][-EVENTS_KEEP:]
+        r.pop("watch_event", None)
         # its title is the other workspace's words: never started from Backlog by itself (dispatcher.refill)
-        tk.setdefault("ext", {}).setdefault("relay", {}).update(watch_event=rec, outside=True)
+        r["outside"] = True
         tickets.add_history(tk, BY, f"{who}: {ref} is {WORDS[ev]}", "relay")
 
     tickets.apply_op(root, t["id"], op, by=tickets.SYSTEM)
@@ -720,13 +726,12 @@ def _unwatch_gone(root: Path) -> list[str]:
             t = tickets.load(root, str(r.get("tid")))
         except (Refused, ValueError, OSError):
             t = None
-        if t is not None and _same_wait(t, r):
+        if _wait_for(t, r) is not None:
             continue
         gone.append((r, t))
     out = []
     for r, t in gone:
-        ev = (((t or {}).get("ext") or {}).get("relay") or {}).get("watch_event")
-        started = isinstance(ev, dict) and ev.get("wait_at") == r.get("at") and ev.get("event") != "dropped"
+        started = any(_fits(e, r, "wait_at") and e.get("event") != "dropped" for e in _events(t))
         if not started:  # a start came by an event: the ack took the watch back already
             part = {"kind": "unwatch", "ticket": r["ref"], "for": r["for"]}
             text = f"{r['for']} no longer waits on {r['ref']}."

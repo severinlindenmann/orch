@@ -216,6 +216,19 @@ def workspace_name(root: Path, ws_id: str) -> str:
     return "" if name == ws_id else name
 
 
+def relay_refused(root: Path, name: str) -> str:
+    """Settings > Relay (ORCH-5547): why the relay does not accept this workspace here any more (it moved to another
+    computer, or was unlinked), as the last call heard it (no network). "" while it is accepted."""
+    if name != "relay":
+        return ""
+    try:
+        from orch import relay
+
+        return (relay.key_refused(root) or "")[:300]
+    except Exception:  # noqa: BLE001 - an older orch core: it cannot say
+        return ""
+
+
 def peer_file(root: Path, mid: str) -> tuple[str, bytes] | None:
     """ORCH-5126: the file another workspace sent with message `mid`: (the name to save it under, its bytes),
     or None when it cannot be had (not a file, gone from the relay, not what the message says). Core's one

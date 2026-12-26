@@ -1291,7 +1291,7 @@ function dialog(title, cls = 'dialog', lock = '') {
   d.addEventListener('close', () => {
     const resolving = d.dataset.resolving === 'true';
     if (lock && !resolving) locks.delete(lock);
-    for (const [host, mounted] of mounts) if (d.contains(host)) { mounted.destroy(); mounts.delete(host); }
+    for (const [host, mounted] of mounts) if (d.contains(host)) leaveMount(host, mounted);  // an answer in its Undo window goes out first
     d.remove();
     if (!resolving) render();
     // The trigger is already focused (kit/overlay.js, ORCH-2060); only a trigger the render above replaced is found again
@@ -1480,7 +1480,7 @@ main.addEventListener('change', async event => {
     if (snapshot) return;
     const v = most.value === 'none' ? null : Number(most.value);
     const result = await settingsChoose('live', v, () => settingsSend('live.set', {max:v}, 'live'));
-    if (result?.ok) window.orch.toast(v ? 'Up to ' + v + ' helpers at once.' : 'No limit: any number of helpers at once.', 'ok');
+    if (result?.ok) window.orch.toast(v ? 'Never more than ' + v + ' helpers at once.' : 'No helper limit: as many helpers as needed may work at once.', 'ok');
     return;
   }
   const perm = event.target.closest('[data-settings-permissions]');

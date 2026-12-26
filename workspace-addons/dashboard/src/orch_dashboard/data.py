@@ -1499,7 +1499,7 @@ def _space_lead(root: Path, sp: dict) -> dict | None:
 
 
 def load_places(root: Path) -> dict | None:
-    """{held, max}: the helpers holding a place against Settings > Helper > Helpers at once, as the core checks the
+    """{held, max}: the helpers holding a place against Settings > Limits > Never more than, as the core checks the
     limit (runs_live.places). None with an older core or an unreadable run folder: the page counts as before."""
     try:
         from orch import runs_live
@@ -2224,7 +2224,10 @@ def _addon_detail(root: Path, name: str) -> dict | None:
     )[:50]:
         if isinstance(w, dict) and isinstance(w.get("name"), str):
             out["workspaces"].append({"name": w["name"][:60], "online": w.get("online") is True})
-    web_app = mobile.web_app_detail(root, name) if url else None
+    refused = mobile.relay_refused(root, name) if url else ""
+    if refused:  # ORCH-5547: saved, but the server takes it no more: every page reads "not connected"
+        out["connected"], out["refused"] = False, refused
+    web_app = mobile.web_app_detail(root, name) if url and not refused else None
     if web_app:
         out["web_app"] = web_app
     return out
@@ -2522,7 +2525,9 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
         "people_list": person_list(root),  # Settings, People: the workspace's person list (orch people)
         "agents_may_finish": agents_may_finish(root),
         "release_merge_on": release_merge_on(root),  # Settings: "Merge releases without my click"
-        "prepare_on_save": prepare_on_save_on(root),  # Settings: "Prepare tickets when I save" (ORCH-741)
+        "prepare_on_save": prepare_on_save_on(
+            root
+        ),  # Settings > Limits: "Prepare new tickets when I save" (ORCH-741)
         "prepare_daily_limit": prepare_daily_limit(root),
         "prepare_cost": _prepare_cost(root),  # ORCH-3411: "about $0.50", next to the switch and on New ticket
         "auto_reviewer_on": auto_reviewer_on(root),  # ORCH-424: new tickets start without human review
@@ -2538,7 +2543,7 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
         ),  # ORCH-5019: the Merge queue card on its add-on's Settings page
         "copies": copies_mode(root),
         "copies_max": copies_max(root),
-        "live_max": live_max(root),  # Settings > Helper > Helpers at once: None = no limit (the default)
+        "live_max": live_max(root),  # Settings > Limits > Never more than: None = no limit (the default)
         "setting_rules": _setting_rules(root),  # ORCH-4150: who may change each setting, and its value
         "ask_when": _ask_when(root),  # ORCH-4150: When helpers ask you
         "merge_queue": _has_merge_queue(
@@ -3515,6 +3520,8 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         "signins": signins,
         # Home: tickets waiting in line for a helper and why none starts now (ORCH-266); live page only
         "start_line": start_line(root) if with_settings else None,
+        # Home: the computer's record of the add-ons that are on is damaged (ORCH-5696); live page only
+        "addon_record": addon_record(root) if with_settings else None,
     }
     add_warmth(root, tickets, state["runs"])
     if (
@@ -3626,6 +3633,17 @@ def start_line(root: Path) -> dict | None:
         return None
 
 
+def addon_record(root: Path) -> dict | None:
+    """{"kind": closed | damaged | repaired, "off": [add-ons that went off here]}, or None when all is well."""
+    try:
+        from orch import addons
+
+        bad = addons.consent_problem(root)
+    except Exception:  # noqa: BLE001 - an older orch: Home simply shows no line
+        return None
+    return {"kind": bad["kind"], "off": bad["off"]} if bad else None
+
+
 _STARTED = time.time()  # this process: the live server imports data.py when it starts
 
 
@@ -3718,11 +3736,14 @@ LINKS_TIMEOUT = 10.0  # two short calls to publish plus a Python start; 5 s was 
 
 
 def load_links(root: Path, orch_bin: str | None) -> dict:
-    if not publish_connected(root, orch_bin):
-        _LINKS_LAST.pop(str(root), None)
-        return {"links": [], "apps": []}
+    # The quick list first (ORCH-5704): it answers at once also while publish is down. publish_connected asks the
+    # server with every retry, so it is only asked when the list gave nothing: publish off or not connected, or cut off.
     raw = run_orch(orch_bin, ["publish", "list", "--quick", "--json"], root, timeout=LINKS_TIMEOUT)
-    if not isinstance(raw, dict):  # the CLI gave nothing at all: say so, never "no links"
+    if not isinstance(raw, dict):
+        if not publish_connected(root, orch_bin):
+            _LINKS_LAST.pop(str(root), None)
+            return {"links": [], "apps": []}
+        # the CLI gave nothing at all: say so, never "no links"
         last = _LINKS_LAST.get(str(root))
         return {**last, "unreachable": True} if last else {"links": [], "apps": [], "unreachable": True}
     out = _links_from(root, raw)

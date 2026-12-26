@@ -175,6 +175,8 @@ def install_checks(root: Path) -> list[dict]:
         rows.append(_row("this folder", False, "orch is not set up in this folder.", "Run: orch init"))
         return rows
     rows.append(_row("this folder", True, "orch is set up in this folder."))
+    if bad := addons.consent_problem(root):  # add-ons read as off, and nothing else says why (ORCH-5696)
+        rows.append(_row("add-on record", False, bad["text"], bad["fix"]))
     linked = _skill_linked(root, ".agents/skills", "orch")
     rows.append(
         _row(
@@ -439,7 +441,8 @@ def background_checks(root: Path) -> list[dict]:
             False,
             f"The add-on {r['addon']} is on here, but its background part is not running, so its work does"
             " not happen.",
-            "Run: orch start",
+            "Run: orch start (if it does not start, report it: orch report problem "
+            f'"{r["addon"]} does not start", or turn it off here: orch addon remove {r["addon"]}).',
         )
         for r in rows
         if not r.get("running") and not r.get("idle")

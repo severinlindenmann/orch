@@ -789,8 +789,8 @@
         h('span', {className: 'meta', text: 'of ' + p.limit + (p.free_at
           ? ' · full until ' + window.UI.clock(p.free_at) + ': new tickets stay as saved, Start still works'
           : ' in the last 24 hours')})];
-    // the switch and the limit live in dashboard Settings, Helper tab; outside the dashboard nothing looks clickable
-    const change = embedded ? h('a', {className: 'btn ghost sm', href: '/#settings/helper', target: '_top', text: 'Change in Settings'}) : null;
+    // the switch and the limit live in dashboard Settings, Limits (ORCH-5017); outside the dashboard nothing looks clickable
+    const change = embedded ? h('a', {className: 'btn ghost sm', href: '/#settings/limits', target: '_top', text: 'Change in Settings'}) : null;
     return h('section', {className: 'card', 'data-key': 'usage-prepare'},
       h('div', {className: 'list-row'}, h('span', {className: 'grow'}, 'Preparing new tickets: ', ...words), change));
   }

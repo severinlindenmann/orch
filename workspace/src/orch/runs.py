@@ -3102,6 +3102,8 @@ def start(
 
     def held_in_line() -> None:
         how = mode or ("live" if runs_live.available(adapters.load(name, root)) else "oneshot")
+        if mode is None and any(i.get("live_retry") for i in undelivered(root, tid)):
+            how = "oneshot"  # a live session did not take this input: one step at a time, as below
         runs_live._queue_for_slot(
             root, tid, by, text or f"{by} asked for more work on this ticket.", priority,
             start=runs_live.again(how, agent, fresh, allow, model=model, take_over=over, retry_of=_retry_of),
@@ -4061,7 +4063,8 @@ def _wrap(
                 root, tid, fresh=True, mode=mode, allow=allow, agent=name, items=turn_items,
                 prepare=bool(rec.get("prepare")), model_hint=_start_hint(root, tid),
             )  # fmt: skip
-            argv, stdin, new_session = p["argv"], p["stdin"], p["session"]
+            # a first start now, as after a hang: failing at once it says why, and the lost id is not kept
+            argv, stdin, new_session, resumed = p["argv"], p["stdin"], p["session"], False
             env = _permission_env(root, tid, name, base_env, p.get("permissions"))
             flags.clear()
             args = (door.fill(argv), work, stdin, log, env, None, on_proc, watch, flags, key)
@@ -4264,12 +4267,17 @@ def _count_live(root: Path, tid: str, run: str, name: str, credit: dict, meter, 
 
 def _live_spend_end(root: Path, tid: str, name: str, credit: dict, meter) -> None:
     """The last look once the tool ended, then the ticket's line of what the session cost on its account."""
-    from orch import keystart
+    from orch import keystart, livespend
 
     with contextlib.suppress(Exception):
         meter.look(_live_sessions(root, tid, name))
     with contextlib.suppress(Exception):
-        tickets.log(root, tid, keystart.end_line(credit, meter.turns()), f"agent:{name}")
+        line = keystart.end_line(credit, meter.turns())
+        try:
+            tickets.log(root, tid, line, f"agent:{name}")
+        except tickets.ClosedRefused:  # Done or Dropped ended the session: orch's own line, not the helper's
+            tickets.log(root, tid, line, "orch")
+        livespend.forget(root, meter.run)
 
 
 def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_session: str | None) -> int:
@@ -4322,10 +4330,11 @@ def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_se
         )
         print(said if isinstance(e, Refused) else f"orch could not start the agent: {e}", file=sys.stderr)
         if meter is not None:  # the session never ran: it cost nothing (not unknown)
-            from orch import keystart
+            from orch import keystart, livespend
 
             with contextlib.suppress(Exception):
                 keystart.write_spend(root, f"{run}:live", tid, credit, 0.0)
+                livespend.forget(root, run)
         with contextlib.suppress(Exception):
             tickets.wait_for_start(root, tid, said, f"agent:{name}")
         _close_door()

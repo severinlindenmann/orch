@@ -283,7 +283,7 @@ def clean(raw) -> dict:
     # an answer cut at the limit is shown, but never used to say a time is free
     complete = len(listed) < MAX_EVENTS and not str(raw.get("error") or "").startswith("More than")
     for e in listed[:MAX_EVENTS]:
-        if not isinstance(e, dict) or e.get("cal") not in seen:
+        if not isinstance(e, dict) or not isinstance(e.get("cal"), str) or e["cal"] not in seen:
             continue
         all_day = e.get("all_day") is True
         start, end = _when(e.get("start"), all_day), _when(e.get("end"), all_day)
@@ -375,6 +375,7 @@ def set_moves(root: Path, moves: str) -> dict:
         p["moves"] = moves
 
     store.update_settings(root, apply)
+    _OWNER_CACHE.clear()  # the person's week holds the rule too: the page shows the new one at once
     return {"moves": moves, "words": MOVES_WORDS[moves]}
 
 

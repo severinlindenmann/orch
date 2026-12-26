@@ -513,3 +513,23 @@ def test_a_full_todo_can_swap_one_file_for_another(proj):
     assert "f0.txt" not in d["files"] and f"f{spaces.MAX_TODO_FILES}.txt" in d["files"]
     with pytest.raises(Refused, match="at most"):  # one more than it may hold is still refused
         spaces.todo(proj, sp["id"], "human:tester", item=d["id"], files=[str(proj / "f0.txt")])
+
+
+def test_before_a_to_do_that_is_not_there_is_refused(proj, run, new_ticket):
+    """ORCH-5014: `--before d99` was saved: the order kept the id of nothing."""
+    sp = new_space(run)
+    ok(run, "space", "todo", sp["id"], "Ask about the visa")
+    before = space_file(proj, sp["id"])
+    assert "no to-do d99" in refused(run, "space", "move", sp["id"], "d1", "--before", "d99")
+    assert space_file(proj, sp["id"]) == before
+
+
+def test_adding_a_ticket_again_keeps_its_stage(proj, run, new_ticket):
+    """ORCH-5014: added again without --stage it went back to Next; with --stage it still moves."""
+    sp = new_space(run)
+    t = new_ticket("Flights")
+    ok(run, "space", "add", sp["id"], t, "--stage", "now")
+    ok(run, "space", "add", sp["id"], t)
+    assert space_file(proj, sp["id"])["stage"] == {t: "now"}
+    ok(run, "space", "add", sp["id"], t, "--stage", "later")
+    assert space_file(proj, sp["id"])["stage"] == {t: "later"}

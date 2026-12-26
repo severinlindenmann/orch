@@ -211,6 +211,12 @@ def named(root: Path, tid: str, run: int | None) -> int | None:
     return going if isinstance(going, int) and run > going else run
 
 
+def unfinished(root: Path, tid: str) -> bool:
+    """The ticket's current run has no line yet: it was not seen to end (it may still be going on)."""
+    cur = (load_state(root).get(tid) or {}).get("current_run") or {}
+    return isinstance(cur.get("run"), int) and all(x["run"] != cur["run"] for x in run_lines(root, tid))
+
+
 def skipped(root: Path, tid: str, at: str) -> None:
     """The quick check found nothing changed at a planned time: one run line that cost nothing."""
     n = begin(root, tid, at)
@@ -306,8 +312,19 @@ def findings_of(root: Path, role: str | None = None) -> list[dict]:
     return [f for f in _lines(root, "findings.jsonl") if role is None or f.get("role") == role]
 
 
+OPENS_MAX = 4 * 1024 * 1024  # the dashboard keeps at most 500 tickets in it; a bigger file is not read
+
+
 def _opens(root: Path) -> dict:
-    data = runfiles.read_json(root / ".orch" / OPENS) or {}
+    """The dashboard's record of opened files; {} when missing, a link, too big or no JSON object. Not
+    runfiles.read_json: that reads 4096 bytes (pid files), and this record outgrows it after some sixty files."""
+    p = root / ".orch" / OPENS
+    try:
+        if p.is_symlink() or not p.is_file() or p.stat().st_size > OPENS_MAX:
+            return {}
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
     return data if isinstance(data, dict) else {}
 
 

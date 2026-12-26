@@ -149,7 +149,8 @@
   function initials(name) {
     const w = String(name || '').trim().split(/\s+/).filter(Boolean);
     if (!w.length) return '?';
-    return (w.length === 1 ? w[0].slice(0, 1) : w[0].slice(0, 1) + w[1].slice(0, 1)).toUpperCase();
+    const first = (x) => [...x][0]; // a whole character: an emoji is two code units
+    return (w.length === 1 ? first(w[0]) : first(w[0]) + first(w[1])).toUpperCase();
   }
 
   // ---- step 4 (ORCH-4143): groups, team chat, the Start tab, comment pins, location, read aloud ----
@@ -165,7 +166,10 @@
     if (!inRange(g.seq) || !inRange(body.group_event && body.group_event.from_seq)) return 'G12';
     if (!/^ws_/.test(msg.from || '') || !(msg.from in workspaces) || msg.from !== g.host) return 'G3';
     if (!msg.ticket || g.id !== 'grp_' + msg.ticket) return 'G1';
-    const ids = (Array.isArray(g.members) ? g.members : []).map((x) => x && x.ws);
+    const list = Array.isArray(g.members) ? g.members : [];
+    // a member is an object with its workspace id; anything else in the list (null, a bare id) drops the group
+    if (list.some((x) => !x || typeof x !== 'object' || typeof x.ws !== 'string' || !x.ws)) return 'limit';
+    const ids = list.map((x) => x.ws);
     const title = typeof g.title === 'string' ? [...g.title].length : 0;
     if (!ids.length || ids.length > 8 || new Set(ids).size !== ids.length || !ids.includes(g.host) || title < 1 || title > 120) return 'limit';
     return null;
