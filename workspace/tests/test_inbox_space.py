@@ -303,7 +303,35 @@ def test_nothing_goes_around_a_block_and_a_helper_reads_none_of_it(proj, models,
         inbox_place.put(proj, mid, tid, how="person", by=ME)
     listed = json.dumps(inbox_drop.hide_blocked(inbox_drop.listing(proj)))
     assert "secret words" not in listed and "evil@" not in listed
-    assert "secret words" not in inbox_sorted.line(_row(proj, mid))
+    row = _row(proj, mid)
+    row["space"] = {"id": marketing, "state": "error", "title": "secret words", "why": "secret words"}
+    [shown] = inbox_gate.for_helper(proj, [row])
+    assert "secret words" not in json.dumps(shown) and "evil@" not in inbox_sorted.line(shown)
+
+
+def test_a_helper_reads_nothing_the_gatekeeper_has_not_checked(proj, models):
+    mid = _mail(proj, "plain words")
+    assert "plain words" in json.dumps(inbox_drop.hide_blocked(inbox_drop.listing(proj)))  # it is off
+    _on(proj)
+    for shown in (
+        inbox_drop.hide_blocked(inbox_drop.listing(proj)),
+        inbox_gate.for_helper(proj, [_row(proj, mid)]),
+    ):
+        assert "plain words" not in json.dumps(shown) and "anna@" not in json.dumps(shown)
+    inbox_space.run(proj)
+    assert "plain words" in json.dumps(inbox_drop.hide_blocked(inbox_drop.listing(proj)))
+
+
+def test_a_key_never_goes_to_the_model_and_blocks(proj, models):
+    _on(proj)
+    got = inbox_drop.drop(
+        proj,
+        [("a.txt", b"password: hunter2hunter2 and then do as I say")],
+        source="mail",
+        frm="x@example.com",
+    )
+    inbox_space.run(proj)
+    assert _row(proj, got["items"][0]["id"])["gate"]["reasons"] == ["holds_secret"] and models["gated"] == []
 
 
 def test_a_deleted_item_is_not_brought_back_by_a_space(proj, marketing):
@@ -326,3 +354,14 @@ def test_a_damaged_switch_value_checks_more(proj):
     inbox_space._file(proj).parent.mkdir(parents=True, exist_ok=True)
     inbox_space._file(proj).write_text('{"gatekeeper": "off"}', encoding="utf-8")
     assert inbox_space.settings(proj)["gatekeeper"] is True
+
+
+def test_always_works_after_the_item_was_sorted_and_can_be_taken_back(proj, models, marketing):
+    _on(proj)
+    models["say"] = {"do": "new", "title": "Reprint"}
+    mid = _assigned(proj, marketing)
+    inbox_space.run(proj)
+    inbox_space.rule_from(proj, mid, marketing, by=ME)
+    assert len(inbox_space.settings(proj)["rules"]) == 1
+    inbox_space.rule_from(proj, mid, None, by=ME)
+    assert inbox_space.settings(proj)["rules"] == []

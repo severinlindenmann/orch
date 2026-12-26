@@ -139,6 +139,14 @@ def set_rule(root: Path, source: str, frm: str, ref: str | None, *, by: str) -> 
     return {"source": source, "from": frm, "space": (sp or {}).get("id")}
 
 
+def rule_from(root: Path, mid: str, ref: str | None, *, by: str) -> dict:
+    """ "Always for this sender" for the sender of one item, wherever the item is by now (ref None: undo)."""
+    e = inbox_drop._rows(root).get(mid)
+    if e is None:
+        raise Refused(f"No Inbox item {mid}. See them: orch inbox list")
+    return set_rule(root, str(e.get("source") or ""), str(e.get("from") or ""), ref, by=by)
+
+
 # ------------------------------------------------------------------ into a space
 
 

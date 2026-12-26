@@ -2901,6 +2901,26 @@ def test_inbox_ops_validation():
             actions.OPS[op](args)
 
 
+def test_gatekeeper_and_space_actions():
+    """ORCH-6223: ids and fixed words only reach the command; anything else is refused."""
+    m, sid = "m_0123456789abcdef", "s_abc123"
+    ops = actions.OPS
+    assert ops["inbox.space"]({"items": [m], "space": sid}) == (["inbox", "space"], [], [m, sid])
+    assert ops["inbox.space"]({"items": [m], "space": None}) == (["inbox", "space"], ["--out"], [m])
+    assert ops["inbox.rule"]({"item": m, "space": None}) == (["inbox", "rules"], ["--not-always", m], [])
+    assert ops["inbox.level"]({"space": sid, "level": "sort"})[2] == [sid, "sort"]
+    assert ops["inbox.gatekeeper"]({"on": False})[2] == ["off"]
+    for op, args in [
+        ("inbox.space", {"items": [m], "space": "--out"}),
+        ("inbox.rule", {"item": "b_abcdef", "space": sid}),
+        ("inbox.level", {"space": sid, "level": "start"}),
+        ("inbox.gatekeeper", {"on": "off"}),
+        ("inbox.through", {"items": []}),
+    ]:
+        with pytest.raises(actions.BadRequest):
+            ops[op](args)
+
+
 def test_inbox_back_and_sort_validation():
     """ORCH-4002: Undo of a put (inbox.back) takes item and group ids; Settings > Inbox (inbox.sort) one or two
     known sources, on as a real true/false and a level from 50 to 100; nothing else reaches the command."""

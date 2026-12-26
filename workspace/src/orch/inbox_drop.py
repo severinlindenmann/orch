@@ -1208,19 +1208,33 @@ def file_path(root: Path, mid: str, name: str) -> Path:
 
 
 def hide_blocked(d: dict) -> dict:
-    """ORCH-6223: a listing for a helper: nothing a blocked item says (words, file names, sender)."""
+    """ORCH-6223: a listing for a helper: of an item that is blocked, or not checked yet while the Gatekeeper
+    is on, only fixed fields (nothing it says, nor its files, sender or a title made from it)."""
+    from orch import inbox_gate
+
+    keep = (
+        "id",
+        "came_at",
+        "at",
+        "where",
+        "reason",
+        "ticket",
+        "leaves_at",
+        "leaves_soon",
+        "bin_until",
+        "gate",
+    )
     for g in d["groups"]:
         hit = False
-        for it in g["items"]:
-            if (it.get("gate") or {}).get("verdict") != "blocked":
+        for n, it in enumerate(g["items"]):
+            if not inbox_gate.withheld({**it, "source": g["source"], "batch": g["batch"]}, d["gatekeeper"]):
                 continue
             hit = True
-            it["summary"] = f"Blocked by Gatekeeper: {it['gate']['words']}"
-            it["files"] = []
-            for k in ("text", "guess", "space_proposed"):
-                it.pop(k, None)
+            gate = it.get("gate") or {}
+            said = f"Blocked by Gatekeeper: {gate['words']}" if gate else "Waits for the Gatekeeper"
+            g["items"][n] = {**{k: it[k] for k in keep if k in it}, "summary": said, "files": []}
         if hit:
-            g["from"], g["from_name"] = "", "a blocked sender"
+            g["from"], g["from_name"] = "", "a sender not let through"
     return d
 
 

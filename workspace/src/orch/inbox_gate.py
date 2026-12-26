@@ -31,6 +31,7 @@ WORDS = {
     **webhookcheck.WORDS,
     "unreadable": "holds a file the Gatekeeper cannot read",
     "too_long": "too much text to check",
+    "holds_secret": "holds what looks like a password or key, so it could not be checked in full",
 }
 
 PROMPT = (
@@ -68,6 +69,32 @@ def cleared(item: dict) -> bool:
 
 def words(reasons: list[str]) -> str:
     return ", ".join(WORDS.get(r, WORDS["model_flagged"]) for r in reasons) or WORDS["model_flagged"]
+
+
+def withheld(item: dict, on: bool) -> bool:
+    """Whether a helper may not read what this item says: blocked, or (Gatekeeper on) from outside, on no
+    ticket and not cleared yet."""
+    if blocked(item):
+        return True
+    return on and applies(item) and not cleared(item) and not item.get("ticket") and bool(item.get("batch"))
+
+
+def for_helper(root: Path, rows: list[dict]) -> list[dict]:
+    """Rows of the stored list as a helper gets them: of a withheld item only fixed fields."""
+    from orch import inbox_space
+
+    on = inbox_space.settings(root)["gatekeeper"]
+    keep = ("schema", "id", "at", "came_at", "source", "reason", "decision", "ticket", "batch", "type")
+    return [
+        {**{k: e[k] for k in keep if k in e}, "summary": hidden_words(e)} if withheld(e, on) else e
+        for e in rows
+    ]
+
+
+def hidden_words(item: dict) -> str:
+    if blocked(item):
+        return f"Blocked by Gatekeeper: {words((item.get('gate') or {}).get('reasons') or [])}"
+    return "Waits for the Gatekeeper"
 
 
 def refuse_unchecked(root: Path, items: list[dict], by: str) -> None:
@@ -161,8 +188,10 @@ def rate(root: Path, item: dict) -> list[str]:
         if int(d.get("calls") or 0) >= MODEL_MAX_DAY or float(d.get("usd") or 0) >= USD_MAX_DAY:
             return ["check_cap"]
         # overlap: an order cut in two by the chunk edge is still read whole once
-        # keys and passwords never go to the model: the program hints above saw the raw words
-        piece = phone_view.redact(clean_untrusted(raw[max(0, start - 200) : start + CHUNK], CHUNK + 200))
+        piece = clean_untrusted(raw[max(0, start - 200) : start + CHUNK], CHUNK + 200)
+        if phone_view.redact(piece) != piece:
+            # a key never goes to the model, and what the model did not see is not checked: a person decides
+            return ["holds_secret"]
         reasons, usd = webhookcheck.judge(root, PROMPT, piece)
         _count(root, usd)
         if reasons:

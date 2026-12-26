@@ -1526,6 +1526,49 @@ def _inbox_back(a):
     return ["inbox", "back"], [], _inbox_items(a)
 
 
+def _inbox_sid(v) -> str:
+    if not isinstance(v, str) or not SID.fullmatch(v):
+        raise BadRequest("Pick a space.")
+    return v
+
+
+def _inbox_space(a):
+    """ORCH-6223: give items to a space; `space` null takes them out of it."""
+    _only(a, ("items", "space"))
+    if a.get("space") is None:
+        return ["inbox", "space"], ["--out"], _inbox_items(a)
+    return ["inbox", "space"], [], [*_inbox_items(a), _inbox_sid(a["space"])]
+
+
+def _inbox_through(a):
+    """ORCH-6223: Let it through."""
+    _only(a, ("items",))
+    return ["inbox", "through"], [], _inbox_items(a)
+
+
+def _inbox_gatekeeper(a):
+    _only(a, ("on",))
+    if not isinstance(a.get("on"), bool):
+        raise BadRequest("Say on or off.")
+    return ["inbox", "gatekeeper"], [], ["on" if a["on"] else "off"]
+
+
+def _inbox_level(a):
+    _only(a, ("space", "level"))
+    if a.get("level") not in ("suggest", "sort"):
+        raise BadRequest("Pick Suggest or Sort.")
+    return ["inbox", "level"], [], [_inbox_sid(a.get("space")), a["level"]]
+
+
+def _inbox_rule(a):
+    """ORCH-6223: Always for this sender (the sender of `item`); `space` null takes it back."""
+    _only(a, ("item", "space"))
+    item = _inbox_items({"items": [a.get("item")]}, groups=False)[0]
+    if a.get("space") is None:
+        return ["inbox", "rules"], ["--not-always", item], []
+    return ["inbox", "rules"], ["--always", item, _inbox_sid(a["space"])], []
+
+
 INBOX_WS = re.compile(r"ws_[a-z0-9]{10}")
 INBOX_CONTEXT_MAX = 200_000  # a pasted mail
 
@@ -2883,6 +2926,11 @@ OPS = {
     "inbox.restore": _inbox_restore,
     "inbox.back": _inbox_back,
     "inbox.sort": _inbox_sort,
+    "inbox.space": _inbox_space,
+    "inbox.through": _inbox_through,
+    "inbox.gatekeeper": _inbox_gatekeeper,
+    "inbox.level": _inbox_level,
+    "inbox.rule": _inbox_rule,
     "inbox.forward": _inbox_forward,
     "space.new": _space_new,
     "space.edit": _space_edit,
@@ -3066,6 +3114,7 @@ EVERYONE_OPS = frozenset(
         *EVERYONE_MOBILE_OPS,
         # the Inbox and spaces
         *("inbox.drop", "inbox.put", "inbox.new", "inbox.delete", "inbox.restore", "inbox.back"),
+        "inbox.space",  # the Gatekeeper, its Let it through, the levels and the rules stay the owner's
         *("space.new", "space.edit", "space.todo", "space.done", "space.move", "space.run", "space.unrun"),
         *("space.remove", "space.notes", "space.lead", "space.finish", "space.reopen"),
         # who this browser is: the server answers these for a person with their own sign-in

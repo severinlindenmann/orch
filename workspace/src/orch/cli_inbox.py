@@ -91,6 +91,10 @@ def add_parsers(sub, common) -> None:
     x.add_argument("space", help="a space's name or id")
     x.add_argument("value", choices=["sort", "suggest"])
     x = s.add_parser("rules", parents=[common], help="the senders that always go to a space")
+    x.add_argument(
+        "--always", nargs=2, metavar=("ITEM", "SPACE"), help="always for the sender of this item (a person)"
+    )
+    x.add_argument("--not-always", metavar="ITEM", help="take that back for the sender of this item")
     x.add_argument("--forget", nargs=2, metavar=("SOURCE", "SENDER"), help="drop one rule (a person only)")
     x = s.add_parser("delete", parents=[common], help="move items to the bin (gone after 7 days)")
     x.add_argument("items", nargs="+", help="item ids (m_...) or group ids (b_...)")
@@ -280,6 +284,10 @@ def _spaces(args, root: Path, who: str) -> None:
         r = inbox_space.set_level(root, args.space, args.value, by=who)
         text = f"{r['name']}: {r['level']}."
     else:
+        if args.always:
+            inbox_space.rule_from(root, args.always[0], args.always[1], by=who)
+        if args.not_always:
+            inbox_space.rule_from(root, args.not_always, None, by=who)
         if args.forget:
             inbox_space.set_rule(root, args.forget[0], args.forget[1], None, by=who)
         names = {s["id"]: s["name"] for s in spaces.list_all(root)}

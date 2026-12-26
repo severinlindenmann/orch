@@ -536,6 +536,10 @@ def _sorted(args, root: Path) -> None:
         since=args.since,
         limit=args.limit or None,
     )
+    if not tickets.acting_by(args).startswith("human:"):
+        from orch import inbox_gate
+
+        found = inbox_gate.for_helper(root, found)  # ORCH-6223: nothing an unchecked item says
     filtered = any((args.words, args.sender, args.ticket, args.source, args.since))
     if found:
         text = "\n".join(inbox_sorted.line(e) for e in found)
