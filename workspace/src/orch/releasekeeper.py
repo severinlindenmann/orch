@@ -2684,6 +2684,16 @@ def red_jobs(w: World, r: dict | None, known: dict[str, str]) -> list[tuple[str,
     return out
 
 
+def second_try(rel: dict, names) -> None:
+    """Remember the jobs this release ran once more: the Merge card and the release note name them."""
+    rel["second_try"] = sorted(set(rel.get("second_try") or []) | set(names))
+
+
+def second_try_words(rel: dict) -> str:
+    names = rel.get("second_try") or []
+    return f"Green only on the second try: {', '.join(names)}." if names else ""
+
+
 def retry_time_limit(w: World, rel: dict, red: list[tuple[str, str, str]]) -> list[str] | None:
     """A release red ONLY through jobs that hit their time limit with every test passed: run those jobs again,
     once per run and release (ORCH-1050). None when the red is anything else or already had its retry."""
@@ -2703,6 +2713,7 @@ def retry_time_limit(w: World, rel: dict, red: list[tuple[str, str, str]]) -> li
     for r in runs_:
         w.rerun(r)
     rel["retried"] = sorted(done | set(runs_))
+    second_try(rel, {n for _, _, n in red})
     return [f"release {rel['n']}: {names} only hit the time limit with every test passed: started once more"]
 
 
@@ -2726,7 +2737,7 @@ def retry_red(w: World, rel: dict, red: list[tuple[str, str, str]]) -> list[str]
     if not [r for r in runs_ if w.rerun_once(r)]:
         return None  # GitHub refused
     rel["retried"] = sorted(done | set(runs_))
-    rel["second_try"] = sorted(set(rel.get("second_try") or []) | set(names))
+    second_try(rel, names)
     return [f"release {rel['n']}: {said} red: ran the failed jobs once more"]
 
 
@@ -3539,10 +3550,10 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
                 if wv.get("relies")
                 else f" Walks passed: {', '.join(wv['passed'])}."
             )
-            second = rel.get("second_try") or []
+            second = second_try_words(rel)
             proof = (
                 (f" Red by a named exception: {', '.join(excused)}." if excused else "")
-                + (f" Green only on the second try: {', '.join(second)}." if second else "")
+                + (f" {second}" if second else "")
                 + (walked if wv["passed"] else "")
             )
             ask = [
@@ -3986,11 +3997,13 @@ def installed(w: World, st: dict, role: str, rel: dict, h: dict) -> list[str]:
     comp = companion_offer(w, role, n, rel["sha"])
     kr = rel.get("known_red") or []
     gaps = rel.get("unproven") or []
+    second = second_try_words(rel)
     head = f"Release {n} is on main and installed here ({upd})." + (
         f" It reached main without its proof: {'; '.join(gaps)}." if gaps else ""
     )
     tail = (
         (f"\nRed by a named exception: {', '.join(kr)}." if kr else "")
+        + (f"\n{second}" if second else "")
         + "".join(
             f"\nThe {x} server already runs this release (deployed {_when(running[x])}): nothing to deploy."
             for x in done
