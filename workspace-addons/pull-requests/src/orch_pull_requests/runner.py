@@ -595,6 +595,15 @@ class Runner:
             self.sleep(PAUSE_SECS)
             return []
         bases = settings.bases(self.root)
+        # fixes first (--first, or a red-run ticket of the release keeper): also while the base branch is green, so a
+        # fix for a red release does not wait behind the whole line while develop moves on (ORCH-1023). Sorted
+        # before the round's repository and base are read from the first one: entries put back to the front stand
+        # before a fix in the file, and the fix's own repository and base are the ones that count
+        # then what a person said Merge on (ORCH-6107), also past ordinary ones that came back to the front
+        rows = sorted(rows, key=lambda r: 0 if self.is_fix(r) else 1 if r.get("clicked") else 2)
+        release = any(self.is_release_fix(r) for r in rows)  # a fix for a release: first, and alone
+        if release:
+            rows = sorted(rows, key=lambda r: not self.is_release_fix(r))
         repo, base, batch, unseen, answered = rows[0]["repo"], None, [], [], False
         held = None  # a lone pull request whose turn has not come (ORCH-1377)
         guess = str(rows[0].get("base") or "")  # the base seen at add time; checked again below
@@ -602,14 +611,7 @@ class Runner:
         if red and follow is not None:  # a red base branch: one at a time, nothing on top of another group
             return []
         size = settings.max_group(self.root)
-        most = 1 if red else size  # the base branch itself is red: no groups, one at a time
-        # fixes first (--first, or a red-run ticket of the release keeper): also while the base branch is green, so a
-        # fix for a red release does not wait behind the whole line while develop moves on (ORCH-1023)
-        # then what a person said Merge on (ORCH-6107), also past ordinary ones that came back to the front
-        rows = sorted(rows, key=lambda r: 0 if self.is_fix(r) else 1 if r.get("clicked") else 2)
-        if any(self.is_release_fix(r) for r in rows):  # a fix for a release: first, and alone
-            rows = sorted(rows, key=lambda r: not self.is_release_fix(r))
-            most = 1
+        most = 1 if red or release else size  # the base branch itself is red: no groups, one at a time
         # a fix a split made way for, or one for a check that blocks the queue: in a round of its own (ORCH-3947)
         fix_lane = self.is_fix(rows[0]) and (self._fix_alone or self.block_of(repo, guess) is not None)
         if fix_lane:
@@ -678,7 +680,8 @@ class Runner:
                     self.log(f"No group on top of {follow.url}: {r['url']} is {why}")
                     break
                 continue  # never on top of another group: it waits for a round of its own
-            if not base and b != guess and not fix_lane:  # moved to another base branch: that one counts
+            # moved to another base branch since it was added: that one counts (a fix that runs alone stays alone)
+            if not base and b != guess and not fix_lane and not release:
                 most = 1 if self.red_base(repo, b) else size
             base = base or b
             batch.append(_taken(r, v, b, proof, lone))
