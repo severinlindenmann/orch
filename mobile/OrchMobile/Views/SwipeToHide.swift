@@ -118,19 +118,26 @@ extension View {
     func swipeToHide(id: String, hide: @escaping () -> Void) -> some View { modifier(SwipeToHide(id: id, hide: hide)) }
 }
 
-/// One button behind a row that is swiped left (outside a List): Archive, Delete.
+/// One button behind a row that is swiped left (outside a List): Read all, Hide.
 struct SwipeRowAction: Identifiable {
     let title: String
     let symbol: String
     var role: ButtonRole? = nil
+    /// What the menu and VoiceOver say when the button's own word is short ("Hide" = "Hide on this phone").
+    var spoken: String? = nil
+    /// The grey of Needs you's Hide instead of the brand colour.
+    var quiet = false
     let run: () -> Void
     var id: String { title }
+    var words: String { spoken ?? title }
 }
 
 /// `.swipeActions` for rows in a VStack (Chats is a ScrollView, not a List): a swipe shows the buttons, a tap on one runs it
-/// (no full swipe, so a fling never archives a chat by mistake). Also a context menu and VoiceOver actions.
+/// (no full swipe, so a fling never hides a workspace by mistake). Also VoiceOver actions; the row's own long-press menu holds the same.
 private struct SwipeRowActions: ViewModifier {
     let actions: [SwipeRowAction]
+    /// The colour the row sits on (it covers the buttons until the swipe).
+    let over: Color
     @State private var offset: CGFloat = 0
     @State private var open = false
     @State private var width: CGFloat = 0
@@ -142,7 +149,7 @@ private struct SwipeRowActions: ViewModifier {
     func body(content: Content) -> some View {
         let base = content
             .disabled(swiping)
-            .background(Theme.surface)
+            .background(over)
             .offset(x: offset)
             .overlay { if open { Color.clear.contentShape(Rectangle()).offset(x: offset).onTapGesture { close() } } }
             .background(alignment: .trailing) {
@@ -153,11 +160,11 @@ private struct SwipeRowActions: ViewModifier {
                             Button { run(action) } label: {
                                 VStack(spacing: 4) {
                                     Image(systemName: action.symbol).themeFont(20)
-                                    Text(action.title).themeFont(13, .semibold)
-                                }.foregroundStyle(action.role == .destructive ? Color.white : Theme.onBrand)
+                                    Text(action.title).themeFont(13, .semibold).lineLimit(1).minimumScaleFactor(0.7)
+                                }.foregroundStyle(action.role == .destructive ? Color.white : action.quiet ? Theme.text : Theme.onBrand)
                                     .frame(width: SwipeToHideRules.buttonWidth).frame(maxHeight: .infinity)
-                                    .background(action.role == .destructive ? Theme.danger : Theme.brand)
-                            }.buttonStyle(PressStyle()).accessibilityLabel(action.title)
+                                    .background(action.role == .destructive ? Theme.danger : action.quiet ? Theme.surface3 : Theme.brand)
+                            }.buttonStyle(PressStyle()).accessibilityLabel(action.words).accessibilityIdentifier("swipe-\(action.title)")
                         }
                     }
                 }
@@ -165,10 +172,7 @@ private struct SwipeRowActions: ViewModifier {
             .background(GeometryReader { proxy in Color.clear.onAppear { width = proxy.size.width }.onChange(of: proxy.size.width) { _, w in width = w } })
             .clipped()
             .simultaneousGesture(drag)
-            .contextMenu {
-                ForEach(actions) { action in Button(role: action.role) { run(action) } label: { Label(action.title, systemImage: action.symbol) } }
-            }
-        return actions.reduce(AnyView(base)) { view, action in AnyView(view.accessibilityAction(named: action.title) { run(action) }) }
+        return base.accessibilityActions { ForEach(actions) { action in Button(action.words) { run(action) } } }
     }
 
     private var drag: some Gesture {
@@ -202,8 +206,8 @@ private struct SwipeRowActions: ViewModifier {
 }
 
 extension View {
-    /// Trailing swipe buttons (plus context menu and VoiceOver actions) for a row outside a List; empty = none.
-    @ViewBuilder func swipeRowActions(_ actions: [SwipeRowAction]) -> some View {
-        if actions.isEmpty { self } else { modifier(SwipeRowActions(actions: actions)) }
+    /// Trailing swipe buttons (plus VoiceOver actions) for a row outside a List.
+    func swipeRowActions(_ actions: [SwipeRowAction], over: Color = Theme.surface) -> some View {
+        modifier(SwipeRowActions(actions: actions, over: over))
     }
 }

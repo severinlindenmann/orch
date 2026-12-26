@@ -9,7 +9,7 @@ struct WorkspaceView: View {
     @State private var toast: ArchiveToast?
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var summary: WorkspaceSummary? { model.workspaceSummaries.first { $0.id == workspaceId } }
+    private var summary: WorkspaceSummary? { model.allWorkspaceSummaries.first { $0.id == workspaceId } }
     private var name: String { summary.map { WorkspaceAlias.name(for: $0.workspace) } ?? "Workspace" }
 
     static let activeOrder: [TopicStatus] = [.waitingOnYou, .review, .working, .paused, .backlog]
@@ -37,9 +37,18 @@ struct WorkspaceView: View {
                 MobileModeBanner(workspaceId: workspaceId)
                 ToolAlertBanner(workspaceId: workspaceId)
             }.listRowBackground(Color.clear).listRowSeparator(.hidden).listRowInsets(EdgeInsets(top: 9, leading: 16, bottom: 9, trailing: 16))
+            if let pinned = StartRules.shown(StartRules.rows(model.workspaces.filter { $0.id == workspaceId })).first {
+                PinnedPages(row: pinned)
+                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+            }
+            let spaces = summary?.workspace.spaces ?? []
+            if !spaces.isEmpty { SpacesBlock(workspaceId: workspaceId, spaces: spaces) }
             Section {
+                if !spaces.isEmpty { SpacesBlock.heading("Chats") }
                 if parts?.general ?? true { generalRow }
-                ForEach(SpaceQuestionRules.rows(model.questions, answers: model.answers, workspace: workspaceId)) {
+                ForEach(SpaceQuestionRules.rows(model.questions, answers: model.answers, workspace: workspaceId)
+                    .filter { row in !spaces.contains { $0.id == row.space.id } }) {
                     SpaceQuestionsRow(workspaceId: workspaceId, row: $0)
                 }
                 ForEach(topics) { topic in topicRow(topic) }

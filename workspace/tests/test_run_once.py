@@ -358,3 +358,15 @@ def test_a_save_whose_replace_fails_keeps_the_old_list_and_leaves_no_temp_file(p
         runonce._save(proj, [])
     assert path.read_bytes() == before and runonce._load(proj) == rows
     assert [p.name for p in path.parent.iterdir() if p.name.endswith(".tmp")] == []
+
+
+@pytest.mark.parametrize("text", ["{broken", "[]", '{"entries": 3}'])
+def test_a_list_that_cannot_be_read_is_said_never_shown_as_empty(proj, text):
+    """ORCH-4924: a broken list file read as an empty list, so Settings said "None yet"."""
+    p = runonce._list_path(proj)
+    p.unlink(missing_ok=True)
+    assert runonce.listing(proj) == []  # no file yet: really none
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text, encoding="utf-8")
+    with pytest.raises(Refused, match="could not be read"):
+        runonce.listing(proj)

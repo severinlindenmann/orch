@@ -3,6 +3,14 @@
 One line per decision, newest first. Agents never reopen a decision without the owner (AGENTS.md R9.5).
 Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 
+- 2026-12-25 (ORCH-4506, owner picked draft A "Glide" of three): **every tab of a Space has the same head, and the tabs
+  glide.** The one-line head on a Space's Review tab (ORCH-4410 draft D, 17 Dec) is gone, on a phone too. The line slides
+  to the picked tab and the page moves along the tab order; rows glide only after a person's action, never on a refresh.
+- 2026-12-25 (ORCH-5778 q3, owner picked A; ORCH-5923): **the phone finds every ticket.** Its search also asks the
+  computers that are on; what they find joins the phone's own hits and opens like any ticket, and a computer that is
+  off is named. Only key, title, state and time of a hit leave the computer; hidden tickets never do. A Tickets tab
+  with this search lists pinned and recent tickets of all workspaces; pins stay on the phone, the 20 most recently
+  changed ones are Recent.
 - 2026-12-25 (ORCH-5821, 5829 to 5834, owner "Yes, all seven" on ORCH-5832): **what arrives from elsewhere starts or
   sends nothing unnoticed.** "Start tickets by themselves" and the Reviewer's switches count only when a person turned
   them on on this computer; a relay admin's program waits for one OK; MCP keys and sign-in hosts, Backup's secret check
@@ -34,6 +42,13 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   session: a helper orch started takes no second ticket, a space's lead sends helpers off, and an epic sets its
   tickets going one after the other. A helper that stops with open tasks and asked nothing is sent on. The Manager
   and Chat are never ended by this, and a person's own session is never refused.
+- 2026-12-23 (ORCH-5080, owner pick A): **a ticket's live chat keeps one fixed line under its header**: step n of m with
+  its task, what the helper waits on when that is not the person, and the ticket's newest link. No time left: orch has
+  no honest number for it.
+- 2026-12-23 (ORCH-5017, owner picked A): **every limit has one name, and Settings > Limits holds every cap** (cards
+  Helpers, Money, This computer). Tickets > Queue keeps its quick controls under the same names. "Prepare new
+  tickets when I save" moved there from Your helper; where an account stops is a row there that opens Usage, the one
+  place it is set (ORCH-4914).
 - 2026-12-23 (ORCH-5204, owner pick on ORCH-5077 q2): **a shared file may be up to 500 MB on the live publish server**
   (`ORCH_PUBLISH_MAX_FILE_MB`; the default for other servers stays 100). Uploads go to the disk as they come in, sent
   and stored as one file: no upload in parts straight to S3.
@@ -73,12 +88,21 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-22 (ORCH-4723, owner): Helpers take turns on a shared thing through one general lock, `orch lock` (browser,
   mailbox, app deploy). Owner picked the full version over the small one (q1). A lock always ends by itself, and a
   person never waits for one.
+- 2026-12-22 (ORCH-4802, owner "Merge all 63" on q2): **On Review the bottom bar holds only the buttons.** The lines
+  that explain them stand at the end of the card and a warning stands under the title; this replaces the pinned lines
+  of ORCH-477. Also accepted: the Settings headings "Helpers", "Workspace and people" and "Connections and help", and
+  "Not confirmed" for a message its receiver never confirmed.
 - 2026-12-23 (ORCH-4747, owner): **a whole agent session may run on the owner's spare computers.** The only secret it may
   bring is an Anthropic API key with a spend limit, never a subscription login. Push and pull requests stay on the home
   computer. The sign-in part is replaced by the next line.
 - 2026-12-23 (ORCH-5245, owner answer on q1): **a session on the owner's own spare computers may use a Claude
   subscription token.** The account's own limits bound what it spends. The owner accepts that the session's commands can
   read it there.
+- 2026-12-25 (ORCH-5363, owner answer on q1): **orch sends build tickets that would otherwise wait in line to a spare
+  computer by itself.** Only bugs and features, only while every place here is taken or this computer is busy; off until
+  a person at a terminal chooses the sign-in and its account (`python -m orch.spare use`), kept in the orch home and
+  never in `.orch/config.toml`. The session there works without asking, whatever the workspace's permission mode is;
+  the person says yes to that in the same step (`workspace/src/orch/spare_auto.py`).
 - 2026-12-22 (ORCH-4719, owner picked the full version): **a refused command prints the command that works** on its
   own `Next:` line, in the command line only; people also see the refusal's text (dashboard, phone), so
   no new command goes into it. Refusals are counted over all workspaces of a computer (`orch diag refusals`), with
@@ -493,6 +517,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   workspaces and publish keep the check, and `orch ask` still refuses a question that asks a person for a password.
   Sync (ORCH-4774): the copy it commits and pushes shows a password from these texts as [hidden]; the text on the
   computer that wrote it stays as written, and sync does not pause for it.
+- 2026-12-22 (ORCH-4655, owner 18 Dec): **the watchdog.** `workflow.watchdog` (off by default, only a person turns it
+  on): a server or background part down twice in a row, a failure an add-on's `[[watch]]` check names or a crashed part
+  of the automation loop opens ONE ticket (high, Ready) with a helper; new failures go on it until it is done.
 - 2026-12-22 (ORCH-4904, owner pick B on q1, `security`): **orch does not ask its own repeat questions.** A security
   review with a problem makes no card: the release waits (as before) and one line under Answered names the pull request
   and the finding, with Release anyway; only a person's click on it lets the release go. A Usage rule the person said is
@@ -561,6 +588,11 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   in one place, so a new helper tool needs only "point at an address" and no per-tool block or key options.
   Known limit: a helper runs as the same user, so it could swap the files of a local server program and get that one
   program's key.
+- 2026-12-22 (ORCH-4929, owner yes on q1): **one state to decide from.** Whether a helper may start is decided in
+  `runs_live.may_start` alone, with one rule for a busy computer (1-minute load per core: orch's own starts wait above
+  1.25, everybody's above 2.5 as before). The 5-minute rule of ORCH-2502 is gone, and `workspace.background_load` is only
+  about background tasks. A one-step start waits for the same reasons as a live one. Why a pull request waits in the
+  merge queue is said by one function, tries are counted in `queue.json` alone, and red groups survive a restart.
 - 2026-12-22 (ORCH-4807, owner: what the Manager does by hand becomes a fix in orch): **a start that an add-on holds
   waits in line.** When Monitor or Usage says wait, `orch run start` keeps the start with its priority, tool and words
   in the one line for a free helper place, as a full house does, also for a ticket in Backlog. Before, the start was
@@ -592,6 +624,33 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   types in Chat to another workspace for no ticket is a chat line there (no ticket, no card, no helper; Move makes
   a ticket), or the answer to the one ticket that waits for it; an answer never makes a ticket. A helper's text, a
   file and a handed-over task stay requests with their card. No switch (`docs/relay.md`).
+- 2026-12-25 (ORCH-4829, owner pick A; ORCH-5930 to ORCH-5933): **orch paces its own work.** Four limits, each
+  changeable and only a person widens them: 8 findings per job in a day, no new finding while more than 50 are
+  unstarted, 30 cards on Review, and with more than 30 pull requests in the merge queue no build starts by itself
+  (reviews, cause-finding, begun work and a person's starts go on). `orch usage pace` shows the pace of each
+  subscription with that queue beside it; while behind pace, helper starts take turns on the subscriptions, only with
+  all four limits on.
+- 2026-12-25 (ORCH-5924, owner, picks of ORCH-5778): **every picture of a ticket opens on the phone when its name is
+  tapped.** The phone asks for that one file (`load_file` beside `load`), the computer sends it then and not before; no
+  extra message, no notification. A file the check finds a password in stays on the computer and says so.
+- 2026-12-25 (ORCH-5925, owner, same picks): **PDF, video, sound, Office and zip files of a ticket reach the person's own
+  signed-in phones,** although their inside cannot be checked for passwords (the readable part is, and the file must be
+  what its name says). Never on a page for a group, another workspace or a subscriber. Over 4 MB only on a tap.
+- 2026-12-25 (ORCH-5926, owner, same picks): **web links open over the chat inside the app;** Done returns to the same
+  line, Safari stays one tap away.
+- 2026-12-25 (ORCH-5922, owner pick A on card 2 of ORCH-5778): **the phone's first place is Needs you.** The bottom
+  bar is Needs you, Workspaces, Inbox (Tickets joined it with ORCH-5923). It lists every workspace's questions, then results to check, and questions are
+  answered on the card. It replaces the Start tab (ORCH-3542 D1: pins and dashboard are a row on the workspace's
+  screen; the phone no longer hides workspaces) and the filters of a long Workspaces list (ORCH-3434 B).
+- 2026-12-25 (ORCH-4228, owner pick A of three drafts): **Spaces on the phone sit inside their workspace.** The open
+  Spaces are the first group on a workspace's screen; one opens with Chat (its lead helper's one chat) and Needs you
+  (the open questions of its tickets) side by side. Only name, icon, goal, end date, counts and chat lines reach the
+  phone, never to-dos, notes or files, and only while the relay is turned on (`docs/spaces.md`, `relay-api.md`).
 - 2026-12-25 (ORCH-5921, owner): **the phone rings only for what needs the person, and for tickets they wrote in or
   started on the phone.** Those stay unread until seen; news end when the ticket is done and seen, 7 days after the last
   own line, or with one tap. Opening a ticket turns nothing on. Another finished ticket waits silently in the list.
+- 2026-12-26 (ORCH-6215, owner): **a swipe to the left on a workspace offers Read all and Hide on this phone.** Hide is
+  this phone's own choice: the workspace is gone from its lists, Needs you, Tickets, search, counts and notifications,
+  and only the person brings it back, from a line at the end of the list. No other device hears of it. It takes the place
+  of "the phone no longer hides workspaces" (ORCH-5922); the person-wide Hidden (ORCH-4525) stays as it is. Read all
+  tells the person's other devices once its Undo is over. The web app has the same two in the `⋯` of a chat row.

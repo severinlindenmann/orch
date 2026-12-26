@@ -14,7 +14,7 @@ const read = (f) => fs.readFileSync(path.join(WEB, f), 'utf8');
 // the order of api.rs app_js(); the last line hands the test what it looks at
 const PARTS = ['core', 'data', 'feed', 'cards-v2', 'cards', 'signin', 'screens', 'more', 'offline', 'main'];
 const SRC = `${read('app/rules.js')}\n;\n(function () {\n'use strict';\n${PARTS.map((p) => read('app/' + p + '.js')).join('\n')}
-;window.__app = { P, D, V, S, speak, cut, startWeb, startRec, stopRec, moreClick, openView, answerQ, get DEV() { return DEV; } };\n})();\n`;
+;window.__app = { P, D, V, S, speak, cut, startWeb, startRec, stopRec, moreClick, openView, answerQ, F, H, needsItems, ticketsShown, unreadOf, chatsHtml, hiddenHereHtml, hereSync, readUndoEnd, render, refresh, get DEV() { return DEV; } };\n})();\n`;
 
 // Anything on the page: takes every call, keeps what is set on it.
 function el() {
@@ -42,7 +42,7 @@ function idb(kept) {
 // One page load. `net(path, opts)` answers every request (a thrown error = no connection); `local` is what the
 // browser kept in localStorage, `kept` in IndexedDB; `mic()` hands out a microphone. Returns the page's own state,
 // what it asked the relay, every line it showed at the bottom (toasts), the players and the page's parts by selector.
-function load({ net, local = {}, kept = {}, mic }) {
+function load({ net, local = {}, kept = {}, mic, tab }) {
   const calls = [], toasts = [], audios = [], byId = {};
   const one = (k) => (byId[k] = byId[k] || el());
   let shown = '';
@@ -52,7 +52,7 @@ function load({ net, local = {}, kept = {}, mic }) {
   const ctx = {
     console, TextEncoder, TextDecoder, URL, URLSearchParams, Blob, AbortController, atob, btoa, crypto: globalThis.crypto, Audio, MediaRecorder,
     document: { body: el(), hidden: false, activeElement: null, querySelector: one, querySelectorAll: () => [], getElementById: one, createElement: () => el(), addEventListener() {} },
-    localStorage: store(local), sessionStorage: store({}),
+    localStorage: store(local), sessionStorage: store(tab ? { 'orch.app.tab': tab } : {}),
     location: { hash: '', pathname: '/app', search: '', host: 'relay.test', assign() {} }, history: { replaceState() {} },
     navigator: { userAgent: 'node', maxTouchPoints: 0, onLine: true, mediaDevices: { getUserMedia: () => mic() } },
     indexedDB: idb(kept),
@@ -203,6 +203,140 @@ test('an old browser link opens a picture result with its own sign-in and stays 
   assert.strictEqual(body.dataset.state, 'app', 'the browser is still signed in');
   assert.ok(app.DEV, 'the link is kept');
   assert.ok(view.src, 'the picture is there');
+});
+
+// ---- Read all and Hide in this browser (ORCH-6215) ----
+// A relay with two workspaces, one open question of each, and a feed; it keeps the mutes and the read marks it is sent.
+function twoWs({ lines = 3, mutes = {} } = {}) {
+  const at = (n) => new Date(Date.now() - 86400e3 + n * 1000).toISOString();
+  const s = { mutes: { ...mutes }, marks: [], down: false, off: false, news: [], extra: [] };
+  const item = (ws, n) => ({ cursor: 'c' + n, message: { schema: 'orch.msg/2', id: `m_${ws}_${n}`, from: ws, to: 'person', chat: 'chat_' + ws, seq: n, created_at: at(n), kind: 'message', subtype: 'text', summary: 'line ' + n } });
+  const feed = [...Array.from({ length: lines }, (_, i) => item('ws_a', i + 1)), item('ws_b', 1)];
+  const wsItem = (id, name) => ({ id, name, last_seen: new Date().toISOString(), muted_until: s.mutes[id] || null });
+  s.net = relay((p, o) => {
+    if (s.off) throw new TypeError('no connection');
+    const m = o.method || 'GET';
+    if (p === '/v1/phone/workspaces') return json(200, [wsItem('ws_a', 'Altyca'), wsItem('ws_b', 'Berg')]);
+    if (p.startsWith('/v1/phone/workspaces/') && m === 'PATCH') { const id = p.split('/').pop(); s.mutes[id] = JSON.parse(o.body).muted_until; return json(200, wsItem(id, id)); }
+    if (p === '/v1/phone/questions') return json(200, ['ws_a', 'ws_b'].map((w) => ({ message: { id: 'm_q_' + w, from: w, created_at: at(1), body: { text: 'Which one?' } } })));
+    if (p.startsWith('/v1/phone/updates')) return json(200, { items: ['ws_a', 'ws_b'].map((w) => ({ workspace: w, ticket: 't_1', key: 'K-1', title: 'Laptops', at: at(1), text: 'x' })) });
+    if (p === '/v1/phone/settings') return json(200, { ticket_news: s.news });
+    if (p.startsWith('/v1/phone/tickets/')) { s.news = []; return json(200, { ticket_news: [] }); }
+    if (p === '/v1/feed/messages') { if (s.down) return json(503, {}); s.marks.push(JSON.parse(o.body)); return json(200, {}); }
+    if (p.startsWith('/v1/feed?')) return json(200, { items: feed.concat(s.extra), more: false });
+  });
+  s.item = item;
+  return s;
+}
+const HERE = 'orch.app.here';
+const press = (app, d) => app.moreClick({}, {}, d);
+
+test('Hide in this browser: gone from Chats, Tickets and Needs you, silent, and back after a new start only by Show', async () => {
+  const s = twoWs(), local = {};
+  let { app } = await signedIn({ net: s.net, local });
+  assert.match(app.chatsHtml(), /Altyca/);
+  assert.strictEqual(app.needsItems().length, 2);
+  press(app, { hideHere: 'ws_a' });
+  assert.doesNotMatch(app.chatsHtml(), /Altyca/);
+  assert.strictEqual(app.needsItems().length, 1, 'Needs you and its badge');
+  assert.deepStrictEqual([...app.ticketsShown().map((t) => t.ws)], ['ws_b']);
+  assert.match(app.hiddenHereHtml(), /1 hidden in this browser/);
+  await settle(() => s.mutes.ws_a === 'forever', 'the relay sends this browser nothing of it');
+  assert.strictEqual(s.mutes.ws_b, undefined);
+
+  s.extra = [s.item('ws_a', 99)]; // a new message, and the page is opened again
+  ({ app } = await signedIn({ net: s.net, local }));
+  await settle(() => app.F.ids.has('m_ws_a_99'), 'the new message');
+  assert.doesNotMatch(app.chatsHtml(), /Altyca/, 'a new message does not bring it back');
+  press(app, { showHere: 'ws_a' });
+  assert.match(app.chatsHtml(), /Altyca/);
+  assert.strictEqual(app.hiddenHereHtml(), '');
+  await settle(() => s.mutes.ws_a === null && !(HERE in local), 'it rings again and nothing is kept');
+});
+
+test('Hide in this browser: the mute from before comes back, and without a connection it follows later', async () => {
+  const s = twoWs({ mutes: { ws_a: 'forever' } });
+  const { app } = await signedIn({ net: s.net });
+  press(app, { hideHere: 'ws_a' }); press(app, { showHere: 'ws_a' });
+  await settle(() => !Object.keys(app.H.restoring).length, 'told');
+  assert.strictEqual(s.mutes.ws_a, 'forever', 'it was muted before');
+  s.off = true;
+  press(app, { hideHere: 'ws_b' });
+  assert.doesNotMatch(app.chatsHtml(), /Berg/, 'hidden at once');
+  await app.hereSync();
+  assert.strictEqual(s.mutes.ws_b, undefined);
+  s.off = false;
+  await app.refresh();
+  await settle(() => s.mutes.ws_b === 'forever', 'the silence follows');
+});
+
+test('the last workspace hidden leaves the way back open, and nothing breaks', async () => {
+  const { app } = await signedIn({ net: twoWs().net });
+  press(app, { hideHere: 'ws_a' }); press(app, { hideHere: 'ws_b' });
+  assert.match(app.chatsHtml(), /All workspaces are hidden in this browser/);
+  assert.match(app.hiddenHereHtml(), /<details[^>]* open/);
+  assert.match(app.hiddenHereHtml(), /data-show-here="ws_a"[\s\S]*data-show-here="ws_b"/);
+  press(app, { toastUndo: '' }); // the Undo of the last one
+  assert.match(app.chatsHtml(), /Berg/);
+});
+
+test('hiding the open chat opens no other one: that would read it', async () => {
+  const { app } = await signedIn({ net: twoWs().net });
+  app.V.kind = 'chat'; app.V.id = 'ws_a'; app.render();
+  press(app, { hideHere: 'ws_a' });
+  app.render();
+  assert.strictEqual(app.V.kind, null);
+});
+
+test('sign-out forgets what was hidden here', async () => {
+  const local = {}, { app } = await signedIn({ net: twoWs().net, local });
+  press(app, { hideHere: 'ws_a' });
+  assert.match(local[HERE], /ws_a/);
+  app.cut();
+  assert.ok(!(HERE in local));
+  assert.strictEqual(Object.keys(app.H.hidden).length, 0);
+});
+
+test('Read all: 1,000 messages read at once, told to the other devices only when Undo is over', async () => {
+  const s = twoWs({ lines: 1000 }), local = {};
+  const { app } = await signedIn({ net: s.net, local, tab: 'start' }) /* no chat opens (and is read) by itself */;
+  await settle(() => app.unreadOf('ws_a', null) === 1000 && !app.F.filling, 'the feed');
+  const t0 = performance.now();
+  press(app, { readAll: 'ws_a' });
+  assert.ok(performance.now() - t0 < 1000, 'under a second');
+  assert.strictEqual(app.unreadOf('ws_a', null), 0);
+  assert.strictEqual(app.unreadOf('ws_b', null), 1, 'only this workspace');
+  await app.hereSync();
+  assert.strictEqual(s.marks.length, 0, 'nobody hears of it while Undo is there');
+  press(app, { toastUndo: '' });
+  assert.strictEqual(app.unreadOf('ws_a', null), 1000, 'Undo');
+
+  press(app, { readAll: 'ws_a' });
+  app.readUndoEnd(); s.down = true; await app.hereSync();
+  assert.match(local[HERE], /chat_ws_a/, 'a busy relay: it waits here, over a restart too');
+  assert.strictEqual(app.unreadOf('ws_a', null), 0);
+  s.down = false; await app.hereSync();
+  assert.deepStrictEqual(s.marks.map((m) => [m.to, m.subtype, m.state.read_up_to]), [['ws_a', 'read', 1000]]);
+  assert.strictEqual(app.unreadOf('ws_a', null), 0);
+  assert.ok(!(HERE in local), 'nothing is left to tell');
+});
+
+test('Undo of Read all puts the keyboard back on the row', async () => {
+  const s = twoWs(), { app, one } = await signedIn({ net: s.net, tab: 'start' });
+  await settle(() => app.unreadOf('ws_a', null) === 3, 'the feed');
+  press(app, { readAll: 'ws_a' });
+  let there = 0; one('[data-place-menu="ws_a"] > summary').focus = () => { there++; };
+  press(app, { toastUndo: '' });
+  assert.strictEqual(there, 1);
+});
+
+test('Read all: a line that comes later is new again', async () => {
+  const s = twoWs(), { app } = await signedIn({ net: s.net, tab: 'start' });
+  await settle(() => app.unreadOf('ws_a', null) === 3, 'the feed');
+  press(app, { readAll: 'ws_a' });
+  s.extra = [s.item('ws_a', 7)];
+  await app.refresh();
+  await settle(() => app.unreadOf('ws_a', null) === 1, 'only the new one counts');
 });
 
 test('relay admin page: stopping one old browser link says "1 old browser link stopped"', async () => {

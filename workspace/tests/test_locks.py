@@ -2,14 +2,17 @@
 
 import json
 import os
+import re
+import shlex
 import subprocess
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 import pytest
 
-from orch import locks, publish, tickets
+from orch import locks, publish, refusals, tickets
 from orch.errors import Refused
 
 SRC = str(Path(locks.__file__).resolve().parents[1])
@@ -189,8 +192,8 @@ def app(ws, monkeypatch):
     (d / "index.html").write_text("<h1>hi</h1>")
     seen = []
 
-    def api(root, method, path, body=None):
-        seen.append(_names(ws))
+    def api(root, method, path, body=None, **kw):
+        seen.append([n for n in _names(ws) if n != publish.APPS_TURN])
         return {"name": "shop", "url": "https://h/a/shop", "status": "running", "expires_at": None}
 
     monkeypatch.setattr(publish, "_api", api)
@@ -309,3 +312,23 @@ def test_a_deploy_reads_the_app_again_after_its_wait(ws, two, app, monkeypatch, 
     else:
         assert publish.deploy(ws, ws / "shop", None, False, None, None, False)["auth"] is True
     assert _names(ws) == []
+
+
+def test_the_wait_command_a_busy_lock_prints_works_as_printed(ws, two, run):
+    a, b = two
+    lock = locks.take(ws, "browser:gmail", a, "agent:x")
+    code, _, err = run("lock", "take", "browser:gmail", "--ticket", b, "--wait", "0s")
+    line = re.search(r"orch wait \S+ --until \S+", err)
+    assert code == 2 and line, err
+    assert run(*shlex.split(line[0])[1:])[0] == 0, line[0]
+    until = datetime.fromisoformat(tickets.load(ws, b)["waiting_on"]["until"].replace("Z", "+00:00"))
+    assert until.timestamp() >= lock["until"] - 1  # it wakes when the lock has ended, not before
+
+
+def test_a_busy_lock_is_waiting_not_a_fault_that_gets_reported(ws, two, run):
+    a, b = two
+    locks.take(ws, "browser:gmail", a, "agent:x")
+    assert run("lock", "take", "browser:gmail", "--ticket", b, "--wait", "0s")[0] == 2
+    assert refusals.summary()["total"] == 0
+    assert run("lock", "free", "browser:gmail", "--ticket", b)[0] == 2  # another's lock: still counted
+    assert refusals.summary()["total"] == 1

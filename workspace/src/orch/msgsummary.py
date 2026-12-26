@@ -18,6 +18,11 @@ from orch import tickets
 from orch.errors import Refused
 
 MAX = 200
+# ORCH-6135: added to each line that hands a helper the answer command, so it is not refused first
+HINT = (
+    f"An answer longer than {MAX} characters also needs --summary "
+    f'"<what the person must know or do, at most {MAX} characters>".'
+)
 _CTRL = re.compile("[\u0000-\u0009\u000b-\u001f\u007f-\u009f​-‏  ‪-‮⁦-⁩﻿]")
 _TABLE_ROW = re.compile(r"^\s*\|.*\|\s*$", re.M)
 

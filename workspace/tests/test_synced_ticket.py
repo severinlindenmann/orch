@@ -8,7 +8,7 @@ import json
 import pytest
 from conftest import ensure_keys
 
-from orch import adapters, config, dispatcher, history, renew, runs, runs_live, tickets
+from orch import adapters, config, dispatcher, history, renew, reviewer, runs, runs_live, tickets
 
 
 def _plant(root, tid, fn):
@@ -63,7 +63,7 @@ def on(proj, monkeypatch):
     monkeypatch.setattr(runs_live, "_pressure", lambda root: None)
     monkeypatch.setattr(runs_live, "_full", lambda root: None)
     monkeypatch.setattr(runs_live, "_held", lambda root, by="": None)
-    monkeypatch.setattr(dispatcher, "_load", lambda: (1.0, 8))
+    monkeypatch.setattr(runs_live, "_load", lambda: (1.0, 8))
     config.set_dispatcher(proj, True)
     config.set_auto_max(proj, "10")
 
@@ -236,3 +236,84 @@ def test_waits_for_the_sign_in_set_on_this_computer_still_go_on(synced, claude, 
     assert tickets.set_prepare(synced, c["id"], "waiting", "orch", why="signed out", signin=True)
     renew.go_on(synced, "claude")
     assert sorted(t for t, _ in starts) == sorted([a["id"], b["id"], c["id"]])
+
+
+# ------------------------------------------------------------------ the Reviewer and Away mode (ORCH-5310)
+
+OPEN_PR = "https://github.com/acme/app/pull/12"
+
+
+def _open_pr(url):
+    return {
+        "url": url,
+        "number": 12,
+        "state": "OPEN",
+        "green": True,
+        "checks": 3,
+        "failed": 0,
+        "merged_at": None,
+        "files": [{"path": "src/a.py", "additions": 2, "deletions": 1}],
+        "added": {},
+    }
+
+
+def _unfinished(root, run):
+    """A ticket made here whose pull request is still open: in Review the Reviewer sends it back."""
+    done = "the stale record is fixed"
+    t = tickets.create(root, "Fix the stale run record", "human:tester", fields={"done_when": done})
+    tickets.set_human_review(root, t["id"], False, "human:tester")
+    tickets.check_add(root, t["id"], "Fix the stale record", "human:tester", covers=done)
+    assert run("check", "done", t["id"], "c1", "--pr", OPEN_PR, "--by", "human:tester")[0] == 0
+    return t["id"]
+
+
+@pytest.mark.parametrize("switch", ["reviewer", "auto_reviewer"])
+def test_a_ticket_sync_put_in_review_is_left_alone_by_the_reviewer(synced, run, starts, switch):
+    assert run("config", "set", f"workflow.{switch}", "on", "--by", "human:tester")[0] == 0
+    here, came = _unfinished(synced, run), _unfinished(synced, run)
+    tickets.set_status(synced, here, "review", "human:tester")
+    _plant(synced, came, lambda d: d.update(status="review"))
+    before = tickets.load(synced, came)
+    result = reviewer.run(synced, facts_of=_open_pr)
+    assert [(a["ticket"], a["verdict"]) for a in result["actions"]] == [(here, "back")]
+    assert [tid for tid, _ in starts] == [here]
+    assert tickets.load(synced, came) == before
+
+    tickets.set_status(synced, came, "active", "human:tester")
+    tickets.set_status(synced, came, "review", "human:tester")  # a person here sends it to Review
+    result = reviewer.run(synced, facts_of=_open_pr)
+    assert (came, "back") in [(a["ticket"], a["verdict"]) for a in result["actions"]]
+
+
+ROUTINE = (
+    "Should the retry wait two seconds or five seconds?",
+    ["two seconds", "five seconds"],
+    "two seconds",
+)
+
+
+@pytest.mark.parametrize("switch", ["away", "reviewer_answers"])
+@pytest.mark.parametrize(
+    "planted",
+    [
+        {"id": "q99"},  # the same question under another id: this computer never asked that one
+        {"recommended": "five seconds"},  # asked here, but sync changed which answer is suggested
+        {"because": "the other computer says so"},  # or what the person is shown with it
+    ],
+)
+def test_a_question_sync_brought_or_changed_is_not_answered_for_the_owner(
+    synced, monkeypatch, switch, planted
+):
+    monkeypatch.setattr(reviewer, "ROUTINE_WAIT", -60)
+    config.set_key(synced, "workflow", switch, True)
+    ids = {}
+    for name in ("here", "came"):
+        ids[name] = tid = tickets.create(synced, "Tune the retry", "human:tester")["id"]
+        tickets.set_human_review(synced, tid, False, "human:tester")
+        tickets.ask(synced, tid, *ROUTINE, "agent:claude")
+    _plant(synced, ids["came"], lambda d: d["questions"][0].update(planted))
+    rows = {a["ticket"]: a for a in reviewer.run(synced)["answers"]}
+    assert rows[ids["here"]]["done"] is True, rows
+    assert (rows[ids["came"]]["routine"], rows[ids["came"]]["done"]) == (False, False)
+    assert "this computer" in rows[ids["came"]]["why"]
+    assert tickets.load(synced, ids["came"])["questions"][0]["answer"] is None

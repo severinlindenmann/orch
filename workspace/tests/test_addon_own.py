@@ -150,6 +150,47 @@ def test_new_writes_the_light_template_that_checks_and_answers(ws, run):
     assert "printer" not in addons.active(ws)  # trying turns nothing on
 
 
+def test_the_next_step_new_prints_works_on_the_untouched_template(ws, run):
+    code, out, err = run("addon", "new", "printer")
+    assert code == 0, err
+    step = next(x for x in out.splitlines() if x.startswith("Try a command: orch "))
+    code, out, err = run(*step.removeprefix("Try a command: orch ").split())
+    assert code == 0 and "It answered as it should." in out, out + err
+    with pytest.raises(Refused, match="template's"):  # turning it on still needs its own words
+        addonown.read_folder(ws, "printer")
+
+
+@pytest.mark.parametrize("extra", [[], ["--json"]])
+def test_try_reports_an_unknown_command(ws, run, extra):
+    _make(run, ws)
+    code, out, err = run("addon", "try", "printer", "nosuch", *extra)
+    assert code == 1 and "did not take this command" in out, out + err
+
+
+def test_try_takes_a_refusal_in_plain_words(ws, run):
+    folder = _make(run, ws)
+    (folder / "main.py").write_text(
+        "import json, sys\nprint(json.dumps({'error': 'The printer is off.'}))\nsys.exit(2)\n", "utf-8"
+    )
+    code, out, err = run("addon", "try", "printer", "status", "--json")
+    assert code == 0 and "The printer is off." in out, out + err
+
+
+@pytest.mark.parametrize("title", ['My "tool"', "C:\\new\\ink", 'Ink "\\" größe'])
+def test_new_keeps_a_title_with_quotes_and_backslashes(ws, title):
+    base = addonown.scaffold(ws, "printer", title=title)
+    m = addons.parse_manifest(base / addons.MANIFEST)
+    assert m["dashboard"]["label"] == title
+    assert m["home_card"][0]["title"] == title
+    assert m["description"].startswith(f"{title}: ")
+
+
+def test_new_refuses_a_title_with_a_line_break(ws):
+    with pytest.raises(Refused, match="plain characters"):
+        addonown.scaffold(ws, "printer", title="Ink\nwatch")
+    assert not addonown.folder(ws, "printer").exists()
+
+
 def test_new_refuses_a_taken_or_reserved_name_and_an_existing_folder(ws, run):
     for name in ("ticket", "dashboard", "relay"):
         code, _, err = run("addon", "new", name)

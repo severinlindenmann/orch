@@ -79,7 +79,7 @@ def idea_act(root, text, by):
     manager run is started to write the first real draft. `--by` is a record, never proof: the dashboard runs this
     only for a click with a page session. Agents file ideas with `orch factory idea` as themselves."""
     if not is_person(by):
-        raise Refused("Only a person's click files an idea here. Agents use orch factory idea.", "refused")
+        raise Refused("Only a person's click files an idea here. Helpers use orch factory idea.", "refused")
     text = " ".join(str(text or "").split())
     if not text:
         raise Refused("Write your idea first.", "invalid")
@@ -211,7 +211,7 @@ def propose(root, order, data):
         # Read-only commands never log. A mutating proposal records ignored agent answers in core history.
         for q in authority.questions(store, ticket):
             if q.get("answer") is not None and authority.who(q).startswith("agent:"):
-                text = f"Factory ignored the agent answer to {q['id']}; a person must press Start."
+                text = f"Factory ignored the helper's answer to {q['id']}; a person must press Start."
                 if not any(h.get("text") == text for h in authority.history(ticket)):
                     orchcli.call(root, "log", order, text, write=True)
                     ticket = order_ticket(root, order)

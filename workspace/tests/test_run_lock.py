@@ -2,6 +2,7 @@
 
 import errno
 import os
+import threading
 from pathlib import Path
 
 import pytest
@@ -90,3 +91,36 @@ def test_a_dead_helpers_run_lock_is_taken_over_at_once(proj):
     with runs.locked(proj, "t_lockgg", wait=2.0):
         assert lock.read_text(encoding="utf-8") == procs.own_token()
     assert not list(lock.parent.iterdir())
+
+
+def test_two_threads_of_one_process_are_never_inside_together(proj):
+    """ORCH-5687: both threads write the same words into the lock, so the second one took the first one's lock
+    for its own (kept for NFS) and walked in, and whoever left first removed it."""
+    inside, second_in = threading.Event(), threading.Event()
+    leave = threading.Event()
+    failed = []
+
+    def first():
+        with runs.locked(proj, "t_lockhh"):
+            inside.set()
+            leave.wait(20)
+
+    def second():
+        try:
+            with runs.locked(proj, "t_lockhh", wait=20.0):
+                second_in.set()
+        except Exception as e:  # noqa: BLE001
+            failed.append(e)
+
+    a, b = threading.Thread(target=first), threading.Thread(target=second)
+    a.start()
+    assert inside.wait(10)
+    b.start()
+    try:
+        assert not second_in.wait(0.5), "the second thread is inside while the first still is"
+    finally:
+        leave.set()
+        a.join(20)
+        b.join(20)
+    assert second_in.is_set() and failed == [], "it gets in once the first left"
+    assert not list((runs.run_dir(proj) / "tickets").iterdir())

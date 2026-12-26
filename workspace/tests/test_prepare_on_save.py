@@ -67,7 +67,7 @@ def _prepare_soon(proj, tid, want, timeout=25.0):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         p = tickets.load(proj, tid).get("prepare") or {}
-        if p.get("state") == want and not runs.running(proj, tid):
+        if p.get("state") == want and not runs.snapshot(proj, tid).held:
             return p
         time.sleep(0.05)
     raise AssertionError(f"prepare did not reach {want}: {tickets.load(proj, tid).get('prepare')}")

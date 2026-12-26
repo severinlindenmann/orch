@@ -350,7 +350,8 @@ def _kept(lines: list[str]) -> list[str]:
 def link_sent(root: Path, mid: str, ticket: str) -> dict | None:
     """ORCH-3932: give a message we sent (no ticket yet) its ticket afterwards, so an answer to it and every
     later reply find that ticket (relay._sent_ticket). Returns the entry as it is now, or None when the sent
-    log has no message `mid` (gone, or never ours). The caller holds relay.lock."""
+    log has no message `mid` (gone, or never ours). The caller holds relay.lock; the log's own lock is taken
+    inside it (ORCH-5793: a send at the same moment lost its line)."""
     path = _sent_path(root)
     if path is None or not path.is_file():
         return None
@@ -431,6 +432,20 @@ def _here(root: Path, live: list[dict], peer: str, kind: str) -> str | None:
     if grant != "always" and grants.fits(root, peer, grants.V1_ACTION[kind]) is not None:
         return "always"
     return grant
+
+
+def _always_ids(root: Path, peer: str) -> dict:
+    """The live whole-workspace Always of `peer` for the card's two rights, by grant id: the card's Take back
+    (ORCH-4462)."""
+    from orch import grants
+
+    mine = [g for g in grants.listing(root, peer) if g.get("scope") == {"of": "workspace"}]
+    out = {}
+    for right, kind in (("tasks", "delegate"), ("work", "start")):
+        ids = [str(g.get("id")) for g in mine if g.get("action") == grants.V1_ACTION[kind]]
+        if ids := [i for i in ids if re.fullmatch(r"g_[a-z0-9]{16}", i)][:8]:
+            out[right] = ids
+    return out
 
 
 def _state(allowed, grant: str | None) -> str:
@@ -517,6 +532,8 @@ def _cards(root: Path, got: list[dict], gave: list[dict]) -> dict:
         }
         if files != texts:  # ORCH-5368: texts may be allowed where files are not
             card["files"] = files
+        if always := _always_ids(root, pid):
+            card["always"] = always
         if w.get("description"):  # UNTRUSTED when the workspace wrote it: shown as plain text only
             card["description"] = plain(w["description"], 200)
         if not card["online"] and (seen := _stamp(w.get("last_seen"))):
@@ -1054,7 +1071,42 @@ def needs(root: Path, now: dt.datetime | None = None) -> list[dict]:
         known = msgtrust.contacts(root)
     except Refused:  # turned on but not connected to a relay yet: nobody new, and nothing wrong to say
         return rows
+    # ORCH-5547: another computer took this workspace over with a connect code, or the relay unlinked it
+    if why := relay.key_refused(root):
+        moved = "" if why == relay.UNLINKED else "It may have moved to another computer. "
+        rows.append(
+            {
+                "id": "relay:key-refused",
+                "source": "relay",
+                "kind": "relay:key-refused",
+                "ticket": None,
+                "title": "This workspace is not connected to Relay any more",
+                "text": f"{why} {moved}To use it here, open Settings, Relay.",
+                "tone": "warn",
+                "since": relay.key_refused_since(root) or now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "actions": [{"label": "Later", "later": True}],
+            }
+        )
     for c in known:
+        if c.get("kind") == "workspace" and c.get("state") == "changed" and int(c.get("held") or 0) > 0:
+            # ORCH-5547: it moved to another computer: its messages wait until a person accepts the new key
+            name, n = plain(c.get("name") or "Another workspace", 60), int(c["held"])
+            wait = f"1 message from {name} waits" if n == 1 else f"{n} messages from {name} wait"
+            rows.append(
+                {
+                    "id": f"relay:workspace-key:{c['id']}",
+                    "source": "relay",
+                    "kind": "relay:workspace-key",
+                    "ticket": None,
+                    "title": f"Check {name} in Contacts",
+                    "text": f"{wait}: its key changed. "
+                    "If it moved to another computer, open Relay, Contacts to accept it.",
+                    "tone": "warn",
+                    "since": c.get("accepted_at") or now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "actions": [{"label": "Later", "later": True}],
+                }
+            )
+            continue
         if c.get("kind") == "phone" and c.get("state") == "changed":
             name = plain(c.get("name") or "Your device", 60)
             rows.append(
