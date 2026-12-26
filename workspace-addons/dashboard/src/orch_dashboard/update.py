@@ -236,16 +236,21 @@ def tick_once(root: Path, orch_bin, env_for, start=None) -> str:
         return "error"
 
 
-def start_ticker(root: Path, orch_bin, env_for, every: float = TICK_SECONDS) -> threading.Thread | None:
-    """The background look, in this dashboard's process (no daemon of its own)."""
+def start_ticker(
+    root: Path, orch_bin, env_for, every: float = TICK_SECONDS, stop: threading.Event | None = None
+) -> threading.Thread | None:
+    """The background look, in this dashboard's process (no daemon of its own). It ends when `stop` is
+    set (the server closed)."""
     if start_detached is None:
         return None
 
+    stop = stop or threading.Event()
+
     def loop():
-        time.sleep(min(every, 20))  # let the server come up first
-        while True:
+        wait = min(every, 20)  # let the server come up first
+        while not stop.wait(wait):
             tick_once(root, orch_bin, env_for)
-            time.sleep(every)
+            wait = every
 
     t = threading.Thread(target=loop, daemon=True, name="autoupdate")
     t.start()

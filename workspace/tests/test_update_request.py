@@ -32,6 +32,7 @@ def ws(proj, monkeypatch):
         json.dumps({"self": ME, "workspaces": [{"id": MGMT, "name": "Management"}]})
     )
     (proj / ".orch" / "run" / "tickets").mkdir(parents=True, exist_ok=True)
+    assert not autoupdate.status()["updating"]  # no update attempt of another test (ORCH-6267)
     installed = {"sha": OLD, "release": 16}
     monkeypatch.setattr(updateinfo, "installed", lambda: dict(installed))
     monkeypatch.setattr(

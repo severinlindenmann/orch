@@ -3887,6 +3887,9 @@ def _signin_answer(extra) -> dict:
 
 class _Server(BurstAccept, ThreadingHTTPServer):
     def server_close(self):
+        looks = getattr(self, "stop_looks", None)
+        if looks is not None:  # ORCH-6267: the background looks end with their server
+            looks.set()
         for other in getattr(self, "remote_servers", ()):
             other.server_close()
         if hasattr(self, "revisions"):
@@ -4028,8 +4031,9 @@ def make_server(
     if orch_bin == actions.SELF:  # the real server: the automatic update looks once a minute (off by default)
         from . import update
 
-        update.start_ticker(root, orch_bin, lambda: actions.human_env(root, orch_bin))
+        srv.stop_looks = threading.Event()
+        update.start_ticker(root, orch_bin, lambda: actions.human_env(root, orch_bin), stop=srv.stop_looks)
         from . import relaypull
 
-        relaypull.start(root, orch_bin, lambda: puller.page_seen, puller.forget)
+        relaypull.start(root, orch_bin, lambda: puller.page_seen, puller.forget, stop=srv.stop_looks)
     return srv
