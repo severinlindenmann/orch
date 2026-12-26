@@ -587,6 +587,13 @@ def test_a_key_under_another_name_stays_on_the_computer(proj, new_ticket, conn):
     assert conn.blobs == {}
 
 
+def test_only_a_webm_goes_under_the_webm_name():
+    """The EBML start alone is not enough: a Matroska file called .webm stays."""
+    matroska = KINDS["walk.webm"].replace(b"\x84webm", b"\x88matroska")
+    assert phone_view._own_kind(KINDS["walk.webm"], "walk.webm")
+    assert not phone_view._own_kind(matroska, "walk.webm")
+
+
 def test_a_fetched_video_is_checked_once_not_for_every_page(proj, new_ticket, conn, monkeypatch):
     from orch import relay
 
