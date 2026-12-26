@@ -172,9 +172,11 @@ def request(
 def _preview(root: Path, mid: str, frm: str, tid: str | None, g: dict | None, peer: str) -> dict:
     """What `request` would do with this message: reads only."""
     old = next((x for x in _load() if x.get("id") == mid and x.get("root") == str(root)), None)
-    if old:
+    # recorded as asking but its card was never made: `request` asks again, also when an Always exists now
+    no_card = bool(old and old.get("state") == "asking" and old.get("ticket") and not old.get("qid"))
+    if old and not no_card:
         text = "this request is recorded already, so nothing would change."
-    elif g:
+    elif g and not no_card:
         text = (
             f"orch would update itself at the next quiet moment (your Always for {peer}) and tell {peer} "
             "the old and the new version."
