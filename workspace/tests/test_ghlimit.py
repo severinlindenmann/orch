@@ -235,3 +235,22 @@ def test_a_waiting_take_says_how_long_until_room():
         "merge", "o/r#2", sleep=c.sleep, clock=c, on_wait=lambda left, waited: seen.append(waited)
     )
     assert seen and seen[0] == 0 and seen == sorted(seen)  # called before every nap, from the first one
+
+
+def test_helpers_and_scripts_leave_a_third_of_the_hour_for_orch_itself():
+    """ORCH-6231, 26 Dec: a labelling script took 110 of 120 places and the merge queue waited."""
+    ghlimit.set_limit("other", 6)
+    c = Clock()
+
+    def helper() -> bool:
+        return ghlimit.take("other", "s", wait=0, sleep=c.sleep, clock=c, helper=True)
+
+    for _ in range(4):
+        assert helper()
+        c.t += 60
+    assert not helper()  # two places are left, not for a script
+    for _ in range(2):
+        assert ghlimit.take("other", "queue", wait=0, sleep=c.sleep, clock=c)
+        c.t += 60
+    assert not ghlimit.take("other", "queue", wait=0, sleep=c.sleep, clock=c)  # the limit itself holds
+    assert ghlimit.kept("comment") == 0 and ghlimit.kept("merge") == 0

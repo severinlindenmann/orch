@@ -273,9 +273,10 @@ def dispatch(args, root: Path | None) -> bool:
         # for room, so waiting helpers and repeated runs never use up the hour
         peek = args.kind == "merge" and bool(args.what)
         secs = args.max_wait * 60
-        got = (
-            ghlimit.wait_room(args.kind, wait=secs) if peek else ghlimit.take(args.kind, args.what, wait=secs)
-        )
+        if peek:
+            got = ghlimit.wait_room(args.kind, wait=secs)
+        else:
+            got = ghlimit.take(args.kind, args.what, wait=secs, helper=True)
         if not got:
             raise Refused(
                 f"No room for one of the {ghlimit.WHAT[args.kind]} within {args.max_wait} minutes "
