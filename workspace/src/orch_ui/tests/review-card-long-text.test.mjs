@@ -12,9 +12,10 @@ test('review card head is never capped and the card has no fixed frame', () => {
   assert.doesNotMatch(css, /--swipe-card-h/);
   assert.match(css, /\.swipe-stage>\.swipe-card\{position:relative;inset:auto;overflow:visible/);
 });
-test('the answers bar is pinned to the bottom of the screen and holds the "If you approve" line (ORCH-477)', () => {
+test('the answers bar is pinned to the bottom of the screen; what the answers do stands on the card (ORCH-477, ORCH-4802)', () => {
   assert.match(css, /\.swipe-actions\{position:sticky;bottom:0;/);
-  assert.match(css, /\.swipe-bar-then\{order:-1;flex:1 1 100%/);
+  assert.doesNotMatch(css, /\.swipe-bar-then\{order:-1/);
+  assert.match(css, /\.swipe-card>\.swipe-bar-then,[^{]*\{[^}]*max-width:70ch/);
   assert.match(css, /body:has\(>\.tabbar\) \.swipe-actions\{bottom:calc\(var\(--touch\) \+ env\(safe-area-inset-bottom\)\)\}/);
 });
 test('the All cards list stays beside the deck below 1440 px and folds away only on a phone (ORCH-477)', () => {

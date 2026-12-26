@@ -590,7 +590,12 @@ function mountHomeResult(host) {
       locks.add(host.dataset.key);
       acceptHold(it, 'ok');
       const r = await reviewSendAnswer({id:c.id, digest:c.digest, verdict:'ok'});
-      if (!r.ok) { locks.delete(host.dataset.key); acceptRelease(it, false); return {status:0, message:clean(r.error?.message || 'Not saved. Try again.')}; }
+      if (!r.ok) {
+        locks.delete(host.dataset.key); acceptRelease(it, false);
+        const message = clean(r.error?.message || 'Not saved. Try again.');
+        window.orch.toast(message, 'error');  // stays when the row is mounted again from a changed result
+        return {status:0, message};
+      }
       setTimeout(async () => {
         window.orch.toast(word + ' · ' + title, 'ok');
         const row = host.closest('[data-need-row]');
@@ -602,6 +607,9 @@ function mountHomeResult(host) {
       }, 0);
       return {status:200, via:'dashboard'};
     }});
+  // A redraw leaves this host alone: when the result changed while Home is open the row is mounted again from the new card
+  // (label, title and digest together). An answer already on its way (Undo, sending) keeps the card the person clicked on.
+  mounted.stale = card => !!card && card.digest !== c.digest && !['pending', 'sending', 'sent'].includes(mounted.state.getState().phase);
   mounts.set(host, mounted);
 }
 async function reviewTermRun({id, digest}) {
@@ -938,7 +946,7 @@ function reviewAcceptedRow(a) {
     // CX-02: Keep working asks for paid helper work; the box says so, with the estimate when one is known
     host.replaceChildren(head, h('p', {className:'meta', 'data-key':key + '-cost'}, reviewSendBackWords(typeof ticketOf === 'function' ? ticketOf(a.ticket) : null)), box, h('div', {className:'row'}, cancel));
     if (!window.UI?.composer || typeof FEEDBACK_BOX === 'undefined') return;
-    comp = window.UI.composer(box, {...FEEDBACK_BOX, label:'What should change?', placeholder:'What should change?', sendLabel:'Keep working', interrupt:false, hint:'',
+    comp = window.UI.composer(box, {...FEEDBACK_BOX, label:'What should change?', placeholder:'What should change?', sendLabel:'Keep working', interrupt:false, hint:'', draftKey:'back:' + a.ticket,
       emptyError:'Write what should change, or add a file or a voice note.', dropTarget:host, dropLabel:'Drop to keep working with this', sendingText:'Sending…',
       onSend:async message => {
         busy = true;
@@ -1334,12 +1342,19 @@ const reviewExtraFirst = () => !reviewOwnCards().length;
 // here: one quiet line under the list.
 function reviewQueueLine() {
   const n = reviewScope ? 0 : array(state?.counts?.needs_you?.queue).length;
-  return n ? h('p', {className:'meta grow', 'data-key':'review-queue-line'}, window.DashHelpers.mergingWords(n)) : null;
+  return n ? h('p', {className:'meta grow', 'data-key':'review-queue-line'}, window.DashHelpers.mergeWaitWords(n, state.counts.needs_you.queue_since, now().getTime())) : null;
 }
 function reviewSetWaiting(main, deck) {
   reviewWaiting = deck ? array(deck.items).reduce((n, it) => n + (deck.answers?.[it.id] ? 0 : reviewWeigh(it)), 0) : null;
   const sub = main.querySelector('[data-key="heading"] p.muted');
   if (sub && sub.textContent !== reviewSubtitle()) sub.textContent = reviewSubtitle();
+}
+// ORCH-4802: the card group on screen (or Answered) stands in the address, so Back and a reload come back to it
+function reviewKeepGroup(name) {
+  if (typeof route !== 'function' || !reviewOnPage()) return;
+  const rest = reviewQuery().filter(p => !p.startsWith('group='));
+  if (name) rest.push('group=' + name);
+  history.replaceState(history.state, '', (reviewScope ? '#space/' + reviewScope + '/review' : '#review') + (rest.length ? '?' + rest.join('&') : ''));
 }
 // Mount the kit page once per host (render() calls this after every reconcile; the mounted host is left alone).
 function mountReview(main) {
@@ -1363,13 +1378,24 @@ function mountReview(main) {
     const queue = () => main.querySelector('[data-review-queue]');  // looked up at each change: a narrow page has another place
     const nav = main.querySelector('[data-review-nav]') || undefined;
     const want = /[?&]card=([^&]+)/.exec(typeof location === 'undefined' ? '' : location.hash || '');  // the ticket page's "Look and answer" opens this card
+    let startId = null;
+    try { startId = want ? decodeURIComponent(want[1]) : null; } catch (_) { /* a cut-off address: no card to open */ }
+    // ORCH-4802: Home's Comment (&comment=1) opens the card with the comment box open. It waits until that card is on
+    // screen (the deck can draw late) and then leaves the address, so a reload or Back does not open the box again
+    let comment = startId && /[?&]comment=1/.test(location.hash) ? startId : null;
+    const openComment = deck => {
+      if (!comment || deck?.items[deck.index]?.id !== comment) return;
+      comment = null;
+      history.replaceState(history.state, '', String(location.hash).replace('&comment=1', ''));
+      deck.openComment();
+    };
     // with helpers waiting on their screen (listed above the deck) the empty deck does not say "Nothing waits for you"
     // ORCH-1643: never "No cards to check" beside things that wait: the list above says it all
     // ORCH-3780: a workspace with no tickets yet has nothing answered either: the step is New ticket, not See answers
     const empty = () => reviewExtraRows().length ? {title:'No other cards', text:'What waits for you is listed ' + (reviewExtraFirst() ? 'above.' : 'below.')}
       : !snapshot && reviewNoTickets() ? {step:{label:'New ticket', href:'#new'}} : null;
     // nav: the switch stands above the Reviewer's blocks of Answered; compare:false: no Compare in the kit's own lists (O-06)
-    const page = window.UI.reviewPage(host, reviewApi(), {poll:3000, nav, phoneBar:!snapshot, barText:() => reviewScope ? '' : reviewSubtitle(), barMenu:() => reviewScope ? null : reviewAutoMenu(), compare:false, empty, extra:() => reviewExtraRows().length, startId:want ? decodeURIComponent(want[1]) : null, onChange:deck => { reviewDrawSide(queue(), deck); reviewSetWaiting(main, deck); reviewTicketFollow(deck); reviewGroupFollow(mounts.get(host)?.page); }, ticketHref:id => '#ticket/' + encodeURIComponent(id), ticketPanel:snapshot ? undefined : id => reviewTicketHref(id), laterDays:snapshot ? undefined : reviewLaterDays, decisionFirst:() => state?.settings?.decision_first_on === true, moreItems:snapshot ? undefined : reviewMoreItems});
+    const page = window.UI.reviewPage(host, reviewApi(), {poll:3000, nav, phoneBar:!snapshot, barText:() => reviewScope ? '' : reviewSubtitle(), barMenu:() => reviewScope ? null : reviewAutoMenu(), compare:false, empty, extra:() => reviewExtraRows().length, startId, group:(reviewQuery().find(p => p.startsWith('group=')) || '').slice(6), onGroup:reviewKeepGroup, onChange:deck => { reviewDrawSide(queue(), deck); reviewSetWaiting(main, deck); reviewTicketFollow(deck); reviewGroupFollow(mounts.get(host)?.page); openComment(deck); }, ticketHref:id => '#ticket/' + encodeURIComponent(id), ticketPanel:snapshot ? undefined : id => reviewTicketHref(id), laterDays:snapshot ? undefined : reviewLaterDays, decisionFirst:() => state?.settings?.decision_first_on === true, moreItems:snapshot ? undefined : reviewMoreItems});
     mounts.set(host, {destroy() { reviewWaiting = null; reviewDeck = null; reviewListFrom = 0; reviewListAll = false; reviewListCur = ''; reviewListOpen.clear(); reviewPanelWas = null; reviewMotionWas = null; reviewPanelGoing = null; reviewMainFrom = null; reviewGroup = ''; page.destroy(); }, page});
   });
   main.querySelectorAll('[data-review-host]').forEach(host => mounts.get(host)?.page?.syncBar?.());  // the phone's row and its sheet follow each paint (a switch saved)

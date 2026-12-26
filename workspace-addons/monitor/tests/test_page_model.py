@@ -281,6 +281,19 @@ def test_a_memory_hold_with_download_in_its_words_stays_memory():
     assert "memory" in page.build(page.from_api(status))["views"]["this"]["sentence"]["say"]
 
 
+def test_a_processor_hold_marks_its_tile_and_offers_no_folder_cleaning(busy):
+    busy["hold"] = {"on": True, "why": "processor", "waiting": 2}
+    busy["computers"][0]["cpu"]["busy"] = 11
+    busy["computers"][0]["memory"]["pressure"] = "low"
+    busy["computers"][0]["disks"][0].update(free_gb=200, full_in_days=None)
+    v = page.build(busy)["views"]["this"]
+    cpu, mem = v["numbers"][:2]
+    assert (cpu["state"], cpu["tone"]) == ("Helpers wait", "full")
+    assert mem["state"] == "Fine"
+    assert v["sentence"]["actions"] == []
+    assert v["sentence"]["more"] == "They start by themselves when it calms down."
+
+
 def _rules_page(*computers: str) -> dict:
     """The built-in rules as M1 hands them over, on a workspace with these computers beside its own."""
     from orch_monitor import rules

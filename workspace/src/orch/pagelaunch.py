@@ -66,7 +66,7 @@ def printable_launch_url(root: Path, server: str, base_url: str) -> str:
 
     if orch_home.install_kind() == "normal":
         raise Refused(PRINT_RETIRED)
-    if tickets._helper_tool() is not None and not is_test_workspace(root):
+    if tickets.helper_tool() is not None and not is_test_workspace(root):
         raise Refused("Only a person can print a sign-in link. Run orch start in your own terminal.")
     why: list = []
     token = write_launch_token(root, server, life=PRINTED_LIFE, why=why)  # the ONE writer (below), single use

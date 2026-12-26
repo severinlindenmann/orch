@@ -24,7 +24,7 @@ function find(node, key) {
 }
 const LOOK = {counts:{merge_left:2, steps_done:1, wait_passed:0, waits_backlog:0, parent_closed:1, look_alike:0, stale:0}, tickets:4, open:9, card:null, last:null};
 function context(list, result, snapshot = false) {
-  const ctx = {look:LOOK, fetch:async () => ({ok:!!ctx.look, status:ctx.look ? 200 : 503, json:async () => ctx.look}), snapshot, list, acts:[], toasts:[], location:{hash:'#tickets'}};
+  const ctx = {look:LOOK, fetch:async () => ({ok:!!ctx.look, status:ctx.look ? 200 : 503, json:async () => ctx.look}), snapshot, state:{}, list, acts:[], toasts:[], location:{hash:'#tickets'}};
   ctx.tickets = () => ctx.list;
   ctx.h = (tag, attrs, ...kids) => el(tag, attrs, kids);
   ctx.button = (text, cls, click) => { const b = el('button', {}, [text]); b.click = click; return b; };
@@ -144,6 +144,17 @@ test('with the kit starting moment (UI.launch) the menu shows its steps; a refus
     if (ok) { assert.equal(made[0].at, 1); assert.equal(row.hidden, true); assert.equal(ctx.location.hash, '#ticket/t_new123'); }
     else { assert.equal(made[0].failed, true); assert.equal(row.hidden, false); assert.equal(ctx.location.hash, '#tickets'); }
   }
+});
+
+test('ORCH-4802: the menu says a start costs; a signed-out helper shows why and Start is off', () => {
+  assert.equal(find(context(DEMO, {ok:true}).triageButton(), 'triage-cost').kids[0], 'A start uses paid helper time.');
+  const ctx = context(DEMO, {ok:true});
+  ctx.window.DashHelpers = {...helpers, helperStartReason:() => 'Your helper is not signed in yet.'};
+  const menu = ctx.triageButton();
+  assert.equal(find(menu, 'triage-cost').kids[0], 'Your helper is not signed in yet.');
+  assert.equal(find(menu, 'triage-start').disabled, true);
+  const done = find(menu, 'triage-lane-done'); done.checked = true; done.listeners.change();
+  assert.equal(find(menu, 'triage-start').disabled, true, 'ticking a lane does not turn Start on');
 });
 
 // ORCH-4983: the rules' numbers before the click, Triage now, Undo; the helper is one fold below

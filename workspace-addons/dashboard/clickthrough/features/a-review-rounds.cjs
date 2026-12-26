@@ -47,6 +47,13 @@ module.exports = {
     await shot('take-your-time');
     must(JSON.parse(orch('review', 'list', '--json')).cards.length === before, 'picking a group answered a card');
 
+    // ORCH-4802: the group stands in the address, so another page and Back come back to it
+    must((await page.evaluate(() => location.hash)).includes('group=time'), 'the group is not in the address');
+    await open('#tickets');
+    await page.goBack();
+    await page.waitForFunction(() => document.querySelector('[data-review-nav] button[data-group="time"]')?.getAttribute('aria-pressed') === 'true', null, { timeout: 10000 })
+      .catch(() => must(false, 'Back did not return to Take your time'));
+
     await page.locator('#deck').focus();
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => document.querySelector('[data-review-nav] button[data-show="deck"]:not([data-group])')?.getAttribute('aria-pressed') === 'true', null, { timeout: 5000 })

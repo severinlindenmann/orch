@@ -56,4 +56,6 @@ node --test "$here/../web-app-page-more.test.cjs"
 node --test "$here/../../web/sw.test.js"
 # the setup page's script: what it keeps and says when the relay refuses (no browser)
 node --test "$here/../signin-setup.test.cjs"
+# no word is lost to a bad line, a wrong clock or a reload (ORCH-5839), no browser
+node --test --test-timeout=20000 --test-force-exit "$here/../web-app-words.test.cjs"
 for s in ${ONLY:-webapp clickthrough screens install more walk places continue history chat updates stop badline}; do node "$here/$s.mjs"; done

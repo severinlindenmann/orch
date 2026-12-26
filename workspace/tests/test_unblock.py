@@ -15,6 +15,7 @@ PR2 = "https://github.com/acme/app/pull/13"
 HEAD = "a" * 40
 OK = {"status": "COMPLETED", "conclusion": "SUCCESS", "name": "test"}
 T0 = 1_800_000_000.0
+OWN = {"full_name": "acme/app"}
 LATER = T0 + ub.STUCK_MIN * 60 + 1
 
 
@@ -33,8 +34,9 @@ def view(head=HEAD, base="develop", **kw):
 
 
 class FakeGH:
-    def __init__(self, views, files=None, outcome=None):
+    def __init__(self, views, files=None, outcome=None, holders=None):
         self.views, self.file_map, self.outcome = views, files or {}, outcome
+        self.holders = holders or {}
         self.merged: list[tuple[str, str]] = []
         self.asked: list[str] = []
 
@@ -44,6 +46,9 @@ class FakeGH:
 
     def files(self, url):
         return self.file_map.get(url, ["workspace/src/orch/x.py"])
+
+    def inside(self, url, head, base):
+        return self.holders.get(url, [])
 
     def merge(self, url, head):
         self.merged.append((url, head))
@@ -375,6 +380,151 @@ def test_turns_do_not_repeat_the_note_on_the_role_ticket(proj, role, new_ticket,
     for i in range(8):
         ub.run(proj, now=T0 + i * 1000, gh=gh)
     assert sum("green and not merged" in h for h in history(proj, role)) == 2  # one per pull request
+
+
+# ---------------------------------------------------------------- inside another open pull request
+
+WORKFLOW = {PR: [".github/workflows/ci.yml"]}
+
+
+def questions(proj, tid):
+    return tickets.load(proj, tid).get("questions") or []
+
+
+@pytest.mark.parametrize("merging,files", [(True, WORKFLOW), (True, None), (False, None)])
+def test_inside_another_open_one_gets_no_card_no_note_no_merge(proj, role, linked, merging, files):
+    ub.set_merge(proj, "on" if merging else "off")
+    gh = FakeGH({PR: view()}, files=files, holders={PR: [99]})
+    before = history(proj, linked), history(proj, role)
+    _, res = two_passes(proj, gh)
+    assert gh.merged == [] and res["note"] is None and res["inside"]
+    assert questions(proj, linked) == []
+    assert (history(proj, linked), history(proj, role)) == before
+
+
+def test_card_comes_when_the_other_one_is_closed_without_merging(proj, role, linked):
+    two_passes(proj, FakeGH({PR: view()}, files=WORKFLOW, holders={PR: [99]}))
+    ub.run(proj, now=T0 + 899 * 60, gh=FakeGH({PR: view()}, files=WORKFLOW))
+    (q,) = questions(proj, linked)
+    assert "passed its checks 15 hours ago" in q["text"]
+
+
+@pytest.mark.parametrize(
+    "kw,holders,why",
+    [
+        ({"state": "MERGED"}, {}, "is merged"),
+        ({"state": "CLOSED"}, {}, "is closed"),
+        ({"isDraft": True}, {}, "is a draft"),
+        ({}, {PR: [99]}, "inside #99"),
+    ],
+)
+def test_open_card_closes_when_it_no_longer_applies(proj, role, linked, kw, holders, why):
+    two_passes(proj, FakeGH({PR: view()}, files=WORKFLOW))
+    res = ub.run(proj, now=LATER + 600, gh=FakeGH({PR: view(**kw)}, files=WORKFLOW, holders=holders))
+    (q,) = questions(proj, linked)
+    assert why in q["taken_back"]["reason"] and res["closed"] == ["#12"]
+    assert "took back" in res["note"]
+    if kw.get("state") != "MERGED":  # the reason gone again: asked again
+        again = FakeGH({PR: view()}, files=WORKFLOW)
+        ub.run(proj, now=LATER + 2 * ub.CLOSED_AGAIN, gh=again)  # green again: the clock starts
+        ub.run(proj, now=LATER + 2 * ub.CLOSED_AGAIN + ub.STUCK_MIN * 60 + 1, gh=again)
+        assert [x["answer"] is None for x in questions(proj, linked)] == [False, True]
+
+
+def test_card_asked_again_is_noted_again(proj, role, linked):
+    gh = FakeGH({PR: view()}, files=WORKFLOW)
+    two_passes(proj, gh)
+    ub.run(proj, now=LATER + 600, gh=FakeGH({PR: view()}, files=WORKFLOW, holders={PR: [99]}))
+    res = ub.run(proj, now=LATER + 1200, gh=gh)
+    assert res["asked"] and res["new"]
+
+
+def test_open_card_stays_without_an_answer_from_github(proj, role, linked):
+    two_passes(proj, FakeGH({PR: view()}, files=WORKFLOW))
+    for gh in (FakeGH({}), FakeGH({PR: view()}, files=WORKFLOW, holders={PR: None})):
+        ub.run(proj, now=LATER + 600, gh=gh)
+        assert [q["answer"] for q in questions(proj, linked)] == [None]
+
+
+def test_answered_card_is_not_repeated_after_the_checks_ran_again(proj, role, linked):
+    gh = FakeGH({PR: view()}, files=WORKFLOW)
+    two_passes(proj, gh)
+    tickets.take_back(proj, linked, questions(proj, linked)[0]["id"], "leave it", ub.BY)
+    ub.run(proj, now=LATER + 600, gh=FakeGH({PR: view(statusCheckRollup=[])}))
+    ub.run(proj, now=LATER + 1200, gh=gh)
+    ub.run(proj, now=LATER + 3000, gh=gh)
+    assert len(questions(proj, linked)) == 1
+
+
+def test_in_doubt_at_most_one_question_a_day_and_no_merge(proj, role, linked, new_ticket, run):
+    ub.set_merge(proj, "on")
+    other = new_ticket("Another workflow change")
+    run("ref", "add", other, PR2)
+    both = {PR: view(), PR2: view(head="b" * 40)}
+    gh = FakeGH(both, files={**WORKFLOW, PR2: WORKFLOW[PR]}, holders={PR: None, PR2: None})
+    two_passes(proj, gh)
+    asked = questions(proj, linked) + questions(proj, other)
+    assert len(asked) == 1 and "check that first" in asked[0]["text"]
+    ub.run(proj, now=LATER + 600, gh=gh)
+    assert len(questions(proj, linked) + questions(proj, other)) == 1
+    ub.run(proj, now=LATER + ub.DOUBT_EVERY, gh=gh)
+    assert len(questions(proj, linked)) == len(questions(proj, other)) == 1
+    plain = FakeGH({PR: view()}, holders={PR: None})
+    ub.run(proj, now=LATER + 3 * ub.DOUBT_EVERY, gh=plain)
+    assert plain.merged == []
+
+
+@pytest.mark.parametrize("fork", [{"full_name": "stranger/app"}, None])
+def test_a_forks_pull_request_holds_nothing(monkeypatch, fork):
+    row = {"number": 99, "state": "open", "base": {"ref": "develop"}, "head": {"sha": "c" * 40, "repo": fork}}
+    out = json.dumps([row])
+    monkeypatch.setattr(ub, "_gh", lambda: "/fake/gh")
+    monkeypatch.setattr(ub.ghmerge, "_gh_plain", lambda *a: type("P", (), {"returncode": 0, "stdout": out})())
+    assert ub.GitHub().inside(PR, HEAD, "develop") == []
+
+
+def test_a_draft_twin_with_the_same_head_holds_nothing(monkeypatch):
+    row = {
+        "number": 7,
+        "state": "open",
+        "draft": True,
+        "base": {"ref": "develop"},
+        "head": {"sha": HEAD, "repo": OWN},
+    }
+    out = json.dumps([row])
+    monkeypatch.setattr(ub, "_gh", lambda: "/fake/gh")
+    monkeypatch.setattr(ub.ghmerge, "_gh_plain", lambda *a: type("P", (), {"returncode": 0, "stdout": out})())
+    assert ub.GitHub().inside(PR, HEAD, "develop") == []
+
+
+@pytest.mark.parametrize(
+    "rows,expected",
+    [
+        ([(12, "open", "develop", HEAD)], []),  # itself
+        ([(99, "open", "develop", "c" * 40)], [99]),
+        ([(99, "closed", "develop", "c" * 40)], []),
+        ([(99, "open", "next", "c" * 40)], []),
+        ([(99, "open", "develop", HEAD)], []),  # the same head: the lower number is asked about
+        ([(7, "open", "develop", HEAD)], [7]),
+        (None, None),
+    ],
+)
+def test_github_says_which_open_ones_hold_the_commit(monkeypatch, rows, expected):
+    out = json.dumps(
+        None if rows is None
+        else [{"number": n, "state": s, "base": {"ref": b}, "head": {"sha": h, "repo": OWN}}
+              for n, s, b, h in rows]
+    )  # fmt: skip
+    seen = []
+
+    def fake(gh, args, timeout):
+        seen.append(args)
+        return type("P", (), {"returncode": 0, "stdout": out})()
+
+    monkeypatch.setattr(ub, "_gh", lambda: "/fake/gh")
+    monkeypatch.setattr(ub.ghmerge, "_gh_plain", fake)
+    assert ub.GitHub().inside(PR, HEAD, "develop") == expected
+    assert seen == [["api", f"repos/acme/app/commits/{HEAD}/pulls?per_page=100"]]
 
 
 # ---------------------------------------------------------------- prwait: merged meanwhile

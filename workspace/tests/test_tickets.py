@@ -490,7 +490,7 @@ def test_a_live_holders_lock_is_never_broken(proj, new_ticket):
     lock = proj / ".orch" / "tickets" / f".lock-{tid}"
     lock.write_text(tickets.procs.own_token(), encoding="utf-8")  # this process: alive
     with pytest.raises(Refused, match="busy"):
-        with tickets._locked(proj, tid, wait=0.3):
+        with tickets.locked(proj, tid, wait=0.3):
             pass
     assert lock.read_text(encoding="utf-8") == tickets.procs.own_token()
 
@@ -501,7 +501,7 @@ def test_a_nameless_lock_frees_in_seconds_not_half_a_minute(proj, run, new_ticke
     lock = proj / ".orch" / "tickets" / f".lock-{tid}"
     lock.write_text("", encoding="utf-8")
     with pytest.raises(Refused, match="busy"):  # just made: its writer is naming itself right now
-        with tickets._locked(proj, tid, wait=0.3):
+        with tickets.locked(proj, tid, wait=0.3):
             pass
     # the clock the lock code reads, not the kernel's file time (they differ at a fake clock)
     old = time.time() - 10

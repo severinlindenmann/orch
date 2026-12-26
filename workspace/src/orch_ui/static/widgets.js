@@ -582,9 +582,9 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
  const syncLater=it=>{const days=laterDaysOf(it);laterPick.hidden=!days.length;laterBtn.hidden=!!days.length;if(!days.length){laterPick.open=false;return}
   laterMenu.replaceChildren(laterItem('Later today','later-today',()=>fly('later')),...days.map((d,i)=>laterItem(d.label,'later-day-'+i,()=>{const x=items[idx];if(x!==it)return;d.onPick(it);if(!d.keep)fly('later')})))};
  const ownRow=el('div','swipe-own');ownRow.hidden=true;
- /* the line that says what an answer does is part of the pinned bar, so the bar never hides it (ORCH-477) */
+ /* the line that says what an answer does stands at the end of the card, not in the pinned bar (ORCH-4802, placeThen) */
  const thenEl=el('p','swipe-then swipe-bar-then');thenEl.hidden=true;
- const laterRow=el('div','swipe-later-row swipe-acts-row'),answersEl=el('div','swipe-answers');answersEl.append(talkBtn,noBtn,okBtn,ownRow);laterRow.append(laterBtn,laterPick,answersEl);acts.append(thenEl,laterRow);
+ const laterRow=el('div','swipe-later-row swipe-acts-row'),answersEl=el('div','swipe-answers');answersEl.append(talkBtn,noBtn,okBtn,ownRow);laterRow.append(laterBtn,laterPick,answersEl);acts.append(laterRow);
  host.replaceChildren(top,stage,acts,live);
  /* words */
  const isOpt=it=>!!(it&&it.preview&&it.preview.type==='options');
@@ -697,8 +697,12 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
  const words=it=>{const d=it&&drafts[it.id];return !!it&&(pins[it.id]||[]).length>0||!!d&&(!!String(d.text||'').trim()||(d.clips||[]).length>0||(d.files||[]).length>0)};/* a marked spot is a comment too */
  /* R4 A / R6 A: a comment that waits, or a part still open, makes Send back the filled button: Looks good never sends it along */
  const sugOf=it=>it&&sendsBack(it)&&(words(it)||it.blocked)?'no':it&&it.kind==='check'&&(it.checkSuggest==='ok'||it.checkSuggest==='no'||it.checkSuggest==='wait')?it.checkSuggest:it&&it.suggest&&!isOpt(it)?it.suggest:null;
+ /* ORCH-4802: the pinned bar holds the buttons only, so what they answer can be read above it. What each button does stands
+    at the end of the card; what is still left or wrong (ORCH-2593's strip, warn or bad) stays under the title. */
+ const placeThen=()=>{if(!cur)return;const hd=cur.querySelector('.swipe-head'),ft=cur.querySelector('.swipe-foot');hd?.querySelector('.swipe-left')?.remove();
+  const left=thenEl.querySelector('.swipe-left.open');if(left&&hd)hd.append(left);if(ft)cur.insertBefore(thenEl,ft);else cur.append(thenEl)};
  const syncWords=()=>{const it=items[idx];if(!it)return;syncLater(it);[[okBtn,'ok'],[noBtn,'no']].forEach(([b,v])=>{b.classList.toggle('suggested',sugOf(it)===v);b.querySelector('.act-sug')?.remove();if(sugOf(it)===v)b.append(el('span','opt-sug act-sug','Suggested'))});/* ORCH-5893: a pull request not merged yet: waiting (Later) is what the card suggests */[laterBtn,laterSum].forEach(b=>{const w=sugOf(it)==='wait';b.classList.toggle('suggested',w);b.classList.toggle('outline',w);b.classList.toggle('ghost',!w);b.querySelector('.act-sug')?.remove();if(w)b.append(el('span','opt-sug act-sug','Suggested'))});okBtn.querySelector('.act-word').textContent=okWord(it);noBtn.querySelector('.act-word').textContent=noWord(it);{const r=noBtn.querySelector('.ring'),want=it.kind==='check'||isList(it)?'play':'x';if(r&&r.dataset.icon!==want){r.replaceChildren(ic(want,18));r.dataset.icon=want}}
-  okBtn.classList.toggle('wait',okWord(it)==='Pick one'||!!it.blocked||(isIdeas(it)&&!ideaSort(it).any));okBtn.setAttribute('aria-disabled',String(!!it.blocked));talkBtn.hidden=isList(it)||sendsBack(it)&&it.kind!=='check';thenLine(thenEl,it);/* R4 A: one Comment on every card, a result's too (ORCH-2316) */
+  okBtn.classList.toggle('wait',okWord(it)==='Pick one'||!!it.blocked||(isIdeas(it)&&!ideaSort(it).any));okBtn.setAttribute('aria-disabled',String(!!it.blocked));talkBtn.hidden=isList(it)||sendsBack(it)&&it.kind!=='check';thenLine(thenEl,it);placeThen();/* R4 A: one Comment on every card, a result's too (ORCH-2316) */
   const own=ownAnswers(it),rn=isRun(it),only=ownOnly(it)||rn;[noBtn,okBtn].forEach(b=>{b.hidden=only});if(oneTap(it))okBtn.hidden=true;/* the answers are the buttons */if(ownOnly(it))talkBtn.hidden=true;/* a run card keeps Comment (R4 A) */ownRow.hidden=!own;/* a run card (ORCH-848) and a stuck card (ORCH-1108) answer with their own buttons */
   ownRow.replaceChildren(...(own||[]).map(a=>{const b=mk('own',null,a.label,null,()=>answerOwn(a));b.dataset.picked=a.picked;return b}));
   const st=cur&&cur.querySelector('.swipe-stamp.right');if(st)st.textContent=okWord(it)==='Pick one'?'Pick one first':okWord(it)};
@@ -1095,7 +1099,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   /* o.attach (composer options, ORCH-422): the text field is the shared box, so a screenshot pastes, files drop or pick and
      a voice note records into the same tray; Send back and Add note carry them (note.changes.files). */
   let box=null,ta;if(o.attach&&UI.composer){box=el('div');box.id='swipe-box-'+String(it.id).replace(/[^A-Za-z0-9_-]/g,'_');
-   const comp=UI.composer(box,{hint:'',...o.attach,send:false,interrupt:false,label:'What should change',placeholder:o.attach.placeholder||'Write, paste a picture or record',draft:dr.text,dropTarget:sh,onFiles:f=>{dr.files=f.slice();sync&&sync()}});
+   const comp=UI.composer(box,{hint:'',...o.attach,send:false,interrupt:false,label:'What should change',placeholder:o.attach.placeholder||'Write, paste a picture or record',draft:dr.text,draftKey:'review:'+it.id,draftFill:true,dropTarget:sh,onFiles:f=>{dr.files=f.slice();sync&&sync()}});
    box.comp=comp;ta=comp.field;if(dr.files&&dr.files.length)comp.restore({text:dr.text,files:dr.files})}
   else{ta=el('textarea');ta.placeholder=o.voice?'Type, or hold the mic and talk':'Type what should change';ta.setAttribute('aria-label','What should change');ta.value=dr.text}
   const voice=el('div','swipe-voice'),mic=btn('swipe-mic',[ic('mic',18),el('span','','Hold or tap to talk')]),wave=el('div','swipe-wave');for(let i=0;i<18;i++){const b=el('i');b.style.animationDelay=(i%6)*0.09+'s';wave.append(b)}
@@ -1123,14 +1127,14 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   const close=()=>{box&&box.comp.recorder&&box.comp.recorder.stop();closeOverlay();reset(cur);syncWords()};cancel.onclick=close;/* kept words make Send back the filled button (R4 A) */
   const leave=(verdict,note)=>{box&&box.comp.recorder&&box.comp.recorder.destroy();closeOverlay();const c=cur;busy=true;if(c&&c.dataset.item===it.id)c.classList.add('leaving');
    /* ORCH-5463: the typed words leave with the answer (note.draft): Undo, or the page after a save that failed, puts them back */
-   setTimeout(()=>{busy=false;const draft=drafts[it.id];delete drafts[it.id];commit(verdict,{...note,draft},it)},220)};
+   setTimeout(()=>{busy=false;const draft=drafts[it.id];delete drafts[it.id];box&&box.comp.dropDraft?.();commit(verdict,{...note,draft},it)},220)};
   const sent=()=>box?box.comp.files().map(({name,size,type,url})=>({name,size,type,url})):[];
   const words=()=>({text:(on&&ta.value.trim()?'On \u201c'+on+'\u201d: ':'')+ta.value.trim(),clips:o.voice?dr.clips.slice():[],pins:(pins[it.id]||[]).slice(),...(box?{files:sent()}:{})});
   back.onclick=()=>leave('talk',{changes:words(),about:about?about.v:null});
   use.onclick=()=>{picked[it.id]=about.v;leave('ok',{picked:about.v,changes:words()})};
   if(note)note.onclick=async()=>{const text=ta.value.trim(),files=sent();if((!text&&!files.length)||note.disabled)return;note.disabled=back.disabled=use.disabled=true;
    let r;try{r=await o.onNote(it,text,files)}catch(e){r={ok:false}}
-   if(r&&r.ok){delete drafts[it.id];closeOverlay();reset(cur);if(!o.quiet)say('Note added. The card stays; the work goes on.')}
+   if(r&&r.ok){delete drafts[it.id];box&&box.comp.dropDraft?.();closeOverlay();reset(cur);if(!o.quiet)say('Note added. The card stays; the work goes on.')}
    else{hint.textContent=(r&&r.error&&r.error.message)||'Could not save the note. Your words are kept.';sync()}};
   foot.append(cancel,...(note?[note]:[]),back,use);
   /* pull the handle down to close (the words stay) */
@@ -1279,7 +1283,7 @@ UI.pulseTrace=o=>{o=o||{};const from=Number(o.from),to=Number(o.to),span=Math.ma
 UI.pulseLegend=o=>{o=o||{};const box=el('div','pulse-legend'),item=(node,w)=>{const s=el('span');s.append(node,document.createTextNode(w));box.append(s)};
  item(el('i','pulse-spike'),'a step');item(el('i','pulse-file'),'a file written');
  [['helper','a helper\u2019s line'],['person','a person'],['needs','needs you']].forEach(([t,w])=>item(el('i','pulse-mark is-'+t),w));
- [['working','working'],['you','needs you'],['review','review'],['done','done'],['quiet','quiet']].forEach(([t,w])=>item(el('i','pulse-sw is-'+t),w));
+ [['working','working'],['review','review'],['done','done'],['quiet','quiet']].forEach(([t,w])=>item(el('i','pulse-sw is-'+t),w));
  const m=el('span','meta',o.note||'The thin line under a trace shows the state of the ticket over time.');box.append(m);return box};
 /* One activity line (ORCH-4232): UI.actRow({id, when, exact, icon, key, title, say:[parts], tier, end:[nodes], sel, fold})
    -> li.act-row with one button (data-id). say parts: a string, or {b:'name'} for a bold name. */

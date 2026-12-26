@@ -153,6 +153,6 @@ def test_the_first_look_is_cheap_and_asks_about_a_holder_only_now_and_then(proj,
     asked = []
     monkeypatch.setattr(procs, "owner_dead", lambda text: asked.append(text) or False)
     looked: dict = {}
-    assert [tickets._left_behind(lock, 30, looked) for _ in range(50)] == [False] * 50
+    assert [tickets.left_behind(lock, 30, looked) for _ in range(50)] == [False] * 50
     assert len(asked) == 1  # a wait loop turns every 20 ms
-    assert tickets._left_behind(lock.with_name("gone.lock"), 30, looked) is False
+    assert tickets.left_behind(lock.with_name("gone.lock"), 30, looked) is False

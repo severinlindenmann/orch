@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import sys
@@ -221,7 +222,7 @@ def _services_cmd(args, root: Path) -> None:
                 raise Refused(pagelaunch.PRINT_RETIRED)
             # a helper (detected, or any process inside an orch run); a headless server or proxy setup prints
             # it from a script outside a run (pagelaunch)
-            if tickets._helper_tool() is not None and not pagelaunch.is_test_workspace(root):
+            if tickets.helper_tool() is not None and not pagelaunch.is_test_workspace(root):
                 raise Refused("Only a person can print a sign-in link. Run orch start in your own terminal.")
         # ORCH-5049: a Start button that names one add-on starts that one only
         one = getattr(args, "addon", None)
@@ -300,6 +301,13 @@ def _services_cmd(args, root: Path) -> None:
             width = addons.name_width(a["addon"] for a in w["addons"])
             here = (root / ".orch").is_dir() and w["workspace"] == str(root.resolve())
             lines += [_status_line(a, width, here) for a in w["addons"]] or ["  nothing running"]
+        if (
+            root / ".orch"
+        ).is_dir() and not args.json:  # ORCH-4920: do helpers start and does work get merged?
+            from orch import standstill
+
+            with contextlib.suppress(Exception):  # an unreadable run record: the rest still shows
+                lines += standstill.status_lines(root)
         if (root / ".orch").is_dir() and not args.json:  # git notes for this workspace (a plain line each)
             from orch import cli_config
 
@@ -689,7 +697,7 @@ def _login(args, root: Path) -> None:
         return
     from orch import tickets
 
-    if tickets._helper_tool() is not None and not pagelaunch.is_test_workspace(root):
+    if tickets.helper_tool() is not None and not pagelaunch.is_test_workspace(root):
         raise Refused(f"Only a person can sign in. {LOGIN_LINE}")
     if not (root / ".orch").is_dir():
         raise Refused("This folder is not an orch workspace. Go into one, or run: orch init")

@@ -25,7 +25,7 @@ final class DraftAPart2UITests: XCTestCase {
         app.buttons["command-allow-once"].tap()
         let state = app.staticTexts["command-state"]
         XCTAssertTrue(state.waitForExistence(timeout: 10))
-        XCTAssertEqual(state.label, "Allowed on the phone")
+        XCTAssertEqual(state.label, "Allowed on the phone · from the relay", "decided through the feed, until the workspace says its word")
         XCTAssertFalse(app.buttons["command-allow-once"].exists, "the buttons go after the decision")
     }
 
