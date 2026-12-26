@@ -25,9 +25,10 @@
           "properties": {
             "question": { "type": "string", "pattern": "^q[0-9]{1,4}$" },
             "options": { "type": "array", "maxItems": 8, "items": { "type": "string", "minLength": 1, "maxLength": 80 }, "description": "Empty = free answer." },
-            "recommended": { "type": ["string", "null"] }
+            "recommended": { "type": ["string", "null"] },
+            "draft": { "const": true, "description": "Optional (23 Dec 2026): the question is a draft card. Only a person picks it, on the review page or a paired phone; `orch answer` refuses it. Older readers ignore it." }
           },
-          "description": "Present when the row can be answered in place: `orch answer <ticket> <question> <option>`."
+          "description": "Present when the row can be answered in place: `orch answer <ticket> <question> <option>` (not for a row with `draft`)."
         },
         "cli": { "type": "string", "minLength": 1, "maxLength": 300, "description": "Optional command that settles the row, shown to people who use the terminal." },
         "pull": {
