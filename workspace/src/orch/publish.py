@@ -1191,7 +1191,14 @@ def list_all(root: Path, timeout: float = 120, quick: bool = False) -> dict:
 
 def _file_links(root: Path, files: list) -> list:
     """A file whose key is on this computer gets its whole link ("link"), so it can be given again
-    (ORCH-6244). A plain link (no key) gets its address."""
+    (ORCH-6244). A plain link (no key) gets its address, which alone opens the file: a helper run of another
+    workspace gets neither that nor the one the server's list sends (ORCH-6296)."""
+    from orch import service_guard
+
+    if service_guard.visiting(root):
+        for f in files:
+            f.pop("url", None)  # every row, whether or not it says it is plain
+        return files
     cfg = net.read_json(net.secrets_dir(root) / "publish.json", {})
     base = str(cfg.get("url") or "").rstrip("/")
     for f in files:

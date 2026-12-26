@@ -452,6 +452,40 @@ def test_a_list_from_elsewhere_carries_no_file_key_and_no_view_token(two, monkey
     assert "KEY" in seen and "TOK" in seen
 
 
+def test_a_list_from_elsewhere_carries_no_address_of_a_plain_file(two, monkeypatch):
+    """ORCH-6296: a plain link needs no key, so its address alone opens the file: not for a visitor, neither
+    the one built here nor the one the server's list sends, online and offline."""
+    from orch import net, publish
+    from orch.errors import Refused
+
+    monkeypatch.setattr(addons, "_registered_workspaces", lambda root: {two.a.resolve(), two.b.resolve()})
+    cfg = net.secrets_dir(two.b) / "publish.json"
+    cfg.parent.mkdir(parents=True, exist_ok=True)
+    cfg.write_text(json.dumps({"url": "https://pub.example", "workspace": "b", "token": "t"}))
+    publish._remember(two.b, "f_abc", name="book.pdf", size=3, raw=True)
+    there = True
+
+    def api(root, method, path, body=None, **kw):
+        if not there:
+            raise Refused("No answer.")
+        if path.startswith("/v1/files"):
+            row = {"id": "f_abc", "name": "book.pdf", "size": 3, "expires_at": None, "raw": True}
+            return {"items": [{**row, "url": "https://pub.example/d/f_abc/book.pdf"}]}
+        return {"items": []}
+
+    monkeypatch.setattr(publish, "_api", api)
+    monkeypatch.setattr(publish, "unreachable", lambda e: True)
+    for there in (True, False):
+        listed = publish.list_all(two.b, quick=True)
+        assert ("unreachable" in listed) is not there
+        assert [f["name"] for f in listed["files"]] == ["book.pdf"]  # it still sees what is shared
+        assert "pub.example" not in json.dumps(listed)
+    monkeypatch.delenv("ORCH_RUN")  # the person there gets the address, both ways
+    for there in (True, False):  # noqa: B007 - api() reads it
+        files = publish.list_all(two.b, quick=True)["files"]
+        assert [f["link"] for f in files] == ["https://pub.example/d/f_abc/book.pdf"]
+
+
 @pytest.mark.parametrize("how", ["ORCH_ROOT", "cd"])
 def test_no_claim_and_no_start_reaches_another_workspace_below_the_commands(two, how, monkeypatch):
     """ORCH-5296: the claim and the start themselves refuse, so a command no list names (the next
