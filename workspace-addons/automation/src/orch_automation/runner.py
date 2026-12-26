@@ -36,8 +36,10 @@ def sdir(root: Path) -> Path:
 def load_config(root: Path) -> dict:
     """The [automation] table of .orch/config.toml: interval, inbox_every, reports_every; and core's [diag] report_tickets. The agent is [workspace] agent (core)."""
     p = root / ".orch" / "config.toml"
-    try:  # always UTF-8 (the Windows default code page would misread it); a file that is not: the defaults
-        whole = tomllib.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
+    # always UTF-8 (the Windows default code page would misread it), with or without a byte order mark (the
+    # core reads it so too); a file that is not: the defaults
+    try:
+        whole = tomllib.loads(p.read_text(encoding="utf-8-sig")) if p.is_file() else {}
     except (tomllib.TOMLDecodeError, OSError, UnicodeDecodeError):
         whole = {}
     t = whole.get("automation")
