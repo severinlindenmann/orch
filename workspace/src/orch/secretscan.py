@@ -1985,22 +1985,58 @@ def _views(window: bytes):
         yield part.decode("utf-16-be", "replace")
 
 
-_UNPACK_DEPTH = 3
+_UNPACK_DEPTH = 8  # a container still packed at this depth is refused, never passed unread (ORCH-5176)
 # all unpacked bytes of one file; a bigger container is refused, not skipped
 _UNPACK_LIMIT = 256 * 1024 * 1024
 
 
+def _packing(data: bytes) -> str | None:
+    """How the bytes are packed, by their first bytes: zip (docx and the like), gzip, bz2, xz, tar."""
+    import io
+    import zipfile
+
+    if data[:2] == b"PK" and zipfile.is_zipfile(io.BytesIO(data)):
+        return "zip"
+    if data[:2] == b"\x1f\x8b":
+        return "gzip"
+    if data[:3] == b"BZh" and data[4:10] in (b"1AY&SY", b"\x17rE8P\x90"):  # a block, or an empty first part
+        return "bz2"
+    if data[:6] == b"\xfd7zXZ\x00":
+        return "xz"
+    if len(data) > 512 and data[257:262] == b"ustar":
+        return "tar"
+    return None
+
+
+def _stream(g, limit: int) -> bytes:
+    """What a gzip, bz2 or xz stream holds, at most limit + 1 bytes; of a cut-off or damaged one the part that
+    can still be read (a log copied half way is a leak too)."""
+    out = bytearray()
+    try:
+        while len(out) <= limit and (part := g.read1(min(1 << 20, limit + 1 - len(out)))):
+            out += part
+    except MemoryError:
+        raise
+    except Exception:  # noqa: BLE001 - the readable part is scanned
+        pass
+    return bytes(out)
+
+
 def _unpacked(data: bytes, budget: list[int], depth: int = 0):
-    """The bytes themselves, then (zip, docx and the like, gzip, tar) everything inside, nested up to a few
-    levels: a secret inside a compressed stream is as much a leak as one in the clear (#915)."""
+    """The bytes themselves, then (zip, docx and the like, gzip, bz2, xz, tar) everything inside, nested up to
+    _UNPACK_DEPTH levels: a secret inside a compressed stream is as much a leak as one in the clear (#915).
+    Raises OverflowError when it is packed deeper or holds more than the budget."""
     import gzip
     import io
     import tarfile
     import zipfile
 
     yield data
-    if depth >= _UNPACK_DEPTH:
+    kind = _packing(data)
+    if kind is None:
         return
+    if depth >= _UNPACK_DEPTH:
+        raise OverflowError("packed too deep")
 
     def take(chunk: bytes):
         budget[0] -= len(chunk)
@@ -2009,7 +2045,7 @@ def _unpacked(data: bytes, budget: list[int], depth: int = 0):
         yield from _unpacked(chunk, budget, depth + 1)
 
     try:
-        if data[:2] == b"PK" and zipfile.is_zipfile(io.BytesIO(data)):
+        if kind == "zip":
             with zipfile.ZipFile(io.BytesIO(data)) as z:
                 for info in z.infolist():
                     if info.is_dir():
@@ -2017,17 +2053,29 @@ def _unpacked(data: bytes, budget: list[int], depth: int = 0):
                     if info.file_size > budget[0]:
                         raise OverflowError("container too large")
                     yield from take(z.read(info))
-        elif data[:2] == b"\x1f\x8b":
+        elif kind == "gzip":
             with gzip.GzipFile(fileobj=io.BytesIO(data)) as g:
-                chunk = g.read(budget[0] + 1)
+                chunk = _stream(g, budget[0])
             yield from take(chunk)
-        elif len(data) > 512 and data[257:262] == b"ustar":
+        elif kind == "bz2":
+            import bz2
+
+            with bz2.BZ2File(io.BytesIO(data)) as g:
+                chunk = _stream(g, budget[0])
+            yield from take(chunk)
+        elif kind == "xz":
+            import lzma
+
+            with lzma.LZMAFile(io.BytesIO(data)) as g:
+                chunk = _stream(g, budget[0])
+            yield from take(chunk)
+        else:
             with tarfile.open(fileobj=io.BytesIO(data)) as t:
                 for m in t:
                     f = t.extractfile(m) if m.isfile() else None
                     if f is not None:
                         yield from take(f.read(budget[0] + 1))
-    except OverflowError:
+    except (OverflowError, MemoryError, ImportError):  # could not look inside: never a pass
         raise
     except Exception:  # noqa: BLE001 - not a readable container after all: the bytes above were scanned
         return
@@ -2182,10 +2230,10 @@ def scan_file(
 ) -> tuple[list[dict], bool]:
     """(hits, inside) for one file: the one scan every door uses for file bytes (relay sends, publish uploads,
     `orch secret scan`; R4.3, ORCH-3718). The file itself, then what is packed inside it (zip, docx and the
-    like, gzip, tar; nested, within one unpack budget), each in overlapping windows read in every encoding
-    (_views). name picks the code, page, style sheet and test-file readings for the file itself, never for
-    what is unpacked from it. inside: the hits are in a file packed inside. Raises when the scan cannot run
-    (a container over the budget too): callers refuse, never pass."""
+    like, gzip, bz2, xz, tar; nested, within one unpack budget), each in overlapping windows read in every
+    encoding (_views). name picks the code, page, style sheet and test-file readings for the file itself,
+    never for what is unpacked from it. inside: the hits are in a file packed inside. Raises when the scan
+    cannot run (a container over the budget or packed too deep too): callers refuse, never pass."""
     for blob in _unpacked(data, [_UNPACK_LIMIT]):
         own = blob is data
         found = _scan_bytes(
@@ -2222,6 +2270,11 @@ def refuse_if_secret(
     value."""
     try:
         found, inside = scan_file(data, root, name=name, strict=strict)
+    except OverflowError:
+        raise Refused(
+            f"The {what} is packed too deep or too big for orch to check it for secrets, so nothing was "
+            f"{verb}. Unpack it and try again with the files inside."
+        ) from None
     except Exception:  # noqa: BLE001 - a scan that cannot run is never a pass
         raise Refused(
             f"orch could not check the {what} for secrets, so nothing was {verb}. Try again."
