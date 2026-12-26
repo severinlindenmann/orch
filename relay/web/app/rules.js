@@ -438,7 +438,10 @@
     return out;
   }
 
-  const api = { keepFiles, askedFile, askedLast, FILE_WHY, mediaOf, linkParts, ticketStatus, ticketGroups, ticketFact, STATUS_WORD, installMode, tabOf, ticketView, stopView, liveWord, reviewButtons, presence, initials, FRESH_MS,
+  // General chat (ORCH-6216): "Got it", "working" and where a text was put are marks on my own text, never lines of the chat.
+  const isMark = (b) => !!b && !!((b.update && ['ack', 'working'].includes(b.update.kind)) || b.sorted);
+
+  const api = { isMark, keepFiles, askedFile, askedLast, FILE_WHY, mediaOf, linkParts, ticketStatus, ticketGroups, ticketFact, STATUS_WORD, installMode, tabOf, ticketView, stopView, liveWord, reviewButtons, presence, initials, FRESH_MS,
     groupDrop, cleanName, groupsOf, groupEventText, taskLabel, groupReplyTo, teamMembers, stripText, teamCandidates, addText, addedLine,
     mentionQuery, mentionMatches, mentionInsert, mentionsKept, dashboardUrl, publishLink, startRows, placeRows, imageAnchor, htmlAnchor, feedbackOf,
     feedbackText, locationOf, mapLink, canSpeak };

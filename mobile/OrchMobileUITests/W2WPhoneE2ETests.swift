@@ -447,7 +447,7 @@ final class W2WPhoneE2ETests: XCTestCase {
             must(app, app.buttons["room-\(id)"], "workspace in Chats"); app.buttons["room-\(id)"].tap()
             let accept = el(app, "accept-workspace")   // once per workspace, on the phone
             if accept.waitForExistence(timeout: 10) { accept.tap(); _ = accept.waitForNonExistence(timeout: 10) }
-            must(app, app.buttons["general-\(id)"], "Your helper"); app.buttons["general-\(id)"].tap()
+            must(app, app.buttons["general-\(id)"], "General chat"); app.buttons["general-\(id)"].tap()
             type(app, "composer-field", words)
             must(app, text(app, words), "my bubble")
             XCTAssertTrue(el(app, "receipt-sent").waitForExistence(timeout: 20) || el(app, "receipt-delivered").exists, "the relay has it")

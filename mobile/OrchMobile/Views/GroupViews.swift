@@ -293,11 +293,11 @@ struct GroupHistoryView: View {
                 if groups.isEmpty { Text("No finished groups yet.").foregroundStyle(Theme.muted) }
                 ForEach(groups, id: \.key) { GroupListRow(group: $0, history: true) }
             }.padding(16)
-        }.background(Theme.bg).navigationTitle("Earlier").navigationBarTitleDisplayMode(.inline)
+        }.background(Theme.bg).navigationTitle("Older messages").navigationBarTitleDisplayMode(.inline)
     }
 }
 
-/// A past General day pushed from Earlier: "Back to today" leaves it (like ChatHistoryView's dismiss).
+/// A past General day pushed from Older messages: "Back to chat" leaves it (like ChatHistoryView's dismiss).
 private struct HistoryDayView: View {
     let workspaceId: String
     let day: String

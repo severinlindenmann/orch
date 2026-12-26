@@ -7,6 +7,22 @@ struct LocalSnapshot: Codable, Equatable {
     static let currentVersion = 1
     /// Newest messages kept; older ones come back by scrolling up.
     static let messageLimit = 500
+    /// General opens from what the phone kept, also offline (ORCH-6216): this many of its newest messages stay per
+    /// workspace, however much the tickets wrote since, and at most `generalTotal` over all workspaces.
+    static let generalLimit = 500, generalTotal = 2_000
+
+    /// What is kept of `messages` (newest first). `wholeTo`: below that time messages are missing, so nothing older is
+    /// kept (the next start would show the hole as if nothing had been said).
+    static func kept(_ messages: [PhoneMessage], wholeTo: String? = nil) -> [PhoneMessage] {
+        var perWorkspace: [String: Int] = [:], general = 0, out: [PhoneMessage] = []
+        for (i, m) in messages.enumerated() {
+            if let wholeTo, m.message.createdAt < wholeTo { break }
+            let chat = m.message.ticket == nil && m.message.body.general == true
+            if chat { perWorkspace[m.workspaceId, default: 0] += 1; general += 1 }
+            if i < messageLimit || (chat && perWorkspace[m.workspaceId]! <= generalLimit && general <= generalTotal) { out.append(m) }
+        }
+        return out
+    }
 
     var version = LocalSnapshot.currentVersion
     var phoneId: String
@@ -14,11 +30,11 @@ struct LocalSnapshot: Codable, Equatable {
     var workspaces: [Workspace]
     var questions: [Question]
     var questionLog: [String: Question]
-    /// Newest first, at most `messageLimit`.
+    /// Newest first, what `kept` leaves.
     var messages: [PhoneMessage]
     var updates: [TicketUpdate]
     var answers: [String: String]
-    /// Cursor for older messages; nil when the list was cut at `messageLimit` (the next refresh sets it again).
+    /// Cursor for older messages; nil when the list was cut (the next refresh sets it again).
     var messagesNext: String?
     /// The device feed read so far (ORCH-3535, issue 4459): nil in a file from before, then the feed is read from the start.
     var feed: KeptFeed? = nil

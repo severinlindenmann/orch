@@ -123,6 +123,13 @@ const tickets = async (pg) => { await pg.locator('body[data-state=app]').waitFor
   const waits = chat.locator('.msg-state.x-wait').first();
   await waits.waitFor();
   must((await waits.locator('svg').count()) === 1 && (await waits.evaluate((el) => getComputedStyle(el, '::before').display)) === 'none', 'Waiting to send shows one mark');
+  // General chat (ORCH-6216): the text stays in this chat (no new ticket); "Got it" and "working" are marks, not lines
+  must((await chat.page().locator('#b-thread h1').textContent()) === 'General chat', 'the chat is called General chat');
+  const mine = (await inboxOf(sales)).find((m) => m.body && m.body.text === 'Thank you.');
+  must(mine && mine.body.general === true && !mine.ticket, 'a text there is a General text');
+  for (const kind of ['ack', 'working']) await wsSend(sales, { to: 'phones', type: 'text', reply_to: mine.id, body: { text: 'mark ' + kind, general: true, update: { kind } } });
+  await chat.locator('.msg-state', { hasText: 'Read' }).first().waitFor({ timeout: 20000 });
+  must((await chat.getByText(/mark (ack|working)/).count()) === 0, 'a helper read it: the text says Read, and the marks are no lines');
   await page.setViewportSize({ width: 390, height: 844 });
   must(await hintFits(), 'the hint of the chat box is readable in full at 390');
   await page.waitForTimeout(150);

@@ -162,6 +162,7 @@ actor MockRelay: RelayAPI {
         if UserDefaults.standard.bool(forKey: "mockLong") { received.append(Self.longReport) }   // draft A Details shots (ORCH-2537)
         if let state = UserDefaults.standard.string(forKey: "mockToolAlert") { received.append(Self.toolAlert(state)) }
         if UserDefaults.standard.bool(forKey: "mockChatDays") { let d = Self.chatDays(); sentMessages += d.sent; received += d.received }
+        if UserDefaults.standard.bool(forKey: "mockGeneral") { let d = Self.generalDays(); sentMessages += d.sent; received += d.received }
         if UserDefaults.standard.bool(forKey: "mockEarlier") {
             for (id, name) in GroupMock.names where names[id] == nil { names[id] = name }
             received += Self.earlierDays()
@@ -634,6 +635,35 @@ actor MockRelay: RelayAPI {
                  text("m_cd_t1", 600, mine: true, "Good morning. What is due next?", by: "you", day: today)],
                 [text("m_cd_y2", 89_900, mine: false, "All set. Your tickets are saved.", by: Self.pilatus, day: yesterday),
                  text("m_cd_t2", 540, mine: false, "Your car tax is due on 30 Nov.", by: Self.pilatus, day: today)])
+    }
+
+    /// Test and screenshot hook `-mockGeneral YES` (ORCH-6216): a General chat of ten days with Pilatus, 104 messages.
+    static func generalDays(now: Date = Date()) -> (sent: [PhoneMessage], received: [PhoneMessage]) {
+        let f = ISO8601DateFormatter()
+        var sent: [PhoneMessage] = [], received: [PhoneMessage] = []
+        func add(_ id: String, _ ago: TimeInterval, mine: Bool, _ t: String) {
+            var body = TextBody(text: t, general: true); body.by = mine ? "you" : Self.pilatus; body.via = mine ? "phone" : "helper"
+            let m = PhoneMessage(message: TextMessage(id: id, from: mine ? "ph_iphone0001" : Self.pilatus, to: mine ? Self.pilatus : "ph_iphone0001", type: "text",
+                                                      createdAt: f.string(from: now.addingTimeInterval(-ago)), ticket: nil, body: body),
+                                 workspaceName: "Pilatus Workspace", deliveredAt: mine ? f.string(from: now.addingTimeInterval(-ago + 1)) : nil)
+            if mine { sent.append(m) } else { received.append(m) }
+        }
+        let talk = [("What is still open for the spring fair?", "Two things: the stand plan and the flyer."),
+                    ("Who prints the flyer?", "The print shop in Lucerne, by Friday."),
+                    ("Please remind me on Thursday.", "I will. The stand plan is with the organiser."),
+                    ("How many people signed up?", "48 so far, 6 more than last year.")]
+        for day in [10, 8, 6, 5, 2, 1] {
+            for n in 0..<8 {
+                let t = talk[n % talk.count], at = Double(day) * 86_400 + Double(8 - n) * 600
+                add("m_gd\(day)q\(n)", at, mine: true, n < 4 ? t.0 : "And then? (\(n))")
+                add("m_gd\(day)a\(n)", at - 60, mine: false, n < 4 ? t.1 : "Done, step \(n) of day \(day) is saved.")
+            }
+        }
+        for (n, t) in talk.enumerated() {
+            add("m_gd0q\(n)", Double(4 - n) * 180, mine: true, t.0)
+            add("m_gd0a\(n)", Double(4 - n) * 180 - 60, mine: false, t.1)
+        }
+        return (sent, received)
     }
 
     /// Test hook `-mockEarlier YES` (with `-mockGroups YES`): Finance's Chat has three earlier days; "car tax" is only in a

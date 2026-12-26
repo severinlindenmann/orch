@@ -5,17 +5,37 @@ struct ChatHistoryView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
+    @State private var memo = DaysMemo()
+    private var searching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    /// The chat's past days, worked out once per change and day: typing in the search never sorts the chat again.
+    private final class DaysMemo {
+        private var items: [ConvItem] = [], today: String?, days: [ChatDay.Day] = []
+        func days(_ items: [ConvItem], today: String) -> [ChatDay.Day] {
+            if today != self.today || items != self.items { self.items = items; self.today = today; days = ChatDay.split(items, today: today).past }
+            return days
+        }
+    }
+
+    /// With the archive on: its days (a search reads every past day). With it off: every past day.
+    static func listed(_ days: [ChatDay.Day], cutoff: String?, searching: Bool) -> [ChatDay.Day] {
+        guard let cutoff, !searching else { return days }
+        return days.filter { $0.items.contains { GeneralArchive.isOld($0.at, cutoff) } }
+    }
 
     var body: some View {
         NavigationStack {
             TimelineView(.everyMinute) { context in
                 let today = ChatDay.key(for: context.date)
-                let days = ChatDay.split(model.conversationItems(.general(workspace: workspaceId)), today: today).past
+                let days = Self.listed(memo.days(model.conversationItems(.general(workspace: workspaceId)), today: today),
+                                       cutoff: GeneralArchive.cutoff(days: model.archive.autoDays, now: context.date), searching: searching)
+                let loading = model.hasOlderMessages && !model.olderFailed
                 List {
-                    Section("Earlier days") {
+                    Section("Days") {
                         switch ChatDay.find(days, query) {
+                        case .noHistory where loading, .noMatch where loading: EmptyView()   // the row below says it
                         case .noHistory:
-                            Text("Nothing here yet. Past days of this chat show up here.")
+                            Text("Nothing here yet. Older messages of this chat show up here.")
                                 .themeFont(15).foregroundStyle(Theme.muted).listRowBackground(Theme.bg)
                         case .noMatch(let term):
                             // The field's own ⓧ clears too; this button keeps one next action in view once the keyboard is gone.
@@ -48,6 +68,7 @@ struct ChatHistoryView: View {
                                 }.listRowBackground(Theme.bg).accessibilityIdentifier("history-day-\(day.day)")
                             }
                         }
+                        if loading { loadRow }
                     }
                     Section("Finished groups") {
                         let all = GroupRoomRules.rows(model.groups, closed: true).filter { $0.key.host == workspaceId }
@@ -66,9 +87,9 @@ struct ChatHistoryView: View {
                 }.listStyle(.plain).scrollContentBackground(.hidden).background(Theme.bg)
                     .accessibilityIdentifier("history-list")
             }
-            .foregroundStyle(Theme.text).navigationTitle("Earlier").navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, prompt: "Search earlier messages and groups")
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Back to today") { dismiss() } } }
+            .foregroundStyle(Theme.text).navigationTitle("Older messages").navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $query, prompt: "Search messages and groups")
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Back to chat") { dismiss() } } }
             // A pushed group room links "From ticket ›" / "Open task ›" (and info) by ChatRoute value: this stack needs
             // the same destinations as the chats list, or those links do nothing here.
             .navigationDestination(for: ChatRoute.self) { route in
@@ -81,6 +102,18 @@ struct ChatHistoryView: View {
                 }
             }
         }.tint(Theme.brand)
+    }
+
+    /// What this phone does not hold yet comes page by page while the end of the list shows, so a search ends only at the
+    /// chat's beginning.
+    private var loadRow: some View {
+        HStack(spacing: 8) { ProgressView(); Text(searching ? "Searching older messages…" : "Loading older messages…") }
+            .themeFont(15).foregroundStyle(Theme.muted).frame(maxWidth: .infinity, minHeight: 44)
+            .listRowBackground(Theme.bg).listRowSeparator(.hidden).accessibilityIdentifier("history-loading")
+            .task(id: model.messagesNext) {
+                while model.loadingOlder && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
+                if !Task.isCancelled { await model.loadOlderMessages() }
+            }
     }
 }
 

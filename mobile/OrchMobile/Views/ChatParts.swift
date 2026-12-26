@@ -504,7 +504,7 @@ struct MessageBubble: View {
                     if footerStamp {
                         if mine {
                             ReceiptView(receipt: item.receipt ?? .sent, time: ChatBuilder.timeText(item.at), note: waitNote, onRetry: onRetry, onDiscard: onDiscard,
-                                        tint: Theme.mineStamp, waitingWord: waitingWord)
+                                        tint: Theme.mineStamp, waitingWord: waitingWord, word: item.receiptWord)
                                 .frame(maxWidth: .infinity, alignment: .trailing)
                         } else {
                             Text(ChatBuilder.timeText(item.at)).themeFont(12).foregroundStyle(Theme.muted).frame(maxWidth: .infinity, alignment: .trailing)
@@ -595,7 +595,7 @@ struct MessageBubble: View {
     private var footerStamp: Bool { needsOwnLine || !(inlineStamp || mediaOnly || filesOnly) }
     @ViewBuilder private func stamp(onMedia: Bool) -> some View {
         Group {
-            if mine { ReceiptView(receipt: item.receipt ?? .sent, time: ChatBuilder.timeText(item.at), inline: true, tint: onMedia ? .white : Theme.mineStamp, waitingWord: waitingWord) }
+            if mine { ReceiptView(receipt: item.receipt ?? .sent, time: ChatBuilder.timeText(item.at), inline: true, tint: onMedia ? .white : Theme.mineStamp, waitingWord: waitingWord, word: item.receiptWord) }
             else { Text(ChatBuilder.timeText(item.at)).themeFont(12).foregroundStyle(onMedia ? .white : Theme.muted) }
         }.padding(.horizontal, onMedia ? 8 : 0).padding(.vertical, onMedia ? 3 : 0)
             .background(onMedia ? Color.black.opacity(0.6) : Color.clear, in: Capsule())

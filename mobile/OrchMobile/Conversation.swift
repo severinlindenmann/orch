@@ -60,10 +60,11 @@ enum Receipt: Equatable, Sendable {
     case queued               // clock: still on the phone
     case sent                 // ✓ the relay stored it
     case delivered            // ✓✓ the workspace has it (delivered_at)
-    case started              // ✓✓ + "Started": an ack/working update names it (reply_to)
+    case started              // ✓✓ + "Started": an ack/working update names it (reply_to); in General only "working": the helper has it
+    case read                 // ✓✓ General: a helper read it, and is not on it any more (ORCH-6216)
     case failed(String)       // "Not sent" + NotSentNote's safe recovery sentence (never the relay's text); Try again / Discard
     var ticks: Int {
-        switch self { case .queued, .failed: 0; case .sent: 1; case .delivered, .started: 2 }
+        switch self { case .queued, .failed: 0; case .sent: 1; case .delivered, .started, .read: 2 }
     }
 }
 
@@ -102,6 +103,8 @@ struct ConvItem: Identifiable, Equatable, Sendable {
     /// The helper's first ticket chat line after the person's own: an answer to it, so it counts as unread.
     var answersMe: Bool = false
     var receipt: Receipt? = nil
+    /// The newest text of this phone in General: its state is written out next to the ticks.
+    var receiptWord = false
     /// With receipt .started: when the workspace last acked or picked up this text (the General "is working…" line times out from here).
     var workingSince: String? = nil
     /// Phone texts: the client_id (also the id of an outbox item).
@@ -215,11 +218,15 @@ struct ConversationInputs: Sendable {
 
 extension ReadState {
     func unread(_ chat: String, in items: [ConvItem]) -> Int {
-        let s = seen[chat] ?? "", topic = chat.hasPrefix("t:")
-        return items.filter {
-            let unread = !topic && $0.seq != nil ? $0.seq! > sequenceRead(chat) : $0.at > s
+        items.filter(unreadTest(chat)).count
+    }
+    /// Is this message of the chat unread, by the marks as they are now?
+    func unreadTest(_ chat: String) -> (ConvItem) -> Bool {
+        let s = seen[chat] ?? "", topic = chat.hasPrefix("t:"), sequence = sequenceRead(chat)
+        return {
+            let unread = !topic && $0.seq != nil ? $0.seq! > sequence : $0.at > s
             return $0.incoming && $0.question?.isMakeTicket != true && unread && Self.counts($0, topic: topic)
-        }.count
+        }
     }
     /// Keep sequence marks in the existing persisted read state, alongside legacy timestamp marks.
     func sequenceRead(_ chat: String) -> Int { Int(seen["seq:" + chat] ?? "") ?? 0 }
@@ -254,6 +261,10 @@ enum ConversationBuilder {
         var keyOfPhoneText: [String: String] = [:]
         /// phone text id -> time of its latest ack / working reply ("Working" receipt)
         var startedAt: [String: String] = [:]
+        /// phone text id -> time of its latest working reply alone: a helper has read it (General, ORCH-6216)
+        var workingAt: [String: String] = [:]
+        /// phone text ids a workspace text answers
+        var answered = Set<String>()
         /// "<workspace>|<ticket>" -> time of the latest message that says no agent works on it now: a result, failure or
         /// stopped update, or a snapshot with running false. A "Working" receipt older than that is over (owner 8 Nov, IMG_6624).
         var endedAt: [String: String] = [:]
@@ -343,7 +354,9 @@ enum ConversationBuilder {
                 let k = "\(pm.workspaceId)|\(t)"
                 if m.createdAt > (ix.endedAt[k] ?? "") { ix.endedAt[k] = m.createdAt }
             }
+            if m.body.update == nil, !m.body.isSilentResult, let r = m.replyTo { ix.answered.insert(r) }
             guard isReceipt(m), let r = m.replyTo else { continue }
+            if m.body.update?.kind == "working", m.createdAt > (ix.workingAt[r] ?? "") { ix.workingAt[r] = m.createdAt }
             if let day = m.body.day {
                 let k = pm.workspaceId + "|" + r
                 if ix.receiptDay[k].map({ m.createdAt > $0.at }) ?? true { ix.receiptDay[k] = (m.createdAt, day) }   // ties: the first one, like max(by:)
@@ -355,6 +368,7 @@ enum ConversationBuilder {
         for n in d.notes where n.isQuietUpdate {
             guard let r = n.replyTo, let k = n.updateKind, k == "ack" || k == "working" else { continue }
             if n.createdAt > (ix.startedAt[r] ?? "") { ix.startedAt[r] = n.createdAt }
+            if k == "working", n.createdAt > (ix.workingAt[r] ?? "") { ix.workingAt[r] = n.createdAt }
             if k == "ack", let t = n.ticketId, ix.ticketOfPhoneText[r] == nil { ix.ticketOfPhoneText[r] = t }
         }
         // a question on the ticket: the work waits for the owner ("Needs you"), so the text is no longer "Working"
@@ -415,6 +429,13 @@ enum ConversationBuilder {
     }
 
     private static func receipt(_ pm: PhoneMessage, _ ix: Index) -> Receipt {
+        // General (ORCH-6216): "Got it" comes from the computer, before any helper runs, so it means delivered. Only
+        // "working" (a helper took the text) or an answer to it means read.
+        if pm.message.body.general == true, pm.message.ticket == nil {
+            if ix.workingAt[pm.id] != nil { return ix.answered.contains(pm.id) ? .read : .started }
+            if ix.answered.contains(pm.id) { return .read }
+            return pm.deliveredAt != nil || ix.startedAt[pm.id] != nil ? .delivered : .sent
+        }
         if isWorking(pm, ix) { return .started }
         if ix.startedAt[pm.id] != nil { return .delivered }   // picked up, and the work on it has ended since
         return pm.deliveredAt != nil ? .delivered : .sent
@@ -441,7 +462,7 @@ enum ConversationBuilder {
         if pm.fromPhone {
             if let s = ix.sorted[pm.workspaceId + "|" + pm.id] { item.sorted = s.line; item.sortedAt = s.at }
             item.receipt = receipt(pm, ix); item.clientId = pendingKey(pm)
-            if item.receipt == .started { item.workingSince = ix.startedAt[pm.id] }
+            if item.receipt == .started { item.workingSince = chat ? ix.workingAt[pm.id] : ix.startedAt[pm.id] }
         }
         return item
     }

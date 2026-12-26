@@ -108,7 +108,7 @@ test('opening the app clears an icon number the worker raised while it slept', a
 test("the chat list leaves a group's text out, as the open chat does (ORCH-5891)", () => {
   const say = (id, at, body) => ({ message: { id, from: WS, to: 'phones', created_at: at, body } });
   const D = { messages: [say('m_1', '2026-12-24T08:00:00Z', { text: 'The offer is ready.' }), say('m_2', '2026-12-24T09:00:00Z', { text: 'Monday works for me.', group: { id: 'grp_t_1' }, by: 'other' })] };
-  const deps = { D, v2Of: () => [], isDev: (x) => /^(ph|dashboard)/.test(x), isMine: () => false, SOMEONE: 'Someone' };
+  const deps = { D, R: require('./rules.js'), v2Of: () => [], isDev: (x) => /^(ph|dashboard)/.test(x), isMine: () => false, SOMEONE: 'Someone' };
   const wsLast = new Function(...Object.keys(deps), fnOf('screens.js', 'wsLast') + '\n  return wsLast;')(...Object.values(deps));
   assert.strictEqual(wsLast(WS).text, 'The offer is ready.');
   D.messages.shift();

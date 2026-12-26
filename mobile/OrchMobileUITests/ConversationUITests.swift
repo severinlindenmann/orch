@@ -52,16 +52,15 @@ final class ConversationUITests: XCTestCase {
         XCTAssertTrue(el(again, "composer-send").exists, "and can be sent")
     }
 
-    func testHeaderUsesWorkspaceNameAndRoundIconActions() {
+    func testHeaderSaysGeneralChatAndHasRoundIconActions() {
         let app = launch(["-openChat", "ws_pilatus001"])
         let title = el(app, "chat-title")
         must(app, title, "chat title")
-        XCTAssertFalse(title.label.contains("helper"), "workspace name is the title (P10.12p)")
-        XCTAssertNotEqual(title.label, "Chat")
+        XCTAssertEqual(title.label, "General chat", "one name on the row, the chat and the web app (ORCH-6216)")
         let history = el(app, "chat-history"), info = el(app, "chat-info")
-        must(app, history, "Earlier"); must(app, info, "Info")
-        XCTAssertEqual(history.label, "Earlier")
-        XCTAssertFalse(history.staticTexts["Earlier"].exists)
+        must(app, history, "Older messages"); must(app, info, "Info")
+        XCTAssertEqual(history.label, "Older messages")
+        XCTAssertFalse(history.staticTexts["Older messages"].exists)
         XCTAssertEqual(history.frame.width, 44, accuracy: 1)
         XCTAssertEqual(history.frame.height, 44, accuracy: 1)
         XCTAssertEqual(info.frame.width, history.frame.width, accuracy: 1)
@@ -104,7 +103,7 @@ final class ConversationUITests: XCTestCase {
         el(app, "move-to-chat").tap()
         let undo = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'sorted-undo-'")).firstMatch
         must(app, undo, "Undo", timeout: 5)
-        XCTAssertTrue(app.staticTexts["Kept in Chat"].exists, "the line says the Move at once")
+        XCTAssertTrue(app.staticTexts["Kept in General chat"].exists, "the line says the Move at once")
         undo.tap()
         must(app, line, "the old line is back after Undo", timeout: 5)
         XCTAssertTrue(line.label.contains("Added to Quarterly numbers"))
@@ -120,7 +119,7 @@ final class ConversationUITests: XCTestCase {
         must(app, card, "the Where does this go? card")
         XCTAssertTrue(app.staticTexts["Where does this go?"].exists)
         let keep = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'sorted-pick-' AND identifier ENDSWITH '-chat'")).firstMatch
-        must(app, keep, "Keep in Chat on the card")
+        must(app, keep, "Keep in General chat on the card")
         keep.tap()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'sorted-undo-'")).firstMatch.waitForExistence(timeout: 5), "the card's pick has Undo too")
     }
