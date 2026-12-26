@@ -250,6 +250,7 @@ def forward(
     from orch import inbox_gate
 
     inbox_gate.refuse_blocked(items)  # ORCH-6223: nothing blocked leaves this workspace either
+    inbox_gate.refuse_unchecked(root, items, by)
     if not person:
         if any(e.get("secret") for e in items):  # as with put: a person decides where a secret goes
             raise Refused("It holds a secret: only a person forwards it.")

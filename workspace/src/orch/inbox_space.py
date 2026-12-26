@@ -33,6 +33,7 @@ NEW_PER_DAY = 10  # new tickets a space makes by itself a day
 SORT_PER_DAY = 50  # model sorts a space gets a day
 USD_PER_DAY = 1.0  # all spaces together
 PASS_MAX = 10
+TRIES_MAX = 3  # model sorts of one item before it stays with the error
 HOPS_MAX = 2  # a message passed on by itself this often waits for a person
 LIST_MAX = 30  # tickets the sorter sees
 LINES_MAX = 600  # characters of a text file the sorter sees
@@ -72,7 +73,7 @@ def settings(root: Path) -> dict:
     levels = d.get("levels") if isinstance(d.get("levels"), dict) else {}
     rules = d.get("rules") if isinstance(d.get("rules"), list) else []
     return {
-        "gatekeeper": d.get("gatekeeper") is True,
+        "gatekeeper": d.get("gatekeeper", False) is not False,  # anything odd checks more, never less
         "levels": {str(k): v for k, v in levels.items() if v in LEVELS},
         "rules": [
             r
@@ -168,6 +169,10 @@ def assign(root: Path, refs: list[str], ref: str | None, *, by: str, always: boo
     for e in items:
         if (e.get("ticket") or {}).get("id"):
             raise Refused(f"{e['id']} is on {e['ticket'].get('key')} already.")
+        if e.get("reason") not in inbox_drop.WAITING:
+            raise Refused(f"{e['id']} is not waiting in the Inbox (it is in {inbox_sorted.where(e)}).")
+        if always and not (e.get("source") in RULE_SOURCES and e.get("from")):
+            raise Refused(f"There is no 'always' for the sender of {e['id']}. Leave out --always.")
     done = []
     for e in items:
         new = (
@@ -178,8 +183,7 @@ def assign(root: Path, refs: list[str], ref: str | None, *, by: str, always: boo
     rules = []
     if always and sp:
         for source, frm in dict.fromkeys((e.get("source"), e.get("from")) for e in items):
-            if source in RULE_SOURCES:
-                rules.append(set_rule(root, source, frm, sp["id"], by=by))
+            rules.append(set_rule(root, source, frm, sp["id"], by=by))
     return {"space": (sp or {}).get("id"), "name": (sp or {}).get("name"), "items": done, "rules": rules}
 
 
@@ -271,7 +275,7 @@ def may_put(root: Path, item: dict, tid: str) -> bool:
         return False
     if item.get("source") != "workspace":
         return True
-    if ((t.get("ext") or {}).get("relay") or {}).get("inbox_batch") == item.get("batch"):
+    if ((t.get("ext") or {}).get("relay") or {}).get("inbox_batch") == str(item.get("batch") or item["id"]):
         return True
     from orch import inbox_suggest
 
@@ -288,7 +292,8 @@ def prompt(root: Path, sp: dict, group: list[dict], cands: list[dict]) -> str:
     for e in group:
         files = e.get("files") or []
         if not files:
-            text = inbox_drop._message(root, e["id"]).get("body", {}).get("text") or e.get("summary")
+            said = inbox_drop._message(root, e["id"]).get("body")
+            text = (said.get("text") if isinstance(said, dict) else None) or e.get("summary")
             body.append(f"Words: {clean(text, LINES_MAX * 2)}")
         for f in files:
             saved = dict(inbox_drop._saved(root, e)).get(str(f.get("name")))
@@ -299,7 +304,8 @@ def prompt(root: Path, sp: dict, group: list[dict], cands: list[dict]) -> str:
             body.append(f"File: {clean(f.get('name'), 80)} ({f.get('mime')}, {f.get('size')} bytes)")
             if start:
                 body.append(f"Its first lines: {clean(start[:LINES_MAX], LINES_MAX)}")
-    return "\n".join([*lines, "<item>", "\n".join(body).replace("</item>", ""), "</item>"])
+    # no "<" from outside: nothing in the item can close its frame
+    return "\n".join([*lines, "<item>", "\n".join(body).replace("<", "("), "</item>"])
 
 
 def parse(text: str, cands: list[dict]) -> dict | None:
@@ -352,12 +358,18 @@ def _ask(
     return parse(answer, cands), cost, True
 
 
-def _made(root: Path, batch: str) -> dict | None:
+def _made(root: Path, batch: str, sid: str) -> dict | None:
     """The ticket already made for this group (a pass that crashed before it put the items on it)."""
     for t in tickets.list_all(root, ext="relay"):
-        if ((t.get("ext") or {}).get("relay") or {}).get("inbox_batch") == batch:
+        if t.get("space") == sid and ((t.get("ext") or {}).get("relay") or {}).get("inbox_batch") == batch:
             return t
     return None
+
+
+def _again(end, group: list[dict], why: str) -> str:
+    """A failed sort waits for the next pass; the third failure stays with its reason."""
+    tries = int((group[0].get("space") or {}).get("tries") or 0) + 1
+    return end("waiting" if tries < TRIES_MAX else "error", why, tries=tries)
 
 
 def _sort_group(root: Path, sid: str, group: list[dict], cfg: dict) -> str:
@@ -384,11 +396,11 @@ def _sort_group(root: Path, sid: str, group: list[dict], cfg: dict) -> str:
         got, cost, called = _ask(root, sp, group, candidates(root, sid, group))
     except (Refused, OSError) as err:
         _count(root, sid, "sort")
-        return end("error", str(err).splitlines()[0])
+        return _again(end, group, str(err).splitlines()[0])
     if called:
         _count(root, sid, "sort", cost)
     if got is None:
-        return end("error", "sorting gave no usable answer")
+        return _again(end, group, "sorting gave no usable answer")
     t = got.get("ticket")
     to = {"id": t["id"], "key": t.get("key")} if t else None
     if got["do"] == "nothing":
@@ -402,7 +414,7 @@ def _sort_group(root: Path, sid: str, group: list[dict], cfg: dict) -> str:
     batch = str(group[0].get("batch") or group[0]["id"])
     try:
         if got["do"] == "new":
-            if (t := _made(root, batch)) is None:
+            if (t := _made(root, batch, sid)) is None:
                 if _used(root, sid, "new") >= NEW_PER_DAY:
                     return end("limit", "this space made its new tickets for today", **more)
                 t = inbox_drop.new_for_space(root, group, sid, got["title"])
@@ -449,7 +461,12 @@ def run(root: Path, limit: int = PASS_MAX) -> dict:
         for n, ((sid, _batch), group) in enumerate(waiting(root, inbox_sorted.items(root), cfg).items()):
             if n >= limit:
                 break
-            state = _sort_group(root, sid, group, cfg)
+            try:
+                state = _sort_group(root, sid, group, cfg)
+            except Exception as err:  # noqa: BLE001 - it keeps its reason; the next group is still sorted
+                for e in group:
+                    _set(root, e, _state(e, "error", f"{type(err).__name__}: {err}"), "orch")
+                state = "error"
             res["sorted"][state] = res["sorted"].get(state, 0) + 1
     return res
 

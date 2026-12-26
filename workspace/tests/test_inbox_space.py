@@ -14,6 +14,7 @@ import pytest
 from orch import (
     inbox_drop,
     inbox_gate,
+    inbox_place,
     inbox_sorted,
     inbox_space,
     inbox_suggest,
@@ -230,7 +231,7 @@ def test_nothing_unsure_secret_and_a_bad_answer_wait_with_the_reason(proj, model
         [
             ({"do": "nothing", "why": "an advert"}, "nothing"),
             ({"do": "unsure"}, "unsure"),
-            ({"do": "ticket", "ticket": "ZZ-99"}, "error"),
+            ({"do": "ticket", "ticket": "ZZ-99"}, "waiting"),
         ]
     ):
         models["say"] = say
@@ -262,7 +263,7 @@ def test_a_workspaces_item_reaches_linked_tickets_only(proj, models, marketing):
     mid = got["items"][0]["id"]
     inbox_space.assign(proj, [mid], marketing, by=ME)
     inbox_space.run(proj)
-    assert _row(proj, mid)["space"]["state"] == "error"  # not linked: not on the list
+    assert _row(proj, mid)["space"]["why"] == "sorting gave no usable answer"  # not linked: not listed
     assert _chat(proj, tid) == []
 
 
@@ -288,3 +289,40 @@ def test_a_damaged_settings_file_lets_nothing_go_by_itself(proj, models, marketi
     assert cfg["gatekeeper"] and cfg["rules"] == [] and inbox_space.level(proj, marketing, cfg) == "suggest"
     with pytest.raises(Refused):
         inbox_space.set_gatekeeper(proj, False, by=ME)
+
+
+def test_nothing_goes_around_a_block_and_a_helper_reads_none_of_it(proj, models, marketing):
+    _on(proj)
+    tid = _ticket(proj, "Spring flyer", marketing)
+    models["gate"] = ["fetch_link"]
+    mid = _mail(proj, "secret words", frm="evil@example.com")
+    with pytest.raises(Refused, match="waits for the Gatekeeper"):
+        inbox_drop.put(proj, [mid], tid, how="agent", by="agent:claude")
+    inbox_space.run(proj)
+    with pytest.raises(Refused, match="blocked by the Gatekeeper"):
+        inbox_place.put(proj, mid, tid, how="person", by=ME)
+    listed = json.dumps(inbox_drop.hide_blocked(inbox_drop.listing(proj)))
+    assert "secret words" not in listed and "evil@" not in listed
+    assert "secret words" not in inbox_sorted.line(_row(proj, mid))
+
+
+def test_a_deleted_item_is_not_brought_back_by_a_space(proj, marketing):
+    mid = _mail(proj, "old")
+    inbox_drop.delete(proj, [mid], by=ME)
+    with pytest.raises(Refused, match="not waiting"):
+        inbox_space.assign(proj, [mid], marketing, by=ME)
+
+
+def test_a_failed_sort_is_tried_three_times(proj, models, marketing):
+    _on(proj)
+    models["say"] = {"do": "gibberish"}
+    mid = _assigned(proj, marketing)
+    for _ in range(5):
+        inbox_space.run(proj)
+    assert _row(proj, mid)["space"]["state"] == "error" and len(models["sorted"]) == 3
+
+
+def test_a_damaged_switch_value_checks_more(proj):
+    inbox_space._file(proj).parent.mkdir(parents=True, exist_ok=True)
+    inbox_space._file(proj).write_text('{"gatekeeper": "off"}', encoding="utf-8")
+    assert inbox_space.settings(proj)["gatekeeper"] is True

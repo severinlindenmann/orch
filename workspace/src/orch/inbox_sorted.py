@@ -580,8 +580,11 @@ def line(e: dict) -> str:
     if pt := e.get("point"):
         said = ", ".join(x for x in (pt.get("who"), pt.get("at")) if x)
         who = f"{pt.get('title') or 'call'}" + (f" ({said})" if said else "")
+    said = e.get("summary", "")
+    if (e.get("gate") or {}).get("verdict") == "blocked":  # ORCH-6223: a helper reads this line
+        who, said, extra = "?", "Blocked by Gatekeeper", ""
     out = (
-        f"{when}  {e.get('source', '?')}  {who}: {e.get('summary', '')}{extra}\n"
+        f"{when}  {e.get('source', '?')}  {who}: {said}{extra}\n"
         f"    -> {where(e)}: {REASONS.get(e.get('reason'), e.get('reason', ''))}{moved}  [{e['id']}]"
     )
     if g := e.get("guess"):

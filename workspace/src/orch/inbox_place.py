@@ -50,6 +50,9 @@ def _item(root: Path, mid: str) -> dict:
         raise Refused(f"No item {mid} in the list. Find its id: orch chat sorted")
     if e.get("reason") == "refused":
         raise Refused(f"Item {mid} was not let in: it is put on no ticket.")
+    from orch import inbox_gate
+
+    inbox_gate.refuse_blocked([e])  # ORCH-6223: Chat's put and move are no way around the Gatekeeper
     return e
 
 
@@ -212,6 +215,9 @@ def put(root: Path, mid: str, ref: str, *, how: str, by: str) -> dict:
     if how not in HOW:
         raise ValueError(f"unknown way {how!r}")
     item = _item(root, mid)
+    from orch import inbox_gate
+
+    inbox_gate.refuse_unchecked(root, [item], by)
     tid = tickets.resolve(root, ref)
     if not tid:
         raise Refused(f"No ticket {ref}. Find it: orch ticket list")

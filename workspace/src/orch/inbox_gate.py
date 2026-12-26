@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from orch import inbox_drop, inbox_sorted, net, procs, tickets, webhookcheck
+from orch import inbox_drop, inbox_sorted, net, phone_view, procs, tickets, webhookcheck
 from orch.errors import Refused
 from orch.text import clean_untrusted
 
@@ -68,6 +68,19 @@ def cleared(item: dict) -> bool:
 
 def words(reasons: list[str]) -> str:
     return ", ".join(WORDS.get(r, WORDS["model_flagged"]) for r in reasons) or WORDS["model_flagged"]
+
+
+def refuse_unchecked(root: Path, items: list[dict], by: str) -> None:
+    """While the Gatekeeper is on, only a person takes an outside item it has not checked yet: a helper or
+    orch itself waits for the verdict."""
+    from orch import inbox_space
+
+    if str(by).startswith("human:") or not inbox_space.settings(root)["gatekeeper"]:
+        return
+    for e in items:
+        if e.get("type") == "drop" or e.get("batch"):
+            if not cleared(e):
+                raise Refused(f"{e['id']} still waits for the Gatekeeper. Try again in a minute.")
 
 
 def refuse_blocked(items: list[dict]) -> None:
@@ -148,7 +161,8 @@ def rate(root: Path, item: dict) -> list[str]:
         if int(d.get("calls") or 0) >= MODEL_MAX_DAY or float(d.get("usd") or 0) >= USD_MAX_DAY:
             return ["check_cap"]
         # overlap: an order cut in two by the chunk edge is still read whole once
-        piece = clean_untrusted(raw[max(0, start - 200) : start + CHUNK], CHUNK + 200)
+        # keys and passwords never go to the model: the program hints above saw the raw words
+        piece = phone_view.redact(clean_untrusted(raw[max(0, start - 200) : start + CHUNK], CHUNK + 200))
         reasons, usd = webhookcheck.judge(root, PROMPT, piece)
         _count(root, usd)
         if reasons:

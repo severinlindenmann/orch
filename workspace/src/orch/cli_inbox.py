@@ -139,6 +139,8 @@ def dispatch(args, root: Path) -> bool:
         view = "put" if args.put else "bin" if args.bin else "all" if args.all else "waiting"
         view = "came" if args.came else view
         d = inbox_drop.listing(root, view)
+        if not who.startswith("human:"):
+            d = inbox_drop.hide_blocked(d)
         _out(args, d, inbox_drop.text_list(d))
     elif args.sub == "drop":
         files = [_read(f) for f in args.files]

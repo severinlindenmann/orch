@@ -609,6 +609,7 @@ def put(
     rows = _rows(root)
     items = _expand(root, refs, rows)
     inbox_gate.refuse_blocked(items)
+    inbox_gate.refuse_unchecked(root, items, by)
     todo, skipped = [], []
     for e in items:
         on = (e.get("ticket") or {}).get("id")
@@ -1204,6 +1205,23 @@ def file_path(root: Path, mid: str, name: str) -> Path:
 
 
 # ------------------------------------------------------------------ plain words
+
+
+def hide_blocked(d: dict) -> dict:
+    """ORCH-6223: a listing for a helper: nothing a blocked item says (words, file names, sender)."""
+    for g in d["groups"]:
+        hit = False
+        for it in g["items"]:
+            if (it.get("gate") or {}).get("verdict") != "blocked":
+                continue
+            hit = True
+            it["summary"] = f"Blocked by Gatekeeper: {it['gate']['words']}"
+            it["files"] = []
+            for k in ("text", "guess", "space_proposed"):
+                it.pop(k, None)
+        if hit:
+            g["from"], g["from_name"] = "", "a blocked sender"
+    return d
 
 
 def text_list(d: dict) -> str:

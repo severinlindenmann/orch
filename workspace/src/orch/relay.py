@@ -7963,11 +7963,13 @@ def _space_drop(root: Path, msg: dict, who: str, words: str) -> tuple[str, None]
     from orch import inbox_space
 
     mid, frm = msg["id"], msg["from"]
+    if not may_give_tasks(root, frm):
+        return None
     looped = _hops(msg["body"]) >= inbox_space.HOPS_MAX
     if not looped:
         cfg = inbox_space.settings(root)
         ruled = inbox_space.rule_for(cfg, {"source": "workspace", "from": frm})
-        if not ruled or not may_give_tasks(root, frm) or msg.get("type") == "file":
+        if not ruled or msg.get("type") == "file":
             return None
     if msg.get("type") == "file":
         return _peer_file_drop(root, msg, who, words)
