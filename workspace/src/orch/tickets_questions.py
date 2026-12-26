@@ -579,9 +579,8 @@ def ask(
             if (old := standing_answer(root, ticket, new)) is not None:
                 same.append(old)
                 return tickets.NO_WRITE
-        if plain and tickets.agent_actor(
-            by
-        ):  # the same question with other answers takes the place of the open one
+        # the same question with other answers takes the place of the open one
+        if plain and tickets.agent_actor(by):
             for old in ticket["questions"]:
                 own = (
                     old.get("asked_by") == by and tickets.checks_of(old) == cids and not old.get("owner_only")
@@ -735,9 +734,8 @@ def standing_answer(root: Path, ticket: dict, asked: dict) -> dict | None:
         return None
     if _permission_question(asked["options"]):
         return None
-    ticket = history.shown_ticket(
-        root, ticket
-    )  # who answered, as proven: a synced or forged name is no person
+    # who answered, as proven: a synced or forged name is no person
+    ticket = history.shown_ticket(root, ticket)
     rows = [q for q in ticket.get("questions") or [] if _same_words(q.get("text"), asked["text"])]
     q = next((q for q in reversed(rows) if q.get("answer") is not None and not q.get("taken_back")), None)
     if q is None or not _plain_question(q) or q.get("said") or seen(q) != seen(asked):

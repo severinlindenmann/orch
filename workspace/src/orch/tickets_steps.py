@@ -810,9 +810,8 @@ def check_record(
     tail = _output_tail(root, output, tid)
     if tail:
         ev["output_tail"] = tail
-    tickets.refuse_secret_in_evidence(
-        root, [{"type": "command", "ref": cmd}, ev]
-    )  # as given and as it would be kept
+    # as given and as it would be kept
+    tickets.refuse_secret_in_evidence(root, [{"type": "command", "ref": cmd}, ev])
     parse_evidence(json.dumps(ev))  # same checks as every proof
     ev["by"], ev["at"] = by, tickets.now()
 

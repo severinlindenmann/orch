@@ -388,9 +388,8 @@ def set_lane_order(root: Path, lane: str, ids: list[str], by: str) -> list[dict]
         raise Refused(f"At most {MAX_ORDER} tickets can be put in order at once.")
     if len(set(ids)) != len(ids):
         raise Refused("A ticket is named twice; name each ticket once.")
-    now_at = [
-        tickets.load(root, tid).get("lane_order") for tid in ids
-    ]  # every ticket exists before any write
+    # every ticket exists before any write
+    now_at = [tickets.load(root, tid).get("lane_order") for tid in ids]
     changed = []
     for n, (tid, was) in enumerate(zip(ids, now_at, strict=True), start=1):
         want = {"lane": lane, "n": n}

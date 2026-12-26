@@ -1,6 +1,11 @@
 """Tickets: one JSON file per ticket in .orch/tickets/<id>.json.
 
 Unknown fields are kept: a ticket is loaded as a plain dict, changed, saved whole.
+
+Here: ids and keys, load, the lock, the write path, create, History and add-on fields. Each topic has a file
+of its own, imported at the bottom, so callers say tickets.<name> for all of it: tickets_steps (checklist,
+evidence, pull requests), tickets_files, tickets_status (status, waits, sub-tickets), tickets_prepare,
+tickets_questions, tickets_fields, tickets_sessions (ORCH-4927).
 """
 
 from __future__ import annotations

@@ -203,9 +203,8 @@ def _attach_file(
     with os.fdopen(src_fd, "rb") as src:
         if os.fstat(src.fileno()).st_size > tickets.MAX_PROOF_BYTES:
             raise Refused(_too_big(cur_src.name))
-        data = src.read(
-            tickets.MAX_PROOF_BYTES + 1
-        )  # bounded: a file that grows while we copy is refused too
+        # bounded: a file that grows while we copy is refused too
+        data = src.read(tickets.MAX_PROOF_BYTES + 1)
     if len(data) > tickets.MAX_PROOF_BYTES:
         raise Refused(_too_big(cur_src.name))
     from orch import secretscan

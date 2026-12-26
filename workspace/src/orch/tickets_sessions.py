@@ -241,9 +241,8 @@ OWN_SESSIONS_MAX = 500
 def adopt_own_sessions(root: Path) -> None:
     """Run the one-time adoption of this machine's existing sessions now (if it hasn't run yet). The sync
     add-on calls this before its first fetch, so synced tickets can never take part in the adoption."""
-    if not tickets.tickets_dir(
-        root
-    ).is_dir():  # nothing to adopt; don't create the folder (the lock lives there)
+    # nothing to adopt; don't create the folder (the lock lives there)
+    if not tickets.tickets_dir(root).is_dir():
         marker = root / ".orch" / "run" / "own-sessions.adopted"
         if not marker.exists():
             net.write_json(marker, {"adopted": True})
