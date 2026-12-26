@@ -878,6 +878,93 @@
   "ticket_view": [],
   "version": "0.1.0"
  },
+ "fleet": {
+  "about": {
+   "can": "Set up servers and customer workspaces from one fleet file",
+   "group": "computer",
+   "until": "Servers are set up by hand"
+  },
+  "acts": {},
+  "agents_block": "skills/orch-fleet/AGENTS-block.md",
+  "background": false,
+  "before_start": false,
+  "chat_notes": [],
+  "checks_own_stop": false,
+  "description": "Set up a whole orch installation on a Linux server from one fleet file.",
+  "docs": "docs.json",
+  "docs_pages": [
+   {
+    "good": [
+     "Nothing on the server changes: this version only shows the plan.",
+     "Secret values never go into the file, only the name they have in the store."
+    ],
+    "icon": "box",
+    "id": "fleet-file",
+    "one": "See what one fleet file would set up on a Linux server. This version shows the plan and changes nothing.",
+    "related": [],
+    "steps": [
+     {
+      "detail": "It names the server, its versions, where secrets are kept and the workspaces.",
+      "text": "You or a helper write the fleet file",
+      "who": "you"
+     },
+     {
+      "detail": "A name it does not know is refused with its line. A file with a value that looks like a password or key is refused too.",
+      "text": "Reads the file and checks every line",
+      "who": "orch"
+     },
+     {
+      "text": "Compares it with what was saved about this server",
+      "who": "orch"
+     },
+     {
+      "end": true,
+      "text": "Read the plan: what would be added, changed or kept",
+      "who": "you"
+     }
+    ],
+    "tech": {
+     "cmds": [
+      [
+       "orch fleet apply fleet.yaml --plan",
+       "what the file would add, change or keep"
+      ],
+      [
+       "orch fleet apply fleet.yaml --plan --json",
+       "the same for a program"
+      ]
+     ]
+    },
+    "title": "One file for a whole server"
+   }
+  ],
+  "gitignore": [],
+  "home_card": [],
+  "leave": false,
+  "name": "fleet",
+  "needs": false,
+  "orch_api": 1,
+  "read_commands": [
+   "apply --plan"
+  ],
+  "recommended": false,
+  "requires": [],
+  "run": "orch_fleet",
+  "run_card": [],
+  "runs_agents": false,
+  "schema": "orch.addon/1",
+  "selfcheck": [],
+  "setup_check": [],
+  "skill": "skills/orch-fleet",
+  "starts_waiting": false,
+  "ticket_ext_inert": false,
+  "ticket_fields_section": null,
+  "ticket_links": [],
+  "ticket_panel": [],
+  "ticket_text": false,
+  "ticket_view": [],
+  "version": "0.1.0"
+ },
  "focus": {
   "about": {
    "can": "Watch helpers work live and answer them",

@@ -1,0 +1,132 @@
+{
+ "version": 1,
+ "install": "kunde-x",
+ "servers": [
+  {
+   "name": "main",
+   "roles": [
+    "relay",
+    "publish",
+    "workspaces"
+   ],
+   "private_if": "wt0",
+   "apps": "kiri",
+   "relay": {
+    "host": "relay.kunde-x.example"
+   },
+   "publish": {
+    "host": "publish.kunde-x.example"
+   },
+   "firewall": {
+    "enabled": true,
+    "keep_public_ssh": false
+   }
+  }
+ ],
+ "releases": {
+  "orch": {
+   "commit": "713bf75708af8d444568acc9259428605979e9df"
+  },
+  "relay": {
+   "version": "0.9.3",
+   "sha256": {
+    "x86_64": "682fbae20f3428bcec4c117c57bea18d438c4758d972909b41dbe22884e0d6b8"
+   }
+  },
+  "publish": {
+   "version": "0.7.1",
+   "sha256": {
+    "x86_64": "a5d47a4311d759db69e576d9eedd6a02fcfd9cd214129fa8492ee1e9c7343def"
+   }
+  },
+  "kiri": {
+   "version": "0.3.0",
+   "sha256": {
+    "x86_64": "80d7688032dda428a5d1e0eea7ad434d219b770b7d3a0646fd58695e40107755"
+   }
+  }
+ },
+ "store": {
+  "kind": "command",
+  "get": [
+   "/usr/bin/pass-cli",
+   "item",
+   "view",
+   "--vault-name",
+   "orch-kunde-x",
+   "--item-title",
+   "{name}",
+   "--field",
+   "password"
+  ],
+  "put": [
+   "/usr/local/bin/orch-store-put",
+   "orch-kunde-x",
+   "{name}"
+  ]
+ },
+ "groups": [
+  {
+   "name": "kunde-x"
+  }
+ ],
+ "workspaces": [
+  {
+   "name": "kunde-a",
+   "user": "kunde-a",
+   "folder": "/home/kunde-a/workspace",
+   "code": "KA",
+   "group": "kunde-x",
+   "addons": [
+    "dashboard",
+    "usage",
+    "services"
+   ],
+   "relay": true,
+   "publish": {
+    "files": true,
+    "apps": true
+   },
+   "model": {
+    "source": "api",
+    "item": "model-key-kunde-a",
+    "budget": {
+     "usd": 100,
+     "period": "month"
+    }
+   },
+   "dashboard": {
+    "port": 8421
+   },
+   "adons": [
+    "usage"
+   ]
+  },
+  {
+   "name": "kunde-b",
+   "user": "kunde-b",
+   "folder": "/home/kunde-b/workspace",
+   "code": "KB",
+   "group": "kunde-x",
+   "addons": [
+    "dashboard",
+    "usage"
+   ],
+   "relay": true,
+   "publish": {
+    "files": true,
+    "apps": false
+   },
+   "model": {
+    "source": "api",
+    "item": "model-key-kunde-b",
+    "budget": {
+     "usd": 50
+    }
+   },
+   "dashboard": {
+    "port": 8422
+   }
+  }
+ ]
+}
