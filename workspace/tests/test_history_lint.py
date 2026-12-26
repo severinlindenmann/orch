@@ -175,6 +175,18 @@ PERSON_OK = {
         "_is_mine",
     ): "writer-side crash check: compares the raw stored by with what this verdict wrote",
     (
+        "workspace/src/orch/relayask.py",
+        "choice",
+    ): "q is of the ticket every caller took from history.shown_ticket (ORCH-6261)",
+    (
+        "workspace/src/orch/relayask.py",
+        "_decides",
+    ): "q is of the ticket every caller took from history.shown_ticket (ORCH-6261)",
+    (
+        "workspace/src/orch/relayask.py",
+        "_apply_one",
+    ): "q is of the ticket apply_sends took from history.shown_ticket (ORCH-6261)",
+    (
         "workspace-addons/factory/src/orch_factory/authority.py",
         "who",
     ): "CLI JSON (shown); Factory's one reader of answered_by",
@@ -213,6 +225,11 @@ PERSON_OK = {
 # (file, function) -> readers that take the shown ticket at their entry (history.shown_ticket / shown_json /
 # shown_item, checked below) and read person fields of THAT: the reason says which.
 SHOWN = {
+    ("workspace/src/orch/relayask.py", "apply_sends"): "t = history.shown_ticket(root, t) before answered_by",
+    (
+        "workspace/src/orch/relayask.py",
+        "send_reason",
+    ): "t = history.shown_ticket(root, tickets.load(...)) first",
     ("workspace/src/orch/reviewer.py", "_itself_rows"): "shown = history.shown_ticket(root, t) first",
     (
         "workspace-addons/usage/src/orch_usage/sentence.py",

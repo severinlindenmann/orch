@@ -150,6 +150,9 @@ struct QuestionBody: Codable, Sendable, Equatable {
     /// ORCH-4413 (relay-api.md "Questions"): the Space the question's ticket is in. The workspace screen shows the open
     /// questions of a Space inside it (Spaces.swift), or as one row when the workspace sends no Space list (`SpaceQuestionRules`).
     var space: SpaceRef? = nil
+    /// ORCH-6261 (relay-api.md "Questions"): another workspace's request, or the answer to one, drawn as tiles.
+    /// `request_card` via JSONCoding.
+    var requestCard: WorkspaceRequestCard? = nil
 }
 
 /// A Space as a question names it: its id and its name (hidden and cut by the workspace like the title).
@@ -187,6 +190,7 @@ extension QuestionBody {
         facts = try? c.decodeIfPresent([String].self, forKey: .facts)
         // Forgiving too: a Space this phone cannot read leaves the question in its own row, never a lost one.
         space = (try? c.decodeIfPresent(SpaceRef.self, forKey: .space)).flatMap(SpaceQuestionRules.usable)
+        requestCard = try? c.decodeIfPresent(WorkspaceRequestCard.self, forKey: .requestCard)
     }
 }
 

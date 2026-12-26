@@ -427,3 +427,9 @@ that the ticket waits and to press Start now, then "This ticket can start now." 
   `pages/ticket.js` (`convPeer`); core puts the file on the ticket (`relay._route_peer_text`).
 - 25 Dec 2026 (ORCH-5860): on the Files tab that file is in its own group, "From another workspace", with the
   workspace's name under Added by; it is no result of the helper here.
+
+## 26 Dec 2026: a request from another workspace (ORCH-6261, draft A of ORCH-6257)
+
+`ticket-request.html`: the card with Do it, Answer only and Decline, each tile says what happens, nothing preselected;
+under it the answer that waits for Send (Change opens it for editing), Declined with Add a reason, and the asking
+ticket's rows with one state each. Look: the kit's answer tiles, `.answer-more` for the small buttons under them.

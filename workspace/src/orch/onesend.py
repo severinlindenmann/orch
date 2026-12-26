@@ -393,6 +393,7 @@ _QUESTION_KEEP = (
     "scope",
     "action",
     "space",  # ORCH-4228: the Space of the ticket, so the phone shows the question in it
+    "request_card",
 )
 
 

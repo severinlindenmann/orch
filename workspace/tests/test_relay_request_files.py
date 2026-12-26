@@ -70,7 +70,7 @@ def test_another_workspaces_request_waits_on_one_card(proj, run, rel):
     run("relay", "inbox")
     (t,) = _made(proj)
     (q,) = t["questions"]
-    assert q["options"] == [relay.REQUEST_YES, relay.REQUEST_ALWAYS, relay.REQUEST_NO]
+    assert q["options"] == [relay.REQUEST_YES, relay.REQUEST_ANSWER, relay.REQUEST_NO, relay.REQUEST_ALWAYS]
     assert relay.pickups(proj, waiting=True) == [] and _on_ticket(proj, t["id"]) == ["prices.csv"]
     _answer(proj, t["id"], relay.REQUEST_YES, "human:me")
     assert len(relay.pickups(proj, waiting=True)) == 1

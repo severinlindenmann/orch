@@ -874,6 +874,16 @@ def summary(decision: dict, card: dict | None = None) -> str:
     return line + ("." if act in ("use_with_changes", "send_back") and tail else "")
 
 
+def _request_words(q: dict) -> str | None:
+    """ORCH-6261: a request card's title, then their words (or the answer to them); None: the question."""
+    if not str(q.get("kind", "")).startswith("relay:"):
+        return None
+    from orch import relayask
+
+    words = relayask.card_words(q)
+    return "\n\n".join(w for w in words if w) if words else None
+
+
 def _card_of(q: dict) -> dict:
     """The card of a question; a plain question gets a plain options card."""
     if isinstance(q.get("card"), dict):
@@ -881,6 +891,20 @@ def _card_of(q: dict) -> dict:
     if isinstance(q.get("ideas"), list):  # ORCH-2186: a page that cannot sort them shows the ideas as a list
         steps = list(q["ideas"])
         return {"kind": "draft", "title": q.get("text", ""), "preview": {"type": "doc", "steps": steps}}
+    if str(q.get("kind", "")).startswith("relay:"):
+        from orch import relayask
+
+        if words := relayask.card_words(q):  # ORCH-6261: tiles that each say what they do
+            notes = q["request"].get("notes") or {}
+            options = [
+                {"id": o, "title": o, **({"text": notes[o]} if o in notes else {})} for o in q["options"]
+            ]
+            return {
+                "kind": "choice",
+                "title": words[0],
+                "no_label": relayask.DECLINE,
+                "preview": {"type": "options", "options": options},
+            }
     return {
         "kind": "choice" if q.get("options") else "draft",
         "title": q.get("text", ""),
@@ -1060,6 +1084,8 @@ def _decision(q: dict, card: dict, verdict: str, picked, note) -> dict:
             raise BadVerdict("Pick one of the options.")
         action = "use" if choose else "approve"
         changes = []
+    elif verdict == "no" and card.get("no_label") in ids:  # ORCH-6261: on a request card "no" is its Decline
+        action, picked, changes = "use", card["no_label"], []
     elif verdict == "no":
         action, picked, changes = ("none_of_these" if choose else "dont"), None, []
     else:  # talk: words never approve by themselves; a picked option with changes is "use with changes"
@@ -2313,6 +2339,8 @@ def change(
         raise Refused(f"{qid} is not answered yet. Answer it first.")
     if isinstance(old.get("itself"), dict):  # ORCH-4904: its one way back is the button on its line
         raise Refused(f"Change it on Review under Answered, or run: orch review undo {tid} {qid}")
+    if old.get("kind") in ("relay:request", "relay:answer"):  # ORCH-6261: a second Send would send twice
+        raise Refused("The other workspace was told already. Write to them to change it.")
     if (old.get("card") or {}).get("kind") == "check":
         raise Refused("A Test results card is final. Reopen the ticket to look at it again.")
     if digest is not None and tickets.question_digest(old) != digest:
@@ -2548,7 +2576,7 @@ def stack(root: Path, only: str | None = None) -> list[dict]:
                         "recommended": None if again else q.get("recommended"),
                         # ORCH-3400: the helper's reason for its suggested answer, shown under that option
                         **({"because": q["because"]} if not again and _because(q) else {}),
-                        "text": q.get("text") or "",
+                        "text": (_request_words(q) or q.get("text")) or "",
                         "one_tap": False if again else one_tap(t, q),
                         "card_kind": cardkinds.look(
                             card,
@@ -2697,7 +2725,7 @@ def _lets_answer_them(q: dict) -> bool:
     from orch import relay
 
     if q.get("kind") == "relay:request":
-        return q.get("answer") in relay.REQUEST_GO
+        return q.get("answer") in relay.REQUEST_GO  # Answer only is not: its answer leaves after Send
     return q.get("kind") == "relay:allow" and relay.allow_choice(q.get("answer")) in ("once", "always")
 
 
