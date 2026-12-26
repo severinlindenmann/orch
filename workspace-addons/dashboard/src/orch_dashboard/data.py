@@ -3612,11 +3612,12 @@ def load_links(root: Path, orch_bin: str | None) -> dict:
     return out
 
 
-def _own_host_link(link, auth: bool, public: bool, url) -> bool:
-    """ORCH-4019: a public app the publish server gives a host of its own (travel.example.com) has that host as its
+def _own_host_link(link, auth: bool, url) -> bool:
+    """ORCH-4019: an app the publish server gives a host of its own (travel.example.com) has that host as its
     address, with no /a/<name> path. It is the app's link: only https, a plain host name and nothing after it but the
-    server's own view token when the app needs one (the server made that token, as it made the host)."""
-    if not public or not isinstance(link, str):
+    server's own view token when the app needs one (the server made that token, as it made the host). The same for
+    a private-network app on its own host (ORCH-4443, ORCH-5665): as with its /a/<name> address, the server names it."""
+    if not isinstance(link, str):
         return False
     m = re.fullmatch(r"https://([a-z0-9.-]{1,253})(/\?token=[A-Za-z0-9_-]{16,128})?", link)
     # the host the server named as this app's address, never another one
@@ -3693,7 +3694,7 @@ def _links_from(root: Path, raw: dict) -> dict:
                 + (r"/\?token=[A-Za-z0-9_-]{16,128}" if auth else ""),
                 link,
             )
-        ) or _own_host_link(link, auth, public, a.get("url"))
+        ) or _own_host_link(link, auth, a.get("url"))
         stable = a.get("stable_url")
         # ORCH-2638: an open private-network app's stable address (phones and scripts need it: the plain one only
         # redirects a page visit); only this app's checked address plus its ~<cap>/ part

@@ -936,7 +936,15 @@ def _run_publish(args, root: Path, out) -> None:
         out(args, r, publish.domain_text(r))
     elif sub in ("restart", "stop"):
         r = publish.app_action(root, args.name, sub)
-        out(args, r, f"{r['name']} is now {r['status']}.")
+        text = f"{r['name']} is now {r['status']}."
+        if sub == "restart" and r.get("status") == "failed":  # it did not pass its health check (ORCH-5665)
+            text = (
+                f"{r['name']} did not start and is down now. Check the variables it needs"
+                f" (orch publish env list {r['name']}), then start it again:"
+                f" orch publish restart {r['name']}."
+                " Its log shows when you deploy it again: orch publish app <folder>."
+            )
+        out(args, r, text)
     elif sub in ("pin", "unpin"):
         r = publish.pin(root, args.id, sub == "pin")
         what = f"the {r['kind']} {args.id}"

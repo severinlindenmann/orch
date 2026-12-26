@@ -285,13 +285,16 @@ def _read_index(root: Path) -> dict:
 
 
 def _write_index(root: Path, files: dict) -> None:
+    from orch import statefile
+    from orch.errors import Refused
+
     p = index_path(root)
     tmp = p.with_name(f"{p.name}.{secrets.token_hex(4)}.tmp")
     try:
-        p.parent.mkdir(parents=True, exist_ok=True)
+        statefile.make_folder(root, p.parent)  # never the workspace itself: it may have been moved away
         tmp.write_text(json.dumps({"version": VERSION, "files": files}, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, p)  # never procs.replace: a reader holding the index on Windows must not stall a list
-    except OSError:
+    except (OSError, Refused):
         pass  # best effort (a busy or read-only file): the next call reads the changed files again
     finally:
         try:

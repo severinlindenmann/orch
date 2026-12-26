@@ -180,7 +180,8 @@ def status_doc(
     for a in alerts:
         a.update({f"ticket_{k}": v for k, v in _ticket_info(root, a.get("ticket")).items() if k in ("key", "title")})
     holding = [
-        {"rule": h["rule"], "why": h["why"], "since": iso(h.get("since"))} for h in (st.get("holds") or {}).values()
+        {"rule": h["rule"], "target": k.split("|", 1)[-1], "why": h["why"], "since": iso(h.get("since"))}
+        for k, h in (st.get("holds") or {}).items()
     ]
     doc = {
         "schema": SCHEMA_STATUS,
