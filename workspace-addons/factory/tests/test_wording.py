@@ -8,6 +8,7 @@ words must keep the old set in render.EARLIER_START_LABELS."""
 import hashlib
 import json
 import re
+import time
 
 import pytest
 from conftest import CONTRACTS
@@ -207,6 +208,7 @@ def change_file(eta):
     return json.dumps({**example("factory:change"), "new_eta": eta}).encode()
 
 
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="Windows does not take its time zone from TZ")
 def test_the_change_card_says_the_time_of_this_computer_and_keeps_it(ws, run, monkeypatch):
     monkeypatch.setenv("TZ", "Europe/Zurich")
     order, _ = started(ws, run, data=run_proposal())
