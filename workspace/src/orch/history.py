@@ -61,15 +61,17 @@ OWN_MAX = 20_000  # digests kept per kind and ticket (the oldest go first)
 OWN_BYTES = 4 * 1024 * 1024  # a larger store file verifies nothing for THAT ticket only
 _TID_RE = re.compile(r"t_[a-z0-9]{6,16}")
 _DIGEST_RE = re.compile(r"[0-9a-f]{64}")
-KINDS = ("lines", "evidence", "refs", "steps", "answers", "waits", "asked", "status")
+KINDS = ("lines", "evidence", "refs", "steps", "answers", "waits", "asked", "status", "review_off")
 _OPTIONAL_KINDS = (
     "steps",
     "answers",
     "waits",
     "asked",
     "status",
+    "review_off",
 )  # in the store file only once they hold a digest
-_FOLLOW_KINDS = ("waits", "status", "asked")  # recorded only while the ticket holds them (register_written)
+# recorded only while the ticket holds them (register_written)
+_FOLLOW_KINDS = ("waits", "status", "asked", "review_off")
 # ORCH-5391: in every store file this core writes. A file without it and without any of _FOLLOW_KINDS was
 # written by an orch that did not record them: _made_before says what its lines prove
 _TAKEN = "taken"
@@ -122,6 +124,14 @@ def _canon(obj) -> str:
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
 
 
+def _switch_lines(ticket: dict) -> list:
+    from orch import tickets
+
+    texts = (tickets.HUMAN_REVIEW_ON, tickets.HUMAN_REVIEW_OFF)
+    lines = [h for h in ticket.get("history") or [] if isinstance(h, dict) and h.get("text") in texts]
+    return sorted([str(h.get("at")), h["text"]] for h in lines)
+
+
 def _digest(kind: str, obj) -> str | None:
     """sha256 of the canonical JSON of [kind, object]; None when it cannot be written canonically (NaN, a lone
     surrogate, ...): such an object is never verified."""
@@ -134,6 +144,11 @@ def _digest(kind: str, obj) -> str | None:
             obj = {k: obj.get(k) for k in _ASKED_MARK}
         if kind == "status" and isinstance(obj, dict):
             obj = {"status": obj.get("status")}  # the ticket itself: where this computer put it
+        if kind == "review_off":
+            # the ticket itself (ORCH-5835): off, with every line about the switch. On and off again on
+            # another computer brings new lines, so an older Off from here no longer counts, also when both
+            # come with one sync
+            obj = {"human_review": False, "said": _switch_lines(obj)}
         if kind == "answers" and isinstance(obj, dict):
             orig, obj = obj, {k: obj.get(k) for k in _ANSWER_MARK}
             # Review stack (RULE A): bound only when present, so an answer without them keeps its digest;
@@ -162,7 +177,8 @@ def line_digest(line) -> str | None:
 
 # ----------------------------------------------------------------------- objects core created (append points)
 
-_CREATED: dict[int, tuple[str, object]] = {}  # id(obj) -> (kind, obj); the reference keeps the id unique
+# (kind, id(obj)) -> obj; the reference keeps the id unique
+_CREATED: dict[tuple[str, int], object] = {}
 _CREATED_LOCK = threading.Lock()
 _CREATED_MAX = 4096
 
@@ -177,7 +193,7 @@ def created(kind: str, obj) -> None:
         if len(_CREATED) >= _CREATED_MAX:  # objects of ops that never wrote (refused): the oldest go
             for k in list(_CREATED)[: _CREATED_MAX // 2]:
                 del _CREATED[k]
-        _CREATED[id(obj)] = (kind, obj)
+        _CREATED[kind, id(obj)] = obj
 
 
 def created_lines(ticket: dict) -> list[dict]:
@@ -191,8 +207,7 @@ def created_lines(ticket: dict) -> list[dict]:
             return []
         out = []
         for h in lines:
-            hit = _CREATED.get(id(h))
-            if hit is not None and hit[1] is h and hit[0] == "lines":
+            if h is not None and _CREATED.get(("lines", id(h))) is h:
                 out.append(h)
         return out
 
@@ -205,9 +220,8 @@ def _take_created(ticket: dict) -> dict[str, list]:
             return found
 
         def take(kind, obj):
-            hit = _CREATED.get(id(obj))
-            if hit is not None and hit[1] is obj and hit[0] == kind:
-                del _CREATED[id(obj)]
+            if obj is not None and _CREATED.get((kind, id(obj))) is obj:
+                del _CREATED[kind, id(obj)]
                 found[kind].append(obj)
                 return True
             return False
@@ -227,6 +241,7 @@ def _take_created(ticket: dict) -> dict[str, list]:
         for w in _waits_in(ticket):
             take("waits", w)
         take("status", ticket)
+        take("review_off", ticket)
     return found
 
 
@@ -256,11 +271,13 @@ def register_written(root: Path, ticket: dict) -> None:
             return
         # ORCH-5175: a wait counts as made here only while the ticket holds it; one that fired or was cleared
         # is forgotten, so the same wait written back through sync later is not this computer's. ORCH-5298:
-        # the same for the status this computer put the ticket in and for a question while it is open
+        # the same for the status this computer put the ticket in and for a question while it is open.
+        # ORCH-5835: and for "I review the result" off, whichever way it is turned on again
         now = {
             "waits": {d for d in (_digest("waits", w) for w in _waits_in(ticket)) if d},
             "status": {_digest("status", ticket)},
             "asked": {_digest("asked", q) for q in _open_questions_in(ticket)},
+            "review_off": {_digest("review_off", ticket)} if ticket.get("human_review") is False else set(),
         }
         remember(root, ticket.get("id"), found, held_now=now)
     except Exception:  # noqa: BLE001 - recording is best effort; a missed object only shows as not verified
@@ -758,6 +775,7 @@ def adopt_local_objects(root: Path) -> int:
                     "waits": _waits_in(doc),
                     "asked": _open_questions_in(doc),
                     "status": [doc],
+                    "review_off": [doc] if doc.get("human_review") is False else [],
                 }
                 if remember(root, tid, found):
                     n += 1
@@ -947,6 +965,20 @@ def status_here(root: Path, ticket) -> bool:
     sync, or whose status sync changed, is not: orch starts no helper on it by itself until a person sets its
     status here or starts it. Never raises (an error is no proof)."""
     return _made_here(root, ticket, "status", ticket)
+
+
+def review_off_here(root: Path | None, ticket) -> bool:
+    """Was "I review the result" turned off on this computer (ORCH-5835)? Sync never enabled: the switch as it
+    is. Otherwise only when it was turned off here (or the ticket was made here with it off) and not on again
+    here since: a switch another computer turned off lets no Auto Reviewer in here. Never raises (an error is
+    no proof)."""
+    root = _need_root(root)
+    try:
+        if not sync_enabled(root):
+            return isinstance(ticket, dict) and ticket.get("human_review") is False
+    except Exception:  # noqa: BLE001 - fail closed
+        return False
+    return _made_here(root, ticket, "review_off", ticket)
 
 
 def _made_here(root: Path, ticket, kind: str, obj) -> bool:

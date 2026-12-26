@@ -1708,6 +1708,7 @@ def create(
         human_review = not config.auto_reviewer_on(root)
     if not human_review:  # ORCH-424: stored only when off; no field = on (also every older ticket)
         ticket["human_review"] = False
+        history.created("review_off", ticket)  # ORCH-5835: said on this computer
         add_history(ticket, by, HUMAN_REVIEW_OFF, at=t)
     for k, v in fields.items():  # owner, due, note, done_when: part of the one "Created" line
         _set_field(ticket, k, v)
@@ -2380,7 +2381,7 @@ def accept_for_owner(
             ticket, person=False
         )  # ORCH-582: a draft is the owner's, never the Reviewer's
         if auto is not None:
-            ownerpick.refuse_auto(ticket)  # Human review needed on: never the Auto Reviewer's
+            ownerpick.refuse_auto(ticket, root)  # Human review needed on: never the Auto Reviewer's
         _check_can_finish(ticket, root)
         if _open_questions(ticket):
             raise Refused("A question on this ticket still waits for an answer.")
@@ -2433,7 +2434,7 @@ def answer_for_owner(root: Path, tid: str, qid: str, digest: str, why: str, away
             raise Refused(f"{qid} changed after the Reviewer looked at it. Read it again, then answer.")
         ownerpick.refuse_card(q, person=False)  # ORCH-582: said first, in its own words
         if away:
-            autoreview._away_recheck(ticket, q)  # noqa: SLF001 - the same rules on the fresh ticket
+            autoreview._away_recheck(ticket, q, root)  # noqa: SLF001 - the same rules on the fresh ticket
         elif q.get("card") is not None or q.get("action") is not None or q.get("kind") not in (None, "plain"):
             raise Refused(f"{qid} waits for the owner.")
         if q.get(autoreview.OWNER_ONLY):
@@ -3334,14 +3335,15 @@ def set_human_review(root: Path, tid: str, on: bool, by: str, if_revision: int |
     """ORCH-424: turn the Human review needed switch on or off. Who may turn it off is checked by the caller
     (only a person: `orch ticket edit --human-review no`, the dashboard, a paired phone)."""
     me = load(root, tid)
-    if human_review(me) == on:
-        return me  # nothing changes: no write, no history line
+    if human_review(me) == on and history.review_off_here(root, me) != on:
+        return me  # nothing changes, also not whether it was said here: no write, no history line
 
     def op(ticket):
         if on:
             ticket.pop("human_review", None)
         else:
             ticket["human_review"] = False
+            history.created("review_off", ticket)  # ORCH-5835: turned off on this computer
         add_history(ticket, by, HUMAN_REVIEW_ON if on else HUMAN_REVIEW_OFF)
 
     return apply_op(root, tid, op, if_revision=if_revision, by=by)[0]
