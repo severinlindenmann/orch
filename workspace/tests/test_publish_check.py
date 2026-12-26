@@ -243,9 +243,10 @@ def test_a_folder_in_a_left_out_place_is_refused_like_its_files(proj, rel):
     (folder / "index.html").write_text("<p>Hello</p>")
     (proj / "plain").symlink_to(folder, target_is_directory=True)
     for path in (folder, proj / "plain"):
-        for step in (lambda: publish.check(proj, path), lambda: publish.share_file(proj, path, None, False)):
-            with pytest.raises(Refused, match="Nothing was shared|workspace root"):
-                step()
+        with pytest.raises(Refused, match="Nothing was shared|workspace root"):
+            publish.check(proj, path)
+        with pytest.raises(Refused, match="Nothing was shared|workspace root"):
+            publish.share_file(proj, path, None, False)
 
 
 def test_ticket_files_and_dashboard_upload_folders_under_orch_still_share(proj):
