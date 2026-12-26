@@ -6,6 +6,10 @@ module.exports = {
   covers: ['page:manager', 'manager.on', 'manager.may', 'manager.always', 'manager.limit', 'manager.check', 'manager.undo'],
   async run({ page, open, reload, act, must, python, seen, shot }) {
     const k = key => page.locator(`[data-key="${key}"]`);
+    const sees = async parts => {  // `seen` only waits and gives the text back; this one fails
+      const t = await seen(parts);
+      for (const x of parts) must(t.includes(x), `the page does not say "${x}": ${t.slice(0, 600)}`);
+    };
     const pressed = async key => (await k(key).getAttribute('aria-pressed')) === 'true';
     const wish = (title, level) => python('from pathlib import Path\nfrom orch import managerrights, managerservice, tickets\n'
       + `r = Path.cwd(); t = tickets.create(r, "${title}", "human:Severin")\n`
@@ -16,13 +20,13 @@ module.exports = {
     await open('#home');
     must(!(await k('manager-card').count()), 'Home shows a report although the Manager is off');
     await open('#manager');
-    await seen(['The Manager is off.', 'It looks at nothing and costs nothing.', 'Always asks you first', 'Spend more than the limit']);
+    await sees(['The Manager is off.', 'It looks at nothing and costs nothing.', 'Always asks you first', 'Spend more than the limit']);
     must((await page.locator('a.nav-item[aria-current=page]', { hasText: 'Manager' }).count()) === 1, 'the menu does not mark Manager');
     await shot?.('off');
     await act('manager.on', () => k('mgr-switch').click());
     await reload();
     must((await k('mgr-switch').getAttribute('aria-checked')) === 'true', 'the Manager did not stay on');
-    await seen(['It uses no AI yet.']);
+    await sees(['It uses no AI yet.']);
 
     // what a task may do; one that only tells offers no more
     must(!(await k('mgr-may-questions-alone').count()), 'Questions that wait offers Alone, although it only tells');
@@ -44,9 +48,9 @@ module.exports = {
       + `assert (config.reviewer_on(r), ownpasses.wanted(r, "reviewer")) == (${want}, ${want})`);
     reviewer('True');
     await k('mgr-open-reviewer').click();
-    await seen(['On in Settings:', 'It goes on while the Manager is off.']);
+    await sees(['Nothing happens by itself yet', 'It goes on while the Manager is off.']);
     must(!(await k('mgr-look-reviewer').count()), 'the Reviewer offers Look now');
-    await shot?.('role');
+    await shot?.('role', k('mgr-task-reviewer'));
     await act('manager.may', () => k('mgr-may-reviewer-off').click());
     await reload();
     must(await pressed('mgr-may-reviewer-off'), 'the Reviewer did not stay off');
@@ -71,20 +75,20 @@ module.exports = {
     wish('Manager walk one', 'alone');
     await reload();
     await k('mgr-tab-did').click();
-    await seen(['Only 1 ticket is ready to start.']);
+    await sees(['Only 1 ticket is ready to start.']);
     await shot?.('did');
     await act('manager.undo', () => page.locator('[data-mgr=undo]').first().click());
     await reload();
     await k('mgr-tab-did').click();
     must(!(await page.locator('[data-mgr=undo]').count()), 'Undo is still offered');
-    await seen(['Undone']);
+    await sees(['Undone']);
 
     // it asks: the question stands on the page, and the answer does it
     await k('mgr-tab-tasks').click();
     await act('manager.may', () => k('mgr-may-low-ask').click());
     wish('Manager walk two', 'asked');
     await reload();
-    await seen(['Needs you', 'Manager walk two', 'Move it', 'Not now']);
+    await sees(['Needs you', 'Manager walk two', 'Move it', 'Not now']);
     await shot?.('needs');
     await act('answer', () => k('mgr-needs').getByRole('button', { name: 'Move it' }).click());
     await reload();
@@ -105,7 +109,7 @@ module.exports = {
     await act('manager.limit', () => k('mgr-limit').selectOption('0'));
     await act('manager.on', () => k('mgr-switch').click());
     await reload();
-    await seen(['The Manager is off.']);
+    await sees(['The Manager is off.']);
     python('from pathlib import Path\nfrom orch import tickets\nr = Path.cwd()\n'
       + 'for t in tickets.list_all(r):\n    if t["title"].startswith("Manager walk"): tickets.set_status(r, t["id"], "dropped", "human:Severin")');
   },
