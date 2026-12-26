@@ -47,7 +47,8 @@ def test_a_switch_that_came_with_the_files_starts_nothing_until_a_person_turns_i
 
 def test_an_agent_cannot_turn_it_on_for_this_computer(proj, run, began):
     _file_says(proj)
-    assert run("config", "set", "workflow.reviewer", "on", "--by", "agent:claude")[0] == 0
+    assert run("config", "set", "workflow.reviewer", "on", "--by", "agent:claude")[0] == 2  # only a person
+    config.set_reviewer(proj, True, "agent:claude")  # past the command: it is only the file's
     assert _ask(proj) == [] and ownpasses.not_here(proj) == ["workflow.reviewer"]
 
 
