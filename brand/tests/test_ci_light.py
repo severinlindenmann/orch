@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -519,7 +520,7 @@ def test_a_proven_develop_push_runs_no_suite():
     # failed Mac route still runs it (ORCH-1125)
     cond = _job_if("workspace")
     wrap = "${{ !cancelled() && needs.changes.result == 'success' && ("
-    cond = cond[len(wrap) :] if cond.startswith(wrap) else cond
+    cond = cond.removeprefix(wrap)
     assert cond.startswith(
         "(needs.changes.outputs.proven != 'true' || vars.WINDOWS_RUNNER != 'winvm') && (needs.changes.outputs.proven == 'true' ||"
     )
@@ -574,23 +575,32 @@ def test_the_relay_job_runs_the_admin_page_dom_checks():
 
 
 # -- tested release pull request (ORCH-6232) ------------------------------------------------------------------
-JOBS = [{"name": n, "conclusion": "success"} for n in (
-    "gate", "workspace / test (ubuntu-latest, 1/4)", "workspace / test (macos-latest, 1/5)",
-    "workspace / test (windows-latest, 1/16)", "workspace / windows-standard-user")]
+def _names(suite: str, parts: int = 3) -> list[str]:
+    out = []
+    for want in proven.SUITES[suite]:
+        out += [want.replace("{part}", f"{k}/{parts}") for k in range(1, parts + 1)] if "{part}" in want else [want]
+    return out
+
+
+JOBS = [{"name": n, "conclusion": "success"} for s in proven.SUITES for n in _names(s)]
 TESTED = {
-    "path": ".github/workflows/ci.yml", "event": "workflow_dispatch", "head_branch": "release-test/7-abc", "head_sha": "c",
-    "head_repository": {"full_name": "o/r"}, "status": "completed", "conclusion": "success",
-    "updated_at": "2026-12-26T01:00:00Z", "jobs": JOBS,
+    "path": ".github/workflows/ci.yml", "event": "workflow_dispatch", "head_branch": "release-test/7-abc",
+    "head_sha": "c", "head_repository": {"full_name": "o/r"}, "status": "completed", "conclusion": "success",
+    "display_title": "ci", "updated_at": "2026-12-26T01:00:00Z", "jobs": JOBS,
 }
 NOW = "2026-12-26T05:00:00+00:00"
 
 
-def _release(run=TESTED, parents=("c", "m"), tree="T", first="T", merged="T", now=NOW):
-    return proven.decide_release(list(parents), tree, first, merged, [run], "o/r", now)[0]
+def _release(run=TESTED, parents=("c", "m"), tree="T", first="T", merged="T", now=NOW) -> set[str]:
+    return set(proven.decide_release(list(parents), tree, first, merged, [run], "o/r", now)[0])
 
 
-def test_a_release_pull_request_with_the_tested_files_is_proven():
-    assert _release()
+def _with(jobs) -> set[str]:
+    return _release(dict(TESTED, jobs=jobs))
+
+
+def test_a_release_test_run_of_the_same_files_proves_every_suite():
+    assert _release() == set(proven.SUITES)
 
 
 def test_a_release_pull_request_is_not_proven_in_any_doubt():
@@ -600,20 +610,70 @@ def test_a_release_pull_request_is_not_proven_in_any_doubt():
     assert not _release(now="2026-12-28T05:00:00+00:00")  # an old run
     for change in (
         {"conclusion": "failure"}, {"status": "in_progress"}, {"event": "pull_request"}, {"head_branch": "feat/x"},
-        {"head_sha": "other"}, {"head_repository": {"full_name": "fork/r"}}, {"path": ".github/workflows/x.yml"},
-        {"jobs": []},
+        {"head_sha": "other"}, {"path": ".github/workflows/x.yml"}, {"jobs": []},
+        {"head_repository": {"full_name": "fork/r"}},  # a fork's run with the very same job names
+        {"display_title": "ci (nightly)"}, {"display_title": None},  # a nightly dispatch of the same shape
     ):
         assert not _release(dict(TESTED, **change)), change
-    for job in JOBS:  # a run without one of the systems, or with it skipped
-        assert not _release(dict(TESTED, jobs=[j for j in JOBS if j is not job])), job["name"]
-        assert not _release(dict(TESTED, jobs=[dict(j, conclusion="skipped") if j is job else j for j in JOBS]))
 
 
-def test_a_tested_release_pull_request_skips_only_what_the_test_run_ran():
+def test_a_suite_with_a_missing_skipped_or_red_job_runs_again_and_only_that_suite():
+    for suite in proven.SUITES:
+        for name in _names(suite):
+            rest = [j for j in JOBS if j["name"] != name]
+            assert suite not in _with(rest), f"missing {name}"
+            for word in ("skipped", "cancelled", "failure", None):
+                got = _with([*rest, {"name": name, "conclusion": word}])
+                assert got == set(proven.SUITES) - {suite}, f"{name} {word}"
+
+
+def test_one_green_part_is_not_the_whole_system():
+    one = [j for j in JOBS if "macos-latest" not in j["name"] or "1/3" in j["name"]]
+    assert "workspace" not in _with(one)
+    # a suite that ran as one skipped job (the path filter said no) proves nothing
+    none = [j for j in JOBS if not j["name"].startswith("relay / ")] + [{"name": "relay", "conclusion": "skipped"}]
+    assert _with(none) == set(proven.SUITES) - {"relay"}
+    # a job of a suite's workflow that SUITES does not know yet, not green
+    assert "addons" not in _with([*JOBS, {"name": "addons / new-one", "conclusion": "skipped"}])
+
+
+class _Gh:
+    def __init__(self, pages, total, fail=None):
+        self.pages, self.total, self.fail = pages, total, fail
+
+    def __call__(self, argv, **_):
+        page = int(argv[-1].rsplit("page=", 1)[1])
+        out = {"total_count": self.total, "jobs": self.pages[page - 1] if page <= len(self.pages) else []}
+        return subprocess.CompletedProcess(argv, int(page == self.fail), json.dumps(out), "")
+
+
+def test_the_whole_job_list_is_read_or_nothing(monkeypatch):
+    many = [{"name": f"j{i}", "conclusion": "success"} for i in range(250)]
+    pages = [many[:100], many[100:200], many[200:]]
+    monkeypatch.setattr(proven.subprocess, "run", _Gh(pages, 250))
+    assert len(proven.jobs_of("o/r", 1)) == 250
+    for gh in (_Gh(pages, 250, fail=2), _Gh(pages[:2], 250), _Gh([many[:100]] * 30, 5000)):
+        monkeypatch.setattr(proven.subprocess, "run", gh)
+        assert proven.jobs_of("o/r", 1) == []
+
+
+def test_the_suites_name_every_job_of_the_workflows_they_stand_for():
+    called = {"contracts": "contracts", "workspace": "workspace", "addons": "addons", "browse-wall": "wall",
+              "publish": "publish", "relay": "relay", "transcription": "transcription", "mobile": "mobile",
+              "clock": "clock"}
+    for file, suite in called.items():
+        body = (ROOT / ".github" / "workflows" / f"{file}.yml").read_text(encoding="utf-8").split("\njobs:\n", 1)[1]
+        for job in re.findall(r"^  ([A-Za-z0-9_-]+):$", body, re.MULTILINE):
+            name = job
+            if file == "clock":  # job `suites` is named by hour and part
+                name = "at "
+            assert any(w.startswith(f"{file} / {name}") for w in proven.SUITES[suite]), f"{file}.yml: {job}"
+
+
+def test_a_tested_release_pull_request_skips_only_proven_suites():
     ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    for key in ("contracts", "workspace", "w2w", "story", "addons", "wall", "publish", "relay", "transcription",
-                "mobile", "brand", "clock"):
-        assert f"{key}: ${{{{ steps.tested.outputs.tested != 'true' && steps.f.outputs.{key} || '' }}}}" in ci, key
+    for key in proven.SUITES:
+        assert f"{key}: ${{{{ !contains(steps.tested.outputs.tested, ',{key},') && steps.f.outputs.{key} || '' }}}}" in ci, key
     for key in ("smoke", "e2e", "dashshots"):  # a manual run has none of these: they always run
         assert f"{key}: ${{{{ steps.f.outputs.{key} }}}}" in ci, key
     step = ci.split("- id: tested", 1)[1].split("- id: f", 1)[0]

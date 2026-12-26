@@ -48,7 +48,7 @@ def test_ci_runs_the_story_on_pull_requests_by_path_and_never_in_a_queue_group()
     )
     assert re.search(r"^    uses: \./\.github/workflows/e2e-story\.yml$", job, re.MULTILINE)
     assert "secrets" not in job
-    assert "      story: ${{ steps.tested.outputs.tested != 'true' && steps.f.outputs.story || '' }}\n" in CI
+    assert "      story: ${{ contains(steps.tested.outputs.tested, ',w2w,') && steps.f.outputs.w2w == 'true' && 'true' || steps.f.outputs.story }}\n" in CI
 
 
 def test_the_story_is_shown_and_cannot_stop_a_merge():

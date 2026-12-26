@@ -144,13 +144,13 @@ Increasing `max_group` does not help a PR that must run alone.
 
 The release keeper runs the full `ci` on a `release-test/...` branch and opens the pull request into main only when
 it is green. The release branch merges main with `-s ours`, so the pull request has the very same files, and testing
-them a second time cost 57 to 90 minutes. So its `changes` job asks `scripts/ci_proven.py --release`: same git tree
-as the tested commit, also in the merge commit GitHub checks out, and a manual `ci` run of that commit on a
-`release-test/` branch that ended green less than 24 hours ago with its Linux, macOS, Windows and standard-user jobs.
-Then the jobs that run already ran are skipped. The CLI smoke, the e2e smoke and the dashboard pictures still run
-(a manual run has none of them). In every other case (other files, main moved, red or old or partial run, a fork,
-GitHub did not answer) every job runs as before. A skipped check is green for the final ci check and for the release
-keeper.
+them a second time cost 57 to 90 minutes. So its `changes` job asks `scripts/ci_proven.py --release`, which answers
+**per suite** (`SUITES` there). A run counts only when the git tree is the same (tested commit, release branch tip and
+the merge commit GitHub checks out) and it is a manual, not nightly, `ci` run of that commit on a `release-test/`
+branch of this repository that ended green less than 24 hours ago. A suite is skipped only when every one of its
+jobs, with every part of it, is green in such a run. A skipped, cancelled, missing or unread job, or any GitHub
+error, means that suite runs as before. The CLI smoke, the e2e smoke, the story run and the dashboard pictures
+always run (a manual run has none of them). A skipped check is green for the final ci check and the release keeper.
 
 ## The list
 

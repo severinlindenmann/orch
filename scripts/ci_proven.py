@@ -13,16 +13,19 @@ finished green with its `gate` job run and green (not skipped: a group the local
 every job, and that run proves nothing). Anything else (a lone pull request merged on its own light checks, a merge
 by a person, develop moved in between, GitHub did not answer) is `false`: the push runs as before.
 
---release (ORCH-6232): the same question for a release pull request into main. The release keeper first runs the
-full ci on a `release-test/...` branch and only then opens the pull request, whose release branch merges main with
-`-s ours`: the very same files. Proven = the release branch tip has two parents and the tree of the first one (the
-tested commit), the merge commit GitHub checks out has that tree too (main brought nothing), and a manual `ci` run
-of the tested commit on a `release-test/` branch of this repository finished green less than a day ago with its
-`gate`, Linux, macOS, Windows and Windows-standard-user jobs all run and green. Then ci.yml skips what that run
-already ran; the CLI smoke and the e2e smoke (a manual run has neither) and the dashboard pictures still run.
+--release (ORCH-6232): for a release pull request into main, which suites were already run green on these files?
+The release keeper first runs the full ci on a `release-test/...` branch and only then opens the pull request, whose
+release branch merges main with `-s ours`: the very same files. The answer is per suite (SUITES), never one yes
+for all. A run counts only when the release branch tip has two parents and the tree of the first one (the tested
+commit), the merge commit GitHub checks out has that tree too, and it is a manual (not nightly) `ci` run of the
+tested commit on a `release-test/` branch of this repository that ended green less than a day ago. A suite of such a
+run is proven only when every job SUITES names for it is there, every part of it (k of n) is there, and every job of
+it is green. Anything else (skipped, cancelled, missing, unread, a GitHub error, a doubt) means that suite runs.
+It prints the proven suites as ",a,b," (only "," when none), which ci.yml reads with contains(). The CLI smoke, the
+e2e smoke, the story run and the dashboard pictures are not in SUITES (a manual run has none of them).
 
 Usage: python3 scripts/ci_proven.py --sha <commit> --repo <owner/name>   prints true or false (exit 0)
-       python3 scripts/ci_proven.py --release --head <release branch tip> --sha <merge commit> --repo <owner/name>
+       python3 scripts/ci_proven.py --release --head <release branch tip> --sha <merge commit> --repo <owner/name>   (the list)
 Reads git and `gh api` (GH_TOKEN with actions: read).
 """
 
@@ -31,6 +34,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
+import re
 import subprocess
 import sys
 
@@ -98,51 +102,121 @@ def rollup_of(repo: str, run_id) -> str:
     return next((str(j.get("conclusion") or "") for j in jobs if j.get("name") == "gate"), "")
 
 
-# a release-test run that skipped one of these proves nothing for a release: the job names start so
-RELEASE_JOBS = (
-    "workspace / test (ubuntu-latest",
-    "workspace / test (macos-latest",
-    "workspace / test (windows-latest",
-    "workspace / windows-standard-user",
-)
+# The jobs of each suite ci.yml may skip on a release pull request, by the names GitHub gives them ("caller / job").
+# "{part}" stands for "k/n": every k from 1 to n must be there. The keys are outputs of ci.yml's `changes` job.
+# brand/tests/test_ci_light.py keeps this list in step with the workflow files.
+SUITES = {
+    "contracts": ("contracts / validate",),
+    "workspace": (
+        "workspace / plan",
+        "workspace / test (ubuntu-latest, {part})",
+        "workspace / test (macos-latest, {part})",
+        "workspace / test (windows-latest, {part})",
+        "workspace / windows-standard-user",
+    ),
+    "addons": (
+        "addons / dashboard",
+        "addons / small-addons",
+        "addons / factory",
+        "addons / factory-windows",
+        "addons / sync",
+        "addons / sync-windows",
+        "addons / services",
+        "addons / browse",
+        "addons / py311",
+        "addons / page-smoke (pages)",
+        "addons / page-smoke (focus-1)",
+        "addons / page-smoke (focus-2)",
+        "addons / dashboard-clickthroughs ({part})",
+    ),
+    "wall": ("browse-wall / wall",),
+    "publish": ("publish / test",),
+    "relay": ("relay / test", "relay / browser-page"),
+    "transcription": ("transcription / test",),
+    "w2w": ("e2e-w2w / MSG-A to MSG-G",),
+    "mobile": ("mobile / test (1/2)", "mobile / test (2/2)"),  # 1/1 is a smoke or a single hunted test
+    "brand": ("brand",),
+    "clock": tuple(
+        f"clock / at {at} UTC ({part})"
+        for at in ("22:30:00", "23:59:40")
+        for part in ("sync", "factory-dashboard", "workspace", "rest")
+    ),
+}
+NIGHTLY = "(nightly)"  # a nightly dispatch runs other things (releasekeeper.is_orch_nightly)
 RELEASE_MAX_AGE_H = 24  # an older run says too little about today's machines and packages
+MAX_PAGES = 20  # of 100 jobs; a longer list is not read to the end, so it proves nothing
+
+
+def suite_green(jobs: list[dict], wanted: tuple[str, ...]) -> bool:
+    """Every job of `wanted` is in `jobs` with every part of it, and every job found for the suite is green."""
+    names: dict[str, list] = {}
+    for j in jobs:
+        names.setdefault(str(j.get("name")), []).append(j.get("conclusion"))
+    callers = {w.split(" / ", 1)[0] for w in wanted if " / " in w}
+    # a job of the same workflow that SUITES does not name yet counts too: skipped or red is a doubt
+    if len(callers) == 1:
+        prefix = callers.pop() + " / "
+        if any(c != "success" for n, cs in names.items() if n.startswith(prefix) for c in cs):
+            return False
+    for want in wanted:
+        if "{part}" not in want:
+            if names.get(want) != ["success"]:
+                return False
+            continue
+        rx = re.compile(re.escape(want).replace(re.escape("{part}"), r"([0-9]+)/([0-9]+)"))
+        found = [(int(m[1]), int(m[2]), names[n]) for n in names if (m := rx.fullmatch(n))]
+        totals = {total for _, total, _ in found}
+        if len(totals) != 1 or sorted(k for k, _, _ in found) != list(range(1, totals.pop() + 1)):
+            return False
+        if any(cs != ["success"] for _, _, cs in found):
+            return False
+    return True
+
+
+def run_counts(r: dict, commit: str, repo: str, when: datetime.datetime) -> bool:
+    """A run that may prove something for a release of `commit`."""
+    title = r.get("display_title")
+    if not (
+        r.get("path") == ".github/workflows/ci.yml"
+        and r.get("event") == "workflow_dispatch"
+        and str(r.get("head_branch") or "").startswith("release-test/")
+        and r.get("head_sha") == commit
+        and (r.get("head_repository") or {}).get("full_name") == repo
+        and isinstance(title, str)
+        and NIGHTLY not in title
+        and r.get("status") == "completed"
+        and r.get("conclusion") == "success"
+    ):
+        return False
+    stamp = str(r.get("updated_at") or "1970-01-01T00:00:00Z")
+    ended = datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    return when - ended <= datetime.timedelta(hours=RELEASE_MAX_AGE_H)
 
 
 def decide_release(
     parents: list[str], tree: str, tree_of_first: str, merge_tree: str, runs: list[dict], repo: str, now: str
-) -> tuple[bool, str]:
-    """(proven, why) for a release pull request. Each run carries `jobs`: its job list. Pure."""
+) -> tuple[list[str], str]:
+    """(the proven suites, why) for a release pull request. Each run carries `jobs`: its whole job list. Pure."""
     if len(parents) != 2:
-        return False, "the release branch tip is not a merge commit"
+        return [], "the release branch tip is not a merge commit"
     if not tree or tree != tree_of_first:
-        return False, "its files differ from the tested commit"
+        return [], "its files differ from the tested commit"
     if merge_tree != tree:
-        return False, "main brought files the tested commit does not have"
+        return [], "main brought files the tested commit does not have"
     when = datetime.datetime.fromisoformat(now.replace("Z", "+00:00"))
-    for r in runs:
-        if not (
-            r.get("path") == ".github/workflows/ci.yml"
-            and r.get("event") == "workflow_dispatch"
-            and str(r.get("head_branch") or "").startswith("release-test/")
-            and r.get("head_sha") == parents[0]
-            and (r.get("head_repository") or {}).get("full_name") == repo
-            and r.get("status") == "completed"
-            and r.get("conclusion") == "success"
-        ):
-            continue
-        stamp = str(r.get("updated_at") or "1970-01-01T00:00:00Z")
-        ended = datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
-        if when - ended > datetime.timedelta(hours=RELEASE_MAX_AGE_H):
-            continue
-        green = [str(j.get("name")) for j in r.get("jobs") or [] if j.get("conclusion") == "success"]
-        if "gate" in green and all(any(n.startswith(want) for n in green) for want in RELEASE_JOBS):
-            return True, f"same files as the green release test run {r.get('html_url') or r.get('id')}"
-    return False, "no green, complete ci run on a release-test branch for the tested commit in the last day"
+    good = [r for r in runs if run_counts(r, parents[0], repo, when)]
+    suites = [s for s, wanted in SUITES.items() if any(suite_green(r.get("jobs") or [], wanted) for r in good)]
+    if not suites:
+        return [], "no green release test run of the tested commit in the last day proves a suite"
+    used = ", ".join(str(r.get("html_url") or r.get("id")) for r in good)
+    run_again = ", ".join(s for s in SUITES if s not in suites) or "none"
+    return suites, f"same files as {used}; proven: {', '.join(suites)}; runs again if touched: {run_again}"
 
 
 def release_runs(repo: str, sha: str) -> list[dict]:
+    """The manual runs of the commit; one page is enough: a run that is not read proves nothing."""
     got = subprocess.run(
-        ["gh", "api", f"repos/{repo}/actions/runs?head_sha={sha}&event=workflow_dispatch&per_page=50"],
+        ["gh", "api", f"repos/{repo}/actions/runs?head_sha={sha}&event=workflow_dispatch&per_page=100"],
         capture_output=True,
         text=True,
         check=False,
@@ -156,9 +230,9 @@ def release_runs(repo: str, sha: str) -> list[dict]:
 
 
 def jobs_of(repo: str, run_id) -> list[dict]:
-    """The jobs of the run's newest try ([] when GitHub did not answer)."""
+    """Every job of the run's newest try; [] when any page could not be read or the list is not whole."""
     out: list[dict] = []
-    for page in range(1, 5):
+    for page in range(1, MAX_PAGES + 1):
         got = subprocess.run(
             ["gh", "api", f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100&page={page}"],
             capture_output=True,
@@ -168,25 +242,29 @@ def jobs_of(repo: str, run_id) -> list[dict]:
         if got.returncode != 0:
             return []
         try:
-            jobs = list(json.loads(got.stdout).get("jobs") or [])
-        except ValueError:
+            doc = json.loads(got.stdout)
+            jobs, total = list(doc["jobs"]), int(doc["total_count"])
+        except (ValueError, KeyError, TypeError):
             return []
         out += jobs
-        if len(jobs) < 100:
+        if len(out) >= total:
+            return out
+        if not jobs:
             break
-    return out
+    return []
 
 
-def release(head: str, merge: str, repo: str) -> tuple[bool, str]:
+def release(head: str, merge: str, repo: str) -> tuple[list[str], str]:
     parents = git("rev-list", "--parents", "-n", "1", head).split()[1:]
     if len(parents) != 2:
-        return False, "the release branch tip is not a merge commit"
+        return [], "the release branch tip is not a merge commit"
     tree, first, merged = (git("rev-parse", f"{c}^{{tree}}") for c in (head, parents[0], merge))
+    now = datetime.datetime.now(datetime.UTC)
     runs = release_runs(repo, parents[0]) if tree == first == merged else []
     for r in runs:
-        if str(r.get("head_branch") or "").startswith("release-test/") and r.get("conclusion") == "success":
+        if run_counts(r, parents[0], repo, now):
             r["jobs"] = jobs_of(repo, r.get("id"))
-    return decide_release(parents, tree, first, merged, runs, repo, datetime.datetime.now(datetime.UTC).isoformat())
+    return decide_release(parents, tree, first, merged, runs, repo, now.isoformat())
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -198,10 +276,10 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     if a.release:
         try:
-            ok, why = release(a.head or "", a.sha, a.repo)
-        except (subprocess.CalledProcessError, ValueError, IndexError):
-            ok, why = False, "git could not read the commits"
-        print("true" if ok else "false")
+            suites, why = release(a.head or "", a.sha, a.repo)
+        except Exception as e:  # noqa: BLE001 - any doubt: nothing is proven, every job runs
+            suites, why = [], f"not decided ({e.__class__.__name__})"
+        print("".join(f",{s}" for s in suites) + ",")
         print(why, file=sys.stderr)
         return 0
     try:
