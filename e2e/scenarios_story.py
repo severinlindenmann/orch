@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -325,6 +326,13 @@ def story(e):
             run(tag)
         except lib.Fail as x:
             fault(tag, f"the story stopped: {str(x)[:400]}")
+    if faults:  # the run's folder goes with the run: keep what says why beside the report
+        for f in (e.tmp / "relay.log", alog, *n.logs.values()):
+            if f.is_file():
+                shutil.copy(f, out)
+        for name in (M, F):
+            rc, o, err = e.orch(name, "relay", "key", ok=False)
+            say(f"{name}: orch relay key exit {rc}: {' '.join((err or o).split())[:300]}")
     say(f"{len(faults)} fault(s), {len(known)} known break(s)")
     check(not faults, f"{len(faults)} fault(s), all in {report}: " + " || ".join(faults))
     marks = (
