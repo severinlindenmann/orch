@@ -1203,3 +1203,26 @@ test('ORCH-5197: a question opened alone has the way back to all; without partne
   assert.equal(b.textContent, 'Answer all 3 together'); b.click(); assert.deepEqual(back, ['q2']);
   assert.equal(deck([jq(2)], {onTogether() {}}).host.querySelector('.swipe-together'), null);
 });
+
+// ORCH-5463: the typed words leave with the answer, so the page can put them back when the save fails
+test('ORCH-5463: Send back hands the typed words out with the answer; a deck built with them shows them again', async () => {
+  const {host, decided, talkBtn} = deck([draft('a'), draft('b')]);
+  const sheet = comment(host, talkBtn), ta = sheet.querySelector('textarea');
+  ta.value = 'Shorter, and move the price up'; ta.listeners.input.forEach(f => f());
+  sheet.querySelectorAll('button').find(b => b.textContent === 'Send back for changes').click(); await wait(260);
+  assert.equal(decided[0].note.draft.text, 'Shorter, and move the price up', 'the words go with the answer');
+  // the save failed: the page builds a new deck with the kept words
+  const again = deck([draft('a'), draft('b')], {drafts: {a: decided[0].note.draft}});
+  assert.equal(again.d.drafts.a.text, 'Shorter, and move the price up');
+  const box = comment(again.host, again.talkBtn);
+  assert.equal(box.querySelector('textarea').value, 'Shorter, and move the price up', 'the comment box holds the words');
+  assert.equal(box.querySelectorAll('button').find(b => b.textContent === 'Send back for changes').disabled, false, 'ready to send again');
+});
+test('ORCH-5463: Undo after Send back puts the typed words back in the comment box', async () => {
+  const {host, talkBtn, undoBtn} = deck([draft('a'), draft('b')]);
+  const sheet = comment(host, talkBtn), ta = sheet.querySelector('textarea');
+  ta.value = 'Shorter'; ta.listeners.input.forEach(f => f());
+  sheet.querySelectorAll('button').find(b => b.textContent === 'Send back for changes').click(); await wait(260);
+  undoBtn.click();
+  assert.equal(comment(host, host.querySelector('.swipe-act.talk')).querySelector('textarea').value, 'Shorter');
+});
