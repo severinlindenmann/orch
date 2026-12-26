@@ -14,6 +14,8 @@ Now the background service that keeps time in a workspace asks once a minute (`o
   others, so one whose helper stops early never keeps the rest waiting.
 - The Reviewer runs while one of its switches is on (reviewer, auto_reviewer, away, reviewer_answers):
   every REVIEWER_EVERY.
+- A switch counts only when a person turned it on on this computer (config.OWN_SWITCHES, ORCH-5821). One that
+  came with a copied or cloned workspace starts nothing and is one notice (need).
 - Nothing runs while automation is paused or the switch is off. The limits (helpers at once, budget,
   load) stay where they are, in the pass itself (dispatcher.target, runs_live).
 - A pass a repeat of this workspace already runs (`--repeat watcher`) is left to that repeat.
@@ -42,6 +44,10 @@ PASS_LIMIT = 15 * 60
 OFF_WORDS = (
     "Nothing happens by itself yet: automation is off here. "
     "Turn it on: orch addon add automation, then: orch start"
+)
+CAME_WORDS = (
+    "Nothing happens by itself yet: the switch came with this workspace's files. "
+    "A person turns it on here: {}"
 )
 STOPPED_WORDS = "Nothing happens by itself yet: automation is not running here. Start it: orch start"
 
@@ -74,15 +80,65 @@ def one(root: Path, name: str, wait: float = 0.0):
     return procs.file_lock(runs.run_dir(Path(root)) / f"own-{name}.lock", wait)
 
 
-def wanted(root: Path, name: str) -> bool:
-    """The switch of this pass is on."""
-    if name == "watcher":
-        return config.dispatcher_on(root)
-    if name == "manager":
-        return config.manager_on(root)
-    from orch import autoreview
+SWITCHES = {  # the switches of config.OWN_SWITCHES by the name a person reads in Settings, and their pass
+    "dispatcher": ("watcher", "Start tickets by themselves"),
+    "reviewer": ("reviewer", "Accept small finished work for me"),
+    "auto_reviewer": ("reviewer", "Check finished work"),
+    "away": ("reviewer", "Away for the night"),
+    "reviewer_answers": ("reviewer", "Reviewer answers routine questions"),
+}
+NEED = "switch:not-here"
 
-    return config.reviewer_on(root) or config.reviewer_answers_on(root) or autoreview.active(root)
+
+def _on(root: Path, name: str) -> list[str]:
+    return [k for k in config._switches_on(root) if SWITCHES[k][0] == name]
+
+
+def wanted(root: Path, name: str) -> bool:
+    """A switch of this pass is on, and a person turned on on this computer every one that is (ORCH-5821): one
+    that came with the files, such as Away, never works along with the others."""
+    if name == "manager":  # its own switch ([manager] on), set by a person with `orch manager on`
+        return config.manager_on(root)
+    on = _on(root, name)
+    return bool(on) and set(on) <= set(config.switches_here(root))
+
+
+def not_here(root: Path) -> list[str]:
+    """The settings that are on only because the workspace's files say so (ORCH-5821), named as `orch config
+    set` does."""
+    on = config._switches_on(root)
+    here = config.switches_here(root) if on else []
+    return [f"workflow.{k}" for k in on if k not in here]
+
+
+def _turn_on(keys: list[str]) -> str:
+    return " && ".join(f"orch config set {k} on" for k in keys)
+
+
+def need(root: Path) -> dict | None:
+    """The one notice for them on Home and in `orch needs`; only where something here would start them, or it
+    would be about nothing."""
+    keys = not_here(root)
+    if not keys or not runs_here(root):
+        return None
+    names = " and ".join(f"“{SWITCHES[k.split('.')[1]][1]}”" for k in keys)
+    does, it = ("It does", "it") if len(keys) == 1 else ("They do", "them")
+    try:  # when the file last changed: a time that stays, not a new one at every look
+        at = config.path(root).stat().st_mtime
+    except OSError:
+        at = time.time()
+    return {
+        "id": "core:switch",
+        "source": "core",
+        "kind": NEED,
+        "ticket": None,
+        "title": f"Turn {it} on here too?",
+        "text": f"{names} came turned on with this workspace. "
+        f"{does} nothing on this computer until you turn {it} on here.",
+        "tone": "warn",
+        "since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at)),
+        "cli": _turn_on(keys),
+    }
 
 
 def asked_at(root: Path) -> float | None:
@@ -242,6 +298,7 @@ def missing(root: Path) -> str | None:
     from orch import addons
 
     if runs_here(root):
-        return None
+        came = not_here(Path(root))
+        return CAME_WORDS.format(_turn_on(came)) if came else None
     source = (_read(Path(root)).get("asked") or {}).get("from")
     return STOPPED_WORDS if source and source in addons.active(Path(root)) else OFF_WORDS

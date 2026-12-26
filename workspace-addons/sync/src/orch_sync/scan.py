@@ -209,6 +209,60 @@ def scan_blob(path, data):
     return out
 
 
+def _ticket_texts(data):
+    """Every string of a ticket, keys too; None when it cannot be read as one."""
+    from orch import secretscan
+
+    try:
+        return [text for _, text in secretscan._leaves(json.loads(data))]
+    except (ValueError, RecursionError):
+        return None
+
+
+def _not_sent(texts, sent, finds):
+    """The part of a ticket's texts the other place does not have yet, for the check. Two texts that follow each
+    other there too are skipped; every other pair is read, so a new value under an old label is still seen, and so
+    are two old texts now next to each other. An old text that is a find by itself is left out: it already left."""
+    known, pairs = set(sent), set(zip(["", *sent], sent, strict=False))
+    out, last = [], None
+    for i, (a, b) in enumerate(zip(["", *texts], texts, strict=False)):
+        if (a, b) in pairs:
+            continue
+        if last != i - 1:
+            out += ["", a]  # a blank line: what is not next to each other in the ticket is not joined here
+        out.append(b)
+        last = i
+    return [t for t in out if not (t and t in known and finds(t))]
+
+
+def core_finds(path, data, sent=None):
+    """True when the core's own check (orch.secretscan, the one for relay and publish) finds a password or key in
+    this file: a password line, a login in an address, a Bearer token (ORCH-5832). A file is always read whole.
+    `sent`: the bytes of this ticket the other place already has; what is in there word for word, in the same
+    order, is not asked about again (_not_sent). A check that cannot run counts as a find."""
+    from orch import secretscan
+
+    if not _is_text(data):
+        return False  # a picture, or a file a person is asked about anyway (cannot-check)
+
+    def finds(text, name=None):
+        raw = text if isinstance(text, bytes) else text.encode("utf-8", "replace")
+        return bool(secretscan.scan_file(raw, None, name=name)[0])
+
+    try:
+        if not _TICKET_RE.match(path):
+            return finds(data, path.rsplit("/", 1)[-1])
+        texts = _ticket_texts(data)
+        if texts is None:
+            return True
+        if not finds("\n".join(texts)):
+            return False
+        old = _ticket_texts(sent) if sent is not None else None
+        return not old or finds("\n".join(_not_sent(texts, old, finds)))
+    except Exception:  # noqa: BLE001 - a check that cannot run is never a pass
+        return True
+
+
 def blocking(findings, allowed_hashes=()):
     """The findings that stop the step: everything except cannot-check ones whose hash a person allowed."""
     return [f for f in findings if not (f.needs_click and f.sha256 in set(allowed_hashes))]

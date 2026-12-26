@@ -13,8 +13,7 @@ docs = "docs.json"
 # the command is orch server setup)
 commands = ["server"]
 outside_workspace = ["server", "apply", "check"]
-# only this is open to a helper of another workspace (contracts/addon-manifest.md): the others write a report,
-# change the server or start programs there
+# only this is open to a helper of another workspace (contracts/addon-manifest.md): the checks write test items
 read_commands = ["server status"]
 
 [about]

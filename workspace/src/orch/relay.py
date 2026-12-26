@@ -9057,6 +9057,11 @@ def refresh(root: Path) -> str:
     keys_line = _keys_to_turn_on(root, snap, names)
     if keys_line:
         msg += "\n" + keys_line
+    with contextlib.suppress(Exception):  # the refresh itself already worked
+        from orch import mcplist
+
+        waits = mcplist.admin_waits(root)
+        msg += "\n" + waits if waits else ""
     return msg
 
 

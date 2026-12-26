@@ -1202,6 +1202,45 @@ def test_the_fetched_program_must_name_its_runs_commit(tmp_path):
     assert w.fetch_built("relay", 7, tmp_path / "st")["commit"] is False  # no commit to compare with
 
 
+@pytest.mark.parametrize(
+    "changed",
+    ["contracts/message.schema.json", "workspace/src/orch_ui/static/widgets.css", "relay/src/main.rs"],
+)
+def test_production_runs_the_release_only_when_every_file_the_program_holds_is_the_same(
+    tmp_path, clone, changed
+):
+    """ORCH-5182: relay/ alone being the same was taken as "already deployed"."""
+    on = _git(clone, "rev-parse", "HEAD")
+    w = build_world(tmp_path, [])
+    w.deployed = lambda: {"relay": {"sha": on}}
+    words = _commit(clone, {"docs/x.md": "words\n"})
+    assert w.running("relay", words) == {"sha": on}
+    rel = _commit(clone, {changed: "changed\n"})
+    assert w.running("relay", rel) is None
+    assert w.changed(on, rel, rk.holds("relay")) == [changed]
+
+
+@pytest.mark.parametrize(
+    "changed, card",
+    [
+        ("contracts/message.schema.json", "deploy-card:publish and relay"),
+        ("workspace/src/orch_ui/static/widgets.css", "deploy-card:relay"),
+        (".github/workflows/ci.yml", None),
+        ("docs/x.md", None),
+    ],
+)
+def test_a_changed_file_the_server_holds_asks_for_a_deploy(tmp_path, capsys, changed, card):
+    out = go(
+        tmp_path,
+        capsys,
+        state={"release": gate(phase="card")},
+        open_release=None,
+        prs=pr("MERGED"),
+        changed=[changed],
+    )
+    assert next((d for d in out["did"] if d.startswith("deploy-card")), None) == card
+
+
 def test_every_file_a_server_program_holds_is_compared():
     """include_str!/include_bytes! of a file outside the server's folder: it must be in built_from."""
     repo = Path(__file__).resolve().parents[2]
