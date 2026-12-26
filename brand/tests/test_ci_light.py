@@ -443,7 +443,7 @@ GREEN = {
     "head_repository": {"full_name": "o/r"},
     "status": "completed",
     "conclusion": "success",
-    "rollup": "success",
+    "jobs": [],  # filled below, once the job names are built
 }
 
 
@@ -468,7 +468,7 @@ def test_a_fork_s_branch_with_a_queue_name_proves_nothing(monkeypatch, capsys, h
     fork = dict(GREEN, head_repository=head)
     assert not proven.decide(["p1", "p2"], "T", "T", [fork], "o/r")[0]
     monkeypatch.setattr(proven, "git", lambda *a: "c p1 p2" if a[0] == "rev-list" else "T")
-    monkeypatch.setattr(proven, "rollup_of", lambda repo, run: "success")
+    monkeypatch.setattr(proven, "jobs_of", lambda repo, run: GREEN["jobs"])
     for run, says in ((fork, "false"), (GREEN, "true")):
         monkeypatch.setattr(proven, "runs_of", lambda repo, sha, run=run: [dict(run)])
         assert proven.main(["--sha", "c", "--repo", "o/r"]) == 0
@@ -477,8 +477,9 @@ def test_a_fork_s_branch_with_a_queue_name_proves_nothing(monkeypatch, capsys, h
 
 def test_a_queue_group_the_local_check_checked_proves_nothing():
     """ORCH-1124: ci.yml skips every job of such a group, the run still ends 'success'; the push runs the suite."""
-    assert not proven.decide(["p1", "p2"], "T", "T", [dict(GREEN, rollup="skipped")], "o/r")[0]
-    assert not proven.decide(["p1", "p2"], "T", "T", [dict(GREEN, rollup="")], "o/r")[0]  # GitHub did not say
+    skipped = [dict(j, conclusion="skipped") for j in GREEN["jobs"]]
+    assert not proven.decide(["p1", "p2"], "T", "T", [dict(GREEN, jobs=skipped)], "o/r")[0]
+    assert not proven.decide(["p1", "p2"], "T", "T", [dict(GREEN, jobs=[])], "o/r")[0]  # GitHub did not say
 
 
 def test_ci_and_rules_skip_only_a_local_check_queue_group():
@@ -597,6 +598,25 @@ def _release(run=TESTED, parents=("c", "m"), tree="T", first="T", merged="T", no
 
 def _with(jobs) -> set[str]:
     return _release(dict(TESTED, jobs=jobs))
+
+
+GREEN["jobs"] = [*JOBS, {"name": "gate", "conclusion": "success"}]
+
+
+def test_a_develop_push_needs_every_suite_it_skips_green_and_whole():
+    """ORCH-6232: a green gate over a skipped job or a missing part proves nothing for the push."""
+
+    def ok(jobs, touched=()):
+        return proven.decide(["p1", "p2"], "T", "T", [dict(GREEN, jobs=jobs)], "o/r", touched)[0]
+
+    group = [j for j in GREEN["jobs"] if not re.search(r"(macos|windows)-latest|22:30|windows-standard", j["name"])]
+    group.append({"name": "workspace / windows-standard-user", "conclusion": "skipped"})
+    assert ok(group)
+    for name in ("workspace / test (ubuntu-latest, 2/3)", "addons / sync", "brand", "clock / at 23:59:40 UTC (sync)"):
+        assert not ok([j for j in group if j["name"] != name]), name
+    assert not ok([j for j in group if j["name"] != "gate"])
+    no_relay = [j for j in group if not j["name"].startswith("relay / ")]
+    assert ok(no_relay) and not ok(no_relay, ("relay",)) and ok(group, ("relay",))
 
 
 def test_a_release_test_run_of_the_same_files_proves_every_suite():

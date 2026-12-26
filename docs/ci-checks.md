@@ -140,6 +140,10 @@ names the source PR's **current head**, not a commit from before a rebase. The p
 merging; look for the *next* group and its members in `orch pull-requests queue list` and the runner log.
 Increasing `max_group` does not help a PR that must run alone.
 
+A push to develop is proven only when the group's run has every suite the push then skips green and whole (contracts,
+the Linux workspace parts, add-ons, brand, the clock hour of a group, and browser wall, publish, relay and
+transcription when the push changed them); a green gate over a skipped or missing job is not enough (ORCH-6232).
+
 ## A release pull request with tested files (ORCH-6232)
 
 The release keeper runs the full `ci` on a `release-test/...` branch and opens the pull request into main only when

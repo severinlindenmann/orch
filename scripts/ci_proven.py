@@ -52,27 +52,39 @@ def of_queue(run: dict, repo: str) -> bool:
     )
 
 
-def decide(parents: list[str], tree: str, tree_of_second: str, runs: list[dict], repo: str) -> tuple[bool, str]:
-    """(proven, why). Pure."""
+def decide(
+    parents: list[str], tree: str, tree_of_second: str, runs: list[dict], repo: str, touched: tuple[str, ...] = ()
+) -> tuple[bool, str]:
+    """(proven, why). Pure. Each run of a queue group carries `jobs`: its whole job list.
+    The push skips the suites of PUSH_ALWAYS and the filtered ones its diff touched (`touched`), so each of those
+    must have run green there, every part: a gate that is green over a skipped job proves nothing for it."""
     if len(parents) != 2:
         return False, "not a merge commit"
     if tree != tree_of_second:
         return False, "its files differ from the group commit"
+    wanted = {**PUSH_ALWAYS, **{s: SUITES[s] for s in touched if s in PUSH_TOUCHED}}
+    why = "no green ci run of a queue group for its second parent"
     for r in runs:
-        if (
+        if not (
             of_queue(r, repo)
             and r.get("event") == "pull_request"  # a manual run on a queue branch skips the smoke jobs
             and r.get("status") == "completed"
             and r.get("conclusion") == "success"
-            and r.get("rollup") == "success"  # its gate job ran (main() reads it); a skipped run proves nothing
         ):
+            continue
+        jobs = r.get("jobs") or []
+        if [j.get("conclusion") for j in jobs if j.get("name") == "gate"] != ["success"]:
+            continue  # its gate job did not run green: a skipped run proves nothing
+        missing = [s for s, w in wanted.items() if not suite_green(jobs, w, GROUP_SKIPS)]
+        if not missing:
             return True, f"same files as the green queue group run {r.get('html_url') or r.get('id')}"
-    return False, "no green ci run of a queue group for its second parent"
+        why = f"the queue group run did not run these green and whole: {', '.join(missing)}"
+    return False, why
 
 
 def runs_of(repo: str, sha: str) -> list[dict]:
     got = subprocess.run(
-        ["gh", "api", f"repos/{repo}/actions/runs?head_sha={sha}&per_page=20"],
+        ["gh", "api", f"repos/{repo}/actions/runs?head_sha={sha}&per_page=100"],
         capture_output=True,
         text=True,
         check=False,
@@ -83,23 +95,6 @@ def runs_of(repo: str, sha: str) -> list[dict]:
         return list(json.loads(got.stdout).get("workflow_runs") or [])
     except ValueError:
         return []
-
-
-def rollup_of(repo: str, run_id) -> str:
-    """The conclusion of the run's `gate` job ('' when GitHub did not answer or there is none)."""
-    got = subprocess.run(
-        ["gh", "api", f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if got.returncode != 0:
-        return ""
-    try:
-        jobs = json.loads(got.stdout).get("jobs") or []
-    except ValueError:
-        return ""
-    return next((str(j.get("conclusion") or "") for j in jobs if j.get("name") == "gate"), "")
 
 
 # The jobs of each suite ci.yml may skip on a release pull request, by the names GitHub gives them ("caller / job").
@@ -142,12 +137,23 @@ SUITES = {
         for part in ("sync", "factory-dashboard", "workspace", "rest")
     ),
 }
+# What a queue group always runs and the develop push then skips; a group's ci is a pull request into develop, so
+# Linux only for the workspace suite and one fake hour for the clock suites (ORCH-4970)
+PUSH_ALWAYS = {
+    "contracts": SUITES["contracts"],
+    "workspace": ("workspace / plan", "workspace / test (ubuntu-latest, {part})"),
+    "addons": SUITES["addons"],
+    "brand": SUITES["brand"],
+    "clock": tuple(w for w in SUITES["clock"] if "23:59:40" in w),
+}
+PUSH_TOUCHED = ("wall", "publish", "relay", "transcription")  # run by path: needed when the push's diff has them
+GROUP_SKIPS = ("workspace / windows-standard-user",)  # skipped in a group by design; the push runs it itself
 NIGHTLY = "(nightly)"  # a nightly dispatch runs other things (releasekeeper.is_orch_nightly)
 RELEASE_MAX_AGE_H = 24  # an older run says too little about today's machines and packages
 MAX_PAGES = 20  # of 100 jobs; a longer list is not read to the end, so it proves nothing
 
 
-def suite_green(jobs: list[dict], wanted: tuple[str, ...]) -> bool:
+def suite_green(jobs: list[dict], wanted: tuple[str, ...], may_skip: tuple[str, ...] = ()) -> bool:
     """Every job of `wanted` is in `jobs` with every part of it, and every job found for the suite is green."""
     names: dict[str, list] = {}
     for j in jobs:
@@ -156,7 +162,8 @@ def suite_green(jobs: list[dict], wanted: tuple[str, ...]) -> bool:
     # a job of the same workflow that SUITES does not name yet counts too: skipped or red is a doubt
     if len(callers) == 1:
         prefix = callers.pop() + " / "
-        if any(c != "success" for n, cs in names.items() if n.startswith(prefix) for c in cs):
+        ours = {n: cs for n, cs in names.items() if n.startswith(prefix) and not (n in may_skip and cs == ["skipped"])}
+        if any(c != "success" for cs in ours.values() for c in cs):
             return False
     for want in wanted:
         if "{part}" not in want:
@@ -272,6 +279,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--sha", required=True)
     ap.add_argument("--repo", required=True)
     ap.add_argument("--release", action="store_true")
+    ap.add_argument("--touched", default="", help="push: the path-filtered suites this diff would run")
     ap.add_argument("--head", help="with --release: the tip of the release branch")
     a = ap.parse_args(argv)
     if a.release:
@@ -293,8 +301,8 @@ def main(argv: list[str] | None = None) -> int:
     runs = runs_of(a.repo, parents[1]) if len(parents) == 2 and tree == second else []
     for r in runs:
         if of_queue(r, a.repo):
-            r["rollup"] = rollup_of(a.repo, r.get("id"))
-    ok, why = decide(parents, tree, second, runs, a.repo)
+            r["jobs"] = jobs_of(a.repo, r.get("id"))
+    ok, why = decide(parents, tree, second, runs, a.repo, tuple(a.touched.split()))
     print("true" if ok else "false")
     print(why, file=sys.stderr)
     return 0

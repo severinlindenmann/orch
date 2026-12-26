@@ -197,7 +197,9 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: echo "proven=$(python3 scripts/ci_proven.py --sha "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY")" >> "$GITHUB_OUTPUT"
+          # the filtered suites this push would run: the group run must have run them too
+          TOUCHED: ${{ steps.f.outputs.wall == 'true' && 'wall' || '' }} ${{ steps.f.outputs.publish == 'true' && 'publish' || '' }} ${{ steps.f.outputs.relay == 'true' && 'relay' || '' }} ${{ steps.f.outputs.transcription == 'true' && 'transcription' || '' }}
+        run: echo "proven=$(python3 scripts/ci_proven.py --sha "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" --touched "$TOUCHED")" >> "$GITHUB_OUTPUT"
       # A known-red system with no owner or end date, or past its end date: a warning on the run, never a red check.
       - name: known red has an owner and an end date (docs/ci-checks.md)
         run: python3 scripts/ci_known_red.py --warn
