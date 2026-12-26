@@ -33,7 +33,6 @@ MAY_LINE = {
     "wider": "Rules may: stop and clean by your rules",
     "tell": "Rules may: only warn and suggest",
 }
-TIDY_TITLE = "Tidies old test and cache folders"
 STATE_PILL = {"on": ("On", "done"), "trying": ("Trying", "needs"), "off": ("Off", "")}
 
 
@@ -302,8 +301,6 @@ def rules(status: dict[str, Any]) -> dict[str, Any]:
             if r.get("builtin")
             else (f"Set up by the helper on {r['made_by']}" if r.get("made_by") else ""),
         }
-        if r.get("builtin") and "folders" in (r.get("watch") or {}):
-            row["tidy"] = True  # the folder rules that ship with orch are one group on the page (ORCH-4802)
         last = r.get("last")
         if last and last.get("text"):
             row["last"] = {"at": last.get("at"), "text": last["text"]}
@@ -317,10 +314,7 @@ def rules(status: dict[str, Any]) -> dict[str, Any]:
     on = sum(1 for r in rows if r["state"] == "on")
     trying = sum(1 for r in rows if r["state"] == "trying")
     meta = f"{on} on" + (f", {trying} trying" if trying else "")
-    tidy = [r for r in rows if r.get("tidy")]
-    t_on, t_try = sum(1 for r in tidy if r["state"] == "on"), sum(1 for r in tidy if r["state"] == "trying")
-    tidy_meta = f"{t_on} on" + (f", {t_try} trying" if t_try else "")
-    return {"rows": rows, "meta": meta, "count": len(rows), "tidy_title": TIDY_TITLE, "tidy_meta": tidy_meta}
+    return {"rows": rows, "meta": meta, "count": len(rows)}
 
 
 def overview(status: dict[str, Any]) -> list[dict[str, Any]]:
@@ -578,7 +572,6 @@ def from_api(
                 "builtin": str(r["id"]).startswith("b-"),
                 "state": r.get("state") or "on",
                 "describe": r.get("describe"),
-                "watch": r.get("watch"),
                 "made_by": r.get("made_by_ticket") or None,
                 "last": last.get(r["id"]),
             }

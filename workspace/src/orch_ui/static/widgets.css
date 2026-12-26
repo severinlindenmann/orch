@@ -4006,7 +4006,7 @@ dialog.row-menu.is-sheet .row-menu-h .btn{min-width:44px}
    numbers of a computer as meters with a trend line (`.mon-quiet` of `.mon-num`, `.mon-meter`; the bar's colour says
    how near the limit it is: `.is-near` warning, `.is-full` danger), the rest plainly under them (`.mon-details`, `.mon-facts`; no Details toggle, E2E r12 #23),
    helpers by ticket (`.mon-ticket` with `.mon-bars`), what happened (`.mon-feed`, `.mon-when`), the rules with their last
-   action (`.mon-rule`, `.mon-then`; the folder rules as one `.mon-rule-group` with a `.mon-rule-set`), the every-computer overview (`.mon-hosts` of `.mon-host`, `.is-off` when down) and
+   action (`.mon-rule`, `.mon-then`), the every-computer overview (`.mon-hosts` of `.mon-host`, `.is-off` when down) and
    the phone notice (`.mon-lock`, `.mon-phone`). Built by the monitor add-on's `monitor.js`. Gallery: Monitor. */
 .mon-grid{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:var(--s4)}
 .mon-col{display:grid;gap:var(--s4);align-content:start;min-width:0}
@@ -4042,10 +4042,6 @@ dialog.row-menu.is-sheet .row-menu-h .btn{min-width:44px}
 .mon-rule:first-of-type{border-top:0}
 .mon-rule p{margin:0}
 .mon-then{font-size:var(--fs-meta);color:var(--text-muted)}
-.mon-rule-group{padding:var(--s3) var(--s4);border-top:1px solid var(--border);display:grid;gap:var(--s2)}
-.mon-rule-group>p{margin:0}
-.mon-rule-set{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:var(--s1) var(--s4)}
-.mon-rule-set .mon-rule{padding:0;border-top:0;align-items:center}
 .mon-hosts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s4)}
 .mon-host{display:grid;gap:var(--s3);align-content:start;min-width:0}
 .mon-host-h{display:flex;gap:var(--s2);align-items:center;flex-wrap:wrap}

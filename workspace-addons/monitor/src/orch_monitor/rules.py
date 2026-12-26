@@ -20,8 +20,6 @@ import re
 import secrets
 from copy import deepcopy
 
-from .words import ENTRY_WORDS
-
 SCHEMA = "orch.monitor.rule/1"
 STATES = ("trying", "on", "off")
 DOS = ("tell", "suggest", "hold_starts", "stop", "clean")
@@ -571,85 +569,27 @@ def parse_when(text: str) -> dict:
 
 
 def describe(rule: dict) -> str:
-    """One plain sentence, the same on the page and in `orch monitor rules`: 'When memory is over 90 % for 5 minutes,
-    new helpers wait.' Never raises: a rule these words do not cover shows its name."""
-    try:
-        return _sentence(rule)
-    except (RuleError, KeyError, TypeError, ValueError, AttributeError, IndexError):
-        title = rule.get("title") if isinstance(rule, dict) else None
-        return title if isinstance(title, str) and title else "A rule of this computer."
-
-
-def _sentence(rule: dict) -> str:
+    """One plain line: 'programs Simulator: count over 2 for 10m -> stop (oldest, keep 2)'."""
     w, n, t = rule["watch"], rule["when"], rule["then"]
-    kind, comp = kind_of(w), rule.get("computer", "this")
-    over = "over" in n
-    num = f"{n['over' if over else 'under']:g}"
-    side = "over" if over else "under"
-    metric, value = n["metric"], w[kind_of(w)]
-    if kind == "computer":
-        what = {
-            "cpu_pct": f"the processor is {side} {num} % busy",
-            "memory_pct": f"memory is {side} {num} %",
-            "load_per_core": f"the load is {side} {num} per processor core",
-            "helpers": f"{'more' if over else 'fewer'} than {num} helpers run",
-            "swap_gb": f"swap in use is {side} {num} GB",
-            "down": "a computer does not answer",
-        }[metric]
-    elif kind == "disk":
-        disk = "a disk" if value == "*" else "the disk" if value == "orch" else f"the disk {value}"
-        what = {
-            "free_gb": f"{disk} has {side} {num} GB free",
-            "free_pct": f"{disk} has {side} {num} % free",
-            "days_to_full": f"{disk} will be full within {_count(num, 'day')}",
-        }[metric]
-    elif kind == "folders":
-        name = ENTRY_WORDS.get(value, "orch folders")
-        if metric == "size_gb":
-            what = f"{name} take {'more' if over else 'less'} than {num} GB"
-        elif metric == "can_go_gb":
-            what = f"{'more' if over else 'less'} than {num} GB of {name} can go"
-        elif over and num == "0":
-            what = f"there are {name} that can go"
-        else:
-            what = f"{'more' if over else 'fewer'} than {num} {name} can go"
-    elif kind == "programs":
-        names = [] if value == "." else value.split("|")
-        name = (", ".join(names[:-1]) + " or " + names[-1] if len(names) > 1 else "".join(names)) + " programs"
-        name = name.strip()
-        more = "more" if over else "fewer"
-        what = {
-            "count": f"{more} than {num} {name} run",
-            "memory_gb": f"{name} use {side} {num} GB of memory",
-            "cpu_pct": f"{name} use {side} {num} % of a processor core",
-            "oldest_min": f"{name} have run for {side} {num} minutes",
-            "leftover": f"a finished helper run leaves {name} behind",
-        }[metric]
-    else:
-        what = f"the service {value} does not answer"
-    if comp != "this":
-        what += " on another computer" if comp == "others" else f" on {comp}"
-    if n.get("for"):
-        what += f" for {_span(n['for'])}"
+    kind = kind_of(w)
+    comp = rule.get("computer", "this")
+    where = {"this": "this computer", "others": "every other computer"}.get(comp, comp)
+    what = where if kind == "computer" else f"{kind} {w[kind]}" + ("" if comp == "this" else f" on {where}")
+    op = f"over {n['over']}" if "over" in n else f"under {n['under']}"
+    dur = f" for {_dur(n['for'])}" if n.get("for") else ""
+    extra = []
     if t["do"] == "stop":
-        which = {"oldest": "the oldest", "newest": "the newest", "biggest": "the biggest"}.get(t.get("pick"), "them")
-        then = f"Monitor stops {which}" + (f" and keeps {t['keep']}" if t.get("keep") else "")
-    else:
-        then = {
-            "tell": "Monitor tells you",
-            "suggest": "Monitor suggests what to do",
-            "hold_starts": "new helpers wait",
-            "clean": "Monitor removes them",
-        }[t["do"]]
-    return f"When {what}, {then}."
+        extra.append(t.get("pick", "all"))
+        if t.get("keep"):
+            extra.append(f"keep {t['keep']}")
+    if t["do"] == "clean":
+        extra.append(t["entry"])
+    tail = f" ({', '.join(extra)})" if extra else ""
+    return f"{what}: {n['metric']} {op}{dur} -> {t['do']}{tail}"
 
 
-def _count(num: str, one: str) -> str:
-    return f"{num} {one if num == '1' else one + 's'}"
-
-
-def _span(s: int) -> str:
-    for unit, size in (("day", 86400), ("hour", 3600), ("minute", 60)):
-        if s >= size and s % size == 0:
-            return _count(str(s // size), unit)
-    return _count(str(s), "second")
+def _dur(s: int) -> str:
+    for unit, n in (("d", 86400), ("h", 3600), ("m", 60)):
+        if s >= n and s % n == 0:
+            return f"{s // n}{unit}"
+    return f"{s}s"

@@ -199,20 +199,14 @@
     if (!rows.length) rows.push(h('div', {className: 'list-row'}, h('span', {className: 'muted', text: 'Nothing happened yet. Monitor writes here what its rules do.'})));
     return h('section', {className: 'card'}, h('div', {className: 'card-h'}, h('h2', {text: 'What happened'})), h('div', {className: 'mon-feed'}, rows));
   }
-  // one line per rule; the folder rules that ship with orch sit together under one row (ORCH-4802)
   function rulesCard(r) {
-    const pill = x => h('span', {className: 'pill ' + (x.pill_tone || ''), text: x.pill});
-    const rows = r.rows.filter(x => !x.tidy).map(x => h('div', {className: 'mon-rule'}, pill(x),
-      h('p', null, h('span', {text: x.title}),
-        x.then ? h('span', {className: 'mon-then', text: ' ' + x.then}) : null,
-        x.last ? h('span', {className: 'mon-then'}, ' Last: ' + stamp(x.last.at) + ', ', ...withKeys(x.last.text)) : null,
-        x.who && x.who !== 'Built in' ? h('span', {className: 'mon-then'}, ' ', ...withKeys(x.who)) : null),
+    const rows = r.rows.map(x => h('div', {className: 'mon-rule'},
+      h('span', {className: 'pill ' + (x.pill_tone || ''), text: x.pill}),
+      h('div', null, h('p', {text: x.title}),
+        x.then ? h('p', {className: 'mon-then', text: x.then}) : null,
+        x.last ? h('p', {className: 'mon-then'}, 'Last: ' + stamp(x.last.at) + ', ', ...withKeys(x.last.text)) : null,
+        x.who ? h('p', {className: 'mon-then'}, ...withKeys(x.who)) : null),
       x.action ? button(x.action, 'btn ghost sm') : null));
-    const tidy = r.rows.filter(x => x.tidy);
-    if (tidy.length) rows.push(h('div', {className: 'mon-rule-group'},
-      h('p', null, h('span', {text: r.tidy_title}), h('span', {className: 'mon-then', text: ' ' + r.tidy_meta})),
-      h('div', {className: 'mon-rule-set'}, tidy.map(x => h('div', {className: 'mon-rule', title: x.then}, pill(x), h('p', {text: x.title}),
-        x.action ? button(x.action, 'btn ghost sm') : null)))));
     if (!rows.length) rows.push(h('div', {className: 'mon-rule'}, h('p', {className: 'muted', text: 'No rules yet.'})));
     return h('section', {className: 'card', id: 'rules'},
       h('div', {className: 'card-h'}, h('h2', {text: 'Rules'}), h('span', {className: 'grow'}), h('span', {className: 'meta', text: r.meta})), rows);
@@ -245,7 +239,7 @@
       parts.push(sentenceCard(v.sentence), numbersCard(v),
         h('div', {className: 'mon-grid'},
           h('div', {className: 'mon-col'}, helpersCard(v.helpers, sel === 'this' ? '' : m.computers.find(c => c.id === sel)?.name), canGoCard(v.can_go)),
-          h('div', {className: 'mon-col'}, feedCard(v.feed))), rulesCard(m.rules));
+          h('div', {className: 'mon-col'}, feedCard(v.feed), rulesCard(m.rules))));
     }
     const keep = document.activeElement && root.contains(document.activeElement) ? document.activeElement.textContent : null;
     root.replaceChildren(...parts.filter(Boolean));
