@@ -12,9 +12,11 @@ from orch import (
     brake,
     manager,
     managercost,
+    managerearn,
     managerrights,
     managerruns,
     managerservice,
+    managertasks,
     managerview,
     nextstep,
     tickets,
@@ -37,6 +39,25 @@ def add_parsers(sub, common) -> None:
     x.add_argument("level", choices=list(managerrights.LEVELS))
     x = s.add_parser("always", parents=[common], help="what it always asks you first (the owner only)")
     x.add_argument("line", choices=list(managerrights.ALWAYS))
+    x.add_argument("value", choices=["on", "off"])
+    x = s.add_parser("read", parents=[common], help="turn one sentence into the form of a task")
+    x.add_argument("sentence")
+    x = s.add_parser("add", parents=[common], help="add a task of your own (the owner only)")
+    x.add_argument("--what", required=True, help="one sentence")
+    when = "every:60, day:08:00, week:0:08:00 (0 is Monday) or month:1:08:00"
+    x.add_argument("--when", help=when)
+    x.add_argument("--may", choices=list(managerrights.LEVELS))
+    x.add_argument("--model", choices=list(managertasks.MODELS))
+    x = s.add_parser("remove", parents=[common], help="remove a task of your own (the owner only)")
+    x.add_argument("task")
+    s.add_parser("propose", parents=[common], help="the tasks that would fit this workspace")
+    x = s.add_parser("set-up", parents=[common], help="take lines of a proposed set (the owner only)")
+    x.add_argument("kind", choices=[*managertasks.SETS, "none"])
+    x.add_argument("lines", nargs="*", help="each as <number>:<off|tell|ask|alone>")
+    s.add_parser("earned", parents=[common], help="what it may be allowed to do alone, and what it is")
+    x = s.add_parser("alone", parents=[common], help="let one action of a task run alone (the owner only)")
+    x.add_argument("task")
+    x.add_argument("action")
     x.add_argument("value", choices=["on", "off"])
     x = s.add_parser("limit", parents=[common], help="the most it may use a day (the owner only sets it)")
     x.add_argument("dollars", type=int, nargs="?", help="whole dollars a day; 0 means no AI")
@@ -103,6 +124,56 @@ def dispatch(args, root: Path) -> bool:
         words = managerrights.ALWAYS[args.line]
         text = f"{words}: it {'always asks you first' if args.value == 'on' else 'no longer always asks'}."
         _out(args, {"line": args.line, "on": args.value == "on", "changed": changed}, text)
+    elif args.sub == "read":
+        form = managertasks.read(args.sentence)
+        _out(args, form, _form_text(form))
+    elif args.sub == "add":
+        form = managertasks.read(args.what)
+        d = managertasks.add(
+            root,
+            form["what"],
+            args.when or form["when"],
+            args.may or form["may"],
+            args.model or form["model"],
+            _who(args),
+        )
+        words = managerrights.LEVELS[d["may"]]
+        _out(args, d, f"Added {d['id']}: {d['title']}. {managertasks.when_words(d['when'])}, {words}.")
+    elif args.sub == "remove":
+        d = managertasks.remove(root, args.task, _who(args))
+        _out(args, d, f"Removed: {managertasks.title_of(d['what'])}")
+    elif args.sub == "propose":
+        kind, why = managertasks.fit(root)
+        name, lines = managertasks.SETS[kind]
+        text = f"{name}. {why}" + "".join(f"\n  {n}  {line}" for n, line in enumerate(lines, 1))
+        text += f"\nTake lines: orch manager set-up {kind} 1:tell 2:ask (or: orch manager set-up none)"
+        _out(args, {"kind": kind, "why": why, "lines": list(lines)}, text)
+    elif args.sub == "set-up":
+        picks = []
+        for x in args.lines:
+            n, _, may = x.partition(":")
+            if not n.isdecimal():
+                raise tickets.Refused(f"Write each line as <number>:<level>, not {x}.")
+            picks.append((int(n), may or "tell"))
+        added = managertasks.set_up(root, args.kind, picks, _who(args))
+        text = "".join(f"\n  {d['title']}" for d in added)
+        _out(args, {"added": added}, f"Added {len(added)} tasks.{text}")
+    elif args.sub == "earned":
+        rows = [
+            {"task": t.id, **r}
+            for t in managerservice.tasks(root).values()
+            for r in managerearn.rows(root, t)
+        ]
+        text = "\n".join(
+            f"{r['task']} {r['action']}  {r['words']}: "
+            + ("runs alone" if r["state"] == "alone" else f"you said yes {r['yes']} times in a row")
+            for r in rows
+        )
+        _out(args, {"earned": rows}, text or "Nothing is offered yet.")
+    elif args.sub == "alone":
+        managerearn.allow(root, args.task, args.action, args.value == "on", _who(args))
+        text = "It does this alone now." if args.value == "on" else "It keeps asking. The count starts again."
+        _out(args, {"task": args.task, "action": args.action, "on": args.value == "on"}, text)
     elif args.sub in ("limit", "cost"):
         if args.sub == "limit" and args.dollars is not None:
             managercost.set_limit(root, args.dollars, _who(args))
@@ -211,6 +282,12 @@ def _entry_text(r: dict, every: dict) -> str:
     if "always" in r:
         words = managerrights.ALWAYS.get(r["always"])
         return f"{at}  {words}: always asks {'on' if r.get('on') else 'off'}, set by {r.get('by')}"
+    for key, word in (("added", "Task added"), ("removed", "Task removed")):
+        if key in r:
+            return f"{at}  {word} by {r.get('by')}: {r[key]}"
+    if "earned" in r:
+        how = "runs alone" if r.get("on") else "keeps asking"
+        return f"{at}  {r['earned']}: {how}, set by {r.get('by')}"
     did = "".join(f"\n    {_did_text(d)}" for d in r.get("did") or [])
     if r.get("why") == "yes":
         return f"{at}  {r.get('by')} said yes{did}"
@@ -251,7 +328,22 @@ def _ai_text(r: dict) -> str:
     return f"\n    {ai['error']}" if ai.get("error") else ""
 
 
-HOW = {"told": "Would do", "asked": "Asked you", "alone": "Did", "yes": "Did", "failed": "Could not do"}
+def _form_text(f: dict) -> str:
+    return (
+        f"What: {f['what']}\nWhen: {f['when_words']} ({f['when']})\n"
+        f"May: {managerrights.LEVELS[f['may']]}\nModel: {managertasks.MODELS[f['model']]}\n"
+        'Add it with: orch manager add --what "..."'
+    )
+
+
+HOW = {
+    "note": "Told you",
+    "told": "Would do",
+    "asked": "Asked you",
+    "alone": "Did",
+    "yes": "Did",
+    "failed": "Could not do",
+}
 
 
 def _did_text(d: dict) -> str:

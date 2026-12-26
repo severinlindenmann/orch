@@ -8,7 +8,8 @@ const MG_STALE_MS = 20000;
 const MG_NAME = 'Manager';
 const MG_LIMITS = [0, 1, 2, 4, 6, 10, 20];
 const MG_TABS = [['tasks', 'Tasks'], ['did', 'What it did'], ['cost', 'Cost']];
-const mgUi = {data:null, at:0, loading:false, again:false, failed:false, open:new Set(), busy:new Set(), timer:0};
+// say: the sentence being written; form: what it became, not added yet; pick: the person's changes to the proposal
+const mgUi = {data:null, at:0, loading:false, again:false, failed:false, open:new Set(), busy:new Set(), timer:0, say:'', form:null, pick:{kind:'', off:new Set(), may:{}}};
 const mgArr = v => Array.isArray(v) ? v : [];
 const mgUsd = n => '$' + (Number(n) || 0).toFixed(2);
 const mgClock = iso => window.UI?.clock ? window.UI.clock(iso) : '';
@@ -48,7 +49,7 @@ function mgSub(d) {
   return 'Looks after this workspace. Looked at ' + mgClock(d.looked_at) + (d.next_at ? ', next at ' + mgClock(d.next_at) : '') + '.';
 }
 function mgLastWords(t) {
-  if (t.role) return t.ran ? 'Last ran at ' + mgStamp(t.ran) : t.may === 'off' ? '' : 'Not run yet';
+  if (t.role || t.mine) return t.ran ? 'Last ran at ' + mgStamp(t.ran) : t.may === 'off' ? '' : 'Not run yet';
   const l = t.last;
   if (!l) return 'Not looked at yet';
   const at = mgStamp(l.at);
@@ -93,6 +94,64 @@ function mgNeed(n, first) {
     h('div', {className:'mgr-acts'}, mgArr(n.options).map((o, i) => h('button', {type:'button', className:'btn sm ' + (first && !i ? 'primary' : 'outline'), 'data-mgr':'answer', 'data-ticket':n.ticket, 'data-mgr-q':n.question, 'data-answer':o, 'data-key':'mgr-answer-' + n.question + '-' + i, disabled:busy}, clean(o))),
       n.key ? h('a', {className:'btn ghost sm', href:href(n.ticket), 'data-key':'mgr-open-' + n.question}, 'Open ' + clean(n.key)) : null));
 }
+// ---- your own tasks, the proposal for a new workspace, and what it may be allowed to do alone
+const mgSelect = (attrs, rows, value) => {
+  const s = h('select', {className:'select', ...attrs}, rows.map(([v, words]) => h('option', {value:v}, words)));
+  s.value = value;
+  return s;
+};
+const mgLevels = (d, keys = ['off', 'tell', 'ask', 'alone']) => keys.map(k => [k, d.levels[k]]);
+function mgEarned(t) {
+  return mgArr(t.earned).map(e => {
+    const lock = 'earn:' + t.id + ':' + e.action, busy = mgUi.busy.has(lock);
+    const btn = (on, words, look, key) => h('button', {type:'button', className:'btn sm ' + look, 'data-mgr':'earn', 'data-task':t.id, 'data-action-id':e.action, 'data-on':on, 'data-key':key + t.id + '-' + e.action, disabled:busy}, words);
+    return h('div', {className:'mgr-earn', 'data-key':'mgr-earn-' + t.id + '-' + e.action},
+      h('span', {className:'grow'}, e.state === 'alone' ? 'Does this alone: ' + clean(e.words) : 'You said yes ' + e.yes + ' times in a row: ' + clean(e.words)),
+      e.state === 'alone' ? btn('no', 'Ask me again', 'ghost', 'mgr-earn-back-')
+        : h('span', {className:'mgr-acts'}, btn('yes', 'Let it do this alone', 'outline', 'mgr-earn-yes-'), btn('no', 'Keep asking', 'ghost', 'mgr-earn-no-')));
+  });
+}
+function mgAdd(d) {
+  const f = mgUi.form, busy = mgUi.busy.has('add');
+  const field = (label, control) => h('label', {className:'field'}, h('span', {className:'meta'}, label), control);
+  if (!f) {
+    const input = h('input', {className:'input', 'aria-label':'New task, in one sentence', placeholder:'Every Friday, tell me which tickets nobody touched', maxlength:'200', 'data-mgr-say':'', 'data-key':'mgr-say'});
+    input.value = mgUi.say;
+    return h('div', {className:'mgr-add', 'data-key':'mgr-add'}, input, h('button', {type:'button', className:'btn outline', 'data-mgr':'read', 'data-key':'mgr-read', disabled:busy}, 'Add a task'));
+  }
+  const what = h('input', {className:'input', maxlength:'200', 'data-mgr-form':'what', 'data-key':'mgr-form-what'});
+  what.value = f.what;
+  return h('div', {className:'mgr-need', 'data-key':'mgr-form'}, h('strong', {}, 'Check the new task'), field('What', what),
+    h('div', {className:'mgr-form'},
+      field('When', mgSelect({'data-mgr-form':'when', 'data-key':'mgr-form-when'}, mgArr(f.choices).map(c => [c.id, c.words]), f.when)),
+      field('What it may do', mgSelect({'data-mgr-form':'may', 'data-key':'mgr-form-may'}, mgLevels(d, ['tell', 'ask', 'alone']), f.may)),
+      field('Model', mgSelect({'data-mgr-form':'model', 'data-key':'mgr-form-model'}, Object.entries(d.models || {}), f.model))),
+    d.cost.state === 'off' ? h('p', {className:'meta'}, 'It needs a limit a day before it can run. Set one under Cost.') : null,
+    h('div', {className:'mgr-acts'}, h('button', {type:'button', className:'btn primary sm', 'data-mgr':'add', 'data-key':'mgr-add-yes', disabled:busy}, 'Add task'),
+      h('button', {type:'button', className:'btn ghost sm', 'data-mgr':'cancel', 'data-key':'mgr-add-no'}, 'Cancel')));
+}
+const mgSet = d => mgArr(d.proposal?.sets).find(s => s.id === (mgUi.pick.kind || d.proposal.kind));
+const mgPicks = set => mgArr(set?.tasks).map((t, i) => ({n:i + 1, may:mgUi.pick.may[set.id + i] || t.may, on:!mgUi.pick.off.has(set.id + i), t, id:set.id + i})).filter(p => p.t);
+function mgProposal(d) {
+  const set = mgSet(d);
+  if (!set) return null;
+  const rows = mgPicks(set), chosen = rows.filter(r => r.on).length, busy = mgUi.busy.has('setup');
+  return h('section', {className:'card mgr-prop', 'data-key':'mgr-proposal'},
+    h('header', {className:'card-h'}, h('h2', {}, 'Tasks that fit this workspace'), h('span', {className:'grow'}),
+      mgSelect({'data-mgr-kind':'', 'data-key':'mgr-kind', 'aria-label':'Kind of workspace'}, mgArr(d.proposal.sets).map(s => [s.id, s.name]), set.id)),
+    h('p', {className:'mgr-why muted'}, clean(d.proposal.why) + ' Untick what you do not want.'),
+    rows.map(r => {
+      const box = h('input', {type:'checkbox', 'data-mgr-pick':r.id, 'data-key':'mgr-pick-' + r.id});
+      box.checked = r.on;
+      return h('div', {className:'mgr-line no-t', 'data-key':'mgr-prop-' + r.id},
+        h('label', {className:'mgr-pick'}, box, h('span', {className:'grow'}, h('strong', {}, clean(r.t.title)), h('span', {className:'meta'}, clean(r.t.when_words)))),
+        mgSelect({'data-mgr-may':r.id, 'data-key':'mgr-pick-may-' + r.id, 'aria-label':clean(r.t.title) + ': what it may do'}, mgLevels(d, ['tell', 'ask', 'alone']), r.may));
+    }),
+    h('div', {className:'mgr-need'}, h('div', {className:'mgr-acts'},
+      h('button', {type:'button', className:'btn outline sm', 'data-mgr':'setup', 'data-key':'mgr-setup-yes', disabled:busy || !chosen}, chosen === 1 ? 'Add 1 task' : 'Add ' + chosen + ' tasks'),
+      h('button', {type:'button', className:'btn ghost sm', 'data-mgr':'no-setup', 'data-key':'mgr-setup-no', disabled:busy}, 'No thanks'))));
+}
+
 function mgTask(d, t) {
   const open = mgUi.open.has(t.id), busy = mgUi.busy.has('may');
   const meta = [t.when, mgLastWords(t), t.cost ? mgUsd(t.cost) + ' today' : ''].filter(Boolean).join(' · ');
@@ -100,19 +159,21 @@ function mgTask(d, t) {
     h('div', {className:'may-name'}, h('div', {className:'may-h'}, h('button', {type:'button', className:'mgr-name', 'data-mgr':'open', 'data-task':t.id, 'aria-expanded':String(open), 'data-key':'mgr-open-' + t.id}, h('strong', {}, clean(t.title)))), h('p', {className:'meta'}, meta), t.note ? h('p', {className:'meta', 'data-key':'mgr-note-' + t.id}, clean(t.note)) : null),
     h('div', {className:'may-ctl'}, !mgArr(t.levels).length ? h('span', {className:'chip', 'data-key':'mgr-fixed-' + t.id}, 'Not set here') : h('div', {className:'segmented', role:'group', 'aria-label':clean(t.title)}, mgArr(t.levels).map(k =>
       h('button', {type:'button', className:'btn', 'aria-pressed':String(t.may === k), 'data-mgr':'may', 'data-task':t.id, 'data-level':k, 'data-key':'mgr-may-' + t.id + '-' + k, disabled:busy}, d.levels[k])))),
+    mgEarned(t),
     open ? h('div', {className:'mgr-more', 'data-key':'mgr-more-' + t.id}, h('p', {}, clean(t.does)),
       mgArr(t.last?.found).length ? h('ul', {}, t.last.found.map(x => h('li', {}, clean(x)))) : null,
-      d.on && !t.role ? h('div', {className:'mgr-acts'}, h('button', {type:'button', className:'btn outline sm', 'data-mgr':'look', 'data-task':t.id, 'data-key':'mgr-look-' + t.id, disabled:mgUi.busy.has('look')}, mgUi.busy.has('look') ? 'Looking…' : 'Look now')) : null) : null);
+      (d.on && !t.role) || t.mine ? h('div', {className:'mgr-acts'}, d.on && !t.role ? h('button', {type:'button', className:'btn outline sm', 'data-mgr':'look', 'data-task':t.id, 'data-key':'mgr-look-' + t.id, disabled:mgUi.busy.has('look')}, mgUi.busy.has('look') ? 'Looking…' : 'Look now') : null,
+        t.mine ? h('button', {type:'button', className:'btn ghost sm', 'data-mgr':'remove', 'data-task':t.id, 'data-key':'mgr-remove-' + t.id, disabled:mgUi.busy.has('remove')}, 'Remove task') : null) : null) : null);
 }
 function mgTasks(d) {
   const all = mgArr(d.tasks), set = all.filter(t => mgArr(t.levels).length), alone = set.filter(t => t.may === 'alone').length;
   const reach = (t, k) => t.levels.includes(k) ? k : 'tell';  // a task that only tells stays on Tells me
   const some = all.filter(t => !t.role);  // a role is on or off: "Set all to" leaves it as it is
   const same = ['tell', 'ask', 'alone'].find(k => some.every(t => t.may === reach(t, k)));
-  return [h('section', {className:'card may-table', 'data-key':'mgr-tasks'},
+  return [mgProposal(d), h('section', {className:'card may-table', 'data-key':'mgr-tasks'},
     h('div', {className:'may-sum'}, h('div', {className:'may-sum-h'}, h('h2', {}, 'All tasks'), h('span', {className:'meta'}, alone + ' of ' + set.length + (alone === 1 ? ' runs alone.' : ' run alone.')), h('span', {className:'grow'}),
       h('span', {className:'meta', id:'mgr-all-l'}, 'Set all to:'), h('div', {className:'mgr-acts', role:'group', 'aria-labelledby':'mgr-all-l'}, ['tell', 'ask', 'alone'].map(k => h('button', {type:'button', className:'btn outline sm', 'aria-pressed':String(same === k), 'data-mgr':'may', 'data-task':'all', 'data-level':k, 'data-key':'mgr-all-' + k, disabled:mgUi.busy.has('may')}, d.levels[k]))))),
-    all.map(t => mgTask(d, t))),
+    all.map(t => mgTask(d, t)), mgAdd(d)),
   h('section', {className:'card', 'data-key':'mgr-always'}, h('header', {className:'card-h'}, h('h2', {}, 'Always asks you first'), h('span', {className:'muted'}, 'Also when a task runs alone')),
     mgArr(d.always).map(a => {
       const box = h('input', {type:'checkbox', 'data-mgr-always':a.id, 'data-key':'mgr-always-' + a.id, disabled:mgUi.busy.has('always')});
@@ -185,6 +246,18 @@ async function mgAct(lock, op, args, done = '') {
   mgUi.busy.delete(lock); render();
   return r;
 }
+// the sentence becomes the form (read only, no AI); nothing is added before the person says Add task
+async function mgRead() {
+  const say = mgUi.say.trim();
+  if (!say) return document.querySelector?.('[data-mgr-say]')?.focus();
+  mgUi.busy.add('add'); render();
+  try {
+    const res = await fetch('/api/manager/form?say=' + encodeURIComponent(say), {cache:'no-store'});
+    if (res.ok) mgUi.form = await res.json(); else window.orch?.toast?.((await res.text()).slice(0, 300), 'error');
+  } catch (_) { window.orch?.toast?.('Could not read it. Try again.', 'error'); }
+  mgUi.busy.delete('add'); render();
+  return null;
+}
 async function mgClick(b) {
   const k = b.dataset.mgr, d = mgUi.data, task = b.dataset.task;
   if (k === 'retry') return managerLoad(true);
@@ -196,6 +269,21 @@ async function mgClick(b) {
     try { await window.LiveBar?.startNew?.('manager'); } finally { mgUi.busy.delete('talk'); render(); }
     return null;
   }
+  if (k === 'read') return mgRead();
+  if (k === 'cancel') { mgUi.form = null; return render(); }
+  if (k === 'add') {
+    const f = mgUi.form;
+    if (!f) return null;
+    const r = await mgAct('add', 'manager.add', {what:f.what, when:f.when, may:f.may, model:f.model}, 'Task added.');
+    if (r.ok) { mgUi.form = null; mgUi.say = ''; render(); }
+    return r;
+  }
+  if (k === 'remove') return mgAct('remove', 'manager.remove', {task}, 'Task removed.');
+  if (k === 'setup' || k === 'no-setup') {
+    const set = mgSet(d), picks = k === 'setup' ? mgPicks(set).filter(p => p.on).map(p => ({n:p.n, may:p.may})) : [];
+    return mgAct('setup', 'manager.setup', {kind:k === 'setup' ? set.id : 'none', picks});
+  }
+  if (k === 'earn') return mgAct('earn:' + task + ':' + b.dataset.actionId, 'manager.alone', {task, action:b.dataset.actionId, on:b.dataset.on === 'yes'});
   if (k === 'on') return mgAct('on', 'manager.on', {on:d?.on !== true});
   if (k === 'resume') return mgAct('resume', 'pause.resume', {});
   if (k === 'may') return mgAct('may', 'manager.may', {task, level:b.dataset.level});
@@ -214,9 +302,20 @@ if (typeof document === 'object' && document.addEventListener) {
     // shown at once; the read after the click says what is really set
     if (box) { const row = mgArr(mgUi.data?.always).find(a => a.id === box.dataset.mgrAlways); if (row) row.on = box.checked; }
     if (sel && mgUi.data) mgUi.data.cost.limit = Number(sel.value);
+    const t = e.target, form = t.closest?.('[data-mgr-form]'), kind = t.closest?.('[data-mgr-kind]'), pick = t.closest?.('[data-mgr-pick]'), may = t.closest?.('[data-mgr-may]');
+    if (form && mgUi.form) mgUi.form[form.dataset.mgrForm] = form.value;
+    if (kind) { mgUi.pick.kind = kind.value; render(); }
+    if (pick) { mgUi.pick.off[pick.checked ? 'delete' : 'add'](pick.dataset.mgrPick); render(); }
+    if (may) mgUi.pick.may[may.dataset.mgrMay] = may.value;
     if (box) mgAct('always', 'manager.always', {line:box.dataset.mgrAlways, on:box.checked});
     if (sel) mgAct('limit', 'manager.limit', {dollars:Number(sel.value)});
   });
+  document.addEventListener('input', e => {  // kept while the page is drawn again
+    const say = e.target.closest?.('[data-mgr-say]'), form = e.target.closest?.('[data-mgr-form]');
+    if (say) mgUi.say = say.value;
+    if (form && mgUi.form) mgUi.form[form.dataset.mgrForm] = form.value;
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.closest?.('[data-mgr-say]')) { e.preventDefault(); mgRead(); } });
   document.addEventListener('keydown', e => {  // the arrow keys move between the tabs
     const t = e.target.closest?.('[role=tab][data-mgr=tab]'), step = {ArrowRight:1, ArrowLeft:-1}[e.key];
     if (!t || !step) return;

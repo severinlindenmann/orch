@@ -80,6 +80,13 @@ class Task:
     # a role with a pass of its own (ownpasses.PASSES), which runs it whether the Manager is on or off: the
     # Manager never looks at it, and its switch is all there is to set (managerroles)
     runs: str = ""
+    # a task of the owner's own (managertasks): its time in words, the model, what to call once its run is
+    # done, what "Look now" finds, and that its run may tell the person something
+    when_words: str = ""
+    model: str = ""
+    done: Callable[[Path, float], None] | None = None
+    asked: Callable[[Path, float], list[tuple[str, str]]] | None = None
+    tells: bool = False
 
 
 def _role(name: str, title: str, every: int, does: str) -> Task:
@@ -212,15 +219,22 @@ TASKS = {
 
 
 def tasks(root: Path) -> dict[str, Task]:
-    """Every task here: orch's own, and those of the add-ons that are on."""
-    return {**TASKS, **{t.id: t for t in managerparts.addon_tasks(root)}}
+    """Every task here: orch's own, the owner's, and those of the add-ons that are on."""
+    from orch import managertasks
+
+    return {**TASKS, **{t.id: t for t in (*managertasks.tasks(root), *managerparts.addon_tasks(root))}}
 
 
 def find(root: Path, tid: object) -> Task | None:
-    """One task; the add-ons are asked only for an id that is not orch's own."""
+    """One task; the others are asked only for an id that is not orch's own."""
+    from orch import managertasks
+
     if not isinstance(tid, str):
         return None
-    return TASKS.get(tid) or next((t for t in managerparts.addon_tasks(root) if t.id == tid), None)
+    if tid in TASKS:
+        return TASKS[tid]
+    mine = managertasks.tasks(root) if tid.startswith(managertasks.PREFIX) else managerparts.addon_tasks(root)
+    return next((t for t in mine if t.id == tid), None)
 
 
 # ---- files ------------------------------------------------------------------------------------------------
@@ -410,10 +424,15 @@ def start_over(root: Path, tid: str, by: str) -> str | None:
             if state == "full"
             else "the Manager has no limit a day"
         )
+    from orch import managerearn
+
     known = find(root, task)
-    alone = known is not None and managerrights.level(root, known) == "alone"
+    level = "off" if known is None else managerrights.level(root, known)
+    alone = level == "alone"
     if by != watchdog.BY:  # a start is no older switch's job: the owner set the task itself to Alone
         alone = alone and managerrights.given_alone(root, known)
+        # or allowed this one action after enough yes answers (ORCH-4700)
+        alone = alone or (level == "ask" and managerearn.granted(root, known.id, "start"))
     if not asked and not alone:
         return "this task no longer acts by itself"
     return None
@@ -562,7 +581,8 @@ def look(root: Path, tid: str, why: str, now: float | None = None) -> dict | Non
             "ok": True,
         }
         try:
-            found = task.check(root, now)
+            ask = task.asked if why == "you" and task.asked else task.check
+            found = ask(root, now)
         except Exception as error:  # noqa: BLE001 - a check that fails is a look on record, never a dead pass
             entry["ok"], entry["error"] = (
                 False,
@@ -614,6 +634,8 @@ def _want(root: Path, task: Task, found: list[tuple[str, str]], entry: dict, now
                 entry["outside"] = ran["outside"]
                 entry["ai"] = {k: v for k, v in ran.items() if k not in ("wishes", "outside")}
                 wishes = ran["wishes"]
+                if task.done and "error" not in ran and "stopped" not in ran:
+                    task.done(root, now)
         entry["did"] = managerrights.handle(root, task.id, wishes or [], outside=entry["outside"])
     except Exception as error:  # noqa: BLE001 - the look itself worked
         entry["error"] = f"{type(error).__name__}: {' '.join(str(error).split())}"[:300]

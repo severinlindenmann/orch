@@ -2044,6 +2044,15 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if d is None:
                 return self._send(404, b"not found", "text/plain")
             return self._send(200, json.dumps(d).encode(), "application/json")
+        if path == "/api/manager/form":  # ORCH-4700: one sentence as the filled form (read only, no AI)
+            from orch import managertasks
+            from orch.errors import Refused
+
+            try:
+                form = managertasks.read((parse_qs(query).get("say") or [""])[0][:400])
+            except Refused as error:
+                return self._send(400, str(error).encode(), "text/plain")
+            return self._send(200, json.dumps(form).encode(), "application/json")
         if path == "/api/manager":  # ORCH-4697: the Manager page and its report on Home (read only)
             from orch import managerview
 

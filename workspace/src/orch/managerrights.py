@@ -20,6 +20,9 @@ A task of the Manager hands in what it wants (a list of wishes); it never acts i
   itself when its facts no longer hold, its task may no longer ask, or the Manager is turned off. A no holds
   for NO_HOLDS.
 
+A task on Asks first can have single actions the owner allowed after enough yes answers (managerearn,
+ORCH-4700): those are decided as on Alone. "tell" is a line for the person and nothing else.
+
 The levels and the list are in [manager] of .orch/config.toml: task_<id> = "ask", always = "money,-del" (a
 line with - is off). They hold only up to what the owner set by command (config.person_set): a
 line written into the file by hand can make them stricter, never wider."""
@@ -169,7 +172,7 @@ def owner_only(root: Path, by: str) -> None:
 
 def set_level(root: Path, task: str, value: str, by: str) -> list[str]:
     """Set one task, or `all` (tasks that are off stay off). Returns the tasks that changed."""
-    from orch import managerservice
+    from orch import managerearn, managerservice
 
     owner_only(root, by)
     if value not in LEVELS:
@@ -183,6 +186,8 @@ def set_level(root: Path, task: str, value: str, by: str) -> list[str]:
     ids = [t for t in every if level(root, every[t]) != "off"] if task == "all" else [task]
     # a role that can only be on or off keeps its switch when all others are set to something between
     ids = [t for t in ids if not every[t].runs or value in every[t].levels]
+    for t in every if task == "all" else [task]:
+        managerearn.clear_task(root, t)
     changed, failed = [], None
     for t in ids:
         # with `all`, a task that cannot have this level only tells
@@ -395,6 +400,11 @@ ACTIONS = {
             "part", "", "Do it", "Not now", managerparts.part_no, managerparts.part_do,
             needs_ticket=False, own=True,
         ),
+        # never asked and nothing to do: handle() notes it
+        Action(
+            "tell", "Tell you something", "OK", "Not now", lambda root, t, wish: None,
+            lambda root, t, wish: wish["say"], needs_ticket=False,
+        ),
     )
 }  # fmt: skip
 OTHER = Action("other", "Do something else", MAKE, "Leave it", _make_no, _make_do, needs_ticket=False)
@@ -565,14 +575,15 @@ def _holds(root: Path, act: Action, t: dict | None, wish: dict) -> list[str]:
 
 def _may(root: Path, task: str, act: Action, t: dict | None, held: list[str], unsure: bool) -> str:
     """`unsure`: words from outside, or a file nobody could look into."""
-    from orch import managerservice
+    from orch import managerearn, managerservice
 
     lvl, known = level(root, task), managerservice.find(root, task)
-    if lvl != "alone":
-        return lvl
-    if known is None or (act.id != known.job and not given_alone(root, known)):
-        return "ask"  # its Alone is an older switch's: that one's own job, nothing else
-    return "ask" if held or unsure or act is OTHER or act.most(root, t) != "alone" else lvl
+    if not (lvl == "ask" and known is not None and managerearn.granted(root, known.id, act.id)):
+        if lvl != "alone":
+            return lvl
+        if known is None or (act.id != known.job and not given_alone(root, known)):
+            return "ask"  # its Alone is an older switch's: that one's own job, nothing else
+    return "ask" if held or unsure or act is OTHER or act.most(root, t) != "alone" else "alone"
 
 
 def _find(root: Path, ref: object) -> dict | None:
@@ -599,6 +610,11 @@ def handle(root: Path, task: str, wishes: list, *, outside: bool) -> list[dict]:
         act = ACTIONS.get(raw.get("action"), OTHER) if isinstance(raw.get("action"), str) else OTHER
         t = _find(root, raw.get("ticket"))
         if act.needs_ticket and t is None:
+            continue
+        if act.id == "tell":
+            if say := _say(raw):
+                told = {"id": "m_" + secrets.token_hex(4), "task": task, "action": act.id, "text": say}
+                out.append(told | {"how": "note", "why": _line(raw.get("why"))})
             continue
         wish = {"say": _say(raw), "why": _line(raw.get("why")), "outside": outside and not act.own}
         wish |= {k: str(raw[k]) for k in JOB_KEYS if act.own and k in raw}
@@ -703,7 +719,7 @@ def _ask(root: Path, task: str, act: Action, t: dict | None, wish: dict, wid: st
         + (["It read something from outside this workspace."] if wish["outside"] else [])
         + (["A file on the ticket could not be checked."] if wish.get("unread") else []),
         manager={**about, "wish": wid, "seen": seen, "held": held, "why": wish["why"],
-                 "outside": bool(wish["outside"])},
+                 "outside": bool(wish["outside"]), "unread": bool(wish.get("unread"))},
     )  # fmt: skip
     return True
 
@@ -742,12 +758,14 @@ def _why_over(root: Path, t: dict, q: dict) -> str | None:
 
 def after_answer(root: Path, tid: str, q: dict, by: str) -> None:
     """The person's answer (tickets.answer, only a person's click). On a yes the facts are checked again."""
-    from orch import managerservice
+    from orch import managerearn, managerservice
 
     if not is_ours(q):
         return
     act, wish = _of(q)
+    m = q["action"]["manager"]
     if q.get("answer") != act.yes:
+        managerearn.reset(root, str(m.get("task")), act.id)
         if q.get("answer") not in q["options"]:
             tickets.log(root, tid, f"The Manager did nothing: only the answer “{act.yes}” lets it.", BY)
         return
@@ -770,6 +788,10 @@ def after_answer(root: Path, tid: str, q: dict, by: str) -> None:
     )
     if row["how"] == "failed":
         tickets.log(root, tid, f"The Manager could not do it: {row['error']}", BY)
+    # counted only where Alone would have done the same without a question (managerearn)
+    elif not (m.get("held") or m.get("unread") or wish["outside"] or act is OTHER):
+        if act.most(root, t if act.needs_ticket else None) == "alone":
+            managerearn.yes(root, str(row["task"]), act.id)
     managerservice.note(root, {"why": "yes", "task": row["task"], "did": [row], "by": by})
 
 
@@ -818,5 +840,8 @@ def undo(root: Path, did: str, by: str) -> dict:
     if t.get("status") != was or changed or runs.snapshot(root, t["id"]).held:
         raise Refused("The ticket went on since, so orch leaves it. Change it on the ticket itself.")
     tickets.set_status(root, t["id"], back, by)
+    from orch import managerearn
+
+    managerearn.reset(root, str(row.get("task")), row["action"])
     managerservice.note(root, {"why": "you", "undone": did, "text": row["text"], "by": by})
     return row

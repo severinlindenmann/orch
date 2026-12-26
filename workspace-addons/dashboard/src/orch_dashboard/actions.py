@@ -823,6 +823,50 @@ def _manager_check(a):
     return ["manager", "check", _manager_word(a.get("task"))], [], []
 
 
+def _manager_text(a, name) -> str:
+    v = a.get(name)
+    if not isinstance(v, str) or not v.strip() or len(v) > 200:
+        raise BadRequest("Write one sentence of at most 200 characters.")
+    return v
+
+
+def _manager_add(a):
+    _only(a, ("what", "when", "may", "model"))
+    when = a.get("when")
+    if not isinstance(when, str) or not re.fullmatch(r"[a-z]+:[0-9:]{1,10}", when):
+        raise BadRequest("Pick when it looks from the choices shown.")
+    may, model = _manager_word(a.get("may")), _manager_word(a.get("model"))
+    what = _manager_text(a, "what")
+    # --what=… so that a sentence that starts with a dash is never read as an option
+    return ["manager", "add", f"--what={what}", "--when", when, "--may", may, "--model", model], [], []
+
+
+def _manager_remove(a):
+    _only(a, ("task",))
+    return ["manager", "remove", _manager_word(a.get("task"))], [], []
+
+
+def _manager_setup(a):
+    _only(a, ("kind", "picks"))
+    picks = a.get("picks")
+    if not isinstance(picks, list) or len(picks) > 20:
+        raise BadRequest("Pick the tasks you want.")
+    lines = []
+    for p in picks:
+        if not isinstance(p, dict) or type(p.get("n")) is not int or not 1 <= p["n"] <= 20:
+            raise BadRequest("Pick the tasks you want.")
+        lines.append(f"{p['n']}:{_manager_word(p.get('may'))}")
+    return ["manager", "set-up", _manager_word(a.get("kind")), *lines], [], []
+
+
+def _manager_alone(a):
+    _only(a, ("task", "action", "on"))
+    if type(a.get("on")) is not bool:
+        raise BadRequest("Say on or off.")
+    task, action = _manager_word(a.get("task")), _manager_word(a.get("action"))
+    return ["manager", "alone", task, action, "on" if a["on"] else "off"], [], []
+
+
 def _reviewer_mode_set(a):
     """Review > Nothing closes by itself (owner, 25 Nov 2026): `orch config set workflow.reviewer_mode propose|accept`;
     only a person turns accept back on (the CLI refuses an agent)."""
@@ -3021,6 +3065,10 @@ OPS = {
     "manager.limit": _manager_limit,
     "manager.undo": _manager_undo,
     "manager.check": _manager_check,
+    "manager.add": _manager_add,  # ORCH-4700
+    "manager.remove": _manager_remove,
+    "manager.setup": _manager_setup,
+    "manager.alone": _manager_alone,
     "pause.resume": _pause_resume,
     "review.undo": _review_undo,
     "live.set": _live_set,
@@ -4030,6 +4078,10 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
             "manager.always",
             "manager.limit",
             "manager.undo",
+            "manager.add",
+            "manager.remove",
+            "manager.setup",
+            "manager.alone",
             "reviewer_mode.set",
             "review.undo",
             "live.set",
