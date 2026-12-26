@@ -232,6 +232,16 @@ def test_a_value_a_module_holds_and_a_bare_word_are_not_the_programs_text(monkey
     assert refusals.template(e.value) == "… is at most … characters; this one has …. Shorten it."
 
 
+def test_the_words_of_a_module_imported_inside_the_function_are_counted(proj, run, tid, helper, home):
+    # the evidence check's text comes from proofcheck, which tickets imports only where used (ORCH-6082)
+    run("ticket", "edit", tid, "--done-when", "The owner's invoices open again")
+    assert run("check", "done", tid, "c1", "--note", "did it")[0] == 0
+    assert run("ticket", "status", tid, "done", "--summary", "Fixed.")[0] == 2
+    text = _rows()[-1]["text"]
+    assert text.startswith("Not done yet: the evidence check ("), text
+    assert "invoices" not in text
+
+
 def test_a_file_that_cannot_turn_over_is_written_on(proj, run, tid, helper, home, monkeypatch):
     monkeypatch.setattr(refusals, "ROTATE_BYTES", 10)
 
