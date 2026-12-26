@@ -584,12 +584,13 @@ def put(
     reason: str | None = None,
     to_closed: bool = False,
     why: str = "",
+    made: bool = False,
 ) -> dict:
     """Put Inbox items (ids or group ids) on ticket `ref` as ONE note with all their files. Items on this
     ticket already are skipped; an item on another ticket is refused (move it with orch chat move). Returns
     {ticket, key, put: [ids], skipped: [ids], files: [names], failed: [names], started, why_not}.
     to_closed (ORCH-4281, the drop place on a ticket page): a person may add to a closed ticket too; it stays
-    closed and nothing starts or wakes for it."""
+    closed and nothing starts or wakes for it. `made`: the ticket was made for these items just now."""
     from orch import inbox_gate, inbox_place, inbox_space, inbox_suggest
 
     if how not in HOW:
@@ -675,12 +676,8 @@ def put(
         raise Refused("None of the files could be saved on the ticket: " + "; ".join(res["failed"]))
     note = _note(root, todo, res["files"], res["failed"], how, reason)
     # ORCH-6223: what came in by a space keeps it, so the space's "Came in" list shows where it went
-    todo = [
-        {**e, "space": {**e["space"], "state": "done", **({"why": why} if why else {})}}
-        if e.get("space")
-        else e
-        for e in todo
-    ]
+    done = {"state": "done", **({"why": why} if why else {}), "new": made or reason == "new"}
+    todo = [{**e, "space": {**e["space"], **done}} if e.get("space") else e for e in todo]
     wrote: list[str] = []
 
     def op(tk):
@@ -971,10 +968,15 @@ def set_sort(root: Path, sources: list[str], on: bool, sure: int | None, *, by: 
     }
 
 
+def waits(e: dict) -> bool:
+    """Whether the item waits for someone: in the Inbox, and no space found that there is nothing to do."""
+    return e.get("reason") in WAITING and (e.get("space") or {}).get("state") != "nothing"
+
+
 def waiting_count(root: Path) -> int:
     """How many items wait in the Inbox (the number beside Inbox in the menu). Never raises."""
     try:
-        return sum(1 for e in inbox_sorted.items(root) if _is_drop(e) and e.get("reason") in WAITING)
+        return sum(1 for e in inbox_sorted.items(root) if _is_drop(e) and waits(e))
     except (OSError, ValueError, KeyError):
         return 0
 
@@ -992,8 +994,9 @@ def _touched(e: dict) -> bool:
 
 def leaves_at(e: dict) -> str | None:
     """When an outside item nobody touched leaves the Inbox (None: it stays until a person acts)."""
-    # ORCH-6223: what a space has waits for a person (nothing gets lost)
-    if e.get("source") in OWN or e.get("reason") not in WAITING or _touched(e) or e.get("space"):
+    # ORCH-6223: what a space has waits for a person (nothing gets lost), but not what needs nobody
+    held = e.get("space") and waits(e)
+    if e.get("source") in OWN or e.get("reason") not in WAITING or _touched(e) or held:
         return None
     came = _at(e.get("came_at"))
     return _iso(came + timedelta(days=OUTSIDE_DAYS)) if came else None
@@ -1108,7 +1111,7 @@ def listing(root: Path, view: str = "waiting", *, clean: bool = True) -> dict:
     for e in rows:
         on = bool((e.get("ticket") or {}).get("id"))
         in_bin = e.get("reason") in BIN and not _gone(e, now)
-        if e.get("reason") in WAITING:
+        if waits(e):
             counts["waiting"] += 1
         elif in_bin:
             counts["bin"] += 1
@@ -1117,7 +1120,7 @@ def listing(root: Path, view: str = "waiting", *, clean: bool = True) -> dict:
             if e.get("reason") == "guess":
                 counts["put_by_itself_today"] += 1
         want = {
-            "waiting": e.get("reason") in WAITING,
+            "waiting": waits(e),
             "put": on and (_at(e.get("at")) or now) >= put_since,
             "bin": in_bin,
             "all": e.get("reason") in WAITING or on or in_bin,
@@ -1153,19 +1156,28 @@ def listing(root: Path, view: str = "waiting", *, clean: bool = True) -> dict:
     sure = config.sort_sure_all(root)
     cfg = inbox_space.settings(root)
     open_spaces = spaces.list_all(root, include_finished=False)
-    names = {s["id"]: s["name"] for s in spaces.list_all(root)} if keep else {}
+    known = {s["id"]: s for s in spaces.list_all(root)}
     for g in out:
         for it in g["items"]:
             row = next(e for e in keep if e["id"] == it["id"])
             if sp := row.get("space"):
-                it["space"] = {**sp, "name": names.get(sp["id"], sp["id"])}
+                s = known.get(sp["id"]) or {}
+                it["space"] = {**sp, "name": s.get("name") or sp["id"], "icon": s.get("icon") or ""}
             elif row.get("reason") in WAITING and open_spaces and (fit := inbox_space.proposed(root, row)):
                 it["space_proposed"] = fit
     return {
         "gatekeeper": cfg["gatekeeper"],
         "spaces": [
-            {"id": s["id"], "name": s["name"], "level": inbox_space.level(root, s["id"], cfg)}
+            {
+                "id": s["id"],
+                "name": s["name"],
+                "icon": s.get("icon") or "",
+                "level": inbox_space.level(root, s["id"], cfg),
+            }
             for s in open_spaces
+        ],
+        "rules": [
+            {**r, "name": (known.get(r["space"]) or {}).get("name") or r["space"]} for r in cfg["rules"]
         ],
         "view": view,
         "forward_to": inbox_forward.offered(root),

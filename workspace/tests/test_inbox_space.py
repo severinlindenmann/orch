@@ -377,3 +377,23 @@ def test_the_daily_card_and_a_mixed_group_show_nothing_unchecked(proj, models):
     day = inbox_daily._day_of(proj, inbox_sorted.items(proj)[0]["came_at"])
     card = json.dumps(inbox_daily.card(proj, day))
     assert "my own words" in card and "steer the helper" not in card
+
+
+def test_unsure_names_the_tickets_it_may_be_and_never_one_outside_the_list():
+    cands = [{"id": "t_aaaaaa", "key": "PIL-1"}, {"id": "t_bbbbbb", "key": "PIL-2"}]
+    got = inbox_space.parse('{"do": "unsure", "maybe": ["PIL-9", "pil-2", "PIL-1"], "why": "two fit"}', cands)
+    assert [t["id"] for t in got["maybe"]] == ["t_bbbbbb", "t_aaaaaa"]
+    assert "maybe" not in inbox_space.parse('{"do": "unsure", "maybe": "PIL-1", "why": "x"}', cands)
+
+
+def test_nothing_to_do_does_not_wait_but_shows_under_came_in(proj, models, marketing):
+    mid = _mail(proj, "Thanks, all good")
+    inbox_space.assign(proj, [mid], marketing, by=ME)
+    assert inbox_drop.waiting_count(proj) == 1
+    models["say"] = {"do": "nothing", "why": "only thanks"}
+    inbox_space.run(proj)
+    assert _row(proj, mid)["space"]["state"] == "nothing"
+    assert inbox_drop.waiting_count(proj) == 0
+    assert not inbox_drop.listing(proj)["groups"]
+    [g] = inbox_drop.listing(proj, "came")["groups"]
+    assert g["items"][0]["space"]["name"] == "Marketing"

@@ -2908,11 +2908,15 @@ def test_gatekeeper_and_space_actions():
     assert ops["inbox.space"]({"items": [m], "space": sid}) == (["inbox", "space"], [], [m, sid])
     assert ops["inbox.space"]({"items": [m], "space": None}) == (["inbox", "space"], ["--out"], [m])
     assert ops["inbox.rule"]({"item": m, "space": None}) == (["inbox", "rules"], ["--not-always", m], [])
+    forget = {"forget": ["mail", "anna@example.com"]}
+    assert ops["inbox.rule"](forget)[1] == ["--forget", "mail", "anna@example.com"]
     assert ops["inbox.level"]({"space": sid, "level": "sort"})[2] == [sid, "sort"]
     assert ops["inbox.gatekeeper"]({"on": False})[2] == ["off"]
     for op, args in [
         ("inbox.space", {"items": [m], "space": "--out"}),
         ("inbox.rule", {"item": "b_abcdef", "space": sid}),
+        ("inbox.rule", {"forget": ["mail", "--by"]}),
+        ("inbox.rule", {"forget": ["computer", "you"]}),
         ("inbox.level", {"space": sid, "level": "start"}),
         ("inbox.gatekeeper", {"on": "off"}),
         ("inbox.through", {"items": []}),

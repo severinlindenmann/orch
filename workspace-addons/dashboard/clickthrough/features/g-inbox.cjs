@@ -77,9 +77,9 @@ module.exports = {
     await reload();
     must(await go.count() === 0, 'the drop still waits after Make ticket and start');
 
-    // New ticket (… menu) from the note: made, not started
-    await page.locator(`article[data-drop="${seeded.note}"] details.menu summary`).click();
-    await act('inbox.new', () => page.locator(`article[data-drop="${seeded.note}"]`).getByRole('menuitem', { name: 'New ticket' }).click());
+    // New ticket (Somewhere else) from the note: made, not started
+    await page.locator(`article[data-drop="${seeded.note}"]`).getByText('Somewhere else', { exact: true }).click();
+    await act('inbox.new', () => page.locator(`article[data-drop="${seeded.note}"]`).getByRole('button', { name: 'New ticket', exact: true }).click());
     await reload();
     must(await page.locator(`article[data-drop="${seeded.note}"]`).count() === 0, 'the note still waits after New ticket');
 
@@ -94,10 +94,10 @@ module.exports = {
     await shot('inbox-put-on-tickets');
     await page.locator('[data-key=inbox-views]').getByRole('link', { name: /^Waiting/ }).click();
 
-    // Delete (… menu) moves the drop to the bin; Put back in the Inbox from the Bin
+    // Delete (Somewhere else) moves the drop to the bin; Put back in the Inbox from the Bin
     const old = page.locator(`article[data-drop="${seeded.bin}"]`);
-    await old.locator('details.menu summary').click();
-    await act('inbox.delete', () => old.getByRole('menuitem', { name: 'Delete' }).click());
+    await old.getByText('Somewhere else', { exact: true }).click();
+    await act('inbox.delete', () => old.getByRole('button', { name: 'Delete', exact: true }).click());
     await reload();
     must(await page.locator(`article[data-drop="${seeded.bin}"]`).count() === 0, 'a deleted drop still waits');
     await page.locator('[data-key=inbox-views]').getByRole('link', { name: /^Bin/ }).click();
@@ -129,8 +129,8 @@ module.exports = {
     ].join('\n')).trim().split('\n').pop());
     await reload();
     const zipCard = page.locator(`article[data-drop="${zip.group}"]`);
-    await zipCard.locator('details.menu summary').click();  // ORCH-4702: New ticket is in the … menu
-    await act('inbox.new', () => zipCard.getByRole('menuitem', { name: 'New ticket' }).click());
+    await zipCard.getByText('Somewhere else', { exact: true }).click();
+    await act('inbox.new', () => zipCard.getByRole('button', { name: 'New ticket', exact: true }).click());
     await zipCard.waitFor({ state: 'detached' });
     const kept = python(['from pathlib import Path', 'print([p.name for p in Path(".orch/tickets").glob("*/artifacts/handover.zip")])'].join('\n'));
     must(/handover\.zip/.test(kept), 'the zip is not on the new ticket: ' + kept);

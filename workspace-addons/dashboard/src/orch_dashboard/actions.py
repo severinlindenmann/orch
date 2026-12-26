@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -1485,6 +1486,7 @@ def _chat_move(a):
 # ORCH-4001: the Inbox. Items and groups are put, made into a ticket, deleted (bin, 7 days) and restored.
 INBOX_REF = re.compile(r"(m_[a-z0-9]{16}|b_[a-z0-9]{6,32})")
 INBOX_ITEMS_MAX = 100
+INBOX_RULE_SOURCES = ("webhook", "workspace", "mail", "tool", "phone")  # inbox_space.RULE_SOURCES
 
 
 def _inbox_items(a, groups: bool = True) -> list[str]:
@@ -1540,6 +1542,29 @@ def _inbox_space(a):
     return ["inbox", "space"], [], [*_inbox_items(a), _inbox_sid(a["space"])]
 
 
+def sort_now(root: Path, orch_bin: str) -> threading.Thread:
+    """ORCH-6223: the space looks at once at what a person just gave it (`orch chat sort --spaces`), also when no
+    loop runs. In the background: the click's answer does not wait. Core keeps the limits and one pass at a time."""
+    from .relaypull import env_for
+
+    def work():
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            _run(
+                [*argv0(orch_bin), "chat", "sort", "--spaces", "--json"],
+                cwd=root,
+                env=env_for(root, orch_bin),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=300,
+                check=False,
+            )
+
+    t = threading.Thread(target=work, daemon=True, name="inbox-sort")
+    t.start()
+    return t
+
+
 def _inbox_through(a):
     """ORCH-6223: Let it through."""
     _only(a, ("items",))
@@ -1560,9 +1585,21 @@ def _inbox_level(a):
     return ["inbox", "level"], [], [_inbox_sid(a.get("space")), a["level"]]
 
 
+def _sender(v) -> str:
+    if _text(v, "sender", limit=300).startswith("-"):  # it goes to orch as an option's value
+        raise BadRequest("Pick the sender.")
+    return v
+
+
 def _inbox_rule(a):
-    """ORCH-6223: Always for this sender (the sender of `item`); `space` null takes it back."""
-    _only(a, ("item", "space"))
+    """ORCH-6223: Always for this sender (the sender of `item`); `space` null takes it back. `forget`
+    [source, sender] drops a rule from the list in Settings, where its item may be long gone."""
+    _only(a, ("item", "space", "forget"))
+    if a.get("forget") is not None:
+        f = a["forget"]
+        if set(a) != {"forget"} or not isinstance(f, list) or len(f) != 2 or f[0] not in INBOX_RULE_SOURCES:
+            raise BadRequest("Pick the sender.")
+        return ["inbox", "rules"], ["--forget", f[0], _sender(f[1])], []
     item = _inbox_items({"items": [a.get("item")]}, groups=False)[0]
     if a.get("space") is None:
         return ["inbox", "rules"], ["--not-always", item], []
@@ -3984,6 +4021,8 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         )  # `orch agents test` exits 1 when the agent does not work; the JSON is the answer either way
     forget_static()  # a poll during a slow change (an add-on install) may have cached the old answer meanwhile
     if r.returncode == 0:
+        if op == "inbox.through" or (op == "inbox.space" and args.get("space")):
+            sort_now(root, orch_bin)
         if op.startswith("look."):
             look_forget(root)
         if op == "webhook.off":

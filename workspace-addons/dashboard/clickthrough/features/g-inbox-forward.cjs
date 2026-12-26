@@ -1,5 +1,5 @@
 // Forward from the Inbox (ORCH-6211), relay on with the stand-in relay's workspace "Kitchen". A mail with a proposed
-// workspace shows "Send to Kitchen": one click sends it, and the card says so after a reload. The Forward button opens
+// workspace shows "Send to Kitchen": one click sends it, and the card says so after a reload. Somewhere else, Forward opens
 // the window: pick the workspace, say why, add the whole mail, delete it here after sending.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -41,6 +41,7 @@ module.exports = {
     must(await proposed.getByRole('button', { name: 'Send to Kitchen' }).count() === 0, 'it still proposes to send it');
 
     const other = page.locator(`article[data-drop="${seeded.other}"]`);
+    await other.getByText('Somewhere else', { exact: true }).click();
     await other.getByRole('button', { name: 'Forward', exact: true }).click();
     const win = page.locator('dialog[open]');
     must(await win.getByRole('button', { name: 'Send', exact: true }).isDisabled(), 'Send is on with no workspace picked');
@@ -52,6 +53,7 @@ module.exports = {
     await act('inbox.forward', () => win.getByRole('button', { name: 'Send', exact: true }).click());
     await reload();
     must(await other.count() === 0, 'the drop is still here although it was to be deleted');
+    orchAsPerson('inbox', 'delete', seeded.proposed);  // the Inbox click-through counts what waits
     orchAsPerson('addon', 'remove', 'relay');
   },
 };

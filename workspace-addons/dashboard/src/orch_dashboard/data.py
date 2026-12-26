@@ -1795,11 +1795,14 @@ def _inbox_waiting(root: Path) -> int:
 
 
 def load_inbox(root: Path, orch_bin: str | None, view: str = "waiting") -> dict | None:
-    """ORCH-4001: the Inbox (`orch inbox list --json`), one view: waiting, put, bin or all."""
-    flag = {"waiting": [], "put": ["--put"], "bin": ["--bin"], "all": ["--all"]}.get(view)
+    """ORCH-4001: the Inbox (`orch inbox list --json`), one view: waiting, put, bin, came or all. Read as the
+    person (ORCH-6223): a helper's list leaves out what the Gatekeeper holds, and the person decides on that."""
+    flag = {"waiting": [], "put": ["--put"], "bin": ["--bin"], "came": ["--came"], "all": ["--all"]}.get(view)
     if flag is None:
         return None
-    d = run_orch(orch_bin, ["inbox", "list", *flag, "--json"], root)
+    from .actions import actor
+
+    d = run_orch(orch_bin, ["inbox", "list", *flag, "--by", actor(root), "--json"], root)
     return d if isinstance(d, dict) else None
 
 

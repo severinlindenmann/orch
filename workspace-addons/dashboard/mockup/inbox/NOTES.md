@@ -1,9 +1,14 @@
 # Inbox (ORCH-4002)
 
-- `inbox.html`: the Inbox page as the product draws it, in the owner's look M (picked on ORCH-3997): drop cards with
-  big tiles, the proposal line (ticket, how sure, one-line reason), one main button that names the ticket, Other ticket
-  and New ticket, Delete in the "…" menu with Undo, the slim "N put by themselves today · See · Undo" strip.
-- Made from the running dashboard on sample data (a seeded throwaway workspace), scripts removed. The four pictures are
+- `inbox.html`: the Inbox page as the product draws it, in look B (the owner picked it on ORCH-6223, 26 Dec): one list
+  in groups. The Gatekeeper (its switch and what it blocked: Let it through, Delete), Needs your click, With a space,
+  Came in (per space: where each item went, Undo, Suggest or Sort). A row has one main button and "Somewhere else"
+  (spaces and tickets with one search, Make ticket and start, New ticket, Forward, Delete). After a give to a space the
+  row offers "Always for this sender"; Settings › Inbox lists those with Remove. The click-through `g-inbox-spaces.cjs`
+  takes the pictures of the open menu, the offer and the Gatekeeper switched off.
+- Put on tickets and Bin keep the drop cards of look M (ORCH-3997). The notes below that name "Other ticket", the "…"
+  menu or a Forward button on the card are from before look B: they are in "Somewhere else" now.
+- Made from the running dashboard on sample data (a seeded throwaway workspace), scripts removed. The pictures are
   drawn samples, not photos.
 - Not in the static page (they need clicks): the picked state ("2 of 3 selected", the bar), the item window with
   time, place and camera, the Bin view. The click-through `g-inbox.cjs` takes their pictures.
