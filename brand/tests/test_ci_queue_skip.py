@@ -128,3 +128,20 @@ def test_queue_groups_that_touch_orch_run_perf_against_develop_and_the_final_che
     wf = (WORKFLOWS / "perf.yml").read_text()
     assert "against_develop:" in wf.split("\njobs:", 1)[0]
     assert '--against "$AGAINST"' in wf and "--branch develop" in wf
+
+
+def test_queue_groups_run_the_fake_clock_at_one_hour_and_every_other_run_at_two():
+    """ORCH-4970: a group runs 23:59:40 only; the nightly and the release check keep 22:30 too."""
+    both, one = '["22:30:00", "23:59:40"]', '["23:59:40"]'
+    at = line(CI_JOBS["clock"], "at")
+    assert at == f"${{{{ needs.changes.outputs.queue == 'true' && '{one}' || '{both}' }}}}"
+    wf = (WORKFLOWS / "clock.yml").read_text()
+    inputs = wf.split("\njobs:", 1)[0]
+    assert "      at:\n" in inputs and f"default: '{both}'" in inputs
+    assert "        at: ${{ fromJSON(inputs.at) }}\n" in wf
+    doc = (ROOT / "docs" / "ci-checks.md").read_text()
+    row = next(r for r in doc.splitlines() if r.startswith("| clock ("))
+    cells = [c.strip() for c in row.strip("|").split("|")]
+    assert "a queue group runs 23:59:40 UTC only" in cells[0], row
+    assert cells[4] == "runs (both hours)", row  # nightly
+    assert cells[5] == "required (both hours)", row  # release

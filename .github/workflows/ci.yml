@@ -419,8 +419,9 @@ jobs:
     uses: ./.github/workflows/mobile.yml
     with:
       runs_on: '"macos-latest"'
-  # The add-on suites, the page tests and the workspace tests that name a day at 22:30 and 23:59:40 UTC: a test that
-  # only passes by day goes red here, on its pull request, not on develop at night (ORCH-390, #1371, #1421).
+  # The add-on suites, the page tests and the workspace tests that name a day at a fake hour: a test that only passes
+  # by day goes red here, in its queue group, not on develop at night (ORCH-390, #1371, #1421). A queue group runs
+  # 23:59:40 UTC only (ORCH-4970); every other run, the nightly and the release check among them, 22:30 too.
   # Quarantined from 27 Nov (ORCH-2363) and back with ORCH-2427.
   clock:
     needs: [changes, route]
@@ -428,6 +429,7 @@ jobs:
     uses: ./.github/workflows/clock.yml
     with:
       runs_on: ${{ needs.route.outputs.edge || '["ubuntu-latest"]' }}
+      at: ${{ needs.changes.outputs.queue == 'true' && '["23:59:40"]' || '["22:30:00", "23:59:40"]' }}
   brand:
     # words from docs/wording.md (R7.5), design tokens and a time limit on every CI job; pure text checks, a few seconds.
     # Always on GitHub's machines: brand/tests/test_edge_runner.py runs the edge runner's own hooks and setup, which
