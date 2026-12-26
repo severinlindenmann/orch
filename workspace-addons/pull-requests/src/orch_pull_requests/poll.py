@@ -481,14 +481,19 @@ def end_merged_in_queue(root: Path, data: dict) -> list[str]:
         rows = store.read(root)
     except Exception:  # noqa: BLE001 - a damaged queue file must not stop the refresh
         return []
-    done = []
-    for q in rows:
-        r = data["prs"].get(store.canonical(q.get("url") or "")) if q.get("url") else None
-        if q.get("state") == store.WAITING and r and r.get("state") == "MERGED":
-            from .runner import end_merged
+    waiting = [q for q in rows if q.get("state") == store.WAITING]
+    if not waiting:
+        return []
+    from .runner import end_merged, pr_key
 
-            if end_merged(root, q["url"]):
-                done.append(q["url"])
+    # by the pull request, not by its spelling: a row keeps the capitals of the ticket's link (Acme/App), the
+    # queue one spelling in lower case, so a look-up by address never found such a repository's rows
+    seen = {pr_key(u): r for u, r in data["prs"].items() if isinstance(r, dict)}
+    done = []
+    for q in waiting:
+        k = pr_key(q["url"])
+        if k and (seen.get(k) or {}).get("state") == "MERGED" and end_merged(root, q["url"]):
+            done.append(q["url"])
     return done
 
 
