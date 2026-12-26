@@ -81,7 +81,7 @@ warning with the report and the pictures (artifact `story-run`), and the final c
 never runs in a queue group, so a group gets no job more. The nightly full e2e runs it in part `long`, and there a
 red story is a red run. Making it required on pull requests, or running it in queue groups, is the owner's choice.
 The heavy jobs run once in the queue group only: the workspace parts (Linux, and Windows for file,
-process or path code), the page smoke, the add-on suites and click-throughs, clock, relay, publish and transcription.
+process or path code), the page smoke, the add-on suites and click-throughs, the browser wall (when its files change), clock, relay, publish and transcription.
 
 The merge queue can run `python scripts/ci_light.py --rules` (the whole-tree checks above that take seconds) on a
 group's merged tree on this computer before it pushes the group. It is **off** in the orch workspace (22 Dec: its
@@ -140,7 +140,7 @@ Increasing `max_group` does not help a PR that must run alone.
 | banned-words (rules) | required | required | | | skipped for `release/*` (already checked) |
 | headless-launch (rules): every browser start goes through `e2e/headless.cjs` / `.py` (ORCH-615) | runs (the queue stops on it) | required | | | runs |
 | contract-vectors (rules): every vector in `contracts/vectors` has a consumer replay test; changed examples that are not additive are warnings (R9.4, `scripts/check_contracts.py`) | runs (the queue stops on it) | required | | | runs |
-| workspace, Linux (2 parts) | ² | required, always | runs unless proven | runs | required |
+| workspace, Linux (4 parts) | ² | required, always | runs unless proven | runs | required |
 | workspace, macOS (5 parts) | | | runs | runs | required |
 | workspace, Windows (20 parts, split by measured time, 20-minute limit) | ² | file, process or path code only, not while known red ¹ ³ | shown (known red), also when proven ³ | shown (known red) | shown (known red), in the release check |
 | Windows install as a standard user | | with the Windows parts ¹ | runs | runs | required, in the release check |
@@ -149,12 +149,13 @@ Increasing `max_group` does not help a PR that must run alone.
 | workspace-to-workspace flows MSG-A to MSG-G on a local relay (`e2e-w2w` workflow, one job, about 6 minutes; ORCH-2552) | required when it touches the relay path (R3.4) | required when it touches the relay path | runs when it touches the relay path, also when proven (it writes the build cache) | in the full e2e | required |
 | story run MSG-STORY: one ticket from New ticket to Done across two workspaces, by clicks in both dashboards, at 1280 and 390 (`e2e-story` workflow, one job, about 6 minutes, 11 when the build cache is gone; ORCH-5736) | shown when it touches the relay path or the dashboard | not run | | in the full e2e (part `long`) | shown |
 | add-on suites (with `sync-windows`: the Backup add-on's Windows tests on a GitHub Windows runner, ORCH-3869) | in light (changed add-ons only) | required, always | runs unless proven | | required |
+| browser wall (the browser add-on's network wall in a closed Linux test world, `browse-wall` workflow, ORCH-4971) | | required, when it touches what the wall reads ⁴ | runs when it touches what the wall reads, unless proven | runs, always | required, always |
 | page smoke (Focus and Insights pages, Focus click-through with axe-core: a serious or critical finding fails, #2420) | (ORCH-1118 q6) | required, always | runs, also when proven (ORCH-1457) | | required |
 | dashboard click-throughs | in light (changed add-ons only) | required, always | runs unless proven | | required |
 | clock (suites at a fake hour, 4 parts per hour: ORCH-1118; a queue group runs 23:59:40 UTC only, every other run 22:30 and 23:59:40: ORCH-4970; quarantined 27 Nov to 4 Dec: ORCH-2363, ORCH-2427) | | required, always | runs unless proven (both hours) | runs (both hours) | required (both hours) |
 | quarantined click-throughs (`QUARANTINED` in `clickthrough/run.cjs`, empty since ORCH-2427), `quarantine` workflow (ORCH-2363) | | | | shown (02:23 UTC) | shown (push to `release/*`) |
 | contracts | required | required, always |
-| publish, relay (with the relay browser page click-through, #2495), transcription | (ORCH-1118 q6) | required | runs unless proven | | required |
+| publish, relay (two jobs at once: the tests, and the relay browser page click-through, #2495), transcription | (ORCH-1118 q6) | required | runs unless proven | | required |
 | mobile | required (smoke set) | not run (owner, 20 Nov: ORCH-1118) | runs, full suite, also when proven | runs, with phone UI tests | required |
 | brand (words, tokens, CI time limits, Windows-safe paths: ORCH-872) | in light | required, always | runs unless proven | runs | required |
 | full e2e (`e2e` workflow, 03:17 UTC in winter, started by orch: see below; two jobs, `e2e (1/2)` = `rest` and `e2e (2/2)` = `long`, each under the 60-minute limit: `e2e/parts.py`, ORCH-2399) | | | | runs | |
@@ -187,6 +188,16 @@ a green group proved (then only they run, unless they are on our own Windows VM,
 release check; a red one on develop opens the red-develop ticket. The click-throughs were out of queue groups from
 20 to 22 Nov (ORCH-1106) and run and count there again since ORCH-1107 (24 develop runs in a row green with them);
 `brand/tests/test_ci_queue_skip.py` keeps `ci.yml`, `addons.yml` and this table in step.
+
+⁴ `workspace-addons/browse/`, the four orch modules the add-on imports itself (`procs`, `tickets`, `term`, `rulelog` in
+`workspace/src/orch/`), `browse-wall.yml` and the setup actions it uses: the filter `wall` in `ci.yml`. Before
+(to 22 Dec) every queue group ran it for 8.5 minutes, though 15 of 211 groups changed the add-on (ORCH-4971). The nightly,
+the release check (the keeper's manual `ci` run) and a pull request into main run it whatever files changed, so a break
+through a file the filter does not name shows within a day. `brand/tests/test_ci_queue_skip.py` keeps this so.
+
+**Parts that run at once in a queue group (ORCH-4971).** A group is as slow as its longest job, so the long ones are split:
+the Linux workspace tests in 4 parts, the dashboard click-throughs in 3, and relay in 2 jobs (tests with the release
+build, browser page click-through).
 
 ## Scheduled runs that GitHub drops or delays (#2657)
 
