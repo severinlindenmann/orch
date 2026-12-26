@@ -82,7 +82,7 @@
     const who = (m.request && m.request.respondents) || [];
     return who.includes('human:owner') || who.includes('human:' + DEV.id);
   }
-  const cardOpen = (m) => RANK[itemState(m.id).value] < 2 && mayAct(m) && !(m[m.kind] && m[m.kind].expires_at && Date.parse(m[m.kind].expires_at) <= Date.now());
+  const cardOpen = (m) => RANK[itemState(m.id).value] < 2 && mayAct(m) && !(m[m.kind] && m[m.kind].expires_at && Date.parse(m[m.kind].expires_at) <= relayNow());
   // The items of one conversation: a ticket of a workspace, or the workspace's own chat (no ticket).
   const v2Of = (ws, tid) => F.rows.filter((m) => wsOfItem(m) === ws && tidOf(m) === (tid || null) && !isStop(m));
   // The newest Stop on a ticket, from any device of the person, with how it went.
@@ -265,7 +265,7 @@
 
   // ---- writes of this browser on the new cards: signed, to the item's workspace ----
   const rid = (p, n) => p + Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => 'abcdefghijklmnopqrstuvwxyz0123456789'[b % 36]).join('');
-  const nowZ = () => new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+  const nowZ = () => new Date(relayNow()).toISOString().replace(/\.\d+Z$/, 'Z');
   const v2msg = (to, chat, kind, subtype, extra) => ({ schema: 'orch.msg/2', id: rid('m_', 16), from: DEV.id, to, chat, created_at: nowZ(), kind, subtype, ...extra });
   const findRow = (id) => F.rows.find((m) => m.id === id);
   async function v2Settle(m, key, build) {
