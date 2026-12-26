@@ -19,7 +19,7 @@ import re
 import stat
 from pathlib import Path
 
-from orch import cardkinds, history, ownerpick, pictures, proofcheck, safefile, ticketindex, tickets
+from orch import arrived, cardkinds, history, ownerpick, pictures, proofcheck, safefile, ticketindex, tickets
 from orch.tickets import Refused
 
 KINDS = ("draft", "check", "link", "choice", "plan", "run")
@@ -2564,6 +2564,8 @@ def stack(root: Path, only: str | None = None) -> list[dict]:
                             else {}
                         ),
                         **run_last(t, q, card, root),
+                        # ORCH-5833: a card with a click that acts, brought here from another computer
+                        **({"arrived": came} if (came := arrived.words(root, t["id"], q)) else {}),
                     }
                 )
         if t.get("status") == "review" and t["id"] not in skip:

@@ -3873,6 +3873,9 @@ def _signin_answer(extra) -> dict:
     link = extra.get("link")
     if isinstance(link, str) and link.startswith("https://") and len(link) <= 8192:
         out["link"] = link
+        host = extra.get("host")
+        if isinstance(host, str) and len(host) <= 260:  # whose page it opens, never a cut name (ORCH-5830)
+            out["host"] = host
     for k, most in (("name", 64), ("id", 16), ("account", 120), ("error", 300)):
         if isinstance(extra.get(k), str):
             out[k] = extra[k][:most]

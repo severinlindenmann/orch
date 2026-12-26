@@ -80,7 +80,7 @@ def test_the_browser_comes_back_and_nothing_is_kept_before_the_person_confirms(p
     with urllib.request.urlopen(_answer(st["link"]), timeout=5) as r:
         assert b"confirm the account" in r.read()
     st = _until(page, "confirm")
-    assert st["account"] == "anna@example.ch" and "link" not in st
+    assert st["account"] == "anna@example.ch" and "link" not in st and "host" not in st
     assert mcpsignin.read(page, "docs") is None  # held, not used
     assert "at-2222" not in json.dumps(st)
     assert mcpweb.keep(page, "docs", st["id"])["state"] == "done"
@@ -89,6 +89,11 @@ def test_the_browser_comes_back_and_nothing_is_kept_before_the_person_confirms(p
     assert not (mcpweb._dir(page, "docs") / "held.json").exists()
     with pytest.raises(Refused, match="no longer waiting"):
         mcpweb.keep(page, "docs", st["id"])
+
+
+def test_the_window_learns_where_the_sign_in_page_is(page, web):  # noqa: F811
+    web()
+    assert _begin(page)["host"] == "auth.example"  # ORCH-5830: not docs.example, the server's own
 
 
 def test_a_pasted_address_works_and_a_wrong_one_can_be_tried_again(page, web):  # noqa: F811

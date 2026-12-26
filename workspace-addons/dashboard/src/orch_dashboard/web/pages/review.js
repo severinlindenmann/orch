@@ -1046,8 +1046,9 @@ function reviewSwitchRow(key, where = 'review') {
 }
 // One set of rows for both places (R4.3): the Review card and Settings > General.
 function reviewAutoRows(where = 'review') {
-  const s = state?.settings, idle = !!s && (s.auto_reviewer_on === true || s.away_on === true) && s.passes_run === false && typeof autoIdle === 'function';
-  return [idle ? h('div', {className:'card-row', 'data-key':where + '-auto-idle-row'}, h('div', {className:'grow'}, autoIdle('Nothing is checked by itself', where + '-auto-idle', 'outline'))) : null, reviewSwitchRow('auto', where), reviewSwitchRow('away', where), reviewSwitchRow('propose', where),
+  const s = state?.settings, idle = !!s && (s.auto_reviewer_on === true || s.away_on === true) && typeof switchIdle === 'function'
+    ? switchIdle(s, s.passes_run, ['workflow.auto_reviewer', 'workflow.away'], 'Nothing is checked by itself', where + '-auto-idle', 'outline') : null;
+  return [idle ? h('div', {className:'card-row', 'data-key':where + '-auto-idle-row'}, h('div', {className:'grow'}, idle)) : null, reviewSwitchRow('auto', where), reviewSwitchRow('away', where), reviewSwitchRow('propose', where),
     h('div', {className:'card-row', 'data-key':where + '-auto-note'}, h('p', {className:'meta'}, REVIEW_AUTO_NOTE))];
 }
 function reviewAutoOn() {
