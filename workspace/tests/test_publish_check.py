@@ -262,3 +262,17 @@ def test_a_folder_named_over_a_parent_step_still_shares(proj):
     (proj / "site").mkdir()
     (proj / "site" / "index.html").write_text("<p>Hello</p>")
     assert publish.check(proj, proj / "work" / ".." / "site")["files"] == ["index.html"]
+
+
+@pytest.mark.parametrize("rel", [".orch/secrets/app", ".orch/tickets/t_abc123/artifacts", "secrets/app"])
+def test_an_app_folder_in_a_left_out_place_is_refused_too(proj, rel):
+    folder = proj / rel
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "app.toml").write_text('name = "demo"\nstack = "static"\n')
+    (folder / "index.html").write_text("<p>Hello</p>")
+    (proj / "plain").symlink_to(folder, target_is_directory=True)
+    for path in (folder, proj / "plain"):
+        with pytest.raises(Refused, match="Nothing was shared"):
+            publish.check(proj, path)
+        with pytest.raises(Refused, match="Nothing was shared"):
+            publish.pack(path, root=proj, name="demo")

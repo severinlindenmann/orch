@@ -1975,6 +1975,8 @@ def pack(
     `report` gets "skipped": the secret-looking files left out, as bundle() reports them (ORCH-5479)."""
     if (folder / ".orch").exists():
         raise Refused("This folder is the workspace root. Publish an app folder inside it.")
+    if why := _left_out_place(root, (folder.absolute(), folder.resolve())):  # ORCH-6258: as bundle()
+        raise Refused(left_out_words(why))
     buf = io.BytesIO()
     scanned: list[str] = []
     skipped: list[str] = []
