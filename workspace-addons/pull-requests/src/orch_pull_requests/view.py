@@ -402,9 +402,13 @@ def queue_blocks(root, data: dict, alive: bool, now: float, tz: tzinfo | None = 
                 "value": "Nothing right now",
                 "text": "The next group starts by itself." if waiting else "Nothing waiting.",
             }
-        if not alive and _stuck(waiting, now):
+        # a group is only ever taken by a runner: one being checked with no runner alive is a queue that died
+        # at it, however long ago and with nobody in line (ORCH-5367)
+        if not alive and (running or _stuck(waiting, now)):
             check["tone"] = "warn"
             check["text"] = STOPPED
+            check.pop("progress", None)  # nothing is checked now: no bar that counts on, no live edge
+            check.pop("active", None)
         # 2. in line
         line = {"label": "In line", "value": f"{len(waiting)} waiting" if waiting else "Nobody waiting"}
         if waiting:
