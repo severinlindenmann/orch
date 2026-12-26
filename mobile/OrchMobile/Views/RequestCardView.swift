@@ -49,7 +49,7 @@ struct RequestCardView: View {
             if let label {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(label).themeFont(15, .semibold).foregroundStyle(Theme.muted).accessibilityIdentifier("request-state")
-                    if let reason = card.state?.reason, !reason.isEmpty, ["expired", "taken_back"].contains(card.state?.value ?? "") {
+                    if let reason = card.state?.reason, !reason.isEmpty, ["answered", "expired", "taken_back"].contains(card.state?.value ?? "") {
                         Text(verbatim: reason).themeFont(13).foregroundStyle(Theme.muted)
                     }
                 }
@@ -64,7 +64,7 @@ struct RequestCardView: View {
         }
             // ORCH-5778: an address, a shared page or a file named in a question opens from the card, as in a message
             .environment(\.openURL, OpenURLAction { url in
-                guard let id = MessageLinks.viewerId(url) else { return .systemAction }
+                guard let id = MessageLinks.viewerId(url) else { return InAppLink.follow(url) }
                 onOpenArtifact(id)
                 return .handled
             })
@@ -93,7 +93,7 @@ struct RequestCardView: View {
                 .background(Theme.surface3, in: RoundedRectangle(cornerRadius: Theme.Radius.s, style: .continuous))
                 .accessibilityElement(children: .ignore).accessibilityLabel(waiting.option.text).accessibilityValue("Selected")
                 .accessibilityIdentifier("request-chosen")
-            UndoCountdown(answer: waiting.option.text, seconds: model.undoSeconds, start: waiting.at,
+            UndoCountdown(answer: waiting.option.text, seconds: waiting.hold ?? model.undoSeconds, start: waiting.at,
                           undoId: "undo-\(card.id)") { model.undoRequest(card.id) }
         }
     }
@@ -155,6 +155,8 @@ enum RequestAnswerRules {
         if failed { return .failed(NotSentNote.generic) }
         if let s = state, s.value != "open", s.value != "read" {
             if ["expired", "taken_back"].contains(s.value) { return nil }   // the card's own label says it
+            // a tie: the workspace names another answer that counts, so this phone's own is not shown as if it did (ORCH-5371)
+            if s.value == "answered", !s.fromRelay, s.reason?.isEmpty == false { return nil }
             return s.fromRelay ? .sent : .delivered                         // the workspace said its word: two ticks
         }
         if accepted { return .sent }                                         // the relay took it

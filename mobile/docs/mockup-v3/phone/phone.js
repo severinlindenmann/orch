@@ -7,7 +7,7 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;',
 /* ---------- icons ---------- */
 const P = {
   back: '<path d="M15 4l-8 8 8 8"/>',
-  next: '<path d="M9 5l7 7-7 7"/>',
+  download: '<path d="M12 4v14M6 12l6 6 6-6"/>', next: '<path d="M9 5l7 7-7 7"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
   compose: '<path d="M12 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-6"/><path d="M18.5 3.5l2 2L12 14l-3 1 1-3z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
@@ -59,6 +59,11 @@ const STATUS = { ask: 'Waiting for your answer', work: 'Helper is working', done
 /* shared things: every one is a private link (publish); never a raw token in text */
 const IT = {
   shot1: { t: 'img', name: 'Screenshot 1, Säntis trail', ph: 1, chat: 'fern-20', life: 'open until 6 Dec', from: 'fern', when: 'Today' },
+  onpc1: { t: 'img', away: true, name: 'menu-open.jpg', ph: 3, chat: 'fern-20', life: '', from: 'fern', when: 'Today' },
+  onpc2: { t: 'img', away: true, name: 'start-page-390.png', ph: 4, chat: 'fern-20', life: '', from: 'fern', when: 'Today' },
+  walk: { t: 'pdf', badge: 'MP4', act: 'Play', name: 'Trail-walk.mp4', meta: '0:48 · 6 MB', chat: 'fern-20', life: '', from: 'fern', when: 'Today' },
+  sheet: { t: 'pdf', badge: 'XLSX', act: 'Share', name: 'Test-devices.xlsx', meta: '18 KB · opens in another app', chat: 'fern-20', life: '', from: 'fern', when: 'Today' },
+  onpc3: { t: 'pdf', away: true, badge: 'PDF', name: 'Offer-spring-fair.pdf', meta: '240 KB · on the computer', chat: 'fern-20', life: '', from: 'fern', when: 'Today' },
   notes: { t: 'pdf', name: 'Release-notes-1.4.pdf', meta: '2 pages · 84 KB', chat: 'fern-20', life: 'stays open', from: 'fern', when: 'Today' },
   test: { t: 'link', name: 'Mini GPS 1.4: test page', desc: 'Try the new version before it goes to the App Store.', ph: 2, chat: 'fern-20', life: 'open until 6 Dec', from: 'fern', when: 'Today' },
   shot2: { t: 'img', name: 'Screenshot 2, offline maps', ph: 3, chat: 'fern-20', life: 'open until 6 Dec', from: 'fern', when: 'Today', extra: true },
@@ -203,7 +208,7 @@ const state = {
   ans: { q1: { opt: 0, text: 'Newest message first', time: '10:31' } },
   mute: { 'mgmt-19': true }, muteAll: false, lang: 'Automatic',
   reply: null, play: null, playPos: 0, sheet: null, kb: false, menu: null, deskRead: null, open: {}, deskTab: 'media', deskView: null, lastChat: 'orch-2301',
-  rec: null, added: false, pasted: false
+  rec: null, added: false, pasted: false, helper: {}, noted: null
 };
 const DESK = document.body.classList.contains('w-desk');
 let depth = 0, goingBack = false, fromIndex = false, replacing = false, timers = [];
@@ -372,6 +377,7 @@ function scrSearch(q) {
 function life(it) {
   if (it.pending) return `<span class="w-life">${ic('clock', 'w-pi')}Link is made when it sends</span>`;
   if (it.ended) return `<span class="w-life w-ended">${ic('link', 'w-pi')}This link ended</span>`;
+  if (!it.life) return '';
   return `<span class="w-life">${ic('lock', 'w-pi')}Private link · ${it.life}</span>`;
 }
 function attHTML(it, id) {
@@ -444,6 +450,20 @@ function msgHTML(c, m, tail = 'tail', first = true) {
   return `<div class="w-m ${out ? 'out' : 'in'} ${tail}" data-i="${c.msgs.indexOf(m)}" ${m.at ? `data-at="${m.at}"` : ''}>${grpAv(c, m, tail)}<div class="w-bb ${cls}">${inner}</div>${after}</div>`;
 }
 
+/* ORCH-5928: "Working ›" on top of a chat whose helper works; the sheet stops it, and lets it go on after that */
+const HELP = { 'orch-2467': ['Checks the page at phone width', '09:02'], 'fern-20': ['Check by Apple', '10:12'] };
+const helperOf = c => !HELP[c.id] || !c.msgs.some(m => m.k === 'working') ? null : state.helper[c.id] || 'working';
+function helperPill(c) {
+  const h = helperOf(c);
+  return h ? `<button class="w-helper ${h === 'stopped' ? 'w-off' : ''}" data-act="helper" aria-label="Helper: ${{ working: 'Working', stopped: 'Stopped' }[h] || 'Stopping…'}">${{ working: 'Working', stopped: 'Stopped' }[h] || 'Stopping…'}${ic('next', 'w-pi')}</button>` : '';
+}
+function helperSheet(c) {
+  const h = helperOf(c), [doing, since] = HELP[c.id];
+  const title = { working: 'The helper is working', stopping: 'Stopping…', waiting: 'Will stop when the computer is back.', stopped: 'Stopped at 14:03' }[h];
+  const line = h === 'stopped' ? 'What is done stays done.' : `${doing} · since ${since} · on ${esc(ws(c.ws).name)}`;
+  const btn = h === 'working' ? '<button class="w-btn" data-act="stophelper">Stop</button>' : h === 'stopped' ? '<button class="w-btn w-line" data-act="gohelper">Continue</button>' : '';
+  return `<div class="w-sheet w-helpsheet" role="dialog" aria-label="Helper"><h3>${title}</h3><p>${line}</p>${btn}</div>`;
+}
 function scrChat(id, q) {
   const c = chat(id), w = ws(c.ws);
   id = c.id;
@@ -451,14 +471,14 @@ function scrChat(id, q) {
   state.lastChat = c.id;
   const last = lastMsg(c);
   const sub = multi(c) ? c.members.map(x => x === 'me' ? 'You' : who(x).person ? who(x).name.split(' ')[0] : who(x).name).join(', ')
-    : w.offline ? `${w.name} · computer not reachable` : last && last.k === 'working' ? `${w.name} · <span class="w-typing">working…</span>` : `${w.name} · ${c.key}`;
+    : w.offline ? `${w.name} · computer not reachable` : last && last.k === 'working' && !helperOf(c) ? `${w.name} · <span class="w-typing">working…</span>` : `${w.name} · ${c.key}`;
   const others = WS.reduce((s, x) => s + unreadOf(x.id), 0);
   const banner = w.offline ? `<div class="w-banner">${ic('offline')}<span><b>Computer not reachable</b> since ${w.offline}. Your messages wait here and send by themselves when it is back.</span></div>` : '';
   const rq = state.reply && state.reply.chat === id && state.reply.q;
   const replyBar = replyBarHTML(c);
-  const sheet = state.sheet === 'attach' ? `<div class="w-scrim" data-act="closesheet">${plusSheet(c)}</div>` : state.sheet === 'keyask' && state.keyask ? `<div class="w-scrim" data-act="closesheet">${keySheet(c)}</div>` : '';
-  return `<div class="w-scr w-chat"><header class="w-cb">${backLink('#/ws/' + c.ws, others ? String(others) : '')}<a class="w-cbid" href="#/info/${c.id}" aria-label="Chat info">${chatAv(c, 'sm')}<span><b>${esc(c.title)}</b><small>${sub}</small></span></a></header>
-  ${banner}<div class="w-body w-wall" id="thread">${c.msgs.map((m, i) => { const n = c.msgs[i + 1], p = c.msgs[i - 1]; return msgHTML(c, m, !n || n.from !== m.from || m.tick === 'fail' ? 'tail' : '', !p || p.from !== m.from); }).join('')}</div>
+  const sheet = state.sheet === 'attach' ? `<div class="w-scrim" data-act="closesheet">${plusSheet(c)}</div>` : state.sheet === 'keyask' && state.keyask ? `<div class="w-scrim" data-act="closesheet">${keySheet(c)}</div>` : state.sheet === 'helper' && helperOf(c) ? `<div class="w-scrim" data-act="closesheet">${helperSheet(c)}</div>` : '';
+  return `<div class="w-scr w-chat"><header class="w-cb">${backLink('#/ws/' + c.ws, others ? String(others) : '')}<a class="w-cbid" href="#/info/${c.id}" aria-label="Chat info">${chatAv(c, 'sm')}<span><b>${esc(c.title)}</b><small>${sub}</small></span></a>${helperPill(c)}</header>
+  ${banner}<div class="w-body w-wall" id="thread">${c.msgs.map((m, i) => { if (m.k === 'working' && helperOf(c) === 'stopped') return ''; const n = c.msgs[i + 1], p = c.msgs[i - 1]; return msgHTML(c, m, !n || n.from !== m.from || m.tick === 'fail' ? 'tail' : '', !p || p.from !== m.from); }).join('')}</div>
   ${replyBar}<footer class="w-cp ${state.kb ? 'w-onkb2' : ''}"><button class="w-cpb" data-act="attach" aria-label="Share or start something">${ic('plus')}</button><label class="w-cpf"><input id="msg" type="text" placeholder="${rq ? 'Type your answer' : 'Message'}" aria-label="Message" autocomplete="off"></label><button class="w-cpb w-cpsend" id="sendbtn" data-act="send" aria-label="Voice message">${ic('mic')}</button></footer>${state.kb ? keyboard() : ''}${sheet}${sheetWrap(c)}${state.menu != null ? ctxMenu(c) : ''}</div>`;
 }
 
@@ -520,10 +540,11 @@ function scrMedia(id, tab) {
   if (!items.length) body = `<div class="w-hint">${ic(tab === 'media' ? 'image' : tab === 'files' ? 'file' : 'link')}<h2>No ${tab} yet</h2><p>${tab === 'media' ? 'Pictures' : tab === 'files' ? 'Files' : 'Links'} shared in this chat show up here.</p></div>`;
   else Object.entries(groups).forEach(([when, list]) => {
     body += `<h3 class="w-glabel">${when}</h3>`;
-    if (tab === 'media') body += `<div class="w-mgrid">${list.map(([k, it]) => `<a href="#/open/${k}" aria-label="${esc(it.name)}"><span class="w-ph w-ph${it.ph}"></span></a>`).join('')}</div>`;
-    else if (tab === 'files') body += `<div class="w-card w-flat">${list.map(([k, it]) => `<a class="w-frow ${it.ended ? 'gone' : ''}" href="#/open/${k}"><span class="w-docic">${it.badge || 'PDF'}</span><span class="w-doct"><b>${esc(it.name)}</b><small>${it.meta} · from ${it.from === 'me' ? 'you' : esc(who(it.from).name)}</small>${life(it)}</span>${ic('next', 'w-chev')}</a>`).join('')}</div>`;
+    if (tab === 'media') body += `<div class="w-mgrid">${list.map(([k, it]) => it.away ? `<a class="w-fetch" href="#/open/${k}" aria-label="Fetch and open ${esc(it.name)}">${ic('download')}<span>${esc(it.name)}</span></a>` : `<a href="#/open/${k}" aria-label="${esc(it.name)}"><span class="w-ph w-ph${it.ph}"></span></a>`).join('')}</div>`;
+    else if (tab === 'files') body += `<div class="w-card w-flat">${list.map(([k, it]) => `<a class="w-frow ${it.ended ? 'gone' : ''}" href="#/open/${k}"><span class="w-docic">${it.badge || 'PDF'}</span><span class="w-doct"><b>${esc(it.name)}</b><small>${it.meta} · from ${it.from === 'me' ? 'you' : esc(who(it.from).name)}</small>${life(it)}</span>${it.away ? ic('download') : `<em class="w-act">${it.act || 'Open'}</em>`}</a>`).join('')}</div>`;
     else body += `<div class="w-card w-flat">${list.map(([k, it]) => `<a class="w-frow" href="#/open/${k}"><span class="w-ph w-sq w-ph${it.ph}"></span><span class="w-doct"><b>${esc(it.name)}</b><small>${esc(it.desc)}</small>${life(it)}</span>${ic('next', 'w-chev')}</a>`).join('')}</div>`;
   });
+  if (items.some(([, it]) => it.away)) body += `<p class="w-foot">Tap a name: the phone fetches that one ${tab === 'media' ? 'picture' : 'file'} from your computer and opens it.</p>`;
   return `<div class="w-scr w-info"><header class="w-cb w-plainbar">${backLink('#/info/' + id)}<div class="w-seg">${seg}</div><span class="w-vsp"></span></header>
   <div class="w-body">${body}<p class="w-foot">${esc(c.title)} · ${itemsOf(id).length} shared</p></div></div>`;
 }
@@ -813,8 +834,11 @@ function deskReadPane(c) {
   return `<header class="w-dih"><b>Details</b><button class="w-dswitch" data-act="deskreadclose">Chat info</button></header>${p.meta}<div class="w-dscroll w-dreadbody">${p.body}</div>${p.foot}`;
 }
 function scrLock() {
-  const n = (w, title, text, when, href) => `<a class="w-notif" href="${href}">${av(w, 'sm')}<span><b>${esc(w.name)}<time>${when}</time></b><em>${title}</em><span>${text}</span></span></a>`;
-  return `<div class="w-scr w-lock"><div class="w-locktime"><small>Sunday, 29 November</small><b>9:41</b></div><div class="w-notes">${n(ws('fern'), 'Winter routes on the map', 'Fernscout wants to start a ticket here: Map tiles for winter routes', 'now', '#/chat/fern-25')}${n(ws('orch'), 'Daily reports', 'Nothing needs you. 37 tickets were accepted for you since yesterday.', '2 h ago', '#/chat/orch-rule?at=top')}</div><p class="w-lockhint">A notification shows the summary only. Details open in the chat.</p></div>`;
+  const n = (w, title, text, when, href, opts = '') => `<div class="w-notif"><a href="${href}">${av(w, 'sm')}<span><b>${esc(w.name)}<time>${when}</time></b><em>${title}</em><span>${text}</span></span></a>${opts}</div>`;
+  // ORCH-5927: a question with two or three short options is answered here, after Face ID; a tap takes it back
+  const day = state.noted ? `<div class="w-notif"><button data-act="takeback">${av(ws('orch'), 'sm')}<span><b>Answered: ${esc(state.noted)}<time>now</time></b><span>Tap to take it back.</span></span></button></div>`
+    : n(ws('orch'), esc(chat('orch-2301').title), esc(QS.q2.text), 'now', '#/chat/orch-2301?at=open', `<div class="w-notopts">${QS.q2.opts.map(q => q.l).map(o => `<button data-act="noteans" data-o="${o}">${o}</button>`).join('')}<a href="#/chat/orch-2301?at=open">Open the ticket</a></div>`);
+  return `<div class="w-scr w-lock"><div class="w-locktime"><small>Sunday, 29 November</small><b>9:41</b></div><div class="w-notes">${day}${n(ws('fern'), 'Winter routes on the map', 'Fernscout wants to start a ticket here: Map tiles for winter routes', 'now', '#/chat/fern-25')}${n(ws('orch'), 'Daily reports', 'Nothing needs you. 37 tickets were accepted for you since yesterday.', '2 h ago', '#/chat/orch-rule?at=top')}</div><p class="w-lockhint">Hold a notification to see its answers. Face ID asks before one is sent.</p></div>`;
 }
 function scrOutside() {
   const card = (where, who2, text) => `<h3 class="w-glabel">What ${where} receives</h3><div class="w-card w-outcard"><b>${who2}</b><p>${text}</p><span class="w-outlink">${ic('link', 'w-pi')}Open in orch</span></div>`;
@@ -873,7 +897,7 @@ function extraSheet(c) {
   return '';
 }
 const sheetWrap = c => { const h = extraSheet(c); return h ? `<div class="${DESK ? 'w-dlight' : 'w-scrim'}" data-act="closesheet">${h}</div>` : ''; };
-const sheetParam = r => { const v = r.q.get('sheet') || ''; return v === 'attach' || /^(more|may):[a-z0-9-]+$/.test(v) ? v : null; };
+const sheetParam = r => { const v = r.q.get('sheet') || ''; return ['attach', 'helper'].includes(v) || /^(more|may):[a-z0-9-]+$/.test(v) ? v : null; };
 function replyBarHTML(c) {
   const r = state.reply;
   if (!r || r.chat !== c.id) return '';
@@ -1078,7 +1102,8 @@ const INDEX = [
   ['17 · Wants to do something: you allow it or not', [['Fernscout wants to start a ticket', '#/chat/fern-25'], ['Its details, buttons stay', '#/read/fern-25/c1'], ['More: Always, with what it covers', '#/chat/fern-25?sheet=more:c1'], ['After the answer: one quiet line', '#/chat/fern-25?at=top'], ['+ in a chat: New chat, Start a ticket', '#/chat/fern-18?sheet=attach'], ['+ in a workspace', '#/ws/fern?sheet=wsplus'], ['Start a ticket from the phone', '#/new/fern/type?ticket=1'], ['Refused: Allow this phone / Ask Management', '#/chat/mgmt-19'], ['Refused chat in the list: Not allowed', '#/ws/mgmt']]],
   ['18 · A sender from outside', [['From GitHub: same summary + Details', '#/chat/orch-2533'], ['From GitHub: details', '#/read/orch-2533/gh1']]],
   ['19 · Group chat: @ a workspace or person', [['Mentions, On it, may I start this?', '#/chat/mgmt-24'], ['Typing @ opens the members', '#/chat/mgmt-24?kb=1&pick=1'], ['Passing work on: details', '#/read/mgmt-24/c2'], ['Who may do what here, Take back', '#/info/mgmt-24?at=may'], ['Change a row: Ask me / Always / Never', '#/info/mgmt-24?at=may&sheet=may:orch']]],
-  ['20 · Outside the app', [['Lock screen: two notifications', '#/lock'], ['What GitHub or Slack receives', '#/outside']]]
+  ['21 · Stop a working helper', [['Working, top right', '#/chat/orch-2467'], ['The sheet with Stop', '#/chat/orch-2467?sheet=helper'], ['Stopping…', '#/chat/orch-2467?sheet=helper&helper=stopping'], ['Stopped, Continue', '#/chat/orch-2467?sheet=helper&helper=stopped'], ['Computer is off', '#/chat/orch-2467?sheet=helper&helper=waiting']]],
+  ['20 · Outside the app', [['Lock screen: answer on the notification', '#/lock'], ['Lock screen: answered, tap to take it back', '#/lock?noted=Yes'], ['What GitHub or Slack receives', '#/outside']]]
 ];
 function drawIndex() {
   if (DESK) return;
@@ -1108,6 +1133,7 @@ function render(keep, quiet) {
       case 'search': html = scrSearch(r.q.get('q') || ''); break;
       case 'chat':
         if (!keep && r.q.get('reply')) { const qm = chat(s[1]).msgs.find(m => m.q === r.q.get('reply')); if (qm) state.reply = { chat: s[1], q: qm.q, from: qm.from }; }
+        if (!keep && r.q.get('helper')) state.helper[s[1]] = r.q.get('helper');
         if (!keep) { state.sheet = sheetParam(r); state.kb = !!r.q.get('kb'); state.menu = /^\d+$/.test(r.q.get('menu') || '') ? +r.q.get('menu') : null; }
         html = scrChat(s[1], r.q); break;
       case 'space':
@@ -1117,7 +1143,7 @@ function render(keep, quiet) {
       case 'open': if (!keep) state.sheet = r.q.get('sheet') === 'share' ? 'share' : null; html = scrOpen(s[1]); break;
       case 'read': if (!keep) state.sheet = sheetParam(r); html = scrRead(s[1], s[2]); break;
       case 'info': if (!keep) state.sheet = sheetParam(r); html = scrInfo(s[1]); break;
-      case 'lock': html = scrLock(); break;
+      case 'lock': if (!keep) state.noted = r.q.get('noted'); html = scrLock(); break;
       case 'outside': html = scrOutside(); break;
       case 'media': html = scrMedia(s[1], s[2] || 'media'); break;
       case 'add': html = scrAdd(s[1]); break;
@@ -1250,6 +1276,15 @@ document.addEventListener('click', e => {
     case 'sharesheet': state.sheet = 'share'; render(true); break;
     case 'saved': state.sheet = null; render(true); toast('Saved to Files'); break;
     case 'safari': state.sheet = null; render(true); toast('Opens in Safari with your access key'); break;
+    case 'helper': state.sheet = 'helper'; render(true); break;
+    case 'stophelper': {
+      state.helper[c.id] = ws(c.ws).offline ? 'waiting' : 'stopping'; render(true);
+      if (!ws(c.ws).offline) setTimeout(() => { if (state.helper[c.id] === 'stopping') { state.helper[c.id] = 'stopped'; render(true); } }, 1200);
+      break;
+    }
+    case 'gohelper': delete state.helper[c.id]; state.sheet = null; render(true); break;
+    case 'noteans': state.noted = b.dataset.o; state.ans.q2 = { opt: 0, text: b.dataset.o, time: now() }; render(true); break;
+    case 'takeback': state.noted = null; delete state.ans.q2; render(true); break;
     case 'closesheet': if (e.target.closest('.w-sheet') && !e.target.closest('button')) break; state.sheet = null; render(true); break;
     case 'play': {
       const id = b.dataset.id;

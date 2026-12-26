@@ -189,3 +189,19 @@ def test_login_with_no_browser_names_the_way_in_from_another_device(tws, monkeyp
     monkeypatch.setattr(pagelaunch, "remote_base", lambda root, server: "http://ws.office.example:8791")
     with pytest.raises(Refused, match=r"To sign in from another device: orch login --status$"):
         cli_status._login(Namespace(status=False, json=False), tws)
+
+
+def test_login_without_the_dashboard_says_how_to_turn_it_on(tws, monkeypatch):
+    """After a plain orch init, orch login said "See why: orch status", which said orch start, which said
+    "Nothing to start": a circle that never named the step."""
+    from argparse import Namespace
+
+    from orch import addons, cli_status, services
+
+    monkeypatch.setattr(services, "start", lambda root: [])
+    monkeypatch.setattr(addons, "active", lambda root: {})
+    with pytest.raises(Refused, match=r"Turn it on: orch addon add dashboard$"):
+        cli_status._login(Namespace(status=False, json=False), tws)
+    monkeypatch.setattr(addons, "active", lambda root: {"dashboard": {}})
+    with pytest.raises(Refused, match="See why: orch status"):  # on, but its page does not run
+        cli_status._login(Namespace(status=False, json=False), tws)

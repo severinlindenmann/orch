@@ -82,7 +82,7 @@ struct QuestionCard: View, Equatable {
         return Text(attributed).themeFont(17).fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("question-artifact-link")
             .environment(\.openURL, OpenURLAction { url in
-                guard let id = ArtifactMentions.attachmentId(from: url) else { return .systemAction }
+                guard let id = ArtifactMentions.attachmentId(from: url) else { return InAppLink.follow(url) }
                 onOpenArtifact(id)
                 return .handled
             })

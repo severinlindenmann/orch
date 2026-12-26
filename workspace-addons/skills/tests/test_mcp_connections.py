@@ -209,3 +209,56 @@ def test_a_tools_own_server_is_off_for_helpers_while_they_get_only_orchs_list(ws
     mcplist.set_tool_mcp(ws, "on")
     row = _item(model.build(ws), "mine")
     assert row["on"] is True and row["can_off"] and "note" not in row
+
+
+# ---- Apps in Chat (ORCH-4673) ------------------------------------------------------------------------------------
+
+
+def _with_app(ws, monkeypatch, *addresses):
+    from orch import mcpapps
+
+    _ws_server(ws, "crm", {"command": "crm-server"})
+    at = {"source": "workspace", "where": "crm-server"}
+    monkeypatch.setattr("orch.mcpsignin.target", lambda root, name: dict(at))
+    mcpapps.keep(ws, "crm", "<p>hi</p>", {"csp": {"connectDomains": list(addresses)}}, [], at=at)
+    return _by_id(model.build(ws), "service:workspace:crm")
+
+
+def test_a_service_without_an_app_has_no_switch_for_it(ws):
+    _ws_server(ws, "crm", {"command": "crm-server"})
+    assert "apps" not in _by_id(model.build(ws), "service:workspace:crm")
+
+
+def test_a_person_says_whether_an_app_shows_without_asking(ws, monkeypatch, capsys):
+    row = _with_app(ws, monkeypatch, "https://maps.example.org")
+    assert row["apps"]["on"] is False and row["apps"]["addresses"] == ["https://maps.example.org"]
+    target = "apps:crm:" + row["apps"]["code"]
+
+    def click(verb, by="human:Anna", target=target):
+        code = cli.main(["--dir", str(ws), "act", verb, "--by", by, "--json", "--", target])
+        return code, json.loads(capsys.readouterr().out)
+
+    code, out = click("apps-on", by="agent:claude")
+    assert code == 2 and "Only a person" in out["error"]
+    code, out = click("apps-on")
+    assert code == 0 and out["changed"] is True
+    assert _by_id(model.build(ws), "service:workspace:crm")["apps"]["on"] is True
+    assert click("apps-on")[1]["changed"] is False
+    assert cli._history(ws)[0]["what"] == "apps-on"
+    _with_app(ws, monkeypatch, "https://new.example.org")  # an address the person has not seen
+    apps = _by_id(model.build(ws), "service:workspace:crm")["apps"]
+    assert apps["on"] is True and apps["new"] == ["https://new.example.org"]  # the yes does not cover it
+    code, out = click("apps-on")
+    assert code == 2 and "another address" in out["error"]
+    assert click("apps-off")[1]["changed"] is True  # taken back, whatever address came since
+    assert _by_id(model.build(ws), "service:workspace:crm")["apps"]["on"] is False
+    for bad in ("apps:crm", "service:workspace:crm", "apps:../x:" + "0" * 16):
+        assert click("apps-on", target=bad)[0] == 2
+
+
+def test_a_helper_cannot_allow_an_app(ws, monkeypatch, capsys):
+    row = _with_app(ws, monkeypatch)
+    monkeypatch.setenv("ORCH_RUN", "r_1")
+    target = "apps:crm:" + row["apps"]["code"]
+    assert cli.main(["--dir", str(ws), "act", "apps-on", "--by", "human:Anna", "--json", "--", target]) == 2
+    assert _by_id(model.build(ws), "service:workspace:crm")["apps"]["on"] is False

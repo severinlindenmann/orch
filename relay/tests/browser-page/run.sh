@@ -4,7 +4,7 @@
 # Web app switch, sign-out), clickthrough.mjs (the page itself), screens.mjs, install.mjs and more.mjs (step 4: read
 # aloud, groups, team chat, Start, the viewer with comment pins, location) walk.mjs (the release walk: an Android
 # phone, a desktop, a shared computer; ORCH-4144) places.mjs (Your workspaces, ORCH-4249) and history.mjs
-# (earlier chats after a new sign-in, ORCH-4940), updates.mjs (what shows after an update, ORCH-5602) and badline.mjs
+# (earlier chats after a new sign-in, ORCH-4940), updates.mjs (what shows after an update, ORCH-5602), stop.mjs (Stop a helper, ORCH-5928) and badline.mjs
 # (a bad line and a killed relay, with its own relay). ONLY=webapp runs one of them.
 #
 #   relay/tests/browser-page/run.sh [path/to/orch-relay]     default: relay/target/debug/orch-relay
@@ -43,11 +43,15 @@ for _ in $(seq 1 50); do
   sleep 0.2
 done
 curl -fs "$PUB/health" > /dev/null || { echo "the relay did not answer on $PUB/health; log in $OUT/relay.log" >&2; exit 1; }
+# the page's own script against a stand-in page, no browser: the shared-computer switch, the wait for the connection
+node --test "$here/../web-app-page.test.cjs"
 # ORCH-4140: the web app's sign-in and switch first (webapp.mjs), then the page itself (clickthrough.mjs).
 # the screens' rules first: plain cases, no browser (contracts/vectors/web-app-rules-v1.json)
 node --test "$here/../../web/app/rules.test.js"
 # the feed's folding against the contract's own cases (ORCH-5602)
 node --test "$here/../../web/app/feed.test.js"
+# the page's own script against a stand-in page, no browser: sign-out, read aloud, the microphone, waiting texts
+node --test "$here/../web-app-page-more.test.cjs"
 # the worker's push check (ORCH-4142): plain cases, no browser
 node --test "$here/../../web/sw.test.js"
-for s in ${ONLY:-webapp clickthrough screens install more walk places continue history chat updates badline}; do node "$here/$s.mjs"; done
+for s in ${ONLY:-webapp clickthrough screens install more walk places continue history chat updates stop badline}; do node "$here/$s.mjs"; done

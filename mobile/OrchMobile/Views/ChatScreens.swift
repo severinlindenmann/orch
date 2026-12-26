@@ -199,6 +199,7 @@ struct ConversationView: View {
     @State private var reply: ReplyPreview?
     @State private var tasksShown = false
     @State private var foundShown = false
+    @State private var helperShown = false
     @State private var atBottom = true
     /// The person turned this ticket's news off here: the line stays for a second tap until they leave.
     @State private var newsTurnedOff = false
@@ -326,8 +327,13 @@ struct ConversationView: View {
                                     headerIcon("clock")
                                 }.buttonStyle(.plain).accessibilityLabel("Earlier").accessibilityIdentifier("chat-history")
                             }
-                            HeaderMuteButton(name: workspaceName, muted: model.workspace(resolved.workspace)?.isMuted(now: now) ?? false) { mute in
-                                Task { await model.setMute(resolved.workspace, mute) }
+                            if let ticket, let t = ticket.ticket, StopPill.show(model, ticket, items: items) != nil {
+                                // the bell steps aside while a helper works: with both, a title has no room at 390 points
+                                StopPill(ticket: ticket, ticketId: t, items: items) { helperShown = true }
+                            } else {
+                                HeaderMuteButton(name: workspaceName, muted: model.workspace(resolved.workspace)?.isMuted(now: now) ?? false) { mute in
+                                    Task { await model.setMute(resolved.workspace, mute) }
+                                }
                             }
                             NavigationLink(value: ChatRoute.info(workspace: resolved.workspace, ticket: resolved.ticket)) {
                                 headerIcon("info.circle")
@@ -376,6 +382,9 @@ struct ConversationView: View {
             }
             .sheet(isPresented: $tasksShown) { tasksSheet }
             .sheet(isPresented: $foundShown) { foundSheet }
+            .sheet(isPresented: $helperShown) {
+                if let ticket, let t = ticket.ticket { StopSheet(ticket: ticket, ticketId: t, workspaceName: workspaceName, items: items) }
+            }
             .fullScreenCover(item: $viewing) { ArtifactViewer(item: $0) }
             // the clock: the General receipt and line also end by the timeout without a new message
             // Load on open (ORCH-3541): a ticket's full page and file list come from its computer when it is opened.
@@ -399,7 +408,7 @@ struct ConversationView: View {
     }
     /// The topic status for the header, unless a card below already says it.
     private var headerStatus: TopicStatus? {
-        guard let ticket, historyDay == nil else { return nil }
+        guard let ticket, historyDay == nil, StopPill.show(model, ticket, items: items) == nil else { return nil }   // the pill says it
         let review = resolved.ticket.flatMap { ticketId in
             ReviewRules.reviewQuestion(ticket: ticket, workspaceId: resolved.workspace, ticketId: ticketId, questions: model.questions, answers: model.answers)
         }
@@ -724,7 +733,7 @@ struct ConversationView: View {
     private func openArtifact(_ id: String) { openArtifact(id, in: resolved) }
     private func openArtifact(_ id: String, in chat: ConversationID) {
         guard let item = model.artifact(id, in: chat) else { return }
-        if item.kind == ArtifactItem.Kind.link { if let url = item.safeLinkURL { openURL(url) } } else { viewing = item }
+        if let url = item.webPage { openURL(url) } else if item.kind != ArtifactItem.Kind.link { viewing = item }
     }
     /// General today, once earlier days exist: "Today · fresh start"; a tap says what the helper forgets.
     @ViewBuilder private func dayDivider(_ row: Row) -> some View {
@@ -806,7 +815,7 @@ struct ConversationView: View {
                 } else {
                     MessageBubble(item: item, conversationId: resolved, conversationLanguage: language, workspaceName: workspaceName,
                                   quotedText: item.replyTo.flatMap { key in items.first { $0.id == key }?.preview },
-                                  onRetry: historyDay == nil ? retry : nil, onDiscard: historyDay == nil ? discard : nil, onOpenArtifact: openArtifact, attachments: ticket?.view?.attachments ?? [], onReply: canReply ? replyHere : nil, waitNote: wait,
+                                  onRetry: historyDay == nil ? retry : nil, onDiscard: historyDay == nil ? discard : nil, onOpenArtifact: openArtifact, attachments: ticket?.view?.tappable ?? [], onReply: canReply ? replyHere : nil, waitNote: wait,
                                   hugsContent: MessageBubble.hugs(item), readOnly: historyDay != nil,
                                   day: Calendar.current.startOfDay(for: Date()))
                         .steady()

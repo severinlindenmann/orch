@@ -261,6 +261,10 @@ def test_a_failing_helper_login_is_one_problem_with_its_fix_command(proj, run, m
     assert "1 thing to fix." in out and "claude auth login" in out, out
     _saved_logins(monkeypatch, [{**item, "name": "codex", "helper": "codex"}])
     (r,) = _problems(proj)
+    # ORCH-5353: without the dashboard there is no button to press, so doctor names the terminal only
+    assert r["next"] == "Open a terminal and run: codex login", r
+    monkeypatch.setattr(cli_leave, "_page_on", lambda root: True)
+    (r,) = _problems(proj)
     # ORCH-3732: Codex signs in from the dashboard too (login.json renew), so doctor names that first
     assert r["next"] == "Press Renew on dashboard Home, or open a terminal and run: codex login", r
     # ORCH-4891: another helper is chosen here: nobody uses this tool, so there is nothing to fix (as on Home)
@@ -289,6 +293,7 @@ def test_a_never_signed_in_helper_login_says_not_signed_in_yet(proj, run, monkey
         "worked": False,
         "stops": [],
     }
+    monkeypatch.setattr(cli_leave, "_page_on", lambda root: True)  # the dashboard is on here
     _saved_logins(monkeypatch, [item])
     (r,) = _problems(proj)
     assert r["fact"].startswith("Codex is not signed in yet"), r
@@ -311,6 +316,25 @@ def test_a_background_add_on_with_no_process_reads_from_the_real_list(proj, run,
     rows = [{"addon": "dashboard", "workspace": here, "pid": 1}]
     monkeypatch.setattr(services, "running", lambda **_: rows)
     assert not _problems(proj)
+
+
+def test_doctor_names_no_dashboard_button_where_the_dashboard_is_off(proj, run, monkeypatch):
+    """ORCH-5353 (first-start walk, 24 Dec): after a plain `orch init` there is no dashboard, but doctor said
+    "Press Sign in on dashboard Home". It names the dashboard only in a workspace that has it turned on."""
+    assert run("init")[0] == 0
+    item = {"name": "claude", "label": "Claude", "state": "renew", "helper": "claude", "chosen": True}
+    _saved_logins(monkeypatch, [{**item, "worked": False, "stops": []}])
+    monkeypatch.setattr(cli_leave.addons, "active", lambda root: {})
+    (r,) = [r for r in _problems(proj) if r["name"] == "login claude"]
+    assert r["next"] == "Open a terminal and run: claude auth login", r
+    code, out, _ = run("doctor")
+    assert "dashboard" not in out and "run: claude auth login" in out, out
+    from orch import pagelaunch
+
+    monkeypatch.setattr(cli_leave.addons, "active", lambda root: {pagelaunch.LAUNCH_SERVERS[0]: {}})
+    monkeypatch.setattr(cli_leave, "addon_checks", lambda root: [])
+    (r,) = [r for r in _problems(proj) if r["name"] == "login claude"]
+    assert r["next"] == "Press Sign in on dashboard Home, or open a terminal and run: claude auth login", r
 
 
 def _settings(proj, text):

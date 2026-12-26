@@ -1309,6 +1309,33 @@ async fn old_browser_links_obey_the_switch_and_rights_and_stop_by_the_admins_but
     );
 }
 
+/// ORCH-5154: the history line of the cut counts one link as one ("1 old browser link stopped").
+#[tokio::test]
+async fn the_history_line_of_one_stopped_old_browser_link_is_singular() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    old_link(&t, &[&a]);
+    let (s, v) = t
+        .admin_json("POST", "/admin/api/old-browser-links/stop", None)
+        .await;
+    assert_eq!((s, v["stopped"].as_i64()), (200, Some(1)));
+    let line = |t: &T| {
+        let c = t.app.db.lock().unwrap();
+        c.query_row(
+            "SELECT what FROM relay_history WHERE kind='old_links' ORDER BY seq DESC LIMIT 1",
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(line(&t), "1 old browser link stopped");
+    old_link(&t, &[&a]);
+    old_link(&t, &[&a]);
+    t.admin_json("POST", "/admin/api/old-browser-links/stop", None)
+        .await;
+    assert_eq!(line(&t), "2 old browser links stopped");
+}
+
 #[tokio::test]
 async fn old_browser_links_stop_by_themselves_after_the_grace_time() {
     let t = start().await;

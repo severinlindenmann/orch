@@ -74,7 +74,7 @@ struct NeedsYouView: View {
 
     private func openArtifact(_ id: String, in chat: ConversationID) {
         guard let item = model.artifact(id, in: chat) else { return }
-        if item.kind == ArtifactItem.Kind.link { if let url = item.safeLinkURL { openURL(url) } } else { viewing = item }
+        if let url = item.webPage { openURL(url) } else if item.kind != ArtifactItem.Kind.link { viewing = item }
     }
 
     private func resultCard(_ result: NeedsYouRules.Result) -> some View {

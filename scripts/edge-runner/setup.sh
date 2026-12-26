@@ -110,6 +110,29 @@ if [ "${1:-}" = register ]; then
     if [ -t 0 ]; then printf 'Runner registration token (from GitHub, not stored): '; IFS= read -rs TOKEN; echo
     else IFS= read -r TOKEN || true; fi
     [ -n "${TOKEN:-}" ] || { echo "No token; stopped. Run it again with the token on stdin." >&2; exit 1; }
+    # GitHub's config.sh takes the token only as an argument, and every program on this machine can read the arguments
+    # of a running one: a job could sign up a runner of its own with it (ORCH-5170). So no job runs meanwhile:
+    # with one running this ends here (ORCH_SETUP_FORCE=1 stops the job instead), then every runner stops and so does
+    # whatever a job left running. The runners that have a sign-up start again below, also when this fails.
+    if [ "${ORCH_SETUP_FORCE:-}" != 1 ] && pgrep -x Runner.Worker >/dev/null 2>&1; then
+      echo "A CI job is running on orch edge right now; register again when every runner is idle (or ORCH_SETUP_FORCE=1)." >&2
+      exit 1
+    fi
+    restart_known() {
+      local k
+      for k in $(seq 1 "$N"); do
+        [ ! -f "$B/creds$(sfx_of "$k")/.runner" ] || systemctl start "orch-edge-runner-loop$(sfx_of "$k").service" || true
+      done
+    }
+    trap restart_known EXIT
+    stop_all
+    for k in 1 2 3 4 5 6 7 8 9; do
+      U=$(user_of "$k"); uid=$(id -u "$U" 2>/dev/null) || continue
+      systemctl stop "user@$uid.service" 2>/dev/null || true   # the loop starts a fresh one before each job
+      pkill -KILL -u "$U" 2>/dev/null || true
+      for _ in 1 2 3 4 5; do pgrep -u "$U" >/dev/null 2>&1 || break; sleep 1; done
+      if pgrep -u "$U" >/dev/null 2>&1; then echo "Programs of $U are still running; stopped before the token was used." >&2; exit 1; fi
+    done
     for k in $todo; do
       U=$(user_of "$k"); S=$(sfx_of "$k")
       systemctl stop "orch-edge-runner-loop$S.service" "orch-edge-runner$S.service" 2>/dev/null || true
@@ -132,6 +155,7 @@ if [ "${1:-}" = register ]; then
     "$B/runner-loop.sh" --check "$k"
     systemctl enable --now "orch-edge-runner-loop$S.service"
   done
+  trap - EXIT
   echo "Done. $N runner(s) ($NAME, $NAME-2 ...) run; GitHub shows them under Settings > Actions > Runners as Idle within a minute."
   echo "It takes the Linux jobs once the repository variable EDGE_RUNNER is orch-edge (docs/ci-checks.md)."
   exit 0
