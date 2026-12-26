@@ -362,7 +362,10 @@ def run_start(
     if text:
         cmd += ["--text", text]
     try:
-        p = _run(cmd, cwd=root, capture_output=True, text=True, timeout=RUN_START_TIMEOUT)
+        p = _run(
+            cmd, cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=RUN_START_TIMEOUT,
+        )  # fmt: skip
     except (OSError, subprocess.TimeoutExpired) as e:
         return {"result": "failed", "reason": f"orch could not be run ({e.__class__.__name__})"}
     finally:

@@ -1333,6 +1333,8 @@ def chat_key(root: Path, orch_bin: str | None, args, session: bool) -> tuple[int
             cwd=root,
             capture_output=True,
             text=True,
+            encoding="utf-8",  # the core writes UTF-8; Windows would read it in its code page
+            errors="replace",
             timeout=30,
             env=env,
         )
@@ -1374,6 +1376,8 @@ def copy_code(root: Path, orch_bin: str | None, args, session: bool) -> tuple[in
             cwd=root,
             capture_output=True,
             text=True,
+            encoding="utf-8",  # the core writes UTF-8; Windows would read it in its code page
+            errors="replace",
             timeout=30,
             stdin=subprocess.DEVNULL,
             env=human_env(root, orch_bin),
@@ -2073,6 +2077,8 @@ def addon_review_target(
             cwd=root,
             capture_output=True,
             text=True,
+            encoding="utf-8",  # the core writes UTF-8; Windows would read it in its code page
+            errors="replace",
             timeout=30,
             stdin=subprocess.DEVNULL,
             env=human_env(root, orch_bin),
@@ -2798,6 +2804,8 @@ def space_todo(root: Path, orch_bin: str | None, args, session: bool = False) ->
                 cwd=root,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",  # the core writes UTF-8; Windows would read it in its code page
+                errors="replace",
                 stdin=subprocess.DEVNULL,
                 timeout=60,
                 env=human_env(root, orch_bin),
@@ -3559,6 +3567,8 @@ def share_file(root: Path, orch_bin: str | None, args, session: bool = False) ->
             cwd=root,
             capture_output=True,
             text=True,
+            encoding="utf-8",  # the core writes UTF-8; Windows would read it in its code page
+            errors="replace",
             timeout=min(SHARE_SECONDS, 90 + size // (100 * 1024)),
             stdin=subprocess.DEVNULL,
             env=human_env(root, orch_bin),
@@ -3894,13 +3904,11 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
             cwd=root,
             capture_output=True,
             text=True,
+            encoding="utf-8",  # the core writes UTF-8; Windows would read it in its code page
+            errors="replace",
             timeout=_op_timeout(op, args),
             # a Save's or a new ticket's text goes as UTF-8 bytes whatever this computer's language setting is
-            **(
-                {"input": text_in, "encoding": "utf-8"}
-                if text_in is not None
-                else {"stdin": subprocess.DEVNULL}
-            ),
+            **({"input": text_in} if text_in is not None else {"stdin": subprocess.DEVNULL}),
             env=env,
         )
     except subprocess.TimeoutExpired:
@@ -4079,6 +4087,8 @@ def addon_read(root: Path, orch_bin: str | None, addon, verb) -> tuple[int, str,
             cwd=root,
             capture_output=True,
             text=True,
+            encoding="utf-8",  # the core writes UTF-8; Windows would read it in its code page
+            errors="replace",
             timeout=_op_timeout("addon.act", args),
             stdin=subprocess.DEVNULL,
             env=human_env(root, orch_bin),

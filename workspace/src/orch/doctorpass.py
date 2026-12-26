@@ -887,7 +887,14 @@ def remove_temp(root: Path, paths: list[str]) -> list[dict]:
     return out
 
 
+_WINDOWS = os.name == "nt"
+
+
 def _alive(pid: int) -> bool:
+    if _WINDOWS:  # never os.kill(pid, 0) there: signal 0 is Ctrl+C, sent to the console orch itself runs in
+        from orch import services
+
+        return services.pid_alive(pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:

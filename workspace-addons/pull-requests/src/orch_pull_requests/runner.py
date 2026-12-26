@@ -2577,6 +2577,8 @@ def _ask_installed(root: Path, argv: list[str]) -> None:
         cwd=root,
         capture_output=True,
         text=True,
+        encoding="utf-8",  # the core writes UTF-8; Windows would read it in its code page
+        errors="replace",
         timeout=120,
         check=False,
     )
