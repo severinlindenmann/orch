@@ -200,7 +200,8 @@ try {
   log('ok  muting a group reaches the relay');
   await shotAll('group-1280');
   await narrow();
-  must(await page.locator('.b-thread-h h1').evaluate((h) => h.scrollWidth <= h.clientWidth), "at 390 the group's title is read in full beside the mute choice (ORCH-5006)");
+  // waits: right after the resize the page may not be laid out for the phone yet
+  must(await waitFor(() => page.locator('.b-thread-h h1').evaluate((h) => h.clientWidth > 0 && h.scrollWidth <= h.clientWidth), "at 390 the group's title is cut (ORCH-5006)"), "at 390 the group's title is read in full beside the mute choice (ORCH-5006)");
   await shot('group-390'); await wide();
 
   // ---- team chat: Add and @ ----

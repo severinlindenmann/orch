@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import subprocess
 import time
 
@@ -26,6 +27,8 @@ from orch import (
 )
 from orch.errors import Refused
 
+# as in test_spare_ticket.py: the stand-in for the spare computer is a shell script
+needs_sh = pytest.mark.skipif(os.name == "nt", reason="the stand-in spare computer needs sh")
 KEY = "made-up-sign-in-0123456789"
 HELPER = """cat > "$FAKE_SSH/brief"; echo "$1 ${SPARE_SIGN_IN:-none}" > "$FAKE_SSH/seen"
 echo "said ${SPARE_SIGN_IN:-none}"
@@ -178,6 +181,7 @@ def test_the_offer_starts_one_process_and_waits_before_the_next(setup, monkeypat
     assert argv[-2:] == [str(proj), tid] and "ORCH_RUN" not in kw["env"]
 
 
+@needs_sh
 def test_the_ticket_is_worked_on_there_with_the_stores_sign_in(setup, monkeypatch, capsys):
     fake, proj, origin, tid = setup
     # origin is newer than the person's folder: the work starts from there
@@ -219,6 +223,7 @@ def test_the_ticket_is_worked_on_there_with_the_stores_sign_in(setup, monkeypatc
     assert runs.read(proj, tid) is None
 
 
+@needs_sh
 def test_what_is_left_goes_on_here_and_is_not_sent_twice(setup):
     fake, proj, _, tid = setup
     (fake / "half").touch()
@@ -244,6 +249,7 @@ def test_no_room_leaves_the_ticket_as_it_was(setup, capsys):
     assert tid not in spare_auto._state(proj)["sent"]
 
 
+@needs_sh
 def test_filled_up_at_the_last_moment_is_ready_again(setup, monkeypatch):
     _, proj, _, tid = setup
     monkeypatch.setattr(spare, "pick", lambda computers, job: (None, ["one: full"]))
@@ -255,6 +261,7 @@ def test_filled_up_at_the_last_moment_is_ready_again(setup, monkeypatch):
     assert spare_auto.next_ticket(proj, now=soon) is None  # the other tickets go first
 
 
+@needs_sh
 def test_a_helper_cannot_ask_for_it_and_only_a_token_is_a_sign_in(setup, monkeypatch, capsys):
     fake, proj, _, tid = setup
     with monkeypatch.context() as m:
@@ -304,9 +311,11 @@ def test_files_that_steer_a_helper_are_held(tmp_path, path):
     git(tmp_path, "add", "-f", ".")
     git(tmp_path, *me)
 
-    (tmp_path / " ").write_text("a name that is only a space must not shift the list")
-    git(tmp_path, "add", "-f", ".")
-    git(tmp_path, *me, "--amend")
+    odd = [] if os.name == "nt" else [" "]  # Windows has no file with this name
+    for name in odd:
+        (tmp_path / name).write_text("a name that is only a space must not shift the list")
+        git(tmp_path, "add", "-f", ".")
+        git(tmp_path, *me, "--amend")
 
     held = spare_ticket.runs_itself(tmp_path, "HEAD~1..HEAD")  # an oddly spelled name is held itself
-    assert sorted(held) == ([" "] if path == "a.mcp.json" else [" ", path])
+    assert sorted(held) == (odd if path == "a.mcp.json" else [*odd, path])
