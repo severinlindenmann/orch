@@ -216,7 +216,7 @@ def install_checks(root: Path) -> list[dict]:
                 "Run: orch init",
             )
         )
-    from orch import runs_live
+    from orch import runs_live, termserver
 
     if os.name != "nt" and runs_live.live_view_on(root):  # ORCH-2482: Focus is on, so tmux is needed
         ok = runs_live.tmux_bin() is not None
@@ -230,6 +230,17 @@ def install_checks(root: Path) -> list[dict]:
                 f"Install it ({runs_live.tmux_how()}), then run orch doctor again.",
             )
         )
+    if os.name != "nt" and runs_live.tmux_bin():  # ORCH-5231: tmux was updated under a running server
+        for ok, fact in termserver.doctor(root):
+            rows.append(
+                _row(
+                    "terminal server",
+                    ok,
+                    fact,
+                    "New helpers start in a fresh one by themselves. The old one ends with the last helper "
+                    "or terminal in it: let them finish, or stop them and press Continue.",
+                )
+            )
     return rows
 
 

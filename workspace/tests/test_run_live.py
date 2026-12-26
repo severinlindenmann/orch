@@ -140,6 +140,43 @@ def _hook(run, *args, stdin=None, monkeypatch=None):
 
 
 @needs_tmux
+def test_a_start_after_tmux_was_updated_runs_in_a_fresh_server(proj, run, lab, tmp_path):
+    """ORCH-5231: the server's own program is deleted under it (a Homebrew update). The next helper starts by
+    itself, the one in the old server is not touched."""
+    from orch import termserver
+
+    exe = tmp_path / "old-tmux"
+    shutil.copy(os.path.realpath(shutil.which("tmux")), exe)
+    base = runs_live.socket_name(proj)
+    env = {k: v for k, v in os.environ.items() if k != "TMUX"}
+    old = [str(exe), "-L", base, "new-session", "-d", "-s", "t_old001", "--", "sleep", "300"]
+    subprocess.run(old, env=env, check=True)
+    exe.unlink()
+    try:
+        _generic_live(proj)
+        tid = _ticket(run)
+        code, out, _ = run("run", "start", tid, "--json")
+        assert code == 0 and json.loads(out)["tmux"] == {"socket": termserver._name(proj, 2), "session": tid}
+        _until(lambda: _lines(lab, "input"), what="first prompt")  # the wrapper finds its own server too
+        rec = runs.read(proj, tid)
+        assert rec["tmux"]["socket"] == termserver._name(proj, 2)
+        schema = json.loads((CONTRACTS / "run.schema.json").read_text(encoding="utf-8"))
+        jsonschema.Draft202012Validator(schema).validate(
+            rec
+        )  # the dashboard's terminal takes only this shape
+        # the helper is up: its terminal closes with it, as always
+        opt = runs_live.tmux(proj, "show-options", "-w", "-t", runs_live.target(tid), "remain-on-exit")
+        assert opt.stdout.strip() == ""
+        assert runs_live.session_exists(proj, "t_old001")
+        assert runs_live.stop(proj, tid)
+        _until(lambda: not runs_live.session_exists(proj, tid), what="stopped")
+        assert runs_live.session_exists(proj, "t_old001")
+    finally:
+        for sock in termserver.servers(proj):
+            runs_live.tmux(proj, "kill-server", server=sock)
+
+
+@needs_tmux
 def test_live_start_pastes_the_prompt_and_input_only_when_idle(proj, run, lab):
     _generic_live(proj)
     tid = _ticket(run)
