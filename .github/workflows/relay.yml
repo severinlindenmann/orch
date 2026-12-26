@@ -39,6 +39,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      # The admin page's behaviour in a DOM without a browser, on the demo data of the mockup (ORCH-5337: it ran
+      # nowhere and stopped at a stale expectation for weeks). jsdom is the version the file was written against.
+      - name: Admin page DOM checks
+        run: |
+          npm install --no-save --no-audit --no-fund --ignore-scripts --prefix "$RUNNER_TEMP/jsdom" jsdom@31.0.1
+          NODE_PATH="$RUNNER_TEMP/jsdom/node_modules" node tests/portal-polish.cjs
       # Chromium and, on GitHub's machine, the Ubuntu packages it needs, both kept between runs (ORCH-2992, as the
       # Services job since ORCH-2974): a slow Ubuntu mirror can no longer use up this job's time. On orch edge the
       # action installs the browser only (system libraries from setup.sh, no sudo). The action's version is the one

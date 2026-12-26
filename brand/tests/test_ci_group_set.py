@@ -446,6 +446,7 @@ def test_a_group_that_changes_what_only_github_checks_is_sent_there(capsys, monk
         "e2e/scenarios_services.py",
         "workspace/src/orch_ui/static/tokens.css",
         "workspace/src/orch/templates/page.html",
+        "workspace-addons/dashboard/mockup/relay/portal-demo.js",  # relay.yml's admin page DOM checks run on it (ORCH-5337)
     ):
         assert light.github_only(["docs/x.md", f]) == [f], f
     for f in (
