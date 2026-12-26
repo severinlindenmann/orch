@@ -11,6 +11,8 @@ run = "orch_skills"
 skill = "skills/orch-skills"
 agents_block = "skills/orch-skills/AGENTS-block.md"
 gitignore = [".orch/addons/skills/", ".orch/skills-off.json", ".orch/skills-removed.json"]
+# only these are open to a helper of another workspace (contracts/addon-manifest.md)
+read_commands = ["status", "list", "history", "rules now", "rules past"]
 background = true
 needs = true                              # one quiet note: shared skills new or changed since the last OK (ORCH-4114)
 
@@ -65,6 +67,14 @@ who = "people"
 
 [acts.seen]
 summary = "Mark the new and changed shared skills as seen, so the note goes away"
+who = "people"
+
+[acts.apps-on]
+summary = "Show a connected service's app in Chat without asking"
+who = "people"
+
+[acts.apps-off]
+summary = "Ask before a connected service's app shows in Chat"
 who = "people"
 
 [acts.new]

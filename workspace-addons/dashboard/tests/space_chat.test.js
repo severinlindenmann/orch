@@ -14,11 +14,12 @@ function kit() {
   return c.window.UI;
 }
 
-test('one pane on a phone, two on a laptop, three from 1600 px', () => {
+test('one pane on a phone, a tablet and half a window, two on a laptop, three from 1600 px', () => {
   const most = kit().paneSplit.most;
   assert.equal(most(390), 1);
-  assert.equal(most(720), 1);
-  assert.equal(most(721), 2);
+  assert.equal(most(768), 1, 'beside the menu two panes would get about 270 px each');
+  assert.equal(most(999), 1);
+  assert.equal(most(1000), 2);
   assert.equal(most(1280), 2);
   assert.equal(most(1599), 2);
   assert.equal(most(1600), 3);

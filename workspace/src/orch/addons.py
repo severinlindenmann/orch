@@ -62,7 +62,7 @@ TOP_KEYS = frozenset(
     "ticket_fields acts ticket_ext_inert selfcheck setup_check checks_own_stop before_start docs "
     "before_start_required ticket_text "
     "api-credits setup run_card event_formats merge_queue chat_notes about permissions min_orch home_card "
-    "ticket_panel rule_area".split()
+    "ticket_panel rule_area starts_waiting read_commands".split()
 )
 # [permissions] (ORCH-4320): what an add-on says it uses outside its own folder, shown on the add card and
 # marked when an update adds one. Declared, not enforced: an add-on runs as the person.
@@ -301,6 +301,35 @@ def _unpin() -> None:
         pass
 
 
+@contextlib.contextmanager
+def hold_as_before_on_failure():
+    """Around an update that may leave, change or begin a hold (switch_to, leave_pin_if_newer): they write
+    the hold before the install runs. When that install fails, orch is still what it was, so the hold is put
+    back as it was: a held release stays held (without its hold it would count as a development build that
+    never sees an update again), and a go-back that did not happen leaves no hold. When the install itself
+    worked and only a step after it failed (the recorded install source changed), the hold stays as this
+    update wrote it: orch IS the new build then. On Windows the install finishes after this command; a
+    failure there is not seen here."""
+    try:
+        before = _pin_path().read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        before = None
+    source = _install_origin().get("ref")
+    try:
+        yield
+    except BaseException:
+        try:
+            if _install_origin().get("ref") != source:
+                pass  # the install happened: what the update wrote fits the orch that is in place now
+            elif before is None:
+                _pin_path().unlink(missing_ok=True)
+            else:
+                _write_atomic(_pin_path(), before)
+        except OSError:
+            pass
+        raise
+
+
 def pinned() -> dict | None:
     """{"release", "sha", "left", "repo"} while this install is held at a release it went back to (the
     install source's ref is that release's commit), else None. A pin whose commit is no longer the source's
@@ -344,6 +373,8 @@ def go_back_to(number: int | str) -> None:
         raise Refused(f"Release {number} was not found. The newest releases are: {have}.")
     current = updateinfo.installed()["release"]
     held = pinned()
+    if current is None and not held and line:
+        current = line[0][0]  # no release recorded for this install: it leaves the newest one that is out
     left = max((x for x in (current, held and held["left"], number) if x), key=updateinfo.vkey)
     _SWITCH_TO, _SWITCH_REPO = sha, r
     _write_atomic(_pin_path(), json.dumps({"release": number, "sha": sha, "left": left, "repo": r}))
@@ -1380,18 +1411,21 @@ def _reinstall(
     consents: list[str] = (),
     restart: bool = True,
     start: list[str] = (),
+    swapped: bool = False,
 ) -> bool:
     """Reinstall orch with these add-ons, then (if `save`) store them as the registry and run the orch
     commands in `then` with the new code. Returns False when that happens later: on Windows orch can not
     replace its own files while it runs, so a finisher does it once this command has exited (winfinish.py).
     `consents`: add-ons whose consent (in `root`) this install recorded; the finisher drops them if it fails.
+    `swapped`: orch itself was already replaced before this command (the install script), so all that runs is
+    old code, whatever changes here.
     """
     from orch import addonjob, winfinish
 
     tool_env_change_ok()
     if not winfinish.needed():
         addonjob.progress("ready", "running")
-        files_before = _tool_files() if restart else None
+        files_before = _tool_files() if restart and not swapped else None  # None: restart everything
         # without add-ons the source turned out not to ship any more
         entries = _install_tool(entries, f"{done}; workspace {root}")
         only = _changed_addons(files_before, _tool_files()) if restart else None
@@ -1831,6 +1865,15 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
     _check_setup(m)
     _check_run_card(m)
     _check_chat_notes(m)
+    rc = m.get("read_commands")
+    if rc is not None and not (
+        isinstance(rc, list)
+        and len(rc) <= 32
+        and all(isinstance(r, str) and _args_ok(r.split()) and " ".join(r.split()) == r for r in rc)
+    ):
+        raise _bad(
+            'read_commands lists at most 32 commands after orch <name>, such as "list" or "script list"'
+        )
     tv = m.get("ticket_view", [])
     if not isinstance(tv, list) or len(tv) > 8:
         raise _bad("ticket_view has at most 8 rows")
@@ -1853,6 +1896,7 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
         "ticket_ext_inert",
         "checks_own_stop",
         "before_start",
+        "starts_waiting",
         "ticket_text",
     ):
         if not isinstance(m.setdefault(key, False), bool):
@@ -2376,6 +2420,9 @@ def _said_here(e: dict, root: Path, wid: str | None, name: str) -> bool:
 def record_consent(root: Path, name: str, reg: list[dict] | None = None) -> None:
     """The user turned `name` on in this workspace, on THIS machine (not from a file that arrived by git).
     reg: the add-on list as it will be once a pending install is done (default: as it is now)."""
+    from orch import config
+
+    config.switches_here(root)  # ORCH-5821: its changeover reads the earlier yeses, never this one
     wid = workspace_id(root, create=True)
     rec = _record_for(root, name, wid, reg)
     # replace this workspace's record; prune records of workspaces that no longer exist
@@ -2870,7 +2917,8 @@ def dispatch(root: Path, name: str, argv: list[str]) -> int:
     """`orch <name> <args>`: refused unless active here, then `python -m <run> <args>` in a subprocess."""
     from orch import service_guard
 
-    service_guard.command(root, name, argv[0] if argv else None)
+    # every word that can be the subcommand: an option in front never hides it from a check (ORCH-5414)
+    lines = service_guard.addon(root, name, argv)
     if name not in active(root):
         raise Refused(not_on_message(root, name))
     m = discover().get(name)
@@ -2879,12 +2927,14 @@ def dispatch(root: Path, name: str, argv: list[str]) -> int:
     env = _child_env(root, name)
     # -P: the folder we run in is never put on the import path (a planted module there cannot take over)
     cmd = command(m, *argv)
-    if argv[:1] in (["start"], ["restart"]):
+    if any(line[0] in ("start", "restart") for line in lines):
         return _start_detached(root, name, cmd, env)
-    verb = argv[1] if argv[:1] == ["act"] and len(argv) > 1 else None
-    if verb in m.get("acts", {}):
-        _people_only(name, m["acts"][verb], verb, argv)
-    if argv[:2] == ["act", "refresh"] and "refresh" in m.get("acts", {}):
+    # the verb too is read behind options (`act --json on`)
+    verbs = [v[0] for line in lines if line[0] == "act" for v in service_guard.addon_lines(line[1:])]
+    for verb in verbs:
+        if verb in m.get("acts", {}):
+            _people_only(name, m["acts"][verb], verb, argv)
+    if "refresh" in verbs and "refresh" in m.get("acts", {}):
         return _refresh(root, name, cmd, env, argv)
     try:
         return subprocess.run(cmd, cwd=root, env=env).returncode
@@ -3856,7 +3906,7 @@ def _pending_install(started: float) -> dict | None:
         return None
 
 
-def _stored_release() -> int | None:
+def _stored_release() -> int | str | None:
     from orch import updateinfo
 
     return updateinfo.installed()["release"]
@@ -3896,8 +3946,9 @@ def _load_snapshot(root: Path, nonce: str | None) -> dict | None:
         return None
     path.unlink(missing_ok=True)
     d["sha"] = _sha_or_none(d.get("sha"))
-    rel = d.get("release")
-    d["release"] = rel if isinstance(rel, int) and not isinstance(rel, bool) and rel > 0 else None
+    from orch import updateinfo
+
+    d["release"] = updateinfo.as_version(d.get("release"), stored=True)  # 33, or "33.1" for a fix release
     return d
 
 
@@ -4132,7 +4183,7 @@ def _unverified(services, root: Path, name: str, pid: int) -> str | None:
         res = services._call(root, name, m, "status")
     except Exception:  # noqa: BLE001 - a forged folder must not break the update
         return "can't verify"
-    if res.get("running") is not True or res.get("pid") != pid:
+    if res.get("running") is not True or res.get("busy") is True or res.get("pid") != pid:
         return "can't verify"
     return None
 
@@ -4235,6 +4286,61 @@ def _restart_locked(
     return [label(n) for n in sorted(stopped - todo)], lines
 
 
+def _refresh_project(root: Path, quiet: bool = False) -> tuple[list[str], list[str], dict]:
+    """Put the installed orch's skills and AGENTS blocks into this workspace: orch's own and those of every
+    add-on that is on here. Returns (what was refreshed, the add-ons that are on, the add-ons found).
+    `quiet`: no line about an add-on that changed on disk (another workspace than the one being worked in)."""
+    done = []
+    if (root / ".orch" / "harness" / "skills" / "orch").is_dir():
+        from orch.init import init
+
+        init(root)
+        done.append("orch")
+    found = discover()
+    a = listed(root)
+    on = sorted(active(root))
+    for n in sorted(set(a) - set(on)):
+        if _stale_consent(root, n) and not quiet:
+            print(
+                f"Add-on {n} changed on disk since you turned it on, so it was not refreshed. "
+                f"Check it, then turn it on again: orch addon add <folder> --yes",
+                file=sys.stderr,
+            )
+    for n in on:
+        m = found.get(n)
+        if m is None:
+            continue
+        _apply_project(root, m)
+        a[n]["version"] = m["version"]
+        done.append(f"orch-{n}")
+    if a:
+        _save_active(root, a)
+    return done, on, found
+
+
+def _refresh_other_workspaces(root: Path) -> list[str]:
+    """ORCH-5317: one update replaces the code of every workspace on this computer (_restart_updated restarts
+    their services), so the skills of the other registered workspaces are refreshed with it; otherwise their
+    helpers work with the new code by the old instructions. Only a folder that still is an orch workspace
+    with the orch skill in place. Returns one line per workspace that could not be refreshed; one workspace
+    never stops the update or the others."""
+    here = root.resolve()
+    lines = []
+    for ws in sorted(_registered_workspaces(None) - {here}):
+        if not (ws / ".orch" / "harness" / "skills" / "orch").is_dir() or not _orch_dir_is_plain(ws):
+            continue
+        try:
+            _refresh_project(ws, quiet=True)
+        except Exception as e:  # noqa: BLE001 - see the docstring
+            from orch import services
+
+            lines.append(
+                f"The orch skills in {ws.name} are still the old ones ({services._printable(e)}). "
+                f"Run orch update in {ws}"
+            )
+    return lines
+
+
 def update(
     root: Path,
     project_only: bool = False,
@@ -4261,8 +4367,11 @@ def update(
         reg = _current_registry()
         if reg:
             names = ", ".join(e["name"] for e in reg)
-            if _reinstall(reg, save=True, then=[], root=root, done=f"add-ons installed again: {names}"):
+            done = f"add-ons installed again: {names}"
+            if _reinstall(reg, save=True, then=[], root=root, done=done, swapped=True):
                 print("Add-ons installed again: " + names)
+        elif lines := _restart_updated(root):  # no add-on to put back; a part of orch itself may run
+            _say("\n".join(lines))
         return []
     if not project_only:
         import time
@@ -4313,31 +4422,13 @@ def update(
     if notes is not None:
         notes.extend(gone_lines)
     before = _load_snapshot(root, nonce)
-    done = []
-    if (root / ".orch" / "harness" / "skills" / "orch").is_dir():
-        from orch.init import init
-
-        init(root)
-        done.append("orch")
-    found = discover()
-    a = listed(root)
-    on = sorted(active(root))
-    for n in sorted(set(a) - set(on)):
-        if _stale_consent(root, n):
-            print(
-                f"Add-on {n} changed on disk since you turned it on, so it was not refreshed. "
-                f"Check it, then turn it on again: orch addon add <folder> --yes",
-                file=sys.stderr,
-            )
-    for n in on:
-        m = found.get(n)
-        if m is None:
-            continue
-        _apply_project(root, m)
-        a[n]["version"] = m["version"]
-        done.append(f"orch-{n}")
-    if a:
-        _save_active(root, a)
+    done, on, found = _refresh_project(root)
+    # ORCH-5317: the new code runs in every workspace of this orch home, so their skills follow it too
+    other_lines = _refresh_other_workspaces(root)
+    if other_lines and not json_output:
+        _say("\n".join(other_lines))
+    if notes is not None:
+        notes.extend(other_lines)
     setup_lines = run_setup(root, [n for n in on if n in found])
     if setup_lines and not json_output:
         _say("\n".join(setup_lines))

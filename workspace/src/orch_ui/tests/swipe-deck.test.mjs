@@ -1203,3 +1203,13 @@ test('ORCH-5197: a question opened alone has the way back to all; without partne
   assert.equal(b.textContent, 'Answer all 3 together'); b.click(); assert.deepEqual(back, ['q2']);
   assert.equal(deck([jq(2)], {onTogether() {}}).host.querySelector('.swipe-together'), null);
 });
+
+// ORCH-5833: a card that came from another computer says so on the card, with and without the decision first.
+test('a card from another computer says so; one asked here does not', () => {
+  for (const o of [{}, {decisionFirst: true}]) {
+    const line = {arrived: 'This card came from another computer. It was not asked on this one.'};
+    const {host} = deck([asked(line)], o);
+    assert.equal(words(host.querySelector('.swipe-arrived')), line.arrived);
+    assert.equal(deck([asked()], o).host.querySelector('.swipe-arrived'), null);
+  }
+});

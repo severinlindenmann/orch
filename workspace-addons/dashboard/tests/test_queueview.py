@@ -174,6 +174,34 @@ def test_the_ticket_a_waiting_one_follows_has_its_name_never_an_id():
     ]
 
 
+def test_the_followed_ticket_comes_with_its_key_and_state():
+    """ORCH-5291: the page names it "KEY Title" with its state, also when the wait holds its id."""
+
+    def wait(ref):
+        return {"status": "waiting", "waiting_on": {"kind": "ticket", "ref": ref, "on": "done"}}
+
+    tickets = [tk("t_back1", status="open", why_not="it is in Backlog"), tk("t_a1", **wait("t_back1"))]
+    others = [{"id": "t_seen1", "key": "ORCH-9", "title": "Sent", "status": "done"}]
+    tickets += [tk("t_a2", **wait("t_seen1")), tk("t_a3", **wait("t_gone1"))]
+    out = queueview.build(facts(tickets=tickets, others=others))
+    assert [(a["on_ticket"], a["on_status"]) for a in out["after"]] == [
+        ("ORCH-back1", "open"),
+        ("ORCH-9", "done"),
+        (None, None),
+    ]
+
+
+def test_gather_reads_the_state_of_a_done_ticket_that_another_one_waits_for(ws):
+    from orch import tickets as core
+
+    first = core.create(ws, "Write the text", by="human:Test")
+    second = core.create(ws, "Send the text", by="human:Test")
+    core.wait(ws, second["id"], None, f"ticket:{first['id']}", "human:Test", event="done")
+    core.patch(ws, first["id"], first["revision"], json.dumps({"status": "done"}), "human:Test")
+    others = queueview.gather(ws)["others"]
+    assert [(t["key"], t["status"]) for t in others] == [(first["key"], "done")]
+
+
 def test_gather_names_a_ticket_in_review_that_another_one_waits_for(ws):
     from orch import tickets as core
 
@@ -183,6 +211,8 @@ def test_gather_names_a_ticket_in_review_that_another_one_waits_for(ws):
     core.wait(ws, second["id"], None, f"ticket:{first['id']}", "human:Test", event="done")
     out = queueview.load_queue(ws)
     assert [(a["on"], a["on_title"]) for a in out["after"]] == [(first["id"], "Write the text")]
+    assert [(a["on_ticket"], a["on_status"]) for a in out["after"]] == [(first["key"], "review")]
+
     # Move to To do on it needs its revision, also before the page's state lists the ticket
     assert out["after"][0]["on_revision"] == core.load(ws, first["id"])["revision"]
 
@@ -245,12 +275,25 @@ def test_picks_wait_while_nothing_here_starts_them():
     assert row["off"] == "idle" and row.get("at") is None
     for runs in (True, None):  # it runs; an older core that cannot say
         assert "off" not in queueview.build(facts(settings={**on, "runs": runs}, **f))["line"][0]
+    came = {**on, "runs": True, "not_here": ["workflow.dispatcher"]}  # ORCH-5821
+    row = queueview.build(facts(settings=came, **f))["line"][0]
+    assert row["off"] == "here" and row.get("at") is None
 
 
 def test_gather_says_whether_something_here_starts_tickets(ws):
     from orch import ownpasses
 
     assert queueview.gather(ws)["settings"]["runs"] is ownpasses.runs_here(ws) is False
+
+
+def test_gather_says_when_the_switch_only_came_with_the_files(ws):
+    from orch import config
+
+    config.switches_here(ws)
+    config.set_key(ws, "workflow", "dispatcher", True)
+    assert queueview.gather(ws)["settings"]["not_here"] == ["workflow.dispatcher"]
+    config.set_dispatcher(ws, True, "human:owner")
+    assert "not_here" not in queueview.gather(ws)["settings"]
 
 
 def test_a_full_helper_limit_is_said():

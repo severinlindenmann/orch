@@ -14,7 +14,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from orch import macheld, procs, syncgate, tickets
 from orch.errors import Refused as CoreRefused
 
-from . import cli, hiding, history, incoming, merge, paths, pause, records, repo, scan, stagecache
+from . import cli, hiding, history, incoming, merge, paths, pause, records, removals, repo, scan, stagecache
 from . import problems as storage
 
 MB = 1_000_000
@@ -81,7 +81,7 @@ STATE = "run/sync/state.json"
 
 def write(root, relative, data):
     p = repo.safe(root, relative)
-    p.parent.mkdir(parents=True, exist_ok=True)
+    repo.make_folder(root, p.parent)
     try:
         mode = stat.S_IMODE(p.stat().st_mode)
     except FileNotFoundError:
@@ -288,22 +288,61 @@ def validate_tree(root, tree):
         raise repo.Refused("Too much to sync")
 
 
-def deletions(old, new, root=None, *, allowed=frozenset()):
-    """Pause when many files of tickets go. `allowed`: "path:blob" of removals a person allowed (pause.deletable):
-    they count for nothing here."""
-    gone = [p for p in old.keys() - new.keys() if paths.ARTIFACT.fullmatch(p)]
+_CORE_CLEAN = {}  # {(path, blob id): True}: the core's check found nothing in it (per process, as _CLEAN)
+NAMED = 20  # this many files of one pass are named in its pause; the next pass names the next ones
+
+
+def check_unsent(root, tree, url, state):
+    """ORCH-5832: what this pass would send and the remote does not have yet also goes through the core's own check.
+    Pauses with every file it finds something in. What is there already is not asked about again: it has left, so a
+    workspace that syncs since before this check goes on."""
+    same = state.get("remote_url") == url  # another address has nothing of this yet
+    sent = entries(root, oid(root, "refs/remotes/origin/orch-state")) if same else {}
+    there = {e[1] for e in sent.values()}
+    todo = {}
+    for path, e in entries(root, tree).items():
+        if e[1] not in there and (path, e[1]) not in _CORE_CLEAN:
+            todo.setdefault(e[1], []).append(path)
+    found = []
+    for oid_, data in blobs(root, todo, sizes(root, todo)):
+        for path in todo[oid_]:
+            if not scan.core_finds(path, data):  # nothing at all: also true for another address
+                if len(_CORE_CLEAN) >= _CLEAN_MAX:
+                    _CORE_CLEAN.clear()
+                _CORE_CLEAN[(path, oid_)] = True
+            elif (
+                path not in sent
+                or not paths.TICKET.fullmatch(path)
+                or scan.core_finds(path, data, blob(root, sent[path]))
+            ):
+                found.append(path)
+    if found:
+        found = sorted(found)[:NAMED]
+        raise pause.Pause(f"Not synced: {found[0]}: secret", found)
+
+
+def gone(old, new, root=None):
+    """The files of tickets that go from `old` to `new`."""
+    out = [p for p in old.keys() - new.keys() if paths.ARTIFACT.fullmatch(p)]
     if root is not None:
         # Fable A7 (incoming only): an artifact cut to less than half its size counts as removed too.
         size = lambda e: int(repo.git(root, "cat-file", "-s", e[1]).stdout)
-        gone += [
+        out += [
             p
             for p in old.keys() & new.keys()
             if paths.ARTIFACT.fullmatch(p) and old[p] != new[p] and size(new[p]) * 2 < size(old[p])
         ]
+    return out
+
+
+def deletions(old, new, root=None, *, allowed=frozenset(), before=()):
+    """Pause when many files of tickets go. `allowed`: "path:blob" of removals a person allowed (pause.deletable):
+    they count for nothing here. `before`: what other computers removed in the last day (removals.recent)."""
+    went = gone(old, new, root)
     if allowed:  # ORCH-3836: a person's Delete them covers exactly the copy it names
-        gone = [p for p in gone if f"{p}:{old[p][1]}" not in allowed]
-    if incoming.many_removed(gone, old, incoming=root is not None):
-        raise pause.Pause(f"Many files were removed ({len(gone)}). Apply?", gone)
+        went = [p for p in went if f"{p}:{old[p][1]}" not in allowed]
+    if removals.many(went, old, before, incoming=root is not None):
+        raise pause.Pause(removals.words(len(went), len({*before} - {*went})), went)
 
 
 STAT_CACHE = "run/sync/stage.index"  # the last pass's staging index: git's own lstat cache, never synced
@@ -327,7 +366,7 @@ def _read_tree_cached(root, head, index):
 def _save_stat_cache(root, index):
     try:
         target = repo.safe(root, STAT_CACHE)
-        target.parent.mkdir(parents=True, exist_ok=True)
+        repo.make_folder(root, target.parent)
         part = target.with_name(target.name + ".part")
         shutil.copy2(index, part)
         os.replace(part, target)
@@ -765,7 +804,13 @@ def merged_tree(root, head, remote, index, now, first=False):
     renumber(root, index, now, merges, held={Path(p).stem for p in ours if paths.TICKET.fullmatch(p)})
     tree = repo.git(root, "write-tree", index=index).stdout.decode().strip()
     validate_tree(root, tree)
-    deletions(ours, entries(root, tree), root, allowed=pause.deletable(root))
+    deletions(
+        ours,
+        entries(root, tree),
+        root,
+        allowed=pause.deletable(root),
+        before=removals.recent(root, now, ours),
+    )
     return tree, merges
 
 
@@ -850,6 +895,21 @@ def renumber(root, index, now, merges=None, *, held, live=False):
                 write(root, "ticket-counter.json", encoded(counter))
 
 
+def _note_arrived(root, path, current, data):
+    """ORCH-5833: the cards this file brings were not asked on this computer; the core keeps which ones."""
+    try:
+        from orch import arrived
+    except ImportError:  # an older orch: its cards have no such line
+        return
+    with contextlib.suppress(ValueError, RecursionError):
+        arrived.note(
+            root,
+            path.split("/")[1].removesuffix(".json"),
+            json.loads(current) if current else None,
+            json.loads(data),
+        )
+
+
 def apply(root, old, new, state, merges=None):
     before, after = entries(root, old), entries(root, new)
     changed = sorted(path for path in before.keys() | after.keys() if before.get(path) != after.get(path))
@@ -909,6 +969,8 @@ def apply(root, old, new, state, merges=None):
         for path, p, current, data in plan:
             if (p.read_bytes() if p.is_file() else None) != current:
                 raise Busy(f"{path}: busy")  # a plain file writer slipped in since the check
+            if data is not None and paths.TICKET.fullmatch(path):
+                _note_arrived(root, path, current, data)
             try:
                 if data is None:
                     p.unlink(missing_ok=True)
@@ -1089,6 +1151,7 @@ def _run(root, reason, now, remote_allowed):
                             local=head,
                             gone=_renamed_away(root),
                             deletable=pause.deletable(root),
+                            before=removals.recent(root, now, entries(root, head)),
                         )
                         problems = [
                             p
@@ -1120,7 +1183,7 @@ def _run(root, reason, now, remote_allowed):
                             remote = result.commit
                         validate_tree(root, result.commit)
             scratch_root = repo.safe(root, "run/tmp-sync")
-            scratch_root.mkdir(parents=True, exist_ok=True)
+            repo.make_folder(root, scratch_root)
             with tempfile.TemporaryDirectory(dir=scratch_root) as scratch:
                 index = Path(scratch) / "index"
                 with syncgate.hold(root):
@@ -1135,9 +1198,12 @@ def _run(root, reason, now, remote_allowed):
                             if "merges" not in pending:
                                 raise Busy("Pending merge needs a fresh check: busy")
                             apply(root, head, pending["new"], state, pending["merges"])
+                            _count_removed(root, now, head, pending["new"])
                             head = pending["new"]
                         repo.safe(root, "run/sync/pending.json").unlink()
                     tree = stage(root, head, index, state, now)
+                    if network:
+                        check_unsent(root, tree, url, state)
                     if not head or tree != oid(root, head + "^{tree}"):
                         new = commit(root, tree, [head], now)
                         repo.git(root, "update-ref", "refs/heads/orch-state", new, head or "0" * 40)
@@ -1181,6 +1247,7 @@ def _run(root, reason, now, remote_allowed):
                         )
                         with syncgate.hold(root):
                             apply(root, head, new, state, merges)
+                            _count_removed(root, now, head, new)
                         repo.safe(root, "run/sync/pending.json").unlink()
                         head = new
                 if not network:
@@ -1273,6 +1340,11 @@ def _idle(root, seen, previous, settings, network):
         except (ValueError, OSError):
             return None
     return head
+
+
+def _count_removed(root, now, head, new):
+    """ORCH-5834: what this pass took away here counts for a day."""
+    removals.note(root, now, entries(root, head), entries(root, new), pause.deletable(root))
 
 
 def _case_names(root, head, problems):

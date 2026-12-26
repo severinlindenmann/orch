@@ -19,6 +19,7 @@ The core names no add-on.
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -131,7 +132,7 @@ def _may_need(r: dict, live: set[str]) -> bool:
         or _stopped(r)  # its helper may be gone with tasks open (stuck.gone)
         or isinstance(w.get("until"), str)
         or isinstance(w.get("hold"), str)  # a start hold an add-on set (ORCH-4047)
-        or w.get("kind") in ("ticket", "pr")  # it may be over with nothing to start the ticket (ORCH-4802)
+        or w.get("kind") in ("ticket", "pr")  # it may be over and nothing started it (ORCH-4802, ORCH-5105)
         or r.get("status") == "review"
         or r["id"] in live
     )
@@ -187,11 +188,12 @@ def _hold_row(t: dict, title: str) -> list[dict]:
 STRANDED_AFTER = 300  # seconds: what starts waiting tickets by itself looks about once a minute
 
 
-def _stranded_row(root: Path, t: dict, title: str, now: str) -> list[dict]:
+def _stranded_row(root: Path, t: dict, title: str, now: str, by_hand) -> list[dict]:
     """ORCH-4802: a ticket that waits on another ticket or a pull request, that wait is over for
     STRANDED_AFTER and nothing started it (nothing here starts waiting tickets, or it is not running): it
     stayed Waiting for ever and no list named it. Nothing while paused or while the usage limit holds, when
-    no start is meant to happen."""
+    no start is meant to happen. by_hand() true: nothing here starts waiting tickets, so there is nothing to
+    give time to and it is listed at once (ORCH-5105)."""
     waits = [w for w in tickets.active_waits(t) if w.get("kind") in ("ticket", "pr")]
     if not waits:
         return []
@@ -221,8 +223,12 @@ def _stranded_row(root: Path, t: dict, title: str, now: str) -> list[dict]:
             word = "was dropped" if hit["why"] == "dropped" else "is not found"
             what = f"It waits for {hit['other']}, which {word}"
         since = since if isinstance(since, str) else now
-        if since > cutoff:
+        if by_hand():
+            text = f"It can start now: {startwhen.over_words(hit)}."
+        elif since > cutoff:
             continue  # just over; another wait may be over for longer (any one wakes the ticket)
+        else:
+            text = f"{what}, and no helper started. Continue starts it."
         return [
             {
                 "id": f"core:wait:{t['id']}",
@@ -230,7 +236,7 @@ def _stranded_row(root: Path, t: dict, title: str, now: str) -> list[dict]:
                 "kind": "overdue-wait",
                 "ticket": t["id"],
                 "title": title,
-                "text": _clip(f"{what}, and no helper started. Continue starts it.", 500),
+                "text": _clip(text, 500),
                 "tone": "warn",
                 "since": since,
                 "cli": f"orch run start {t.get('key') or t['id']}",
@@ -247,6 +253,13 @@ def core_rows(root: Path, now: str | None = None, only: str | None = None) -> li
 
     resting = parked.ids(root, now)  # ORCH-2431: no row for these, whatever they hold
     seen = set(resting)
+
+    @functools.cache  # reads every add-on's manifest: once, and only when a wait is over
+    def by_hand() -> bool:
+        from orch import startwhen, tend
+
+        return not tend.wakes_running(root) and not startwhen.starts_waits(root)
+
     shown = history.shown_json(root, _candidates(root, resting, only))  # every person field as proven here
     for t in shown:
         seen.add(t["id"])
@@ -311,7 +324,7 @@ def core_rows(root: Path, now: str | None = None, only: str | None = None) -> li
         elif isinstance(w.get("hold"), str):
             rows += _hold_row(t, title)
         else:
-            rows += _stranded_row(root, t, title, now)
+            rows += _stranded_row(root, t, title, now, by_hand)
     from orch import worktrees
 
     for item in worktrees._pending(root)["kept"]:
@@ -352,6 +365,10 @@ def core_rows(root: Path, now: str | None = None, only: str | None = None) -> li
                     "cli": "orch start",
                 }
             )
+    from orch import ownpasses
+
+    if row := ownpasses.need(root):  # ORCH-5821: a switch that came with the files
+        rows.append(row)
     return rows
 
 

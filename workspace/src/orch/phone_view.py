@@ -157,11 +157,35 @@ def _last_word(name: str) -> str:
     return re.split(r"[^a-z0-9]+", words.strip(" _-."))[-1].rstrip("0123456789")
 
 
+# A test failure or traceback line (ORCH-5875): Python's missing-key error and the name that was missing
+# (`KeyError: 'revision'`, also ForeignKeyError and `pkg.KeyError`). The class name splits into "key error",
+# which names no secret. Narrow: only the names in _KEY_ERRORS (after no module that names a secret), `:`,
+# one quoted name (at most 40 characters: up to four pieces of letters joined by _ . -, no digits), then
+# nothing but closing marks and at most six lower-case words to the end of the line. A short letters-only word
+# there passes: it reads as the missing name.
+_KEY_ERRORS = frozenset({"KeyError", "ForeignKeyError", "MissingKeyError"})  # exact class names only
+_MISSING_NAME = re.compile(
+    r"(?P<q>[\"'])(?=[^\"'\n]{1,40}+(?P=q))"
+    r"_{0,2}+[A-Za-z]{1,20}+(?:[_.-][A-Za-z]{1,20}+){0,3}+_{0,2}+(?P=q)"
+    r"[`)\]}.,]*+(?:[ \t]++[a-z]{1,20}+[`)\]}.,]*+){0,6}+[ \t\r]*+(?=\n|\Z)"
+)
+
+
+def _missing_key_line(name: str, text: str, pos: int) -> bool:
+    """Is this head a KeyError and the missing name (see _KEY_ERRORS)?"""
+    module, _, cls = name.rpartition(".")
+    if cls not in _KEY_ERRORS or (module and secret_name(module)):
+        return False
+    return _MISSING_NAME.match(text, pos) is not None
+
+
 def _code_or_prose(text: str, head) -> bool:
     """Is this `name: value` head code or prose rather than a label (see _CODE_FILE, _PROSE)?"""
     if head.group("sep") != ":" or "\n" in head.group(2):
         return False
     pos, name = head.end(), head.group(1)
+    if _missing_key_line(name, text, pos):
+        return True
     if _CODE_FILE.search(name) and (_LINE_REF.match(text, pos) or _TWO_WORDS.match(text, pos)):
         return True
     if _PROSE.match(text, pos) is None or _AUTH_SCHEME.match(text, pos) is not None:
@@ -412,6 +436,26 @@ class _Hit:
         return self._span[1]
 
 
+# ORCH-5865 (issue 6574): `sorted(rows, key=lambda r: ...)` is Python's sort argument, no secret. Only the
+# name `key` with `=`, a lambda head with a parameter and a space after its colon (so the body is never the
+# matched value), and a short body that uses the parameter, holds no quoted text but field lookups and empty
+# strings, and has nothing random-looking.
+_SORT_KEY = re.compile(r"lambda\s++([A-Za-z_]\w*+)(?:\s*+,\s*+[A-Za-z_]\w*+)*+\s*+:(?=\s)")
+_LOOKUP = re.compile(r"""(?:\[|\.get\()\s*+(["'])[A-Za-z_]{1,40}+\1|(?<![\w"'])(?:""|'')(?![\w"'])""")
+_SORT_BODY_MAX = 200  # a longer rest of the line is judged as before; also keeps the scan linear
+
+
+def _sort_key_lambda(text: str, pos: int) -> bool:
+    """Does a sort key's lambda start at text[pos:]?"""
+    if (m := _SORT_KEY.match(text, pos)) is None:
+        return False
+    body = text[m.end() : m.end() + _SORT_BODY_MAX + 1].split("\n", 1)[0]
+    if len(body) > _SORT_BODY_MAX or re.search(rf"\b{m.group(1)}\b", body) is None:
+        return False
+    rest = _LOOKUP.sub("", body)
+    return '"' not in rest and "'" not in rest and not secretscan._random_piece(body)
+
+
 class _KV:
     """The `name: value` scan (finditer/search/sub like a compiled regex). finditer and search look at the raw
     AND the NFKC form (a fullwidth name is caught); sub works on the text as given (redact normalizes)."""
@@ -422,6 +466,8 @@ class _KV:
         while (head := _KV_HEAD.search(text, pos)) is not None:
             pos = head.end()
             if not secret_name(head.group(1)):
+                continue
+            if head.group(1) == "key" and head.group("sep") == "=" and _sort_key_lambda(text, pos):
                 continue
             cookie = _TO_EOL.search(head.group(1)) is not None
             if _test_count(text, head) or (not cookie and _code_or_prose(text, head)):
@@ -532,6 +578,10 @@ _SHORT_FLAGS = {  # the letter alone (-pX: X is the value) or after boolean lett
 }
 # the next list item after "--token", : a quoted string, an already hidden value, else up to the item's end
 _ITEM_VAL = re.compile(r"\"(?:[^\"\\\n]|\\.)*+\"?|'[^'\n]*+'?|`[^`\n]*+`?|\[hidden\]|[^\s,\])]++")
+# ORCH-5888: in program code an unquoted list item after the quoted flag is a name (`"--token", rel.token`),
+# never a written value. Only a whole plain or dotted name of letters and `_` the list goes on after: a word
+# with a digit stays a value (a commented-out line may hold one).
+_NAME_ITEM = re.compile(r"[A-Za-z_]++(?:\.[A-Za-z_]++)*+(?=\s*+[,)\]])")
 # A shell argument can concatenate quoted and bare pieces. Hide the whole argument, including curly
 # quotes copied from prose, rather than leaving the piece after a closing quote visible (ORCH-2952).
 _FLAG_VAL = re.compile(
@@ -612,8 +662,9 @@ def _flag_placeholder(text: str, pos: int, end: int) -> int | None:
     return None
 
 
-def _flag_values(text: str) -> list[tuple[int, int]]:
-    """(start, end) of every secret flag value in text, unsorted; values may overlap."""
+def _flag_values(text: str, code: bool = False) -> list[tuple[int, int]]:
+    """(start, end) of every secret flag value in text, unsorted; values may overlap. code=True: the text is
+    program code, so a name as the next list item is no value (_NAME_ITEM)."""
     spans = []
     pos, eol = 0, -1
     while (flag := _LONG_FLAG.search(text, pos)) is not None:
@@ -622,6 +673,8 @@ def _flag_values(text: str) -> list[tuple[int, int]]:
             eol = _line_end(text, pos)
         if not secret_name(flag.group(1)) or (text.startswith(_NEXT_FLAG, pos) and flag.group(0)[-1] != "="):
             continue  # a plain flag, or a secret one with no value: --password --token x, "--password", "--x"
+        if code and flag.group("item") is not None and _NAME_ITEM.match(text, pos, eol):
+            continue
         if (ph := _flag_placeholder(text, pos, eol)) is not None:
             pos = ph  # --token <token>, --token=$ORCH_TOKEN: names the value, nothing to hide
             continue
@@ -644,10 +697,10 @@ def _flag_values(text: str) -> list[tuple[int, int]]:
     return spans
 
 
-def _hide_flag_values(t: str) -> str:
+def _hide_flag_values(t: str, code: bool = False) -> str:
     """Each secret flag value becomes [hidden] (overlapping values become one); the flag itself stays."""
     out, last = [], 0
-    for start, end in sorted(_flag_values(t)):
+    for start, end in sorted(_flag_values(t, code)):
         if start >= last:
             out += [t[last:start], HIDDEN]
         last = max(last, end)
@@ -1011,15 +1064,16 @@ _SPACED_VALUES = (
 #   values still read every byte (#997).
 # Over-redaction is accepted (fail safe): `--token-count 512`, `use --token to set it` hide the next word,
 # `bypass=1`, `compass: north` and the rest of a `token: ...` line are hidden.
-def _scrub_text(t: str, kv: bool = True) -> str:
-    """kv=False leaves `name: value` pairs to the caller (secretscan's file scan of code, ORCH-2499)."""
+def _scrub_text(t: str, kv: bool = True, code: bool = False) -> str:
+    """kv=False leaves `name: value` pairs to the caller (secretscan's file scan of code, ORCH-2499).
+    code=True: the text is program code (_flag_values)."""
     for rx in _SECRET_PATTERNS:
         t = rx.sub(HIDDEN, t)
     if kv:
         t = _SECRET_KV.sub(lambda m: m.group(1) + m.group(2) + HIDDEN, t)
     for rx in _SPACED_VALUES:
         t = rx.sub(lambda m: m.group(0)[: m.start("v") - m.start()] + HIDDEN, t)
-    return _hide_flag_values(t)
+    return _hide_flag_values(t, code)
 
 
 def _clip(text: str, n: int, h=None) -> str:

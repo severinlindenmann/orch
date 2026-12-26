@@ -566,6 +566,13 @@ def _add_question_digests(t: dict, root: Path | None = None) -> None:
                     except TypeError:  # an older core: no sign-in in the terminal
                         q.update(run_last(t, q, card))
     # after the digests: a label is the page's, never part of what an answer is bound to
+    if root is not None:
+        with contextlib.suppress(Exception):  # an older core has no such record: the card shows without it
+            from orch import arrived
+
+            for q in t["questions"]:
+                if said := arrived.words(root, str(t.get("id")), q):  # ORCH-5833
+                    q["arrived"] = said
     for qid, text in mobile.settled_labels(root, str(t.get("id"))).items():
         for q in t["questions"]:
             if isinstance(q, dict) and q.get("id") == qid and q.get("answer") is None:
@@ -1670,9 +1677,12 @@ def _signin_shown(root: Path, tid: str) -> bool:
 
 
 def load_session_modes(root: Path, sessions: list[dict]) -> dict | None:
-    """ORCH-818: {kind: {current, label, choices: [{mode, label, allowed}], full_warned, running, running_label}}
-    for the Manager, Empty helper and Chat helper: the Start choice's permission row and the pane header's mode
-    in words (core sessionmode.py). None when this orch has no such modes or no tool (the row is left out)."""
+    """ORCH-818: {kind: {current, label, choices: [{mode, label, allowed}], full_warned, running, running_label,
+    sessions}} for the Manager, Empty helper and Chat helper: the Start choice's permission row and the pane
+    header's mode in words (core sessionmode.py). sessions: {id: {running, running_label}} of each one that is
+    on, so every Empty helper's pane shows its own mode (ORCH-5536); running is that of the kind's first one,
+    the one a start without a session reaches. None when this orch has no such modes or no tool (the row is
+    left out)."""
     try:
         from orch import adapters, sessionmode
         from orch import runs as core_runs
@@ -1682,17 +1692,24 @@ def load_session_modes(root: Path, sessions: list[dict]) -> dict | None:
         name = adapters.chosen(root)
     except Exception:  # noqa: BLE001 - no tool here: nothing to choose
         return None
-    ids = {s["kind"]: s["id"] for s in sessions}
+    ids: dict[str, list[str]] = {}
+    for s in sorted(sessions, key=lambda s: s.get("number", 1)):
+        ids.setdefault(s["kind"], []).append(s["id"])
     out = {}
     for kind in sessionmode.KINDS:
         try:
             row = sessionmode.offer(root, kind, name)
-            run = None
-            if kind in ids and core_runs.snapshot(root, ids[kind]).held:
-                v = (core_runs.read(root, ids[kind]) or {}).get("permissions")
-                run = v if v in sessionmode.RANK else None
-            row["running"] = run
-            row["running_label"] = sessionmode.label(name, run, root) if run else None
+            each = {}
+            for tid in ids.get(kind, []):
+                if not core_runs.snapshot(root, tid).held:
+                    continue
+                v = (core_runs.read(root, tid) or {}).get("permissions")
+                if v in sessionmode.RANK:
+                    each[tid] = {"running": v, "running_label": sessionmode.label(name, v, root)}
+            first = each.get(ids[kind][0], {}) if kind in ids else {}
+            row["running"] = first.get("running")
+            row["running_label"] = first.get("running_label")
+            row["sessions"] = each
         except Exception:  # noqa: BLE001, S112 - one kind that cannot be read shows no row
             continue
         out[kind] = row
@@ -2285,6 +2302,17 @@ def _helpers_now(root) -> dict | None:
         return None
 
 
+def _not_here(root) -> list[str]:
+    """ORCH-5821: switches that are on only because they came with the files: they start nothing on this computer
+    until a person turns them on here. An older core has none."""
+    try:
+        from orch import ownpasses
+
+        return ownpasses.not_here(root)
+    except Exception:  # noqa: BLE001  never let it break the Settings page
+        return []
+
+
 def _passes_run(root) -> bool | None:
     """ORCH-5761: something here runs what "Start waiting tickets" and the Reviewer promise (core ownpasses: the
     background service asked lately and is up). None with an older core: the page then says nothing."""
@@ -2449,6 +2477,7 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
         "setting_rules": _setting_rules(root),  # ORCH-4150: who may change each setting, and its value
         "ask_when": _ask_when(root),  # ORCH-4150: When helpers ask you
         "helpers_now": _helpers_now(root),  # ORCH-4530: Now: 2 of 3 working, 1 in line: why
+        "not_here": _not_here(root),  # ORCH-5821: on in the files, not turned on on this computer
         "passes_run": _passes_run(root),  # ORCH-5761: a switch that is on really works here
         "budget": _budget(root),  # ORCH-4150: Budget for this workspace (read only; set in Usage)
         "setup_check": _setup_check(root),  # ORCH-4729: Your helper, Setup check
@@ -2960,6 +2989,27 @@ def read_ticket(root: Path, orch_bin: str | None, tid: str, live: dict | None = 
     return _own_link_keys(root, t, in_text=True)
 
 
+def load_broken_files(root: Path) -> list[dict]:
+    """ORCH-5108: [{file, text}] of the ticket files that hold no valid JSON, with the core's own sentence (what
+    is broken and how to fix it). Empty with an older core."""
+    try:
+        from orch import tickets
+
+        return tickets.broken_files(root)
+    except Exception:  # noqa: BLE001 - an older core or an unreadable folder: the page never fails on this
+        return []
+
+
+def broken_ticket(root: Path, ref: str) -> dict | None:
+    """ORCH-5108: {text, sure} when a broken ticket file is why this id or key was not found, else None."""
+    try:
+        from orch import tickets
+
+        return tickets.broken_ticket(root, ref)
+    except Exception:  # noqa: BLE001 - as above
+        return None
+
+
 def load_parked(root: Path, orch_bin: str | None) -> list[dict]:
     """ORCH-2431: what is parked (`orch needs --parked --json`): the tickets that ask nothing until they come
     back, with the reason. Empty with an older core."""
@@ -3198,12 +3248,22 @@ def catch_up(root: Path, orch_bin: str | None, state: dict) -> dict | None:
     return None if out is state else out
 
 
+def _starts_waits(root: Path) -> bool | None:
+    """The core's answer: does an add-on that is on here start waiting tickets? None with an older core."""
+    try:
+        from orch.startwhen import starts_waits
+    except ImportError:
+        return None
+    return starts_waits(root)
+
+
 def patch_settings(root: Path, orch_bin: str | None, state: dict, op: str) -> dict:
     """A Settings click's answer (ORCH-227): the last full state with the Settings values read again; everything
     else stays until the background build replaces it. Before, every choice
     waited for a full build and the page showed the old choice for 4 to 12 s."""
     out = dict(state)
     out["settings"] = load_settings(root, orch_bin)
+    out["starts_waits"] = _starts_waits(root)
     out["now"] = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     out["rev"] = state_rev(out)
     return out
@@ -3236,7 +3296,7 @@ def _index_first(root: Path, orch_bin) -> None:
 
 
 def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_settings: bool) -> dict:
-    from .actions import actor_name, computer_user
+    from .actions import actor_name, computer_user, computer_user_before
 
     _index_first(root, orch_bin)
     # The independent `orch ... --json` reads run side by side; .result() in the old order raises as before.
@@ -3286,14 +3346,25 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
     sessions = f_sessions.result() if f_sessions else []
     runs = load_runs(root, orch_bin, tickets, fresh, extra=[x["id"] for x in sessions]) if with_addons else {}
     groups = f_groups.result() if f_groups else None
-    look_ = _with_own_needs(f_look.result() if f_look else None, needs)
     settings = f_settings.result() if f_settings else None
     logins = load_logins(root) if with_settings else None
     signins = load_signins(root) if with_settings else []
+    counted = load_counts(
+        tickets,
+        runs,
+        root,
+        needs if isinstance(needs, list) else None,
+        logins=logins,
+        services=services,
+        signins=signins,
+    )
+    look_ = _with_own_needs(f_look.result() if f_look else None, counted)
     state = {
         "workspace": root.name,
         "who": actor_name(root),
         "login": computer_user(),  # the computer's login name: old lines recorded under it are the person's own
+        # ORCH-5509: the login as the dashboard spelled it before (jürg was j_rg): those lines stay the person's own
+        **({"login_before": before} if (before := computer_user_before()) else {}),
         "now": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "me": _me(root) if with_settings else None,
         "people": people.load(root)
@@ -3306,6 +3377,8 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         "ticket_counts": counts,
         "spaces": load_spaces(root),  # ORCH-4223: Show menu and Space chips on the Tickets page
         "skipped": skipped,
+        # ORCH-5108: the ticket files no list can show, for the banner on Home and Tickets; live page only
+        "broken_files": load_broken_files(root) if with_settings else [],
         "addons": addons,
         "general": general,  # snapshots carry no phone chat
         # Chat (former General): helper name, today's texts with cards, the strip counts, the History list.
@@ -3324,21 +3397,15 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         "runs": runs,
         # ORCH-476: the one source of every number the pages show; ORCH-3401: with the stopped logins and add-ons
         # Home draws, so its Blocked now card and "N blocked" are the core's one Blocked count
-        "counts": load_counts(
-            tickets,
-            runs,
-            root,
-            needs if isinstance(needs, list) else None,
-            logins=logins,
-            services=services,
-            signins=signins,
-        ),
+        "counts": counted,
         # Sessions without a ticket (ORCH-364): empty helper, chat helper, plain terminal, Manager; live page only
         "sessions": shape_sessions(sessions, runs),
         # ORCH-818: the permission row of the Start choice and the pane header's mode; live page only
         "session_modes": load_session_modes(root, sessions) if with_settings else None,
         "groups": groups,  # group chats; snapshots carry none
         "look": look_,  # the live page only, never a snapshot
+        # ORCH-5105: false = nothing here starts a waiting ticket, so the pages say how to start it
+        "starts_waits": _starts_waits(root) if with_settings else None,
         "settings": settings,  # only the live local server: it holds the folder path
         # Home: the note after an automatic update (new version and what changed, or why it failed); live page only
         "auto_update_note": _auto_update_note() if with_settings else None,
@@ -3364,19 +3431,15 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
     return state
 
 
-def _with_own_needs(look_: dict | None, needs) -> dict | None:
-    """The workspace list of the look with this workspace's count from the state's own needs list: `orch needs`
-    ran once for the state, not again for the list (ORCH-1621). A copy: the look is kept between builds."""
-    if (
-        not isinstance(look_, dict)
-        or not isinstance(look_.get("workspaces"), list)
-        or not isinstance(needs, list)
-    ):
+def _with_own_needs(look_: dict | None, counts) -> dict | None:
+    """The workspace list of the look with this workspace's number from the state's own counts, the one Home shows
+    (ORCH-5469): nothing is counted again for the list (ORCH-1621). A copy: the look is kept between builds."""
+    from .look import home_needs
+
+    n = home_needs(counts)
+    if not isinstance(look_, dict) or not isinstance(look_.get("workspaces"), list) or n is None:
         return look_
-    rows = [
-        {**w, "needs": len(needs)} if isinstance(w, dict) and w.get("here") else w
-        for w in look_["workspaces"]
-    ]
+    rows = [{**w, "needs": n} if isinstance(w, dict) and w.get("here") else w for w in look_["workspaces"]]
     return {**look_, "workspaces": rows}
 
 
@@ -3568,11 +3631,12 @@ def load_links(root: Path, orch_bin: str | None) -> dict:
     return out
 
 
-def _own_host_link(link, auth: bool, public: bool, url) -> bool:
-    """ORCH-4019: a public app the publish server gives a host of its own (travel.example.com) has that host as its
+def _own_host_link(link, auth: bool, url) -> bool:
+    """ORCH-4019: an app the publish server gives a host of its own (travel.example.com) has that host as its
     address, with no /a/<name> path. It is the app's link: only https, a plain host name and nothing after it but the
-    server's own view token when the app needs one (the server made that token, as it made the host)."""
-    if not public or not isinstance(link, str):
+    server's own view token when the app needs one (the server made that token, as it made the host). The same for
+    a private-network app on its own host (ORCH-4443, ORCH-5665): as with its /a/<name> address, the server names it."""
+    if not isinstance(link, str):
         return False
     m = re.fullmatch(r"https://([a-z0-9.-]{1,253})(/\?token=[A-Za-z0-9_-]{16,128})?", link)
     # the host the server named as this app's address, never another one
@@ -3649,7 +3713,7 @@ def _links_from(root: Path, raw: dict) -> dict:
                 + (r"/\?token=[A-Za-z0-9_-]{16,128}" if auth else ""),
                 link,
             )
-        ) or _own_host_link(link, auth, public, a.get("url"))
+        ) or _own_host_link(link, auth, a.get("url"))
         stable = a.get("stable_url")
         # ORCH-2638: an open private-network app's stable address (phones and scripts need it: the plain one only
         # redirects a page visit); only this app's checked address plus its ~<cap>/ part

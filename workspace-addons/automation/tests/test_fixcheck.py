@@ -121,6 +121,19 @@ def propose(ws, tid, diff=GOOD_DIFF, fix="Set the setting to good"):
     )
 
 
+def test_the_helper_is_told_the_file_this_run_was_stored_under(ws):
+    """ORCH-5046: a second output gets a numbered name; the brief names it, not the first failure's file."""
+    switch_on(ws)
+    tid = setup(ws)
+    files = ws / f".orch/tickets/{tid}/artifacts"
+    files.mkdir(parents=True)
+    (files / "copy-output.txt").write_text("an older failure")
+    assert run_script(ws, tid) == 1
+    (start,) = [c["args"] for c in calls(ws) if c["args"][:2] == ["run", "start"]]
+    assert "Read copy-output (2).txt in this ticket's files" in start[start.index("--text") + 1]
+    assert ".orch/run/logs/" in fixcheck.brief(tid, "copy", None)  # not kept: the log itself
+
+
 def test_switch_off_keeps_todays_card_and_starts_no_helper(ws):
     tid = setup(ws)
     assert run_script(ws, tid) == 1
@@ -400,6 +413,89 @@ def test_a_helper_edit_of_a_file_changed_already_is_seen(ws):
     (q,) = open_q(ws, tid)
     assert "Fix now" not in q["options"]
     assert any("files of this workspace" in f for f in q["facts"])
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the planted programs are sh one-liners")
+def test_git_in_the_workspace_runs_no_program_from_its_config(ws, tmp_path):
+    """ORCH-5173: .git/config is a file a helper can write; what it names must not run in the automation."""
+    import subprocess
+
+    def git(*a):
+        subprocess.run(
+            ["git", "-c", "user.email=t@t", "-c", "user.name=t", *a], cwd=ws, check=True, capture_output=True
+        )
+
+    git("init", "-q")
+    (ws / "notes.txt").write_text("one\n")
+    (ws / ".gitattributes").write_text("*.txt filter=f diff=d\n")
+    git("add", "notes.txt", ".gitattributes")
+    git("commit", "-qm", "x")
+    ran = tmp_path / "ran"
+    git("config", "core.fsmonitor", f"echo monitor >> '{ran}'; false")
+    git("config", "filter.f.clean", f"echo filter >> '{ran}'; cat")
+    git("config", "diff.d.textconv", f"echo textconv >> '{ran}'; cat")
+    git("config", "diff.external", f"echo external >> '{ran}'")
+    git("status")  # the plant works: plain git runs it
+    assert ran.exists()
+    ran.unlink()
+    (ws / "notes.txt").write_text("two\n")
+    one = fixcheck._git_state(ws)
+    (ws / "notes.txt").write_text("three\n")
+    assert one and fixcheck._git_state(ws) not in (None, one)  # and an edit is still seen
+    (ws / "notes.txt").write_text("one\n")
+    diff = (
+        b"diff --git a/notes.txt b/notes.txt\n--- a/notes.txt\n+++ b/notes.txt\n@@ -1 +1 @@\n-one\n+fixed\n"
+    )
+    done = fixcheck._git(ws, "apply", "-p1", data=diff)
+    assert done.returncode == 0, done.stderr
+    assert (ws / "notes.txt").read_text() == "fixed\n"
+    assert not ran.exists(), ran.read_text()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the planted program is an sh one-liner")
+def test_a_submodules_own_filter_does_not_run_and_its_edit_is_seen(ws, tmp_path):
+    import subprocess
+
+    def git(at, *a):
+        who = ["-c", "user.email=t@t", "-c", "user.name=t", "-c", "protocol.file.allow=always"]
+        subprocess.run(["git", *who, *a], cwd=at, check=True, capture_output=True)
+
+    lib, ran = tmp_path / "lib", tmp_path / "ran"
+    lib.mkdir()
+    (lib / "a.txt").write_text("one\n")
+    (lib / ".gitattributes").write_text("*.txt filter=f\n")
+    for at, *a in ((lib, "init", "-q"), (lib, "add", "."), (lib, "commit", "-qm", "x"), (ws, "init", "-q")):
+        git(at, *a)
+    git(ws, "submodule", "add", "-q", str(lib), "sub")
+    git(ws, "commit", "-qm", "x")
+    git(ws / "sub", "config", "filter.f.clean", f"echo filter >> '{ran}'; cat")
+    (ws / "sub" / "a.txt").write_text("two\n")
+    one = fixcheck._git_state(ws)
+    (ws / "sub" / "a.txt").write_text("six\n")  # the same size: git has to read it, through the filter
+    assert one and fixcheck._git_state(ws) not in (None, one)
+    assert not ran.exists(), ran.read_text()
+    git(ws, "status")  # the plant works: plain git runs it
+    assert ran.exists()
+    ran.unlink()
+    git(ws / "sub", "commit", "-qam", "y")  # `diff.submodule=diff` would run git diff inside the submodule
+    ran.unlink(missing_ok=True)
+    git(ws, "config", "diff.submodule", "diff")
+    git(ws / "sub", "config", "diff.external", f"echo external >> '{ran}'")
+    assert fixcheck._git_state(ws)
+    assert not ran.exists(), ran.read_text()
+    (ws / "sub").rename(tmp_path / "moved")
+    (ws / "sub").symlink_to(ws)  # a link back to the workspace: looked at once, not for ever
+    assert fixcheck._git_state(ws)
+
+
+def test_a_shallow_clone_still_shows_a_helpers_edit(ws):
+    import subprocess
+
+    subprocess.run(["git", "init", "-q"], cwd=ws, check=True, capture_output=True)
+    (ws / ".git" / "shallow").write_text("")
+    one = fixcheck._git_state(ws)
+    (ws / "new.txt").write_text("x\n")
+    assert one and fixcheck._git_state(ws) not in (None, one)
 
 
 def test_a_diff_from_the_mac_makes_no_card(ws):

@@ -104,6 +104,11 @@ fn check_manifest(m: &Manifest, dir: &FsPath, docker_ok: bool) -> ApiResult<()> 
         if !h.starts_with('/') {
             return bad("health must be a path starting with /.");
         }
+        // it becomes the address the server asks after the start: a value that is no address path (a space,
+        // a control character) is refused here, not when the new version already runs
+        if health_uri(1, h).is_none() {
+            return bad("health must be a plain path like /health, without spaces.");
+        }
     }
     Ok(())
 }
@@ -394,10 +399,19 @@ async fn reserve_port(st: &State) -> ApiResult<Reserved> {
     })
 }
 
+/// The address of an app's health check; None when `path` cannot be part of one.
+fn health_uri(port: u16, path: &str) -> Option<axum::http::Uri> {
+    format!("http://127.0.0.1:{port}{path}").parse().ok()
+}
+
 async fn health_ok(st: &State, port: u16, path: &str) -> bool {
-    let req = axum::http::Request::get(format!("http://127.0.0.1:{port}{path}"))
-        .body(Body::empty())
-        .unwrap();
+    // a stored path that is no address (a row of an older server) is a failed check, never a panic
+    let Some(uri) = health_uri(port, path) else {
+        return false;
+    };
+    let Ok(req) = axum::http::Request::get(uri).body(Body::empty()) else {
+        return false;
+    };
     match tokio::time::timeout(Duration::from_secs(2), st.http.request(req)).await {
         Ok(Ok(r)) => r.status() == StatusCode::OK,
         _ => false,
@@ -764,10 +778,13 @@ async fn deploy_inner(
     drop(test_res);
     let mut port = 0;
     let mut _port_res = None;
+    // the variables the new version is started with (ORCH-5665): looked at again at the switch
+    let mut env_seen = None;
     if m.stack != "static" {
         let r = reserve_port(st).await?;
         port = r.port.unwrap_or_default();
         _port_res = Some(r);
+        env_seen = env_mark(st, name);
         if let Err(f) = start_and_check(st, &format!("{name}~new"), name, &dir, &m, port, 150).await
         {
             let why = if f.ended && m.stack == "docker" {
@@ -862,6 +879,14 @@ async fn deploy_inner(
     st.sleep.sleeping.lock().unwrap().remove(name);
     st.sleep.cooldown.lock().unwrap().remove(name);
     touch(st, name);
+    // ORCH-5665: the variables were changed while the new version started and passed its health check (that
+    // change restarted the old one). The new version restarts once, still under the app lock, so it never
+    // goes on with values that were replaced or removed.
+    let restarted = if m.stack != "static" && env_mark(st, name) != env_seen {
+        start_existing(st, &row).await
+    } else {
+        Ok("running")
+    };
     // the new version is live: stopping and removing the old one needs only the name lock
     drop(_g);
     if let Some(o) = old_proc {
@@ -886,11 +911,18 @@ async fn deploy_inner(
     // files of older versions in S3 go; the new version's big files move in the background (ORCH-4026)
     let _ = db::s3_drop(&st.db.lock().unwrap(), "app", name, Some(&row.code_dir));
     crate::bigfiles::nudge(st);
+    // Never an error from here on: the switch happened, and an error makes the caller remove this version's
+    // files. A restart that could not be saved (rare: the row was written a moment ago) left the new version
+    // running as it was started; the operator's log says so.
+    let status = restarted.unwrap_or_else(|e| {
+        tracing::error!(app = %name, "variables changed during the deploy, but the restart was not saved: {}", e.message);
+        "running"
+    });
     Ok(json!({
         "name": name,
         "url": app_url(st, &m.reach, name, &w.id),
         "stable_url": stable_url(st, &row),
-        "status": "running",
+        "status": status,
         "expires_at": expires_at,
         "view_token": view_token,
     }))
@@ -1016,7 +1048,7 @@ pub fn app_json(st: &State, a: &AppRow) -> Value {
         "reach": a.reach, "auth": !a.public,
         "status": status_of(st, a), "awake": is_awake(st, a), "url": app_url(st, &a.reach, &a.name, &a.workspace),
         "stable_url": stable_url(st, a),
-        "domain": crate::domains::of_app(st, &a.name, &a.workspace),
+        "domain": crate::domains::of_app(st, a),
         "expires_at": a.expires_at, "updated_at": a.updated_at,
     });
     v["ops"] = crate::backup::ops_json(st, &a.name, &a.workspace);
@@ -1031,6 +1063,13 @@ pub fn app_json(st: &State, a: &AppRow) -> Value {
 pub fn env_names(st: &State, name: &str) -> ApiResult<Value> {
     let v = crate::appenv::load(&st.cfg, name).map_err(env_unreadable)?;
     Ok(json!({"name": name, "vars": crate::appenv::names(&v)}))
+}
+
+/// A mark of the values an app's process gets, to see whether they changed; it holds no value. `None`: the
+/// variables cannot be opened.
+fn env_mark(st: &State, name: &str) -> Option<String> {
+    let vars = crate::appenv::for_process(&st.cfg, name).ok()?;
+    Some(util::sha256_hex(&crate::appenv::env_file_text(&vars)))
 }
 
 /// The variables of an app cannot be opened (no key, another key, a broken file): the plain sentence, no value.
@@ -1890,7 +1929,7 @@ async fn handle_inner(st: State, name: String, req: Request) -> Response {
         let Some(path) = percent_decode(&rest) else {
             return text(404, "Not found.");
         };
-        return serve_static(&st, &app, &path, range_of(&req)).await;
+        return serve_static(&st, &app, &path, range_of(&req), plain_load(&req)).await;
     }
     proxy(&st, &app, &rest, &query, req, false).await
 }
@@ -2196,7 +2235,7 @@ async fn host_inner(
         let Some(path) = percent_decode(&rest) else {
             return text(404, "Not found.");
         };
-        return serve_static(st, app, &path, range_of(&req)).await;
+        return serve_static(st, app, &path, range_of(&req), plain_load(&req)).await;
     }
     proxy(st, app, &rest, &query, req, true).await
 }
@@ -2740,9 +2779,27 @@ fn range_of(req: &Request) -> Option<String> {
     crate::ranges::range_header(req.headers())
 }
 
+/// A load the browser does not check against CORS (`<img>`, `<audio>`, `<video>` without `crossorigin`): only
+/// such a load may be sent on to the store, which answers without `Access-Control-Allow-Origin`. A script's
+/// `fetch()`, a `crossorigin` picture (canvas, WebGL) or Web Audio says `Sec-Fetch-Mode: cors` (a browser too
+/// old for that header still sends `Origin`), and a redirect would end blocked in the sandboxed page (ORCH-5481).
+fn plain_load(req: &Request) -> bool {
+    match req.headers().get("sec-fetch-mode") {
+        Some(m) => m.as_bytes().eq_ignore_ascii_case(b"no-cors"),
+        None => !req.headers().contains_key(header::ORIGIN),
+    }
+}
+
 /// A static app's file. `st` finds a big file the mover put in S3 (ORCH-4026): it streams from there, or
-/// for pictures, audio and video of an app open to everyone, the browser gets a short presigned redirect.
-async fn serve_static(st: &State, app: &AppRow, rest: &str, range: Option<String>) -> Response {
+/// for pictures, audio and video of an app open to everyone, the browser gets a short presigned redirect
+/// when the load is a `plain` one (see `plain_load`).
+async fn serve_static(
+    st: &State,
+    app: &AppRow,
+    rest: &str,
+    range: Option<String>,
+    plain: bool,
+) -> Response {
     let root = PathBuf::from(&app.code_dir);
     let mut p = root.clone();
     let mut parts = Vec::new();
@@ -2769,7 +2826,7 @@ async fn serve_static(st: &State, app: &AppRow, rest: &str, range: Option<String
     if !p.is_file() {
         if st.s3.is_some() && !parts.is_empty() {
             if let Some(o) = crate::bigfiles::app_object(st, app, &parts.join("/")) {
-                let open = app.public && app.reach != "private";
+                let open = plain && app.public && app.reach != "private";
                 return crate::bigfiles::serve_object(
                     st,
                     &o,

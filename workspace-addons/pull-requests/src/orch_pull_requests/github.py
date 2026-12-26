@@ -11,13 +11,15 @@ from .store import Refused, parse_url
 
 VIEW = (
     "state,isDraft,baseRefName,headRefOid,number,title,closingIssuesReferences,isCrossRepository,"
-    "reviewDecision,reviews,labels,files"
+    "reviewDecision,reviews,labels,files,changedFiles"
 )
 # the commit status the queue sets on what it checked (a develop rule can require it)
 MARK = "orch/merge-queue"
 MOVED = (
     "RENAMED",
 )  # gh's changeType of a file moved from another path (a copy leaves the old file as it was)
+FILES_SHOWN = 100  # gh's file list of a pull request ends here
+FILES_MOST = 3000  # and GitHub's own whole list here: with this many, some may be left out
 # GitHub also answers 404 when the token cannot see the ref: only this 422 line means the branch is really gone
 GONE = ("reference does not exist",)
 RUNS_MOST = 1000  # GitHub's limit for a search of workflow runs by time
@@ -28,6 +30,13 @@ ENDED = {
     "failure": "fail", "timed_out": "fail", "action_required": "fail", "startup_failure": "fail",
 }  # fmt: skip
 LAG_READS = 30  # reads per look at most; a pull request has a few runs, so this is never reached by its own
+
+
+def files_cut(v: dict) -> bool:
+    """The pull request's file list may lack some: gh gave as many as it ever lists, and the whole list could not
+    be read (GitHub.pr sets filesWhole when it was)."""
+    files = v.get("files")
+    return isinstance(files, list) and len(files) >= FILES_SHOWN and v.get("filesWhole") is not True
 
 
 def _first_line(text: str) -> str:
@@ -69,7 +78,54 @@ class GitHub:
         if not isinstance(v, dict) or not isinstance(v.get("headRefOid"), str):
             return None
         self._old_names(url, v.get("files"), v["headRefOid"])
+        if files_cut(v):
+            whole = self._all_files(url, v)
+            if whole is not None:
+                v["files"], v["filesWhole"] = whole, True
         return v
+
+    def _all_files(self, url: str, v: dict) -> list[dict] | None:
+        """Every file of a pull request with more than gh lists, in gh's form with each renamed file's old path
+        (ORCH-6186); None when GitHub did not give the whole list for the head in `v`. A whole list is kept until
+        the head, the base or the number of files changes, since each read counts against GitHub's call limit; a
+        failed one is read again at the next look."""
+        head, count = v["headRefOid"], v.get("changedFiles")
+        if type(count) is not int or count >= FILES_MOST:
+            return None
+        kept = self.__dict__.setdefault("_whole", {})  # url -> (what it was read for, the files)
+        key = (head, v.get("baseRefName"), count)
+        if url in kept and kept[url][0] == key:
+            return list(kept[url][1])
+        try:
+            repo, number = parse_url(url)
+        except Refused:
+            return None
+        got = self._run(
+            "api", "--paginate", f"repos/{repo}/pulls/{number}/files?per_page=100",
+            "--jq", ".[] | [.filename, .status, .previous_filename] | @json", timeout=120,
+        )  # fmt: skip
+        if got.returncode != 0:
+            return None
+        files = {}
+        for line in filter(None, (got.stdout or "").split("\n")):  # a name may hold other line breaks
+            try:
+                path, status, old = json.loads(line)
+            except (ValueError, TypeError):
+                return None
+            if not (isinstance(path, str) and path and isinstance(status, str)):
+                return None
+            files[path] = {"path": path, "changeType": status.upper()}
+            if isinstance(old, str) and old:
+                files[path]["previousPath"] = old
+        if len(files) != count or any(f.get("path") not in files for f in v["files"] if isinstance(f, dict)):
+            return None  # cut off, or a list of something else than gh's first files
+        now = self._json("pr", "view", url, "--json", "headRefOid,baseRefName,changedFiles")
+        if not isinstance(now, dict):
+            return None
+        if (now.get("headRefOid"), now.get("baseRefName"), now.get("changedFiles")) != key:
+            return None  # a push or another base branch in between: the list may be of either
+        kept[url] = (key, list(files.values()))
+        return list(files.values())
 
     def _old_names(self, url: str, files, head: str) -> None:
         """Give each renamed file its old path (previousPath), which gh's file list leaves out: moving a
@@ -78,7 +134,7 @@ class GitHub:
         count only when the head is still the one the file list came from (a push in between could rename other
         files)."""
         moved = [f for f in files or () if isinstance(f, dict) and f.get("changeType") in MOVED]
-        if not moved or len(files) >= 100:  # 100 listed: the queue treats it as unknown anyway
+        if not moved or len(files) >= FILES_SHOWN:  # a full list: _all_files reads it, old paths too
             return
         try:
             repo, number = parse_url(url)

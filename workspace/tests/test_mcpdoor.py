@@ -58,11 +58,14 @@ for line in sys.stdin:
 """
 
 
-def _admin(root, servers):
+def _admin(root, servers, ok=True):
     sec = net.secrets_dir(root)
     sec.mkdir(parents=True, exist_ok=True)
     (sec / "mcp.json").write_text(json.dumps({"mcpServers": servers}))
     mcplist.record_admin(root, servers)
+    for name, server in servers.items():  # and a person said yes to its programs once (ORCH-5831)
+        if ok and mcplist.NAME_RE.match(name) and (mcplist.shape(server)[0] or {}).get("command"):
+            mcplist.approve(root, name, checked=True)
 
 
 @pytest.fixture
@@ -489,6 +492,7 @@ def test_the_call_log_has_no_contents(ws, door, web, run):
     assert door.hash({"a": 1, "b": 2}) == door.hash({"b": 2, "a": 1})
     out = run("mcp", "log", "--server", "docs")[1]
     assert "docs delete_file: refused (blocked)" in out and "files" not in out
+    assert f"  {tickets.load(ws, door.tid)['key']}  docs" in out and door.tid not in out
     assert len(json.loads(run("mcp", "log", "--ticket", door.tid, "--last", "1", "--json")[1])["calls"]) == 1
 
 

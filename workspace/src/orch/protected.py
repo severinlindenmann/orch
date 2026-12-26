@@ -9,6 +9,9 @@ or deploy step (its text starts with "Release" or "Deploy") may connect.
 The same hook also keeps simulator and Xcode starts off this computer when the workspace says phone
 builds run in CI only (orch.iosbuilds, ORCH-2601).
 
+Only a tool with a before-tool hook has it (guard_hooks in agents/reminder.json), and the step's text is
+the helper's own to write (R5.3).
+
 Light security: a guard against a helper's mistake, not against a person or a malicious helper. The command
 is read as text; a name inside a script file is not seen. Aliases of ~/.ssh/config are followed both ways
 (an alias and its HostName count as the same machine).
@@ -22,9 +25,25 @@ import re
 import sys
 from pathlib import Path
 
+from orch import iosbuilds
+
 REMOTE_TOOLS = frozenset({"ssh", "scp", "sftp", "rsync", "mosh", "autossh", "ssh-copy-id"})
 _SEGMENT = re.compile(r"[;|&\n]+")
 _WORD = re.compile(r"[^\s'\"`()<>{}]+")
+# ORCH-5662: programs whose words are only text to them (a message, a search), and programs that store or show
+# what they are handed and never run it. Everything else may run a text, so it is read strictly.
+_TEXT_TOOLS = frozenset({"echo", "printf", "rg", "grep", "egrep", "fgrep"})
+_TEXT_SUBS = {
+    "git": frozenset({"commit", "log", "tag", "notes"}),
+    "gh": frozenset({"pr", "issue", "release"}),
+    "orch": frozenset({"ask", "check", "evidence", "log", "note", "ticket"}),
+}
+_STORES = frozenset({"cat", "tee", "cd", "ls", "head", "tail", "wc", "mkdir", "pwd", "true"})
+_GIT_STORES = frozenset({"add", "push", "status", "diff", "fetch", "pull", "show", "switch", "checkout"})
+_FLOW = re.compile(r"[|>]|<<|<\(")  # a text may go from one program of the line to another
+# shell forms the one shell reader does not know, and a file git itself runs or reads
+_UNREAD = re.compile(r"\$'|\$\{|<<<|\bcase\b|\\`|`[^`]*#|\.git/|\.husky|hooks")
+_DOC = re.compile(r"<<(-?)[ \t]*(['\"]?)(\w+)\2(?=[\s;|&)]|$)")  # a here-document with a plain mark
 _DEPLOY = re.compile(r"^\s*(release|deploy)\b", re.IGNORECASE)
 
 
@@ -71,20 +90,78 @@ def _host_of(word: str) -> str:
     return w.split(":", 1)[0].split("/", 1)[0]
 
 
+def _connects(words: list[str], names: set[str]) -> str | None:
+    """The listed machine that stands anywhere after a remote tool in these words."""
+    for i, w in enumerate(words):
+        if os.path.basename(w) in REMOTE_TOOLS:
+            for arg in words[i + 1 :]:
+                host = _host_of(arg)
+                if host in names:
+                    return host
+                # -oHostName=x / -o HostName=x is rare; a plain scp "host:path" is covered above
+    return None
+
+
+def _plain(text: str, names: set[str]) -> str | None:
+    """The strict reading: every word counts, also one inside quotes."""
+    found = (_connects(_WORD.findall(seg), names) for seg in _SEGMENT.split(text))
+    return next((host for host in found if host), None)
+
+
+def _kind(name: str, args: list[str]) -> str:
+    """ "text": the words are only text to this program; "stores": it runs nothing it is handed; else ""."""
+    if name in _TEXT_TOOLS:
+        return "" if any(a.startswith("--pre") for a in args) else "text"  # rg --pre <program>
+    if name in _STORES:
+        return "stores"
+    if name == "git":
+        while args[:1] == ["-C"]:
+            args = args[2:]
+    sub = args[0] if args else ""
+    if sub in _TEXT_SUBS.get(name, ()):
+        return "text"
+    return "stores" if name == "git" and sub in _GIT_STORES else ""
+
+
+def _docs_read(command: str) -> bool:
+    """Is every here-document of the line one whose text surely is only text: its mark is plain, its end is
+    there, and the shell runs no $(...) in it?"""
+    docs = list(_DOC.finditer(command))
+    if len(docs) != command.count("<<"):
+        return False
+    for m in docs:
+        rest = command[m.end() :]
+        if not re.search(rf"^\t*{m[3]}\r?$", rest, re.MULTILINE):
+            return False
+        if not m[2] and ("$(" in rest or "`" in rest):
+            return False
+    return True
+
+
 def find_target(command: str, machines: list[str], home: Path | None = None) -> str | None:
-    """The listed machine this command connects to, or None."""
+    """The listed machine this command connects to, or None. ORCH-5662: a tool and a machine that are only
+    named in a message, a search, a comment or a here-document for a file are no connection. As soon as
+    another program of the line could run that text, the strict reading stays."""
     names = expand(machines, home)
-    if not names:
+    strict = _plain(command or "", names) if names else None
+    if strict is None:
         return None
-    for seg in _SEGMENT.split(command or ""):
-        words = _WORD.findall(seg)
-        for i, w in enumerate(words):
-            if os.path.basename(w) in REMOTE_TOOLS:
-                for arg in words[i + 1 :]:
-                    host = _host_of(arg)
-                    if host in names:
-                        return host
-                    # -oHostName=x / -o HostName=x is rare; a plain scp "host:path" is covered above
+    cmds: list[list[str]] = []
+    iosbuilds._scan(command, 0, cmds, [])  # noqa: SLF001 - the one shell reader
+    if _UNREAD.search(command) or not _docs_read(command):
+        return strict
+    flows = _FLOW.search(command) is not None
+    for words in cmds:
+        if all(w.isdigit() for w in words):  # what the reader leaves of 2>&1
+            continue
+        name, args, shell = iosbuilds._command(words)  # noqa: SLF001
+        kind = "" if shell else _kind(name, args)
+        if not kind and (flows or any("$" in w for w in words)):
+            return strict
+        front = words[: len(words) - len(args)]  # VAR=value and wrappers in front of the program
+        read = " ".join(front if kind == "text" else words)
+        if _plain(re.sub("[=,]", " ", read), names):
+            return strict
     return None
 
 
@@ -136,8 +213,6 @@ def hook_answer(data) -> str | None:
         root = Path(env) if env else workcheck.find_root(Path(data.get("cwd") or os.getcwd()))
         why = verdict(root, command, os.environ.get("ORCH_TICKET"))
         if not why:  # ORCH-2601: with "iOS builds in CI only" on, no simulator and no Xcode build here
-            from orch import iosbuilds
-
             cwd = data.get("cwd")
             why = iosbuilds.verdict(root, command, Path(cwd) if isinstance(cwd, str) and cwd else None)
         if not why:

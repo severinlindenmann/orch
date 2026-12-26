@@ -1,0 +1,20 @@
+{
+  "v": 1,
+  "exit": 0,
+  "ms": 840,
+  "out_bytes": 12,
+  "err_bytes": 0,
+  "cut": false,
+  "reached": [
+    {
+      "address": "db.intern:5432",
+      "allowed": true
+    }
+  ],
+  "files": [
+    {
+      "name": "export.csv",
+      "bytes": 2048
+    }
+  ]
+}

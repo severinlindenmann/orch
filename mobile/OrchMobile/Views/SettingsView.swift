@@ -210,7 +210,7 @@ struct SettingsView: View {
             }.onChange(of: confirmSignOut) { _, shown in
                 guard shown else { return }
                 if reduceMotion { proxy.scrollTo("signout-card", anchor: .bottom) }
-                else { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("signout-card", anchor: .bottom) } }
+                else { withAnimation(Motion.smooth) { proxy.scrollTo("signout-card", anchor: .bottom) } }
             }
         }.background(Theme.bg.ignoresSafeArea()).foregroundStyle(Theme.text)
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline).toolbar(.visible, for: .navigationBar)

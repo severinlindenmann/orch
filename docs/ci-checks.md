@@ -33,7 +33,8 @@ steps are marked `continue-on-error`, so its check stays green and only a warnin
 A pull request into develop on its own runs one **light** job (`scripts/ci_light.py`, about 5 minutes): words and
 style, ruff, the workspace tests that import the modules it changed (or a quarter of the suite as a sample when it
 changes what all tests share, a module no test imports, or more than a quarter of the suite; the test files it changed
-run by name next to that sample, unless they alone are more than a quarter: ORCH-4834), the rule tests that
+run by name next to that sample, unless they alone are more than a quarter: ORCH-4834; the sample leaves out the files
+that already ran whole: ORCH-4872), the rule tests that
 read the whole tree (`RULE_TESTS` plus every file named `test_no_*`, `test_*_lint`, `test_*_seams`, `test_*_scan_doors`,
 `test_*names*` or `test_spawn_argv`, and the node ids in `RULE_NODES`; about 25 s; they made most red queue groups on
 18-19 Nov), the suites of the add-ons it changed, the click-throughs it changed. A new rule test runs on every pull request by its file name alone.
@@ -397,7 +398,10 @@ program reads but not the ones it sets).
 The same `route` job decides (`scripts/edge_route.py`), with the Mac's rules:
 
 - **Only trusted runs**: a push to develop, the nightly run, a manual run and a release pull request. Pull requests
-  into develop stay on GitHub's machines for these jobs. The runner's job hook also refuses fork PRs.
+  into develop stay on GitHub's machines for these jobs. Merge queue groups (`orch-queue/` branches of this
+  repository) and manual runs on `copilot/` branches do reach orch edge for other jobs with
+  `EDGE_RUNNER=orch-edge-queue` (below). The runner's job hook lets those in and refuses every other pull request
+  into develop and every pull request from a fork.
 - **One setting moves them back**: repository variable `EDGE_RUNNER`. `orch-edge` = orch edge; anything else or
   unset = GitHub's machines (the default). `orch-edge-long`
   sends only the long runs that wait for nobody there: the nightly runs (ci.yml and the full e2e.yml) and manual

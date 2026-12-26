@@ -134,3 +134,9 @@ test('ORCH-3976: Plain terminal 2 and Empty helper 3 end and start only themselv
   const one = liveEndModel({id:'t_ter111', kind:'terminal', number:1, status:'idle', lines:[]});
   assert.deepEqual(plain(one.endOp), ['session.end', {kind:'terminal'}]);
 });
+
+test('ORCH-5536: before the sessions list answered, End on Empty helper 2 still knows its number', () => {
+  assert.match(source, /x && x\.running \? \{id:x\.id, kind:x\.kind \|\| '', number:x\.number, status:'working', lines:\[\]\}/);
+  const layer = fs.readFileSync(path.join(web, 'pages/live-layer.js'), 'utf8');
+  assert.match(layer, /live, kind:x\.kind, number:x\.number, running,/);
+});

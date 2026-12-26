@@ -1,0 +1,217 @@
+// The web app's page script with no browser, third round of reading (ORCH-5248): the parts the relay joins into
+// /app/app.js (api.rs app_js) run here against a small stand-in for the page, the network, the browser's stores,
+// its player and its microphone. Each case is one thing a person does and what the page must do then.
+// Run: node --test relay/tests/web-app-page-more.test.cjs
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const WEB = path.join(__dirname, '..', 'web');
+const read = (f) => fs.readFileSync(path.join(WEB, f), 'utf8');
+// the order of api.rs app_js(); the last line hands the test what it looks at
+const PARTS = ['core', 'data', 'feed', 'cards-v2', 'cards', 'signin', 'screens', 'more', 'offline', 'main'];
+const SRC = `${read('app/rules.js')}\n;\n(function () {\n'use strict';\n${PARTS.map((p) => read('app/' + p + '.js')).join('\n')}
+;window.__app = { P, D, V, S, speak, cut, startWeb, startRec, stopRec, moreClick, openView, answerQ, get DEV() { return DEV; } };\n})();\n`;
+
+// Anything on the page: takes every call, keeps what is set on it.
+function el() {
+  return { hidden: false, dataset: {}, style: { setProperty() {} }, classList: { toggle() {}, add() {}, remove() {} }, elements: {},
+    innerHTML: '', textContent: '', value: '', scrollTop: 0, scrollHeight: 0, clientHeight: 0, offsetHeight: 0, firstChild: null, open: false,
+    addEventListener() {}, setAttribute() {}, removeAttribute() {}, getAttribute: () => null, focus() {}, close() {}, showModal() {}, reset() {},
+    contains: () => false, matches: () => false, closest: () => null, replaceWith() {}, remove() {}, appendChild() {},
+    querySelector: () => el(), querySelectorAll: () => [] };
+}
+const store = (kept) => ({ getItem: (k) => (k in kept ? kept[k] : null), setItem: (k, v) => { kept[k] = String(v); }, removeItem: (k) => { delete kept[k]; } });
+const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body, body: null });
+const file = () => ({ ok: true, status: 200, blob: async () => new Blob(['x']), text: async () => 'x', body: null });
+const tick = (ms = 20) => new Promise((r) => setTimeout(r, ms));
+// The browser's IndexedDB, as much as the page uses: one store per database, kept in `kept` ({name: Map}).
+function idb(kept) {
+  return { deleteDatabase(n) { delete kept[n]; },
+    open(name) {
+      const m = (kept[name] = kept[name] || new Map());
+      const st = { get: (k) => ({ result: m.get(k) }), getAll: () => ({ result: [...m.values()] }), put: (v, k) => { m.set(k, v); return { result: k }; }, delete: (k) => { m.delete(k); return {}; }, clear: () => { m.clear(); return {}; } };
+      const db = { createObjectStore() {}, close() {}, transaction: () => { const tx = { objectStore: () => st }; setImmediate(() => tx.oncomplete && tx.oncomplete()); return tx; } };
+      const r = { result: db }; setImmediate(() => r.onsuccess && r.onsuccess()); return r;
+    } };
+}
+
+// One page load. `net(path, opts)` answers every request (a thrown error = no connection); `local` is what the
+// browser kept in localStorage, `kept` in IndexedDB; `mic()` hands out a microphone. Returns the page's own state,
+// what it asked the relay, every line it showed at the bottom (toasts), the players and the page's parts by selector.
+function load({ net, local = {}, kept = {}, mic }) {
+  const calls = [], toasts = [], audios = [], byId = {};
+  const one = (k) => (byId[k] = byId[k] || el());
+  let shown = '';
+  Object.defineProperty(one('.toasts'), 'innerHTML', { get: () => shown, set: (v) => { shown = v; if (v) toasts.push(v.replace(/<[^>]+>/g, '')); } });
+  class Audio { constructor() { this.paused = true; audios.push(this); } addEventListener() {} async play() { this.paused = false; } pause() { this.paused = true; } }
+  class MediaRecorder { constructor(stream) { this.stream = stream; this.mimeType = 'audio/webm'; } static isTypeSupported() { return true; } start() {} stop() {} }
+  const ctx = {
+    console, TextEncoder, TextDecoder, URL, URLSearchParams, Blob, AbortController, atob, btoa, crypto: globalThis.crypto, Audio, MediaRecorder,
+    document: { body: el(), hidden: false, activeElement: null, querySelector: one, querySelectorAll: () => [], getElementById: one, createElement: () => el(), addEventListener() {} },
+    localStorage: store(local), sessionStorage: store({}),
+    location: { hash: '', pathname: '/app', search: '', host: 'relay.test', assign() {} }, history: { replaceState() {} },
+    navigator: { userAgent: 'node', maxTouchPoints: 0, onLine: true, mediaDevices: { getUserMedia: () => mic() } },
+    indexedDB: idb(kept),
+    matchMedia: () => ({ matches: false, addEventListener() {} }),
+    CSS: { escape: (s) => String(s) },
+    isSecureContext: true,
+    addEventListener() {}, removeEventListener() {},
+    setTimeout: (fn, ms) => { const h = setTimeout(fn, ms); h.unref(); return h; }, clearTimeout,
+    setInterval: () => ({}), clearInterval() {},
+    fetch: async (p, o = {}) => { calls.push({ path: p, method: o.method || 'GET', headers: o.headers || {} }); return net(p, o); },
+  };
+  ctx.window = ctx;
+  vm.runInNewContext(SRC, ctx);
+  return { app: ctx.__app, calls, toasts, audios, one, body: ctx.document.body };
+}
+const settle = async (until, what) => {
+  for (let i = 0; i < 400; i++) { if (until()) return; await tick(5); }
+  assert.fail('waited too long for: ' + what);
+};
+
+const ME = { kind: 'web', device: 'ph_web1', name: 'Chrome on Mac', person: 'Anna', shared: false, has_key: true, stepped_up: true, workspaces: [], push_key: 'AAAA', push_on: false };
+// A relay that answers a signed-in browser: nothing in its lists, every write taken. `more` answers first.
+const relay = (more) => (p, o) => {
+  const own = more && more(p, o);
+  if (own) return own;
+  if (p === '/app/me') return json(200, ME);
+  if (p === '/v1/feed/live') return json(503, {});
+  if (p.startsWith('/v1/feed')) return json(200, { items: [], more: false });
+  if ((o.method || 'GET') !== 'GET') return json(200, {});
+  return json(200, { items: [] });
+};
+const signedIn = async (opts) => { const page = load(opts); await settle(() => page.app.D.loaded, 'the signed-in start'); return page; };
+// a microphone whose tracks say whether they were stopped
+const microphone = () => { const tracks = [{ stopped: false, stop() { this.stopped = true; } }]; return { tracks, getTracks: () => tracks }; };
+
+test('no connection: an answer that cannot go out says so in the page\'s words, not the browser\'s', async () => {
+  const { app, toasts } = await signedIn({ net: relay((p) => { if (p === '/v1/phone/answer') throw new TypeError('Failed to fetch'); }) });
+  await app.answerQ('m_q1', { answer: 'yes' }, 'yes');
+  const last = toasts[toasts.length - 1];
+  assert.doesNotMatch(last, /Failed to fetch/, 'the browser\'s own error text is not shown');
+  assert.match(last, /could not be reached/);
+});
+
+test('waiting texts: one sent and one refused in the same go still tells which one was lost', async () => {
+  const t = Math.floor(Date.now() / 1000);
+  const waiting = (cid, text, at) => [cid, { cid, dev: 'ph_web1', at, t, to: 'ws_a', ticket: null, text, body: JSON.stringify({ to: 'ws_a', client_id: cid, text }), proof: t + '.x' }];
+  const kept = { 'orch.relay.outbox': new Map([waiting('c1', 'the offer for Basel', 1), waiting('c2', 'thanks', 2)]) };
+  let sends = 0;
+  const { toasts, calls } = await signedIn({ kept, net: relay((p, o) => (p === '/v1/phone/send' && o.method === 'POST' ? json(++sends === 1 ? 400 : 200, { message: 'no' }) : null)) });
+  await settle(() => calls.filter((c) => c.path === '/v1/phone/send').length === 2 && toasts.length > 0, 'both waiting texts tried');
+  await tick(80);
+  assert.strictEqual(kept['orch.relay.outbox'].size, 0, 'nothing waits any more');
+  const last = toasts[toasts.length - 1];
+  assert.match(last, /could not be sent/, 'the line that stays says a text was lost');
+  assert.match(last, /the offer for Basel/, 'and names it');
+});
+
+test('signed out by the relay while a text is read aloud: the reading stops', async () => {
+  const { app, audios, body } = await signedIn({ net: relay((p) => (p.startsWith('/v1/phone/speech/') ? file() : null)) });
+  await app.speak('m_1', 'The offer', 'Sales');
+  assert.strictEqual(audios.length, 1);
+  assert.strictEqual(audios[0].paused, false, 'it plays');
+  app.cut();
+  assert.strictEqual(body.dataset.state, 'cut');
+  assert.strictEqual(audios[0].paused, true, 'no helper text is read on after the sign-out');
+  assert.strictEqual(app.S.id, null);
+});
+
+test('signed out by the relay while the microphone records: the microphone is let go', async () => {
+  const mics = [];
+  const { app, toasts } = await signedIn({ net: relay(), mic: async () => { const m = microphone(); mics.push(m); return m; } });
+  await app.startRec('composer');
+  assert.strictEqual(app.V.rec, 'composer');
+  const before = toasts.length;
+  app.cut();
+  assert.ok(mics[0].tracks[0].stopped, 'the microphone is off');
+  assert.strictEqual(app.V.rec, null);
+  await tick(30);
+  assert.strictEqual(toasts.length, before, 'and nothing is said about a recording nobody sends');
+});
+
+test('the next person at this browser does not get the settings of the one before', async () => {
+  let speak = 'never';
+  const { app } = await signedIn({ net: relay((p, o) => (p === '/v1/phone/settings' && (o.method || 'GET') === 'GET' ? json(200, { speak }) : null)) });
+  await settle(() => app.V.settings && app.V.settings.speak === 'never', 'Anna\'s settings');
+  app.cut();
+  assert.strictEqual(app.V.settings, null, 'nothing of Anna\'s settings stays in the page');
+  speak = 'always';
+  await app.startWeb({ ...ME, device: 'ph_web2', person: 'Ben' }, false);
+  await settle(() => app.V.settings && app.V.settings.speak === 'always', 'Ben\'s own settings are read');
+});
+
+test('comments on a picture: Change on a comment opens that comment, also when an emptied one above it goes', async () => {
+  const { app, one } = await signedIn({ net: relay() });
+  const pin = (n, text) => ({ n, anchor: { type: 'image', x_e6: n, y_e6: n }, place: { x: 0.1 * n, y: 0.1 }, text });
+  Object.assign(app.V, { kind: 'view', id: 'b_1', view: { title: 'Poster', kind: 'image', blob: 'b_1', src: 'blob:x' }, pins: [pin(1, ''), pin(2, 'make the logo bigger'), pin(3, 'other blue')], pinEdit: 1 });
+  one('[data-pin-text="1"]').value = ''; // the first comment's words were deleted
+  app.moreClick({}, {}, { pinEdit: '2' }); // Change on "make the logo bigger"
+  assert.strictEqual(app.V.pins.length, 2, 'the emptied comment is gone');
+  const open = app.V.pins.find((p) => p.n === app.V.pinEdit);
+  assert.ok(open, 'a comment is open to change');
+  assert.strictEqual(open.text, 'make the logo bigger');
+});
+
+test('read aloud: a first text that fails late does not stop the second one that plays', async () => {
+  let first;
+  const slow = new Promise((ok) => { first = ok; });
+  const { app, audios, toasts } = await signedIn({ net: relay((p) => (p === '/v1/phone/speech/m_a' ? slow : p === '/v1/phone/speech/m_b' ? file() : null)) });
+  const a = app.speak('m_a', 'First', 'Sales');
+  await tick();
+  await app.speak('m_b', 'Second', 'Sales');
+  assert.strictEqual(app.S.id, 'm_b');
+  const before = toasts.length;
+  first(json(429, { message: 'Many readings in a short time.' }));
+  await a;
+  assert.strictEqual(app.S.id, 'm_b', 'the second text is still the one read');
+  assert.strictEqual(audios[audios.length - 1].paused, false, 'and it still plays');
+  assert.strictEqual(toasts.length, before, 'nothing is said about the text the person left');
+});
+
+test('the microphone button pressed twice in a row asks for one microphone, and Delete lets it go', async () => {
+  const mics = [], asked = [];
+  const { app } = await signedIn({ net: relay(), mic: () => new Promise((ok) => { asked.push(() => { const m = microphone(); mics.push(m); ok(m); }); }) });
+  const one = app.startRec('composer'), two = app.startRec('composer'); // the second press comes before the browser answered
+  await tick();
+  for (const give of asked) give();
+  await Promise.all([one, two]);
+  app.stopRec(true); // Delete
+  await tick();
+  assert.ok(mics.length >= 1);
+  assert.ok(mics.every((m) => m.tracks[0].stopped), 'no microphone stays on');
+  assert.strictEqual(app.V.rec, null);
+});
+
+test('an old browser link opens a picture result with its own sign-in and stays signed in', async () => {
+  const auth = (o) => (o.headers || {}).Authorization === 'Bearer tok_old';
+  const net = (p, o) => {
+    if (!auth(o)) return json(401, { error: 'signed_out' });
+    if (p === '/app/me') return json(200, { kind: 'browser', old_link_ends: null });
+    if (p.startsWith('/v1/phone/blobs/')) return file();
+    return relay()(p, o);
+  };
+  const { app, calls, body } = await signedIn({ net, local: { 'orch.relay.device': JSON.stringify({ id: 'ph_old1', token: 'tok_old' }) } });
+  const view = { title: 'Poster', kind: 'image', blob: 'b_1' };
+  app.openView(view);
+  await settle(() => calls.some((c) => c.path === '/v1/phone/blobs/b_1'), 'the picture is asked for');
+  await tick(40);
+  assert.strictEqual(body.dataset.state, 'app', 'the browser is still signed in');
+  assert.ok(app.DEV, 'the link is kept');
+  assert.ok(view.src, 'the picture is there');
+});
+
+test('relay admin page: stopping one old browser link says "1 old browser link stopped"', async () => {
+  const line = (/^async function stopOldLinks\(\)\{.*\}$/m.exec(read('portal.html')) || [])[0];
+  assert.ok(line, 'portal.html has stopOldLinks on one line');
+  const said = (stopped) => new Promise((ok, no) => {
+    vm.runInNewContext(line + '\nstopOldLinks().catch(no);', { confirmDialog: async () => true, api: async () => ({ stopped }), toast: ok, route: async () => {}, oldLinks: {}, no });
+  });
+  assert.strictEqual(await said(1), '1 old browser link stopped');
+  assert.strictEqual(await said(3), '3 old browser links stopped');
+  assert.strictEqual(await said(0), '0 old browser links stopped');
+});

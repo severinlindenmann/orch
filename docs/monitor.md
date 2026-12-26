@@ -225,7 +225,7 @@ Bad query values answer 400 `{"error": "<plain words>"}`; any other method 405.
      {"id": "volumes-backup", "mount": "/Volumes/Backup", "label": "Backup", "external": true, "total_gb": 931.5,
       "free_gb": 454.7, "free_pct": 48.8, "orch": false, "days_to_full": null}]
  }],
- "holding": [{"rule": "b-memory-busy", "why": "Memory short: new helpers wait: This computer memory_pct 93.8",
+ "holding": [{"rule": "b-memory-busy", "target": "computer:this", "why": "Memory short: new helpers wait: This computer 93.8% memory used",
               "since": "2026-12-09T14:57:10Z"}],
  "alerts": [{"id": "b-leftover-programs|programs:b-leftover-programs:t_abc123", "rule": "b-leftover-programs",
              "title": "Programs a finished helper left behind", "target": "programs:b-leftover-programs:t_abc123",

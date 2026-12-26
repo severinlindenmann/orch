@@ -515,6 +515,10 @@ def wire(root: Path, msg: dict) -> dict:
         return msg
     if msg.get("schema") == SCHEMA_V2:
         return _ready(root, {**msg, "to": PERSON})
+    if isinstance(msg.get("body"), dict) and "inbox_view" in msg["body"]:
+        # no chat item (ORCH-5946): made for this one phone (another person's shows only their own drops), and
+        # the Inbox tab reads it from the phone's own list, never from the feed every device gets
+        return msg
     m = to_person(root, msg)
     return msg if m is None else _ready(root, m)
 
@@ -965,6 +969,33 @@ def _as_v1_answer(root: Path, m: dict) -> dict | None:
     }
 
 
+def counts(root: Path, answer) -> str:
+    """The reason of an `answered` that stands over a device's own answer (message-standard.md §12.3): one
+    line, 200 characters at most. A password or key in it is hidden first, before anything is cut, so the
+    state is never refused for it (R5.2)."""
+    from orch import relay
+
+    said = "The answer that counts: "
+    words = " ".join(relay.chat_wire(root, PERSON, str(answer))[1].split())
+    room = 200 - len(said)
+    return said + (words if len(words) <= room else words[: room - 1].rstrip() + "…")
+
+
+def _other_answer(root: Path, v1: dict, answer) -> str | None:
+    """The reason that names our answer to a device that gave another one, only when its person may answer
+    here (the same checks as an answer that is applied); None: the same answer, or nothing to tell."""
+    from orch import people, relay
+
+    asked, _ = relay._answer_asked(root, v1)
+    if asked is None or relay._real_option(root, asked, v1["body"]["answer"]) == str(answer):
+        return None
+    try:
+        relay._people_check(root, v1, relay._phone_action(root, asked))
+    except people.PhoneRefused:
+        return None
+    return counts(root, answer)
+
+
 def device_answer(root: Path, m: dict) -> tuple[str, str | None]:
     """A device's signed answer the relay handed on (§12.3): checked again here before it is used, then the
     owner's state goes out once. (note, ticket id when the answer was applied)."""
@@ -993,7 +1024,8 @@ def device_answer(root: Path, m: dict) -> tuple[str, str | None]:
         q = {}
     if q.get("answer") is not None:  # answered here first: the workspace's value stands
         where = "phone" if q.get("via") == "phone" else "workspace"
-        owner_state(root, of, "answered", where, None, chat, tk)
+        # after a tie the device still shows its own answer: name the one that counts (ORCH-5371)
+        owner_state(root, of, "answered", where, _other_answer(root, v1, q["answer"]), chat, tk)
         return "already answered here: the workspace's answer stands", None
     note, tid = relay._apply_answer(root, v1)
     if tid and v1["body"].get("discard"):  # closed without an answer: every place says why

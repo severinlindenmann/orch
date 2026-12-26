@@ -95,6 +95,9 @@ def _http(method: str, url: str, headers: dict, body: bytes | None) -> tuple[int
 fetch = _http  # tests put a fake in its place
 
 
+PLAIN_HOST = re.compile(r"(?:[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.?|\[[0-9A-Fa-f:.]+\])(?::\d+)?\Z")
+
+
 def _https(url) -> str:
     if not isinstance(url, str):
         raise Refused("The sign-in server named an address that is not an https address.")
@@ -107,6 +110,8 @@ def _https(url) -> str:
     except ValueError:
         raise Refused("The sign-in server named an address that is not an https address.") from None
     if p.scheme != "https" or not p.hostname or p.username or p.password or p.fragment:
+        raise Refused("The sign-in server named an address that is not an https address.")
+    if "\\" in u or not PLAIN_HOST.match(p.netloc):  # a browser would go to another host than the one shown
         raise Refused("The sign-in server named an address that is not an https address.")
     return url.strip()
 
@@ -191,7 +196,17 @@ def _resource_ok(resource, server_url: str) -> bool:
     if not isinstance(resource, str):
         return False
     r, s = canonical(resource), canonical(server_url)
-    return _origin(r) == _origin(s) and (_path(s) + "/").startswith(_path(r) + "/")
+    return _same_origin(r, s) and (_path(s) + "/").startswith(_path(r) + "/")
+
+
+def _same_origin(a: str, b: str) -> bool:
+    """One origin, with or without the usual https port written out."""
+
+    def plain(url: str) -> str:
+        o = _origin(url)
+        return o.removesuffix(":443") if o.startswith("https://") else o
+
+    return plain(a) == plain(b)
 
 
 def resource_metadata(server_url: str, hint: str | None) -> dict | None:
@@ -456,6 +471,12 @@ def _b64(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
 
 
+def host(url: str) -> str:
+    """Where a checked address (_https) goes, as a person reads it: its host, and a port when it names one."""
+    p = urllib.parse.urlsplit(url)
+    return (p.hostname or "") + (f":{p.port}" if p.port else "")
+
+
 def start(
     root: Path,
     name: str,
@@ -468,13 +489,14 @@ def start(
     save=None,
 ) -> dict:
     """Begin a sign-in: discovery, the client, PKCE and state, kept as the server's pending sign-in (10
-    minutes, outside the folder). {url (to open in a browser), redirect, port, sock}. port: the loopback port
-    the caller listens on; None: the kept client's port, else a free one. bind: orch listens itself; the
-    listener is bound before the client is chosen (the kept client's port when free, else a new one) and
-    comes back as `sock`, so no other program can take the port in between. via: "workspace" or "relay" brings
-    the answer to that https address instead (mcpreturn.py); port and sock are then None.
-    another: the provider asks which account, also when the browser is signed in there already. save: keeps
-    the pending sign-in in place of mcpsignin.pending_write (mcpweb.py: only while no newer one began)."""
+    minutes, outside the folder). {url (to open in a browser), host (of that page), redirect, port, sock}.
+    port: the loopback port the caller listens on; None: the kept client's port, else a free one. bind: orch
+    listens itself; the listener is bound before the client is chosen (the kept client's port when free,
+    else a new one) and comes back as `sock`, so no other program can take the port in between. via:
+    "workspace" or "relay" brings the answer to that https address instead (mcpreturn.py); port and sock are
+    then None. another: the provider asks which account, also when the browser is signed in there already.
+    save: keeps the pending sign-in in place of mcpsignin.pending_write (mcpweb.py: only while no newer one
+    began)."""
     from orch import mcpreturn, mcpsignin
 
     t = mcpsignin.target(root, name)
@@ -555,6 +577,7 @@ def start(
         )
         return {
             "url": url,
+            "host": host(url),
             "redirect": client["redirect_uri"],
             "port": port,
             "sock": sock,
@@ -599,7 +622,9 @@ def finish(root: Path, name: str, address: str, *, hold: bool = False) -> dict:
         raise Refused("The answer came from another sign-in server. orch did not sign in.")
     if one.get("error"):
         mcpsignin.pending_drop(root, name, pend["state"])
-        raise Refused(f"The sign-in was not allowed ({one['error'][:60]}).")
+        # the sign-in server's own word: never its control characters on the person's terminal
+        word = "".join(c for c in one["error"] if c.isprintable())[:60]
+        raise Refused(f"The sign-in was not allowed ({word}).")
     if not one.get("code"):
         raise Refused("This address holds no sign-in answer. Paste the whole address the browser shows.")
     t = mcpsignin.target(root, name)
@@ -798,7 +823,10 @@ def wait_callback(sock, deadline: float, state: str, stop=None, page: bytes = DO
                 except OSError:
                     continue
                 line = head.split("\r\n", 1)[0].split(" ")
-                parts = urllib.parse.urlsplit(line[1]) if len(line) >= 2 else None
+                try:
+                    parts = urllib.parse.urlsplit(line[1]) if len(line) >= 2 else None
+                except ValueError:  # an address that cannot be read is a wrong request, not the end
+                    parts = None
                 got = urllib.parse.parse_qs(parts.query).get("state", [""])[0] if parts else ""
                 if (
                     parts is None

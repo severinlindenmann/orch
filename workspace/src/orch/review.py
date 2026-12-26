@@ -11,13 +11,15 @@ Pure data and rules; no server, no UI import.
 
 from __future__ import annotations
 
+import filecmp
 import hashlib
 import json
 import os
 import re
+import stat
 from pathlib import Path
 
-from orch import cardkinds, history, ownerpick, pictures, proofcheck, safefile, ticketindex, tickets
+from orch import arrived, cardkinds, history, ownerpick, pictures, proofcheck, safefile, ticketindex, tickets
 from orch.tickets import Refused
 
 KINDS = ("draft", "check", "link", "choice", "plan", "run")
@@ -1227,7 +1229,7 @@ def _check_files(ticket: dict, root: Path | None) -> list[dict]:
 
     head = f".orch/tickets/{ticket['id']}/evidence/"
     art = f".orch/tickets/{ticket['id']}/artifacts/"
-    proved: set[str] = set()  # ORCH-3599: artifacts a step's evidence already shows (with its title)
+    proved: dict[str, list[str]] = {}  # ORCH-3599: artifact -> its copies a step's evidence already shows
     for c in ticket.get("checklist") or []:
         for ev in (c.get("evidence") if isinstance(c, dict) else None) or []:
             ref = ev.get("ref") if isinstance(ev, dict) else None
@@ -1237,7 +1239,7 @@ def _check_files(ticket: dict, root: Path | None) -> list[dict]:
                 add("evidence", name, title.strip(), str(ev.get("text") or ""))
                 src = ev.get("source")
                 if isinstance(src, str) and src.startswith(art):
-                    proved.add(src[len(art) :])
+                    proved.setdefault(src[len(art) :], []).append(name)
     if root is not None:
         try:
             rows = tickets.artifacts_list(root, ticket["id"])
@@ -1248,12 +1250,36 @@ def _check_files(ticket: dict, root: Path | None) -> list[dict]:
         for a in rows:
             if a["name"].startswith(tickets.FEEDBACK_DIR + "/"):
                 continue  # the person's feedback files are not the result: the card stays the same
-            if a["name"] in proved:
+            if a["name"] in proved and not _changed_since_proof(root, ticket["id"], a, proved[a["name"]]):
                 continue  # shown above from the evidence, with the helper's title
             if shows_picture and (a["name"].rsplit("/", 1)[-1], a["size"]) in options:
                 continue  # a draft the person picked from, not the result the evidence shows
             add("artifacts", a["name"], a["name"].rsplit("/", 1)[-1], f"{a['size']} {a['mtime']}")
     return out
+
+
+def _changed_since_proof(root: Path, tid: str, artifact: dict, copies: list[str]) -> bool:
+    """True when the helper saved the artifact again after its evidence copies were made: the card then shows
+    the new version too. The bytes are read only when the size is the same and the artifact was touched later
+    (ctime too: a file moved or copied over it can keep an older mtime).
+    A copy that is not on this computer (evidence/ is not in git) says nothing: not changed."""
+    base = Path(root) / ".orch" / "tickets" / tid
+    file = base / "artifacts" / artifact["name"]
+    known = False
+    for name in copies:
+        copy = base / "evidence" / name
+        try:
+            was, now = copy.lstat(), file.lstat()
+            if not stat.S_ISREG(was.st_mode) or not stat.S_ISREG(now.st_mode):
+                continue
+            known = True
+            if was.st_size == now.st_size and (
+                max(now.st_mtime, now.st_ctime) <= was.st_mtime or filecmp.cmp(copy, file, shallow=False)
+            ):
+                return False
+        except OSError:
+            continue
+    return known
 
 
 def _pick_option_files(ticket: dict, root: Path) -> set[tuple[str, int]]:
@@ -2538,6 +2564,8 @@ def stack(root: Path, only: str | None = None) -> list[dict]:
                             else {}
                         ),
                         **run_last(t, q, card, root),
+                        # ORCH-5833: a card with a click that acts, brought here from another computer
+                        **({"arrived": came} if (came := arrived.words(root, t["id"], q)) else {}),
                     }
                 )
         if t.get("status") == "review" and t["id"] not in skip:

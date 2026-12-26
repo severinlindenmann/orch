@@ -3,6 +3,8 @@
 Two sources only: the servers the relay admin shared (`.orch/secrets/mcp.json`, written by `orch relay
 refresh`, and the key-store record inventory.py reads) and the workspace's own `.orch/mcp.json` (orch.mcp/1).
 - An admin name is never shadowed: a workspace entry of the same name is left out.
+- An admin's program runs on this computer, so a person here gives it their OK once (ORCH-5831); it is for the
+  program with its arguments, and only another program asks again. An admin's address needs none.
 - Names: lower-case letters, digits, dash and underscore (`NAME_RE`); any other name is left out.
 - A workspace entry is handed over only after a person's OK for exactly that entry (its version, a hash of the
   whole entry); the OK is kept in the key store outside the folder, so the folder file cannot approve itself.
@@ -43,8 +45,9 @@ SHORT = 16  # hex characters of the version a person sees and confirms (64 bits)
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 MAX_TABLE = 32 * 1024  # a config override longer than this would not fit a command line everywhere
 # the key-store record that holds the person's OKs and the servers turned off here (ORCH-5364):
-# {"ok": {name: version}, "off": [name]}
+# {"ok": {name: version}, "off": [name], "admin_ok": {name: program_version}}
 RECORD = "mcp"
+ADMIN_WAITS = "the relay admin shared this program: a person's OK is needed before it runs here"
 OFF_WHY = "turned off here: no helper tool gets it"
 # what orch hands over; anything else needs a key. signin "computer": the program opens its own browser to
 # sign in (ORCH-4622), only shown, never handed over
@@ -157,7 +160,7 @@ def _shape(server: dict) -> tuple[dict | None, str | None]:
             return None, "its address is not an https address"
         if "$" in url:  # the tool fills ${VAR} from the run's settings: it could carry another server's key
             return None, "its address holds a $ (a variable the tool would fill)"
-        out = {"url": url}
+        out = {"url": url.strip()}  # as the sign-in is bound to it (mcpsignin.where)
         if server.get("type") in ("sse", "http"):
             out["type"] = server["type"]
         return out, None
@@ -182,8 +185,12 @@ def _shape(server: dict) -> tuple[dict | None, str | None]:
 
 
 def _https(url: str) -> bool:
+    u = url.strip()
+    if re.search(r"\s", u):  # a blank inside: no program opens it
+        return False
     try:
-        parts = urlsplit(url.strip())
+        parts = urlsplit(u)
+        _ = parts.port  # a port that is no port raises here
     except ValueError:
         return False
     return parts.scheme == "https" and bool(parts.hostname) and not parts.username and not parts.password
@@ -199,9 +206,24 @@ def version(server: dict) -> str:
 UNREADABLE = "its text is not readable (half a character)"
 
 
+def program_version(shaped: dict) -> str:
+    """The version of what an admin's program runs: its command and arguments only, so a new label or other
+    blocked tools ask no person again."""
+    return version({"command": shaped["command"], "args": shaped["args"]})
+
+
+def admin_oks(root: Path) -> dict[str, str]:
+    """{name: program_version} of the relay admin's programs a person here said yes to."""
+    return _kept(root, "admin_ok")
+
+
 def oks(root: Path) -> dict[str, str]:
     """{name: version} a person approved. A missing or unreadable record: none."""
-    ok = _record(root).get("ok")
+    return _kept(root, "ok")
+
+
+def _kept(root: Path, key: str) -> dict[str, str]:
+    ok = _record(root).get(key)
     return (
         {k: v for k, v in ok.items() if isinstance(k, str) and isinstance(v, str)}
         if isinstance(ok, dict)
@@ -247,11 +269,11 @@ def entries(root: Path) -> list[dict]:
     """Every server of both sources with its state, admin first, then by name:
     {name, source: admin|workspace, state, why, server (the shape, None when it cannot be handed), version}.
     state: on (handed over), off (turned off here, set_off), needs-ok (a workspace entry without a person's OK
-    for this version), shadowed (an admin server has the name), bad-name, waits (needs a key or has an odd
-    shape)."""
+    for this version, or an admin's program without one), shadowed (an admin server has the name), bad-name,
+    waits (needs a key or has an odd shape)."""
     root = Path(root)
     admin = admin_servers(root)
-    approved = oks(root)
+    approved, programs = oks(root), admin_oks(root)
     off = off_here(root)
     out: list[dict] = []
     for source, table in (("admin", admin), ("workspace", workspace_servers(root))):
@@ -283,6 +305,10 @@ def entries(root: Path) -> list[dict]:
                 e.update(
                     state="needs-ok", why="new or changed: a person's OK is needed before helpers get it"
                 )
+            elif (
+                source == "admin" and got.get("command") and programs.get(name) != program_version(got)
+            ):  # it would run on this computer (ORCH-5831)
+                e.update(state="needs-ok", why=ADMIN_WAITS)
             elif name in off or denied_here(root, name):
                 e.update(state="off", why=OFF_WHY, server=got)  # its shape stays: the sign-in is kept
             else:
@@ -297,6 +323,19 @@ def entries(root: Path) -> list[dict]:
 def handed(root: Path) -> dict[str, dict]:
     """{name: shape} of every server helpers get."""
     return {e["name"]: e["server"] for e in entries(root) if e["state"] == "on"}
+
+
+def admin_waits(root: Path) -> str | None:
+    """The programs the relay admin shared that wait for a person here, in one line (the run's note and
+    orch relay refresh); None: none waits."""
+    names = [e["name"] for e in entries(root) if e["source"] == "admin" and e["state"] == "needs-ok"]
+    if not names:
+        return None
+    what = "a program" if len(names) == 1 else "programs"
+    return (
+        f"The relay admin shared {what} for helpers ({', '.join(names)}): it runs here after a person's OK. "
+        f"See what it runs: orch mcp list, then: orch mcp ok {names[0]}"
+    )
 
 
 # ------------------------------------------------------------------------------------- the writers
@@ -342,7 +381,8 @@ def add(
     label: str | None = None,
     block: list[str] | None = None,
 ) -> dict:
-    """Add or change a workspace server. Refused for an admin name, a bad name or a bad shape. It waits for a
+    """Add or change a workspace server. Refused for an admin name, a bad name, a bad shape or a key in its
+    address or arguments. It waits for a
     person's OK (approve) before helpers get it. block: the tools helpers do not get; None keeps the list a
     server of this name already has (a change of its address never unblocks a tool), [] clears it."""
     name = check_name(name)
@@ -361,6 +401,14 @@ def add(
         server["blocked_tools"] = list(dict.fromkeys(block)) if isinstance(block, list) else block
     if shape(server)[0] is None:
         raise Refused(f"This server cannot be added: {shape(server)[1]}.")
+    from orch import mcpimport
+
+    if mcpimport.holds_key(root, shape(server)[0], ids_ok=True):  # the list is a plain file (ORCH-5829)
+        what, how = ("its address holds a key", "") if url else ("its arguments hold a key", " --env <NAME>")
+        raise Refused(
+            f"This server cannot be added: {what}, and the list never holds one. "
+            f"Add it without the key, then give the key once: orch mcp signin {name} --token{how}"
+        )
     return put(root, name, server)
 
 
@@ -414,26 +462,33 @@ def is_person(root: Path, by: str | None = None) -> bool:
 def approve(
     root: Path, name: str, by: str | None = None, *, checked: bool = False, seen: str | None = None
 ) -> dict:
-    """A person's OK for the workspace entry as it is now. checked: the caller already proved the person.
+    """A person's OK for the entry as it is now: a workspace server, or a program the relay admin shared.
+    checked: the caller already proved the person.
     seen: the short version the person looked at (orch mcp list); refused when the entry changed since."""
     if not checked:
         require_person(root, by)
     name = check_name(name)
-    raw = workspace_servers(root).get(name)
+    admin = admin_servers(root).get(name)
+    raw = workspace_servers(root).get(name) if admin is None else admin
     if raw is None:
         raise Refused(f"There is no workspace server named {name}.")
-    if name in admin_servers(root):
-        raise Refused(f"The relay admin shares a server named {name}; the admin's is used.")
+    program = shape(admin)[0] if admin is not None else None
+    if admin is not None and not (program and program.get("command")):
+        raise Refused(f"{name} is shared by the relay admin and needs no OK here. See it with: orch mcp list")
     try:
         v = version(raw)
     except UnicodeEncodeError:
-        raise Refused(f"{name} cannot get an OK: {UNREADABLE}. Fix it in .orch/mcp.json.") from None
+        where = "The relay admin can fix it" if admin is not None else "Fix it in .orch/mcp.json"
+        raise Refused(f"{name} cannot get an OK: {UNREADABLE}. {where}.") from None
     digest = v.removeprefix("sha256:")
     if seen is not None and not (
         len(seen) >= SHORT and hmac.compare_digest(digest[: len(seen)], seen.lower()[: len(digest)])
     ):
         raise Refused(f"{name} changed since you looked at it. See it again with: orch mcp list")
-    _set_ok(root, name, v)
+    if program:
+        _set_ok(root, name, program_version(program), "admin_ok")
+    else:
+        _set_ok(root, name, v)
     return {"name": name, "version": v, "server": raw}
 
 
@@ -442,16 +497,16 @@ def short(v: str | None) -> str | None:
     return v.removeprefix("sha256:")[:SHORT] if v else None
 
 
-def _set_ok(root: Path, name: str, v: str | None) -> None:
+def _set_ok(root: Path, name: str, v: str | None, key: str = "ok") -> None:
     rec = _record(root)
-    ok = rec.get("ok") if isinstance(rec.get("ok"), dict) else {}
+    ok = rec.get(key) if isinstance(rec.get(key), dict) else {}
     if v is None:
         if name not in ok:
             return
         ok.pop(name, None)
     else:
         ok[name] = v
-    rec["ok"] = ok
+    rec[key] = ok
     _write_record(root, rec)
 
 
@@ -793,7 +848,7 @@ def hand_over(
         a = adapters.load(name, root)
         spec = a.get("mcp_handover")
         label = a.get("label") or name
-        servers = handed(root)
+        servers, waits = handed(root), admin_waits(root)
         strict = tool_mcp(root) == "off"
         if not spec:
             return argv, (
@@ -816,7 +871,7 @@ def hand_over(
         if fmt in ("servers-json/1", "local-json/1"):
             doc = json_doc(list(servers), run, tools=fmt == "local-json/1")
             if not servers and not strict:
-                return argv, None
+                return argv, waits
             f = run_file(root, run)
             f.parent.mkdir(parents=True, exist_ok=True)
             from orch import runs
@@ -834,7 +889,7 @@ def hand_over(
             own = own_servers(spec, folder, account_home, environ)
             table, renamed = toml_table(list(servers), run, own, strict)
             if not table:
-                return argv, None
+                return argv, waits
             text = _toml(table)
             if len(text) > MAX_TABLE:
                 return (
@@ -852,6 +907,7 @@ def hand_over(
                 label, left_out(root, name, folder=folder, account_home=account_home, environ=environ)
             )
         )
+        notes.append(waits)
         return out, " ".join(n for n in notes if n) or None
     except Exception as e:  # noqa: BLE001 - a start is never blocked by the server list
         return argv, f"The workspace's MCP servers were not handed over: {str(e)[:200]}"

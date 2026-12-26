@@ -22,6 +22,21 @@ struct ArchiveToast: Equatable {
     }()
 }
 
+/// The toast rises from the bottom and sinks back; the animation is its own, the screen under it does not move.
+private struct ArchiveToastSlot: View {
+    @Binding var toast: ArchiveToast?
+    let bottom: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body: some View {
+        ZStack {
+            if let t = toast {
+                ArchiveToastBar(toast: t) { toast = nil }.padding(.bottom, bottom)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }.animation(Motion.smooth(reduceMotion), value: toast?.id)
+    }
+}
+
 struct ArchiveToastBar: View {
     let toast: ArchiveToast
     let dismiss: () -> Void
@@ -49,9 +64,7 @@ struct ArchiveToastBar: View {
 extension View {
     /// Shows the toast near the bottom and hides it after the undo window.
     func archiveToast(_ toast: Binding<ArchiveToast?>, bottom: CGFloat = 12) -> some View {
-        overlay(alignment: .bottom) {
-            if let t = toast.wrappedValue { ArchiveToastBar(toast: t) { toast.wrappedValue = nil }.padding(.bottom, bottom).transition(.opacity) }
-        }.task(id: toast.wrappedValue?.id) {
+        overlay(alignment: .bottom) { ArchiveToastSlot(toast: toast, bottom: bottom) }.task(id: toast.wrappedValue?.id) {
             guard toast.wrappedValue != nil else { return }
             try? await Task.sleep(for: ArchiveToast.duration)
             if !Task.isCancelled { toast.wrappedValue = nil }

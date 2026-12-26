@@ -181,7 +181,8 @@ def pending_agents(root: Path) -> list[dict]:
 
 def allow_agent(root: Path, name: str, key: str, by: str | None = None) -> str:
     """Approve exactly ONE entry, and only if it is still what was shown (its key matches now). Never
-    approves several entries."""
+    approves several entries. A person only: a helper could write the entry by hand and allow it itself."""
+    _person_only(by, "allows a helper command here")
     e = _raw_entries(root).get(name) if isinstance(name, str) else None
     if e is None:
         raise Refused("That agent is not in this workspace's settings (any more). Please look again.")
@@ -331,6 +332,75 @@ def _copies_set(root: Path, key: str, value) -> None:
             mine[key] = value
         doc[_perm_key(root)] = mine
         _write_private(p, doc)
+
+
+# ORCH-5821: the switches that make orch start work by itself count only where a person turned them on. The
+# file (.orch/config.toml) says on or off and may come with a copied or cloned workspace; which ones a
+# person turned on on this computer is kept here, per workspace: "on_here". SWITCHES_SINCE marks that this
+# computer had its one changeover from an older orch: every workspace with an add-on turned on here then
+# keeps the switches it had on.
+OWN_SWITCHES = ("dispatcher", "reviewer", "auto_reviewer", "away", "reviewer_answers")
+SWITCHES_SINCE = "switches_since"
+
+
+def _switches_on(root: Path) -> list[str]:
+    return [k for k in OWN_SWITCHES if file_switch(root, "workflow", k, False) is True]
+
+
+def _switch_state() -> dict:
+    """copies.json, after the changeover. That reads the add-ons a person turned on (addons.record_consent,
+    which calls this first): this computer's own record, older than anything that arrives after the update."""
+    doc = _copies_doc()
+    if SWITCHES_SINCE in doc:
+        return doc
+    from datetime import UTC, datetime
+
+    from orch import addons
+
+    p = _copies_file()
+    with _writing(p.with_name(".copies.lock"), p):
+        doc = _read_for_write(p)
+        if SWITCHES_SINCE in doc:
+            return doc
+        for e in addons._consents():
+            try:
+                ws = Path(e["workspace"])
+                if addons.read_local_id(ws) != e.get("workspace_id"):
+                    continue
+                if on := _switches_on(ws):
+                    mine = doc.get(_perm_key(ws))
+                    doc[_perm_key(ws)] = {**(mine if isinstance(mine, dict) else {}), "on_here": on}
+            except (KeyError, TypeError, ValueError, OSError, Refused):
+                continue  # a workspace that is gone or cannot be read has nothing to carry over
+        doc[SWITCHES_SINCE] = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        _write_private(p, doc)
+    return doc
+
+
+def switches_here(root: Path) -> list[str]:
+    """The switches of OWN_SWITCHES a person turned on on this computer; none when that cannot be read."""
+    try:
+        mine = _switch_state().get(_perm_key(root))
+    except (OSError, Refused):
+        return []
+    on = mine.get("on_here") if isinstance(mine, dict) else None
+    return [k for k in on if k in OWN_SWITCHES] if isinstance(on, list) else []
+
+
+def _set_switch(root: Path, key: str, value: bool, by: str | None) -> None:
+    """One of OWN_SWITCHES. by: who; None is orch's own code acting for the person. A helper's "on" is only
+    the file's: it starts nothing until a person says it too. "On" is recorded here before the file says it,
+    so an orch home that cannot be written refuses it whole; "off" always works."""
+    here = switches_here(root)
+    if value and by and not by.startswith("human:"):
+        set_key(root, "workflow", key, value)
+        return
+    now = [k for k in OWN_SWITCHES if (value if k == key else k in here)]
+    if value and now != here:
+        _copies_set(root, "on_here", now)
+    set_key(root, "workflow", key, value)
+    if not value and now != here:
+        _copies_set(root, "on_here", now or None)
 
 
 def diag_enabled(root: Path | None) -> bool:
@@ -737,7 +807,7 @@ def reviewer_on(root: Path | None) -> bool:
 
 
 def set_reviewer(root: Path, value: bool, by: str | None = None) -> bool:
-    set_key(root, "workflow", "reviewer", value)
+    _set_switch(root, "reviewer", value, by)
     return value
 
 
@@ -826,7 +896,7 @@ def auto_reviewer_on(root: Path | None) -> bool:
 
 
 def set_auto_reviewer(root: Path, value: bool, by: str | None = None) -> bool:
-    set_key(root, "workflow", "auto_reviewer", value)
+    _set_switch(root, "auto_reviewer", value, by)
     return value
 
 
@@ -844,7 +914,7 @@ def away_on(root: Path | None) -> bool:
 
 
 def set_away(root: Path, value: bool, by: str | None = None) -> bool:
-    set_key(root, "workflow", "away", value)
+    _set_switch(root, "away", value, by)
     return value
 
 
@@ -857,7 +927,7 @@ def reviewer_answers_on(root: Path | None) -> bool:
 
 
 def set_reviewer_answers(root: Path, value: bool, by: str | None = None) -> bool:
-    set_key(root, "workflow", "reviewer_answers", value)
+    _set_switch(root, "reviewer_answers", value, by)
     return value
 
 
@@ -1086,7 +1156,7 @@ def dispatcher_on(root: Path | None) -> bool:
 
 
 def set_dispatcher(root: Path, value: bool, by: str | None = None) -> bool:
-    set_key(root, "workflow", "dispatcher", value)
+    _set_switch(root, "dispatcher", value, by)
     return value
 
 
@@ -1638,6 +1708,16 @@ def _set_key(root: Path, table: str, key: str, value: str | int | bool | None) -
         tmp.unlink(missing_ok=True)
 
 
+def _person_only(by: str | None, what: str) -> None:
+    """Refuse a helper (ORCH-5173). A script that names nobody (`agent:unknown`, no helper around it) is let
+    through: an installer or a test sets a folder up that way."""
+    from orch import tickets
+
+    named = (by or "").startswith("agent:") and by != "agent:unknown"
+    if named or tickets.acting_by_helper():
+        raise Refused(f"Only a person {what}. Ask the owner on your ticket with orch ask.")
+
+
 def add_agent(
     root: Path,
     name: str,
@@ -1649,6 +1729,7 @@ def add_agent(
     by: str | None = None,
 ):
     """Save an agent entry. A person only: an agent (`by` = agent:...) is refused before it writes."""
+    _person_only(by, "adds a helper command here")
     if not NAME_RE.fullmatch(name):
         raise Refused(f"'{name}' is not a name orch can use. Use lowercase letters, digits and '-'.")
     for k, v in (("command", command), ("interactive", interactive)):
@@ -1686,6 +1767,7 @@ def add_agent(
 
 def select_agent(root: Path, name: str, by: str | None = None) -> None:
     """Make `name` the workspace's default agent. A person only (an agent is refused)."""
+    _person_only(by, "picks the helper that works here")
     set_key(root, "workspace", "agent", name)
 
 

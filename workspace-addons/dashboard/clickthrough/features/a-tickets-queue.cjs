@@ -82,7 +82,8 @@ module.exports = {
     await shown(k('queue-chain-' + after));
     must(!/Queue: check the welcome text/.test(await k('queue-chain-' + first).innerText()), 'after Don’t wait the ticket still hangs under the first one');
 
-    // ORCH-4959: the ticket another one waits for has its title when it is in Backlog, and a chain at a set time shows once
+    // ORCH-4959, ORCH-5291: the ticket another one waits for (by its id) has its key and title when it is in Backlog, no
+    // id anywhere on the tab at a desk or a phone width, and a chain at a set time shows once
     const parked = id('ticket', 'new', 'Queue: pick the greeting'), then = id('ticket', 'new', 'Queue: print the greeting');
     const later = id('ticket', 'new', 'Queue: open the shop'), last = id('ticket', 'new', 'Queue: greet the first guest');
     orchAsPerson('wait', then, '--on', 'ticket:' + parked, '--event', 'review');
@@ -91,11 +92,22 @@ module.exports = {
     await reload();
     await k('queue-chain-' + parked).waitFor({ timeout: 15000 });
     await shown(k('queue-chain-' + later));
-    must(/Queue: pick the greeting[\s\S]*Queue: print the greeting/.test(await k('queue-chain-' + parked).innerText()), 'the followed ticket in Backlog has no title');
+    const key = JSON.parse(orchAsPerson('ticket', 'show', parked, '--json')).key;
+    const chainText = await k('queue-chain-' + parked).innerText();
+    must(chainText.includes(key + ' Queue: pick the greeting') && /Queue: print the greeting/.test(chainText), 'the followed ticket in Backlog has no key and title: ' + chainText);
+    const size = page.viewportSize();
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      // what is read and what a pointer or a screen reader is told
+      const said = await page.locator('.queue-page').evaluate(el => [el.innerText, ...[...el.querySelectorAll('[title],[aria-label]')].map(n => n.title + ' ' + (n.getAttribute('aria-label') || ''))].join('\n'));
+      must(!/\bt_[a-z0-9]+\b/.test(said), 'the Queue tab shows an internal id at ' + width + ': ' + said.match(/.*\bt_[a-z0-9]+\b.*/)?.[0]);
+      must(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'the Queue tab scrolls sideways at ' + width);
+    }
+    await page.setViewportSize(size);
+    await shot('queue-followed', k('queue-card-wait'));
     const named = await page.locator('.queue-body .queue-t').allInnerTexts();
     must(!named.some(n => /^t_/.test(n)), 'the Queue tab shows an internal id: ' + named);
     must(named.filter(n => n === 'Queue: greet the first guest').length === 1 && named.filter(n => n === 'Queue: open the shop').length === 1, 'the chain at a set time is not listed once: ' + named);
-    await shot('queue-followed', k('queue-card-after'));
     // ORCH-4982: that chain cannot start: it says why and one click moves the ticket in Backlog to To do
     must(/is in Backlog · 1 ticket waits for it and cannot start/.test(await k('queue-chain-' + parked).innerText()), 'the chain does not say why it cannot start');
     await act('ticket.patch', () => k('queue-todo-' + parked).click());
