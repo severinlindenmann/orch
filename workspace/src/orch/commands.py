@@ -12,6 +12,8 @@ arrives as `orch.msg/2`. This module is the thin part that is new; everything el
 - a phone's decision (`decide`) answers the same allow question a dashboard click answers.
 - out: `sync` tells the phones the state of each command (waiting, allowed, started, finished, failed, not
   allowed, no longer needed) and every Always given or taken back, as `state` messages.
+- Stop from a phone (`stop_run`, ORCH-5928): the run the phone names ends at once, without a card, for a
+  person who may start work here.
 - Take back from a phone (`phone_ends_always`): a paired phone whose person may decide here asks; this
   workspace keeps the grant and takes it back itself (grants.end_as).
 
@@ -68,6 +70,8 @@ BEHIND_MAX = 3  # passes a command state may meet a newer one on the relay (409)
 TAKEN_BACK = "Always was taken back"
 PUT_ASIDE = "Put aside in the workspace"
 NO_TICKET = "Its ticket was closed before it could start"
+STOP = "stop_ticket"
+NOT_RUNNING = "The helper had already finished"
 NOT_ITS_CHAT = "That chat is not the chat of this ticket: send it from the ticket's own chat"
 _SENDER = re.compile(r"(ws_[a-z0-9]{10}|ph_[a-z0-9]{10})")
 
@@ -116,7 +120,7 @@ def params_sha(m: dict) -> str:
     """SHA-256 of the canonical JSON of what an Allow is bound to (§5.3, validate.py ms_params_sha)."""
     c = m["command"]
     p = {"subtype": m["subtype"], "target": c["target"], "chat": m["chat"]}
-    for k in ("title", "task", "ticket", "members", "limits"):
+    for k in ("title", "task", "ticket", "members", "limits", "run"):
         if k in c:
             p[k] = c[k]
     raw = json.dumps(p, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
@@ -271,6 +275,87 @@ def receive(root: Path, m: dict) -> tuple[dict | None, str]:
     v1 = _v1(m, own)
     net.write_json(root / ".orch" / "inbox" / f"{mid}.json", v1)  # the allow path reads it from here
     return v1, ""
+
+
+def is_stop(m: dict) -> bool:
+    return is_command(m) and m.get("subtype") == STOP
+
+
+def stop_run(root: Path, m: dict) -> str:
+    """A phone's Stop (message-standard.md §5.7): ends exactly the run it names, when the phone's person may
+    start work here. Never a question, never an Always. The record says how it went and `sync` tells the
+    phones. Called outside relay.lock (ending a helper takes seconds). The same Stop again changes nothing:
+    its run is gone. Returns a plain note; bad input never raises."""
+    from orch import relay, runs, runs_live
+
+    own = _own(root)
+    cmd = m.get("command") if isinstance(m.get("command"), dict) else {}
+    frm, run = str(m.get("from", "")), str(cmd.get("run") or "")
+    if own is None or m.get("to") != own or cmd.get("target") != own:
+        return "a command for another workspace: not used"
+    if not relay.from_device(root, m):
+        return "a Stop that is not from a phone of this workspace: not used"
+    try:
+        sha = params_sha(m)
+    except (KeyError, TypeError, ValueError):
+        return "a command this workspace could not read"
+    if cmd.get("params_sha256") != sha or not run:
+        return "a command whose content does not fit its check: not used"
+    by, no = "orch", None
+    try:
+        by, _ = _phone(root, m, "start")
+    except Refused as e:
+        no = str(e)
+    tid = _own_open_ticket(root, own, cmd.get("ticket"))
+    with lock(root):
+        d = _load(root)
+        rec = d["runs"].get(_key(m))
+        if rec is not None and rec.get("sha") != sha:
+            return "the same command came again with other content: not used"
+        if rec is None:
+            rec = d["runs"][_key(m)] = {
+                "id": str(m["id"]),
+                "sender": frm,
+                "action": STOP,
+                "sha": sha,
+                "chat": m.get("chat"),
+                "ticket": tid,
+                "title": "Stop the helper",
+                "state": "received",
+                "rev": 0,
+                "told": 0,
+                "at": tickets.now(),
+            }
+        if rec["state"] == "received":
+            now = runs.read(root, tid) if tid else None
+            if no:
+                _move(rec, "refused", by="orch", where="orch", reason=no)
+            elif tid is None:
+                _move(rec, "expired", by="orch", where="orch", reason="That ticket is not open here")
+            elif not _chat_fits(root, rec):
+                _move(rec, "expired", by="orch", where="orch", reason=NOT_ITS_CHAT)
+            elif not now or now.get("run") != run:
+                _move(rec, "expired", by="orch", where="orch", reason=NOT_RUNNING)
+            else:
+                _move(rec, "allowed", by=by, where="phone")
+                _move(rec, "started")
+        go = rec["state"] == "started"
+        _save(root, d)
+    if not go:
+        return f"a Stop that is {WORDS[rec['state']]}"
+    # the helper first: a slow relay never holds the Stop back (the caller tells the phones after it)
+    try:
+        ended = runs_live.stop(root, tid, hold=True, run=run)
+    except Exception as e:  # noqa: BLE001 - the phone always hears how it ended
+        why = str(e)[:200] or "The helper could not be stopped"
+        note(root, m, "failed", by="orch", where="orch", reason=why)
+        return "the helper could not be stopped"
+    # not ended: it finished by itself between the two looks, so the phone's Stop came true all the same.
+    # A second reader of the same message finds the record moved: one line in the history.
+    if note(root, m, "finished", by=by, where="phone") and ended:
+        with contextlib.suppress(Refused, OSError, ValueError):
+            tickets.log(root, tid, "Stopped the helper from the phone", by)
+    return f"stopped the helper on {tid}"
 
 
 def _members(v, own: str) -> list[str]:

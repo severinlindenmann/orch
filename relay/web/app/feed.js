@@ -39,7 +39,8 @@
       // the newest full page and the newest light one, in any order of arrival (ORCH-5602)
       const k = wsOfItem(m) + '/' + tidOf(m), t = F.tview.get(k) || {}, slot = s.ticket_view.light === true ? 'light' : 'full', rev = s.rev || 0;
       if (t[slot] && rev < t[slot].rev) return;
-      t[slot] = { rev, view: s.ticket_view };
+      t[slot] = { rev, view: slot === 'full' && t.full ? R.keepFiles(t.full.view, s.ticket_view) : s.ticket_view };
+      if (s.ticket_view.run && rev >= (t.ranRev || 0)) { t.ran = s.ticket_view.run.id; t.ranRev = rev; } // a Stop of an earlier run is over (ORCH-5928)
       t.view = t.full ? (t.light && t.light.rev > t.full.rev ? R.ticketView(t.full.view, t.light.view) : t.full.view) : t.light.view;
       F.tview.set(k, t);
       return;
@@ -73,15 +74,24 @@
     const w = { answered: 'Answered ' + place, allowed: 'Allowed ' + place, refused: 'Not allowed ' + place, expired: 'No longer needed', taken_back: 'No longer needed', started: 'Started', finished: 'Finished', failed: 'Failed' }[st.value] || '';
     return w.trim() + (st.relay ? ' · from the relay' : ''); // "from the relay" until the owner confirms (§12.4)
   }
+  const isStop = (m) => m.kind === 'command' && m.subtype === 'stop_ticket';
   const isCard = (m) => m.kind === 'request' || m.kind === 'command';
   function mayAct(m) {
+    if (isStop(m)) return false; // a Stop shows on the ticket's own row, never as a card (ORCH-5928)
     if (m.kind === 'command') return true; // a command to a workspace on this browser's list: its person decides (D4)
     const who = (m.request && m.request.respondents) || [];
     return who.includes('human:owner') || who.includes('human:' + DEV.id);
   }
   const cardOpen = (m) => RANK[itemState(m.id).value] < 2 && mayAct(m) && !(m[m.kind] && m[m.kind].expires_at && Date.parse(m[m.kind].expires_at) <= Date.now());
   // The items of one conversation: a ticket of a workspace, or the workspace's own chat (no ticket).
-  const v2Of = (ws, tid) => F.rows.filter((m) => wsOfItem(m) === ws && tidOf(m) === (tid || null));
+  const v2Of = (ws, tid) => F.rows.filter((m) => wsOfItem(m) === ws && tidOf(m) === (tid || null) && !isStop(m));
+  // The newest Stop on a ticket, from any device of the person, with how it went.
+  function lastStop(ws, tid) {
+    const m = F.rows.filter((x) => isStop(x) && wsOfItem(x) === ws && tidOf(x) === tid).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)).pop();
+    if (!m) return null;
+    const st = itemState(m.id);
+    return { run: m.command.run, ran: (F.tview.get(ws + '/' + tid) || {}).ran, state: st.value, at: st.at, reason: st.reason, sent: m.created_at, age: (Date.now() - Date.parse(m.created_at)) / 1000 };
+  }
   const v2Open = (ws, tid) => v2Of(ws, tid).filter((m) => isCard(m) && cardOpen(m));
   // §12.6 view rule: "read" for the person = the highest mark of any of the person's devices and dashboard.
   function personMark(chat) { let n = 0; for (const x of (F.marks.get(chat) || new Map()).values()) n = Math.max(n, x.upto); return n; }
@@ -300,6 +310,33 @@
       const words = { allow_once: 'Allowed once', always: 'Always allowed', no: 'Not allowed' }[choice];
       return v2msg(wsOfItem(m), m.chat, 'message', 'decision', { reply_to: m.id, summary: words, decision: d });
     });
+  }
+  // Stop the helper on this ticket (§5.7): names exactly the run the page shows.
+  async function stopRun(t) {
+    const run = t.view && t.view.run, k = 'stop|' + t.id;
+    if (!run || F.busy[k]) return;
+    if (!DKEY) return toast(NOKEY, true);
+    F.busy[k] = true; render();
+    try {
+      const pk = k + '|' + run.id;
+      let msg = F.pend[pk]; // a retry is the same message
+      if (!msg) {
+        const chat = 'c_' + (await sha256hex(enc(t.ws + '/' + t.ticket))).slice(0, 16);
+        const c = { run: run.id, target: t.ws, task: '', ticket: { id: t.ticket, owner: t.ws }, title: 'Stop the helper' };
+        // canonical JSON: every key in order
+        const p = { chat, run: c.run, subtype: 'stop_ticket', target: c.target, task: c.task, ticket: c.ticket, title: c.title };
+        c.params_sha256 = await sha256hex(enc(JSON.stringify(p)));
+        msg = F.pend[pk] = v2msg(t.ws, chat, 'command', 'stop_ticket', { summary: c.title, ticket: { id: t.ticket, ...(t.key ? { key: t.key } : {}), owner: t.ws }, command: c });
+      }
+      await api('POST', '/v1/feed/messages', await signedBody(msg));
+      delete F.pend[pk];
+      feedTake({ message: { ...msg, via: { by: 'browser' } } });
+    } catch (x) {
+      if (x instanceof Cut) return cut();
+      if (x.status && x.status < 500 && x.status !== 429) delete F.pend[k + '|' + run.id];
+      toast(x.status ? x.message : 'The relay could not be reached. Press Stop again.', true);
+    } finally { delete F.busy[k]; }
+    redraw();
   }
   // ---- news of a ticket (ORCH-5921, relay-api.md What rings): a ticket the person wrote in or started rings until it
   // is done and seen, or 7 days after their last line. The relay keeps the list, this page shows and ends it. ----
