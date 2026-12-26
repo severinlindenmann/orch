@@ -39,6 +39,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - run: node --test tests/signin-setup.test.cjs  # the sign-in setup page; needs no package (ORCH-5358)
       # Chromium and, on GitHub's machine, the Ubuntu packages it needs, both kept between runs (ORCH-2992, as the
       # Services job since ORCH-2974): a slow Ubuntu mirror can no longer use up this job's time. On orch edge the
       # action installs the browser only (system libraries from setup.sh, no sudo). The action's version is the one
