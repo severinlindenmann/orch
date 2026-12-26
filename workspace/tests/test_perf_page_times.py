@@ -253,3 +253,38 @@ def test_the_second_measurement_runs_only_after_a_miss_and_keeps_failed_reads():
     broken = {"rows": [_row("Factory", 900, failed=[("/addon/factory/api", 502)])]}
     dash = pt.confirmed({"rows": [_row("Factory", 1740)]}, lambda n: broken, _DEV_5739)
     assert pt._against(dash, _DEV_5739)[0] == "Factory: /addon/factory/api answered 502"
+
+
+# ORCH-4836: GitHub's machines differ up to 2x in speed; on the same commit the red machine was up to 1.54x slower.
+def _develop_run(tmp_path, name, seconds, rows):
+    d = tmp_path / name
+    d.mkdir()
+    (d / "page-times.json").write_text(json.dumps({"dash": {"rows": [_row(k, v) for k, v in rows.items()]}}))
+    if seconds is not None:
+        (d / "calibration.json").write_text(json.dumps({"work": 1, "seconds": seconds}))
+    return str(d / "page-times.json")
+
+
+def test_a_slower_machine_stays_green_and_a_really_slower_page_still_fails(tmp_path, monkeypatch):
+    pt = _page_times()
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    monkeypatch.setattr(pt.perf_calibrate, "measure", lambda: 3.0)
+    newest = _develop_run(tmp_path, "newest", 2.0, {"Factory": 1200, "Files": 2000})
+    older = _develop_run(tmp_path, "older", 2.0, {"Factory": 1000, "Files": 1800})
+    develop = pt.develop_here(tmp_path / "out", newest, [older])
+    assert json.loads((tmp_path / "out" / "calibration.json").read_text())["seconds"] == 3.0
+    assert pt._against({"rows": [_row("Factory", 1800), _row("Files", 3000)]}, develop) == []  # both 1.5x
+    bad = pt._against({"rows": [_row("Factory", 3600), _row("Files", 3000)]}, develop)  # 2x, on top of the machine
+    assert len(bad) == 1 and bad[0].startswith("Factory: 3.60 s")
+
+
+def test_a_develop_run_without_its_machines_speed_is_compared_as_it_is(tmp_path, monkeypatch):
+    pt = _page_times()
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    monkeypatch.setattr(pt.perf_calibrate, "measure", lambda: 3.0)
+    old = _develop_run(tmp_path, "old", None, {"Factory": 1200})
+    develop = pt.develop_here(tmp_path / "out", old, [])
+    assert pt._against({"rows": [_row("Factory", 1800)]}, develop)[0].startswith("Factory: 1.80 s")
+    # the nightly has nothing to compare with and still keeps its machine's speed for the queue
+    assert pt.develop_here(tmp_path / "nightly", None, []) is None
+    assert (tmp_path / "nightly" / "calibration.json").is_file()
