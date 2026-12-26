@@ -19,7 +19,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
-from . import look, mobile, people, phone_delivery
+from . import look, mobile, people, phone_delivery, ticketpins
 
 _run = subprocess.run  # tests patch this name, never the global subprocess.run (other threads use that)
 
@@ -585,6 +585,7 @@ def _add_question_digests(t: dict, root: Path | None = None) -> None:
 RECENT_DAYS = 7
 RECENT_MAX = 200
 HISTORY_TAIL = 3
+PINNED_TAIL = 60  # a pinned ticket says what happened on it on Home and in Tickets > Pinned (ORCH-6227)
 EVIDENCE_TAIL = 2
 FINISHED = ("done", "dropped")
 ANSWERED_MAX = 200  # decided questions in the live state (Review > Answered), newest first
@@ -613,12 +614,19 @@ def _when(value) -> float:
 
 def live_ids(rows: list[dict], now: float | None = None) -> list[str]:
     """The ids the live state holds: every open ticket, plus finished ones changed in the last RECENT_DAYS (the
-    RECENT_MAX newest of them)."""
+    RECENT_MAX newest of them) and every pinned one, however long ago it was closed (ORCH-6227)."""
     cutoff = (time.time() if now is None else now) - RECENT_DAYS * 86400
     open_ = [r["id"] for r in rows if r.get("status") not in FINISHED]
     done = [r for r in rows if r.get("status") in FINISHED and _when(r.get("updated_at")) >= cutoff]
     done.sort(key=lambda r: _when(r.get("updated_at")), reverse=True)
-    return open_ + [r["id"] for r in done[:RECENT_MAX]]
+    keep = [r["id"] for r in done[:RECENT_MAX]]
+    have = set(keep)
+    pinned = [
+        r["id"]
+        for r in rows
+        if r.get("status") in FINISHED and r.get("pinned") is True and r["id"] not in have
+    ]
+    return open_ + keep + pinned
 
 
 def ticket_counts(rows: list[dict]) -> dict:
@@ -725,7 +733,7 @@ def load_live_tickets(root: Path, orch_bin: str | None = None) -> tuple[list[dic
 def _rows_of(items: list[tuple]) -> list[dict]:
     """The short rows (id, key, status, parent, updated_at) of read tickets, the General conversation left out."""
     return [
-        {k: t.get(k) for k in ("id", "key", "status", "parent", "updated_at")}
+        {k: t.get(k) for k in ("id", "key", "status", "parent", "updated_at", "pinned")}
         for t, stem in items
         if _valid_ticket(t, stem) and t.get("general") is not True
     ]
@@ -821,7 +829,8 @@ def slim_row(t: dict) -> dict:
     ("history_more"), so the ticket page reads the whole ticket (GET /api/ticket/<id>). Unchanged when nothing
     was cut."""
     history = t.get("history") if isinstance(t.get("history"), list) else []
-    keep = set(range(max(0, len(history) - HISTORY_TAIL), len(history)))
+    tail = PINNED_TAIL if t.get("pinned") is True else HISTORY_TAIL
+    keep = set(range(max(0, len(history) - tail), len(history)))
     done = _done_entry(history)
     if done is not None:
         keep.add(done)
@@ -975,6 +984,7 @@ def _mark_tickets(root: Path, tickets: list[dict]) -> None:
     add_quiet(tickets)
     add_stuck(tickets)
     add_keys(root, tickets)
+    ticketpins.mark(root, tickets)
 
 
 def add_keys(root: Path, tickets: list[dict]) -> None:

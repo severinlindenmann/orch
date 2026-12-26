@@ -548,11 +548,11 @@ const needAddress = id => '#review?card=' + encodeURIComponent(id);
 // the row of a Needs you item: its round icon, its words and where it comes from, and its buttons at the end
 const fullName = t => [typeof t.key === 'string' && !/^t_/.test(t.key) ? t.key : '', clean(t.title)].filter(Boolean).join(' ');
 function needItemRow(id, tone, icon, title, t, side) {
-  return h('div', {className:'short-row short-wrap home-need-row', 'data-key':'need-' + id, 'data-need-row':id, 'data-counts':'1'},
+  return h('div', {className:'short-row short-wrap home-need-row', 'data-key':'need-' + id, 'data-ticket-row':t.id, 'data-need-row':id, 'data-counts':'1'},
     h('span', {className:'short-ic', 'data-tone':tone, 'aria-hidden':'true'}, iconEl(icon)),
     // a long question or ticket name is cut (two lines, one line) and says itself whole on hover
     h('span', {className:'grow'}, h('span', {className:'short-title', title}, title),
-      h('span', {className:'short-fact', title:fullName(t)}, window.DashHelpers.keyTag(t, h), clean(t.title))),
+      h('span', {className:'short-fact', title:fullName(t)}, window.DashHelpers.keyTag(t, h), clean(t.title), t.pinned === true && typeof pinnedIcon === 'function' ? [' ', pinnedIcon()] : null)),
     h('span', {className:'short-side'}, side));
 }
 // A question: the plain ones (the core's one_tap: no money, nothing that cannot be undone, nothing sent out) with up to
@@ -699,6 +699,12 @@ function workRows(failed, stopped) {
   more?.setAttribute('data-counts', String(hidden));
   return {rows:rows.slice(0, cap).map(row => row()), more, hidden};
 }
+// The tickets that have a row of their own in a card (needItemRow).
+function rowTickets(card) {
+  const out = [], walk = el => { if (!el) return; const id = el.dataset?.ticketRow || el.attrs?.['data-ticket-row']; if (id) out.push(id); for (const c of el.children || []) walk(c); };
+  walk(card);
+  return out;
+}
 function home() {
   const {notices, failed, groups, changes, logins, stuck, askedItems, queued, count:mainCount} = needsToday(), all = tickets();
   // ORCH-4412: Home says everything that waits, the Spaces' questions too (one row per Space); the Review badge only the main part
@@ -757,9 +763,13 @@ function home() {
   // a read-only copy has no run data: no Working now card
   const working = helpers.filter(r => ['working', 'starting'].includes(window.DashHelpers.helperShown(r).state) && !r.finished);
   // one filled button on the page: a blocked row's own filled one (Renew a sign-in) is the main thing while it shows
-  return fragment(head, banner, blockedCard,
-    snapshot && !waiting ? null : needsCard(askedItems, waiting, !snapshot && !blocked.some(holdsFilled), spaces),
-    working.length ? workingCard(working) : null,
+  const needs = snapshot && !waiting ? null : needsCard(askedItems, waiting, !snapshot && !blocked.some(holdsFilled), spaces);
+  // ORCH-6227 (owner picked D4): what is new on the pinned tickets, after Needs you. No ticket is said twice: what has a
+  // row above is left out here, and a pinned ticket is left out of Working now.
+  const above = new Set([...failed.map(([t]) => t.id), ...stopped.map(g => g.row.ticket), ...rowTickets(needs)]);
+  const pinned = !snapshot && typeof pinnedHome === 'function' ? pinnedHome(above) : null, atWork = pinned ? working.filter(r => r.ticket.pinned !== true || above.has(r.ticket.id)) : working;
+  return fragment(head, banner, blockedCard, needs, pinned,
+    atWork.length ? workingCard(atWork) : null,
     typeof homeAddonCards === 'function' ? homeAddonCards() : null,   // ORCH-4320: add-on cards ([[home_card]])
     doneTodayRow(all),
     alsoCard);

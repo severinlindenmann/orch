@@ -157,3 +157,6 @@ Home: the question is body text; answering moves the card out, the next one in, 
 - `?broken` (here and on `board/list.html`): one banner above the page names the broken ticket file and how to fix it, in
   the CLI's own sentence; it goes away when the file is whole again or deleted. Up to three files, then "And 2 more".
 - `ticket/*.html?missing=broken`: the ticket's own page says it can't be read and why, instead of "This ticket is not here".
+- 26 Dec 2026 (ORCH-6227, owner picked draft D4): the Pinned card after Needs you: only what is new on pinned tickets, the
+  closed ones first with `Got it`; the quiet ones in one line. No card while nothing is pinned; a ticket with a row in
+  Needs you is not repeated (it has the pin mark there) and a pinned one is left out of Working now.

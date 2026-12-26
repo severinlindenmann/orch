@@ -472,6 +472,7 @@ details.menu>summary::-webkit-details-marker,.dropdown summary::-webkit-details-
 .btn-bar>.btn,.btn-bar>details.menu>summary.btn{justify-content:center}
 .btn-bar .start-split>.btn:first-child{flex:1;min-width:0;justify-content:center}
 @media(max-width:720px){.btn-bar{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(min-width:1024px){.btn-bar:has(>:nth-child(5):last-child){grid-template-columns:repeat(5,minmax(0,1fr))}}  /* five buttons (a running ticket with Pin, ORCH-6227) stay one row */
 /* Start button (ORCH-475): one click starts the usual way (Continue, or Start with no earlier session); the caret opens the
    Start choice (.live-start from widgets.css). While it starts both halves are disabled and the main half says Starting… */
 .start-split{display:inline-flex;align-items:stretch;position:relative}

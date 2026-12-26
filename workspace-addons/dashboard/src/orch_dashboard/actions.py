@@ -307,6 +307,7 @@ def _ticket_new(a):
             "epic",
             "steps",
             "human_review",
+            "pinned",
             "keep_key",
             "start_when",
             "space",
@@ -326,6 +327,8 @@ def _ticket_new(a):
         if not isinstance(a["human_review"], bool):
             raise BadRequest("human_review is true or false.")
         flags.append(f"--human-review={'yes' if a['human_review'] else 'no'}")
+    if _flag(a.get("pinned")):  # ORCH-6227: Pin this ticket on New ticket
+        flags.append("--pin")
     if _flag(a.get("title_auto")):  # the title is a placeholder: the agent writes the real one
         flags.append("--title-auto")
     if _flag(a.get("plan_first")):
@@ -564,6 +567,7 @@ def _ticket_edit(a):
             "human_review",
             "priority",
             "kept_open",
+            "pinned",
             "if_revision",
             "keep_key",
         ),
@@ -577,6 +581,10 @@ def _ticket_edit(a):
         if not isinstance(a["kept_open"], bool):
             raise BadRequest("kept_open is true or false.")
         flags.append(f"--keep-open={'yes' if a['kept_open'] else 'no'}")
+    if "pinned" in a:  # ORCH-6227: Pin / Unpin on the ticket and in Tickets > Pinned
+        if not isinstance(a["pinned"], bool):
+            raise BadRequest("pinned is true or false.")
+        flags.append(f"--pin={'yes' if a['pinned'] else 'no'}")
     if "human_review" in a:  # ORCH-424: the Human review needed switch on the ticket page
         if not isinstance(a["human_review"], bool):
             raise BadRequest("human_review is true or false.")
@@ -3045,6 +3053,7 @@ EVERYONE_OPS = frozenset(
         *("answer", "question.discard", "review.answer", "review.undo", "log"),
         *("ticket.new", "ticket.paste", "ticket.attach", "ticket.patch", "ticket.changes", "ticket.edit"),
         *("ticket.order", "ticket.model", "ticket.kind", "ticket.field", "ticket.wait", "triage.start"),
+        "ticket.seen",
         *(
             "check.add",
             "check.set",
@@ -3762,6 +3771,17 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         try:
             return 200, "", {"people": people.choose(root, args.get("name"), add=op == "person.add")}
         except people.BadName as e:
+            raise BadRequest(str(e)) from None
+    if op == "ticket.seen":  # a pinned ticket was looked at (Home, Tickets > Pinned, the ticket; ORCH-6227)
+        from . import ticketpins
+
+        if not isinstance(args, dict):
+            raise BadRequest("The arguments must be an object.")
+        if not session:  # watch-only: what the person has seen is the person's
+            raise NeedsPerson(SIGNIN)
+        try:
+            return 200, "", {"seen": ticketpins.set_seen(root, args.get("seen"), args.get("back") is True)}
+        except ticketpins.BadSeen as e:
             raise BadRequest(str(e)) from None
     if op in (
         "session.pin",

@@ -155,7 +155,7 @@ test('the ticket page and every ticket row use the one Focus button; a pane has 
   assert.equal((ticketBar.match(/liveFocusButton\(t, true\)/g) || []).length, 1, 'the working bar uses the shared Watch button');
   // Owner draft A (ORCH-2179): Live opens first in the bar; it never adds a second start (ORCH-1466).
   assert.match(ticketBar, /liveFocusButton\(t\)[^]*?'Open in ' \+ liveLayerName\(\)[^]*?window\.LiveLayer\.open\(t\.id, true\)/);
-  assert.match(ticketBar, /const cells = \[first, \.\.\.main, chat, menu\]/);
+  assert.match(ticketBar, /const cells = \[first, \.\.\.main, chat, pin, menu\]/);
   // O-15 C (owner, 28 Nov): a ticket row has no button, so no session button either; it ends in its state mark
   assert.doesNotMatch(list, /liveFocusButton|ticketRowFocus/);
   assert.match(list, /function shortSide\(t\) \{ return ticketMark\(t\); \}/, 'the compact row');

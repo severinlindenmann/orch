@@ -480,6 +480,14 @@ characters at most) and Save name; Enter keeps it, Esc leaves it. The own name s
 (a chip shows the own name, else the ticket key); an empty name goes back to the title. Pins and names are kept by orch
 for the workspace, so every browser shows the same.
 
+### Pinned tickets (ORCH-6227)
+
+The tickets a person follows, draft D4: `.pin-table` with `.pin-group` headings and one thin `.pin-line` per ticket
+(title, what is new or now, tasks, state); the open line's `.pin-story` says Now or What came out, the tasks and what
+happened, with `.pin-looked` where the person last looked. On Home only news is a row; the quiet ones are one
+`.pin-quiet` line, and no ticket is said twice. The pin itself is always the filled `pinned` icon in the brand colour
+(`.pin-mark`, `.pin-off`, `.pin-button`). It is not the pin of a live session (Pin and rename).
+
 ### Live groups (ORCH-345)
 An epic or a factory order whose helpers work on its sub-tickets is ONE tree, `.gtree`, in three modes
 (`data-mode`): `preview` on its wall tile (`.wall-tile[data-group]`: "5 helpers · 2 small helpers · 1 needs you", the
