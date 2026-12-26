@@ -609,7 +609,7 @@ from pathlib import Path
 from orch import runs, runs_live, spaces
 root = Path.cwd()
 for _ in range(8):
-    live = [p.stem for p in (runs.run_dir(root) / "tickets").glob("t_*.json") if runs.running(root, p.stem)]
+    live = [p.stem for p in (runs.run_dir(root) / "tickets").glob("t_*.json") if runs.snapshot(root, p.stem).held]
     if not live:
         break
     for tid in live:

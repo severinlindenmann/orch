@@ -144,7 +144,7 @@ def test_a_finished_ticket_wakes_it_after_its_helper_was_killed(proj, run, new_t
     gone.wait()
     runs.claim(proj, tid, "human:tester", "generic", pid=gone.pid)
     assert run("wait", tid, "--on", f"ticket:{other}")[0] == 0
-    assert runs.read(proj, tid) and not runs.held(proj, tid)
+    assert runs.read(proj, tid) and not runs.snapshot(proj, tid).held
     tickets.apply_op(proj, other, lambda x: x.update(status="review"), by="agent:x")
     assert [a["action"] for a in tend.run(proj)["actions"]] == ["wake"]
     assert starts == [tid]

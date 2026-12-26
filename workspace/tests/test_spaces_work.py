@@ -154,7 +154,7 @@ def test_lead_holds_several_tickets_through_the_normal_claim(proj):
     assert out["held"] == [a["key"], b["key"], c["key"]] and not out["refused"]
     for t in (a, b, c):
         rec = runs.read(proj, t["id"])
-        assert rec["lead"] == sp["id"] and rec["hand"] is True and runs.held(proj, t["id"])
+        assert rec["lead"] == sp["id"] and rec["hand"] is True and runs.snapshot(proj, t["id"]).held
         assert tickets.load(proj, t["id"])["status"] == "active"
     h = spaces_work.helpers(proj, sp["id"])
     assert h["count"] == 1 and len(h["lead"]) == 3
@@ -520,7 +520,7 @@ def test_stopping_the_lead_lets_its_tickets_go_at_once(proj, monkeypatch):
     assert res["stopped"] and stopped == [rec["ticket"]]
     assert sorted(res["released"]) == sorted([a["key"], b["key"]])
     for t in (a, b):
-        assert not runs.held(proj, t["id"])
+        assert not runs.snapshot(proj, t["id"]).held
     assert spaces_work.helpers(proj, sp["id"]) == {"lead": [], "session": False, "sent": [], "count": 0}
     # a lead that was not running still lets go of claims left behind
     hold(proj, sp, a["key"])

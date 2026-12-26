@@ -133,7 +133,7 @@ def _for_person(t: dict, args) -> str:
     from orch import runs
 
     n = _name(t, _tid(args))
-    if runs.held(args.orch_root, t["id"]):
+    if runs.snapshot(args.orch_root, t["id"]).held:
         return f"a helper is on it; watch it: orch run status {n}"
     return f"start a helper on it: orch run start {n}"
 

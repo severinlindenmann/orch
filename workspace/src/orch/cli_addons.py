@@ -212,7 +212,7 @@ def _open_sessions(root: Path) -> list[tuple[str, str]]:
         from orch import runs, runs_live
 
         for rec in runs_live.records(root):
-            if rec.get("mode") != "live" or runs.state(rec) != "alive":
+            if rec.get("mode") != "live" or not runs.snapshot(root, rec=rec).alive:
                 continue
             name = runs_live._session_name(root, rec["ticket"])
             hidden = name != runs_live.ref(root, rec["ticket"])  # Chat, the Manager: no ticket to name

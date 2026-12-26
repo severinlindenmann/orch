@@ -1345,7 +1345,7 @@ def _review_busy(root: Path, tid: str, n: int) -> bool:
     from orch import seccall
 
     try:
-        return runs.held(root, tid) or bool(seccall.state(root, n).get("alive"))
+        return runs.snapshot(root, tid).held or bool(seccall.state(root, n).get("alive"))
     except (Refused, OSError, ValueError):
         return False
 

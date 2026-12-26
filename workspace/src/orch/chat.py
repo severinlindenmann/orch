@@ -1156,7 +1156,9 @@ def activity(root: Path, now=None) -> dict:
         if day_key(root, m.get("created_at")) == today:
             n = relay.name_of(root, m["from"])
             from_ws[n] = from_ws.get(n, 0) + 1
-    running = sum(1 for r in runs_live.records(root) if runs.state(r) == "alive" and r.get("ticket") != gid)
+    running = sum(
+        1 for r in runs_live.records(root) if runs.snapshot(root, rec=r).alive and r.get("ticket") != gid
+    )
     return {"day": today, "phone_today": phone, "from_workspaces": from_ws, "running": running}
 
 
@@ -1182,7 +1184,7 @@ def _helper_busy(root: Path, gid: str) -> bool:
     """The helper is working now: a run holds the Chat ticket and, for a live session, it is not idle or
     waiting for a person (a live helper stays alive between answers; "thinking" must not)."""
     rec = runs.read(root, gid)
-    if not rec or runs.state(rec) == "dead":
+    if not runs.snapshot(root, rec=rec).held:
         return False
     return not (rec.get("mode") == "live" and (rec.get("live") or {}).get("state") in ("idle", "attention"))
 

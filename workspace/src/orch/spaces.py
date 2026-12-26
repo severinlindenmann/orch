@@ -479,7 +479,7 @@ def finish(root: Path, ref, by: str) -> dict:
         return [
             t
             for t in tickets_of(root, sid)
-            if runs.running(root, t["id"]) and runs.lead_of(runs.read(root, t["id"])) != sid
+            if runs.snapshot(root, t["id"]).held and runs.lead_of(runs.read(root, t["id"])) != sid
         ]
 
     busy = sent_off(sp["id"])

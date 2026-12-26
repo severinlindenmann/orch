@@ -374,7 +374,7 @@ def why_not(root: Path, t: dict, queued: set[str] | None = None) -> str | None:
         return "a person holds it"
     if _held_by_person(root, tid):
         return "a person stopped its helper"
-    if runs.held(root, tid):  # a dead record is no helper (ORCH-3720)
+    if runs.snapshot(root, tid).held:  # a dead record is no helper (ORCH-3720)
         return "a helper is on it"
     if holders.holder(root, tid):  # ORCH-3558: the same check that refuses its start, on every pass
         return "a session of its own works on it"

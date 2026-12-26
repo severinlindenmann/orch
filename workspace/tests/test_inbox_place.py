@@ -337,7 +337,7 @@ def test_the_record_of_a_killed_helper_does_not_count_as_a_helper(proj, starts, 
     gone.wait()
     runs.claim(proj, tid, "human:tester", "generic", pid=gone.pid)
     tickets.apply_op(proj, tid, lambda x: x.update(status=status), by="agent:x")
-    assert runs.read(proj, tid) and not runs.held(proj, tid)
+    assert runs.read(proj, tid) and not runs.snapshot(proj, tid).held
     _item(proj, "m_place00000000020", "csv")
     r = inbox_place.put(proj, "m_place00000000020", tid, how="person", by="human:tester")
     assert (r["started"], r.get("why_not") or "") == (started, why)

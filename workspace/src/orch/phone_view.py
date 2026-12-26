@@ -1187,7 +1187,7 @@ def internal_wakeup(entry: dict) -> bool:
 def _agent(root: Path, ticket: dict, h=None) -> tuple[str | None, bool]:
     """(agent display name, running now); `h`: the value hider for the name."""
     rec = runs.read(root, ticket["id"])
-    running = bool(rec) and runs.state(rec) != "dead"
+    running = runs.snapshot(root, rec=rec).held
     name = (rec or {}).get("agent") if running else None
     if not name:
         sessions = sorted(ticket.get("sessions") or [], key=lambda s: str(s.get("last_used", "")))

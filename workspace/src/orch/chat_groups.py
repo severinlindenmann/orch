@@ -3900,7 +3900,7 @@ def _status_of(root: Path, ticket: dict) -> str:
     if s == "review":  # not accepted by the member's own person yet: still working (contract 3.4)
         return "working"
     rec = runs.read(root, ticket["id"])
-    return "working" if rec and runs.state(rec) == "alive" else "queued"
+    return "working" if runs.snapshot(root, rec=rec).alive else "queued"
 
 
 def own_version() -> dict:

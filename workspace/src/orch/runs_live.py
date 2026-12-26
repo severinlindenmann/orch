@@ -330,7 +330,7 @@ def live_all(root: Path) -> list[dict]:
         r
         for r in records(root)
         if r.get("mode") == "live"
-        and runs.state(r) == "alive"
+        and runs.snapshot(root, rec=r).alive
         and not tickets.is_general(root, r["ticket"])
         and not tickets.is_manager(root, r["ticket"])
     ]
@@ -434,7 +434,7 @@ def oneshot_alive(root: Path, live: list[dict] | None = None) -> list[dict]:
     for r in records(root):
         if (
             r.get("mode") == "live"
-            or runs.state(r) != "alive"
+            or not runs.snapshot(root, rec=r).alive
             or tickets.is_general(root, r["ticket"])
             or tickets.is_manager(root, r["ticket"])
         ):
@@ -893,7 +893,7 @@ def start_live(
     on the run record (names and words only) before the pane starts; the pane's wrapper reads the key and
     hands it to the tool's process alone, never to tmux."""
     cur = runs.read(root, tid)
-    mine = cur is not None and runs.state(cur) == "alive"
+    mine = runs.snapshot(root, rec=cur).alive
     # the Chat (ORCH-4785), the Manager and an urgent start (red develop, ORCH-699) never wait in line; the
     # Chat not for a busy computer or a limit either, whoever started it: a person waits there for an answer
     chat = tickets.is_general(root, tid)
@@ -1352,7 +1352,7 @@ def switch_model(root: Path, tid: str, model: str, by: str, up: bool = True) -> 
         return False
     with runs.locked(root, tid):
         rec = runs.read(root, tid)
-        if not rec or rec.get("mode") != "live" or runs.state(rec) != "alive":
+        if not rec or rec.get("mode") != "live" or not runs.snapshot(root, rec=rec).alive:
             return False
         if not adapters.load(rec["agent"], root).get("live", {}).get("model_line"):
             return False
@@ -1375,7 +1375,7 @@ def want_model(root: Path, tid: str, model: str) -> bool:
         return False
     with runs.locked(root, tid):
         rec = runs.read(root, tid)
-        if not rec or rec.get("mode") != "live" or runs.state(rec) != "alive":
+        if not rec or rec.get("mode") != "live" or not runs.snapshot(root, rec=rec).alive:
             return False
         if not adapters.load(rec["agent"], root).get("live", {}).get("model_line"):
             return False
@@ -1406,7 +1406,7 @@ def read_input(root: Path, tid: str, run: str | None, agent: bool) -> tuple[str,
         return input_text(runs.undelivered(root, tid)), 0
     with runs.locked(root, tid):
         rec = runs.read(root, tid)
-        if rec is None or runs.state(rec) == "dead":
+        if not runs.snapshot(root, rec=rec).held:
             # no run holds the ticket (it ended): the agent working on it now reads what waits, so it can
             # go on (ORCH-914); a start or slot request stays for the next start
             items = oneshot_waiting(root, tid)
@@ -1418,7 +1418,7 @@ def read_input(root: Path, tid: str, run: str | None, agent: bool) -> tuple[str,
             hand = runs.own_hand_claim(rec, run)
             if not hand and (not run or rec["run"] != run or mode not in ("live", "oneshot")):
                 raise Refused(f"Only the run working on {tid} reads its input.")
-            if not hand and mode == "oneshot" and runs.state(rec) != "alive":
+            if not hand and mode == "oneshot" and not runs.snapshot(root, rec=rec).alive:
                 raise Refused(f"Only the run working on {tid} reads its input.")
             if rec.get("stop_requested"):
                 raise Refused(f"The run on {tid} is closing; the input waits for the next start.")
@@ -2469,7 +2469,7 @@ def pass_answer(root: Path, tid: str, q: dict, by: str, *, wait: bool = True) ->
     if target != tid:
         return _pass_to_asker(root, tid, target, q, by, wait)
     rec = runs.read(root, tid)
-    if rec and runs.state(rec) == "alive":
+    if runs.snapshot(root, rec=rec).alive:
         send(root, tid, by, f"Answer to your question {q['id']}{_asked(q)}: {q['answer']}", "answer")
         return None
     if wait:
@@ -2530,7 +2530,7 @@ def _pass_to_asker(root: Path, tid: str, target: str, q: dict, by: str, wait: bo
     helper that is not on any more is started again on that ticket, its own conversation resumed."""
     send(root, target, by, _answer_words(root, tid, q), "answer")
     rec = runs.read(root, target)
-    if rec and runs.state(rec) == "alive":
+    if runs.snapshot(root, rec=rec).alive:
         return None
     if _status(root, target) in ("done", "dropped") or _answer_held(root, target):
         return None
@@ -2641,7 +2641,7 @@ def resume_after_answer(root: Path, tid: str, q: dict, by: str) -> dict | None:
     target = answer_target(root, tid, q)
     if target != tid:  # ORCH-2509: the helper that asked from another ticket (the answer waits there)
         rec = runs.read(root, target)
-        if (rec and runs.state(rec) == "alive") or _status(root, target) in ("done", "dropped"):
+        if runs.snapshot(root, rec=rec).alive or _status(root, target) in ("done", "dropped"):
             return None
         return None if _answer_held(root, target) else _start_for_answer(root, target, by)
     asker = _resume_asker(root, tid, q)
@@ -2670,7 +2670,7 @@ def send(
         text = _fit_answer(text, tid)
     item = runs.pending_add(root, tid, by, kind, text, pid=pid, starts=starts)
     rec = runs.read(root, tid)
-    if not rec or runs.state(rec) != "alive":
+    if not runs.snapshot(root, rec=rec).alive:
         return {"id": item["id"], "delivered": 0, "queued": True, "state": "none"}
     n = deliver(root, tid) if rec.get("mode") == "live" else 0
     rec = runs.read(root, tid) or rec
@@ -2715,7 +2715,7 @@ def send_text(result: dict, tid: str) -> str:
 
 def attach(root: Path, tid: str, watch: bool) -> None:
     rec = runs.read(root, tid)
-    if rec and rec.get("mode") != "live" and runs.state(rec) == "alive":
+    if rec and rec.get("mode") != "live" and runs.snapshot(root, rec=rec).alive:
         log = f" Or follow its output: tail -f {rec['log']}" if rec.get("log") else ""
         # Focus is named only where it is on: `orch focus open` is refused in every other workspace
         watch_it = (
@@ -2991,7 +2991,7 @@ def stop_all(root: Path) -> list[str]:
             if _inside_run(rec) or os.environ.get("ORCH_TICKET") == tid:
                 inside = True
                 continue
-            was = runs.state(rec)
+            was = runs.snapshot(root, rec=rec).state
             with runs.locked(root, tid):
                 cur = runs.read(root, tid)
                 if not cur or cur["run"] != rec["run"]:
@@ -3074,7 +3074,7 @@ def stop_not_allowed(root: Path, people_ids=(), phones=()) -> list[str]:
         for rec in records(root):
             tid = rec.get("ticket")
             try:
-                if not isinstance(tid, str) or runs.state(rec) == "dead":
+                if not isinstance(tid, str) or not runs.snapshot(root, rec=rec).held:
                     continue
                 by = str(rec.get("by") or "")
                 origin = ((tickets.load(root, tid).get("ext") or {}).get("relay")) or {}
@@ -3121,7 +3121,7 @@ def cleanup(root: Path) -> list[str]:
             continue
         live = rec.get("live") or {}
         tid = rec["ticket"]
-        st = runs.state(rec)
+        st = runs.snapshot(root, rec=rec).state
         if st == "dead":
             if session_exists(root, tid):
                 tmux(root, "kill-session", "-t", target(tid))
@@ -3169,7 +3169,7 @@ def _claim_close(root: Path, rec: dict, needs_finished: bool = False) -> bool:
     tid = rec["ticket"]
     with runs.locked(root, tid):
         now = runs.read(root, tid)
-        if not now or now["run"] != rec["run"] or runs.state(now) != "alive":
+        if not now or now["run"] != rec["run"] or not runs.snapshot(root, rec=now).alive:
             return False
         if (now.get("live") or {}) != (rec.get("live") or {}) or runs.undelivered(root, tid):
             return False
@@ -3426,7 +3426,7 @@ def waiting_line(root: Path, closed: list[str] | None = None) -> list[tuple[str,
     for f in files:
         tid = f.name[: -len(".jsonl")]
         items = _slot_items(root, tid, f, now)
-        if not items or runs.held(root, tid):
+        if not items or runs.snapshot(root, tid).held:
             continue
         if _status(root, tid) in ("done", "dropped"):
             # ORCH-2295: a closed ticket never starts by itself (ORCH-247), so it holds no place in line
@@ -3503,7 +3503,7 @@ def start_waiting(root: Path, quick: bool = False) -> list[str]:
         if tid not in chats and (_full(root) or _held(root)):
             break
         items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
-        if not items or runs.held(root, tid):
+        if not items or runs.snapshot(root, tid).held:
             continue
         if tid not in chats and auto_hold(root, tid, items[0]["by"]):
             continue  # ORCH-2502: a start no person made keeps waiting; a person's own behind it may go

@@ -1987,7 +1987,7 @@ def helpers_in_folder(root: Path, top: Path | None = None) -> list[str]:
         rec = runs.read(root, record.stem)
         if (
             rec
-            and runs.state(rec) in ("alive", "maybe-stale")
+            and runs.snapshot(root, rec=rec).held
             and _real(runs.workdir_for(root, rec, record.stem)) in here
         ):
             out.append(record.stem)
@@ -3216,7 +3216,12 @@ def _agent_ticket(root: Path) -> str | None:
     if not run or not isinstance(tid, str) or not _TID.fullmatch(tid):
         raise refused
     rec = runs.read(root, tid)
-    if not rec or rec.get("run") != run or rec.get("ticket", tid) != tid or runs.state(rec) != "alive":
+    if (
+        not rec
+        or rec.get("run") != run
+        or rec.get("ticket", tid) != tid
+        or not runs.snapshot(root, rec=rec).alive
+    ):
         raise refused
     return tid
 
@@ -3284,7 +3289,7 @@ def ask_update(root: Path, ticket: str) -> str:
 
 def _alive_here(root: Path, ticket: str) -> dict | None:
     rec = runs.read(root, ticket)
-    return rec if rec and runs.state(rec) in ("alive", "maybe-stale") else None
+    return rec if runs.snapshot(root, rec=rec).held else None
 
 
 @contextlib.contextmanager

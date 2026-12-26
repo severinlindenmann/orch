@@ -515,7 +515,7 @@ def status_of(root: Path, tid: str) -> tuple[dict, str]:
         else:
             text = f"No run is active for this ticket. Start one: orch run start {n}"
         return data, text
-    st = runs.state(rec)
+    st = runs.snapshot(root, rec=rec).state
     data = {"ticket": tid, "running": st == "alive", "state": st, "pending": waiting, "claim": rec}
     watch = runwatch.describe(root, tid, rec)  # waiting on / idle since: the stuck signal a monitor reads
     data.update(watch)
@@ -915,7 +915,7 @@ def dispatch(args, root: Path) -> bool:
     elif sub == "release":
         run_id = args.run or os.environ.get("ORCH_RUN")
         rec = runs.read(root, tid)
-        if rec and not run_id and isinstance(rec.get("pid"), int) and runs.state(rec) == "alive":
+        if rec and not run_id and isinstance(rec.get("pid"), int) and runs.snapshot(root, rec=rec).alive:
             raise Refused(
                 f"A helper process is working on {tid}. Only that run can release it (--run {rec['run']})."
             )

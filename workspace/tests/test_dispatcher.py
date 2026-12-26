@@ -737,7 +737,7 @@ def test_a_dead_run_record_never_blocks_the_line_or_the_dispatcher(proj, calm):
     t = tickets.load(proj, tid)
     t["status"] = "ready"
     tickets.save(proj, t)
-    assert runs.read(proj, tid) is not None and not runs.held(proj, tid)
+    assert runs.read(proj, tid) is not None and not runs.snapshot(proj, tid).held
     assert dispatcher.why_not(proj, tickets.load(proj, tid)) is None
     runs.pending_add(proj, tid, "human:tester", "event", "Start", "slots", None)
     assert [x for x, _ in runs_live.waiting_line(proj)] == [tid]

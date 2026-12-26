@@ -5,6 +5,7 @@ Files (all under .orch/run/, gitignored, per machine; contracts/run.schema.json,
   tickets/<tid>.lock    O_EXCL lock; every claim, renew, release, takeover and pending write holds it
   pending/<tid>.jsonl   input for a busy ticket, one line each, delivered once (deduped by id)
   logs/<tid>-<run>.log  output of a oneshot run
+Whether a helper runs on a ticket is asked in one place only: snapshot() (ORCH-4925).
 
 Rules: a claim with a pid is stale only when the pid is gone or alive with another start time. A claim
 without a pid is "maybe stale" after the lease (30 min) with no orch write and is taken over only on request
@@ -15,6 +16,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import functools
 import json
 import os
 import re
@@ -303,12 +305,63 @@ def state(rec: dict, at: float | None = None) -> str:
     return "maybe-stale" if idle > lease_seconds() else "alive"
 
 
-def held(root: Path, tid: str) -> bool:
-    """A run record that still counts: its helper is alive or may be (not "dead"). A record left by a helper
-    that was killed (kill -9, power loss) never blocks the waiting line or the dispatcher (ORCH-3720); the
-    next start replaces it."""
-    rec = read(root, tid)
-    return rec is not None and state(rec) != "dead"
+_FROM_DISK: dict = {}  # snapshot(): no record given, read it
+
+
+class Snapshot:
+    """What is true about the run on a ticket at one moment (snapshot() makes it).
+
+    rec      the claim record, None when nobody holds the ticket
+    state    alive | maybe-stale | dead, None without a record
+    alive    a helper works on it for sure
+    held     the record still counts: its helper is alive or may be. A record left by a helper that was
+             killed (kill -9, power loss) never blocks the waiting line or the dispatcher (ORCH-3720)
+    why      the reason for that answer in plain words
+    pending  the input that waits for the helper
+    session  its terminal session is there (asks the terminal program)
+
+    The last two are read only when asked for: most callers want one word, and the lists ask for every run."""
+
+    def __init__(self, root: Path | None, tid: str | None, rec: dict | None, at: float | None):
+        self.root, self.tid, self.rec = root, tid, rec or None
+        if not self.rec:
+            self.state = None
+        else:
+            self.state = state(self.rec) if at is None else state(self.rec, at)
+        self.alive = self.state == "alive"
+        self.held = self.state in ("alive", "maybe-stale")
+
+    @property
+    def why(self) -> str:
+        if self.state is None:
+            return "no helper holds the ticket"
+        if not isinstance(self.rec.get("pid"), int):
+            seen = self.rec.get("renewed_at") or "an unknown time"
+            return f"claimed without a process, last heard of at {seen}"
+        return "its process runs" if self.alive else "its process is gone"
+
+    @functools.cached_property
+    def pending(self) -> list[dict]:
+        return undelivered(self.root, self.tid)
+
+    @functools.cached_property
+    def session(self) -> bool:
+        from orch import runs_live
+
+        return runs_live.session_exists(self.root, self.tid)
+
+
+def snapshot(
+    root: Path | None, tid: str | None = None, *, rec: dict | None = _FROM_DISK, at: float | None = None
+) -> Snapshot:
+    """The one reader (ORCH-4925): does a helper run on this ticket, and how do we know? Every surface asks
+    here, so they all say the same. rec: a record the caller has read already (None: there is none); it is
+    judged as it is. root may be None only with a rec, when just state, alive, held and why are asked."""
+    if rec is _FROM_DISK:
+        rec = read(root, tid)
+    elif tid is None and rec:
+        tid = rec.get("ticket")
+    return Snapshot(root, tid, rec, at)
 
 
 _Popen = (
@@ -907,9 +960,6 @@ def claim(
                 if queued or st == "maybe-stale":
                     _write(root, cur)
                 raise _busy(cur, why, queued)
-            # dead pid, or maybe-stale with --take-over: the old claim is replaced
-            if st == "dead":  # its files go with it (the env file may hold key values; ORCH-3725)
-                _drop_run_files(root, cur["run"])
         if prepare and (ticket.get("status") != "open" or ticket.get("started")):
             raise Refused("Only a ticket in Backlog that no helper started yet can be prepared.")
         _drop_start_prompts_locked(root, tid)
@@ -934,8 +984,14 @@ def claim(
             rec["prepare"] = True
         if any(not i.get("delivered_at") for i in _pending_read(root, tid)):
             rec["pending"] = True
-        _write(root, rec)
+        if cur:  # dead pid, or maybe-stale with --take-over: the old claim is replaced. It ended when it
+            # was last seen; its files go with it (the env file may hold key values; ORCH-3725)
+            _end_locked(root, tid, cur, _last_seen(cur), new=rec)
+        else:
+            _write(root, rec)
         runs_live.note_ran(root, tid)
+    if cur:
+        _say_ended(root, tid, cur)
     runhooks.fire("run_start", root=root, tid=tid, run=rec["run"], by=by)
     if ticket.get("status") in FINISHED:  # ORCH-4721: work on a finished ticket starts fresh
         with contextlib.suppress(Exception):
@@ -1030,8 +1086,48 @@ def renew(root: Path, tid: str, run: str, ticket: dict | None = None, seen: bool
         return rec
 
 
+# A claim goes in one way only (ORCH-4932): _end_locked under the run lock, then _say_ended once the lock is
+# free. Every caller (release, a claim that replaces a dead one, a start that ran out of time, a hand claim
+# whose session is gone, the clean-up of killed helpers) decides under the same lock that this run is over.
+
+
+def _end_locked(
+    root: Path,
+    tid: str,
+    rec: dict,
+    ended: float | None = None,
+    new: dict | None = None,
+    sessions: bool = False,
+    failed: bool = False,
+) -> None:
+    """This run is over (the caller holds the run lock). ended: when it ended, when that is not now. new: the
+    claim that takes its place, written over the old one: nobody ever sees the ticket free in between, and
+    when it cannot be written the old claim still stands.
+    The ticket's record of the run gets its end (history.md 'Runs') BEFORE the claim goes: whoever sees the
+    claim gone reads a finished record (ORCH-2215). The ticket write waits 5 s at most for its own lock and
+    nothing that holds that lock waits for this one.
+    sessions: the helper itself ended the run (release); on a finished ticket its conversations are over too
+    (ORCH-4721)."""
+    with contextlib.suppress(Exception):
+        tickets.run_ended(root, tid, rec["run"], None if ended is None else _iso(ended), failed)
+    if sessions:
+        with contextlib.suppress(Exception):
+            if tickets.load(root, tid).get("status") in FINISHED:
+                tickets.end_sessions(root, tid)
+    if new is None:
+        _release_locked(root, tid, rec)
+    else:
+        _write(root, new)
+        _drop_run_files(root, rec["run"])
+
+
+def _say_ended(root: Path, tid: str, rec: dict) -> None:
+    """The second half of an end, after the run lock is released: whoever listens hears it once."""
+    runhooks.fire("run_end", root=root, tid=tid, run=rec["run"], by=rec.get("by"))
+
+
 def _release_locked(root: Path, tid: str, rec: dict) -> None:
-    """Delete the claim and the files made for this run (the caller holds the run lock)."""
+    """Delete the claim and the files made for this run. Only _end_locked calls it."""
     _drop_start_prompts_locked(root, tid)
     _delete(root, tid)
     _drop_run_files(root, rec["run"])
@@ -1079,16 +1175,8 @@ def release(
         waiting = bool(undelivered(root, tid))
         if keep_if_pending and waiting:
             return {"released": False, "pending": True}
-        # The ticket's record of this run gets its end (history.md 'Runs') BEFORE the claim goes: whoever sees
-        # the claim gone reads a finished record (ORCH-2215). The ticket write waits 5 s at most for its own
-        # lock and nothing that holds that lock waits for this one.
-        with contextlib.suppress(Exception):
-            tickets.run_ended(root, tid, rec["run"], failed)
-        with contextlib.suppress(Exception):  # ORCH-4721: finished, so this conversation is over
-            if tickets.load(root, tid).get("status") in FINISHED:
-                tickets.end_sessions(root, tid)
-        _release_locked(root, tid, rec)
-    runhooks.fire("run_end", root=root, tid=tid, run=rec["run"], by=rec["by"])  # after the lock is released
+        _end_locked(root, tid, rec, sessions=True, failed=failed)
+    _say_ended(root, tid, rec)
     from orch import worktrees
 
     worktrees.on_run_ended(root, tid)  # B12: a closed ticket's copy goes once its last run is over
@@ -1202,6 +1290,8 @@ ORPHAN_GRACE_SECONDS = 120
 # for UNKNOWN_CLAIM_SECONDS.
 STALE_CLAIM_SECONDS = 2 * 3600
 UNKNOWN_CLAIM_SECONDS = 24 * 3600
+# ORCH-4860: a helper killed together with its wrapper leaves its record; it stays listed as ended this long
+DEAD_RECORD_SECONDS = 24 * 3600
 _LAUNCHERS = frozenset(
     ("sh", "bash", "zsh", "dash", "fish", "ksh", "tcsh", "csh")
     + ("env", "uv", "uvx", "timeout", "nohup", "orch", "xargs", "make", "sudo", "su", "script")
@@ -1303,18 +1393,42 @@ def stale_hand_claim(root: Path, tid: str, at: float | None = None) -> str | Non
             if quiet < UNKNOWN_CLAIM_SECONDS:
                 return None
             why = f"nothing was done under its claim for {UNKNOWN_CLAIM_SECONDS // 3600} hours"
-        with contextlib.suppress(Exception):
-            tickets.run_ended(root, tid, rec["run"])
-        _release_locked(root, tid, rec)
-    runhooks.fire("run_end", root=root, tid=tid, run=rec["run"], by=rec.get("by"))
+        _end_locked(root, tid, rec)
+    _say_ended(root, tid, rec)
     by = str(rec.get("by") or "someone")
     return f"Freed the ticket from the claim of {by} (started {rec.get('started_at') or '?'}): {why}."
 
 
-def running(root: Path, tid: str) -> bool:
-    """An agent run holds the ticket now (alive, or quiet but not known to be gone)."""
+def _last_seen(rec: dict) -> float | None:
+    """The latest time the record of a run says anything happened in it, or None."""
+    times = (rec.get("started_at"), rec.get("renewed_at"), (rec.get("live") or {}).get("since"))
+    return max((ts for ts in map(_ts, times) if ts is not None), default=None)
+
+
+def clear_dead(root: Path, tid: str, by: str, at: float | None = None) -> bool:
+    """ORCH-4860, run tend: the record of a helper that was killed with its wrapper (a restart, kill -9) goes
+    with its run files DEAD_RECORD_SECONDS after it was last seen. The ticket is settled first, so a pass cut
+    off in between does the rest next time. Input that waits stays queued."""
+    at = time.time() if at is None else at
+
+    def old(rec: dict | None) -> bool:
+        if not rec or rec.get("host") != host() or state(rec, at) != "dead":
+            return False
+        last = _last_seen(rec)
+        return last is not None and at - last > DEAD_RECORD_SECONDS
+
     rec = read(root, tid)
-    return bool(rec) and state(rec) != "dead"
+    if not old(rec):
+        return False
+    if not holders.working(root, tid, at):  # a session of its own works on it right now: it stays Working
+        settle(root, tid, by, ignore_input=True)
+    with locked(root, tid):
+        cur = read(root, tid)
+        if not old(cur) or cur["run"] != rec["run"]:
+            return False  # started again meanwhile
+        _end_locked(root, tid, cur, _last_seen(cur))  # it ended when it was last seen, not now
+    _say_ended(root, tid, cur)
+    return True
 
 
 def settle(
@@ -1328,7 +1442,7 @@ def settle(
     def busy() -> bool:
         # a run holds it, or a person's answer or message still waits to go in: that work is not over, the
         # ticket stays Working (the next start delivers it; a one-step run already ran once more for it)
-        if running(root, tid):
+        if snapshot(root, tid).held:
             return True
         return not ignore_input and any(i.get("via") != "start" for i in undelivered(root, tid))
 
@@ -1348,7 +1462,7 @@ def settle_orphan(root: Path, tid: str, at: float | None = None) -> bool:
     at = time.time() if at is None else at
     try:
         t = tickets.load(root, tid)
-        if t.get("status") != "active" or running(root, tid):
+        if t.get("status") != "active" or snapshot(root, tid).held:
             return False
         if at - _parse(t["updated_at"]) < ORPHAN_GRACE_SECONDS:
             return False
@@ -1582,8 +1696,8 @@ def check_start_timeout(root: Path, tid: str, at: float | None = None) -> str | 
             diag_incident.capture(
                 root, "start_failed", ticket=tid, run=rec["run"], fingerprint=text
             )  # before the claim goes
-            _release_locked(root, tid, cur)
-        runhooks.fire("run_end", root=root, tid=tid, run=rec["run"], by=rec["by"])
+            _end_locked(root, tid, cur)
+        _say_ended(root, tid, cur)
         _stop_leftovers(root, tid, rec)  # only after the claim is really gone
         if reason == TIMED_OUT and _retry_start(root, tid, rec, at):
             return None  # a new start is going: nothing failed for the person yet
@@ -3048,7 +3162,7 @@ def start(
         return r
     # a one-step helper holds a place too (ORCH-1677): at the limit it waits in line like a live start
     free = (
-        _prepare or over_limit or running(root, tid)
+        _prepare or over_limit or snapshot(root, tid).held
         or tickets.is_general(root, tid) or tickets.is_manager(root, tid)
     )  # fmt: skip
     hit = None if free else runs_live._full(root)
@@ -3188,7 +3302,7 @@ def start_prepare(root: Path, tid: str, by: str, *, agent: str | None = None, an
     ticket = tickets.load(root, tid)
     if ticket.get("status") != "open" or ticket.get("started") or tickets.hidden_kind(ticket):
         raise Refused("Only a ticket in Backlog that no helper started yet can be prepared.")
-    if running(root, tid):
+    if snapshot(root, tid).held:
         raise Refused("A helper already works on this ticket.")
     why = prepare.skip_reason(root, ticket, answered=answered)  # the guards, no AI call (ORCH-741)
     if why:

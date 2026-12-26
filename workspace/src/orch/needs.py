@@ -201,7 +201,7 @@ def _stranded_row(root: Path, t: dict, title: str, now: str, by_hand) -> list[di
 
     if brake.paused(root) is not None or limitstop.active(root) is not None:
         return []
-    if (rec := runs.read(root, t["id"])) and runs.state(rec) != "dead":
+    if runs.snapshot(root, t["id"]).held:
         return []  # a helper is starting or running
     if any(i.get("via") == "slots" and not i.get("delivered_at") for i in runs._pending_read(root, t["id"])):
         return []  # one is in line for a free slot
