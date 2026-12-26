@@ -1182,7 +1182,6 @@ NO_PHONE = (
     "No phone is paired with this workspace, so no phone got this {}. "
     "To pair one: ask your admin for a phone code and scan it with the orch app."
 )
-NO_PHONE_CHIP = "No phone is paired"
 
 
 def no_phone(root: Path, check: bool = False) -> bool:
@@ -1411,10 +1410,6 @@ def dry_run():
         yield
     finally:
         _DRY_RUN.reset(tok)
-
-
-def is_dry_run() -> bool:
-    return _DRY_RUN.get()
 
 
 def _build_message(

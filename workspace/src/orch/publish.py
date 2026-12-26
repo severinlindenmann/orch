@@ -252,11 +252,6 @@ def parse_connect_text(text: str, service: str = "publish") -> tuple[str, str, s
     )
 
 
-def connect_text(root: Path, text: str) -> dict:
-    """`orch publish connect --paste` and the Publish page: the same connect, from the admin's whole text."""
-    return connect(root, *parse_connect_text(text))
-
-
 def _cfg(root: Path) -> dict:
     try:
         return net.load_service(root, "publish")
@@ -654,10 +649,6 @@ def _orch_share_rest(parts: tuple[str, ...]) -> tuple[str, ...] | None:
         if len(parts) >= len(want) and all(w is None or w == p for w, p in zip(want, parts, strict=False)):
             return parts[len(want) :]
     return None
-
-
-def _left_out_file(root: Path | None, path: Path) -> bool:
-    return _left_out_why(root, path) is not None
 
 
 def left_out_words(why: str) -> str:
@@ -1200,17 +1191,6 @@ def _plain(text: str, limit: int = 200) -> str:
     """Text for a view block: no < or >, 1-200 characters."""
     t = " ".join(str(text).replace("<", "").replace(">", "").split())[:limit]
     return t or "(unnamed)"
-
-
-def _expires(iso) -> str:
-    """'Expires 13 Dec 2026, 12:47' in local time (the expiry is shown once, never repeated)."""
-    import datetime as dt
-
-    try:
-        t = dt.datetime.fromisoformat(str(iso).replace("Z", "+00:00")).astimezone()
-    except ValueError:
-        return "Expires later"
-    return f"Expires {t.day} {t:%b %Y, %H:%M}"
 
 
 def ends(iso) -> tuple[str, bool]:

@@ -511,12 +511,6 @@ def _quote(text: str) -> str:
     return "\n".join(f"> {ln}" for ln in t.splitlines() or [""])
 
 
-def _meta_line(item: dict) -> str:
-    f = (item.get("files") or [{}])[0]
-    size = int(f.get("size") or 0)
-    return f"{f.get('name')} ({size // 1024} KB)" if size >= 1024 else f"{f.get('name')} ({size} bytes)"
-
-
 def _note(
     root: Path, items: list[dict], attached: list[str], failed: list[str], how: str, reason: str | None = None
 ) -> str:

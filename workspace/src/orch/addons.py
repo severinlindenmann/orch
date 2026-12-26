@@ -545,10 +545,6 @@ def _untrusted_rule(h: Path, root: Path | None = None) -> str | None:
     return None
 
 
-def _trusted_home(h: Path, root: Path | None = None) -> bool:
-    return _untrusted_rule(h, root) is None
-
-
 _TRACE_MAX = 256 * 1024
 
 

@@ -36,8 +36,6 @@ SHARE_TEXT = (
     "If it does not, ignore this section."
 )
 ATTR_LINE = "AGENTS.md merge=union"
-ATTR_COMMENT = "# orch: same text for everyone, so merges keep both sides"
-CORE_LOCAL = "orch*"
 
 
 def harness_dir(root: Path) -> Path:

@@ -130,8 +130,6 @@ svg.ic:not([width]){width:18px;height:18px;fill:none;stroke:currentColor;stroke-
 :is([data-menu-row],[data-drag-row]).drop-after{box-shadow:0 2px 0 var(--brand)}
 .nav-more{width:100%;font:inherit;font-size:14px;cursor:pointer}
 @media(min-width:1280px){.side-head>.side-toggle{display:inline-flex}}
-.saved-views{padding-left:28px;margin-top:4px}
-.saved-views a{font-size:12px;line-height:16px;min-height:28px;padding:4px 8px}
 .side-foot{margin-top:auto;display:grid;gap:12px;padding-top:12px;border-top:1px solid var(--border)}
 .workspace{position:relative}
 .workspace:not(details){padding:12px;border:1px solid var(--border);background:var(--surface);border-radius:8px}
@@ -196,7 +194,6 @@ svg.ic:not([width]){width:18px;height:18px;fill:none;stroke:currentColor;stroke-
 .topbar-chip>summary{cursor:pointer;list-style:none;gap:6px;padding:4px 10px;color:var(--text)}
 .topbar-chip>summary::-webkit-details-marker{display:none}
 .topbar-chip>summary.attn{color:var(--warning);border-color:var(--warning)}
-.topbar-chip .chip-ic{display:inline-flex}
 .topbar-chip>.menu-pop{position:absolute;top:calc(100% + 8px);left:0;z-index:60;min-width:340px;padding:8px}
 .topbar-chip .menu-title{padding:4px 8px 0;font-weight:500;color:var(--text)}
 .topbar-chip .menu-pop .meta{padding:0 8px 8px}
@@ -240,7 +237,7 @@ svg.ic:not([width]){width:18px;height:18px;fill:none;stroke:currentColor;stroke-
 .page-header p,.page-heading p{color:var(--text-muted)}
 .page-heading p{margin:0}
 .page-header p{margin-top:8px}
-.page-heading .updated,.page-header .updated,.updated-at{font-size:12px;line-height:16px;color:var(--text-faint)}
+.page-heading .updated,.page-header .updated{font-size:12px;line-height:16px;color:var(--text-faint)}
 .columns{display:grid;grid-template-columns:minmax(0,1fr) var(--panel-width);gap:24px;align-items:start}
 .side-panel{padding:16px;background:var(--surface);border:1px solid var(--border);border-radius:10px}
 .side-panel dl{margin:12px 0 0}
@@ -568,7 +565,7 @@ dialog.sheet{position:fixed;inset:0 0 0 auto;margin:0;width:min(480px,calc(100% 
 .shell:is([data-side=rail],[data-live-rail]){--sidebar-width:64px}
 .shell:is([data-side=rail],[data-live-rail]) .sidebar{padding:16px 8px}
 .shell:is([data-side=rail],[data-live-rail]) .brand{padding:0 12px}
-.shell:is([data-side=rail],[data-live-rail]) .sidebar :is(.brand-word,.ws-text,.ws-chev,.nav-label,.saved-views,.eyebrow,.nav-row-menu){display:none}
+.shell:is([data-side=rail],[data-live-rail]) .sidebar :is(.brand-word,.ws-text,.ws-chev,.nav-label,.eyebrow,.nav-row-menu){display:none}
 .shell:is([data-side=rail],[data-live-rail]) .side-head{flex-direction:column;gap:12px}
 .shell:is([data-side=rail],[data-live-rail]) .ws-switch{padding:8px;justify-content:center}
 .shell:is([data-side=rail],[data-live-rail]) .sidebar .nav-item{justify-content:center;padding:8px}
@@ -870,7 +867,7 @@ p.ev-missing{padding:var(--s5);border:1px dashed var(--border-strong);border-rad
   .trust-again{justify-items:start}
 }
 /* c304 (28 Nov): a thin divider between groups of side-menu entries (no heading, no new word), and a card row that is one link (the whole row opens the item). */
-.sidebar nav hr,.nav-divider{border:0;border-top:1px solid var(--border);height:0;margin:6px 10px}
+.sidebar nav hr{border:0;border-top:1px solid var(--border);height:0;margin:6px 10px}
 a.card-row.row-link{color:var(--text);text-decoration:none}
 a.card-row.row-link:hover{background:var(--surface-2)}
 a.card-row.row-link .meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px}

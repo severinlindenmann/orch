@@ -27,7 +27,6 @@ from . import extract, walk
 from .state import load as person_state
 
 SCHEMA = 5  # 5: every name and text is folded here (an index made before is built again)
-MAX_TEXT_READ = extract.TEXT_LIMIT
 MAX_HITS = 200
 TEXT_BATCH = 64
 MB = 1024 * 1024

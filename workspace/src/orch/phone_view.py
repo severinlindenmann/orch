@@ -2225,24 +2225,6 @@ def with_own_link_keys(root: Path, obj, in_text: bool = False):
     return walk(obj)
 
 
-def _not_sent(root: Path, tid: str, state: dict | None, name: str, sha: str, verdict: str) -> None:
-    """A file the scan refused: one line in the ticket history per name and content, never a failed send."""
-    why = (
-        "it looks like it holds a password or key"
-        if verdict == "secret"
-        else "it can't be checked for passwords"
-    )
-    if state is None:
-        return
-    skipped = state.setdefault("secret_skipped", [])
-    key = f"{name}:{sha}"
-    if key not in skipped:
-        with contextlib.suppress(Exception):
-            tickets.log(root, tid, f"{name} was not sent to the phone: {why}.", "orch")
-        skipped.append(key)
-        del skipped[:-200]
-
-
 _ICON = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 _LINK_STATUS = re.compile(r"[a-z0-9][a-z0-9 -]{0,23}")
 STATUSES = ("open", "active", "waiting", "ready", "review", "done", "dropped")  # message.schema.json
