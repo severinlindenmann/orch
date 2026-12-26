@@ -480,6 +480,11 @@ def saved(root: Path) -> dict:
     return {n: look_from_dict(d) for n, d in (data.get("looks") or {}).items() if isinstance(d, dict)}
 
 
+def recent(root: Path, now: float) -> dict:
+    """The saved looks that still count (not older than STALE_S)."""
+    return {n: x for n, x in saved(root).items() if isinstance(x.get("at"), (int, float)) and now - x["at"] <= STALE_S}
+
+
 def save_looks(root: Path, looks: dict) -> None:
     store.write_json(store.base(root) / "remote.json", {"looks": {n: look_to_dict(x) for n, x in looks.items()}})
 

@@ -265,14 +265,15 @@ def _proposal(st: dict, rule: dict, target: dict, now: float) -> dict | None:
     """A proposal a person (or the helper, for its own run) can press: stop these programs or clean this entry."""
     kind = kind_of(rule["watch"])
     pid = "s_" + secrets.token_hex(4)
-    if kind == "programs" and target.get("members"):
+    members = _may_stop(rule, target.get("members") or [])
+    if kind == "programs" and members:
         prop = {
             "verb": "stop",
             "rule": rule["id"],
             "target": target["key"],
             "ticket": target.get("ticket"),
             "members": [
-                {k: m.get(k) for k in ("pid", "start", "name", "memory_gb", "ticket")} for m in target["members"]
+                {k: m.get(k) for k in ("pid", "start", "name", "memory_gb", "ticket", "gone")} for m in members
             ][:200],
             "made": now,
         }
@@ -319,15 +320,18 @@ def drop_proposals(root: Path, st: dict, now: float) -> list[str]:
     return gone
 
 
+def _may_stop(rule: dict, members: list[dict]) -> list[dict]:
+    """The programs this rule may stop: with a launch record or from a deleted copy, any only when a person allowed
+    the rule wider."""
+    return members if rule.get("wide") else [m for m in members if m.get("ticket") or m.get("gone")]
+
+
 def would_stop(rule: dict, target: dict, st: dict) -> list[dict]:
     """The programs of one target a stop rule would stop now: the loop's go and `orch monitor dry-run` both ask
     here, so a dry run and a try run tell the person the same thing."""
     going = st.get("pending_stops", {})  # asked to stop already: never asked twice, and they do not count
     left = [m for m in target.get("members") or [] if f"{m['pid']}:{m['start']}" not in going]
-    victims = pick(left, rule["then"].get("pick", "all"), rule["then"].get("keep", 0))
-    if not rule.get("wide"):
-        victims = [m for m in victims if m.get("ticket") or m.get("gone")]  # a launch record or a deleted copy
-    return victims
+    return _may_stop(rule, pick(left, rule["then"].get("pick", "all"), rule["then"].get("keep", 0)))
 
 
 def _what_stop(victims: list[dict]) -> dict:
@@ -674,6 +678,12 @@ def run_proposal(root: Path, pid: str, by: str, st: dict, table, helper_pids: se
         st["proposals"].pop(pid, None)
         raise LookupError(f"The rule behind Monitor suggestion {pid} is gone. See what is open: orch monitor")
     stop = prop["verb"] == "stop"
+    members = _may_stop(rule, prop["members"]) if stop else []
+    if stop and prop["members"] and not members:
+        raise PermissionError(
+            "No helper started these programs, so Monitor does not stop them. "
+            f"To let this rule stop any matching program: orch monitor rule wide {rule['id']}"
+        )
     why = room(rule, st["rules"].setdefault(rule["id"], {}), st, now, stop)
     if why:
         raise RuntimeError(
@@ -684,7 +694,7 @@ def run_proposal(root: Path, pid: str, by: str, st: dict, table, helper_pids: se
         live = {(p.pid, owned.started_at(p, now)) for p in table}
         things = [
             m
-            for m in prop["members"]
+            for m in members
             if any(
                 m["pid"] == pp and st0 is not None and abs(st0 - (m["start"] or 0)) <= owned.START_SLACK_S
                 for pp, st0 in live
