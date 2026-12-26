@@ -333,3 +333,18 @@ def test_a_click_on_the_page_is_the_persons_and_a_name_is_no_proof(proj, run, re
     code, _, err = run(*why)
     assert code == 0, err
     assert _sent(rel, "declined")[-1]["body"]["text"].endswith("Reason: No room this week")
+
+
+def test_a_named_person_without_proof_hands_nothing_over_either(proj, run, rel, monkeypatch):
+    t, _ = _ask_us(proj, run, rel)
+    n = len(rel.sent)
+    mine = ("--ticket", t["id"], "--by", "human:me")
+    monkeypatch.setattr(tickets, "attended", lambda: True)
+    monkeypatch.setenv("ORCH_TICKET", t["id"])  # a terminal inside a helper run is no proof
+    assert run("relay", "send", PEER, "Hello", *mine)[0] != 0
+    monkeypatch.delenv("ORCH_TICKET")
+    monkeypatch.setattr(tickets, "attended", lambda: False)
+    for sub in ("delegate", "start"):
+        code, _, err = run("relay", sub, PEER, "do-this", *mine)
+        assert code != 0 and "did not say Do it" in err, err
+    assert len(rel.sent) == n

@@ -1272,15 +1272,15 @@ def _run_signin(args, root: Path, out) -> None:
 
 
 def _proven(args, root: Path) -> str:
-    """Who sends (ORCH-6261): the person only at a terminal or with the one-time grant of the page's signed-in
-    session; a name in --by alone is no proof, so such a call counts as a helper's."""
-    from orch import ownerpick
+    """Who sends (ORCH-6261): the person only at a terminal outside a run, or with the one-time grant of
+    the page's signed-in session; a name in --by alone is no proof, so such a call counts as a helper's."""
+    from orch import ownerpick, renew
 
-    who = tickets.acting_by(args)
-    if args.sub not in ("send", "reason", "group"):  # the others take their own grant, or send nothing
-        return who
-    granted = ownerpick.person_granted(root, who)  # always used up, so no child inherits it
-    return who if who.startswith("agent:") or granted or tickets.attended() else "agent:unknown"
+    who, granted = tickets.acting_by(args), False
+    if args.sub in ("send", "reason", "group"):  # the page's own sends; other commands take their own grant
+        granted = ownerpick.person_granted(root, who)  # always used up, so no child inherits it
+    at_terminal = tickets.attended() and not any(os.environ.get(k) for k in renew.RUN_MARKS)
+    return who if who.startswith("agent:") or granted or at_terminal else "agent:unknown"
 
 
 def run_relay(args, root: Path, out) -> None:
