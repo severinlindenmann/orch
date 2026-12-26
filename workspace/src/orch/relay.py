@@ -6647,7 +6647,9 @@ def _apply_not_delivered(root: Path, m: dict) -> str:
 
     named = m.get("body", {}).get("ids")
     ids = {str(i) for i in named} if isinstance(named, list) else {str(m.get("reply_to"))}
-    lost = {x["id"]: x for x in relay_view._sent(root) if x.get("id") in ids and not x.get("update")}
+    # ORCH-5409: also the short lines: the note comes long after the message left every conversation
+    sent = relay_view._sent(root, short=True)
+    lost = {x["id"]: x for x in sent if x.get("id") in ids and not x.get("update")}
     if not lost:
         return "a note about a message this workspace did not send"
     at = tickets.now()
