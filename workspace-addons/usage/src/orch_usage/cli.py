@@ -383,7 +383,9 @@ def prepare_use(root: Path, now: float | None = None) -> dict:
 
     now = time.time() if now is None else now
     try:
-        wf = tomllib.loads((root / ".orch" / "config.toml").read_text(encoding="utf-8")).get("workflow", {})
+        wf = tomllib.loads((root / ".orch" / "config.toml").read_text(encoding="utf-8-sig")).get(
+            "workflow", {}
+        )
     except (OSError, ValueError):
         wf = {}
     wf = wf if isinstance(wf, dict) else {}
@@ -975,17 +977,19 @@ def run(args) -> int:
     rule_cmd = cmd in ("limit", "period", "end", "for", "model", "order")
     if changed and rule_cmd and not credit_end and result["rule"].get("ends"):
         nxt = SAVED + f" When it ends it falls back to the rule before it, {store.after_end(result, tz)}."
+    hint = None  # for the Usage page, which shows no "next" line (ORCH-5411)
     if cmd == "order" and changed and result["type"] == "subscription" and not result["rule"].get("ends"):
         from . import evenpace
 
         if evenpace.is_on(root):  # else the next look moves it back and nobody knows why
-            nxt += " Usage orders subscriptions by itself. To keep your order: orch usage pace off"
+            hint = evenpace.KEEP_ORDER
+            nxt += " " + hint
     ends = f", ends {_local(result['credit_ends'], root)}" if result.get("credit_ends") else ""
     if credit_end and changed:
         nxt = SAVED + (" From then on it is not used." if ends else "")
     return _emit(
         args,
-        {"account": result, "changed": changed, "next": nxt},
+        {"account": result, "changed": changed, "next": nxt, **({"hint": hint} if hint else {})},
         f"{result['label']}: {_rule_text(result['rule'], tz, result['type'] == 'subscription')}, {'on' if result['on'] else 'off'}{ends}, "
         f"place {result['order']}.\n{nxt}",
     )
@@ -1095,6 +1099,7 @@ def _add_keyed(args, root: Path, who: str, value: float | None) -> int:
         since=parse_resets_day(args.resets) if args.resets else None,
         tool=args.tool,
         notes=notes,
+        no_limit=bool(args.limit) and value is None,  # a typed `--limit none`
     )
     if args.left is not None:
         with store.change(root) as (accounts, rows):
@@ -1167,6 +1172,15 @@ def _route_cmd(args, root: Path, who: str) -> int:
     return _emit(args, {"route": value, "per_start": value == "start" and works}, f"{text}\n{nxt}")
 
 
+def _setting_line(root: Path, who: str, what: str, before: str, after: str) -> None:
+    """One history line for a setting of how helpers start that really changed: Usage's history and, through it,
+    the workspace's rules log (ORCH-4334)."""
+    if before == after:
+        return
+    row = {"at": store.now(), "who": who, "what": what, "account": None, "label": "Usage"}
+    store._append_history(root, [{**row, "before": before, "after": after}])
+
+
 def _only_keys_cmd(args, root: Path, who: str) -> int:
     """`orch usage only-keys [on|off]` (ORCH-4314): helpers here never start on a subscription login; when no API
     credit has room their starts wait. A person's choice; without on or off it only says how it is set."""
@@ -1174,7 +1188,9 @@ def _only_keys_cmd(args, root: Path, who: str) -> int:
         _person_only(who)
         from orch import config
 
+        before = "on" if routing.only_keys(root) else "off"
         config.set_key(root, "usage", "only_keys", True if args.state == "on" else None)
+        _setting_line(root, who, f"start only on API keys: {args.state}", before, args.state)
     on = routing.only_keys(root)
     keyed = [a for a in store.load(root)["accounts"] if a.get("keyname") or a.get("gateway")]
     if on:
@@ -1203,7 +1219,9 @@ def _gateway_policy_cmd(args, root: Path, who: str) -> int:
         _person_only(who)
         from orch import config
 
+        before = routing.gateway_policy(root) or "off"
         config.set_key(root, "usage", "gateway_policy", None if args.state == "off" else args.state)
+        _setting_line(root, who, f"gateway policy: {args.state}", before, args.state)
     policy = routing.gateway_policy(root)
     return _emit(args, {"gateway_policy": policy}, POLICY_WORDS[policy])
 

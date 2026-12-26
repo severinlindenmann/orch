@@ -59,6 +59,10 @@ happens while automation is paused. The keeper's own GitHub and git writes (push
 dispatch, close) run with the login of github.release_env (a shell file sourced first) and are checked to be
 github.release_bot before the first write; the merge into main is never the keeper's: it is the owner's
 click or `orch review tend-releases` with the owner's own gh login.
+
+A read from GitHub that got no answer (a network error, never a refusal) is tried again in the same pass,
+up to 3 times; one that still fails counts as not read, as before, and the pass says so in one line
+(ORCH-6088).
 """
 
 from __future__ import annotations
@@ -73,6 +77,7 @@ import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from time import monotonic, sleep
 
 from orch import brake, cihang, config, ghmerge, mergequeue, modelpick, runs, secdelta, secreview, tickets
 from orch.errors import Refused
@@ -132,8 +137,10 @@ TEST_TIMEOUT_H = 4  # dispatched runs that have not finished after this: say it 
 TEST_BRANCH = "release-test/"
 KEEP_STAGED = 2  # newest prepared programs kept per server (rollback)
 PASSED = ("SUCCESS", "SKIPPED", "NEUTRAL")
+NOT_YET = ("PENDING", "EXPECTED")  # a commit status that has not reported: waited for, never a failed check
 DONE = {"done", "dropped", "wontdo", "archived"}
-STATE_MAX = 512 * 1024
+STATE_MAX = 4 * 1024 * 1024  # a larger state is not read
+STATE_ROOM = 512 * 1024  # written at most (ORCH-6068: always less than what is read)
 NOTE_MAX = 1900
 TITLE_MAX = 90
 MERGE_LINE = re.compile(r"^Merge pull request #(\d+) from \S")  # GitHub's own merge commit subject
@@ -374,6 +381,37 @@ class Cfg:
 # ---------------------------------------------------------------- time and checks (pure)
 
 
+# ORCH-6088: what gh prints when GitHub gave no answer. A number GitHub answered with (401, 403, 404, 422 ...)
+# is a refusal, whatever else the line says. Narrower than ghmerge.NET_ERROR: of the 5xx only 502 to 504.
+NO_ANSWER = re.compile(
+    r"dial tcp|timed out|i/o timeout|tls handshake|connection re(?:set|fused)|broken pipe|no such host"
+    r"|network is unreachable|no route to host|error connecting to|context deadline exceeded|unexpected eof"
+    r"|\bEOF\s*$|(?:HTTP|status code:) 50[234]\b",
+    re.I | re.M,
+)
+REFUSAL = re.compile(r"(?:HTTP|status code:) 4\d\d\b", re.I)
+RETRY_PAUSES = (2, 5, 10)  # seconds before each next try of one read
+# seconds all next tries of one pass may take together, pauses included: a script may run an hour and the next
+# pass comes after 30 minutes, so a GitHub that is away for long never makes a pass run into its time limit
+RETRY_PASS_S = 180
+RETRY_MIN_S = 5  # no new try with less than this left
+
+
+def is_read(args: list[str]) -> bool:
+    """These gh words only read. Everything not known as a read counts as a write: it is made once."""
+    if args[:1] == ["api"]:
+        if args[1:2] == ["graphql"]:
+            fields = [a for a in args[2:] if a not in ("-f", "-F")]
+            asks = [a for a in fields if a.startswith("query=")]
+            return (
+                len(asks) == 1
+                and asks[0].startswith("query=query")
+                and not any(a.startswith("-") for a in fields)
+            )
+        return all(a == "--jq" for a in args[1:] if a.startswith("-"))
+    return args[:2] in (["pr", "list"], ["pr", "view"], ["run", "list"], ["run", "view"])
+
+
 def now() -> datetime:
     return datetime.now(UTC)
 
@@ -438,7 +476,7 @@ def checks_green(rollup, ignore=frozenset()) -> str:
     for _, c in last.values():
         if "state" in c and "status" not in c:
             word = c.get("state")
-            if word == "PENDING":
+            if word in NOT_YET:
                 state = "pending" if state == "green" else state
                 continue
         elif c.get("status") != "COMPLETED":
@@ -468,7 +506,7 @@ def _newest_failed(rollup, ignore=frozenset()) -> list[dict]:
     out = []
     for _, c in last.values():
         word = c.get("conclusion") if "status" in c else c.get("state")
-        if c.get("status") in (None, "COMPLETED") and word not in PASSED and word not in (None, "PENDING"):
+        if c.get("status") in (None, "COMPLETED") and word not in PASSED and word not in (None, *NOT_YET):
             out.append(c)
     return out
 
@@ -504,7 +542,7 @@ def not_reported(rollup, names) -> list[str]:
     for name in names:
         c = last.get(name, ("", None))[1]
         done = c is not None and (
-            c.get("state") not in (None, "PENDING", "EXPECTED")
+            c.get("state") not in (None, *NOT_YET)
             if "state" in c and "status" not in c
             else c.get("status") == "COMPLETED"
         )
@@ -515,11 +553,11 @@ def not_reported(rollup, names) -> list[str]:
 
 def failed_checks(rollup, ignore=frozenset()) -> list[str]:
     out = []
-    for c in rollup or []:
+    for c in _newest_failed(rollup, ignore):  # an older failed try of a check that passed since is no red
         if _ignored(c, ignore):
             continue
         word = c.get("conclusion") if "status" in c else c.get("state")
-        if (c.get("status") in (None, "COMPLETED")) and word not in PASSED and word not in (None, "PENDING"):
+        if (c.get("status") in (None, "COMPLETED")) and word not in PASSED and word not in (None, *NOT_YET):
             out.append(str(c.get("name") or c.get("context") or "?"))
     return sorted(set(out))
 
@@ -614,6 +652,8 @@ class World:
         self._bot_checked = False
         self.gh = shutil.which("gh") or "gh"
         self.secret_hit: dict | None = None  # the line the release text's secret check stopped at
+        self._retry_left = float(RETRY_PASS_S)  # for the next tries of every read of this pass (ORCH-6088)
+        self.unanswered: list[str] = []  # reads GitHub gave no answer to, after the last try
         self.asked: list[list[str]] = []  # the Merge cards of this pass, as their orch ask words
 
     # ---- processes (gh and git with the bot's login when github.release_env is set)
@@ -648,13 +688,54 @@ class World:
         """Before the first write: gh must act as the bot (github.release_bot), never as the owner."""
         if self._bot_checked or not self.cfg.bot:
             return
-        who = self._run([self.gh, "api", "user", "--jq", ".login"]).stdout.strip()
+        who = self._gh_read(["api", "user", "--jq", ".login"]).stdout.strip()
         if who != self.cfg.bot:
             raise Refused(f"gh does not act as the bot {self.cfg.bot} (it is {who or 'nobody'}): no write")
         self._bot_checked = True
 
+    def _gh_read(self, args: list[str], timeout: float = 120) -> subprocess.CompletedProcess:
+        """One gh call; a read that got no answer is made again after a pause (RETRY_PAUSES), while the pass
+        has time left for it (RETRY_PASS_S). The last failure comes back as it is, so the caller judges it as
+        it always did: not read, never "fine"."""
+        tries, limit = 0, timeout
+        while True:
+            began, late, r = monotonic(), None, None
+            try:
+                r = self._run([self.gh, *args], timeout=limit)
+            except subprocess.TimeoutExpired as e:
+                late = e
+            if tries:
+                self._retry_left -= monotonic() - began
+            if r is not None:
+                err = r.stderr or ""
+                if r.returncode == 0 or REFUSAL.search(err) or not NO_ANSWER.search(err):
+                    return r
+            read = is_read(args)
+            pause = RETRY_PAUSES[tries] if read and tries < len(RETRY_PAUSES) else None
+            if pause is None or self._retry_left - pause < RETRY_MIN_S:
+                if read:
+                    self.unanswered.append(" ".join(args[:2]))
+                if late is not None:
+                    raise late
+                return r
+            sleep(pause)
+            self._retry_left -= pause
+            limit = min(timeout, self._retry_left)
+            tries += 1
+
+    def no_answer_line(self) -> str | None:
+        """One line on the reads of this pass that got no answer, also when tried again; None without any."""
+        n = len(self.unanswered)
+        if not n:
+            return None
+        what = ", ".join(sorted(set(self.unanswered)))
+        return (
+            f"GitHub gave no answer to {n} read{'s' if n > 1 else ''} (gh {what}), also when tried again; "
+            "what depends on them waits for the next pass"
+        )
+
     def _gh_json(self, args):
-        r = self._run([self.gh, *args])
+        r = self._gh_read(args)
         if r.returncode != 0:
             raise Refused(f"gh {' '.join(args[:3])}: {(r.stderr or r.stdout).strip()[:200]}")
         try:
@@ -842,7 +923,48 @@ class World:
             return list(self.sim.get("open_prs") or [])
         args = ["pr", "list", "--repo", self.cfg.repo, "--state", "open", "--base", "develop"]
         # gh pages through the list up to --limit; 60 skipped every open pull request beyond the newest 60
-        return self._gh_json([*args, "--limit", str(self.OPEN_PR_LIMIT), "--json", self._PR_FIELDS]) or []
+        prs = self._gh_json([*args, "--limit", str(self.OPEN_PR_LIMIT), "--json", self._PR_FIELDS]) or []
+        for pr in prs:
+            if isinstance(pr, dict) and not pr.get("isDraft"):
+                self._old_names(pr)
+        return prs
+
+    def _old_names(self, pr: dict) -> None:
+        """Give each renamed file of an open pull request its old path (previousPath), which gh's list leaves
+        out: a file moved out of a security path still changes it (ORCH-5490). Asked only when a file was
+        renamed and the list is whole. A file GitHub did not answer for keeps no previousPath, and the
+        security check then counts it as matched."""
+        files = pr.get("files")
+        files = files if isinstance(files, list) else []
+        moved = [f for f in files if isinstance(f, dict) and f.get("changeType") in secreview.MOVED]
+        if not moved or len(files) >= secreview.TRUNCATED:  # a cut list counts as matched anyway
+            return
+        try:
+            n = int(pr.get("number") or 0)
+        except (TypeError, ValueError):
+            return
+        if n <= 0:
+            return
+        try:
+            got = self._run(
+                [self.gh, "api", "--paginate", f"repos/{self.cfg.repo}/pulls/{n}/files?per_page=100",
+                 "--jq", ".[] | select(.previous_filename != null) | [.filename, .previous_filename] | @json"]
+            )  # fmt: skip
+        except (Refused, subprocess.SubprocessError):  # no answer: the files keep no old path
+            return
+        if got.returncode != 0:
+            return
+        old = {}
+        for line in (got.stdout or "").splitlines():
+            try:
+                pair = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(pair, list) and len(pair) == 2 and all(isinstance(x, str) and x for x in pair):
+                old[pair[0]] = pair[1]
+        for f in moved:
+            if str(f.get("path") or "") in old:
+                f["previousPath"] = old[str(f.get("path") or "")]
 
     def security_verdicts(self) -> dict:
         if self.sim is not None:
@@ -1274,7 +1396,7 @@ class World:
         once the whole run finished."""
         if self.sim is not None:
             return str(job_id) in {str(x) for x in self.sim.get("passed_log", [])}
-        r = self._run([self.gh, "run", "view", "--repo", self.cfg.repo, "--job", str(int(job_id)), "--log"])
+        r = self._gh_read(["run", "view", "--repo", self.cfg.repo, "--job", str(int(job_id)), "--log"])
         log = r.stdout or ""
         return r.returncode == 0 and bool(PASSED_RE.search(log)) and not FAILED_TEST_RE.search(log)
 
@@ -1610,9 +1732,11 @@ class World:
         d0 = self.cfg.stage_dir
         if self.sim is not None or self.dry or not d0.is_dir():
             return
+        # a fix release is numbered 33.1: its folder counts too, newer than release 33's
+        name = re.compile(rf"{re.escape(part)}-r(\d+)(?:\.(\d+))?")
         mine = sorted(
-            (d for d in d0.iterdir() if d.is_dir() and re.fullmatch(rf"{re.escape(part)}-r(\d+)", d.name)),
-            key=lambda d: int(d.name.rsplit("-r", 1)[1]),
+            (d for d in d0.iterdir() if d.is_dir() and name.fullmatch(d.name)),
+            key=lambda d: tuple(int(x or 0) for x in name.fullmatch(d.name).groups()),
             reverse=True,
         )
         for d in mine[KEEP_STAGED:]:
@@ -2095,9 +2219,7 @@ class World:
         """The test file names the failed jobs' log names on its failure lines (reads only)."""
         if self.sim is not None:
             return list(self.sim.get("failed_tests", {}).get(str(run_id), []))
-        r = self._run(
-            [self.gh, "run", "view", str(run_id), "--repo", self.cfg.repo, "--log-failed"], timeout=120
-        )
+        r = self._gh_read(["run", "view", str(run_id), "--repo", self.cfg.repo, "--log-failed"])
         return failed_test_files(r.stdout[-400_000:] if r.returncode == 0 else "")
 
     def merged_between(self, good: str, bad: str) -> list[dict] | None:
@@ -3428,6 +3550,7 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
     if sec_holds:
         return out + ["waits for every security OK: " + ", ".join(sec_holds)]
     nums = {int(m[1]) for u in un if (m := re.search(r"#(\d+)", u["subject"]))}
+    nums |= set(queue_member_numbers(un))  # a queue group's merge names the group; the label is on a member
     urgent = sorted(nums & w.urgent())
     last = w.last_release_at()  # only a merged release moves the pace; a blocked or red try does not
     gap_h = (now() - last).total_seconds() / 3600 if last else 999
@@ -4112,8 +4235,18 @@ def read_state(cfg: Cfg) -> dict:
 
 
 def _write_state(cfg: Cfg, st: dict) -> None:
+    """ORCH-6068: over STATE_ROOM the oldest security reviews go, never the release itself."""
+
+    def text(prs: dict | None = None) -> str:
+        out = st if prs is None else {**st, "security": {**st["security"], "prs": prs}}
+        return json.dumps(out, indent=1, default=str) + "\n"
+
+    sec = st.get("security")
+    if len(text()) > STATE_ROOM and isinstance(sec, dict) and isinstance(sec.get("prs"), dict):
+        rows = {k: v for k, v in sec["prs"].items() if isinstance(v, dict)}
+        sec["prs"] = secreview.let_go(rows, sec.get("live"), text, STATE_ROOM)
     cfg.run_dir.mkdir(parents=True, exist_ok=True)
-    runs._atomic(cfg.state_path, json.dumps(st, indent=1, default=str) + "\n")
+    runs._atomic(cfg.state_path, text())
 
 
 def hold_text(cfg: Cfg) -> str | None:
@@ -4265,12 +4398,18 @@ def run(
             tickets.SYSTEM,
         )
         reopened = f"{role} was Done while its repeat runs: opened it again"
-    st = read_state(cfg)
+    st = (
+        read_state(cfg)
+        if dry_run
+        else secreview.load_kept(cfg.state_path, STATE_MAX, "release keeper's state")
+    )
     w = world or World(root, cfg, dry=dry_run, known=known)
     try:
         lines = pass_once(w, st, role, hold_text(cfg))
     except (Refused, subprocess.TimeoutExpired, OSError, KeyError, ValueError) as e:
         lines = [f"pass stopped: {e}"]
+    if quiet := w.no_answer_line():
+        lines.append(quiet)
     if reopened:
         lines.insert(0, reopened)
     if not dry_run:

@@ -43,7 +43,9 @@ function docsList(data, at) {
 // The overview is drawn again when the room crosses 900 px (one paint per crossing, from the pages already read).
 let docsShownNarrow = null;
 function docsRoomChanged() {
-  if (route().kind !== 'docs' || !docsOverview(route().at || '') || docsShownNarrow === null || docsNarrow() === docsShownNarrow) return;
+  // app.js (route) loads after this file: a resize in between, as on a phone-width reload, threw "route is not
+  // defined" (ORCH-5736, met by the story run MSG-STORY). Nothing is drawn yet then, so there is nothing to do.
+  if (typeof route !== 'function' || route().kind !== 'docs' || !docsOverview(route().at || '') || docsShownNarrow === null || docsNarrow() === docsShownNarrow) return;
   const host = main.querySelector('[data-docs-host]');
   if (!host) return;
   mounts.get(host)?.destroy(); mounts.delete(host); host.replaceChildren();

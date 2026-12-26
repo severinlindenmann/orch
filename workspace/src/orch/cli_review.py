@@ -359,6 +359,38 @@ def _from_own_copy(root: Path, tid: str | None, src: str) -> str | None:
     return "artifacts/" + "/".join(name)
 
 
+_FENCE = "```"  # a code block starts and ends at a line that begins with this (fileviewer.js renderMd)
+
+
+def _md_paras(parts: list[str], limit: int = 2000) -> list[str]:
+    """ORCH-5493: the parts of a Markdown file as a card keeps them. The card shows them joined again by an
+    empty line, as Markdown, so a part keeps the spaces its first line starts with (a part of a code block
+    after an empty line is still indented Python or YAML): only empty lines and the spaces at its end go.
+    A part cut at the limit inside a code block gets the block's closing line, so what follows on the card
+    is not shown as code; when the file's block goes on in the next part, that part opens it again."""
+    out, inside, shown = [], False, False  # in a code block where this part starts: in the file, on the card
+    for part in parts:
+        part = re.sub(r"\A(?:[ \t]*\n)+", "", part).rstrip()
+        if inside and not shown and part.startswith(_FENCE):
+            part, inside = part.partition("\n")[2], False  # the closing line of a block closed at a cut
+        kept = (_FENCE + "\n" if inside and not shown else "") + part
+        inside = _in_code(part, inside)
+        if len(kept) > limit:
+            kept = kept[: limit - len(_FENCE) - 1].rstrip()
+            if _in_code(kept, shown):
+                kept += "\n" + _FENCE
+        shown = _in_code(kept, shown)
+        if kept:
+            out.append(kept)
+    return out
+
+
+def _in_code(text: str, inside: bool) -> bool:
+    for line in text.split("\n"):
+        inside ^= line.startswith(_FENCE)
+    return inside
+
+
 def _file_preview(root: Path, src: str, where: str, tid: str | None = None) -> dict:
     src = _from_own_copy(root, tid, src) or src
     ext = Path(src).suffix.lower()
@@ -377,11 +409,11 @@ def _file_preview(root: Path, src: str, where: str, tid: str | None = None) -> d
         data = _read_small(root, tid, src, where)
         # a file saved on Windows (CRLF) reads like any other: its line ends are no control characters
         text = data.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
-        paras = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()][:50]
+        parts = [p for p in re.split(r"\n\s*\n", text) if p.strip()][:50]
         return {
             "type": "doc",
             "heading": re.split(r"[\\/]", src.strip())[-1],
-            "paras": [p[:2000] for p in paras],
+            "paras": _md_paras(parts) if ext == ".md" else [p.strip()[:2000] for p in parts],
         }
     if ext == ".json":  # a glance card (ORCH-329): headline, progress, chips, flow, chart, diff, details
         data = _read_small(root, tid, src, where)
@@ -432,6 +464,16 @@ def plain_title(text, title: str) -> str:
     return first[:200] or re.split(r"[\\/]", title.strip())[-1][:200]
 
 
+def _spaced_path(root: Path, tail: str, tid: str | None) -> bool:
+    """Is this text with a space in it a file's path, not words of a title that end in a file name? Yes for a
+    full path (a workspace in "OneDrive - Firma" has a space in every one) and for a file that is there."""
+    if os.path.isabs(tail) or re.match(r"[A-Za-z]:[\\/]", tail):
+        return True
+    if tid and tail.startswith("artifacts/") and (tickets.artifacts_path(root, tid) / tail[10:]).is_file():
+        return True
+    return (Path(root) / tail).is_file()
+
+
 def _option(root: Path, spec: str, tid: str | None = None) -> dict:
     ident, eq, rest = spec.partition("=")
     if not eq or not ident.strip() or not rest.strip():
@@ -440,7 +482,8 @@ def _option(root: Path, spec: str, tid: str | None = None) -> dict:
     drive = re.fullmatch(r"(.*):([A-Za-z])", title)
     if drive and tail[:1] in ("\\", "/"):  # a Windows full path, C:\x\a.png: the colon after C is the path's
         title, tail = drive.group(1), f"{drive.group(2)}:{tail}"
-    if title and Path(tail).suffix.lower() in review.FILE_TYPES and " " not in tail.strip():
+    is_file = Path(tail).suffix.lower() in review.FILE_TYPES
+    if title and is_file and (" " not in tail.strip() or _spaced_path(root, tail.strip(), tid)):
         out = {
             "id": ident.strip(),
             "title": title.strip(),
@@ -740,6 +783,7 @@ def ask_card(args, root: Path, tid: str, by: str, *, from_ticket: str | None = N
         suggest or args.recommend,
         by,
         action=action,
+        check=getattr(args, "check", None),  # ORCH-5881: a card belongs to a step like a plain question
         card=card,
         shown=shown,
         group=getattr(args, "group", None),
@@ -939,6 +983,8 @@ def _also_waiting(root: Path, cards: list[dict], items: list[dict], space: str |
     """The items of the needs-you number (_needs_you) whose ticket has no card:
     [{ticket, ticket_key, ticket_title, what, text}], what = start, stopped, result or question.
     space (ORCH-4412): None = the items outside Spaces, 'all' = every item, else only that Space's."""
+    from orch import counts
+
     if space != "all":
         sid = spaces.resolve(root, space)["id"] if space else None
         items = [i for i in items if i.get("space") == sid]
@@ -952,7 +998,7 @@ def _also_waiting(root: Path, cards: list[dict], items: list[dict], space: str |
             "start"
             if i.get("start")
             else "stopped"
-            if i.get("stopped")
+            if counts.work_stopped(i)
             else "question"
             if i.get("question")
             else "result"

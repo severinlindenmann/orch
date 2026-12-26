@@ -150,6 +150,9 @@ def test_needs_same_answer(three, run):
     code, out, _ = run("needs", "--json")
     assert code == 0
     assert reads.answer(root, ["needs", "--json"]) == json.loads(out)
+    code, out, _ = run("counts", "--json")  # ORCH-5469: the switcher reads it for every other workspace
+    assert code == 0
+    assert reads.answer(root, ["counts", "--json"]) == json.loads(out)
 
 
 def test_call_answers_here_then_through_the_worker(three, run):

@@ -28,7 +28,7 @@ async function load(hash, store, answer) {
     return { ok: answer.status === 200, status: answer.status, json: async () => answer.body };
   };
   const ctx = { document, sessionStorage, fetch, location: { hash: hash ? '#' + hash : '', pathname: '/signin/setup' },
-    history: { replaceState() {} }, navigator: {}, console };
+    history: { replaceState() {} }, navigator: {}, crypto: globalThis.crypto, console };
   vm.runInNewContext(SRC, ctx);
   await new Promise((r) => setTimeout(r, 10));
   return calls;
@@ -49,4 +49,14 @@ test('a link the relay says is gone is forgotten', async () => {
   await load('ss_old', store, { status: 410, body: { message: 'gone' } });
   const calls = await load('', store, OK);
   assert.strictEqual(calls.length, 0, 'nothing kept to start with');
+});
+
+test('a reload sends the same mark, another tab its own; a gone link drops it', async () => {
+  const store = {};
+  const first = (await load('ss_token1', store, OK))[0].body.mark;
+  assert.match(first, /^[0-9a-f]{32}$/);
+  assert.strictEqual((await load('', store, OK))[0].body.mark, first, 'the reload');
+  assert.notStrictEqual((await load('ss_token1', {}, OK))[0].body.mark, first, 'another tab');
+  await load('', store, { status: 410, body: { message: 'gone' } });
+  assert.deepStrictEqual(store, {});
 });

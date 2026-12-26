@@ -82,14 +82,21 @@ def _manage(args, root: Path) -> int:
         result = service.stop(root)
         data, message = {"stopped": result == "stopped", "note": result}, f"Files: {result}."
     else:
-        cur = service.running(root)
+        cur = service.running(root, slow_ok=True)
         data = {"running": bool(cur)}
         if cur:
             data.update(pid=cur["pid"], url=service.url(cur["port"]))
+        busy = bool(cur and cur.get("slow"))
+        if busy:
+            data["busy"] = True
         message = f"Files: {data['url']}" if cur else "Files is not running."
+        if busy:
+            message = "Files is busy and does not answer. Try again, or first: orch files stop"
     print(json.dumps(data) if args.json else message)
     if not args.json:
-        if data.get("url"):
+        if data.get("busy"):
+            print("Next: try again in a moment with orch files status")
+        elif data.get("url"):
             print(
                 f"Next: browse the files at {data['url']}"
                 if args.cmd == "open"

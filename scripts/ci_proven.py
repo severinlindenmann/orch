@@ -8,9 +8,10 @@ and ci.yml skips every suite of that push; macOS still runs nightly and in the r
 (queue groups skip them) and page-smoke (ORCH-1457) still run on that push (ORCH-1107).
 
 Proven = the commit has two parents, its tree equals the tree of its second parent, and a `ci` pull request run of
-that second parent on an `orch-queue/` branch finished green with its `gate` job run and green (not skipped: a group the
-local check checked, ORCH-1124, skips every job, and that run proves nothing). Anything else (a lone pull request merged on its own light
-checks, a merge by a person, develop moved in between, GitHub did not answer) is `false`: the push runs as before.
+that second parent on an `orch-queue/` branch of this repository (not a fork's branch of that name, ORCH-5170)
+finished green with its `gate` job run and green (not skipped: a group the local check checked, ORCH-1124, skips
+every job, and that run proves nothing). Anything else (a lone pull request merged on its own light checks, a merge
+by a person, develop moved in between, GitHub did not answer) is `false`: the push runs as before.
 
 Usage: python3 scripts/ci_proven.py --sha <commit> --repo <owner/name>   prints true or false (exit 0)
 Reads git and `gh api` (GH_TOKEN with actions: read).
@@ -28,7 +29,16 @@ def git(*args: str) -> str:
     return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout.strip()
 
 
-def decide(parents: list[str], tree: str, tree_of_second: str, runs: list[dict]) -> tuple[bool, str]:
+def of_queue(run: dict, repo: str) -> bool:
+    """A ci run of a queue group: the branch name alone proves nothing, a fork can use the same name."""
+    return (
+        run.get("name") == "ci"
+        and str(run.get("head_branch") or "").startswith("orch-queue/")
+        and (run.get("head_repository") or {}).get("full_name") == repo
+    )
+
+
+def decide(parents: list[str], tree: str, tree_of_second: str, runs: list[dict], repo: str) -> tuple[bool, str]:
     """(proven, why). Pure."""
     if len(parents) != 2:
         return False, "not a merge commit"
@@ -36,9 +46,8 @@ def decide(parents: list[str], tree: str, tree_of_second: str, runs: list[dict])
         return False, "its files differ from the group commit"
     for r in runs:
         if (
-            r.get("name") == "ci"
+            of_queue(r, repo)
             and r.get("event") == "pull_request"  # a manual run on a queue branch skips the smoke jobs
-            and str(r.get("head_branch") or "").startswith("orch-queue/")
             and r.get("status") == "completed"
             and r.get("conclusion") == "success"
             and r.get("rollup") == "success"  # its gate job ran (main() reads it); a skipped run proves nothing
@@ -94,9 +103,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     runs = runs_of(a.repo, parents[1]) if len(parents) == 2 and tree == second else []
     for r in runs:
-        if r.get("name") == "ci" and str(r.get("head_branch") or "").startswith("orch-queue/"):
+        if of_queue(r, a.repo):
             r["rollup"] = rollup_of(a.repo, r.get("id"))
-    ok, why = decide(parents, tree, second, runs)
+    ok, why = decide(parents, tree, second, runs, a.repo)
     print("true" if ok else "false")
     print(why, file=sys.stderr)
     return 0

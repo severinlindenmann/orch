@@ -110,3 +110,28 @@ def test_the_managers_open_questions_come_with_its_row(ws):
 def test_a_session_without_an_open_question_carries_none(ws):
     _ticket(ws, "t_manager1", manager=True, questions=[{"id": "q1", "text": "Old?", "answer": "Yes"}])
     assert "questions" not in load_sessions(ws)[0]
+
+
+def test_each_empty_helper_has_its_own_running_mode(ws, monkeypatch):
+    """ORCH-5536: with two empty helpers on, the kind's row is not the last number's mode: each id has its
+    own, and running (a start without a session) is number 1's."""
+    from orch import adapters, runs
+
+    from orch_dashboard.data import load_session_modes
+
+    _ticket(ws, "t_empty001", session="empty")
+    _ticket(ws, "t_empty002", session="empty", number=2)
+    _ticket(ws, "t_empty003", session="empty", number=3)
+    modes = {"t_empty001": "full", "t_empty002": "ask"}  # number 3 is not on
+    monkeypatch.setattr(adapters, "chosen", lambda root: "claude")
+    monkeypatch.setattr(runs, "running", lambda root, tid: tid in modes)
+    monkeypatch.setattr(runs, "read", lambda root, tid: {"permissions": modes[tid]})
+    row = load_session_modes(ws, load_sessions(ws))["empty"]
+    assert {k: v["running"] for k, v in row["sessions"].items()} == modes
+    assert row["sessions"]["t_empty002"]["running_label"] != row["sessions"]["t_empty001"]["running_label"]
+    assert row["running"] == "full" and row["running_label"] == row["sessions"]["t_empty001"]["running_label"]
+    modes.pop("t_empty001")  # number 1 ended: the kind's own row runs nothing, number 2 keeps its mode
+    row = load_session_modes(ws, load_sessions(ws))["empty"]
+    assert row["running"] is None and row["sessions"] == {
+        "t_empty002": {"running": "ask", "running_label": row["sessions"]["t_empty002"]["running_label"]}
+    }

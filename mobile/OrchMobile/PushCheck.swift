@@ -19,6 +19,15 @@ enum PushCheck {
 
     static func generic(_ name: String) -> String { name.isEmpty ? "New message" : "New message from \(name)" }
 
+    /// News of a ticket the person follows (ORCH-5921): fixed words, a number and the ticket key, nothing else the relay
+    /// wrote. nil when the push has no news or no key of the right form (contracts/vectors/ticket-news-v1.json).
+    static func newsLine(_ userInfo: [AnyHashable: Any]) -> String? {
+        guard !(userInfo["news"] is String), let n = userInfo["news"] as? Int, n > 0,
+              let key = userInfo["key"] as? String, isTicketKey(key) else { return nil }
+        return n == 1 ? "News in \(key)" : "\(n) new lines in \(key)"
+    }
+    static func isTicketKey(_ key: String) -> Bool { key.range(of: "^[A-Z0-9]{2,4}-[1-9][0-9]{0,8}$", options: .regularExpression) != nil }
+
     /// `userInfo` is the push payload; `title` and `body` are what the relay put in `aps.alert`.
     /// `names` are the workspace names saved at Accept: a checked push is titled with that name, never the relay's.
     static func decide(_ userInfo: [AnyHashable: Any], title: String, body: String, me: String?,
@@ -27,7 +36,7 @@ enum PushCheck {
         // name, cut short (a name, not room for a message).
         let ws = userInfo["workspace"] as? String ?? ""
         let name = names[ws] ?? String(title.prefix(maxNameChars))
-        let fallback = Shown(title: name, body: generic(name), verified: false)
+        let fallback = Shown(title: name, body: newsLine(userInfo) ?? generic(name), verified: false)
         guard !ws.isEmpty, let me, !me.isEmpty else { return fallback }
         let id: String, type: String
         if let q = userInfo["message_id"] as? String {
@@ -76,7 +85,7 @@ enum PushCheck {
         if let t = updateTitle {
             out = "\(t): \(text.split(separator: "\n", omittingEmptySubsequences: false).first.map(String.init) ?? "")"
         }
-        if let key, key.range(of: "^[A-Z0-9]{2,4}-[1-9][0-9]{0,8}$", options: .regularExpression) != nil {
+        if let key, isTicketKey(key) {
             out = "\(key) · \(out)"
         }
         let cut = String(out.prefix(maxChars))

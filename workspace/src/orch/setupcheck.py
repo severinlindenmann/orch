@@ -90,10 +90,11 @@ def _first_run(root: Path) -> dict:
 
 def _sign_in(root: Path) -> dict | None:
     """Every sign-in, connection and key a helper needs here that ran out, in one row (the chosen helper tool
-    has its own). From the last saved check, so no tool runs here."""
+    has its own). A helper tool nobody chose here is left out, as orch doctor and Home do (ORCH-4891): nobody
+    misses it. From the last saved check, so no tool runs here."""
     items = [
         x for x in (health.last(root) or {}).get("items") or []
-        if isinstance(x, dict) and not x.get("chosen") and x.get("state") != "unchecked"
+        if isinstance(x, dict) and not (x.get("chosen") or x.get("helper")) and x.get("state") != "unchecked"
     ]  # fmt: skip
     if not items:
         return None

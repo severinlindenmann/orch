@@ -370,7 +370,6 @@ test('ORCH-817: an ended helper without a ticket keeps its pane with Start again
   assert.match(source, /ended:!running && x\.kind !== 'terminal' && \(x\.open !== true \|\| \(!!window\.LiveSessions\?\.ready && !live\)\)/);
   assert.match(source, /sess\?\.ended \? h\('div', \{className:'live-pb live-pb-start'\}, liveEndedBody\(sess, label\)\)/);
   assert.match(source, /liveStartAgain\(b\.dataset\.liveAgain, b\)/);
-  assert.match(source, /act\('session\.new', \{kind\}, \{quiet:true\}\)/);
   assert.match(source, /liveHistBody\(sess\)/);
 });
 
@@ -831,4 +830,25 @@ test('ORCH-4607: a selection in a pane holds a repaint the person did not cause,
   assert.equal(step(null, {changed:true, mine:false, selecting:true, now:1}).hold, false, 'a pane opened, closed or moved paints');
   assert.equal(step(null, {changed:true, mine:true, selecting:false, now:1}).hold, false);
   assert.equal(step(null, {changed:false, mine:true, selecting:true, now:1}).hold, false);
+});
+
+test('ORCH-5536: Continue on an ended Empty helper 2 starts number 2 by its id, also on Try again; number 1 sends the kind', async () => {
+  const fn = source.slice(source.indexOf('async function liveStartAgain('), source.indexOf("document.addEventListener('click', e => {\n  const b = e.target.closest?.('#live-dock [data-live-again]')"));
+  assert.match(fn, /^async function liveStartAgain\(/);
+  assert.match(source, /'data-live-again':sess\.kind, 'data-session':sess\.id/);
+  const {liveEndSessionArgs} = require(path.join(__dirname, '../src/orch_dashboard/web/pages/live-end.js'));
+  const calls = [], fails = [];
+  const ctx = {liveEndSessionArgs, array: v => Array.isArray(v) ? v : [], ok: true,
+    state: {sessions: [{id:'t_emp111', kind:'empty', number:1}, {id:'t_emp222', kind:'empty', number:2}]},
+    act: async (op, args) => { calls.push([op, JSON.parse(JSON.stringify(args))]); return {ok: ctx.ok, text: ''}; },
+    window: {orch: {toast() {}}, liveFail: (t, f, again) => fails.push(again)}};
+  vm.createContext(ctx);
+  vm.runInContext(fn + '\nthis.go = liveStartAgain;', ctx);
+  await ctx.go('empty', {dataset: {session: 't_emp222'}});
+  await ctx.go('empty', {dataset: {session: 't_emp111'}});
+  assert.deepEqual(calls, [['session.new', {kind:'empty', session:'t_emp222'}], ['session.new', {kind:'empty'}]]);
+  ctx.ok = false; calls.length = 0;
+  await ctx.go('empty', {dataset: {session: 't_emp222'}});
+  await fails[0]();
+  assert.deepEqual(calls.map(c => c[1]), [{kind:'empty', session:'t_emp222'}, {kind:'empty', session:'t_emp222'}]);
 });

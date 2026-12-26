@@ -350,7 +350,7 @@ const blockedTitle = items => items.filter(ticketWaitsOnly).every(t => t.waiting
 // "Waits for ORCH-56" under a ticket that waits for another one; "Waits until 18:00" for a time.
 function waitsLine(t) {
   if (!ticketWaitsOnly(t)) return null;
-  const text = clean(window.DashHelpers.waitWords(t, tickets(), window.UI?.stamp));
+  const text = clean(window.DashHelpers.waitWords(t, ticketsAndDropped(), window.UI?.stamp, state?.starts_waits));
   return text ? h('p', {className:'meta ticket-sub', 'data-key':'waits-' + t.id}, text) : null;
 }
 // `section`: the group or column the row sits in; its own status chip is left out there. Done shows when it finished.
@@ -753,7 +753,7 @@ function boardSignal(t, lane, parts) {
     return h('button', {type:'button', className:'tile-sig tile-link', 'data-action':'board-pair', 'data-ticket':t.id, 'data-other':other?.id || '', title:'Waits for ' + clean(other?.key || t.waiting_on.ref || '') + ' ' + clean(other?.title || '')}, 'Waits for: ' + clean(other?.title || t.waiting_on.ref || 'another ticket'));
   }
   if (ticketWaitsOnly(t)) {
-    const text = clean(window.DashHelpers.waitWords(t, tickets(), window.UI?.stamp)).replace(/^Waits /, '').replace(/^until /, 'Until ');
+    const text = clean(window.DashHelpers.waitWords(t, ticketsAndDropped(), window.UI?.stamp, state?.starts_waits)).replace(/^Waits /, '').replace(/^until /, 'Until ');
     if (text) return h('span', {className:'tile-sig', title:text}, text);
   }
   if (ticketIsPaused(t) && ['open', 'ready'].includes(status) && !state.runs?.[t.id]?.running) return h('span', {className:'tile-sig'}, window.DashHelpers.changesAsked(t) ? 'Changes asked' : 'Paused');
@@ -1433,8 +1433,11 @@ const calTone = t => overdue(t) ? 'late' : shown(t).status === 'done' ? 'done' :
 const calWasDue = t => 'Was due ' + CAL().dayShort(CAL().dayOf(t.due)) + (CAL().time(t.due) ? ', ' + CAL().time(t.due) : '');
 // ORCH-4346: a Waiting ticket without a due date sits on the day it waits until; its time reads "Until 09:00".
 const calWake = t => CAL().dayOf(t.due) ? '' : CAL().wake(t, shown(t).status);
-const calUntil = t => calWake(t) ? 'Until ' + CAL().time(calWake(t)) : '';
-const calLabel = t => [[typeof t.key === 'string' ? t.key : '', clean(t.title)].filter(Boolean).join(' '), calWord(t), name(t.owner), overdue(t) ? calWasDue(t) : calWake(t) ? 'Until ' + CAL().dayShort(CAL().dayOf(calWake(t))) + ', ' + CAL().time(calWake(t)) : dueText(t)].filter(Boolean).join(', ');
+// ORCH-5663: a wake time that has passed reads "Due now", as the wait line does (ORCH-2523), never "Until" a time that is gone
+const calDueNow = t => !!calWake(t) && CAL().wakeDue(t, shown(t).status);
+const calUntil = t => !calWake(t) ? '' : calDueNow(t) ? 'Due now' : 'Until ' + CAL().time(calWake(t));
+const calUntilDay = (t, time = true) => (calDueNow(t) ? 'Due now, set for ' : 'Until ') + CAL().dayShort(CAL().dayOf(calWake(t))) + (time ? ', ' + CAL().time(calWake(t)) : '');
+const calLabel = t => [[typeof t.key === 'string' ? t.key : '', clean(t.title)].filter(Boolean).join(' '), calWord(t), name(t.owner), overdue(t) ? calWasDue(t) : calWake(t) ? calUntilDay(t) : dueText(t)].filter(Boolean).join(', ');
 const calKey = t => window.DashHelpers.keyTag(t, h);
 // A ticket as one line on a day: status icon, key and title, then time and person (with the status word on the phone).
 function calChip(t, o = {}) {
@@ -1454,7 +1457,7 @@ function calCard(t) {
 // A row of a day's whole list and of the phone groups (the master short row).
 const calRow = (t, fact, side = null) => ({key:typeof t.key === 'string' ? t.key : '', title:clean(t.title), href:href(t.id), fact:[spaceWord(t), fact].filter(Boolean).join(' · '), side, dataKey:'cal-row-' + t.id});
 const calLateRow = t => calRow(t, [name(t.owner), calWord(t), calWasDue(t)].filter(Boolean).join(' · '), chip('Late', 'danger'));
-const calDueRow = t => calRow(t, [name(t.owner), calWord(t), calWake(t) ? 'Waits until ' + CAL().time(calWake(t)) : CAL().time(t.due) ? 'Due ' + CAL().time(t.due) : ''].filter(Boolean).join(' · '),
+const calDueRow = t => calRow(t, [name(t.owner), calWord(t), calWake(t) ? (calDueNow(t) ? 'Due now, set for ' : 'Waits until ') + CAL().time(calWake(t)) : CAL().time(t.due) ? 'Due ' + CAL().time(t.due) : ''].filter(Boolean).join(' · '),
   calTone(t) === 'today' ? chip('Today', 'warning') : null);
 const calMore = (day, n) => h('button', {type:'button', className:'btn ghost xs cal-more', 'data-action':'cal-day', 'data-day':day, 'data-key':'cal-more-' + day}, '+' + n + ' more');
 const calNumText = day => CAL().num(day) === 1 ? '1 ' + CAL().dayShort(day).split(' ')[2] : String(CAL().num(day));
@@ -1506,7 +1509,7 @@ function calPhone(plan) {
     const days = w.days.filter(d => d.items.length);
     if (w.when === 'past' && plan.mode === 'month') {
       const ts = days.flatMap(d => d.items);
-      if (ts.length) out.push(calGroup('w' + w.mon, w.name === w.range ? w.range : w.name + ', ' + w.range, ts.map(t => calRow(t, [name(t.owner), calWord(t), (calWake(t) ? 'Until ' : 'Due ') + CAL().dayShort(CAL().dayOf(calWake(t) || t.due))].filter(Boolean).join(' · '))), true, 'done'));
+      if (ts.length) out.push(calGroup('w' + w.mon, w.name === w.range ? w.range : w.name + ', ' + w.range, ts.map(t => calRow(t, [name(t.owner), calWord(t), calWake(t) ? calUntilDay(t, false) : 'Due ' + CAL().dayShort(CAL().dayOf(t.due))].filter(Boolean).join(' · '))), true, 'done'));
       continue;
     }
     out.push(h('div', {className:'cal-pwk', 'data-key':'cal-pwk-' + w.mon}, h('h3', {}, w.name), w.name === w.range ? null : h('span', {className:'meta'}, w.range)));
@@ -1564,11 +1567,11 @@ function list() {
   syncTicketAddress();
   const visible = filteredTickets();
   // ORCH-1699: no ticket at all: no views, filters or search, only the first step
-  if (!tickets().length) return fragment(heading('Tickets'), ticketsEmpty());
+  if (!tickets().length) return fragment(heading('Tickets'), brokenFilesBanner(), ticketsEmpty());
   // the needs-you number shows only on the Review badge of the menu (ORCH-1616, owner: less noise)
   // ORCH-4520: the Queue tab is its own page under the same heading and tabs (no views, filters or layouts)
-  if (ticketShelf === 'queue' && typeof queuePage === 'function') return fragment(heading('Tickets', 'Every ticket, from Backlog to Done.', {actions:fragment(triageButton())}), shelfTabs(), queuePage());
-  const top = [heading('Tickets', 'Every ticket, from Backlog to Done.', {actions:fragment(triageButton())}), shelfTabs(), tickets().length ? viewToggle() : null, searchSaid(visible.length)];
+  if (ticketShelf === 'queue' && typeof queuePage === 'function') return fragment(heading('Tickets', 'Every ticket, from Backlog to Done.', {actions:fragment(triageButton())}), brokenFilesBanner(), shelfTabs(), queuePage());
+  const top = [heading('Tickets', 'Every ticket, from Backlog to Done.', {actions:fragment(triageButton())}), brokenFilesBanner(), shelfTabs(), tickets().length ? viewToggle() : null, searchSaid(visible.length)];
   // ORCH-2581: Ongoing with nothing in it says how a ticket gets there
   if (!visible.length && ticketShelf === 'ongoing' && !(ticketSearch || ticketMine || ticketPerson || ticketGroup || savedView())) return fragment(top, window.UI.state({kind:'empty', title:'Nothing ongoing',
     text:'Tickets that never finish land here: the ones that repeat by themselves, and the ones you keep open from a ticket’s ⋯ menu.', action:{label:'Show work', onClick:() => { location.hash = ticketAddress({shelf:''}); }}}));
@@ -1774,7 +1777,18 @@ async function startTriage(e) {
     : run.queued ? 'The Triage ticket is open and waits for a free helper.'
     : 'The Triage ticket is open, but the helper did not start: ' + run.text, run.ok || run.queued ? 'ok' : 'error');
 }
-function ticketNotFound() {
-  return fragment(h('section', {className:'not-found', 'data-key':'not-found'}, iconEl('search'), heading('This ticket is not here'),
+// ORCH-5108: the ticket files orch cannot read are in no list, so Home and Tickets say which ones and how to fix them
+// (the core's one sentence, the same as `orch ticket list`).
+function brokenFilesBanner() {
+  const files = snapshot ? [] : array(state?.broken_files).filter(f => f?.text), more = files.length - 3;
+  if (!files.length) return null;
+  return h('div', {className:'banner attn', role:'status', 'data-key':'broken-files'}, h('div', {className:'grow'},
+    h('strong', {}, files.length === 1 ? 'One ticket can’t be shown.' : files.length + ' tickets can’t be shown.'),
+    files.slice(0, 3).map(f => h('p', {}, f.text)),
+    more > 0 ? h('p', {}, 'And ' + more + ' more: orch doctor lists them all.') : null));
+}
+// broken: {text, sure} when a broken ticket file is the reason (ORCH-5108); not sure: the address may be wrong too.
+function ticketNotFound(broken) {
+  return fragment(h('section', {className:'not-found', 'data-key':'not-found'}, iconEl('search'), heading(broken?.sure ? 'This ticket can’t be read' : 'This ticket is not here', broken?.text || ''),
     h('a', {className:'btn primary', href:'#tickets'}, 'Go to Tickets')));
 }

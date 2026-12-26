@@ -461,7 +461,7 @@ def test_cli_status_open_and_delegation(ws, monkeypatch, capsys):
     from orch_insights import cli
 
     monkeypatch.setattr(cli.service, "start", lambda root: {"pid": 42, "port": 8431})
-    monkeypatch.setattr(cli.service, "running", lambda root: None)
+    monkeypatch.setattr(cli.service, "running", lambda root, **kw: None)
     monkeypatch.setattr(cli.service, "stop", lambda root: "not running")
     monkeypatch.setattr(cli.webbrowser, "open", lambda url: pytest.fail("must not open"))
     assert cli.main(["--dir", str(ws), "open", "--no-open", "--json"]) == 0
