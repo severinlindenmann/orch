@@ -39,6 +39,11 @@ def code(text: str | None) -> str:
     return "ok"
 
 
+def reply_hint() -> str:
+    """Said after a suggested `orch relay send` line, before a long answer is refused (ORCH-5881)."""
+    return f'\nOver {MAX} characters: add --summary "<what they must know or do>".'
+
+
 def problem(text: str | None) -> str | None:
     """What is wrong with a summary in plain words with the fix, or None when it passes."""
     c = code(text)
@@ -67,14 +72,18 @@ def is_own_summary(text: str | None) -> bool:
     return code((text or "").strip()) == "ok"
 
 
-def require(text: str | None, summary: str | None, what: str = "message") -> str | None:
+def require(
+    text: str | None, summary: str | None, what: str = "message", command: str = "orch chat reply"
+) -> str | None:
     """The summary to send with `text`: the given one (checked), else None when none is needed.
-    A helper (an agent) whose text is longer than a summary must give one; a person never has to."""
+    A helper (an agent) whose text is longer than a summary must give one; a person never has to. `command`:
+    what sends it, for the line that says how (ORCH-4719)."""
     if summary is not None and str(summary).strip():
         return check(summary)
     if not (text or "").strip() or is_own_summary(text) or not tickets.current_actor().startswith("agent:"):
         return None
     raise Refused(
         f"A helper's {what} longer than {MAX} characters needs --summary: one or two lines with what the "
-        "person must know or do (at most 200 characters). The text stays as it is and opens under Details."
+        "person must know or do (at most 200 characters). The text stays as it is and opens under Details.",
+        hint=f'{command} "<the same text>" --summary "<what the person must know or do>"',
     )

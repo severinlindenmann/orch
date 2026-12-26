@@ -36,7 +36,8 @@
 10. Only API keys (ORCH-4314, `[usage] only_keys = true` in .orch/config.toml, `orch usage only-keys on`): this
    workspace's helpers never start on a subscription or on a helper tool's own sign-in. Only accounts that start
    on a key in this workspace's key store (`keyname` or `gateway`) are in the choice; when none has room the start
-   waits (it never goes on as usual).
+   waits (it never goes on as usual). The manifest names the switch (`before_start_required`), so the core also
+   waits when this answer does not come (a crash, over the time limit; ORCH-5454).
 
 Only labels, numbers and times: never a key or login.
 """
@@ -58,6 +59,7 @@ BUILD_ROLES = ("build", "release", "packager", "ci")
 _TOOL = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 HELD = "held.json"
 START_SECONDS = 10.0  # the whole answer's own time; the core waits 15 s and Python's start comes on top
+BEGAN_READ_SECONDS = 2.0  # the core waits 5 s for start-began, Python's own start included
 READ_SECONDS = 5.0  # one switcher read when the loop has no fresh look
 LOCK_SECONDS = 2.0  # the computer's switch lock, held by the loop for a whole switch: a start does not wait
 SWITCH_SECONDS = 3.0  # each switcher call of a switch before a start (enable, switch, the proving read)
@@ -84,7 +86,7 @@ ONLY_KEYS_WHY = "this workspace starts helpers only on its API keys"
 def only_keys(root: Path) -> bool:
     """[usage] only_keys in .orch/config.toml: true = helpers here never start on a subscription (ORCH-4314)."""
     try:
-        text = (root / ".orch" / "config.toml").read_text(encoding="utf-8")
+        text = (root / ".orch" / "config.toml").read_text(encoding="utf-8-sig")
     except OSError:
         return False
     try:
@@ -108,7 +110,7 @@ def gateway_policy(root: Path) -> str | None:
     try:
         import tomllib
 
-        v = tomllib.loads((root / ".orch" / "config.toml").read_text(encoding="utf-8")).get("usage", {})
+        v = tomllib.loads((root / ".orch" / "config.toml").read_text(encoding="utf-8-sig")).get("usage", {})
     except (OSError, ValueError, ImportError):
         return None
     p = v.get("gateway_policy") if isinstance(v, dict) else None
@@ -321,7 +323,8 @@ class _Subs:
     """The switcher's view, once per answer: the loop's last look when fresh, else one short read.
     check(): (go, why, wake, candidate) for a subscription."""
 
-    def __init__(self, root: Path, at: datetime, clock: _Clock | None = None):
+    def __init__(self, root: Path, at: datetime, clock: _Clock | None = None, sure: bool = False):
+        self.sure = sure  # numbers that cannot be read count as no room (a start is never held back by them)
         self.root = root
         self.at = at
         self.clock = clock or _Clock()
@@ -335,6 +338,7 @@ class _Subs:
         self.cfg = switching.config(root)
         memory = switching._read(switching.memory_path(root))
         self.pace = switching.remembered_pace(memory, at)
+        self.left = switching.live_left(memory, at)
 
     def _read(self) -> list:
         found = switching.last_found(self.root, self.at)
@@ -383,13 +387,13 @@ class _Subs:
         if said:
             return False, _empty_words(a), said, None
         if f is None or (f.active and switching.stale(f, self.at)):
-            return True, "", None, None  # use cannot be read (or is too old): never block on it
+            return not self.sure, "", None, None  # use cannot be read (or is too old): never block on it
         if switching.stale(f, self.at):
             self.stale = True  # too old to switch to: the next account; never a reason to wait
             return False, "", None, None
         if self.starts:
             f = route.inflight(f, self.starts)  # starts sent here since the switcher read it count as use
-        c = switching.judge(a, f, self.pace, float(self.cfg["ahead_minutes"]), model=model)
+        c = switching.judge(a, f, self.pace, float(self.cfg["ahead_minutes"]), model=model, left=self.left)
         if c.good or (c.under and f.active):
             return True, "", None, c
         return False, (f"{a['label']}: {c.why}" if c.why else a["label"]), _sub_resets(c, model), c
@@ -427,8 +431,8 @@ def _full_subscriptions(
         return None
     reasons, wakes = [], []
     for a in mine:
-        ok, why, wake, _ = subs.check(a)
-        if ok:
+        ok, why, wake, c = subs.check(a)
+        if ok or (c is not None and c.left):  # left near its stop, but it has room
             return None
         reasons.append(why)
         if wake:
@@ -493,31 +497,13 @@ def _more_rooms(rest: list[dict], req: dict, subs: _Subs) -> list[tuple[dict, sw
     return out
 
 
-def decide(
-    root: Path, req: dict, at: datetime | None = None, switch=None, clock: _Clock | None = None
-) -> dict:
-    """The answer for one start. Writes history and held.json; never raises for missing data.
-    switch: tests pass a fake; by default the switcher's own, inside the answer's time (`clock`)."""
-    clock = clock or _Clock()
-    if switch is None:
-
-        def switch(slot: int) -> bool:  # keeps PROOF_SECONDS for the read that proves the switch
-            return switching._switch(slot, timeout=SWITCH_SECONDS, left=lambda: clock.left() - PROOF_SECONDS)
-
-    if isinstance(req.get("credit"), dict):
-        return credit_start(root, req, at)
-    at = at or datetime.now(UTC)
-    kind = kind_of(req)
-    word = store.KIND_WORDS[kind]
+def _usable(
+    root: Path, accounts: list[dict], kind: str, req: dict, at: datetime, tz
+) -> tuple[list[dict], str | None, bool]:
+    """The accounts a start for this kind of work may run on, in the order they are tried, with the gateway policy
+    and whether only API keys count: one list for the start (decide) and the page's preview (next_start)."""
     agents = [x for x in req.get("agents") or [] if isinstance(x, str)]
     given = bool((req.get("chosen") or {}).get("agent"))
-    tz = when.zone(root)
-    gateway.from_admin(root)  # ORCH-4377: a gateway the relay admin shares with this workspace, or took back
-    apikey.from_admin(root)  # ORCH-4315: a key the relay admin gave this workspace, with nothing typed
-    with store.change(root) as (accounts, rows):
-        store.expire(accounts, rows, at, say=lambda ends: when.words(ends, tz))
-    doc = store.load(root)
-    accounts = doc["accounts"]
     allowed = [
         a
         for a in accounts
@@ -550,12 +536,99 @@ def decide(
         usable = [a for a in usable if a.get("gateway")]
     elif policy == "fallback":
         usable = [a for a in usable if a.get("gateway")] + [a for a in usable if not a.get("gateway")]
-    subs = _Subs(root, at, clock)
-    subs.empty = _empties(req, at)
+    return usable, policy, only
+
+
+def next_start(root: Path, found: list | None, at: datetime | None = None) -> dict | None:
+    """ORCH-4911: with one account per helper, where the next helper (an ordinary ticket) would start: the same
+    accounts, order and judgement as decide(), but nothing is written, switched or asked over the network.
+    None: helpers do not start this way here. Else {account: id or None, rooms, until}: `rooms` counts the accounts
+    with room; no account and `until` None means it cannot be told now."""
+    if not route.in_use(root, at):
+        return None
+    from orch import adapters
+
+    at = at or datetime.now(UTC)
+    doc = store.load(root)
+    # the helper tools set up here count only for an account that has one: no lookup without it
+    req = {"agents": adapters.found_names(root) if any(a.get("tool") for a in doc["accounts"]) else []}
+    usable, policy, _ = _usable(root, doc["accounts"], "helpers", req, at, when.zone(root))
+    unknown = {"account": None, "rooms": 0, "until": None}
+    subs = _Subs(root, at)
+    subs.found = list(found or [])
+    subs.starts = route.recent(root, at)
+    checks = gateway.last_checks(root)
+    first, rooms, wakes = None, 0, []
+    for a in usable:
+        if a.get("gateway"):
+            if (checks.get(a["id"]) or {}).get("ok") is False:
+                if first or policy in ("fallback", "gateway"):
+                    continue
+                return unknown  # its last check failed: the start asks it again and waits when it fails again
+            ok, _, wake = _credit_room(a, at, doc["accounts"], doc["together"], root)
+        elif a["type"] == "subscription":
+            use = next((f for f in subs.found if f.key == (a.get("source") or {}).get("key")), None)
+            if use is None:
+                if not first:
+                    return unknown  # not read: the start goes, and where it runs cannot be told
+                rooms += 1  # never a reason to say that `first` is the last one with room
+                continue
+            ok, _, wake, _ = subs.check(a, _model(a, req))
+        else:
+            ok, _, wake = _credit_room(a, at, doc["accounts"], doc["together"], root)
+        if ok:
+            rooms += 1
+            first = first or a["id"]
+        elif wake:
+            wakes.append(wake)
+    until = min(wakes) if wakes and not first and not subs.stale else None
+    return {"account": first, "rooms": rooms, "until": until}
+
+
+def decide(
+    root: Path,
+    req: dict,
+    at: datetime | None = None,
+    switch=None,
+    clock: _Clock | None = None,
+    probe: str | None = None,
+) -> dict:
+    """The answer for one start. Writes history and held.json; never raises for missing data.
+    `probe` (settle, below): only tell whether this kind of work has room; nothing starts, switches or is written
+    down, and numbers that cannot be read are no room.
+    switch: tests pass a fake; by default the switcher's own, inside the answer's time (`clock`)."""
+    clock = clock or _Clock()
+    if switch is None:
+
+        def switch(slot: int) -> bool:  # keeps PROOF_SECONDS for the read that proves the switch
+            return switching._switch(slot, timeout=SWITCH_SECONDS, left=lambda: clock.left() - PROOF_SECONDS)
+
+    if isinstance(req.get("credit"), dict):
+        return credit_start(root, req, at)
+    at = at or datetime.now(UTC)
+    kind = probe or kind_of(req)
+    go, hold, room_again = _go, _hold, _room_again
+    if probe:
+        go, hold, room_again = (lambda *_a, **_kw: {"go": True}), _nothing, _nothing
+    word = store.KIND_WORDS[kind]
+    tz = when.zone(root)
+    gateway.from_admin(root)  # ORCH-4377: a gateway the relay admin shares with this workspace, or took back
+    apikey.from_admin(root)  # ORCH-4315: a key the relay admin gave this workspace, with nothing typed
+    with store.change(root) as (accounts, rows):
+        store.expire(accounts, rows, at, say=lambda ends: when.words(ends, tz))
+    doc = store.load(root)
+    accounts = doc["accounts"]
+    usable, policy, only = _usable(root, accounts, kind, req, at, tz)
+    subs = _Subs(root, at, clock, sure=bool(probe))
+    # a look asks what is used up now, not what was when the start was held (ORCH-4784)
+    subs.empty = empty_now(root, at)[0] if probe else _empties(req, at)
     subs.providers = req["providers"] if isinstance(req.get("providers"), dict) else {}
     per = any(a["type"] == "subscription" for a in usable) and route.per_start(root, at)
     reasons: list[str] = []
     wakes: list[str] = []
+    spare: tuple[dict, switching.Candidate] | None = (
+        None  # left near its stop: only when nothing else has room
+    )
     passed: list[str] = []  # the gateways that did not answer, said on the start that went elsewhere
     with _choosing(root, per) as locked:
         if locked:
@@ -574,14 +647,14 @@ def decide(
                     continue
                 h = _health(root, a, at)
                 if h["ok"]:
-                    out = _go(root, kind, a, req, at, skipped=reasons)
+                    out = go(root, kind, a, req, at, skipped=reasons)
                     return _passed_say(out, passed)
                 if policy in ("fallback", "gateway"):  # the next account (gateway: only another gateway)
                     passed.append(f"{a['label']} did not answer ({HEALTH_SAY.get(h['state'], 'no answer')})")
                     continue
                 why = f"{a['label']} does not answer now: {HEALTH_SAY.get(h['state'], 'no answer')}."
                 again = store.utc_text(at + timedelta(seconds=HEALTH_OK_SECONDS))
-                _hold(root, kind, req, why, again, at)
+                hold(root, kind, req, why, again, at, recheck=True)
                 return {"go": False, "why": why[:200], "until": again}
             if a["type"] == "subscription":
                 ok, why, wake, c = subs.check(a, _model(a, req) or _family(req.get("model")))
@@ -589,37 +662,45 @@ def decide(
                     ok, why = False, f"{a['label']} has room, but switching is off"
                 if ok:
                     more = _more_rooms(usable[i + 1 :], req, subs) if per and c and not c.use.active else []
-                    out = _go(
+                    out = go(
                         root, kind, a, req, at, sub=c, found=subs.found, switch=switch, clock=clock,
                         per=per, more=more, counted=locked, skipped=reasons,
                     )  # fmt: skip
                     return _passed_say(out, passed)
+                if c is not None and c.left and spare is None:
+                    spare = (a, c)
             else:
                 ok, why, wake = _credit_room(a, at, accounts, doc["together"], root)
                 if ok:  # its helper tool runs on this credit, not a subscription
-                    return _passed_say(_go(root, kind, a, req, at, skipped=reasons), passed)
+                    return _passed_say(go(root, kind, a, req, at, skipped=reasons), passed)
             if why:
                 reasons.append(why)
             if wake:
                 wakes.append(wake)
+    if spare:
+        a, c = spare
+        out = _go(
+            root, kind, a, req, at, sub=c, found=subs.found, switch=switch, clock=clock, skipped=reasons
+        )
+        return _passed_say(out, passed)
     reasons += passed
     if policy == "gateway":  # only gateways: never a subscription start as usual, whatever else is open
         if not usable:
             reasons.append("the gateway policy allows only model gateways, and none can run this work here")
         why = f"No room for {word}: {reasons[0]}." if reasons else f"No room for {word}."
-        _hold(root, kind, req, why, min(wakes) if wakes else None, at)
+        hold(root, kind, req, why, min(wakes) if wakes else None, at)
         return {"go": False, "why": why[:200], **({"until": min(wakes)} if wakes else {})}
     if (
         subs.stale and not only
     ):  # no account had room, but one Usage cannot judge (old numbers): it never holds a start back
-        _room_again(root, kind, at)
-        return {"go": True}
+        room_again(root, kind, at)
+        return {"go": not probe}
     if not usable and only:
         reasons.append(ONLY_KEYS_WHY + ", and none can run this work")
     elif not usable:
         full = _full_subscriptions(accounts, req, req.get("agent"), subs)
         if full is None:
-            _room_again(root, kind, at)
+            room_again(root, kind, at)
             return {"go": True}  # nothing set for this kind of work and room on the subscriptions: as usual
         why, wake = _every_full(full)
         reasons.append(why)
@@ -628,8 +709,12 @@ def decide(
     why = f"No room for {word}: {reasons[0]}." if reasons else f"No room for {word}."
     if until:
         why += f" Waits until {_words_time(until, tz)}."
-    _hold(root, kind, req, why, until, at)
+    hold(root, kind, req, why, until, at)
     return {"go": False, "why": why[:200], **({"until": until} if until else {})}
+
+
+def _nothing(*_a, **_kw) -> None:
+    """In place of a write while decide only probes."""
 
 
 def _passed_say(out: dict, passed: list[str]) -> dict:
@@ -642,7 +727,7 @@ def _passed_say(out: dict, passed: list[str]) -> dict:
 
 def _every_full(full: tuple[list[str], list[str]]) -> tuple[str, str | None]:
     reasons, wakes = full
-    why = "every subscription is at its limit" + (f" ({reasons[0]})" if reasons else "")
+    why = "every subscription is full or at its stop" + (f" ({reasons[0]})" if reasons else "")
     return why, (min(wakes) if wakes else None)
 
 
@@ -703,12 +788,56 @@ def _go(
         and not sub.use.active
         and not str(out.get("say", "")).startswith("Switched")
     ):
-        ran, why = (
-            _in_use(root, found) or a,
-            out.get("say") or why,
-        )  # no switch: it runs on the account in use
-    picker.routed(root, req, ran, kind, model or _family(req.get("model")), why, at)
+        here = _in_use(root, found)  # no switch: it runs on the account in use, and the answer names that one
+        ran, why = here or a, out.get("say") or why
+        if here:
+            out["account"] = here["label"][:64]
+        else:
+            out.pop("account")  # an account Usage does not know: say none rather than the wrong one
+    own = "keyname" not in out and "subscriptions" not in out
+    tell = picker.routed(root, req, ran, kind, model or _family(req.get("model")), why, at, own)
+    if tell:
+        out["tell"] = tell  # ORCH-5433: the core says when the start began, and on which account (began)
     return out
+
+
+def began(root: Path, msg: dict, at: datetime | None = None) -> bool:
+    """The core says a start it asked about has begun (contracts/before-start.schema.json, `began`): Started today
+    names the account the run really uses. No account in it: the login in use, or the tool's own."""
+    e = picker.asked(root, msg.get("tell"))
+    if e is None:
+        return False
+    at = at or datetime.now(UTC)
+    accounts = store.load(root)["accounts"]
+    label = str(msg.get("account") or "").lower()
+    if msg.get("key"):
+        used = next((a for a in accounts if (a.get("source") or {}).get("key") == msg["key"]), None)
+    elif label:
+        used = next((a for a in accounts if a["label"][:64].lower() == label), None)
+    elif e.get("own"):
+        used = next((a for a in accounts if a["id"] == e.get("source")), None)
+    else:
+        used = _own_login(root, msg.get("agent"), at)
+    return picker.began(root, msg, used, at)
+
+
+def _own_login(root: Path, tool: object, at: datetime) -> dict | None:
+    """The account a helper tool's own login is, when the core could not open the one the answer named: the
+    subscription in use, if it is of the tool's provider."""
+    found = switching.last_found(root, at)
+    if found is None:
+        try:
+            found = cswap.read(timeout=BEGAN_READ_SECONDS)
+        except cswap.ReaderError:
+            return None
+    here = _in_use(root, found)
+    try:
+        from orch import adapters
+
+        provider = adapters.providers([str(tool)], root).get(str(tool))
+    except Exception:  # noqa: BLE001 - unknown tool: no account named
+        return None
+    return here if here and provider and here.get("provider") == provider else None
 
 
 def _in_use(root: Path, found) -> dict | None:
@@ -720,7 +849,7 @@ def _in_use(root: Path, found) -> dict | None:
 
 
 _STOP = re.compile(
-    r"(?P<acc>.+?): (?P<what>.+?) (?P<pct>[\d.]+)%(?:,)? (?:of|switches early at) (?P<stop>[\d.]+)%(?P<soon>, reached in under .*)?"
+    r"(?P<acc>.+?): (?P<what>.+?) (?P<pct>[\d.]+)%(?:,)? (?:of|stops at|switches early at) (?P<stop>[\d.]+)%(?P<soon>, (?:reached in under|left near its stop) .*)?"
 )
 _WIN = {"5 hours": "5-hour", "week": "week"}
 
@@ -801,6 +930,7 @@ def _switch_for(
             "at": switching._iso(at),
         }  # the loop keeps it (ORCH-3841)
         memory.pop("would", None)
+        switching.switch_worked(memory, a)
         switching.mark_active(memory, sub.use.key)  # the next start's last look knows it (ORCH-3870)
         switching._write(switching.memory_path(root), memory)
         store._append_history(root, [row])
@@ -808,6 +938,10 @@ def _switch_for(
 
 
 ROUTES = ("start", "ask")  # who waits: a helper start (decide) or a skill's or subagent's ask (asking.ask)
+
+
+# what of a start's question decides whether it has room: kept with its wait, so a look can ask it again (settle)
+ASKED = ("agent", "agents", "providers", "model", "model_up", "chosen")
 
 
 def _routes(entry: dict) -> dict:
@@ -837,9 +971,31 @@ def _shown(routes: dict, since: str) -> dict:
     }
 
 
+def _starts_anyway(req: dict) -> bool:
+    """A person's own start: the core goes on with the note "Started anyway" and holds nothing (the core's one
+    person check, runs._ask_addons), so the ticket is not one that waits. An automatic start is held."""
+    from orch import brake  # the core, imported when used (Usage starts fast)
+
+    by = req.get("by")
+    return isinstance(by, str) and brake.is_person(by)
+
+
 def _hold(
-    root: Path, kind: str, req: dict, why: str, until: str | None, at: datetime, route: str = "start"
+    root: Path,
+    kind: str,
+    req: dict,
+    why: str,
+    until: str | None,
+    at: datetime,
+    route: str = "start",
+    recheck: bool = False,
 ) -> None:
+    """`recheck`: `until` is only when to ask again, not when there is room, so its passing ends nothing (settle)."""
+    entry: dict = {"why": why[:200], "until": until}
+    if recheck or (until and store.to_time(until) <= at):
+        entry["recheck"] = True
+    if route == "start":
+        entry["asked"] = {k: req[k] for k in ASKED if k in req}
     with store._lock(root):
         data = held(root)
         cur = data.get(kind)
@@ -848,9 +1004,11 @@ def _hold(
         mine = routes.get(route) or {}
         tickets = list(mine.get("tickets", []))
         tid = req.get("ticket")
-        if isinstance(tid, str) and tid not in tickets:
+        if isinstance(tid, str) and _starts_anyway(req):
+            tickets = [t for t in tickets if t != tid]  # ORCH-5370: its helper works, so it does not wait
+        elif isinstance(tid, str) and tid not in tickets:
             tickets.append(tid)
-        routes[route] = {"why": why[:200], "until": until, "tickets": tickets[-50:]}
+        routes[route] = {**entry, "tickets": tickets[-50:]}
         data[kind] = _shown(routes, cur.get("since") if cur else switching._iso(at))
         switching._write(_held_path(root), data)
         if first:  # one warning per kind of work, not one per ticket or per try
@@ -867,10 +1025,11 @@ def _hold(
             store._append_history(root, [row])
 
 
-def _room_again(root: Path, kind: str, at: datetime, route: str = "start") -> None:
+def _room_again(root: Path, kind: str, at: datetime, route: str = "start", seen: dict | None = None) -> None:
     """Room for this kind of work on one route. The warning goes only when nothing waits any more: a credit
     skill or subagent that gets room does not clear a helper start that still waits for a full subscription
-    (stage 2 test), and the other way round. What still shows is the route that still waits."""
+    (stage 2 test), and the other way round. What still shows is the route that still waits.
+    `seen`: the wait a look judged; one written since then stays."""
     if kind not in held(root):
         return
     with store._lock(root):
@@ -881,6 +1040,8 @@ def _room_again(root: Path, kind: str, at: datetime, route: str = "start") -> No
         routes = _routes(cur)
         if routes and route not in routes:
             return  # this route was not waiting: the warning stays as it is
+        if seen is not None and (routes.get(route) if routes else cur) != seen:
+            return
         routes.pop(route, None)
         if routes:
             data[kind] = _shown(routes, cur.get("since") or switching._iso(at))
@@ -900,21 +1061,43 @@ def _room_again(root: Path, kind: str, at: datetime, route: str = "start") -> No
         store._append_history(root, [row])
 
 
+def settle(root: Path, at: datetime) -> None:
+    """Every look (30 s): end the waits that are over, though nobody asks again (ORCH-4909: a subagent that gave up,
+    a ticket closed while it waited). Over = its time has passed, or the same question has room now."""
+    for kind, entry in held(root).items():
+        for name, wait in (_routes(entry) or {"start": entry}).items():
+            if _over(root, kind, name, wait, at):
+                _room_again(root, kind, at, name, seen=wait)
+
+
+def _over(root: Path, kind: str, name: str, wait: dict, at: datetime) -> bool:
+    from . import asking  # it reads this module
+
+    with contextlib.suppress(TypeError, ValueError):  # no time, or one edited by hand: only room ends it
+        if not wait.get("recheck") and store.to_time(wait.get("until")) <= at:
+            return True
+    asked = wait.get("asked")
+    if name == "start" and isinstance(asked, dict):
+        return decide(root, asked, at, probe=kind)["go"]
+    return asking.ask(root, kind, at=at, probe=True)["go"]  # also a start's wait from before `asked` was kept
+
+
 def needs_rows(root: Path) -> list[dict]:
     """One row per kind of work that waits (contracts/needs.schema.json), for Home and the phone."""
     out = []
     for kind, h in sorted(held(root).items(), key=lambda kv: store.KINDS.index(kv[0])):
         n = len(h.get("tickets") or [])
-        text = str(h.get("why") or "")
+        title = f"No room for {store.KIND_WORDS[kind]}"
+        text = str(h.get("why") or "").removeprefix(title + ": ")  # the title says it already
         text += f" {n} ticket{'s' if n != 1 else ''} wait{'s' if n == 1 else ''}." if n else ""
-        text += " Raise the limit or allow another account for it on the Usage page."
+        text += " Raise a stop or limit, or allow another account for it on the Usage page."
         out.append(
             {
                 "id": f"usage:no-room-{kind}",
                 "source": "usage",
                 "kind": "usage:no-room",
                 "ticket": None,
-                "title": f"No room for {store.KIND_WORDS[kind]}",
+                "title": title,
                 "text": text.strip()[:500],
                 "tone": "warn",
                 "since": h.get("since") or store.now(),

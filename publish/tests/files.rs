@@ -131,12 +131,56 @@ async fn files_days_and_blob_checks() {
     assert_eq!(r.json()["error"], "invalid");
 }
 
+/// ORCH-5321: a file in pieces is taken like the older format, `whoami` says so, the page gets its worker, and the
+/// room for the pieces' own bytes comes on top of the biggest file.
+#[tokio::test]
+async fn files_in_pieces_are_taken_and_the_page_has_its_worker() {
+    let t = setup_with(|c| c.max_file_mb = 1);
+    let ws = t.workspace("A", basic_rights()).await;
+    let who = t.api(&ws, "GET", "/v1/whoami", vec![]).await.json();
+    assert_eq!(who["file_formats"], serde_json::json!(["OPF1", "OPF2"]));
+    let mut most = b"OPF2".to_vec();
+    most.resize(68 + 65536 + 16 + 1024 * 1024 + 16, 1); // the longest header, 1 MB in one piece
+    let r = t.api(&ws, "POST", "/v1/files", most.clone()).await;
+    assert_eq!(r.status, 201, "{}", r.text());
+    most.push(1);
+    assert_eq!(t.api(&ws, "POST", "/v1/files", most).await.status, 413);
+    let mut other = b"OPF3".to_vec();
+    other.resize(100, 1);
+    assert_eq!(t.api(&ws, "POST", "/v1/files", other).await.status, 422);
+
+    let id = r.json()["id"].as_str().unwrap().to_string();
+    let page = call(&t.public, "GET", &format!("/f/{id}"), &[], vec![]).await;
+    let csp = page.headers["content-security-policy"].to_str().unwrap();
+    assert!(csp.contains("media-src 'self' blob:;"), "{csp}");
+    let w = call(&t.public, "GET", "/f/worker.js", &[], vec![]).await;
+    assert_eq!(w.status, 200);
+    assert!(w.headers["content-type"]
+        .to_str()
+        .unwrap()
+        .starts_with("text/javascript"));
+    assert_eq!(w.headers["cache-control"], "no-cache");
+    // its own folder is all it may look after
+    assert!(!w.headers.contains_key("service-worker-allowed"));
+    for js in [
+        w.text(),
+        call(&t.public, "GET", "/_/file.js", &[], vec![])
+            .await
+            .text(),
+    ] {
+        assert!(
+            js.starts_with("// The file format in pieces"),
+            "the piece reader comes first"
+        );
+    }
+}
+
 #[tokio::test]
 async fn files_too_large_is_413() {
     let t = setup_with(|c| c.max_file_mb = 0);
     let ws = t.workspace("A", basic_rights()).await;
     let mut big = b"OPF1".to_vec();
-    big.resize(64 * 1024 + 37, 1);
+    big.resize(64 * 1024 + 85, 1);
     let r = t.api(&ws, "POST", "/v1/files", big).await;
     assert_eq!(r.status, 413);
     assert_eq!(r.json()["error"], "too_large");
@@ -331,7 +375,7 @@ async fn files_page_csp_allows_previews_but_no_inline_or_eval() {
     for part in [
         "script-src 'self';",
         "img-src 'self' data: blob: https:",
-        "media-src blob:",
+        "media-src 'self' blob:;",
         "frame-src 'self' blob:",
         "object-src 'none'",
         "base-uri 'none'",
@@ -486,7 +530,7 @@ async fn replace_too_large_is_413() {
         .unwrap()
         .to_string();
     let mut big = b"OPF1".to_vec();
-    big.resize(64 * 1024 + 37, 1);
+    big.resize(64 * 1024 + 85, 1);
     let r = t.api(&ws, "PUT", &format!("/v1/files/{id}"), big).await;
     assert_eq!(r.status, 413);
 }
@@ -512,6 +556,10 @@ async fn extend_sets_new_expiry_and_checks_days() {
     }
     let l = t.api(&ws, "GET", "/v1/files", vec![]).await.json();
     assert_eq!(l["items"][0]["expires_at"], r.json()["expires_at"]);
+    // again and again, also without the permanent right (docs/publish.md, ORCH-4843)
+    let r3 = t.api(&ws, "PATCH", &uri, br#"{"days":90}"#.to_vec()).await;
+    assert_eq!(r3.status, 200, "{}", r3.text());
+    assert!(r3.json()["expires_at"].as_str().unwrap() > r.json()["expires_at"].as_str().unwrap());
 }
 
 #[tokio::test]
@@ -889,4 +937,60 @@ async fn blob_answers_one_byte_range() {
     .await;
     assert_eq!(b.status, 200);
     assert_eq!(b.body, blob);
+}
+
+/// ORCH-4802: a database step that fails after the write leaves no file behind, and changes no file.
+#[tokio::test]
+async fn a_failing_row_leaves_no_file_behind() {
+    let t = setup();
+    let ws = t.workspace("A", basic_rights()).await;
+    let blobs = t.dir.path().join("files");
+    let count = || std::fs::read_dir(&blobs).unwrap().count();
+    let sql = |q: &str| t.st.db.lock().unwrap().execute_batch(q).unwrap();
+
+    sql("CREATE TRIGGER no_insert BEFORE INSERT ON files BEGIN SELECT RAISE(ABORT, 'no'); END");
+    let r = t.api(&ws, "POST", "/v1/files", vector_blob()).await;
+    assert_eq!(r.status, 500, "{}", r.text());
+    assert_eq!(count(), 0);
+    sql("DROP TRIGGER no_insert");
+
+    let id = t.api(&ws, "POST", "/v1/files", vector_blob()).await.json()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut other = vector_blob();
+    other.extend_from_slice(b"changed");
+    sql("CREATE TRIGGER no_update BEFORE UPDATE ON files BEGIN SELECT RAISE(ABORT, 'no'); END");
+    let r = t.api(&ws, "PUT", &format!("/v1/files/{id}"), other).await;
+    assert_eq!(r.status, 500, "{}", r.text());
+    assert_eq!(count(), 1);
+    assert_eq!(std::fs::read(blobs.join(&id)).unwrap(), vector_blob());
+}
+
+/// ORCH-5032: a restart between writing an upload and storing its row leaves a file only the start sweep finds.
+#[tokio::test]
+async fn sweep_at_start_removes_old_partial_uploads() {
+    let t = setup();
+    let ws = t.workspace("A", basic_rights()).await;
+    let r = t.api(&ws, "POST", "/v1/files", vector_blob()).await;
+    assert_eq!(r.status, 201, "{}", r.text());
+    let kept = t.st.cfg.blobs_dir().join(r.json()["id"].as_str().unwrap());
+    let dir = t.st.cfg.blobs_dir();
+    let gone = [dir.join("f_norow"), dir.join("f_norow.abc.tmp")];
+    let other = dir.join("something-else");
+    for f in gone.iter().chain([&other]) {
+        std::fs::write(f, "1234").unwrap();
+    }
+    let now = std::time::SystemTime::now();
+    assert_eq!(
+        orch_publish::sweep::leftovers_at_start(&t.st, now).await,
+        (0, 0)
+    );
+    let later = now + std::time::Duration::from_secs(2 * 3600);
+    assert_eq!(
+        orch_publish::sweep::leftovers_at_start(&t.st, later).await,
+        (2, 8)
+    );
+    assert!(gone.iter().all(|f| !f.exists()));
+    assert!(kept.is_file() && other.is_file());
 }

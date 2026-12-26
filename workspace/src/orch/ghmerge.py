@@ -335,7 +335,7 @@ def _gh_plain(gh: str, args: list[str], timeout: int) -> subprocess.CompletedPro
         raise Refused("--merge needs the GitHub command line (gh) to read the pull request.") from None
 
 
-JSON_CHECKS = "state,isDraft,headRefOid,statusCheckRollup"
+JSON_CHECKS = "state,isDraft,baseRefName,headRefOid,statusCheckRollup"
 PASSED = ("SUCCESS", "SKIPPED", "NEUTRAL")
 
 
@@ -439,8 +439,8 @@ def checks(url: str) -> dict | None:
     """What GitHub says about a pull request now, read-only, with whatever login this process has:
     {"state": OPEN|MERGED|CLOSED, "head": <newest commit>, "green": <open, not a draft, checks passed>,
     "failed": <names of the failed checks once every check finished on an open pull request that is no draft,
-    else None>, "draft": <open and a draft>}. The quarantine workflow's checks do not count
-    (without_quarantine).
+    else None>, "draft": <open and a draft>, "base": <the branch it goes into, "" when not said>}. The
+    quarantine workflow's checks do not count (without_quarantine).
     None when it cannot be read (no gh, not signed in, no network): the caller then shows nothing."""
     gh = shutil.which("gh")
     if gh is None or not is_pr_url(url):
@@ -469,6 +469,7 @@ def checks(url: str) -> dict | None:
         "green": green,
         "failed": failed_names(rollup) if ready else None,
         "draft": data["state"] == "OPEN" and data.get("isDraft") is True,
+        "base": str(data.get("baseRefName") or ""),
     }
 
 
@@ -768,35 +769,91 @@ def _whole_texts(read, gh: str, repo: str, head: str, files: list) -> dict:
     return out
 
 
-def workflow_check(url: str, head: str, own: bool = False) -> dict | None:
+COMPARE_MAX = (
+    300  # GitHub's compare lists no more files than this: a workflow file may be missing from a full list
+)
+
+FILES_MOST = 3000  # GitHub's list of a pull request's files ends here: with this many, some may be left out
+UNSEEN_FILES = "GitHub did not list every changed file, so a CI workflow could be among them"
+
+
+def _all_files(read, gh: str, url: str, head: str, base: str, listed: list) -> list | None:
+    """Every file the pull request changes at `head` against `base`, as GitHub lists them (compare ends at
+    COMPARE_MAX with `listed`); None when the list could not be read whole for that commit and base, misses a
+    listed file, or leaves out a renamed file's old name."""
+    repo, num = _parts(url)
+    jq = ".[] | {filename, previous_filename, status, additions, deletions, patch} | @json"
+    try:
+        r = read(gh, ["api", "--paginate", f"repos/{repo}/pulls/{num}/files?per_page=100", "--jq", jq], 60)
+        rows = r.stdout.split("\n") if r.returncode == 0 else []  # a patch may hold other line breaks
+        files = [json.loads(line) for line in rows if line.strip()]
+        if not files or len(files) >= FILES_MOST:
+            return None
+        if any(f.get("status") == "renamed" and not f.get("previous_filename") for f in files):
+            return None
+        v = read(gh, ["pr", "view", url, "--json", "headRefOid,baseRefName,changedFiles"], 15)
+        now = json.loads(v.stdout) if v.returncode == 0 else {}
+        names = {f["filename"] for f in files}
+        same = (now.get("headRefOid"), now.get("baseRefName"), now.get("changedFiles")) == (
+            head,
+            base,
+            len(names),
+        )
+        return files if same and all(f["filename"] in names for f in listed) else None
+    except GitHubUnreachable:
+        raise
+    except (Refused, ValueError, AttributeError, KeyError, TypeError):  # no answer in time, or not a list
+        return None
+
+
+def workflow_check(url: str, head: str, own: bool = False, must_read: bool = False) -> dict | None:
     """check_workflows() for exactly the commit `head` of the pull request at `url` (GitHub's compare of its
     base branch with that commit, and each changed workflow read whole at that commit), read-only with
     whatever login this process has (own: the person's own gh login, with no helper token, as on a Merge
-    click). None when it changes no CI workflow or GitHub cannot be read."""
+    click). More files than compare lists: the pull request's own whole list counts (ORCH-6186), and one that
+    cannot be read whole counts as a workflow change. None when it changes no CI workflow or GitHub cannot be
+    read; must_read (ORCH-4722, a card nobody looks at while it is made): GitHubUnreachable when it cannot be
+    read, so None only says "no workflow"."""
+
+    def unread() -> None:
+        if must_read:
+            raise GitHubUnreachable(UNREACHABLE)
+
     gh = shutil.which("gh")
     if gh is None or not is_pr_url(url) or not SHA.fullmatch(str(head or "")):
-        return None
+        return unread()
     repo, _ = _parts(url)
     try:
         read = (lambda *a: _answered(_gh(*a))) if own else _gh_plain  # own: a Merge click retries
         v = read(gh, ["pr", "view", url, "--json", "baseRefName"], 15)
         base = (json.loads(v.stdout) if v.returncode == 0 else {}).get("baseRefName")
         if not isinstance(base, str) or not base:
-            return None
+            return unread()
         c = read(gh, ["api", f"repos/{repo}/compare/{base}...{head}", "--jq", ".files"], 30)
         files = json.loads(c.stdout) if c.returncode == 0 else None
-        if not isinstance(files, list) or not any(
+        if not isinstance(files, list):
+            return unread()
+        if len(files) >= COMPARE_MAX:
+            whole_list = _all_files(read, gh, url, head, base, files)
+            if whole_list is None and must_read:
+                return unread()
+            if whole_list is None:
+                seen = check_workflows(files) or {"files": [], "more": 0, "lines": [], "lines_more": 0}
+                found = [UNSEEN_FILES, *(seen.get("findings") or [])][:MAX_FINDINGS]
+                return {**seen, "findings": found, "safe": False}
+            files = whole_list
+        if not any(
             isinstance(f, dict) and (_is_ci(f.get("filename")) or _is_ci(f.get("previous_filename")))
             for f in files
         ):
             return None
         whole = _whole_texts(read, gh, repo, head, files)
     except GitHubUnreachable:
-        if own:  # ORCH-1415: a blip here would skip the review and make the merge look refused
+        if own or must_read:  # ORCH-1415: a blip here would skip the review and make the merge look refused
             raise
         return None
     except (Refused, ValueError, AttributeError):
-        return None
+        return unread()
     return check_workflows(files, whole)
 
 

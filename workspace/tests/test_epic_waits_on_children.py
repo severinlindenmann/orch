@@ -1,4 +1,4 @@
-"""ORCH-4302: an epic whose own steps are finished only waits for its sub-tickets: its helper is On hold
+"""ORCH-4302: an epic whose own steps are finished only waits for its sub-tickets: its helper is Waiting
 (never Blocked), it gives no idle row on Review and the helper watcher never reminds or restarts it."""
 
 import subprocess
@@ -80,7 +80,7 @@ def test_idle_epic_helper_is_on_hold_not_blocked(proj, epic, child):
     assert [w["kind"] for w in waits] == ["tickets"]
     assert runwatch.signal(rec, waits) == "waiting"
     st = runwatch.helper_state("waiting", waits, 3 * 3600)
-    assert st["word"] == "On hold" and st["detail"] == "Waiting for its sub-tickets (1 of 2 done)"
+    assert st["word"] == "Waiting" and st["detail"] == "Waiting for its sub-tickets (1 of 2 done)"
 
 
 def test_idle_epic_gives_no_blocked_row_on_review(proj, epic, child, new_ticket):
@@ -279,7 +279,7 @@ def test_card_says_how_many_kids_are_open_and_has_no_plain_close(proj, in_review
     assert wire["ok_label"] == card["ok_label"] and "1 of 2 sub-tickets still open" in wire["then"]
     tickets.set_status(proj, kids[1], "done", ME)
     card = review.check_card(tickets.load(proj, eid), proj)
-    assert card["ok_label"] == "Close it" and "left" not in card  # nothing is left: no strip (ORCH-4802)
+    assert card["ok_label"] == "Close it" and "sub-ticket" not in str(card["left"])
 
 
 def test_card_names_an_open_step_beside_the_open_kids(proj, in_review, run):
@@ -288,7 +288,7 @@ def test_card_names_an_open_step_beside_the_open_kids(proj, in_review, run):
     eid, _ = in_review
     assert run("check", "add", eid, "One more step", "--by", ME)[0] == 0
     left = review.check_card(tickets.load(proj, eid), proj)["left"]
-    assert left["title"] == "1 of 2 sub-tickets still open" and "1 task is left" in left["text"]
+    assert left["title"] == "1 of 2 sub-tickets still open" and "1 step is left" in left["text"]
     assert left["fill"] == "One more step"
 
 

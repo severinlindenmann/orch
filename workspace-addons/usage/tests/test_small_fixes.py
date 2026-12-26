@@ -121,12 +121,34 @@ def test_ending_a_permanent_limit_says_what_it_falls_back_to(cli, fake_switcher,
     jrun(cli, "list")
     jrun(cli, "limit", "second", "90", "--by", "human:owner")
     code, d = jrun(cli, "end", "second", "2099-01-01T10:00", "--by", "human:owner")
-    assert code == 0 and "then no limits" in d["next"]
-    assert store.history(ws)[0]["what"].endswith(", then no limits")
+    assert code == 0 and "then stops at 90% (5 hours, default)" in d["next"]
+    assert store.history(ws)[0]["what"].endswith(", then stops at 90% (5 hours, default)")
     jrun(cli, "limit", "second", "50", "--end", "2099-02-01", "--by", "human:owner")
     a = store.find(store.load(ws)["accounts"], "second")
-    assert store.after_end(a) == "then no limits"  # the temporary rule keeps the same rule to go back to
+    # the temporary rule keeps the same rule to go back to
+    assert store.after_end(a) == "then stops at 90% (5 hours, default)"
     store.expire([a], [], datetime(2099, 3, 1, tzinfo=UTC))
     assert a["rule"]["limits"] == []
-    b = {"prev": {"limits": [{"value": 90, "unit": "%", "period": "week"}]}}
-    assert store.after_end(b) == "then 90% per week"
+    b = {"type": "subscription", "prev": {"limits": [{"value": 90, "unit": "%", "period": "week"}]}}
+    assert store.after_end(b) == "then stops at 90% (5 hours, default), 90% (week)"
+
+
+def test_every_setting_is_read_past_a_byte_order_mark(tmp_path):
+    """ORCH-5500: Notepad and Windows PowerShell 5 put a byte order mark first in config.toml; the core reads
+    the file, so Usage must not fall back to its defaults without a word."""
+    from orch_usage import cli, forecast, route, routing, switching, when
+
+    (tmp_path / ".orch").mkdir()
+    (tmp_path / ".orch" / "config.toml").write_text(
+        '[workspace]\ntz = "Pacific/Auckland"\n[workflow]\nprepare_daily_limit = 7\n'
+        f'[usage]\nwarn_hours = 5\nroute = "{route.ROUTES[-1]}"\nevery_seconds = 77\nonly_keys = false\n'
+        'gateway_policy = "fallback"\n',
+        encoding="utf-8-sig",
+    )
+    assert forecast.warn_hours(tmp_path) == 5
+    assert route.setting(tmp_path) == route.ROUTES[-1]
+    assert switching.config(tmp_path)["every_seconds"] == 77
+    assert cli.prepare_use(tmp_path)["limit"] == 7
+    assert routing.only_keys(tmp_path) is False
+    assert routing.gateway_policy(tmp_path) == "fallback"
+    assert str(when.zone(tmp_path)) == "Pacific/Auckland"

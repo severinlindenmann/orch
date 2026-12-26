@@ -64,8 +64,8 @@ def skip_reason(root: Path, ticket: dict, *, answered: bool = False) -> str | No
         return "a helper made this sub-ticket"
     w = ticket.get("waiting_on")
     if ticket.get("status") == "waiting" and isinstance(w, dict) and w.get("kind") == "ticket":
-        # ORCH-4060: it starts when the other ticket is ready; the helper plans then, with that result
-        return f"it starts when {w.get('ref')} is ready; the helper plans then"
+        # ORCH-4060: it waits until the other ticket is ready; the helper plans then, with that result
+        return f"it waits until {w.get('ref')} is ready; the helper plans then"
     p = ticket.get("prepare") if isinstance(ticket.get("prepare"), dict) else {}
     if p.get("state") == "prepared":
         return "it was prepared already"
@@ -127,9 +127,10 @@ def running_prepare(root: Path, tid: str) -> bool:
 
 
 # ---- What one preparation costs (ORCH-3411, owner 8 Dec: keep Prepare on, show its cost next to the
-# switch and on New ticket). Each prepare run that ends Prepared records what its conversation cost at list
-# price; the shown cost is the middle of this workspace's last COST_KEEP of them. Until MIN_MEASURED exist
-# (a new workspace) it is COST_GUESS, a fair guess from measured prepare conversations ($0.30-$0.80).
+# switch and on New ticket). Each prepare run that ends Prepared records what that run alone cost at list
+# price (ORCH-5520: not the earlier runs of the same ticket again); the shown cost is the middle of this
+# workspace's last COST_KEEP of them. Until MIN_MEASURED exist (a new workspace) it is COST_GUESS, a fair
+# guess from measured prepare conversations ($0.30-$0.80).
 COST_GUESS = 0.50
 COST_KEEP = 20
 MIN_MEASURED = 3

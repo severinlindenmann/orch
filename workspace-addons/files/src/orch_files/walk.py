@@ -19,6 +19,7 @@ import os
 import re
 import stat
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 NOISE = frozenset(
@@ -100,6 +101,8 @@ AGENT_FILES = _agent_files()
 PRIVATE_DIRS = frozenset({".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure", ".password-store"})
 TICKET_DIRS = ("artifacts", "evidence")
 TICKET_ID = re.compile(r"t_[a-z0-9]{6,16}")
+WALK_MANY = 64  # from this many ticket folders on, they are read side by side
+WALK_WORKERS = 8
 MAX_FILES = 500_000  # a safety stop for a folder that is far bigger than a workspace
 
 
@@ -222,7 +225,8 @@ def _read_ignore(dirpath: str, base: str) -> Ignore | None:
         return None
     finally:
         os.close(fd)
-    ig = Ignore(base, data.decode("utf-8", "replace").splitlines())
+    # utf-8-sig: a byte order mark (Notepad's "UTF-8 with BOM") is not part of the first line, as in git
+    ig = Ignore(base, data.decode("utf-8-sig", "replace").splitlines())
     return ig if ig.rules else None
 
 
@@ -322,32 +326,45 @@ def _ticket_files(root: str) -> Iterator[Entry]:
         ]
     except OSError:
         return
-    for t in sorted(tickets, key=lambda e: e.name):
-        for sub in TICKET_DIRS:
-            top = os.path.join(t.path, sub)
-            todo = [(top, f".orch/tickets/{t.name}/{sub}")]
-            while todo:
-                d, rel = todo.pop()
-                try:
-                    it = os.scandir(d)
-                except OSError:
-                    continue
-                with it:
-                    for e in it:
-                        try:
-                            if e.is_symlink() or e.name in NOISE or _junction(e):
-                                continue
-                            r = f"{rel}/{e.name}"
-                            if e.is_dir(follow_symlinks=False):
-                                todo.append((e.path, r))
-                                continue
-                            if not e.is_file(follow_symlinks=False):
-                                continue
-                            st = e.stat(follow_symlinks=False)
-                        except OSError:
+    tickets.sort(key=lambda e: e.name)
+    if len(tickets) < WALK_MANY:
+        for t in tickets:
+            yield from _one_ticket(t.path, t.name)
+        return
+    # Folders that left the computer's memory wait for the disk: 24,000 files of 3,400 tickets one after another took
+    # 46 s, side by side 11 s (ORCH-4755). In order, so the result is the same.
+    with ThreadPoolExecutor(max_workers=WALK_WORKERS, thread_name_prefix="files-walk") as pool:
+        for found in pool.map(lambda t: _one_ticket(t.path, t.name), tickets):
+            yield from found
+
+
+def _one_ticket(path: str, tid: str) -> list[Entry]:
+    out: list[Entry] = []
+    for sub in TICKET_DIRS:
+        todo = [(os.path.join(path, sub), f".orch/tickets/{tid}/{sub}")]
+        while todo:
+            d, rel = todo.pop()
+            try:
+                it = os.scandir(d)
+            except OSError:
+                continue
+            with it:
+                for e in it:
+                    try:
+                        if e.is_symlink() or e.name in NOISE or _junction(e):
                             continue
-                        parts = tuple(r.split("/")[4:])
-                        yield Entry(r, st.st_size, st.st_mtime_ns, t.name, private_name(parts))
+                        r = f"{rel}/{e.name}"
+                        if e.is_dir(follow_symlinks=False):
+                            todo.append((e.path, r))
+                            continue
+                        if not e.is_file(follow_symlinks=False):
+                            continue
+                        st = e.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    parts = tuple(r.split("/")[4:])
+                    out.append(Entry(r, st.st_size, st.st_mtime_ns, tid, private_name(parts)))
+    return out
 
 
 def read_head(root: str, rel: str, limit: int) -> bytes | None:

@@ -1,5 +1,8 @@
 """Loopback HTTP server of the Files page, fenced by the shared UI origin checks (orch_ui.origin).
 
+The sign-in is the check for its data (ORCH-4975): /api/ answers only when the dashboard vouches for a signed-in
+person, POST /api/act only for one who may act here. The page shell and its program files open without it.
+
 Reads: the folder tree, one folder, the ticket folders, search, one file's preview and the file itself (only paths
 in the index, never a private one; files are sent with a sandbox policy so nothing in them runs). The only write
 is a star, the "looked at" time or the "show ignored files" switch (POST /api/act, same origin only), kept in
@@ -14,6 +17,7 @@ import json
 import mimetypes
 import os
 import re
+import sqlite3
 import threading
 import time
 from functools import partial
@@ -54,6 +58,7 @@ CSP = (
 FILE_CSP = (
     "sandbox; default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; media-src 'self'"
 )
+FROM_DASHBOARD = "Sign in to see the Files page: open it from the orch dashboard."
 ACTIVE_FOR = 90  # seconds after the last page request the background check keeps running
 CHECK_EVERY = 30
 SAFE_TYPES = {
@@ -173,9 +178,16 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, data, code=200):
         self._send(code, json.dumps(data).encode(), "application/json")
 
+    def _signed_in(self, act: bool = False) -> bool:
+        """The dashboard vouched for a signed-in person (orch.pagesession); without the core nobody is."""
+        try:
+            from orch.pagesession import vouched_for
+        except ImportError:
+            return False
+        return vouched_for(self.root, self.headers, act)
+
     def _fence(self, method: str, api: bool) -> str | None:
-        """The same rule as the dashboard's own data: this computer's address only (the dashboard in front passes
-        a request from another computer on only after its sign-in), same site for API calls and every POST."""
+        """The browser-side fence: the address the dashboard asks on, same site for API calls and every POST."""
         try:
             from orch_ui.origin import check_request
         except ImportError:
@@ -217,11 +229,16 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, _web(path[5:]), TYPES[path.rsplit(".", 1)[1]])
         if not path.startswith("/api/"):
             return self._send(404, b"not found")
+        if not self._signed_in():
+            return self._send(403, FROM_DASHBOARD.encode())
         self.indexer.touch()
         q = self._q()
         try:
             return self._api(path, q)
         except FileNotFoundError:
+            return self._json({"ready": False, "building": True})
+        except sqlite3.Error:  # damaged, or being built again: an answer the page shows as "still reading",
+            self.indexer.touch(now=True)  # never a dropped connection; the next pass repairs it
             return self._json({"ready": False, "building": True})
         except (OSError, ValueError):
             return self._send(500, b"That could not be read. Try again in a moment.")
@@ -261,9 +278,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/ticket-files":
             return self._json({"files": index.ticket_files(root, q.get("ids", "").split(","))})
         if path == "/api/search":
-            limit = int(q.get("limit") or 60) if (q.get("limit") or "").isdigit() else 60
             return self._json(
-                index.search(root, q.get("q", "")[:200], limit, names_only=q.get("names") == "1")
+                index.search(
+                    root, q.get("q", "")[:200], _num(q, "limit", 60), names_only=q.get("names") == "1"
+                )
             )
         if path == "/api/recent":
             return self._json({"files": index.recent(root, 30)})
@@ -315,6 +333,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, why.encode())
         if self.headers.get("Sec-Fetch-Site") not in ("same-origin", "none"):
             return self._send(403, b"This request came from another website and was refused.")
+        if not self._signed_in(act=True):
+            return self._send(403, FROM_DASHBOARD.encode())
         if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
             return self._send(415, b"send JSON")
         try:

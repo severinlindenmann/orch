@@ -195,14 +195,62 @@ def test_a_finished_review_of_an_older_head_starts_a_new_one(tmp_path):
     assert out["did"] == ["security-review:#2"] and out["state"]["security"]["prs"]["2"]["sha"] == "h2"
 
 
-def test_problems_ask_one_card_and_hold(tmp_path):
+def test_problems_make_one_line_no_card_and_hold(tmp_path):
     v = {"2": {"sha": "h2", "verdict": "problems", "line": "token in the log"}}
     out = go(tmp_path, state=entry(), security_verdicts=v)
-    assert out["did"] == ["card:security #2"]
+    assert out["did"] == ["line:security #2"]  # ORCH-4904: nothing is asked
     assert out["lines"][-1] == "waits for every security OK: #2 (security review found problems)"
-    assert out["state"]["security"]["prs"]["2"]["card_sha"] == "h2"
+    e = out["state"]["security"]["prs"]["2"]
+    assert e["card_sha"] == "h2" and out["state"]["security"]["lines"] == {e["qid"]: {"n": 2, "sha": "h2"}}
     again = go(tmp_path, state=out["state"], security_verdicts=v)
-    assert again["did"] == []  # one card, never a second
+    assert again["did"] == []  # one line, never a second; the release still waits
+    assert again["lines"][-1] == "waits for every security OK: #2 (security review found problems)"
+
+
+def _with_line(tmp_path):
+    v = {"2": {"sha": "h2", "verdict": "problems", "line": "token in the log"}}
+    st = go(tmp_path, state=entry(), security_verdicts=v)["state"]
+    return st, st["security"]["prs"]["2"]["qid"], v
+
+
+def test_a_new_commit_ends_the_line_of_the_old_one(tmp_path):
+    st, qid, v = _with_line(tmp_path)
+    out = go(tmp_path, state=st, security_verdicts=v, changes=[SAFE, change(2, ["relay/src/subs.rs"], "h3")])
+    assert out["did"] == ["security-review:#2", f"line-over:{qid}"]
+    assert out["state"]["security"]["lines"] == {}
+
+
+def test_release_anyway_for_an_older_commit_is_said_and_does_not_count(tmp_path):
+    st, qid, v = _with_line(tmp_path)
+    q = {"id": qid, "text": "...", "answer": "Release anyway", "answered_by": "human:owner"}
+    moved = [SAFE, change(2, ["relay/src/subs.rs"], "h3")]
+    out = go(tmp_path, state=st, security_verdicts=v, changes=moved, ticket={"ORCH-79": {"questions": [q]}})
+    assert any(d.startswith("note:Pull request #2: Release anyway was for commit h2") for d in out["did"])
+    assert out["state"]["security"]["prs"]["2"].get("owner_ok") is None
+    assert out["lines"][-1].startswith("waits for every security OK: #2")
+
+
+def test_the_same_commit_with_a_problem_again_gets_a_new_line(tmp_path):
+    st, _, v = _with_line(tmp_path)
+    fine = go(tmp_path, state=st, security_verdicts={"2": {"sha": "h2", "verdict": "ok"}})
+    fine["state"]["release"] = None  # the finding comes back before anything was cut
+    assert "card_sha" not in fine["state"]["security"]["prs"]["2"]
+    again = go(tmp_path, state=fine["state"], security_verdicts=v)
+    assert "line:security #2" in again["did"]
+
+
+def test_an_ok_ends_the_line_and_lets_the_release_go(tmp_path):
+    st, qid, _ = _with_line(tmp_path)
+    out = go(tmp_path, state=st, security_verdicts={"2": {"sha": "h2", "verdict": "ok"}})
+    assert out["did"][0] == f"line-over:{qid}" and any(d.startswith("dispatch:") for d in out["did"])
+
+
+def test_a_pull_request_that_comes_back_gets_a_new_line(tmp_path):
+    st, qid, v = _with_line(tmp_path)
+    gone = go(tmp_path, state=st, security_verdicts=v, changes=[SAFE])
+    assert f"line-over:{qid}" in gone["did"]
+    back = go(tmp_path, state=gone["state"], security_verdicts=v)
+    assert "line:security #2" in back["did"]
 
 
 def test_the_owners_release_anyway_counts_as_an_ok(tmp_path):
@@ -229,6 +277,66 @@ def test_an_agents_release_anyway_does_not_count(tmp_path):
         ticket={"ORCH-79": {"questions": [q]}},
     )
     assert out["lines"][-1] == "waits for every security OK: #2 (security review found problems)"
+
+
+# ------------------------------------------------ a finding on a pull request that is not merged (ORCH-5045)
+
+OPEN9 = {"heads": {"develop": DEV, "main": MAIN, "unreleased": []}, "changes": []}
+V9 = {"9": {"sha": "h9", "verdict": "problems", "line": "token in the log"}}
+T9 = [{"id": "t_a", "key": "ORCH-9", "refs": [{"url": "https://github.com/x/y/pull/9"}]}]
+
+
+def test_problems_on_an_open_pull_request_go_to_its_own_ticket_without_a_line(tmp_path):
+    """20 to 22 Dec: 18 cards "Releases wait until it is fixed" for pull requests no release waited for."""
+    sim = dict(OPEN9, open_prs=[pr(9, ["publish/src/a.rs"])], security_verdicts=V9, tickets=T9)
+    out = go(tmp_path, state=entry(9, "h9"), **sim)
+    assert out["did"] == [
+        "note:Security review of pull request #9 found a problem: token in the log. The merge "
+    ]
+    assert (
+        "#9: security review found problems; written on its ticket ORCH-9, no release waits" in out["lines"]
+    )
+    assert out["lines"][-1] == "green develop has nothing main does not have"  # nothing is held
+    e = out["state"]["security"]["prs"]["9"]
+    assert e["told_sha"] == "h9" and "card_sha" not in e
+    again = go(tmp_path, state=out["state"], **sim)
+    assert again["did"] == []  # once per commit
+
+
+def test_problems_on_an_open_pull_request_with_no_ticket_make_no_line_either(tmp_path):
+    sim = dict(OPEN9, open_prs=[pr(9, ["publish/src/a.rs"])], security_verdicts=V9)
+    out = go(tmp_path, state=entry(9, "h9"), **sim)
+    assert out["did"] == []
+    assert any("no ticket is linked to it, so the finding stays on SEC-9" in x for x in out["lines"])
+    assert "told_sha" not in out["state"]["security"]["prs"]["9"]  # written once the ticket has its link
+
+
+def test_a_line_put_earlier_for_an_open_pull_request_still_takes_its_answer(tmp_path):
+    q = {"id": "q7", "text": "...", "answer": "Release anyway", "answered_by": "human:owner"}
+    sim = dict(OPEN9, open_prs=[pr(9, ["publish/src/a.rs"])], security_verdicts=V9, tickets=T9)
+    st = entry(9, "h9", card_sha="h9", qid="q7")
+    out = go(tmp_path, state=st, ticket={"ORCH-79": {"questions": [q]}}, **sim)
+    assert "#9: the owner said release anyway" in out["lines"]
+    assert out["state"]["security"]["prs"]["9"]["owner_ok"] == "h9"
+
+
+def test_the_finding_is_written_on_the_real_ticket_and_starts_no_helper(proj, monkeypatch):
+    from orch import runs, tickets
+
+    role = tickets.create(proj, "Release keeper", "human:t")["id"]
+    own = tickets.create(proj, "Publish change", "human:t")
+    tickets.ref_add(proj, own["id"], "https://github.com/x/y/pull/9", "human:t")
+    monkeypatch.setattr(runs, "start", lambda *a, **k: pytest.fail("no helper starts for a finding"))
+    w = rk.World(proj, rk.Cfg(None, keeper=role, repo="x/y", clone=str(proj), run_dir=proj))
+    e = {"sha": "h9", "tid": "t_x", "key": "SEC-9"}
+    lines = secreview._tell_ticket(w, 9, e, V9["9"], lambda: rk.ticket_for_prs(w.tickets(), "x/y"))
+    assert lines == [
+        f"#9: security review found problems; written on its ticket {own['key']}, no release waits"
+    ]
+    log = json.dumps(tickets.load(proj, own["id"]))
+    assert "found a problem: token in the log" in log and "Report: SEC-9" in log
+    assert "found a problem" not in json.dumps(tickets.load(proj, role))  # nothing on the role ticket
+    assert not tickets.load(proj, role).get("questions")
 
 
 def test_an_open_pull_request_gets_its_review_before_the_merge(tmp_path):
@@ -278,6 +386,21 @@ def test_an_open_pull_request_with_a_cut_file_list_counts_as_matched(tmp_path):
     many = pr(9, [f"docs/p{i}.md" for i in range(secreview.TRUNCATED)])
     out = go(tmp_path, heads={"develop": DEV, "main": MAIN, "unreleased": []}, changes=[], open_prs=[many])
     assert out["did"] == ["security-review:#9"]
+
+
+def test_an_open_pull_request_that_moves_a_file_out_of_a_matched_path_is_reviewed(tmp_path):
+    # ORCH-5490: gh lists only the new path; the old one (previousPath) counts, an unknown one is matched
+    base = dict(heads={"develop": DEV, "main": MAIN, "unreleased": []}, changes=[])
+    for d in "abc":
+        (tmp_path / d).mkdir()
+
+    def did(folder, **f):
+        one = dict(pr(9, []), files=[{"changeType": "RENAMED", **f}])
+        return go(tmp_path / folder, **base, open_prs=[one])["did"]
+
+    assert did("a", path="attic/a.rs", previousPath="relay/a.rs") == ["security-review:#9"]
+    assert did("b", path="attic/a.rs") == ["security-review:#9"]
+    assert did("c", path="docs/b.md", previousPath="docs/a.md") == []
 
 
 def test_ci_workflow_tests_are_never_left_out():
@@ -765,37 +888,21 @@ def test_changes_reads_every_change_since_main_from_git(tmp_path):
     assert got[0]["files"] == ["README"]
 
 
-def test_the_problems_card_asks_one_short_sentence_whatever_the_finding(proj, run):
-    """ORCH-2571: the keeper's cards for #3542, #3543 and #3574 were refused ("a question is one short
-    sentence"): the finding was part of the question. It goes on the card as facts now, and a real
-    `orch ask` takes the card."""
-    from orch import cardkinds, tickets
+def test_the_line_names_the_pull_request_and_the_whole_finding():
+    """ORCH-2571, ORCH-4904: a finding of any length is shown whole, cut between words."""
+    from orch import tickets
 
-    line = " ".join(["a password followed by words still leaves through relay and publish"] * 5)[:300]
+    finding = " ".join(["a password followed by words still leaves through relay and publish"] * 5)[:300]
     url = "https://github.com/x/y/pull/3574"
-    args = secreview.card_args("t_role", 3574, url, line)
-    assert len(args[1].split()) <= cardkinds.QUESTION_WORDS_MAX and "#3574" in args[1]
-    facts = [args[i + 1] for i, a in enumerate(args) if a == "--fact"]
+    line, facts = secreview.line_words(3574, url, finding)
+    assert line == (
+        "Releases wait: the security review of pull request #3574 found a problem. "
+        "They go out when it is fixed."
+    )
     assert len(facts) == 3 and all(len(f) <= tickets.BECAUSE_MAX for f in facts)
-    assert " ".join(facts[:2]) == line  # the whole finding, cut between words
-    assert facts[2] == f"Pull request: {url}"
-    tail = ["--option", secreview.KEEP_WAITING, "--option", secreview.RELEASE_ANYWAY]
-    assert args[-7:] == [*tail, "--recommend", secreview.KEEP_WAITING, "--json"]
-    # the old shape: the same finding inside the question is what orch refused
-    with pytest.raises(Refused):
-        cardkinds.refuse_bad_question(
-            f"The security review found a problem: {line}. Release anyway?", [], False
-        )
-    # a short finding and no address: one fact
-    short = secreview.card_args("t_role", 2, "", "token in the log")
-    assert [short[i + 1] for i, a in enumerate(short) if a == "--fact"] == ["token in the log"]
-    # the real command takes the card
-    assert run("init")[0] == 0
-    role = tickets.create(proj, "Release keeper", rk.BY)["id"]
-    code, out, err = run("ask", *secreview.card_args(role, 3574, url, line), "--by", rk.BY)
-    assert code == 0, err
-    q = tickets.load(proj, role)["questions"][-1]
-    assert q["facts"] == facts and q["options"] == [secreview.KEEP_WAITING, secreview.RELEASE_ANYWAY]
+    assert " ".join(facts[:2]) == " ".join(finding.split()) and facts[2] == f"Pull request: {url}"
+    assert secreview.line_words(2, url, "x", "abcdef0123")[1][-1] == f"Pull request: {url} (commit abcdef01)"
+    assert secreview.line_words(2, "", "token in the log")[1] == ["token in the log"]
 
 
 @pytest.mark.parametrize("fixed_by, cleared", [(3, False), (4, True)])
@@ -871,7 +978,7 @@ def test_an_old_review_in_backlog_is_moved_to_ready(proj):
     e = {"tid": tid, "key": "SEC-2", "sha": "h2"}
     assert secreview._held_line(w, tid) == secreview.BACKLOG_LINE  # named while it sits there
     assert secreview._unpark(w, 2, e) == [
-        "#2: the security review SEC-2 was in Backlog; moved to Ready so it starts by itself"
+        "#2: the security review SEC-2 was in Backlog; moved to To do so it starts by itself"
     ]
     assert tickets.load(proj, tid)["status"] == "ready"
     assert secreview._unpark(w, 2, e) == []  # nothing to do the next time
@@ -900,6 +1007,6 @@ def test_a_dry_run_only_says_it_would_move_the_review(proj):
     w = _real_world(proj)
     w.dry = True
     assert secreview._unpark(w, 2, {"tid": tid, "key": "SEC-2"}) == [
-        "#2: would move the security review SEC-2 from Backlog to Ready"
+        "#2: would move the security review SEC-2 from Backlog to To do"
     ]
     assert tickets.load(proj, tid)["status"] == "open"

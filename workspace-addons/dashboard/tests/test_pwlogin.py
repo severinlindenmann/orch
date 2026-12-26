@@ -279,6 +279,35 @@ def test_invited_person_acts_only_under_the_invited_name(live):
     assert ben.json("GET", "/session/me")[1]["person"] == "Ben"
 
 
+@pytest.mark.parametrize("how", ["remove", "reset"])
+def test_removing_or_resetting_a_person_ends_the_ticket_page_keys_they_were_given(live, how):
+    """ORCH-4976: the address of a ticket page's own files stops with the person it was given to."""
+    root, port = live
+    d = root / ".orch" / "tickets" / "t_abcdef" / "artifacts"
+    d.mkdir(parents=True)
+    (d / "page.html").write_text('<link rel="stylesheet" href="style.css">')
+    (d / "style.css").write_text("body{color:red}")
+    owner, _, _ = set_up(port, signin.setup_link(root))
+    inv = owner.json("POST", "/signin/invite", {"name": "Ben"})[1]
+    ben, _, _ = set_up(port, inv["fragment"][len("#setup=") :], name="Ben", pw="green door by the old mill")
+
+    def style_address(b):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        c.request("GET", "/view/t_abcdef/artifacts/page.html", headers={"Host": HOST, "Cookie": b.cookie})
+        r = c.getresponse()
+        r.read()
+        assert r.status == 302
+        return r.getheader("Location").rsplit("/", 1)[0] + "/style.css"
+
+    bens, owners = style_address(ben), style_address(owner)
+    nobody = Browser(port)  # a sandboxed page's own files come without a cookie
+    assert nobody.req("GET", bens)[0] == nobody.req("GET", owners)[0] == 200
+    ids = {p["name"]: p["id"] for p in signin.people(root)}
+    getattr(signin, how)(root, ids["Anna"], ids["Ben"])
+    assert nobody.req("GET", bens)[0] == 401
+    assert nobody.req("GET", owners) == (200, b"body{color:red}")
+
+
 def test_a_manager_cannot_reset_the_owner(live):
     """Security review of #4157, M2: no reset link for the owner (or another manager) to a manager."""
     root, port = live
@@ -396,3 +425,68 @@ def test_orch_3706_the_forwarded_address_counts_only_from_a_proxy_on_this_machin
     assert (
         pwlogin._addr(H("192.0.2.7", ["5.6.7.8"])) == "192.0.2.7"
     )  # a peer on the network never picks its key
+
+
+@pytest.mark.parametrize("path", ["/api/term/stream", "/api/browse/stream"])
+def test_a_sign_out_ends_only_the_open_streams_of_that_sign_in(live, monkeypatch, path):
+    """ORCH-6113: an open terminal or browser view kept the first answer about its sign-in and went on after it
+    was signed out. Ended: the streams of the sign-in that ended; the person's other device and another person
+    keep theirs."""
+    from orch_dashboard import browseview, termbridge
+
+    class Watch(termbridge.Watch):
+        def screen(self):
+            return {"cols": 80, "rows": 24}, self.seq
+
+    class Channel:
+        @staticmethod
+        def watch(d, stop_after=None, person=False):
+            while True:
+                yield {"type": "beat"}
+                time.sleep(0.05)
+
+    monkeypatch.setattr(termbridge, "join", lambda *a: Watch("sock", "t_abcdef"))
+    monkeypatch.setattr(browseview, "_channel", lambda: Channel)
+    monkeypatch.setattr(browseview, "run_dir", lambda root, ref: root)
+
+    root, port = live
+    phone, key, _ = set_up(port, signin.setup_link(root))
+    laptop, _ = sign_in(port, key=key)
+    inv = phone.json("POST", "/signin/invite", {"name": "Ben"})[1]
+    ben, _, _ = set_up(port, inv["fragment"][len("#setup=") :], name="Ben", pw="green door by the old mill")
+
+    open_now, conns = {}, []
+
+    def watch(name, b):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+        conns.append(c)
+        c.request("GET", f"{path}?ticket=t_abcdef", headers={"Host": HOST, "Cookie": b.cookie})
+        r = c.getresponse()
+        assert r.status == 200 and r.readline().startswith(b"event:")
+        open_now[name] = True
+
+        def read():
+            try:
+                while r.readline():
+                    pass
+            except (OSError, ValueError, AttributeError):
+                pass  # this test closed it
+            open_now[name] = False
+
+        threading.Thread(target=read, daemon=True).start()
+
+    try:
+        for name, b in (("phone", phone), ("laptop", laptop), ("ben", ben)):
+            watch(name, b)
+        assert phone.req("POST", "/session/logout", {})[0] == 200
+        end = time.monotonic() + 5
+        while open_now["phone"] and time.monotonic() < end:
+            time.sleep(0.05)
+        assert open_now == {"phone": False, "laptop": True, "ben": True}
+        time.sleep(1.5)  # they were asked again meanwhile
+        assert open_now == {"phone": False, "laptop": True, "ben": True}
+    finally:
+        for c in conns:
+            if c.sock is not None:
+                c.sock.close()
+            c.close()

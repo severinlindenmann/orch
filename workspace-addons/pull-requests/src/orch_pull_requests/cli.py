@@ -126,17 +126,21 @@ def _github():
 
 def _run(root: Path) -> int:
     from .group import Git
-    from .runner import Runner
+    from .runner import LOOK_SECS, Runner
 
     folder = store.folder(root)
     ran = False
     while _hold_runner(root):
         ran = True
         new_code = False
+        store.set_gave_up(root, False)
         try:
-            r = Runner(root, _github(), lambda repo: Git(folder, repo), log=lambda s: print(s, flush=True))
+            r = Runner(root, _github(), lambda repo: Git(folder, repo), log=lambda s: print(s, flush=True),
+                       side=LOOK_SECS)  # fmt: skip
             r.run()
             new_code = r.new_code
+            if getattr(r, "gave_up", False):  # before the lock is free: the watcher must not start one again
+                store.set_gave_up(root, True)
         finally:
             store._drop_lock(_runner_lock(root))
         if new_code:  # this process still has the old code loaded: a new process takes over the line
@@ -445,7 +449,9 @@ def main(argv: list[str] | None = None) -> int:
     gt.add_argument("--last", type=int, default=20, help="local groups counted (default 20)")
     gt.add_argument("--hours", type=float, help="only the last so many hours (default: everything written)")
     gt.add_argument("--json", action="store_true")
-    rm = q.add_parser("remove", help="take a waiting pull request out of the queue")
+    rm = q.add_parser(
+        "remove", help="take a pull request out of the queue (one being checked ends its group)"
+    )
     rm.add_argument("url")
     q.add_parser(
         "check", help="exit 1 when pull requests wait and no runner is alive (the check after an update)"
@@ -557,10 +563,18 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.sub == "remove":
             if store.remove(root, args.url, _actor()):
+                row = store.find(store.read(root), store.canonical(args.url)) or {}
+                if row.get("leave"):
+                    print(
+                        f"Noted: {args.url} is being checked with its group. The group ends within about a minute, "
+                        "it leaves the merge queue, and the others are checked again. If the group merges at this "
+                        "very moment, it is merged with it."
+                    )
+                    return 0
                 print(f"Taken out of the merge queue: {args.url}")
                 return 0
             raise Refused(f"{args.url} does not wait in the merge queue.")
-        from .runner import _release_fix, admit
+        from .runner import _release_fix, admit, move_clicked_up
 
         url = store.canonical(args.url)
         ticket = _ticket(root, args.ticket, url)
@@ -572,6 +586,7 @@ def main(argv: list[str] | None = None) -> int:
             first and old and old.get("state") == store.WAITING and not old.get("first")
         )  # --first on an entry already in line moves it to the front (ORCH-391)
         row, new = store.add(root, url, ticket, _actor(), first=first, **seen)
+        move_clicked_up(root, _github())  # a person said Merge on it already: it goes next (ORCH-6107)
         start_runner(root)
         if not args.wait:
             ahead = _ahead(store.read(root), url)

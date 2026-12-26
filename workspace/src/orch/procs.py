@@ -326,10 +326,23 @@ def _bg_lock(root: Path):
         yield got
 
 
+def _workspace_gone(path: Path) -> bool:
+    """True when `path` lies below a workspace's `.orch` and that workspace folder is not there any more
+    (moved or deleted). A background process that still runs for the old place would else make the folder
+    again with its lock, and then the moved workspace counts as a copy of it and `orch workspace move-here`
+    is refused."""
+    orch = next((p for p in path.parents if p.name == ".orch"), None)
+    return orch is not None and not orch.parent.exists()
+
+
 @contextlib.contextmanager
 def file_lock(path: Path, wait: float = _BG_LOCK_WAIT):
     """One process at a time holds the lock file `path`. Yields False when it could not be had within
-    `wait` seconds (the caller skips or waits in line). The lock ends with its process: never left behind."""
+    `wait` seconds (the caller skips or waits in line). The lock ends with its process: never left behind.
+    Also False, with nothing made, for a lock in a workspace whose folder is gone (ORCH-5507)."""
+    if _workspace_gone(path):
+        yield False
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a+b") as f:
         end = time.monotonic() + wait
@@ -602,7 +615,7 @@ def _helper_words(root: Path) -> str:
     wait = "" if held is None else f"; none starts while the 5-minute load per core is {held:.1f}"
     return (
         f" It starts no more helpers by itself while {most} work, yours counted too ({now}{wait}); "
-        "change it with: orch config set workspace.auto_max <1-10>."
+        f"change it with: orch config set workspace.auto_max <1-{config.HELPERS_MOST}>."
     )
 
 

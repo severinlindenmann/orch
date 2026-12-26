@@ -41,6 +41,60 @@ def test_list_is_parsed_and_stored(proj):
         "cd x && /usr/bin/ssh hostinger true",
         "bash -c \"echo hi; ssh hostinger 'pytest'\"",
         "ssh ssh://deploy@hostinger/",
+        # ORCH-5662: whatever stands in front of the program, or hands a text to a shell
+        "sudo -u me ssh hostinger",
+        "timeout 5 ssh hostinger true",
+        "FOO=1 nohup ssh hostinger &",
+        "for h in a b; do ssh hostinger uptime; done",
+        "echo $(ssh hostinger uptime)",
+        'echo "now: `ssh hostinger uptime`"',
+        "echo hi | ssh hostinger 'cat > x'",
+        "bash <<'EOF'\nssh hostinger ls\nEOF",
+        "eval 'ssh hostinger ls'",
+        "ssh 'hostinger' ls",
+        "echo x | xargs -I{} ssh hostinger {}",
+        "xargs -n 1 ssh hostinger < list",
+        "sshpass -p x ssh hostinger ls",
+        "find . -name x -exec scp {} hostinger:/tmp \\;",
+        "GIT_SSH_COMMAND='ssh -i key' rsync -e 'ssh -p 22' a hostinger:/b",
+        "watch -n 5 ssh hostinger uptime",
+        "watch 'ssh hostinger uptime'",
+        "sudo -u me bash -c 'ssh hostinger ls'",
+        "echo 'ssh hostinger ls' | bash",
+        "printf 'ssh hostinger ls' | sudo -u me sh -s",
+        "cat <<'EOF' | bash\nssh hostinger ls\nEOF",
+        "bash <<< 'ssh hostinger ls'",
+        "ssh other <<'EOF'\nssh hostinger ls\nEOF",
+        "ssh other 'ssh hostinger ls'",
+        "ssh $(echo hostinger) ls",
+        "python3 -c \"import subprocess; subprocess.run(['ssh', 'hostinger'])\"",
+        "git -c core.sshCommand='ssh hostinger' fetch",
+        "cat <<EOF\n$(ssh hostinger uptime)\nEOF",
+        "python3 - <<'EOF'\nimport os\nos.system('ssh hostinger ls')\nEOF",
+        "echo 'ssh hostinger ls' > x.sh; bash x.sh",
+        "cat > x.sh <<'EOF'\nssh hostinger ls\nEOF\n. x.sh",
+        "bash -c 'ssh $0 ls' hostinger",
+        'bash -c "ssh $(echo hostinger) ls"',
+        "C='ssh hostinger'; $C ls",
+        "git submodule foreach 'ssh hostinger ls' commit",
+        "git --config-env=core.sshCommand=X -c a=b commit -m 'ssh hostinger'",
+        "GIT_EDITOR='ssh hostinger vi' git commit",
+        "sed '1e ssh hostinger ls' x",
+        "rg --pre 'ssh hostinger' x",
+        "ssh -o 'HostName hostinger' other",
+        "printf -v c 'ssh hostinger ls'; $c",
+        "echo 'ssh hostinger ls'; eval \"$_\"",
+        "echo $'it\\'s'; ssh hostinger ls; echo 'x'",
+        "cat <<< x\nssh hostinger ls",
+        "cat <<'A'B\nx\nAB\nssh hostinger ls",
+        "cat <<A\nssh hostinger ls",
+        "echo ${x #y}; ssh hostinger ls",
+        "echo $(case a in a) echo b;; esac; ssh hostinger ls)",
+        "echo `true # x`; ssh hostinger ls\necho `",
+        "echo 'ssh hostinger ls' > .git/hooks/pre-push; git push",
+        "git rebase --exec 'ssh hostinger ls' main",
+        "git commit -m 'fix' && ssh hostinger ls",
+        'git commit -m "$(ssh hostinger uptime)"',
     ],
 )
 def test_connections_to_a_listed_machine_are_found(cmd, home):
@@ -56,6 +110,20 @@ def test_connections_to_a_listed_machine_are_found(cmd, home):
         "git push",
         "ssh-add key",
         "ls",
+        # ORCH-5662: only named inside quotes, a comment or a file's text
+        'git commit -m "do not ssh hostinger; use CI"',
+        'rg "ssh hostinger" docs',
+        'echo "ssh to hostinger is refused"',
+        "gh pr create --body 'first line\nssh hostinger ls\nlast line'",
+        "cat > notes.md <<'EOF'\nssh hostinger ls\nEOF",
+        "ls # ssh hostinger",
+        "git commit -m \"$(cat <<'EOF'\nno ssh hostinger here\nEOF\n)\"",
+        "cd x && git -C y commit -m 'no ssh hostinger here' && git push",
+        "git add -A && git commit -m \"$(cat <<'E'\nno ssh hostinger here\nE\n)\" && git push 2>&1 | tail -3",
+        "uv run pytest -q && git commit -m 'no ssh hostinger here'",
+        "rg -n 'ssh hostinger' docs | head -5",
+        "orch check add ORCH-1 'never ssh hostinger'",
+        "git log --grep='ssh' -- hostinger",
     ],
 )
 def test_other_commands_pass(cmd, home):
@@ -209,3 +277,13 @@ def test_a_verdict_that_raises_allows_the_command(proj, monkeypatch, capsys):
     bash = {"tool_name": "Bash", "tool_input": {"command": "ssh hostinger pytest"}, "cwd": str(proj)}
     assert protected.hook_answer(bash) is None
     assert run_hook(monkeypatch, capsys, bash, proj, t["id"]) == ""
+
+
+def test_the_saved_words_claim_no_more_than_the_guard_does(proj, run):
+    """ORCH-5173: only a tool with the before-tool hook is stopped, and only from a mistake."""
+    code, out, err = run(
+        "config", "set", "workspace.protected_machines", "prod-db.example", "--by", "human:sam"
+    )
+    assert code == 0, err
+    assert "stopped from connecting to them by mistake" in out
+    assert "a helper with another tool is not stopped" in out

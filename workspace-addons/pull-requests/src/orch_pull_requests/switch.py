@@ -41,6 +41,7 @@ BY = "agent:merge-when-green"
 BY_STOPPED = "agent:helper-stopped"
 SETTING_STOPPED = "queue_when_helper_stops"
 READY = "ready to merge"  # the ticket's recorded status of a pull request whose checks passed (prstate.py)
+CLOSED = ("done", "dropped")
 NOT_STOPPED = ("open", "done", "dropped")  # open = Backlog: nobody planned work there yet
 RETRY_SECS = 600
 TRIES = 3
@@ -127,14 +128,23 @@ def _newest_rows(rows: list[dict]) -> dict[str, dict]:
 
 
 def tend(root: Path, gh, clock=time.time, log=print, start=None) -> dict:
-    """One pass; start(root) starts the queue runner when something was put in line. Returns {"added": [url],
-    "removed": [url], "skipped": [(url, why)]}. Refused when the tickets cannot be read (nothing is queued)."""
-    from orch import stuck, tickets
+    """One pass; start(root) starts the queue runner (unless one lives) when something was put in line or still
+    waits there. Returns {"added": [url], "removed": [url], "skipped": [(url, why)]}. Refused when the tickets
+    cannot be read (nothing is queued)."""
+    from orch import stuck, ticketindex
 
-    from .runner import _release_fix, admit, merge_cards, pr_key
+    from .runner import _release_fix, admit, merge_cards, move_clicked_up, pr_key
+
+    queue = _newest_rows(store.read(root))
+    queued = {r.get("ticket") for r in queue.values()}
+
+    def mine(row: dict) -> bool:
+        """Not finished, or with this add-on's data (the switch), or named in the queue: every other ticket is
+        neither switched on nor a stopped helper's, and its file is not read (ORCH-5741)."""
+        return row["status"] not in CLOSED or ADDON in row["ext"] or row["id"] in queued
 
     try:
-        all_tickets = tickets.list_all(root)
+        all_tickets = ticketindex.load_where(root, mine)
     except Exception as e:  # noqa: BLE001 - unreadable tickets: fail closed, queue nothing
         raise Refused(
             f"The tickets could not be read ({e.__class__.__name__}); nothing was queued."
@@ -143,7 +153,6 @@ def tend(root: Path, gh, clock=time.time, log=print, start=None) -> dict:
     if cards is None:
         raise Refused("The tickets could not be read; nothing was queued.")
     seen, now = _read_seen(root), clock()
-    queue = _newest_rows(store.read(root))
     out: dict = {"added": [], "removed": [], "skipped": []}
     keep: set[str] = set()
     stopped_on = stopped_is_on(root)
@@ -226,8 +235,11 @@ def tend(root: Path, gh, clock=time.time, log=print, start=None) -> dict:
                 log(
                     f"The helper of {t.get('key') or t['id']} stopped with {url} ready: it is in the merge queue."
                 )
+    if out["added"]:
+        move_clicked_up(root, gh, log)  # a person said Merge on one of them already (ORCH-6107)
     _write_seen(root, {k: v for k, v in seen.items() if k in keep})
-    if out["added"] and start is not None:
+    # every pass, not only after an add: a computer restart kills the runner while entries wait (ORCH-4592)
+    if start is not None and (out["added"] or store.needs_runner(root)):
         start(root)
     return out
 

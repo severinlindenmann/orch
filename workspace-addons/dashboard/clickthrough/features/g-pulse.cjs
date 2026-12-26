@@ -80,6 +80,13 @@ async function pulseWalk({ page, open, reload, orch, python, must, shot, until }
     must(/Needs you/.test(await page.locator(`[data-key="pulse-row-${seeded.ask}"] .pill`).innerText()), 'the ticket with the question has no Needs you pill');
     await shot('pulse-1280');
 
+    // ORCH-4755: on a phone every row and its "Needs you" link are 44 px to tap
+    await page.setViewportSize({ width: 390, height: 844 });
+    const small = await page.$$eval('[data-key="pulse-mon"] button', bs => bs.map(b => [b.innerText.trim().slice(0, 30), b.getBoundingClientRect().height]).filter(([, h]) => h > 0 && h < 43.5));
+    must(!small.length, 'Pulse has rows under 44 px on a phone: ' + JSON.stringify(small));
+    await shot('pulse-phone', page.locator('[data-key="pulse-fold"], [data-key="pulse-mon"] .pulse-row').last());
+    await page.setViewportSize({ width: 1280, height: 800 });
+
     // filter chips: Files dims the marks that are not files; counts are on the chips
     await page.locator('[data-key="pulse-f-files"]').click();
     must(await page.locator('[data-key="pulse-f-files"]').getAttribute('aria-pressed') === 'true', 'the Files chip does not stay picked');

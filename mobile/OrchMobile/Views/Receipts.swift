@@ -56,7 +56,7 @@ struct ReceiptView: View {
                         .accessibilityIdentifier("receipt-failed")
                 }
             }.id(receiptKey).transition(reduceMotion ? .identity : .opacity.combined(with: .offset(y: 3)))
-        }.animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: receipt)
+        }.animation(reduceMotion ? nil : Motion.smooth, value: receipt)
     }
 
     private var checks: some View {
@@ -75,7 +75,7 @@ struct ReceiptView: View {
         if case .failed = receipt {
             HStack(spacing: 8) {
                 Button { onRetry?() } label: {
-                    Text("Retry").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    Text("Try again").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                 }.disabled(onRetry == nil).accessibilityIdentifier("receipt-retry")
                 Button { onDiscard?() } label: {
                     Text("Discard").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())

@@ -1,15 +1,23 @@
 'use strict';
 // Live sessions (ORCH-359): the one list of sessions the live page reads (the bar, the panes, later the wall), from
 // GET /api/sessions (sessions.py: built from the state the page already polls, plus one read of the live screens).
-// Polled every few seconds while the page is shown; nothing else asks for it.
+// Polled while the page is shown, in step with what it shows (livePace); nothing else asks for it.
 // window.LiveSessions: list (in the API's order), get(id or key), ready (true after the first answer), refresh(),
 // pins, name(id), pin(id, on), rename(id, name): pins and own names kept by orch for the workspace (ORCH-361).
 // Every answer fires 'orch:live-sessions' on window; the bar and the layer repaint on it.
 //
 // The words below are shared by every place that shows a session, so the wall says it the same way (draft D).
-const LIVE_SESSIONS_EVERY = 3000;  // ms between two reads (the state poll's pace)
+const LIVE_SESSIONS_EVERY = 3000;  // ms between two reads while the page shows what a helper does right now
+const LIVE_SESSIONS_REST = 15000;  // ms between two reads otherwise (ORCH-5741)
 const LIVE_SESSIONS_LINES = 8;
 const LIVE_STATUS_BAR = {'needs-you':'wait', working:'run', 'in-line':'queue', idle:'idle'};  // the bar's codes; closed is in the bar only when it asks (`needs`, liveBarRows)
+// ms until the next read. The wall and an opened session show a helper's last lines, so they follow it while one works
+// or the list still changes, then go slower step by step. Every other page shows only names and states (the bar): a new
+// state of orch reads the list at once (orch:state below), so the timer is only the safety net there.
+function livePace(shows, moves, last) {
+  if (!shows) return LIVE_SESSIONS_REST;
+  return moves ? LIVE_SESSIONS_EVERY : Math.min(Math.max(last || 0, LIVE_SESSIONS_EVERY) * 2, LIVE_SESSIONS_REST);
+}
 
 // "25 min", "1 h 5 min", "2 h"
 function liveDur(seconds) {
@@ -38,7 +46,7 @@ function liveNow(s) {
   // ORCH-1663: never the status word again ("Working / Working", "Open / Open"): one plain sentence of what is true
   if (s.kind === 'terminal') return 'A shell in the workspace folder.';  // never "this computer" (R4.1a, ORCH-2503)
   if (s.status === 'idle') return 'Waits for your next message.';
-  // a word of its own ("On hold", "Blocked") is on the status already: no second line for it
+  // a word of its own ("Waiting", "Blocked") is on the status already: no second line for it
   return s.status === 'working' && ['', 'Working'].includes(String(s.word || '')) ? 'No step started yet.' : '';
 }
 // How long it stays, in plain words (ORCH-1684: no "stays warm", no "the conversation is kept")
@@ -98,10 +106,10 @@ function liveBarRows(sessions, pins, groups) {
 }
 
 if (typeof module === 'object' && module.exports) {
-  module.exports = {liveDur, liveNow, liveWarm, liveMeta, liveBarRows, liveName, livePinIds, LIVE_STATUS_BAR};
+  module.exports = {liveDur, liveNow, liveWarm, liveMeta, liveBarRows, liveName, livePinIds, livePace, LIVE_STATUS_BAR};
 } else {
   (() => {
-    const store = {list:[], groups:[], ready:false, sig:'', timer:0, busy:false, pending:{}, moved:false};
+    const store = {list:[], groups:[], ready:false, sig:'', timer:0, pace:0, shown:false, moved_on:false, busy:false, again:false, pending:{}, moved:false};
     // A pin or a name the person just chose shows at once; a read that comes back before orch kept it keeps the choice.
     const mark = list => list.map(x => store.pending[x.id] ? {...x, ...store.pending[x.id]} : x);
     const told = (key, extra) => {
@@ -145,7 +153,8 @@ if (typeof module === 'object' && module.exports) {
     }
     const on = () => typeof liveFocusOn === 'function' && liveFocusOn();
     async function read() {
-      if (store.busy || !on() || document.visibilityState === 'hidden') return;
+      if (!on() || document.visibilityState === 'hidden') return;
+      if (store.busy) { store.again = true; return; }  // never two at once: asked once more when this one is back
       if (window.orchQuiet?.()) return;  // an add-on change restarts the server: the next tick asks it (ORCH-1034)
       store.busy = true;
       try {
@@ -168,10 +177,13 @@ if (typeof module === 'object' && module.exports) {
           if (first) setTimeout(moveOldPins, 0);
           const was = store.failed;
           store.failed = false;
-          if (sig !== store.sig || first || was) { store.sig = sig; window.dispatchEvent(new CustomEvent('orch:live-sessions', {detail:{sessions:list}})); }
+          if (sig !== store.sig || first || was) { store.moved_on = true; store.sig = sig; window.dispatchEvent(new CustomEvent('orch:live-sessions', {detail:{sessions:list}})); }
         } else fail();
       } catch { fail(); /* offline or the server restarts: the next read tries again */ }
-      finally { store.busy = false; }
+      finally {
+        store.busy = false;
+        if (store.again) { store.again = false; setTimeout(read, 0); }
+      }
     }
     // A read that failed: the wall says so instead of loading for ever (the next tick tries again by itself)
     function fail() {
@@ -179,10 +191,18 @@ if (typeof module === 'object' && module.exports) {
       store.failed = true;
       window.dispatchEvent(new CustomEvent('orch:live-sessions', {detail:{sessions:store.list}}));
     }
-    function tick() {
+    const shows = () => !!document.querySelector('main [data-key="wall-body"], #live-dock .live-pane');
+    // The next read is planned when this one is back: a slow server is never asked faster than it answers.
+    async function tick() {
       clearTimeout(store.timer);
-      store.timer = setTimeout(tick, LIVE_SESSIONS_EVERY);
-      read();
+      const mine = store.timer = setTimeout(tick, 60000);  // while it is open; replaced below
+      store.moved_on = false;
+      await read();
+      if (store.timer !== mine) return;  // another tick took over meanwhile
+      clearTimeout(mine);
+      store.shown = shows();
+      store.pace = livePace(store.shown, store.moved_on || store.list.some(x => x.status === 'working'), store.pace);
+      store.timer = setTimeout(tick, store.pace);
     }
     document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'hidden') read(); });
     // ORCH-1664 (technical finding 6): a new state (a start or a stop made elsewhere, told by the event stream) reads
@@ -207,8 +227,9 @@ if (typeof module === 'object' && module.exports) {
       name(ref) { const x = this.get(ref); return x ? liveName(x) : ''; },
       pin(id, on) { const x = this.get(id); return x ? save('session.pin', x.id, {pinned:typeof on === 'boolean' ? on : !livePinIds([x], store.pending).length}) : Promise.resolve(false); },
       rename(id, name) { const x = this.get(id); return x ? save('session.name', x.id, {name:String(name || '').trim() || null}) : Promise.resolve(false); },
-      // app.js calls it after every render: starts the poll the first time the live page is on
-      sync() { if (on() && !store.timer) tick(); },
+      // app.js calls it after every render: starts the poll the first time the live page is on, and asks at once when
+      // the page begins to show a helper's lines
+      sync() { if (on() && (!store.timer || (shows() && !store.shown))) { store.shown = shows(); store.pace = 0; tick(); } },
     };
   })();
 }

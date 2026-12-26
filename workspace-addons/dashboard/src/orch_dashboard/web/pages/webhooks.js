@@ -187,6 +187,8 @@ function whCallRow(it, c) {
       c.preview ? h('div', {className:'rlog-fact'}, whQuote(c.id, c.preview)) : null,
       held ? h('div', {className:'rlog-acts'}, h('span', {className:'row'}, whHeldActs(c.id))) : null));
 }
+// after its last retry the relay gives up; then only the admin can start it again (an older relay does not say it)
+const whAgain = o => o.stopped === true ? 'The relay stopped trying. Your admin must start it again.' : 'orch tries again by itself.';
 function whDeliveryRow(it, dv, i) {
   const o = it.w, ok = dv.ok === true, id = o.id + ':' + dv.at + ':' + i;
   return h('details', {className:'rlog-item' + (ok ? ' rlog-did' : ''), 'data-wh-call':id, open:whUi.openCalls.has(id) ? true : null},
@@ -200,7 +202,7 @@ function whDeliveryRow(it, dv, i) {
     h('div', {className:'rlog-more'},
       whFact('Sent to', clean(it.name)),
       whFact('What', clean(dv.what || '')),
-      whFact('Result', ok ? 'Delivered' : (WH_REFUSED[dv.status] || 'It was not delivered') + '. orch tries again by itself.'),
+      whFact('Result', ok ? 'Delivered' : (WH_REFUSED[dv.status] || 'It was not delivered') + '. ' + whAgain(o)),
       whFact('Who decides', 'Your admin decides who receives what.')));
 }
 
@@ -219,7 +221,7 @@ function whItem(it) {
   const body = it.events.length
     ? [shown.map((e, i) => out ? whDeliveryRow(it, e, i) : whCallRow(it, e)),
       it.events.length > 3 ? h('div', {className:'wh-more-row'}, h('button', {type:'button', className:'btn ghost sm', 'data-wh-more':it.id, 'data-key':'wh-more-' + it.id}, all ? 'Show less' : 'Show more (' + (it.events.length - 3) + ' more in 3 days)')) : null]
-    : h('p', {className:'meta wh-none'}, out ? 'No deliveries in the last 3 days.' : (w.last_call_at || w.state === 'off' ? 'No calls in the last 3 days.' : 'No calls yet.'));
+    : h('p', {className:'meta wh-none'}, out ? 'No deliveries in the last 3 days.' + (w.stopped === true ? ' ' + whAgain(w) : '') : (w.last_call_at || w.state === 'off' ? 'No calls in the last 3 days.' : 'No calls yet.'));
   return h('section', {className:'card wh-item', 'aria-label':it.name, 'data-key':'wh-' + it.id, 'data-wh':it.id},
     h('header', {className:'wh-head', 'data-wh-toggle':it.id},
       h('button', {type:'button', className:'wh-tog', 'aria-expanded':String(open), 'aria-controls':'wh-drawer-' + it.id, 'data-key':'wh-tog-' + it.id},

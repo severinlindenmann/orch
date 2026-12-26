@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from orch import procs
+from orch.errors import Refused
 
 MAX_BYTES = 4 * 1024 * 1024
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
@@ -102,6 +103,24 @@ def write_json(path, data: Any, *, indent: int | None = 2, fsync: bool = False) 
     write_text(path, json.dumps(data, indent=indent, ensure_ascii=False) + "\n", fsync=fsync)
 
 
+GONE = "This workspace folder was moved or removed, so nothing was written in its old place."
+
+
+def make_folder(root, folder) -> Path:
+    """Make `folder` below `<root>/.orch`, one level at a time and never `.orch` itself. A background process
+    whose workspace was moved away would else bring the old folder back, and then the moved one counts as a
+    copy of it and `orch workspace move-here` is refused."""
+    base = Path(root).absolute() / ".orch"
+    at = base
+    try:
+        for part in Path(folder).absolute().relative_to(base).parts:
+            at /= part
+            at.mkdir(exist_ok=True)
+    except FileNotFoundError:
+        raise Refused(GONE) from None
+    return at
+
+
 def replace(src, dst) -> None:
     """os.replace that waits out a reader holding `dst` open (Windows only)."""
     procs.replace(src, dst)
@@ -131,8 +150,12 @@ def locked(
             fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY | _NOFOLLOW, 0o600)
             try:
                 os.write(fd, token)
-            finally:
+            except OSError:  # a full disk: no lock without a name stays behind
                 os.close(fd)
+                with contextlib.suppress(OSError):
+                    procs.unlink(lock)
+                raise
+            os.close(fd)
             break
         except PermissionError:
             # Windows: a lock another holder is deleting right now ("delete pending") refuses with EACCES

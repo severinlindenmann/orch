@@ -10,7 +10,7 @@ LOGS_KEPT logs of each script are kept (a failed run's output is with the ticket
 The trust rule of agent commands (contracts/local-files.md) holds here too: a script runs only if a person approved
 exactly that entry on this computer. The allowed entries are hashes (workspace path, name, command) in the orch home
 (`automation-script-allowed.json`), never in the workspace. `script add` by a person approves what they typed; an
-agent's entry waits until a person runs `script allow <name> --key <key>`. Any change asks again; any error = not approved.
+agent's entry waits until a person runs `script allow <name> --expect <hash>`. Any change asks again; any error = not approved.
 """
 
 from __future__ import annotations
@@ -184,8 +184,17 @@ def showable(argv: list[str]) -> bool:
     )
 
 
-def allow(root: Path, name: str, given_key: str, by: str | None = None) -> None:
-    """A person's yes for exactly ONE entry, and only if it is still what was shown (the key matches now)."""
+def allow_line(root: Path, name: str, argv: list[str]) -> str:
+    """The line a person runs, also from a run card (ORCH-4459): the command is part of it, so the card shows it."""
+    import shlex
+
+    line = ["orch", "automation", "script", "allow", name, "--expect", key(root, name, argv)]
+    return shlex.join([*line, "--runs", shown(argv)] if showable(argv) else line)
+
+
+def allow(root: Path, name: str, given_key: str, by: str | None = None, runs: str | None = None) -> None:
+    """A person's yes for exactly ONE entry, and only if it is still what was shown (the key matches now).
+    `runs`: the command the person read on a run card; another one is refused."""
     if an_agent(by):
         raise ScriptError("Only a person can allow a script, not an agent.")
     argv = load(root).get(name) if isinstance(name, str) else None
@@ -193,6 +202,8 @@ def allow(root: Path, name: str, given_key: str, by: str | None = None) -> None:
         raise ScriptError(f"There is no script named {name} on this computer.")
     if not isinstance(given_key, str) or key(root, name, argv) != given_key:
         raise ScriptError("That script changed since you looked. Look again: orch automation script list")
+    if runs is not None and runs != shown(argv):
+        raise ScriptError(f"That script runs something else: {shown(argv)[:200]}. Nothing was allowed.")
     if not showable(argv):
         raise ScriptError(
             "That command cannot be shown safely (too long or odd characters), so it cannot be allowed."
@@ -324,12 +335,34 @@ def runner_argv(root: Path, tid: str, member: str | None = None) -> list[str]:
     return [*argv, "--name", member] if member else argv
 
 
+# ORCH-5040: bytes of scripts.log; the newest half stays (weeks of a script that runs every 5 minutes)
+SCRIPTS_LOG_MAX = 2_000_000
+
+
+def trim_scripts_log(p: Path, limit: int = SCRIPTS_LOG_MAX) -> None:
+    """Over `limit` bytes: keep the newest half, from the start of a line. Shortened in place, because a script that
+    is running holds the file open to add its line. Never follows a link, never stops a start."""
+    try:
+        if p.is_symlink() or p.stat().st_size <= limit:
+            return
+        with os.fdopen(os.open(p, os.O_RDWR | getattr(os, "O_BINARY", 0) | runfiles.NOFOLLOW), "r+b") as f:
+            f.seek(-(limit // 2), os.SEEK_END)
+            tail = f.read()
+            f.seek(0)
+            # Windows: a running script writes on at its old place and leaves zero bytes before its line
+            f.write(tail[tail.find(b"\n") + 1 :].replace(b"\0", b""))
+            f.truncate()
+    except OSError:
+        pass
+
+
 def _start_runner(root: Path, tid: str, member: str | None = None) -> None:
     """`orch automation script run <tid>` in the background; it waits for the script and records the result."""
     from orch.procs import background_popen_kwargs
 
     from .runner import sdir
 
+    trim_scripts_log(sdir(root) / "scripts.log")
     with runfiles.open_append(sdir(root) / "scripts.log") as out:
         subprocess.Popen(
             runner_argv(root, tid, member),
@@ -360,7 +393,7 @@ def missing(root: Path, name: str) -> str:
     if defined(root, name):
         return (
             f"the script {name} is not allowed on this computer yet. "
-            f"A person allows it once: orch automation script list, then orch automation script allow {name} --key <key>"
+            f"A person allows it once: orch automation script list (it prints the line to run: orch automation script allow {name} --expect <hash> ...)"
         )
     return (
         f"there is no script named {name} on this computer. "
@@ -369,12 +402,13 @@ def missing(root: Path, name: str) -> str:
 
 
 def _attach_log(root: Path, tid: str, name: str, log: Path) -> str | None:
-    """Keep the script's output with the ticket (its files, with an Open button); the file name, or None."""
-    fname = f"{name}-output.txt"
+    """Keep the script's output with the ticket (its files, with an Open button); the name it was stored
+    under, or None. A second file of the same name gets a number, so the name is the one orch answers with, never the
+    one asked for (ORCH-5046)."""
     try:
         with log.open("rb") as f:
             p = subprocess.run(
-                [*_orch_cmd(), "ticket", "attach", tid, "--name", fname],
+                [*_orch_cmd(), "ticket", "attach", tid, "--name", f"{name}-output.txt", "--json"],
                 stdin=f,
                 cwd=root,
                 capture_output=True,
@@ -383,7 +417,14 @@ def _attach_log(root: Path, tid: str, name: str, log: Path) -> str | None:
             )
     except (OSError, subprocess.TimeoutExpired):
         return None
-    return fname if p.returncode == 0 else None
+    if p.returncode != 0:
+        return None
+    try:
+        kept = json.loads(p.stdout)
+    except ValueError:
+        return None
+    stored = kept.get("name") if isinstance(kept, dict) else None
+    return stored if isinstance(stored, str) and stored else None
 
 
 # A repeat every 5 minutes writes 288 logs a day: the run folder of one workspace held 7,700 script logs after
@@ -523,17 +564,22 @@ def run(root: Path, tid: str, name: str, at: str, on_fail, member: bool = False)
                 out.write(f"orch: the script could not be started: {e}\n")
                 code = 127
         history(root, tid, at, max(0, round(time.time() - t0)), code, script=name if member else None)
+        if code == 0:
+            from .loop import script_worked
+
+            script_worked(root, tid, name)
         if code != 0:
             kept = _attach_log(root, tid, name, root / rel)
             where = f" Open {kept} under the ticket's files to read what it printed." if kept else ""
             if timed_out:
                 on_fail(
                     f"the script {name} was still running after {minutes:g} minutes and was stopped. "
-                    f"Check what it waits for, or give the repeat a longer time limit.{where}",
+                    f"Check what it waits for.{where}",
                     ran=True,
+                    output=kept,
                 )
             else:
-                on_fail(f"the script {name} stopped with exit code {code}.{where}", ran=True)
+                on_fail(f"the script {name} stopped with exit code {code}.{where}", ran=True, output=kept)
         trim_logs(logs)
         return code
     finally:

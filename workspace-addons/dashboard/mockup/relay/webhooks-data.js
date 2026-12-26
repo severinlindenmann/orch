@@ -101,7 +101,7 @@ WH.heldWhy=c=>c.check==='failed'?'The check did not run this time, so nobody has
 WH.heldActs=c=>'<button class="btn outline sm" type="button" data-drop="'+c.id+'">Drop</button><button class="btn outline sm" type="button" data-release="'+c.id+'">Release</button>';
 /* The facts of one call (rows of the timeline's opened part, also used in the side panel). */
 WH.callFacts=c=>{const it=WH.item(c.hook),f=(l,v)=>'<div class="rlog-fact"><span class="muted">'+l+'</span><span class="grow">'+v+'</span></div>';
- if(c.dir==='out')return f('Sent to',esc(it.name))+f('What',esc(c.what))+f('Result',c.ok?'Delivered':'Not delivered. '+esc(c.why)+' orch tries again by itself.')+f('Who decides','Your admin decides who receives what.');
+ if(c.dir==='out')return f('Sent to',esc(it.name))+f('What',esc(c.what))+f('Result',c.ok?'Delivered':'Not delivered. '+esc(c.why)+(it.stopped?' The relay stopped trying. Your admin must start it again.':' orch tries again by itself.'))+f('Who decides','Your admin decides who receives what.');
  return f('From',esc(it.from))+(c.file?f('File',esc(c.file)+' · '+c.size):f('Size',c.size))
   +f('Check',c.check==='none'?'This webhook is not checked first':c.check==='suspicious'?'Suspicious. '+esc(c.why):c.check==='failed'?'The check could not run, so the call waited for you':c.check==='quota'?'Today’s checks were used up, so the call waited for you':'Safe')
   +f('What it did',c.did==='inbox'?'Waits in the Inbox. A ticket is only suggested: '+WH.ticketLink(it):c.did==='held'?'Nothing yet. It waits for you.':c.did==='dropped'?'Dropped by you. The ticket was not woken.':(c.did==='released'?'Released by you. ':'')+'Woke '+WH.ticketLink(it))

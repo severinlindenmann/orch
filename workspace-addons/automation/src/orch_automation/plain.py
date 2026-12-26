@@ -1,4 +1,4 @@
-"""UX-05: plain-word repeats. Five phrases become a cron (read in a time zone) or a one-off time. Nothing else is accepted."""
+"""UX-05: plain-word repeats. A few phrases become a cron (read in a time zone) or a one-off time. Nothing else is accepted."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 EXAMPLES = (
-    "every monday 08:00 · daily 07:30 · every 15 minutes · every 2 hours · monthly 1 09:00 · "
+    "every monday 08:00 · daily 07:30 · every 15 minutes · every hour · every 2 hours · monthly 1 09:00 · "
     "tomorrow 09:00 · today 17:30 · in 2 hours · in 3 days"
 )
 DAYS = {"sunday": 0, "monday": 1, "tuesday": 2, "wednesday": 3, "thursday": 4, "friday": 5, "saturday": 6}
@@ -19,7 +19,7 @@ _TIME = r"([01]?\d|2[0-3]):([0-5]\d)"
 
 
 class Plain(ValueError):
-    """The phrase is not one of the five; the message has examples."""
+    """The phrase is not one of them; the message has examples."""
 
 
 @dataclass
@@ -56,6 +56,12 @@ def parse(text: str, tz: str, now: datetime | None = None) -> Plan:
     z = zone(tz)
     if z is None:
         raise Plain(f"'{tz}' is not a time zone. Use a name like Europe/Zurich.")
+    if t in ("daily", "every day"):
+        raise Plain("Say the time too, for example: every day 07:30.")
+    t = re.sub(r"^every (minute|hour)$", r"every 1 \1", t)  # ORCH-4459
+    t = re.sub(r"^every day at (\d{1,2})$", r"daily \1:00", t)
+    t = re.sub(r"^every day (?=(at )?\d)", "daily ", t)
+    t = re.sub(r"^(every \w+|daily) at (?=\d)", r"\1 ", t)
     m = re.fullmatch(rf"every (\w+) {_TIME}", t)
     if m and m[1] in DAYS:
         return Plan(cron=f"{int(m[3])} {int(m[2])} * * {DAYS[m[1]]}")
@@ -104,7 +110,7 @@ def workspace_tz(root: Path) -> str | None:
     import tomllib
 
     try:
-        t = tomllib.loads((root / ".orch" / "config.toml").read_text(encoding="utf-8")).get("workspace")
+        t = tomllib.loads((root / ".orch" / "config.toml").read_text(encoding="utf-8-sig")).get("workspace")
     except (OSError, tomllib.TOMLDecodeError, UnicodeDecodeError):
         return None
     name = t.get("tz") if isinstance(t, dict) else None

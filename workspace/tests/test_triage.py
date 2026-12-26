@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from orch import runs, tickets, triage
+from orch import brake, runs, tickets, triage
 from orch.errors import Refused
 
 T = datetime(2026, 11, 17, 9, 0, tzinfo=UTC)
@@ -70,6 +70,26 @@ def test_steps_done_and_unclear(proj):
     assert kinds == {"steps_done", "unclear"}
 
 
+def test_a_note_describes_a_ticket(proj):
+    """ORCH-4960: a ticket with a note is not 'no description'; the description field is only the helper's."""
+    note = "The door of the shed does not close since Monday, the hinge is bent."
+    noted = _mk(proj, "Fix the door", note=note)
+    _mk(proj, "Paint the fence", description="Two coats of green")
+    bare = _mk(proj, "Water plants")
+    blank = _mk(proj, "Call the plumber", note="  \n")
+    unread = _mk(proj, "Order new lamps", note=tickets.LONG_NOTE)  # only points to the attached text
+    auto = _mk(proj, "Something about a roof…", note=note, title_auto=True)
+    res = triage.collect(proj, T)
+    unclear = {f["tickets"][0]: f["why"] for f in res["findings"] if f["kind"] == "unclear"}
+    assert unclear == {
+        bare["key"]: "no description",
+        blank["key"]: "no description",
+        unread["key"]: "no description",
+        auto["key"]: "placeholder title",
+    }
+    assert f"- {noted['key']}:" not in triage.list_text(res)
+
+
 def test_start_opens_one_triage_ticket_and_refuses_a_second(proj, started):
     root = proj
     _mk(root, "Something open", description="x")
@@ -111,6 +131,18 @@ def test_start_without_a_run_only_opens_the_ticket(proj, run, started):
     assert triage.open_triage(proj) == r["ticket"]
 
 
+@pytest.mark.parametrize("extra", [(), ("--no-run",)])
+def test_a_triage_opened_while_paused_says_a_person_has_to_start_it(proj, run, extra):
+    # ORCH-5387: nothing starts it, also not after orch resume
+    _mk(proj, "Something open", description="x")
+    brake.pause(proj, "human:tester")
+    code, out, _ = run("triage", "--start", "--by", "agent:claude", *extra)
+    assert code == 0
+    key = triage.open_triage(proj)
+    assert f"a person has to start it: orch run start {key}" in out
+    assert "the workspace is paused" in out and "waits for a helper" not in out
+
+
 def test_nothing_open_is_refused(proj, started):
     with pytest.raises(Refused, match="no tickets in these lanes"):
         triage.start(proj, "human:tester", T)
@@ -119,7 +151,7 @@ def test_nothing_open_is_refused(proj, started):
 
 def test_cli(proj, run, started):
     _mk(proj, "Something open", description="x")
-    code, out, _ = run("triage")
+    code, out, _ = run("triage", "--list")
     assert code == 0 and "Tickets: 1 in Backlog" in out and "Next: orch triage --start" in out
     code, out, _ = run("triage", "--start", "--json")
     assert code == 0 and json.loads(out)["started"] is True
@@ -132,10 +164,10 @@ def _empty_said(out):
 
 
 def test_cli_empty_workspace_says_so_and_points_to_the_list(proj, run, started):
-    code, out, _ = run("triage")
+    code, out, _ = run("triage", "--list")
     assert code == 0 and "Tickets: 0 in Backlog" in out
     _empty_said(out)
-    code, out, _ = run("triage", "--json")
+    code, out, _ = run("triage", "--list", "--json")
     assert code == 0 and json.loads(out)["rows"] == [] and "Next:" not in out
     assert started == [] and triage.open_triage(proj) is None  # read-only
 
@@ -152,10 +184,10 @@ def test_cli_quiet_and_flagged_lists_still_offer_start(proj, run, started):
     # The CLI reads the real clock: a fixed "last worked" date turns stale 14 days later (red ci on 30 Nov).
     now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     _mk(proj, "Quiet one", worked=now, updated_at=now, description="x")
-    code, out, _ = run("triage")
+    code, out, _ = run("triage", "--list")
     assert "Nothing stands out." in out and "Every ticket" in out and "Next: orch triage --start" in out
     _mk(proj, "Old", worked="2026-10-01T09:00:00Z", updated_at="2026-10-01T09:00:00Z")
-    code, out, _ = run("triage")
+    code, out, _ = run("triage", "--list")
     assert "Worth a look (1)" in out and "Every ticket" in out and "Next: orch triage --start" in out
     assert "no tickets in these lanes" not in out
     code, out, _ = run("triage", "--start", "--no-run")

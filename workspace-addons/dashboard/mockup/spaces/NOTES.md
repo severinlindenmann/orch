@@ -11,6 +11,11 @@ screen, so the terminal pane says so). The pane split, picker and report card ar
 
 Not here yet (later Spaces tickets): the lead helper card and its first plan, "+ Helper", a space-level "Add a file".
 
+## Head and empty states (ORCH-5056, owner picked option A, 23 Dec 2026)
+- The head of a Space: the name is the headline (`h1.space-name`), the goal the line under it (`p.space-goal`), at every width.
+- A Spaces list with no open space has no dashed card: "New space" on top is the one way to make one.
+- An empty plan says "Write the first task above, or make a new ticket in this space."
+
 ## Space Review (ORCH-4412, owner picked option A and draft D on ORCH-4410, 17 Dec 2026)
 - `space-review.html`: a Space's Review tab, the same review page (list and card) under the head folded to one line
   (`.space-fold`); the tab carries the Space's number.

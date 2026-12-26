@@ -33,6 +33,9 @@ class RunningDriver(FakeDriver):
             except OSError:  # like the real service: the port was taken, the server ends at once
                 self.entries[spec.sid]["running"] = False
                 return
+            # else a finished link check holds the port for a minute after the stop
+            if sys.platform == "linux":
+                srv.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             threading.Thread(target=srv.serve_forever, daemon=True).start()
             self.servers[spec.sid] = srv
 
@@ -689,3 +692,232 @@ def test_a_file_from_the_mac_is_not_shared(base, tmp_path, given):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_another_website_cannot_read_a_share_by_pointing_its_name_here(tmp_path):
+    """ORCH-4802 (DNS rebinding): only this computer's names are answered."""
+    import http.client
+
+    from orch_services import share_server
+
+    ws, folder = tmp_path / "ws", tmp_path / "ws" / "out"
+    folder.mkdir(parents=True)
+    (ws / ".orch").mkdir()
+    (ws / ".orch" / "config.toml").write_text(
+        '[services]\nshare_name = "develop.nb.severin.io"\n', encoding="utf-8"
+    )
+    (folder / "customers.txt").write_text("secret list", encoding="utf-8")
+    srv = share_server.make(folder, _free_block(1), "mark", ws)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+
+        def ask(host):
+            c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+            c.request("GET", "/customers.txt", headers={"Host": host} if host else {})
+            r = c.getresponse()
+            return r.status, r.read()
+
+        for host in ("attacker.example", "attacker.example:8780", "localhost.attacker.example"):
+            status, body = ask(host)
+            assert status == 421 and b"secret list" not in body, host
+        for host in (
+            "127.0.0.1:8780",
+            "localhost",
+            "[::1]:8780",
+            "192.168.64.4:8780",
+            "DEVELOP.nb.severin.io:8780",  # the name in the link orch prints
+            "my-mac.local:8780",
+            "develop:8780",
+            socket.gethostname(),
+        ):
+            assert ask(host) == (200, b"secret list"), host
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+# ---- another program took a share's port (ORCH-5305)
+
+
+def test_a_share_whose_port_another_program_took_moves_to_a_free_port(cli, ws, fake, base, folder):
+    """Seen on ORCH-4569: the stopped share kept its port, another program took it, and share only refused."""
+    code, first = jrun(cli, "share", str(folder), "--ticket", "DM1-12")
+    assert code == 0 and first["port"] == base
+    sid = first["service"]["id"]
+    assert cli("stop", sid)[0] == 0
+    with listener("127.0.0.1", base, reuse=True):  # reuse: the port is still closing after the share's stop
+        code, out, _ = cli("share", str(folder), "--ticket", "DM1-12")
+        assert code == 0, out
+        assert f"Another program holds the old port {base}" in out and f"moved to port {base + 1}" in out
+        assert f"http://my-server.example:{base + 1}/" in out
+        code, again = jrun(cli, "share", str(folder), "--ticket", "DM1-12")
+        assert code == 0 and again["again"] is True and again["port"] == base + 1
+        status, _, body = _get(f"http://127.0.0.1:{base + 1}/")
+        assert status == 200 and "hello share" in body
+    code, rows = jrun(cli, "list")
+    assert [(r["id"], r["port"], r["state"]) for r in rows["services"]] == [(sid, base + 1, "running")]
+
+
+def test_a_stopped_share_whose_port_is_free_is_not_moved(cli, fake, base, folder):
+    code, first = jrun(cli, "share", str(folder), "--ticket", "DM1-12")
+    sid = first["service"]["id"]
+    assert cli("stop", sid)[0] == 0
+    code, out = jrun(cli, "share", str(folder), "--ticket", "DM1-12")
+    assert code == 2 and f"orch services start {sid}" in out["error"]
+
+
+@contextmanager
+def serving(folder):
+    """The share server on a free port; yields ask(path, method="GET", **headers) -> (status, headers, body)."""
+    import http.client
+
+    from orch_services import share_server
+
+    srv = share_server.make(folder, 0, "m")
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def ask(path, method="GET", **headers):
+        c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+        try:
+            c.request(method, path, headers={k.replace("_", "-"): v for k, v in headers.items()})
+            r = c.getresponse()
+            return r.status, r.headers, r.read()
+        finally:
+            c.close()
+
+    try:
+        yield ask
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+CLIP = bytes(range(256)) * 1000  # longer than one read of the copy loop
+
+
+@pytest.mark.parametrize(
+    "asked, first, last",
+    [
+        ("bytes=0-1", 0, 1),  # what Safari asks first
+        ("bytes=100-199999", 100, 199999),
+        ("bytes=255000-", 255000, 255999),
+        ("bytes=-10", 255990, 255999),
+        ("bytes=255999-999999", 255999, 255999),
+        ("bytes=-999999", 0, 255999),
+        ("Bytes=0-1", 0, 1),
+    ],
+)
+def test_a_part_of_a_video_is_answered_with_only_that_part(folder, asked, first, last):
+    (folder / "clip.mp4").write_bytes(CLIP)
+    with serving(folder) as ask:
+        status, headers, body = ask("/clip.mp4", Range=asked)
+    assert (status, body) == (206, CLIP[first : last + 1])
+    assert headers["Content-Range"] == f"bytes {first}-{last}/{len(CLIP)}"
+    assert headers["Content-Length"] == str(len(body))
+    assert headers["Content-Type"] == "video/mp4"
+    assert headers["Accept-Ranges"] == "bytes"
+    assert headers["X-Orch-Share"] == "m"
+
+
+@pytest.mark.parametrize("asked", ["bytes=256000-", "bytes=999999-1000000", "bytes=-0"])
+def test_a_part_past_the_end_is_refused(folder, asked):
+    (folder / "clip.mp4").write_bytes(CLIP)
+    with serving(folder) as ask:
+        status, headers, body = ask("/clip.mp4", Range=asked)
+    assert (status, body) == (416, b"")
+    assert headers["Content-Range"] == f"bytes */{len(CLIP)}"
+
+
+@pytest.mark.parametrize("asked", ["bytes=0-1,5-6", "bytes=5-1", "bytes=-", "items=0-1", "bytes=a-b"])
+def test_a_range_that_is_not_one_part_gets_the_whole_file(folder, asked):
+    (folder / "clip.mp4").write_bytes(CLIP)
+    with serving(folder) as ask:
+        status, headers, body = ask("/clip.mp4", Range=asked)
+    assert (status, body) == (200, CLIP)
+    assert headers["Content-Range"] is None
+
+
+def test_without_a_range_the_file_says_it_can_be_asked_in_parts(folder):
+    (folder / "clip.mp4").write_bytes(CLIP)
+    with serving(folder) as ask:
+        status, headers, body = ask("/clip.mp4")
+        head = ask("/clip.mp4", "HEAD", Range="bytes=0-1")
+        changed = headers["Last-Modified"]
+        same = ask("/clip.mp4", Range="bytes=0-1", If_Range=changed)
+        other = ask("/clip.mp4", Range="bytes=0-1", If_Range="Mon, 01 Jan 2001 00:00:00 GMT")
+        page = ask("/", Range="bytes=0-1")
+    assert (status, headers["Accept-Ranges"], body) == (200, "bytes", CLIP)
+    assert (head[0], head[1]["Content-Length"], head[2]) == (200, str(len(CLIP)), b"")
+    assert (same[0], same[2]) == (206, CLIP[:2])
+    assert (other[0], other[2]) == (200, CLIP)
+    assert (page[0], page[1]["Accept-Ranges"]) == (200, None)
+
+
+def test_a_part_of_a_private_or_outside_file_is_not_served(folder, tmp_path):
+    (folder / ".env").write_text("x", encoding="utf-8")
+    (tmp_path / "outside.mp4").write_bytes(CLIP)
+    try:
+        (folder / "out.mp4").symlink_to(tmp_path / "outside.mp4")
+    except OSError:
+        pytest.skip("no symlinks here")
+    with serving(folder) as ask:
+        for path in ("/.env", "/out.mp4", "/../outside.mp4", "/nothing.mp4"):
+            status, headers, _ = ask(path, Range="bytes=0-0")
+            assert (status, headers["Content-Range"], headers["Accept-Ranges"]) == (404, None, None), path
+        assert ask("/index.html", Range="bytes=0-0", Host="evil.example.com")[0] == 421
+
+
+def test_a_player_that_hangs_up_is_no_error(monkeypatch):
+    from http.server import SimpleHTTPRequestHandler
+
+    from orch_services import share_server
+
+    def gone(self):
+        raise BrokenPipeError
+
+    monkeypatch.setattr(SimpleHTTPRequestHandler, "handle", gone)
+    share_server.Handler.__new__(share_server.Handler).handle()  # nothing is raised
+
+
+# ---- a restart while the old server's connections are still closing (ORCH-5743)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows keeps the port for itself (SO_EXCLUSIVEADDRUSE)")
+@pytest.mark.parametrize("player", ["gone", "stalled"])
+def test_a_share_starts_again_while_old_connections_close(folder, base, player):
+    """Seen in report r-1224-1306-ws: nothing listened, yet each start said the port is taken."""
+    from orch_services import share_server
+
+    old = share_server.make(folder, base, "old")
+    client = socket.create_connection(("127.0.0.1", base))
+    conn, _ = old.socket.accept()
+    if player == "stalled":  # a paused video: the answer is not read to its end
+        conn.setblocking(False)
+        with pytest.raises(BlockingIOError):
+            while True:
+                conn.send(b"x" * 65536)
+    conn.close()  # the server's side closes first
+    old.server_close()
+    try:
+        share_server.make(folder, base, "new").server_close()
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "0.0.0.0"])
+def test_a_share_never_starts_next_to_a_listening_server(folder, base, host):
+    from orch_services import share_server
+
+    with listener(host, base, reuse=True), pytest.raises(OSError):
+        share_server.make(folder, base, "m")
+
+
+def test_the_share_names_are_read_past_a_byte_order_mark_without_the_core(tmp_path, monkeypatch):
+    """ORCH-5500: the share server runs alone (`-I`) and reads config.toml itself then."""
+    from orch_services import share_server
+
+    monkeypatch.setitem(sys.modules, "orch", None)  # import orch fails, as with -I
+    (tmp_path / ".orch").mkdir()
+    text = '[services]\nshare_name = "Desk.example.test"\n'
+    (tmp_path / ".orch" / "config.toml").write_text(text, encoding="utf-8-sig")
+    assert share_server.set_names(tmp_path) == {"desk.example.test"}

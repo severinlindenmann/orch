@@ -14,6 +14,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "workspace" / "src"
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from _orch_test_guard import check_real_home, isolated_orch_home  # noqa: F401
 
+SCHEMA = Path(__file__).resolve().parents[1] / "src" / "orch_automation" / "ext.schema.json"
+
 FAKE_ORCH = """#!{py}
 import fcntl, json, sys, os
 from pathlib import Path
@@ -36,7 +38,13 @@ def save(t):  # like core: every write moves the revision on (the --if-revision 
     tmp.write_text(json.dumps(t)); os.replace(tmp, p)
 def note(t, text): t.setdefault("history", []).append({{"by": by, "text": text}})
 if args[:2] == ["ticket", "list"]:
-    print(json.dumps([json.loads(p.read_text()) for p in sorted(tdir.glob("t_*.json"))]))
+    ts = [json.loads(p.read_text()) for p in sorted(tdir.glob("t_*.json"))]
+    if "--all" not in args: ts = [t for t in ts if t.get("status") not in ("done", "dropped")]
+    if "--ext" in args: ts = [t for t in ts if args[args.index("--ext") + 1] in (t.get("ext") or {{}})]
+    print(json.dumps(ts))
+elif args[:2] == ["ticket", "show"]:
+    if not (tdir / (args[2] + ".json")).exists(): sys.exit(2)
+    print(json.dumps(load(args[2])))
 elif args[:2] == ["addon", "list"]:
     print(json.dumps([{{"name": "automation", "active": not (root / "inactive").exists()}},
                       {{"name": "relay", "active": not (root / "relay-off").exists()}}]))
@@ -85,18 +93,27 @@ elif args[:2] == ["relay", "done"]:
     print(json.dumps({{"ticket": json.loads(t.read_text()).get(args[2])}}) if t.exists() else "{{}}")
 elif args[:2] == ["ticket", "new"]:
     n = len(list(tdir.glob("*.json"))) + 1
-    t = {{"id": "t_new%03d" % n, "title": args[2], "status": "open",
+    # like core: the texts on stdin and the answer are UTF-8, whatever this computer's code page is (ORCH-5450)
+    texts = json.loads(sys.stdin.buffer.read().decode("utf-8")) if "--texts-stdin" in args else {{"title": args[2]}}
+    t = {{"id": "t_new%03d" % n, **texts, "status": "open",
          "created_at": "2026-11-01T00:00:00Z", "history": []}}
     if "--parent" in args: t["parent"] = args[args.index("--parent") + 1]
     for i, a in enumerate(args):
         if a == "--ext": k, _, v = args[i + 1].partition("="); t.setdefault("ext", {{}})[k] = json.loads(v)
-    save(t); print(json.dumps(t))
+    save(t); sys.stdout.reconfigure(encoding="utf-8"); print(json.dumps(t, ensure_ascii=False))
 elif args[:2] == ["people", "may-start"]:  # ORCH-1161: may-start.json says no when a test writes it
     p = root / "may-start.json"
     print(p.read_text() if p.exists() else json.dumps({{"ok": True, "why": None}}))
 elif args[:2] == ["ticket", "attach"]:
-    (root / "attached.txt").write_text(args[args.index("--name") + 1] + chr(10) + sys.stdin.read())
-    print("{{}}")
+    want, d = args[args.index("--name") + 1], tdir / args[2] / "artifacts"
+    d.mkdir(parents=True, exist_ok=True)
+    (stem, dot, end), n, name = want.rpartition("."), 1, want
+    while (d / name).exists():  # like core: a taken name gets a number
+        n += 1; name = "%s (%d).%s" % (stem, n, end)
+    data = sys.stdin.read()
+    (d / name).write_text(data)
+    (root / "attached.txt").write_text(name + chr(10) + data)
+    print(json.dumps({{"name": name}}))
 elif args[:2] == ["ticket", "status"]:
     t = load(args[2]); t["status"] = args[3]; note(t, "Status"); save(t); print(json.dumps(t))
 elif args[:1] == ["ext"] and load(args[2]).get("status") in ("done", "dropped") and (root / "closed-refuses").exists():
@@ -108,8 +125,12 @@ elif args[:2] == ["ext", "set"]:
         sys.exit(2)
     ext, new = t.setdefault("ext", {{}}), json.loads(args[4])
     # like core: merged with what is there, unless --replace (the whole block)
-    ext[args[3]] = new if "--replace" in args else {{**ext.get(args[3], {{}}), **new}}
-    note(t, "Set ext"); save(t); print("{{}}")
+    cur = ext.get(args[3], {{}})
+    ext[args[3]] = new if "--replace" in args else {{**cur, **new}}
+    # like core (ORCH-5040): the add-on itself changed only fields its schema marks as bookkeeping = no history line
+    marked = {{k for k, v in json.loads(Path({schema!r}).read_text())["properties"].items() if v.get("x-orch-bookkeeping")}}
+    if by != "agent:automation" or not {{k for k in {{*cur, *ext[args[3]]}} if cur.get(k) != ext[args[3]].get(k)}} <= marked: note(t, "Set ext")
+    save(t); print("{{}}")
 elif args[:2] == ["ext", "unset"]:
     t = load(args[2])
     if "--if-revision" in args and t.get("revision") != int(args[args.index("--if-revision") + 1]):
@@ -210,7 +231,7 @@ def ws(tmp_path, monkeypatch):
     bin_ = tmp_path / "bin"
     bin_.mkdir()
     orch = bin_ / "orch"
-    orch.write_text(FAKE_ORCH.format(py=sys.executable))
+    orch.write_text(FAKE_ORCH.format(py=sys.executable, schema=str(SCHEMA)))
     orch.chmod(orch.stat().st_mode | stat.S_IXUSR)
     monkeypatch.setenv("ORCH_BIN", str(orch))
     # the loop started in the background (`python -m orch_automation ... run`) imports core like an install does

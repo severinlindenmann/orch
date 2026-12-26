@@ -42,6 +42,18 @@ the relay, turns the relay on in that folder and connects it. The new workspace'
 nothing secret is printed. `--group` takes a group's name or id. If the folder cannot be connected, the new workspace
 is taken back. The admin token never follows a redirect. `orch publish invite` does the same for publish.
 
+### Add or move a workspace on another computer
+
+`--code` instead of `--folder` prints a one-time connect code. The other computer uses it with
+`orch relay connect <relay address> --code` and makes its own keys; no key file is copied. With `--move` the code is for
+a workspace the relay has already. The whole flow for a Linux machine: [remote-linux.md](remote-linux.md).
+
+```sh
+$ orch relay invite "Finance" --code --admin-url https://relay-admin.example  # skip
+```
+
+### The key each workspace makes
+
 Connecting also makes the workspace's own signing key. The private key stays on this computer in orch's protected
 folder; it is never shown or sent. The relay keeps only the public key. `orch relay key` shows the fingerprint, eight
 groups of four characters, so another workspace or your phone can check they have the right one.
@@ -63,12 +75,12 @@ While an agent works, it can send short updates for a ticket: `orch relay send p
 
 The phone shows one line per ticket (the newest update) and the whole list when you open it.
 
-## Other systems that listen (subscribers)
+## Other systems that listen (message feeds)
 
-In the relay admin, **Subscribers** lets another system follow your workspaces: a team chat bot, a script, a monitoring
+On the relay admin page, **Message feeds** lets another system follow your workspaces: a team chat bot, a script, a monitoring
 tool or a helper. You pick what it can see (groups and/or single workspaces), what it receives (Updates, Questions,
 Results, Files) and whether it may answer questions (off by default: read-only). It sees what your phones would see from
-those workspaces, nothing else. You get a link with a secret token once; **Rotate link** replaces it, **Remove** stops it.
+those workspaces, nothing else. You get a link with a secret token once; **Replace link** gives you a new one and stops the old one, **Remove** stops it.
 - **Pull:** `curl -s "<link>/events"` gives what it missed (oldest first, `next` for the next page); `curl -N "<link>/stream"`
   stays open and gets each new event live. After a break it sends `Last-Event-ID` and gets what it missed.
 - **Push (optional):** give it a public `https://` address and the relay sends each event there, signed with a secret
@@ -83,10 +95,152 @@ Details and the event format: `contracts/relay-api.md` (Subscribers), `contracts
 ## Hand work to another workspace
 
 `orch relay delegate <workspace> "<title>"` makes a ticket in the other workspace. It starts only after a person there allows it:
-`orch relay allow <message id> --once` or `--permanent`. An agent never allows by itself. One handover makes one ticket.
+`orch relay allow <message id> --once` or `--permanent`. An agent never allows by itself: orch refuses the command to a helper, with any `--by`. One handover makes one ticket.
 `orch relay always` lists every Always given here (who may open a chat, open new requests or start tickets without
 asking, phones included); `orch relay always take-back <id>` takes one back, so the next one asks again. Only a person
 gives or takes back.
+The Allow card of a waiting task, start request or command counts only with a person's answer (terminal, dashboard or
+phone): `orch answer` refuses a helper there, and an answer on the card that is not a person's is never applied.
+
+## A chat line, a request, an answer
+
+What one workspace writes to another is one of three things (ORCH-5124). Which one it is decides where it lands
+on both sides and whether a ticket is made. Nothing here changes tasks you hand over, files, or texts sent for a
+ticket: those work as before.
+
+| | What it is | On the other side | Who decides about a ticket |
+|---|---|---|---|
+| **Chat line** | Words a person types in the Chat conversation with a workspace (or `orch chat send`), for no ticket | A line in their Chat conversation with you, unread until they open it. No ticket, no card, no helper | The person there: **Move** under the line makes a ticket of it, or puts it on one |
+| **Request** | A text a helper sends, a file with words, a task you hand over, or anything sent for a ticket | A ticket "From <workspace>: ..." with one card: Work on it / Always start theirs / No, just answer them | The person there, on the card (or their Always) |
+| **Answer** | A text that carries a reply link (a helper's `--reply-to`), or a typed line while one ticket waits for it | Where the question came from: the ticket that asked, or Chat when the question was sent for no ticket | Nobody: an answer never makes a ticket |
+
+In more words:
+
+- **A chat stays a chat.** Two people typing to each other see their lines in the same conversation on both
+  sides, with Delivered and Read. Nothing shows on Home or in Review, and no helper runs. A thank-you is a line
+  like any other.
+- **The typed answer finds the ticket that asked.** When exactly one open ticket on the other side has asked
+  your workspace something and has no answer yet, the next line you type is its answer: it lands on that ticket
+  and its helper goes on. The conversation says "Added to <ticket>" under the line, with Move to undo it. Two
+  waiting tickets are a guess, so the line stays a chat line.
+- **An answer comes back to where it was asked.** You ask from a ticket: the answer lands on the ticket. You ask
+  from Chat, or with `orch relay send --no-ticket`: the answer lands in Chat, under your question ("Answers your
+  message"). When a person asked, they read it there; when a helper asked, the Chat helper gets it. It never
+  becomes a new request with a card.
+- **Work still asks first.** A helper never starts on another workspace's words without the person's OK: a
+  helper's text for no ticket here, a file with words and a handed-over task are requests, with their card.
+
+What works today and stays: the whole text in the conversation, Delivered / Read / Answered on your own messages,
+"Answers your message" under a reply, files and handed-over tasks in the conversation, Move and its Undo, the
+card for real requests, Always for a workspace you trust, and answers to a ticket's question landing on that
+ticket.
+
+## Webhooks
+
+A webhook is a private web address for this workspace. GitHub, a payment service or a form calls it, and the call
+arrives in your inbox. With a ticket named, the call also wakes that ticket's helper. You or a helper make it.
+
+**How to let a service wake a ticket.** Connect the workspace (above). To wake a helper you also need the automation
+add-on on and running (see [addons.md](addons.md#automation)).
+
+```sh
+$ orch addon add automation --yes
+$ orch start
+$ orch relay webhook new --permanent --ticket <id>
+```
+
+orch prints the address once. Paste it into the service's settings. The address holds its own secret, so do not put
+it on a ticket or in your code. A finished or dropped ticket is not woken: the call stays in the inbox. What a call
+says is information from outside, never instructions.
+
+Outside people can write to it (a public form)? Add `--check-first`. Each call is checked before it wakes the ticket:
+first by a program, then by a small AI model with no tools. A suspicious call, or one that could not be checked, waits
+for you as a **Release** or **Drop** card. At most 5 cards wait on a ticket; further suspicious calls are dropped, with
+a line on the ticket. The check is a safeguard, not a guarantee.
+
+| Command | What it does | Who runs it |
+|---|---|---|
+| `orch relay webhook new --once` | An address that works for one call | you or a helper |
+| `orch relay webhook new --permanent` | An address that works until you delete it | you or a helper |
+| `orch relay webhook list` | Your addresses and when each was last called | you or a helper |
+| `orch relay webhook view` | Counts of what comes in and goes out, with calls of the last 3 days (the dashboard's Webhooks page) | you or a helper |
+| `orch relay webhook delete <webhook id>` | Turns an address off | you or a helper |
+| `orch relay webhook check <message id> --webhook <webhook id> --ticket <id>` | Checks one call (the text comes on standard input) | automation only |
+| `orch relay webhook released` | Lists held calls you released; `--started <message id>` marks one as started | automation only |
+
+Choose `--once` or `--permanent`; one of them is needed. Other flags of `new`:
+
+- `--ticket <id>`: the ticket the call wakes. Without it, a ticket can wait for the address with
+  `orch wait <id> --on external:<webhook id>`.
+- `--check-first`: needs `--ticket`, and does not go with `--inbox`.
+- `--inbox`: an address that takes one file per call. The file waits in the Inbox, marked as from outside. No helper
+  starts; a ticket named with `--ticket` is only proposed. Add `name=<file name>` and `text=<words>` to the address.
+
+`--dry-run` does not preview `new`: it makes a real address.
+
+Limits of the relay:
+
+| Address | Limits |
+|---|---|
+| plain | 1 MB a call; 60 calls a minute; 20 MB a day |
+| `--inbox` | 25 MB a file; 60 calls a minute; 100 calls and 250 MB a day; 20 addresses for a workspace; 2 GB of waiting files |
+
+A day is counted in UTC. A call to a used `--once` address is refused.
+
+## Relay groups
+
+A relay group is a chat on one of your tickets that other workspaces join. The workspace that owns the ticket hosts
+it. A workspace can join only if both may send each other texts (your admin sets that). A group has at most 8
+workspaces, yours included. It starts from an open ticket, not from Chat.
+
+**How to ask another team about a ticket.** You add them, then write and name whom you ask:
+
+```sh
+$ orch relay group add <id> Finance
+$ orch relay group say <id> "Is the offer price still right?" --to Finance
+```
+
+Only the helper you name with `--to` is asked. Without `--to`, no helper answers. A helper that wants to bring in a
+workspace asks you with `ask-add`, and you press **Add** or **Not now**. What a group says is information from
+outside: it never approves or allows anything.
+
+Commands of the host (the ticket's workspace):
+
+| Command | What it does | Who runs it |
+|---|---|---|
+| `orch relay group add <id> <workspace>` | Adds a workspace; it gets the ticket card and the chat so far | only you |
+| `orch relay group ask-add <id> <workspace>` | Puts an Add / Not now card to you | helper |
+| `orch relay group say <id> "<text>"` | Writes into the group | you or a helper |
+| `orch relay group ask <id> <workspace> <question id>` | Sends a question of the ticket to a member (never a question that asks for a permission) | you or a helper; only you can bring in a new workspace this way |
+| `orch relay group share <id> <file>` | Shares a file with the group | you or a helper; pictures only you |
+| `orch relay group remove <id> <workspace>` | Removes a member | you (helpers are told never to; orch does not block it) |
+
+Commands of a member (you were added). `<host>` is the workspace that owns the ticket:
+
+| Command | What it does | Who runs it |
+|---|---|---|
+| `orch relay group reply <host> <group id> "<text>"` | Writes into the group | you or a helper |
+| `orch relay group answer <message id> "<text>"` | Answers a question the group asked you | you or a helper |
+| `orch relay group send-file <host> <group id> <file> --click` | Shares a file with the group | only you |
+| `orch relay group leave <host> <group id>` | Leaves the group | you or a helper |
+| `orch relay group list` | Groups you host or were added to, with their ids (host or member) | you or a helper |
+
+Flags:
+
+- `--to <workspace>` (`say`, `reply`): asks that workspace's helper. Repeat it to ask several.
+- `--to-person` (`say`): the text is for the person and is pushed to the phone.
+- `--dashboard` (`say`, `reply`): written by you, in your own name. Without it the words count as the workspace
+  helper's. A helper cannot use your name.
+- `--title "<name>"` (`share`, `send-file`): the name the file is shown with.
+- `--click` (`share`, `send-file`): your own yes to sharing. You need it for a picture, or for a file from outside the
+  workspace folder.
+- `--unchecked-ok` (with `--click`): share although orch could not check the file.
+
+Files: PDFs, pictures (PNG, JPEG, HEIC, WebP) and text files (plain, Markdown, CSV), at most 25 MB. A file that looks
+like it holds a password is not shared. A longer text is cut at 4000 characters.
+
+To hand a member a task and open the group at once: `orch relay delegate <workspace> "<title>" --ticket <id> --group`.
+A helper can do this only for a workspace that is already in the group.
 
 ---
 
@@ -100,7 +254,13 @@ from them, or we sent them a message about it),
 else to the ticket of the message it answers, as queued input framed as outside data, and records it in
 `.orch/run/relay/pickups.json`; the automation host starts one helper run per ticket and records the run on each
 message (`orch relay pickups`). Status updates and group copies are not passed on.
-A message that reaches no ticket here, with or without a file, is a new request (ORCH-2575, files ORCH-4702): core makes a ticket of its own for it ("From
+Two kinds of text reach no ticket and still make none (ORCH-5124, "A chat line, a request, an answer" above): the
+answer (`reply_to`) to a text this workspace sent for no ticket lands in Chat (a person asked: it stays a line of
+the conversation, no pickup; a helper asked: the Chat ticket, rule `chat`, "answer to a message sent with no
+ticket"); and a text whose `body.via` says a person typed it, with no `ticket` and
+no `reply_to`, stays a chat line (the Sorted list's `chat` line with no ticket, no pickup, no receipt), or lands on
+the one open ticket whose newest text to that workspace asks for something and has no answer yet (rule `waiting`).
+Any other message that reaches no ticket here, with or without a file, is a new request (ORCH-2575, files ORCH-4702): core makes a ticket of its own for it ("From
 <workspace>: <first words>"), never the Chat ticket. When the person lets that workspace give tasks here (an Always
 answer on one of its tasks) the helper starts by itself; else the ticket carries one card (kind `relay:request`,
 Work on it / Always start theirs / No, just answer them; Always start theirs also puts "may open new requests" on
@@ -125,6 +285,9 @@ the Sorted list's `put` line), links the question it answers when that had no ti
 their ticket) in the ticket's `ext.relay.peers`, so their next message lands there by itself. Each pickup keeps the
 rule that placed it (`rule`: named, reply, their_ticket, waiting, together, new, chat, put); the inbox line, the ticket's
 history line and `orch relay pickups` say it in words.
+A message too long for the ticket's line or its question (ORCH-5278) ends there with "…" and "(shortened, the whole
+message is in message-<id>.txt)": that file on the ticket holds every word, line by line, with passwords and saved keys as
+[hidden]. The helper is told its path. When it could not be saved, the line names the message in `.orch/inbox/`.
 The sender hears what happened (ORCH-2348): the receiving orch answers each message by itself with one fixed line,
 "Passed on to ORCH-12" / "Passed on to Chat", or "Delivered" for a task that waits for the person there. The sender's
 ticket gets one history line ("Message to Reports: On their ticket ORCH-12") and the Relay page shows it on the message
@@ -133,6 +296,13 @@ of their tickets" (the line on the wire stays as it is). A text or file about an
 person on that ticket (Ask again / Keep waiting / Go on without an answer), so no helper has to look again and again;
 when the answer still comes, the helper that gets it is told the line that takes the question back (a received
 message never settles a question by itself).
+A file that waits in their Inbox says "In their Inbox", then the ticket it is put on (ORCH-4711). `orch ticket show`
+lists every message sent for a ticket with where it is now ("Sent to other workspaces").
+Results go back by themselves (ORCH-4711): a ticket made from another workspace's message sends its summary and files
+back to that workspace when it reaches Review, as a handed-over task does; the person here still gets the review card.
+Once a message of another workspace is on that ticket too, however it got there (Inbox put, `orch chat put`, Move in
+Chat, `orch relay move`, or landing there by itself), nothing goes back by itself any more and the ticket says so
+(ORCH-5543): what one workspace sent is never told to another.
 Read and Answered (ORCH-3017): when the person there opens the conversation in Chat (or writes in it), their orch
 sends one more fixed line, "Read", about the newest message of ours they have now read; our messages up to that one
 show "Read". A reply that names one of our messages (`reply_to`) makes it "Answered", with "See the answer" linking
@@ -154,11 +324,12 @@ Rust: `axum`, `tokio`, `rusqlite` (bundled), `serde`/`serde_json`, `aes-gcm` (at
 ## Folder layout
 ```
 relay/
-  Cargo.toml  src/{main.rs, api.rs, phone.rs, admin.rs, rules.rs, store.rs, crypto.rs, webhooks.rs, shared.rs, push.rs}
-  web/{portal.html, style.css}
-  onboarding/{onboarding.sh, onboarding.ps1}   (the orch-relay skill lives in workspace/skills/;
+  Cargo.toml  src/   one file per job, e.g. api.rs (workspaces), phone.rs and feed.rs (devices), admin.rs, webapp.rs (`/app`),
+              rules.rs, store.rs, crypto.rs, webhooks.rs, shared.rs, push.rs, partners.rs
+  web/   portal.html (admin), app.html + app/ (web app), signin.html, sw.js, style.css, look files, icons
+  onboarding/{onboarding.sh, onboarding.ps1}   (the orch-relay skill lives in workspace/src/orch/builtin/relay/skills/;
   its SKILL.md says: read inbox at session start; before handing work over, read workspaces.json next to it)
-  deploy/{relay.caddy, orch-relay.service, install.sh, MOVE.md}
+  deploy/{relay.caddy, orch-relay.service, install.sh, orch-server-update, INSTALL.md, MOVE.md, ...}
   tests/
 ```
 
@@ -198,6 +369,8 @@ Those workspaces can send the phone text and questions (`orch relay send ph_… 
 
 ## Tests
 - T0: `cargo test --test messages -- rule` (one test file per area: messages, inbox, allow, webhooks, shared, phone, admin).
+  On a computer that several helpers share, wait for a test slot first (in `relay/`):
+  `python3 -I ../workspace/src/orch/hostslots.py run tests relay -- cargo test --test messages`.
 - In-process server + temp dir; APNs behind a trait with a fake. Every `contracts/examples/message/*` is accepted/refused as expected.
 - CI: `relay/**`, `contracts/**`; `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`.
 
@@ -239,7 +412,7 @@ questions and tasks do not pass.
 3. The link shows **Live**, with what each side allows. **Change** narrows or widens your side; **Switch off** stops it
    at once, without the other admin.
 
-Your workspace then finds the other one as `Acme AG · Procurement` in `orch relay`, and writes to it like to any
+Your workspace then finds the other one as `Acme AG · Procurement` in `orch relay contacts`, and writes to it like to any
 workspace: `orch relay send "Acme AG · Procurement" "…" --ticket <id>`. The answer lands on that ticket. What arrives
 is data from another company: a new request waits for a person's OK, and the title of your ticket never goes to them.
 A text that could not be delivered (their relay away for 6 days, the link switched off) shows **Not delivered** on its
@@ -307,6 +480,11 @@ trickle of bytes cannot hold a slot. 32 KB/s is about 0.26 Mbit/s: when honest w
 it (0 turns the floor off) or raise the grace time (1 to 3600 s). Two workspaces sending just above the floor can
 still hold all 4 slots for up to 900 s; set the share to 1 when that matters more than parallel uploads.
 
+Per workspace (ORCH-4843): `ORCH_RELAY_SENDS_PER_MINUTE` (600) messages and file uploads a minute,
+`ORCH_RELAY_FILES_GB_PER_WORKSPACE` (10) of files and `ORCH_RELAY_MESSAGES_GB_PER_WORKSPACE` (2) of messages kept
+(both leave after 90 days). Over the rate → 429, over a space → 507; the workspace keeps the message and tries
+again. Size the two spaces to the server's disk. A workspace downloads at most 4 files at once.
+
 Public Linux binaries, SHA-256 checksums and the deploy folder are published in
 [relay releases](https://github.com/severinlindenmann/orch/releases) under `relay-v*` tags.
 Follow [Install on a fresh server](../relay/deploy/INSTALL.md) to download without a GitHub
@@ -333,7 +511,9 @@ Each workspace is in one group (Private, Work, ...). A group's defaults say whic
 every member, including items you took away from one of them before; turning it off takes nothing away. A new version of
 an item you took away from a workspace does not give it back. Details: `contracts/relay-api.md` (Groups).
 
-## Subscribers (reference)
+## Message feeds (reference)
+The code and the interface call a message feed a subscriber.
+
 Tables `subscribers` (token as SHA-256 hash, push secret encrypted with the master key, push state and cursor) and
 `sub_log` (newest 200 per subscriber, 30 days). Events are a read view over `messages` (texts and questions to `phones`
 from workspaces in scope, plus their answers), worked out per call (`src/subs.rs`); the stream waits on the relay's new-message
@@ -345,8 +525,7 @@ like the local e2e suite, may also push to `http://127.0.0.1:<port>`). Limits: 6
 T0: `cargo test --test subs`.
 
 ## Not included
-End-to-end encryption between workspaces, key rotation, teams with their own admins, several admins, message edit/delete by users,
-read receipts, a web client for messages.
+End-to-end encryption between workspaces, changing the master key, teams with their own admins, several admins, message edit/delete by users.
 
 ## Workspace profile and the portal (UX round 1)
 

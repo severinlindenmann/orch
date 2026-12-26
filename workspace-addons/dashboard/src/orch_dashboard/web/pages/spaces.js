@@ -119,7 +119,8 @@ function spacesPage() {
   };
   const newCard = h('button', {type:'button', className:'space-card space-card-new', 'data-sp-act':'new', 'data-key':'space-card-new'}, iconEl('plus'), h('strong', {}, 'New space'),
     h('span', {className:'meta'}, 'A name and one line about the goal is enough'));
-  const grid = h('div', {className:'space-grid', 'data-key':'space-grid'}, open.map(card), newCard);
+  // no open space: the New space button on top is the one way to make one (ORCH-5056)
+  const grid = open.length ? h('div', {className:'space-grid', 'data-key':'space-grid'}, open.map(card), newCard) : null;
   const finished = done.length ? h('section', {className:'stack-sm', 'aria-label':'Finished spaces', 'data-key':'spaces-finished'},
     h('h2', {className:'section-title'}, 'Finished ', spCount(done.length)),
     h('div', {className:'card'}, done.map(sp => h('div', {className:'card-row space-fin-row', 'data-key':'space-fin-' + sp.id}, spIcon(sp, 'sm'),
@@ -178,7 +179,8 @@ function spacePage(r) {
   const head = h('section', {className:'space-head', 'aria-label':'About this space', 'data-key':'space-head'},
     spIcon(d),
     h('div', {className:'space-head-main'},
-      h('h1', {className:'space-goal'}, clean(d.goal || d.name), d.goal ? h('span', {className:'sr-only'}, ' · ' + clean(d.name)) : null),
+      h('h1', {className:'space-name'}, clean(d.name)),
+      d.goal ? h('p', {className:'space-goal'}, clean(d.goal)) : null,
       h('p', {className:'meta'}, waiting ? [h('a', {className:'space-wait', href:'#space/' + sid + '/review', 'data-key':'space-wait'}, spDot('warning'), waiting + (waiting === 1 ? ' question waits for you' : ' questions wait for you')), ' · '] : null,
         [finished ? 'Finished ' + date(d.finished_at) : spEnds(d), openN + ' open', helpers.length ? helpers.length + (helpers.length === 1 ? ' helper at work' : ' helpers at work') : 'No helper at work'].join(' · ')),
       ids.size ? h('p', {className:'meta'}, 'Its tickets are hidden on the Tickets list · ', h('a', {href:'#tickets?spaces=1', 'data-key':'space-show-tickets'}, 'Show them')) : null),
@@ -203,6 +205,7 @@ function spacePage(r) {
   // draft D: on the Review tab the head folds to one line (icon and name, the tabs, how far), so the card gets the room
   if (tab === 'review') return h('div', {className:'space-page stack', 'data-space-page':sid, 'data-key':'space-page-' + sid},
     h('section', {className:'space-fold', 'aria-label':'About this space', 'data-key':'space-fold'},
+      h('h1', {className:'sr-only'}, clean(d.name) + ', Review'),  // the page's heading for a screen reader (ORCH-5422)
       h('a', {className:'space-fold-name', href:'#space/' + sid, 'data-key':'space-fold-name'}, spIcon(d, 'sm'), h('strong', {}, clean(d.name))),
       tabs, h('span', {className:'meta space-fold-prog'}, doneN + ' of ' + rows.length + ' done')),
     h('div', {role:'tabpanel', 'aria-label':'Review', 'data-key':'space-review'}, typeof reviewPage === 'function' ? reviewPage(sid) : null));
@@ -508,7 +511,7 @@ function spWorkTab(d, rows, finished) {
       h('header', {className:'plan-group-h'}, h('h2', {}, 'Plan'), h('span', {className:'meta'}, done.length + ' of ' + rows.length + ' done')),
       add, runBox,
       h('div', {className:'plan-cols', 'aria-hidden':'true'}, h('span', {}, 'Task'), h('span', {className:'plan-cols-ws'}, h('span', {}, 'Who'), h('span', {}, 'Stage')), h('span')),
-      rows.length ? stages : h('div', {className:'empty', 'data-key':'space-empty'}, h('strong', {}, 'Nothing planned yet'), h('p', {}, 'Write the first task above. Tickets join with orch space add or a new ticket in this space.')),
+      rows.length ? stages : h('div', {className:'empty', 'data-key':'space-empty'}, h('strong', {}, 'Nothing planned yet'), h('p', {}, 'Write the first task above, or make a new ticket in this space.')),
       doneBox),
     runBar);
 }

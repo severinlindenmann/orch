@@ -502,6 +502,10 @@ def n1(e):
     check(rows["needs-addon:r1"]["stale"] is False, "fresh row marked stale")
     check("core:down:needs-addon" in rows and rows["core:down:needs-addon"]["tone"] == "bad", f"no 'not running' row: {ids}")
     (w.root / "mode.txt").write_text("broken")
+    # an answer a moment old stands while nothing it is about changed (ORCH-5741): the add-on's own folder changes
+    own = w.root / ".orch" / "addons" / "needs-addon"
+    own.mkdir(parents=True, exist_ok=True)
+    (own / "changed").write_text("")
     rows = {r["id"]: r for r in w.j("needs", by=None)}
     check(rows["needs-addon:r1"]["stale"] is True, "a failing add-on's last rows must come back marked stale")
     text = w.o("needs", by=None)[1]
@@ -1048,14 +1052,40 @@ def s2_dashboard_start_makes_tasks(e):
 OLD_REF = "142ec615ba554aae0f29efde8d9fcdcde794d1f8"  # the last orch before the add-on registry fixes of 6 Nov: add-ons dashboard + scheduler
 
 
+def fetch_commit(repo: Path, ref: str) -> str:
+    """"" when `ref` is in the clone, else why not, with git's own words. A CI checkout has no history, so a
+    missing commit is fetched from origin."""
+
+    def git(*args: str) -> subprocess.CompletedProcess:
+        env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}  # no password question: without a sign-in the fetch fails
+        return subprocess.run(["git", "-C", str(repo), *args], env=env, capture_output=True, text=True, timeout=300)
+
+    def there() -> bool:
+        return git("cat-file", "-e", ref + "^{commit}").returncode == 0
+
+    try:
+        if there():
+            return ""
+        # --depth only in a clone that is already shallow: in a full clone it would cut that clone's history
+        depth = ["--depth", "1"] if git("rev-parse", "--is-shallow-repository").stdout.strip() == "true" else []
+        got = git("fetch", "--quiet", "--no-tags", *depth, "origin", ref)
+        if there():
+            return ""
+    except (OSError, subprocess.TimeoutExpired) as ex:
+        return str(ex)
+    return " ".join(got.stderr.split())[-300:] or f"git fetch ended with {got.returncode}"
+
+
 @scenario("V2-U1", slow=True, local_only=True)
 def u1_upgrade_from_old_orch(e):
     """Old orch (pinned commit, installed the way the old installer did) with dashboard + scheduler, then the current install.sh:
     `orch start` starts the add-ons, `orch update` works, `orch addon add focus --yes` works, and the old scheduler entry
     is skipped plainly (automation is added with `orch addon add automation --yes`)."""
-    if subprocess.run(["git", "-C", str(e.repo), "cat-file", "-e", OLD_REF + "^{commit}"], capture_output=True).returncode != 0:
-        from lib import Skip
-        raise Skip(f"commit {OLD_REF} is not in this clone (git fetch)")
+    why = fetch_commit(e.repo, OLD_REF)
+    if why:
+        why = f"not an upgrade fault: the old commit {OLD_REF} is not in this clone and git could not fetch it: {why}"
+        check(not os.environ.get("CI"), why)  # in CI a skip would turn the run green without the upgrade check
+        raise Skip(why)
     real = os.environ.get("E2E_REAL_HOME") or str(Path.home())
     # a TEST install: workspace + ORCH_HOME under <real home>/.orch-test (like lane C's test network), outside any git folder
     ubase = Path(real) / ".orch-test" / f"e2e-u1-{os.getpid()}"
@@ -1114,7 +1144,7 @@ def g1_clean(e):
     w.sh(["git", "add", "-A"], check_rc=True)
     w.sh(["git", "commit", "-q", "--allow-empty", "-m", "init"], check_rc=True)  # orch's files stay out of git
     w.agent("--silent 4")
-    w.o("config", "set", "workflow.copies", "always", by=None)
+    w.person("config", "set", "workflow.copies", "always")  # more copies is a person's choice (ORCH-5172)
     reg = w.root / ".orch" / "run" / "worktrees.json"
 
     def listed() -> list[str]:

@@ -8,7 +8,17 @@ use axum::response::{IntoResponse, Response};
 pub const FILE_HTML: &str = include_str!("../web/file.html");
 pub const PORTAL_HTML: &str = include_str!("../web/portal.html");
 pub const PORTAL_JS: &str = include_str!("../web/portal.js");
-const FILE_JS: &str = include_str!("../web/file.js");
+/// The piece reader (crypto.md, OPF2) comes first in the file page's script and in its service worker (ORCH-5321).
+const FILE_JS: &str = concat!(
+    include_str!("../web/pieces.js"),
+    "\n",
+    include_str!("../web/file.js")
+);
+const WORKER_JS: &str = concat!(
+    include_str!("../web/pieces.js"),
+    "\n",
+    include_str!("../web/worker.js")
+);
 const LOOK_JS: &str = include_str!("../web/look.js");
 const LOOK_DATA_JS: &str = include_str!("../web/look-data.js");
 const FRAME_HTML: &str = include_str!("../web/frame.html");
@@ -40,6 +50,23 @@ pub async fn file_js() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         FILE_JS,
+    )
+}
+
+/// GET /f/worker.js: the service worker of the file pages. Its place gives it `/f/` and nothing else on this origin;
+/// a browser asks for it again on every visit, so a new version is never held back.
+pub async fn worker_js() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-cache"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; connect-src 'self'",
+            ),
+        ],
+        WORKER_JS,
     )
 }
 
@@ -190,25 +217,34 @@ pub async fn onboarding_ps1(St(st): St<State>) -> impl IntoResponse {
     )
 }
 
-fn inline(s: &str) -> String {
-    let e = esc(s);
+/// The text between each pair of `mark`s goes through `inside`, the rest through `outside`. A mark without a
+/// partner is text: one lone backtick or `**` never swallows the rest of the line.
+fn paired(
+    s: &str,
+    mark: &str,
+    inside: impl Fn(&str) -> String,
+    outside: impl Fn(&str) -> String,
+) -> String {
+    let parts: Vec<&str> = s.split(mark).collect();
+    // marks that have a partner: all of them, or all but the last
+    let pairs = (parts.len() - 1) / 2 * 2;
     let mut out = String::new();
-    for (i, part) in e.split('`').enumerate() {
-        if i % 2 == 1 {
-            out.push_str(&format!("<code>{part}</code>"));
-            continue;
+    for (i, part) in parts.iter().enumerate() {
+        if i > pairs {
+            out.push_str(mark);
         }
-        let mut t = String::new();
-        for (j, b) in part.split("**").enumerate() {
-            if j % 2 == 1 {
-                t.push_str(&format!("<strong>{b}</strong>"));
-            } else {
-                t.push_str(&links(b));
-            }
+        if i % 2 == 1 && i <= pairs {
+            out.push_str(&inside(part));
+        } else {
+            out.push_str(&outside(part));
         }
-        out.push_str(&t);
     }
     out
+}
+
+fn inline(s: &str) -> String {
+    let bold = |t: &str| paired(t, "**", |b| format!("<strong>{b}</strong>"), links);
+    paired(&esc(s), "`", |c| format!("<code>{c}</code>"), bold)
 }
 
 fn links(s: &str) -> String {
@@ -242,23 +278,35 @@ fn links(s: &str) -> String {
     out
 }
 
-/// A small subset of markdown: headings, lists, code blocks, paragraphs, **bold**, `code`, links.
+/// The text of a numbered list item (`1. text`), else None.
+fn numbered(t: &str) -> Option<&str> {
+    let digits = t.bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 || digits > 9 {
+        return None;
+    }
+    t[digits..].strip_prefix(". ")
+}
+
+/// A small subset of markdown: headings, bullet and numbered lists, code blocks, paragraphs, **bold**, `code`, links.
 pub fn markdown_page(title: &str, md: &str) -> String {
     let mut body = String::new();
-    let (mut in_code, mut in_list, mut para) = (false, false, Vec::<String>::new());
+    // `list`: the list that is open, "ul" or "ol"
+    let (mut in_code, mut list, mut para) = (false, None::<&str>, Vec::<String>::new());
     fn flush(body: &mut String, para: &mut Vec<String>) {
         if !para.is_empty() {
             body.push_str(&format!("<p>{}</p>\n", para.join(" ")));
             para.clear();
         }
     }
+    fn close(body: &mut String, list: &mut Option<&str>) {
+        if let Some(l) = list.take() {
+            body.push_str(&format!("</{l}>\n"));
+        }
+    }
     for line in md.lines() {
         if line.trim_start().starts_with("```") {
             flush(&mut body, &mut para);
-            if in_list {
-                body.push_str("</ul>\n");
-                in_list = false;
-            }
+            close(&mut body, &mut list);
             body.push_str(if in_code { "</pre>\n" } else { "<pre>" });
             in_code = !in_code;
             continue;
@@ -269,20 +317,21 @@ pub fn markdown_page(title: &str, md: &str) -> String {
             continue;
         }
         let t = line.trim();
-        let item = t.strip_prefix("- ").or_else(|| t.strip_prefix("* "));
-        if let Some(i) = item {
+        let bullet = t.strip_prefix("- ").or_else(|| t.strip_prefix("* "));
+        let item = bullet
+            .map(|i| ("ul", i))
+            .or_else(|| numbered(t).map(|i| ("ol", i)));
+        if let Some((kind, i)) = item {
             flush(&mut body, &mut para);
-            if !in_list {
-                body.push_str("<ul>\n");
-                in_list = true;
+            if list != Some(kind) {
+                close(&mut body, &mut list);
+                body.push_str(&format!("<{kind}>\n"));
+                list = Some(kind);
             }
             body.push_str(&format!("<li>{}</li>\n", inline(i)));
             continue;
         }
-        if in_list {
-            body.push_str("</ul>\n");
-            in_list = false;
-        }
+        close(&mut body, &mut list);
         let level = t.chars().take_while(|c| *c == '#').count();
         if (1..=6).contains(&level) && t[level..].starts_with(' ') {
             flush(&mut body, &mut para);
@@ -297,9 +346,7 @@ pub fn markdown_page(title: &str, md: &str) -> String {
         }
     }
     flush(&mut body, &mut para);
-    if in_list {
-        body.push_str("</ul>\n");
-    }
+    close(&mut body, &mut list);
     if in_code {
         body.push_str("</pre>\n");
     }

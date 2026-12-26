@@ -102,3 +102,23 @@ test('at phone width Settings is a 44px gear on the title line', () => {
   assert.match(widgets, /@media\(max-width:599px\)\{:is\(\.page-heading,\.page-header\):has\(\.settings-btn\)\{position:relative\}/);
   assert.match(widgets, /\.settings-btn\{position:absolute;top:-6px;right:0;width:44px;height:44px/);
 });
+
+// ORCH-4886: "why:" is Usage's short label; its colon must never end the sentence under a greyed Start button.
+test('ORCH-4886: only the Usage row adds a colon after .start-why', () => {
+  const widgets = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
+  const after = (widgets + kit + style).match(/[^\n{}]*\.start-why::?after\{[^}]*\}/g);
+  assert.deepEqual(after, ['.start-row .start-why::after{content:":"}']);
+  const usage = fs.readFileSync(path.join(__dirname, '../../usage/src/orch_usage/web/usage.js'), 'utf8');
+  assert.match(usage, /className: 'list-row start-row'/);
+  assert.match(usage, /className: 'start-why', text: 'why'/);
+});
+
+// ORCH-4755: on a phone these three were 24, 26 and 32 px high. The browser measures them in l-phone-fit and g-pulse.
+test('ORCH-4755: Pulse rows, the state on a ticket and the headings in Live are 44 px to tap on a phone', () => {
+  const widgets = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
+  const phone = widgets.split('@media(max-width:720px){').slice(1);
+  const has = re => phone.some(block => re.test(block));
+  assert.ok(has(/^[^@]*button\.pulse-l\{min-height:var\(--touch\)\}\.pulse-tr \.pulse-mark\{top:0;width:var\(--touch\);height:100%/), 'Pulse');
+  assert.ok(has(/^[^@]*\.wall-bt\{min-height:var\(--touch\)\}/), 'Live');
+  assert.ok(has(/^[^@]*summary\.pill:after\{[^}]*height:var\(--touch\)/), 'the state on a ticket');
+});

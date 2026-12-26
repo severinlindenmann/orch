@@ -21,7 +21,7 @@ function control() {
 function busyHarness() {
   let onClick;
   const document = {addEventListener: (type, fn, capture) => { if (type === 'click' && capture) onClick = fn; }};
-  const c = vm.createContext({document, Date});
+  const c = vm.createContext({document, Date, busyNow:new Set()});
   vm.runInContext(slice('let pressed = null;', 'async function act(') + '\nthis.busyOn = busyOn; this.busyOff = busyOff;', c);
   const press = el => onClick({target: {closest: () => el}});
   return {c, press};

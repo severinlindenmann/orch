@@ -31,7 +31,7 @@ as nothing, never as a false alarm.
   (`ssh:<alias>` · `winvm:<clone>` · null), `production`, `up`, `last_seen`, `may` (`own` · `wider` · `tell`),
   `cpu` {`busy` %, `cores`, `load`, `trend[]`}, `memory` {`used_gb`, `total_gb`, `pressure` `low|medium|high`,
   `swap_gb`, `trend[]`}, `disks[]` {`id`, `label` or `name`, `mount`, `external`, `orch` (the disk orch is on),
-  `free_gb`, `total_gb`, `full_in_days` (null unless the 6 h trend is steady), `trend[]`}, `helpers` {`running`,
+  `free_gb`, `total_gb`, `full_in_days` (null unless the 6 h trend is steady), `held` (a rule holds new helpers for this disk: its tone is full), `trend[]`}, `helpers` {`running`,
   `waiting`, `trend[]`}, `processes`.
 - `hold` {`on`, `why` `memory|disk`, `since`, `waiting`}: built-in rule "new helpers wait" (this computer only).
 - `groups[]`: programs by ticket, from launch records: `id`, `computer`, `ticket` (key), `title`, `programs[]`
@@ -39,9 +39,15 @@ as nothing, never as a false alarm.
   {`name`, `count`} (what a stop would end).
 - `others[]` {`computer`, `count`, `memory_gb`, `names[]`}: programs not from orch.
 - `can_go[]` {`computer`, `entry` (clean catalogue name), `count`, `gb`, `auto` (self-cleaning on, q4)}.
-- `rules[]` {`id`, `title`, `builtin`, `state` `on|trying|off`, `computer`, `when`, `then` (plain words, M1's
-  `rules.describe`), `made_by` (ticket key), `last` {`at`, `text`}}.
+- `rules[]` {`id`, `title`, `builtin`, `state` `on|trying|off`, `computer`, `when`, `then` (plain words) or
+  `describe` (the finished sentence, `words.rule_sentence`; never M1's technical `rules.describe` line), `made_by` (ticket key), `last` {`at`, `text`}}.
 - `actions[]` {`at`, `computer`, `rule`, `do`, `ticket`, `text`}: the audit, newest wins; `text` is already plain words.
+
+## The Rules card (ORCH-5054)
+
+Full width under the helpers and What happened. Each rule is its title and one sentence made from its own numbers
+(`words.rule_sentence`), so a changed number changes the sentence. A rule for another computer shows only when that
+computer is connected; else one line says how many wait. The technical line stays in `orch monitor rules`.
 
 ## Clicks (`orch monitor act <verb> --by <person> --json -- <target>`)
 

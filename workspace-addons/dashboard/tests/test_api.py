@@ -981,6 +981,13 @@ def test_a_link_never_uses_an_address_the_server_supplies(act_server, act_orch, 
     assert rows[0]["link"] is None and rows[0]["copy"] is False  # no saved address: no link
 
 
+def test_a_plain_link_has_no_key_and_ends_in_the_name(act_server, act_orch, ws):
+    """ORCH-5069: built here from the saved address, like every other link."""
+    f = {"id": "f_a", "name": "Buch 1/ü.pdf", "raw": True, "url": "https://evil.example/d/x"}
+    rows = _links_with(act_server, act_orch, ws, {"url": "https://pub.example.test"}, [f])
+    assert rows[0]["link"] == "https://pub.example.test/d/f_a/Buch%201%2F%C3%BC.pdf" and rows[0]["copy"]
+
+
 def test_a_saved_sub_path_is_kept_and_odd_addresses_are_refused(act_server, act_orch, ws):
     rows = _links_with(act_server, act_orch, ws, {"url": "https://pub.example.test/orch/"}, [FILE])
     assert rows[0]["link"] == "https://pub.example.test/orch/f/f_a#k=secretsecretsecret1"
@@ -1506,7 +1513,8 @@ def test_talk_route_answers_an_unchanged_conversation_with_304_and_packs_a_big_o
 def test_a_public_app_on_its_own_host_copies_that_host(monkeypatch, tmp_path):
     """ORCH-4019: the publish server gives an app with a host of its own (travel.example.org) that host as its
     address, without /a/<name>. Copy link gives it (with the saved view token when the app needs one); anything
-    more than the bare https host, or a private app, still gets no link."""
+    more than the bare https host still gets no link. ORCH-5665: a private-network app on its own host
+    (ORCH-4443) has that host as its link too, with the same checks."""
     from orch_dashboard import data
 
     tok = "t" * 24
@@ -1528,7 +1536,24 @@ def test_a_public_app_on_its_own_host_copies_that_host(monkeypatch, tmp_path):
         {"name": "pathy", "reach": "public", "auth": False, "url": "https://travel.example.org/x"},
         {"name": "plain-http", "reach": "public", "auth": False, "url": "http://travel.example.org"},
         {"name": "no-token", "reach": "public", "auth": True, "url": "https://keyed.example.org"},
-        {"name": "inside", "reach": "private", "auth": False, "url": "https://travel.example.org"},
+        {"name": "inside", "reach": "private", "auth": False, "url": "https://inside.example.org"},
+        {
+            "name": "inside-keyed",
+            "reach": "private",
+            "auth": True,
+            "url": "https://inkey.example.org",
+            "link": f"https://inkey.example.org/?token={tok}",
+        },
+        {"name": "inside-no-token", "reach": "private", "auth": True, "url": "https://inkey.example.org"},
+        {"name": "inside-pathy", "reach": "private", "auth": False, "url": "https://inside.example.org/x"},
+        {"name": "inside-http", "reach": "private", "auth": False, "url": "http://inside.example.org"},
+        {
+            "name": "inside-other",
+            "reach": "private",
+            "auth": True,
+            "url": "https://inkey.example.org",
+            "link": f"https://evil.example.org/?token={tok}",
+        },
         {
             "name": "other-host",
             "reach": "public",
@@ -1547,7 +1572,12 @@ def test_a_public_app_on_its_own_host_copies_that_host(monkeypatch, tmp_path):
     assert out["travel"]["copy"] is True and out["travel"]["link"] == "https://travel.example.org"
     assert out["travel"]["url"] == "https://travel.example.org"
     assert out["keyed"]["copy"] is True and out["keyed"]["link"] == f"https://keyed.example.org/?token={tok}"
-    for name in ("pathy", "plain-http", "no-token", "inside", "other-host"):
+    assert out["inside"]["copy"] is True and out["inside"]["link"] == "https://inside.example.org"
+    assert out["inside"]["reach"] == "private"
+    assert out["inside-keyed"]["copy"] is True
+    assert out["inside-keyed"]["link"] == f"https://inkey.example.org/?token={tok}"
+    bad = ("pathy", "plain-http", "no-token", "other-host")
+    for name in (*bad, "inside-no-token", "inside-pathy", "inside-http", "inside-other"):
         assert out[name]["copy"] is False and out[name]["link"] is None, name
 
 

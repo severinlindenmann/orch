@@ -75,7 +75,7 @@ test('UI.shortGroup: header with count, rows with number, title, fact and one si
   assert.equal(all(folded).find(n => n.tagName === 'BUTTON').attrs['aria-expanded'], 'false');
 });
 
-// the Tickets page: a phone-only list beside the wide-only table
+// the Tickets page: the short list (phone, narrow page area); the table is not drawn then (ORCH-5752)
 const h = (tag, attrs = {}, ...kids) => ({tag, attrs, children:kids.flat(Infinity).filter(x => x != null && x !== false), setAttribute(k, v) { this.attrs[k] = v; }, addEventListener() {}, dataset:{}, append(...k) { this.children.push(...k); }});
 function listCtx(list, extra = {}) {
   const groups = [];
@@ -98,7 +98,7 @@ test('phone list: groups as short rows, the state mark on the right (never a but
   ];
   const {c, groups} = listCtx(list);
   const out = c.phoneList(list);
-  assert.match(out.attrs.className, /phone-only/);
+  assert.equal(out.attrs.className, 'short-list', 'the page draws it only where it is the list, so no width hides it');
   assert.deepEqual(groups.map(g => g.title), ['Needs you', 'Working', 'Backlog']);
   const need = groups[0].rows[0];
   assert.equal(need.key, 'WS-1');
@@ -123,10 +123,9 @@ test('phone list: a long group shows 8 rows and "n more"; a folded group no rows
   assert.equal(groups[0].folded, true);
 });
 
-test('the table is wide-only with the phone list beside it; the List/Board switch and the Board show on the phone too (ORCH-240)', () => {
-  assert.match(listSrc, /className:'table-wrap wide-only'/);
+test('the table or the phone list is drawn, never both (ORCH-5752); the List/Board switch and the Board show on the phone too (ORCH-240)', () => {
   assert.match(listSrc, /className:'view-toggle', role:'group'/);
-  assert.match(listSrc, /fragment\(ticketTable\(visible\), bulkBar\(visible\), window\.UI\?\.shortGroup \? phoneList\(visible\) : null\)/);
+  assert.match(listSrc, /narrow \? phoneList\(visible\) : fragment\(ticketTable\(visible\), bulkBar\(visible\)\)/);
   assert.match(listSrc, /h\('div', \{'data-key':'board-wide'\}, board\(\)\)/);
 });
 
@@ -180,4 +179,21 @@ test('ORCH-4802: More leaves out the pages that are tabs, only while each is a t
   assert.match(appSrc, /setAttribute\?\.\('data-tab-twin', 'live'\)/);
   const before = widgetsCss.slice(0, widgetsCss.indexOf('More does not repeat'));
   assert.ok(before.lastIndexOf('@media(max-width:720px)') > before.lastIndexOf('@media(min-width'), 'the rule sits in the phone block');
+});
+
+// ORCH-5724: Chat sits behind More on a phone; More says so with a dot while Chat has a number or a new answer.
+test('UI.tabbar: a dot on More while something behind it is new, said in its name, gone when it is read', () => {
+  const UI = kit(), bar = UI.tabbar(items(1));
+  assert.ok(!all(bar.children[3]).some(n => n.className === 'dot'));
+  UI.tabbar.update(bar, [{key:'more', label:'More', expanded:false, dot:'Chat: New answer'}]);
+  assert.equal(all(bar.children[3]).filter(n => n.className === 'dot').length, 1);
+  assert.equal(bar.children[3].attrs['aria-label'], 'More, Chat: New answer');
+  UI.tabbar.update(bar, [{key:'more', label:'More', expanded:false, dot:''}]);
+  assert.ok(!all(bar.children[3]).some(n => n.className === 'dot'));
+  assert.equal(bar.children[3].attrs['aria-label'], 'More');
+});
+test('ORCH-5724: the phone bar gives More the mark of the menu\'s Chat entry, and the tab title carries the answer dot', () => {
+  assert.match(appSrc, /key:'more'[^\n]*dot:moreMark/);
+  assert.match(appSrc, /document\.title = [^\n]*chatTitleMark\(\)/);
+  assert.match(widgetsCss, /\.tabbar \.dot\{/);
 });

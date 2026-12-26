@@ -95,6 +95,26 @@ def test_after_install_puts_registered_addons_back(proj, run, github, uv_calls, 
     assert "automation" in out
 
 
+@pytest.mark.parametrize("registered", [OLD, []])
+def test_after_install_restarts_everything_that_runs(proj, run, github, uv_calls, monkeypatch, registered):  # noqa: F811
+    """The install script swapped orch before this command ran: comparing the code before and after putting
+    the add-ons back finds nothing changed, and every running service stayed on the old release."""
+    core = {"orch-workspace": ("new orch", frozenset())}  # already the new one
+    with_addons = {**core, "orch-dashboard": ("new dashboard", frozenset({"dashboard"}))}
+    monkeypatch.setattr(addons, "_tool_files", lambda: with_addons if uv_calls else core)
+    asked = []
+    monkeypatch.setattr(
+        addons,
+        "_restart_updated",
+        lambda root=None, only=None, **_: asked.append(only) or ["Restarted: x (y)"],
+    )
+    _write_registry(registered)
+    code, out, err = run("update", "--after-install")
+    assert code == 0, err
+    assert asked == [None]  # once, and all of them
+    assert "Restarted: x (y)" in out
+
+
 def test_after_install_drops_a_builtin_that_no_longer_ships(proj, run, github, uv_calls):  # noqa: F811
     """An install from an older orch registered 'scheduler' (renamed to automation): the reinstall leaves it
     out and removes it from the registry instead of failing on a missing folder."""
@@ -418,3 +438,75 @@ def test_the_project_step_turns_it_off(proj, run, github, uv_calls, tmp_path, mo
     assert "orch publish delete sheet-budget-a1b2c3" in out
     assert "sheets" not in addons.listed(proj)
     assert (proj / "sheets" / "budget.xlsx").is_file()
+
+
+# ---------------------------------------------------------------- a Built in add-on stays (ORCH-5452)
+
+BUILT_IN = sorted(
+    n for n in addons.MARKETPLACE if n not in addons.CORE_ADDONS and addons.tier_of(n)["tier"] == "built-in"
+)
+
+
+def _entry(name, source="built-in"):
+    return {"name": name, "source": source, "version": "0.1.0"}
+
+
+@pytest.mark.parametrize("verb", ["uninstall", "remove"])
+@pytest.mark.parametrize("name", BUILT_IN)
+def test_a_built_in_addon_is_never_uninstalled(proj, run, github, uv_calls, verb, name):  # noqa: F811
+    """Off here: `uninstall` and a second `remove` both refuse and say how to turn it off elsewhere."""
+    p = _write_registry([_entry(name)])
+    code, _, err = run("addon", verb, name)
+    assert code == 2, err
+    assert "you can turn it off, but not remove it" in err and f"orch addon remove {name}" in err
+    assert "off here already" in err
+    assert uv_calls == [] and [e["name"] for e in json.loads(p.read_text(encoding="utf-8"))] == [name]
+
+
+def test_a_built_in_addon_that_is_on_names_the_turn_off_command(proj, run, github, uv_calls, monkeypatch):  # noqa: F811
+    _write_registry([_entry("usage")])
+    monkeypatch.setattr(addons, "listed", lambda root: {"usage": {}})
+    code, _, err = run("addon", "uninstall", "usage")
+    assert code == 2 and "Turn it off here with: orch addon remove usage" in err, err
+    assert uv_calls == []
+
+
+@pytest.mark.parametrize("verb", ["uninstall", "remove"])
+def test_an_addon_from_orch_is_still_uninstalled(proj, run, github, uv_calls, verb):  # noqa: F811
+    _write_registry([_entry("usage"), _entry("factory")])
+    code, _, err = run("addon", verb, "factory")
+    assert code == 0, err
+    assert _withs(uv_calls[0]) == ["workspace-addons/usage"] and addons.installed_names() == ["usage"]
+
+
+@pytest.mark.parametrize("verb", ["uninstall", "remove"])
+def test_a_folder_addon_named_like_a_built_in_one_is_still_uninstalled(
+    proj,
+    run,  # noqa: F811
+    github,
+    uv_calls,  # noqa: F811
+    tmp_path,
+    verb,
+):
+    folder = make_addon(tmp_path / "mine", name="usage")
+    _write_registry([_entry("usage", str(folder))])
+    code, _, err = run("addon", verb, "usage")
+    assert code == 0, err
+    assert addons.registry() == []
+
+
+@pytest.mark.parametrize("verb", ["uninstall", "remove"])
+def test_a_built_in_addon_the_source_no_longer_ships_is_still_uninstalled(
+    proj,
+    run,  # noqa: F811
+    github,
+    uv_calls,  # noqa: F811
+    monkeypatch,
+    verb,
+):
+    """The running orch still lists it as Built in, the source it installs from has dropped it (ORCH-1369)."""
+    monkeypatch.setattr(addons, "_fetch_source_catalog", lambda r, at: frozenset({"dashboard"}))
+    _write_registry([_entry("dashboard"), _entry("usage")])
+    code, _, err = run("addon", verb, "usage")
+    assert code == 0, err
+    assert addons.installed_names() == ["dashboard"]

@@ -295,7 +295,7 @@ def test_answer_input_is_checked_before_anything_runs(srv, ws, card):
         answer_body(tid, qid, d, extra=1),  # unknown field
         answer_body(tid, qid, d, verdict="maybe"),
         answer_body(tid, qid, "xyz"),
-        answer_body(tid, qid, d, picked="a\nb"),
+        answer_body(tid, qid, d, picked="a\x00b"),
         answer_body(tid, qid, d, picked=["A"]),
         answer_body(tid, qid, d, note="text"),
         {**answer_body(tid, qid, d), "id": "core:q:../../etc:q1"},
@@ -573,6 +573,22 @@ def test_talk_answer_with_text_only_note_is_recorded(srv, ws, card):
     assert q["answer"] is not None and "Move the title up." in q["answer"]
 
 
+def test_a_refusal_with_umlauts_reaches_the_page_as_written_on_windows(tmp_path, monkeypatch):
+    """The core writes UTF-8. Windows reads a child's output in the computer's code page (cp1252) unless told
+    otherwise: "Zürich" came back garbled, and "Á" (a byte cp1252 does not have) stopped the read. The
+    stand-in decodes the way Windows does when no encoding is named."""
+    said = json.dumps({"error": "Zürich Ánna: not found", "code": "not_found"}, ensure_ascii=False)
+
+    def windows_run(argv, **kw):
+        text = said.encode("utf-8").decode(kw.get("encoding") or "cp1252", kw.get("errors") or "strict")
+        return subprocess.CompletedProcess(argv, 2, text, "")
+
+    monkeypatch.setattr(subprocess, "run", windows_run)
+    monkeypatch.setattr(review_server, "_person_grant", lambda root, env: ())
+    code, out = review_server.run_answer(tmp_path, ["review", "answer", "ORCH-1", "--json"])
+    assert code == 1 and out["error"] == {"code": "not_found", "message": "Zürich Ánna: not found"}
+
+
 def test_a_refused_post_reads_its_body_first(srv, ws):
     # Windows resets a socket closed with unread bytes: the caller then saw an aborted connection, not the 403
     # or 400 (WinError 10053 on CI, 21 Nov, a body over the limit). ReadsWholeBody reads the rest after the
@@ -582,3 +598,18 @@ def test_a_refused_post_reads_its_body_first(srv, ws):
     for _ in range(20):
         assert req(port, "POST", "/api/answer", "x" * 20000)[0] in (400, 403)
         assert req(port, "POST", "/api/nope", "x" * 2000)[0] == 405
+
+
+# ------------------------------------------------------------------ long options (ORCH-4882)
+
+
+@pytest.mark.parametrize("option", ["Pay by transfer " + "x" * 205, "-10 % for everyone", "y" * 2000])
+def test_an_option_orch_ask_took_can_be_picked(srv, ws, option):
+    """A plain option is picked by its whole text: what `orch ask` accepted, the page answers."""
+    port = srv.server_address[1]
+    t = tickets.create(ws, "Deposit", "human:pat")
+    t, q = tickets.ask(ws, t["id"], "How do we pay?", [option, "Ask finance first"], None, "agent:helper")
+    body = answer_body(t["id"], q["id"], tickets.question_digest(q), picked=option)
+    st, _, out = req(port, "POST", "/api/answer", body, {"Cookie": open_session(ws, port)})
+    assert st == 200, out
+    assert tickets.load(ws, t["id"])["questions"][0]["answer"] == option

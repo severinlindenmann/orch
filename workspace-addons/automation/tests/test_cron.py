@@ -1,4 +1,5 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from conftest import T
 
@@ -27,6 +28,45 @@ def test_utc_weekday():
     assert next_after("0 7 * * 1", T(7, 30, d=2)).day == 9
 
 
+def _runs(rule, start, hours, tz=None):
+    """The clock times a minute-by-minute scheduler starts this rule at."""
+    tz = tz or ZoneInfo("Europe/Zurich")
+    since, now, out = start, start, []
+    for _ in range(hours * 60 + 1):  # a run starts the minute after its time
+        now += timedelta(minutes=1)
+        if is_due(rule, since, now, tz):
+            out.append(now.astimezone(tz).strftime("%d %H:%M %Z"))
+            since = now
+    return out
+
+
+def test_the_night_the_clocks_go_back_a_fixed_time_runs_once():
+    # 25 Oct 2026, Europe/Zurich: 02:00-02:59 comes twice (CEST, then CET)
+    before = datetime(2026, 10, 24, 22, 0, tzinfo=UTC)  # 00:00 in Zurich
+    assert _runs("30 2 * * *", before, 6) == ["25 02:31 CEST"]
+    assert _runs("0 2 * * *", before, 6) == ["25 02:01 CEST"]
+    assert len(_runs("*/15 2 * * *", before, 6)) == 4  # fixed hour: the quarters once
+    assert len(_runs("*/15 * * * *", before, 6)) == 24  # every quarter of an hour: all six real hours
+    assert len(_runs("0 */1 * * *", before, 6)) == 6
+    tz = ZoneInfo("Europe/Zurich")
+    after = next_after("30 2 * * *", datetime(2026, 10, 25, 0, 31, tzinfo=UTC), tz)  # just ran, CEST
+    assert after.astimezone(tz).strftime("%d %H:%M") == "26 02:30"
+
+
+def test_a_computer_asleep_over_the_repeated_hour_loses_no_run():
+    tz = ZoneInfo("Europe/Zurich")
+    yesterday = datetime(2026, 10, 24, 10, 0, tzinfo=UTC)
+    assert is_due("30 2 * * *", yesterday, datetime(2026, 10, 25, 5, 0, tzinfo=UTC), tz)
+    early = datetime(2026, 10, 25, 0, 10, tzinfo=UTC)  # 02:10, the first time round
+    assert is_due("30 2 * * *", early, datetime(2026, 10, 25, 2, 30, tzinfo=UTC), tz)
+
+
+def test_the_night_the_clocks_go_forward_a_fixed_time_still_runs():
+    # 28 Mar 2027: 02:30 does not exist; the run happens once, after the jump
+    before = datetime(2027, 3, 27, 23, 0, tzinfo=UTC)
+    assert len(_runs("30 2 * * *", before, 5)) == 1
+
+
 # ---- UX-05: plain words ---------------------------------------------------------------------------------------
 import json
 
@@ -47,6 +87,13 @@ from orch_automation.loop import Scheduler
         ("every 15 minutes", "*/15 * * * *"),
         ("every 1 hour", "0 */1 * * *"),
         ("every 2 hours", "0 */2 * * *"),
+        ("every hour", "0 */1 * * *"),  # ORCH-4459
+        ("Every  Hour", "0 */1 * * *"),
+        ("every day at 9", "0 9 * * *"),
+        ("every day 07:30", "30 7 * * *"),
+        ("every day at 03:00", "0 3 * * *"),
+        ("daily at 07:30", "30 7 * * *"),
+        ("every monday at 08:00", "0 8 * * 1"),  # the words of the dashboard's role page
         ("monthly 1 09:00", "0 9 1 * *"),
     ],
 )
@@ -221,8 +268,14 @@ def test_ticket_agent_goes_to_run_start(ws):
 def test_interval_is_at_least_five_minutes():
     """Owner feedback 14 Nov (fb20): a repeat every N minutes starts at 5; hours are unchanged."""
     assert plain.parse("every 5 minutes", "UTC").cron == "*/5 * * * *"
-    for text in ("every 1 minute", "every 4 minutes"):
+    for text in ("every minute", "every 1 minute", "every 4 minutes"):
         with pytest.raises(plain.Plain, match="every 5 minutes"):
+            plain.parse(text, "UTC")
+
+
+def test_a_day_without_a_time_asks_for_the_time():
+    for text in ("every day", "daily"):
+        with pytest.raises(plain.Plain, match="every day 07:30"):
             plain.parse(text, "UTC")
 
 
@@ -309,3 +362,11 @@ def test_one_ticket_that_breaks_the_pass_never_stops_the_others_or_the_loop(ws, 
     monkeypatch.setattr(s, "tick", lambda now: (_ for _ in ()).throw(RuntimeError("whole pass")))
     s.run_forever(once=True)  # returns instead of ending the process with a traceback
     assert "pass failed: RuntimeError: whole pass" in capsys.readouterr().out
+
+
+def test_the_workspace_zone_is_read_past_a_byte_order_mark(tmp_path):
+    """ORCH-5500: Notepad and Windows PowerShell 5 put a byte order mark first in config.toml."""
+    (tmp_path / ".orch").mkdir()
+    text = '[workspace]\ntz = "Pacific/Auckland"\n'
+    (tmp_path / ".orch" / "config.toml").write_text(text, encoding="utf-8-sig")
+    assert plain.workspace_tz(tmp_path) == "Pacific/Auckland"

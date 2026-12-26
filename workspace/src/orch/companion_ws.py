@@ -355,6 +355,7 @@ def deliver(wid: str, key: str, path: str, rec: str) -> dict:
     name = f"meeting-{rec}.md"
     try:
         tickets.no_secret(root, {"transcript": data.decode("utf-8")}, "file")
+        tickets.mark_outside(root, tid)  # what people said in a call: never started by itself
         res = tickets.attach(root, tid, name, data, ACTOR, exact=name)
         if not res.get("existed"):
             tickets.apply_op(
@@ -406,8 +407,13 @@ def new_ticket(wid: str, title: str, rec: str) -> dict:
         return _err("unknown_workspace", id=wid)
     if not REC_RE.match(rec or ""):
         return _err("bad_recording", id=wid)
-    clean = (title or "").strip()
-    if not 3 <= len(clean) <= 120 or _clean(clean, 200) != clean:
+    # Companion sends "<the meeting's calendar title, up to 120> <date>" as it is: every kind of space (a
+    # no-break space is not printable) becomes a plain one and a long title is cut, so the meeting still
+    # gets its ticket.
+    clean = " ".join((title or "").split())
+    if len(clean) > 120:
+        clean = clean[:119].rstrip() + "…"
+    if len(clean) < 3 or _clean(clean, 200) != clean:
         return _err("bad_title", id=wid)
     slot = f"{wid}:{rec}"
     try:
@@ -426,7 +432,8 @@ def new_ticket(wid: str, title: str, rec: str) -> dict:
             made[slot] = "pending:" + clean  # written down before the ticket is made
             _save_delivered(made)
             try:
-                t = tickets.create(root, clean, ACTOR)
+                # made for a recording, whose words follow: marked in the first write
+                t = tickets.create(root, clean, ACTOR, ext=tickets.outside_ext())
             except Refused:
                 made.pop(slot, None)
                 _save_delivered(made)

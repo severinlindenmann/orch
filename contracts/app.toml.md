@@ -62,8 +62,12 @@ Older manifests: `public = true` means `auth = false`, `public = false` means `a
 
 ### The app's own variables (keys, tokens, settings)
 
-API keys, tokens and settings never go in the folder (the upload leaves out `.env` and refuses a file with a key in
-it). Set them on the server instead; the app reads them like the variables above:
+API keys, tokens and settings never go in the folder. The upload leaves out every file whose name starts with `.`
+(`.env`) and every file whose name looks like a key or a secrets file (`secrets.*`, `credentials*.json`, `*.pem`,
+`*.key`, `id_rsa`), and `orch publish app` and `orch publish check` name the files they left out. What is inside the
+other files is not scanned; only the app's name and the paths inside are. A code file named `secrets.py` or
+`secrets.js` is left out too: give it another name. Set keys on the server instead; the app reads them like the
+variables above:
 
     orch publish env set weekly-report OPENAI_API_KEY      # type the value (not shown), or pipe it in
     orch publish env set weekly-report --from .env         # NAME=value lines of a local file (the file stays here)
@@ -104,10 +108,10 @@ The server picks one of three modes with `ORCH_PUBLISH_SANDBOX`:
 | Mode | How an app runs |
 |---|---|
 | unset | A plain child process (development and tests only) |
-| `systemd` | One transient unit per app: own dynamic user, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `NoNewPrivileges`, `MemoryMax=256M`. Stacks static, python, node |
+| `systemd` | One transient unit per app: own dynamic user, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `NoNewPrivileges`, `MemoryMax=256M`. Stacks static, python, node. Apps share the server's network, so only one workspace can have apps (docs/publish.md, Sandbox) |
 | `container` | One container per app on the container engine (Kiri, Docker Engine API on `ORCH_PUBLISH_ENGINE_SOCKET`, default `/run/kiri/docker.sock`). All four stacks |
 
-Container mode, per app: its own network (one per app, so apps cannot reach each other), port published on `127.0.0.1` only, memory 128 MB, 0.5 CPU, 64
+Container mode, per app: its own network (one per app, so apps cannot reach each other), port published on `127.0.0.1` only, memory 128 MB, 0.5 CPU (the server's operator can give one app more), 64
 processes, read-only root with a `/tmp` tmpfs, no capabilities, `no-new-privileges`, runs as uid 61000 with the
 publish server's group. Code at `/app` (read-only while running), data at `/data` (the only writable folder). python uses
 `python:3.12-slim`, node `node:22-slim`; requirements are installed in a build step with network. Static apps run

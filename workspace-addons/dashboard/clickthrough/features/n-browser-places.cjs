@@ -12,7 +12,7 @@ module.exports = {
   covers: ['page:ticket'],
   async run({ page, open, reload, must, text, orch, workspace, addonOn, addonOff, until }) {
     await open('#home');
-    addonOn('browse');
+    await addonOn('browse');
     await until(s => (s.addons || []).some(a => a.dashboard?.panel === 'browser'), 'the Browser tab');
     await open('#addon/browse');
     // no site is allowed yet: the page asks for that first, and has no quiet line (ORCH-4802)

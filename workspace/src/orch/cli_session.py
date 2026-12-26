@@ -159,7 +159,7 @@ def dispatch(args, root: Path) -> bool:
         kind, number = _which(root, args)
         d = sessions.close(root, kind, by, number)
         name = d.get("title", kind)
-        again = f"{kind} {number}" if number and number > 1 else kind
+        again = sessions.words(kind, number)
         kept = (
             ""
             if kind == "terminal"
@@ -172,7 +172,8 @@ def dispatch(args, root: Path) -> bool:
         name = d.get("title", kind)
         if not d.get("interrupted"):
             raise Refused(
-                f"The {name} is not open, so there is no step to stop. Open it: orch session new {kind}"
+                f"The {name} is not open, so there is no step to stop. Open it: "
+                f"orch session new {sessions.words(kind, number)}"
             )
         _out(args, d, f"Stopped the current step of the {name}. It stays open; send it a message to go on.")
     elif args.sub == "bind":

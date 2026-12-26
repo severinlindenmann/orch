@@ -130,6 +130,22 @@ fn ended() -> Response {
     )
 }
 
+/// The end page of one sign-in: the web app's own has a button back to /app (ORCH-4938).
+fn ended_flow(c: &Connection, flow: &str) -> Response {
+    if !si::is_app_flow(c, flow) {
+        return ended();
+    }
+    secure(
+        html(
+            StatusCode::GONE,
+            "This sign-in has ended",
+            "<a class=\"btn primary lg\" href=\"/app\">Sign in again</a>",
+        ),
+        None,
+        None,
+    )
+}
+
 fn see_other(to: &str, form_to: Option<&str>, cookie: Option<String>) -> Response {
     let mut r = StatusCode::SEE_OTHER.into_response();
     if let Ok(v) = HeaderValue::from_str(to) {
@@ -379,7 +395,7 @@ async fn flow_page(
 ) -> Response {
     let c = app.db.lock().unwrap();
     let Ok(Some(f)) = si::open_flow(&c, &flow) else {
-        return ended();
+        return ended_flow(&c, &flow);
     };
     if f.step == "code" && cookie_matches(&h, &flow_cookie(&f.id), f.browser_hash.as_deref()) {
         return code_page(&app, &c, &f, None, StatusCode::OK);
@@ -396,7 +412,7 @@ async fn flow_page(
 
 /// The person who may continue this flow with one click: this browser holds a live web-app session of theirs with
 /// an authenticator code from the last 7 days (`webapp::continue_of`), the flow is a workspace's (not the web
-/// app's own), it has not passed the password step, it goes back exactly to the workspace's dashboard address
+/// app's own), it has not passed the password step, it goes back exactly to one of the workspace's dashboard addresses
 /// (never 127.0.0.1: a code sent to "this computer" would land on whatever runs there), and the person has a right
 /// on that workspace.
 fn may_continue(c: &Connection, f: &Flow, h: &HeaderMap) -> Option<String> {
@@ -406,16 +422,8 @@ fn may_continue(c: &Connection, f: &Flow, h: &HeaderMap) -> Option<String> {
     {
         return None;
     }
-    let dash: Option<String> = c
-        .query_row(
-            "SELECT dashboard_url FROM workspaces WHERE id=?1",
-            [&f.workspace],
-            |r| r.get(0),
-        )
-        .ok()
-        .flatten();
     let back = url::Url::parse(&f.return_to).ok()?;
-    if back.scheme() != "https" || Some(back.origin().ascii_serialization()) != dash {
+    if !si::is_dashboard(c, &f.workspace, &back).ok()? {
         return None;
     }
     let (person, _dev) = crate::webapp::continue_of(c, h).ok().flatten()?;
@@ -463,7 +471,7 @@ async fn continue_step(
     }
     let c = app.db.lock().unwrap();
     let Ok(Some(fl)) = si::open_flow(&c, &flow) else {
-        return ended();
+        return ended_flow(&c, &flow);
     };
     let Some(person) = may_continue(&c, &fl, &h) else {
         return see_other(&format!("/signin/{}?other=1", fl.id), None, None);
@@ -510,7 +518,7 @@ async fn password_step(
     let (person, hash, reserved) = {
         let c = app.db.lock().unwrap();
         let Ok(Some(fl)) = si::open_flow(&c, &flow) else {
-            return ended();
+            return ended_flow(&c, &flow);
         };
         if si::addr_blocked(&c, &addr) {
             return start_page(
@@ -565,7 +573,7 @@ async fn password_step(
     let ok = si::verify_password_async(hash, pw).await && !too_long;
     let c = app.db.lock().unwrap();
     let Ok(Some(fl)) = si::open_flow(&c, &flow) else {
-        return ended();
+        return ended_flow(&c, &flow);
     };
     let (true, Some(p)) = (ok, person) else {
         // the reserved rows stay: they are this wrong try
@@ -590,7 +598,7 @@ async fn password_step(
         )
         .unwrap_or(0);
     if n != 1 {
-        return ended();
+        return ended_flow(&c, &fl.id);
     }
     see_other(&format!("/signin/{}", fl.id), None, Some(set))
 }
@@ -609,7 +617,7 @@ async fn code_step(
     let typed = form(&body).get("code").cloned().unwrap_or_default();
     let c = app.db.lock().unwrap();
     let Ok(Some(fl)) = si::open_flow(&c, &flow) else {
-        return ended();
+        return ended_flow(&c, &flow);
     };
     let (Some(person), true) = (fl.person.clone(), fl.step == "code") else {
         return start_page(&app, &c, &fl, "", None, StatusCode::OK);
@@ -713,7 +721,7 @@ async fn oidc_begin(
     {
         let c = app.db.lock().unwrap();
         let Ok(Some(fl)) = si::open_flow(&c, &flow) else {
-            return ended();
+            return ended_flow(&c, &flow);
         };
         if si::addr_blocked(&c, &addr) {
             return message(
@@ -852,7 +860,7 @@ async fn oidc_back(
         return link_done(&c, &pending, &p, &issuer, &subject);
     }
     let Ok(Some(fl)) = si::open_flow(&c, &pending.target) else {
-        return ended();
+        return ended_flow(&c, &pending.target);
     };
     let Some(person) = oidc::linked_person(&c, &issuer, &subject).ok().flatten() else {
         si::fail(&c, &si::addr_key(&addr));
@@ -879,7 +887,7 @@ async fn oidc_back(
         )
         .unwrap_or(0);
     if n != 1 {
-        return ended();
+        return ended_flow(&c, &fl.id);
     }
     see_other(&format!("/signin/{}", fl.id), None, None)
 }
@@ -998,11 +1006,14 @@ async fn setup_start(
         Err(e) => return api_err(e),
     };
     let c = app.db.lock().unwrap();
-    let (id, name) = match setup_person(&c, v["token"].as_str().unwrap_or(""), &addr) {
+    let token = v["token"].as_str().unwrap_or("");
+    let (id, name) = match setup_person(&c, token, &addr) {
         Ok(x) => x,
         Err(e) => return api_err(e),
     };
-    let secret = si::new_totp_secret();
+    // ORCH-5154: the same tab gets the same key again (a reload, a phone that dropped the tab while the person was
+    // in the authenticator app), so the entry they scanned stays good
+    let secret = si::setup_totp_secret(&app.key, token, v["mark"].as_str().unwrap_or(""));
     if c.execute(
         "UPDATE people SET totp_pending=?2 WHERE id=?1",
         params![id, si::seal_totp(&app.key, &id, &secret)],
@@ -1070,7 +1081,7 @@ async fn setup_finish(
             "This password is too long. Use at most 1024 characters.",
         ));
     }
-    let typed = v["code"].as_str().unwrap_or("").trim().to_string();
+    let typed = si::code_norm(v["code"].as_str().unwrap_or(""));
     let (id, step, verified) = {
         let c = app.db.lock().unwrap();
         let (id, _) = match setup_person(&c, &token, &addr) {

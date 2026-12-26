@@ -156,3 +156,13 @@ def test_a_slow_program_pattern_is_refused_and_args_are_capped():
     ):
         rules.validate({**base, "watch": {"programs": pat}})
     assert targets.ARGS_SEARCHED <= 1000
+
+
+def test_the_settings_are_read_past_a_byte_order_mark(tmp_path):
+    """ORCH-5500: Notepad and Windows PowerShell 5 put a byte order mark first in config.toml."""
+    from orch_monitor import config
+
+    (tmp_path / ".orch").mkdir()
+    (tmp_path / ".orch" / "config.toml").write_text("[monitor]\nevery_s = 60\n", encoding="utf-8-sig")
+    got, problems = config.read(tmp_path)
+    assert got["every_s"] == 60 and problems == []

@@ -5,12 +5,13 @@ from __future__ import annotations
 import json
 import re
 
-from . import store
+from . import flow, journal, store
 
 PROMPT = "Edit lesson"
 _ANGLE = re.compile(r"[<>]")  # the dashboard shows plain text only (addon-view.schema.json)
 MAX_ROWS = 50  # maxItems of a list block in the view schema
 TITLE = "Saved lessons"
+SUGGESTED = "Suggested changes"
 
 
 _day = store.local_day  # one rule for the terminal and the page
@@ -43,12 +44,14 @@ def _item(root, r: dict) -> dict:
     sub = f"Added {_day(r['at'])} by {_who(r['by'])}"
     if r["outdated"]:
         sub += f" · last reviewed {_day(store.last_checked(r))}, check it still holds"
+    if r.get("times", 1) > 1:
+        sub += f" · learned {r['times']} times"
     src = _ticket(root, r["ticket"]) if r.get("ticket") else None
     if src:
         sub += f" · from {src.get('key') or src['id']}"
     item = {
         "title": r["text"],
-        "subtitle": sub,
+        "subtitle": sub[:200],
         "actions": [
             {
                 "label": "Edit",
@@ -72,13 +75,24 @@ def _item(root, r: dict) -> dict:
     return item
 
 
+def _suggestion(root, r: dict) -> dict:
+    """One click puts the line where it belongs. It waits only here: never a question, never on Review."""
+    item = _item(root, r)
+    item["subtitle"] = (f"Add this line to {flow.target_name(root, r['target'])} · " + item["subtitle"])[:200]
+    use = {"label": "Use it", "action": {"op": "addon.act", "args": {"verb": "use", "target": r["id"]}}}
+    item["actions"] = [use, item["actions"][-1]]
+    return item
+
+
 def build(root, page: int = 1) -> dict:
     """W-052 (owner 28 Nov): every lesson can be reached. ORCH-3614: a view holds ONE page of the list (50 rows,
     newest first), never all of them (1,005 lessons were 817 KB, over the dashboard's 256 KB view cap). With more
     than one page the list says which page it is (`page`), and the dashboard asks for another one with
     `orch lessons view --page <k>`. Each row keeps Edit and Delete. There is no delete-many."""
     data = store.load(root)
-    total = len(data["lessons"])
+    suggested = [r for r in data["lessons"] if flow.is_suggestion(r)]
+    lessons = [r for r in data["lessons"] if not flow.is_suggestion(r)]
+    total = len(lessons)
     pages = max(1, -(-total // MAX_ROWS))
     # a page past the end (lessons were deleted meanwhile) is the last one
     at = min(max(1, int(page or 1)), pages)
@@ -87,11 +101,11 @@ def build(root, page: int = 1) -> dict:
         "type": "list",
         "title": TITLE,
         "count": total,
-        "items": [_item(root, r) for r in data["lessons"][skip : skip + MAX_ROWS]],
+        "items": [_item(root, r) for r in lessons[skip : skip + MAX_ROWS]],
     }
     if pages > 1:
         block["page"] = {"at": at, "of": pages, "from": skip}
-    if not total:
+    if not data["lessons"]:
         block["empty"] = {
             "title": "No lessons yet",
             "text": "Your helper adds a lesson when it learns something the next helper should know. Nothing to do for you.",
@@ -101,12 +115,12 @@ def build(root, page: int = 1) -> dict:
         "generated_at": store.now(),
         "blocks": [block],
     }
+    if suggested:
+        rows = [_suggestion(root, r) for r in suggested[:MAX_ROWS]]
+        view["blocks"].insert(0, {"type": "list", "title": SUGGESTED, "count": len(suggested), "items": rows})
+    if counts := flow.week(root, data["lessons"], journal.read(root)):
+        view["blocks"].append({"type": "footnote", "text": counts})
     notes = []
-    if data["shown"] < total:
-        notes.append("The list is too long: helpers see only the newest lessons. Shorten or delete old ones.")
-        # E2E r12 #22: the notice's one button says what it does and opens the oldest lessons (a link to this page
-        # becomes the notice's page button on the dashboard)
-        view["header"] = {"link": {"label": "Review old lessons", "to": "app:addon/lessons"}}
     n = data["unreadable"]
     if n:
         what = (

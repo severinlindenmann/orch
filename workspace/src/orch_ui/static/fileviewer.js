@@ -198,12 +198,15 @@
     return root;
   }
   // Small, safe Markdown: headings, lists, tables, quotes, rules, code, emphasis and web links; HTML stays text.
-  function inlineMd(text, f) {
+  // ORCH-5663: marks nest (a link inside bold, bold inside a link), and an address keeps one pair of its own
+  // brackets (`.../Foo_(bar)`). `inLink` = the words of a link: emphasis is drawn, no second link is made inside.
+  function inlineMd(text, f, inLink = false) {
     const out = document.createDocumentFragment();
-    const re = /!\[([^\]]*)\]\(([^)\s]+)\)|\[([^\]]+)\]\(([^)\s]+)\)|\*\*([^*]+)\*\*|\*([^*]+)\*|`([^`]+)`/g;
+    const plain = s => inLink ? s : linkText(s);
+    const re = /!\[([^\]]*)\]\(((?:[^()\s]|\([^()\s]*\))+)\)|\[([^\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)|\*\*([^*]+)\*\*|\*([^*]+)\*|`([^`]+)`/g;
     let last = 0, m;
     while ((m = re.exec(text))) {
-      if (m.index > last) out.append(linkText(text.slice(last, m.index)));
+      if (m.index > last) out.append(plain(text.slice(last, m.index)));
       if (m[2] !== undefined) {
         if (f?.name && /^[A-Za-z0-9._ \/-]+$/.test(m[2]) && !/^\/|\.\./.test(m[2])) {
           const dir = f.name.includes('/') ? f.name.slice(0, f.name.lastIndexOf('/') + 1) : '';
@@ -211,15 +214,15 @@
         } else out.append(m[1]);
       } else if (m[4] !== undefined) {
         const url = webUrl(m[4]);
-        if (url) { const a = el('a', 'text-link', m[3]); a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer'; out.append(a); }
+        if (url && !inLink) { const a = el('a', 'text-link'); a.append(inlineMd(m[3], f, true)); a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer'; out.append(a); }
         else out.append(m[3]);
       }
-      else if (m[5] !== undefined) { const strong = el('strong'); strong.append(linkText(m[5])); out.append(strong); }
-      else if (m[6] !== undefined) { const em = el('em'); em.append(linkText(m[6])); out.append(em); }
-      else { const code = el('code'); code.append(linkText(m[7])); out.append(code); }
+      else if (m[5] !== undefined) { const strong = el('strong'); strong.append(inlineMd(m[5], f, inLink)); out.append(strong); }
+      else if (m[6] !== undefined) { const em = el('em'); em.append(inlineMd(m[6], f, inLink)); out.append(em); }
+      else { const code = el('code'); code.append(plain(m[7])); out.append(code); }
       last = m.index + m[0].length;
     }
-    if (last < text.length) out.append(linkText(text.slice(last)));
+    if (last < text.length) out.append(plain(text.slice(last)));
     return out;
   }
   function renderMd(src, f = {}) {
@@ -536,7 +539,7 @@
       d.dataset.kind = kind;
       // ORCH-827: a file shown here counts as opened (thumbnails and previews do not); the page tells which run files
       // nobody opened. Fire and forget: no answer is needed and a failure changes nothing on screen.
-      if (f.tid && f.kind && f.name && window.fetch) fetch('/api/file-opened?t=' + encodeURIComponent(f.tid) + '&k=' + encodeURIComponent(f.kind) + '&n=' + encodeURIComponent(f.name), {credentials:'same-origin', cache:'no-store'}).catch(() => {});
+      if (f.tid && f.kind && f.name && window.fetch) fetch('/api/file-opened?t=' + encodeURIComponent(f.tid) + '&k=' + encodeURIComponent(f.kind) + '&n=' + encodeURIComponent(f.name), {method:'POST', credentials:'same-origin', cache:'no-store'}).catch(() => {});
       eyebrow.textContent = [opts.context, files.length > 1 ? (index + 1) + ' of ' + files.length + (files.length === 1 ? ' file' : ' files') : ''].filter(Boolean).join('  /  ');
       title.textContent = f.title;
       const base = f.meta || WORD[kind];
@@ -584,5 +587,16 @@
     if (!render) { fail(body, f, f.size > 25 * 1048576, true); ready(); return; }
     Promise.resolve().then(() => render(f, body, ctx)).then(ready).catch(e => { if (host._fvToken !== mine) return; const b = el('div', 'fv-body'); fail(b, f, e && e.large); host.replaceChildren(b); });
   }
+  // ORCH-4923: an outside link clicked in a ticket's web page. The frame may open no tab itself (it would have to leave
+  // its sandbox, and could then open the dashboard), so it sends the address here. Opened only for one of our own page
+  // frames, right after a click, only a web address on another origin, with no handle back.
+  window.addEventListener?.('message', e => {
+    const to = e.data && e.data.orchOpenLink;
+    if (typeof to !== 'string' || !navigator.userActivation?.isActive) return;
+    if (![...document.querySelectorAll('iframe')].some(f => f.contentWindow === e.source && String(f.getAttribute('src')).startsWith('/view/'))) return;
+    let u;
+    try { u = new URL(to, location.href); } catch (_) { return; }
+    if ((u.protocol === 'http:' || u.protocol === 'https:') && u.origin !== location.origin) window.open(u.href, '_blank', 'noopener,noreferrer');
+  });
   window.FileViewer = {open: show, inline, thumb, kindOf, word: k => WORD[k], urlOf, stampOf, extOf, parseDelimited, renderMd, renderNotebook, linkText, linkify, webUrl};
 })();

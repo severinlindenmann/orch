@@ -45,7 +45,7 @@ struct PrimaryButtonStyle: ButtonStyle {
             .frame(maxWidth: .infinity, minHeight: 48)
             .foregroundStyle(muted || !enabled ? Theme.text.opacity(0.75) : Theme.onBrand)
             .background(muted || !enabled ? Theme.surface3 : Theme.brand, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
-            .opacity(configuration.isPressed ? 0.8 : 1)
+            .pressFeedback(configuration.isPressed, dim: 0.8)
             .contentShape(Rectangle())
     }
 }
@@ -69,7 +69,8 @@ struct ChoiceButtonStyle: ButtonStyle {
                 .foregroundStyle(primary ? Theme.onBrand : Theme.text)
                 .background(primary ? Theme.brand : Color.clear, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
                 .overlay { if !primary { RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous).stroke(Theme.borderStrong, lineWidth: 1.5) } }
-                .opacity(configuration.isPressed ? 0.75 : faded ? 0.45 : 1)
+                .opacity(faded ? 0.45 : 1).animation(Motion.smooth, value: faded)
+                .pressFeedback(configuration.isPressed, dim: 0.75)
                 .contentShape(Rectangle())
         }
     }
@@ -97,7 +98,7 @@ struct ChoiceRow<Content: View>: View {
 
 struct PressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.opacity(configuration.isPressed ? 0.7 : 1)
+        configuration.label.pressFeedback(configuration.isPressed)
     }
 }
 
@@ -110,6 +111,7 @@ struct SecondaryButtonStyle: ButtonStyle {
                         in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous).stroke(Theme.borderStrong))
             .contentShape(Rectangle())
+            .pressFeedback(configuration.isPressed, dim: 1)
     }
 }
 
@@ -138,7 +140,7 @@ struct WideButtonStyle: ButtonStyle {
             .frame(maxWidth: .infinity, minHeight: 48)
             .overlay { if bordered { RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous).stroke(Theme.borderStrong) } }
             .contentShape(Rectangle())
-            .opacity(configuration.isPressed ? 0.6 : 1)
+            .pressFeedback(configuration.isPressed, dim: 0.6)
     }
 }
 
@@ -287,6 +289,6 @@ struct PresenceDot: View {
 
 /// Voice note, memo and recording timer text: two-digit minutes and seconds ("00:01", "01:30").
 func clockText(_ seconds: Double) -> String {
-    let n = seconds.isFinite ? max(0, Int(seconds)) : 0
+    let n = seconds.isFinite ? Int(min(max(seconds, 0), MediaClock.longest)) : 0   // cut before Int(): a huge number would stop the app
     return String(format: "%02d:%02d", n / 60, n % 60)
 }

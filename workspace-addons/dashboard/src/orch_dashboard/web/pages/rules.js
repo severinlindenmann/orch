@@ -2,17 +2,40 @@
 // Rules (#rules, ORCH-4334; draft B "one timeline" that Severin picked on ORCH-4109): every change to what helpers may
 // do here, newest first, with who made it. Menu word and page title: RULES_PAGE_NAME (pages/rules-name.js).
 // Data: /api/rules = `orch config changes --json --did` (workspace/src/orch/rulelog.py): {started, week_start, changes,
-// areas}. Read once with what the rules did; By, Area and the switch only filter here, in the browser. "Load earlier"
-// reads the next 200 with ?before=. The page shows and links: each rule is still changed on its own page.
+// areas}. Read once with what the rules did; By, Area and the switch only filter here, in the browser. A read
+// holds the newest 200 changes and the newest 200 rows of what the rules did, each counted for itself; "Load earlier"
+// reads the next ones with ?before=, and the re-read every 20 seconds keeps them (rlJoin). The page shows and links:
+// each rule is still changed on its own page.
 // Kit looks (widgets.css, gallery "Rule changes timeline"): .rlog-filters, .rlog, .rlog-day, .rlog-item, .rlog-more,
 // .rlog-nohist-row.
 const RL_PAGE = 200;
-const RL_ICON = {ask:'comment', review:'shield', protected:'box', contacts:'phone', skills:'list', usage:'chart', monitor:'monitor', browse:'globe'};
+const RL_ICON = {ask:'comment', review:'shield', protected:'box', contacts:'phone', skills:'list', spending:'chart', computer:'monitor', web:'globe'};
 const RL_MONTH = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const RL_DAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const rlUi = {data:null, at:0, loading:false, failed:false, more:false, moreLoading:false, who:'all', area:'all', did:false, open:new Set()};
+const rlUi = {data:null, at:0, loading:false, failed:false, more:{change:false, did:false}, moreLoading:false, who:'all', area:'all', did:false, open:new Set()};
 const rlArr = v => Array.isArray(v) ? v : [];
 const rlKey = c => [c.at, c.area, c.what, c.by].join('|');
+const rlKind = c => c.kind === 'did' ? 'did' : 'change';
+const rlOf = (rows, kind) => rows.filter(c => rlKind(c) === kind);
+const rlLast = rows => rows.length ? String(rows[rows.length - 1].at) : '';
+
+// ---- two reads into one list. Each kind stays without a hole: `older` rows join only where they meet `newer` ones.
+// more[kind]: the core still has older rows of that kind.
+function rlJoin(newer, older) {
+  const changes = [], more = {};
+  for (const kind of ['change', 'did']) {
+    const top = rlOf(newer.changes, kind), low = rlOf(older.changes, kind), have = new Set(top.map(rlKey));
+    const end = rlLast(top), meets = low.length > 0 && String(low[0].at) >= end;
+    const add = newer.more[kind] && meets ? low.filter(c => String(c.at) <= end && !have.has(rlKey(c))) : [];
+    changes.push(...top, ...add);
+    more[kind] = newer.more[kind] && (!meets || older.more[kind]);
+  }
+  changes.sort((a, b) => String(a.at) < String(b.at) ? 1 : String(a.at) > String(b.at) ? -1 : 0);
+  return {changes, more};
+}
+const rlFull = rows => ({change:rlOf(rows, 'change').length >= RL_PAGE, did:rlOf(rows, 'did').length >= RL_PAGE});
+// the kinds the filters show that have older rows; what the rules did counts only while it is shown
+const rlEarlier = () => ['change', 'did'].filter(k => rlUi.more[k] && (k === 'change' || (rlUi.did && rlUi.who === 'all')));
 
 // ---- reading
 async function rulesLoad(force = false) {
@@ -24,21 +47,26 @@ async function rulesLoad(force = false) {
     if (!res.ok) throw new Error(String(res.status));
     const d = await res.json();
     if (!Array.isArray(d?.changes) || !Array.isArray(d?.areas)) throw new Error('shape');
-    rlUi.data = d; rlUi.failed = false; rlUi.more = d.changes.length >= RL_PAGE;
+    const all = rlJoin({changes:d.changes, more:rlFull(d.changes)}, {changes:rlArr(rlUi.data?.changes), more:rlUi.more});
+    rlUi.data = {...d, changes:all.changes}; rlUi.more = all.more; rlUi.failed = false;
   } catch (_) { rlUi.failed = true; }
   finally { rlUi.loading = false; rlUi.at = Date.now(); }  // a failed read waits as long as a good one
   if (route().kind === 'rules') render();
 }
 async function rulesMore() {
-  const rows = rlArr(rlUi.data?.changes), last = rows[rows.length - 1];
-  if (!last || rlUi.moreLoading) return;
+  const kinds = rlEarlier();
+  if (!kinds.length || rlUi.moreLoading) return;
+  // the newest of the ends, so no shown kind skips a row
+  const before = kinds.map(k => rlLast(rlOf(rlArr(rlUi.data?.changes), k))).sort().pop();
   rlUi.moreLoading = true; render();
   try {
-    const res = await fetch('/api/rules?before=' + encodeURIComponent(last.at), {cache:'no-store'});
+    const res = await fetch('/api/rules?before=' + encodeURIComponent(before), {cache:'no-store'});
     if (!res.ok) throw new Error(String(res.status));
-    const d = await res.json(), have = new Set(rows.map(rlKey)), more = rlArr(d.changes).filter(c => !have.has(rlKey(c)));
-    rlUi.data = {...rlUi.data, changes:rows.concat(more)};
-    rlUi.more = rlArr(d.changes).length >= RL_PAGE && more.length > 0;
+    const got = rlArr((await res.json()).changes), rows = rlArr(rlUi.data?.changes);  // rows: a re-read may have come in between
+    const all = rlJoin({changes:rows, more:rlUi.more}, {changes:got, more:rlFull(got)});
+    // nothing new for these kinds: the core has no older row to give
+    for (const k of kinds) if (rlOf(all.changes, k).length === rlOf(rows, k).length && !rlOf(got, k).some(c => String(c.at) < before)) all.more[k] = false;
+    rlUi.data = {...rlUi.data, changes:all.changes}; rlUi.more = all.more;
   } catch (_) { window.orch.toast('Could not read the earlier changes. Try again.', 'error'); }
   finally { rlUi.moreLoading = false; }
   if (route().kind === 'rules') render();
@@ -145,7 +173,7 @@ function rulesPage() {
   }
   if (!shown.length) kids.push(h('p', {className:'rlog-none', 'data-key':'rules-nomatch'}, 'Nothing matches this filter.',
     h('button', {type:'button', className:'btn outline sm', 'data-rl-act':'reset', 'data-key':'rules-reset'}, 'Show all')));
-  if (rlUi.more) kids.push(h('div', {className:'rlog-acts'}, h('button', {type:'button', className:'btn outline sm', 'data-rl-act':'more', 'data-key':'rules-more', disabled:rlUi.moreLoading ? '' : null}, rlUi.moreLoading ? 'Loading…' : 'Load earlier changes')));
+  if (rlEarlier().length) kids.push(h('div', {className:'rlog-acts'}, h('button', {type:'button', className:'btn outline sm', 'data-rl-act':'more', 'data-key':'rules-more', disabled:rlUi.moreLoading ? '' : null}, rlUi.moreLoading ? 'Loading…' : 'Load earlier changes')));
   const log = h('section', {className:'card rlog', 'aria-label':'Rule changes', 'data-key':'rules-log'},
     h('p', {className:'sr-only', role:'status', 'aria-live':'polite'}, shown.length + (shown.length === 1 ? ' line shown' : ' lines shown')), kids);
   // the day the log started; on that very day "since today" says nothing, so it says not yet

@@ -370,7 +370,6 @@ test('ORCH-817: an ended helper without a ticket keeps its pane with Start again
   assert.match(source, /ended:!running && x\.kind !== 'terminal' && \(x\.open !== true \|\| \(!!window\.LiveSessions\?\.ready && !live\)\)/);
   assert.match(source, /sess\?\.ended \? h\('div', \{className:'live-pb live-pb-start'\}, liveEndedBody\(sess, label\)\)/);
   assert.match(source, /liveStartAgain\(b\.dataset\.liveAgain, b\)/);
-  assert.match(source, /act\('session\.new', \{kind\}, \{quiet:true\}\)/);
   assert.match(source, /liveHistBody\(sess\)/);
 });
 
@@ -503,12 +502,12 @@ test('the pane header follows the live session: ended is no helper, needs you sa
   const you = L.liveLayerHelper({status:'needs-you', detail:'Your answer'}, {state:'idle', word:'Idle', detail:''});
   assert.equal(you.state, 'you'); assert.equal(you.word, 'Needs you'); assert.equal(you.detail, 'Your answer');
   assert.equal(L.liveLayerHelper({status:'idle'}, own).state, 'idle');
-  const hold = {state:'waiting', word:'On hold', detail:'Waits on a script'};
+  const hold = {state:'waiting', word:'Waiting', detail:'Waits on a script'};
   assert.equal(L.liveLayerHelper({status:'working'}, hold), hold, 'the page keeps its finer word for a working session');
   assert.equal(L.liveLayerHelper(null, own), own, 'before the first answer the page state stays');
 });
 
-test('before the page state arrives a working session keeps the API word (Blocked, On hold)', () => {
+test('before the page state arrives a working session keeps the API word (Blocked, Waiting)', () => {
   const x = L.liveLayerHelper({status:'working', word:'Blocked', detail:'No update for a while'}, null);
   assert.equal(x.state, 'stuck'); assert.equal(x.word, 'Blocked');
   assert.equal(L.liveLayerHelper({status:'working', word:'Working'}, null).word, 'Working');
@@ -560,7 +559,7 @@ test('ORCH-1643: a suggested answer is highlighted only with the helper\'s reaso
 test('ORCH-1643: a layer never placed opens on the right on a desktop under 1600 px (the page keeps its height), at the bottom at 1920 and on a phone; a saved place wins', () => {
   const {liveLayerFirstPlace, liveLayerRead, LIVE_LAYER_KEY} = load();
   assert.equal(liveLayerFirstPlace(1280, false), 'right');
-  assert.equal(liveLayerFirstPlace(1920, false), 'bottom');
+  assert.equal(liveLayerFirstPlace(1920, false), 'right');  // ORCH-4701: the chat comes along at the right
   assert.equal(liveLayerFirstPlace(390, true), 'bottom');
   assert.equal(liveLayerRead(null, '', 'right').last, 'right');
   const st = {getItem:() => JSON.stringify({mode:'bar', last:'bottom', panes:[]})};
@@ -775,6 +774,29 @@ test('W-047: the session takes the starting pane\'s place; a reload drops the st
   assert.equal(JSON.stringify(L.liveLayerRead(store).panes), '["ORCH-1"]');
 });
 
+// ORCH-5492: Split right / Split down offers a new Plain terminal only where the bar's New does (ORCH-3738): with
+// 'Let me type into the plain terminal' off it could only be watched. Run with the bar's own filter, not a copy.
+test('ORCH-5492: the Split menu has a Plain terminal only when typing into it is turned on', () => {
+  const bar = require('../src/orch_dashboard/web/pages/livebar.js');
+  const start = source.indexOf('const liveSplitPlain ='), end = source.indexOf('let liveSplitWant');
+  assert.ok(start > 0 && end > start);
+  const flat = c => c.flat(Infinity).filter(x => x != null && x !== false);
+  const ctx = {h:(tag, attrs, ...children) => ({tag, attrs, children:flat(children)}), fragment:(...children) => flat(children), liveIc:() => null,
+    liveBarNewKinds:bar.liveBarNewKinds, liveBesideNote:() => 'four', LIVE_MAX:4, liveLayerSession:() => null, clean:x => x, state:{settings:{}}};
+  vm.createContext(ctx); vm.runInContext(source.slice(start, end) + ';this.menu = liveSplitMenu;', ctx);
+  const keys = () => flat(ctx.menu('split:right:ORCH-1', 'ORCH-1', 'ORCH-1 Demo', [], '').children).map(x => x.attrs?.['data-key']).filter(Boolean);
+  assert.deepEqual(keys(), ['live-split-chat', 'live-split-term'], 'setting off (the default): no Plain terminal');
+  ctx.state = {settings:{terminal_typing_on:'yes'}};
+  assert.deepEqual(keys(), ['live-split-chat', 'live-split-term'], 'only a real true turns it on');
+  ctx.state = null;
+  assert.deepEqual(keys(), ['live-split-chat', 'live-split-term'], 'no state yet: no Plain terminal');
+  ctx.state = {settings:{terminal_typing_on:true}};
+  assert.deepEqual(keys(), ['live-split-chat', 'live-split-term', 'live-split-plain'], 'setting on: Plain terminal is the last row');
+  // a click that still arrives (an old menu on screen while the setting went off) starts nothing
+  const act = source.slice(source.indexOf("else if (act === 'split-new') {"), source.indexOf("else if (act === 'select')"));
+  assert.match(act, /if \(liveSplitPlain\(\) && window\.LiveNew\?\.start\) window\.LiveNew\.start\('terminal'\); else liveSplitWant = null;/);
+});
+
 test('W-048: five named choices remain visible and unavailable placements explain why', () => {
   const start = source.indexOf('const liveOpt ='), end = source.indexOf('// Add beside', start);
   const ctx = {h:(tag, attrs, ...children)=>({tag,attrs,children:children.flat().filter(x=>x != null)}),liveIc:()=>null,
@@ -808,4 +830,25 @@ test('ORCH-4607: a selection in a pane holds a repaint the person did not cause,
   assert.equal(step(null, {changed:true, mine:false, selecting:true, now:1}).hold, false, 'a pane opened, closed or moved paints');
   assert.equal(step(null, {changed:true, mine:true, selecting:false, now:1}).hold, false);
   assert.equal(step(null, {changed:false, mine:true, selecting:true, now:1}).hold, false);
+});
+
+test('ORCH-5536: Continue on an ended Empty helper 2 starts number 2 by its id, also on Try again; number 1 sends the kind', async () => {
+  const fn = source.slice(source.indexOf('async function liveStartAgain('), source.indexOf("document.addEventListener('click', e => {\n  const b = e.target.closest?.('#live-dock [data-live-again]')"));
+  assert.match(fn, /^async function liveStartAgain\(/);
+  assert.match(source, /'data-live-again':sess\.kind, 'data-session':sess\.id/);
+  const {liveEndSessionArgs} = require(path.join(__dirname, '../src/orch_dashboard/web/pages/live-end.js'));
+  const calls = [], fails = [];
+  const ctx = {liveEndSessionArgs, array: v => Array.isArray(v) ? v : [], ok: true,
+    state: {sessions: [{id:'t_emp111', kind:'empty', number:1}, {id:'t_emp222', kind:'empty', number:2}]},
+    act: async (op, args) => { calls.push([op, JSON.parse(JSON.stringify(args))]); return {ok: ctx.ok, text: ''}; },
+    window: {orch: {toast() {}}, liveFail: (t, f, again) => fails.push(again)}};
+  vm.createContext(ctx);
+  vm.runInContext(fn + '\nthis.go = liveStartAgain;', ctx);
+  await ctx.go('empty', {dataset: {session: 't_emp222'}});
+  await ctx.go('empty', {dataset: {session: 't_emp111'}});
+  assert.deepEqual(calls, [['session.new', {kind:'empty', session:'t_emp222'}], ['session.new', {kind:'empty'}]]);
+  ctx.ok = false; calls.length = 0;
+  await ctx.go('empty', {dataset: {session: 't_emp222'}});
+  await fails[0]();
+  assert.deepEqual(calls.map(c => c[1]), [{kind:'empty', session:'t_emp222'}, {kind:'empty', session:'t_emp222'}]);
 });

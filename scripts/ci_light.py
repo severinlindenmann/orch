@@ -15,7 +15,8 @@ Which workspace tests: every changed test file, and every test file that imports
 workspace/src/orch (`orch.<module>` or `from orch import ..., <module>`). A change to what all tests share
 (conftest, fakes, pyproject, uv.lock), a changed module no test imports, or test files bigger than one part runs
 one hash part of the suite (--part 1/BROAD_PARTS) instead: a sample in about 4 minutes; the queue group runs all.
-The changed test files run by name next to that sample (ORCH-4834), unless they alone are bigger than one part.
+The changed test files run by name next to that sample (ORCH-4834), unless they alone are bigger than one part; the
+sample leaves out every file that ran whole before it (ORCH-4872).
 
 The group set (--group, ORCH-1177): the before-merge checks of a merge queue group, run on this computer in a clean
 copy of the group commit (the queue's local check, ORCH-1123/1124). Every text check, brand wording, contracts,
@@ -30,6 +31,8 @@ Usage: python3 scripts/ci_light.py --base origin/develop --plan   prints the ste
        python3 scripts/ci_light.py --base origin/develop          runs the steps in order, stops at the first red
        python3 scripts/ci_light.py --rules                        only the whole-tree rule checks (seconds; the
                                                                   merge queue's precheck on a group's tree)
+       node scripts/spare_mac.cjs light --base origin/develop     the same steps on a spare Mac (--steps: the plan it
+                                                                  hands over, as the copy there has no git history)
        python3 scripts/ci_light.py --base <base> --group [--plan]  the group set
 Plain Python, no packages.
 """
@@ -127,7 +130,7 @@ E2E_SMOKE_STEP = {"name": "e2e smoke", "cwd": ".", "cmd": "e2e/run.sh smoke-offl
 # workspace tests. brand/tests/test_ci_group_set.py fails when server or phone code names a contract not listed.
 SERVER_CONTRACTS = (
     r"contracts/(look|relay-api|relay-signin|publish-api|crypto|msgsig|tool-alert|blocks|chat-groups|transcription"
-    r"|message-standard|relay-partners|mcp-return)[^/]*$"
+    r"|message-standard|relay-partners|mcp-return|common)[^/]*$"
     r"|contracts/(message|message-v2|phone-api|workspaces|subscriber-event)\.schema\.json$"
     r"|contracts/(look|vectors|review|examples/message)/|contracts/examples/ticket/valid-refs\.json$"
 )
@@ -313,6 +316,18 @@ def own_tests(files: list[str], texts: dict[str, str]) -> list[str]:
     return own if sum(len(texts[n]) for n in own) / total <= MAX_SHARE else []
 
 
+def left_out(ran: list[str]) -> str:
+    """The sample's --ignore words for the test files that ran whole before it, so nothing runs twice (ORCH-4872: about
+    a quarter of them). Whole files only: a file with a test run by its node id stays in, as pytest's --deselect
+    matches by prefix and could drop another test."""
+    return "".join(" " + shlex.quote(f"--ignore=tests/{t}") for t in ran if "::" not in t)
+
+
+# With xdist (ORCH-4872): one after another they took 130-168 s on GitHub, most of it waiting for a shell or a lock
+BRAND_CMD = (
+    "uv run -q --no-project --python '>=3.11' --with pytest --with pytest-xdist python -m pytest -q -n auto"
+    " -p no:cacheprovider brand/tests"
+)
 GENERATED = {
     "name": "generated files are current (shipped_addons.json)",
     "cwd": "workspace",
@@ -333,7 +348,7 @@ def plan(
     docs: the changed add-on files that are only documentation (docs_only): they run orch's docs test instead of
     their add-on's suite."""
     steps: list[dict] = [
-        {"name": "brand: words, tokens, CI time limits", "cwd": ".", "cmd": "python -m pytest -q brand/tests"},
+        {"name": "brand: words, tokens, CI time limits", "cwd": ".", "cmd": BRAND_CMD},
         {"name": "style rules", "cwd": ".", "cmd": "python scripts/check_style.py"},
     ]
     if any(f.startswith(("workspace/", "workspace-addons/")) for f in files):
@@ -359,7 +374,8 @@ def plan(
         tests, broad = pick_tests(files, texts)
         if broad:
             tests = own_tests(files, texts)
-        tests = [t for t in tests if t not in rule_tests(texts)]  # they ran in the step above
+        rules = rule_tests(texts)
+        tests = [t for t in tests if t not in rules]  # they ran in the step above
         if tests:
             what = "this pull request changed" if broad else "that read the changed code"
             steps.append(
@@ -374,7 +390,7 @@ def plan(
                 {
                     "name": f"workspace: test sample (part 1/{BROAD_PARTS}; the queue group runs all)",
                     "cwd": "workspace",
-                    "cmd": f"uv run pytest -q -n auto --part 1/{BROAD_PARTS} --budget 90",
+                    "cmd": f"uv run pytest -q -n auto --part 1/{BROAD_PARTS} --budget 90" + left_out(rules + tests),
                 }
             )
     if docs:
@@ -422,7 +438,9 @@ def plan(
             {
                 "name": "headless Chromium for the page tests",
                 "cwd": ".",
-                "cmd": f"npm install -g -s playwright@{PLAYWRIGHT} && playwright install --with-deps chromium",
+                # on a spare Mac (scripts/spare_mac.cjs) run.cjs brings its own Playwright, and nobody installs packages
+                "cmd": f'[ -n "$ORCH_SPARE_MAC_FROM" ] || {{ npm install -g -s playwright@{PLAYWRIGHT}'
+                " && playwright install --with-deps chromium; }",
             }
         )
     if clicks:  # deleted ones are left out: run.cjs refuses a name it does not know
@@ -454,7 +472,7 @@ def rules_plan(texts: dict[str, str]) -> list[dict]:
 
 
 # -- the group set (--group) -----------------------------------------------------------------------------------
-WORKERS = 8  # test workers at most: this Mac is a 12-core machine other helpers share (ORCH-1123)
+WORKERS = 8  # test workers at most when the host has no slots; else its worker budget (host_slot, ORCH-4863)
 ADDON_JOB = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$")
 ADDON_DIR = re.compile(r"^\s+working-directory:\s*workspace-addons/([A-Za-z0-9_-]+)\s*$")
 ADDON_PYTEST = re.compile(r"^\s+(?:- )?run:\s*uv run pytest\b.*?-n\s+(\S+)")  # a step line or a run: under a named step
@@ -587,7 +605,8 @@ def workspace_steps(files: list[str], texts: dict[str, str]) -> list[dict]:
     than GitHub (ORCH-1180), so before the merge only what the group can break runs, the rest after it:
     the rule tests over the whole tree (always, about 15 s), then the test files that read the changed code, or the
     1/BROAD_PARTS hash sample when the change is broad (what all tests share, an unknown module, contracts, or more
-    than one part). A group that changes nothing under workspace/ or contracts/ runs the rule tests only."""
+    than one part) next to the group's own changed test files. A group that changes nothing under workspace/ or
+    contracts/ runs the rule tests only."""
     rules = rule_tests(texts)
     steps = [
         {
@@ -602,23 +621,25 @@ def workspace_steps(files: list[str], texts: dict[str, str]) -> list[dict]:
     if core and not broad:
         tests, broad = pick_tests(core, texts)
     if broad:
+        tests = own_tests(core, texts)
+    whole = {r.split("::")[0] for r in rules if "::" not in r}
+    tests = [t for t in tests if t not in whole]
+    if tests:
+        what = "this group changed" if broad else "that read the changed code"
+        steps.append(
+            {
+                "name": f"workspace: {'the ' if broad else ''}{len(tests)} test file(s) {what}",
+                "cwd": "workspace",
+                "cmd": f'uv run pytest -q -n {WORKERS} -m "not slow" '
+                + " ".join(shlex.quote(f"tests/{t}") for t in tests),
+            }
+        )
+    if broad:
         steps.append(
             {
                 "name": f"workspace: test sample (part 1/{BROAD_PARTS}; the rest runs after the merge)",
                 "cwd": "workspace",
-                "cmd": f'uv run pytest -q -n {WORKERS} -m "not slow" --part 1/{BROAD_PARTS}',
-            }
-        )
-        return steps
-    whole = {r.split("::")[0] for r in rules if "::" not in r}
-    tests = [t for t in tests if t not in whole]
-    if tests:
-        steps.append(
-            {
-                "name": f"workspace: {len(tests)} test file(s) that read the changed code",
-                "cwd": "workspace",
-                "cmd": f'uv run pytest -q -n {WORKERS} -m "not slow" '
-                + " ".join(shlex.quote(f"tests/{t}") for t in tests),
+                "cmd": f'uv run pytest -q -n {WORKERS} -m "not slow" --part 1/{BROAD_PARTS}' + left_out(rules + tests),
             }
         )
     return steps
@@ -790,6 +811,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--all-tests", action="store_true", help="--group: every not-slow workspace test, not the picked ones"
     )
+    ap.add_argument("--steps", type=json.loads, help="run these steps (the JSON of --plan) instead of working them out")
     a = ap.parse_args(argv)
     slot = None if a.plan else host_slot(first=bool(a.group and os.environ.get("ORCH_CHECK_BASE")))
     try:
@@ -801,7 +823,7 @@ def main(argv: list[str] | None = None) -> int:
 
 def host_slot(first: bool = False):
     """One host test slot for the whole set (orch.hostslots, ORCH-4007): its pytest runs use it (they run below
-    this process) and WORKERS comes down to the host's budget. The merge queue's own check waits first in line.
+    this process) and WORKERS is the host's worker budget. The merge queue's own check waits first in line.
     Never on GitHub's machines; a failure here only prints a line."""
     global WORKERS
     if os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted":
@@ -813,9 +835,9 @@ def host_slot(first: bool = False):
             sys.path.insert(0, str(ROOT / "workspace" / "src"))
             from orch import hostslots
         d = hostslots.folder()
-        WORKERS = max(1, min(WORKERS, hostslots.limits(d)["workers"]))
+        WORKERS = hostslots.limits(d)["workers"]
         say = lambda line: print(line, flush=True)  # noqa: E731
-        return hostslots.acquire("tests", "ci_light " + ROOT.name, say=say, d=d, first=first)
+        return hostslots.acquire("tests", "ci_light " + ROOT.name, say=say, d=d, first=first, workers=WORKERS)
     except Exception as e:  # noqa: BLE001 - the check runs anyway
         print(f"local check: host test slot not used ({e.__class__.__name__}: {e})", flush=True)
         return None
@@ -839,7 +861,9 @@ def _main(a) -> int:
             return 0
         return run_group(steps, step_env(dict(os.environ)))
     addons = addons_known()
-    if a.rules:
+    if a.steps is not None:
+        steps = a.steps
+    elif a.rules:
         steps = rules_plan(test_texts())
     else:
         files = changed(a.base)

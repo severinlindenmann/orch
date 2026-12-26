@@ -20,8 +20,10 @@ from __future__ import annotations
 import contextlib
 import json
 import math
+import os
 import re
 import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -95,7 +97,10 @@ def load(root: Path) -> tuple[list[dict], list[str]]:
     """(the computers, problems in plain words). A broken entry is skipped, never a crash."""
     data = store.read_json(path(root), {}) or {}
     out, bad, seen = [], [], set()
-    for raw in data.get("computers", []) if isinstance(data, dict) else []:
+    listed = data.get("computers") if isinstance(data, dict) else None
+    if listed is not None and not isinstance(listed, list):
+        bad.append('computers.json: "computers" is a list of computers.')
+    for raw in listed if isinstance(listed, list) else []:
         try:
             c = clean_entry(raw)
         except ValueError as e:
@@ -157,18 +162,33 @@ def remove(root: Path, name: str) -> bool:
 # ---------------------------------------------------------------- running a fixed command with a cap
 
 
+def _kill_all(p: subprocess.Popen) -> None:
+    """End the command and what it started: `winvm` is a script, and its ssh keeps the output open after it."""
+    if os.name != "nt":
+        with contextlib.suppress(OSError):
+            os.killpg(p.pid, signal.SIGKILL)  # start_new_session: the group id is the command's pid
+    with contextlib.suppress(OSError):
+        p.kill()
+
+
 def run_capped(argv: list[str], timeout: float, cap: int = OUT_CAP) -> tuple[int, str, str]:
     """(exit code, stdout, stderr) of one fixed command: killed after `timeout` (exit -3), stdout cut at `cap` bytes
     (exit -2). stdin is closed: nothing ever waits for a typed password."""
     try:
-        p = _popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        p = _popen(
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=os.name != "nt",
+        )
     except OSError as e:
         return -1, "", type(e).__name__
     late = threading.Event()
 
     def kill():
         late.set()
-        p.kill()
+        _kill_all(p)
 
     timer = threading.Timer(timeout, kill)
     timer.start()
@@ -179,7 +199,7 @@ def run_capped(argv: list[str], timeout: float, cap: int = OUT_CAP) -> tuple[int
         out = p.stdout.read(cap + 1) if p.stdout else b""
         too_much = len(out) > cap
         if too_much:
-            p.kill()
+            _kill_all(p)
         rc = p.wait()
     finally:
         timer.cancel()
@@ -458,6 +478,11 @@ def look_from_dict(d: dict) -> dict:
 def saved(root: Path) -> dict:
     data = store.read_json(store.base(root) / "remote.json", {}) or {}
     return {n: look_from_dict(d) for n, d in (data.get("looks") or {}).items() if isinstance(d, dict)}
+
+
+def recent(root: Path, now: float) -> dict:
+    """The saved looks that still count (not older than STALE_S)."""
+    return {n: x for n, x in saved(root).items() if isinstance(x.get("at"), (int, float)) and now - x["at"] <= STALE_S}
 
 
 def save_looks(root: Path, looks: dict) -> None:

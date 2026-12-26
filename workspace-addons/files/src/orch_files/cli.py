@@ -8,13 +8,15 @@ import os
 import signal
 import sys
 import time
-import webbrowser
 from pathlib import Path
 
 from . import index, service
 from .server import DEFAULT_PORT, make_server
 
-SEARCH_TEXT_SECONDS = 3.0  # a search from the command line reads at most this long of not-yet-read text first
+SEARCH_TEXT_SECONDS = 3.0  # the very first search reads at most this long of the files' text
+SEARCH_WAIT = (
+    3.0  # later ones wait at most this long for the check for changed files, which then goes on by itself
+)
 
 
 def find_workspace(start: Path) -> Path | None:
@@ -47,26 +49,59 @@ def _serve(args, root: Path) -> int:
     return 0
 
 
+def _dashboard_page(root: Path) -> str:
+    """The Files page in the dashboard: it is behind the sign-in, so the page's own address shows no files."""
+    from orch import pagelaunch
+
+    base, why = pagelaunch.dashboard_url(root, "Files")
+    if base is None:
+        raise RuntimeError(why)
+    return f"{base}/#addon/files"
+
+
+def _open_browser(root: Path, url: str) -> None:
+    from orch import pagelaunch, term
+
+    # a person at a terminal is signed in by the one-time token; anyone else gets the dashboard's own sign-in
+    pagelaunch.open_browser(
+        pagelaunch.launch_url(root, "dashboard", url) if term.is_terminal(sys.stdout) else url
+    )
+
+
 def _manage(args, root: Path) -> int:
     if args.cmd in ("start", "open"):
+        page = (
+            _dashboard_page(root) if args.cmd == "open" else None
+        )  # no dashboard: said before anything starts
         cur = service.start(root)
-        url = service.url(cur["port"])
+        url = page or service.url(cur["port"])
         data, message = {"running": True, "pid": cur["pid"], "url": url}, url
         if args.cmd == "open" and not args.no_open:
-            webbrowser.open(url)
+            _open_browser(root, url)
     elif args.cmd == "stop":
         result = service.stop(root)
         data, message = {"stopped": result == "stopped", "note": result}, f"Files: {result}."
     else:
-        cur = service.running(root)
+        cur = service.running(root, slow_ok=True)
         data = {"running": bool(cur)}
         if cur:
             data.update(pid=cur["pid"], url=service.url(cur["port"]))
+        busy = bool(cur and cur.get("slow"))
+        if busy:
+            data["busy"] = True
         message = f"Files: {data['url']}" if cur else "Files is not running."
+        if busy:
+            message = "Files is busy and does not answer. Try again, or first: orch files stop"
     print(json.dumps(data) if args.json else message)
     if not args.json:
-        if data.get("url"):
-            print(f"Next: browse the files at {data['url']}")
+        if data.get("busy"):
+            print("Next: try again in a moment with orch files status")
+        elif data.get("url"):
+            print(
+                f"Next: browse the files at {data['url']}"
+                if args.cmd == "open"
+                else "Next: browse the files with orch files open"
+            )
         else:
             print("Next: open Files with orch files open")
     return 1 if args.cmd == "status" and not data["running"] else 0
@@ -81,9 +116,9 @@ def _search(args, root: Path) -> int:
     if not words:
         print('Say what to look for: orch files search "<words>"', file=sys.stderr)
         return 2
-    if not args.no_refresh:
-        index.refresh(root, text_seconds=SEARCH_TEXT_SECONDS)
+    fresh = args.no_refresh or _look_for_changes(root)
     res = index.search(root, words, args.limit)
+    res["checking"] = not fresh  # the check for changed files goes on: the newest files may be missing here
     if args.json:
         print(json.dumps(res, ensure_ascii=False))
         return 0
@@ -98,6 +133,8 @@ def _search(args, root: Path) -> int:
     if res["unread"]:
         tail += f"; the text of {res['unread']:,} files is still being read"
     print(tail + ".")
+    if res["checking"]:
+        print("orch still looks for new and changed files. Is a new file missing? Search again in a moment.")
     if res["items"]:
         print("Next: open a matching file in the workspace.")
     elif res["unread"]:
@@ -105,6 +142,30 @@ def _search(args, root: Path) -> int:
     else:
         print('Next: try another word with orch files search "<word>".')
     return 0
+
+
+def _look_for_changes(root: Path) -> bool:
+    """Bring the index up to date before a search, for at most SEARCH_WAIT: on a big workspace whose folders are no
+    longer in the computer's memory the check took 21 to 46 s, the search itself 0.02 s (ORCH-4755). True when every
+    file is listed as it is now; False when the check goes on in the background and the index answers as it was."""
+    asked = time.time()
+    if not index.status(root)["ready"]:  # the very first search: there is nothing to answer from yet
+        index.refresh(root, text_seconds=SEARCH_TEXT_SECONDS)
+        return True
+    if not service.refresh_in_background(
+        root
+    ):  # enough background work already: here, unless another one does it
+        try:
+            index.refresh(root, text_seconds=SEARCH_TEXT_SECONDS, wait=SEARCH_WAIT)
+        except index.Busy:
+            return False
+        return True
+    end = time.monotonic() + SEARCH_WAIT
+    while True:
+        names, texts = index.checked_since(root, asked)
+        if texts or time.monotonic() > end:
+            return names
+        time.sleep(0.05)
 
 
 def _index(args, root: Path) -> int:

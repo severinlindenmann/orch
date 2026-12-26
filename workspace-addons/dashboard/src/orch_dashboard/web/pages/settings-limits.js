@@ -13,7 +13,7 @@ const slMinutes = v => v < 60 ? v + ' min' : v % 1440 === 0 ? (v / 1440) + (v ==
 const SL = {
   'workflow.prepare_daily_limit': {n:'Tickets prepared per day', say:'Stops “Prepare tickets when I save” after this many in one day.', o:[0, 5, 10, 20, 30, 50, 100], w:v => v === 0 ? 'Off' : String(v)},  // 0 = none prepared at all, not no limit
   // ORCH-4530 (owner pick A): one number for everything orch starts by itself, the budget start included
-  'workspace.auto_max': {n:'Helpers working at once', say:'orch starts no more helpers on its own while this many work, yours counted too. Your own Start always goes.', o:[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]},
+  'workspace.auto_max': {n:'Helpers working at once', say:'orch starts no more helpers on its own while this many work, yours counted too. Your own Start always goes.', o:[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]},
   'workspace.background_max': {n:'Background tasks', say:'How many small background tasks run at once. They wait while this computer is busy.', o:[1, 2, 3, 4, 6, 8, 12, 16]},
   'workspace.live_idle_minutes': {n:'Close a quiet live session after', say:'Time without anything happening before a live session closes.', o:[10, 15, 30, 60, 120, 240, 480, 1440], w:slMinutes},
   'workflow.dispatcher': {n:'Start waiting tickets by budget', say:'orch starts To do tickets on its own, up to the number above, and slower while the week’s budget goes too fast.', sw:['on', 'off']},
@@ -32,7 +32,7 @@ const SL = {
   'diag.report_tickets': {n:'Problem reports become tickets', say:'A saved problem report opens a ticket, so a helper looks into it.', sw:['on', 'off']},
   // Notifications: what your phone is told about (orch.notify)
   'notify.questions': {n:'Questions that wait for me', say:'A question a helper asked you.', sw:['on', 'off']},
-  'notify.budget': {n:'Budget nearly used', say:'Usage’s warning when an account runs out soon or every account is at its limit.', sw:['on', 'off']},
+  'notify.budget': {n:'Budget nearly used', say:'Usage’s warning when an account runs out soon or every account is full or at its stop.', sw:['on', 'off']},
   'notify.logins': {n:'Logins that run out', say:'A login, connection or key a helper needs stops working or ends soon.', sw:['on', 'off']},
   'notify.quiet': {n:'Quiet hours', say:'Nothing is sent then, except a login that runs out today. One summary follows.'},
 };
@@ -83,7 +83,15 @@ const slCard = (key, rows) => { const shown = rows.filter(Boolean); return shown
 function slHelpersCard(settings) {
   const now = settings?.helpers_now;
   const line = now && typeof now.line === 'string' ? settingsText('p', {'data-key':'set-helpers-now'}, now.line) : null;
-  return slCard('helpers', [slRow(settings, 'workspace.auto_max', line), slRow(settings, 'workflow.dispatcher')]);
+  const busy = !/computer is busy|Monitor:/.test(now?.line || '') && typeof state === 'object' && window.DashHelpers.computerBusy(state?.needs);  // the line may say it already
+  const hint = busy ? settingsText('p', {className:'meta', 'data-key':'set-helpers-busy'}, busy) : null;
+  return slCard('helpers', [slRow(settings, 'workspace.auto_max', [line, hint]), slRow(settings, 'workflow.dispatcher'), slIdle(settings, 'workflow.dispatcher', 'Nothing starts by itself')]);
+}
+// ORCH-5761: the switch is on and nothing here does what it says: one row under it, with the way out
+function slIdle(settings, key, say) {
+  const on = slNow(settings, key) === true || slNow(settings, key) === 'on';
+  const line = on && typeof switchIdle === 'function' ? switchIdle(settings, settings?.passes_run, [key], say, 'set-idle-' + key) : null;
+  return line ? h('div', {className:'card-row'}, h('div', {className:'grow'}, line)) : null;
 }
 function slGithubCard(settings) {
   const keys = ['github.merge_per_hour', 'github.pr_per_hour', 'github.comment_per_hour', 'github.other_per_hour'].filter(k => slRule(settings, k));
@@ -161,7 +169,7 @@ function settingsSafetyPage(settings) {
 function budgetCard(settings) {
   const b = settings?.budget, usage = typeof shFind === 'function' ? shFind(settings, 'usage') : null;
   const where = usage && array(settings?.addons).includes(usage) && usage.active ? h('a', {className:'btn outline sm', href:addonSettingsPlace(usage.name), 'data-key':'set-budget-change'}, 'Change in Usage') : null;
-  const line = b && Number.isFinite(b.used) ? b.used + ' % of this week’s budget used, ' + b.word + '.' : 'Each account has its own limit.';
+  const line = b && Number.isFinite(b.used) ? b.used + ' % of this week’s budget used, ' + b.word + '.' : 'Each account has its own stop or limit.';
   return h('div', {className:'card', 'data-key':'settings-card-budget'}, h('div', {className:'card-row', 'data-key':'set-row-budget'},
     h('div', {className:'grow'}, h('h3', {}, 'Budget for this workspace'), settingsText('p', {'data-key':'set-budget-line'}, line),
       settingsText('p', {className:'meta'}, 'Set per account in Usage. Helpers may only propose a change.')), where));
@@ -172,6 +180,11 @@ const SL_MODEL_KEYS = ['small_bug', 'bug', 'small_feature', 'feature', 'draft', 
 function modelKindsCard(settings) {
   const keys = SL_MODEL_KEYS.filter(k => slRule(settings, k));
   if (!keys.length) return null;
+  // ORCH-4891: the helper chosen here takes no model (a person's own command, or a tool without a model choice): one line, the start panel's words
+  if (array(settings?.agents).some(a => a?.chosen === true && a.models === false)) {
+    return namedSection('models', 'Model for each kind of work', h('div', {className:'card', 'data-key':'settings-card-models'},
+      h('div', {className:'card-row'}, settingsText('p', {className:'meta', 'data-key':'set-models-own'}, 'This tool uses its own model.'))));
+  }
   return namedSection('models', 'Model for each kind of work', h('div', {className:'card', 'data-key':'settings-card-models'},
     h('div', {className:'card-row'}, h('div', {className:'grow'},
       settingsText('p', {className:'meta'}, 'A model you pick on a ticket comes first, then this list, then orch’s guess from the ticket. A helper may still move its own ticket up, with a reason.'),
@@ -185,20 +198,23 @@ function askWhenCard(settings) {
   const a = settings?.ask_when;
   if (!a || !Array.isArray(a.lines)) return null;
   const busy = snapshot || settingsBusy.has('askwhen');
-  const body = slAskEditing && !snapshot
+  // ORCH-5451: a file that is there but cannot be read is named, never shown as orch's default list; Save would be refused, so no Edit
+  const bad = typeof a.unreadable === 'string' && a.unreadable;
+  const body = bad ? settingsText('p', {'data-key':'set-ask-unreadable'}, 'orch cannot read .orch/ask-when.md: ' + bad + '. Helpers read that file themselves, so orch’s default list does not count.')
+    : slAskEditing && !snapshot
     ? h('div', {className:'stack', 'data-key':'set-ask-edit'},
       h('textarea', {className:'input', rows:String(Math.max(5, a.lines.length + 1)), 'aria-label':'When helpers ask you, one rule per line', 'data-key':'set-ask-text'}, a.lines.join('\n')),
       settingsText('p', {className:'meta'}, 'One rule per line. Other text in the file stays as it is.'),
       h('div', {className:'acts'}, settingsText('button', {type:'button', className:'btn sm primary', 'data-action':'ask-when-save', 'data-key':'set-ask-save', disabled:busy}, 'Save'),
         settingsText('button', {type:'button', className:'btn sm ghost', 'data-action':'ask-when-cancel', 'data-key':'set-ask-cancel'}, 'Cancel')))
     : h('ul', {className:'stack', 'data-key':'set-ask-list'}, a.lines.map(l => settingsText('li', {}, l)));
+  const reset = a.own && !a.by_hand ? settingsText('button', {type:'button', className:'btn ghost sm', 'data-action':'ask-when-reset', 'data-key':'set-ask-reset', disabled:busy}, 'Back to orch’s default list') : null;
   return namedSection('ask-when', 'When helpers ask you', h('div', {className:'card', 'data-key':'settings-card-ask-when'},
-    h('div', {className:'card-row'}, h('div', {className:'grow'},
-      settingsText('p', {className:'meta', 'data-key':'set-ask-whose'}, a.own ? 'Your list. Helpers ask you before a step that is:' : 'orch’s default list. Helpers ask you before a step that is:'),
+    h('div', {className:'card-row' + (bad ? ' ad-row' : '')}, h('div', {className:'grow'},
+      settingsText('p', {className:'meta', 'data-key':'set-ask-whose'}, bad ? 'Your own list, but it cannot be shown here.' : a.own ? 'Your list. Helpers ask you before a step that is:' : 'orch’s default list. Helpers ask you before a step that is:'),
       body, settingsText('p', {className:'meta'}, 'Only you. A helper may only propose a line.'), settingsSaving('askwhen')),
-      slAskEditing || snapshot ? null : h('div', {className:'acts'},
-        settingsText('button', {type:'button', className:'btn outline sm', 'data-action':'ask-when-edit', 'data-key':'set-ask-open', disabled:busy}, 'Edit'),
-        a.own ? settingsText('button', {type:'button', className:'btn ghost sm', 'data-action':'ask-when-reset', 'data-key':'set-ask-reset', disabled:busy}, 'Back to orch’s default list') : null))));
+      snapshot ? null : bad ? reset : slAskEditing ? null : h('div', {className:'acts'},
+        settingsText('button', {type:'button', className:'btn outline sm', 'data-action':'ask-when-edit', 'data-key':'set-ask-open', disabled:busy}, 'Edit'), reset))));
 }
 function askWhenEdit(on) { slAskEditing = on; render(); document.querySelector(on ? '[data-key="set-ask-text"]' : '[data-key="set-ask-open"]')?.focus(); }
 async function askWhenSave() {

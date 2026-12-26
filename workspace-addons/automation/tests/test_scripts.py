@@ -1,15 +1,21 @@
 """Scripts: a repeat that runs a command from the local settings instead of an agent (ORCH-20)."""
 
 import json
+import re
 import sys
 import time
+from datetime import timedelta
+from pathlib import Path
 
 import pytest
 from conftest import T, add_ticket, calls, runs_started
 
 from orch_automation import actions, cli, scripts
-from orch_automation.loop import Scheduler
+from orch_automation.cron import fmt
+from orch_automation.loop import Scheduler, record_last_run
 from orch_automation.runner import load_state
+
+REAL_AN_AGENT = scripts.an_agent
 
 
 @pytest.fixture(autouse=True)
@@ -205,6 +211,58 @@ def test_only_the_newest_logs_of_each_script_are_kept(ws, person):
     assert all((logs / name).read_text() == name for name in kept)
 
 
+def test_fifty_runs_add_no_history_line_and_a_new_plan_adds_one(ws, person, capsys):
+    """ORCH-5040: every run of a script repeat wrote "Set ext.automation" on its ticket: 8,400 lines, 1.5 MB."""
+    scripts.add(ws, "watch", ["true"])
+    repeat_ticket(ws, "t_scr00001", "watch", history=[{"by": "human:Pat", "text": "Created"}])
+    at = T(8, 0)
+    for n in range(50):
+        now = at + timedelta(minutes=5 * n)
+        record_last_run(ws, tk(ws, "t_scr00001"), now)
+        assert scripts.run(ws, "t_scr00001", "watch", fmt(now), lambda *a, **k: pytest.fail(str(a))) == 0
+    t = tk(ws, "t_scr00001")
+    assert len(t["history"]) == 1 and len(history_rows(ws)) == 50
+    assert t["ext"]["automation"]["last_run"] == "2026-11-04T12:05:00Z"
+    assert t["ext"]["automation"]["next_run"] == "2026-11-04T12:10:00Z"
+    assert cli.main(["--dir", str(ws), "repeat", "t_scr00001", "0 7 * * *", "--script", "watch"]) == 0
+    t = tk(ws, "t_scr00001")
+    assert t["ext"]["automation"]["cron"] == "0 7 * * *" and len(t["history"]) == 2
+
+
+def test_a_scripts_log_line_names_the_time_and_the_ticket(ws, person, capsys):
+    scripts.add(ws, "watch", ["true"])
+    repeat_ticket(ws, "t_scr00001", "watch", key="ORCH-7")
+    assert cli.main(["--dir", str(ws), "script", "run", "t_scr00001"]) == 0
+    line = capsys.readouterr().out.strip()
+    assert re.fullmatch(
+        r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ ORCH-7: Script watch ended with exit code 0\.", line
+    )
+
+
+def test_scripts_log_stops_growing_and_keeps_its_newest_lines(ws, tmp_path):
+    p = ws / ".orch/addons/automation/scripts.log"
+    scripts.trim_scripts_log(p)  # no file yet
+    assert not p.exists()
+    with p.open("a") as running:  # a script that is still going holds the file open
+        for n in range(500):
+            scripts.trim_scripts_log(p, limit=2000)
+            running.write(f"line {n:04d} of the log\n")
+            running.flush()
+            assert p.stat().st_size <= 2000 + 30
+    lines = p.read_text().splitlines()
+    first = int(lines[0].split()[1])
+    assert lines == [f"line {n:04d} of the log" for n in range(first, 500)]  # whole lines, none lost between
+    p.write_bytes(b"old line\n" * 300 + b"\0" * 100 + b"after a hole\n")
+    scripts.trim_scripts_log(p, limit=2000)
+    assert b"\0" not in p.read_bytes() and p.read_bytes().endswith(b"old line\nafter a hole\n")
+    outside = tmp_path / "outside.txt"
+    outside.write_text("x" * 5000)
+    p.unlink()
+    p.symlink_to(outside)
+    scripts.trim_scripts_log(p, limit=2000)
+    assert outside.stat().st_size == 5000
+
+
 def test_trim_logs_never_follows_a_link_and_never_raises(ws, tmp_path):
     logs = ws / ".orch/run/logs"
     assert scripts.trim_logs(logs) == 0  # no folder yet
@@ -233,6 +291,23 @@ def test_a_failed_script_asks_once(ws, person):
     assert ".orch/" not in q["text"] and "boom-output.txt" in q["text"]
     assert "broken" in (ws / "attached.txt").read_text()
     assert wait_for(lambda: history_rows(ws)) and history_rows(ws)[0]["exit"] == 3
+
+
+def test_the_card_names_the_file_of_this_failure_not_of_the_first(ws, person):
+    """ORCH-5046: the second output of a script is stored under a numbered name; the card names that one."""
+    tid = "t_scr00012"
+    scripts.add(ws, "boom", py("import os, sys; print('run', os.path.exists('second')); sys.exit(1)"))
+    repeat_ticket(ws, tid, "boom")
+    assert cli.main(["--dir", str(ws), "script", "run", tid]) == 1
+    t = tk(ws, tid)
+    assert "Open boom-output.txt under" in t["questions"][0]["text"]
+    t["questions"][0]["answer"] = "Leave it"
+    (ws / f".orch/tickets/{tid}.json").write_text(json.dumps(t))
+    (ws / "second").write_text("")
+    assert cli.main(["--dir", str(ws), "script", "run", tid]) == 1
+    assert "Open boom-output (2).txt under" in tk(ws, tid)["questions"][1]["text"]
+    files = ws / f".orch/tickets/{tid}/artifacts"
+    assert (files / "boom-output (2).txt").read_text().strip().endswith("run True")
 
 
 def test_a_script_not_allowed_here_runs_nothing_and_asks(ws, agent):
@@ -331,6 +406,41 @@ def test_cli_agent_add_shows_the_key_and_a_person_allows(ws, agent, monkeypatch,
     monkeypatch.setattr(scripts, "an_agent", lambda by=None: None)
     assert cli.main(["--dir", str(ws), "script", "allow", "watch", "--key", row["key"]]) == 0
     assert scripts.command(ws, "watch") == ["true"]
+
+
+def test_the_allow_line_goes_on_a_run_card_and_a_person_runs_it(ws, agent, monkeypatch, capsys):
+    """ORCH-4459: the line `script list` prints goes on a card with one click, and the card shows the command."""
+    import re
+    import shlex
+
+    from orch import addons, runcard, secretscan, tickets
+
+    m = addons.folder_manifest(Path(__file__).resolve().parents[1])
+    monkeypatch.setattr(addons, "active_manifests", lambda root: {"automation": m})
+    find = secretscan.find  # this bare folder has no key store to compare with: every other detector runs
+    monkeypatch.setattr(secretscan, "find", lambda text, root: find(text, None, strict=False))
+    old = runcard.parse(ws, "orch automation script allow watch --key " + "9c1185a5" * 8)
+    assert old["class"] == "copy" and "op" not in old  # no one click: it hides the command
+    assert cli.main(["--dir", str(ws), "script", "add", "watch", "--", "echo", "two words"]) == 0
+    added = capsys.readouterr().out
+    cli.main(["--dir", str(ws), "script", "list"])
+    for text in (added, capsys.readouterr().out):
+        (line,) = re.findall(r"orch automation script allow watch --\S+ [0-9a-f]{64}.*", text)
+        spec = runcard.parse(ws, line)
+        assert spec["class"] == "orch" and spec["undo"] == "orch automation script remove watch"
+        assert spec["changes"].endswith("It runs: echo 'two words'")  # the person reads what they allow
+    hidden = runcard.parse(ws, line.split(" --runs")[0])
+    assert hidden["class"] == "copy" and "op" not in hidden  # same without --runs (ORCH-4903)
+    # what the card runs: the same words plus the person, outside any helper
+    argv = ["--dir", str(ws), *shlex.split(line)[2:]]
+    monkeypatch.setattr(scripts, "an_agent", REAL_AN_AGENT)
+    monkeypatch.setattr(tickets, "_helper_tool", lambda: "claude")
+    assert cli.main([*argv, "--by", "human:Pat"]) == 2 and scripts.command(ws, "watch") is None
+    monkeypatch.setattr(tickets, "_helper_tool", lambda: None)
+    lie = [*argv[:-1], "echo hello", "--by", "human:Pat"]  # the card said another command than the script's
+    assert cli.main(lie) == 2 and scripts.command(ws, "watch") is None
+    assert cli.main([*argv, "--by", "human:Pat"]) == 0
+    assert scripts.command(ws, "watch") == ["echo", "two words"]
 
 
 def test_cli_script_run_waits_and_reports(ws, person, capsys):
@@ -676,9 +786,7 @@ def test_a_workspace_with_spaces_and_umlauts_runs_its_script(ws, tmp_path, perso
     add_ticket(root, "t_umlaut01")
     fails = []
     assert (
-        scripts.run(
-            root, "t_umlaut01", "count", "2026-11-04T08:00:00Z", lambda why, ran=False: fails.append(why)
-        )
+        scripts.run(root, "t_umlaut01", "count", "2026-11-04T08:00:00Z", lambda why, **_: fails.append(why))
         == 0
     )
     assert fails == [] and out.read_text(encoding="utf-8") == "Grüße"
@@ -692,9 +800,7 @@ def test_a_program_that_is_not_there_fails_with_a_question_not_a_crash(ws, tmp_p
     add_ticket(ws, "t_gone0001")
     fails = []
     assert (
-        scripts.run(
-            ws, "t_gone0001", "gone", "2026-11-04T08:00:00Z", lambda why, ran=False: fails.append(why)
-        )
+        scripts.run(ws, "t_gone0001", "gone", "2026-11-04T08:00:00Z", lambda why, **_: fails.append(why))
         == 127
     )
     assert len(fails) == 1 and "exit code 127" in fails[0] and "gone-output.txt" in fails[0]
@@ -706,17 +812,12 @@ def test_a_script_that_is_not_allowed_runs_nothing_and_says_how_to_allow_it(ws, 
     scripts.add(ws, "later", ["true"])
     fails = []
     assert (
-        scripts.run(
-            ws, "t_later001", "later", "2026-11-04T08:00:00Z", lambda why, ran=False: fails.append(why)
-        )
+        scripts.run(ws, "t_later001", "later", "2026-11-04T08:00:00Z", lambda why, **_: fails.append(why))
         == 2
     )
-    assert "script allow later --key" in fails[0]
+    assert "script allow later --expect" in fails[0]
     assert (
-        scripts.run(
-            ws, "t_later001", "nope", "2026-11-04T08:00:00Z", lambda why, ran=False: fails.append(why)
-        )
-        == 2
+        scripts.run(ws, "t_later001", "nope", "2026-11-04T08:00:00Z", lambda why, **_: fails.append(why)) == 2
     )
     assert "script add nope --" in fails[1]
 

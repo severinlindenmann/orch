@@ -257,6 +257,39 @@ async fn sign_in(t: &T, p: &Person) -> String {
     pair(&set)
 }
 
+/// ORCH-5033: the "new browser" push goes out on its own: a stalled connection to Apple never holds the sign-in answer.
+#[tokio::test]
+async fn the_sign_in_answer_does_not_wait_for_the_pushes() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    let p = person(&t, "Ada", rights(&[(&a, "member")])).await;
+    for tok in ["tok1", "tok2"] {
+        let ph = t.pair_phone(&[&a]).await;
+        t.app
+            .db
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE phones SET person_id=?1, apns_token=?2 WHERE id=?3",
+                [&p.id, tok, &ph.0],
+            )
+            .unwrap();
+    }
+    let s = app_start(&t).await;
+    let code = pages(&t, &s, &p).await;
+    let stall = std::time::Duration::from_secs(8);
+    *t.push.delay.lock().unwrap() = Some(stall);
+    let t0 = std::time::Instant::now();
+    let r = finish(&t, &s, &code, &s.verifier, Some(&s.flow_cookie)).await;
+    assert_eq!(r.status(), 200);
+    assert!(t0.elapsed() < stall, "waited {:?}", t0.elapsed());
+    // both phones are told, neither waits for the other
+    while t.push.sent.lock().unwrap().len() < 2 {
+        assert!(t0.elapsed() < stall, "one phone waited for the other");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
 async fn reach(t: &T, cookie: &str) -> (u16, Vec<String>) {
     let r = app_req(t, reqwest::Method::GET, "/app/me", Some(cookie))
         .send()
@@ -503,6 +536,80 @@ async fn the_back_page_sets_no_cookie_and_finish_needs_the_same_browser_its_veri
     assert!(ck.starts_with("__Host-orch_app="));
 }
 
+/// The page a sign-in address shows, and its status.
+async fn end_page(t: &T, path: &str) -> (u16, String) {
+    let r = http()
+        .get(format!("{}{path}", t.base))
+        .send()
+        .await
+        .unwrap();
+    (r.status().as_u16(), r.text().await.unwrap())
+}
+
+#[tokio::test]
+async fn an_ended_web_app_sign_in_has_one_button_back_to_the_app() {
+    let t = start().await;
+    let w = t.add_ws("Studio").await;
+    let anna = person(&t, "Anna", json!({ &w.id: "owner" })).await;
+    let button = "<a class=\"btn primary lg\" href=\"/app\">Sign in again</a>";
+    // finished, then the browser's Back
+    let s = app_start(&t).await;
+    pages(&t, &s, &anna).await;
+    let (st, page) = end_page(&t, &s.flow_path).await;
+    assert_eq!(st, 410);
+    assert!(page.contains(button), "{page}");
+    // left open for hours: the clean-up keeps the web app's sign-ins for a day
+    let s = app_start(&t).await;
+    let age = |secs: i64| {
+        let c = t.app.db.lock().unwrap();
+        c.execute(
+            "UPDATE signin_flows SET created_at=?1, expires_at=?1+600",
+            [now() - secs],
+        )
+        .unwrap();
+        orch_relay::signin::purge(&c, now());
+    };
+    age(5 * 3600);
+    let (st, page) = end_page(&t, &s.flow_path).await;
+    assert_eq!(st, 410);
+    assert!(page.contains("This sign-in has ended"));
+    assert_eq!(page.matches("class=\"btn").count(), 1);
+    assert!(
+        page.contains(button) && !page.contains("workspace"),
+        "{page}"
+    );
+    // the same when the form is sent
+    let r = http()
+        .post(format!("{}{}/password", t.base, s.flow_path))
+        .header("Origin", ORIGIN)
+        .form(&[("name", "Anna"), ("password", PW)])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 410);
+    assert!(r.text().await.unwrap().contains(button));
+    age(25 * 3600);
+    let left: i64 = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM signin_flows", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(left, 0, "gone after a day");
+    // a workspace's sign-in goes back to the workspace, not to the web app
+    let (path, _) = ws_flow(&t, &w, "http://127.0.0.1:7777/signin/relay/back").await;
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute("UPDATE signin_flows SET expires_at=1", [])
+        .unwrap();
+    let (st, page) = end_page(&t, &path).await;
+    assert_eq!(st, 410);
+    assert!(page.contains("Go back to your workspace") && !page.contains("href=\"/app\""));
+}
+
 #[tokio::test]
 async fn starts_from_one_address_are_limited() {
     let t = start().await;
@@ -515,6 +622,128 @@ async fn starts_from_one_address_are_limited() {
         .await
         .unwrap();
     assert_eq!(r.status(), 429);
+}
+
+/// One start as the proxy hands it on, from this client address: the status and the flow's page.
+async fn start_from(t: &T, addr: &str) -> (u16, String) {
+    let r = app_req(t, reqwest::Method::POST, "/app/signin/start", None)
+        .header("X-Forwarded-For", addr)
+        .json(&json!({"state": orch_relay::util::rand_token("", 16), "code_challenge": "a".repeat(43), "code_challenge_method": "S256"}))
+        .send()
+        .await
+        .unwrap();
+    let s = r.status().as_u16();
+    let v: Value = r.json().await.unwrap_or(Value::Null);
+    let path = v["url"].as_str().unwrap_or("").trim_start_matches(ORIGIN);
+    (s, path.to_string())
+}
+
+/// `n` app flows started a minute ago, 20 per site, as a flood leaves them.
+fn flood(t: &T, n: i64) {
+    let c = t.app.db.lock().unwrap();
+    let at = now() - 60;
+    let tx = c.unchecked_transaction().unwrap();
+    for i in 0..n {
+        c.execute(
+            "INSERT INTO signin_flows(id,workspace,state,nonce,challenge,return_to,created_at,expires_at,site)
+             VALUES(?1,'relay:app','s','n','c','r',?2,?3,?4)",
+            rusqlite::params![orch_relay::util::rand_id("sf_", 24), at, at + 600, format!("198.51.100.{}", i / 20)],
+        )
+        .unwrap();
+    }
+    tx.commit().unwrap();
+}
+
+async fn page_status(t: &T, path: &str) -> u16 {
+    let r = http().get(format!("{}{path}", t.base)).send().await;
+    r.unwrap().status().as_u16()
+}
+
+/// ORCH-4844: a full list of sign-ins nobody opened never refuses the next person.
+#[tokio::test]
+async fn a_flood_of_starts_never_blocks_a_new_sign_in() {
+    let t = start().await;
+    let max = orch_relay::webapp::APP_FLOWS_OPEN;
+    let mut first = String::new();
+    for i in 0..max {
+        let addr = format!("198.51.100.{}", 1 + i / orch_relay::webapp::STARTS_PER_ADDR);
+        let (s, path) = start_from(&t, &addr).await;
+        assert_eq!(s, 201, "start {i}");
+        if i == 0 {
+            first = path;
+        }
+    }
+    let (s, path) = start_from(&t, "203.0.113.7").await;
+    assert_eq!(s, 201);
+    assert_eq!(page_status(&t, &path).await, 200);
+    assert_ne!(page_status(&t, &first).await, 200, "the oldest one went");
+    let n: i64 = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM signin_flows", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(n, max, "the table stays bounded");
+}
+
+/// ORCH-4844: a flood pushes out its own starts, never the older one of a person elsewhere; nor does an IPv6
+/// network that starts from a new /64 each time.
+#[tokio::test]
+async fn a_flood_does_not_end_the_sign_in_of_a_person_at_work() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    let p = person(&t, "Cleo", rights(&[(&a, "member")])).await;
+    let max = orch_relay::webapp::APP_FLOWS_OPEN;
+    let (_, waiting) = start_from(&t, "203.0.113.1").await;
+    let typed = app_start(&t).await;
+    let r = http()
+        .post(format!("{}{}/password", t.base, typed.flow_path))
+        .header("Origin", ORIGIN)
+        .form(&[("name", p.name.as_str()), ("password", PW)])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 303);
+    // both are the oldest on the relay
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute("UPDATE signin_flows SET created_at=created_at-300", [])
+        .unwrap();
+    flood(&t, max);
+    for i in 0..60 {
+        let (s, _) = start_from(&t, &format!("2001:db8:1:{i:x}::1")).await;
+        assert_eq!(s, 201);
+    }
+    assert_eq!(page_status(&t, &waiting).await, 200);
+    assert_eq!(page_status(&t, &typed.flow_path).await, 200);
+    // the /48 counts as one network: a list full of its starts from other /64s drops those, nobody else's
+    let own: i64 = t
+        .app
+        .db
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM signin_flows WHERE site='2001:db8:1::/48'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!((20..60).contains(&own), "{own}");
+}
+
+/// ORCH-4844: one IPv6 host holds a whole /64, so the /64 is what counts.
+#[tokio::test]
+async fn two_ipv6_addresses_of_one_64_share_a_counter() {
+    let t = start().await;
+    for i in 0..orch_relay::webapp::STARTS_PER_ADDR {
+        let (s, _) = start_from(&t, &format!("2001:db8:1:2::{i:x}")).await;
+        assert_eq!(s, 201);
+    }
+    assert_eq!(start_from(&t, "2001:db8:1:2:ffff::1").await.0, 429);
+    assert_eq!(start_from(&t, "2001:db8:1:3::1").await.0, 201);
 }
 
 #[tokio::test]
@@ -660,8 +889,10 @@ async fn writes_need_the_browsers_key_and_a_proof_and_a_rekey_needs_a_fresh_code
         .await
         .unwrap();
     assert_eq!(r.status(), 403);
+    // typed the way authenticator apps show it: "123 456" (ORCH-4938)
+    let c = fresh_code(&t, &p);
     let r = app_req(&t, reqwest::Method::POST, "/app/stepup", Some(&ck))
-        .json(&json!({"code": fresh_code(&t, &p)}))
+        .json(&json!({"code": format!("{} {}", &c[..3], &c[3..])}))
         .send()
         .await
         .unwrap();
@@ -744,6 +975,43 @@ async fn an_always_answer_from_the_web_app_needs_a_fresh_code() {
     let _ = ck;
 }
 
+/// ORCH-5154: a right code at "Type a fresh code" starts the count of wrong codes again, as a right code at the
+/// sign-in does. Before, typos spread over a quarter hour locked the person out with right codes in between.
+#[tokio::test]
+async fn a_right_fresh_code_starts_the_count_of_wrong_codes_again() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    let p = person(&t, "Rosa", rights(&[(&a, "owner")])).await;
+    let ck = sign_in(&t, &p).await;
+    let step_up = |code: String| {
+        let r = app_req(&t, reqwest::Method::POST, "/app/stepup", Some(&ck));
+        async move {
+            r.json(&json!({"code": code}))
+                .send()
+                .await
+                .unwrap()
+                .status()
+                .as_u16()
+        }
+    };
+    for _ in 0..4 {
+        assert_eq!(step_up("000000".into()).await, 403);
+    }
+    assert_eq!(step_up(fresh_code(&t, &p)).await, 200);
+    // one more typo is the first of a new count, not the fifth of the old one
+    assert_eq!(step_up("000000".into()).await, 403);
+    assert_eq!(
+        step_up(fresh_code(&t, &p)).await,
+        200,
+        "a right code after one typo is taken"
+    );
+    // five wrong codes in a row still mean a wait, also for the right code
+    for _ in 0..5 {
+        assert_eq!(step_up("000000".into()).await, 403);
+    }
+    assert_eq!(step_up(fresh_code(&t, &p)).await, 429);
+}
+
 // ---------- sign-out, Reset ----------
 
 #[tokio::test]
@@ -798,6 +1066,87 @@ async fn sign_out_by_the_browser_the_admin_or_a_reset_ends_the_session_at_once()
         .unwrap()
         .iter()
         .any(|i| i["kind"] == "web_signout"));
+}
+
+/// ORCH-5034: every way a browser is signed out wakes a workspace waiting on its inbox at once.
+#[tokio::test]
+async fn signing_a_browser_out_wakes_the_waiting_inbox() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    switch(&t, &a, true).await;
+    let p = person(&t, "Finn", rights(&[(&a, "member")])).await;
+    let mut late = vec![];
+    for step in [
+        "signs out",
+        "signs out everywhere",
+        "is signed out by the admin",
+        "has browsers turned off",
+        "is reset by the admin",
+    ] {
+        let ck = sign_in(&t, &p).await;
+        let dev = device_of(&t, &p.id);
+        t.app
+            .db
+            .lock()
+            .unwrap()
+            .execute("DELETE FROM messages WHERE type='refresh-hint'", [])
+            .unwrap();
+        let req = t
+            .http
+            .get(format!("{}/v1/inbox?wait=6", t.base))
+            .header("X-Orch-Workspace", &a.id)
+            .header("Authorization", format!("Bearer {}", a.token));
+        let t0 = std::time::Instant::now();
+        let poll = tokio::spawn(async move {
+            let v: Value = req.send().await.unwrap().json().await.unwrap();
+            (t0.elapsed().as_secs_f64(), v)
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        let status = match step {
+            "signs out" | "signs out everywhere" => {
+                let path = if step == "signs out" {
+                    "/app/signout"
+                } else {
+                    "/app/signout-all"
+                };
+                app_req(&t, reqwest::Method::POST, path, Some(&ck))
+                    .send()
+                    .await
+                    .unwrap()
+                    .status()
+                    .as_u16()
+            }
+            "is signed out by the admin" => {
+                let path = format!("/admin/api/browsers/{dev}/signout");
+                t.admin_json("POST", &path, None).await.0
+            }
+            "is reset by the admin" => {
+                let path = format!("/admin/api/people/{}/reset", p.id);
+                t.admin_json("POST", &path, None).await.0
+            }
+            _ => {
+                let path = format!("/admin/api/people/{}", p.id);
+                t.admin_json("PATCH", &path, Some(json!({"devices": false})))
+                    .await
+                    .0
+            }
+        };
+        assert!((200..300).contains(&status), "{step}: {status}");
+        let (secs, v) = poll.await.unwrap();
+        assert!(
+            v["items"].to_string().contains("refresh-hint"),
+            "a browser {step}: the workspace is told to refresh: {v}"
+        );
+        if secs > 3.0 {
+            late.push(format!("{step}: after {secs:.1} s"));
+        }
+        if step == "has browsers turned off" {
+            let path = format!("/admin/api/people/{}", p.id);
+            t.admin_json("PATCH", &path, Some(json!({"devices": true})))
+                .await;
+        }
+    }
+    assert!(late.is_empty(), "the inbox was not woken: {late:?}");
 }
 
 /// ORCH-4141: "This is a shared computer" in Settings. On: the cookie ends with the browser and the session with the
@@ -995,6 +1344,33 @@ async fn old_browser_links_obey_the_switch_and_rights_and_stop_by_the_admins_but
         (ol["count"].as_i64(), ol["ended"].as_bool()),
         (Some(0), Some(true))
     );
+}
+
+/// ORCH-5154: the history line of the cut counts one link as one ("1 old browser link stopped").
+#[tokio::test]
+async fn the_history_line_of_one_stopped_old_browser_link_is_singular() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    old_link(&t, &[&a]);
+    let (s, v) = t
+        .admin_json("POST", "/admin/api/old-browser-links/stop", None)
+        .await;
+    assert_eq!((s, v["stopped"].as_i64()), (200, Some(1)));
+    let line = |t: &T| {
+        let c = t.app.db.lock().unwrap();
+        c.query_row(
+            "SELECT what FROM relay_history WHERE kind='old_links' ORDER BY seq DESC LIMIT 1",
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(line(&t), "1 old browser link stopped");
+    old_link(&t, &[&a]);
+    old_link(&t, &[&a]);
+    t.admin_json("POST", "/admin/api/old-browser-links/stop", None)
+        .await;
+    assert_eq!(line(&t), "2 old browser links stopped");
 }
 
 #[tokio::test]
@@ -1491,7 +1867,8 @@ async fn the_installed_app_has_its_manifest_worker_and_icons() {
     assert_eq!(f.headers()["x-frame-options"], "SAMEORIGIN");
     assert!(f.text().await.unwrap().contains("/app/frame.js"));
     let fj = get("/app/frame.js").await.unwrap();
-    assert!(fj.text().await.unwrap().contains("OPF1"));
+    let fj = fj.text().await.unwrap();
+    assert!(fj.contains("OPF1") && fj.contains("OPF2"));
     assert!(page
         .text()
         .await
@@ -2194,4 +2571,694 @@ async fn the_person_switch_off_stops_the_web_app() {
     assert_eq!(r.status(), 403);
     let v: Value = r.json().await.unwrap();
     assert_eq!(v["error"], "devices_off", "{v}");
+}
+
+/// ORCH-4843: one proof, one write. Two equal writes of one second differ by their nonce.
+#[tokio::test]
+async fn a_web_write_proof_is_taken_once() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    switch(&t, &a, true).await;
+    let p = person(&t, "Ivy", rights(&[(&a, "member")])).await;
+    let (ck, _, k) = signed_in_with_key(&t, &p).await;
+    let body: &[u8] = br#"{"speak":"auto"}"#;
+    let patch = |pr: String| {
+        app_req(&t, reqwest::Method::PATCH, "/v1/phone/settings", Some(&ck))
+            .header("Content-Type", "application/json")
+            .header("X-Orch-Proof", pr)
+            .body(body.to_vec())
+            .send()
+    };
+    let at = now();
+    let text = orch_relay::webapp::proof_text("PATCH", "/v1/phone/settings", body, at);
+    let signed = |nonce: Option<&str>| match nonce {
+        Some(n) => format!(
+            "{at}.{n}.{}",
+            B64URL.encode(k.sign(format!("{text}\n{n}").as_bytes()).to_bytes())
+        ),
+        None => format!("{at}.{}", B64URL.encode(k.sign(text.as_bytes()).to_bytes())),
+    };
+    // a page from before the nonce still works, once
+    for nonce in [None, Some("AAAAAAAAAAAAAAAA"), Some("BBBBBBBBBBBBBBBB")] {
+        assert_eq!(patch(signed(nonce)).await.unwrap().status(), 200);
+        let r = patch(signed(nonce)).await.unwrap();
+        assert_eq!(r.status(), 409);
+        assert_eq!(r.json::<Value>().await.unwrap()["error"], "replayed");
+    }
+    // the nonce is part of what was signed
+    let swapped = signed(Some("CCCCCCCCCCCCCCCC")).replace("CCCCCCCCCCCCCCCC", "DDDDDDDDDDDDDDDD");
+    assert_eq!(patch(swapped).await.unwrap().status(), 403);
+}
+
+/// ORCH-4843: the upload slot and day budget are taken before the body is read and the proof checked.
+#[tokio::test]
+async fn a_web_upload_takes_its_slot_before_its_body_is_read() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    switch(&t, &a, true).await;
+    let p = person(&t, "Jan", rights(&[(&a, "member")])).await;
+    let (ck, dev, k) = signed_in_with_key(&t, &p).await;
+    let file = vec![5u8; 3 * 1024 * 1024];
+    // another file: the same one again within a second carries the same proof and is refused as sent twice
+    let next = vec![6u8; 3 * 1024 * 1024];
+    // twice: the slot is given back after each
+    assert_eq!(
+        web_write(&t, &ck, &k, reqwest::Method::POST, "/v1/phone/blobs", &next)
+            .await
+            .status(),
+        201
+    );
+    assert_eq!(
+        web_write(&t, &ck, &k, reqwest::Method::POST, "/v1/phone/blobs", &file)
+            .await
+            .status(),
+        201
+    );
+    // this browser already has one in flight: refused even with a proof that would fail, so nothing was read
+    t.app.upload_inflight.lock().unwrap().insert(dev.clone(), 1);
+    let r = app_req(&t, reqwest::Method::POST, "/v1/phone/blobs", Some(&ck))
+        .header("X-Orch-Proof", "1.nonsense")
+        .body(file.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 429);
+    t.app.upload_inflight.lock().unwrap().clear();
+    // every memory slot of the relay is busy
+    t.app
+        .upload_wait_ms
+        .store(100, std::sync::atomic::Ordering::Relaxed);
+    let all = t.app.upload_slots.acquire_many(4).await.unwrap();
+    assert_eq!(
+        web_write(&t, &ck, &k, reqwest::Method::POST, "/v1/phone/blobs", &file)
+            .await
+            .status(),
+        503
+    );
+    drop(all);
+    assert!(t.app.upload_inflight.lock().unwrap().is_empty());
+    // other writes never need that much: they are not read past the usual 2 MB
+    let r = web_write(
+        &t,
+        &ck,
+        &k,
+        reqwest::Method::PATCH,
+        "/v1/phone/settings",
+        &file,
+    )
+    .await;
+    assert_eq!(r.status(), 413);
+}
+
+// ---------- ORCH-4940: earlier chats and tickets after signing in again ----------
+
+/// The relay's stored times go back an hour: what happened so far lies clearly before the next sign-in.
+fn an_hour_later(t: &T) {
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute_batch(
+            "UPDATE messages SET stored_at=stored_at-3600;
+             UPDATE phones SET paired_at=paired_at-3600, created_at=created_at-3600;
+             UPDATE person_devices SET since=since-3600, ended_at=ended_at-3600;",
+        )
+        .unwrap();
+}
+
+async fn get_json(t: &T, ck: &str, path: &str) -> Value {
+    let r = app_req(t, reqwest::Method::GET, path, Some(ck))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200, "{path}");
+    r.json().await.unwrap()
+}
+
+async fn get_status(t: &T, ck: &str, path: &str) -> u16 {
+    app_req(t, reqwest::Method::GET, path, Some(ck))
+        .send()
+        .await
+        .unwrap()
+        .status()
+        .as_u16()
+}
+
+/// All a browser shows of the past: the texts, the tickets and the feed.
+async fn past(t: &T, ck: &str) -> Value {
+    json!({
+        "texts": get_json(t, ck, "/v1/phone/messages").await["items"],
+        "tickets": get_json(t, ck, "/v1/phone/updates").await["items"],
+        "feed": get_json(t, ck, "/v1/feed").await["items"],
+    })
+}
+
+fn texts(v: &Value) -> Vec<&str> {
+    v["texts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["message"]["body"]["text"].as_str().unwrap())
+        .collect()
+}
+
+fn nothing(v: &Value) -> bool {
+    ["texts", "tickets", "feed"]
+        .iter()
+        .all(|k| v[k].as_array().unwrap().is_empty())
+}
+
+async fn sign_out(t: &T, ck: &str) {
+    let r = app_req(t, reqwest::Method::POST, "/app/signout", Some(ck))
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+}
+
+async fn ws_text(t: &T, w: &Ws, to: &str, text: &str) {
+    let (s, v) = t.send(w, to, "text", json!({"text": text})).await;
+    assert_eq!(s, 201, "{v}");
+}
+
+fn client_id() -> String {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("7d3f8a52-6c1e-4f4b-9a0e-{n:012x}")
+}
+
+async fn web_text(t: &T, ck: &str, k: &SigningKey, to: &str, body: Value) -> Value {
+    let mut b = json!({"to": to, "client_id": client_id()});
+    for (key, v) in body.as_object().unwrap() {
+        b[key] = v.clone();
+    }
+    let r = web_write(
+        t,
+        ck,
+        k,
+        reqwest::Method::POST,
+        "/v1/phone/send",
+        &serde_json::to_vec(&b).unwrap(),
+    )
+    .await;
+    let s = r.status().as_u16();
+    let v: Value = r.json().await.unwrap();
+    assert_eq!(s, 201, "{v}");
+    v
+}
+
+#[tokio::test]
+async fn signing_in_again_shows_the_same_person_the_same_chats_and_tickets_and_nobody_else() {
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    let b = t.add_ws("B").await; // Eva has no right on B
+    switch(&t, &a, true).await;
+    switch(&t, &b, true).await;
+    let eva = person(&t, "Eva", rights(&[(&a, "member")])).await;
+    let finn = person(&t, "Finn", rights(&[(&a, "member")])).await; // the same workspace, another person
+    let gina = person(&t, "Gina", rights(&[(&b, "member")])).await; // no right on A
+    let (ck, dev, k) = signed_in_with_key(&t, &eva).await;
+    let finn_ck = sign_in(&t, &finn).await;
+    let gina_ck = sign_in(&t, &gina).await;
+
+    let (s, v) = t
+        .send(
+            &a,
+            "phones",
+            "text",
+            json!({"text": "The quote is ready.", "update": {"kind": "note", "title": "Quote"}}),
+        )
+        .await;
+    assert_eq!(s, 201, "{v}");
+    ws_text(&t, &a, &dev, "Only for Eva's browser").await;
+    ws_text(&t, &b, "phones", "Board text").await;
+    let r = web_write(
+        &t,
+        &ck,
+        &k,
+        reqwest::Method::POST,
+        "/v1/phone/blobs",
+        b"a photo",
+    )
+    .await;
+    assert_eq!(r.status(), 201);
+    let blob = r.json::<Value>().await.unwrap()["blob_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    web_text(&t, &ck, &k, &a.id, json!({"text": "Please send it."})).await;
+    // the broadcast also stands in the one feed (as an item to `person` does)
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "INSERT OR REPLACE INTO fan_rows(seq,ws,inbox,dev,sub)
+             SELECT seq, from_addr, 0, 1, 0 FROM messages WHERE type='text' AND to_addr='phones'",
+            [],
+        )
+        .unwrap();
+    an_hour_later(&t);
+
+    let before = past(&t, &ck).await;
+    assert_eq!(
+        texts(&before),
+        [
+            "Please send it.",
+            "Only for Eva's browser",
+            "The quote is ready."
+        ]
+    );
+    assert_eq!(before["tickets"].as_array().unwrap().len(), 1);
+    assert_eq!(before["feed"].as_array().unwrap().len(), 1);
+    let file = format!("/v1/phone/blobs/{blob}");
+    assert_eq!(get_status(&t, &ck, &file).await, 200);
+
+    sign_out(&t, &ck).await;
+    let (again, dev2, k2) = signed_in_with_key(&t, &eva).await;
+    assert_ne!(dev, dev2, "a new device");
+    assert_eq!(past(&t, &again).await, before, "the same as before");
+    assert_eq!(get_status(&t, &again, &file).await, 200, "her own file");
+    // she can reply to a line from before
+    let first = before["texts"][2]["message"]["id"].clone();
+    web_text(
+        &t,
+        &again,
+        &k2,
+        &a.id,
+        json!({"text": "Thanks", "reply_to": first}),
+    )
+    .await;
+
+    // Finn has the right too: the broadcast, never what only Eva got, wrote or uploaded; the same after he signs in again
+    for _ in 0..2 {
+        let ck = sign_in(&t, &finn).await;
+        assert_eq!(texts(&past(&t, &ck).await), ["The quote is ready."]);
+        assert_eq!(get_status(&t, &ck, &file).await, 404);
+        sign_out(&t, &ck).await;
+    }
+    assert_eq!(texts(&past(&t, &finn_ck).await), ["The quote is ready."]);
+    // Gina has no right on A
+    sign_out(&t, &gina_ck).await;
+    let gina_ck = sign_in(&t, &gina).await;
+    assert_eq!(texts(&past(&t, &gina_ck).await), ["Board text"]);
+    // a person whose first browser signs in now reads from now on
+    let hugo = person(&t, "Hugo", rights(&[(&a, "member")])).await;
+    let hugo_ck = sign_in(&t, &hugo).await;
+    assert!(nothing(&past(&t, &hugo_ck).await));
+
+    // the right taken away: nothing, in the open browser and after signing in again; given back: all there
+    t.set_rights(&eva.id, &[]).await;
+    assert!(nothing(&past(&t, &again).await));
+    assert_eq!(
+        get_json(&t, &again, "/v1/phone/messages").await["next"],
+        Value::Null
+    );
+    let ck = sign_in(&t, &eva).await;
+    assert!(nothing(&past(&t, &ck).await));
+    t.set_rights(&eva.id, &[&a.id]).await;
+    assert_eq!(texts(&past(&t, &ck).await).len(), 4);
+}
+
+#[tokio::test]
+async fn a_new_browser_reads_what_the_persons_phone_could_and_the_phone_stays_as_it_is() {
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    switch(&t, &a, true).await;
+    let ida = person(&t, "Ida", rights(&[(&a, "member")])).await;
+    let (s, v) = t
+        .admin_json(
+            "POST",
+            "/admin/api/phones",
+            Some(json!({"name": "Ida's iPhone", "person": ida.id})),
+        )
+        .await;
+    assert_eq!(s, 201, "{v}");
+    let code = v["link"].as_str().unwrap().split("code=").nth(1).unwrap();
+    let r = t
+        .http
+        .post(format!("{}/v1/phone/pair", t.base))
+        .json(&json!({"code": code, "name": "Ida's iPhone"}))
+        .send()
+        .await
+        .unwrap();
+    let v: Value = r.json().await.unwrap();
+    let phone = (
+        v["phone_id"].as_str().unwrap().to_string(),
+        v["token"].as_str().unwrap().to_string(),
+    );
+    ws_text(&t, &a, "phones", "For everyone").await;
+    ws_text(&t, &a, &phone.0, "For the phone").await;
+    an_hour_later(&t);
+
+    let (ck, _, k) = signed_in_with_key(&t, &ida).await;
+    assert_eq!(
+        texts(&past(&t, &ck).await),
+        ["For the phone", "For everyone"]
+    );
+    web_text(&t, &ck, &k, &a.id, json!({"text": "From the browser"})).await;
+    let (_, m) = t.phone(&phone, "GET", "/v1/phone/messages", None).await;
+    assert_eq!(
+        texts(&json!({"texts": m["items"]})),
+        ["For the phone", "For everyone"],
+        "a phone reads its own texts only, as before"
+    );
+    // ORCH-5459: the page learns which devices are this person's; another person's is not among them
+    let ben = person(&t, "Ben", rights(&[(&a, "member")])).await;
+    sign_in(&t, &ben).await;
+    let me = get_json(&t, &ck, "/app/me").await;
+    let mut own: Vec<&str> = me["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    own.sort();
+    let web = device_of(&t, &ida.id);
+    let mut want = [phone.0.as_str(), web.as_str()];
+    want.sort();
+    assert_eq!(own, want);
+}
+
+#[tokio::test]
+async fn an_ended_browser_is_forgotten_with_its_messages_or_its_person() {
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    switch(&t, &a, true).await;
+    let p = person(&t, "Jon", rights(&[(&a, "member")])).await;
+    let rows = || -> Vec<(String, bool)> {
+        let c = t.app.db.lock().unwrap();
+        let mut st = c
+            .prepare("SELECT device, ended_at IS NOT NULL FROM person_devices WHERE person=?1 ORDER BY rowid")
+            .unwrap();
+        let out = st
+            .query_map([&p.id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        out
+    };
+    let ck = sign_in(&t, &p).await;
+    let old = device_of(&t, &p.id);
+    sign_out(&t, &ck).await;
+    sign_in(&t, &p).await;
+    let new = device_of(&t, &p.id);
+    assert_eq!(rows(), [(old, true), (new.clone(), false)]);
+    {
+        let c = t.app.db.lock().unwrap();
+        let later = now() + orch_relay::store::RETENTION_SECS + 60;
+        orch_relay::store::purge(&c, &t.app.key, t.dir.path(), later).unwrap();
+        // a relay start fills in what is missing, never a browser that ended
+        orch_relay::webapp::init(&c).unwrap();
+    }
+    assert_eq!(rows(), [(new, false)]);
+    let (s, _) = t
+        .admin_json("DELETE", &format!("/admin/api/people/{}", p.id), None)
+        .await;
+    assert!(s < 300, "{s}");
+    assert!(rows().is_empty());
+}
+
+// ---------- Hide workspaces (ORCH-4525) ----------
+
+async fn my_places(t: &T, ck: &str) -> Vec<(String, bool)> {
+    let v: Value = app_req(t, reqwest::Method::GET, "/app/places", Some(ck))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| {
+            (
+                i["id"].as_str().unwrap().to_string(),
+                i["hidden"].as_bool().unwrap(),
+            )
+        })
+        .collect()
+}
+
+async fn app_hide(t: &T, ck: &str, body: Value) -> (u16, Value) {
+    let r = app_req(t, reqwest::Method::POST, "/app/places/hidden", Some(ck))
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    (r.status().as_u16(), r.json().await.unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn hide_on_your_workspaces_is_the_persons_own_and_changes_only_the_list() {
+    let t = start().await;
+    let (a, b, c) = (
+        t.add_ws("Alpha").await,
+        t.add_ws("Beta").await,
+        t.add_ws("Gamma").await,
+    );
+    let anna = person(&t, "Anna", rights(&[(&a, "member"), (&b, "owner")])).await;
+    let ben = person(&t, "Ben", rights(&[(&a, "member")])).await;
+    switch(&t, &a, true).await;
+    let (ca, cb) = (sign_in(&t, &anna).await, sign_in(&t, &ben).await);
+    let list = |x: bool, y: bool| vec![(a.id.clone(), x), (b.id.clone(), y)];
+    assert_eq!(my_places(&t, &ca).await, list(false, false));
+
+    let (s, v) = app_hide(&t, &ca, json!({"workspace": a.id, "hidden": true})).await;
+    assert_eq!((s, v), (200, json!({"id": a.id, "hidden": true})));
+    // the same again changes nothing: never a toggle
+    let (s, _) = app_hide(&t, &ca, json!({"workspace": a.id, "hidden": true})).await;
+    assert_eq!(s, 200);
+    assert_eq!(my_places(&t, &ca).await, list(true, false));
+    assert_eq!(
+        my_places(&t, &cb).await,
+        vec![(a.id.clone(), false)],
+        "Ben's own list"
+    );
+    // access is as before
+    assert_eq!(reach(&t, &ca).await, (200, vec![a.id.clone()]));
+
+    // a workspace of others and one that does not exist answer the same
+    let no = app_hide(&t, &ca, json!({"workspace": c.id, "hidden": true})).await;
+    assert_eq!(no.0, 404);
+    assert_eq!(
+        no,
+        app_hide(
+            &t,
+            &ca,
+            json!({"workspace": "ws_nosuchthing", "hidden": true})
+        )
+        .await
+    );
+    for bad in [
+        json!({}),
+        json!({"workspace": a.id}),
+        json!({"workspace": a.id, "hidden": "yes"}),
+        json!({"workspace": 5, "hidden": true}),
+    ] {
+        assert_eq!(app_hide(&t, &ca, bad.clone()).await.0, 422, "{bad}");
+    }
+
+    // no session, another site, or no app header: refused, nothing changes
+    let body = json!({"workspace": a.id, "hidden": false});
+    let r = app_req(&t, reqwest::Method::POST, "/app/places/hidden", None)
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
+    for (k, v) in [
+        ("Origin", "https://evil.example"),
+        ("Sec-Fetch-Site", "cross-site"),
+        ("X-Orch-App", "0"),
+    ] {
+        let mut r = http()
+            .post(format!("{}/app/places/hidden", t.base))
+            .header("Cookie", &ca);
+        for (hk, hv) in [
+            ("X-Orch-App", "1"),
+            ("Origin", ORIGIN),
+            ("Sec-Fetch-Site", "same-origin"),
+        ] {
+            r = r.header(hk, if hk == k { v } else { hv });
+        }
+        let r = r.json(&body).send().await.unwrap();
+        assert_eq!(r.status(), 403, "{k}: {v}");
+    }
+    assert_eq!(my_places(&t, &ca).await, list(true, false));
+
+    // the admin edits the rights: one that stays keeps its mark, one given again later starts as shown
+    let (s, _) = app_hide(&t, &ca, json!({"workspace": b.id, "hidden": true})).await;
+    assert_eq!(s, 200);
+    t.set_rights(&anna.id, &[&a.id]).await;
+    assert_eq!(my_places(&t, &ca).await, vec![(a.id.clone(), true)]);
+    t.set_rights(&anna.id, &[&a.id, &b.id]).await;
+    assert_eq!(my_places(&t, &ca).await, list(true, false));
+
+    let (s, _) = app_hide(&t, &ca, json!({"workspace": a.id, "hidden": false})).await;
+    assert_eq!(s, 200);
+    assert_eq!(my_places(&t, &ca).await, list(false, false));
+
+    // nothing is left of a workspace or a person that is gone
+    for ws in [&a, &b] {
+        let (s, _) = app_hide(&t, &ca, json!({"workspace": ws.id, "hidden": true})).await;
+        assert_eq!(s, 200);
+    }
+    let left = || -> i64 {
+        t.app
+            .db
+            .lock()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM person_hidden", [], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(left(), 2);
+    let (s, v) = t
+        .admin_json("DELETE", &format!("/admin/api/workspaces/{}", b.id), None)
+        .await;
+    assert!(s < 300, "{s} {v}");
+    assert_eq!(left(), 1);
+    let (s, v) = t
+        .admin_json("DELETE", &format!("/admin/api/people/{}", anna.id), None)
+        .await;
+    assert!(s < 300, "{s} {v}");
+    assert_eq!(left(), 0);
+}
+
+#[tokio::test]
+async fn hide_on_the_phone_is_for_the_person_and_apart_from_mute() {
+    let t = start().await;
+    let (a, b) = (t.add_ws("Alpha").await, t.add_ws("Beta").await);
+    let p = t.pair_phone(&[&a, &b]).await;
+    let me = t.person_of(&p.0);
+    let path = format!("/v1/phone/workspaces/{}", a.id);
+    let (s, v) = t
+        .phone(&p, "PATCH", &path, Some(json!({"muted_until": "forever"})))
+        .await;
+    assert_eq!((s, &v["hidden"]), (200, &json!(false)), "{v}");
+    let (s, v) = t
+        .phone(&p, "PATCH", &path, Some(json!({"hidden": true})))
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(v["hidden"], true);
+    assert_eq!(
+        v["muted_until"], "forever",
+        "hidden alone never touches the mute"
+    );
+    let (s, v) = t
+        .phone(&p, "PATCH", &path, Some(json!({"muted_until": null})))
+        .await;
+    assert_eq!(s, 200, "{v}");
+    assert_eq!(
+        (&v["hidden"], &v["muted_until"]),
+        (&json!(true), &Value::Null)
+    );
+    // a bad mute beside it changes nothing
+    let (s, _) = t
+        .phone(
+            &p,
+            "PATCH",
+            &path,
+            Some(json!({"hidden": false, "muted_until": "tomorrow"})),
+        )
+        .await;
+    assert_eq!(s, 422);
+    // still on the phone's list (so its chats and pushes are as before), marked
+    let (s, v) = t.phone(&p, "GET", "/v1/phone/workspaces", None).await;
+    assert_eq!(s, 200);
+    let got: Vec<(&str, bool)> = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| (i["id"].as_str().unwrap(), i["hidden"].as_bool().unwrap()))
+        .collect();
+    assert_eq!(got, vec![(a.id.as_str(), true), (b.id.as_str(), false)]);
+    // a right that is gone: the workspace is no longer on the phone's list
+    t.set_rights(&me, &[&b.id]).await;
+    let (s, _) = t
+        .phone(&p, "PATCH", &path, Some(json!({"hidden": false})))
+        .await;
+    assert_eq!(s, 404);
+}
+
+#[tokio::test]
+async fn hidden_is_one_list_on_the_dashboard_your_workspaces_and_the_phone() {
+    let t = start().await;
+    let (a, b) = (t.add_ws("Alpha").await, t.add_ws("Beta").await);
+    let anna = person(&t, "Anna", rights(&[(&a, "member"), (&b, "owner")])).await;
+    let ck = sign_in(&t, &anna).await;
+    let phone = t.pair_phone(&[&a, &b]).await;
+    // Anna's phone, and her live sign-in on Beta's dashboard
+    let hid = {
+        let c = t.app.db.lock().unwrap();
+        c.execute(
+            "UPDATE phones SET person_id=?1 WHERE id=?2",
+            [&anna.id, &phone.0],
+        )
+        .unwrap();
+        let gen: i64 = c
+            .query_row("SELECT gen FROM people WHERE id=?1", [&anna.id], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        orch_relay::places::new_handover(&c, &b.id, &anna.id, gen).unwrap()
+    };
+    let path = format!("/v1/phone/workspaces/{}", a.id);
+    // each place changes it in turn; the other two (and itself) read the same afterwards
+    for (from, hidden) in [
+        ("web", true),
+        ("dashboard", false),
+        ("phone", true),
+        ("web", false),
+        ("phone", true),
+        ("dashboard", false),
+    ] {
+        let s = match from {
+            "web" => {
+                app_hide(&t, &ck, json!({"workspace": a.id, "hidden": hidden}))
+                    .await
+                    .0
+            }
+            "phone" => {
+                t.phone(&phone, "PATCH", &path, Some(json!({ "hidden": hidden })))
+                    .await
+                    .0
+            }
+            _ => {
+                let body = json!({"handover": hid, "workspace": a.id, "hidden": hidden});
+                t.call(&b, "POST", "/v1/signin/places/hidden", Some(body))
+                    .await
+                    .0
+            }
+        };
+        assert_eq!(s, 200, "{from}");
+        let want = vec![(a.id.clone(), hidden), (b.id.clone(), false)];
+        assert_eq!(my_places(&t, &ck).await, want, "web, after {from}");
+        let (_, dash) = t
+            .call(
+                &b,
+                "POST",
+                "/v1/signin/places",
+                Some(json!({ "handover": hid })),
+            )
+            .await;
+        let (_, ph) = t.phone(&phone, "GET", "/v1/phone/workspaces", None).await;
+        for (name, v) in [("dashboard", dash), ("phone", ph)] {
+            let got: Vec<(String, bool)> = v["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|i| {
+                    (
+                        i["id"].as_str().unwrap().to_string(),
+                        i["hidden"].as_bool().unwrap(),
+                    )
+                })
+                .collect();
+            assert_eq!(got, want, "{name}, after {from}");
+        }
+    }
 }

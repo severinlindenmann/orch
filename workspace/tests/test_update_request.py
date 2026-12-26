@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from orch import autoupdate, commands, grants, msgtrust, relay, tickets, updateinfo, updaterequest
+from orch import autoupdate, cli, commands, grants, msgtrust, relay, tickets, updateinfo, updaterequest
 from orch.errors import Refused
 
 ME = "ws_orchdev001"
@@ -108,6 +108,30 @@ def test_the_same_request_twice_is_recorded_once(ws):
     updaterequest.request(ws.root, MID, by="agent:claude")
     again = updaterequest.request(ws.root, MID, by="agent:claude")
     assert again["new"] is False and len(updaterequest.listing()) == 1
+
+
+@pytest.mark.parametrize("allowed", [False, True])
+def test_a_dry_run_says_what_would_happen_and_changes_nothing(ws, capsys, allowed):
+    assert cli.main(["addon", "add", "relay", "--yes"]) == 0
+    inbox(ws.root)
+    if allowed:
+        always(ws.root)
+    tid = ticket(ws.root)
+    before = tickets.load(ws.root, tid)
+    assert cli.main(["relay", "update-request", MID, "--ticket", tid, "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "Dry run, nothing was changed" in out and "run it without --dry-run" in out
+    assert ("update itself" if allowed else "one card") in out
+    assert updaterequest.listing() == [] and tickets.load(ws.root, tid) == before
+
+
+def test_a_webhook_address_has_no_dry_run_so_none_is_made_by_mistake(ws, monkeypatch):
+    assert cli.main(["addon", "add", "relay", "--yes"]) == 0
+    made = []
+    monkeypatch.setattr(relay, "webhook_new", lambda *a, **k: made.append(a))
+    with pytest.raises(SystemExit) as e:
+        cli.main(["relay", "webhook", "new", "--once", "--dry-run"])
+    assert e.value.code == 2 and made == []
 
 
 def test_a_failed_update_tells_the_sender_why_and_the_version_it_stays_on(ws):
@@ -258,3 +282,29 @@ def test_a_helper_hands_it_over_from_the_cli_while_it_runs_itself(ws, monkeypatc
     assert cli.main(["relay", "update-request", MID]) == 0
     assert "Handed to orch" in capsys.readouterr().out
     assert updaterequest.listing()[0]["state"] == "allowed"
+
+
+def test_a_card_that_could_not_be_made_is_asked_again_on_the_next_try(ws, monkeypatch):
+    """ORCH-5068: the request was recorded as 'asking' before its card was made. When the card was refused
+    (or the command died in between), every later try said 'your person got one card' while no card existed
+    and the request sat there for a week."""
+    inbox(ws.root)
+    tid = ticket(ws.root)
+    real = tickets.ask
+
+    def refused(*a, **kw):
+        raise Refused("orch could not write the ticket just now.")
+
+    monkeypatch.setattr(tickets, "ask", refused)
+    with pytest.raises(Refused):
+        updaterequest.request(ws.root, MID, ticket=tid, by="agent:claude")
+    assert tickets.load(ws.root, tid).get("questions") in (None, [])
+    monkeypatch.setattr(tickets, "ask", real)
+    r = updaterequest.request(ws.root, MID, ticket=tid, by="agent:claude")
+    assert r["state"] == "asking" and "card" in r["text"]
+    [q] = tickets.load(ws.root, tid)["questions"]  # the card is there now, once
+    assert q["kind"] == "update:request"
+    [item] = updaterequest.listing()
+    assert item["qid"] == q["id"]
+    updaterequest.request(ws.root, MID, ticket=tid, by="agent:claude")
+    assert len(tickets.load(ws.root, tid)["questions"]) == 1  # a third try makes no second card

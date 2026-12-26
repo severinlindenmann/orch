@@ -189,6 +189,34 @@ def _relay_connect(root, orch_bin, args, session):
     return _actions().paste_connect(root, orch_bin, args, session, "relay", "line")
 
 
+def workspace_name(root: Path, ws_id: str) -> str:
+    """The name of a connected workspace from the saved list (no network), "" when it is not known (ORCH-5470).
+    A name from the relay is data: one cleaned line."""
+    try:
+        from orch import relay
+        from orch.text import clean_untrusted
+
+        name = " ".join(clean_untrusted(relay.name_of(root, ws_id), 60).split())
+    except Exception:  # noqa: BLE001 - an older orch core or an unreadable list: no name
+        return ""
+    return "" if name == ws_id else name
+
+
+def peer_file(root: Path, mid: str) -> tuple[str, bytes] | None:
+    """ORCH-5126: the file another workspace sent with message `mid`: (the name to save it under, its bytes),
+    or None when it cannot be had (not a file, gone from the relay, not what the message says). Core's one
+    fetch, the one behind `orch relay download`; nothing is written into the workspace for a click."""
+    try:
+        from orch import relay
+        from orch.errors import Refused
+    except ImportError:
+        return None
+    try:
+        return relay.received_file(root, mid)
+    except (Refused, OSError, ValueError, KeyError):
+        return None
+
+
 def web_app_detail(root: Path, name: str) -> dict | None:
     """Settings > Relay, the Web app row (ORCH-4190): what the relay last said, read from the saved answer (no
     network). None until the relay says the Web app is on here or this workspace turned it off: invisible otherwise."""
@@ -270,6 +298,12 @@ def load_webhooks(root: Path, orch_bin: str | None, fresh: bool = False) -> dict
     return d
 
 
+def forget_webhooks() -> None:
+    """After a write (Turn off): every page's next read asks again, not only the page that clicked (it sends
+    `fresh`); another open page was given the kept list with the deleted webhook for up to a minute."""
+    _WEBHOOKS.clear()
+
+
 def _webhook_off(a):
     """Turn off on the Webhooks page: `orch relay webhook delete <id>` (the address is deleted at once)."""
     _actions()._only(a, ("id",))
@@ -283,6 +317,16 @@ MOBILE_STDIN_OPS = {
     "relay.connect": _relay_connect,
     "relay.web_app": _web_app,
 }
+
+
+# ORCH-4980: talking to phones and connected workspaces is work on tickets; the connection itself, who is trusted and
+# the webhooks are the owner's (actions.EVERYONE_OPS).
+EVERYONE_MOBILE_OPS = frozenset(
+    {
+        *("message.send", "relay.reply", "relay.topic"),
+        *("group.say", "group.share", "group.add", "group.remove"),
+    }
+)
 
 
 MOBILE_OPS = {

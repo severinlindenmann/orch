@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import email.utils
 import functools
+import http.client
 import io
 import json
 import os
+import selectors
 import socket
 import ssl
 import sys
@@ -36,6 +39,30 @@ def one_wait_per_host():
         yield
     finally:
         _NO_ANSWER.reset(tok)
+
+
+# The server's own time (HTTP Date) of the answers read inside server_time(); None outside it.
+_SERVER_TIME: contextvars.ContextVar[list | None] = contextvars.ContextVar("orch_net_time", default=None)
+
+
+@contextlib.contextmanager
+def server_time():
+    """Collects the time each answer read inside says the server had, in ms (ORCH-5840: a computer that just
+    woke can have an old clock). An answer without a readable Date adds nothing."""
+    got: list[int] = []
+    tok = _SERVER_TIME.set(got)
+    try:
+        yield got
+    finally:
+        _SERVER_TIME.reset(tok)
+
+
+def _note_time(answer) -> None:
+    got = _SERVER_TIME.get()
+    if got is None:
+        return
+    with contextlib.suppress(AttributeError, TypeError, ValueError, OverflowError):
+        got.append(int(email.utils.parsedate_to_datetime(answer.headers.get("Date")).timestamp() * 1000))
 
 
 @functools.cache
@@ -79,7 +106,63 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None  # the 3xx comes back as an HTTPError: an answer, never followed
 
 
+class _EarlyAnswer:
+    """A server that refuses a big upload (no room left, too big) answers and hangs up while the body is still
+    being sent. Its answer is read then, not "can't be reached" said (ORCH-5204)."""
+
+    _cut = False
+
+    def send(self, data):
+        if self._cut:
+            return
+        try:
+            super().send(data)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, ssl.SSLEOFError):
+            if not self.sock or not self._sent:
+                raise
+            self._cut = True
+        self._sent = True
+
+    _sent = False  # the head went out: only then can there be an answer
+
+
+STEP = 64 * 1024
+
+
+class _EarlyHTTP(_EarlyAnswer, http.client.HTTPConnection):
+    def send(self, data):
+        # Windows drops an answer nobody read yet when the server hangs up: look for it every 64 KB
+        # (a whole piece, 1 MB, is long enough to miss it). Not over TLS: bytes arrive there anyway.
+        if not self._sent:
+            return super().send(data)
+        view = memoryview(data)
+        with selectors.DefaultSelector() as s:
+            s.register(self.sock, selectors.EVENT_READ)
+            for at in range(0, len(view), STEP):
+                self._cut = self._cut or bool(s.select(0))
+                if self._cut:
+                    return
+                super().send(view[at : at + STEP])
+
+
+class _EarlyHTTPS(_EarlyAnswer, http.client.HTTPSConnection):
+    pass
+
+
+class _BigHTTP(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_EarlyHTTP, req)
+
+
+class _BigHTTPS(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_EarlyHTTPS, req, context=self._context)
+
+
 def _open(req, timeout, redirects: bool):
+    if hasattr(req.data, "size"):  # a body sent piece by piece (publish.Sealed): never redirected
+        opener = urllib.request.build_opener(_NoRedirect, _BigHTTP, _BigHTTPS(context=_tls()))
+        return opener.open(req, timeout=timeout)
     if redirects:
         return urllib.request.urlopen(req, timeout=timeout, context=_tls())
     opener = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=_tls()))
@@ -105,6 +188,7 @@ def _send(req, timeout, limit=None, redirects: bool = True, retry: bool = True):
             time.sleep(delays.pop(0))
             continue
         with r:
+            _note_time(r)
             if limit is None:
                 return r.status, r.read()
             raw = r.read(limit + 1)  # never buffers more than limit + 1 bytes
@@ -149,6 +233,12 @@ def call(
     if isinstance(body, dict):
         data = json.dumps(body).encode("utf-8")
         hdrs.setdefault("Content-Type", "application/json")
+    elif hasattr(
+        body, "size"
+    ):  # sent piece by piece: the time limit counts per piece, not for the whole body
+        data = body
+        hdrs.setdefault("Content-Type", "application/octet-stream")
+        hdrs["Content-Length"] = str(body.size)
     elif body is not None:
         data = body
         hdrs.setdefault("Content-Type", "application/octet-stream")
@@ -166,15 +256,17 @@ def call(
             raw = e.read(min(limit, 64 * 1024) + 1 if limit is not None else 64 * 1024 + 1)
         if len(raw) > (min(limit, 64 * 1024) if limit is not None else 64 * 1024):
             raw = b""  # oversized error bodies cannot supply a useful server message
-        msg, out = _status_text(url, e.code), ""
+        msg, out, why = _status_text(url, e.code), "", None
         try:
             obj = json.loads(raw)
             msg = obj.get("message") or obj.get("error") or msg
             out = obj.get("output") or ""
+            why = obj.get("error") if isinstance(obj.get("error"), str) else None
         except (ValueError, AttributeError):
             pass
         err = Refused(msg + (f"\n{out}" if out else ""))
         err.status = e.code  # callers decide what is worth a retry
+        err.code = why  # the server's own word for it ("unlinked", "not_allowed"), when it gave one
         raise err from None
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         reason = e.reason if isinstance(e, urllib.error.URLError) else e  # as _safe_to_retry
@@ -286,7 +378,9 @@ def replace_private(src: Path, dst: Path) -> None:
             break
     else:
         raise Refused(f"{dst} is not inside .orch; orch will not store private files there.")
-    os.replace(src, dst)
+    from orch import procs
+
+    procs.replace(src, dst)  # waits out a reader holding it on Windows
 
 
 def write_json(path: Path, obj, private: bool = False) -> None:
@@ -351,17 +445,23 @@ def auth_headers(cfg: dict) -> dict:
     return _with_version({"X-Orch-Workspace": cfg["workspace"], "Authorization": f"Bearer {cfg['token']}"})
 
 
+def ensure_init(root: Path) -> None:
+    from orch import harness
+    from orch import init as init_mod
+
+    sk = root / ".agents" / "skills" / "orch"
+    if not (harness.is_link(sk) or sk.is_dir()):  # a link is not traversed (WinError 448, #438)
+        init_mod.init(root)
+
+
 def connect_service(root: Path, name: str, skill: str, url: str, workspace: str, token: str, prefix: str):
     """Shared part of `orch publish|relay connect`: init if needed, check token, save."""
-    from orch import harness, look, skillrender, skills
-    from orch import init as init_mod
+    from orch import look, skillrender, skills
 
     url = clean_url(url)
     if not token.startswith(prefix):
         raise Refused(f"That token does not look right (it starts with {prefix}).")
-    sk = root / ".agents" / "skills" / "orch"
-    if not (harness.is_link(sk) or sk.is_dir()):  # a link is not traversed (WinError 448, #438)
-        init_mod.init(root)
+    ensure_init(root)
     hdrs = _with_version({"X-Orch-Workspace": workspace, "Authorization": f"Bearer {token}"})
     _, who = call_json("GET", url + "/v1/whoami", hdrs, timeout=30)
     write_json(secrets_dir(root) / f"{name}.json", {"url": url, "workspace": workspace, "token": token}, True)
@@ -468,18 +568,21 @@ def _now():
     return dt.datetime.now().astimezone()
 
 
-def when(iso: str | None) -> str:
-    """A time in plain words and local time: 'today 21:48', 'tomorrow 21:48', 'Sat 7 Nov 21:48'."""
+def when(iso: str | None, now=None) -> str:
+    """A time in plain words and local time: 'today 21:48', 'tomorrow 21:48', 'Sat 7 Nov 21:48'.
+    now: the local time it was said at, when that is not this moment."""
     import datetime as dt
 
     try:
         t = dt.datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone()
     except (ValueError, AttributeError):
         return str(iso)
-    d = (t.date() - _now().date()).days
-    day = {0: "today", 1: "tomorrow", -1: "yesterday"}.get(d) or t.strftime(
-        "%a %-d %b" if sys.platform != "win32" else "%a %d %b"
-    )
+    now = now or _now()
+    d = (t.date() - now.date()).days
+    form = "%a %-d %b" if sys.platform != "win32" else "%a %d %b"
+    if t.year != now.year:  # ORCH-4802: last year's date must not read like the coming one
+        form += " %Y"
+    day = {0: "today", 1: "tomorrow", -1: "yesterday"}.get(d) or t.strftime(form)
     return f"{day} {t:%H:%M}"
 
 

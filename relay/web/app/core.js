@@ -40,7 +40,9 @@
       const pr = await proofFor(method, path, bytes);
       if (pr) h['X-Orch-Proof'] = pr;
     }
-    const r = await fetch(path, { method, headers: h, body: b, credentials: web ? 'same-origin' : 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
+    // no way through: the page's own words, never the browser's ("Failed to fetch", "Load failed"); still a TypeError (isNetErr)
+    const r = await fetch(path, { method, headers: h, body: b, credentials: web ? 'same-origin' : 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' })
+      .catch(() => { throw new TypeError('The relay could not be reached. Check the connection and try again.'); });
     if (r.status === 401) throw new Cut();
     if (!r.ok) {
       let e = {}; try { e = await r.json(); } catch (_) { /* no body */ }
@@ -98,8 +100,9 @@
   async function proofFor(method, path, bytes) {
     if (!DKEY) return null;
     const t = Math.floor(Date.now() / 1000);
-    const text = `orch-web-proof-v1\n${method}\n${path}\n${await sha256hex(bytes)}\n${t}`;
-    return t + '.' + b64u(await crypto.subtle.sign({ name: 'Ed25519' }, DKEY.priv, enc(text)));
+    const n = b64u(crypto.getRandomValues(new Uint8Array(12))); // one proof is taken once: two equal writes must differ
+    const text = `orch-web-proof-v1\n${method}\n${path}\n${await sha256hex(bytes)}\n${t}\n${n}`;
+    return t + '.' + n + '.' + b64u(await crypto.subtle.sign({ name: 'Ed25519' }, DKEY.priv, enc(text)));
   }
   // The web app's key: kept from before, else made now and registered (proof of possession). A browser that lost
   // its key (cleared site data) registers a new one after a fresh code; without Ed25519 it only reads.

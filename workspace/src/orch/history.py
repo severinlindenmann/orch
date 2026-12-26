@@ -10,7 +10,7 @@ label shows as written only when this core can prove it here:
       (tickets.add_evidence), the ref-add point and the step-start point (tickets.check_start: the step's id,
       state, by and at) mark the object they create (`created`); tickets._write, the one write path, records
       the canonical digest of every marked object that is in the ticket it writes (`register_written`) in a
-      local store, .orch/run/own-lines/<ticket id>.json (never synced), carrying this core's local1 MAC. The
+      local store, .orch/run/own-lines/<ticket id>.json (never synced; plain digests, no key). The
       old file is never diffed against the new one: a line core did not create in this process is never
       recorded. A store that cannot be written leaves the object unverified (fail closed); or
   (b) a question's answered_by when a line of that actor records exactly that answer.
@@ -48,14 +48,33 @@ RESERVED_AGENT_LABELS = ("sync",)
 OWN_LINES = (".orch", "run", "own-lines")  # local-only (run/ is never synced); one MAC'd file per ticket
 SYNC_REPO = (".orch", ".git")  # the sync add-on's state repository
 SYNC_RUN = (".orch", "run", "sync")  # the sync add-on's local records
-SYNC_CHOICE_ONLY = frozenset({"idle", "settings.json"})  # written while sync is left off; never shows use
+# written while sync is left off, never shows use: the person's choice, the background process and the
+# encrypted copy (ORCH-4876), which only sends out. A step that can fetch first writes the enabled record.
+# A file missing here makes the workspace read as synced for every program that looks while it is there
+# (ORCH-5394: the "Copy now" flag); the sync add-on's tests check the encrypted copy's names against it.
+SYNC_CHOICE_ONLY = frozenset(
+    {"idle", "settings.json", "process.json", "stop", "wake", "wakes", "loop.json", "loop.lock", "loop.log"}
+    | {"copy.json", "copy-state.json", "copy-index.json", "copy.lock", "copy-asked"}
+)
 ENABLED_DIR = "sync-enabled"  # guarded orch home: <sha256("path:"+realpath)>.json and <sha256("ws:"+id)>.json
 OWN_MAX = 20_000  # digests kept per kind and ticket (the oldest go first)
 OWN_BYTES = 4 * 1024 * 1024  # a larger store file verifies nothing for THAT ticket only
 _TID_RE = re.compile(r"t_[a-z0-9]{6,16}")
 _DIGEST_RE = re.compile(r"[0-9a-f]{64}")
-KINDS = ("lines", "evidence", "refs", "steps", "answers")
-_OPTIONAL_KINDS = ("steps", "answers")  # in the store file only once they hold a digest
+KINDS = ("lines", "evidence", "refs", "steps", "answers", "waits", "asked", "status", "review_off")
+_OPTIONAL_KINDS = (
+    "steps",
+    "answers",
+    "waits",
+    "asked",
+    "status",
+    "review_off",
+)  # in the store file only once they hold a digest
+# recorded only while the ticket holds them (register_written)
+_FOLLOW_KINDS = ("waits", "status", "asked", "review_off")
+# ORCH-5391: in every store file this core writes. A file without it and without any of _FOLLOW_KINDS was
+# written by an orch that did not record them: _made_before says what its lines prove
+_TAKEN = "taken"
 _REF_LOOSE = ("title", "status", "thumb")  # an add-on or a person edits these later; not part of the digest
 # a step's "doing" mark (tickets.check_start), bound to the step's CONTENT (text, covers): a rewritten
 # step is not the one the person started. The rest (done, evidence, ...) changes.
@@ -70,6 +89,8 @@ _ANSWER_MARK = (
     "answered_by",
     "via",
 )  # what an answer was given to
+# a question as it was asked here (ORCH-5298): its answer, card and decision change later and are not part
+_ASKED_MARK = ("id", "text", "options", "kind", "action")
 
 
 def is_agent_history_author(by) -> bool:
@@ -103,6 +124,14 @@ def _canon(obj) -> str:
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
 
 
+def _switch_lines(ticket: dict) -> list:
+    from orch import tickets
+
+    texts = (tickets.HUMAN_REVIEW_ON, tickets.HUMAN_REVIEW_OFF)
+    lines = [h for h in ticket.get("history") or [] if isinstance(h, dict) and h.get("text") in texts]
+    return sorted([str(h.get("at")), h["text"]] for h in lines)
+
+
 def _digest(kind: str, obj) -> str | None:
     """sha256 of the canonical JSON of [kind, object]; None when it cannot be written canonically (NaN, a lone
     surrogate, ...): such an object is never verified."""
@@ -111,11 +140,20 @@ def _digest(kind: str, obj) -> str | None:
             obj = {k: v for k, v in obj.items() if k not in _REF_LOOSE}
         if kind == "steps" and isinstance(obj, dict):
             obj = {k: obj.get(k) for k in _STEP_MARK}
+        if kind == "asked" and isinstance(obj, dict):
+            obj = {k: obj.get(k) for k in _ASKED_MARK}
+        if kind == "status" and isinstance(obj, dict):
+            obj = {"status": obj.get("status")}  # the ticket itself: where this computer put it
+        if kind == "review_off":
+            # the ticket itself (ORCH-5835): off, with every line about the switch. On and off again on
+            # another computer brings new lines, so an older Off from here no longer counts, also when both
+            # come with one sync
+            obj = {"human_review": False, "said": _switch_lines(obj)}
         if kind == "answers" and isinstance(obj, dict):
             orig, obj = obj, {k: obj.get(k) for k in _ANSWER_MARK}
             # Review stack (RULE A): bound only when present, so an answer without them keeps its digest;
             # decision.replaced_by changes later (a newer answer) and is never part of the binding
-            for k in ("decision", "card", "shown"):
+            for k in ("decision", "card", "shown", "previewed"):
                 v = orig.get(k)
                 if k == "decision" and isinstance(v, dict):
                     v = {a: b for a, b in v.items() if a != "replaced_by"} or None
@@ -139,7 +177,8 @@ def line_digest(line) -> str | None:
 
 # ----------------------------------------------------------------------- objects core created (append points)
 
-_CREATED: dict[int, tuple[str, object]] = {}  # id(obj) -> (kind, obj); the reference keeps the id unique
+# (kind, id(obj)) -> obj; the reference keeps the id unique
+_CREATED: dict[tuple[str, int], object] = {}
 _CREATED_LOCK = threading.Lock()
 _CREATED_MAX = 4096
 
@@ -154,7 +193,7 @@ def created(kind: str, obj) -> None:
         if len(_CREATED) >= _CREATED_MAX:  # objects of ops that never wrote (refused): the oldest go
             for k in list(_CREATED)[: _CREATED_MAX // 2]:
                 del _CREATED[k]
-        _CREATED[id(obj)] = (kind, obj)
+        _CREATED[kind, id(obj)] = obj
 
 
 def created_lines(ticket: dict) -> list[dict]:
@@ -168,8 +207,7 @@ def created_lines(ticket: dict) -> list[dict]:
             return []
         out = []
         for h in lines:
-            hit = _CREATED.get(id(h))
-            if hit is not None and hit[1] is h and hit[0] == "lines":
+            if h is not None and _CREATED.get(("lines", id(h))) is h:
                 out.append(h)
         return out
 
@@ -182,9 +220,8 @@ def _take_created(ticket: dict) -> dict[str, list]:
             return found
 
         def take(kind, obj):
-            hit = _CREATED.get(id(obj))
-            if hit is not None and hit[1] is obj and hit[0] == kind:
-                del _CREATED[id(obj)]
+            if obj is not None and _CREATED.get((kind, id(obj))) is obj:
+                del _CREATED[kind, id(obj)]
                 found[kind].append(obj)
                 return True
             return False
@@ -200,8 +237,26 @@ def _take_created(ticket: dict) -> dict[str, list]:
         for r in ticket.get("refs") if isinstance(ticket.get("refs"), list) else []:
             take("refs", r)
         for q in ticket.get("questions") if isinstance(ticket.get("questions"), list) else []:
-            take("answers", q)
+            take("answers", q) or take("asked", q)
+        for w in _waits_in(ticket):
+            take("waits", w)
+        take("status", ticket)
+        take("review_off", ticket)
     return found
+
+
+def _waits_in(ticket: dict) -> list[dict]:
+    """Every wait the ticket holds now: `waiting_on`, the `waits` list (the same object may be in both) and a
+    Prepare that waits for the helper's sign-in (`prepare` with signin, ORCH-5298)."""
+    ws = ticket.get("waits") if isinstance(ticket.get("waits"), list) else []
+    p = ticket.get("prepare")
+    prep = p if isinstance(p, dict) and p.get("signin") is True else None
+    return [w for w in (ticket.get("waiting_on"), *ws, prep) if isinstance(w, dict)]
+
+
+def _open_questions_in(ticket: dict) -> list[dict]:
+    qs = ticket.get("questions") if isinstance(ticket.get("questions"), list) else []
+    return [q for q in qs if isinstance(q, dict) and q.get("answer") is None]
 
 
 def register_written(root: Path, ticket: dict) -> None:
@@ -212,9 +267,19 @@ def register_written(root: Path, ticket: dict) -> None:
         if not isinstance(ticket, dict):
             return
         found = _take_created(ticket)
-        if not any(found.values()) or not sync_enabled(root):
+        if not sync_enabled(root):
             return
-        remember(root, ticket.get("id"), found)
+        # ORCH-5175: a wait counts as made here only while the ticket holds it; one that fired or was cleared
+        # is forgotten, so the same wait written back through sync later is not this computer's. ORCH-5298:
+        # the same for the status this computer put the ticket in and for a question while it is open.
+        # ORCH-5835: and for "I review the result" off, whichever way it is turned on again
+        now = {
+            "waits": {d for d in (_digest("waits", w) for w in _waits_in(ticket)) if d},
+            "status": {_digest("status", ticket)},
+            "asked": {_digest("asked", q) for q in _open_questions_in(ticket)},
+            "review_off": {_digest("review_off", ticket)} if ticket.get("human_review") is False else set(),
+        }
+        remember(root, ticket.get("id"), found, held_now=now)
     except Exception:  # noqa: BLE001 - recording is best effort; a missed object only shows as not verified
         pass
 
@@ -315,8 +380,8 @@ def _state_key(root: Path) -> tuple:
 
 
 def sync_run_used(root: Path) -> bool:
-    """The sync add-on's local records show it was used. A folder holding only the person's choice (sync left
-    off: SYNC_CHOICE_ONLY) does not: nothing was ever fetched (ORCH-2114). Anything else (an empty folder
+    """The sync add-on's local records show it was used. A folder holding only what is there while sync is
+    left off (SYNC_CHOICE_ONLY) does not: nothing was ever fetched (ORCH-2114). Anything else (an empty folder
     too) or a folder that cannot be listed counts (fail closed)."""
     p = Path(root, *SYNC_RUN)
     if not os.path.lexists(p):
@@ -324,7 +389,7 @@ def sync_run_used(root: Path) -> bool:
     try:
         if os.path.islink(p) or not p.is_dir():
             return True
-        names = os.listdir(p)
+        names = [n for n in os.listdir(p) if not n.startswith(".tmp-")]  # half a write, gone in a moment
     except OSError:
         return True
     return not names or not set(names) <= SYNC_CHOICE_ONLY
@@ -337,7 +402,13 @@ def sync_enabled(root: Path) -> bool:
     required."""
     if root is None:
         raise TypeError("history.sync_enabled needs the workspace root")
-    root = Path(root)
+    from orch import ticketindex
+
+    # asked for every ticket whose lines are read: hundreds of times per state build (ORCH-5741)
+    return ticketindex.once("sync_enabled", root, lambda: _sync_enabled(Path(root)))
+
+
+def _sync_enabled(root: Path) -> bool:
     rp = os.path.realpath(root)
     if _ENABLED.get(rp) is True:
         return True
@@ -402,7 +473,8 @@ def _own_path(root: Path, tid: str) -> Path:
 
 def _own_record(tid: str, have: dict) -> dict:
     # "steps" is in the record (and the file) only once it holds a digest: a store written before it verifies
-    return {"ticket": tid, **{k: have[k] for k in KINDS if k not in _OPTIONAL_KINDS or have.get(k)}}
+    kept = {k: have[k] for k in KINDS if k not in _OPTIONAL_KINDS or have.get(k)}
+    return {"ticket": tid, **kept, _TAKEN: True}
 
 
 def _parse_own(raw: bytes, tid: str) -> dict | None:
@@ -420,6 +492,7 @@ def _parse_own(raw: bytes, tid: str) -> dict | None:
         if not all(isinstance(d, str) and _DIGEST_RE.fullmatch(d) for d in v):
             return None
         have[k] = v
+    have[_TAKEN] = data.get(_TAKEN) is True or any(k in data for k in _FOLLOW_KINDS)
     return have
 
 
@@ -448,26 +521,34 @@ def _own(root: Path, tid) -> dict | None:
     if key in _OWN_CACHE:
         return _OWN_CACHE[key]
     have = _read_own(root, tid)
-    out = {k: frozenset(v) for k, v in have.items()} if have is not None else None
+    out = None
+    if have is not None:
+        out = {**{k: frozenset(have[k]) for k in KINDS}, _TAKEN: have[_TAKEN]}
     if len(_OWN_CACHE) > 4096:
         _OWN_CACHE.clear()
     _OWN_CACHE[key] = out
     return out
 
 
-def remember(root: Path, tid, found: dict[str, list]) -> bool:
+def remember(root: Path, tid, found: dict[str, list], held_now: dict[str, set] | None = None) -> bool:
     """Record these objects of ticket `tid` (per kind) as made by this core. The caller holds the ticket's
     lock. False when nothing could be recorded (they then show as not verified here: fail closed). A store
-    that cannot be trusted is started again (what it held shows as not verified)."""
+    that cannot be trusted is started again (what it held shows as not verified).
+    held_now (the write path gives it): per kind that follows the ticket (waits, status, asked), the digests
+    of what the ticket holds now; a recorded one that is not among them is forgotten."""
     if not isinstance(tid, str) or not _TID_RE.fullmatch(tid):
         return False
     new = {k: [d for d in (_digest(k, o) for o in found.get(k) or []) if d] for k in KINDS}
-    if not any(new.values()):
-        return True
     root = Path(root)
-    have = _read_own(root, tid) if os.path.lexists(_own_path(root, tid)) else None
+    there = os.path.lexists(_own_path(root, tid))
+    if not any(new.values()) and (held_now is None or not there):
+        return True
+    have = _read_own(root, tid) if there else None
     have = have or {k: [] for k in KINDS}
     merged = {k: list(dict.fromkeys([*have[k], *new[k]]))[-OWN_MAX:] for k in KINDS}
+    for k in _FOLLOW_KINDS if held_now is not None else ():
+        merged[k] = [d for d in merged[k] if d in held_now.get(k, ())]
+    merged[_TAKEN] = True
     if merged == have:
         return True
     body = {"schema": "orch.own-lines/2", **_own_record(tid, merged)}
@@ -486,6 +567,157 @@ def remember(root: Path, tid, found: dict[str, list]) -> bool:
     except OSError:
         return False
     return True
+
+
+# -------------------------------------------- a store from before the waits and the status (ORCH-5391)
+
+# What a history line of core says about the ticket's status. A person or an agent put it there:
+_SET_LINE = re.compile(r"(?:Status (\w+) -> (\w+)(?:: .*)?|Patched .*\(status (\w+) -> (\w+)\))")
+# Core moved it on, from one of these statuses to that one (None: back to where it was before the wait):
+_NOT_WAITING = ("open", "ready", "active", "review")
+_MOVE_LINES = (
+    (re.compile(r"(?:Waiting(?: until | on | again\b|: )|Asked q\d+, waiting|No helper started: ).*"),
+     (*_NOT_WAITING, "waiting"), "waiting"),
+    (re.compile(r"The \w+ is up|.{1,80} started"), ("open", "ready", "review", "waiting"), "active"),
+    (re.compile(r"The helper stopped before the work was finished\..*|No helper started on it, so .*"),
+     ("active",), "ready"),
+    (re.compile(r"Wait cleared.*"), ("waiting",), "ready"),
+    (re.compile(r"No longer waiting: .*"), ("waiting",), None),
+    (re.compile(r"(?:Sent back by the (?:Auto )?Reviewer|Asked for changes): .*"),
+     ("review", "done"), "ready"),
+)  # fmt: skip
+_ANSWERED_LINE = re.compile(r"Answered q\d+: .*", re.S)  # frees a ticket that waited, else moves nothing
+# they change what the ticket waits for, not its status
+_WAIT_LINE = re.compile(r"Patched .*|Wait .* removed; it still waits .*|q\d+ is settled; it still waits .*")
+
+
+def _line_text(h) -> str:
+    """The words core wrote. "" for a chat message: anyone's words, never a move."""
+    return str(h.get("text") or "") if isinstance(h, dict) and h.get("chat_message") is not True else ""
+
+
+def _moves(text: str) -> bool:
+    return bool(
+        _SET_LINE.fullmatch(text)
+        or any(rx.fullmatch(text) for rx, _, _ in _MOVE_LINES)
+        or _ANSWERED_LINE.fullmatch(text)
+        or _WAIT_LINE.fullmatch(text)
+    )
+
+
+def _made_before(root: Path, tid: str) -> dict[str, list]:
+    """What the store of an older orch proves about the ticket as it is on disk now (ORCH-5391): {"status":
+    [ticket]} when this computer put it in the status it has, {"waits": [...]} when it set the waits it has.
+    That orch recorded the history lines it made, in their order, so the newest of them that moved the ticket
+    must name exactly this status or wait. A move that came through sync since, an own line that is gone, or
+    words that do not name it prove nothing: the ticket stays held. Raises on what it cannot read."""
+    from orch import dispatcher, tickets, triage
+
+    doc = json.loads(tickets.ticket_path(root, tid).read_text(encoding="utf-8-sig"))
+    have = _read_own(root, tid)
+    if have is None or not isinstance(doc, dict) or doc.get("id") != tid:
+        return {}
+    lines = [h for h in doc.get("history") or [] if isinstance(h, dict)]
+    by_digest = {line_digest(h): h for h in lines}
+    # what core moves by itself counts only from a status that was this computer's (as status_here has it)
+    core = (tickets.SYSTEM, tickets.REVIEWER, dispatcher.BY, triage.BY)
+    status = before = put = last = None  # put: the line this computer's own chain of moves starts at
+    for d in have["lines"]:
+        h = by_digest.get(d)
+        if h is None:
+            status = before = put = last = None  # an own line is gone: only a later one can prove anything
+            continue
+        text = _line_text(h)
+        if text == "Created" or text.startswith("Created under "):
+            status, put = "open", h
+            continue
+        if not _moves(text):
+            continue
+        last = h
+        if m := _SET_LINE.fullmatch(text):
+            old, new = m.group(1) or m.group(3), m.group(2) or m.group(4)
+            if h.get("by") not in core and not text.startswith(f"Status {old} -> {new}:"):
+                put = h
+            elif status != old:
+                put = None
+            status = new
+            continue
+        if _ANSWERED_LINE.fullmatch(text):
+            status = "ready" if status == "waiting" else status
+            continue
+        for rx, froms, to in _MOVE_LINES:
+            if rx.fullmatch(text):
+                if status not in froms:
+                    put = None
+                if to == "waiting" and status != "waiting":
+                    before = status
+                status = to or before
+                break
+
+    def alone(since) -> bool:
+        """No move by a line this computer did not make, at that time or later."""
+        own, at = set(have["lines"]), str(since.get("at") or "")
+        return not any(
+            str(h.get("at") or "") >= at and _moves(_line_text(h)) and line_digest(h) not in own
+            for h in lines
+        )
+
+    found: dict[str, list] = {}
+    if put is not None and status == doc.get("status") and alone(put):
+        found["status"] = [doc]
+    if last is not None and alone(last):
+        found["waits"] = _waits_named(root, doc, last)
+    return found
+
+
+def _waits_named(root: Path, doc: dict, line: dict) -> list[dict]:
+    """The waits of the ticket when `line` is what core writes for setting exactly these; else []."""
+    from orch import net, startwhen, tickets
+
+    text, cur = _line_text(line), doc.get("waiting_on")
+    if doc.get("status") != "waiting" or not isinstance(cur, dict):
+        return []
+    if cur == {"kind": "external", "ref": cur.get("ref"), "signin": True}:
+        head = "No helper started: "
+        return [cur] if text.startswith(head) and text[len(head) :][:200] == cur["ref"] else []
+    ws = tickets.active_waits(doc)
+    if cur not in ws:
+        return []
+    made = datetime.fromisoformat(str(line.get("at")).replace("Z", "+00:00")).astimezone()
+
+    def words(w: dict) -> str:
+        return f"until {net.when(w['until'], made)}" if w["kind"] == "time" else tickets.wait_words(w)
+
+    for w in ws:
+        if set(w) - ({"kind", "until"} if w["kind"] == "time" else {"kind", "ref", "on", "at", "workspace"}):
+            return []  # it holds more than its line names
+    new = ws[-1]  # `orch wait --also` adds at the end and names the ones it keeps
+    said = startwhen.note(new, root) if new["kind"] == "ticket" else f"Waiting {words(new)}"
+    if ws[:-1]:
+        said += f", and {'; '.join(words(w) for w in ws[:-1])}"
+    return ws if text == said or text.startswith(f"{said} (it replaced the wait ") else []
+
+
+def take_over(root: Path, tid) -> None:
+    """tickets._write, under the ticket lock, before the file is replaced: a store of an older orch gets the
+    status and the waits it proves (_made_before), once; from then on they are recorded as they are made.
+    Never raises; what cannot be read is not taken over (fail closed)."""
+    try:
+        # sync_enabled last: it looks through all tickets, and nearly no write has an old store (ORCH-5826)
+        if (own := _own(root, tid)) is not None and not own[_TAKEN] and sync_enabled(root):
+            remember(root, tid, _made_before(root, tid))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _recorded(root: Path, tid, kind: str, obj) -> bool:
+    """Is this wait, question or status in the store of ticket `tid` as made here?"""
+    own, d = _own(root, tid), _digest(kind, obj)
+    if own is None or d is None:
+        return False
+    if not own[_TAKEN]:  # read only: the next write of the ticket keeps it (take_over)
+        return d in {_digest(kind, o) for o in _made_before(root, tid).get(kind, ())}
+    return d in own[kind]
 
 
 def _adopt_relay_allow(root: Path, doc: dict) -> None:
@@ -540,6 +772,10 @@ def adopt_local_objects(root: Path) -> int:
                     ],
                     "refs": [r for r in doc.get("refs") or [] if isinstance(r, dict)],
                     "steps": [c for c in doc.get("checklist") or [] if isinstance(c, dict) and "by" in c],
+                    "waits": _waits_in(doc),
+                    "asked": _open_questions_in(doc),
+                    "status": [doc],
+                    "review_off": [doc] if doc.get("human_review") is False else [],
                 }
                 if remember(root, tid, found):
                     n += 1
@@ -697,6 +933,66 @@ def answer_proven(root: Path, ticket, question) -> bool:
         return False
 
 
+def wait_here(root: Path, ticket, wait) -> bool:
+    """May this wait start a helper by itself on this computer (ORCH-5175)? Sync never enabled: yes, as
+    before. Otherwise only a wait core set on this computer (`orch wait`, a new ticket's start-after, a
+    patch) and the ticket still holds: one that arrived or changed through sync starts nothing here until a
+    person sets it here again or starts the ticket. Never raises (an error is no proof)."""
+    root = _need_root(root)
+    try:
+        if not sync_enabled(root):
+            return True
+        if not isinstance(ticket, dict) or not isinstance(wait, dict):
+            return False
+        return _recorded(root, ticket.get("id"), "waits", wait)
+    except Exception:  # noqa: BLE001 - fail closed
+        return False
+
+
+def asked_here(root: Path, ticket, question) -> bool:
+    """Was this question asked on this computer (ORCH-5298)? Sync never enabled: yes, as before. Otherwise
+    only a question core's ask point made here, as it was asked (id, words, options, kind, action) and not
+    answered or taken back here since: one that arrived, was rewritten or was opened again through sync is
+    nobody's here, so nothing may start a helper for it by itself.
+    Never raises (an error is no proof)."""
+    return _made_here(root, ticket, "asked", question)
+
+
+def status_here(root: Path, ticket) -> bool:
+    """Did this computer put the ticket in the status it has (ORCH-5298)? Sync never enabled: yes, as before.
+    Otherwise only when it was made here, a person or an agent set that status here (`orch ticket status`, a
+    patch), or core moved it there from a status that was this computer's. A ticket that arrived through
+    sync, or whose status sync changed, is not: orch starts no helper on it by itself until a person sets its
+    status here or starts it. Never raises (an error is no proof)."""
+    return _made_here(root, ticket, "status", ticket)
+
+
+def review_off_here(root: Path | None, ticket) -> bool:
+    """Was "I review the result" turned off on this computer (ORCH-5835)? Sync never enabled: the switch as it
+    is. Otherwise only when it was turned off here (or the ticket was made here with it off) and not on again
+    here since: a switch another computer turned off lets no Auto Reviewer in here. Never raises (an error is
+    no proof)."""
+    root = _need_root(root)
+    try:
+        if not sync_enabled(root):
+            return isinstance(ticket, dict) and ticket.get("human_review") is False
+    except Exception:  # noqa: BLE001 - fail closed
+        return False
+    return _made_here(root, ticket, "review_off", ticket)
+
+
+def _made_here(root: Path, ticket, kind: str, obj) -> bool:
+    root = _need_root(root)
+    try:
+        if not sync_enabled(root):
+            return True
+        if not isinstance(ticket, dict) or not isinstance(obj, dict):
+            return False
+        return _recorded(root, ticket.get("id"), kind, obj)
+    except Exception:  # noqa: BLE001 - fail closed
+        return False
+
+
 def _need_root(root) -> Path:
     if root is None:
         raise TypeError("orch.history needs the workspace root (look it up; never None)")
@@ -755,6 +1051,39 @@ def lines(root: Path, ticket) -> list:
     shown = shown_ticket(root, ticket)
     hist = shown.get("history") if isinstance(shown, dict) else None
     return hist if isinstance(hist, list) else []
+
+
+def made_here(root: Path, tid, lines) -> list[bool]:
+    """For each history line: did this core write exactly that line on this computer? The page offers to run a
+    command only from such a line (ORCH-4701). The own-lines store answers it; sync never enabled: every line
+    in the file was written here. What cannot be read counts as not from here (fail closed)."""
+    lines = lines if isinstance(lines, list) else []
+    try:
+        root = _need_root(root)
+        if not sync_enabled(root):
+            return [isinstance(h, dict) for h in lines]
+        own = (_own(root, tid) or {}).get("lines", ())
+        return [isinstance(h, dict) and (d := _digest("lines", h)) is not None and d in own for h in lines]
+    except Exception:  # noqa: BLE001 - never vouch for a line that could not be checked
+        return [False] * len(lines)
+
+
+def mark_made_here(root: Path, t: dict) -> list:
+    """`made_here: true` on each agent chat line of this (shown) ticket that this core wrote here and that did
+    not come in through the relay or the phone; a mark the file brought is taken off first."""
+    rows = t.get("history") if isinstance(t.get("history"), list) else []
+    rows = [{k: v for k, v in h.items() if k != "made_here"} if isinstance(h, dict) else h for h in rows]
+    t["history"] = [
+        {**h, "made_here": True}
+        if ok
+        and h.get("chat_message") is True
+        and is_agent_history_author(h.get("by"))
+        and str(h.get("by")).casefold() != SYNC_BY
+        and h.get("via") not in ("relay", "phone")
+        else h
+        for h, ok in zip(rows, made_here(root, t.get("id"), rows), strict=True)
+    ]
+    return t["history"]
 
 
 def last_chat_id(ticket) -> str | None:

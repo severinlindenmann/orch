@@ -29,7 +29,9 @@ from . import computer, store, switching
 from .readers import cswap
 
 ROUTES = ("start", "switch")
-STARTS = "starts.json"  # the starts sent to each subscription lately (computer's Usage folder)
+# The starts sent to each subscription lately (computer's Usage folder). Its own file: starts.json is the picker's
+# (picker.py, a dict of starts with the money they hold); kept in one file, each start here replaced that one.
+STARTS = "inflight.json"
 INFLIGHT_MINUTES = 30  # a start older than this has shown in the switcher's numbers (or never will)
 START_PCT = 1.0  # what one start in flight counts for in the account's windows, until the switcher reads it
 PROBE_HOURS = 24  # how long a probe's yes is kept for the same switcher program
@@ -44,7 +46,7 @@ def setting(root: Path) -> str | None:
     try:
         import tomllib
 
-        t = tomllib.loads((root / ".orch" / "config.toml").read_text(encoding="utf-8")).get("usage", {})
+        t = tomllib.loads((root / ".orch" / "config.toml").read_text(encoding="utf-8-sig")).get("usage", {})
     except (OSError, ValueError, ImportError):
         return None
     v = t.get("route") if isinstance(t, dict) else None
@@ -128,6 +130,11 @@ def probe(root: Path, at: datetime | None = None, run=subprocess.run) -> bool:
 def per_start(root: Path, at: datetime | None = None) -> bool:
     """Helper starts go to a subscription with room one by one, never switching the computer."""
     return ensure(root) == "start" and probe(root, at)
+
+
+def in_use(root: Path, at: datetime | None = None) -> bool:
+    """per_start() for a look only (the page, a history line): never writes the setting."""
+    return setting(root) == "start" and probe(root, at)
 
 
 # ---------------------------------------------------------------- starts in flight

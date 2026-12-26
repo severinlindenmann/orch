@@ -121,6 +121,19 @@ def propose(ws, tid, diff=GOOD_DIFF, fix="Set the setting to good"):
     )
 
 
+def test_the_helper_is_told_the_file_this_run_was_stored_under(ws):
+    """ORCH-5046: a second output gets a numbered name; the brief names it, not the first failure's file."""
+    switch_on(ws)
+    tid = setup(ws)
+    files = ws / f".orch/tickets/{tid}/artifacts"
+    files.mkdir(parents=True)
+    (files / "copy-output.txt").write_text("an older failure")
+    assert run_script(ws, tid) == 1
+    (start,) = [c["args"] for c in calls(ws) if c["args"][:2] == ["run", "start"]]
+    assert "Read copy-output (2).txt in this ticket's files" in start[start.index("--text") + 1]
+    assert ".orch/run/logs/" in fixcheck.brief(tid, "copy", None)  # not kept: the log itself
+
+
 def test_switch_off_keeps_todays_card_and_starts_no_helper(ws):
     tid = setup(ws)
     assert run_script(ws, tid) == 1
@@ -402,6 +415,89 @@ def test_a_helper_edit_of_a_file_changed_already_is_seen(ws):
     assert any("files of this workspace" in f for f in q["facts"])
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the planted programs are sh one-liners")
+def test_git_in_the_workspace_runs_no_program_from_its_config(ws, tmp_path):
+    """ORCH-5173: .git/config is a file a helper can write; what it names must not run in the automation."""
+    import subprocess
+
+    def git(*a):
+        subprocess.run(
+            ["git", "-c", "user.email=t@t", "-c", "user.name=t", *a], cwd=ws, check=True, capture_output=True
+        )
+
+    git("init", "-q")
+    (ws / "notes.txt").write_text("one\n")
+    (ws / ".gitattributes").write_text("*.txt filter=f diff=d\n")
+    git("add", "notes.txt", ".gitattributes")
+    git("commit", "-qm", "x")
+    ran = tmp_path / "ran"
+    git("config", "core.fsmonitor", f"echo monitor >> '{ran}'; false")
+    git("config", "filter.f.clean", f"echo filter >> '{ran}'; cat")
+    git("config", "diff.d.textconv", f"echo textconv >> '{ran}'; cat")
+    git("config", "diff.external", f"echo external >> '{ran}'")
+    git("status")  # the plant works: plain git runs it
+    assert ran.exists()
+    ran.unlink()
+    (ws / "notes.txt").write_text("two\n")
+    one = fixcheck._git_state(ws)
+    (ws / "notes.txt").write_text("three\n")
+    assert one and fixcheck._git_state(ws) not in (None, one)  # and an edit is still seen
+    (ws / "notes.txt").write_text("one\n")
+    diff = (
+        b"diff --git a/notes.txt b/notes.txt\n--- a/notes.txt\n+++ b/notes.txt\n@@ -1 +1 @@\n-one\n+fixed\n"
+    )
+    done = fixcheck._git(ws, "apply", "-p1", data=diff)
+    assert done.returncode == 0, done.stderr
+    assert (ws / "notes.txt").read_text() == "fixed\n"
+    assert not ran.exists(), ran.read_text()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the planted program is an sh one-liner")
+def test_a_submodules_own_filter_does_not_run_and_its_edit_is_seen(ws, tmp_path):
+    import subprocess
+
+    def git(at, *a):
+        who = ["-c", "user.email=t@t", "-c", "user.name=t", "-c", "protocol.file.allow=always"]
+        subprocess.run(["git", *who, *a], cwd=at, check=True, capture_output=True)
+
+    lib, ran = tmp_path / "lib", tmp_path / "ran"
+    lib.mkdir()
+    (lib / "a.txt").write_text("one\n")
+    (lib / ".gitattributes").write_text("*.txt filter=f\n")
+    for at, *a in ((lib, "init", "-q"), (lib, "add", "."), (lib, "commit", "-qm", "x"), (ws, "init", "-q")):
+        git(at, *a)
+    git(ws, "submodule", "add", "-q", str(lib), "sub")
+    git(ws, "commit", "-qm", "x")
+    git(ws / "sub", "config", "filter.f.clean", f"echo filter >> '{ran}'; cat")
+    (ws / "sub" / "a.txt").write_text("two\n")
+    one = fixcheck._git_state(ws)
+    (ws / "sub" / "a.txt").write_text("six\n")  # the same size: git has to read it, through the filter
+    assert one and fixcheck._git_state(ws) not in (None, one)
+    assert not ran.exists(), ran.read_text()
+    git(ws, "status")  # the plant works: plain git runs it
+    assert ran.exists()
+    ran.unlink()
+    git(ws / "sub", "commit", "-qam", "y")  # `diff.submodule=diff` would run git diff inside the submodule
+    ran.unlink(missing_ok=True)
+    git(ws, "config", "diff.submodule", "diff")
+    git(ws / "sub", "config", "diff.external", f"echo external >> '{ran}'")
+    assert fixcheck._git_state(ws)
+    assert not ran.exists(), ran.read_text()
+    (ws / "sub").rename(tmp_path / "moved")
+    (ws / "sub").symlink_to(ws)  # a link back to the workspace: looked at once, not for ever
+    assert fixcheck._git_state(ws)
+
+
+def test_a_shallow_clone_still_shows_a_helpers_edit(ws):
+    import subprocess
+
+    subprocess.run(["git", "init", "-q"], cwd=ws, check=True, capture_output=True)
+    (ws / ".git" / "shallow").write_text("")
+    one = fixcheck._git_state(ws)
+    (ws / "new.txt").write_text("x\n")
+    assert one and fixcheck._git_state(ws) not in (None, one)
+
+
 def test_a_diff_from_the_mac_makes_no_card(ws):
     """mac.md §2.1: the card names what is in the diff and goes to the phone."""
     from orch import macheld
@@ -413,3 +509,156 @@ def test_a_diff_from_the_mac_makes_no_card(ws):
     macheld.add(ws, GOOD_DIFF.encode())
     assert propose(ws, tid) != 0
     assert open_q(ws, tid) == before
+
+
+JOB_DIFF = "diff --git a/job.sh b/job.sh\n--- a/job.sh\n+++ b/job.sh\n@@ -1 +1 @@\n-exit 1\n+exit 0\n"
+
+
+def allow_taken_back(ws):
+    """Fix now changed a file the script runs: its allow is taken back and a card asks for it again."""
+    switch_on(ws)
+    (ws / "job.sh").write_text("exit 1\n")
+    tid = setup(ws, code="import sys; sys.exit(0 if open('job.sh').read().strip() == 'exit 0' else 1)")
+    run_script(ws, tid)
+    propose(ws, tid, JOB_DIFF)
+    answer(ws, tid, "Fix now")
+    Scheduler(ws).tick(datetime.now(UTC))
+    assert scripts.command(ws, "copy") is None and len(open_q(ws, tid)) == 1
+    return tid
+
+
+def allow_on_page(ws, tid):
+    from orch_automation import actions
+
+    actions.act(ws, "allow-script", tid, "human:sam", scripts.key(ws, "copy", scripts.load(ws)["copy"]))
+
+
+def script_starts(ws, monkeypatch):
+    started = []
+    monkeypatch.setattr(scripts, "_start_runner", lambda root, tid, member=None: started.append(tid))
+    return started
+
+
+def test_allow_this_script_settles_the_card_and_the_repeat_goes_on(ws, monkeypatch):
+    """ORCH-5424: the card says to allow the script; doing exactly that is the whole answer."""
+    tid = allow_taken_back(ws)
+    started = script_starts(ws, monkeypatch)
+    Scheduler(ws).tick(datetime.now(UTC) + timedelta(minutes=10))
+    assert started == [] and len(open_q(ws, tid)) == 1  # not allowed yet: it waits, with its card
+    allow_on_page(ws, tid)
+    assert open_q(ws, tid) == []
+    assert tk(ws, tid)["questions"][-1]["answer"] == "Taken back: " + fixcheck.ALLOWED
+    Scheduler(ws).tick(datetime.now(UTC) + timedelta(minutes=20))
+    assert started == [tid]
+
+
+def test_an_allow_given_in_the_terminal_settles_the_card_too(ws, monkeypatch):
+    tid = allow_taken_back(ws)
+    started = script_starts(ws, monkeypatch)
+    key = scripts.key(ws, "copy", scripts.load(ws)["copy"])
+    assert cli.main(["--dir", str(ws), "script", "allow", "copy", "--expect", key, "--by", "human:sam"]) == 0
+    assert open_q(ws, tid) == []
+    Scheduler(ws).tick(datetime.now(UTC) + timedelta(minutes=10))
+    assert started == [tid]
+
+
+def test_a_card_left_from_before_is_settled_on_the_next_pass(ws, monkeypatch):
+    tid = allow_taken_back(ws)
+    started = script_starts(ws, monkeypatch)
+    scripts.allow(ws, "copy", scripts.key(ws, "copy", scripts.load(ws)["copy"]))  # an older orch: card stays
+    assert len(open_q(ws, tid)) == 1
+    Scheduler(ws).tick(datetime.now(UTC) + timedelta(minutes=10))
+    assert open_q(ws, tid) == [] and started == [tid]
+
+
+def test_try_again_before_the_allow_does_not_hold_the_repeat_after_it(ws, monkeypatch):
+    tid = allow_taken_back(ws)
+    started = script_starts(ws, monkeypatch)
+    answer(ws, tid, "Try again")
+    Scheduler(ws).tick(datetime.now(UTC))
+    (q,) = open_q(ws, tid)
+    assert "not allowed on this computer yet" in q["text"]
+    allow_on_page(ws, tid)
+    assert open_q(ws, tid) == []
+    Scheduler(ws).tick(datetime.now(UTC) + timedelta(minutes=10))
+    assert started == [tid]
+
+
+def test_allowing_a_script_leaves_a_card_about_something_else(ws):
+    switch_on(ws)
+    tid = setup(ws)
+    run_script(ws, tid)
+    propose(ws, tid)
+    before = open_q(ws, tid)
+    allow_on_page(ws, tid)
+    Scheduler(ws).tick(datetime.now(UTC))
+    assert open_q(ws, tid) == before
+
+
+def in_line(ws, tid, **item):
+    """What core keeps for a start that waits (.orch/run/pending): the brief, not read by a helper yet."""
+    d = ws / ".orch" / "run" / "pending"
+    d.mkdir(parents=True, exist_ok=True)
+    (start,) = [c["args"] for c in calls(ws) if c["args"][:2] == ["run", "start"]]
+    row = {"id": "p_line000001", "text": start[start.index("--text") + 1], "via": "slots", **item}
+    (d / f"{tid}.jsonl").write_text(json.dumps(row) + "\n")
+
+
+def stamp(d):
+    return d.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def test_the_time_of_a_check_that_waits_in_line_counts_from_its_real_start(ws):
+    """ORCH-5424: no helper was free, so none looked; the one that starts later may still propose."""
+    switch_on(ws)
+    tid = setup(ws)
+    (ws / f"lined-{tid}").write_text("")
+    run_script(ws, tid)
+    in_line(ws, tid)
+    now = datetime.now(UTC)
+    first = open_q(ws, tid)
+    fixcheck.timeouts(ws, now + timedelta(hours=5))
+    assert open_q(ws, tid) == first and first[0]["facts"] == [fixcheck.LOOKING]
+    in_line(ws, tid, delivered_at=stamp(now + timedelta(hours=5)))  # a helper is free: it starts
+    fixcheck.timeouts(ws, now + timedelta(hours=5, minutes=29))
+    assert open_q(ws, tid) == first
+    assert propose(ws, tid) == 0
+    (q,) = open_q(ws, tid)
+    assert q["options"][0] == "Fix now"
+
+
+def test_a_check_that_started_late_and_found_nothing_says_so_after_its_own_30_minutes(ws):
+    switch_on(ws)
+    tid = setup(ws)
+    (ws / f"lined-{tid}").write_text("")
+    run_script(ws, tid)
+    now = datetime.now(UTC)
+    in_line(ws, tid, delivered_at=stamp(now + timedelta(hours=5)))
+    fixcheck.timeouts(ws, now + timedelta(hours=5, minutes=31))
+    (q,) = open_q(ws, tid)
+    assert q["facts"] == ["A helper looked for 30 minutes and found no cause."]
+
+
+def test_a_waiting_start_that_will_never_come_says_no_helper_was_free(ws):
+    switch_on(ws)
+    tid = setup(ws)
+    (ws / f"busy-{tid}").write_text("")
+    run_script(ws, tid)
+    now = datetime.now(UTC)
+    in_line(ws, tid, via=None)  # the note waits for the run that is on the ticket now
+    fixcheck.timeouts(ws, now + timedelta(minutes=31))
+    assert open_q(ws, tid)[0]["facts"] == [fixcheck.LOOKING]
+    (ws / f"ended-{tid}").write_text("")  # that run ended without reading it: nothing starts one for it
+    fixcheck.timeouts(ws, now + timedelta(minutes=32))
+    (q,) = open_q(ws, tid)
+    assert q["facts"] == [fixcheck.NONE_FREE]
+
+
+def test_a_start_taken_out_of_the_line_says_no_helper_was_free(ws):
+    switch_on(ws)
+    tid = setup(ws)
+    (ws / f"lined-{tid}").write_text("")
+    run_script(ws, tid)
+    fixcheck.timeouts(ws, datetime.now(UTC) + timedelta(minutes=31))
+    (q,) = open_q(ws, tid)
+    assert q["facts"] == [fixcheck.NONE_FREE]

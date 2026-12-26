@@ -30,7 +30,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import act, api, catalogue, charts, remote, rules, store
+from . import act, api, catalogue, charts, remote, rules, store, words
 from .rules import RuleError
 
 ACTOR_RE = re.compile("(?:human|" + "agent" + r"):[^\x00-\x1f]{1,64}")  # split: a pattern, not shown words
@@ -283,7 +283,7 @@ def _look_words(look: dict) -> str:
 
 def rule_line(r: dict) -> str:
     st = {"on": "on", "off": "off", "trying": "try run"}[r["state"]]
-    return f"  {r['id']:<22} {st:<8} {r['title']}\n      {rules.describe(r)}"
+    return f"  {r['id']:<22} {st:<8} {r['title']}\n      {words.rule_sentence(r) or rules.describe(r)}"
 
 
 def cmd_rules(args, root: Path) -> int:
@@ -323,6 +323,9 @@ def cmd_rule(args, root: Path) -> int:
                 f"Rule {r['id']} waits for the person (they turned it off, or it acted too often). {WHO_PERSON}"
             )
         store.remove_rule(root, r["id"])
+        from . import trycard
+
+        trycard.withdraw(root, store.state(root)["rules"].get(r["id"]))
         store.audit(root, {"rule": r["id"], "do": "removed", "by": who, "title": r.get("title")})
         return emit(args, {"removed": r["id"]}, f"Removed rule {r['id']}. Next: orch monitor rules")
     if sub == "off":
@@ -438,7 +441,7 @@ def rule_add(args, root: Path, who: str) -> int:
         raw["ticket"] = ticket
     if args.ends:
         raw["ends"] = args.ends
-    if args.per_hour:
+    if args.per_hour is not None:  # 0 is refused in plain words, not taken as "not given"
         raw["limits"] = {"per_hour": args.per_hour}
     try:
         r = rules.validate(raw)
@@ -473,13 +476,13 @@ def rule_add(args, root: Path, who: str) -> int:
         nxt = f"It starts as a try run: orch monitor dry-run {r['id']}, then orch monitor rule on {r['id']}"
     else:
         nxt = f"It is on. See it: orch monitor rule show {r['id']}"
-    return emit(args, r, f"Added rule {r['id']}: {rules.describe(r)}\n{nxt}")
+    return emit(args, r, f"Added rule {r['id']}: {words.rule_sentence(r) or rules.describe(r)}\n{nxt}")
 
 
 def cmd_dry_run(args, root: Path) -> int:
     """What each rule would do now if its threshold counted at once ('for' ignored). Stops, cleans and tells
     nothing; for one named rule it notes the try run."""
-    from . import loop, owned, sample, targets
+    from . import config, loop, owned, sample, targets
 
     smp = sample.take()
     st = store.state(root)
@@ -487,6 +490,7 @@ def cmd_dry_run(args, root: Path) -> int:
     ow = owned.update(st["owned"], runs_now, smp.procs, smp.t)
     od = sample.orch_disk(root, smp.disks)
     folders = loop.measure_folders(root, loop.Memory(), smp.t, force=True)
+    cfg, _ = config.read(root)
     ctx = targets.Ctx(
         sample=smp,
         now=smp.t,
@@ -496,28 +500,35 @@ def cmd_dry_run(args, root: Path) -> int:
         folders=folders,
         history=store.series(root, targets.TREND_WINDOW_S),
         orch_disk=od.id if od else None,
+        services=loop.services_now(cfg, smp),
+        computers=remote.load(root)[0],
+        looks=remote.recent(root, smp.t),  # the loop's last looks: a dry run never reaches out over the network
     )
-    from .judge import met, pick
+    from .judge import met_all, readings
 
     out = []
+    stops: dict[str, dict] = {}  # over all hit targets of the named rule: the programs it would stop
+    cleans: dict | None = None  # ... or the folders it would remove
     all_rules, _ = store.all_rules(root)
     for r in all_rules:
         if args.id and r["id"] != args.id:
             continue
         for tg in targets.build(r, ctx):
-            v = tg["values"].get(r["when"]["metric"])
-            hit = v is not None and met(r["when"], v)
+            v, second = readings(r["when"], tg["values"])
+            hit = met_all(r["when"], v, second)
             would = None
             if hit:
                 if r["then"]["do"] == "stop":
-                    vs = pick(tg.get("members") or [], r["then"].get("pick", "all"), r["then"].get("keep", 0))
+                    vs = act.would_stop(r, tg, st)  # the same programs as a go of the loop
                     would = {"stop": [{"pid": m["pid"], "name": m["name"], "ticket": m.get("ticket")} for m in vs]}
+                    stops.update({f"{m['pid']}:{m.get('start')}": m for m in vs})
                 elif r["then"]["do"] == "clean":
                     cands = catalogue.find(r["then"]["entry"], root, now=smp.t, cwds=catalogue.process_dirs())
                     would = {
                         "clean": [c.path for c in cands][:50],
                         "gb": round(sum(c.size_bytes for c in cands) / catalogue.GB, 2),
                     }
+                    cleans = act._what_clean(r["then"]["entry"], cands)
                 else:
                     would = {r["then"]["do"]: True}
             out.append(
@@ -526,22 +537,35 @@ def cmd_dry_run(args, root: Path) -> int:
     if args.id and not any(r["id"] == args.id for r in all_rules):
         raise Refused(f"There is no rule {args.id}. See the rules: orch monitor rules")
     r_named = next((r for r in all_rules if r["id"] == args.id), None)
-    if args.id and r_named and any(x["hit"] for x in out):
+    # What the try-run card tells the person (trycard._would) comes from here: the same names, number and memory (or
+    # folders and size) as a try run of the loop, and no try run when nothing would be stopped or removed (ORCH-5537).
+    do = r_named["then"]["do"] if r_named else None
+    if do == "stop":
+        tried = act._what_stop(list(stops.values()))
+    elif do == "clean":
+        tried = cleans or {"count": 0}
+    else:
+        tried = {"count": sum(1 for x in out if x["hit"])}
+    if args.id and r_named and tried["count"]:
         # a dry run someone looked at counts as the rule's try run (the only thing this command writes)
+        from . import trycard
+
         with _state_locked(root):
             st2 = store.state(root)
             rs = st2["rules"].setdefault(args.id, {})
-            from . import trycard
-
             trycard.count_try(rs, r_named, smp.t)
-            rs["last_try"] = {"at": smp.t, "count": sum(1 for x in out if x["hit"]), "dry_run": True}
+            rs["last_try"] = {"at": smp.t, **tried, "dry_run": True}
             store.save_state(root, st2)
     lines = []
     for x in out:
         if x["hit"]:
             w = x["would"]
             what = (
-                f"stop {len(w['stop'])}: " + ", ".join(m["name"] for m in w["stop"][:5])
+                (
+                    f"stop {len(w['stop'])}: " + ", ".join(m["name"] for m in w["stop"][:5])
+                    if w["stop"]
+                    else "stop nothing"
+                )
                 if "stop" in w
                 else f"clean {len(w['clean'])} ({w['gb']} GB)"
                 if "clean" in w
@@ -631,6 +655,11 @@ def _run_proposal(args, root: Path, verb: str, target: str, who: str) -> int:
     from . import owned, sample
 
     smp = sample.take()
+    if verb == "stop" and not smp.procs_ok:  # unknown is not "they ended": the suggestion stays open
+        raise Refused(
+            "The list of running programs could not be read just now, so nothing was stopped. "
+            f"Try again in a moment: orch monitor stop {target}"
+        )
     runs_now = owned.live_runs(root)
     helper_pids = {p for r in runs_now for p in r["roots"]} | owned.ancestors(os.getpid(), smp.procs)
     try:
@@ -864,17 +893,11 @@ def before_start(root: Path, now: float | None = None, load_now=None, restart=No
     - a hold the loop did not confirm in 3 rounds does not hold;
     - a load hold whose load is now under the rule's clear value does not hold (read here, now).
     """
-    from . import config
-
     now = time.time() if now is None else now
     st = store.state(root)
-    cfg, _ = config.read(root)
-    from .loop import HEARTBEAT_S
-
-    stale = max(cfg["every_s"] * 3 + 30, 2 * HEARTBEAT_S + cfg["every_s"])  # state.json is saved every 30 s
+    stale = api.stale_after(root)
     busy = store.busy_at(root)  # a long clean keeps the holds on
-    checked = max(st.get("checked_at") or 0, busy)
-    if now - checked > stale:
+    if api.silent(root, st, now):
         (restart or _restart_loop)(root, now)
         return {"go": True}
     holds = [
@@ -912,11 +935,12 @@ def _restart_loop(root: Path, now: float) -> None:
 
         if service.stopped_on_purpose(root):  # a person (or orch stop) stopped it: it stays stopped
             return
-        d = runfiles.run_dir(root, "monitor")
-        with open(d / "restart.lock", "a+", encoding="utf-8") as lk:
-            import fcntl
+        from orch.procs import file_lock  # the core's lock: Windows too (fcntl is POSIX only)
 
-            fcntl.flock(lk.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)  # two starts at once: only one tries
+        d = runfiles.run_dir(root, "monitor")
+        with file_lock(d / "restart.lock", 0) as got:
+            if not got:  # two starts at once: only one tries
+                return
             mark = d / "restart-tried"
             with contextlib.suppress(OSError, ValueError):
                 if 0 <= now - float(mark.read_text(encoding="utf-8").strip()) < RESTART_EVERY_S:

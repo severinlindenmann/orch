@@ -11,7 +11,7 @@ import pytest
 from conftest import turn_on
 from fakes import WS
 
-from orch import publish
+from orch import harness, net, publish
 from orch.errors import Refused
 
 VEC_DIR = Path(__file__).resolve().parents[2] / "contracts/vectors"
@@ -45,6 +45,199 @@ def test_encrypt_matches_the_vector_byte_for_byte():
     assert again == blob
 
 
+def test_a_big_file_is_encrypted_piece_by_piece_and_can_be_sent_again():
+    """ORCH-5204: the same blob as in one go, over the piece edges, and the same again for a retry."""
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    for size in (0, 1, publish.PIECE, 2 * publish.PIECE + 5):
+        content = os.urandom(size)
+        sealed = publish.Sealed(content, "Büro.bin", "application/octet-stream", note="hi")
+        blob = b"".join(sealed)
+        assert len(blob) == sealed.size and b"".join(sealed) == blob
+        plain = sealed.head + content
+        assert blob == b"OPF1" + sealed.iv + AESGCM(sealed.key).encrypt(sealed.iv, plain, b"OPF1")
+        header, back = publish.decrypt(blob, sealed.key)
+        assert back == content and header["note"] == "hi"
+
+
+VEC2 = json.loads((VEC_DIR / "publish-blob-v2.json").read_text(encoding="utf-8"))
+
+
+def test_the_vectors_in_pieces_open_and_bad_ones_are_refused():
+    """ORCH-5321: crypto.md "Blob format v2"."""
+    import hashlib
+
+    for name in ("good", "good_with_note", "good_empty"):
+        g = VEC2[name]
+        header, content = publish.decrypt(bytes.fromhex(g["blob_hex"]), publish.b64u_decode(g["key_b64url"]))
+        assert content.decode() == g["content_utf8"]
+        assert json.dumps(header, ensure_ascii=False, separators=(",", ":")) == g["header_json"]
+    for case in VEC2["must_fail"]:
+        with pytest.raises(Refused):
+            publish.decrypt(bytes.fromhex(case["blob_hex"]), publish.b64u_decode(case["key_b64url"]))
+            raise AssertionError(case["name"])
+    # the sender, given the vector's random numbers, makes the vector's blob
+    t = VEC2["three_pieces"]
+    content = bytes((7 * i + (i >> 8)) & 255 for i in range(t["size"]))
+    rnd = iter([bytes.fromhex(VEC2["inner_key_hex"]), bytes.fromhex(VEC2["wrap_iv_hex"])])
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(publish.os, "urandom", lambda n: next(rnd))
+        sealed = publish.SealedPieces(
+            content, "three.bin", "application/octet-stream", publish.b64u_decode(t["key_b64url"])
+        )
+    blob = b"".join(sealed)
+    assert len(blob) == sealed.size == t["blob_len"]
+    assert hashlib.sha256(blob).hexdigest() == t["blob_sha256"]
+
+
+def test_a_replaced_file_is_locked_with_a_fresh_key(proj, run, pub):
+    """ORCH-5321: the link stays, but no key and number pair is ever used for two contents: a new inner key
+    and a new number for it at every upload, also when the very same file is shared again."""
+    connect(run, pub)
+
+    def put(m, q, body):
+        pub.files[m.group(1)] = body
+        return 200, {"id": m.group(1), "url": f"{pub.url}/f/{m.group(1)}", "size": 10, "expires_at": None}
+
+    pub.route("PUT", r"/v1/files/(f_[a-z0-9]+)", put)
+    (proj / "a.txt").write_bytes(b"same bytes")
+    first = json.loads(run("publish", "file", "a.txt", "--json")[1])
+    key = publish.b64u_decode(first["link"].split("#k=")[1])
+    blobs = [pub.files[first["id"]]]
+    for text in (b"same bytes", b"other text"):
+        (proj / "a.txt").write_bytes(text)
+        again = json.loads(run("publish", "file", "a.txt", "--replace", first["id"], "--json")[1])
+        assert again["link"] == first["link"]
+        blobs.append(pub.files[first["id"]])
+        assert publish.decrypt(blobs[-1], key)[1] == text
+    gcm = publish.AESGCM(key)
+    assert len({b[4:16] for b in blobs}) == 3  # the number the link's key is used with
+    assert len({gcm.decrypt(b[4:16], b[16:64], b"OPF2") for b in blobs}) == 3  # the inner keys
+
+
+def test_an_older_server_gets_the_older_format(proj, run, pub):
+    """ORCH-5321: what the server says at this share counts, after an update and after a step back."""
+    connect(run, pub)
+    (proj / "a.txt").write_bytes(b"hello")
+
+    def shared():
+        return pub.files[json.loads(run("publish", "file", "a.txt", "--json")[1])["id"]][:4]
+
+    assert shared() == b"OPF2"
+    formats = pub.me.pop("file_formats")
+    assert shared() == b"OPF1"
+    pub.me["file_formats"] = formats
+    assert shared() == b"OPF2"
+
+
+def test_the_time_limit_of_an_upload_counts_per_piece_not_for_the_whole_file():
+    """ORCH-5204: a slow line that keeps moving gets a big file through; one that stands still does not."""
+    import socket
+    import threading
+    import time
+
+    import pytest
+
+    # A small receive buffer: macOS lets it grow to several MB. The client had then sent everything while the
+    # server still read at 1 MB a step, and waited for the answer past its limit on a busy computer.
+    srv = socket.socket()
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 64 * 1024)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen()
+    got = []
+
+    def slow(stall):
+        c, _ = srv.accept()
+        with c:
+            n = head = 0
+            data = b""
+            while b"\r\n\r\n" not in data:
+                data += c.recv(4096)
+            head = data.index(b"\r\n\r\n") + 4
+            n = len(data) - head
+            size = int(data.lower().split(b"content-length: ")[1].split(b"\r\n")[0])
+            while n < size and not stall.is_set():
+                # an even 1 MB a step: how much one recv gives differs between Linux and macOS
+                step = min(size, n + (1 << 20))
+                while n < step:
+                    n += len(c.recv(step - n))
+                time.sleep(0.1)
+            if stall.is_set():
+                stall.wait_done.wait(10)
+                return
+            got.append(n == size)
+            c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+
+    body = publish.Sealed(bytes(24 * 1024 * 1024), "a.bin", "application/octet-stream")
+    url = f"http://127.0.0.1:{srv.getsockname()[1]}/v1/files"
+    ok = threading.Event()
+    t = threading.Thread(target=slow, args=(ok,), daemon=True)
+    t.start()
+    begin = time.monotonic()
+    assert net.call("POST", url, body=body, timeout=2, retry=False)[0] == 200
+    assert time.monotonic() - begin > 2.2 and got == [True]  # longer than the limit in all
+    stuck = threading.Event()
+    stuck.wait_done = threading.Event()
+    stuck.set()
+    threading.Thread(target=slow, args=(stuck,), daemon=True).start()
+    with pytest.raises(Refused):
+        net.call("POST", url, body=body, timeout=0.6, retry=False)
+    stuck.wait_done.set()
+    srv.close()
+
+
+def test_a_refusal_in_the_middle_of_a_big_upload_is_read():
+    """ORCH-5204: "no room left" reaches the person, not "can't reach the server"."""
+    import socket
+    import threading
+
+    srv = socket.create_server(("127.0.0.1", 0))
+    msg = b'{"error":"quota_exceeded","message":"No room left. Delete some first."}'
+
+    def refuse():
+        c, _ = srv.accept()
+        with c:
+            c.recv(65536)
+            c.sendall(b"HTTP/1.1 507 X\r\nConnection: close\r\nContent-Length: %d\r\n\r\n" % len(msg) + msg)
+            c.shutdown(socket.SHUT_WR)
+            c.settimeout(1)
+            try:  # as Caddy does: a moment for the answer to arrive, then the line is cut
+                for _ in range(20):
+                    c.recv(65536)
+            except OSError:
+                pass
+
+    threading.Thread(target=refuse, daemon=True).start()
+    body = publish.Sealed(bytes(40 * 1024 * 1024), "a.bin", "application/octet-stream")
+    with pytest.raises(Refused, match="No room left") as e:
+        net.call("POST", f"http://127.0.0.1:{srv.getsockname()[1]}/v1/files", body=body, timeout=10)
+    assert e.value.status == 507
+    srv.close()
+
+
+def test_an_answer_in_the_middle_of_a_piece_stops_the_upload_at_once():
+    """Windows drops an unread answer when the server hangs up: once per 1 MB piece was too seldom to look."""
+    import socket
+
+    ours, server = socket.socketpair()
+    sent = []
+
+    class Line:
+        fileno = staticmethod(ours.fileno)
+
+        def sendall(self, data):
+            sent.append(len(data))
+            if len(sent) == 3:
+                server.sendall(b"HTTP/1.1 507 X\r\n")
+
+    with ours, server:
+        c = net._EarlyHTTP("127.0.0.1")
+        c.sock, c._sent = Line(), True
+        c.send(bytes(1024 * 1024))
+        c.send(bytes(1024 * 1024))
+    assert sent == [64 * 1024] * 3
+
+
 def test_connect_saves_token_and_installs_skill(proj, run, pub):
     code, out, _ = connect(run, pub)
     assert code == 0 and "Pilatus Workspace" in out
@@ -59,6 +252,7 @@ def test_connect_saves_token_and_installs_skill(proj, run, pub):
         "apps",
         "permanent",
         "public",
+        "raw",
     }  # the skill lists what may be shared
     assert (proj / ".agents/skills/orch-publish/SKILL.md").is_file()
     assert "orch-publish" in (proj / ".orch/harness/AGENTS.orch.md").read_text()
@@ -108,7 +302,7 @@ def test_file_share_roundtrip_and_link(proj, run, pub):
     assert res["link"].startswith(res["url"] + "#k=") and len(res["link"].split("#k=")[1]) == 43
     # the server only ever saw ciphertext, and the key opens it
     blob = pub.files[res["id"]]
-    assert b"hello report" not in blob and blob[:4] == b"OPF1"
+    assert b"hello report" not in blob and blob[:4] == b"OPF2"
     header, content = publish.decrypt(blob, publish.b64u_decode(res["link"].split("#k=")[1]))
     assert (header["name"], header["size"], content) == ("report.txt", 12, b"hello report")
     assert any(c[1] == "/v1/files?days=3&size=12" for c in pub.calls)
@@ -582,12 +776,41 @@ def test_app_restart_stop_delete(proj, run, pub):
     assert "weekly-report" not in pub.apps
 
 
+def test_a_restart_that_did_not_start_the_app_says_so_with_the_next_step(proj, run, pub, monkeypatch):
+    """ORCH-5665: the server answers a restart with status "failed" when the app does not pass its health
+    check. The line says it did not start and what to do (R8.4), never only 'is now failed'."""
+    connect(run, pub)
+    make_app(proj)
+    run("publish", "app", "myapp")
+    monkeypatch.setattr(
+        publish, "app_action", lambda root, name, verb: {"name": "weekly-report", "status": "failed"}
+    )
+    code, out, _ = run("publish", "restart", "weekly-report")
+    assert code == 0
+    assert "weekly-report did not start and is down now" in out and "is now failed" not in out
+    assert "orch publish env list weekly-report" in out and "orch publish restart weekly-report" in out
+    assert "Its log shows when you deploy it again" in out
+    assert "did not start" not in run("publish", "stop", "weekly-report")[1]
+
+
 def test_file_too_big_is_refused_locally(proj, run, pub, monkeypatch):
+    pub.me = {k: v for k, v in pub.me.items() if k != "max_file_mb"}  # a server that names no limit
     connect(run, pub)
     monkeypatch.setattr(publish, "MAX_FILE", 5)
     (proj / "a.txt").write_text("123456")
-    assert "100 MB" in run("publish", "file", "a.txt")[2]
+    assert "is bigger than" in run("publish", "file", "a.txt")[2]
     assert not pub.files
+
+
+def test_the_file_limit_follows_the_server(proj, run, pub):
+    """ORCH-5077: a limit raised or lowered on the server counts for the next share, with no new orch."""
+    connect(run, pub)
+    (proj / "big.bin").write_bytes(b"x" * (3 * 1024 * 1024))
+    pub.me = {**pub.me, "max_file_mb": 2}
+    run("publish", "whoami")
+    assert "bigger than 2 MB" in run("publish", "file", "big.bin")[2] and not pub.files
+    pub.me = {**pub.me, "max_file_mb": 500}
+    assert run("publish", "file", "big.bin")[0] == 0 and len(pub.files) == 1
 
 
 def test_pack_skips_dot_entries_and_refuses_workspace_root(tmp_path):
@@ -1159,6 +1382,22 @@ def test_app_deploy_with_a_secret_inside_goes_up(proj, run, pub):
     assert pub.apps
 
 
+def test_app_deploy_names_the_files_it_left_out_and_the_next_step(proj, run, pub):
+    """ORCH-5479: an app went up without its secrets.py and nothing said so."""
+    connect(run, pub)
+    app = make_app(proj)
+    (app / "secrets.py").write_text("X = 1\n")
+    code, out, err = run("publish", "app", str(app))
+    assert code == 0, (out, err)
+    assert "secrets.py" not in tarfile.open(fileobj=io.BytesIO(pub.apps["weekly-report"]["tar"])).getnames()
+    assert "Left out (look like secrets): secrets.py" in out
+    assert "rename it" in out and "orch publish env set weekly-report NAME" in out
+    assert json.loads(run("publish", "app", str(app), "--json")[1])["skipped"] == ["secrets.py"]
+    (app / "secrets.py").unlink()
+    code, out, _ = run("publish", "app", str(app))
+    assert code == 0 and "Left out" not in out
+
+
 def test_replace_with_a_secret_inside_goes_through(proj, run, pub):
     connect(run, pub)
     (proj / "a.txt").write_text("fine")
@@ -1321,6 +1560,25 @@ def test_env_set_from_a_pipe_list_and_unset_never_show_the_value(proj, run, pub,
     assert pub.env["weekly-report"] == {}
 
 
+def test_env_change_says_what_to_do_when_the_app_did_not_start(proj, run, pub, monkeypatch):
+    """ORCH-5610: the server answers status "failed" when the app does not pass its health check with the new
+    variables. The line says so with the next step (R8.4), never 'It is failed'."""
+    _deployed(proj, run, pub)
+    pub.apps["weekly-report"]["status"] = "failed"
+    monkeypatch.setattr(sys, "stdin", _Pipe("tok-s3cr3t-value\n"))
+    for words in (("set", "API_TOKEN"), ("unset", "API_TOKEN")):
+        code, out, err = run("publish", "env", words[0], "weekly-report", words[1])
+        assert code == 0, err
+        assert "did not start after the change and is down now" in out
+        assert (
+            "orch publish env set weekly-report NAME" in out and "orch publish restart weekly-report" in out
+        )
+        assert "Its log shows when you deploy it again" in out
+        assert "It is failed" not in out and "restarted" not in out and "s3cr3t" not in out
+    code, out, _ = run("publish", "env", "list", "weekly-report")
+    assert code == 0 and "did not start" not in out  # the list only reads: no restart happened
+
+
 def test_env_value_on_the_command_line_is_refused(proj, run, pub):
     _deployed(proj, run, pub)
     code, out, err = run("publish", "env", "set", "weekly-report", "API_TOKEN=s3cr3t")
@@ -1357,6 +1615,16 @@ def test_env_from_a_dotenv_file(proj, run, pub):
     pub.env.clear()
     assert run("publish", "env", "set", "weekly-report", "RAW", "--from", "app.env")[0] == 0
     assert pub.env["weekly-report"] == {"RAW": "x$Y #z"}
+
+
+def test_env_from_a_dotenv_file_with_a_byte_order_mark(proj, run, pub):
+    """ORCH-5665: Windows PowerShell 5 writes UTF-8 with a byte order mark; line 1 was refused as not
+    NAME=value."""
+    _deployed(proj, run, pub)
+    (proj / "app.env").write_bytes(b"\xef\xbb\xbfAPI_KEY=abc\r\nSECOND=x\r\n")
+    code, _, err = run("publish", "env", "set", "weekly-report", "--from", "app.env")
+    assert code == 0, err
+    assert pub.env["weekly-report"] == {"API_KEY": "abc", "SECOND": "x"}
 
 
 def test_dotenv_quoted_values_with_comments_and_broken_quotes():
@@ -1457,6 +1725,45 @@ def test_app_domain_set_check_show_and_remove(proj, run, pub):
     assert run("publish", "domain", "weekly-report", "--check")[0] == 2  # nothing to check any more
 
 
+def test_app_domain_of_a_private_app_shows_the_reason_and_no_dns_entries():
+    """ORCH-5325: an app with an own domain that is switched to the private network answers nothing on that
+    name; the server says so (status "waiting", reason in `problem`). The DNS entries are right already, so
+    the answer shows the reason and no DNS entries, and the next step is not "make the DNS entries"."""
+    from types import SimpleNamespace
+
+    from orch import nextstep
+
+    reason = "This app is on the private network now, so nothing answers on its own domain."
+    row = {
+        "host": "travel.example.com",
+        "url": "https://travel.example.com",
+        "status": "waiting",
+        "problem": reason,
+        "records": [
+            {"type": "TXT", "name": "_orch-publish.travel.example.com", "value": "orch-publish=" + "a1" * 16},
+            {"type": "A", "name": "travel.example.com", "value": "203.0.113.10"},
+        ],
+    }
+    args = SimpleNamespace(name="weekly-report")
+    app = {"name": "weekly-report", "reach": "private", "domain": row}
+    out = publish.domain_text(app)
+    assert reason in out and "travel.example.com" in out
+    for dns in ("DNS", "203.0.113.10", "_orch-publish", "wildcard", "where you bought", "up to an hour"):
+        assert dns not in out, out
+    step = nextstep.hint("publish domain", app, args)
+    assert "DNS" not in step and "--check" not in step
+    assert "orch publish settings weekly-report --public" in step
+    # an older server gives no reason: the answer still says why and what to do
+    out = publish.domain_text({**app, "domain": {**row, "problem": None}})
+    assert "private network" in out and "DNS" not in out
+    assert "orch publish settings weekly-report --public" in out
+    # a public app that waits: nothing changes
+    app = {"name": "weekly-report", "reach": "public", "domain": {**row, "problem": "No DNS entry yet."}}
+    out = publish.domain_text(app)
+    assert "waiting for its DNS entries" in out and "203.0.113.10" in out and "No DNS entry yet." in out
+    assert nextstep.hint("publish domain", app, args).endswith("orch publish domain weekly-report --check")
+
+
 def test_app_domain_refuses_bad_names_and_says_when_the_server_has_it_off(proj, run, pub):
     connect(run, pub)
     make_app(proj)
@@ -1476,3 +1783,91 @@ def test_app_domain_refuses_bad_names_and_says_when_the_server_has_it_off(proj, 
     pub.domains_off = True
     code, out, err = run("publish", "domain", "weekly-report", "travel.example.com")
     assert code == 2 and "own domains turned off" in out + err
+
+
+def raw_on(pub):
+    pub.me["rights"]["raw"] = True
+
+
+def test_a_plain_link_needs_the_persons_yes_and_says_what_it_means(proj, run, pub):
+    """ORCH-5069."""
+    connect(run, pub)
+    raw_on(pub)
+    (proj / "Fotobuch Zürich.pdf").write_bytes(b"%PDF-1.7 pages")
+    code, out, err = run("publish", "file", "Fotobuch Zürich.pdf", "--raw", "--hours", "48")
+    assert code == 2 and not pub.files
+    assert "Not encrypted: anyone with the link can download it" in out + err
+    assert "the publish server can read it" in out + err and "Ask the person" in out + err
+    code, out, _ = run("publish", "file", "Fotobuch Zürich.pdf", "--raw", "--hours", "48", "--yes")
+    assert code == 0 and "Not encrypted" in out
+    fid = next(iter(pub.files))
+    link = f"{pub.url}/d/{fid}/Fotobuch%20Z%C3%BCrich.pdf"
+    assert link in out.splitlines(), "the whole link stands on its own line"
+    assert publish.plain_url(pub.url, fid, "Fotobuch Zürich.pdf") == link
+    assert pub.files[fid] == b"%PDF-1.7 pages", "sent as it is"
+    assert pub.raw[fid] == {"name": "Fotobuch Zürich.pdf", "hours": "48"}
+    assert not (proj / ".orch/secrets/files/keys.json").exists(), "there is no key"
+    assert "plain link, not encrypted" in run("publish", "list")[1]
+    # the Publish page: said openly, and no Extend (its end is fixed)
+    v = json.loads(run("publish", "view", "--json")[1])
+    (row,) = [i for b in v["blocks"] if b["type"] == "list" for i in b["items"]]
+    assert row["subtitle"].startswith("Plain link")
+    assert {"label": "Who can open it", "value": "Anyone with the link, not encrypted"} in row["detail"]
+    assert "Extend" not in [a["label"] for a in row["actions"]]
+    assert run("publish", "delete", fid)[0] == 0 and not pub.files
+
+
+def test_a_plain_link_is_refused_before_the_upload(proj, run, pub, monkeypatch):
+    connect(run, pub)
+    (proj / "a.pdf").write_bytes(b"%PDF")
+    (proj / "site").mkdir()
+    (proj / ".env").write_text("X=1")
+    (proj / "empty.pdf").write_bytes(b"")
+
+    def refused(words, *args):
+        code, out, err = run("publish", "file", *args)
+        assert code == 2 and words in out + err, out + err
+        assert not [c for c in pub.calls if c[0] == "POST"]
+
+    refused("Plain links are off for this workspace", "a.pdf", "--raw", "--yes")
+    raw_on(pub)
+    refused("between 1 and 168", "a.pdf", "--raw", "--yes", "--hours", "169")
+    refused("between 1 and 168", "a.pdf", "--raw", "--yes", "--hours", "0")
+    refused("one file, not a folder", "site", "--raw", "--yes")
+    refused("never shares those", ".env", "--raw", "--yes")
+    refused("empty", "empty.pdf", "--raw", "--yes")
+    for flag in (["--permanent"], ["--days", "3"], ["--note", "x"], ["--replace", "f_a"], ["--no-preview"]):
+        refused("does not go with --raw", "a.pdf", "--raw", "--yes", *flag)
+    refused("only go with --raw", "a.pdf", "--hours", "3")
+    refused("only go with --raw", "a.pdf", "--yes")
+    pub.me["raw_max_mb"] = 0
+    refused("bigger than 0 MB", "a.pdf", "--raw", "--yes")
+    del pub.me["raw_max_mb"]  # an older server
+    refused("can't make plain links yet", "a.pdf", "--raw", "--yes")
+
+
+def test_the_skill_speaks_of_plain_links_only_when_they_are_on(proj, run, pub):
+    skill = proj / ".agents/skills/orch-publish/SKILL.md"
+    connect(run, pub)
+    assert "--raw" not in skill.read_text(encoding="utf-8")
+    raw_on(pub)
+    assert run("publish", "whoami")[0] == 0
+    text = skill.read_text(encoding="utf-8")
+    assert "--raw" in text and "orch ask" in text and "NOT encrypted" in text
+
+
+def test_a_changed_right_reaches_the_skill_copies_of_windows(proj, run, pub, monkeypatch):
+    """Where links are not allowed (Windows) the agents' skill folders are copies: they follow a new right."""
+    monkeypatch.setattr(harness, "_link_dir", lambda link, target: harness._copy_dir(target, link))
+    folder = proj / ".agents/skills/orch-publish"
+    if harness.is_link(folder):  # macOS and Linux: the same copy Windows gets
+        folder.unlink()
+        harness._copy_dir(harness.harness_dir(proj) / "skills" / "orch-publish", folder)
+    assert (folder / harness.COPY_MARK).is_file()
+    connect(run, pub)
+    raw_on(pub)
+    assert run("publish", "whoami")[0] == 0
+    assert "--raw" in (folder / "SKILL.md").read_text(encoding="utf-8")
+    pub.me["rights"]["raw"] = False
+    assert run("publish", "whoami")[0] == 0
+    assert "--raw" not in (folder / "SKILL.md").read_text(encoding="utf-8")

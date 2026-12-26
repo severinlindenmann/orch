@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import re
 import secrets
+import threading
 import unicodedata
 from pathlib import Path
 from urllib.parse import quote
@@ -111,9 +112,13 @@ PAGE_SUBRESOURCE_DEST = ("style", "script", "image", "font", "audio", "video")
 # The key in a ticket page's address (/view/<ticket>/k/<key>/<kind>/<file>): HMAC of the sign-in and the ticket id
 # under a secret made at server start. A signed-in request for /view/<ticket>/<kind>/<file> is sent on to the address
 # with the key, so the page's own stylesheet, script and pictures (from its sandboxed, opaque origin: no cookie) load
-# by the key; the page itself still needs the sign-in. A new sign-in or an ended one makes every old key worthless.
+# by the key; the page itself still needs the sign-in. The key belongs to the browser it was given to (its session
+# record, ORCH-4976): a sign-out of that browser, or removing its person, makes it worthless; other browsers keep theirs.
 # Browser headers anyone can forge are no proof (ORCH-481): without the key or the sign-in no ticket file is read.
 _VIEW_SECRET = secrets.token_bytes(32)
+_VIEW_SIDS: dict[str, str] = {}  # key -> the session record it was given to; the longest unused go first
+_VIEW_SIDS_MAX = 4096
+_VIEW_LOCK = threading.Lock()
 
 
 def view_key(tid: str, signin: str = "") -> str:
@@ -123,6 +128,31 @@ def view_key(tid: str, signin: str = "") -> str:
 
 def view_key_ok(tid: str, key: str, signin: str = "") -> bool:
     return hmac.compare_digest(view_key(tid, signin), str(key))
+
+
+def view_key_for(tid: str, sid: str) -> str:
+    """The key of one ticket's pages for the browser with the session record `sid`."""
+    key = view_key(tid, "sid:" + sid)
+    with _VIEW_LOCK:
+        _VIEW_SIDS.pop(key, None)
+        _VIEW_SIDS[key] = sid
+        while len(_VIEW_SIDS) > _VIEW_SIDS_MAX:
+            del _VIEW_SIDS[next(iter(_VIEW_SIDS))]
+    return key
+
+
+def view_key_sid(tid: str, key: str) -> str | None:
+    """The session record this ticket's key was given to (the caller checks that it still works), or None."""
+    with _VIEW_LOCK:
+        sid = _VIEW_SIDS.pop(key, None)
+        if sid is not None:
+            _VIEW_SIDS[key] = sid  # used just now
+    return sid if sid is not None and view_key_ok(tid, key, "sid:" + sid) else None
+
+
+def is_page(name: str) -> bool:
+    """A web page by its (decoded) name: only for a signed-in browser, never by the key alone."""
+    return name.lower().endswith((".html", ".htm"))
 
 
 PAGE_CSP = (
@@ -135,6 +165,15 @@ PAGE_CSP = (
 # Esc typed inside a ticket's web page never reaches the viewer around its sandboxed frame. This one line tells the
 # viewer that Esc was pressed (it can only ask the viewer to leave full screen or close; the frame stays sandboxed).
 PAGE_ESC = b'<script>addEventListener("keydown",function(e){if(e.key==="Escape")parent.postMessage("orch-viewer-escape","*")})</script>'
+
+# A link to another site cannot load inside the frame (the app's frame-src), and the frame may open no tab itself (a
+# tab that leaves the sandbox could open the dashboard). So a click on such a link only tells the app the address; the
+# app opens it (fileviewer.js, ORCH-4923). Heard on window, after the page's own handlers.
+PAGE_LINKS = (
+    b'<script>addEventListener("click",function(e){var a=e.target&&e.target.closest&&e.target.closest("a[href],area[href]"),'
+    b'u=a&&a.getAttribute("href");if(u&&parent!==window&&!e.defaultPrevented&&/^\\s*(?:https?:|\\/\\/)/i.test(u))'
+    b'{e.preventDefault();parent.postMessage({orchOpenLink:u},"*")}})</script>'
+)
 
 
 def phone_files(root: Path, tid: str) -> list[dict]:
@@ -193,7 +232,7 @@ def preview_kind(name: str) -> str:
     return "text" if ext in TEXT else "image" if ext in IMAGES else "none"
 
 
-# A reviewed copy of a card (.orch/tickets/<tid>/reviewed/<sha12>/<name>, written by `orch review add`): the
+# A reviewed copy of a card (.orch/tickets/<tid>/reviewed/<sha12>/<name>, written by `orch ask` for a card): the
 # name is "<sha12>/<name>", exactly two plain parts. Only what a card may show; a page runs sandboxed and inert.
 REVIEWED_SHA = re.compile(r"[0-9a-f]{12}")
 REVIEWED_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._ -]{0,119}")
@@ -310,7 +349,8 @@ def read_page(root: Path, tid: str, kind: str, name) -> tuple[int, bytes, str, d
     if ext in ("html", "htm"):
         low = data.lower()
         at = low.rfind(b"</body>")
-        data = data + PAGE_ESC if at < 0 else data[:at] + PAGE_ESC + data[at:]
+        added = PAGE_ESC + PAGE_LINKS
+        data = data + added if at < 0 else data[:at] + added + data[at:]
     # A page is only for this app's own frame. What it loads next to itself comes from the frame's opaque origin,
     # which can only be allowed by "cross-origin"; those files are inert (style, script, picture, font, media).
     return (
@@ -377,7 +417,9 @@ def _xlsx(zf, sheet: int) -> dict:
             continue
         cells: list[str] = []
         for c in row.iter(ns + "c"):
-            idx = _col(c.get("r") or "A1")
+            # `r` is optional: a cell without it is the next one of its row (it was read as A1, so a workbook
+            # from a writer that leaves it out showed its first column only)
+            idx = _col(c.get("r")) if c.get("r") else len(cells)
             if idx >= PREVIEW_COLS:  # a crafted reference (XFD1, ZZZZZZ1) must not grow anything
                 width = PREVIEW_COLS
                 continue

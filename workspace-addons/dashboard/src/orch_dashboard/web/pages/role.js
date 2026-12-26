@@ -6,7 +6,6 @@
 
 const ROLE_TABS = ['overview', 'runs', 'schedule', 'chat', 'files', 'tasks', 'activity'];
 const ROLE_SHOWN = ['overview', 'runs', 'schedule', 'chat', 'files'];
-const ROLE_NOTE = 'For the next run: ';
 const ROLE_LIMITS = [30, 45, 60, 75, 90, 120, 180];
 const ROLE_REPEATS = [['every hour', 'Every hour'], ['every 3 hours', 'Every 3 hours'], ['every 6 hours', 'Every 6 hours'], ['every day at 03:00', 'Every day at 03:00'], ['every monday at 08:00', 'Every week, Monday 08:00']];
 const roleData = new Map();  // ticket id -> {at, busy, rev, data}
@@ -61,12 +60,51 @@ function roleFilesWords(tot) {
   return parts.length ? parts.join(', ') : 'All opened';
 }
 
+// ORCH-5369: the repeat is on, but nothing starts it: the workspace is paused (`orch pause`), or Automation (the
+// background work that starts every repeat) is stopped. The page never promises a next run then: it says which, where
+// it names the next run, with the way on. A paused workspace comes first (starting Automation would change nothing).
+// A repeat that is itself paused says only that.
+const ROLE_HOLDS = {
+  paused:{badge:'Automation is paused', none:'None while Automation is paused', why:'Automation is paused: it will not run by itself until Automation is turned on.'},
+  stopped:{badge:'Automation is stopped', none:'None while Automation is stopped', why:'Automation is stopped: it will not run by itself until Automation is started.'}
+};
+function roleHold(t, sc) {
+  if (sc?.paused || t.ext?.automation?.paused === true) return null;
+  const id = state?.paused ? 'paused' : sc?.running === false ? 'stopped' : '';
+  return id ? {id, ...ROLE_HOLDS[id]} : null;
+}
+function roleHoldButton(t, hold, key, cls = 'primary sm') {
+  if (snapshot) return null;
+  if (hold.id !== 'paused') return roleStartButton(t, key, cls);
+  const b = ticketButton('Turn on Automation', cls, null, {'data-key':key});
+  b.disabled = reviewResuming;
+  b.onclick = () => reviewResume();
+  return b;
+}
+function roleStartButton(t, key, cls = 'primary sm') {
+  if (snapshot) return null;
+  const b = ticketButton('Start Automation', cls, null, {'data-key':key});
+  b.onclick = async () => {
+    if (b.disabled) return;
+    b.disabled = true; b.setAttribute('aria-busy', 'true'); b.textContent = 'Starting…';
+    const result = await act('addon.start', {});
+    if (!result.ok) window.orch.toast(typeof changeError === 'function' ? changeError(result) : 'Automation did not start. Try again.', 'error');
+    b.disabled = false; b.removeAttribute('aria-busy'); b.textContent = 'Start Automation';
+    roleData.delete(t.id); loadRole(t, true);
+  };
+  return b;
+}
+// A run of a script, not of a helper: a script of a group names itself on the run, a repeat of one script is the ticket's.
+const roleScriptRun = (t, r, sc) => !!(r.script || sc?.script || t.ext?.automation?.script);
+
 // ---- pieces
 function roleFileButtons(t, r, primary = false) {
   const files = r.files || [];
   if (!files.length) return [];
   const open = () => previewFile(t.id, files[0].kind === 'evidence' ? 'evidence' : 'artifacts', files[0].name);
-  return [ticketButton(files.length === 1 ? '1 file' : files.length + ' files', primary ? 'outline sm' : 'ghost sm', open, {'data-key':'role-run-files-' + r.run})];
+  // a failed script's one file is what it printed (<script>-output.txt, kept by the automation add-on): say so
+  const printed = files.length === 1 && r.outcome === 'failed' && /-output(?: \(\d+\))?\.txt$/.test(files[0].name);
+  return [ticketButton(printed ? 'What it printed' : files.length === 1 ? '1 file' : files.length + ' files', primary ? 'outline sm' : 'ghost sm', open, {'data-key':'role-run-files-' + r.run})];
 }
 function roleFindingLinks(r) {
   const seen = new Set();
@@ -84,11 +122,11 @@ function roleRunCard(t, r, opts = {}) {
     opts.next ? h('p', {className:'muted'}, opts.next) : null,
     h('div', {className:'row'}, roleFileButtons(t, r, opts.primary), roleFindingLinks(r), opts.extra || null));
 }
-function roleRunRow(t, r, open) {
+function roleRunRow(t, r, open, sc) {
   const detailBits = [
     h('p', {className:'meta'}, r.outcome === 'running' ? 'What it checks' : 'What it checked'),
     r.checked.length ? h('ul', {}, r.checked.map(c => h('li', {}, clean(c))))
-      : h('p', {className:'muted'}, r.outcome === 'skipped' ? 'Quick check: nothing changed since the run before. No helper started.' : r.text ? clean(r.text) : 'The helper wrote no result for this run.'),
+      : h('p', {className:'muted'}, r.outcome === 'skipped' ? 'Quick check: nothing changed since the run before. No helper started.' : r.text ? clean(r.text) : roleScriptRun(t, r, sc) ? 'The script wrote no result for this run.' : 'The helper wrote no result for this run.'),
     r.findings.length ? h('p', {className:'meta'}, r.findings.length === 1 ? '1 finding' : r.findings.length + ' findings') : null,
     r.findings.length ? h('ul', {}, r.findings.map(f => h('li', {}, clean(f.title || ''), ' · ', h('a', {href:href(f.ticket)}, (ticketOf(f.ticket) && window.DashHelpers.ticketKey(ticketOf(f.ticket))) || 'its ticket')))) : null,
     r.files.length || r.outcome === 'running' ? h('div', {className:'row'}, roleFileButtons(t, r, true),
@@ -135,14 +173,15 @@ function roleNextStep(r) {
   return 'Nothing for you to do.';
 }
 function roleNextStrip(t, sc) {
-  const paused = sc?.paused || t.ext?.automation?.paused === true;
+  const paused = sc?.paused || t.ext?.automation?.paused === true, hold = roleHold(t, sc);
   const next = sc?.next?.[0];
   return h('section', {className:'strip role-strip', 'aria-label':'Next run', 'data-key':'role-next'}, h('div', {className:'strip-h'},
     h('div', {className:'role-fact'}, h('span', {className:'meta'}, 'Next run'),
-      paused ? h('strong', {className:'muted'}, 'None while paused') : next ? h('strong', {}, time(next), ' ', h('span', {className:'muted'}, roleIn(next) ? '· ' + roleIn(next) : '')) : h('strong', {className:'muted'}, 'Not planned')),
+      paused ? h('strong', {className:'muted'}, 'None while paused') : hold ? h('strong', {className:'muted', 'data-key':'role-next-held'}, hold.none) : next ? h('strong', {}, time(next), ' ', h('span', {className:'muted'}, roleIn(next) ? '· ' + roleIn(next) : '')) : h('strong', {className:'muted'}, 'Not planned')),
     h('div', {className:'role-fact grow'}, h('span', {className:'meta'}, 'Repeats'), h('strong', {}, clean(sc?.repeats || 'On a plan')),
       sc?.quick === 'on' ? h('span', {className:'meta muted'}, 'Quick check first. Skips when nothing changed.') : null),
-    ticketButton('Change the schedule', 'ghost sm', () => selectTicketTab(t.id, 'schedule'), {'data-key':'role-to-schedule'})));
+    hold ? roleHoldButton(t, hold, 'role-next-start', 'outline sm') : null,
+    ticketButton('Change when it runs', 'ghost sm', () => selectTicketTab(t.id, 'schedule'), {'data-key':'role-to-schedule'})));
 }
 function roleOverview(t, data, openQs) {
   const runs = data?.runs || [], last = runs.find(r => r.outcome !== 'running') || runs[0];
@@ -163,7 +202,7 @@ function roleRunsPanel(t, data) {
   const cost = Number.isFinite(tot?.cost) ? ' · $' + tot.cost.toFixed(2) + ' in all' : '';
   return [h('h2', {}, 'Runs'),
     h('p', {className:'muted'}, 'Every time it woke up, newest first. Click a run to see what it checked.' + (runs.length ? ' ' + runs.length + (runs.length === 1 ? ' run' : ' runs') + cost + '.' : '')),
-    runs.length ? h('section', {className:'card', 'data-key':'role-runs'}, runs.slice(0, 100).map((r, i) => roleRunRow(t, r, i === 0 && r.outcome !== 'skipped')))
+    runs.length ? h('section', {className:'card', 'data-key':'role-runs'}, runs.slice(0, 100).map((r, i) => roleRunRow(t, r, i === 0 && r.outcome !== 'skipped', data?.schedule)))
       : data === null ? roleLoadFailed(t) : data ? stateNote('No runs yet', 'Every time it wakes up, the run is listed here.') : skeletonFor('section')];
 }
 // The runs did not load (no answer, an error): say so with one Try again, never "Loading" for ever (R7.2, R8.4).
@@ -180,7 +219,7 @@ function roleSettingRow(label, value, action, key) {
   return h('div', {className:'setting-row', 'data-key':'role-setting-' + key}, h('span', {className:'row-label'}, label), h('div', {className:'row-value'}, value), h('div', {className:'row-action'}, action));
 }
 function roleSchedulePanel(t, data) {
-  const sc = data?.schedule || {}, paused = sc.paused || t.ext?.automation?.paused === true;
+  const sc = data?.schedule || {}, paused = sc.paused || t.ext?.automation?.paused === true, hold = roleHold(t, data?.schedule);
   // the page keeps a drawn control and its handler across redraws (the keyed morph), so a handler reads the newest
   // state when it is clicked, never what was true when it was drawn
   const sw = (on, label, key, click, disabled = false) => { const b = h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':String(on), 'aria-label':label, 'data-key':key, disabled:disabled || null}); b.onclick = click; return b; };
@@ -197,18 +236,18 @@ function roleSchedulePanel(t, data) {
   const limit = h('select', {'aria-label':'Time limit', 'data-key':'role-limit-' + (sc.time_limit || 'none')}, h('option', {value:'none'}, 'No time limit'), ROLE_LIMITS.map(m => h('option', {value:String(m)}, 'Stops after ' + m + ' minutes')));
   limit.value = sc.time_limit ? String(sc.time_limit) : 'none';
   limit.onchange = e => { const sel = e.currentTarget; roleAct(t, 'limit', sel.value, ok => { if (!ok) sel.value = fresh().time_limit ? String(fresh().time_limit) : 'none'; }); };
-  const next = paused ? h('strong', {className:'muted'}, 'None while paused') : sc.next?.length ? h('strong', {}, sc.next.map(x => time(x)).join(' · ')) : h('strong', {className:'muted'}, 'Not planned');
-  return [h('h2', {}, 'Schedule'), h('p', {className:'muted'}, 'When it runs and how. A change counts from the next run.'),
+  const next = paused ? h('strong', {className:'muted'}, 'None while paused') : hold ? h('strong', {className:'muted'}, hold.none) : sc.next?.length ? h('strong', {}, sc.next.map(x => time(x)).join(' · ')) : h('strong', {className:'muted'}, 'Not planned');
+  return [h('h2', {}, 'Repeats'), h('p', {className:'muted'}, 'When it runs and how. A change counts from the next run.'),
     h('section', {className:'card', 'data-key':'role-schedule'},
-      roleSettingRow('Runs by itself', [h('strong', {}, paused ? 'Paused' : 'On'), h('p', {className:'meta'}, paused ? 'It will not run until you turn it on.' : 'Nobody has to start it.')],
+      roleSettingRow('Runs by itself', [h('strong', {}, paused ? 'Paused' : 'On'), h('p', {className:'meta'}, paused ? 'It will not run until you turn it on.' : hold ? hold.why : 'Nobody has to start it.')],
         sw(!paused, clean(t.title) + ' on or paused', 'role-switch', () => roleAct(t, 'toggle')), 'on'),
       roleSettingRow('Repeats', repeats, null, 'repeats'),
-      roleSettingRow('Next runs', next, paused ? null : ticketButton('Run now', 'outline sm', () => roleAct(t, 'run'), {'data-key':'role-schedule-run'}), 'next'),
+      roleSettingRow('Next runs', next, paused ? null : hold ? roleHoldButton(t, hold, 'role-schedule-start', 'outline sm') : ticketButton('Run now', 'outline sm', () => roleAct(t, 'run'), {'data-key':'role-schedule-run'}), 'next'),
       roleSettingRow('Quick check first', [h('strong', {}, sc.quick === 'on' ? 'On' : 'Off'),
         h('p', {className:'meta'}, sc.quick === 'none' ? 'Nothing to check is set up for this role yet.' : 'It looks whether anything changed. If not, the run is skipped and costs nothing.')],
         sw(sc.quick === 'on', 'Quick check first', 'role-quick', () => roleAct(t, 'quick', fresh().quick === 'on' ? 'off' : 'on'), sc.quick === 'none'), 'quick'),
       sc.script ? null : roleSettingRow('Time limit', limit, null, 'limit'),  // a script ends by itself
-      roleSettingRow('Helper strength', modelField(t), null, 'model'))];
+      sc.script ? null : roleSettingRow('Helper strength', modelField(t), null, 'model'))];  // scripts only: no helper runs
 }
 // The chat: the Focus chat rows (steps, answers, the person's lines), each run as a run card, the person's notes for
 // the next run as their messages, the open question answered inside, and the box for the next run.
@@ -216,13 +255,6 @@ function roleChatRows(t, data) {
   const st = typeof state === 'object' && state ? state : {};
   const rows = liveChatModel(t, st.me || '', liveChatMine(st.runs?.[t.id], liveChatSent.get(t.id)))
     .filter(r => !(r.w === 'e' && r.text === 'The helper started'));  // the run card says it
-  for (const e of array(t.history)) {
-    const text = String(e?.text || '');
-    if (/^human:/.test(String(e?.by || '')) && text.startsWith(ROLE_NOTE)) {
-      rows.push({w:'y', text:text.slice(ROLE_NOTE.length), at:e.at, who:e.by === st.me ? '' : liveChatWho(e.by)});
-      rows.push({w:'e', text:'Saved for the next run', at:e.at});
-    }
-  }
   for (const r of data?.runs || []) if (r.at) rows.push({w:'run', run:r, at:r.at});
   return rows.map((r, n) => [r, n]).sort((a, b) => (liveChatTime(a[0].at) - liveChatTime(b[0].at)) || (a[1] - b[1])).map(x => x[0]);
 }
@@ -242,31 +274,40 @@ function roleChatPanel(t, data, openQs) {
   const thread = h('div', {className:'live-chat', role:'log', 'aria-label':'Runs and messages of ' + clean(t.title), tabindex:'0', 'data-key':'role-thread', 'data-role-thread':t.id},
     out.length ? out : h('p', {className:'meta live-chat-empty'}, 'No runs or messages yet.'),
     openQs.map(q => ticketQuestion(t, q)));
-  const input = h('input', {className:'input', type:'text', maxlength:'1500', 'aria-label':'Tell it something for the next run', placeholder:'Tell it something for the next run', 'data-key':'role-say-' + t.id});
-  const form = h('form', {className:'role-say', 'data-key':'role-say'}, input, h('button', {type:'submit', className:'btn primary sm'}, 'Send'));
+  // the words typed are the ticket's one draft, as in every other place of its chat (onechat.js)
+  const input = h('input', {className:'input', type:'text', maxlength:'1500', value:liveMsgDraft.get(t.id) || '', 'data-live-msg-text':t.id, 'aria-label':'Tell it something for the next run', placeholder:'Tell it something for the next run', 'data-key':'role-say-' + t.id});
+  input.addEventListener('input', () => oneDraft(t.id, input.value, input));
+  const form = h('form', {className:'role-say', 'data-key':'role-say'}, input, h('button', {type:'submit', className:'btn outline sm'}, 'Send to next run'));
   form.onsubmit = async e => {
     e.preventDefault();
     const input = e.currentTarget.querySelector('input'), text = input.value.trim(); if (!text) return;
-    const result = await act('log', {ticket:t.id, text:ROLE_NOTE + text});
-    if (result.ok) { input.value = ''; window.orch.toast('Saved. It reads this when the next run starts.', 'ok'); }
+    const send = e.currentTarget.querySelector('button');
+    if (send.disabled) return;  // Enter twice: one line
+    send.disabled = true;
+    let result;
+    try { result = await liveNextRunSend(t.id, text); } finally { send.disabled = false; }
+    if (result.ok) { if (input.value.trim() === text) { input.value = ''; oneDraft(t.id, ''); } window.orch.toast('Saved. It reads this when the next run starts.', 'ok'); }
     else window.orch.toast(typeof changeError === 'function' ? changeError(result) : 'Not saved. Try again.', 'error');
   };
   const next = data?.schedule?.next?.[0];
   requestAnimationFrame(() => { const box = main.querySelector('[data-role-thread="' + t.id + '"]'); if (box && !box.dataset.scrolled) { box.scrollTop = box.scrollHeight; box.dataset.scrolled = '1'; } });
-  return [thread, form, h('p', {className:'meta role-say-hint'}, next && !data?.schedule?.paused ? 'It reads this when it starts at ' + time(next) + '.' : 'It reads this when the next run starts.')];
+  return [thread, form, h('p', {className:'meta role-say-hint'}, next && !data?.schedule?.paused && !roleHold(t, data?.schedule) ? 'It reads this when it starts at ' + time(next) + '.' : 'It reads this when the next run starts.')];
 }
 function roleHeader(t, run, data, openQs, menu, tabs) {
-  const paused = data?.schedule?.paused || t.ext?.automation?.paused === true, running = !!run?.running;
+  const paused = data?.schedule?.paused || t.ext?.automation?.paused === true, running = !!run?.running, hold = roleHold(t, data?.schedule);
   const key = window.DashHelpers.ticketKey(t), dot = () => h('span', {'aria-hidden':'true'}, '·');
   const kicker = [key ? h('span', {className:'key'}, key) : null, h('span', {className:'chip active', 'data-key':'role-chip'}, '↻ Runs by itself'),
     running ? h('span', {className:'pill working', 'data-key':'role-running'}, h('span', {className:'live-dot', 'aria-hidden':'true'}), 'Running now') : null,
     openQs.length ? h('span', {className:'pill needs', 'data-key':'role-has-question'}, 'Has a question for you') : null,
-    paused ? h('span', {className:'badge paused', 'data-key':'role-paused'}, 'Paused') : null].filter(Boolean);
+    paused ? h('span', {className:'badge paused', 'data-key':'role-paused'}, 'Paused') : null,
+    hold ? h('span', {className:'badge paused', 'data-key':'role-held'}, hold.badge) : null].filter(Boolean);
   const every = clean(data?.schedule?.repeats || '').toLowerCase();
-  const sentence = 'A role. Nobody has to start it' + (every ? ': it wakes up ' + every.replace(/^repeats /, '') + ' and does its job.' : '.');
+  const sentence = hold ? 'A role. ' + hold.badge + ', so it does not wake up by itself now' + (every ? ' (its plan: ' + every.replace(/^repeats /, '') + ').' : '.')
+    : 'A role. Nobody has to start it' + (every ? ': it wakes up ' + every.replace(/^repeats /, '') + ' and does its job.' : '.');
   const actions = snapshot ? [] : [
     running ? (typeof liveFocusButton === 'function' ? liveFocusButton(t, true) : null) : null,
     running ? ticketButton('Stop this run', 'ghost sm', () => act('run.stop', {ticket:t.id}), {'data-key':'role-stop'}) : null,
+    hold ? roleHoldButton(t, hold, 'role-start-automation') : null,
     !running && !paused ? ticketButton('Run now', 'outline sm', () => roleAct(t, 'run'), {'data-key':'role-run-now'}) : null,
     paused ? ticketButton('Turn on', 'primary sm', () => roleAct(t, 'on'), {'data-key':'role-turn-on'}) : !running ? ticketButton('Pause', 'ghost sm', () => roleAct(t, 'off'), {'data-key':'role-pause'}) : null,
     menu].filter(Boolean);  // Properties on small screens: in Actions (ORCH-2155)
@@ -284,7 +325,7 @@ function roleDetail(t, run, parent, menu) {
   loadArtifacts(t, selected === 'files');
   const runsN = data?.runs?.length, filesN = ticketFileCount(t);
   const tabs = snapshot ? null : h('div', {className:'tabs ticket-tabs', role:'tablist', 'aria-label':'Role'},
-    [['overview', 'Overview', null], ['runs', 'Runs', runsN ?? null], ['schedule', 'Schedule', null], ['chat', 'Chat', null], ['files', 'Files', filesN]].map(([id, label, count]) =>
+    [['overview', 'Overview', null], ['runs', 'Runs', runsN ?? null], ['schedule', 'Repeats', null], ['chat', 'Chat', null], ['files', 'Files', filesN]].map(([id, label, count]) =>
       ticketButton([label, count != null ? ' ' : null, count != null ? h('span', {className:'tab-count'}, String(count)) : null], 'ghost', null,
         {id:'ticket-tab-' + id, role:'tab', 'aria-selected':String(selected === id), 'aria-controls':'ticket-panel-' + id, tabindex:selected === id ? '0' : '-1', 'data-action':'ticket-tab', 'data-ticket':t.id, 'data-tab':id, 'data-key':'ticket-tab-' + id})));
   const panel = (id, label, body, cls = '') => h('section', {id:'ticket-panel-' + id, role:snapshot ? null : 'tabpanel', 'aria-labelledby':snapshot || !ROLE_SHOWN.includes(id) ? null : 'ticket-tab-' + id, 'aria-label':ROLE_SHOWN.includes(id) ? null : label, className:'stack ticket-panel ' + cls, hidden:!snapshot && selected !== id, tabindex:'0'}, snapshot || !ROLE_SHOWN.includes(id) ? h('h2', {}, label) : null, body);
@@ -296,7 +337,7 @@ function roleDetail(t, run, parent, menu) {
       h('div', {className:'stack story'},
         panel('overview', 'Overview', roleOverview(t, data, openQs)),
         panel('runs', 'Runs', roleRunsPanel(t, data)),
-        panel('schedule', 'Schedule', roleSchedulePanel(t, data)),
+        panel('schedule', 'Repeats', roleSchedulePanel(t, data)),
         panel('chat', 'Chat', roleChatPanel(t, data, openQs), 'role-chat'),
         panel('files', 'Files', artifactsPanel(t)),
         panel('tasks', 'All tasks', card('tasks', 'Tasks', total ? done + ' of ' + total + ' done' : '', [total ? taskList(t) : emptyRow('No tasks yet.')])),

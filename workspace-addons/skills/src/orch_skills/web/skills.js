@@ -68,6 +68,15 @@
       window.parent.postMessage({type: 'orch.act', id, verb, target, chan: (window.OrchFrame || {}).chan}, location.origin);
     });
   }
+  // ORCH-4619: the dashboard opens its Sign in window over this page and answers once the person is signed in. The row
+  // is read again then; a closed window answers nothing, so nothing waits for it.
+  function signIn(it) {
+    if (!embedded) return say('Open Skills from the dashboard to sign in.', 'error');
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => (b % 36).toString(36)).join('');
+    asked.clear();  // one Sign in window at a time: an earlier one is closed
+    asked.set(id, r => { asked.delete(id); if (r.ok) load(true); else say(r.error, 'error'); });
+    window.parent.postMessage({type: 'orch.signin', id, server: it.server, label: plain(it.name), chan: (window.OrchFrame || {}).chan}, location.origin);
+  }
   function say(text, kind, undo) {
     $('local-feedback').textContent = text;
     if (window.UI?.toast) window.UI.toast(text, undo || null, kind);
@@ -163,7 +172,28 @@
   // the row's one action: the panel opens on how to fix it (Turn off is there too)
   const fixButton = it => h('button', {className: 'btn outline sm', type: 'button', text: 'Show how to fix', 'aria-label': 'Show how to fix ' + plain(it.name),
     onclick: e => { e.stopPropagation(); open(it, true); }});
-  const stateCell = it => (needs(it) ? h('div', {className: 'row'}, badge(it), fixButton(it)) : null);
+  const signInButton = (it, before) => h('button', {className: 'btn outline sm', type: 'button', text: it.sign_in === 'again' ? 'Sign in again' : 'Sign in',
+    'aria-label': (it.sign_in === 'again' ? 'Sign in again to ' : 'Sign in to ') + plain(it.name), onclick: e => { e.stopPropagation(); before?.(); signIn(it); }});
+  const stateCell = it => (it.sign_in ? h('div', {className: 'row'}, badge(it), signInButton(it))
+    : needs(it) ? h('div', {className: 'row'}, badge(it), fixButton(it)) : null);
+  // ORCH-4673 Apps in Chat: a service whose answers brought a small app has its own switch (without asking / asks first).
+  // The addresses its app names stand in the row, in full; the code says which ones the person looked at.
+  const appNames = it => it.apps.addresses.map(x => x.replace(/^https:\/\//, '')).map((x, i) => [x, x.startsWith('*.') ? 'every address under it' : '', (it.apps.new || []).includes(it.apps.addresses[i]) ? 'new, asks first' : ''])
+    .map(([x, ...more]) => x + (more.some(Boolean) ? ' (' + more.filter(Boolean).join('; ') + ')' : ''));
+  const appLine = it => (!it.apps ? null : h('div', {className: 'meta', 'data-app-reach': '', text: it.apps.addresses.length ? 'Its app can reach ' + appNames(it).join(', ') : 'Its app can reach no address outside'}));
+  const appWord = it => (!it.apps.on ? 'Asks first' : (it.apps.new || []).length ? 'Asks for a new address' : 'Without asking');
+  function appCell(it) {
+    if (!it.apps) return h('td', {className: 'app-cell'}, h('span', {className: 'meta'}, 'No apps', h('span', {className: 'app-word', text: ' in Chat'})));
+    const s = h('input', {className: 'switch', type: 'checkbox', role: 'switch', 'aria-label': 'Show apps from ' + plain(it.name) + ' in Chat without asking'});
+    s.checked = it.apps.on;
+    s.addEventListener('click', () => turnApps(it, s.checked, s));
+    return h('td', {className: 'app-cell', onclick: e => e.stopPropagation()}, h('label', {className: 'app-sw'}, s,
+      h('span', {className: 'meta'}, h('span', {className: 'app-word', text: 'Apps in Chat: '}), appWord(it))));
+  }
+  function turnApps(it, on, control) {
+    return change(on ? 'apps-on' : 'apps-off', 'apps:' + it.server + ':' + it.apps.code,
+      () => say(on ? 'Apps from ' + plain(it.name) + ' show in Chat without asking.' : 'Chat asks before it shows an app from ' + plain(it.name) + '.'), control);
+  }
   const from = it => it.from || WHERE[it.where] || '';
   // ORCH-4114: a shared skill that arrived or got a newer version since the person's last OK on the Home note
   const freshTag = it => (it.fresh ? [' ', h('span', {className: 'badge info', title: it.fresh === 'new' ? 'Your admin added it since you last looked' : 'Your admin changed it since you last looked',
@@ -212,12 +242,15 @@
   }
   const when = at => (window.UI?.stamp ? window.UI.stamp(at) : at) || '';
   const checked = () => model?.services_checked_at ? ' Last checked ' + when(model.services_checked_at) + '.' : '';
+  // ORCH-5057: adding a service or a login is one click to the helper, beside the command for who prefers the terminal.
+  // The mockup names its own Chat page on <html data-chat>.
+  const ASK = {label: 'Ask the helper', href: document.documentElement.dataset.chat || '/#chat', target: '_top'};
   // One master empty state (UI.state) per case, each with its one next step (SX-10, R7.2).
   const NONE = {
     skills: {title: 'No skills yet', text: 'A skill teaches your helpers one job, step by step.', action: {label: 'New skill', onClick: () => newSkill()}},
     instructions: {title: 'No instruction files yet', text: 'Helpers read files such as AGENTS.md here when they start. Add one in your workspace folder.', action: {label: 'Look again', onClick: () => load(true)}},
-    services: {title: 'No connected services yet', text: 'Services you connect in your helper tool show up here.', action: {label: 'Look again', onClick: () => load(true)}},
-    logins: {title: 'No logins yet', text: 'Keys you keep with orch (orch secret add in your terminal) show up here.', action: {label: 'Look again', onClick: () => load(true)}},
+    services: {title: 'No connected services yet', text: 'Services your helpers can use show up here. Ask the helper to add one, or run orch mcp add in your terminal.', action: ASK},
+    logins: {title: 'No logins yet', text: 'Keys you keep with orch show up here. Ask the helper how to add one, or run orch secret add in your terminal.', action: ASK},
   };
   function emptyList(o) { const d = h('div', {id: 'list'}); d.append(window.UI.state(Object.assign({kind: 'empty'}, o))); return d; }
   function clearSearch() { query = ''; draw(); document.querySelector('.list-tools input[type=search]')?.focus(); }
@@ -256,31 +289,35 @@
     const narrow = roomNarrow(), cards = narrow && roomCards(), cols = !narrow || cards;
     // State shows only "Needs a look" (W-058a): with no such row the column would be empty in every row, so it goes
     // (report r-1130-1253-ws-6).
-    const state = list.some(needs);
+    const state = list.some(it => needs(it) || it.sign_in);
     // ORCH-3011: a row with no switch or chip (it needs a look, or it cannot be turned off) leaves no empty room on its
     // left: its name takes the switch's room too. With no switch in the whole list (Instructions, Logins) the
     // column's head goes as well, so "Name" stands over the names.
     const controls = new Map(list.map(it => [it, control(it)])), anyControl = list.some(it => controls.get(it));
     const wide = it => (controls.get(it) ? null : '2');
+    const apps = tab === 'services' && items(tab).some(it => it.apps);  // no service with an app: no column
     drawnForm = formNow();
     return h('div', {id: 'list', className: 'table-wrap'}, h('table', {className: 'data-table switch-table'},
       h('caption', {className: 'sr-only', text: TABS.find(t => t[0] === tab)[1]}),
       h('thead', {}, h('tr', {}, h('th', anyControl ? {scope: 'col'} : {}, anyControl ? h('span', {className: 'sr-only', text: 'On'}) : null),
         h('th', {scope: 'col', colspan: anyControl ? null : '2', text: 'Name'}),
-        cols ? h('th', {scope: 'col', text: 'From'}) : null, state ? h('th', {scope: 'col', text: 'State'}) : null)),
+        cols ? h('th', {scope: 'col', text: 'From'}) : null, apps ? h('th', {scope: 'col', text: 'Apps in Chat'}) : null, state ? h('th', {scope: 'col', text: 'State'}) : null)),
       h('tbody', {}, list.map(it => h('tr', {tabindex: '0', 'aria-label': plain(it.name), onclick: () => open(it), onkeydown: e => { if (e.key === 'Enter' && e.target === e.currentTarget) open(it); }},
         h('td', {}, controls.get(it)),
         narrow ? h('td', {colspan: wide(it)}, h('strong', {text: plain(it.name)}), freshTag(it),
           from(it) ? h('div', {className: 'meta', 'data-from': '', text: from(it)}) : null,
           h('div', {className: 'meta', title: line(it), text: twoLines(line(it))}),
-          reachLine(it), it.copy ? h('div', {className: 'meta', text: copyLine(it)}) : null)
+          reachLine(it), appLine(it), it.copy ? h('div', {className: 'meta', text: copyLine(it)}) : null)
           : h('td', {colspan: wide(it)}, h('strong', {text: plain(it.name)}), freshTag(it), h('div', {className: 'meta truncate', text: line(it)}),
-            reachLine(it), it.copy ? h('div', {className: 'meta', text: copyLine(it)}) : null),  // wraps: its hint is never cut  // in the name cell: From is hidden on a phone
+            reachLine(it), appLine(it), it.copy ? h('div', {className: 'meta', text: copyLine(it)}) : null),  // wraps: its hint is never cut  // in the name cell: From is hidden on a phone
         cols ? h('td', {className: 'nowrap', 'aria-hidden': narrow ? 'true' : null, text: from(it)}) : null,
+        apps ? appCell(it) : null,
         state ? h('td', {className: narrow ? 'nowrap' : null}, stateCell(it)) : null)))));
   }
   // ORCH-4407: a server of the workspace's or the admin's list names the helper tools that get it, in the row too
-  const reachLine = it => (it.reach ? h('div', {className: 'meta', text: 'Helpers get it in ' + it.reach + (it.reach_not ? '. ' + it.reach_not : '')}) : null);
+  // ORCH-5410: and the tools of it helpers do not get, also while it waits for a person's OK
+  const reachLine = it => [it.reach ? h('div', {className: 'meta', text: 'Helpers get it in ' + it.reach + (it.reach_not ? '. ' + it.reach_not : '')}) : null,
+    it.blocked ? h('div', {className: 'meta', text: 'Blocked tools: ' + it.blocked}) : null];
   // A second copy of the same name: say what it means in the row, not only in its panel (report r-1130-1253-ws-6).
   const copyLine = it => it.copy + (it.copy_row ? '. ' + it.copy_row : '');
   let drawnForm = 'wide';
@@ -304,7 +341,7 @@
       : h('p', {className: 'muted', text: it.note ? 'Off here. ' + it.note + '.' : 'Nothing: it is off here.'});
     const box = h('div', {className: 'stack'},
       h('div', {className: 'row'}, badge(it), h('span', {className: 'meta', text: from(it)})),
-      needs(it) ? h('div', {className: 'banner warn stack', role: 'group', 'aria-label': 'How to fix it', tabindex: '-1', 'data-fix': ''}, looks(it).map(l => h('div', {},
+      needs(it) ? h('div', {className: 'banner attn stack', role: 'group', 'aria-label': 'How to fix it', tabindex: '-1', 'data-fix': ''}, looks(it).map(l => h('div', {},
         h('p', {}, h('strong', {text: l.say})), l.fix ? h('p', {text: l.fix}) : null))) : null,
       it.newer ? h('div', {className: 'banner info', role: 'status'}, h('p', {text: it.newer + '.'})) : null,
       it.kind === 'login' ? (it.switch ? h('div', {className: 'stack'},
@@ -313,11 +350,12 @@
         h('p', {className: 'meta', text: it.scope + '.'})) : null)
         : it.removed ? null : [h('p', {className: 'eyebrow', text: 'What helpers see'}), sees],
       facts([['File', it.file], ['Words', it.words ? String(it.words) : ''], ['Sign-in', it.signin],
-        ['Helpers get it in', it.reach], ['Not in', it.reach_not], ['Counts for', it.kind === 'service' ? it.scope : ''],
+        ['Helpers get it in', it.reach], ['Not in', it.reach_not], ['Blocked tools', it.blocked], ['Apps in Chat', it.apps ? appWord(it) : ''], ['Counts for', it.kind === 'service' ? it.scope : ''],
         ...tools.map(([t, s]) => [t, s === 'on' ? 'Sees it' : 'Off here']),
         ...FIELDS.map(([k, label]) => [label, k === 'status' ? (STATUS[f[k]] || f[k]) : k === 'platforms' && f[k] ? f[k].split(',').map(x => PLATFORM[x.trim()] || x.trim()).join(', ') : f[k]]),
         ...Object.entries(f).filter(([k]) => !FIELDS.some(x => x[0] === k))]),
       h('div', {className: 'row'},
+        it.sign_in ? signInButton(it, () => d.close()) : null,
         it.edit ? h('button', {className: 'btn primary', type: 'button', text: 'Edit', onclick: () => edit(it, d)}) : null,
         it.can_off ? h('button', {className: 'btn outline', type: 'button', text: it.on ? 'Turn off' : 'Turn on',
           onclick: e => { d.close(); turn(it, !it.on, e.currentTarget); }}) : null,
@@ -366,13 +404,14 @@
   async function edit(it, d) {
     const box = d.querySelector('.stack');
     box.replaceChildren(h('p', {className: 'muted', text: 'Loading…'}));
-    let item;
+    let item, status = 0, said = '';
     try {
       const r = await fetch(P + '/api/item/' + encodeURIComponent(it.edit.id), {cache: 'no-store'});
-      if (!r.ok) throw new Error((await r.text()).slice(0, 300) || 'No answer.');
+      status = r.status;
+      if (!r.ok) { said = await r.text(); throw new Error('refused'); }
       item = await r.json();
     } catch (e) {
-      box.replaceChildren(h('div', {className: 'banner error', role: 'alert'}, h('p', {text: e.message || 'It could not be opened.'})));
+      box.replaceChildren(h('div', {className: 'banner error', role: 'alert'}, h('p', {text: failText(status, said, 'It could not be opened. Close this and try again.')})));
       return;
     }
     d.querySelector('.sheet-h h2').textContent = 'Edit ' + item.name;
@@ -380,7 +419,7 @@
     const unsaved = h('div', {className: 'banner attn', role: 'status', hidden: true, 'data-unsaved': ''},
       h('p', {text: 'Your changes are not saved yet. Save them, or press Cancel to drop them.'}));
     const ctl = {};
-    let parts;
+    let main, more = null;
     if (item.mode === 'skill') {
       const f = item.fields || {};
       ctl.description = area(f.description, {rows: '4', maxlength: '1024'});
@@ -399,19 +438,23 @@
       }
       ctl['review-by'] = input(f['review-by'], {type: 'date'});
       for (const [k] of FORM) ctl[k] = input(f[k], {placeholder: FORM.find(x => x[0] === k)[2] || null});
-      ctl.body = area(item.body, {rows: '16', className: 'input mono', 'aria-label': 'Steps for the helper'});
-      parts = [
-        field('What it does and when to use it', ctl.description, 'Helpers read this in every session, so keep it short.'),
+      ctl.body = area(item.body, {rows: '8', className: 'input mono'});
+      // ORCH-5057: what a person came to change is first, with Save right under it; the header's other fields follow
+      main = [
+        field('What it does', ctl.description, 'Helpers read this in every session, so keep it short.'),
+        field('Steps', ctl.body),
+      ];
+      more = [
+        h('p', {className: 'eyebrow', text: 'More about this skill'}),
         h('div', {className: 'grid-2'}, field('State', ctl.status), field('Owner', ctl.owner)),
         h('div', {className: 'field'}, h('span', {text: 'Runs on'}), ctl.platforms),
         h('div', {className: 'grid-2'}, field('Needs these programs', ctl.requires), field('Needs these logins', ctl['requires-logins'])),
         h('div', {className: 'grid-2'}, field('Look at it again on', ctl['review-by']), field('Version', ctl.version)),
         h('div', {className: 'grid-2'}, field('Tags', ctl.tags), field('Use instead', ctl['replaced-by'])),
-        field('Steps for the helper', ctl.body),
       ];
     } else {
       ctl.text = area(item.text, {rows: '22', className: 'input mono', 'aria-label': 'What helpers read'});
-      parts = [field(it.kind === 'skill' ? 'The whole skill file' : 'What helpers read', ctl.text,
+      main = [field(it.kind === 'skill' ? 'The whole skill file' : 'What helpers read', ctl.text,
         it.kind === 'skill' ? 'Its header could not be shown as a form, so it is edited as text.' : 'Helpers in this workspace read this file at every start.')];
     }
     const payload = () => {
@@ -448,14 +491,19 @@
       banner.hidden = false;
       banner.scrollIntoView?.({block: 'nearest'});
     });
-    box.replaceChildren(banner, unsaved, ...parts, h('div', {className: 'sheet-actions'}, save, cancel));
+    // a skill's form ends lower down, so its buttons stand under the steps; a long one-text file keeps them at the foot
+    if (more) cancel.className = 'btn outline';
+    box.replaceChildren(banner, unsaved, ...main, ...(more
+      ? [h('div', {className: 'actions'}, cancel, save), h('section', {className: 'stack sheet-section', 'aria-label': 'More about this skill'}, more)]
+      : [h('div', {className: 'sheet-actions'}, save, cancel)]));
     (ctl.description || ctl.text).focus();
   }
 
   function newSkill() {
     const input = h('input', {className: 'input', type: 'text', id: 'new-name', autocomplete: 'off', spellcheck: 'false', maxlength: '64',
       placeholder: 'weekly-report', 'aria-describedby': 'new-hint'});
-    const hint = h('p', {className: 'meta', id: 'new-hint', text: 'Small letters, digits and dashes. It starts as a draft in this workspace; you fill in what it does.'});
+    const usual = 'Small letters, digits and dashes. It starts as a draft in this workspace; you fill in what it does.';
+    const hint = h('p', {className: 'meta', id: 'new-hint', text: usual});
     const make = h('button', {className: 'btn primary', type: 'submit', text: 'Make skill'});
     const taken = new Set(items('skills').map(i => i.name));
     const problem = v => !v ? 'Give the skill a name.' : !NAME.test(v) ? 'Use small letters, digits and single dashes, like weekly-report.'
@@ -469,7 +517,8 @@
       const bad = problem(name);  // checked when the person presses Make, said next to the field
       input.setAttribute('aria-invalid', String(!!bad));
       hint.className = bad ? 'meta err' : 'meta';
-      if (bad) { hint.textContent = bad; input.focus(); return; }
+      hint.textContent = bad || usual;  // a good name takes the old error away before the skill is made (ORCH-5052)
+      if (bad) { input.focus(); return; }
       const ok = await change('new', 'skill:workspace:' + name, () => say('Made the draft skill ' + name + '.'), make);
       if (ok) d.close();
     });
@@ -487,22 +536,31 @@
       if (filter === 'all') u.searchParams.delete('show'); else u.searchParams.set('show', filter);
       history.replaceState(history.state, '', u);
     } catch (_) { /* the view still draws; only the address does not follow */ }
-    const intro = tab === 'services' ? h('p', {className: 'meta', text: 'Connected services (MCP servers) your helpers can use. Add one once for every helper tool with orch mcp add, sign in once with orch mcp signin.' + checked()}) : null;
+    // an empty tab says this in its empty state instead, so the sentence and the button are never there twice
+    const intro = tab === 'services' && items(tab).length ? h('div', {className: 'row'},
+      h('p', {className: 'meta', text: 'Connected services (MCP servers) your helpers can use. Sign in once here and every helper uses it. Ask the helper to add one, or run orch mcp add in your terminal.' + checked()
+        + (items(tab).some(it => it.apps) ? ' Some can show a small app in a Chat answer. On: it shows without asking, until it wants a new address. Off: Chat asks you first.' : '')}),
+      h('a', {className: 'btn outline sm', href: ASK.href, target: ASK.target, text: ASK.label})) : null;
     $('loaded').replaceChildren(...[drawTabs(), intro, drawTools(), drawList()].filter(Boolean));
   }
   function show(which) {
     for (const id of ['loading', 'error', 'loaded']) $(id).hidden = id !== which;
     $('view-region').setAttribute('aria-busy', String(which === 'loading'));
   }
+  // the sentence for a failed read, never the server's raw answer or the browser's own words (ORCH-4856)
+  const failText = (status, said, other) => window.UI?.failText ? window.UI.failText(status, said, other) : other || 'orch did not answer. Try again in a moment.';
   async function load(fresh) {
+    let status = 0, said = '';
     try {
       const r = await fetch(P + '/api/page' + (fresh ? '?fresh=1' : ''), {cache: 'no-store'});
-      if (!r.ok) throw new Error((await r.text()).slice(0, 200) || 'No answer.');
+      status = r.status;
+      if (!r.ok) { said = await r.text(); throw new Error('refused'); }
       model = await r.json();
       show('loaded');
       draw();
     } catch (e) {
-      $('error-text').textContent = e.message || 'No answer.';
+      console.error(e);
+      $('error-text').textContent = failText(status, said);
       show('error');
     }
   }

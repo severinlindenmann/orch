@@ -61,7 +61,8 @@ function pulseClose() {
   pulseUi.src?.close();
   pulseUi.src = null;
   clearInterval(pulseUi.timer); pulseUi.timer = null;
-  if (pulseUi.state !== 'idle') pulseLeave();
+  // the next visit counts from this leave: the time kept for this stay is read again from what pulseLeave stored
+  if (pulseUi.state !== 'idle') { pulseLeave(); pulseUi.seen = null; }
   pulseUi.state = 'idle';
 }
 let pulseDraw = 0;
@@ -74,7 +75,7 @@ function pulseSeen() {
   if (pulseUi.seen != null) return pulseUi.seen;
   let v = null;
   try { v = Number(localStorage.getItem(PULSE_SEEN + ':' + (state?.workspace || ''))) || null; } catch (_) { v = null; }
-  pulseUi.seen = v && v < Date.now() ? v : 0;
+  pulseUi.seen = v && v <= Date.now() ? v : 0;
   return pulseUi.seen;
 }
 function pulseLeave() {
@@ -227,10 +228,13 @@ function pulseSince(list, from, need, now = Date.now()) {
 }
 
 // ---- the page -------------------------------------------------------------------------------------------------
-function pulseNeedsItems() {
+// scope: '' = outside Spaces (the rows of the card), a space id = what waits in that Space's own Review (ORCH-4412)
+function pulseNeedsItems(scope = '') {
   if (typeof needsToday !== 'function') return [];
-  return array(needsToday().askedItems).filter(i => i.question || (!i.start && !i.stopped));
+  return array(needsToday(scope).askedItems).filter(i => i.question || (!i.start && !window.DashHelpers.workStopped(i)));
 }
+// ORCH-5456: the Spaces that wait ([{space, n}], pages/home.js): the since line counts what they ask too.
+function pulseSpaces() { return typeof spacesWaiting === 'function' ? array(spacesWaiting()) : []; }
 function pulseTools(counts) {
   const chips = h('div', {className:'chip-row', role:'group', 'aria-label':'Show', 'data-key':'pulse-chips'},
     PULSE_FILTERS.map(([id, word]) => h('button', {type:'button', className:'chip-btn' + (pulseUi.f === id ? ' sel' : ''), 'aria-pressed':String(pulseUi.f === id), 'data-pulse':'filter', 'data-f':id, 'data-key':'pulse-f-' + id},
@@ -355,19 +359,31 @@ function pulsePage() {
   const now = Date.now(), from = now - pulseUi.last * PULSE_MIN;
   pulseTrim(now);
   const win = pulseUi.list.filter(e => e.t >= from && e.t <= now + 60000);
-  const needs = pulseNeedsItems(), needsIds = new Set(needs.map(i => i.ticket));
+  // a ticket that asks in a Space is "Needs you" in the traces too; its question waits in that Space's Review
+  const needs = pulseNeedsItems(), spaces = pulseSpaces(), asks = [...needs, ...spaces.flatMap(x => pulseNeedsItems(x.space.id))], needsIds = new Set(asks.map(i => i.ticket));
   const head = heading(PULSE_NAME, 'What happens in your workspace, live.', {});
   if (snapshot) return fragment(head, window.UI.pageNotice({what:'Not in a shared copy.', still:'Open the dashboard on the computer to see what happens live.'}));
   const notice = pulseUi.state === 'offline' ? window.UI.pageNotice({what:'Not live.', still:'Trying again… Your tickets and helpers keep working.',
     action:h('button', {type:'button', className:'btn primary sm', 'data-pulse':'retry', 'data-key':'pulse-retry'}, 'Try again')}) : null;
   if (pulseUi.state === 'loading' && !pulseUi.list.length) return fragment(head, notice, window.UI.state({kind:'loading'}));
-  const since = pulseSince(pulseUi.list, pulseSeen() || now - 60 * PULSE_MIN, {questions:needs.filter(i => i.question).length, results:needs.filter(i => !i.question).length}, now);
-  const sinceLine = h('p', {className:'since-line', 'data-key':'pulse-since', role:'status'}, window.UI.statusIcon(since.tone), h('span', {}, needs.length ? h('a', {href:'#review', 'data-key':'pulse-since-review'}, since.text) : since.text));
-  if (!pulseUi.list.length && !needs.length && pulseUi.state === 'live') {
+  const since = pulseSince(pulseUi.list, pulseSeen() || now - 60 * PULSE_MIN, {questions:asks.filter(i => i.question).length, results:asks.filter(i => !i.question).length}, now);
+  // the line leads to what waits: Review, the one Space that waits, or Home, which lists each Space (ORCH-4802)
+  const waits = needs.length ? '#review' : spaces.length === 1 ? '#space/' + spaces[0].space.id + '/review' : spaces.length ? '#home' : '';
+  const sinceLine = h('p', {className:'since-line', 'data-key':'pulse-since', role:'status'}, window.UI.statusIcon(since.tone), h('span', {}, waits ? h('a', {href:waits, 'data-key':'pulse-since-review'}, since.text) : since.text));
+  if (!pulseUi.list.length && !asks.length && !spaces.length && pulseUi.state === 'live') {
     return fragment(head, sinceLine, window.UI.pageEmpty({title:'All quiet', text:'No helper worked in the last 3 hours and nothing waits for you. New lines show up here by themselves.', dataKey:'pulse-empty'}));
   }
   pulseUi.fresh.clear();
-  return fragment(head, notice, sinceLine, pulseTools(pulseCounts(win, needs.length)), pulseMonitor(win, from, now, needsIds));
+  return fragment(head, notice, sinceLine, pulseTools(pulseCounts(win, asks.length)), pulseMonitor(win, from, now, needsIds));
+}
+// The mark a tap means: marks closer together than a finger is wide lie over each other, so the nearest one counts,
+// not the one drawn on top (ORCH-5731). A key press has no place: the mark that has the focus.
+function pulseMarkAt(ev) {
+  let best = ev.target.closest('.pulse-mark');
+  if (!best || !ev.detail) return best;
+  const off = m => { const r = m.getBoundingClientRect(); return Math.abs(r.left + r.width / 2 - ev.clientX); };
+  for (const m of best.parentElement.querySelectorAll('.pulse-mark')) if (off(m) < off(best)) best = m;
+  return best;
 }
 // one click handler for the page (the page is drawn again often; a node's own listener would be lost)
 globalThis.document?.addEventListener?.('click', ev => {
@@ -382,7 +398,7 @@ globalThis.document?.addEventListener?.('click', ev => {
   } else if (what === 'fold') pulseUi.fold = !pulseUi.fold;
   else if (what === 'retry') { pulseUi.src?.close(); pulseUi.src = null; pulseUi.failed = false; pulseConnect(); }
   else if (what === 'open') {
-    const mark = ev.target.closest('.pulse-mark');
+    const mark = pulseMarkAt(ev);
     if (mark) { pulseUi.open = b.dataset.tk; pulseUi.sel = mark.dataset.id; }
     else { pulseUi.open = pulseUi.open === b.dataset.tk ? null : b.dataset.tk; pulseUi.sel = null; }
   } else return;

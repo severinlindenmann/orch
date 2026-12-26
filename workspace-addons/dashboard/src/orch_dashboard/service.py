@@ -19,6 +19,7 @@ import urllib.request
 from pathlib import Path
 
 from . import runfiles
+from .remote import PORT_KEY  # [dashboard] port of .orch/config.toml: the dashboard always uses it
 from .runfiles import alive, valid_pid
 from .server import DEFAULT_PORT
 
@@ -178,9 +179,6 @@ def _preferred_port() -> int | None:
     return int(v) if v.isascii() and v.isdigit() and 1024 <= int(v) < SYSTEM_PORTS else None
 
 
-PORT_KEY = "port"  # [dashboard] port of .orch/config.toml: this workspace's dashboard always uses it
-
-
 def kept_port(root: Path) -> int | None:
     """The port set with `orch dashboard start --port <n>` (kept across restarts), or None. A broken value
     raises remote.Invalid with the reason."""
@@ -209,10 +207,7 @@ def keep_port(root: Path, port: object) -> int | None:
         config.set_key(root, remote.TABLE, PORT_KEY, None)
         return None
     n = remote._port(port)
-    table = config.read(root).get(remote.TABLE)
-    # the saved port, also when the rest of the setting cannot be used now (no private network address here)
-    saved = table.get("listen_port") if isinstance(table, dict) and table.get("listen") else None
-    if saved == n:
+    if remote.saved_ports(root)[1] == n:
         raise remote.Invalid(
             f"Port {n} is the one other computers use; choose another port for this computer."
         )
@@ -287,17 +282,23 @@ def start(root: Path, port: int | None = None) -> dict:
     ]
     from orch.procs import service_start  # ORCH-2409: the one door for a long-running start
 
-    with runfiles.open_append(d / "server.log") as out:
-        proc = service_start(
-            root,
-            cmd,
-            start=subprocess.Popen,
-            cwd=root,
-            stdout=out,
-            stderr=subprocess.STDOUT,
-            env={**os.environ, "ORCH_ROOT": str(root.resolve()), "ORCH_DASHBOARD_NONCE": nonce},
-            **background_popen_kwargs(),
-        )
+    # there before the process is (still empty): another start or stop at this moment leaves it alone (_starting)
+    runfiles.open_append(ready).close()
+    try:
+        with runfiles.open_append(d / "server.log") as out:
+            proc = service_start(
+                root,
+                cmd,
+                start=subprocess.Popen,
+                cwd=root,
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                env={**os.environ, "ORCH_ROOT": str(root.resolve()), "ORCH_DASHBOARD_NONCE": nonce},
+                **background_popen_kwargs(),
+            )
+    except BaseException:
+        runfiles.remove(ready)
+        raise
     try:
         end = time.time() + 15
         info = None
@@ -490,14 +491,21 @@ def workspace_dashboards(root: Path) -> list[int] | None:
     return sorted(set(out))
 
 
+# s: a start is over by then (15 s for the ready file, then its answer); an older file is a leftover
+START_WAIT = 60.0
+
+
 def _starting(cmd: str, root: Path) -> bool:
-    """A start of this workspace still waits for this server (its ready file is there): another start or stop
-    running at the same moment never ends it (it is not in server.json yet)."""
-    m = re.search(r" --ready-file (\S+)", cmd)
+    """A start of this workspace still waits for this server (its ready file is there, made before the process):
+    another start or stop running at the same moment never ends it (it is not in server.json yet)."""
+    m = re.search(r" --ready-file (.+?/ready-[^/\s]+\.json)(?: |$)", cmd)  # the folder may have spaces
     if not m:
         return False
     f = Path(m.group(1))
-    return f.parent == _dir(root) and f.name.startswith("ready-") and f.exists()
+    try:
+        return f.parent == _dir(root) and time.time() - f.lstat().st_mtime < START_WAIT
+    except OSError:
+        return False
 
 
 def _gone(pid: int, born: str, timeout: float = EXIT_WAIT) -> bool:
@@ -550,10 +558,22 @@ def superseded(root: Path, me: int | None = None) -> bool:
     return bool(alive(pid) and runfiles.proc_start(pid) == rec["started"] and _dashboard_of(root, pid))
 
 
+def folder_gone(root: Path) -> bool:
+    """True when the workspace folder this server was started for is not there any more (moved or deleted)."""
+    try:
+        (root / ".orch").lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:  # not readable right now: never guess
+        return False
+    return False
+
+
 def watch_superseded(root: Path, srv, every: float = SUPERSEDED_EVERY, grace: float = SUPERSEDED_GRACE):
     """A background dashboard that is no longer the recorded one shuts down by itself (ORCH-3967: dashboards
-    piled up beside each other and an old one kept the remote port). Only for a server a start made (it has a
-    nonce); a server a person runs in the foreground is left alone."""
+    piled up beside each other and an old one kept the remote port). So does one whose folder is gone at two looks
+    in a row (ORCH-5507: after a move it kept the port, and `orch stop` in the new place cannot find it). Only
+    for a server a start made (it has a nonce); a server a person runs in the foreground is left alone."""
     import threading
 
     if not os.environ.get("ORCH_DASHBOARD_NONCE"):
@@ -562,13 +582,16 @@ def watch_superseded(root: Path, srv, every: float = SUPERSEDED_EVERY, grace: fl
 
     def run():
         time.sleep(grace)
+        missing = 0  # looks in a row that did not find the folder: one may be a disk that is just waking up
         while True:
+            missing = missing + 1 if folder_gone(root) else 0
             try:
                 gone = superseded(root)
             except Exception:  # noqa: BLE001 - a look that fails is no reason to end
                 gone = False
-            if gone:
-                print("A newer dashboard of this workspace runs; this one ends.", flush=True)
+            if gone or missing > 1:
+                why = "A newer dashboard of this workspace runs" if gone else "The workspace folder is gone"
+                print(f"{why}; this one ends.", flush=True)
                 # the process ends even when a thread that is not a daemon still runs after the serve loop
                 threading.Timer(EXIT_AFTER, os._exit, (0,)).start()
                 srv.shutdown()

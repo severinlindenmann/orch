@@ -181,7 +181,8 @@ def pending_agents(root: Path) -> list[dict]:
 
 def allow_agent(root: Path, name: str, key: str, by: str | None = None) -> str:
     """Approve exactly ONE entry, and only if it is still what was shown (its key matches now). Never
-    approves several entries."""
+    approves several entries. A person only: a helper could write the entry by hand and allow it itself."""
+    _person_only(by, "allows a helper command here")
     e = _raw_entries(root).get(name) if isinstance(name, str) else None
     if e is None:
         raise Refused("That agent is not in this workspace's settings (any more). Please look again.")
@@ -333,6 +334,75 @@ def _copies_set(root: Path, key: str, value) -> None:
         _write_private(p, doc)
 
 
+# ORCH-5821: the switches that make orch start work by itself count only where a person turned them on. The
+# file (.orch/config.toml) says on or off and may come with a copied or cloned workspace; which ones a
+# person turned on on this computer is kept here, per workspace: "on_here". SWITCHES_SINCE marks that this
+# computer had its one changeover from an older orch: every workspace with an add-on turned on here then
+# keeps the switches it had on.
+OWN_SWITCHES = ("dispatcher", "reviewer", "auto_reviewer", "away", "reviewer_answers")
+SWITCHES_SINCE = "switches_since"
+
+
+def _switches_on(root: Path) -> list[str]:
+    return [k for k in OWN_SWITCHES if file_switch(root, "workflow", k, False) is True]
+
+
+def _switch_state() -> dict:
+    """copies.json, after the changeover. That reads the add-ons a person turned on (addons.record_consent,
+    which calls this first): this computer's own record, older than anything that arrives after the update."""
+    doc = _copies_doc()
+    if SWITCHES_SINCE in doc:
+        return doc
+    from datetime import UTC, datetime
+
+    from orch import addons
+
+    p = _copies_file()
+    with _writing(p.with_name(".copies.lock"), p):
+        doc = _read_for_write(p)
+        if SWITCHES_SINCE in doc:
+            return doc
+        for e in addons._consents():
+            try:
+                ws = Path(e["workspace"])
+                if addons.read_local_id(ws) != e.get("workspace_id"):
+                    continue
+                if on := _switches_on(ws):
+                    mine = doc.get(_perm_key(ws))
+                    doc[_perm_key(ws)] = {**(mine if isinstance(mine, dict) else {}), "on_here": on}
+            except (KeyError, TypeError, ValueError, OSError, Refused):
+                continue  # a workspace that is gone or cannot be read has nothing to carry over
+        doc[SWITCHES_SINCE] = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        _write_private(p, doc)
+    return doc
+
+
+def switches_here(root: Path) -> list[str]:
+    """The switches of OWN_SWITCHES a person turned on on this computer; none when that cannot be read."""
+    try:
+        mine = _switch_state().get(_perm_key(root))
+    except (OSError, Refused):
+        return []
+    on = mine.get("on_here") if isinstance(mine, dict) else None
+    return [k for k in on if k in OWN_SWITCHES] if isinstance(on, list) else []
+
+
+def _set_switch(root: Path, key: str, value: bool, by: str | None) -> None:
+    """One of OWN_SWITCHES. by: who; None is orch's own code acting for the person. A helper's "on" is only
+    the file's: it starts nothing until a person says it too. "On" is recorded here before the file says it,
+    so an orch home that cannot be written refuses it whole; "off" always works."""
+    here = switches_here(root)
+    if value and by and not by.startswith("human:"):
+        set_key(root, "workflow", key, value)
+        return
+    now = [k for k in OWN_SWITCHES if (value if k == key else k in here)]
+    if value and now != here:
+        _copies_set(root, "on_here", now)
+    set_key(root, "workflow", key, value)
+    if not value and now != here:
+        _copies_set(root, "on_here", now or None)
+
+
 def diag_enabled(root: Path | None) -> bool:
     """The always-on debug log (contracts/diag.md): on unless a person switched it off on this computer."""
     v = _copies_get(root, "diag_enabled")
@@ -404,12 +474,13 @@ def live_idle_minutes(root: Path | None) -> int:
     return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else DEFAULT_LIVE_IDLE_MINUTES
 
 
-LIVE_MAX_CHOICES = range(2, 11)  # Settings > Helper > Helpers at once: No limit, or 2 to 10
+HELPERS_MOST = 20  # the most a person can choose for both helper limits (owner, 22 Dec 2026, ORCH-4737)
+LIVE_MAX_CHOICES = range(2, HELPERS_MOST + 1)  # Settings > Limits > Helpers at once: No limit, or 2 to 20
 
 
 def live_max(root: Path | None) -> int | None:
     """[workspace] live_max: how many helpers may work at once in this workspace. None (the default, also 0 or
-    any value outside 2..10) is no limit; a number makes the next start wait in line until one closes."""
+    any value outside 2..20) is no limit; a number makes the next start wait in line until one closes."""
     if root is None:
         return None
     try:
@@ -420,7 +491,7 @@ def live_max(root: Path | None) -> int | None:
 
 
 AUTO_MAX_DEFAULT = 3  # Settings > Limits > Helpers working at once ([workspace] auto_max), ORCH-4530
-AUTO_MAX_CHOICES = range(1, 11)
+AUTO_MAX_CHOICES = range(1, HELPERS_MOST + 1)
 
 
 def _whole(v: object, choices: range) -> int | None:
@@ -736,7 +807,7 @@ def reviewer_on(root: Path | None) -> bool:
 
 
 def set_reviewer(root: Path, value: bool, by: str | None = None) -> bool:
-    set_key(root, "workflow", "reviewer", value)
+    _set_switch(root, "reviewer", value, by)
     return value
 
 
@@ -825,7 +896,7 @@ def auto_reviewer_on(root: Path | None) -> bool:
 
 
 def set_auto_reviewer(root: Path, value: bool, by: str | None = None) -> bool:
-    set_key(root, "workflow", "auto_reviewer", value)
+    _set_switch(root, "auto_reviewer", value, by)
     return value
 
 
@@ -843,7 +914,7 @@ def away_on(root: Path | None) -> bool:
 
 
 def set_away(root: Path, value: bool, by: str | None = None) -> bool:
-    set_key(root, "workflow", "away", value)
+    _set_switch(root, "away", value, by)
     return value
 
 
@@ -856,7 +927,7 @@ def reviewer_answers_on(root: Path | None) -> bool:
 
 
 def set_reviewer_answers(root: Path, value: bool, by: str | None = None) -> bool:
-    set_key(root, "workflow", "reviewer_answers", value)
+    _set_switch(root, "reviewer_answers", value, by)
     return value
 
 
@@ -899,7 +970,7 @@ def set_sort_mode(root: Path, value: str, by: str | None = None) -> str:
 
 # ORCH-3063: the sources that get a guess (inbox_suggest.reachable); ORCH-3062: call = points of calls;
 # ORCH-4001: computer = drops into the Inbox by a person at this computer (CLI, dashboard)
-# ORCH-4002: mail, webhook and tool (outside ways into the Inbox; their guesses reach only linked tickets)
+# ORCH-4002: mail, webhook and tool (outside ways into the Inbox; by itself only with a clear code, ORCH-4499)
 SORT_ON_SOURCES = ("phone", "workspace", "call", "computer", "mail", "webhook", "tool")
 
 
@@ -1073,11 +1144,11 @@ def set_prepare_daily_limit(root: Path, value: str) -> int:
 
 
 DISPATCHER_HELPERS_DEFAULT = 3
-DISPATCHER_HELPERS_CHOICES = range(1, 11)
+DISPATCHER_HELPERS_CHOICES = AUTO_MAX_CHOICES
 
 
 def dispatcher_on(root: Path | None) -> bool:
-    """[workflow] dispatcher (default off): `orch run tend` starts Ready and Backlog tickets up to a target
+    """[workflow] dispatcher (default off): orch starts Ready tickets by itself (ownpasses) up to a target
     that follows the weekly budget pace and the machine load (orch.dispatcher). Only the owner turns it on."""
     if root is None:
         return False
@@ -1085,7 +1156,7 @@ def dispatcher_on(root: Path | None) -> bool:
 
 
 def set_dispatcher(root: Path, value: bool, by: str | None = None) -> bool:
-    set_key(root, "workflow", "dispatcher", value)
+    _set_switch(root, "dispatcher", value, by)
     return value
 
 
@@ -1098,7 +1169,7 @@ def dispatcher_helpers(root: Path | None) -> int:
 def set_dispatcher_helpers(root: Path, value: str) -> int:
     v = value.strip()
     if not (v.isascii() and v.isdigit()) or int(v) not in DISPATCHER_HELPERS_CHOICES:
-        raise Refused("Give a number of helpers from 1 to 10.")
+        raise Refused(f"Give a number of helpers from 1 to {HELPERS_MOST}.")
     return set_auto_max(root, v)
 
 
@@ -1152,6 +1223,47 @@ def set_budget_cap_percent(root: Path, value: str) -> int:
     return int(v)
 
 
+READY_LOW_DEFAULT, READY_LOW_CHOICES = 0, range(0, 51)
+READY_FILL_DEFAULT, READY_FILL_CHOICES = 8, range(1, 51)
+
+
+def _workflow_number(root: Path | None, key: str, default: int, choices: range) -> int:
+    if root is None:
+        return default
+    try:
+        v = (read(root).get("workflow") or {}).get(key)
+    except Refused:
+        return default
+    return v if isinstance(v, int) and not isinstance(v, bool) and v in choices else default
+
+
+def _set_workflow_number(root: Path, key: str, value: str, choices: range) -> int:
+    v = value.strip()
+    if not (v.isascii() and v.isdigit()) or int(v) not in choices:
+        raise Refused(f"Give a number of tickets from {choices[0]} to {choices[-1]}.")
+    set_key(root, "workflow", key, int(v))
+    return int(v)
+
+
+def ready_low(root: Path | None) -> int:
+    """[workflow] ready_low (0 to 50, default 0 = off; ORCH-4652): with fewer tickets than this ready to
+    start, the dispatcher moves tickets from Backlog to Ready."""
+    return _workflow_number(root, "ready_low", READY_LOW_DEFAULT, READY_LOW_CHOICES)
+
+
+def set_ready_low(root: Path, value: str) -> int:
+    return _set_workflow_number(root, "ready_low", value, READY_LOW_CHOICES)
+
+
+def ready_fill(root: Path | None) -> int:
+    """[workflow] ready_fill (1 to 50, default 8): at most this many tickets move to Ready in one pass."""
+    return _workflow_number(root, "ready_fill", READY_FILL_DEFAULT, READY_FILL_CHOICES)
+
+
+def set_ready_fill(root: Path, value: str) -> int:
+    return _set_workflow_number(root, "ready_fill", value, READY_FILL_CHOICES)
+
+
 def set_live_idle_minutes(root: Path, value: str) -> int:
     if not value.isdigit() or not 1 <= int(value) <= 10080:
         raise Refused("Give a whole number of minutes, from 1 to 10080 (one week).")
@@ -1183,23 +1295,23 @@ def set_background_load(root: Path, value: str) -> float:
 
 
 def set_auto_max(root: Path, value: str) -> int:
-    """[workspace] auto_max: how many helpers orch starts by itself at once (1 to 10)."""
+    """[workspace] auto_max: how many helpers orch starts by itself at once (1 to 20)."""
     v = value.strip()
     if not (v.isascii() and v.isdigit()) or int(v) not in AUTO_MAX_CHOICES:
-        raise Refused(f"Give a whole number from 1 to 10 (the default is {AUTO_MAX_DEFAULT}).")
+        raise Refused(f"Give a whole number from 1 to {HELPERS_MOST} (the default is {AUTO_MAX_DEFAULT}).")
     set_key(root, "workspace", "auto_max", int(v))
     set_key(root, "workflow", "dispatcher_helpers", None)  # ORCH-4530: one number from now on
     return int(v)
 
 
 def set_live_max(root: Path, value: str) -> int | None:
-    """`none` (also off, 0) = no limit; 2 to 10 = that many helpers at once."""
+    """`none` (also off, 0) = no limit; 2 to 20 = that many helpers at once."""
     v = value.strip().lower()
     if v in ("none", "off", "0", "no limit", "unlimited"):
         set_key(root, "workspace", "live_max", None)  # no limit is the default: no line in the file
         return None
     if not v.isdigit() or int(v) not in LIVE_MAX_CHOICES:
-        raise Refused("Give none (no limit) or a number from 2 to 10.")
+        raise Refused(f"Give none (no limit) or a number from 2 to {HELPERS_MOST}.")
     set_key(root, "workspace", "live_max", int(v))
     return int(v)
 
@@ -1596,6 +1708,16 @@ def _set_key(root: Path, table: str, key: str, value: str | int | bool | None) -
         tmp.unlink(missing_ok=True)
 
 
+def _person_only(by: str | None, what: str) -> None:
+    """Refuse a helper (ORCH-5173). A script that names nobody (`agent:unknown`, no helper around it) is let
+    through: an installer or a test sets a folder up that way."""
+    from orch import tickets
+
+    named = (by or "").startswith("agent:") and by != "agent:unknown"
+    if named or tickets.acting_by_helper():
+        raise Refused(f"Only a person {what}. Ask the owner on your ticket with orch ask.")
+
+
 def add_agent(
     root: Path,
     name: str,
@@ -1607,6 +1729,7 @@ def add_agent(
     by: str | None = None,
 ):
     """Save an agent entry. A person only: an agent (`by` = agent:...) is refused before it writes."""
+    _person_only(by, "adds a helper command here")
     if not NAME_RE.fullmatch(name):
         raise Refused(f"'{name}' is not a name orch can use. Use lowercase letters, digits and '-'.")
     for k, v in (("command", command), ("interactive", interactive)):
@@ -1644,6 +1767,7 @@ def add_agent(
 
 def select_agent(root: Path, name: str, by: str | None = None) -> None:
     """Make `name` the workspace's default agent. A person only (an agent is refused)."""
+    _person_only(by, "picks the helper that works here")
     set_key(root, "workspace", "agent", name)
 
 

@@ -141,9 +141,9 @@ CONFIG_OPS: dict[str, dict] = {
     "workflow.auto_reviewer": {"values": _ONOFF, "on": "New tickets start with “I review the result” off",
                                "off": "New tickets start with “I review the result” on"},
     "workflow.dispatcher": {"values": _ONOFF,  # ORCH-2964: an answer on the dashboard or phone turns it on
-                            "on": "orch starts Ready tickets by itself, as many helpers as the weekly budget "
+                            "on": "orch starts To do tickets by itself, as many helpers as the weekly budget "
                                   "and the computer allow",
-                            "off": "Ready tickets start only when someone starts them"},
+                            "off": "To do tickets start only when someone starts them"},
     "workflow.release_merge": {"values": _ONOFF,
                                "on": "Releases with every check green merge without your click",
                                "off": "Releases wait for your Merge click"},
@@ -158,6 +158,9 @@ def _refuse(msg: str):
 
 
 SLOT_MAX = 200  # characters of one {slot} value of an add-on's card command (a folder path)
+
+
+COMMAND_WORDS = 10  # an orch command a card takes is shorter: how far command_in looks into a question
 
 
 FOLDER_SLOT = "folder"  # a free slot with this name is a folder: the card shows its full path (ORCH-1911)
@@ -235,6 +238,83 @@ def is_orch(argv) -> bool:
     return isinstance(argv, list) and bool(argv) and argv[0] == "orch"
 
 
+# Programs that start another program named in their arguments (with runonce.WRAPPERS): orch behind one of
+# them is still orch, so it gets no card with Run once (ORCH-4903).
+_LAUNCHERS = (
+    "uv", "uvx", "sudo", "doas", "su", "runuser", "pkexec", "runas", "caffeinate", "arch", "script",
+    "setsid", "stdbuf", "ionice", "taskset", "taskpolicy", "flock", "watch", "parallel", "sandbox-exec",
+    "xcrun", "launchctl", "busybox", "genv", "gnice", "gnohup", "gstdbuf", "gtimeout", "chroot", "poetry",
+    "pipx", "pipenv", "pdm",
+)  # fmt: skip
+# of those, the ones that take a whole command line as one argument
+_TAKES_LINE = ("env", "genv", "su", "runuser", "script", "flock", "watch", "parallel")
+_SHELLS = ("sh", "bash", "zsh", "dash", "ksh", "fish", "cmd", "powershell", "pwsh")
+_CODE_FLAG = re.compile(r"-[a-z]*c|-command|/[ck]", re.I)  # the code follows as an argument
+_PYTHON = re.compile(r"python[\d.]*w?|pypy[\d.]*|py")
+_MODULE_FLAG = re.compile(r"-[bBdEiIOPqsSuvx]*m(.*)")
+_FIND_RUNS = ("-exec", "-execdir", "-ok", "-okdir")
+
+
+def _name(word: str) -> str:
+    """The program a word names: no folder, no .exe, no case (macOS and Windows find ORCH too)."""
+    return word.rsplit("/", 1)[-1].casefold().removesuffix(".exe")
+
+
+def _line_runs_orch(line: str) -> bool:
+    """True when a command line handed to a shell (or env -S) starts orch."""
+    try:
+        words = shlex.split(line)
+    except ValueError:
+        words = line.split()
+    while words and (words[0] in ("!", "{") or re.match(r"[A-Za-z_]\w*=", words[0])):
+        words = words[1:]
+    return bool(words) and runs_orch([words[0].lstrip("("), *words[1:]])
+
+
+def runs_orch(argv: list[str]) -> bool:
+    """True when the argument list is orch or starts it through another program: a launcher (sudo, env,
+    find -exec), a shell's code or python. A workspace script that calls orch is not looked into."""
+    from orch import runonce
+
+    if not argv:
+        return False
+    prog, rest = _name(argv[0]), argv[1:]
+    if prog == "orch":
+        return True
+    if prog == "find":
+        start = next((i for i, a in enumerate(rest) if a in _FIND_RUNS), len(rest))
+        rest = rest[start:]
+    elif prog in _SHELLS:
+        flag = next((i for i, a in enumerate(rest) if _CODE_FLAG.fullmatch(a)), None)
+        if flag is None:  # a script file: only orch's own counts
+            return _name(next((a for a in rest if not a.startswith("-")), "")) == "orch"
+        return any(_line_runs_orch(a) for a in rest[flag + 1 :])
+    elif _PYTHON.fullmatch(prog):
+        words = iter(rest)
+        for a in words:
+            if m := _MODULE_FLAG.fullmatch(a):
+                return (m.group(1) or next(words, "")).split(".")[0] == "orch"
+            if a in ("-W", "-X"):
+                next(words, None)
+            elif re.fullmatch(r"-[bBdEiIOPqsSuv]*c.*", a):
+                return False  # code on the line is not read; the person sees it whole
+            elif not a.startswith("-"):
+                return _name(a) == "orch"
+        return False
+    elif prog not in (*runonce.WRAPPERS, *_LAUNCHERS):
+        return False
+    for i, a in enumerate(rest):
+        name = _name(a)
+        if name == "orch":
+            return True
+        nested = name in (*_SHELLS, *_TAKES_LINE, "find") or _PYTHON.fullmatch(name)
+        if nested and runs_orch(rest[i:]):
+            return True
+        if prog in _TAKES_LINE and " " in a and _line_runs_orch(re.sub(r"^(-S|--split-string=)", "", a)):
+            return True
+    return False
+
+
 def _orch_op(argv: list[str], root: Path | None = None) -> dict | None:
     """The typed operation an `orch ...` command is; None for any other orch command (it runs only in the
     card's terminal, after the person's Enter: ORCH-4903). Exact shapes only: no extra flags. Refused for a
@@ -259,6 +339,21 @@ def _orch_op(argv: list[str], root: Path | None = None) -> dict | None:
         _refuse("Give the whole orch command, e.g. orch config get workspace.agent.")
     if any(a.split("=", 1)[0] in ("--b", "--by") for a in rest):  # --b: argparse takes a short form too
         _refuse("Leave --by out: orch notes the person who runs it by itself.")
+    return None
+
+
+def command_in(root: Path, text: str) -> str | None:
+    """The orch command a run card runs by a click, at the start of `text` (more words may follow it), or
+    None. Only a typed operation counts: when _orch_op names none for a command, it is not one."""
+    words = text.split()[:COMMAND_WORDS]
+    for n in range(len(words), 1, -1):
+        for tail in (".,;:!?)", ".,;:!?)\"'"):  # the sentence's own marks; a quote may be the command's
+            command = " ".join(words[:n]).rstrip(tail)
+            if "'" in command or any(c in _SHELL for c in command):
+                continue
+            with contextlib.suppress(Refused, ValueError):
+                if _orch_op(shlex.split(command), root):
+                    return command
     return None
 
 
@@ -413,9 +508,7 @@ def parse(root: Path, command, changes=None, undo=None, *, login: bool = False) 
         return spec
     if base.casefold() in ("orch", "orch.exe") and prog != "orch":
         _refuse("Run orch by its name: orch ...")
-    from orch import runonce
-
-    if base in (*runonce.WRAPPERS, "uv", "uvx") and any(a.rsplit("/", 1)[-1] == "orch" for a in argv[1:]):
+    if prog != "orch" and runs_orch(argv):
         _refuse("Run orch by its name: orch ...")  # not env orch ...: it would get Run once
     op = _orch_op(argv, root) if base == "orch" else None
     if op is not None:
@@ -646,6 +739,8 @@ def run(
     confirmed: bool = False,
     timeout: float = TIMEOUT,
     terminal: bool = False,
+    starting=None,
+    finished=None,
 ) -> dict:
     """Run a run card's command for the person and answer it. Returns {ok, exit, output, answered, ...}.
     A failure (exit not 0, a timeout, a setting that did not change) saves the attempt on the ticket and
@@ -653,6 +748,7 @@ def run(
     and the answer (review.decide refuses another answer while it is held)."""
     from orch import tickets
 
+    # starting(): right before the command (it raising means nothing ran); finished(attempt): right after it.
     attempt = {"at": datetime.now(UTC).isoformat(timespec="seconds"), "by": by, "via": via, "ticket": tid,
                "question": qid}  # fmt: skip
     tickets.load(root, tid)  # a plain ticket id before the lock file is named after it
@@ -670,6 +766,8 @@ def run(
             return _start_signin(root, tid, qid, digest, spec, attempt, kind="cardrun")
         argv = [*_orch_argv(), *spec["argv"][1:], "--by", by] if spec["class"] == "orch" else [
             spec["exe"], *spec["argv"][1:]]  # fmt: skip
+        if starting:
+            starting()
         code, out, secs = _exec(argv, Path(spec["cwd"]), timeout)
         out = masked(root, out)
         ok, reason = code == 0, None
@@ -683,6 +781,8 @@ def run(
         why = error_words(reason, code, spec)
         tail = _tail(out)
         attempt.update(exit=code, secs=round(secs, 1), ok=ok, output=tail, reason=reason)
+        if finished:
+            finished(attempt)
         _log(root, attempt)
         with contextlib.suppress(Refused, OSError):
             tickets.note_history(root, tid, by, f"Ran the card's command ({'ok' if ok else 'failed'}): "
@@ -690,16 +790,23 @@ def run(
         if not ok:
             _save_attempt(root, tid, qid, attempt, why)
             return {"ok": False, "exit": code, "output": tail, "error": why, "answered": False}
-        d = {
-            "action": "approve", "picked": None, "allows": OK_LABEL, "changes": [], "words": {"text": ""},
-            "pins": [], "replaces": None, "replaced_by": None, "summary": OK_LABEL,
-            "ran": {"at": attempt["at"], "exit": code, "secs": attempt["secs"], "output": tail,
-                    "digest": digest},
-        }  # fmt: skip
-        tickets.answer(root, tid, qid, OK_LABEL, by, via, expected_question_digest=digest, decision=d,
-                       person=True, ran=True)  # fmt: skip
-        _save_attempt(root, tid, qid, attempt, None)
+        record_ran(root, tid, qid, digest, attempt, by, via)
     return {"ok": True, "exit": code, "output": tail, "answered": True}
+
+
+def record_ran(root: Path, tid: str, qid: str, digest: str, attempt: dict, by: str, via: str) -> None:
+    """Answer a card whose command ran and worked. Never runs anything."""
+    from orch import tickets
+
+    d = {
+        "action": "approve", "picked": None, "allows": OK_LABEL, "changes": [], "words": {"text": ""},
+        "pins": [], "replaces": None, "replaced_by": None, "summary": OK_LABEL,
+        "ran": {"at": attempt["at"], "exit": attempt["exit"], "secs": attempt["secs"],
+                "output": attempt["output"], "digest": digest},
+    }  # fmt: skip
+    tickets.answer(root, tid, qid, OK_LABEL, by, via, expected_question_digest=digest, decision=d,
+                   person=True, ran=True)  # fmt: skip
+    _save_attempt(root, tid, qid, attempt, None)
 
 
 def _checked(
@@ -1156,8 +1263,7 @@ def signin(root: Path, tid: str, qid: str, nonce: str | None, *, say=print, wait
                                  SIGNIN_VIA)  # fmt: skip
         with contextlib.suppress(Refused, KeyError, StopIteration, OSError):
             q = next(x for x in tickets.load(root, tid)["questions"] if x["id"] == qid)
-            runs_live.pass_answer(root, tid, {"id": qid, "answer": q.get("answer"),
-                                              "decision": q.get("decision")}, by)  # fmt: skip
+            runs_live.pass_answer(root, tid, q, by)  # the stored question: it names who asked (ORCH-5659)
         say("\norch: " + words + " The card is answered.")
     if wait is not None:
         wait()
@@ -1517,8 +1623,7 @@ def termrun(root: Path, tid: str, qid: str, nonce: str | None, *, say=print, ask
         rc = end(None, 0, secs, tail)
         with contextlib.suppress(Refused, KeyError, StopIteration, OSError):
             q = next(x for x in tickets.load(root, tid)["questions"] if x["id"] == qid)
-            runs_live.pass_answer(root, tid, {"id": qid, "answer": q.get("answer"),
-                                              "decision": q.get("decision")}, by)  # fmt: skip
+            runs_live.pass_answer(root, tid, q, by)  # the stored question: it names who asked (ORCH-5659)
         say("\norch: it ended well. The card is answered; what it printed is saved on the ticket.")
     if wait is not None:
         wait()

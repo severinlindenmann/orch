@@ -1,0 +1,326 @@
+"""Every common refusal says the command that works, and refusals are counted over all workspaces (ORCH-4719).
+
+The ten most common refusals of ten days of real helper sessions (12 to 22 Dec 2026). Each test is refused for
+real, takes the line after `Next: ` exactly as printed, runs it, and expects it to work.
+"""
+
+import json
+import re
+import shlex
+
+import pytest
+
+from orch import addons, cli, diag, refusals, tickets
+from orch.errors import Refused
+
+HELPER = "agent:claude"
+LONG = "word " * 60
+
+
+@pytest.fixture
+def helper(monkeypatch):
+    monkeypatch.setenv("ORCH_AGENT", "claude")
+
+
+@pytest.fixture
+def tid(proj, run, new_ticket):
+    """The ticket's key, as a helper types it."""
+    t = tickets.load(proj, new_ticket())
+    assert run("check", "add", t["id"], "Fix the page")[0] == 0
+    return t.get("key") or t["id"]
+
+
+def _refused(run, *argv) -> tuple[str, list[str]]:
+    code, _, err = run(*argv)
+    assert code == 2 and "Refused: " in err, err
+    return err, re.findall(r"^(?:[\w ]+: )?(orch [a-z].*)$", err, re.M)
+
+
+def _copy(run, line: str):
+    """Run a printed line as a shell would read it: an unquoted < > or a leftover placeholder fails here."""
+    bare = re.sub(r"\"[^\"]*\"|'[^']*'", "", line)
+    assert "<" not in bare and ">" not in bare, f"a shell cannot run this: {line}"
+    code, out, err = run(*shlex.split(line)[1:])
+    assert code == 0, f"{line}\n{err}"
+    return out
+
+
+def test_a_summary_that_is_too_long(proj, run, tid, helper):
+    err, lines = _refused(run, "ticket", "summary", tid, LONG)
+    assert "at most 200 characters" in err and tid in lines[0]
+    _copy(run, lines[0])
+
+
+def test_a_secret_shows_every_place_at_once(proj, run, helper):
+    f = proj / "my notes.md"
+    f.write_text("password = hunter2Xy77Qq\ntext\npassword = other9Zz81Pp\n", encoding="utf-8")
+    _, lines = _refused(run, "secret", "scan", str(f))
+    code, out, _ = run(*shlex.split(lines[0])[1:])
+    assert code == 2 and {x["line"] for x in json.loads(out)["found"]} == {1, 3}
+    f.write_text("text\n", encoding="utf-8")  # both gone after one look: the same line now passes
+    _copy(run, lines[0])
+
+
+def test_a_question_that_is_too_long(run, tid, helper):
+    err, lines = _refused(run, "ask", tid, LONG + "?", "--option", "a", "--option", "b")
+    assert "at most 40 words" in err
+    _copy(run, lines[0])
+
+
+def test_no_summary_at_the_finish(proj, run, tid, helper):
+    assert run("check", "done", tid, "c1", "--note", "did it")[0] == 0
+    code, _, err = run("ticket", "status", tid, "done")
+    assert code == 2
+    _copy(run, re.search(r"orch ticket status .*", err)[0])
+    assert tickets.load(proj, tickets.resolve(proj, tid))["status"] == "review"
+
+
+def test_a_question_nobody_answered(proj, run, tid, helper):
+    assert run("ask", tid, "Which one?", "--option", "a", "--option", "b", "--recommend", "a")[0] == 0
+    _, lines = _refused(run, "ticket", "status", tid, "done")
+    assert len(lines) == 2
+    _copy(run, lines[0])
+    assert tickets.load(proj, tickets.resolve(proj, tid))["status"] == "waiting"
+    _copy(run, lines[1])
+
+
+def test_a_step_that_is_not_checked(run, tid, helper):
+    _, lines = _refused(run, "ticket", "status", tid, "done", "--summary", "Fixed.")
+    assert f"orch check done {tid} c1" in lines[0]
+    _copy(run, lines[0])
+
+
+def test_waiting_for_nothing(run, tid, helper):
+    code, _, err = run("ticket", "status", tid, "waiting")
+    assert code == 2
+    _copy(run, re.search(r"orch wait \S+ --until [\w:-]+", err)[0])
+    _copy(run, re.search(r'orch ask .*--recommend "<answer>"', err)[0])
+
+
+def test_evidence_from_outside_the_workspace(proj, run, tid, helper, tmp_path_factory):
+    f = tmp_path_factory.mktemp("else where") / "my log.txt"
+    f.write_text("3 passed\n", encoding="utf-8")
+    err, lines = _refused(run, "check", "done", tid, "c1", "--file", str(f))
+    words = shlex.split(lines[0])
+    assert words[:4] == ["orch", "ticket", "attach", tid] and words[-2:] == ["<", str(f)]
+    assert "path it prints" in err
+
+
+def test_orchs_own_secrets_get_no_way_in(proj, run, tid, helper):
+    f = proj / ".orch" / "secrets" / "x.txt"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text("x", encoding="utf-8")
+    code, _, err = run("check", "done", tid, "c1", "--file", str(f))
+    assert code == 2 and "Next:" not in err
+
+
+@pytest.mark.parametrize("where", [".ssh/id.txt", "repo/.git/config", "other/.orch/tickets/t.json"])
+def test_no_copy_is_offered_from_a_hidden_folder(proj, run, tid, helper, tmp_path_factory, where):
+    f = tmp_path_factory.mktemp("away") / where
+    f.parent.mkdir(parents=True)
+    f.write_text("x\n", encoding="utf-8")
+    code, _, err = run("check", "done", tid, "c1", "--file", str(f))
+    assert code == 2 and "must be inside" in err and "Next:" not in err
+
+
+CARD = ("--plan", "The plan", "--file", "plan.md")
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        CARD,  # no --then
+        (*CARD, "--then", "I build it", "--because", "it is small"),
+        (*CARD, "--then", "I build it", "--kind", "plain"),
+        (*CARD, "--then", "I build it", "--kind=plain"),
+        (*CARD, "--then", "I build it", "--option", "a"),
+    ],
+)
+def test_a_card_with_the_wrong_options(proj, run, tid, helper, flags):
+    (proj / "plan.md").write_text("The plan\n", encoding="utf-8")
+    err, lines = _refused(run, "ask", tid, "Shall I build this?", *flags)
+    assert lines, err
+    _copy(run, lines[0])
+
+
+def test_what_i_found_that_is_too_long(proj, run, tid, helper, monkeypatch):
+    import io
+
+    def found(n):
+        text = json.dumps({"sources": [{"name": "Mail", "lines": "x" * n}]})
+        monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(text.encode("utf-8"))))
+
+    found(301)
+    _, lines = _refused(run, "ticket", "found", tid)
+    assert lines[0] == f"orch ticket found {tid} < found.json"
+    found(300)
+    _copy(run, lines[0].removesuffix(" < found.json"))
+
+
+def test_a_long_message_names_the_whole_command(run, tid, helper):
+    _, lines = _refused(run, "chat", "reply", LONG)
+    assert shlex.split(lines[0])[:3] == ["orch", "chat", "reply"] and " --summary " in lines[0]
+
+
+def test_a_closed_ticket_points_to_a_new_one(proj, run, tid, monkeypatch):
+    tickets.set_status(proj, tickets.resolve(proj, tid), "dropped", "human:t")
+    monkeypatch.setenv("ORCH_AGENT", "claude")
+    _, lines = _refused(run, "log", tid, "late")
+    _copy(run, lines[0])
+
+
+def test_the_evidence_check_names_proves(proj, run, tid, helper):
+    run("ticket", "edit", tid, "--done-when", "The owner's invoices open again")
+    assert run("check", "done", tid, "c1", "--note", "did it")[0] == 0
+    err, lines = _refused(run, "ticket", "status", tid, "done", "--summary", "Fixed.")
+    assert "--proves" in lines[0]
+    _copy(run, lines[0])
+    assert run("ticket", "status", tid, "done", "--summary", "Fixed.")[0] == 0
+
+
+def test_json_carries_the_command_and_the_dashboard_text_stays_plain(run, tid, helper):
+    code, out, _ = run("ticket", "summary", tid, LONG, "--json")
+    d = json.loads(out)
+    assert code == 2 and d["hint"].startswith(f"orch ticket summary {tid} ") and d["hint"] not in d["error"]
+
+
+# --- counting -------------------------------------------------------
+
+
+def _rows():
+    p = addons.home() / refusals.FILE
+    return [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines()] if p.exists() else []
+
+
+@pytest.fixture
+def home(proj):
+    addons.home().mkdir(parents=True, exist_ok=True)
+
+
+def test_counts_over_two_workspaces(proj, run, tid, helper, home, tmp_path, monkeypatch):
+    for n in (201, 340):
+        run("ticket", "summary", tid, "x" * n)
+    other = tmp_path / "other"
+    other.mkdir()
+    monkeypatch.chdir(other)
+    monkeypatch.delenv("ORCH_AGENT")
+    assert run("init")[0] == 0
+    second = json.loads(run("ticket", "new", "Two", "--json")[1])["id"]
+    run("ticket", "summary", second, "x" * 500)
+    code, out, _ = run("diag", "refusals", "--json")
+    top = json.loads(out)["refusals"][0]
+    assert code == 0 and top["times"] == 3 and top["workspaces"] == 2, out
+    assert top["text"].startswith("A summary is at most 200 characters; this one has ….")
+    assert top["commands"] == ["ticket summary"]
+    assert "3  A summary is at most" in run("diag", "refusals")[1]
+
+
+def test_no_private_text_is_kept(proj, run, tid, helper, home):
+    run("check", "done", tid, "c1", "--file", "private/Anna Keller divorce.pdf")
+    run("ticket", "show", "Anna-Keller-divorce")
+    run("wait", tid, "--until", "Anna Keller at noon")
+    raw = json.dumps(_rows(), ensure_ascii=False)
+    assert len(_rows()) == 3 and "Anna" not in raw and "divorce" not in raw and "noon" not in raw
+    assert "doesn't exist. Check the path and try again." in raw
+
+
+def test_a_value_a_module_holds_and_a_bare_word_are_not_the_programs_text(monkeypatch):
+    who = " ".join(["Zoe", "Quint", "summary"])
+    monkeypatch.setattr(tickets, "_seen_name", who, raising=False)
+    with pytest.raises(Refused) as e:
+        tickets._plain("x" * 9, who, 3)
+    assert refusals.template(e.value) == "… is at most … characters; this one has …. Shorten it."
+
+
+def test_a_file_that_cannot_turn_over_is_written_on(proj, run, tid, helper, home, monkeypatch):
+    monkeypatch.setattr(refusals, "ROTATE_BYTES", 10)
+
+    def busy(*a):
+        raise PermissionError("in use")
+
+    monkeypatch.setattr(refusals.os, "replace", busy)
+    for _ in range(2):
+        refusals.count(proj, "ticket summary", Refused("x"))
+    assert len(_rows()) == 2
+
+
+def test_off_means_off_and_a_broken_home_never_breaks_the_command(proj, run, tid, helper, home, monkeypatch):
+    monkeypatch.setattr(refusals.diag, "enabled", lambda root: False)
+    assert run("ticket", "summary", tid, LONG)[0] == 2 and _rows() == []
+    monkeypatch.setattr(refusals.diag, "enabled", lambda root: True)
+
+    def boom():
+        raise Refused("no home")
+
+    monkeypatch.setattr(refusals, "_path", boom)
+    code, _, err = run("ticket", "summary", tid, LONG)
+    assert code == 2 and "A summary is at most" in err
+
+
+def test_the_file_turns_over(proj, run, tid, helper, home, monkeypatch):
+    monkeypatch.setattr(refusals, "ROTATE_BYTES", 10)
+    for _ in range(3):
+        run("ticket", "summary", tid, LONG)
+    assert len(_rows()) == 1 and (addons.home() / (refusals.FILE + ".1")).exists()
+
+
+def test_an_addon_that_refuses_is_counted(proj, run, home, monkeypatch):
+    monkeypatch.setattr(cli.addons, "active", lambda root: {"demo": {}})
+    monkeypatch.setattr(cli.addons, "dispatch", lambda root, name, argv: 2)
+    assert run("demo", "add", "Anna Keller")[0] == 2
+    assert [(r["cmd"], r["text"]) for r in _rows()] == [("demo", None)]
+
+
+def test_fill_touches_only_orch_commands():
+    known = {"ticket": "WEB-1", "step": "c2"}
+    assert refusals.fill("orch check note <ticket> <step> <x>", known) == "orch check note WEB-1 c2 <x>"
+    assert refusals.fill("the tag <ticket> stays", known) == "the tag <ticket> stays"
+
+
+def _lines(*rows):
+    from datetime import UTC, datetime
+
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    path = addons.home() / refusals.FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as f:
+        for text, ticket in rows:
+            f.write(json.dumps({"at": now, "ws": "w", "cmd": "ask", "text": text, "ticket": ticket}) + "\n")
+
+
+def test_the_same_refusal_twice_on_one_ticket_is_known_without_its_name(proj, run, tid, helper, monkeypatch):
+    monkeypatch.setenv("ORCH_TICKET", "t_secret1")
+    _refused(run, "ticket", "summary", tid, LONG)
+    assert refusals.twice(proj, "t_secret1") == []
+    _refused(run, "ticket", "summary", tid, LONG + "more")
+    (text,) = refusals.twice(proj, "t_secret1")
+    assert "characters" in text and refusals.twice(proj, "t_other01") == []
+    assert "t_secret1" not in (addons.home() / refusals.FILE).read_text(encoding="utf-8")
+    assert refusals.here(proj, 7) == 2 and refusals.here(proj / "elsewhere", 7) == 0
+
+
+def test_a_repeated_refusal_is_due_once_and_again_when_it_doubled(proj):
+    _lines(*[("Often.", f"t{i % 3}") for i in range(5)], *[("One ticket only.", "t1")] * 9, ("Rare.", "t1"))
+    _lines(*[(None, f"t{i}") for i in range(9)])  # an add-on's own refusal has no words to report
+    assert [(r["text"], r["times"], r["tickets"]) for r in refusals.due()] == [("Often.", 5, 3)]
+    assert refusals.due() == []
+    _lines(*[("Often.", "t1")] * 4)
+    assert refusals.due() == []
+    _lines(("Often.", "t1"))
+    again = refusals.due()
+    assert [r["times"] for r in again] == [10]
+    refusals.untold(again)  # as before: told at 5, so 10 is due again
+    assert json.loads((addons.home() / refusals.TOLD).read_text(encoding="utf-8")) == {"Often.": 5}
+    assert [r["times"] for r in refusals.due()] == [10]
+
+
+def test_a_loop_outside_helpers_is_not_counted_as_theirs(proj):
+    _lines(*[("Often.", f"t{i}") for i in range(3)], *[("Often.", None)] * 40)
+    (row,) = refusals.due()
+    assert (row["times"], row["by_helpers"], row["tickets"]) == (43, 3, 3)
+
+
+def test_a_ticket_that_is_not_found_is_in_the_debug_log(proj, run, tid):
+    assert run("ticket", "show", "ZZ-999")[0] == 2
+    (e,) = [e for e in diag.read_events(proj) if e["ev"] == "cli.command" and e["err"]]
+    assert e["kv"] == {"command": "ticket", "sub": "show"} and "ZZ-999" not in json.dumps(e)

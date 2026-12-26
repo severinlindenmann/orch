@@ -257,7 +257,15 @@ def test_under_systemd_the_restart_stops_no_unit_and_signals_no_group(
     monkeypatch.setenv("PATH", f"{fake}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("INVOCATION_ID", "0123456789abcdef0123456789abcdef")  # what systemd sets in a unit
     groups = []
-    monkeypatch.setattr(os, "killpg", lambda *a: groups.append(a))
+    real_killpg = os.killpg
+
+    def killpg(*a):
+        # orch's safe git always ends the group of its own git command (ORCH-5597): that is no restart
+        if sys._getframe(1).f_globals.get("__name__") == "orch.safegit":
+            return real_killpg(*a)
+        groups.append(a)
+
+    monkeypatch.setattr(os, "killpg", killpg)
     code, out, err = run("start")
     assert code == 0, (out, err)
     old = int((proj / "svc.pid").read_text())
@@ -497,3 +505,16 @@ def test_a_reinstall_while_another_runs_is_a_plain_refusal(proj, monkeypatch):
     monkeypatch.setattr(winfinish, "updating", lambda h: True)
     with pytest.raises(Refused, match="still updating"):
         addons._install_tool([])
+
+
+def test_plain_reason_drops_a_windows_path_with_a_space_in_a_folder_name():
+    """C:\\Users\\Max Muster\\... : the folder name with a space is one part of the path, so nothing of the
+    person's name or folders stays on the page; the words after the path stay."""
+    r = addonjob.plain_reason(
+        Refused(r"Could not write C:\Users\Max Muster\Meine Arbeit\.orch\addons.json now. Try again.")
+    )
+    assert r == "Could not write now. Try again."
+    r = addonjob.plain_reason(Refused("Could not read /Users/max muster/ws/.orch/state.json today."))
+    assert r == "Could not read today."
+    # words around a path without spaces are never eaten
+    assert addonjob.plain_reason(Refused("Copy /a/b to /c/d and try again.")) == "Copy to and try again."

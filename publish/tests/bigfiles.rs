@@ -7,6 +7,7 @@ use orch_publish::s3::S3Config;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 const OPEN_TOML: &str = "name = \"site\"\nstack = \"static\"\nabout = \"x\"\npublic = true\n";
 
@@ -16,6 +17,10 @@ struct Fake {
     uploads: HashMap<String, BTreeMap<u32, Vec<u8>>>,
     down: bool,
     parts_seen: usize,
+    /// uploads (PUT) answer 503, everything else works
+    puts_fail: bool,
+    /// wait this long after every MB of a PUT's body
+    slow: Option<Duration>,
 }
 
 type FakeS3 = Arc<Mutex<Fake>>;
@@ -40,6 +45,24 @@ fn decode(p: &str) -> String {
     String::from_utf8(out).unwrap()
 }
 
+/// Reads a body with a pause after every MB; None when the client gave up.
+async fn slow_body(body: axum::body::Body, wait: Duration) -> Option<Vec<u8>> {
+    use http_body_util::BodyExt;
+    let mut body = body;
+    let mut out = Vec::new();
+    let mut pauses = 0;
+    while let Some(frame) = body.frame().await {
+        if let Ok(d) = frame.ok()?.into_data() {
+            out.extend_from_slice(&d);
+        }
+        while pauses < out.len() >> 20 {
+            pauses += 1;
+            tokio::time::sleep(wait).await;
+        }
+    }
+    Some(out)
+}
+
 async fn fake_handler(
     axum::extract::State(f): axum::extract::State<FakeS3>,
     req: axum::extract::Request,
@@ -47,9 +70,21 @@ async fn fake_handler(
     use axum::http::StatusCode;
     use axum::response::IntoResponse;
     let (parts, body) = req.into_parts();
-    let body = axum::body::to_bytes(body, 1 << 30).await.unwrap().to_vec();
+    let put = parts.method == axum::http::Method::PUT;
+    let slow = f.lock().unwrap().slow.filter(|_| put);
+    let body = match slow {
+        Some(wait) => match slow_body(body, wait).await {
+            Some(b) => b,
+            None => return StatusCode::BAD_REQUEST.into_response(),
+        },
+        None => axum::body::to_bytes(body, 1 << 30).await.unwrap().to_vec(),
+    };
+    if put && !parts.headers.contains_key("content-length") {
+        // a real store refuses an upload of unknown length
+        return StatusCode::LENGTH_REQUIRED.into_response();
+    }
     let mut g = f.lock().unwrap();
-    if g.down {
+    if g.down || (put && g.puts_fail) {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
     let auth = parts
@@ -176,7 +211,11 @@ async fn fake_s3() -> (FakeS3, String) {
     let app = axum::Router::new()
         .fallback(fake_handler)
         .with_state(f.clone());
-    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    // a small receive buffer: a slow read is felt by the sender at once, as on a slow line
+    let sock = tokio::net::TcpSocket::new_v4().unwrap();
+    sock.set_recv_buffer_size(128 * 1024).unwrap();
+    sock.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let l = sock.listen(64).unwrap();
     let addr = format!("http://{}", l.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
     (f, addr)
@@ -361,12 +400,62 @@ async fn store_down_keeps_files_local_and_answers_temporarily_unavailable() {
     let r = call(&t.public, "GET", &format!("/f/{moved}/blob"), &[], vec![]).await;
     assert_eq!(r.status, 503);
     assert_eq!(r.headers["retry-after"], "60");
-    assert_eq!(r.json()["error"]["code"], "temporarily_unavailable");
+    assert_eq!(r.json()["error"], "temporarily_unavailable");
     // back on: after the short pause the file is served and the waiting one moves
     f.lock().unwrap().down = false;
     t.st.s3.as_ref().unwrap().reset_down();
     let r = call(&t.public, "GET", &format!("/f/{moved}/blob"), &[], vec![]).await;
     assert_eq!(r.status, 200);
+    assert_eq!(bigfiles::pass(&t.st).await.moved, 1);
+}
+
+/// ORCH-5029: the limit is on time without progress, not on the whole part.
+#[tokio::test]
+async fn a_slow_part_uploads_and_only_a_stalled_one_fails() {
+    use orch_publish::s3::{S3Error, Store, PART_BYTES};
+    let (f, addr) = fake_s3().await;
+    let limit = Duration::from_secs(2);
+    let s = Store::with_stall(s3cfg(&addr), limit).unwrap();
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("big");
+    let n = PART_BYTES as usize + 5000;
+    std::fs::write(&path, blob(n, 4)).unwrap();
+    // 16 MB at 4 MB a second: a full part takes twice the limit
+    f.lock().unwrap().slow = Some(Duration::from_millis(250));
+    let t0 = Instant::now();
+    s.put_file("ws/slow", &path, "text/plain").await.unwrap();
+    assert!(t0.elapsed() > limit + limit / 2, "{:?}", t0.elapsed());
+    assert_eq!(f.lock().unwrap().parts_seen, 2);
+    assert!(f.lock().unwrap().objects["ws/slow"].0 == blob(n, 4));
+    // the store stops reading: the upload ends after the limit, and the store still counts as up
+    f.lock().unwrap().slow = Some(Duration::from_secs(600));
+    let t0 = Instant::now();
+    let e = s.put_file("ws/stuck", &path, "text/plain").await;
+    assert!(
+        matches!(&e, Err(S3Error::Down(m)) if m.contains("no progress")),
+        "{e:?}"
+    );
+    assert!(t0.elapsed() < limit * 5, "{:?}", t0.elapsed());
+    assert!(!s.is_down());
+}
+
+#[tokio::test]
+async fn a_failed_upload_keeps_moved_files_readable() {
+    let (t, f) = with_s3().await;
+    let ws = t.workspace("A", all_rights()).await;
+    let moved = upload(&t, &ws, blob(5000, 1)).await;
+    bigfiles::pass(&t.st).await;
+    f.lock().unwrap().puts_fail = true;
+    let waiting = upload(&t, &ws, blob(5000, 3)).await;
+    let p = bigfiles::pass(&t.st).await;
+    assert_eq!((p.moved, p.failed), (0, 1), "{p:?}");
+    let url = format!("/f/{moved}/blob");
+    let r = call(&t.public, "GET", &url, &[], vec![]).await;
+    assert_eq!(r.status, 200);
+    assert_eq!(r.body, blob(5000, 1));
+    assert!(t.dir.path().join("files").join(&waiting).is_file());
+    // the next pass tries again without waiting
+    f.lock().unwrap().puts_fail = false;
     assert_eq!(bigfiles::pass(&t.st).await.moved, 1);
 }
 
@@ -438,6 +527,27 @@ async fn static_app_files_move_and_are_served_under_the_same_address() {
     assert!(loc.starts_with("https://files.test/bkt/"), "{loc}");
     assert!(loc.contains("X-Amz-Expires=60") && loc.contains("X-Amz-Credential=testkey"));
     assert_eq!(r.headers["cache-control"], "no-store");
+    let r = call(
+        &t.public,
+        "GET",
+        "/a/site/pic.png",
+        &[("sec-fetch-mode", "no-cors")],
+        vec![],
+    )
+    .await;
+    assert_eq!(r.status, 302, "a plain <img> load still goes to the store");
+    // ORCH-5481: what the page's script reads (fetch, a crossorigin picture, Web Audio) needs the allow
+    // header, which the store does not send: it streams through publish, as before the file moved
+    for h in [
+        &[("origin", "null"), ("sec-fetch-mode", "cors")][..],
+        &[("origin", "null")][..], // a browser without Sec-Fetch-Mode
+    ] {
+        let r = call(&t.public, "GET", "/a/site/pic.png", h, vec![]).await;
+        assert_eq!(r.status, 200, "{h:?}");
+        assert_eq!(r.body, big.as_bytes());
+        assert_eq!(r.headers["access-control-allow-origin"], "null");
+        assert_eq!(r.headers["content-type"], "image/png");
+    }
     // the page and small files stay where they were
     assert!(call(&t.public, "GET", "/a/site/", &[], vec![])
         .await
@@ -664,4 +774,180 @@ async fn real_store_round_trip() {
     s.delete(k2).await.unwrap();
     s.delete(k2).await.unwrap();
     assert_eq!(s.head(k1).await.unwrap(), None);
+}
+
+/// ORCH-5269: an app's backup is in S3 too, sealed; it comes back from there, and the store being down only waits.
+#[tokio::test]
+async fn app_backups_go_to_s3_and_come_back_from_there() {
+    use orch_publish::{backup, db};
+    use serde_json::{json, Value};
+    let (f, addr) = fake_s3().await;
+    let t = setup_with(|c| {
+        c.s3 = Some(s3cfg(&addr));
+        c.backup_min_free_mb = 0;
+    });
+    let ws = t.workspace("A", all_rights()).await;
+    let toml = "name = \"shop\"\nstack = \"static\"\npublic = true\n";
+    let r = t
+        .api(
+            &ws,
+            "PUT",
+            "/v1/apps/shop?days=7",
+            bundle(&[("app.toml", toml), ("index.html", "hi")]),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let data = t.dir.path().join("apps/shop/data");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("order"), "a very private order").unwrap();
+    let on = json!({"backup": true});
+    let r = t.adm("PATCH", "/admin/api/apps/shop/ops", on).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+
+    f.lock().unwrap().puts_fail = true;
+    backup::tick(&t.st).await;
+    let list = || db::backups(&t.st.db.lock().unwrap(), Some("shop")).unwrap();
+    let ops = || backup::ops_json(&t.st, "shop", &ws.0)["backup"].clone();
+    assert!(list()[0].local && !list()[0].s3);
+    assert!(ops()["error"].as_str().unwrap().contains("S3"), "{}", ops());
+    f.lock().unwrap().puts_fail = false;
+    t.st.s3.as_ref().unwrap().reset_down();
+    backup::tick(&t.st).await;
+    assert_eq!(list().len(), 1, "sent again, not made again");
+    assert!(list()[0].s3);
+    assert_eq!(ops()["error"], Value::Null);
+    assert_eq!(ops()["off_server"], true);
+    let key = backup::s3_key("shop", &list()[0].id);
+    {
+        let g = f.lock().unwrap();
+        let sealed = &g.objects[&key].0;
+        assert!(!sealed.windows(12).any(|w| w == b"very private"));
+    }
+    // known to the leftover check
+    f.lock().unwrap().objects.get_mut(&key).unwrap().1 = "2020-01-01T00:00:00.000Z".into();
+    assert_eq!(bigfiles::leftover_check(&t.st).await.unwrap()["count"], 0);
+
+    std::fs::remove_dir_all(t.dir.path().join("backups/shop")).unwrap();
+    std::fs::write(data.join("order"), "broken").unwrap();
+    let id = json!({"id": list()[0].id});
+    let r = t.adm("POST", "/admin/api/apps/shop/restore", id).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(
+        std::fs::read_to_string(data.join("order")).unwrap(),
+        "a very private order"
+    );
+}
+
+/// ORCH-5069: a plain download link of `body` behind a path of this server, and its id.
+async fn plain(t: &T, ws: &(String, String), body: &[u8]) -> (String, String) {
+    let (auth, len) = (format!("Bearer {}", ws.1), body.len().to_string());
+    let h = [
+        ("x-orch-workspace", ws.0.as_str()),
+        ("authorization", auth.as_str()),
+        ("content-length", len.as_str()),
+    ];
+    let uri = "/v1/files/raw?name=book.pdf&hours=2";
+    let r = call(&t.public, "POST", uri, &h, body.to_vec()).await;
+    assert_eq!(r.status, 201, "{}", r.text());
+    let id = r.json()["id"].as_str().unwrap().to_string();
+    (format!("/d/{id}/book.pdf"), id)
+}
+
+fn varied(n: usize) -> Vec<u8> {
+    (0..n).map(|i| (i * 31 % 251) as u8).collect()
+}
+
+#[tokio::test]
+async fn a_plain_link_works_from_s3_and_its_end_removes_the_copy_there() {
+    let (t, f) = with_s3().await;
+    let rights = serde_json::json!({"raw": true});
+    let ws = t.workspace("A", rights).await;
+    let body = varied(300_000);
+    for stop in [true, false] {
+        let (path, id) = plain(&t, &ws, &body).await;
+        assert_eq!(bigfiles::pass(&t.st).await.moved, 1);
+        assert!(!t.dir.path().join("files").join(&id).exists());
+        let key = f.lock().unwrap().objects.keys().next().unwrap().clone();
+        assert!(!key.contains(&id), "the id is the link's secret: {key}");
+        let r = call(&t.public, "GET", &path, &[], vec![]).await;
+        assert_eq!(r.status, 200, "through publish, never a redirect");
+        assert!(r.body == body);
+        assert_eq!(r.headers["cache-control"], "no-store");
+        assert!(r.headers["content-disposition"]
+            .to_str()
+            .unwrap()
+            .starts_with("attachment;"));
+        let h = [("range", "bytes=299990-")];
+        let r = call(&t.public, "GET", &path, &h, vec![]).await;
+        assert_eq!(r.status, 206);
+        assert_eq!(r.body, body[299_990..]);
+        f.lock().unwrap().down = true;
+        let r = call(&t.public, "GET", &path, &[], vec![]).await;
+        assert_eq!(r.status, 503);
+        assert!(!r.headers.contains_key("content-disposition"));
+        f.lock().unwrap().down = false;
+        t.st.s3.as_ref().unwrap().reset_down();
+        if stop {
+            let r = t
+                .api(&ws, "DELETE", &format!("/v1/files/{id}"), vec![])
+                .await;
+            assert_eq!(r.status, 204);
+        } else {
+            {
+                let c = t.st.db.lock().unwrap();
+                orch_publish::db::update_file_expiry(&c, &id, "2026-01-01T00:00:00Z").unwrap();
+            }
+            let r = call(&t.public, "GET", &path, &[], vec![]).await;
+            assert_eq!(r.status, 410, "ended before the clean-up");
+            orch_publish::sweep::sweep(&t.st).await;
+        }
+        let r = call(&t.public, "GET", &path, &[], vec![]).await;
+        assert_eq!(r.status, 404);
+        bigfiles::pass(&t.st).await;
+        assert!(f.lock().unwrap().objects.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_plain_download_that_runs_while_the_file_moves_stays_whole() {
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+    let (t, _f) = with_s3().await;
+    let ws = t.workspace("A", serde_json::json!({"raw": true})).await;
+    let body = varied(3_000_000);
+    let (path, id) = plain(&t, &ws, &body).await;
+    let req = axum::http::Request::get(&path)
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let r = t.public.clone().oneshot(req).await.unwrap();
+    let mut b = r.into_body();
+    let mut got = b
+        .frame()
+        .await
+        .unwrap()
+        .unwrap()
+        .into_data()
+        .unwrap()
+        .to_vec();
+    assert!(got.len() < body.len());
+    assert_eq!(bigfiles::pass(&t.st).await.moved, 1);
+    assert!(!t.dir.path().join("files").join(&id).exists());
+    while let Some(x) = b.frame().await {
+        got.extend_from_slice(&x.unwrap().into_data().unwrap());
+    }
+    assert!(got == body);
+    // and requests at any moment of a move all get the whole file
+    let (path, _) = plain(&t, &ws, &body).await;
+    let mover = tokio::spawn({
+        let st = t.st.clone();
+        async move { bigfiles::pass(&st).await }
+    });
+    let mut n = 0;
+    while !mover.is_finished() || n < 3 {
+        let r = call(&t.public, "GET", &path, &[], vec![]).await;
+        assert_eq!(r.status, 200);
+        assert!(r.body == body);
+        n += 1;
+    }
+    assert_eq!(mover.await.unwrap().moved, 1);
 }

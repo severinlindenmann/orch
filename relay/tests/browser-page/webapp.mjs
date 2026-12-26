@@ -52,6 +52,8 @@ const tickets = async (pg) => { await pg.locator('body[data-state=app]').waitFor
   const browser = await headless.launch(chromium, {});
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36' });
   const page = await ctx.newPage();
+  // the page's 10 s timer can be held (window.__noPoll) to see what the live stream alone brings (ORCH-4939)
+  await page.addInitScript(() => { const every = window.setInterval.bind(window); window.setInterval = (f, ms, ...a) => every(ms === 10000 ? () => { if (!window.__noPoll) f(); } : f, ms, ...a); });
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   // an old invitation link says browser links are over and offers the sign-in
@@ -67,7 +69,7 @@ const tickets = async (pg) => { await pg.locator('body[data-state=app]').waitFor
   const sc = cookies.find((c) => c.name === '__Host-orch_app');
   must(sc && sc.httpOnly && sc.secure && sc.sameSite === 'Strict' && sc.path === '/', 'the session is an HttpOnly, Secure, SameSite=Strict __Host- cookie');
   must(!(await page.evaluate(() => JSON.stringify(localStorage))).includes('token'), 'no token in localStorage');
-  // what the workspaces send from now on (a device sees what came after it signed in, as a phone does)
+  // what the workspaces send from now on (her first browser: it sees what comes after she signed in)
   await wsSend(sales, { to: 'phones', type: 'text', ticket: 't_aaaaaa', key: 'S-1', body: { text: 'Quote for Meier AG is ready.', update: { kind: 'note', title: 'Quote Meier AG' }, ticket_view: view('Quote Meier AG') } });
   await wsSend(lab, { to: 'phones', type: 'text', ticket: 't_bbbbbb', key: 'L-1', body: { text: 'Lab text', update: { kind: 'note', title: 'Lab plan' }, ticket_view: view('Lab plan') } });
   await wsSend(hidden, { to: 'phones', type: 'text', ticket: 't_cccccc', key: 'B-1', body: { text: 'Board text', update: { kind: 'note', title: 'Board plan' }, ticket_view: view('Board plan') } });
@@ -80,11 +82,55 @@ const tickets = async (pg) => { await pg.locator('body[data-state=app]').waitFor
 
   // she writes to Sales desk: the write carries her browser's key proof and arrives from her browser
   await page.getByText('Quote Meier AG').first().click();
-  await page.getByPlaceholder('Write about this ticket').fill('Please send it today.');
+  await page.getByLabel('Write about this ticket').fill('Please send it today.');
   await page.getByRole('button', { name: 'Send' }).click();
   await page.locator('.msg-row.mine .thread-line-text', { hasText: 'Please send it today.' }).first().waitFor();
   const got = (await inboxOf(sales)).find((m) => m.type === 'text' && m.body?.text === 'Please send it today.');
   must(got && got.from === dev.id, 'Sales desk got her text from her browser');
+
+  // ORCH-4939 at phone width: the box's hint is readable in full, a text on its way has one mark (the clock)
+  await page.setViewportSize({ width: 390, height: 844 });
+  // asked again until it fits: the page draws itself again when the width changes, and a box just replaced has no width
+  const hintFits = () => page.waitForFunction(() => {
+    const el = document.querySelector('[data-composer] [name=text]');
+    if (!el) return false;
+    const cs = getComputedStyle(el), g = document.createElement('canvas').getContext('2d');
+    g.font = cs.font;
+    return g.measureText(el.placeholder).width <= el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  }, null, { timeout: 5000 }).then(() => true, () => false);
+  must(await hintFits(), 'the hint of the ticket box is readable in full at 390');
+  await page.screenshot({ path: `${OUT}/webapp-ticket-box-390.png` });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  // a helper's text and question in the old format show within 2 seconds while the page says Live
+  await page.locator('#b-conn[data-conn=live]').waitFor();
+  await page.evaluate(() => { window.__noPoll = true; }); // only the live stream may bring them, never the 10 s timer
+  const within2s = async (what, send, ...locs) => {
+    const from = Date.now();
+    await send();
+    const ok = (await Promise.all(locs.map((l) => l.first().waitFor({ timeout: 2000 }).then(() => true, () => false)))).every(Boolean);
+    must(ok && (await page.locator('#b-conn').getAttribute('data-conn')) === 'live', `${what} within 2 s while Live (${Date.now() - from} ms)`);
+  };
+  await page.locator('.x-filter [data-tab=chats]').click();
+  await within2s('an old-format text shows in the Chats list', () => wsSend(sales, { to: 'phones', type: 'text', body: { text: 'The printer is back.' } }), page.locator('#b-list').getByText('The printer is back.'));
+  await page.locator('#b-list').getByText('Sales desk').first().click();
+  const chat = page.getByRole('log', { name: 'Chat with Sales desk' });
+  await chat.waitFor();
+  await within2s('an old-format text shows in the open chat', () => wsSend(sales, { to: 'phones', type: 'text', body: { text: 'Toner is here too.' } }), chat.getByText('Toner is here too.'));
+  await within2s('an old-format question shows in the open chat and in the Chats list', () => wsSend(sales, { to: 'phones', type: 'question', ticket: 't_dddddd', key: 'S-2', body: { question_id: 'q0', text: 'Order more paper?', options: ['Order', 'Wait'], recommended: 'Order' } }), chat.getByText('Order more paper?'), page.locator('#b-list').getByText('Order more paper?'));
+  // the lines above were read by nobody yet: her own text waits, with the clock and no dot
+  await page.getByLabel('Write a message').fill('Thank you.');
+  await page.getByRole('button', { name: 'Send' }).click();
+  const waits = chat.locator('.msg-state.x-wait').first();
+  await waits.waitFor();
+  must((await waits.locator('svg').count()) === 1 && (await waits.evaluate((el) => getComputedStyle(el, '::before').display)) === 'none', 'Waiting to send shows one mark');
+  await page.setViewportSize({ width: 390, height: 844 });
+  must(await hintFits(), 'the hint of the chat box is readable in full at 390');
+  await page.waitForTimeout(150);
+  await page.screenshot({ path: `${OUT}/webapp-waiting-390.png` });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.evaluate(() => { window.__noPoll = false; });
+  await tickets(page);
+  await page.getByText('Quote Meier AG').first().click();
 
   // a plain answer needs no code; Always asks for a fresh one first
   await wsSend(sales, { to: 'phones', type: 'question', ticket: 't_aaaaaa', key: 'S-1', body: { question_id: 'q1', text: 'Add the 5% discount?', options: ['Yes', 'No'], recommended: 'Yes' } });
@@ -175,6 +221,34 @@ const tickets = async (pg) => { await pg.locator('body[data-state=app]').waitFor
   await p2.getByRole('heading', { name: 'You are signed out' }).waitFor();
   must((await p2.locator('#b-list').innerHTML()) === '' && (await p2.locator('#b-thread').innerHTML()) === '', 'signed out: nothing of hers is left in the page');
   must((await browserOf(anna, { timeout: 0 })) === undefined, 'signed out herself: no browser of hers left on the relay');
+
+  // a refused sign-in says why (ORCH-5287): a sign-in that does not fit keeps the page's own words, and with her
+  // Phones and browsers off the page shows the relay's sentence, not "Sign-in did not work"
+  // from an address of its own (like history.mjs): the relay takes 20 sign-in starts per address in 10 minutes, and
+  // all scripts of run.sh share one relay
+  const ctx3 = await browser.newContext({ viewport: { width: 1280, height: 800 }, extraHTTPHeaders: { 'X-Forwarded-For': '192.0.2.41' } });
+  const p3 = await ctx3.newPage();
+  p3.on('pageerror', (e) => errors.push(String(e)));
+  const refused = p3.locator('[data-signin-error]');
+  await p3.route('**/app/signin/finish', (r) => r.continue({ postData: JSON.stringify({ ...r.request().postDataJSON(), code_verifier: 'x'.repeat(43) }) }));
+  await webSignIn(p3, anna, { land: false });
+  await refused.waitFor({ timeout: 20000 });
+  must((await refused.innerText()) === 'Sign-in did not work. Press Sign in again.', 'a sign-in that does not fit: the page asks her to sign in again');
+  await p3.unroute('**/app/signin/finish');
+  await webSignIn(p3, anna);
+  must((await admin('PATCH', '/admin/api/people/' + anna.id, { devices: false })).s === 200, 'the admin turned her Phones and browsers off');
+  // the open page notices it by itself, and loaded again it still says why (ORCH-5839)
+  await p3.getByRole('heading', { name: 'This browser was signed out' }).waitFor({ timeout: 20000 });
+  await p3.reload();
+  await p3.getByRole('heading', { name: 'This browser was signed out' }).waitFor({ timeout: 20000 });
+  must(true, 'signed out while the page is open: it says so, also after a reload');
+  await webSignIn(p3, anna, { land: false });
+  await refused.waitFor({ timeout: 20000 });
+  const why = await refused.innerText();
+  must(why === 'Phones and browsers are off for you. Ask your relay admin.', 'her sign-in is refused with the reason and what to do: ' + why);
+  await shots(p3, 'webapp-devices-off');
+  must((await admin('PATCH', '/admin/api/people/' + anna.id, { devices: true })).s === 200, 'her switch is on again');
+  await ctx3.close();
   const h = await admin('GET', '/admin/api/history');
   const kinds = new Set(h.j.items.map((i) => i.kind));
   must(['web_app', 'web_app_workspace', 'web_signin', 'web_key', 'web_signout'].every((k) => kinds.has(k)), 'the relay history has the switch, the workspace off, sign-ins, the key and sign-outs');
