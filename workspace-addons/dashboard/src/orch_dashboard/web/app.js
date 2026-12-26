@@ -727,19 +727,39 @@ function rulesNavRow(navLink) {
   if (snapshot || typeof RULES_PAGE_NAME !== 'string' || typeof rulesPage !== 'function') return null;
   return h('div', {className:'nav-row', 'data-key':'nav-row-rules'}, navLink('#rules', RULES_PAGE_NAME, 'shield'));
 }
-// Spaces in the menu under Home (ORCH-4224, D2): Spaces, then each open space by its icon and name, the shown one marked.
-// Shown with a core that knows spaces (state.spaces), never in a shared copy.
+// Spaces in the menu under Home (ORCH-4224, D2): Spaces, then the open spaces used last by icon and name, the shown one
+// marked. Shown with a core that knows spaces (state.spaces), never in a shared copy.
 // ORCH-4412: each Space shows its own number (its questions are not in the Review badge); a finished Space is not listed.
+// ORCH-6221: at most SPACES_IN_MENU rows; the Spaces page has all of them. What the other ones wait for stands on the
+// Spaces row, so no question goes unseen. Which were used last is kept in this browser; never opened: newest first.
+const NAV_SPACES = 'orch.nav.spaces', SPACES_IN_MENU = 3;
+function menuSpaces(open, here) {
+  let used = navList(NAV_SPACES) || [];
+  const shown = here.startsWith('#space/') ? here.slice('#space/'.length) : '';
+  if (used[0] !== shown && open.some(sp => sp.id === shown)) {
+    used = [shown, ...used.filter(id => id !== shown && open.some(sp => sp.id === id))];
+    navWrite(NAV_SPACES, JSON.stringify(used));
+  }
+  const rank = sp => { const at = used.indexOf(sp.id); return at < 0 ? used.length : at; };
+  return open.slice().reverse().sort((a, b) => rank(a) - rank(b)).slice(0, SPACES_IN_MENU);  // state.spaces is oldest first
+}
 function spacesNav(here, navLink) {
   if (snapshot || !Array.isArray(state?.spaces)) return null;
-  const list = state.spaces.filter(sp => sp && /^s_[a-z0-9]{6,16}$/.test(sp.id) && !sp.finished);
-  const item = sp => {
-    const n = typeof needsToday === 'function' ? needsToday(sp.id).count : 0, words = window.DashHelpers.needsYou(n);
-    return h('a', {className:'nav-item nav-sub-item', href:'#space/' + sp.id, 'aria-current':here === '#space/' + sp.id ? 'page' : null, 'aria-label':clean(sp.name) + (n ? ', ' + words : ''), 'data-key':'nav-space-' + sp.id},
-      h('span', {className:'nav-sub-ic', 'aria-hidden':'true'}, sp.icon || '•'), h('span', {className:'nav-label'}, clean(sp.name)),
-      n ? h('span', {className:'count', title:words, 'data-key':'nav-space-n-' + sp.id}, String(n)) : null);
+  const open = state.spaces.filter(sp => sp && /^s_[a-z0-9]{6,16}$/.test(sp.id) && !sp.finished);
+  const list = menuSpaces(open, here);
+  const waits = sp => typeof needsToday === 'function' ? needsToday(sp.id).count : 0;
+  const badge = (n, key) => {
+    const words = window.DashHelpers.needsYou(n);
+    return n ? h('span', {className:'count', title:words, 'aria-label':words, 'data-key':key}, String(n)) : null;
   };
-  return fragment(navLink('#spaces', 'Spaces', 'space'), list.length ? h('div', {className:'nav-sub', 'data-key':'nav-spaces'}, list.map(item)) : null);
+  const item = sp => {
+    const n = waits(sp), name = clean(sp.name);
+    return h('a', {className:'nav-item nav-sub-item', href:'#space/' + sp.id, title:name, 'aria-current':here === '#space/' + sp.id ? 'page' : null, 'aria-label':name + (n ? ', ' + window.DashHelpers.needsYou(n) : ''), 'data-key':'nav-space-' + sp.id},
+      h('span', {className:'nav-sub-ic', 'aria-hidden':'true'}, sp.icon || '•'), h('span', {className:'nav-label'}, name),
+      badge(n, 'nav-space-n-' + sp.id));
+  };
+  const hidden = open.filter(sp => !list.includes(sp)).reduce((sum, sp) => sum + waits(sp), 0);
+  return fragment(navLink('#spaces', 'Spaces', 'space', badge(hidden, 'nav-spaces-n')), list.length ? h('div', {className:'nav-sub', 'data-key':'nav-spaces'}, list.map(item)) : null);
 }
 let busyKey = '';  // the button that lost the keyboard while it saves (render gives it back)
 function render(arrived = new Set()) {
