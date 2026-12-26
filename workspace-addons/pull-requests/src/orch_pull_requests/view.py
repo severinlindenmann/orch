@@ -208,13 +208,21 @@ def _tickets(root, data: dict, qrows: list[dict]) -> tuple[dict, dict, dict]:
     return poll.ticket_of(ts), ids, {t["id"]: t.get("key") or t["id"] for t in ts}
 
 
-def _queue_rows(root) -> list[dict]:
+def _entries(root) -> list[dict]:
     try:
-        rows = store.read(root)
+        return store.read(root)
     except Exception:  # noqa: BLE001 - a damaged queue file must not take the page down
         return []
+
+
+def _queue_rows(rows: list[dict]) -> list[dict]:
     running = [r for r in rows if r.get("state") == store.RUNNING]
     return running + [r for r in rows if r.get("state") == store.WAITING]
+
+
+def _queue_group(r: dict) -> bool:
+    """The queue's own group pull request: it splits and closes those itself, so the page does not list them."""
+    return str(r.get("head") or "").startswith("orch-queue/")
 
 
 def _queue_state(rows: list[dict], alive: bool, now: float) -> dict[str, dict]:
@@ -483,6 +491,8 @@ def chart_blocks(root, data: dict, now: float, tz: tzinfo | None = None) -> list
     opened, merged = [0] * DAYS, [0] * DAYS
     merged_urls = set()
     for r in data["prs"].values():
+        if _queue_group(r):
+            continue
         i = _day(_stamp(r.get("created_at")), index, tz)
         if i is not None:
             opened[i] += 1
@@ -558,8 +568,10 @@ def build(
 
         queue_alive = runner_alive(root)
     now = time.time() if now is None else now
-    qrows = _queue_rows(root)
-    owner, ids, keys = _tickets(root, data, qrows)
+    entries = _entries(root)
+    qrows = _queue_rows(entries)
+    sent_back = [e for e in entries if e.get("red_head")]
+    owner, ids, keys = _tickets(root, data, qrows + sent_back)
     repos = sorted(data["repos"].items(), key=lambda kv: kv[0].lower())
     every: list[dict] = []
     for repo, rec in repos:
@@ -567,7 +579,10 @@ def build(
         every += [
             r
             for r in data["prs"].values()
-            if r.get("repo") == repo and r.get("number") in nums and r.get("state") == "OPEN"
+            if r.get("repo") == repo
+            and r.get("number") in nums
+            and r.get("state") == "OPEN"
+            and not _queue_group(r)
         ]
     queue = _queue_state(qrows, queue_alive, now)
     runs: list = []  # the live helper runs, read once and only when a red pull request with a ticket needs them
@@ -590,8 +605,17 @@ def build(
         tk = owner.get(r["url"])
         q = queue.get(r["url"])
         if q is None:
-            failed = r.get("status") == "checks failed"
-            order, state, note = _pr_state(r, repair(tk) if failed else "", tk is not None)
+            back = None
+            if r.get("status") != "draft":  # the queue's verdict, also before GitHub is read again
+                back = store.red_for(entries, r["url"], r.get("head_sha") or "")
+            if back:
+                if tk is None and (tid := ids.get(str(back.get("ticket") or ""))):
+                    tk = {"id": tid, "key": keys.get(tid, tid)}
+                order, state = NEEDS, "Checks failed"
+                note = f"{_clean(back.get('why'))} {repair(tk)}"
+            else:
+                failed = r.get("status") == "checks failed"
+                order, state, note = _pr_state(r, repair(tk) if failed else "", tk is not None)
             key, waited = (order, 0, -(r.get("number") or 0)), None
         else:
             state, note, waited = q["state"], q["note"], q["in_line"]
@@ -605,8 +629,8 @@ def build(
         row = {
             "cells": {
                 "num": f"#{r.get('number')}",
-                "pr": _clean(r.get("title") or f"#{r.get('number')}")[:200],
-                "why": why[:200] or None,
+                "pr": _cut(_clean(r.get("title") or f"#{r.get('number')}"), 200),
+                "why": _cut(why, 200) or None,
                 "ticket": tk["key"] if tk else None,
                 "state": state[:200],
                 "in_line": waited,
