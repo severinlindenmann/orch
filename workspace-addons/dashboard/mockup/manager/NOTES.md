@@ -13,6 +13,7 @@ rooted at the repo.
 - The roles that ran before the Manager (ORCH-4699) are rows with Off and Alone only: their one switch. The row says when
   the role ran last and what is on in Settings; "Set all to" leaves it, and it has no Look now and no cost line.
 - The release keeper has a row only where it is set up, and nothing to set: it runs by its own repeat, as before.
-- Not here, although draft A drew it: "Add a task" and "You said yes 18 of 18 times". They are a later ticket (own tasks,
-  starting sets and earned permission).
+- Own tasks (ORCH-4700): one sentence at the end of the list becomes a form (What, When, What it may do, Model);
+  nothing is added before Add task. `?state=form` shows that form, `?state=new` the proposal for a new workspace, `?state=earned` the offer to
+  do one action alone after 5 yes answers.
 - The short report on Home is in `../home/home.html` (card "Manager", only while it is on).

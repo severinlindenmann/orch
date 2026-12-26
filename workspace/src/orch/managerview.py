@@ -7,7 +7,17 @@ import contextlib
 import time
 from pathlib import Path
 
-from orch import managercost, managerrights, managerroles, managerservice, ownpasses, runcard, tickets
+from orch import (
+    managercost,
+    managerearn,
+    managerrights,
+    managerroles,
+    managerservice,
+    managertasks,
+    ownpasses,
+    runcard,
+    tickets,
+)
 
 DID_MAX = 30
 LATELY = 24 * 3600  # "Done lately": the last day
@@ -46,9 +56,16 @@ def _tasks(root: Path, every: list[managerservice.Task], rows: list[dict], cost:
                 "ran": managerservice._iso(at) if at else None,
                 "note": managerroles.words(root, t.runs),
             }
+        if t.when_words:  # the owner's own: its time in words, and when its last run was
+            ran = managertasks.ran_at(root, t.id)
+            when = t.when_words
+            role = {"mine": True, "ran": managerservice._iso(ran) if ran else None, "note": ""}
+            if cost["state"] == "off":
+                role["note"] = "It needs a limit a day before it can run. Set one under Cost."
         out.append(
             {
                 **role,
+                "earned": managerearn.rows(root, t),
                 "id": t.id,
                 "title": t.title,
                 "does": t.does,
@@ -155,6 +172,8 @@ def view(root: Path, now: float | None = None) -> dict:
         "did": did,
         "tasks": [*_tasks(root, list(every.values()), rows, cost), *_release(root)],
         "levels": dict(managerrights.LEVELS),
+        "proposal": managertasks.proposal(root),
+        "models": dict(managertasks.MODELS),
         "always": [{"id": k, "words": w, "on": k in on} for k, w in managerrights.ALWAYS.items()],
         "cost": cost,
     }

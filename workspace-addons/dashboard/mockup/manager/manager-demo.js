@@ -16,7 +16,7 @@ const demoData = {
     {id:'m_3', at:demoAt(18, 5, 1), how:'told', text:'Make a new ticket: Check the links on the start page', why:'Two tickets name broken links.', undo:false, undone:false}],
   tasks:[
     {id:'questions', title:'Questions that wait', does:'Lists the questions of your tickets that wait for an answer. It only tells you.', when:'Every hour, and when a new question comes in', may:'tell', levels:['off', 'tell'], last:{at:demoAt(9, 25), ok:true, count:1, found:['DEMO-12 waits for your answer: Which restaurant?']}, cost:0},
-    {id:'low', title:'Ready work runs low', does:'While tickets start by themselves: when fewer than 3 are ready, it picks the next ones from the Backlog.', when:'Every hour, and when a ticket moves', may:'ask', levels:Object.keys(demoLevels), last:{at:demoAt(9, 10), ok:true, count:1, found:['Only 1 ticket is ready to start.']}, cost:0.42},
+    {id:'low', title:'Ready work runs low', does:'While tickets start by themselves: when fewer than 3 are ready, it picks the next ones from the Backlog.', when:'Every hour, and when a ticket moves', may:'ask', levels:Object.keys(demoLevels), earned:demoState === 'earned' ? [{action:'ready', words:'Move this ticket from Backlog to To do', yes:5, state:'offer'}] : [], last:{at:demoAt(9, 10), ok:true, count:1, found:['Only 1 ticket is ready to start.']}, cost:0.42},
     {id:'account', title:'Helpers held up by the account question', does:'After a switch to another subscription a helper can stop at a question about accounts. It answers it, so that the helper goes on with the subscription in use.', when:'Every 10 minutes', may:'alone', levels:Object.keys(demoLevels), last:{at:demoAt(9, 20), ok:true, count:0, found:[]}, cost:0},
     {id:'git', title:'Git steps that hang', does:"Stops a git step that a helper's own tool started and that runs for more than 20 minutes.", when:'Every 10 minutes', may:'alone', levels:Object.keys(demoLevels), last:{at:demoAt(9, 20), ok:true, count:0, found:[]}, cost:0},
     {id:'watchdog', title:'Something orch needs fails', does:'Looks for a server that does not answer, a background part that stopped or checks that fail, twice in a row. Then it opens one ticket with a helper on it.', when:'Every 10 minutes', may:'ask', levels:Object.keys(demoLevels), last:{at:demoAt(9, 20), ok:true, count:0, found:[]}, cost:0},
@@ -26,6 +26,10 @@ const demoData = {
     {id:'release-keeper', title:'Release keeper', does:'Takes a release from checked work to your Merge card. It runs by its own repeat, as before, so it is not switched here.', when:'By its own repeat, cards on DEMO-9', may:'alone', levels:[], role:true, ran:demoAt(9, 0), note:'', last:null, cost:0},
     {id:'pull-requests-daily', title:'Daily summary', does:'Once a day after 07:00: merged pull requests, open tickets and what does not work. Alone puts it on Review as a card.', when:'Every hour', may:'off', levels:['off', 'tell', 'alone'], last:null, cost:0},
     {id:'usage-pace', title:'Account order', does:'Puts the subscription first that would lose the most at its weekly reset. This counts for every workspace on this computer.', when:'Every hour', may:'alone', levels:Object.keys(demoLevels), last:{at:demoAt(9, 10), ok:true, count:0, found:[]}, cost:0}],
+  models:{auto:'Small first, bigger when needed', small:'Always small', big:'Always the bigger one'},
+  proposal:demoState === 'new' ? {kind:'software', why:'This folder holds code.', sets:[
+    {id:'software', name:'Software', tasks:[{title:'Tell me which tickets in Working did not move for two days', when_words:'Every day at 08:00', may:'tell'}, {title:'Tell me which tickets wait for a check or a release', when_words:'Every day at 08:00', may:'tell'}, {title:'Tell me which tickets nobody touched for two weeks', when_words:'Every Friday at 15:00', may:'tell'}]},
+    {id:'quiet', name:'Quiet project', tasks:[{title:'Tell me only what is due this week', when_words:'Every Monday at 08:00', may:'tell'}]}]} : null,
   always:[['money', 'Spend more than the limit'], ['prod', 'Change something in production'], ['del', 'Delete real data'], ['out', 'Send something outside this workspace'], ['self', 'Change its own rights or limit']].map(([id, words]) => ({id, words, on:true})),
   cost:{limit:demoState === 'no-ai' ? 0 : 6, used:demoState === 'no-ai' ? 0 : demoState === 'full' ? 6 : 1.03, by_task:{low:0.42, chat:0.61}, runs:4, blind:false, state:demoState === 'no-ai' ? 'off' : demoState === 'full' ? 'full' : 'ok'}
 };
@@ -49,8 +53,14 @@ async function act(op, args) {  // what the click would change, here only on the
   if (op === 'manager.undo') Object.assign(demoData.did.find(r => r.id === args.id), {undo:false, undone:true});
   if (op === 'answer') demoData.needs = demoData.needs.filter(n => n.question !== args.question);
   if (op === 'pause.resume') demoData.state = 'running';
+  if (op === 'manager.add') demoData.tasks.push({id:'own-demo', title:args.what, does:args.what, when:'Every day at 08:00', may:args.may, levels:Object.keys(demoLevels), mine:true, ran:null, last:null, cost:0});
+  if (op === 'manager.remove') demoData.tasks = demoData.tasks.filter(t => t.id !== args.task);
+  if (op === 'manager.setup') demoData.proposal = null;
+  if (op === 'manager.alone') { const t = demoData.tasks.find(x => x.id === args.task); t.earned = args.on ? t.earned.map(e => ({...e, state:'alone'})) : []; }
   return {ok:true};
 }
-window.fetch = async () => { if (demoState === 'loading') return new Promise(() => {}); if (demoState === 'error') return {ok:false, status:503}; return {ok:true, json:async () => demoData}; };
+// the form of a sentence, as the product's program would read this one
+const demoForm = what => ({what, when:'week:4:08:00', may:/tell me/i.test(what) ? 'tell' : 'ask', model:'auto', choices:[{id:'week:4:08:00', words:'Every Friday at 08:00'}, {id:'every:60', words:'Every hour'}, {id:'day:08:00', words:'Every day at 08:00'}]});
+window.fetch = async url => { if (String(url).startsWith('/api/manager/form')) return {ok:true, json:async () => demoForm(new URL(url, location.href).searchParams.get('say'))}; if (demoState === 'loading') return new Promise(() => {}); if (demoState === 'error') return {ok:false, status:503}; return {ok:true, json:async () => demoData}; };
 window.addEventListener('hashchange', render);
-document.addEventListener('DOMContentLoaded', () => { managerLoad(); render(); });  // after the library's deferred files
+document.addEventListener('DOMContentLoaded', () => { if (demoState === 'form') mgUi.form = demoForm('Every Friday, tell me which tickets nobody touched'); managerLoad(); render(); });  // after the library's deferred files
