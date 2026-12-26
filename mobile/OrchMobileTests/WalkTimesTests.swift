@@ -68,6 +68,13 @@ final class WalkTimesTests: XCTestCase {
         try screens(m, "")
     }
 
+    /// The Tickets list built straight from the tickets is the one the chat rows gave.
+    func testRecentTicketsAreTheTicketsOfTheChatRows() async throws {
+        let m = try await loaded(all: false)
+        let rows = TicketTabRules.recentTickets(m.chatRooms.flatMap(\.tickets).map(\.ticket), pins: [], erased: [:], limit: 400)
+        XCTAssertEqual(m.recentTickets(400).map(\.id), rows.map(\.id)); XCTAssertEqual(rows.count, 300)
+    }
+
     func testTimesWithEveryMessageLoaded() async throws {
         let m = try await loaded(all: true)
         XCTAssertEqual(m.messages.count, MockBig.messageCount)

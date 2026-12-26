@@ -56,7 +56,9 @@ enum TicketTabRules {
 
 extension AppModel {
     func recentTickets(_ limit: Int = TicketTabRules.recentStep) -> [Ticket] {
-        TicketTabRules.recentTickets(chatRooms.flatMap(\.tickets).map(\.ticket), pins: ticketPins, erased: chatData.erased, limit: limit)
+        // straight from the tickets (ORCH-6217): the chat rows also count what is unread in every chat, which no line here says
+        let data = chatData, known = Set(data.workspaces.map(\.id))
+        return TicketTabRules.recentTickets(data.tickets.filter { known.contains($0.workspace) }, pins: ticketPins, erased: data.erased, limit: limit)
     }
 
     func isPinned(_ workspaceId: String, _ ticketId: String) -> Bool {
