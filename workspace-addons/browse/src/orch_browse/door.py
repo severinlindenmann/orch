@@ -32,8 +32,13 @@ from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
 MAX_TABS = 12
+SCREEN = (1280, 800)
 CALL_SECONDS = 30
 CLOSE_SECONDS = 10
+FINISH_SECONDS = 10  # a person takes control: a helper's command under way gets this long
+OPENING_SECONDS = 3  # and a tab it was opening gets this to appear
+# a helper that connects meanwhile waits this long, then hears why (Playwright gives up at 30)
+WAIT_SECONDS = 25
 
 # Page areas a client may use on its own tab. Target, Browser and Storage have rules of their own below.
 PAGE_DOMAINS = frozenset(
@@ -133,6 +138,9 @@ WIPE_TEXT = "Refused: this would sign out every helper and the person. The brows
 NOT_YOURS = "No such tab for this ticket. Use the tabs you opened."
 
 
+HELD = "A person is using the browser. Your work waits: connect again in a minute."
+
+
 class Refuse(Exception):
     """The command is not done; the client sees this text as the command's error."""
 
@@ -228,6 +236,7 @@ class Client:
         self.pages: dict[str, asyncio.Future] = {}  # tab the client is attached to by itself -> its session
         self.browser_sessions: set[str] = set()  # answered here; the browser never hears of them
         self.infos: dict[str, dict] = {}  # new session -> its tab, between the browser's event and its answer
+        self.task = asyncio.current_task()
 
     async def tell(self, msg: dict) -> None:
         with contextlib.suppress(ConnectionClosed):
@@ -298,6 +307,9 @@ class Client:
                     await self.ws.close(1007, "not a debugging command")
                     return
                 back = {"id": n, **({"sessionId": sid} if sid else {})}
+                if self.door.held:
+                    await self.tell({**back, "error": {"code": -32000, "message": HELD}})
+                    continue
                 try:
                     done = await self._command(back, method, params, sid)
                 except Refuse as e:
@@ -462,6 +474,9 @@ class Door:
         self.clients: set[Client] = set()
         self.tasks: set[asyncio.Task] = set()
         self.version: dict = {}
+        self.free = asyncio.Event()  # not set: a person has the browser, no helper gets in
+        self.free.set()
+        self.waited: set[str] = set()  # tickets whose helper waits for that person
         self._clear()
 
     def _clear(self) -> None:
@@ -472,6 +487,8 @@ class Door:
         self.hosts: dict[str, str] = {}
         self.context = ""
         self.opening = 0
+        self.persons: set[str] = set()  # pages of the person's time in control, also closed ones
+        self.theirs = False  # what opens now is the person's: every helper's command is over
 
     # ------------------------------------------------------------------ the browser's side
 
@@ -524,6 +541,8 @@ class Door:
             if ticket:
                 for c in self._discovering(ticket):
                     self._spawn(c.event(method, params))
+            if self.theirs and tid in self.persons and not self.persons & self.infos.keys():
+                self._spawn(self._open_window("about:blank"))  # never leave the person on a helper's page
         elif method in ("Target.targetCreated", "Target.targetInfoChanged"):
             info = params["targetInfo"]
             if info.get("type") != "page":
@@ -532,13 +551,46 @@ class Door:
             self.infos[tid] = info
             ticket = self.owner.get(tid)
             if not ticket:
-                opener = self.owner.get(info.get("openerId") or "")
-                if opener:
-                    self.claim(tid, opener)
+                opener = info.get("openerId") or ""
+                new = method == "Target.targetCreated"
+                if new and self.theirs and opener and opener not in self.persons:
+                    # a helper's page opened it over the person's: never where they type a password. What it opens
+                    # itself has an opener that is not the person's either, so it closes too.
+                    self._spawn(self._reject(tid))
+                elif new and (self.theirs or opener in self.persons):
+                    self.persons.add(tid)
+                    if not self.theirs:  # opened by a page that was just closed
+                        self._spawn(self._close(tid))
+                elif tid not in self.persons and self.owner.get(opener):
+                    self.claim(tid, self.owner[opener])
                 return
             self._log_host(tid, ticket)
             for c in self._discovering(ticket):
                 self._spawn(c.event(method, params))
+
+    async def pages_blocked(self) -> bool:
+        """Files and settings pages really do not open in this browser (realbrowser.BLOCKED; another Chromium may read
+        its settings differently). False also when it cannot tell."""
+        try:
+            return await self._blocks("file:///") and await self._blocks("chrome://version/")
+        except (Refuse, TimeoutError, ConnectionClosed, KeyError):
+            return False
+
+    async def _blocks(self, url: str) -> bool:
+        """In a tab of its own each: Chromium 156 crashes when a tab that was just refused one page is sent on to a
+        chrome:// page in the same moment (measured)."""
+        tid = (await self.link.call("Target.createTarget", {"url": "about:blank", "background": True}))[
+            "targetId"
+        ]
+        try:
+            sid = (await self.link.call("Target.attachToTarget", {"targetId": tid, "flatten": True}))[
+                "sessionId"
+            ]
+            went = await self.link.call("Page.navigate", {"url": url}, sid)
+            return went.get("errorText") == "net::ERR_BLOCKED_BY_ADMINISTRATOR"
+        finally:
+            with contextlib.suppress(Refuse, TimeoutError, ConnectionClosed):
+                await self.link.call("Target.closeTarget", {"targetId": tid})
 
     def _discovering(self, ticket: str) -> list[Client]:
         return [c for c in self.clients if c.ticket == ticket and c.discover]
@@ -563,6 +615,9 @@ class Door:
     def claim(self, tid: str, ticket: str) -> None:
         """The tab is this ticket's from now on, and so is every tab it opened before anyone knew that."""
         self.owner[tid] = ticket
+        if self.theirs:  # a helper's tab that came late: never the person's, never left over their page
+            self.persons.discard(tid)
+            self._spawn(self._reject(tid))
         if tid in self.infos:
             self._log_host(tid, ticket)
         for c in list(self.clients):
@@ -572,7 +627,7 @@ class Door:
                 if c.auto:
                     self._spawn(c.auto_attach(tid))
         for other, info in list(self.infos.items()):
-            if info.get("openerId") == tid and other not in self.owner:
+            if info.get("openerId") == tid and other not in self.owner and other not in self.persons:
                 self.claim(other, ticket)
 
     def tabs_of(self, ticket: str) -> list[str]:
@@ -583,6 +638,13 @@ class Door:
             raise Refuse(
                 f"The browser has {MAX_TABS} tabs open, the most it may have. Close one you no longer need."
             )
+        # to its end also when the helper goes meanwhile: a tab nobody claimed would look like the person's own
+        made = asyncio.ensure_future(self._make_tab(ticket, params))
+        self.tasks.add(made)
+        made.add_done_callback(self._done)
+        return await asyncio.shield(made)
+
+    async def _make_tab(self, ticket: str, params: dict) -> str:
         allowed = ("url", "width", "height", "newWindow", "background")
         self.opening += 1
         try:
@@ -593,13 +655,109 @@ class Door:
             if tid not in self.infos:
                 info = (await self.link.call("Target.getTargetInfo", {"targetId": tid}))["targetInfo"]
                 self.infos.setdefault(tid, info)
+            self.claim(tid, ticket)
         finally:
             self.opening -= 1
-        self.claim(tid, ticket)
         return tid
+
+    # ------------------------------------------------------------------ a person has the browser (hold.py)
+
+    @property
+    def held(self) -> bool:
+        return not self.free.is_set()
+
+    async def hold(self) -> None:
+        """No helper reaches the browser when this returns. What a helper has under way gets a moment to finish."""
+        self.free.clear()
+        self.waited = {c.ticket for c in self.clients}
+        self.persons, self.theirs = set(), False
+        deadline = asyncio.get_running_loop().time() + FINISH_SECONDS
+        while any(c.link and c.link.waiting for c in self.clients) and (
+            asyncio.get_running_loop().time() < deadline
+        ):
+            await asyncio.sleep(0.05)
+        gone = list(self.clients)
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(3):
+                await asyncio.gather(*(c.ws.close(1013, HELD) for c in gone), return_exceptions=True)
+        # its own connection to the browser ends with it, also when the program does not answer
+        for c in gone:
+            c.task.cancel()
+        await asyncio.gather(*(c.task for c in gone), return_exceptions=True)
+        deadline = asyncio.get_running_loop().time() + OPENING_SECONDS
+        while self.opening and asyncio.get_running_loop().time() < deadline:
+            await asyncio.sleep(0.05)
+        if self.opening:  # a helper's tab is still on its way: it could open over the person's page
+            raise TimeoutError
+        self.theirs = True
+
+    def release(self) -> None:
+        self.theirs = False
+        self.free.set()
+
+    async def persons_window(self) -> None:
+        """The address in front, opened afresh in a window of the person's own, on top of the helpers'. Their
+        pages stay as they are underneath, without a way in."""
+        url = ""
+        for tid, info in list(self.infos.items()):
+            if str(info.get("url") or "").startswith(("http://", "https://")) and await self._shows(tid):
+                url = info["url"]
+        await self._open_window(url or "about:blank")
+
+    async def _shows(self, tid: str) -> bool:
+        try:
+            sid = (await self.link.call("Target.attachToTarget", {"targetId": tid, "flatten": True}))[
+                "sessionId"
+            ]
+            try:
+                async with asyncio.timeout(2):  # a busy page does not hold the person up
+                    got = await self.link.call(
+                        "Runtime.evaluate", {"expression": "document.visibilityState"}, sid
+                    )
+            finally:
+                await self.link.call("Target.detachFromTarget", {"sessionId": sid})
+            return got["result"].get("value") == "visible"
+        except (Refuse, TimeoutError, KeyError):
+            return False
+
+    async def _open_window(self, url: str) -> None:
+        tid = (await self.link.call("Target.createTarget", {"url": url, "newWindow": True}))["targetId"]
+        self.persons.add(tid)
+        window = (await self.link.call("Browser.getWindowForTarget", {"targetId": tid}))["windowId"]
+        bounds = dict(zip(("left", "top", "width", "height"), (0, 0, *SCREEN), strict=True))
+        await self.link.call("Browser.setWindowBounds", {"windowId": window, "bounds": bounds})
+        await self.link.call("Target.activateTarget", {"targetId": tid})
+
+    async def _reject(self, tid: str) -> None:
+        await self._close(tid)
+        await self._person_in_front()
+
+    async def _person_in_front(self) -> None:
+        mine = [t for t in self.infos if t in self.persons]
+        front = [t for t in mine if await self._shows(t)] or mine[-1:]  # none shows: the newest
+        for t in front:
+            with contextlib.suppress(Refuse):  # closed by itself meanwhile
+                await self.link.call("Target.activateTarget", {"targetId": t})
+
+    async def close_persons(self) -> None:
+        self.theirs = (
+            False  # what they still open closes too, and no new page takes the place of the last one
+        )
+        for _ in range(3):  # a closing page may open another
+            left = self.persons & self.infos.keys()
+            if not left:
+                return
+            await asyncio.gather(*(self._close(t) for t in left))
+            await asyncio.sleep(0.1)
+
+    async def _close(self, tid: str) -> None:
+        with contextlib.suppress(Refuse):  # closed by itself meanwhile
+            await self.link.call("Target.closeTarget", {"targetId": tid})
 
     async def drop(self, live: set[str]) -> None:
         """Keys went: a ticket with none left loses its connections and its tabs."""
+        if self.held:  # nothing moves under the person's hands; after Give back
+            return
         for c in list(self.clients):
             if c.ticket not in live:
                 await c.ws.close(1008, "This key has ended.")
@@ -676,6 +834,12 @@ class Door:
         ticket = self.key_ticket(key) if key else None
         if not ticket:
             return say(HTTPStatus.NOT_FOUND, "No such key.\n")
+        if self.held:
+            self.waited.add(ticket)
+            try:
+                await asyncio.wait_for(self.free.wait(), WAIT_SECONDS)
+            except TimeoutError:
+                return say(HTTPStatus.SERVICE_UNAVAILABLE, HELD + "\n")
         self.used()
         try:
             connection.orch = (ticket, await self.browser())
@@ -690,6 +854,10 @@ class Door:
 
     async def _client(self, ws) -> None:
         ticket, browser_ws = ws.orch
+        if self.held:  # a person took it while this one was connecting
+            self.waited.add(ticket)
+            await ws.close(1013, HELD)
+            return
         c = Client(self, ws, ticket)
         self.clients.add(c)
         try:

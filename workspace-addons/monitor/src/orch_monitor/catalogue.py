@@ -17,6 +17,7 @@ import contextlib
 import fnmatch
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -28,6 +29,7 @@ from pathlib import Path
 GB = 1024**3
 SIZE_BUDGET_S = 3.0  # a size walk stops after this; never walk the disk on a timer (addendum point 3)
 SIZE_MAX_ENTRIES = 200_000
+_UUID = re.compile(r"[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}")
 
 
 @dataclass
@@ -66,10 +68,21 @@ def _folder_rules() -> dict[str, tuple[Path, list[tuple[str, float]]]]:
         ),
         "pytest-temp": (_tmp() / f"pytest-of-{_user()}", [("pytest-*", 0.5)]),
         "vm-run-logs": (test / "winvm-runs", [("20[0-9][0-9]*", 72)]),
+        # one folder per project (<name>-<28 letters>); Xcode builds it again. Its shared caches stay.
+        "xcode-build-data": (
+            home() / "Library" / "Developer" / "Xcode" / "DerivedData",
+            [("*-" + "[a-z]" * 28, DERIVED_DAYS * 24)],
+        ),
     }
 
 
+DERIVED_DAYS = RUNTIME_DAYS = 14  # Xcode build data / Simulator systems not used for this long can go
+
 COMMANDS = {
+    "orch-data": "Old run logs, left-over temp files and details of old runs in this workspace, past their limit "
+    "(orch doctor data).",
+    "simulator-systems": f"Simulator systems not used for {RUNTIME_DAYS} days (simctl); Xcode downloads one again "
+    "when it is needed.",
     "uv-cache": "Prunes the uv download cache (uv cache prune): unused packages go, nothing in use.",
     "npm-cache": "Checks and tidies the npm cache (npm cache verify): broken and unused entries go.",
     "simulators-unavailable": "Removes Simulator devices whose system is no longer installed (simctl).",
@@ -82,6 +95,7 @@ FOLDERS = {
     "test-homes": "Test folders of finished runs (~/.orch-test).",
     "pytest-temp": "Old test temp folders (pytest).",
     "vm-run-logs": "Windows test run folders older than 3 days.",
+    "xcode-build-data": f"Xcode build data of projects not built for {DERIVED_DAYS} days; Xcode makes it again.",
 }
 ENTRIES = {**FOLDERS, **COMMANDS}  # what clean may take
 ALL = {**ENTRIES, **MEASURE_ONLY}
@@ -227,6 +241,13 @@ def find(entry: str, root: Path | None = None, now: float | None = None, cwds: l
     """The candidates of one entry that may go now (folders), or [one candidate] when a command entry has
     something to do. Read-only."""
     now = time.time() if now is None else now
+    if entry == "xcode-build-data" and _xcode_runs():
+        return []
+    if entry == "orch-data":
+        n = _orch_data(root)
+        return [Candidate(entry, n["bytes"], 0.0)] if n["count"] else []
+    if entry == "simulator-systems":
+        return [Candidate(entry, 0, 0.0)] if _unused_systems() else []
     if entry in FOLDERS:
         base, pats = _folder_rules()[entry]
         if not base.is_dir() or _is_link(base):
@@ -285,6 +306,12 @@ def measure(entry: str, root: Path | None = None) -> dict:
             "count": len(cands),
             "can_go_gb": round(sum(c.size_bytes for c in cands) / GB, 2),
         }
+    if entry == "orch-data":
+        n = _orch_data(root)
+        gb = round(n["bytes"] / GB, 2)
+        return {"size_gb": gb, "count": n["count"], "can_go_gb": gb}
+    if entry == "simulator-systems":
+        return {"size_gb": 0.0, "count": len(_unused_systems()), "can_go_gb": 0.0}
     if entry == "orch-folders" and root is not None:
         size = _size(Path(root) / ".orch")
         return {"size_gb": round(size / GB, 2), "count": 0, "can_go_gb": 0.0}
@@ -310,7 +337,12 @@ def measure(entry: str, root: Path | None = None) -> dict:
 
 
 def _tool(entry: str) -> str | None:
-    name = {"uv-cache": "uv", "npm-cache": "npm", "simulators-unavailable": "xcrun"}.get(entry)
+    name = {
+        "uv-cache": "uv",
+        "npm-cache": "npm",
+        "simulators-unavailable": "xcrun",
+        "simulator-systems": "xcrun",
+    }.get(entry)
     if not name:
         return None
     if name == "xcrun" and sys.platform != "darwin":
@@ -338,6 +370,41 @@ def _unavailable_sims() -> list[str]:
     except (OSError, subprocess.SubprocessError):
         return []
     return [ln.strip() for ln in r.stdout.splitlines() if "(unavailable" in ln]
+
+
+def _orch_data(root: Path | None) -> dict:
+    """What the core's daily clean-up would take now: {"count", "bytes"}; nothing with an older core."""
+    try:
+        from orch import datalimits
+
+        return datalimits.can_go(Path(root)) if root is not None else {"count": 0, "bytes": 0}
+    except Exception:  # noqa: BLE001
+        return {"count": 0, "bytes": 0}
+
+
+def _unused_systems() -> list[str]:
+    """The Simulator systems simctl itself would delete (a dry run). An older Xcode without that: none."""
+    exe = _tool("simulator-systems")
+    if not exe:
+        return []
+    argv = [exe, "simctl", "runtime", "delete", "--notUsedSinceDays", str(RUNTIME_DAYS), "--dry-run"]
+    try:
+        r = _cmd_run(argv, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [ln.strip() for ln in r.stdout.splitlines() if _UUID.search(ln)] if r.returncode == 0 else []
+
+
+def _xcode_runs() -> bool:
+    """Xcode or a build runs now (or that cannot be told): its build data stays."""
+    if sys.platform != "darwin":
+        return False
+    argv = ["/usr/bin/pgrep", "-x", "Xcode|xcodebuild|XCBBuildService|SWBBuildService"]
+    try:
+        r = _cmd_run(argv, capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return r.returncode != 1  # 1 = nothing found
 
 
 # ---------------------------------------------------------------- clean
@@ -373,6 +440,15 @@ def clean(entry: str, cands: list[Candidate], root: Path | None = None) -> list[
     """Remove exactly these candidates (checked again now) or run the entry's fixed prune command.
     [{path, ok, freed_gb, why?}]. Never raises."""
     out: list[dict] = []
+    if entry == "orch-data":
+        from orch import datalimits
+
+        done = datalimits.clean(Path(root)) if root is not None else None
+        if done is None:
+            return [{"path": entry, "ok": False, "freed_gb": 0.0, "why": "another clean-up of it runs right now"}]
+        return [{"path": entry, "ok": not done["failed"], "freed_gb": round(done["freed_mb"] / 1024, 2)}]
+    if entry == "xcode-build-data" and _xcode_runs():
+        return [{"path": c.path, "ok": False, "freed_gb": 0.0, "why": "Xcode is running"} for c in cands]
     if entry in FOLDERS:
         base, pats = _folder_rules()[entry]
         cwds = process_dirs()
@@ -414,6 +490,7 @@ def clean(entry: str, cands: list[Candidate], root: Path | None = None) -> list[
             "uv-cache": [[exe, "cache", "prune"]],
             "npm-cache": [[exe, "cache", "verify"]],
             "simulators-unavailable": [[exe, "simctl", "delete", "unavailable"]],
+            "simulator-systems": [[exe, "simctl", "runtime", "delete", "--notUsedSinceDays", str(RUNTIME_DAYS)]],
         }[entry]
         if entry == "uv-cache":  # both uv caches (the default one and ~/.cache/uv), like disk-clean.sh
             argv = [argv[0]] + [

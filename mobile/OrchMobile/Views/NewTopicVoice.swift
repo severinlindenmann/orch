@@ -56,7 +56,7 @@ struct NewTopicVoiceView: View {
         HStack(spacing: 12) {
             WorkspaceBadge(name: name, icon: workspace.workspace.icon, color: workspace.workspace.color, size: 44)
             VStack(alignment: .leading, spacing: 2) {
-                Text(name).themeFont(17, .semibold); Text("new topic").themeFont(13).foregroundStyle(Theme.muted)
+                Text(name).themeFont(17, .semibold); Text("new ticket").themeFont(13).foregroundStyle(Theme.muted)
             }
             Spacer()
         }.padding(12).background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))

@@ -17,9 +17,12 @@ def test_tickets_list_counts_tasks_like_the_ticket_page():  # r12 #33
     assert "tasks.filter(window.DashHelpers.resolved)" not in s
 
 
-def test_open_in_live_is_outlined_when_no_helper_is_set_up():  # r12 #35
+def test_open_in_live_is_filled_only_while_a_helper_works():  # r12 #35, wider since ORCH-4802
     s = (WEB / "ticket.js").read_text(encoding="utf-8")
-    assert "filled || yourTurn || ticketNoHelperTool() ? 'outline' : 'primary'" in s
+    bar = s.split("function ticketBar(")[1].split("\n}\n")[0]
+    live, idle = bar.split("} else if (")
+    assert "if (live) {" in live and "'btn primary sm'" in live
+    assert "'Open in ' + liveLayerName()], 'outline sm'" in idle and "primary" not in idle
 
 
 def test_the_pages_are_made_before_the_first_link_opens():  # r12 #37

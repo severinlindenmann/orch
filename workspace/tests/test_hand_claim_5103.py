@@ -133,7 +133,7 @@ def test_a_claim_left_from_before_goes_with_the_next_move(proj, run, claimed, st
     tid, _ = claimed
     t = tickets.load(proj, tid)
     t["status"] = status
-    tickets._write(proj, t)
+    tickets.write(proj, t)
     assert runs.read(proj, tid)
     to = "done" if status == "review" else "open"
     assert run("ticket", "status", tid, to, "--by", "human:t")[0] == 0

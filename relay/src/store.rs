@@ -91,6 +91,8 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
         // ORCH-3183: when the workspace last sent the person's phones something on the old path (v1 to `phones`
         // or one phone) instead of the one feed; any item to `person` or a chat clears it
         "phone_old_path_at INTEGER",
+        // ORCH-5923: what this workspace answers when a phone asks (JSON list, PATCH /v1/me `phone_asks`)
+        "phone_asks TEXT",
     ] {
         add_column(c, "workspaces", col)?;
     }
@@ -106,6 +108,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
     add_column(c, "skills", "head BLOB")?;
     crate::phonekeys::init(c)?;
     crate::pins::init(c)?;
+    crate::phonespaces::init(c)?;
     crate::phonegate::init(c)?;
     crate::groups::init(c)?;
     crate::subs::init(c)?;
@@ -135,7 +138,7 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
 
 /// The version of the database layout this program knows (`PRAGMA user_version`, ORCH-5032). Raise it by one in
 /// every release that adds a table, column or index, and add the new lines to `schema.txt`.
-pub const SCHEMA: i64 = 1;
+pub const SCHEMA: i64 = 3;
 
 /// Stops before anything is changed when a newer program wrote the file (AGENTS R8.2): this one does not know
 /// what the newer layout means. A file from before the number existed reads 0.
@@ -474,6 +477,23 @@ fn insert_message_rows(
                 )?;
             }
         }
+        // ORCH-5924: the files a ticket's page names, for the person's own devices only (as for a v1 text above): the
+        // page is the ticket's state, or rides in the body of a result.
+        let m2 = &msg["msg2"];
+        if m2["to"] == "person" {
+            for a in [&m2["state"], &m2["body"]]
+                .into_iter()
+                .filter_map(|p| p["ticket_view"]["attachments"].as_array())
+                .flatten()
+            {
+                if let Some(b) = a["blob_id"].as_str() {
+                    c.execute(
+                        "INSERT OR IGNORE INTO view_blobs(blob_id,msg_id) VALUES(?1,?2)",
+                        params![b, id],
+                    )?;
+                }
+            }
+        }
     }
     c.execute(
         "INSERT INTO messages(id,from_addr,to_addr,type,created_at,ticket,reply_to,blob_id,digest,payload,stored_at)
@@ -674,6 +694,24 @@ pub fn phone_outdated(c: &Connection, ws: &str) -> bool {
         |r| r.get::<_, bool>(0),
     )
     .unwrap_or(false)
+}
+
+/// What a workspace may say it answers when a phone asks (`PATCH /v1/me {phone_asks}`, ORCH-5923).
+pub const PHONE_ASKS: [&str; 1] = ["find"];
+
+/// What this workspace said it answers when a phone asks; `[]` = it never said (an older orch).
+pub fn phone_asks(c: &Connection, ws: &str) -> Vec<String> {
+    c.query_row("SELECT phone_asks FROM workspaces WHERE id=?1", [ws], |r| {
+        r.get::<_, Option<String>>(0)
+    })
+    .ok()
+    .flatten()
+    .map(|s| parse_list(&s))
+    .unwrap_or_default()
+}
+
+pub fn answers(c: &Connection, ws: &str, ask: &str) -> bool {
+    phone_asks(c, ws).iter().any(|a| a == ask)
 }
 
 pub const WS_CARD_COLS: &str = "id,name,description,tags,last_seen,description_by,tags_by";
@@ -1076,6 +1114,14 @@ pub fn purge_each(
             )
         })?;
     }
+    // ORCH-5466: an Inbox file the workspace acked and fetched a day ago goes before its message does
+    hold(&|c| {
+        c.execute(
+            "DELETE FROM webhook_blobs WHERE fetched_at<?1
+             AND msg_id IN (SELECT id FROM messages WHERE acked_at IS NOT NULL)",
+            [at - crate::webhooks::FETCHED_KEEP_SECS],
+        )
+    })?;
     // the mark "taken back" goes with its question
     hold(&|c| {
         c.execute(
@@ -1139,13 +1185,15 @@ pub fn purge_each(
 }
 
 /// Delete the rows of at most `PURGE_BATCH` files that ran out and return their ids (the caller deletes the
-/// files): older than 90 days, or a phone upload never named in a sent text or v2 message after 24 hours.
+/// files): older than 90 days, a phone upload never named in a sent text or v2 message after 24 hours, or an
+/// Inbox file no webhook message holds any more (its row and its hold are stored together, so none is new).
 /// ORCH-3731: an old upload that a newer stored message still names stays until that message goes.
 fn purge_blob_batch(c: &Connection, at: i64) -> rusqlite::Result<Vec<String>> {
     let mut st = c.prepare(
         "DELETE FROM blobs WHERE id IN (
            SELECT id FROM blobs WHERE (created_at<?1 OR (uploader LIKE 'ph\\_%' ESCAPE '\\' AND created_at<?2
-             AND id NOT IN (SELECT blob_id FROM phone_blobs) AND id NOT IN (SELECT blob_id FROM view_blobs)))
+             AND id NOT IN (SELECT blob_id FROM phone_blobs) AND id NOT IN (SELECT blob_id FROM view_blobs))
+             OR uploader LIKE 'webhook:%')
              AND id NOT IN (SELECT blob_id FROM problems)
              AND id NOT IN (SELECT blob_id FROM messages WHERE blob_id IS NOT NULL)
              AND id NOT IN (SELECT blob_id FROM view_blobs) AND id NOT IN (SELECT blob_id FROM phone_blobs)

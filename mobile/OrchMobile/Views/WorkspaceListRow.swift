@@ -11,6 +11,9 @@ struct WorkspaceListRow: View, Equatable {
     /// The bell next to the name, and what the long-press menu offers.
     let muted: Bool
     let menuMuted: Bool
+    /// Read all and Hide on this phone (ORCH-6215): behind a swipe to the left, and in the long-press menu.
+    let readAll: () -> Void
+    let hide: () -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -21,7 +24,8 @@ struct WorkspaceListRow: View, Equatable {
 
     var body: some View {
         let _ = PerfCount.add(.listRow)
-        let line = WorkspacesListRules.preview(summary)
+        let asks = slim && summary.openQuestions > 0
+        let line = (asks ? WorkspacesListRules.waiting(summary) : nil) ?? WorkspacesListRules.preview(summary)
         return NavigationLink(value: ChatRoute.workspace(summary.id)) {
             HStack(alignment: .top, spacing: 14) {
                 LiveWorkspaceBadge(name: name, workspace: summary.workspace, size: slim ? 40 : 52)
@@ -39,7 +43,7 @@ struct WorkspaceListRow: View, Equatable {
                                 Label("Computer not reachable", systemImage: "wifi.slash").themeFont(15).foregroundStyle(Theme.warn)
                                     .labelStyle(.titleAndIcon).accessibilityElement(children: .combine).accessibilityIdentifier("unreachable-\(summary.id)")
                             }
-                            previewText(line, needsYou: slim && summary.openQuestions > 0)
+                            previewText(line, needsYou: asks)
                                 .lineLimit(unreachable || slim ? 1 : ChatsRowRules.detailLines(typeSize.isAccessibilitySize, 2))
                         }.frame(maxWidth: .infinity, alignment: .leading)
                         ShellBadge(count: summary.unread, muted: muted).padding(.top, 2)
@@ -47,12 +51,20 @@ struct WorkspaceListRow: View, Equatable {
                 }.frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(.leading)
             }.padding(.vertical, slim ? 8 : 12).contentShape(Rectangle())
         }.buttonStyle(PressStyle()).foregroundStyle(Theme.text).accessibilityIdentifier("room-\(summary.id)")
+            .swipeRowActions(actions, over: Theme.bg)
             .contextMenu {
+                ForEach(actions) { action in Button(action.words, systemImage: action.symbol, action: action.run) }
                 MuteMenu(muted: menuMuted) { mute in
                     Task { await model.setMute(summary.id, mute) }
                 }
             }
             .accessibilityValue(slim && summary.openQuestions > 0 ? (ChatsRowRules.needsYouSpoken(summary.openQuestions) ?? "") : "")
+    }
+
+    /// Read all only while something is unread: no button that does nothing.
+    private var actions: [SwipeRowAction] {
+        let hideIt = SwipeRowAction(title: WorkspaceSwipeRules.hide, symbol: "eye.slash", spoken: WorkspaceSwipeRules.hideHere, quiet: true, run: hide)
+        return summary.unread > 0 ? [SwipeRowAction(title: WorkspaceSwipeRules.readAll, symbol: "checkmark.message", run: readAll), hideIt] : [hideIt]
     }
 
     /// "Mini GPS: App Store release: working…": the chat title bright, the line muted, "working…" in the brand colour.

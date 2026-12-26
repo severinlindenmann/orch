@@ -331,7 +331,7 @@ struct OwnVoiceBubble: View, Equatable {
         }
     }
     private var receipt: some View {
-        ReceiptView(receipt: item.receipt ?? .sent, time: ChatBuilder.timeText(item.at), note: waitNote, onRetry: onRetry, onDiscard: onDiscard)
+        ReceiptView(receipt: item.receipt ?? .sent, time: ChatBuilder.timeText(item.at), note: waitNote, onRetry: onRetry, onDiscard: onDiscard, word: item.receiptWord)
     }
     private var scrubber: some View {
         GeometryReader { proxy in

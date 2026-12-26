@@ -632,3 +632,47 @@ async fn a_shared_report_keeps_its_kind() {
         assert_eq!(s, 422, "{bad}");
     }
 }
+
+/// ORCH-5668: the admin list goes on past 500 reports, so the page's counts are of all of them.
+#[tokio::test]
+async fn admin_list_gives_next_past_500() {
+    let t = start().await;
+    let a = t.add_ws("A").await;
+    readers(&t, &[&a]).await;
+    let first = share(&t, &a, "r-1116-1000-first").await.1["id"].clone();
+    t.app
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1000)
+             INSERT INTO problems(id,ref,from_ws,from_name,created_at,shared_at,blob_id,files,attachments,size,sha256,data)
+             SELECT 'pb_copy'||i,'r-1116-1000-'||i,from_ws,from_name,created_at,shared_at,blob_id,files,attachments,size,sha256,data
+             FROM problems, n",
+            [],
+        )
+        .unwrap();
+    let (mut ids, mut pages, mut path) = (vec![], vec![], "/admin/api/problems".to_string());
+    loop {
+        let (s, v) = t.admin_json("GET", &path, None).await;
+        assert_eq!((s, &v["readers"]), (200, &json!([a.id])));
+        let items = v["items"].as_array().unwrap();
+        pages.push(items.len());
+        ids.extend(items.iter().map(|p| p["id"].clone()));
+        match v["next"].as_str() {
+            Some(n) => path = format!("/admin/api/problems?after={n}"),
+            None => break,
+        }
+    }
+    assert_eq!(pages, [500, 500, 1]);
+    assert_eq!(ids[0], "pb_copy1000", "newest first");
+    assert_eq!(ids[1000], first);
+    ids.sort_by_key(|i| i.to_string());
+    ids.dedup();
+    assert_eq!(ids.len(), 1001, "each one once");
+    // a cursor that is none is said, never read as the first page again
+    let (s, _) = t
+        .admin_json("GET", "/admin/api/problems?after=nope", None)
+        .await;
+    assert_eq!(s, 422);
+}

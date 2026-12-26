@@ -5,7 +5,7 @@ import SwiftUI
 /// Details do the same.
 enum MessageLinks {
     /// What the app opens itself for a tapped address: a file of the ticket (its attachment id) or a shared page that came
-    /// with its key (the address). nil: any other web page, the system opens it.
+    /// with its key (the address). nil: any other web page, it opens over the app (`InAppLink`).
     static func viewerId(_ url: URL) -> String? {
         ArtifactMentions.attachmentId(from: url) ?? (PublishLink(url) != nil ? url.absoluteString : nil)
     }
@@ -45,6 +45,7 @@ enum MessageLinks {
 /// this phone has it; a pull request opens when its address is known. The others only say what they are.
 struct MessageChipRow: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openRoute) private var openRoute
     let text: String
     let workspace: String
     var attachments: [TicketSnapshot.Attachment] = []
@@ -55,7 +56,10 @@ struct MessageChipRow: View {
                 switch chip {
                 case .ticket(let key):
                     if let ticket = MessageLinks.ticket(key: key, workspace: workspace, in: model.tickets, old: model.v2.old ?? [:]) {
-                        Button { model.path.append(.ticket(workspace: workspace, ticket: ticket)) } label: {
+                        Button {
+                            let route = ChatRoute.ticket(workspace: workspace, ticket: ticket)
+                            if let openRoute { openRoute(route) } else { model.path.append(route) }
+                        } label: {
                             label(key, symbol: "number", tint: Theme.brand).frame(minHeight: 44).contentShape(Rectangle())
                         }.buttonStyle(PressStyle()).accessibilityLabel("Open \(key)").accessibilityIdentifier("chip-\(key)")
                     } else {

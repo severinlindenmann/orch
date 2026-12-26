@@ -33,6 +33,12 @@ function searchGroups(q, src) {
   }
   return out.filter(g => g.rows.length);
 }
+// What a Needs you row without a question says and opens. A result the Reviewer left for the person (stopped:
+// reviewer:unsure) is a result to check, as on Home and Review: no work stopped there.
+function searchNeed(item, title) {
+  const check = !item.start && (!item.stopped || item.stopped === 'reviewer:unsure');
+  return {check, label:check ? title + ' is ready to check' : item.stopped ? title + ': the work stopped' : title + ': the helper could not start'};
+}
 // The number of helpers at work, for the Live row of the menu ("2 working"); 0 when Live has no list yet.
 // ORCH-4161: the core's one count (state.counts.working) when the page has it, the very number of Live and Monitor.
 function searchWorking(sessions, counts) {
@@ -45,15 +51,13 @@ function searchWorking(sessions, counts) {
 // text: the page's clean (app.js), handed in: a typeof test of it here would cost the page a script file.
 function searchNeedRow(i, n, t, key, space, text = v => String(v == null ? '' : v).trim()) {
   const q = i.question ? (Array.isArray(t.questions) ? t.questions : []).find(x => x && x.id === i.question) : null, title = text(t.title) || 'Ticket';
-  const stopped = i.stopped && i.stopped !== 'reviewer:unsure';  // a result the Reviewer left for the person is a result (ORCH-5711)
-  const label = q ? text(q.text) || title : stopped ? title + ': the work stopped' : i.start ? title + ': the helper could not start' : title + ' is ready to check';
-  const check = !q && !stopped && !i.start;
+  const need = q ? null : searchNeed(i, title), label = q ? text(q.text) || title : need.label, check = !!need?.check;
   return {id:'need-' + n, label, key, words:title, kind:check ? 'check' : 'question',
     href:check ? (space ? '#space/' + encodeURIComponent(space) + '/review' : '#review') : '#ticket/' + encodeURIComponent(t.id)};
 }
 
 if (typeof module === 'object' && module.exports) {
-  module.exports = {searchGroups, searchHit, searchWorking, searchNeedRow, SEARCH_MAX};
+  module.exports = {searchGroups, searchHit, searchNeed, searchWorking, searchNeedRow, SEARCH_MAX};
 } else {
   (() => {
     const key = t => window.DashHelpers?.ticketKey?.(t) || '';

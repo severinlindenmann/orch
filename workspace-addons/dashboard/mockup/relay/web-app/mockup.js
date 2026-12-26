@@ -5,6 +5,9 @@
   'use strict';
   const page = { chats: 'index.html', tickets: 'ticket.html', needs: 'needs.html', settings: 'settings.html', new: 'new.html', start: 'start.html' };
   document.addEventListener('click', (e) => {
+    // ORCH-6215: Hide in this browser, and Show, lead to the list with the quiet line and back
+    const h = e.target.closest('[data-hide-here], [data-show-here]');
+    if (h) { location.href = h.dataset.hideHere !== undefined ? 'hidden.html' : 'index.html'; return; }
     const t = e.target.closest('[data-tab], [data-go], [data-open-ticket], [data-open-chat], [data-signin], [data-open-group], [data-view], [data-team-open]');
     if (!t) return;
     e.preventDefault();

@@ -62,6 +62,7 @@
           "ticket": { "$ref": "#/$defs/tid" },
           "by": { "type": "string", "minLength": 1, "maxLength": 200 },
           "model": { "type": ["string", "null"], "maxLength": 40 },
+          "agent": { "type": "string", "minLength": 1, "maxLength": 60, "description": "Optional (ORCH-4850). The helper tool the person picked for this start; written only when one was picked." },
           "at": { "$ref": "#/$defs/time" }
         }
       }

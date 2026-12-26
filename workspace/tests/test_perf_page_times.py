@@ -6,8 +6,12 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import shutil
+import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 PERF = Path(__file__).resolve().parents[2] / "e2e" / "perf"
 
@@ -253,3 +257,32 @@ def test_the_second_measurement_runs_only_after_a_miss_and_keeps_failed_reads():
     broken = {"rows": [_row("Factory", 900, failed=[("/addon/factory/api", 502)])]}
     dash = pt.confirmed({"rows": [_row("Factory", 1740)]}, lambda n: broken, _DEV_5739)
     assert pt._against(dash, _DEV_5739)[0] == "Factory: /addon/factory/api answered 502"
+
+
+def _quiet(per_second: list[float | None]) -> dict:
+    """quiet() for a dashboard that uses these processor seconds (the last one stays)."""
+    js = (
+        "const {quiet} = require(process.argv[1]), use = JSON.parse(process.argv[2]); let i = 0, sum = 0;"
+        "const used = () => { const u = use[Math.min(i, use.length - 1)]; if (u === null) return null;"
+        " sum += i ? u : 0; i++; return sum; };"
+        "quiet(used, async () => {}).then(r => console.log(JSON.stringify(r)));"
+    )
+    r = subprocess.run(
+        ["node", "-e", js, str(PERF / "quiet.cjs"), json.dumps(per_second)],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    )
+    return json.loads(r.stdout)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="no node here")
+def test_the_idle_minute_starts_when_no_build_runs():
+    """ORCH-4942: a build still running when the minute began was measured as idle time."""
+    assert _quiet([0, 0.05]) == {"waited": 5, "calm": True}  # at rest already
+    assert _quiet([0, *[1.0] * 9, 0.05]) == {"waited": 14, "calm": True}  # 9 s of a build, then 5 s of rest
+    assert _quiet([0, 0.05, 0.05, 1.0, 0.05]) == {"waited": 8, "calm": True}  # a build that starts meanwhile
+    assert _quiet([0, 0.9]) == {"waited": 60, "calm": False}  # never at rest: measured anyway
+    assert _quiet([None]) == {"waited": 0, "calm": None}  # Windows: no reading, as before

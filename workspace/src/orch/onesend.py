@@ -35,6 +35,7 @@ SCHEMA_V2 = "orch.msg/2"
 PERSON = "person"
 FANOUT = "fanout"  # the relay serves §12: send once to person, a chat or a workspace
 CHAT_SEQ = "chat_seq"  # the relay keeps the host's `seq` on top of the signed bytes (§12.11, ORCH-3186)
+PUSH_COPY = "push_copy"  # the relay takes `push_envelope`, the signed words of a push (ORCH-5809)
 CHAT_ITEMS = ("message", "request", "command")  # the kinds that are lines of a chat and take a `seq` (§12.11)
 _PHONE = re.compile(r"ph_[a-z0-9]{10}")
 _WS = re.compile(r"ws_[a-z0-9]{10}")
@@ -391,6 +392,7 @@ _QUESTION_KEEP = (
     "previews",
     "scope",
     "action",
+    "space",  # ORCH-4228: the Space of the ticket, so the phone shows the question in it
 )
 
 
@@ -552,7 +554,7 @@ def note_rev(root: Path, key: str, rev) -> None:
     (§12.3)."""
     if not isinstance(rev, int) or isinstance(rev, bool) or rev < 0:
         return
-    with tickets._locked(root, "relay-revs"):
+    with tickets.locked(root, "relay-revs"):
         d = _revs(root)
         if rev > int(d.get(key) or 0):
             _keep_rev(d, key, rev)
@@ -561,7 +563,7 @@ def note_rev(root: Path, key: str, rev) -> None:
 
 def next_rev(root: Path, key: str, at_least: int = 1) -> int:
     """The next rev for `key`: above every rev seen or sent for it, and at least `at_least`."""
-    with tickets._locked(root, "relay-revs"):
+    with tickets.locked(root, "relay-revs"):
         d = _revs(root)
         rev = max(int(d.get(key) or 0) + 1, at_least)
         _keep_rev(d, key, rev)
@@ -641,7 +643,7 @@ def _numbered(root: Path, m: dict) -> dict:
     ):
         return m
     lines = _ticket_lines(root, m)
-    with tickets._locked(root, "relay-chat-seq"):
+    with tickets.locked(root, "relay-chat-seq"):
         d = net.read_json(_seq_path(root), {})
         d = d if isinstance(d, dict) else {}
         last = d.get(chat)
@@ -655,7 +657,7 @@ def _numbered(root: Path, m: dict) -> dict:
 def _claim_rev(root: Path, key: str, rev, mid: str) -> int:
     """`rev` when it is above every rev known for `key` (or this message holds it already), else the next."""
     rev = rev if isinstance(rev, int) and not isinstance(rev, bool) and rev > 0 else 0
-    with tickets._locked(root, "relay-revs"):
+    with tickets.locked(root, "relay-revs"):
         d = _revs(root)
         known = int(d.get(key) or 0)
         if rev > known or (rev == known and d.get("id:" + key) == mid):
@@ -733,7 +735,7 @@ def note_relay_state(root: Path, m: dict) -> str:
     note_rev(root, f"item:{of}", rev)
     value = str(st.get("value") or "")
     where = st.get("where") if st.get("where") in WHERE else None
-    with tickets._locked(root, "relay-item-state"):
+    with tickets.locked(root, "relay-item-state"):
         d = _items(root)
         cur = d.get(of) if isinstance(d.get(of), dict) else {}
         if int(cur.get("rev") or 0) >= rev:
@@ -754,7 +756,7 @@ def note_relay_state(root: Path, m: dict) -> str:
 
 
 def _owner_settled(root: Path, of: str, value: str, where: str | None, rev: int) -> None:
-    with tickets._locked(root, "relay-item-state"):
+    with tickets.locked(root, "relay-item-state"):
         d = _items(root)
         d.pop(of, None)
         d[of] = {"value": value, "where": where, "rev": rev, "from_relay": False}
@@ -938,14 +940,21 @@ def _as_v1_answer(root: Path, m: dict) -> dict | None:
     a = m.get("answer") if isinstance(m.get("answer"), dict) else {}
     if not isinstance(asked, dict):
         return None
-    try:
-        t = tickets.load(root, str(asked.get("ticket")))
-        q = next(x for x in t["questions"] if x.get("id") == asked.get("question_id"))
-    except (Refused, OSError, ValueError, KeyError, StopIteration):
-        return None
-    labels = [str(o) for o in (asked.get("options") or q.get("options") or [])]  # as they were sent
+    if asked.get("review") is True or asked.get("proposal") is True:
+        # ORCH-5607: a review round ("review-N") and a ticket proposal (no ticket) are no ticket question:
+        # their words are fixed, and relay._apply_answer hands them to the review or the proposal path
+        labels = relay.REVIEW_OPTIONS if asked.get("review") is True else relay.PROPOSAL_OPTIONS
+    else:
+        try:
+            t = tickets.load(root, str(asked.get("ticket")))
+            q = next(x for x in t["questions"] if x.get("id") == asked.get("question_id"))
+        except (Refused, OSError, ValueError, KeyError, StopIteration):
+            return None
+        labels = [str(o) for o in (asked.get("options") or q.get("options") or [])]  # as they were sent
     by_id = dict(zip(option_ids(labels), labels, strict=False))
     text = by_id.get(str(a.get("option"))) if a.get("option") != "other" else a.get("text")
+    if asked.get("review") is True and text == "changes" and str(a.get("text") or "").strip():
+        text = a["text"]  # Ask for changes: the person's words are the note (a bare "changes" is none)
     if not isinstance(text, str) or not text.strip():
         return None
     body = m.get("body") if isinstance(m.get("body"), dict) else {}
@@ -1030,7 +1039,7 @@ def device_answer(root: Path, m: dict) -> tuple[str, str | None]:
     note, tid = relay._apply_answer(root, v1)
     if tid and v1["body"].get("discard"):  # closed without an answer: every place says why
         owner_state(root, of, "taken_back", _where_of(m), tickets.DISCARDED, chat, tk)
-    elif tid:
+    elif tid or note == relay.PROPOSAL_NOT_NOW:  # "Not now" makes no ticket and is still the person's answer
         owner_state(root, of, "answered", _where_of(m), None, chat, tk)
     else:
         owner_state(root, of, "expired", "orch", not_accepted(note, _where_of(m)), chat, tk)

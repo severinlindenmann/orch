@@ -93,7 +93,7 @@ final class SortedPhoneTests: XCTestCase {
         XCTAssertEqual(SortedRules.moveTargets(s, topics: topics).map(\.ticket), ["t_9m2x4b", "t_4p8r2s"])
         XCTAssertEqual(SortedRules.moveTargets(s, topics: topics, query: "offs").map(\.ticket), ["t_4p8r2s"])
         XCTAssertEqual(SortedRules.moveTargets(s, topics: topics, query: "quarterly"), [])
-        XCTAssertEqual(SortedRules.movedText(to: "chat", label: "Keep in Chat"), "Kept in Chat")
+        XCTAssertEqual(SortedRules.movedText(to: "chat", label: "Keep in General chat"), "Kept in General chat")
         XCTAssertEqual(SortedRules.movedText(to: "t_9m2x4b", label: "Website launch"), "Moved to Website launch")
     }
 }

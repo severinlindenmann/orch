@@ -43,7 +43,19 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let info = response.notification.request.content.userInfo
         let id = PushPayload.messageId(info), textWorkspace = PushPayload.textWorkspace(info), ticket = PushPayload.ticket(info)
         let textId = PushPayload.textId(info)
+        // ORCH-5927: an option tapped on the notification itself; iOS keeps the app awake until the handler is called
+        if let option = PushAnswer.option(of: response.actionIdentifier), let id, let ws = info["workspace"] as? String {
+            let c = response.notification.request.content
+            let shown = NoticeWords(title: c.title, subtitle: c.subtitle, body: c.body, category: c.categoryIdentifier)
+            nonisolated(unsafe) let envelope = info["envelope"]
+            Task { @MainActor in
+                await AppDelegate.answer(messageId: id, workspace: ws, shown: shown, envelope: envelope, option: option)
+                completionHandler()
+            }
+            return
+        }
         DispatchQueue.main.async {
+            if let id { (AppDelegate.model ?? AppDelegate.launched)?.takeBackHeld(id) }
             if let textWorkspace { AppDelegate.handleTap(textWorkspace: textWorkspace, ticket: ticket, textId: textId) } else { AppDelegate.handleTap(messageId: id) }
             completionHandler()
         }
@@ -51,10 +63,25 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                             withCompletionHandler completionHandler: @escaping @Sendable (UNNotificationPresentationOptions) -> Void) {
+        let workspace = notification.request.content.userInfo["workspace"] as? String
         DispatchQueue.main.async {
             if let model = AppDelegate.model { Task { await model.refresh() } }
+            // hidden on this phone, and the relay did not hear of it yet (ORCH-6215)
+            if let workspace, AppDelegate.model?.isHiddenHere(workspace) == true { return completionHandler([]) }
             completionHandler([.banner, .sound])
         }
+    }
+
+    /// The app's model from its first moment: iOS may start the app in the background for an answer, without any screen.
+    static weak var launched: AppModel?
+    static func answer(messageId: String, workspace: String, shown: NoticeWords, envelope: Any?, option: String) async {
+        guard let model = model ?? launched else {
+            return await AnswerNotice.open.post(messageId: messageId, workspace: workspace)
+        }
+        let holder = BackgroundTaskHolder()
+        holder.id = UIApplication.shared.beginBackgroundTask(withName: "orch-notice-answer") { MainActor.assumeIsolated { holder.end() } }
+        await model.answerFromNotice(messageId: messageId, workspace: workspace, shown: shown, envelope: envelope, option: option)
+        holder.end()
     }
 
     /// A tap that arrives before the model exists (app launched from terminated by the tap) waits here.
@@ -124,15 +151,21 @@ enum PushClear {
         let grace = line.addingTimeInterval(60)
         return parse(markAt).map { min($0, grace) } ?? line
     }
+    static func covered(_ notes: [Note], workspace: String) -> [String] { notes.filter { $0.workspace == workspace }.map(\.id) }
     static func clear(workspace: String, ticket: String, upTo: Date?) {
         guard let upTo else { return }
+        clear { covered($0, workspace: workspace, ticket: ticket, upTo: upTo) }
+    }
+    /// Read all, or hidden on this phone (ORCH-6215): everything this workspace has on the lock screen.
+    static func clear(workspace: String) { clear { covered($0, workspace: workspace) } }
+    private static func clear(_ which: @escaping @MainActor ([Note]) -> [String]) {
         Task { @MainActor in
             let center = UNUserNotificationCenter.current()
             let notes = await center.deliveredNotifications().map { n in
                 let info = n.request.content.userInfo
                 return Note(id: n.request.identifier, workspace: info["workspace"] as? String, ticket: PushPayload.ticket(info), date: n.date)
             }
-            let ids = covered(notes, workspace: workspace, ticket: ticket, upTo: upTo)
+            let ids = which(notes)
             if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
         }
     }

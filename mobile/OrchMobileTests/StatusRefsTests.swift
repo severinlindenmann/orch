@@ -57,7 +57,7 @@ final class StatusRefsTests: XCTestCase {
         XCTAssertFalse(a.isArchived(key: "g", status: nil, lastAt: old, muted: false))
         for s in [TopicStatus.working, .waitingOnYou, .review, .backlog] { XCTAssertFalse(ArchiveStore.canDelete(s), "\(s)") }
         for s in [TopicStatus.done, .stopped, .didntWork] { XCTAssertTrue(ArchiveStore.canDelete(s), "\(s)") }
-        XCTAssertTrue(ArchiveStore.canDelete(nil))
+        XCTAssertFalse(ArchiveStore.canDelete(nil), "General is always there")
     }
 
     // MARK: references
@@ -110,6 +110,6 @@ final class StatusRefsTests: XCTestCase {
         guard case .link(_, let prTitle, _, _) = rows[4] else { return XCTFail("add-on link") }
         XCTAssertEqual(prTitle, "Add CSV export")
         let unknown = RefRow.rows([TicketRef(rawKind: "ticket", ticket: "t_zzzzzz")], lookup: { _ in nil }, attachments: { _, _ in nil })
-        XCTAssertEqual(unknown, [.ticket(id: "ref0", label: "Another topic", known: false)])
+        XCTAssertEqual(unknown, [.ticket(id: "ref0", label: "Another ticket", known: false)])
     }
 }

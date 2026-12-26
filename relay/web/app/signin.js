@@ -30,7 +30,7 @@
     if (V.view && V.view.src) URL.revokeObjectURL(V.view.src);
     Object.assign(V, { view: null, pins: [], pinMode: false, pinEdit: null, settings: null, settingsAsked: false });
     if (state === 'cut') markCut(); else webMark(false);
-    feedReset(); feedForget(); dropDev(); keysDrop(); blobsDrop(); offlineForget();
+    draftsForget(); feedReset(); feedForget(); hereForget(); dropDev(); keysDrop(); blobsDrop(); offlineForget();
     DEV = null; DKEY = null; MEMKEY = null; clearInterval(timer);
     Object.assign(D, { ws: [], tickets: [], questions: [], messages: [], thread: [], loaded: false });
     for (const id of ['b-list', 'b-thread']) { const el = document.getElementById(id); if (el) el.innerHTML = ''; }
@@ -52,7 +52,7 @@
       await loadAll(); if (withThread !== false) await loadThread();
       if (!ifNew || was !== D.sig + JSON.stringify(D.thread)) render();
       badgeAgain(); snapSave(); pushStateSave(); if (P.out.length) outboxFlush();
-      newsLoad();
+      newsLoad(); hereSync();
     } catch (e) { if (e instanceof Cut) cut(); } finally { busy = false; }
   }
   // The live stream says something came in the old format (ORCH-4939): read it now, at most once a second; a read
@@ -102,6 +102,7 @@
   async function meWeb() {
     try {
       const r = await fetch('/app/me', { headers: webHeaders(), credentials: 'same-origin', cache: 'no-store' });
+      clockFrom(r);
       if (r.status >= 500) return OFFLINE; // the relay is down or restarting: not signed out
       return r.ok ? await r.json() : null;
     } catch (_) { return OFFLINE; } // no connection
@@ -147,6 +148,7 @@
     SHARED = !!me.shared;
     webMark(!SHARED);
     if (SHARED) { await feedForget(); await keysDrop(); await offlineForget(); }
+    draftsLoad();
     try { DKEY = await ensureKey(me); } catch (x) { if (x instanceof Cut) return cut(); DKEY = null; }
     P.offline = false;
     if (!SHARED) await swStart();

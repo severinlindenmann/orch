@@ -21,10 +21,13 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | work that stopped and needs a look: an old question, no news for a day, past due, a helper that stopped (owner, ORCH-2626) | Blocked (Tickets view and pill, Review card, helper state, Home and Insights numbers) | `stuck` (`orch counts`, `?view=stuck`, helper state `stuck`) | Stuck |
 | a helper that waits for something that is not you: its own command, a time, another ticket, the checks of a pull request (owner, ORCH-4858) | Waiting (helper state on Live, Home and the ticket; the line beside it says for what) | helper state `waiting` | On hold |
 | a ticket whose new lines and finished result ring on the phone, because the person wrote in it or started it there (owner, ORCH-5921) | News on / News off (one button in the ticket) | `ticket_news`, `news` | Follow, Subscribe |
+| a person takes a workspace out of the lists of one phone or one browser, and only there (owner, ORCH-6215) | Hide on this phone / Hide in this browser; "2 hidden on this phone" (the line that opens them); Show | (this phone or browser keeps it) | Archive (for a workspace), Snooze (for a workspace) |
+| every chat of a workspace is marked read at once (owner, ORCH-6215) | Read all | read marks, `ticket_news` seen | Mark as read (for a workspace) |
 | question with options | Question / Your answer | `question`, `q1` | Approval, Sign-off |
 | a click that decides for the person (a sync address, which version to keep) | Confirm / Needs your OK / Confirmed | `sign` (the click), `seen` | Sign, Signed, Signature, signed, signature ("Sign in" for the page login stays) |
 | a question the helper withdrew | Taken back: <reason> | `--take-back`, `taken_back` | Cancelled, Deleted, Withdrawn |
 | the person closes a question that no longer matters, without an answer (owner, ORCH-3069) | Discard (button on the question card); it then reads "Taken back: Discarded by the person" | `orch answer <id> q1 --discard` | Dismiss, Skip, Ignore |
+| the one chat with a workspace's helper that is about no ticket (owner, ORCH-6216) | General chat (phone, web app); its messages older than the archive setting are under Older messages. The dashboard's page that holds several chats stays Chat | `orch chat`, `general: true` | Your helper (as the chat's name), Earlier (as the list's name) |
 | the task a question belongs to, on its card | About: <task text> | `--check c1` | Regarding, Subject |
 | the suggested option | Suggested | `recommended` | Recommended |
 | how much attention a Review card needs (owner, 26 Nov, ORCH-2184) | Quick look / Short decision / Take your time (tiles over the lanes); a round of up to 5 ends on What you decided | `attention.group` quick, short, time; `orch review list --group` | Decide (as a group name), about N min |
@@ -39,7 +42,9 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | an AI tool working | its adapter label (Claude, Codex, ...) | `agent:<tool>` | Bot, Agent, Agents (the screen word is helper; add-on texts are word-checked too) |
 | the person | You / first name | `human:<name>`; a password or relay sign-in `human:pw.p_…` / `human:relay.rp_…`, always shown as the current name | Human |
 | where it was done | dashboard, phone, terminal | `via` | CLI |
-| the phone's place with each workspace's pinned pages and dashboard (owner pick D1, ORCH-3542) | Start (bottom bar: Chats, Start); Dashboard | `pins`, `dashboard_url` (relay) | Launcher |
+| the phone's first place, what waits for the person in every workspace (owner pick A, ORCH-5922) | Needs you (bottom bar: Needs you, Tickets, Workspaces, Inbox); Holds up work; Results to check | `needsYou` | Start (as a bottom bar word), Chats (as a bottom bar word) |
+| the phone's tab with tickets of all workspaces, and a ticket kept on top there (owner pick A, ORCH-5923) | Tickets; Pinned, then Today, Yesterday and the days before (owner, ORCH-6217); Pin this ticket, Unpin; New ticket | `ticketPins` (kept on the phone) | Favourites (on the phone), Starred (on the phone), Bookmarks (on the phone) |
+| a workspace's pinned pages and dashboard on the phone (on its screen, ORCH-5922) | the page's title; Dashboard | `pins`, `dashboard_url` (relay) | Launcher |
 | another workspace | its name (landing-site) | `ws_...` | Peer, Node |
 | stop all automation | Pause automation / Paused | `orch pause`, `orch resume` | Stop all, Kill switch, Disable |
 | outside item | its tool's name + its own word ("GitHub issue", "Jira issue") | web reference | "Issue" alone |
@@ -72,6 +77,11 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | the most dollars an API credit or helper tool may spend | Limit ("Limit $100 a month", "No limit") | `orch usage limit <account> '$100'` | Stop |
 | private network | private network (VPN) | - | NetBird (any product name) |
 | the card for a ticket's result to look at (owner, 26 Nov, ORCH-2178) | Test results | `test_results` | Check result |
+| how many helpers work before orch starts no more by itself; a person's own Start still goes (owner pick A, ORCH-4530; one name on Settings and Queue, ORCH-5017) | Helpers working at once (Settings > Limits, Tickets > Queue) | `workspace.auto_max` | Helpers at once (it named this number on Queue and the hard limit on Settings) |
+| the hard limit for every start, a person's own too (ORCH-16, ORCH-5017) | Never more than (Settings > Limits, Queue > More settings); in a sentence "the helper limit" | `workspace.live_max` | Helpers at once |
+| orch starts To do tickets on its own (ORCH-5017) | Start tickets by themselves (Settings > Limits, Tickets > Queue) | `workflow.dispatcher` | Start waiting tickets by budget |
+| a helper writes title, description and first steps when a ticket is saved without starting it (ORCH-741, ORCH-5017) | Prepare new tickets when I save (Settings > Limits, Queue > More settings); its cap: Tickets prepared per day | `workflow.prepare_on_save`, `workflow.prepare_daily_limit` | Prepare tickets when I save, Prepare new tickets right away |
+| how much of the week's budget orch uses before it starts no new ticket by itself (ORCH-4520, ORCH-5017) | Use of the weekly budget ("up to 80 %"; Settings > Limits, Queue > More settings) | `workflow.budget_cap_percent` | Budget cap, Budget for this workspace |
 | the card for a finished ticket no check ran on (owner, 22 Dec, ORCH-4896) | Result; asks "You decide: Is <ticket> done?"; "All N steps are done, each with evidence." ("tested" only when a check ran) | `result` | Document (for a finished ticket) |
 | the card with ideas to sort (owner, 22 Dec, ORCH-4896) | Ideas | `ideas` (`orch ask --idea`) | Document (for ideas) |
 | the click that puts something live on Review (owner, 22 Dec, ORCH-4896) | Put it live (button, the strip after the click, Answered) | `put_live`, stored answer `Merge` | Merge (on a Review card that puts something live) |
@@ -83,3 +93,6 @@ Rules
 - Words are the same in sentences: "Needs you (2)", "Answered Yes · Marco · phone", "Evidence on this task".
 - The agent's own text (what it writes in a ticket) is not rewritten. Only words that orch itself puts on screen follow the table.
 - Add a word here first, then in the UI; the test list is in `brand/tests/test_wording.py`.
+- A plain word in the last column is banned on every dashboard page (`e2e/dash_page_health.cjs`), also when the row
+  is about the phone. To ban it in one place only, add a note in brackets: `Merge (on a Review card)`. A new plain
+  word also goes into `PAGE_WIDE` in `brand/tests/test_wording.py`.

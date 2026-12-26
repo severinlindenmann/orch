@@ -75,21 +75,20 @@ final class ArchiveStoreTests: XCTestCase {
         XCTAssertFalse(a.isArchived(key: "k", status: .done, lastAt: old, muted: false, now: now))
     }
 
-    func testDeleteOfferedOnlyForFinishedChatsAndGeneral() {
+    func testDeleteOfferedOnlyForFinishedChats() {
         XCTAssertFalse(ArchiveStore.canDelete(.working)); XCTAssertFalse(ArchiveStore.canDelete(.waitingOnYou))
-        XCTAssertTrue(ArchiveStore.canDelete(.done)); XCTAssertTrue(ArchiveStore.canDelete(.stopped)); XCTAssertTrue(ArchiveStore.canDelete(nil))
+        XCTAssertTrue(ArchiveStore.canDelete(.done)); XCTAssertTrue(ArchiveStore.canDelete(.stopped)); XCTAssertFalse(ArchiveStore.canDelete(nil), "General is always there")
     }
 
-    func testSplitGroupsArchivedAndHidesGeneral() {
+    func testSplitGroupsArchivedAndNeverGeneral() {
         var a = ArchiveStore()
         let s = summary([topic("t1", .done, at: "2026-11-10T10:00:00Z"), topic("t2", .working, at: "2026-11-19T10:00:00Z")], generalAt: "2026-11-15T10:00:00Z")
         a.archive(key("t1"), lastAt: "2026-11-10T10:00:00Z")
         a.archive(ReadState.key(.general(workspace: ws)), lastAt: "2026-11-15T10:00:00Z")
+        a.autoDays = 3
         let r = a.split(s, now: now)
         XCTAssertEqual(r.topics.map(\.id.ticket), ["t2"])
-        XCTAssertFalse(r.general)
-        XCTAssertEqual(r.archived.map(\.title), ["Your helper", "t1"])
-        XCTAssertTrue(r.archived[0].isGeneral)
+        XCTAssertEqual(r.archived.map(\.title), ["t1"], "a mark an older app left on General is ignored")
     }
 
     func testEraseHidesOldMessagesAndTheTopic() {

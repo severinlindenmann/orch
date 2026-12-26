@@ -11,7 +11,7 @@ enum SortedRules {
 
     /// A place's name: its title, else its key, else "a ticket"; Chat for Chat.
     static func name(_ p: SortedPlace) -> String {
-        guard p.isTicket else { return "Chat" }
+        guard p.isTicket else { return ConversationRules.generalName }
         let t = (p.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return t.isEmpty ? (p.key ?? "a ticket") : t
     }
@@ -26,12 +26,13 @@ enum SortedRules {
             if !why.isEmpty { parts.append(why) }
             return parts.joined(separator: " · ")
         }
-        return why.isEmpty ? nil : "→ Chat · " + why
+        // the computer names its own page "Chat" in this one reason; here the text stands in General chat (ORCH-6216)
+        return why.isEmpty ? nil : "→ General chat · " + (why == "kept in Chat by you" ? "kept here by you" : why)
     }
 
     static func showsMove(_ s: SortedLine) -> Bool { line(s) != nil }
 
-    /// The "Where does this go?" card: its note and the tickets it offers (New ticket and Keep in Chat always follow).
+    /// The "Where does this go?" card: its note and the tickets it offers (New ticket and Keep in General chat always follow).
     static func card(_ s: SortedLine) -> (note: String, options: [SortedPlace])? {
         guard s.unsure == true else { return nil }
         let note = s.why == "orch is not sure" ? "orch is not sure" : "Best guess first"
@@ -59,7 +60,7 @@ enum SortedRules {
 
     /// The words after a Move is chosen (the dashboard's toast words).
     static func movedText(to: String, label: String) -> String {
-        to == "chat" ? "Kept in Chat" : to == "new" ? "Made a new ticket" : "Moved to " + label
+        to == "chat" ? "Kept in General chat" : to == "new" ? "Made a new ticket" : "Moved to " + label
     }
 
     /// A Move that was sent waits this long for the workspace's new line; then the old line shows again.

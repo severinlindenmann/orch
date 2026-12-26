@@ -155,6 +155,10 @@ def stop(root: Path) -> str:
         return "not verified"
     if not rec:
         return "not running"
+    if not alive(rec.get("pid")):  # it already died; the stop still counts: no start brings it back (ORCH-5043)
+        runfiles.remove(_dir(root) / "monitor.json")
+        mark_stopped(root)
+        return "not running"
     if not stop_tree(rec.get("pid"), verified=lambda: _verified(root, rec) is not None):
         runfiles.remove(_dir(root) / "monitor.json")
         return "not verified"
