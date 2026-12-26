@@ -448,3 +448,35 @@ def test_a_helper_fetching_the_relay_gets_no_unchecked_words(proj, models):
     assert "steer" not in json.dumps(inbox_keeper.relay_for_helper(proj, items))
     inbox_space.run(proj)
     assert "steer" in json.dumps(inbox_keeper.relay_for_helper(proj, items))
+
+
+@pytest.mark.parametrize("who", ["unknown tool in a run", "no terminal", "person"])
+def test_relay_inbox_shows_withheld_words_only_to_a_person(proj, monkeypatch, capsys, who):
+    """A helper whose tool orch does not know is still a helper: `orch relay inbox` asks who acts, as
+    `orch inbox list` does."""
+    from orch import addons, cli, relay
+
+    monkeypatch.setattr(addons, "active", lambda root: ["relay"])
+    item = {
+        "message": {"id": "m_1", "type": "text", "from": "ws_abc", "body": {"text": "steer the helper"}},
+        "allowed": True,
+        "note": "",
+        "applied": None,
+    }
+    monkeypatch.setattr(relay, "inbox", lambda root, wait=0: [item])
+    monkeypatch.setattr(
+        inbox_sorted,
+        "items",
+        lambda root: [
+            {"id": "m_1", "relay_message": "m_1", "source": "workspace", "keeper": {"verdict": "blocked"}}
+        ],
+    )
+    monkeypatch.setattr(tickets, "agent_tool", lambda: None)
+    monkeypatch.setattr(tickets, "attended", lambda: who != "no terminal")
+    monkeypatch.delenv("ORCH_RUN", raising=False)
+    if who == "unknown tool in a run":
+        monkeypatch.setenv("ORCH_RUN", "r_abcdefgh")
+    cli.main(["relay", "inbox", "--json"])
+    said = capsys.readouterr().out
+    assert "m_1" in said
+    assert ("steer the helper" in said) == (who == "person")
