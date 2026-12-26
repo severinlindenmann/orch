@@ -1964,7 +1964,9 @@ def _inbox_line(i: dict, root: Path) -> str:
         return f"{head}: {clean_untrusted(str(b.get('text') or ''), 300)} - {i['note']}{tail}"
     if i["note"]:
         return f"{head}: {i['note']}{tail}"
-    reply = f' - reply: orch relay send {m["from"]} "<text>"' if m["from"].startswith("ph_") else ""
+    reply = ""
+    if m["from"].startswith("ph_"):  # ORCH-6243: the limit comes with the command, on the same line
+        reply = f' - reply: orch relay send {m["from"]} "<text>" {msgsummary.reply_hint().strip()}'
 
     def c(v, n=2000):
         return clean_untrusted(str(v or ""), n)
