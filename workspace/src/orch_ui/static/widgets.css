@@ -3043,10 +3043,13 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 .device-app .x-start-busy{color:var(--needs-you)}
 .device-app .x-start-more{flex:none;margin-left:auto}
 .device-app .x-start:has(.x-start-more[open]){overflow:visible}
-.device-app .x-away{margin-top:var(--s3)}
+.device-app .x-away{margin-top:var(--s3);min-width:0} /* a long name is cut, Show stays in the list */
 .device-app .x-away>summary{min-height:var(--touch);color:var(--text-muted)}
 .device-app .x-away>.card{margin-top:var(--s1)}
+.device-app .x-away>.x-list-note{margin:var(--s1) 0 var(--s2)}
 .device-app .x-away-row{display:flex;align-items:center;gap:var(--s3);padding:var(--s2) var(--s4)}
+.device-app .x-away-row>.grow{flex:1;min-width:0}
+.device-app .x-away-row>.btn{flex:none}
 .device-app .x-away-row+.x-away-row{border-top:1px solid var(--border)}
 .device-app .x-start-body{display:grid;gap:var(--s2);padding:var(--s3) var(--s4)}
 .device-app .x-start-body>.meta{margin:0}
