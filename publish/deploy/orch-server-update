@@ -221,7 +221,10 @@ chmod 0755 "$WORK/$NAME"
 [ "$(as_service "$WORK/$NAME" --version)" = "$NAME $LATEST ($COMMIT)" ] \
     || fail "The download does not run here as $NAME $LATEST. Nothing was changed."
 
-cp -p "$BIN" "$WORK/previous" && mv -f "$WORK/previous" "$BIN.previous"
+# without the old program kept there is no way back: stop before the swap (a full disk), and never
+# leave an older .previous to be put back in its place
+cp -p "$BIN" "$WORK/previous" && mv -f "$WORK/previous" "$BIN.previous" \
+    || fail "Could not keep the old program as $BIN.previous (is the disk full?). Nothing was changed."
 # From here the run always ends in one of two states, the new version answering or the old program back and
 # started: a closed terminal or Ctrl-C no longer stops it halfway.
 trap '' HUP INT TERM PIPE
