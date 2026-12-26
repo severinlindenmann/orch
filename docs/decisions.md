@@ -11,6 +11,11 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   off is named. Only key, title, state and time of a hit leave the computer; hidden tickets never do. A Tickets tab
   with this search lists pinned and recent tickets of all workspaces; pins stay on the phone, the 20 most recently
   changed ones are Recent.
+- 2026-12-25 (ORCH-5821, 5829 to 5834, owner "Yes, all seven" on ORCH-5832): **what arrives from elsewhere starts or
+  sends nothing unnoticed.** "Start tickets by themselves" and the Reviewer's switches count only when a person turned
+  them on on this computer; a relay admin's program waits for one OK; MCP keys and sign-in hosts, Backup's secret check
+  and removals, and cards from another computer are checked or named (#6707). Here R5.3 does not apply: the files and
+  programs come from outside.
 - 2026-12-23 (ORCH-5290, owner pick A on q1): **a test instance has its own personal skills folder.** A dev or
   test install with `ORCH_HOME_STRICT` and `ORCH_HOME` under `<account home>/.orch-test` shows and changes the agent
   tools' personal files of its own `HOME` there, never the account's. Every other start keeps the account's home.
