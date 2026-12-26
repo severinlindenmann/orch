@@ -416,6 +416,11 @@ def test_plan_skips_github_own_pages(prws):
                 {"url": "https://github.com/users/someone/projects/1"},
                 {"url": "https://github.com/marketplace/actions/checkout"},
                 {"url": "https://github.com/Settings/tokens"},
+                # ORCH-5527: pasted pictures, advisories and Copilot are GitHub's own pages too
+                {"url": "https://github.com/user-attachments/assets/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0"},
+                {"url": "https://github.com/advisories/GHSA-aaaa-bbbb-cccc"},
+                {"url": "https://github.com/copilot/c/123"},
+                {"url": "https://github.com/github-copilot/pro"},
                 {"url": "https://github.com/acme/app"},
             ],
         ),
