@@ -1085,7 +1085,7 @@ def _decision(q: dict, card: dict, verdict: str, picked, note) -> dict:
         action = "use" if choose else "approve"
         changes = []
     elif verdict == "no" and str(q.get("kind", "")).startswith("relay:") and card.get("no_label") in ids:
-        # ORCH-6261: on a request card "no" is its Decline. Only there: a run card's no_label is its other answer
+        # ORCH-6261: on a request card "no" is its Decline. A run card has a no_label too
         action, picked, changes = "use", card["no_label"], []
     elif verdict == "no":
         action, picked, changes = ("none_of_these" if choose else "dont"), None, []
