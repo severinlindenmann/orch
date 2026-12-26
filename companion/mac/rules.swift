@@ -37,6 +37,10 @@ struct MeetingRule: Equatable {
 
 let rulesMax = 50
 
+/// A meeting's title as a rule keeps it: one line, at most 120 characters. Kept and looked up through this one
+/// function, so a longer title finds its rule again (ORCH-5525).
+func ruleTitle(_ s: String) -> String { String(oneLine(s).prefix(120)) }
+
 /// The words a title is matched by: one line, lower case, single spaces.
 func ruleKey(_ s: String) -> String {
     oneLine(s).lowercased().split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
@@ -51,7 +55,7 @@ func seriesHash(_ id: String) -> String {
 /// "Weekly sync" stay apart). Pure, checked by --selftest.
 func ruleFor(_ rules: [MeetingRule], title: String?, series: String?) -> MeetingRule? {
     if let s = series, let r = rules.first(where: { $0.series == s }) { return r }
-    guard let t = title.map(ruleKey), !t.isEmpty else { return nil }
+    guard let t = title.map({ ruleKey(ruleTitle($0)) }), !t.isEmpty else { return nil }
     return rules.first { ruleKey($0.title) == t && ($0.series == nil || series == nil) }
 }
 
@@ -94,7 +98,7 @@ func readRules(_ home: URL) -> [MeetingRule] {
         guard let t = r["title"] as? String, !oneLine(t).isEmpty, let w = r["workspace"] as? String, !w.isEmpty,
               w.count <= 200 else { return nil }
         let ticket = (r["ticket"] as? String).flatMap { $0.isEmpty || $0.count > 24 ? nil : $0 }
-        return MeetingRule(title: String(oneLine(t).prefix(120)), series: r["series"] as? String, workspace: w,
+        return MeetingRule(title: ruleTitle(t), series: r["series"] as? String, workspace: w,
                            workspaceName: String(oneLine(r["workspace_name"] as? String ?? "Workspace").prefix(120)),
                            ticket: ticket, newTicket: r["new_ticket"] as? Bool ?? false, made: r["made"] as? String ?? "")
     }
@@ -121,7 +125,7 @@ func applyAlways(_ home: URL, meeting: CalendarEvent, choice c: CardChoice, alwa
     guard let w = c.workspace else { return }  // "Only this Mac" this once: the rule stays as it is
     var rules = readRules(home)
     if always {
-        rules = rulesWith(rules, MeetingRule(title: String(oneLine(meeting.title).prefix(120)), series: meeting.series,
+        rules = rulesWith(rules, MeetingRule(title: ruleTitle(meeting.title), series: meeting.series,
                                              workspace: w, workspaceName: workspaceName, ticket: c.ticket,
                                              newTicket: c.newTicket, made: iso.string(from: now)))
     } else if let had = ruleFor(rules, title: meeting.title, series: meeting.series) {
@@ -179,6 +183,16 @@ func rulesSelftest() -> Int {
     check(readRules(dir).count == 1, "Only this Mac makes no rule and keeps the old one")
     applyAlways(dir, meeting: meeting, choice: CardChoice(workspace: "w1", ticket: "ALTY-60"), always: false, workspaceName: "Kistler")
     check(readRules(dir).isEmpty, "unticked: the rule is gone")
+    // a title over 120 characters and no series: the rule is found again, and unticking removes it (ORCH-5525)
+    let long = ev("Quarterly planning " + String(repeating: "x", count: 111), 0, 30)
+    check(long.title.count == 130 && long.series == nil, "a 130 character title without a series")
+    applyAlways(dir, meeting: long, choice: CardChoice(workspace: "w2", ticket: nil, newTicket: true), always: true, workspaceName: "Pilatus")
+    let longRules = readRules(dir)
+    check(longRules.count == 1 && longRules[0].title.count == 120, "a long title is kept cut to 120 characters")
+    check(ruleFor(longRules, title: long.title, series: nil)?.workspace == "w2", "a long title finds its rule again")
+    check(ruleFor(longRules, title: String(long.title.prefix(119)), series: nil) == nil, "a shorter other title: no rule")
+    applyAlways(dir, meeting: long, choice: CardChoice(workspace: "w2", ticket: nil, newTicket: true), always: false, workspaceName: "Pilatus")
+    check(readRules(dir).isEmpty, "unticked for a long title: the rule is gone")
     try? FileManager.default.removeItem(at: dir)
     print(failed == 0 ? "ok   always send this meeting to …" : "FAIL rules")
     return failed
