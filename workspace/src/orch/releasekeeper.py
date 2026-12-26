@@ -553,7 +553,7 @@ def not_reported(rollup, names) -> list[str]:
 
 def failed_checks(rollup, ignore=frozenset()) -> list[str]:
     out = []
-    for c in rollup or []:
+    for c in _newest_failed(rollup, ignore):  # an older failed try of a check that passed since is no red
         if _ignored(c, ignore):
             continue
         word = c.get("conclusion") if "status" in c else c.get("state")
