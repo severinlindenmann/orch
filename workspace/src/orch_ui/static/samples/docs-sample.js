@@ -986,7 +986,9 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
-    "The rounds come from the Automation add-on; without it, orch only does what you start."
+    "The rounds come from the Automation add-on; without it, orch only does what you start.",
+    "With the watchdog on, a failure (a server down, checks red twice) opens one ticket and a helper starts on it.",
+    "While the Manager is on, these jobs are its tasks: each one is off, tells you, asks you first or runs alone."
    ],
    "related": [
     "line",
@@ -2831,7 +2833,8 @@ window.DOCS_SAMPLE = {
     "Changes to the checks themselves, and merges you press on a card, run alone.",
     "A pull request that fell behind is checked once on top of develop; nobody updates it by hand.",
     "One built on another that has an open security finding waits until that one is fixed.",
-    "Home shows a Health card: the checks of the branch and the merge queue, and each connected server that is turned on."
+    "Home shows a Health card: the checks of the branch and the merge queue, and each connected server that is turned on.",
+    "The daily summary, when you turn it on, puts one card a day on Review after 07:00: merges, open tickets and health."
    ],
    "related": [
     "review"
