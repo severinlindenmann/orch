@@ -182,7 +182,8 @@ def _tick(root: Path, mem: Memory | None, now: float | None, smp: sample.Sample 
             key = f"{rule['id']}|{tg['key']}"
             seen_keys.add(key)
             value, second = judge.readings(rule["when"], tg["values"])
-            event, ep = judge.step(rule, value, episodes.get(key), now, second)
+            eased = tg.get("eases", {}).get(rule["when"]["metric"])
+            event, ep = judge.step(rule, value, episodes.get(key), now, second, eased)
             act.handle(root, rule, tg, event, ep, st, ctx, now)
             episodes[key] = ep
     # targets that went away (a program group whose programs ended): their episode and alert end too. Not when
