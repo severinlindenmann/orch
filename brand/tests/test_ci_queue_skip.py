@@ -127,8 +127,10 @@ def _expr(cond: str, ctx: dict[str, object]) -> bool:
 
 def _wall_runs(event: str, *, base: str = "", nightly: bool = False, **changes: str) -> bool:
     ctx: dict[str, object] = {"github.event_name": event, "github.base_ref": base, "inputs.nightly": nightly}
-    ctx |= {f"needs.changes.outputs.{k}": changes.get(k, "") for k in ("wall", "light", "proven")}
-    return _expr(line(CI_JOBS["browse-wall"], "if"), ctx)
+    ctx |= {f"needs.changes.outputs.{k}": changes.get(k, "") for k in ("wall", "light", "proven", "tested")}
+    cond = line(CI_JOBS["browse-wall"], "if")
+    cond = cond.replace("!contains(needs.changes.outputs.tested, ',wall,')", "needs.changes.outputs.tested == ''")
+    return _expr(cond, ctx)
 
 
 def _wall_filter() -> list[str]:
@@ -140,7 +142,7 @@ def _wall_filter() -> list[str]:
 def test_a_group_that_changes_the_browser_add_on_runs_the_browser_wall():
     """ORCH-4971: the wall left every group; one that changes what the wall reads still runs it, and it counts."""
     assert "workspace-addons/browse/**" in _wall_filter()
-    assert "wall: ${{ steps.f.outputs.wall }}" in CI_JOBS["changes"]
+    assert "wall: ${{ !contains(steps.tested.outputs.tested, ',wall,') && steps.f.outputs.wall || '' }}" in CI_JOBS["changes"]
     assert line(CI_JOBS["browse-wall"], "uses") == "./.github/workflows/browse-wall.yml"
     assert _wall_runs("pull_request", base="develop", wall="true", light="false")
     assert not _wall_runs("pull_request", base="develop", wall="false", light="false")

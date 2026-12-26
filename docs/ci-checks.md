@@ -148,6 +148,22 @@ names the source PR's **current head**, not a commit from before a rebase. The p
 merging; look for the *next* group and its members in `orch pull-requests queue list` and the runner log.
 Increasing `max_group` does not help a PR that must run alone.
 
+A push to develop is proven only when the group's run has every suite the push then skips green and whole (contracts,
+the Linux workspace parts, add-ons, brand, the clock hour of a group, and browser wall, publish, relay and
+transcription when the push changed them); a green gate over a skipped or missing job is not enough (ORCH-6232).
+
+## A release pull request with tested files (ORCH-6232)
+
+The release keeper runs the full `ci` on a `release-test/...` branch and opens the pull request into main only when
+it is green. The release branch merges main with `-s ours`, so the pull request has the very same files, and testing
+them a second time cost 57 to 90 minutes. So its `changes` job asks `scripts/ci_proven.py --release`, which answers
+**per suite** (`SUITES` there). A run counts only when the git tree is the same (tested commit, release branch tip and
+the merge commit GitHub checks out) and it is a manual, not nightly, `ci` run of that commit on a `release-test/`
+branch of this repository that ended green less than 24 hours ago. A suite is skipped only when every one of its
+jobs, with every part of it, is green in such a run. A skipped, cancelled, missing or unread job, or any GitHub
+error, means that suite runs as before. The CLI smoke, the e2e smoke, the story run and the dashboard pictures
+always run (a manual run has none of them). A skipped check is green for the final ci check and the release keeper.
+
 ## The list
 
 | Check | Pull request into develop | Queue group (`orch-queue/…`) | Push to develop | Nightly | Release (pull request into main + release check) |
