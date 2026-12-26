@@ -72,6 +72,13 @@ module.exports = {
     await reload();
     must(!(await by('pinned-line-' + party).textContent()).includes('New'), 'it still says New after it was looked at');
 
+    // five buttons on a running ticket stay one row on a desktop
+    await open('#ticket/' + party);
+    const bar = page.locator('[data-key="ticket-actions"]');
+    await bar.waitFor();
+    must(await bar.evaluate(b => { while (b.children.length < 5) b.append(b.children[1].cloneNode(true)); return new Set([...b.children].map(c => Math.round(c.getBoundingClientRect().top))).size === 1; }), 'five buttons of a ticket do not fit in one row');
+    await reload();
+
     // closed: Home leads with it until Got it; the tab keeps it with what changed and why
     await page.waitForTimeout(1100);
     orch('ticket', 'outcome', party, '--changed', 'The party has a date and a guest list.', '--why', 'Nobody knew who comes.');
