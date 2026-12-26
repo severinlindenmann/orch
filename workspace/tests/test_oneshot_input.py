@@ -131,13 +131,18 @@ def test_the_record_hook_with_the_tool_gives_the_same_notice(proj, run, monkeypa
     }
 
 
-def test_the_step_hooks_go_only_into_the_runs_own_settings(proj):
+@pytest.mark.parametrize(
+    ("reads_steps", "hook"), [(True, "record hook --with claude"), (False, "work-check --hook claude")]
+)
+def test_the_step_hooks_go_only_into_the_runs_own_settings(proj, monkeypatch, reads_steps, hook):
+    if not reads_steps:
+        monkeypatch.setattr(adapters, "COLLECTORS", {})
     doc = adapters.reminder_doc("claude", proj)
     if doc is None:
         pytest.skip("the hook's python cannot import orch here")
     cmds = [g["hooks"][0]["command"] for g in doc["hooks"]["PostToolUse"]]
-    # Without the collector the step notice still runs, without an unusable record hook.
-    assert len(cmds) == 1
-    assert cmds[0].endswith("work-check --hook claude")
+    # One process per step. orch records the steps itself, with every add-on off too (ORCH-4795), and that
+    # hook gives the notice as well (the test above). Without a reader for the tool the notice still runs.
+    assert len(cmds) == 1 and cmds[0].endswith(hook)
     a = adapters.load("claude", proj)
     assert "PostToolUse" not in a["reminder_hooks"]  # never in the workspace's own settings file
