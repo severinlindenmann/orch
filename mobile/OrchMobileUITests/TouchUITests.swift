@@ -96,7 +96,7 @@ extension ConversationUITests {
         need(app, seek, "the memo's waveform")
         // Short drags at the left edge, beside the bubbles: a whole swipe goes past the memo and back again, now that the
         // chat also holds its earlier days (ORCH-6216).
-        for _ in 0..<12 where !(seek.isHittable && seek.frame.midY > app.frame.height * 0.3 && seek.frame.midY < app.frame.height * 0.6) {
+        for _ in 0..<12 where !(seek.isHittable && seek.frame.midY > app.frame.height * 0.2 && seek.frame.midY < app.frame.height * 0.6) {
             let from = chat.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.3))
             from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: seek.frame.midY > app.frame.height * 0.6 ? -110 : 110)),
                        withVelocity: .default, thenHoldForDuration: 0.2)

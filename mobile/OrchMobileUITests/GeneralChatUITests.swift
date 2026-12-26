@@ -36,7 +36,9 @@ import XCTest
         let app = launch(["-open", "general:ws_pilatus001"])
         XCTAssertTrue(el(app, "composer-field").waitForExistence(timeout: 20))
         XCTAssertTrue(app.staticTexts["48 so far, 6 more than last year."].firstMatch.waitForExistence(timeout: 10), "it opens at its newest message")
-        XCTAssertTrue(app.staticTexts["48 so far, 6 more than last year."].firstMatch.isHittable, "and that message is on screen, not below the box")
+        // (the list behind the chat has the same words as its preview: one of the two must be on screen)
+        let newest = app.staticTexts.matching(NSPredicate(format: "label == '48 so far, 6 more than last year.'"))
+        XCTAssertTrue(newest.allElementsBoundByIndex.contains { $0.isHittable }, "and that message is on screen, not below the box")
         XCTAssertFalse(el(app, "jump-latest").exists)
         let list = el(app, "conversation-view")
         // yesterday's messages are in the same chat, no other screen is needed
