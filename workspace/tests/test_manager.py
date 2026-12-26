@@ -5,6 +5,7 @@ import os
 import time
 
 import pytest
+from fakes import helper_on
 
 from orch import manager, runs, runs_live, tend, tickets
 from orch.errors import Refused
@@ -104,7 +105,7 @@ def test_start_makes_it_and_starts_live_once(proj, monkeypatch):
         return {"run": "r_x", "notes": []}
 
     monkeypatch.setattr(runs, "start", fake_start)
-    monkeypatch.setattr(runs, "running", lambda root, tid: bool(started))
+    helper_on(monkeypatch, lambda root, tid: bool(started))
     stops = []
     monkeypatch.setattr(runs_live, "stop", lambda root, tid, hold=False: stops.append(tid) or True)
     d = manager.start(proj, "human:t")

@@ -3,6 +3,7 @@
 The core is this Python's own orch (`python -I -P -m orch`, procs.orch_python_argv), like the dashboard and focus
 call it: never ORCH_BIN and never a name looked up on PATH or in the workspace folder."""
 
+import contextlib
 import json
 import os
 import subprocess
@@ -34,6 +35,11 @@ def call(root, *args):
 
 def is_active(root):
     """Is the sync add-on turned on here? None = could not find out (keep running), like automation."""
+    with contextlib.suppress(Exception):  # the listing below says what it can
+        from orch import addons
+
+        if addons.list_problem(root):  # a damaged add-on list reads as "off": not known (ORCH-5552)
+            return None
     data = call(root, "addon", "list")
     if not isinstance(data, list):
         return None

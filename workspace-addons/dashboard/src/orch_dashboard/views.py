@@ -887,6 +887,19 @@ def _rights_ok(r):
     return _keys_only(r, ("tasks", "work")) and r.get("tasks") in _RIGHT and r.get("work") in _RIGHT
 
 
+_GRANT = re.compile(r"g_[a-z0-9]{16}")
+
+
+def _always_ok(a):
+    """The card's live Always by right (ORCH-4462): grant ids only, what Take back sends."""
+    return _keys_only(a, ("tasks", "work")) and all(
+        isinstance(ids, list)
+        and len(ids) <= 8
+        and all(isinstance(i, str) and _GRANT.fullmatch(i) for i in ids)
+        for ids in a.values()
+    )
+
+
 def _ws_card_ok(w):
     return (
         _keys_only(
@@ -906,6 +919,7 @@ def _ws_card_ok(w):
                 "they",
                 "link",
                 "last",
+                "always",
             ),
         )
         and isinstance(w.get("id"), str)
@@ -922,6 +936,7 @@ def _ws_card_ok(w):
         and _rights_ok(w.get("they"))
         and _opt(w, "link", _link)
         and _opt_text(w, "last", 40)
+        and _opt(w, "always", _always_ok)
     )
 
 
@@ -1245,7 +1260,9 @@ class ViewPuller:
     def pull(self, name: str, page: int = 1) -> dict:
         """The view for a page. A good view younger than VIEW_FRESH is served as it is; one younger than VIEW_KEEP
         is served at once while one pull renews it in the background (ORCH-3584: every open started `orch <name>
-        view`, 1.5 s for Automation even on a second open). An action forgets them all (forget)."""
+        view`, 1.5 s for Automation even on a second open). An action forgets them all (forget).
+        `old`: served older than VIEW_FRESH while it is renewed, so the page asks again soon instead of showing it
+        until its next look 15 s later."""
         name = _paged(name, page)
         with self.lock:
             old = self.last.get(name)
@@ -1254,7 +1271,9 @@ class ViewPuller:
             if age >= VIEW_FRESH:
                 self._renew(name)
             now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-            return {"state": "ok", "view": old["view"], "as_of": old["view"]["generated_at"], "checked": now}
+            out = {"state": "ok", "view": old["view"], "as_of": old["view"]["generated_at"], "checked": now}
+            # a newer one is on its way
+            return {**out, "renewing": True, "old": True} if age >= VIEW_FRESH else out
         return self._pull_shared(name)
 
     def pull_place(self, key: str, name: str, argv: list[str]) -> dict:

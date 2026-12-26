@@ -170,7 +170,13 @@ def send_refusals(root: Path) -> None:
             for r in rows
         )
         try:
-            res = cli_report.report(root, "problem", f"Refused again and again: {said}", content=False)
+            res = cli_report.report(
+                root,
+                "problem",
+                f"Refused again and again: {said}",
+                more=refusals.typed_said(rows),
+                content=False,
+            )
             if res.get("share_error"):
                 raise Refused(res["share_error"])
         except Exception:

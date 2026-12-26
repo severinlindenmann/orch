@@ -16,8 +16,8 @@ const acct = (n, org, active, five, week) => ({
 
 module.exports = {
   name: 'Usage: one account per helper names the way and where the next helper starts',
-  covers: ['addon.start'],
-  async run({ page, open, reload, must, home, orchAsPerson, addonOn, addonOff, slowOk }) {
+  covers: ['addon.start', 'addon.act'],
+  async run({ page, act, open, reload, must, home, orchAsPerson, addonOn, addonOff, slowOk }) {
     const stub = path.join(home, 'bin', 'cswap');
     const answer = path.join(home, 'switcher.json');
     const say = accounts => fs.writeFileSync(answer, JSON.stringify({ schemaVersion: 1, activeAccountNumber: 1, accounts }));
@@ -75,7 +75,8 @@ module.exports = {
 
       // set back to switching: the account in use and the switch are there again
       say([acct(1, 'NORTHWIND', true, 30, 44), acct(2, 'HARBOR', false, 42, 61), acct(3, 'LAKESIDE', false, 5, 75)]);
-      orchAsPerson('usage', 'route', 'switch');
+      // ORCH-5019: the page's own choice, clicked like a person
+      await act('addon.act', () => frame.getByRole('button', { name: 'Switch the login' }).click());
       await look();
       await reload();
       await line.getByText('in use').waitFor({ timeout: 30000 });

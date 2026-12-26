@@ -97,7 +97,7 @@ def state(root: Path, sp: dict) -> dict:
     tid = lead_id(root, sp["id"])
     if tid is None:
         return {"id": None, "running": False, "agent": None, "model": None, "waiting": 0}
-    on = runs.running(root, tid)
+    on = runs.snapshot(root, tid).held
     model = None
     try:
         model = tickets.next_model(tickets.load(root, tid))
@@ -125,7 +125,7 @@ def start(root: Path, ref, by: str, *, model: str | None = None, agent: str | No
     tid = ensure(root, sp["id"], by)
     notes: list[str] = []
     started = False
-    if not runs.running(root, tid):
+    if not runs.snapshot(root, tid).held:
         if model:
             t = tickets.load(root, tid)
             if model != tickets.next_model(t):
@@ -142,7 +142,7 @@ def stop(root: Path, ref, by: str) -> dict:
 
     sp = spaces.resolve(root, ref)
     tid = lead_id(root, sp["id"])
-    stopped = bool(tid and runs.running(root, tid) and runs_live.stop(root, tid, hold=True))
+    stopped = bool(tid and runs.snapshot(root, tid).held and runs_live.stop(root, tid, hold=True))
     released = spaces_work.release(root, sp["id"], [], by)
     return {"space": sp["id"], "lead": state(root, sp), "stopped": stopped, "released": released}
 

@@ -94,6 +94,22 @@ enum FileFace {
         return parts.joined(separator: " · ")
     }
 
+    /// What a tap on a file that is here does: play it, open it in the app, or hand it to another app.
+    static func action(name: String, mime: String? = nil) -> String {
+        switch kind(name: name, mime: mime) {
+        case .video, .audio: return ArtifactItem.previewName(name).previewable ? "Play" : "Share"
+        default: return opensInApp(name: name, mime: mime) ? "Open" : "Share"
+        }
+    }
+    static func opensInApp(name: String, mime: String? = nil) -> Bool {
+        opensAsText(name: name, mime: mime) || ArtifactItem.previewName(name).previewable
+    }
+    /// "18 KB · opens in another app".
+    static func detail(name: String, mime: String? = nil, size bytes: Int?) -> String {
+        [bytes.map(size), opensInApp(name: name, mime: mime) ? word(kind(name: name, mime: mime)) : "opens in another app"]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
+
     /// A message attachment the chat plays itself (voice note, audio file, video) instead of a file card.
     static func playsInline(_ a: MessageAttachment) -> Bool { isVoice(a) || isVideo(a) }
     static func isVoice(_ a: MessageAttachment) -> Bool {

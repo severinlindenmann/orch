@@ -134,3 +134,81 @@ def test_a_secret_inside_binary_bytes_is_still_found(planted):
 def test_a_short_label_line_in_a_latin1_text_file_is_still_found():
     with pytest.raises(Refused):
         secretscan.refuse_if_secret("Grüsse\npw=".encode("latin-1") + PW.encode() + b"\n")
+
+
+def _both(text: str) -> list[bool]:
+    return [bool(secretscan.find(text)), bool(secretscan.find(text, shape=True))]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "ssh -o StrictHostKeyChecking=accept-new host",
+        "ssh -oStrictHostKeyChecking=no -o PubkeyAuthentication=no host",
+        "PasswordAuthentication=no",
+        "key: Ctrl+Shift+P",
+        "Shortcut key: Ctrl + Alt + F12",
+        "key: Cmd+K.",
+        "key: /home/joerg/keys/a.pem",
+        "key: C:\\Users\\Jörg Müller\\keys\\a.pem",
+        "ssh key: C:\\Users\\joerg\\.ssh\\id_ed25519",
+    ],
+)
+def test_ssh_settings_shortcuts_and_key_files_are_no_secret(text):
+    """ORCH-5183."""
+    assert _both(text) == [False, False]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "StrictHostKeyChecking=" + PW,  # only the setting's own few words pass
+        "StrictHostKeyChecking=accept-new" + PW,
+        "StrictHostKeyChecking=no,password=" + PW,
+        "MyHostKeyChecking=accept-new",
+        "PasswordAuthentication=" + PW,
+        "key: Ctrl+Shift+" + PW,
+        "key: Ctrl+Shift+P " + PW,
+        "password: Ctrl+Shift+P",
+        "api_key: Ctrl+Shift+P",
+        "key: /home/joerg/keys/a.pem " + PW,
+        "key: /home/joerg/AbCd",
+        "key: /home/joerg/Zk9fQ2m7Lx4T/a.pem",  # a random-looking piece in the path
+        "token: /home/joerg/keys/a.pem",
+        "key: C:\\Users\\joerg\\" + PW,
+        "key: C:\\Users\\joerg\\.ssh\\id_ed25519 " + PW,
+        "password: C:\\Users\\joerg\\.ssh\\id_ed25519",
+    ],
+)
+def test_a_value_beside_those_shapes_is_still_found(text):
+    assert _both(text) == [True, True]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "api_key: lambda: " + PW,
+        "api_key = lambda: " + PW,
+        "key=lambda: " + PW,
+        "password: lambda: " + PW + " for root",
+        "api_key: lambda x: " + PW,
+        "token = lambda: '" + PW + "'",
+    ],
+)
+def test_a_value_behind_a_lambda_is_found_in_a_text(text):
+    """ORCH-5870: `lambda:` read as a nested key hid the value after it."""
+    assert _both(text) == [True, True]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "token = lambda: load()",
+        "token=lambda: secrets.token_hex(8)",
+        "api_key = lambda: os.environ['API_KEY']",
+        "token: lambda: None",
+        "api_token:\n  file: ./x",
+    ],
+)
+def test_a_lambda_that_calls_or_names_something_stays_code(text):
+    assert not secretscan.find(text, shape=True)

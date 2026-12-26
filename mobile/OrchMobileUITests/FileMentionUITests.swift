@@ -5,7 +5,7 @@ final class FileMentionUITests: XCTestCase {
 
     func testWorkspaceFileMentionOpensArtifact() {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES",
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES",
                                 "-open", "topic:ws_pilatus001:t_q3sum1"]
         app.launch()
 

@@ -145,7 +145,7 @@ test('Sync card: open Backup settings, pick On this computer only, review, Save,
       await page.locator('[data-key="sync-where-row-local"]').click();
       const review = page.locator('[data-key="sync-review"]');
       await review.waitFor();
-      assert.equal((await review.locator('p').textContent()).trim(), 'Sync will keep a copy on this computer only.');
+      assert.equal((await review.locator('p').textContent()).trim(), 'Backup will keep a copy on this computer only.');
       await shot(page, card, 'flow-review-1440');
       await review.getByRole('button', {name: 'Save'}).click();
       await page.locator('[data-key="sync-status"]').filter({hasText: 'Not synced yet'}).waitFor();
@@ -154,6 +154,18 @@ test('Sync card: open Backup settings, pick On this computer only, review, Save,
       assert.ok(fake.calls.some(c => c.op === 'addon.read') && !fake.calls.some(c => c.op === 'addon.act' && c.args.verb === 'status'), 'the status is only ever read, never clicked');
       assert.equal(await page.locator('#orch-signin').count(), 0, 'no sign-in banner');
       await shot(page, card, 'flow-saved-1440');
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+    for (const width of [1280, 390]) {
+      // 1b. ORCH-5699: turned on, no place picked: nothing on the page says that Backup is on or that a copy is kept
+      const {context, page, errors} = await open(browser, width, {});
+      await page.locator('[data-key="sync-line"]').filter({hasText: 'Backup is off: no copy is kept.'}).waitFor();
+      const row = page.locator('[data-key="addon-detail-switch"]');
+      await row.getByText('Choose below where to keep a copy.').waitFor();
+      assert.doesNotMatch(await page.locator('[data-key="settings-addon-detail"]').innerText(), /(Backup|Sync) is on|Keeps a copy/);  // the sample data calls it Sync
+      await shot(page, page.locator('[data-key="settings-addon-detail"]'), `no-place-${width}`);
+      assert.equal(await noSideways(page), true, `no-place-${width}: no sideways scroll`);
       assert.deepEqual(errors, []);
       await context.close();
     }
@@ -211,7 +223,7 @@ test('Sync card: open Backup settings, pick On this computer only, review, Save,
       await page.locator('[data-key="settings-switch-sync"]').click();
       const confirm = page.locator('dialog[open]');
       await confirm.getByRole('button', {name: 'Turn on'}).click();
-      await page.locator('[data-key="sync-review"]').filter({hasText: 'Sync will keep a copy on this computer only.'}).waitFor();
+      await page.locator('[data-key="sync-review"]').filter({hasText: 'Backup will keep a copy on this computer only.'}).waitFor();
       assert.deepEqual(fake.calls.find(c => c.op === 'addon.set').args, {name: 'sync', on: true});
       await shot(page, page.locator('#sync-card'), 'turned-on-720');
       assert.deepEqual(errors, []);
