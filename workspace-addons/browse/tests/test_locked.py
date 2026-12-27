@@ -68,7 +68,7 @@ def test_every_way_into_the_shared_browser_is_closed(ws, folder, linux, capsys, 
     assert use.on(ws) and "any web page" in json.loads(run(capsys, "rules", "now")[1])["line"]
 
 
-def test_the_kept_sign_ins_can_all_be_forgotten_and_nothing_starts(ws, folder, linux, capsys):
+def test_the_kept_logins_can_all_be_forgotten_and_nothing_starts(ws, folder, linux, capsys):
     import sqlite3
 
     from orch_browse import signins

@@ -327,7 +327,7 @@ def _switch(paths, root: Path, tid: str | None) -> bool:
 
 def signins(root: Path) -> dict:
     """GET /api/browse/signins: {"on", "shared", "locked", "sites"} of the workspace's one browser (ORCH-4537).
-    shared False: this computer has none (a Mac, Windows). locked: it is off and its sign-ins are kept, so only all of
+    shared False: this computer has none (a Mac, Windows). locked: it is off and its logins are kept, so only all of
     them can be forgotten (ORCH-4538). No sites key when they cannot be read, so the page says so."""
     if not _on(root):
         return {"on": False, "shared": False, "sites": []}

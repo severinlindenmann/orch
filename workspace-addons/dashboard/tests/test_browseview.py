@@ -710,7 +710,7 @@ def test_the_owner_reads_the_signed_in_sites(real_browse, server, ws, monkeypatc
         "locked": False,
         "sites": ["example.com"],
     }
-    with monkeypatch.context() as m:  # locked mode: that browser is off, its sign-ins are kept (ORCH-4538)
+    with monkeypatch.context() as m:  # locked mode: that browser is off, its logins are kept (ORCH-4538)
         m.setattr(browseview, "locked", lambda _r: True)
         assert json.loads(get(port, "/api/browse/signins")[1])["locked"] is True
     assert "/api/browse/signins" not in framepass.ALL_ROOT_PATHS  # no add-on page reads it

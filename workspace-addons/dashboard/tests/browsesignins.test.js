@@ -76,7 +76,7 @@ test('before the first sign-in the page says what to expect, once', () => {
   global.browseList.doc = {screen: null};
 });
 
-test('in locked mode the kept sign-ins stay listed and only all of them can be forgotten', () => {
+test('in locked mode the kept logins stay listed and only all of them can be forgotten', () => {
   fresh({on: true, shared: true, locked: true, sites: ['a.example']});
   const card = s.browseSigninsCard();
   assert.match(words(card), /a\.example/);
