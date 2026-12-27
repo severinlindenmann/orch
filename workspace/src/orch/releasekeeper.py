@@ -50,10 +50,7 @@ secrets or what leaves this computer get a security review helper by themselves,
 nothing until each of them in the release has an OK.
 A run or release check that is red only because jobs hit their time limit with no failed test in their log is
 run once more (per run and release) before the release is blocked or closed (ORCH-1050).
-A run that was only called off (every job that is not green was cancelled, and GitHub's note on it names who
-or what cancelled it) is not red: no second try, no red ticket. A release's test runs are dropped and the next
-pass takes the newest green develop; the same commit cancelled twice waits for develop to move. A job stopped
-at its time limit, one with a failed step and a run the keeper gave up on as hung stay red (ORCH-6436).
+A run that was only called off is not red (cicancel.py, ORCH-6436).
 A run with a job still in progress past its timeout-minutes + 15 minutes (a lost runner) is cancelled and
 its failed jobs run once more, once per run, with a line on the role ticket (cihang.py, ORCH-3395).
 A release pull request the keeper did not cut is only watched. `orch github release-hold "<why>"` stops
@@ -88,6 +85,7 @@ from types import SimpleNamespace
 
 from orch import (
     brake,
+    cicancel,
     cihang,
     config,
     ghmerge,
@@ -152,8 +150,6 @@ QUARANTINE_WORDS = "Quarantined CI checks are red (later)"
 # A job GitHub stopped at its timeout-minutes (the check run's annotation) whose log has no failed test runs
 # once more per release before the release is blocked or closed (ORCH-1050).
 TIME_LIMIT_RE = re.compile(r"exceeded the maximum execution time", re.I)
-# GitHub's note on a job somebody (or a newer run) called off; a time limit or a lost runner says otherwise
-CALLED_OFF_RE = re.compile(r"run was canceled by @|higher priority waiting request", re.I)
 FAILED_TEST_RE = re.compile(r"\bFAILED\s+\S+::|\b\d+ (?:failed|errors?)\b")
 PASSED_RE = re.compile(r"\b\d+ passed\b[^\n]* in [\d.]+s\b")  # pytest's closing line
 REVERT_AFTER_H = 2  # a red develop with no fix in the merge queue this long: revert the suspect (ORCH-1128)
@@ -1434,17 +1430,6 @@ class World:
             return False
         return any(TIME_LIMIT_RE.search(str(a.get("message") or "")) for a in notes or [])
 
-    def called_off(self, job_id) -> bool | None:
-        """GitHub's note on the job's check run says the run was cancelled; None when GitHub gave no
-        answer."""
-        if self.sim is not None:
-            return str(job_id) in {str(x) for x in self.sim.get("called_off", [])}
-        try:
-            notes = self._gh_json(["api", f"repos/{self.cfg.repo}/check-runs/{int(job_id)}/annotations"])
-        except (Refused, ValueError, TypeError, subprocess.TimeoutExpired):
-            return None
-        return any(CALLED_OFF_RE.search(str(a.get("message") or "")) for a in notes or [])
-
     def all_passed(self, job_id) -> bool:
         """The job's log holds pytest's closing line with passed tests and none failed (ORCH-1050: Windows
         part 12 printed '438 passed, 62 skipped in 876.38s' and was still killed at 15m0s). A part stopped
@@ -2684,23 +2669,6 @@ def replaced_jobs(jobs: list[dict]) -> set[str]:
     return {str(j.get("name")) for j in phone}
 
 
-def only_called_off(w: World, bad: list[dict]) -> bool | None:
-    """True when every one of these not-green jobs was cancelled by somebody (or a newer run) with no failed
-    step; None when GitHub did not say. What the job list shows is judged for every job before any note is
-    read, so a failed job is red even when GitHub gives no notes."""
-    for j in bad:
-        steps = j.get("steps") or []
-        if j.get("conclusion") != "cancelled" or any(s.get("conclusion") == "failure" for s in steps):
-            return False
-        if not j.get("databaseId"):
-            return False
-    for j in bad:
-        off = w.called_off(j["databaseId"])
-        if not off:
-            return off
-    return True
-
-
 def run_state(
     w: World,
     workflow: str,
@@ -2719,7 +2687,7 @@ def run_state(
     release): only those runs are looked at, so a run somebody else started on the same branch decides nothing
     (ORCH-5297). A develop push whose waiting phone suite another push replaced, with nothing else red, is
     "none": not red, and not green either, because the phone suite never ran on it (ORCH-6346). "cancelled":
-    nothing failed, the run was only called off (`only_called_off`, ORCH-6436)."""
+    nothing failed, the run was only called off (cicancel.py, ORCH-6436)."""
     mine = [
         r
         for e in events
@@ -2755,7 +2723,7 @@ def run_state(
             state = "red"
             bad.append(j)
     if state == "red":
-        off = only_called_off(w, bad)
+        off = cicancel.only_called_off(w, bad)
         if off is None or (off and not all(job_done(j) for j in jobs)):
             return "pending", r, noted  # not known yet, or the cancel is still ending the other jobs
         if off:
@@ -2838,22 +2806,6 @@ def retry_red(w: World, rel: dict, red: list[tuple[str, str, str]]) -> list[str]
 
 def _wf_name(f: str) -> str:
     return f.rsplit(".", 1)[0]
-
-
-def called_off_release(w: World, st: dict, role: str, rel: dict, names: list[str]) -> list[str]:
-    """A release whose test runs were only cancelled (ORCH-6436): dropped without a red ticket. The next pass
-    takes the newest green develop; the same commit a second time waits for develop to move."""
-    st["release"] = None
-    w.drop_test_branch(rel.get("test_branch"))
-    sha = rel["sha"]
-    head = f"release {rel['n']}: {', '.join(names)} on {sha[:8]} cancelled, not red"
-    if st.get("cancelled_sha") != sha:
-        st["cancelled_sha"] = sha
-        return [f"{head}; the next pass takes the newest green develop"]
-    st["skip_sha"] = sha
-    line = f"{head} for the second time; this commit is not tested again, waiting for develop to move"
-    w.note(role, line)
-    return [line]
 
 
 def open_red_ticket(rows: list[dict], words: str) -> dict | None:
@@ -3744,7 +3696,7 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
                     run_=r_,
                 )
         if off := [n_ for n_, s_, _ in states if s_ == "cancelled"]:
-            return out + called_off_release(w, st, role, rel, off)
+            return out + cicancel.drop_release(w, st, role, rel, off)
         if all(s_ == "green" for _, s_, _ in states):
             rel["phase"] = "cut"
             w.drop_test_branch(rel.pop("test_branch", None))
