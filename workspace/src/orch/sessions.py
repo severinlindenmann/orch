@@ -470,9 +470,11 @@ def bound(root: Path, hidden: str) -> dict | None:
 
 
 def _bind_text(t: dict, hidden: str) -> str:
+    from orch.runs_prompt import _title_text
+
     ref = t.get("key") or t["id"]
     return (
-        f"This session is now bound to ticket {ref}: {t.get('title') or ''}. Work on it there: read it "
+        f"This session is now bound to ticket {ref}{_title_text(t)}\nWork on it there: read it "
         f"(orch ticket show {ref}), add its steps and record evidence on {ref} as the orch skill says "
         f"(orch check add {ref} ..., orch check done {ref} ...), and end with orch ticket summary {ref} and "
         f"orch ticket status {ref} done. Always name {ref} in orch commands. This hidden ticket ({hidden}) "

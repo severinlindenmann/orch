@@ -566,7 +566,7 @@ def prepare_prompt(ticket: dict, items: list[dict], root: Path) -> str:
     ticket = history.shown_ticket(root, ticket)
     tid = ticket["id"]
     out = [
-        f"Prepare orch ticket {tid}: {_clip(ticket.get('title', ''), 200)}.",
+        f"Prepare orch ticket {tid}{_title_text(ticket)}",
         "The person saved this ticket without starting it. Your job now is ONLY to prepare it, so it is "
         "ready when they press Start. Do NOT do the work: change no project file, open no pull request, "
         "start no other helper, send nothing outside, and do not change the ticket's status (it stays in "
