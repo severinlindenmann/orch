@@ -48,7 +48,7 @@ def test_opened_files_still_count_when_many_files_were_opened(ws):
     assert tot["files_measured"] is True
 
 
-# 2. loop.py queued_input: every pass wrote an empty entry (queued_started [], queued_tries {}) into state.json
+# 2. loop.py (now readpass.py): every pass wrote an empty entry (queued_started [], queued_tries {}) into state.json
 #    for every Ready ticket without waiting input: one lock and one rewrite of the whole file per ticket and
 #    pass, and an entry that never goes (a real workspace: 1,728 of 2,474 entries held nothing else).
 def test_a_ready_ticket_without_waiting_input_leaves_the_state_alone(ws):

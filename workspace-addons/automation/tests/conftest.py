@@ -199,7 +199,7 @@ elif args[:2] == ["run", "to-read"]:  # core's one list (orch.toread), read from
             if st == "began":
                 if w.pop("run", None) and not w.pop("held", None): w["n"] = w.get("n", 0) + 1
                 w["began"] = True
-            elif st in ("taken", "held"):
+            elif st in ("taken", "held", "reading"):
                 w["run"] = run
                 if st == "held" and person: w["held"] = True
             elif st == "queued": w.pop("kind", None)
@@ -209,7 +209,7 @@ elif args[:2] == ["run", "to-read"]:  # core's one list (orch.toread), read from
             elif st in ("failed", "no"): w["no"] = why
             for r in texts:
                 if "p_" + r["id"][2:] != i or st == "began": continue
-                if st in ("taken", "held"): r["run"] = run; r.pop("not_started", None)
+                if st in ("taken", "held", "reading"): r["run"] = run; r.pop("not_started", None)
                 else: r["not_started"] = OFF if st == "off" else why
         f.write_text(json.dumps(mine)); pk.write_text(json.dumps(texts))
         print(json.dumps({{"ids": ids, "spent": spent}}))

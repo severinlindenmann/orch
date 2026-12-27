@@ -580,12 +580,22 @@ def _new_record(
 # ---------------------------------------------------------------- pending input
 
 
-def _pending_read(root: Path, tid: str) -> list[dict]:
+def _pending_read(root: Path, tid: str, change: bool = False) -> list[dict]:
+    """change: read to write it back. A file that is there but cannot be read right now (antivirus, OneDrive,
+    a Windows sharing violation) is tried again and then raises, so what waits in it is never saved over."""
     out = []
-    try:
-        lines = pending_path(root, tid).read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return out
+    for n in range(5):
+        try:
+            lines = pending_path(root, tid).read_text(encoding="utf-8").splitlines()
+            break
+        except FileNotFoundError:
+            return out
+        except OSError:
+            if not change:
+                return out
+            if n == 4:
+                raise
+            time.sleep(0.05)
     for line in lines:
         try:
             item = json.loads(line)
@@ -752,7 +762,7 @@ def _pending_add_locked(
         raise Refused(f"The text must be 1 to {limit} characters.")
     if pid is not None and not re.fullmatch(r"p_[a-z0-9]{6,32}", pid):
         raise Refused("An input id looks like p_ followed by 6 to 32 lowercase letters or digits.")
-    items = _pending_read(root, tid)
+    items = _pending_read(root, tid, True)
     if pid and any(i["id"] == pid for i in items):
         return next(i for i in items if i["id"] == pid)  # same id twice = once
     tool = tickets.agent_tool()
@@ -837,7 +847,7 @@ def unsend_input(root: Path, tid: str, item_id: str) -> dict:
     ticket's run lock: read meanwhile (or not there) means refuse, never a half-removed message. Returns the
     removed item (its text goes back into the person's message box)."""
     with locked(root, tid):
-        items = _pending_read(root, tid)
+        items = _pending_read(root, tid, True)
         item = next((i for i in items if i["id"] == item_id), None)
         if item is None:
             raise Refused("There is no waiting message with that id. It may already be gone.")
@@ -855,7 +865,7 @@ def unsend_input(root: Path, tid: str, item_id: str) -> dict:
 
 
 def mark_delivered_locked(root: Path, tid: str, ids: list[str]) -> None:
-    items = _pending_read(root, tid)
+    items = _pending_read(root, tid, True)
     for i in items:
         if i["id"] in ids and not i.get("delivered_at"):
             i["delivered_at"] = tickets.now()
@@ -872,7 +882,7 @@ def undeliver(root: Path, tid: str, ids: list[str]) -> bool:
     if not ids:
         return False
     with locked(root, tid):
-        items = _pending_read(root, tid)
+        items = _pending_read(root, tid, True)
         for i in items:
             if i["id"] in ids:
                 i.pop("delivered_at", None)

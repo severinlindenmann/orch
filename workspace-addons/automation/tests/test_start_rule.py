@@ -9,7 +9,7 @@ from conftest import T, add_ticket, runs_started
 from orch import startrule
 from test_inbox import _hook, relay_on
 
-from orch_automation import fixcheck, loop
+from orch_automation import fixcheck, loop, readpass
 from orch_automation.loop import Scheduler
 from orch_automation.runner import update_state
 
@@ -139,6 +139,30 @@ HOLDS = {queued, peer_text, webhook, repeat, report, retry, hold_over, pause_ove
 @pytest.mark.parametrize("make", CASES, ids=lambda f: f.__name__)
 def test_a_switched_off_ticket_holds_what_it_held_before(ws, make):
     assert _pass(ws, make, paused=True) == ([] if make in HOLDS else [TID])
+
+
+def test_a_call_whose_ticket_was_closed_after_it_was_taken_never_starts_one_later(ws):
+    """ORCH-6255: opened again weeks later, an old webhook call starts nothing; switched off, it waits."""
+    webhook(ws)
+    (ws / f"ended-{TID}").write_text("")
+    p = ws / f".orch/tickets/{TID}.json"
+
+    def ticket(status, paused=False):
+        t = json.loads(p.read_text())
+        t.update(status=status, ext={"automation": {"paused": paused}})
+        p.write_text(json.dumps(t))
+
+    s = Scheduler(ws)
+    real = readpass.run
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(readpass, "run", lambda *a, **k: [])
+        s.tick(T(8))  # taken onto the list, then the computer stopped
+    ticket("open", paused=True)
+    assert real(s, T(8, 1), [], relay=True) == []
+    ticket("done")
+    assert real(s, T(8, 2), [], relay=True) == []
+    ticket("open")
+    assert real(s, T(8, 3), [], relay=True) == [] and runs_started(ws) == []
 
 
 def test_a_phone_ticket_whose_person_may_not_start_work_says_so_once(ws):

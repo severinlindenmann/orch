@@ -4,6 +4,7 @@ and how the lists of an older orch move onto it and back without losing or repea
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 from test_relay_client import PEER, connect, msg
@@ -99,18 +100,18 @@ def test_taking_the_words_back_takes_the_start_back(proj):
 
 
 @pytest.mark.parametrize(
-    "gate", [{"hold": "q1"}, {"not_started": "declined"}, {"run": "r_1"}, {"ticket": "t_elsewhere1"}, None]
+    "says", [{"hold": "q1"}, {"not_started": "declined"}, {"run": "r_1"}, {"ticket": "t_elsewhere1"}, None]
 )
-def test_a_workspaces_text_waits_only_as_its_row_says(proj, run, rel, gate):
+def test_a_workspaces_text_waits_only_as_its_row_says(proj, run, rel, says):
     """The person's OK, a No, the stop after two passes and a move stand on the row. No row: no start."""
     connect(run, rel)
     tid, mid = _peer_text(proj, run, rel)
     assert _ids(proj, tid)
     data = json.loads(_file(proj).read_text())
-    if gate is None:
+    if says is None:
         data = {}
     else:
-        data[mid].update(gate)
+        data[mid].update(says)
     _file(proj).write_text(json.dumps(data))
     assert _ids(proj, tid) == []
 
@@ -285,6 +286,50 @@ def test_a_stop_in_the_middle_of_the_move_is_finished_by_the_next_look(proj, run
     assert _waits(proj) == {(t, "peer_text") for t in tids}
 
 
+def test_a_run_that_ended_meanwhile_took_nothing(proj, run, rel):
+    """The pass asked, then started others for minutes: that run is gone and never read it, so it waits on."""
+    connect(run, rel)
+    tid, _ = _peer_text(proj, run, rel)
+    assert run("run", "claim", tid)[0] == 0
+    row = toread.rows(proj, relay=True, only=tid)[0]
+    ids = [i["id"] for i in row["items"]]
+    assert row["running"] and run("run", "release", tid)[0] == 0
+    assert toread.mark(proj, tid, ids, "reading", run=row["run"])["ids"] == []
+    assert _ids(proj, tid) == ids
+    assert run("run", "claim", tid)[0] == 0
+    row = toread.rows(proj, relay=True, only=tid)[0]
+    assert toread.mark(proj, tid, ids, "reading", run=row["run"])["ids"] == ids and _ids(proj, tid) == []
+
+
+def test_a_file_that_cannot_be_read_for_a_moment_gives_nothing_up(proj, run, rel, monkeypatch):
+    """Windows, OneDrive: neither the row says "taken back", nor is what waits saved over."""
+    connect(run, rel)
+    tid, mid = _peer_text(proj, run, rel)
+    path, real, bad = runs.pending_path(proj, tid), Path.read_text, [True]
+
+    def read_text(self, *a, **k):
+        if bad and self == path:
+            raise PermissionError("sharing violation")
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    monkeypatch.setattr(runs.time, "sleep", lambda s: None)
+    toread.rows(proj, relay=True)
+    with pytest.raises(PermissionError):
+        runs.pending_add(proj, tid, ME, "message", "One more")
+    with pytest.raises(PermissionError):
+        runs.mark_delivered(proj, tid, ["p_other00001"])
+    bad.clear()
+    assert _waits(proj) == {(tid, "peer_text")} and _older_would_start(proj) == [mid]
+
+
+def test_a_moved_message_keeps_its_row(proj, run, rel):
+    connect(run, rel)
+    tid, mid = _peer_text(proj, run, rel)
+    toread._shadow(proj, "t_elsewhere1", [mid], "no", None, "its words were taken back")
+    assert _ids(proj, tid)
+
+
 # ---------------------------------------------------------------- going back a version
 
 
@@ -303,6 +348,24 @@ def test_an_older_orch_finds_what_still_waits_and_only_that(proj, run, rel):
     # and forward again: the older orch started the task's helper and wrote it on the row
     toread.pickup_started(proj, TASK, "r_old")
     assert _waits(proj) == set(), "not started a second time"
+
+
+def test_an_older_orch_on_a_switched_off_ticket_leaves_the_call_waiting(proj, run, rel):
+    connect(run, rel)
+    tid = _ticket(proj, "Hook")
+    toread.add(proj, tid, "webhook", "m_hook000000000001", toread.NOTE_LINE, note="a call")
+    toread.pickup_started(
+        proj, "m_hook000000000001", None, toread.SWITCHED_OFF
+    )  # as its peer_pickups says it
+    assert _waits(proj) == {(tid, "webhook")}
+
+
+def test_a_call_a_helper_read_first_is_no_start_for_an_older_orch(proj, run, rel):
+    connect(run, rel)
+    tid = _ticket(proj, "Hook")
+    toread.add(proj, tid, "webhook", "m_hook000000000001", toread.NOTE_LINE, note="a call")
+    runs.mark_delivered(proj, tid, _ids(proj, tid))
+    assert _waits(proj) == set() and _older_would_start(proj) == []
 
 
 def test_every_kind_of_the_list_is_a_line_of_the_one_rule():

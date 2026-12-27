@@ -36,12 +36,14 @@ SWITCHED_OFF = "the ticket's automation is switched off here"
 TRIES = 3  # starts for one entry before it is left for a person
 TAKEN = "already running"  # a helper took it, its run is not known
 NOTE_LINE = "More work arrived for this ticket: read the newest note on it."
+AGAIN = "Automation asked for another run ({})."
+CAME = {"peer_task": "a task from another workspace", "relay_answer": "an answer that came by relay"}
 QUEUED = "queued"  # a person's own words
 # told once: the first no or a failed start ends it (the automation's planned retry takes over, as before)
 ONCE = ("peer_task", "webhook", "webhook_released", "relay_answer", "phone_ticket")
 RELAY = ("peer_text", "peer_task", "webhook", "webhook_released", "relay_answer")
 PHONE_TICKET_FOR = 24 * 3600  # an older ticket from the phone is a person's to start
-STATES = ("began", "taken", "held", "queued", "off", "failed", "no")
+STATES = ("began", "taken", "reading", "held", "queued", "off", "failed", "no")
 READ_WHILE_OFF = "read or closed while the automation was switched off"
 
 
@@ -53,7 +55,7 @@ def pid_of(mid: str) -> str:
 def _edit(root: Path, tid: str, fn: Callable[[list[dict]], list[dict] | None]) -> list[dict]:
     """Change the ticket's entries under its run lock. fn returns the new list (None: as it is)."""
     with runs.locked(root, tid):
-        items = runs._pending_read(root, tid)  # noqa: SLF001 - the one reader and writer of this file
+        items = runs._pending_read(root, tid, True)  # noqa: SLF001 - the one reader of this file
         new = fn(items)
         if new is None:
             return items
@@ -111,7 +113,7 @@ def take(
     from orch import relay, webhookcheck
 
     def first(on, held=False):
-        text = NOTE_LINE if note else "Automation asked for another run (a task from another workspace)."
+        text = NOTE_LINE if note else AGAIN.format(CAME.get(kind, "something new"))
         more = {"phone": True} if phone else {}
         add(root, on, kind, mid, text, note or None, held, **more)
 
@@ -264,15 +266,20 @@ def mark(
 ) -> dict:
     """What the pass did with these entries. Returns {"ids": the ones it changed, "spent": the ones that had
     their last try now}.
-    began: a start is tried now (written before it, so a stop is seen). taken: this run has it. held: a run
-    holds the ticket, look again after it. queued: words from the phone now wait as any other words. off: the
+    began: a start is tried now (written before it, so a stop is seen). taken: this run has it. reading: as
+    taken, but only while that run is still there (else it waits on). held: a run holds the ticket, look again after it. queued: words from the phone now wait as any other words. off: the
     ticket is switched off, it goes on waiting. failed: it did not start. no: given up, `why` says it."""
     if state not in STATES:
         raise Refused(f"Say what became of it: {', '.join(STATES)}.")
     want, changed, spent, msgs = set(ids), [], [], []
 
     def fn(items):
-        keep, holder = [], runs.read(root, tid) is not None
+        rec = runs.read(root, tid)
+        keep, holder = [], rec is not None
+        if state == "reading" and (
+            not runs.snapshot(root, rec=rec).alive or run not in (None, rec.get("run"))
+        ):
+            return None
         for i in items:
             w = dict(i.get("wake") or {})
             if i["id"] not in want or (i.get("delivered_at") and state in ("began", "off", "failed")):
@@ -291,7 +298,7 @@ def mark(
                 elif w.get("began"):  # the pass before stopped in the middle of this start
                     w["n"] = int(w.get("n") or 0) + 1
                 w["began"] = tickets.now()
-            elif state in ("taken", "held"):
+            elif state in ("taken", "held", "reading"):
                 w.pop("began", None)
                 w["run"] = (run or TAKEN)[:40]
                 if state == "held" and person:
@@ -317,7 +324,7 @@ def mark(
 
     _edit(root, tid, fn)
     if msgs and state not in ("began", "queued"):
-        _shadow(root, msgs, state, run, why)
+        _shadow(root, tid, msgs, "taken" if state == "reading" else state, run, why)
     return {"ids": changed, "spent": spent}
 
 
@@ -337,17 +344,19 @@ def _rows_edit(root: Path, fn, held: bool = False) -> None:
         relay._pickups_edit(root, fn)  # noqa: SLF001
 
 
-def _shadow(root: Path, msgs: list[str], state: str, run: str | None, why: str | None) -> None:
+def _shadow(root: Path, tid: str, msgs: list[str], state: str, run: str | None, why: str | None) -> None:
     """The result on the row of each message: what `orch relay pickups` and the conversation show, and what
-    keeps an older orch from starting it again."""
+    keeps an older orch from starting it again. One that was moved to another ticket meanwhile is left."""
 
     def fn(data):
         for mid in msgs:
             rec = data.get(mid)
-            if isinstance(rec, dict) and rec.get("shadow") and state != "off":
+            if not isinstance(rec, dict) or rec.get("ticket") != tid:
+                continue
+            if rec.get("shadow") and state != "off":
                 del data[mid]  # settled: no row, so nothing an older orch could start
                 continue
-            if not isinstance(rec, dict) or rec.get("run"):
+            if rec.get("run"):
                 continue
             if state in ("taken", "held"):
                 rec["run"], rec["started_at"] = (run or TAKEN)[:40], tickets.now()
@@ -399,29 +408,48 @@ def _adopt(root: Path, landed: dict) -> None:
     read, or a person took them back."""
     from orch import inbox_chat, net, relay
 
-    gone: dict[str, list[str]] = {}
+    gone: dict[tuple, list[str]] = {}
+
+    def settled(tid, state, why, mid):
+        gone.setdefault((tid, state, why), []).append(mid)
+
     for mid, r in net.read_json(relay._pickups_path(root), {}).items():  # noqa: SLF001
-        if isinstance(r, dict) and r.get("shadow") and (r.get("run") or r.get("not_started")):
-            mark(root, r["ticket"], [pid_of(mid)], "taken", r.get("run"))  # an older orch started it
-            gone.setdefault("taken", []).append(mid)
+        if not (isinstance(r, dict) and r.get("shadow")):
+            continue
+        tid = r["ticket"]
+        try:
+            items = runs._pending_read(root, tid, True)  # noqa: SLF001
+        except OSError:
+            continue  # it cannot be read right now: the next look
+        i = next((i for i in items if i["id"] == pid_of(mid)), {})
+        w = i.get("wake") or {}
+        if r.get("run") or r.get("not_started") not in (None, SWITCHED_OFF):
+            mark(root, tid, [pid_of(mid)], "taken", r.get("run"))  # an older orch started it
+            settled(tid, "taken", None, mid)
+        elif not i or i.get("delivered_at") or w.get("run") or w.get("no"):
+            settled(tid, "taken", None, mid)  # read, or a stop before its row was taken away
     for mid, r in landed.items():
+        tid = r["ticket"]
         if r.get("run") or r.get("hold") or r.get("not_started") not in (None, SWITCHED_OFF):
             continue
-        ids = inbox_chat._pids(mid, r["ticket"], 50)  # noqa: SLF001 - moved here and back: other ids
-        items = runs._pending_read(root, r["ticket"])  # noqa: SLF001
+        ids = inbox_chat._pids(mid, tid, 50)  # noqa: SLF001 - moved here and back: other ids
+        try:
+            items = runs._pending_read(root, tid, True)  # noqa: SLF001
+        except OSError:
+            continue
         mine = [i for i in items if i["id"] in ids or (i.get("wake") or {}).get("msg") == mid]
         unread = [i for i in mine if not i.get("delivered_at")]
         if not unread or any((i.get("wake") or {}).get("run") for i in unread):
-            off = r.get("not_started") == SWITCHED_OFF
-            gone.setdefault("off" if off else "taken" if mine else "no", []).append(mid)
+            if r.get("not_started") == SWITCHED_OFF:
+                settled(tid, "no", READ_WHILE_OFF, mid)
+            elif mine:
+                settled(tid, "taken", None, mid)
+            else:
+                settled(tid, "no", "its words were taken back", mid)
         elif not any((i.get("wake") or {}).get("kind") for i in unread):
-            set_wake(root, r["ticket"], unread[-1]["id"], "peer_text", mid)
-    if gone.get("off"):
-        _shadow(root, gone["off"], "no", None, READ_WHILE_OFF)
-    if gone.get("taken"):
-        _shadow(root, gone["taken"], "taken", None, None)
-    if gone.get("no"):
-        _shadow(root, gone["no"], "no", None, "its words were taken back")
+            set_wake(root, tid, unread[-1]["id"], "peer_text", mid)
+    for (tid, state, why), mids in gone.items():
+        _shadow(root, tid, mids, state, None, why)
 
 
 # ---------------------------------------------------------------- `orch run to-read`, for the automation

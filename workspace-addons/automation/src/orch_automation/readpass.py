@@ -35,6 +35,7 @@ REASON = {  # what the ticket's "Automation started a helper (...)" says, the fi
     "webhook_released": "a webhook call you released",
 }
 NOTED = ("webhook", "webhook_released", "peer_task")  # core wrote their words on the ticket
+ONCE = (*NOTED, "relay_answer", "phone_ticket")  # core's toread.ONCE
 PERSON = ("queued", "phone_text")
 CLOSED_WHILE_OFF = "read or closed while the automation was switched off"
 OLD, OLD_SEEN = ("queued_started", "queued_held", "queued_tries"), "queued_seen"
@@ -121,7 +122,7 @@ def _one(s, r: dict, t: dict | None, mine: dict, now: datetime) -> bool:
         _held_up(s, tid, peers, on)
         if any(i["kind"] == "phone_ticket" for i in peers) and on.get("status"):
             orchcli.set_ext(s.root, on, phone_started=True)
-        mark(s, tid, [i for i in peers if not _switched_off(i, on)], "taken", run=r.get("run") or None)
+        mark(s, tid, [i for i in peers if not _switched_off(i, on)], "reading", run=r.get("run") or None)
         return False
     ok = []
     for i in items:
@@ -133,6 +134,8 @@ def _one(s, r: dict, t: dict | None, mine: dict, now: datetime) -> bool:
             continue
         if may:
             ok.append(i)
+        elif i["kind"] != "phone_ticket" and i["kind"] in ONCE and may.code == startrule.STATUS:
+            mark(s, tid, [i], "no", why=may.why)  # closed since: opened again, no old call starts a helper
         elif i["kind"] == "phone_ticket" and may.code != startrule.STATUS:
             if may.code == startrule.SENDER:
                 line = f"No helper started: {may.why}. Someone who may start work can start it."
