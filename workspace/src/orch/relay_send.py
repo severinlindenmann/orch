@@ -1246,13 +1246,16 @@ def send_delegate(
     _guard_send(root, to, ticket, None)
     if group and ticket and _DRY_RUN.get():
         raise Refused("--dry-run does not preview --group (the group card). Preview without --group.")
+    hops = 0  # before the group opens: a talk that waits refuses with nothing done
+    if to.startswith("ws_") and tickets.acting_actor(by).startswith("agent:"):
+        hops = relay_space.next_hops(root, to, ticket, None)
     if group and ticket and to.startswith("ws_") and not tickets.is_general(root, ticket):
         # only when asked for (--group): the ticket's group opens and its card is shared with the workspace
         # (chat-groups.md); a workspace that can't join gets the plain delegate, and is not left a member
         from orch import chat_groups
 
         try:
-            return chat_groups.delegate(root, ticket, to, title, text, checklist)
+            return chat_groups.delegate(root, ticket, to, title, text, checklist, hops=hops)
         except Refused:
             pass  # any group-setup refusal: the task still goes, as a plain delegate
     body: dict = {"title": title, "text": text}
@@ -1271,9 +1274,8 @@ def send_delegate(
     tok = relay._received_token(root, to, "delegate", None)
     if tok:
         body["allow_token"] = tok
-    if to.startswith("ws_") and tickets.acting_actor(by).startswith("agent:"):
-        if n := relay_space.next_hops(root, to, ticket, None):
-            body["hops"] = n
+    if hops:
+        body["hops"] = hops
     m = relay._message(root, to, "delegate", body, ticket)
     if ticket and not _DRY_RUN.get():
         _note_delegated(root, ticket, to, m, by)

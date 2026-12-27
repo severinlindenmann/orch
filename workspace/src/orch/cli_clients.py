@@ -1595,7 +1595,8 @@ def _run_relay(args, root: Path, out) -> None:
             out(args, r, f"{args.id} is on {r['key']} already.")
         else:
             who = relay.name_of(root, r["from"])
-            txt = f"Moved {args.id} to {r['key']}: its helper gets it. "
+            got = "it waits there for your person" if r.get("waits") else "its helper gets it"
+            txt = f"Moved {args.id} to {r['key']}: {got}. "
             txt += f"The next reply from {who} lands there too."
             if r["linked"]:
                 txt += f" The question it answers ({r['linked']}) is for {r['key']} now."
