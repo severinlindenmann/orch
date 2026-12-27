@@ -263,6 +263,8 @@
     lsSet(HERE, SHARED || empty || !H.dev ? null : JSON.stringify(all));
   }
   // signed out: nothing of it stays
+  // another tab of this browser changed it: take its state, or the next save here would undo it
+  window.addEventListener('storage', (e) => { if (e.key === HERE && H.dev) { H.dev = null; redraw(); } });
   function hereForget() { clearTimeout(V.readTimer); V.readTimer = null; V.readUndo = null; toast.undo = null; Object.assign(H, { dev: null, hidden: {}, restoring: {}, read: {}, filter: filterOf() }); F.readAll = { marks: {}, news: {} }; lsSet(HERE, null); }
   const isHiddenHere = (ws) => hereLoad().hidden[ws] !== undefined;
   const shownWs = () => D.ws.filter((w) => !isHiddenHere(w.id));

@@ -34,10 +34,10 @@ struct TicketFilterBar: View {
         let picked = model.ticketFilter.picked(Set(all.map(\.id)))
         let words = picked.isEmpty ? TicketFilter.allWorkspaces : TicketFindRules.names(picked.map { names[$0] ?? "" })
         return Menu {
-            Button { model.ticketFilter.workspaces = [] } label: { item(TicketFilter.allWorkspaces, on: picked.isEmpty) }
+            Toggle(TicketFilter.allWorkspaces, isOn: Binding { picked.isEmpty } set: { _ in model.ticketFilter.workspaces = [] })
             Divider()
             ForEach(all.sorted { (names[$0.id] ?? "").localizedCaseInsensitiveCompare(names[$1.id] ?? "") == .orderedAscending }) { w in
-                Button { model.ticketFilter.toggle(w.id) } label: { item(names[w.id] ?? "", on: picked.contains(w.id)) }
+                Toggle(names[w.id] ?? "", isOn: Binding { picked.contains(w.id) } set: { _ in model.ticketFilter.toggle(w.id) })
             }
         } label: {
             HStack(spacing: 6) {
@@ -47,10 +47,6 @@ struct TicketFilterBar: View {
         }
         .menuActionDismissBehavior(.disabled)   // several can be ticked in one go
         .accessibilityLabel("Workspaces").accessibilityValue(words).accessibilityIdentifier("tickets-filter-workspaces")
-    }
-
-    @ViewBuilder private func item(_ name: String, on: Bool) -> some View {
-        if on { Label(name, systemImage: "checkmark") } else { Text(name) }
     }
 }
 

@@ -126,9 +126,10 @@ final class NeedsReadTests: XCTestCase {
         let ws = Workspace(id: "ws_a", name: "A", description: nil, tags: [], online: true, lastSeen: nil, openQuestions: 2)
         let s = WorkspaceSummary(workspace: ws, presence: .unknown, general: ConversationSummary(id: .general(workspace: "ws_a"), lastLine: "", lastAt: nil, unread: 0),
                                  topics: [topic("Newer", "t_1", "2026-12-26T10:00:00Z"), topic("Older", "t_2", "2026-12-25T10:00:00Z")], openQuestions: 2)
-        XCTAssertEqual(WorkspacesListRules.asking(s, read: .init()), 2)
+        // counted from what Needs you lists, not from the workspace's own number (2 here): after Read all nothing is left
+        XCTAssertEqual(WorkspacesListRules.asking(.init(holds: [question("m_1")])), 1)
+        XCTAssertEqual(WorkspacesListRules.asking(.init()), 0)
         let read = NeedsYouRules.List(holds: [question("m_1")])
-        XCTAssertEqual(WorkspacesListRules.asking(s, read: read), 1)
         XCTAssertEqual(WorkspacesListRules.waiting(s, read: read.tickets)?.title, "Older")
         XCTAssertEqual(WorkspacesListRules.waiting(s)?.title, "Newer")
     }

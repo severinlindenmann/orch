@@ -106,6 +106,12 @@ const question = (ws, t, text, options, min, n = 1) => send(ws, 'question', t, {
   must(await page.locator('#b-thread', { hasText: 'Which beds first?' }).getByRole('button', { name: /Roses/ }).count() > 0, 'in the ticket the question stands with its buttons');
   await page.reload(); await waits(1);
   must(true, 'still read after a reload');
+  const p2 = await ctx.newPage(); await p2.goto(PUB + '/app');
+  await p2.locator('.x-filter [data-tab=needs]').click(); await p2.locator('[data-needs-read]').waitFor({ timeout: 20000 });
+  await p2.locator('[data-mark-read]').first().click();
+  await page.waitForFunction(() => document.querySelector('[data-needs-count]').hidden, null, { timeout: 5000 });
+  await p2.locator('.toast').getByRole('button', { name: 'Undo' }).click(); await waits(1); await p2.close();
+  must(true, 'a second tab of this browser follows at once');
   await question(garden, beds, 'And which soil?', ['Clay', 'Sand'], 0, 2);
   await waits(2);
   must(true, 'a new question comes by itself');

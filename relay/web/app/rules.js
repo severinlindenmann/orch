@@ -29,13 +29,14 @@
 
   // The filter of the Tickets list (ORCH-6353), the same as on the phone (TicketFilter.swift). f = {show: all | active |
   // needs, ws: [workspace ids, none = every one]}; shown = the workspaces that are on the lists. A picked one that is hidden
-  // or gone filters nothing. open = its entries on Needs you, without those marked as read.
+  // or gone filters nothing. open = its entries on Needs you, without those
+  // marked as read; a ticket in review stands under Needs you in the list too.
   const TICKET_SHOW = [['all', 'All'], ['active', 'Active'], ['needs', 'Needs you']];
   function ticketPicked(f, shown) { return ((f && f.ws) || []).filter((id) => shown.includes(id)); }
   function ticketFilter(tickets, f, shown) {
     const only = ticketPicked(f, shown), show = f && f.show;
     return tickets.filter((t) => shown.includes(t.ws) && (!only.length || only.includes(t.ws))
-      && (show === 'active' ? t.status !== 'done' : show === 'needs' ? t.open > 0 : true));
+      && (show === 'active' ? t.status !== 'done' : show === 'needs' ? t.open > 0 || (t.status === 'review' && !t.read) : true));
   }
   // "Active · Pilatus and Home"; names = the picked workspaces' names
   function namesLine(l) { return l.length < 2 ? l.join('') : l.length < 4 ? l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1] : `${l[0]}, ${l[1]} and ${l.length - 2} more`; }

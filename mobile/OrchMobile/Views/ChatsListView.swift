@@ -173,7 +173,7 @@ struct ChatsListView: View {
                                 unreachable: WorkspacesListRules.unreachable(model.presence(of: summary.id, now: now), now: now),
                                 muted: model.notificationsMuted(workspace: summary.id, now: now),
                                 menuMuted: summary.workspace.isMuted(now: now),
-                                asking: WorkspacesListRules.asking(summary, read: read), canRead: summary.unread > 0 || left.count > 0,
+                                asking: WorkspacesListRules.asking(left), canRead: summary.unread > 0 || left.count > 0,
                                 waiting: WorkspacesListRules.waiting(summary, read: read.tickets.subtracting(left.tickets)),
                                 readAll: { readAll(summary) }, hide: { hide(summary) })
             .steady()
@@ -360,10 +360,9 @@ enum WorkspacesListRules {
             .map { Preview(title: $0.title, text: ChatsRowRules.preview($0.lastLine), working: false) }
     }
 
-    /// The questions of a workspace that still ask: not those marked as read. A command card was never one of them.
-    static func asking(_ summary: WorkspaceSummary, read: NeedsYouRules.List) -> Int {
-        max(0, summary.openQuestions - read.holds.filter { $0.item.command == nil }.count)
-    }
+    /// The questions of a workspace that still ask: what Needs you lists of it, so Read all always takes the words off the
+    /// row (ORCH-6352). A command card was never one of them.
+    static func asking(_ left: NeedsYouRules.List) -> Int { left.holds.filter { $0.item.command == nil }.count }
 
     /// The newest chat of the workspace: its title, then its last line ("working…" while the helper is busy and
     /// nothing is unread). "No chats yet" when the workspace has no message at all.

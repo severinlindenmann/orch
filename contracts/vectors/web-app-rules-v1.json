@@ -2167,6 +2167,42 @@
     ]
    ],
    "want": "9a9acffd"
+  },
+  {
+   "why": "Needs you: a ticket in review too, as in the list's group, until it was marked as read",
+   "fn": "ticketFilter",
+   "args": [
+    [
+     {
+      "ws": "a",
+      "ticket": "A-1",
+      "status": "review",
+      "open": 0
+     },
+     {
+      "ws": "a",
+      "ticket": "A-2",
+      "status": "review",
+      "open": 0,
+      "read": true
+     }
+    ],
+    {
+     "show": "needs",
+     "ws": []
+    },
+    [
+     "a"
+    ]
+   ],
+   "want": [
+    {
+     "ws": "a",
+     "ticket": "A-1",
+     "status": "review",
+     "open": 0
+    }
+   ]
   }
  ]
 }
