@@ -740,11 +740,12 @@ class Door:
         self.theirs = False
         self.free.set()
 
-    async def persons_window(self, prefer: str = "") -> None:
+    async def persons_window(self, prefer: str = "", ticket: str = "") -> None:
         """The address in front, opened afresh in a window of the person's own, on top of the helpers'. Their
         pages stay as they are underneath, without a way in."""
         url = ""
-        asked = str(self.infos.get(prefer, {}).get("url") or "")
+        # only a tab of the asking ticket: the tab's id comes from a file a helper writes
+        asked = str(self.infos.get(prefer, {}).get("url") or "") if self.owner.get(prefer) == ticket else ""
         for tid, info in list(self.infos.items()):
             if str(info.get("url") or "").startswith(("http://", "https://")) and await self._shows(tid):
                 url = info["url"]

@@ -82,7 +82,7 @@ class Hold:
                 self.changed()
                 try:
                     await self.door.hold()
-                    await self.door.persons_window(self.asked(ticket))
+                    await self.door.persons_window(self.asked(ticket), ticket)
                     if gone():
                         raise screen.NoView(CLOSED_PAGE)
                 except (Refuse, TimeoutError, ConnectionClosed, OSError, screen.NoView) as e:
