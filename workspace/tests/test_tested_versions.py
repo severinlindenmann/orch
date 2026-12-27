@@ -169,6 +169,35 @@ def test_install_ps1_hands_the_list_to_uv(tmp_path):
     assert "--build-constraints" in r.stdout and "pillow==1.0" in r.stdout, r.stdout + r.stderr
 
 
+@pytest.mark.parametrize("fails, installs", [(5, True), (99, False)])
+def test_install_ps1_waits_out_a_short_download_outage(tmp_path, fails, installs):
+    """raw.githubusercontent.com answered 503 for more than a few seconds: the install stopped (ORCH-6359)."""
+    pwsh = shutil.which("pwsh")
+    if not pwsh:
+        pytest.skip("needs PowerShell 7 (pwsh)")
+    text = (ROOT / "install.ps1").read_text(encoding="utf-8")
+    part = text.split("$tested = $null", 1)[1].split("if ($LASTEXITCODE -ne 0)")[0]
+    stub = (
+        "$repo = 'https://github.com/a/b'; $r = $repo; $ref = 'main'; $spec = 'spec'\n"
+        "$pyHome = [pscustomobject]@{ FullName = 'py' }\n"
+        "$script:asked = 0; $script:waited = 0\n"
+        "function Start-Sleep { param($Seconds) $script:waited += $Seconds }\n"
+        "function Invoke-RestMethod { param($Uri) $script:asked++;"
+        f" if ($script:asked -le {fails}) {{ throw '503 Server Unavailable' }}; \"pillow==1.0`n\" }}\n"
+        "function uv { if ($args -contains '--help') { '--build-constraints' } else { \"CALL $args\" } }\n"
+    )
+    f = tmp_path / "part.ps1"
+    f.write_text(
+        stub + "try { $tested = $null" + part + '} finally { Write-Host "asked=$asked waited=$waited" }\n',
+        encoding="utf-8",
+    )
+    r = subprocess.run([pwsh, "-NoProfile", "-File", str(f)], capture_output=True, text=True, timeout=120)
+    out = r.stdout + r.stderr
+    assert "asked=6 waited=62" in out, out
+    assert ("--build-constraints" in out) is installs, out
+    assert ("orch install stopped" in out) is not installs, out  # PowerShell wraps the rest of the line
+
+
 @posix
 def test_publish_onboarding_hands_the_token_over_on_standard_input(tmp_path):
     log = tmp_path / "log"
