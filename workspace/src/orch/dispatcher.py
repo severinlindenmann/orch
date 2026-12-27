@@ -353,6 +353,7 @@ def _held_by_person(root: Path, tid: str) -> bool:
 
 NOT_HERE = "it was not put there on this computer (start it here, or set its status here again)"
 IN_BACKLOG = "it is in Backlog"
+IN_LINE = "it already waits in line for a helper"
 
 
 def why_not(root: Path, t: dict, queued: set[str] | None = None) -> str | None:
@@ -364,7 +365,7 @@ def why_not(root: Path, t: dict, queued: set[str] | None = None) -> str | None:
     if t.get("status") not in PICKABLE:
         return "it is not in To do"
     if tid in (queued if queued is not None else {x for x, _ in runs_live.waiting_line(root)}):
-        return "it already waits in line for a helper"
+        return IN_LINE
     if t.get("waiting_on") or _open_question(t):
         return "it waits for an answer"
     if _scheduled(t):
