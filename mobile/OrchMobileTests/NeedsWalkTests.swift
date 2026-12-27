@@ -110,7 +110,7 @@ import XCTest
         m.feedState = nil; m.feedCursor = nil; m.v2Missing = false
         await m.refresh()
         let c = try XCTUnwrap(m.v2.requests[MockV2.ticketQuestionId])
-        HeldAccept.all = [c.id: HeldAccept(id: c.id, workspace: c.owner, ticket: t, seen: "s", request: c)]
+        HeldAccept.all = [c.id: HeldAccept(id: c.id, workspace: c.owner, ticket: try XCTUnwrap(c.message.ticketId), seen: "s", request: c)]
         await mock.setOffline(true)
         await m.answerRequest(c, option: c.options[0], keeps: true)
         XCTAssertTrue(m.waitsForConnection(c.id), "written down"); XCTAssertNotNil(HeldAccept.all[c.id], "with what the person saw")
@@ -263,7 +263,8 @@ import XCTest
             let name = v["name"] as? String ?? "?", shows = v["shows"] as? [String: String]
             let q = try JSONCoding.decoder.decode(Question.self, from: JSONSerialization.data(withJSONObject: ["message": v["message"]!, "workspace_name": "W"]))
             let line = SuggestionRules.line(q)
-            XCTAssertEqual(line?.option, shows?["option"], name); XCTAssertEqual(line?.reason, shows?["reason"], name)
+            // the words of its button (two options in capitals read "Timestamp" and "Date" there)
+            XCTAssertEqual(line?.option, shows?["option"].map { QuestionCardRules.label(q, $0) }, name); XCTAssertEqual(line?.reason, shows?["reason"], name)
         }
     }
     func testTheReasonOfAFeedRequest() {
