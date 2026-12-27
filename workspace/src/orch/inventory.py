@@ -333,7 +333,10 @@ def connections(root: Path, *, orch_home: Path | None = None, account_home: Path
     for e in entries:
         name = e["name"]
         entry, grant = file_allow.get(name), grants.get(name)
-        known = sorted(set(e.pop("_actions")) or (_expand(entry, set()) | _expand(grant, set())))
+        # names from the allow list and the grant follow the same rule as names a server lists (inventory.md):
+        # one odd name (`["*"]` for "*", `files:read`) must not make the whole item invalid for its readers
+        named = {a for a in _expand(entry, set()) | _expand(grant, set()) if NAME_RE.match(a)}
+        known = sorted(set(e.pop("_actions")) or named)
         ok = set(allowed(entry, grant, known))
         is_win = name not in first
         first.add(name)

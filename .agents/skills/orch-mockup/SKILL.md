@@ -12,7 +12,7 @@ checklist, screenshots at 1280, 1920 and 390, result in the PR body).
 
 ## Where
 `workspace-addons/dashboard/mockup/<area>/*.html` (areas: home, board, ticket, chat, review, settings, relay,
-publish, automation, factory, focus, insights, lessons, notes, sync, errors, previews, proposals, system, sweep).
+publish, automation, factory, focus, manager, usage, skills, lessons, notes, sync, errors, previews, proposals, system, sweep).
 Static pages: serve them from a static server rooted at the repo so the relative links to the master resolve, e.g.
 `python3 -m http.server <port> --bind 127.0.0.1 --directory <repo>` and open `/workspace-addons/dashboard/mockup/<area>/`.
 Owner-visible links: port 8780-8799 on 127.0.0.1, link as the user skill share-with-severin says; check with curl for
