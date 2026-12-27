@@ -630,7 +630,7 @@ def build_card(root: Path, args, tid: str | None = None) -> tuple[dict, list[str
             "why",
             MERGE_WHY[bool(wf)] + (ghmerge.RELEASE_WHY if getattr(args, "release", False) else ""),
         )
-        say_approval(card, args.open, head, wf)
+        say_review(card, args.open, head, wf)
     if args.suggest is not None and kind == "choice" and args.suggest not in options:
         raise Refused("--suggest must be one of the --option ids.")
     if args.suggest is not None and kind != "choice" and args.suggest not in SUGGEST_VERDICTS:
@@ -688,12 +688,12 @@ MERGE_WHY = {
 WORKFLOW_LINK = "Workflow changes"
 
 
-def say_approval(card: dict, url: str, head: str, wf: dict | None) -> None:
-    """ORCH-6405: where GitHub may want the person's approval, the card's box says first that the click gives
-    it (the box, never `why`, which a helper may write itself). Without the words no approval is added."""
-    if ghmerge.card_says_approval(card):
+def say_review(card: dict, url: str, head: str, wf: dict | None) -> None:
+    """ORCH-6405: where GitHub may want the person's review, the card's box says first that the click gives
+    it (the box, never `why`, which a helper may write itself). Without the words no review is added."""
+    if ghmerge.card_says_review(card):
         return  # the CI workflow reason says it already
-    if wf is not None or ghmerge.approval_wanted(url, head):
+    if wf is not None or ghmerge.review_wanted(url, head):
         pv = card["preview"]
         pv["paras"] = [ghmerge.APPROVE_WORDS, *(pv.get("paras") or [])]
 

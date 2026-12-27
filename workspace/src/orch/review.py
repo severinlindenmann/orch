@@ -2027,11 +2027,11 @@ def _merge_first(root: Path, tid: str, q: dict, d: dict, by: str, via: str) -> N
 
     retry = ghmerge.RETRY_PHONE if via == "phone" else None  # the relay inbox waits for this answer
     try:
-        # ORCH-6405: the person's approval is added only when this card told them
+        # ORCH-6405: the person's review is added only when this card told them
         got = ghmerge.merge(
             url,
             q["action"].get("head"),
-            add_review=ghmerge.card_says_approval(q.get("card")),
+            add_review=ghmerge.card_says_review(q.get("card")),
             retry_for=retry,
         )
     except ghmerge.OwnPullRequest as e:
@@ -2161,7 +2161,7 @@ def tend_releases(
                 continue
             try:
                 extra = {"excused": excused[1]} if excused else {}
-                if ghmerge.card_says_approval(q.get("card")):
+                if ghmerge.card_says_review(q.get("card")):
                     extra["add_review"] = True  # ORCH-6405: only what the card says
                 done = merge_with(url, head, **extra)
                 d = _bare("approve", "Merge", [], _note(None))

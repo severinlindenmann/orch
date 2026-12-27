@@ -1439,7 +1439,7 @@ def test_a_removed_step_never_blocks_the_new_card(tk, run, gh):
     assert q["id"] == "q2" and tickets.checks_of(q) == []
 
 
-# ORCH-6405: the person's approval is added only when the card said that the click gives it
+# ORCH-6405: the person's review is added only when the card said that the click gives it
 
 
 def _says(root, tid, qid="q1"):
@@ -1466,14 +1466,14 @@ def test_the_card_says_when_the_click_also_approves(tk, run, gh, decision, owner
     assert _says(root, tid) is said
 
 
-def test_a_helpers_own_reason_does_not_hide_the_approval(tk, run, gh):
+def test_a_helpers_own_reason_does_not_hide_the_review(tk, run, gh):
     root, tid = tk
     gh.files = [_wf_file("    timeout-minutes: 10")]
     assert _ask(run, tid, "--why", "Please merge.")[0] == 0
     assert _says(root, tid)
 
 
-def test_a_card_that_said_nothing_adds_no_approval(tk, run, gh):
+def test_a_card_that_said_nothing_adds_no_review(tk, run, gh):
     root, tid = tk
     gh.codeowners = None
     assert _ask(run, tid)[0] == 0
@@ -1483,7 +1483,7 @@ def test_a_card_that_said_nothing_adds_no_approval(tk, run, gh):
     assert _q(root, tid)["decision"]["action"] == "send_back"
 
 
-def test_merge_adds_no_approval_unless_told_to(gh):
+def test_merge_adds_no_review_unless_told_to(gh):
     gh.review = "REVIEW_REQUIRED"
     ghmerge.merge(PR, HEAD)
     assert not _posts(gh)
@@ -1508,7 +1508,7 @@ def test_codeowners_patterns(pattern, path, owned):
 
 def test_only_orchs_own_words_in_orchs_own_place_count():
     words, why = ghmerge.APPROVE_WORDS, ghmerge.CI_WHY
-    says = ghmerge.card_says_approval
+    says = ghmerge.card_says_review
     assert says({"preview": {"paras": [words, "x"]}}) and says({"why": why})
     assert says({"why": why + ghmerge.RELEASE_WHY})
     assert not says({"preview": {"paras": ["a commit", words]}})

@@ -913,8 +913,8 @@ def release_problem(url: str, head: str) -> str | None:
     return None
 
 
-# ORCH-6405: a Merge click adds the person's approval only when the card said so. These words on the card are
-# the permission: card_says_approval() is what review asks before it lets merge() add a review.
+# ORCH-6405: a Merge click adds the person's review only when the card said so. These words on the card are
+# the permission: card_says_review() is what review asks before it lets merge() add a review.
 APPROVE_WORDS = "Your click also approves this exact version on GitHub."
 CI_WHY = (
     "It changes a CI workflow, so GitHub waits for you to approve it: your click approves "
@@ -924,7 +924,7 @@ RELEASE_WHY = " When you allowed it in Settings, it merges by itself once every 
 CODEOWNERS = (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS")  # GitHub reads the first of these
 
 
-def card_says_approval(card) -> bool:
+def card_says_review(card) -> bool:
     """True when this merge card tells the person that their click approves the change."""
     if not isinstance(card, dict):
         return False
@@ -936,7 +936,7 @@ def card_says_approval(card) -> bool:
 
 
 def _owned(pattern: str) -> re.Pattern:
-    """One CODEOWNERS path pattern as a regex. Generous on purpose: a card that names an approval GitHub
+    """One CODEOWNERS path pattern as a regex. Generous on purpose: a card that names a review GitHub
     then does not want costs nothing, a missed one makes the click fail."""
     body = pattern.rstrip("/")
     anchored = "/" in body
@@ -956,8 +956,8 @@ def owned_by_someone(codeowners: str, names: list[str]) -> bool:
     return False
 
 
-def approval_wanted(url: str, head: str) -> bool:
-    """Whether GitHub may want the person's approval for this pull request, so its Merge card has to say
+def review_wanted(url: str, head: str) -> bool:
+    """Whether GitHub may want the person's review for this pull request, so its Merge card has to say
     that the click gives it: GitHub says a review is required, or a changed file is one the base branch's
     CODEOWNERS names (a rule set asks for that review without saying so). CI files are not asked here
     (workflow_check). Read-only. Anything that cannot be read counts as yes."""
@@ -1049,7 +1049,7 @@ def merge(
     """Merge the pull request at `url` as the person signed in to gh, only while its newest commit is still
     `head` (what the card showed). Returns {"login", "already"}: already is True when it was merged before (a
     second click, or a retry after a crash), which is not an error. add_review True only for a card that
-    said the click approves (card_says_approval, ORCH-6405); else, and for `orch ref merge`, the person's
+    said the click approves (card_says_review, ORCH-6405); else, and for `orch ref merge`, the person's
     review is never added: where the branch rules want one, GitHub refuses and says so. excused:
     (check name, conclusion) pairs that may be red (only the release keeper's named exceptions, ORCH-178).
     ORCH-1415: while GitHub gives no answer the whole merge is tried again from the start; new tries start

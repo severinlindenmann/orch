@@ -463,7 +463,7 @@ def test_the_merge_card_words_leave_quarantine_out(gh):  # noqa: F811
 
 
 @pytest.mark.parametrize("decision", ["", "REVIEW_REQUIRED"])
-def test_a_release_merges_itself_with_an_approval_only_when_its_card_said_so(tk, run, decision):
+def test_a_release_merges_itself_with_a_review_only_when_its_card_said_so(tk, run, decision):
     """ORCH-6405: the release keeper's merge follows the card's words, as the person's click does."""
     root, tid = tk
     FakeGh.current.decision = decision

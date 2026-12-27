@@ -4,8 +4,8 @@ One line per decision, newest first. Agents never reopen a decision without the 
 Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 
 - 2026-12-27 (ORCH-6405, owner picked words A on q1): **a Merge click approves a change only when its card said so.**
-  Where GitHub may want the person's approval, the card says "Your click also approves this exact version on GitHub."
-  (a CI workflow card keeps its own sentence). A card without these words adds no approval; GitHub then refuses and
+  Where GitHub may want the person's review, the card says "Your click also approves this exact version on GitHub."
+  (a CI workflow card keeps its own sentence). A card without these words adds no review; GitHub then refuses and
   the reason goes back to the helper.
 - 2026-12-27 (ORCH-5187, owner answer on q1): **the actions the CI workflows run are protected like the workflows.**
   Every pull request that changes a file in `.github/actions/` waits for the owner's Merge click.
