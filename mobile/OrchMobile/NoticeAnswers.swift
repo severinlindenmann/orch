@@ -71,7 +71,7 @@ extension AppModel {
         }
         let held = HeldAnswer(question: .object(s.mapValues(FeedCheck.value)), workspaceName: name, option: option)
         let card = v2.requests[id] ?? held.card
-        guard card.isOpen, v2Chosen[id] == nil, v2Pending[id] == nil, let picked = held.card.options.first(where: { $0.id == option }) else {
+        guard card.isOpen, v2Chosen[id] == nil, v2Pending[id] == nil, keptAnswer(to: id)?.isWaiting != true, let picked = held.card.options.first(where: { $0.id == option }) else {
             return await said(id, workspace, .already)
         }
         HeldAnswer.all[id] = held
@@ -88,7 +88,7 @@ extension AppModel {
     func sendHeld(_ id: String) async {
         guard var held = HeldAnswer.all[id] else { return }
         // another answer of this phone is already on its way: that one counts, this one is over
-        guard v2Pending[id] == nil else { HeldAnswer.all[id] = nil; return }
+        guard v2Pending[id] == nil, keptAnswer(to: id)?.isWaiting != true else { HeldAnswer.all[id] = nil; return }
         let said = noticeSaid, card = v2.requests[id] ?? held.card
         setV2Chosen(id, nil)
         guard card.isOpen, let picked = held.card.options.first(where: { $0.id == held.option }) else {
