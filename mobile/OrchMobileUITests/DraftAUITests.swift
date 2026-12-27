@@ -109,7 +109,7 @@ final class DraftAUITests: XCTestCase {
         app.swipeUp(); try snap(app, "12-chat-info-who-may")
         app.terminate()
         app = launch(["-openChat", "ws_pilatus001", "-openTicket", "t_q3sum1", "-openInfo", "YES"])
-        XCTAssertTrue(app.buttons["info-media"].waitToTap(timeout: 15)); app.buttons["info-media"].tap(); sleep(1); try snap(app, "13-media-links-files")
+        XCTAssertTrue(app.buttons["info-media"].waitForExistence(timeout: 15)); app.buttons["info-media"].tap(); sleep(1); try snap(app, "13-media-links-files")
         app.terminate()
         app = launch()
         XCTAssertTrue(app.buttons["new-chat"].waitToTap(timeout: 15)); app.buttons["new-chat"].tap()
