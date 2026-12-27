@@ -13,9 +13,10 @@ from orch_dashboard import data, state_cache
 
 def test_a_build_never_waits_for_the_size_of_the_record(ws, monkeypatch):
     release = threading.Event()
-    real = record.record_sizes
+    real, measured = record.record_sizes, []
 
     def huge(root):
+        measured.append(root)  # other tests' workspaces may still be measured in this process
         assert release.wait(20)  # hundreds of thousands of files
         return real(root)
 
@@ -27,13 +28,13 @@ def test_a_build_never_waits_for_the_size_of_the_record(ws, monkeypatch):
         again = data._recorded(ws)
         assert time.monotonic() - began < 2.0, "the build waited for the measuring"
         assert first["detail_mb"] is None and again["detail_mb"] is None  # not known yet
-        assert [t.name for t in threading.enumerate()].count("record-size") == 1
     finally:
         release.set()
     until = time.monotonic() + 10
     while data._recorded(ws)["detail_mb"] is None and time.monotonic() < until:
         time.sleep(0.02)
     assert data._recorded(ws)["detail_mb"] == 0
+    assert measured.count(ws) == 1  # three builds or more, one measuring
 
 
 def _row(name, active):
