@@ -47,7 +47,8 @@ request, or reopening it). A pull request that opens or leaves draft and a manua
 never throws a running full run away, and a manual run started next to a fresh pull request starts when its quick set
 has ended, so the pull request shows no cancelled check. A second manual run on the branch waits for the first. Not
 changed: queue groups (`orch-queue/...`) and pull requests from forks (one group per pull request, a new push cancels
-the older run), pushes to develop (one group per commit, never cancelled), and manual or nightly runs on develop or
+the older run), pushes to develop (one group per commit, never cancelled by a newer run; only its waiting phone suite can be
+replaced, see below), and manual or nightly runs on develop or
 main (a group of their own). `brand/tests/test_ci_one_run_per_branch.py` works the two `concurrency` lines out for
 every kind of run.
 
@@ -186,6 +187,15 @@ its own workflow. Contract texts (`.md`) and other examples do not start it: fro
 181 phone runs of single pull requests, each about 30 minutes on one of GitHub's five Macs, while the CLI smoke of
 queue groups waited in the same line. `brand/tests/test_ci_phone_filter.py` goes red when a phone test reads a
 contract file the filter does not name. The nightly runs the full suite whatever changed.
+
+**After a merge only the newest full phone suite waits** (ORCH-6346): all develop pushes share one group for the
+`mobile` job. The suite that runs ends; a newer push replaces the one waiting behind it, so a phone fault is pinned
+to a few merges, not to one. A replaced `mobile` is cancelled without one step and its run shows as cancelled, not
+red: the final check passes over it, and the release keeper reads that run as neither
+red nor green (the phone suite never ran on that commit, so no release is cut from it). Nightly, release check,
+pull request smoke set and a re-run keep a group of their own. The turn goes by who asks last, so when two pushes
+land seconds apart the older one can take the newer one's place; the next push, the nightly or the release check
+then covers it. `brand/tests/test_ci_phone_newest.py` proves the rule.
 
 ¹ While Windows is known red, `scripts/touches_os_code.py --pr` answers `false` for every queue group and pull request, so the
 Windows parts run only on develop pushes, nightly and the release check (or a manual run with `windows=true`).
