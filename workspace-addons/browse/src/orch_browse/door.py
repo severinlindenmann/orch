@@ -335,8 +335,12 @@ class Client:
             if sid not in self.sessions:
                 raise Refuse("Session with given id not found.")
             what = check_page_command(method, params)
-            if method == "DOM.setFileInputFiles":
-                self._files(params)
+            if method == "DOM.setFileInputFiles":  # the two commands that give a page a file by its path
+                params = {**params, "files": self._files(params.get("files"))}
+            elif method == "Input.dispatchDragEvent" and isinstance(params.get("data"), dict):
+                data = params["data"]
+                if data.get("files"):
+                    params = {**params, "data": {**data, "files": self._files(data["files"])}}
             if what == "answer":
                 return {}
             if what == "pass":
@@ -366,13 +370,14 @@ class Client:
             raise Refuse("The workspace's browser has one shared set of logins. Use its first context.")
         raise Refuse(f"{method} is not available in the workspace's browser.")
 
-    def _files(self, params: dict) -> None:
-        files = params.get("files")
-        for name in files if isinstance(files, list) else []:
-            try:
-                self.door.uploadable(str(name))
-            except Exception as e:  # noqa: BLE001 - the reason goes to the client
-                raise Refuse(str(e)) from None
+    def _files(self, names) -> list[str]:
+        """The checked paths: the browser gets exactly what was looked at."""
+        if not isinstance(names, list):
+            return []
+        try:
+            return [str(self.door.uploadable(str(n))) for n in names]
+        except Exception as e:  # noqa: BLE001 - the reason goes to the client
+            raise Refuse(str(e)) from None
 
     def _own(self, params: dict) -> str:
         tid = str(params.get("targetId") or "")
@@ -477,7 +482,7 @@ class Door:
         used: Callable[[], None] = lambda: None,
         health: dict | None = None,
         room: Callable[[], Awaitable[None]] | None = None,
-        uploadable: Callable[[str], object] = lambda _name: None,
+        uploadable: Callable[[str], object] = lambda name: name,
         downloads: Path | None = None,
         downloaded: Callable[[str, Path, str, str], None] = lambda _t, _f, _n, _u: None,
     ):

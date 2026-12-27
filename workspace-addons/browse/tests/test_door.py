@@ -404,6 +404,7 @@ async def test_a_file_that_never_goes_to_a_site_is_refused_at_the_door():
         def uploadable(name):
             if "secrets" in name:
                 raise ValueError("never uploaded")
+            return name
 
         door.uploadable = uploadable
         a = await helper("ka")
@@ -411,4 +412,6 @@ async def test_a_file_that_never_goes_to_a_site_is_refused_at_the_door():
         sid = (await a("Target.attachToTarget", {"targetId": tab, "flatten": True}))["sessionId"]
         no = await a("DOM.setFileInputFiles", {"files": ["/x/ok", "/x/.orch/secrets/k"]}, sid)
         assert no["message"] == "never uploaded"
-        assert (sid, "DOM.setFileInputFiles") not in door.fake.heard
+        drag = {"type": "drop", "x": 1, "y": 1, "data": {"files": ["/x/.orch/secrets/k"], "items": []}}
+        assert (await a("Input.dispatchDragEvent", drag, sid))["message"] == "never uploaded"
+        assert not {(sid, "DOM.setFileInputFiles"), (sid, "Input.dispatchDragEvent")} & set(door.fake.heard)

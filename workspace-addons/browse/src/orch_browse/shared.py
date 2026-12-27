@@ -71,8 +71,11 @@ def home(root: Path) -> Path:
 
 def may_upload(root: Path, folder: Path, name: str) -> Path:
     """The file as it may go to a site: never orch's keys or anything of the person's orch folder (every
-    workspace's sign-ins live there), however the path is written."""
-    f = Path(name).expanduser().resolve()
+    workspace's sign-ins live there), however the path is written. A full path only: this process and the one
+    that asks may stand in different folders."""
+    if not Path(name).is_absolute():
+        raise Refused(f"{name} is not a full path.")
+    f = Path(name).resolve()
     private = [(root / ".orch" / "secrets").resolve(), folder.parent.parent.resolve()]
     if any(f.is_relative_to(p) for p in private):
         raise Refused(f"{name} holds keys or sign-ins and is never uploaded.")

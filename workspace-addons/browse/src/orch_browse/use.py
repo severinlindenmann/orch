@@ -160,10 +160,14 @@ def _address(url: str) -> str:
 def _upload_files(root: Path, names: list[str]) -> list[str]:
     """Files of the workspace or of the folder the helper works in, never orch's keys (shared.may_upload)."""
     folder = shared.home(root)
-    inside = [root.resolve(), Path.cwd().resolve()]
+    inside, here = [root.resolve()], Path.cwd().resolve()
+    if (
+        not Path.home().resolve().is_relative_to(here)
+    ):  # started in the home folder: that is not a work folder
+        inside.append(here)
     out = []
     for name in names:
-        f = shared.may_upload(root, folder, name)
+        f = shared.may_upload(root, folder, str(Path(name).expanduser().absolute()))
         if not f.is_file():
             raise Stop(f"No file {name}.")
         if not any(f.is_relative_to(p) for p in inside):
