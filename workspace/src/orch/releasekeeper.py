@@ -2686,13 +2686,15 @@ def replaced_jobs(jobs: list[dict]) -> set[str]:
 
 def only_called_off(w: World, bad: list[dict]) -> bool | None:
     """True when every one of these not-green jobs was cancelled by somebody (or a newer run) with no failed
-    step; None when GitHub did not say."""
+    step; None when GitHub did not say. What the job list shows is judged for every job before any note is
+    read, so a failed job is red even when GitHub gives no notes."""
     for j in bad:
         steps = j.get("steps") or []
         if j.get("conclusion") != "cancelled" or any(s.get("conclusion") == "failure" for s in steps):
             return False
         if not j.get("databaseId"):
             return False
+    for j in bad:
         off = w.called_off(j["databaseId"])
         if not off:
             return off
@@ -2734,8 +2736,7 @@ def run_state(
     if not jobs:  # no job list: the run as a whole
         if r.get("status") != "completed":
             return "pending", r, []
-        done = {"success": "green", "cancelled": "cancelled"}
-        return done.get(r.get("conclusion"), "red"), r, []
+        return ("green" if r.get("conclusion") == "success" else "red"), r, []
     noted, state, bad = [], "green", []
     pushed = branch == "develop" and r.get("event") == "push"  # only a develop push shares the phone turn
     replaced = replaced_jobs(jobs) if pushed else set()
@@ -3727,6 +3728,7 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
             if s_ == "red":
                 st["release"] = None
                 st["skip_sha"] = rel["sha"]
+                st.pop("cancelled_sha", None)
                 w.drop_test_branch(rel.get("test_branch"))
                 return out + red(
                     w,

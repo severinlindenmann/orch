@@ -3978,3 +3978,10 @@ def test_a_cancelled_develop_push_opens_no_ticket(tmp_path):
 )
 def test_only_a_hang_the_keeper_gave_up_on_is_a_real_red(rec, real):
     assert rk.cihang.gave_up({"hung": {"7": rec} if rec else {}}, 7) is real
+
+
+def test_a_failed_job_is_red_without_any_cancel_note_being_read(tmp_path, monkeypatch):
+    jobs = _off_jobs({**job("brand", "failure"), "databaseId": 603})
+    w = world(tmp_path, runs=_red_ci_runs(), jobs=jobs)
+    monkeypatch.setattr(w, "called_off", lambda job_id: None)
+    assert rk.run_state(w, "ci.yml", DEV, None, ("workflow_dispatch",), {})[0] == "red"
