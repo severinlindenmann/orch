@@ -186,6 +186,10 @@ def test_a_look_that_fails_on_a_closed_pipe_means_the_caller_left():
     here, there = Pipe()
     assert resident._hung_up(there) is False
     here.close()
+    # a program that another thread starts right now holds a copy of the closed end until it runs
+    until = time.monotonic() + 10
+    while not resident._hung_up(there) and time.monotonic() < until:
+        time.sleep(0.01)
     assert resident._hung_up(there) is True
     there.close()
 
