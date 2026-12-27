@@ -445,7 +445,10 @@ final class MacActions {
             try? FileManager.default.removeItem(at: target)
             return .failed("cannot_write")
         }
-        do { try h.write(contentsOf: file); try h.close() } catch { return .failed("cannot_write") }
+        do { try h.write(contentsOf: file); try h.close() } catch {
+            try? FileManager.default.removeItem(at: target)  // no half file (a full disk)
+            return .failed("cannot_write")
+        }
         let id = macNewId("p_")
         puts.note(id, path: target.path)
         return .done(["put_id": id, "path": "Downloads/From orch/" + target.lastPathComponent])
@@ -719,6 +722,7 @@ func macActionsSelftest() -> Int {
     check(s.lines == 2 && s.controls == 1, "clipboard summary \(s)")
     let hides = macHides(macHiddenApps)
     check(hides("com.Bitwarden.Desktop") && hides("com.lastpass.lastpassmacdesktop") && !hides("com.apple.Safari") && !hides(nil), "hidden apps in any case")
+    check(macHiddenApps.allSatisfy(macIsNeverListed), "a hidden app is never in a session either")
     for n in ["AuthKey.p8", "id_ed25519", "server.jks", "secret.gpg"] { check(macBlocked(n), "\(n) is a key") }
     check(macCut("äöü", 4) == ("äö", true), "cut on a character boundary")
     try? FileManager.default.removeItem(at: tmp)

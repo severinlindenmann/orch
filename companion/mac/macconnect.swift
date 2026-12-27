@@ -88,6 +88,7 @@ final class MacLinkActions: MacActionHandler {
     func preview(_ r: MacRequest) async -> MacActionResult { await run(r) { nil } }
 
     func run(_ r: MacRequest, still: @escaping @MainActor () -> String?) async -> MacActionResult {
+        if let why = still() { return Self.result(.refused(why)) }
         let args = r.args.mapValues(Self.plain), mac = mac
         var got: MacResult = await withCheckedContinuation { k in
             let once = MacOnce { k.resume(returning: $0) }
