@@ -217,6 +217,15 @@ def _no_source_catalog(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _own_debug_log_limit():
+    """The debug log takes 1200 events a minute per process. Many tests share one process, so a busy minute of
+    the ones before left none for a test that reads its own event back."""
+    from orch import diag
+
+    diag._rate.clear()
+
+
+@pytest.fixture(autouse=True)
 def _tmux_only_on_path(monkeypatch):
     """runs_live.tmux_bin also looks in the folders a person's tmux sits in (Homebrew on a Mac): a test that
     hides tmux by patching shutil.which must not find it there. The tests of that look set the folders."""
