@@ -464,9 +464,10 @@ SCANS = {"find", "refuse_if_secret", "refuse_if_secret_in", "scan_outgoing", "sc
 OUTBOUND = {
     ("relay.py", "_api"): {"scan_blob", "scan_outgoing"},  # every relay HTTP body, bytes and JSON
     ("relay.py", "scan_blob"): {"refuse_if_secret"},
-    ("relay.py", "_flush_outbox"): {"scan_outgoing"},  # an old outbox entry is scanned again before it posts
+    # an old outbox entry is scanned again before it posts
+    ("relay_send.py", "_flush_outbox"): {"scan_outgoing"},
     ("relay.py", "post_v2"): {"scan_outgoing"},  # a v2 read mark or command state, before it is sealed
-    ("relay.py", "transcribe"): {"scan_blob"},  # the recording is scanned before it goes to the relay
+    ("relay_files.py", "transcribe"): {"scan_blob"},  # the recording is scanned before it goes to the relay
     # ORCH-4021 (owner): publish scans the NAMES only (file, folder, app, every path inside), never contents
     ("publish.py", "scan_names"): {"find"},  # the shared name and every path inside (ORCH-2076)
     ("publish.py", "bundle"): {"scan_names"},
@@ -491,9 +492,9 @@ WIRE_CALLERS = {
         "_api",
     ): "share_file scans names via _file_content / scan_names; deploy scans names via pack",
     ("publish.py", "profile"): "net.profile scans the body (refuse_if_secret_in) before the PATCH",
-    ("relay.py", "_post_message"): "posts the outbox bytes after _message / _flush_outbox scanned them",
-    ("relay.py", "transcribe"): "scans the recording itself (scan_blob) before the POST",
-    ("relay.py", "connect_code"): "sends the one-time code and the access key orch just made, "
+    ("relay_send.py", "_post_message"): "posts the outbox bytes after _message / _flush_outbox scanned them",
+    ("relay_files.py", "transcribe"): "scans the recording itself (scan_blob) before the POST",
+    ("relay_pairing.py", "connect_code"): "sends the one-time code and the access key orch just made, "
     "over https, never after a redirect; no text or file of the person",
 }
 
@@ -535,9 +536,16 @@ def test_publish_upload_callers_scan_before_sending():
 
 
 def test_no_new_http_door_in_relay_or_publish():
-    """Every function in relay.py / publish.py that calls net.call_json (or urlopen) directly is on the
-    list above. A new one fails here until someone decides how it scans."""
-    for module in ("relay.py", "publish.py"):
+    """Every function in relay.py, the files its topics moved to (ORCH-4927) and publish.py that calls
+    net.call_json (or urlopen) directly is on the list above. A new one fails here until someone decides how
+    it scans."""
+    topics = [
+        p.name
+        for p in SRC.glob("relay_*.py")
+        if "\nfrom orch import relay  # noqa: E402" in p.read_text("utf-8")
+    ]
+    assert len(topics) == 7  # the search works
+    for module in ("relay.py", *topics, "publish.py"):
         for name, fn in _funcs(module).items():
             if _called(fn) & {"call_json", "urlopen"} and (module, name) not in WIRE_CALLERS:
                 pytest.fail(f"{module}:{name} sends over the network: scan it with secretscan and list it")
