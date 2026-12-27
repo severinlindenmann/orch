@@ -3094,7 +3094,7 @@ def test_a_sync_free_workspace_keeps_applying_with_duplicate_question_ids(proj, 
     assert not history.sync_enabled(proj)
     import pathlib
 
-    src = pathlib.Path(relay.__file__).read_text()
+    src = pathlib.Path(relay.__file__).with_name("relay_inbox.py").read_text()
     assert "if synced and len(ids) != len(set(ids)):" in src
 
 

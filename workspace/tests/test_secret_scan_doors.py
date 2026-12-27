@@ -464,9 +464,8 @@ SCANS = {"find", "refuse_if_secret", "refuse_if_secret_in", "scan_outgoing", "sc
 OUTBOUND = {
     ("relay.py", "_api"): {"scan_blob", "scan_outgoing"},  # every relay HTTP body, bytes and JSON
     ("relay.py", "scan_blob"): {"refuse_if_secret"},
-    ("relay_send.py", "_flush_outbox"): {
-        "scan_outgoing"
-    },  # an old outbox entry is scanned again before it posts
+    # an old outbox entry is scanned again before it posts
+    ("relay_send.py", "_flush_outbox"): {"scan_outgoing"},
     ("relay.py", "post_v2"): {"scan_outgoing"},  # a v2 read mark or command state, before it is sealed
     ("relay_files.py", "transcribe"): {"scan_blob"},  # the recording is scanned before it goes to the relay
     # ORCH-4021 (owner): publish scans the NAMES only (file, folder, app, every path inside), never contents
@@ -537,9 +536,16 @@ def test_publish_upload_callers_scan_before_sending():
 
 
 def test_no_new_http_door_in_relay_or_publish():
-    """Every function in relay.py / publish.py that calls net.call_json (or urlopen) directly is on the
-    list above. A new one fails here until someone decides how it scans."""
-    for module in ("relay.py", "publish.py"):
+    """Every function in relay.py, the files its topics moved to (ORCH-4927) and publish.py that calls
+    net.call_json (or urlopen) directly is on the list above. A new one fails here until someone decides how
+    it scans."""
+    topics = [
+        p.name
+        for p in SRC.glob("relay_*.py")
+        if "\nfrom orch import relay  # noqa: E402" in p.read_text("utf-8")
+    ]
+    assert len(topics) == 7  # the search works
+    for module in ("relay.py", *topics, "publish.py"):
         for name, fn in _funcs(module).items():
             if _called(fn) & {"call_json", "urlopen"} and (module, name) not in WIRE_CALLERS:
                 pytest.fail(f"{module}:{name} sends over the network: scan it with secretscan and list it")
