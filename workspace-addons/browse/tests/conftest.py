@@ -44,6 +44,8 @@ def ws(tmp_path, monkeypatch):
         json.dumps({"id": "t_abc123", "key": "DM1-12"}), encoding="utf-8"
     )
     monkeypatch.setenv("ORCH_ROOT", str(root))
+    monkeypatch.setenv("ORCH_HOME_STRICT", "1")
+    monkeypatch.setenv("ORCH_BROWSE_WALLED", "1")  # these tests are about the walled per-ticket browser
     for k in ("ORCH_RUN", "ORCH_AGENT", "ORCH_TICKET"):
         monkeypatch.delenv(k, raising=False)
     return root

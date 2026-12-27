@@ -32,6 +32,8 @@ import hmac
 import json
 import os
 import re
+import shutil
+import sys
 import tomllib
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -329,6 +331,26 @@ def denied_here(root: Path, name: str) -> bool:
     return False
 
 
+def addon_servers(root: Path) -> dict[str, dict]:
+    """The servers of active add-ons (`[mcp_server]`, ORCH-4535): orch's own code, so no OK is asked. Left out
+    where the add-on says it cannot run (another system, a needed program that is not installed)."""
+    from orch import addons
+
+    out: dict[str, dict] = {}
+    try:
+        found = sorted(addons.active_manifests(root).items())
+    except Exception:  # noqa: BLE001 - an add-on list that cannot be read hides no other server
+        return out
+    for _name, m in found:
+        s = m.get("mcp_server")
+        if not s or (s.get("platforms") and sys.platform not in s["platforms"]):
+            continue
+        if any(not shutil.which(x) for x in s.get("needs") or []):
+            continue
+        out[s["name"]] = {"command": sys.executable, "args": ["-P", "-m", m["run"], *s["args"]]}
+    return out
+
+
 def entries(root: Path) -> list[dict]:
     """Every server of both sources with its state, admin first, then by name:
     {name, source: admin|workspace, state, why, server (the shape, None when it cannot be handed), version}.
@@ -378,6 +400,17 @@ def entries(root: Path) -> list[dict]:
             else:
                 e["server"] = got
             out.append(e)
+    taken = {e["name"] for e in out}
+    for name, got in addon_servers(root).items():
+        e = {"name": name, "source": "addon", "state": "on", "why": None, "server": got}
+        e["version"] = version(got)
+        if name in taken:
+            e.update(
+                state="shadowed", why="a server of this list has the name; that one is used", server=None
+            )
+        elif name in off or denied_here(root, name):
+            e.update(state="off", why=OFF_WHY)
+        out.append(e)
     on = [e for e in out if e["state"] == "on"]
     for e in on[MAX_SERVERS:]:
         e.update(state="waits", why=f"more than {MAX_SERVERS} servers", server=None)

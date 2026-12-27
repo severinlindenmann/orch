@@ -3,6 +3,7 @@ which commands never reach the browser. The same with a real browser: test_real_
 
 import asyncio
 import contextlib
+import inspect
 import itertools
 import json
 
@@ -21,6 +22,7 @@ class FakeBrowser:
         self.tabs = {"old": {"targetId": "old", "type": "page", "url": "https://left.test/", "title": ""}}
         self.n = itertools.count(1)
         self.heard = []  # (session or None, method)
+        self.made = []  # the params of every new tab
         self.follow = set()
 
     async def __aenter__(self):
@@ -63,6 +65,7 @@ class FakeBrowser:
                 elif method == "Target.getTargetInfo":
                     res = {"targetInfo": self.tabs[p.get("targetId") or mine[sid]]}
                 elif method == "Target.createTarget":
+                    self.made.append(p)
                     res = {"targetId": await self.open(p["url"])}
                 elif method == "Target.closeTarget":
                     self.tabs.pop(p["targetId"])
@@ -135,8 +138,9 @@ async def world(**keys):
 def run(test):
     """A coroutine test as a plain one (no extra pytest plugin)."""
 
-    def plain():
-        asyncio.run(asyncio.wait_for(test(), 40))
+    def plain(tmp_path):
+        args = (tmp_path,) if "tmp_path" in inspect.signature(test).parameters else ()
+        asyncio.run(asyncio.wait_for(test(*args), 40))
 
     plain.__name__, plain.__doc__ = test.__name__, test.__doc__
     return plain
@@ -346,3 +350,48 @@ async def test_what_an_earlier_run_left_open_is_closed_at_the_start():
             "old" not in door.fake.tabs and len(door.fake.tabs) == 1
         )  # one empty tab keeps the browser open
         assert not door.owner
+
+
+@run
+async def test_a_helpers_new_tab_is_always_a_background_tab():
+    async with world() as (door, helper):
+        a = await helper("ka")
+        await a("Target.createTarget", {"url": "about:blank", "newWindow": True, "background": False})
+        assert door.fake.made[-1] == {"url": "about:blank", "background": True}
+
+
+@run
+async def test_ended_runs_tabs_make_room_before_a_new_tab_is_refused():
+    async with world() as (door, helper):
+        a, b = await helper("ka"), await helper("kb")
+        first = (await a("Target.createTarget", {"url": "about:blank"}))["targetId"]
+        for _ in range(g.MAX_TABS - 1):
+            await door.new_tab("t_aaaaaa", {"url": "about:blank"})
+
+        async def room():
+            await door.fake.tell("Target.targetDestroyed", {"targetId": first})
+            while first in door.infos:
+                await asyncio.sleep(0.01)
+
+        door.room = room
+        assert "targetId" in await b("Target.createTarget", {"url": "about:blank"})
+        assert "tabs open" in (await b("Target.createTarget", {"url": "about:blank"}))["message"]
+
+
+@run
+async def test_a_download_is_filed_for_the_ticket_whose_tab_started_it(tmp_path):
+    async with world() as (door, helper):
+        got = []
+        door.downloads, door.downloaded = tmp_path, lambda t, f, n, u: got.append((t, f.name, n, u))
+        a = await helper("ka")
+        tab = (await a("Target.createTarget", {"url": "about:blank"}))["targetId"]
+        for guid, frame in (("g1", tab), ("g2", "someone")):
+            began = {"frameId": frame, "guid": guid, "url": "https://a.test/f", "suggestedFilename": "f.txt"}
+            await door.fake.tell("Browser.downloadWillBegin", began)
+            await door.fake.tell("Browser.downloadProgress", {"guid": guid, "state": "completed"})
+        while len(got) < 2:
+            await asyncio.sleep(0.01)
+        assert sorted(got) == [
+            ("", "g2", "f.txt", "https://a.test/f"),
+            ("t_aaaaaa", "g1", "f.txt", "https://a.test/f"),
+        ]

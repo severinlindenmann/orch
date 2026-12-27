@@ -1,0 +1,110 @@
+"""What helpers need of the shared browser (ORCH-4535): keys that end with their run, downloads, questions, and the
+`orch browse` commands on it (the last test with a real browser, Linux)."""
+
+# ruff: noqa: F811 - the fixtures of test_real_browser.py, imported by name
+import json
+import os
+import sys
+import types
+
+import pytest
+from test_real_browser import A, B, folder, real, site, up  # noqa: F401 - fixtures
+
+from orch_browse import cli, shared, use
+
+
+def test_one_key_per_run_and_way_in(folder):
+    shared.new_key(folder, A, "r1", via="cli", of_run=True)
+    shared.new_key(folder, A, "r1", via="mcp", of_run=True)
+    shared.new_key(folder, A, "r1", via="cli", of_run=True)
+    assert sorted(k["via"] for k in shared.read_keys(folder).values()) == ["cli", "mcp"]
+    assert shared.drop_keys(folder, A, "r1", via="cli") == 1
+
+
+def test_the_keys_of_a_run_that_is_over_end(ws, folder, monkeypatch):
+    ended = {"id": "before", "ended": "2026-12-27T10:00:00Z"}
+    runs = {A: [ended, {"id": "now"}], B: [{**ended, "id": "gone"}]}
+    orch = types.ModuleType("orch")
+    orch.tickets = types.SimpleNamespace(load=lambda _root, t: {"runs": runs[t]})
+    monkeypatch.setitem(sys.modules, "orch", orch)
+    shared.new_key(folder, A, "now", of_run=True)
+    shared.new_key(folder, A, "before", of_run=True)
+    shared.new_key(folder, B, "gone", of_run=True)
+    shared.new_key(folder, B, "by-hand")
+    shared.end_over(ws, folder, {B})  # a program of B is connected: its tabs stay
+    assert sorted(k["run"] for k in shared.read_keys(folder).values()) == ["by-hand", "gone", "now"]
+    shared.end_over(ws, folder, set())
+    assert sorted(k["run"] for k in shared.read_keys(folder).values()) == ["by-hand", "now"]
+
+
+def test_a_download_lands_in_the_tickets_files_and_never_over_one(ws, folder, monkeypatch):
+    lines = []
+    monkeypatch.setattr(shared.hold, "ticket_line", lambda _r, t, text: lines.append((t, text)))
+    where = ws / ".orch" / "tickets" / A / "artifacts"
+    for n in (1, 2):
+        got = folder / f"guid{n}"
+        got.write_text(str(n))
+        shared.keep_download(ws, folder, A, got, "../../re port?.pdf", "https://a.test/x?secret=1")
+    assert sorted(p.name for p in where.iterdir()) == ["re port_-2.pdf", "re port_.pdf"]
+    assert lines[0] == (A, "Downloaded re port_.pdf from a.test into the ticket's files.")
+    mine = folder / "guid3"
+    mine.write_text("3")
+    assert shared.keep_download(ws, folder, "", mine, "", "").parent == folder / "downloads"
+    assert len(lines) == 2
+
+
+def test_a_question_counts_only_while_its_command_runs(folder):
+    (folder / "asks").mkdir()
+    (folder / "asks" / f"{A}.json").write_text(
+        json.dumps({"why": "sign in", "tab": "T1", "pid": os.getpid()})
+    )
+    (folder / "asks" / f"{B}.json").write_text(json.dumps({"why": "old", "pid": 2**22 + 12345}))
+    assert shared.asks(folder) == {A: {"why": "sign in", "tab": "T1"}}
+
+
+def test_the_walled_browser_has_no_fill_or_download(ws, capsys):
+    (ws / ".orch" / "tickets" / f"{A}.json").write_text(json.dumps({"id": A}))
+    assert cli.main(["download", "1", "--ticket", A]) == 2
+    assert "only reads" in capsys.readouterr().out
+
+
+def test_uploads_never_take_orchs_keys(ws, folder):
+    secret = ws / ".orch" / "secrets" / "k"
+    secret.parent.mkdir(parents=True)
+    secret.write_text("x")
+    for f in (secret, folder / ".." / folder.name / "keys.json"):
+        f.touch()
+        with pytest.raises(use.Stop, match="never uploaded"):
+            use._upload_files(ws, [str(f)])
+
+
+@real
+def test_a_helper_fills_chooses_uploads_and_downloads_in_its_own_tab(ws, up, site, capsys, monkeypatch):
+    monkeypatch.delenv("ORCH_BROWSE_WALLED")
+
+    def run(*argv):
+        code = cli.main([*argv, "--ticket", A])
+        return code, capsys.readouterr().out
+
+    def number(page, words):
+        line = next(x for x in page.splitlines() if words in x)
+        return line.split("]")[0].lstrip("[")
+
+    code, out = run("open", site + "/form")
+    assert code == 0, out
+    assert "filled" in run("fill", number(out, "textbox"), "Ada")[1].lower()
+    code, out = run("select", number(out, "select"), "Two")
+    assert code == 0 and "*Two" in out, out
+    f = ws / "note.txt"
+    f.write_text("hi")
+    assert run("upload", number(out, "file-upload"), str(f))[0] == 0
+    out = run("look")[1]
+    assert "note.txt" in out and '"Ada"' in out, out
+    code, got = run("download", number(out, "Get"))
+    assert code == 0 and "Downloaded: " in got, got
+    assert (ws / ".orch" / "tickets" / A / "artifacts" / "list.csv").read_text() == "a,b"
+    code, out = run("click", number(out, "new"))  # a tab the page opens becomes the run's tab
+    assert code == 0 and "/new" in out, out
+    assert run("shot")[0] == 0
+    assert run("close")[0] == 0
+    assert "No browser is open" in run("look")[1]

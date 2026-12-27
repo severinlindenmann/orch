@@ -22,12 +22,14 @@ import json
 import os
 import re
 import secrets
+import shutil
 import signal
 import subprocess
 import sys
 import time
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from . import hold, netcheck, paths, realbrowser, screen
 from .proxy import OpenFilter
@@ -109,20 +111,109 @@ def _keys(folder: Path):
         os.close(fd)
 
 
-def new_key(folder: Path, ticket: str, run: str = "") -> str:
+def new_key(folder: Path, ticket: str, run: str = "", via: str = "", of_run: bool = False) -> str:
+    """via: a way in that keeps one key per run (the browser tools, orch browse): its older one goes. of_run: the
+    run is orch's own, so the key ends with it."""
     key = secrets.token_urlsafe(32)
     with _keys(folder) as keys:
-        keys[_hash(key)] = {"ticket": ticket, "run": run, "used": int(time.time())}
+        if via:
+            for h, k in list(keys.items()):
+                if (k["ticket"], k.get("run"), k.get("via")) == (ticket, run, via):
+                    del keys[h]
+        keys[_hash(key)] = {
+            "ticket": ticket,
+            "run": run,
+            "used": int(time.time()),
+            **({"via": via} if via else {}),
+            **({"of_run": True} if of_run and run else {}),
+        }
     return key
 
 
-def drop_keys(folder: Path, ticket: str, run: str = "") -> int:
-    """End the ticket's keys (only this run's when it is named). Its tabs close when it has none left."""
+def drop_keys(folder: Path, ticket: str, run: str = "", via: str = "") -> int:
+    """End the ticket's keys (only this run's, or this way in, when named). Its tabs close when it has none left."""
     with _keys(folder) as keys:
-        gone = [h for h, k in keys.items() if k["ticket"] == ticket and (not run or k.get("run") == run)]
+        gone = [
+            h
+            for h, k in keys.items()
+            if k["ticket"] == ticket and (not run or k.get("run") == run) and (not via or k.get("via") == via)
+        ]
         for h in gone:
             del keys[h]
     return len(gone)
+
+
+def _run_over(root: Path, ticket: str, run: str) -> bool:
+    """The ticket's record of this run has its end (`runs`, history.md). Cannot tell: it is not over."""
+    try:
+        from orch import tickets
+
+        rows = tickets.load(root, ticket).get("runs")
+        return any(isinstance(r, dict) and r.get("id") == run and bool(r.get("ended")) for r in rows or [])
+    except Exception:  # noqa: BLE001 - no core, or a ticket that cannot be read
+        return False
+
+
+def end_over(root: Path, folder: Path, live: set[str]) -> None:
+    """End the keys of runs that are over, so their tabs close. A ticket with a program still connected keeps
+    its own: a live helper's tab is never closed."""
+    over = [
+        h
+        for h, k in read_keys(folder).items()
+        if k.get("of_run") and k["ticket"] not in live and _run_over(root, k["ticket"], str(k.get("run")))
+    ]
+    if over:
+        with contextlib.suppress(Refused), _keys(folder) as keys:
+            for h in over:
+                keys.pop(h, None)
+
+
+# ------------------------------------------------------------------ downloads and questions
+
+NAME_BAD = re.compile(r"[^\w .()+,=@-]")
+
+
+def free_name(where: Path, suggested: str) -> Path:
+    """A plain file name in `where` that no file has yet."""
+    name = NAME_BAD.sub("_", Path(suggested.replace("\\", "/")).name).strip(" .")[-120:] or "download"
+    stem, suffix = Path(name).stem, Path(name).suffix
+    dest, n = where / name, 1
+    while dest.exists() or dest.is_symlink():
+        n += 1
+        dest = where / f"{stem}-{n}{suffix}"
+    return dest
+
+
+def keep_download(root: Path, folder: Path, ticket: str, got: Path, name: str, url: str) -> Path:
+    """A finished download goes to the ticket's files; one of the person's (no ticket) stays in the browser's
+    folder."""
+    where = root / ".orch" / "tickets" / ticket / "artifacts" if ticket else folder / "downloads"
+    where.mkdir(parents=True, exist_ok=True)
+    dest = free_name(where, name)
+    shutil.move(got, dest)
+    os.chmod(dest, 0o600)
+    if ticket:
+        row = {"t": round(time.time(), 3), "ticket": ticket, "path": str(dest)}
+        fd = os.open(folder / "downloads.jsonl", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as f:
+            f.write(json.dumps(row) + "\n")
+        host = urlsplit(url).hostname or "a page"
+        hold.ticket_line(root, ticket, f"Downloaded {dest.name} from {host} into the ticket's files.")
+    return dest
+
+
+def asks(folder: Path) -> dict[str, dict]:
+    """{ticket: {"why", "tab"}}: the helpers that wait for a person at the shared browser. A command that was
+    killed leaves its file behind: it counts only while its process runs."""
+    out = {}
+    for f in (folder / "asks").glob("*.json"):
+        try:
+            doc = json.loads(f.read_text(encoding="utf-8"))
+            os.kill(int(doc["pid"]), 0)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        out[f.stem] = {"why": str(doc.get("why") or "")[:300], "tab": str(doc.get("tab") or "")}
+    return out
 
 
 # ------------------------------------------------------------------ the process
@@ -149,10 +240,18 @@ class Server:
         from .door import Door
 
         self.door = Door(
-            self.key_ticket, self.ensure_browser, self.opened, self.used, {"workspace": folder.name}
+            self.key_ticket,
+            self.ensure_browser,
+            self.opened,
+            self.used,
+            {"workspace": folder.name},
+            room=self.make_room,
+            downloads=folder / "incoming",
+            downloaded=lambda t, got, name, url: keep_download(root, folder, t, got, name, url),
         )
         self.blocked = False  # files and settings pages were tried in the browser that runs, and do not open
         self.hold = hold.Hold(self.door, lambda t, text: hold.ticket_line(root, t, text), self.state)
+        self.hold.asked = lambda t: asks(folder).get(t, {}).get("tab", "")
         self.views = screen.Views(folder, self.shown, hold=self.hold, stop=self._stopped_by_person)
         self.said: tuple = ()
 
@@ -293,7 +392,15 @@ class Server:
                 elif now - int(k.get("used") or 0) > KEY_SECONDS:
                     del keys[h]
 
+    async def make_room(self) -> None:
+        """Ended runs' tabs close now, not at the next round."""
+        await asyncio.to_thread(end_over, self.root, self.folder, {c.ticket for c in self.door.clients})
+        self._load_keys()
+        await self.door.drop({k["ticket"] for k in self.keys.values()})
+
     async def tick(self, n: int) -> None:
+        if n % 5 == 0:
+            await asyncio.to_thread(end_over, self.root, self.folder, {c.ticket for c in self.door.clients})
         self._load_keys()
         if n % 60 == 0:
             self._age_keys()
@@ -303,7 +410,7 @@ class Server:
                 return
         await self.door.drop({k["ticket"] for k in self.keys.values()})
         await self.hold.tick()
-        if self.hold.state == "person":
+        if self.hold.state == "person" or asks(self.folder):
             self.used()
         if self.said != self._said():
             self.state()
@@ -494,12 +601,12 @@ def ensure(root: Path) -> int:
     )
 
 
-def attach(root: Path, ticket: str, run: str = "") -> dict:
+def attach(root: Path, ticket: str, run: str = "", via: str = "", of_run: bool = False) -> dict:
     """What a helper's run needs to use the browser. Its key is shown once and stored nowhere."""
     if run and not RUN_NAME.fullmatch(run):
         raise Refused("That is not a run's name.")
     port = ensure(root)
-    key = new_key(home(root), ticket, run)
+    key = new_key(home(root), ticket, run, via, of_run)
     return {
         "endpoint": f"http://127.0.0.1:{port}/{key}",
         "ws": f"ws://127.0.0.1:{port}/devtools/browser/{key}",
@@ -542,9 +649,31 @@ def stop(root: Path) -> bool:
     raise Refused("The browser is still closing. Look again in a minute: orch browse real status")
 
 
+MCP_PACKAGE = "@playwright/mcp@0.0.88"  # pinned; an update is its own pull request
+
+
+def mcp(root: Path, ticket: str) -> int:
+    """The browser tools of one helper run: Playwright's MCP server, attached to the door for this ticket. orch's
+    MCP door starts it (manifest [mcp_server]). The key goes in its environment, never on a command line."""
+    npx = shutil.which("npx")
+    if not npx:
+        print("npx is not installed, so there are no browser tools.", file=sys.stderr)
+        return 2
+    run = os.environ.get("ORCH_RUN", "")
+    doc = attach(root, ticket, run, via="mcp", of_run=True)
+    env = {
+        **os.environ,
+        "PLAYWRIGHT_MCP_CDP_ENDPOINT": doc["endpoint"],
+        "PLAYWRIGHT_MCP_OUTPUT_DIR": str(paths.shots_dir(root, ticket)),
+    }
+    os.execve(npx, [npx, "-y", MCP_PACKAGE], env)
+
+
 def command(root: Path, rest: list[str], ticket, run: str, as_json: bool) -> tuple[int, str]:
     """`orch browse real start|stop|status|attach|detach|serve`. ticket() names the ticket or refuses."""
     what = rest[0] if rest else "status"
+    if what == "mcp":
+        return mcp(root, ticket()), ""
     if what == "serve":
         return serve(root, "--service" in rest[1:]), ""
     if what == "start":
