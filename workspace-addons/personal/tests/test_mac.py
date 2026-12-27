@@ -927,6 +927,22 @@ def test_a_session_can_be_ended_after_mouse_and_keyboard_was_turned_off(ws, rig,
     assert relay.requests[r["id"]]["outer"]["action"] == "mac.session_end"
 
 
+@pytest.mark.parametrize(
+    ("action", "state", "reason", "said"),
+    [
+        ("mac.open_file", "refused", "app_not_in_list", "cannot open apps"),
+        ("mac.files_get", "refused", "unknown_folder", "files folders"),
+        ("mac.files_get", "refused", "blocked_path", "private or outside"),
+        ("mac.open_url", "refused", "not_https", "https"),
+        ("mac.tell", "failed", "no_card", "orch ask"),
+        ("mac.screenshot", "failed", "no_screen_permission", "Privacy & Security"),
+    ],
+)
+def test_why_the_mac_did_not_do_it_is_said(action, state, reason, said):
+    got = mac.explain({"action": action, "state": state, "decided": "rule", "reason": reason})
+    assert said in got and "The person said no" not in got and "it was allowed" not in got
+
+
 def test_why_a_session_did_not_start_or_a_file_did_not_come_is_said(ws):
     rec = {"action": "mac.session", "state": "refused", "decided": "rule", "reason": "front_never_listed"}
     assert "in front" in mac.explain(rec) and "already running" not in mac.explain(rec)
