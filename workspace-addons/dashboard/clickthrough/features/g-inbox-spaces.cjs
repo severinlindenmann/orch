@@ -2,10 +2,10 @@
 // proposed space, one a space is not sure about, one it suggests a new ticket for. The person reads the blocked mail and
 // lets it through; gives a mail that names a ticket to its space with "Somewhere else" (the space puts it there by
 // itself: a named key needs no model), makes "Always for this sender", takes the item back with Undo under Came in;
-// makes the suggested ticket; sets the space to Suggest; switches the Gatekeeper off; removes the rule in Settings.
+// makes the suggested ticket; sets the space to Sort and start (ORCH-6224), then to Suggest; switches the Gatekeeper off; removes the rule in Settings.
 // Every outside item is seeded as checked, so no model is called.
 module.exports = {
-  name: 'Inbox: Gatekeeper, give an item to a space, always for this sender, Came in with Undo, Suggest or Sort',
+  name: 'Inbox: Gatekeeper, give an item to a space, always for this sender, Came in with Undo, Suggest, Sort or Sort and start',
   covers: ['inbox.space', 'inbox.through', 'inbox.gatekeeper', 'inbox.level', 'inbox.rule'],
   async run({ page, open, reload, act, must, python, shot, orchAsPerson }) {
     const s = JSON.parse(python([
@@ -85,6 +85,11 @@ module.exports = {
 
     // the space's level and the Gatekeeper stay as set
     const level = v => page.locator(`[data-key="level-${s.mk}-${v}"]`);
+    await act('inbox.level', () => level('start').click());
+    await reload();
+    must(await level('start').getAttribute('aria-checked') === 'true', 'Sort and start is not kept');
+    must(/starts its helper|No helper starts while/.test(await page.locator(`[data-key="came-h-${s.mk}"]`).innerText()), 'the space does not say what Sort and start does');
+    await shot('inbox-sort-and-start', level('start'));
     await act('inbox.level', () => level('suggest').click());
     await act('inbox.gatekeeper', () => keeper.getByRole('switch').click());
     await reload();

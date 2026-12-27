@@ -11,7 +11,8 @@ Report-back: when a ticket of the space asks a question or moves to Review or Do
 tickets.set_status call tickets.space_report after their own write), `report` appends ONE report line to the
 lead's history through the locked writer (tickets.apply_op -> add_history, field `report`) and queues the
 same words as input for the lead's session (runs_live.send): delivered now when the lead runs, kept in its
-input and given at its next start while it is stopped. A report never starts the lead.
+input and given at its next start while it is stopped. A report never starts the lead. The one thing that does
+is an item its space is not sure about (inbox_start, ORCH-6224), when the start rule says yes.
 
 Questions stay on their own ticket (R2.5): a report card carries the ticket and the question id, and its
 answer buttons answer that question with the normal answer of the ticket (`orch answer <ticket> <q>`, the

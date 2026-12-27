@@ -15,7 +15,10 @@ struct RequestCardView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.insideCard) private var insideCard
 
-    private var pending: String? { model.v2Pending[card.id] }
+    /// An answer with files waits in the outbox, also after a restart (ORCH-6312).
+    private var kept: OutboxItem? { card.isOpen ? model.keptAnswer(to: card.id) : nil }
+    private var pending: String? { model.v2Pending[card.id] ?? (kept?.isWaiting == true ? RequestCard.Option.ownId : nil) }
+    private var failed: String? { model.v2Failed[card.id] ?? (kept?.failure != nil ? RequestCard.Option.ownId : nil) }
     private var label: String? { V2Words.label(card) }
     private var words: String { card.title + "\n" + card.details }
     private var request: WorkspaceRequestCard? { card.workspaceRequest }
@@ -23,12 +26,12 @@ struct RequestCardView: View {
     /// The option this phone chose (on its way, taken, or not sent); nil when it was answered elsewhere or not yet.
     private var chosen: RequestCard.Option? {
         guard let id = RequestAnswerRules.chosen(pending: pending, accepted: model.v2Accepted[card.id],
-                                                 failed: model.v2Failed[card.id], isOpen: card.isOpen) else { return nil }
+                                                 failed: failed, isOpen: card.isOpen) else { return nil }
         return model.requestOption(card, id: id)
     }
     private var receipt: Receipt? {
         RequestAnswerRules.receipt(pending: pending != nil, accepted: model.v2Accepted[card.id] != nil,
-                                  failed: card.isOpen && model.v2Failed[card.id] != nil, state: card.state)
+                                  failed: card.isOpen && failed != nil, state: card.state)
     }
 
     var body: some View {
@@ -86,8 +89,8 @@ struct RequestCardView: View {
             Text(verbatim: option.text).themeFont(15, .semibold).foregroundStyle(Theme.text)
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 .background(Theme.mineFill, in: RoundedRectangle(cornerRadius: Theme.Radius.l, style: .continuous))
-            ReceiptView(receipt: receipt, time: "", onRetry: { Task { await model.answerRequest(card, option: option) } },
-                        onDiscard: { model.setV2Answer(card.id, failed: .some(nil)) })
+            ReceiptView(receipt: receipt, time: "", onRetry: { Task { if let kept { await model.retryAnswer(kept.clientId) } else { await model.answerRequest(card, option: option) } } },
+                        onDiscard: { if let kept { model.discardAnswer(kept.clientId) } else { model.setV2Answer(card.id, failed: .some(nil)) } })
         }.frame(maxWidth: .infinity, alignment: .trailing)
             .accessibilityElement(children: .contain).accessibilityIdentifier("request-sent")
     }

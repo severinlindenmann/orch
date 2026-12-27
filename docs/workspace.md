@@ -255,7 +255,10 @@ The core never names an add-on: no scheduler/dashboard words in core code or cor
 ## Install
 One line from GitHub (public repo): `install.sh` / `install.ps1` in the repo root install `uv` if missing, then
 `uv tool install https://github.com/severinlindenmann/orch/archive/<ref>.zip#subdirectory=workspace` (a zip download:
-no git needed). Then `orch init` per project. Add-ons and `orch update` install from the same place.
+no git needed). Then `orch init` per project. Add-ons and `orch update` install from the same place. The packages orch
+needs come at the versions CI tested, from `workspace/tested-versions.txt` at that ref (`--constraints`; made from the
+lock files by `scripts/tested_versions.py`), so a newer or security release on PyPI reaches people only after the lock
+file is updated here. Without that list (an older ref, an old uv, an add-on that is not part of orch) uv picks.
 Leave: `orch uninstall` in a project, then `uv tool uninstall orch-workspace` to remove orch itself.
 
 Windows: works for a standard user (no admin rights), without git and with the default execution policy (the uv

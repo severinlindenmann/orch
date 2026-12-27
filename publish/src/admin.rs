@@ -141,6 +141,8 @@ fn check(st: &State, h: &HeaderMap) -> ApiResult<()> {
     }
 }
 
+/// The token is never on a command line (ORCH-5187, as the relay's since ORCH-2748: shell history, the process
+/// list): `orch publish connect` and the onboarding scripts ask for it, or read it from standard input.
 pub fn prompt(st: &State, w: &Workspace, token: &str) -> String {
     let (u, id) = (&st.cfg.public_url, &w.id);
     // The admin already typed a description: do not ask the agent to describe itself.
@@ -150,7 +152,7 @@ pub fn prompt(st: &State, w: &Workspace, token: &str) -> String {
         "Then describe this workspace in one sentence and 2-4 tags:\n  orch publish profile --description \"...\" --tags a,b\n"
     };
     format!(
-        "Connect this project to orch publish. Run in the project folder:\n  orch addon add publish --yes\n  orch publish connect {u} --workspace {id} --token {token}\nIf orch is not installed yet, run this instead:\n  macOS/Linux: curl -fsSL {u}/onboarding.sh | sh -s -- --workspace {id} --token {token}\n  Windows:     & ([scriptblock]::Create((irm {u}/onboarding.ps1))) -Workspace {id} -Token {token}\n{describe}"
+        "Connect this project to orch publish. Run in the project folder:\n  orch addon add publish --yes\n  orch publish connect {u} --workspace {id}\nWhen it asks for the token, paste: {token}\n(Without a terminal: pass this text to orch publish connect --paste through a separate standard-input stream, never a shell command or project file)\nIf orch is not installed yet, run this instead (it asks for the same token):\n  macOS/Linux: curl -fsSL {u}/onboarding.sh | sh -s -- --workspace {id}\n  Windows:     & ([scriptblock]::Create((irm {u}/onboarding.ps1))) -Workspace {id}\n{describe}"
     )
 }
 

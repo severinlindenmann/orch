@@ -544,8 +544,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
   nightlies:
-    # The ci nightly starts the other nightlies that have no cron (ORCH-3909): quarantine, perf and w2w-phone, as
-    # "<workflow> (nightly)". Their own orch scripts (quarantine-nightly, perf-nightly, w2w-phone-nightly) were never
+    # The ci nightly starts the other nightlies that have no cron (ORCH-3909): quarantine, perf, w2w-phone and
+    # known-flaws (ORCH-6325), as "<workflow> (nightly)". Their own orch scripts (quarantine-nightly, perf-nightly, w2w-phone-nightly) were never
     # allowed on the orch computer, so from 9 Dec nothing started them; the ci-nightly script is allowed and runs at
     # 01:00 UTC. GITHUB_TOKEN may start workflow_dispatch runs. Never fails, not in gate.
     if: inputs.nightly && github.ref == 'refs/heads/develop'
@@ -555,7 +555,7 @@ jobs:
       actions: write  # gh workflow run
     steps:
       - run: |
-          for w in quarantine.yml perf.yml w2w-phone.yml; do
+          for w in quarantine.yml perf.yml w2w-phone.yml known-flaws.yml; do
             if gh workflow run "$w" --repo "$GITHUB_REPOSITORY" --ref develop -f nightly=true; then
               echo "started $w (nightly)" | tee -a "$GITHUB_STEP_SUMMARY"
             else

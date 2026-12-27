@@ -353,6 +353,12 @@ OTHER = [
     lambda w: ["chat", "points", "call.json"],
     lambda w: ["chat", "put", "m_abc", w.ticket_b],
     lambda w: ["chat", "move", "m_abc", w.ticket_b],
+    # ORCH-6317: it would speak as the helper there (also on that person's phones), keep keys, write its card
+    lambda w: ["chat", "reply", "from a run of A"],
+    lambda w: ["chat", "reply", "from a run of A", "--ticket", w.ticket_b],
+    lambda w: ["chat", "keep", "a login"],
+    lambda w: ["chat", "kept", "ck_abc", "end"],
+    lambda w: ["chat", "daily", "--post"],
     lambda w: ["inbox", "put", "m_abc", w.ticket_b],
     lambda w: ["inbox", "new", "m_abc"],
     lambda w: ["inbox", "delete", "m_abc"],
@@ -430,6 +436,8 @@ def test_run_of_another_workspace_may_still_read_what_the_other_parsers_show(two
         ["private", "status"],
         ["inbox", "list"],
         ["inbox", "rules"],  # ORCH-6223: without a switch it only shows
+        ["chat", "status"],
+        ["chat", "daily"],  # ORCH-6317: without --post it only shows
     ):
         assert cli.main(command) == 0, command
     assert not list(runs.run_dir(two.b).glob("tickets/*.json"))
@@ -871,3 +879,11 @@ def test_shipped_addons_that_name_read_commands_keep_changes_out_of_them(two, mo
         for word in "start stop restart run serve set act repeat remote on off".split():
             with pytest.raises(service_guard.Refused, match="belongs to another workspace"):
                 service_guard.addon(two.b, name, ["--dir", str(two.b), word])
+
+
+def test_a_helper_still_answers_in_the_chat_of_its_own_workspace(two, monkeypatch, capsys):
+    """ORCH-6317: only a run of another workspace is refused."""
+    monkeypatch.setenv("ORCH_ROOT", str(two.a))
+    monkeypatch.setattr(addons, "_registered_workspaces", lambda root: {two.a.resolve(), two.b.resolve()})
+    assert cli.main(["chat", "reply", "from its own run", "--ticket", two.ticket_a]) == 0, capsys.readouterr()
+    assert cli.main(["chat", "daily", "--post"]) == 0
