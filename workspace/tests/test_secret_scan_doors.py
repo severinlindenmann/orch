@@ -464,7 +464,9 @@ SCANS = {"find", "refuse_if_secret", "refuse_if_secret_in", "scan_outgoing", "sc
 OUTBOUND = {
     ("relay.py", "_api"): {"scan_blob", "scan_outgoing"},  # every relay HTTP body, bytes and JSON
     ("relay.py", "scan_blob"): {"refuse_if_secret"},
-    ("relay.py", "_flush_outbox"): {"scan_outgoing"},  # an old outbox entry is scanned again before it posts
+    ("relay_send.py", "_flush_outbox"): {
+        "scan_outgoing"
+    },  # an old outbox entry is scanned again before it posts
     ("relay.py", "post_v2"): {"scan_outgoing"},  # a v2 read mark or command state, before it is sealed
     ("relay.py", "transcribe"): {"scan_blob"},  # the recording is scanned before it goes to the relay
     # ORCH-4021 (owner): publish scans the NAMES only (file, folder, app, every path inside), never contents
@@ -491,7 +493,7 @@ WIRE_CALLERS = {
         "_api",
     ): "share_file scans names via _file_content / scan_names; deploy scans names via pack",
     ("publish.py", "profile"): "net.profile scans the body (refuse_if_secret_in) before the PATCH",
-    ("relay.py", "_post_message"): "posts the outbox bytes after _message / _flush_outbox scanned them",
+    ("relay_send.py", "_post_message"): "posts the outbox bytes after _message / _flush_outbox scanned them",
     ("relay.py", "transcribe"): "scans the recording itself (scan_blob) before the POST",
     ("relay.py", "connect_code"): "sends the one-time code and the access key orch just made, "
     "over https, never after a redirect; no text or file of the person",
