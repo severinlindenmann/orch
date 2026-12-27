@@ -23,6 +23,7 @@ Lock order: relay.lock, then the ticket's run lock. Neither is held while a help
 
 from __future__ import annotations
 
+import argparse
 import contextlib
 from collections.abc import Callable
 from pathlib import Path
@@ -457,18 +458,20 @@ def _adopt(root: Path, landed: dict) -> None:
 
 
 def add_arguments(x) -> None:
-    x.add_argument("--relay", action="store_true", help="also what came by the relay")
-    x.add_argument("--ticket", help="only this ticket")
-    x.add_argument("--take", metavar="MESSAGE", help="put it on the list; its note comes on standard input")
-    x.add_argument("--kind", choices=ONCE)
-    x.add_argument("--also", action="append", default=[], metavar="MESSAGE")
-    x.add_argument("--phone", action="store_true")
-    x.add_argument("--mark", metavar="TICKET", help="what became of its entries")
-    x.add_argument("--ids", default="", help="the entries, with commas")
-    x.add_argument("--as", dest="state", choices=STATES)
-    x.add_argument("--wake", choices=("phone_text",), help="ask this for the entry of --ids")
-    x.add_argument("--run")
-    x.add_argument("--why")
+    """Not in the help (R1.1: it names no optional part): only the automation asks this."""
+    no = argparse.SUPPRESS
+    x.add_argument("--relay", action="store_true", help=no)  # also what came from others
+    x.add_argument("--ticket", help=no)  # only this one
+    x.add_argument("--take", metavar="MESSAGE", help=no)  # onto the list; its note comes on standard input
+    x.add_argument("--kind", choices=ONCE, help=no)
+    x.add_argument("--also", action="append", default=[], metavar="MESSAGE", help=no)
+    x.add_argument("--phone", action="store_true", help=no)
+    x.add_argument("--mark", metavar="TICKET", help=no)  # what became of the entries --ids
+    x.add_argument("--ids", default="", help=no)
+    x.add_argument("--as", dest="state", choices=STATES, help=no)
+    x.add_argument("--wake", choices=("phone_text",), help=no)  # ask this for the entry of --ids
+    x.add_argument("--run", help=no)
+    x.add_argument("--why", help=no)
 
 
 def command(root: Path, args, stdin) -> list | dict:
