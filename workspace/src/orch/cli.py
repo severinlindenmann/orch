@@ -2891,6 +2891,9 @@ def run(args: argparse.Namespace) -> None:
             raise Refused(
                 "This Allow for a task from another workspace waits for your person. Only they answer it."
             )
+        if who.startswith("agent:") and (shown_q or {}).get("kind") == "relay:loop":
+            # ORCH-6254: a helper never carries its own talk with another workspace on
+            raise Refused("Whether this talk with another workspace goes on waits for your person.")
         if who.startswith("agent:") and (shown_q or {}).get("kind") == "relay:webhook-hold":
             # ORCH-4404: a held webhook call is released or dropped only by the person
             raise Refused(

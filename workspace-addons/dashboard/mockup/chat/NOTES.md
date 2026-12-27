@@ -160,6 +160,10 @@ data, no scripts, the master and dashboard sheets only (the draft's `draft.css` 
   its answer itself (`orch chat reply`) is no step.
 - `chat-work-done.html`: the answer came; the steps folded to "Worked for N s · N steps", opened again by a click.
   Stopped before an answer: "Stopped after N s · N steps".
+- `chat-next.html` (ORCH-6356, owner picked draft E): once the ticket under the newest answer is Done, one quiet line
+  "Next: Share by link · Collect answers ×". A click writes the ask into the message box, nothing is sent. × hides it for
+  this ticket; "Never show next steps" in the chat's menu for good, "Show next steps again" brings them back. With
+  Publish off: Make it a page · Make it a table; with only the relay off: Share by link · Make it a page.
 - `chat-ok.html` (`e-command.html`): the helper asks for your OK on a command: the master OK card in the chat (why,
   the command, Allow once, Don't allow, Open terminal). The answer is checked against the screen it was asked on.
 - `chat-command.html`: "Run a command" in the + menu: command mode ($, "Runs in the workspace folder on this computer

@@ -886,7 +886,7 @@ def _request_words(q: dict) -> str | None:
 
 def _request_whole(q: dict) -> str:
     """ORCH-6262: another workspace's whole message, opened under the first line; plain text, never drawn."""
-    if q.get("kind") != "relay:request":
+    if q.get("kind") not in ("relay:request", "relay:allow"):
         return ""
     from orch import relayask
 

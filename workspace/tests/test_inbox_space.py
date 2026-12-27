@@ -308,9 +308,9 @@ def test_a_finished_space_keeps_the_item(proj, models, marketing):
     assert _row(proj, mid)["space"]["why"] == "the space is finished"
 
 
-def test_a_message_passed_on_twice_is_never_ruled(proj, marketing):
+def test_a_message_passed_on_more_than_twice_is_never_ruled(proj, marketing):
     inbox_space.set_rule(proj, "workspace", "ws_abc", marketing, by=ME)
-    got = inbox_drop.drop(proj, text="again", source="workspace", frm="ws_abc", _hops=2)
+    got = inbox_drop.drop(proj, text="again", source="workspace", frm="ws_abc", _hops=3)
     inbox_space.run(proj)
     assert "space" not in _row(proj, got["items"][0]["id"])
 
