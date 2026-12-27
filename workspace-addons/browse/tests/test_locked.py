@@ -262,5 +262,8 @@ def test_a_helper_uses_its_own_tickets_browser_only_in_locked_mode_too(ws, monke
     with monkeypatch.context() as m:
         m.setattr(channel, "call", lambda *_a, **_k: pytest.fail("the other ticket's browser was asked"))
         for cmd in ("status", "read", "close", "open"):
-            assert cli._browser(ws, "t_other1", cmd, []) == (2, "A helper uses the browser for its own ticket only.")
+            assert cli._browser(ws, "t_other1", cmd, []) == (
+                2,
+                "A helper uses the browser for its own ticket only.",
+            )
     assert cli._browser(ws, A, "status", [])[0] == 0

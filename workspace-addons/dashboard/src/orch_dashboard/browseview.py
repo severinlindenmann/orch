@@ -297,6 +297,7 @@ def person(root: Path, cmd: str, body: dict) -> tuple[int, str]:
 # same ones `orch browse sites` and `orch browse open` use); a helper's session never reaches these routes.
 SITES_BODY_MAX = 400 * 1024  # a pasted list of a few thousand addresses
 SITES_TICKETS_MAX = 50
+STAR = "*"  # "All sites", as in `orch browse sites add "*"`
 OPEN_MAX = 2048
 
 
@@ -316,6 +317,12 @@ def _ticket_status(root: Path, tid: str) -> str:
     except (OSError, ValueError):
         return "missing"
     return str(doc.get("status") or "") if isinstance(doc, dict) else "missing"
+
+
+def _switch(paths, root: Path, tid: str | None) -> bool:
+    """Is "All sites" on in this one list? An older browse add-on has no such switch."""
+    own = getattr(paths, "own_switch", None)
+    return bool(own and own(root, tid)[0])
 
 
 def signins(root: Path) -> dict:
@@ -376,16 +383,19 @@ def signins_forget(root: Path, body: dict, orch_bin: str | None = None) -> tuple
 
 
 def sites(root: Path) -> dict:
-    """GET /api/browse/sites: {"on", "locked", "workspace": [site], "tickets": [{ticket, title, sites}], "error"?}.
-    locked: a person has locked mode on (ORCH-4538), so the list counts for helpers; null where the computer has no
-    shared browser and the list always counts. The workspace's list holds for every ticket; a ticket's own extra sites
+    """GET /api/browse/sites: {"on", "locked", "all", "workspace": [site], "tickets": [{ticket, title, sites, all}],
+    "error"?}. locked: a person has locked mode on (ORCH-4538), so the list counts for helpers; null where the computer
+    has no shared browser and the list always counts. all: a person has "All sites" on (ORCH-6376), for every ticket or
+    for that one; the lists are kept and rest. The workspace's list holds for every ticket; a ticket's own extra sites
     are listed while the ticket is open (not done or dropped). A site on both lists is shown once, as the workspace's."""
     paths = _part("paths")
     if paths is None or not _on(root):
-        return {"on": False, "locked": None, "workspace": [], "tickets": []}
-    out: dict = {"on": True, "locked": locked(root), "workspace": [], "tickets": [], "max": paths.MAX_SITES}
+        return {"on": False, "locked": None, "all": False, "workspace": [], "tickets": []}
+    out: dict = {"on": True, "locked": locked(root), "all": False, "workspace": [], "tickets": []}
+    out["max"] = paths.MAX_SITES
     try:
         out["workspace"] = paths.load_workspace_sites(root)
+        out["all"] = _switch(paths, root, None)
     except (ValueError, OSError):
         out["error"] = "The workspace's site list is damaged, so no page opens until it is fixed."
     held = set(out["workspace"])
@@ -401,10 +411,12 @@ def sites(root: Path) -> dict:
             continue
         try:
             own = [s for s in paths.load_ticket_sites(root, f.stem) if s not in held]
+            every = _switch(paths, root, f.stem)
         except (ValueError, OSError):
             continue
-        if own:
-            out["tickets"].append({"ticket": f.stem, "title": _title(root, f.stem), "sites": own})
+        if own or every:
+            row = {"ticket": f.stem, "title": _title(root, f.stem), "sites": own, "all": every}
+            out["tickets"].append(row)
         if len(out["tickets"]) >= SITES_TICKETS_MAX:
             break
     return out
@@ -433,7 +445,8 @@ def sites_change(root: Path, body: dict, orch_bin: str | None = None) -> tuple[i
     """POST /api/browse/sites {scope: "workspace" | "ticket", ticket, add, remove, check} (the person's session).
     add: a pasted text or a list of entries; remove: stored names. check true only reads the paste: what would be
     stored, what the stored name of an entry is when it differs ("*.20min.ch" is 20min.ch), what cannot be a
-    site and why, and how many are on the list already. Without check the same reading is saved, unless an
+    site and why, and how many are on the list already. "*" alone, added or removed, is the switch "All sites"
+    (ORCH-6376); in a paste it is said as "all": true. Without check the same reading is saved, unless an
     entry was refused (nothing is half added). The save is the add-on's own command (`orch browse sites ... --by
     <person>`, run as the person like every other action), so there is one write path and it is written down in the
     rules log."""
@@ -523,6 +536,7 @@ def _sites_save(
         "refused": read["refused"][:200],
         "refused_count": len(read["refused"]),
         "repeats": read["repeats"],
+        "all": bool(read.get("all")),
         "saved": False,
     }
     if not check and not read["refused"]:
@@ -530,9 +544,12 @@ def _sites_save(
         after = sorted((set(current) | set(new)) - gone)
         if len(after) > paths.MAX_SITES:
             return 409, f"A list holds at most {paths.MAX_SITES} sites. Remove some first."
-        gone_now = sorted(gone & set(current))
+        gone_now = sorted(gone & set(current)) + (
+            [STAR] if STAR in gone and _switch(paths, root, tid) else []
+        )
+        more = [*new, STAR] if read.get("all") else new
         # taking out first: when the second step fails, the list is only narrower, never wider than asked
-        for verb, names in (("remove", gone_now), ("add", new)):
+        for verb, names in (("remove", gone_now), ("add", more)):
             if names:
                 trouble = _sites_cli(root, orch_bin, tid, verb, names)
                 if trouble and verb == "add" and gone_now:
@@ -548,7 +565,8 @@ def _sites_save(
 
 
 def open_own(root: Path, address) -> tuple[int, str]:
-    """POST /api/browse/open {address} (O-20): a browser for the person, on the allowed sites only. It is the
+    """POST /api/browse/open {address} (O-20): a browser for the person, on the allowed sites only, or any site while
+    "All sites" is on. It is the
     browse add-on's own `open` under the person's own run (OWN_RUN, never a ticket), so the same network filter
     holds as for a helper and the workspace's list decides what opens; an address that is not on the list is
     refused here in plain words, before anything starts. Starting may take a moment (the add-on waits until the
@@ -561,12 +579,12 @@ def open_own(root: Path, address) -> tuple[int, str]:
     tid = OWN_RUN
     try:
         site = netcheck.norm_site(address)
-        allowed = paths.load_sites(root, tid)
+        allowed, every = paths.load_sites(root, tid), _switch(paths, root, None)
     except (ValueError, OSError) as e:
         return 409, f"That cannot open: {str(e)[:160]}."
-    if not allowed:
+    if not allowed and not every:
         return 409, "No site is allowed yet. Add one under Allowed sites first."
-    if not netcheck.site_allowed(site, allowed):
+    if not every and not netcheck.site_allowed(site, allowed):
         return 409, f"{site} is not on the allowed sites. Add it under Allowed sites first."
     typed = address.strip()
     if re.match(r"^https?://", typed, re.IGNORECASE):

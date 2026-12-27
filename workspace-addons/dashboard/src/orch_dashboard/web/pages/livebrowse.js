@@ -237,16 +237,19 @@ const browseToday = sec => new Date(sec * 1000).toDateString() === new Date().to
 const browseClock = sec => (window.UI?.clock ? window.UI.clock(new Date(sec * 1000)) : '');
 
 // ---- Allowed sites and your own browser (O-20, O-21: owner, 28 Nov) ----
-// GET /api/browse/sites {on, locked, workspace:[site], tickets:[{ticket, title, sites}]}: the workspace's permanent list (it
+// GET /api/browse/sites {on, locked, all, workspace:[site], tickets:[{ticket, title, sites, all}]}: the workspace's permanent list (it
 // holds for every ticket) and each open ticket's own extra sites. POST /api/browse/sites {scope, ticket, add, remove,
 // check} reads a typed or pasted list as it would be stored (check) and saves it; POST /api/browse/open {address}
 // opens a browser for the person on those same sites. locked (ORCH-4538): true/false = locked mode on/off, null = this
 // computer has no shared browser, so there is no switch and the list always counts; POST /api/browse/locked {on}
-// switches it. Only a person's own session reaches the POSTs.
+// switches it. all: "All sites" is on (ORCH-6376), every site opens and the list rests; adding or removing "*" is that
+// switch. Only a person's own session reaches the POSTs.
 // The page is repainted in place, so every control only names what it does (data-browse-act / data-browse-field)
 // and one listener for the whole document acts on it.
 const BROWSE_SITE_ROWS = 20;     // rows drawn at once: a list of 1,000 sites is a count and a search, not 1,000 rows
 const BROWSE_SEARCH_FROM = 9;    // the search field appears once the list is longer than a glance
+const BROWSE_ALL = '*';          // the switch "All sites" as an entry of a list
+const browseSiteName = site => site === BROWSE_ALL ? 'All sites' : site;
 const browseSites = {doc:null, busy:false, tried:false, failed:false, query:'', draft:'', check:null, saving:false, said:'', error:'', locking:false, lockError:'',
   address:'', opening:false, openError:'', openedAt:0, openRun:0, openSaid:''};
 // Opening a browser can take over 10 s (UX checklist F2): from then on the page says the step, how long it has
@@ -276,10 +279,12 @@ async function browseSitesLoad() {
   if (doc && Array.isArray(doc.workspace)) { browseSites.doc = doc; browseSites.failed = false; } else browseSites.failed = true;
   render();
 }
-// Every allowed site with where it comes from: the workspace's first (by name), then each ticket's own.
+// Every allowed site with where it comes from: the workspace's first (by name), then each ticket's own. A ticket with
+// "All sites" on has a row of its own ("*").
 function browseSiteRows(doc) {
   const rows = (doc?.workspace || []).filter(s => typeof s === 'string').map(site => ({site, scope:'workspace', ticket:null, source:'Workspace'}));
   for (const t of Array.isArray(doc?.tickets) ? doc.tickets : []) {
+    if (t?.all === true) rows.push({site:BROWSE_ALL, scope:'ticket', ticket:String(t.ticket), source:'Ticket: ' + browseTitle(t)});
     for (const site of Array.isArray(t?.sites) ? t.sites : []) if (typeof site === 'string') rows.push({site, scope:'ticket', ticket:String(t.ticket), source:'Ticket: ' + browseTitle(t)});
   }
   return rows;
@@ -299,17 +304,18 @@ async function browseSitesAdd(confirmed) {
   if (browseSites.saving || (!typed && !confirmed)) return;
   browseSites.saving = true; browseSites.error = ''; browseSites.said = ''; render();
   let r;
-  if (confirmed && browseSites.check) r = await browseSitesPost({add:browseSites.check.new});
+  if (confirmed && browseSites.check) r = await browseSitesPost({add:[...browseSites.check.new, ...(browseSites.check.all ? [BROWSE_ALL] : [])]});
   else {
     r = await browseSitesPost({add:typed, check:true});
     const c = r.ok ? r.doc : null;
-    if (c && !c.refused_count && !(c.changed || []).length && (c.new || []).length) r = await browseSitesPost({add:c.new});
+    if (c && typed === BROWSE_ALL) r = await browseSitesPost({add:[BROWSE_ALL]});
+    else if (c && !c.all && !c.refused_count && !(c.changed || []).length && (c.new || []).length) r = await browseSitesPost({add:c.new});
     else if (c) { browseSites.saving = false; browseSites.check = c; render(); return; }
   }
   browseSites.saving = false;
   if (!r.ok) { browseSites.error = r.text; render(); return; }
   const n = (r.doc.new || []).length;
-  browseSites.said = n ? 'Added ' + browseCount(n, 'site', 'sites') + '.' : 'Nothing new: already on the list.';
+  browseSites.said = [n ? 'Added ' + browseCount(n, 'site', 'sites') + '.' : '', r.doc.all ? 'All sites is on.' : ''].filter(Boolean).join(' ') || 'Nothing new: already on the list.';
   browseSites.check = null; browseSites.draft = '';
   const box = document.querySelector('[data-browse-field="draft"]'); if (box) box.value = '';
   await browseSitesLoad();
@@ -321,7 +327,7 @@ async function browseSitesRemove(site, scope, ticket) {
   browseSites.saving = false;
   if (!r.ok) { browseSites.error = r.text; render(); return; }
   // undo is one click: the removed site goes back on the list it came from
-  window.orch?.toast?.('Removed ' + site + '.', 'ok', async () => {
+  window.orch?.toast?.('Removed ' + browseSiteName(site) + '.', 'ok', async () => {
     const back = await browseSitesPost(scope === 'ticket' ? {scope, ticket, add:[site]} : {add:[site]});
     if (!back.ok) { browseSites.said = ''; browseSites.error = back.text; render(); }  // ORCH-5654: a refused Undo is said next to the list
     browseSitesLoad();
@@ -343,21 +349,38 @@ async function browseLockSet(on) {
   render(); browseListLoad();
   await browseSitesLoad();
 }
-function browseLockRow(on, empty) {
+function browseLockRow(on, empty, every) {
   const st = browseSites;
   return h('div', {className:'stack-sm', 'data-key':'browse-lock'},
     h('div', {className:'list-row'},
       h('div', {className:'grow stack-sm'}, h('strong', {id:'browse-lock-name'}, 'Locked mode'),
         h('p', {className:'meta', id:'browse-lock-hint', 'data-key':'browse-lock-hint', role:st.locking ? 'status' : null},
           st.locking ? (on ? 'Turning off…' : 'Closing the shared browser…')
-          : on ? 'Each ticket gets a fresh browser that only reads the sites on this list. The shared browser is off; its logins are kept.'
-            : 'Off: helpers use the shared browser and open any site. Turn on to give each ticket a fresh browser that only reads the sites on this list. Pages that are open in the shared browser then close.' + (empty ? ' The list is empty, so in locked mode no page opens until you add one.' : ''))),
+          : on ? 'Each ticket gets a fresh browser that only reads' + (every ? '' : ' the sites on this list') + '. The shared browser is off; its logins are kept.'
+            : 'Off: helpers use the shared browser and open any site. Turn on to give each ticket a fresh browser that only reads' + (every ? '' : ' the sites on this list') + '. Pages that are open in the shared browser then close.' + (empty ? ' The list is empty, so in locked mode no page opens until you add one.' : ''))),
       h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':String(on), 'aria-labelledby':'browse-lock-name', 'aria-describedby':'browse-lock-hint',
         'data-browse-act':'lock', 'data-on':on ? '' : 'yes', 'data-key':'browse-lock-switch', disabled:st.locking})),
     st.lockError ? h('p', {className:'meta bad', role:'alert', 'data-key':'browse-lock-error'}, clean(st.lockError)) : null);
 }
 // The list decides what helpers may open, except while they use the shared browser (locked mode off).
 const browseListCounts = doc => doc?.locked !== false;
+// The switch on top of the list: one click, and back with the same click.
+async function browseAllSet(on) {
+  if (browseSites.saving) return;
+  browseSites.saving = true; browseSites.error = ''; browseSites.said = ''; render();
+  const r = await browseSitesPost(on ? {add:[BROWSE_ALL]} : {remove:[BROWSE_ALL]});
+  browseSites.saving = false;
+  if (!r.ok) { browseSites.error = r.text; render(); return; }
+  await browseSitesLoad();
+}
+function browseAllRow(on) {
+  return h('div', {className:'list-row', 'data-key':'browse-all'},
+    h('div', {className:'grow stack-sm'}, h('strong', {id:'browse-all-name'}, 'All sites'),
+      h('p', {className:'meta', id:'browse-all-hint', 'data-key':'browse-all-hint'}, on ? 'Helpers open any site without asking, to read only: no sign-in, nothing sent. The list below is kept and rests.'
+        : 'Turn on to let helpers open any site without asking, to read only: no sign-in, nothing sent.')),
+    h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':String(on), 'aria-labelledby':'browse-all-name', 'aria-describedby':'browse-all-hint',
+      'data-browse-act':'all', 'data-on':on ? '' : 'yes', 'data-key':'browse-all-switch', disabled:browseSites.saving}));
+}
 // What the reading of a pasted list says, before anything is saved.
 function browseCheckNote(c) {
   const fresh = (c.new || []).length, changed = (c.changed || []).filter(x => (c.new || []).includes(x.site));
@@ -367,10 +390,12 @@ function browseCheckNote(c) {
     + (changed.length > 5 ? ' and ' + (changed.length - 5) + ' more' : '') + '. A site covers every part of it (www, news, …).'));
   if (c.refused_count) lines.push(h('p', {className:'meta bad', role:'alert', 'data-key':'browse-check-refused'}, browseCount(c.refused_count, 'entry cannot', 'entries cannot') + ' be a site: '
     + (c.refused || []).slice(0, 3).map(x => clean(x.entry) + ' (' + clean(x.why) + ')').join('; ') + (c.refused_count > 3 ? '; and ' + (c.refused_count - 3) + ' more' : '') + '. They are left out.'));
+  if (c.all) lines.push(h('p', {'data-key':'browse-check-all'}, 'The * in it turns All sites on: helpers open any site without asking, to read only.'));
+  const go = [fresh ? 'Add ' + browseCount(fresh, 'site', 'sites') : '', c.all ? (fresh ? 'turn on All sites' : 'Turn on All sites') : ''].filter(Boolean).join(' and ');
   return h('div', {className:'banner', role:'status', 'data-key':'browse-check'}, h('div', {className:'grow stack-sm'}, lines),
     // the page has one filled button (Open a browser, UX checklist B2): this one is outlined
-    h('div', {className:'row'}, fresh ? h('button', {type:'button', className:'btn outline sm', 'data-browse-act':'confirm', 'data-key':'browse-check-add', disabled:browseSites.saving}, 'Add ' + browseCount(fresh, 'site', 'sites')) : null,
-      h('button', {type:'button', className:'btn ghost sm', 'data-browse-act':'cancel-check', 'data-key':'browse-check-cancel'}, fresh ? 'Cancel' : 'OK')));
+    h('div', {className:'row'}, go ? h('button', {type:'button', className:'btn outline sm', 'data-browse-act':'confirm', 'data-key':'browse-check-add', disabled:browseSites.saving}, go) : null,
+      h('button', {type:'button', className:'btn ghost sm', 'data-browse-act':'cancel-check', 'data-key':'browse-check-cancel'}, go ? 'Cancel' : 'OK')));
 }
 function browseSitesCard() {
   const st = browseSites, doc = st.doc;
@@ -380,22 +405,25 @@ function browseSitesCard() {
   if (!doc && st.failed) return card(title(null), stateNote('The allowed sites did not load', 'The dashboard could not read them just now.', 'error',
     {label:'Try again', onClick:() => { browseSites.failed = false; browseSites.tried = false; render(); }}));
   if (!doc) return card(title(null), typeof skeletonFor === 'function' ? skeletonFor('section') : h('p', {className:'meta'}, 'Loading…'));
-  const all = browseSiteRows(doc), query = st.query.trim().toLowerCase().replace(/^\*\./, '');
-  const found = query ? all.filter(r => r.site.includes(query) || r.source.toLowerCase().includes(query)) : all;
+  const every = doc.all === true, all = browseSiteRows(doc), query = st.query.trim().toLowerCase().replace(/^\*\./, '');
+  const found = query ? all.filter(r => browseSiteName(r.site).toLowerCase().includes(query) || r.source.toLowerCase().includes(query)) : all;
   const shown = found.slice(0, BROWSE_SITE_ROWS), more = found.length - shown.length;
   // ORCH-4802: while no site is allowed this card is the one next step: its question, the field, the button
-  const empty = !all.length, counts = browseListCounts(doc), none = empty && counts;
-  const list = empty ? null
+  // "All sites" shows where the list counts, and wherever it is on; with the shared browser it changes nothing for helpers
+  const empty = !all.length && !every, counts = browseListCounts(doc), none = empty && counts;
+  const list = !all.length ? null
     : !found.length ? h('p', {className:'meta', role:'status', 'data-key':'browse-sites-none'}, 'No site matches “' + clean(st.query.trim()).slice(0, 60) + '”.')
     : h('div', {className:'stack-sm', role:'list', 'aria-label':'Allowed sites', 'data-key':'browse-sites-list'}, shown.map(r =>
       h('div', {className:'list-row', role:'listitem', 'data-key':'browse-site-' + r.scope + '-' + (r.ticket || '') + '-' + r.site},
-        h('span', {className:'grow', title:r.site}, r.site), chip(r.source, r.scope === 'workspace' ? '' : 'info'),
+        h('span', {className:'grow', title:browseSiteName(r.site)}, browseSiteName(r.site)), chip(r.source, r.scope === 'workspace' ? '' : 'info'),
         h('button', {type:'button', className:'btn ghost sm', 'data-browse-act':'remove', 'data-site':r.site, 'data-scope':r.scope, 'data-ticket':r.ticket || '',
-          'aria-label':'Remove ' + r.site, disabled:st.saving}, 'Remove'))));
-  return card(none ? h('h2', {id:'browse-sites-title'}, 'Which sites may helpers open?') : title(all.length),
-    typeof doc.locked === 'boolean' ? browseLockRow(doc.locked, empty) : null,
+          'aria-label':'Remove ' + browseSiteName(r.site), disabled:st.saving}, 'Remove'))));
+  return card(none ? h('h2', {id:'browse-sites-title'}, 'Which sites may helpers open?') : title(all.filter(r => r.site !== BROWSE_ALL).length),
+    typeof doc.locked === 'boolean' ? browseLockRow(doc.locked, empty, every) : null,
+    !none && (counts || every) ? browseAllRow(every) : null,
     h('p', {className:'meta', 'data-key':'browse-sites-what'}, !counts ? 'This list counts for your own browser, and for helpers in locked mode. A site covers every part of it. Only a person changes the list.'
       : none ? 'Nothing else opens. Only a person changes the list.' : 'Sites on this list may open for every ticket; a ticket can have extra sites of its own. A site covers every part of it. Only a person changes the list.'),
+    none ? browseAllRow(false) : null,
     doc.error ? h('p', {className:'meta bad', role:'alert', 'data-key':'browse-sites-damaged'}, clean(doc.error)) : null,
     h('label', {className:'field', 'data-key':'browse-sites-add'}, 'Add sites',
       h('textarea', {className:'input', rows:2, 'data-browse-field':'draft', 'data-key':'browse-sites-draft', autocomplete:'off', spellcheck:'false',
@@ -448,18 +476,18 @@ async function browseCloseOwn() {
   browseListLoad();
 }
 function browseOwnSection(own) {
-  const st = browseSites, sites = (st.doc?.workspace || []), can = sites.length > 0;
+  const st = browseSites, sites = (st.doc?.workspace || []), every = st.doc?.all === true, can = every || sites.length > 0;
   const waited = st.opening ? Date.now() - st.openedAt : 0, slow = st.opening && waited >= BROWSE_OPEN_SLOW;
   const form = h('div', {className:'stack-sm', 'data-key':'browse-own-form'},
-    h('label', {className:'field'}, own ? 'Go to another allowed site' : 'Which site?',
+    h('label', {className:'field'}, own ? (every ? 'Go to another site' : 'Go to another allowed site') : 'Which site?',
       h('input', {className:'input', type:'text', inputmode:'url', autocomplete:'off', spellcheck:'false', list:'browse-own-sites', 'data-browse-field':'address', 'data-key':'browse-own-address',
-        placeholder:can ? sites[0] : 'Add a site below first', value:st.address, disabled:!can || st.opening, 'aria-describedby':'browse-own-hint'})),
+        placeholder:can ? sites[0] || 'example.com' : 'Add a site below first', value:st.address, disabled:!can || st.opening, 'aria-describedby':'browse-own-hint'})),
     h('datalist', {id:'browse-own-sites', 'data-key':'browse-own-sites'}, sites.slice(0, 200).map(s => h('option', {value:s}))),
     h('div', {className:'row'}, h('button', {type:'button', className:own ? 'btn outline sm' : 'btn primary', 'data-browse-act':'open', 'data-key':'browse-own-open', disabled:!can || st.opening, 'aria-busy':st.opening ? 'true' : null,
         'aria-describedby':'browse-own-hint'}, st.opening ? h('span', {className:'spinner', 'aria-hidden':'true'}) : null, st.opening ? 'Opening…' : own ? 'Go' : 'Open a browser'),
       slow ? h('button', {type:'button', className:'btn ghost sm', 'data-browse-act':'cancel-open', 'data-key':'browse-own-cancel'}, 'Cancel') : null,
       h('span', {className:'meta', id:'browse-own-hint', 'data-key':'browse-own-hint', role:st.opening ? 'status' : null}, !st.doc ? '' : can ? (slow ? 'Starting the browser · ' + browseElapsed(waited) + '. It can take up to a minute.'
-        : st.opening ? 'Starting can take up to a minute.' : 'Only the allowed sites open. It is private and closed when you close it.')
+        : st.opening ? 'Starting can take up to a minute.' : (every ? 'Any site opens, to read.' : 'Only the allowed sites open.') + ' It is private and closed when you close it.')
         : 'No site is allowed yet. Add one under Allowed sites first.')),
     st.openSaid && !st.opening ? h('p', {className:'meta', role:'status', 'data-key':'browse-own-said'}, clean(st.openSaid)) : null,
     st.openError ? h('p', {className:'meta bad', role:'alert', 'data-key':'browse-own-error'}, clean(st.openError)) : null);
@@ -479,6 +507,7 @@ if (typeof document === 'object' && document.addEventListener) {
     if (act === 'confirm') return browseSitesAdd(true);
     if (act === 'cancel-check') { browseSites.check = null; return render(); }
     if (act === 'lock') return browseLockSet(b.dataset.on === 'yes');
+    if (act === 'all') return browseAllSet(b.dataset.on === 'yes');
     if (act === 'remove') return browseSitesRemove(b.dataset.site, b.dataset.scope, b.dataset.ticket || null);
     if (act === 'open') return browseOpenOwn();
     if (act === 'cancel-open') return browseOpenCancel();
@@ -508,7 +537,7 @@ function browserListPage(a) {
   const live = doc.browsers.filter(r => r.open && !r.own), ended = doc.browsers.filter(r => !r.open && !r.own && r.ended && browseToday(r.ended));
   // With no allowed site at all (and no browser open) the sites card is the page's one step; while the list loads,
   // when it did not load, or with sites of single tickets only, "Your browser" stays and says why it is off.
-  const noSite = !!browseSites.doc && browseListCounts(browseSites.doc) && !browseSiteRows(browseSites.doc).length;
+  const noSite = !!browseSites.doc && browseListCounts(browseSites.doc) && browseSites.doc.all !== true && !browseSiteRows(browseSites.doc).length;
   const body = [typeof screenSection === 'function' ? screenSection() : null, typeof browseSigninsCard === 'function' ? browseSigninsCard() : null,
     noSite && !own ? null : browseOwnSection(own)].filter(Boolean);
   if (noSite) body.push(browseSitesCard());
@@ -544,4 +573,4 @@ function liveBrowsePage(id) {
     h('div', {'data-live-browse':id})));
 }
 if (typeof module === 'object' && module.exports) module.exports = {LIVE_BROWSE_BACKOFF, BROWSE_LIST_EVERY, BROWSE_RENEW_EVERY, liveBrowsePost, liveBrowseControl, liveBrowseLease, browseAskBanner, liveBrowseFor, liveBrowseView, liveBrowseOpen, liveBrowseFan, browsePeekSay, mountLiveBrowse, liveBrowses, browseList, browseOn, browseRow, browseViewIn, browsePeekHost, browserListPage, browseListLoad,
-  browseSites, browseSiteRows, browseSitesCard, browseSitesAdd, browseSitesRemove, browseLockSet, browseCheckNote, browseOwnSection, browseOpenOwn, browseOpenCancel, browseElapsed, BROWSE_OPEN_SLOW, browseSitesLoad, browseCount, BROWSE_SITE_ROWS};
+  browseSites, browseSiteRows, browseSitesCard, browseSitesAdd, browseSitesRemove, browseAllSet, browseLockSet, browseCheckNote, browseOwnSection, browseOpenOwn, browseOpenCancel, browseElapsed, BROWSE_OPEN_SLOW, browseSitesLoad, browseCount, BROWSE_SITE_ROWS};
