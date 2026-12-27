@@ -929,6 +929,16 @@ def handle_missed(
     return done
 
 
+def missed_tickets(st: dict) -> set[str]:
+    """The tickets of nightlies that were late, cancelled or did not run: they name runs, but are not about
+    what failed in them."""
+    return {
+        str(v.get("ticket"))
+        for k, v in (st.get("red") or {}).items()
+        if k.startswith(("cause-", "missed-")) and isinstance(v, dict)
+    }
+
+
 def _no_read(args: list[str]):
     raise Refused("GitHub is not read here")
 
@@ -961,7 +971,11 @@ def handle_red(
         if cur and not new_jobs and cur.get("run") == r["run"]:
             continue  # its ticket was closed for this very run: a person decided
         there = redrun.open_ticket(
-            tickets.list_all(root), r["run"], getattr(gh, "repo", ""), read, skip=role_id
+            tickets.list_all(root),
+            r["run"],
+            getattr(gh, "repo", ""),
+            read,
+            skip={role_id, *missed_tickets(st)},
         )
         if there:  # whoever made it (ORCH-6343)
             key = there.get("key") or there["id"]

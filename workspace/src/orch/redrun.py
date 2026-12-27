@@ -5,8 +5,9 @@ On 27 Dec one red e2e run gave three tickets: the release's run and the nightly 
 one, next to the ticket a person had already made. Titles cannot tell: a helper gives its ticket a better
 name. So a ticket is about a run when it names it (its number or address in the title, note, summary or
 links), or when a run it names failed the same way: the same workflow on the same branch, and no failed job
-or failed test that the named run did not have. What cannot be read is not the same: a second ticket costs
-less than a hidden fault."""
+or failed test that the named run did not have. A failed job whose log names no test (lint, a build) is the
+same only on the same commit. What cannot be read is not the same: a second ticket costs less than a hidden
+fault."""
 
 from __future__ import annotations
 
@@ -41,12 +42,14 @@ _FAILED = (
 Gh = Callable[[list[str]], subprocess.CompletedProcess]
 
 
-def failed_tests(log: str) -> set[str]:
-    """The names of the failed tests on the failure lines of a run's log."""
-    out = set()
+def failed_tests(log: str) -> dict[str, set[str]]:
+    """{job: the names of its failed tests} from the failure lines of a run's log."""
+    out: dict[str, set[str]] = {}
     for line in (log or "").splitlines():
-        line = _COLOUR.sub("", _PREFIX.sub("", line)).strip()
-        out |= {m[1] for p in _FAILED if (m := p.match(line))}
+        text = _COLOUR.sub("", _PREFIX.sub("", line)).strip()
+        names = {m[1] for p in _FAILED if (m := p.match(text))}
+        if names:
+            out.setdefault(line.split("\t", 1)[0], set()).update(names)
     return out
 
 
@@ -67,12 +70,12 @@ def _out(gh: Gh, args: list[str]) -> str | None:
 
 
 def _view(gh: Gh, repo: str, rid: str) -> dict | None:
-    """{"where": workflow and branch, "jobs": the failed ones} of a run; None = not known, or a run of a pull
+    """{"where": workflow and branch, "sha", "jobs": the failed ones} of a run; None = not known, or a run of a pull
     request (it says nothing about the branch itself). The roll-up job does not count: it says nothing about
     what failed."""
     from orch.releasekeeper import ROLLUP_JOBS  # it imports this module
 
-    fields = "workflowName,headBranch,event,jobs"
+    fields = "workflowName,headBranch,headSha,event,jobs"
     try:
         v = json.loads(_out(gh, ["run", "view", rid, "--repo", repo, "--json", fields]) or "null")
     except ValueError:
@@ -85,25 +88,27 @@ def _view(gh: Gh, repo: str, rid: str) -> dict | None:
     }
     return {
         "where": (v.get("workflowName"), "develop" if branch.startswith(TEST_BRANCH) else branch),
+        "sha": v.get("headSha"),
         "jobs": failed - ROLLUP_JOBS,
     }
 
 
-def _tests(gh: Gh, repo: str, rid: str) -> set[str] | None:
+def _tests(gh: Gh, repo: str, rid: str) -> dict[str, set[str]] | None:
     log = _out(gh, ["run", "view", rid, "--repo", repo, "--log-failed"])
     return None if log is None else failed_tests(log)
 
 
-def open_ticket(rows: Iterable[dict], run_id, repo: str, gh: Gh, skip: str | None = None) -> dict | None:
-    """The open ticket (of `rows`) about the failure of this run, whoever made it, else None. `skip`: the role
-    ticket (key or id), which is never about one run. Closed tickets do not count: a fault that comes back
-    gets a new ticket."""
+def open_ticket(rows: Iterable[dict], run_id, repo: str, gh: Gh, skip: Iterable[str] = ()) -> dict | None:
+    """The open ticket (of `rows`) about the failure of this run, whoever made it, else None. `skip`: tickets
+    (key or id) that name runs but are not about their failure: the role ticket, a late nightly's ticket.
+    Closed tickets do not count: a fault that comes back gets a new ticket."""
     rid = str(run_id or "")
     if not rid:
         return None
     named: dict[str, dict] = {}
+    not_these = set(skip)
     for t in rows:
-        if (t.get("status") or "") in DONE or (skip and skip in (t.get("id"), t.get("key"))):
+        if (t.get("status") or "") in DONE or not_these & {t.get("id"), t.get("key")}:
             continue
         ids = run_ids(t, repo)
         if rid in ids:
@@ -123,7 +128,9 @@ def open_ticket(rows: Iterable[dict], run_id, repo: str, gh: Gh, skip: str | Non
         if my_tests is None and (my_tests := _tests(gh, repo, rid)) is None:
             return None
         tests = _tests(gh, repo, i)
-        if tests is not None and my_tests <= tests and bool(my_tests) == bool(tests):
+        if tests is None or not set().union(*my_tests.values()) <= set().union(*tests.values()):
+            continue
+        if mine["jobs"] <= my_tests.keys() or (mine["sha"] and mine["sha"] == other["sha"]):
             return named[i]
     return None
 

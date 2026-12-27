@@ -1901,7 +1901,10 @@ class World:
         gh = self._gh_read if self.sim is None else self.sim.get("gh")
         if gh is None or not self.cfg.repo:
             return None
-        return redrun.open_ticket(self.tickets(), run_.get("databaseId"), self.cfg.repo, gh, skip=role)
+        from orch import devexpert
+
+        skip = {role, *devexpert.missed_tickets(devexpert.read_state(self.root))}
+        return redrun.open_ticket(self.tickets(), run_.get("databaseId"), self.cfg.repo, gh, skip=skip)
 
     def link_run(self, ticket: dict, run_: dict) -> None:
         def go():

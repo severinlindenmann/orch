@@ -158,7 +158,8 @@ def test_the_expert_says_a_later_run_on_the_ticket_it_joined(proj, role, actions
         ("e2e", ["e2e (1/2)"], e2e_log("P5", "W-9"), {}),  # one more scenario is red
         ("e2e", ["e2e (1/2)", "phone"], e2e_log("P5"), {}),  # one more job is red
         ("ci", ["e2e (1/2)"], e2e_log("P5"), {}),  # another workflow
-        ("e2e", ["e2e (1/2)"], "no test named", {}),  # not known which tests
+        ("e2e", ["e2e (1/2)"], "no test named", {"sha": "6" * 40}),  # not known which tests
+        ("e2e", ["e2e (1/2)", "e2e (2/2)"], e2e_log("P5"), {"sha": "6" * 40}),  # a job without a test's name
         ("e2e", ["e2e (1/2)"], None, {}),  # the log is not there
         ("e2e", [ROLLUP], "", {}),  # only the roll-up job: nothing to compare
     ],
@@ -184,6 +185,40 @@ def test_a_closed_ticket_does_not_swallow_a_fault_that_comes_back(proj, role, ac
     tickets.set_status(proj, tid, status, "human:t")
     keeper(proj, role, actions, NIGHTLY, "e2e")
     assert len(opened(proj)) == 1
+
+
+@pytest.mark.parametrize("sha,made", [(SHA, 0), ("6" * 40, 1)])
+def test_a_job_without_named_tests_is_the_same_only_on_the_same_commit(
+    proj, role, actions, started, sha, made
+):
+    actions.add(70, "ci", ["lint"], "lint\ts\t2026Z error: unused import")
+    actions.add(71, "ci", ["lint"], "lint\ts\t2026Z error: expected one of", sha=sha)
+    tickets.create(proj, "Lint is red", "agent:x", fields={"note": f"{URL}70"})
+    expert(proj, role, actions, ("nightly", "ci", 71))
+    assert len(opened(proj)) == made
+
+
+def test_the_ticket_of_a_late_nightly_is_not_about_what_failed_in_it(proj, role, actions, started):
+    late = {
+        "key": "missed-e2e", "kind": "missed", "cause": "late", "workflow": "e2e", "run": NIGHTLY,
+        "url": f"{URL}{NIGHTLY}", "at": "x", "why": "the nightly run started 7 h late",
+    }  # fmt: skip
+    st = {"branch": "develop"}
+    de.handle_red(proj, role, [late], st, False, T)
+    de._write_state(proj, st)
+    keeper(proj, role, actions, NIGHTLY, "e2e")
+    assert sorted(t["title"][:12] for t in opened(proj)) == ["Nightly runs", "e2e run is r"]
+    (red,) = [t for t in opened(proj) if t["title"].startswith("e2e")]
+    expert(proj, role, actions, ("nightly", "e2e", NIGHTLY), st=st)
+    assert len(opened(proj)) == 2 and st["red"]["nightly-e2e"]["ticket"] == red["key"]
+
+
+def test_a_dry_run_only_says_it(proj, role, actions, started):
+    tid = tickets.create(proj, "Scenarios are red", "agent:x", fields={"note": f"{URL}{RELEASE}"})["id"]
+    red = {"key": "nightly-e2e", "kind": "nightly", "workflow": "e2e", "run": NIGHTLY, "url": "u", "at": "x"}
+    st: dict = {}
+    (line,) = de.handle_red(proj, role, [red], st, True, T, gh=SimpleNamespace(repo=REPO, read=actions))
+    assert line.startswith("would add") and links(proj, tid) == [] and st == {"red": {}}
 
 
 def test_the_role_ticket_itself_is_never_the_one(proj, role, actions, started):
@@ -215,7 +250,7 @@ def test_failed_tests_of_every_kind_of_log():
             e2e_log("A-MKT2"),
         ]
     )
-    assert redrun.failed_tests(log) == {
+    assert set().union(*redrun.failed_tests(log).values()) == {
         "tests/test_msgtrust.py::test_an_unlisted_forgery_is_refused", "tests/test_x.py", "opens the menu",
         "closes the menu", "keys::rotate", "A-MKT2",
     }  # fmt: skip
