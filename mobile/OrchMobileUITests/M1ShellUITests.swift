@@ -44,17 +44,17 @@ final class M1ShellUITests: XCTestCase {
     /// + -> New chat -> New topic sheet with the workspace picker; the first message starts the topic.
     func testNewTopicSheetPicksWorkspace() {
         let app = paired()
-        XCTAssertTrue(app.buttons["new-chat"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["new-chat"].waitToTap(timeout: 15))
         app.buttons["new-chat"].tap()
-        XCTAssertTrue(app.buttons["nt-type"].waitForExistence(timeout: 10)); app.buttons["nt-type"].tap()   // "Type instead"
+        XCTAssertTrue(app.buttons["nt-type"].waitToTap(timeout: 10)); app.buttons["nt-type"].tap()   // "Type instead"
         let picker = app.buttons["workspace-picker"]
-        XCTAssertTrue(picker.waitForExistence(timeout: 10))
+        XCTAssertTrue(picker.waitToTap(timeout: 10))
         picker.tap()
         XCTAssertTrue(app.buttons["pick-ws_pilatus001"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["pick-ws_reports001"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["pick-ws_reports001"].waitToTap(timeout: 10))
         app.buttons["pick-ws_reports001"].tap()
         let field = app.textViews["topic-field"].exists ? app.textViews["topic-field"] : app.textFields["topic-field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitToTap(timeout: 5))
         field.tap(); expectKeyboardFocus(field); field.typeText("Plan the offsite")
         app.buttons["topic-start"].tap()
         XCTAssertTrue(app.staticTexts["composer-note"].waitForExistence(timeout: 10), "landed in the new topic")
@@ -63,15 +63,15 @@ final class M1ShellUITests: XCTestCase {
     /// Settings: workspace list, mute a workspace, voice defaults.
     func testSettingsMuteAndVoice() {
         let app = paired()
-        XCTAssertTrue(app.buttons["settings-button"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["settings-button"].waitToTap(timeout: 15))
         app.buttons["settings-button"].tap()
         let ws = app.buttons["settings-ws-ws_pilatus001"]
-        XCTAssertTrue(ws.waitForExistence(timeout: 10))
+        XCTAssertTrue(ws.waitToTap(timeout: 10))
         ws.tap()
         let notifications = app.buttons["workspace-notifications"]
-        XCTAssertTrue(notifications.waitForExistence(timeout: 5))
+        XCTAssertTrue(notifications.waitToTap(timeout: 5))
         notifications.tap()
-        XCTAssertTrue(app.buttons["Until I unmute"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Until I unmute"].waitToTap(timeout: 5))
         app.buttons["Until I unmute"].tap()
         let muted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'Muted'"), object: notifications)
         XCTAssertEqual(XCTWaiter.wait(for: [muted], timeout: 5), .completed)
@@ -82,7 +82,7 @@ final class M1ShellUITests: XCTestCase {
         voice.tap()
         app.buttons["voice-replies-menu"].tap()
         let always2 = app.buttons["speak-always"]
-        XCTAssertTrue(always2.waitForExistence(timeout: 5))
+        XCTAssertTrue(always2.waitToTap(timeout: 5))
         always2.tap()
         XCTAssertTrue(app.buttons["voice-replies-menu"].exists)
     }
@@ -90,14 +90,14 @@ final class M1ShellUITests: XCTestCase {
     /// Add workspace sheet: a bad link is explained inline and the typed text stays.
     func testAddWorkspaceRejectsABadLink() {
         let app = paired()
-        XCTAssertTrue(app.buttons["settings-button"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["settings-button"].waitToTap(timeout: 15))
         app.buttons["settings-button"].tap()
-        XCTAssertTrue(app.buttons["add-workspace"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["add-workspace"].waitToTap(timeout: 5))
         app.buttons["add-workspace"].tap()
-        XCTAssertTrue(app.buttons["invite-paste"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["invite-paste"].waitToTap(timeout: 5))
         app.buttons["invite-paste"].tap()
         let field = app.textFields["invite-field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitToTap(timeout: 5))
         field.tap(); field.typeText("https://example.com/nope")
         app.buttons["invite-continue"].tap()
         XCTAssertTrue(app.staticTexts["invite-error"].waitForExistence(timeout: 3))
@@ -107,24 +107,24 @@ final class M1ShellUITests: XCTestCase {
     /// Add workspace from Settings: a used invitation is explained, the next good one clears that message and "Open" lands on the new workspace.
     func testAddWorkspaceFromSettingsThenOpenIt() {
         let app = paired()
-        XCTAssertTrue(app.buttons["settings-button"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["settings-button"].waitToTap(timeout: 15))
         app.buttons["settings-button"].tap()
-        XCTAssertTrue(app.buttons["add-workspace"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["add-workspace"].waitToTap(timeout: 10))
         app.buttons["add-workspace"].tap()
         func enter(_ link: String) {
-            XCTAssertTrue(app.buttons["invite-paste"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["invite-paste"].waitToTap(timeout: 5))
             app.buttons["invite-paste"].tap()
             let field = app.textFields["invite-field"]
-            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            XCTAssertTrue(field.waitToTap(timeout: 5))
             field.tap(); field.typeText(link)
             app.buttons["invite-continue"].tap()
         }
         enter("orch://pair?relay=https%3A%2F%2Frelay.severin.io&code=pc_expiredAAAAAAAAAAAAAA")
-        XCTAssertTrue(app.buttons["invite-add"].waitForExistence(timeout: 5)); app.buttons["invite-add"].tap()
+        XCTAssertTrue(app.buttons["invite-add"].waitToTap(timeout: 5)); app.buttons["invite-add"].tap()
         XCTAssertTrue(app.staticTexts["invite-error"].waitForExistence(timeout: 10), "the used invitation is explained")
         app.buttons["invite-new"].tap()
         enter("orch://pair?relay=https%3A%2F%2Frelay.severin.io&code=pc_Tg5Yh7Uj9Ik2Ol4Pz6Xc8V")
-        XCTAssertTrue(app.buttons["invite-add"].waitForExistence(timeout: 5)); app.buttons["invite-add"].tap()
+        XCTAssertTrue(app.buttons["invite-add"].waitToTap(timeout: 5)); app.buttons["invite-add"].tap()
         let open = app.buttons["Open Home"]
         XCTAssertTrue(open.waitForExistence(timeout: 10), "added")
         XCTAssertFalse(app.staticTexts["invite-error"].exists, "the old error is gone")

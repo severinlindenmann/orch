@@ -21,7 +21,7 @@ final class AnswerAndStopUITests: XCTestCase {
 
     private func openTheQuestionsButtons() {
         let allow = springboard.buttons["Allow"]
-        if allow.waitForExistence(timeout: 10) { allow.tap() }
+        if allow.waitToTap(timeout: 10) { allow.tap() }
         XCUIDevice.shared.press(.home)
         let banner = notice("Friday or Monday?")
         XCTAssertTrue(banner.waitForExistence(timeout: 30), "no notification")
@@ -85,7 +85,7 @@ final class AnswerAndStopUITests: XCTestCase {
     func testTheComputerIsOff() {
         let app = launch(["-mockRun", "off", "-open", "topic:\(ws):t_photos1"])
         let pill = app.buttons["helper-pill"]
-        XCTAssertTrue(pill.waitForExistence(timeout: 20)); pill.tap()
+        XCTAssertTrue(pill.waitToTap(timeout: 20)); pill.tap()
         app.buttons["helper-stop"].tap()
         XCTAssertTrue(app.staticTexts["Will stop when the computer is back."].waitForExistence(timeout: 10))
         shot("stop-6-computer-off")

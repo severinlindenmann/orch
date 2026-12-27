@@ -74,7 +74,7 @@ final class WorkspaceSwipeUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["workspaces-all-hidden"].waitForExistence(timeout: 10))
         snap(app, "swipe-07-all-hidden-large-text")
         let show = app.buttons["show-ws_pilatus001"]
-        XCTAssertTrue(show.waitForExistence(timeout: 10), "the way back is open at once")
+        XCTAssertTrue(show.waitToTap(timeout: 10), "the way back is open at once")
         show.tap()
         XCTAssertTrue(app.buttons["room-ws_pilatus001"].waitForExistence(timeout: 10))
     }

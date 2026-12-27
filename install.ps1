@@ -101,7 +101,39 @@ $link = Get-Item -LiteralPath $pyLink -Force -ErrorAction SilentlyContinue
 if ($link -and $link.LinkType -and -not (Test-Path -LiteralPath (Join-Path $pyLink "python.exe"))) {
     [IO.Directory]::Delete($pyLink)
 }
-uv tool install --reinstall --refresh --python (Join-Path $pyHome.FullName "python.exe") $spec
+# orch's packages come at the versions orch was tested with, not the newest on PyPI (ORCH-5187). An older orch has no
+# such list, and an older uv can not read it: then uv picks the versions, and one line says so.
+$tested = $null
+$testedTmp = $null
+if (Test-Path $repo) {
+    $local = Join-Path (Join-Path $repo "workspace") "tested-versions.txt"
+    if (Test-Path -LiteralPath $local -PathType Leaf) { $tested = $local }
+} elseif ($r -like "https://github.com/*") {
+    $testedUrl = "https://raw.githubusercontent.com/" + $r.Substring("https://github.com/".Length) + "/$ref/workspace/tested-versions.txt"
+    $testedTmp = [IO.Path]::GetTempFileName()
+    for ($try = 1; -not $tested; $try++) {
+        try {
+            $list = [string](Invoke-RestMethod -Uri $testedUrl -ErrorAction Stop)
+            # a sign-in page of a network answers too: only a real list counts
+            if (@($list -split "`r?`n" | Where-Object { $_ -notmatch '^(#.*|[a-z0-9._-]+==[A-Za-z0-9.+!]+)?$' }).Count) { throw "the answer is not the list" }
+            [IO.File]::WriteAllText($testedTmp, $list)
+            $tested = $testedTmp
+        } catch {
+            if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404) { break }
+            if ($try -ge 3) {
+                Remove-Item -LiteralPath $testedTmp -Force -ErrorAction SilentlyContinue
+                throw "orch install stopped: the list of tested package versions could not be downloaded from raw.githubusercontent.com ($($_.Exception.Message)). Next: check the internet connection, then run the install line again."
+            }
+            Start-Sleep -Seconds 3
+        }
+    }
+}
+if ($tested -and -not ((uv tool install --help 2>&1 | Out-String) -match "--build-constraints")) { $tested = $null }
+$hold = @()
+if ($tested) { $hold = @("--constraints", $tested, "--build-constraints", $tested) }
+else { Write-Host "Note: no list of tested package versions could be used, so uv picks the newest ones." }
+uv tool install --reinstall --refresh @hold --python (Join-Path $pyHome.FullName "python.exe") $spec
+if ($testedTmp) { Remove-Item -LiteralPath $testedTmp -Force -ErrorAction SilentlyContinue }
 if ($LASTEXITCODE -ne 0) {
     throw "orch install stopped while installing orch with uv (exit code $LASTEXITCODE; its details are above). Next: read uv's lines above for the reason, then run the install line again; if they say 'untrusted mount point' (os error 448), run it once in a PowerShell window on this computer's own screen instead of over SSH."
 }

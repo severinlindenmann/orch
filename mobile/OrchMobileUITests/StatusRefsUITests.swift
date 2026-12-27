@@ -46,8 +46,8 @@ final class StatusRefsUITests: XCTestCase {
         app.reveal(q3)
         q3.tap()
         let info = el(app, "chat-info")
-        XCTAssertTrue(info.waitForExistence(timeout: 10)); info.tap()
-        XCTAssertTrue(app.buttons["info-media"].waitForExistence(timeout: 10)); app.buttons["info-media"].tap()
+        XCTAssertTrue(info.waitToTap(timeout: 10)); info.tap()
+        XCTAssertTrue(app.buttons["info-media"].waitToTap(timeout: 10)); app.buttons["info-media"].tap()
         let tab = app.buttons["info-tab-links"]
         XCTAssertTrue(tab.waitForExistence(timeout: 10))
         XCTAssertTrue(tab.label.hasPrefix("Links"), tab.label)
