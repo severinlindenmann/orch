@@ -2,7 +2,7 @@
 
 `ci.yml` puts the `mobile` call of every develop push into one group: the running suite ends, the newest waits and
 replaces the one that waited. GitHub cancels the replaced call without one step (tried on a throwaway branch, run
-52083200995: the job `mobile / build`, cancelled, no steps). The gate's own script runs here with a stand-in `gh`;
+52083200995: the job `mobile / build`, cancelled, no steps). The final check's own script runs here with a stand-in `gh`;
 the release keeper's half is in workspace/tests/test_releasekeeper.py.
 """
 
@@ -18,9 +18,9 @@ from test_ci_one_run_per_branch import CI, _value
 JOB = re.search(
     r"^  mobile:\n(.*?)(?=^  [\w-]+:\n)", CI, re.MULTILINE | re.DOTALL
 ).group(1)
-GATE = CI[CI.index("\n  gate:\n") :]
+LAST = CI[CI.rindex("\n    needs: [") :]  # the roll-up job, the last one
 SCRIPT = textwrap.dedent(
-    GATE.split("python3 - <<'PY'\n", 1)[1].split("\n          PY", 1)[0]
+    LAST.split("python3 - <<'PY'\n", 1)[1].split("\n          PY", 1)[0]
 )
 
 
@@ -70,7 +70,7 @@ def test_nightly_and_release_check_still_run_the_full_suite():
     assert "needs.changes.outputs.queue != 'true'" in cond
 
 
-def gate(
+def final_check(
     tmp_path,
     jobs,
     *,
@@ -80,7 +80,7 @@ def gate(
     gh_ok=True,
     **more,
 ):
-    """(exit code, what it printed) of the gate's script, with `jobs` as the run's job list."""
+    """(exit code, what it printed) of the final check's script, with `jobs` as the run's job list."""
     needs = {"changes": {"result": "success"}, "mobile": {"result": mobile}, **more}
     (tmp_path / "needs.json").write_text(json.dumps(needs), encoding="utf-8")
     fake = tmp_path / "fake.py"
@@ -123,7 +123,7 @@ REPLACED = [j("brand", "success", 6), j("mobile / build")]
 
 
 def test_a_replaced_phone_suite_does_not_turn_the_older_push_red(tmp_path):
-    code, out = gate(tmp_path, REPLACED)
+    code, out = final_check(tmp_path, REPLACED)
     assert code == 0 and "another push to develop took the phone suite's turn" in out
 
 
@@ -146,9 +146,9 @@ def test_a_replaced_phone_suite_does_not_turn_the_older_push_red(tmp_path):
     ],
 )
 def test_every_other_cancelled_or_failed_run_stays_red(tmp_path, jobs, how):
-    assert gate(tmp_path, jobs, **how)[0] == 1
+    assert final_check(tmp_path, jobs, **how)[0] == 1
 
 
-def test_the_gate_may_read_its_own_run():
-    assert "      actions: read" in GATE
-    assert "GH_TOKEN: ${{ github.token }}" in GATE
+def test_the_final_check_may_read_its_own_run():
+    assert "      actions: read" in LAST
+    assert "GH_TOKEN: ${{ github.token }}" in LAST
