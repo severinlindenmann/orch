@@ -9,12 +9,12 @@ final class MakeTicketUITests: XCTestCase {
                                 "-mockMakeTicket", "YES", "-watchLoop", "YES", "-openChat", "ws_pilatus001"]
         app.launch()
         let general = app.buttons["general-ws_pilatus001"]
-        XCTAssertTrue(general.waitForExistence(timeout: 20))
+        XCTAssertTrue(general.waitToTap(timeout: 20))
         general.tap()
         let card = app.descendants(matching: .any)["make-ticket-card"].firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 10))
         let make = app.buttons["make-ticket"]
-        XCTAssertTrue(make.waitForExistence(timeout: 10))
+        XCTAssertTrue(make.waitToTap(timeout: 10))
         make.tap()
         let progressOrMade = card.staticTexts.matching(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "Making ticket…", "Ticket made")).firstMatch
         XCTAssertTrue(progressOrMade.waitForExistence(timeout: 10))
@@ -29,10 +29,10 @@ final class MakeTicketUITests: XCTestCase {
                                 "-mockMakeTicket", "YES", "-watchLoop", "YES", "-mockMakeTicketRefuse", "YES", "-openChat", "ws_pilatus001"]
         app.launch()
         let general = app.buttons["general-ws_pilatus001"]
-        XCTAssertTrue(general.waitForExistence(timeout: 20))
+        XCTAssertTrue(general.waitToTap(timeout: 20))
         general.tap()
         let make = app.buttons["make-ticket"]
-        XCTAssertTrue(make.waitForExistence(timeout: 10))
+        XCTAssertTrue(make.waitToTap(timeout: 10))
         make.tap()
         let card = app.descendants(matching: .any)["make-ticket-card"].firstMatch
         XCTAssertTrue(card.staticTexts["Couldn't make the ticket"].waitForExistence(timeout: 10))

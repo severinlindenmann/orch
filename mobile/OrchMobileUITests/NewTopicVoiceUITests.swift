@@ -8,10 +8,10 @@ final class NewTopicVoiceUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES"]
         app.launch()
-        XCTAssertTrue(app.buttons["new-chat"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["new-chat"].waitToTap(timeout: 15))
         app.buttons["new-chat"].tap()
         let compose = app.buttons["compose-new-topic"]
-        if compose.waitForExistence(timeout: 5) { compose.tap() }
+        if compose.waitToTap(timeout: 5) { compose.tap() }
         let review = app.switches["nt-human-review"]
         XCTAssertTrue(review.waitForExistence(timeout: 10))
         XCTAssertEqual(review.value as? String, "1")
@@ -19,7 +19,7 @@ final class NewTopicVoiceUITests: XCTestCase {
         app.buttons["nt-type"].tap()
         XCTAssertEqual(review.value as? String, "0")
         let field = app.textFields["topic-field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertTrue(field.waitToTap(timeout: 10))
         field.tap(); field.typeText("Keep this request")
         review.tap()
         XCTAssertEqual(review.value as? String, "1")
@@ -31,11 +31,11 @@ final class NewTopicVoiceUITests: XCTestCase {
         app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-fakeVoice", "YES"]
         app.launch()
         // "+" then New topic (current compose path; lane abd may open New topic straight from "+").
-        XCTAssertTrue(app.buttons["new-chat"].waitForExistence(timeout: 15)); app.buttons["new-chat"].tap()
+        XCTAssertTrue(app.buttons["new-chat"].waitToTap(timeout: 15)); app.buttons["new-chat"].tap()
         let compose = app.buttons["compose-new-topic"]
-        if compose.waitForExistence(timeout: 5) { compose.tap() }
+        if compose.waitToTap(timeout: 5) { compose.tap() }
         let mic = app.buttons["nt-mic"]
-        XCTAssertTrue(mic.waitForExistence(timeout: 10)); mic.tap()
+        XCTAssertTrue(mic.waitToTap(timeout: 10)); mic.tap()
         let done = app.buttons["nt-done"]
         XCTAssertTrue(done.waitForExistence(timeout: 10))
         Thread.sleep(forTimeInterval: 2)

@@ -220,7 +220,9 @@ def command(program: str, display: str, xauth: Path, control: bool = False) -> l
 
 
 def _uid(sock) -> int:
-    """The user at the other end, as the system says it (Linux)."""
+    """The user at the other end, as the system says it."""
+    if sys.platform == "darwin":  # LOCAL_PEERCRED at SOL_LOCAL gives a struct xucred: version, user, groups
+        return struct.unpack_from("=II", sock.getsockopt(0, 1, 76))[1]
     raw = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
     return struct.unpack("3i", raw)[1]
 
@@ -235,6 +237,10 @@ def _asked(line: bytes) -> dict | None:
         return doc
     if not isinstance(doc, dict):
         return None
+    if doc in ({"do": "signins"}, {"do": "forget-all"}):
+        return doc
+    if set(doc) == {"do", "site"} and doc["do"] == "forget":
+        return doc if isinstance(doc["site"], str) and 0 < len(doc["site"]) <= 253 else None
     fields = (
         {"mode", "page", "ticket", "who", "move"} if doc.get("mode") == "control" else {"do", "page", "epoch"}
     )
@@ -257,8 +263,10 @@ class Views:
         program: Callable[[], str | None] = find_program,
         hold=None,
         stop: Callable[[], Awaitable[None]] | None = None,
+        signins: Callable[[dict], Awaitable[dict]] | None = None,
     ):
         self.where, self.program, self.hold, self.stop_browser = where, program, hold, stop
+        self.signins = signins
         self.address = paths.socket_path(folder)
         self.server: asyncio.Server | None = None
         self.tasks: set[asyncio.Task] = set()
@@ -316,6 +324,10 @@ class Views:
                 raise NoView("That request could not be read.")
             if self.hold is None and asked.get("mode") != "watch":
                 raise NoView("The live view only shows the browser here.")
+            if asked.get("do") in ("signins", "forget", "forget-all"):
+                if self.signins is None:
+                    raise NoView("That request could not be read.")
+                return say(await self.signins(asked))
             if "do" in asked:
                 return say(await self.hold.answer(asked, self.stop_browser))
             self._ready()
@@ -406,19 +418,21 @@ class Views:
             await proc.wait()
 
 
-def _call(root: Path, asked: dict, seconds: float, gone: Callable[[], bool]) -> tuple[dict, socket.socket]:
+def _call(
+    root: Path, asked: dict, seconds: float, gone: Callable[[], bool], most: int = 4096
+) -> tuple[dict, socket.socket]:
     """Say one line, hear one line. shared.Refused says why not."""
-    from . import shared
+    from . import realbrowser, shared
 
-    if not sys.platform.startswith("linux"):
-        raise shared.Refused("The live view of the whole browser works on Linux.")
+    if not realbrowser.supported():
+        raise shared.Refused("The shared browser works on Linux and macOS.")
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.settimeout(0.5)
     try:
         s.connect(str(paths.socket_path(shared.home(root))))
         s.sendall(json.dumps(asked).encode() + b"\n")
         line, deadline = b"", time.monotonic() + seconds
-        while not line.endswith(b"\n") and len(line) < 4096:
+        while not line.endswith(b"\n") and len(line) < most:
             try:
                 b = s.recv(1)  # one at a time: the bytes after this line are the picture's
             except TimeoutError:
@@ -453,5 +467,13 @@ def connect(
 def ask(root: Path, do: str, page: str = "", epoch: int = 0) -> dict:
     """For the dashboard: {"state", "epoch", "mine", "since"?} after state, renew, give or stop."""
     said, s = _call(root, {"do": do, "page": page, "epoch": epoch}, TAKE_SECONDS, lambda: False)
+    s.close()
+    return {k: v for k, v in said.items() if k != "ok"}
+
+
+def ask_signins(root: Path, do: str, site: str = "") -> dict:
+    """{"sites": [...]} of the running process after signins, forget (one site) or forget-all."""
+    asked = {"do": do, **({"site": site} if do == "forget" else {})}
+    said, s = _call(root, asked, TAKE_SECONDS, lambda: False, most=256 * 1024)
     s.close()
     return {k: v for k, v in said.items() if k != "ok"}

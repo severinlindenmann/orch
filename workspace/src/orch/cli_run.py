@@ -28,6 +28,7 @@ from orch import (
     term,
     ticketindex,
     tickets,
+    toread,
 )
 from orch.errors import Refused
 
@@ -35,7 +36,7 @@ RUN_ID = re.compile(r"r_[a-z0-9_]{6,32}")
 # No idle cleanup before these: a hook must stay quiet, and the reads answer what is saved. The cleanup looks
 # at every run and starts tickets waiting in line (seconds on a busy computer); the dashboard reads `run
 # history` per ticket through its three read workers, so a slow one held up every page (r-1127-0535-ws).
-NO_CLEANUP = ("event", "history", "session", "jobs", "allowed-list", "here-window", "own-passes")
+NO_CLEANUP = ("event", "history", "session", "jobs", "allowed-list", "here-window", "own-passes", "to-read")
 SUBCOMMANDS = (
     "claim",
     "release",
@@ -68,6 +69,7 @@ SUBCOMMANDS = (
     "screen",
     "tend",
     "own-passes",
+    "to-read",
     *cli_screen.SUBCOMMANDS,
 )
 
@@ -110,6 +112,9 @@ def add_parsers(sub, common) -> None:
             x.add_argument("--from", dest="source", default="", help="who asks")
             x.add_argument("--repeat", action="append", choices=ownpasses.PASSES, default=[])
             x.add_argument("--run", dest="own_pass", choices=ownpasses.PASSES)
+            continue
+        if name == "to-read":  # the background service: what a helper still has to read (ORCH-6255)
+            toread.add_arguments(x)
             continue
         if name == "tend":  # every live run; no ticket
             x.add_argument("--dry-run", action="store_true", help="only say what it would do")
@@ -499,7 +504,7 @@ def status_of(root: Path, tid: str) -> tuple[dict, str]:
     runs.settle_orphan(root, tid)  # Working with no agent for a while: Ready (status matches reality)
     runs.check_start_timeout(root, tid)  # a start that never got an agent says why
     rec = runs.read(root, tid)
-    queued = runs.undelivered(root, tid)
+    queued = [i for i in runs.undelivered(root, tid) if not toread.points(i)]
     waiting = len(queued)
     if not rec:
         # human_pending_ids: input a person wrote that waits for a run (the automation host starts one for it,
@@ -752,6 +757,10 @@ def dispatch(args, root: Path) -> bool:
             return True
         res = ownpasses.ask(root, args.source, tuple(args.repeat))
         _out(args, res, "Started: " + ", ".join(res["started"]) if res["started"] else "Nothing is due.")
+        return True
+    if sub == "to-read":  # what a helper still has to read, for the pass that starts helpers (ORCH-6255)
+        res = toread.command(root, args, sys.stdin)
+        _out(args, res, toread.text(res))
         return True
     if sub == "tend":  # the helper watcher's pass (ORCH-78): end, remind, start fresh, start the line
         # the watcher first, so a session at the idle limit gets its history line (or its fresh start)

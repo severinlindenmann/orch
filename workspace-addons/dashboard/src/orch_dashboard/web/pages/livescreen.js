@@ -84,11 +84,14 @@ function screenHide(ticket, on) { if (on) liveScreen.hidden.add(ticket); else li
 function screenHost(id) {
   if (!screenHere(id)) return null;
   if (liveScreen.hidden.has(id)) return h('div', {'data-key':'screen-off-' + id}, h('button', {type:'button', className:'btn ghost sm', 'data-screen-show':id}, 'Watch the browser'));
-  return h('div', {className:'bview-host', 'data-live-screen':id, 'data-key':'screen-' + id});
+  const view = h('div', {className:'bview-host', 'data-live-screen':id, 'data-key':'screen-' + id});
+  const note = typeof browseFirstNote === 'function' ? browseFirstNote() : null;  // before the first sign-in (ORCH-4537)
+  return note ? h('div', {className:'stack-sm', 'data-key':'screen-first-' + id}, note, view) : view;
 }
 function screenSection() {
   if (!screenOn()) return null;
   return h('section', {className:'stack', 'data-key':'screen-section', 'aria-labelledby':'screen-title'}, h('h2', {id:'screen-title'}, 'The shared browser'),
+    typeof browseFirstNote === 'function' ? browseFirstNote() : null,
     h('div', {className:'bview-host', 'data-live-screen':'', 'data-key':'screen-all'}));
 }
 // Called after each paint: the one view moves into the place on screen, and ends when there is none.

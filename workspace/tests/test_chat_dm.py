@@ -911,7 +911,7 @@ def test_unread_counts_only_their_messages_after_the_read_mark(dm, monkeypatch):
 
 
 def _taken(root, mid, run="r_abcdefgh"):
-    """The pickup list says a helper run took this passed-on text (relay.pickup_started)."""
+    """The pickup list says a helper run took this passed-on text (toread.pickup_started)."""
     p = relay._pickups_path(root)
     data = net.read_json(p, {}) if p.exists() else {}
     data[mid] = {"from": WS, "ticket": "t_abcdef", "at": "2026-11-09T10:00:00Z"}

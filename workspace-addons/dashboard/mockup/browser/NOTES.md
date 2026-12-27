@@ -43,14 +43,13 @@ picture; the product gets the real pictures from the browser add-on's stream.
   one line (`../home/home.html?browser=asks`): "The helper needs you in its browser. <words> · <ticket>" with "Open
   the browser".
 
-## Keep a sign-in per site (ORCH-1845, design draft, not built)
-Design note: `contracts/addons/browse/signin-design.md`.
-- `ticket-browser.html?state=offer`: after Give back, one banner "Keep me signed in on <site>?" with Keep (filled) and Not now
-  (outline). Keep turns it into one quiet line "Signed in on <site> is kept." with a Forget sign-in link; Not now closes it.
-- `browser.html?signin=draft` (the product has no such part yet, so the plain page does not show it, ORCH-2458): card
-  "Signed-in sites · N" under Live now: a line per site with "Signed in" (or "Sign-in ended" on the needs
-  colour, with one sentence under the list) and "Forget sign-in" (one click, the line goes, no typed confirm).
-  `?signin=none`: the empty state "No sign-in kept"; it shows too after the last Forget.
+## Signed-in sites (ORCH-4537, Linux and macOS: the workspace's one browser; replaces the ORCH-1845 draft)
+- browser.html: card "Signed-in sites · N" under "The shared browser": a line per site with "Forget sign-in" (one
+  click, the line goes), then "Forget all", which asks once more in place ("You would sign in again on every site.",
+  Forget all in the danger style, Cancel). `?signin=sure` shows that.
+- `?signin=none`: "No sign-in kept". Before the first sign-in the page says "a site may ask for extra checks, or lock
+  the account, because it sees a new computer": beside the shared browser while it is on the page (also above the view
+  on a ticket), else in this card.
 
 ## 28 Nov 2026 (owner walk: O-20 A and O-21 D)
 

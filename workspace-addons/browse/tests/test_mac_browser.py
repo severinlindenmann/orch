@@ -2,12 +2,15 @@
 own, and that no helper raises its window over the person's work."""
 
 import asyncio
+import os
+import socket
+import sys
 import types
 
 import pytest
 
 from orch_browse import door as g
-from orch_browse import realbrowser, shared
+from orch_browse import realbrowser, screen, shared
 
 
 @pytest.fixture
@@ -106,3 +109,24 @@ def test_secrets_are_not_uploaded_under_another_spelling(tmp_path):
         pytest.skip("this disk tells upper and lower case apart")
     with pytest.raises(shared.Refused):
         shared.may_upload(root, folder, str(other))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Unix sockets")
+def test_the_socket_says_who_calls():
+    a, b = socket.socketpair(socket.AF_UNIX)
+    with a, b:
+        assert screen._uid(a) == os.getuid()  # the signed-in sites and Forget go through it
+
+
+def test_forgetting_a_site_never_raises_the_window():
+    async def go():
+        door = _door(True)
+
+        async def none():
+            return []
+
+        door.cookies = none
+        await door.forget("example.com", [])
+        return next(p for m, p in door.link.sent if m == "Target.createTarget")
+
+    assert asyncio.run(go()) == {"url": "about:blank", **g.BEHIND}

@@ -107,6 +107,7 @@ no subcommands. A helper usually runs it, then adds the pictures to a Task as Ev
 |---|---|
 | `--width 1280,390` | One picture per width, from 200 to 4000. Default: 1280, 1920 and 390 |
 | `--height` | Picture height. Default: 800 (1080 from width 1900, 844 under 500) |
+| `--scale <1-4>` | Picture pixels per page pixel, for print pages: width 552 at scale 3.125 gives a picture 1725 wide. Default: 1 |
 | `--out <folder>`, `--name <start>` | Where the pictures go (default: this folder) and how their names start (default: `shot`) |
 | `--wait <seconds>` | Longest wait for the page to settle. Default: 8 |
 | `--page <names>` | Several pages of one site or HTML file in one run, each after its `#` |

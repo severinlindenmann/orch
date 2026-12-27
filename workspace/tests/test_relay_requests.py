@@ -9,7 +9,7 @@ from __future__ import annotations
 import pytest
 from test_relay_client import PEER, connect, msg
 
-from orch import inbox_chat, relay, runs, tickets
+from orch import inbox_chat, relay, runs, tickets, toread
 from orch.errors import Refused
 
 
@@ -365,7 +365,7 @@ def test_an_answer_moved_onto_the_waiting_ticket_starts_its_helper_on_the_next_p
     assert tickets.load(proj, made["id"])["status"] == "dropped", "the ticket made only for it still closes"
 
     # the automation's pass takes it once
-    relay.pickup_started(proj, mid, "r_1")
+    toread.pickup_started(proj, mid, "r_1")
     assert relay.pickups(proj, waiting=True) == []
 
 
@@ -449,7 +449,7 @@ def test_a_question_from_another_ticket_of_theirs_gets_its_own_card(proj, run, r
     tickets.answer(proj, first, t["questions"][0]["id"], relay.REQUEST_YES, "human:me", "dashboard")
     relay.apply_request_answers(proj)
     for r in relay.pickups(proj, waiting=True):
-        relay.pickup_started(proj, r["id"], "r_test0001")
+        toread.pickup_started(proj, r["id"], "r_test0001")
     sent = run("relay", "send", PEER, "It is 42", "--ticket", first, "--reply-to", "m_stry000000000001")
     assert sent[0] == 0, sent
 

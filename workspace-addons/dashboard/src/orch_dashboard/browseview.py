@@ -21,6 +21,7 @@ import contextlib
 import json
 import os
 import re
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -33,6 +34,8 @@ _streams = threading.BoundedSemaphore(MAX_STREAMS)
 _TID = re.compile(r"^t_[a-z0-9]{4,32}$")
 EVENTS = frozenset({"hello", "control", "tabs", "frame", "clear", "event", "beat", "end"})
 _GEN = re.compile(r"^[0-9a-f]{16}$")
+# a site's name or address, never something that reads as an option of the command
+_SITE = re.compile(r"^[^-\s/][^\s/]{0,252}$")
 ACTIONS = frozenset({"take", "renew", "cancel"})
 MAX_FRAME_SIDE = 4000
 NOT_ON = "The browser add-on is not turned on in this workspace."
@@ -313,6 +316,61 @@ def _ticket_status(root: Path, tid: str) -> str:
     except (OSError, ValueError):
         return "missing"
     return str(doc.get("status") or "") if isinstance(doc, dict) else "missing"
+
+
+def signins(root: Path) -> dict:
+    """GET /api/browse/signins: {"on", "shared", "sites"} of the workspace's one browser (ORCH-4537). shared False:
+    this computer has none (Windows). No sites key when they cannot be read, so the page says so."""
+    if not _on(root):
+        return {"on": False, "shared": False, "sites": []}
+    shared = _part("shared") if sys.platform in ("linux", "darwin") else None
+    if shared is None:
+        return {"on": True, "shared": False, "sites": []}
+    try:
+        return {"on": True, "shared": True, "sites": shared.signed_in(root)}
+    except Exception:  # noqa: BLE001 - busy, or a file the browser is writing: the next look reads again
+        return {"on": True, "shared": True}
+
+
+def signins_forget(root: Path, body: dict, orch_bin: str | None = None) -> tuple[int, str]:
+    """POST /api/browse/signins {site, all} (the person's session): one site, or every one. The add-on's own command,
+    run as the person."""
+    import subprocess
+
+    from . import actions
+
+    site, every = body.get("site"), body.get("all")
+    if not _on(root):
+        return 404, NOT_ON
+    if (
+        not isinstance(site, str)
+        or not isinstance(every, bool)
+        or every == bool(site)  # exactly one of the two
+        or (site and not _SITE.match(site))
+    ):
+        return 400, "That request could not be read."
+    if not orch_bin:
+        return 409, "The orch command is not available here."
+    argv = [*actions.argv0(orch_bin), "browse", "signins", "forget", "--all" if every else site, "--json"]
+    try:
+        r = actions._run(
+            argv,
+            check=False,
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=120,  # the browser may have to start first
+            env=actions.human_env(root, orch_bin),
+        )
+    except subprocess.TimeoutExpired:
+        return 409, "That took too long. Look at the list again in a minute."
+    except (OSError, actions.Unavailable) as e:
+        return 409, str(e)[:160] or "The orch command could not be started."
+    lines = (r.stdout or r.stderr or "").strip().splitlines()
+    if r.returncode == 0:
+        with contextlib.suppress(ValueError, KeyError, IndexError, TypeError):
+            return 200, json.dumps({"sites": list(json.loads(lines[-1])["sites"])})
+    return 409, (lines[0] if lines else "That did not work.").removeprefix("Refused: ")[:200]
 
 
 def sites(root: Path) -> dict:

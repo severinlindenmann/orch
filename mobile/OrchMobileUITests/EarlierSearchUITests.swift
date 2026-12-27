@@ -10,7 +10,7 @@ import XCTest
         app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-open", "general:\(ws)"] + extra
         app.launch()
         let history = el(app, "chat-history")
-        XCTAssertTrue(history.waitForExistence(timeout: 20), "Earlier button")
+        XCTAssertTrue(history.waitToTap(timeout: 20), "Earlier button")
         history.tap()
         XCTAssertTrue(el(app, "history-list").waitForExistence(timeout: 10), "Earlier list")
         return app
@@ -24,7 +24,7 @@ import XCTest
     }
     private func search(_ app: XCUIApplication, _ text: String) {
         let field = app.searchFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5), "search field")
+        XCTAssertTrue(field.waitToTap(timeout: 5), "search field")
         field.tap()
         if let value = field.value as? String, !value.isEmpty, value != field.placeholderValue {
             field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count))
@@ -75,7 +75,7 @@ import XCTest
         search(app, "zebra")   // nothing anywhere: Clear search is the one next action
         XCTAssertTrue(el(app, "history-groups-no-match").waitForExistence(timeout: 5))
         let clear = el(app, "history-clear-search")
-        XCTAssertTrue(clear.waitForExistence(timeout: 5))
+        XCTAssertTrue(clear.waitToTap(timeout: 5))
         clear.tap()
         dayCount(app, 3, "Clear search restores the days")
         XCTAssertTrue(group(app).waitForExistence(timeout: 5), "and the finished group")
