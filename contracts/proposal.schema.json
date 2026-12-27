@@ -493,7 +493,7 @@
         "change"
       ],
       "additionalProperties": false,
-      "description": "What a check-up agent may send to `orch insights propose`. Everything else (id, checkup, created_at, status, tests, decided, applied, target.source, target.version, before hashes, change_sha256) is set by `orch insights propose`; a draft that carries any of them is refused.",
+      "description": "What a check-up agent may send to `orch skills propose`. Everything else (id, checkup, created_at, status, tests, decided, applied, target.source, target.version, before hashes, change_sha256) is set by `orch skills propose`; a draft that carries any of them is refused.",
       "properties": {
         "kind": {
           "enum": [

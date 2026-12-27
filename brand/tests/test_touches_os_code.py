@@ -100,14 +100,14 @@ NAME = re.compile(r"\b(?:github|needs|vars|inputs|steps)(?:\.[A-Za-z_]+)+")
 
 
 def gh_eval(expr: str, ctx: dict[str, str]) -> bool:
-    """A GitHub expression of ci.yml (==, !=, &&, ||, !, startsWith, cancelled) over plain strings; unset = ''."""
+    """A GitHub expression of ci.yml (==, !=, &&, ||, !, contains, startsWith, cancelled) over plain strings; unset = ''."""
     expr = expr.strip()
     if expr.startswith("${{"):
         expr = expr[3:-2]
     py = NAME.sub(lambda m: repr(ctx.get(m.group(0), "")), expr)
     py = py.replace("&&", " and ").replace("||", " or ").replace("cancelled()", "False")
     py = re.sub(r"!(?!=)", " not ", py).replace("startsWith", "str.startswith")
-    return bool(eval(py, {"__builtins__": {}, "str": str}))  # our own workflow text
+    return bool(eval(py, {"__builtins__": {}, "str": str, "contains": lambda a, b: b in a}))  # our own text
 
 
 def ci_line(pattern: str) -> str:

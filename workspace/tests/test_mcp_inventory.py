@@ -318,6 +318,19 @@ def test_allow_needs_a_proof_made_grant(tmp_path, monkeypatch):
     assert inventory.connections(root)[0][0]["allow_all"]
 
 
+@pytest.mark.parametrize("allow", [["*"], ["files:read", "search"], ["search", "a b", "x" * 65, ""]])
+def test_action_names_from_the_allow_list_follow_the_contract(env, allow):
+    """inventory.schema.json: an action name is [A-Za-z0-9][A-Za-z0-9._-]{0,63}. Names a server lists were
+    filtered, names taken from the allow list were not: one `["*"]` or `files:read` in .orch/mcp.json made the
+    whole connection item invalid, and Insights then refused the whole workspace answer."""
+    root, _, _ = env
+    _mcp(root, {"drive": {"command": ["gdrive-mcp"]}}, allow={"drive": allow})
+    items, _ = inventory.connections(root)
+    for i in items:
+        _validator("connection").validate(i)
+    assert [a["name"] for a in items[0]["actions"]] == sorted(a for a in allow if inventory.NAME_RE.match(a))
+
+
 def test_tombstone_or_odd_grant_means_no_actions(tmp_path, monkeypatch):
     acct = tmp_path / "acct"
     base = acct / ".orch-test"
