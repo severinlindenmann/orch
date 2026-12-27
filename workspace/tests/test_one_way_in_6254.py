@@ -7,7 +7,7 @@ import pytest
 from test_relay_client import PEER, connect, msg
 from test_requests_on_phone import phone  # noqa: F401 - the fixture: a paired phone
 
-from orch import inbox_drop, people, relay, relay_space, relayask, runs, tickets
+from orch import inbox_drop, people, relay, relay_space, relayask, review, runs, tickets
 from orch.errors import Refused
 
 ME = "human:tester"
@@ -260,3 +260,32 @@ def test_a_helpers_move_after_go_on_asks_nothing_again(proj, run, rel):
     relay.move_peer(proj, "m_wait000000000001", other, "agent:claude")
     assert not tickets.load(proj, other)["questions"]
     assert relay_space.next_hops(proj, PEER, other, None) == 1  # counts from the start again
+
+
+def _changed(proj, tid, qid, to):
+    return review.change(proj, tid, qid, "ok", to, by=ME, via="dashboard")["id"]
+
+
+@pytest.mark.parametrize("applied", [True, False])
+def test_the_newest_answer_on_the_card_counts(proj, run, rel, applied):
+    tid, qid, _ = _waiting_talk(proj, run, rel)
+    tickets.answer(proj, tid, qid, "Go on", ME, "dashboard")
+    if applied:
+        relay.apply_request_answers(proj)
+    newer = _changed(proj, tid, qid, "Stop here")
+    relay.apply_request_answers(proj)
+    assert relay_space.waits(proj, tid, PEER) == 3
+    if not applied:  # changed before it took effect: nothing starts
+        assert relay.pickups(proj, waiting=True) == []
+    _changed(proj, tid, newer, "Go on")
+    assert relay_space.waits(proj, tid, PEER) == 0
+
+
+@pytest.mark.parametrize("kind", ["ack", "working", "note"])
+def test_a_status_note_starts_no_helper_and_leaves_the_count(proj, run, rel, kind):
+    tid, asked = _our_ticket(proj, run, rel)
+    body = {"text": "Please also check Bern", "via": "helper", "update": {"kind": kind}}
+    rel.inbox.append(msg("m_note000000000001", "text", body, reply_to=asked))
+    run("relay", "inbox")
+    assert relay.pickups(proj) == [] and runs.undelivered(proj, tid) == []
+    assert relay_space._count_of(proj, tid, PEER) is None

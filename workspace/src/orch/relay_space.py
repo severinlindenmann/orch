@@ -133,12 +133,15 @@ def _recent(at) -> bool:
 def _person_since(root: Path, tid: str, at: str) -> bool:
     """A person who may decide here wrote or answered on the ticket since: not a Decline or Stop here, and on
     the card of a talk that waits only a Go on that counts (relayask.choice)."""
-    from orch import history, relay, relayask, runs, tickets
+    from orch import history, relay, relayask, review, runs, tickets
 
     with contextlib.suppress(Refused, OSError, ValueError, KeyError):
         if runs.person_wrote_since(root, tid, at):
             return True
-        for q in history.shown_ticket(root, tickets.load(root, tid)).get("questions") or []:
+        t = history.shown_ticket(root, tickets.load(root, tid))
+        for q in t.get("questions") or []:
+            if review.applies_now(t, q) is not q:
+                continue  # they changed this answer: the newer one is in the list too
             by, said = str(q.get("answered_by") or ""), str(q.get("answer") or "")
             if not by.startswith("human:") or str(q.get("answered_at") or "") < at:
                 continue
