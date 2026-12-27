@@ -8,8 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from orch import config, redrun, runs, tickets
 from orch import devexpert as de
-from orch import redrun, runs, tickets
 from orch import releasekeeper as rk
 
 REPO = "acme/app"
@@ -224,6 +224,24 @@ def test_a_dry_run_only_says_it(proj, role, actions, started):
 def test_the_role_ticket_itself_is_never_the_one(proj, role, actions, started):
     tickets.ref_add(proj, role, f"{URL}{NIGHTLY}", "human:t")
     expert(proj, role, actions, ("nightly", "e2e", NIGHTLY))
+    assert len(opened(proj)) == 1
+
+
+@pytest.mark.parametrize(
+    ("setting", "seen_by"),
+    [("dev_expert", "keeper"), ("unblock", "keeper"), ("unblock", "expert"), ("release_keeper", "expert")],
+)
+def test_another_roles_ticket_that_names_a_run_is_never_the_one(
+    proj, role, new_ticket, actions, started, setting, seen_by
+):
+    other = new_ticket("Another role's standing ticket")
+    tickets.ref_add(proj, other, f"{URL}{NIGHTLY}", "human:t")
+    ref = tickets.load(proj, other)["key"].lower()
+    config.set_key(proj, "github", setting, ref)
+    if seen_by == "keeper":
+        keeper(proj, role, actions, NIGHTLY, "e2e")
+    else:
+        expert(proj, role, actions, ("nightly", "e2e", NIGHTLY))
     assert len(opened(proj)) == 1
 
 

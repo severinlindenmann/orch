@@ -975,7 +975,7 @@ def handle_red(
             r["run"],
             getattr(gh, "repo", ""),
             read,
-            skip={role_id, *missed_tickets(st)},
+            skip={role_id, *redrun.role_tickets(root), *missed_tickets(st)},
         )
         if there:  # whoever made it (ORCH-6343)
             key = there.get("key") or there["id"]

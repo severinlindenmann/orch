@@ -98,6 +98,15 @@ def _tests(gh: Gh, repo: str, rid: str) -> dict[str, set[str]] | None:
     return None if log is None else failed_tests(log)
 
 
+def role_tickets(root: Path) -> set[str]:
+    """The standing tickets of the roles that watch GitHub: they name runs in passing and are never about
+    one, so neither role may take another's for the ticket of a red run."""
+    from orch import devexpert, releasekeeper, unblock  # they import this module
+
+    keeper = releasekeeper.Cfg(root).role
+    return {ref for ref in (devexpert.role(root), unblock.role(root), keeper) if ref}
+
+
 def open_ticket(rows: Iterable[dict], run_id, repo: str, gh: Gh, skip: Iterable[str] = ()) -> dict | None:
     """The open ticket (of `rows`) about the failure of this run, whoever made it, else None. `skip`: tickets
     (key or id) that name runs but are not about their failure: the role ticket, a late nightly's ticket.
@@ -106,9 +115,9 @@ def open_ticket(rows: Iterable[dict], run_id, repo: str, gh: Gh, skip: Iterable[
     if not rid:
         return None
     named: dict[str, dict] = {}
-    not_these = set(skip)
+    not_these = {str(s).casefold() for s in skip}  # a setting may name a key in any case
     for t in rows:
-        if (t.get("status") or "") in DONE or not_these & {t.get("id"), t.get("key")}:
+        if (t.get("status") or "") in DONE or not_these & {str(t.get(k)).casefold() for k in ("id", "key")}:
             continue
         ids = run_ids(t, repo)
         if rid in ids:

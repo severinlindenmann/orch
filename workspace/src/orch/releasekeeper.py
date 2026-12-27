@@ -1903,7 +1903,8 @@ class World:
             return None
         from orch import devexpert
 
-        skip = {role, *devexpert.missed_tickets(devexpert.read_state(self.root))}
+        late = devexpert.missed_tickets(devexpert.read_state(self.root))
+        skip = {role, *redrun.role_tickets(self.root), *late}
         return redrun.open_ticket(self.tickets(), run_.get("databaseId"), self.cfg.repo, gh, skip=skip)
 
     def link_run(self, ticket: dict, run_: dict) -> None:
