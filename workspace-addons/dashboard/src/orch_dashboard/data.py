@@ -916,6 +916,7 @@ def _shape_ticket(
     mobile.mark_chat_history(t)
     _mark_repeat(t)
     _mark_wait_workspace(root, t)
+    _mark_wait_unreceived(root, t)
     _mark_unmerged(t)
     return t
 
@@ -964,6 +965,22 @@ def _mark_wait_workspace(root: Path, t: dict) -> None:
     name = mobile.workspace_name(root, ws)
     if name:
         t["wait_workspace"] = name
+
+
+def _mark_wait_unreceived(root: Path, t: dict) -> None:
+    """ORCH-6418: `wait_unreceived` on a ticket that waits on a workspace which has not received its message yet
+    (the core reads its own files, no network), so the page says more than "Waits: Archive"."""
+    t.pop("wait_unreceived", None)  # never a stored one
+    w = t.get("waiting_on")
+    if t.get("status") != "waiting" or not isinstance(w, dict) or w.get("kind") != "external":
+        return
+    try:
+        from orch import relay_view
+
+        if relay_view.not_received(root, t):
+            t["wait_unreceived"] = True
+    except Exception:  # noqa: BLE001 - an older orch core or an unreadable file: only "Waits: <name>"
+        return
 
 
 def _mark_repeat(t: dict) -> None:
@@ -3486,6 +3503,7 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
     ):  # a shared copy names no connected workspace (ORCH-5470); the page says "another workspace"
         for t in tickets:
             t.pop("wait_workspace", None)
+            t.pop("wait_unreceived", None)
     kinds = link_kinds(raw) if with_addons else []
     if with_settings:
         _KINDS[str(root)] = kinds  # a click's answer shapes its ticket's links the same way

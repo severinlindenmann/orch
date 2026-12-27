@@ -383,6 +383,35 @@ def link_sent(root: Path, mid: str, ticket: str) -> dict | None:
         return e
 
 
+NOT_THERE_AFTER_S = 60  # a workspace that runs says Delivered within seconds
+
+
+def not_received(root: Path, t: dict) -> bool:
+    """ORCH-6418: this ticket waits on another workspace by its name, and the newest message it sent there has
+    no receipt and no answer yet: that workspace is off or cannot be reached. From files here, no network."""
+    w = t.get("waiting_on")
+    ref = str(w.get("ref") or "").strip() if isinstance(w, dict) and w.get("kind") == "external" else ""
+    if t.get("status") != "waiting" or not ref:
+        return False
+    names: dict[str, bool] = {}
+    for e in reversed(_sent(root)):
+        if e.get("ticket") != t["id"] or e.get("update") or not e["to"].startswith("ws_"):
+            continue
+        if e["to"] not in names:
+            names[e["to"]] = relay._shown_name(root, e["to"], "").casefold() == ref.casefold()
+        if names[e["to"]]:
+            age = relay._age_seconds(e.get("at"))
+            heard = relay.receipts(root)
+            return (
+                age is not None
+                and age > NOT_THERE_AFTER_S
+                and e["id"] not in heard["got"]
+                and e["id"] not in heard["request"]
+                and not relay._answered(root, e, relay.pickups(root))
+            )
+    return False
+
+
 def _sent(root: Path, short: bool = False) -> list[dict]:
     """The messages this workspace sent. `short`: also the old ones kept only as a short line (_kept)."""
     out = []

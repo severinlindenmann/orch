@@ -2572,10 +2572,11 @@ function repeatsDialog(only = null, addonName = null) {
     h('fieldset', {className:'repeat-block'}, h('legend', {}, 'How often'), freq, rowsHost, summary,
       outside ? h('p', {className:'meta', 'data-key':'repeat-set-by-helper'}, 'Set by your helper: ' + outside + '. Change it with the options above.') : null));
   if (!ticket.options.length) fields.append(stateNote('No open tickets yet', 'A repeat needs a ticket to start from. Make one first.', 'empty', {label:'New ticket', onClick:async () => { await window.orch.close(d); location.hash = '#new'; }}));
-  const copy = button('Run once now', 'ghost', async () => {
+  // ORCH-6418: Start now, as on the Automation page and on the ticket, and it does the same (before: Run once now, a copy)
+  const once = button('Start now', 'ghost', async () => {
     if (!ticket.value) return;
-    const result = await act('addon.act', {addon:addonName || route().id, verb:'copy', target:ticket.value});
-    window.orch.toast(result.ok ? 'Ticket copied.' : result.text || 'That did not work. Try again.', result.ok ? 'ok' : 'error');
+    const result = await act('addon.act', {addon:addonName || route().id, verb:'run', target:ticket.value});
+    window.orch.toast(result.ok ? clean(result.data?.text || 'Run started.') : result.text || 'That did not work. Try again.', result.ok ? 'ok' : 'error');
     if (result.ok) await window.orch.close(d);
     if (route().kind === 'addon') await loadAddon(route().id);
   });
@@ -2595,7 +2596,7 @@ function repeatsDialog(only = null, addonName = null) {
   });
   sure.append(h('p', {className:'grow'}, 'Delete this repeat? It stops repeating. The ticket and its history stay.'), keep, yes);
   if (had) { actions.prepend(remove, h('span', {className:'grow', 'aria-hidden':'true'})); actions.append(save); d.append(fields, sure, actions); }
-  else { actions.append(copy, save); d.append(fields, actions); }
+  else { actions.append(once, save); d.append(fields, actions); }
   refreshReplace();
   window.orch.open(d);
 }
