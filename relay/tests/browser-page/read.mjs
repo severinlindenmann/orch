@@ -35,9 +35,9 @@ const question = (ws, t, text, options, min, n = 1) => send(ws, 'question', t, {
 
 (async () => {
   const garden = await newWs('Garden plan'), office = await newWs('Pilatus office'), home = await newWs('Home');
-  const anna = await makePerson('Anna', { [garden.id]: 'owner', [office.id]: 'member', [home.id]: 'member' });
+  const anna = await makePerson('Rita', { [garden.id]: 'owner', [office.id]: 'member', [home.id]: 'member' });
   const browser = await headless.launch(chromium, {});
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, extraHTTPHeaders: { 'X-Forwarded-For': '192.0.2.63' } });
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));

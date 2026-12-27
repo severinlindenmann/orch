@@ -37,7 +37,7 @@ const REASON = 'The old files carry a time of day; DATE would lose it.';
   const view = (t, status, more) => ({ title: t.title, status, running: status === 'active', done: 0, total: 0, checklist: [], history_tail: [], attachments: [], ...more });
 
   const browser = await headless.launch(chromium, {});
-  const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
+  const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, extraHTTPHeaders: { 'X-Forwarded-For': '192.0.2.65' } })).newPage();
   const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
   // the result: a small chart, drawn here
   await page.setContent('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400"><rect width="640" height="400" fill="white"/><rect x="80" y="160" width="100" height="200" fill="teal"/><rect x="270" y="80" width="100" height="280" fill="teal"/><rect x="460" y="220" width="100" height="140" fill="teal"/></svg>');
@@ -54,7 +54,7 @@ const REASON = 'The old files carry a time of day; DATE would lose it.';
     }
     await snap(name);
   };
-  await webSignIn(page, await makePerson('Nora', { [ws.id]: 'owner' }));
+  await webSignIn(page, await makePerson('Nele', { [ws.id]: 'owner' }));
   await send(T.done, 'text', 300, { text: 'The list is ready.', update: { kind: 'result', title: T.done.title }, ticket_view: view(T.done, 'done', { done: 1, total: 1, checklist: [step('Write the list', true)] }) });
   await send(T.work, 'text', 240, { text: 'Comparing now.', update: { kind: 'working', title: T.work.title }, ticket_view: view(T.work, 'active', { done: 1, total: 3, checklist: [step('Read both lists', true), step('Mark what changed', false), step('Write the summary', false)] }) });
   await send(T.type, 'text', 200, { text: 'Reading the files.', update: { kind: 'working', title: T.type.title }, ticket_view: view(T.type, 'active', {}) });

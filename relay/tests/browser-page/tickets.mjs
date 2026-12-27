@@ -43,7 +43,7 @@ async function newWs(name) {
   return ws;
 }
 const pil = await newWs('Pilatus'), home = await newWs('Home');
-const jonas = await makePerson('Jonas', { [pil.id]: 'owner', [home.id]: 'owner' });
+const jonas = await makePerson('Jette', { [pil.id]: 'owner', [home.id]: 'owner' });
 const steps = [['Open it', true], ['Read the export file', false], ['Write', false], ['Send', false]].map(([text, done]) => ({ text, done }));
 
 const browser = await headless.launch(chromium, {});

@@ -30,7 +30,7 @@ async function admin(method, path, body) {
   const round = (k) => send('question', 0, { question_id: 'review-' + k, title: t.title, text: 'Is this done?', options: ['accept', 'changes'], review: true, digest: String(k).repeat(64) });
 
   const browser = await headless.launch(chromium, {});
-  const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
+  const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, extraHTTPHeaders: { 'X-Forwarded-For': '192.0.2.64' } })).newPage();
   const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
   const snap = makeSnap(page, { 'reviewed-2-accepted': 'ticket-accepted' });
   const shot = async (name) => {
@@ -41,7 +41,7 @@ async function admin(method, path, body) {
     }
     await snap(name);
   };
-  await webSignIn(page, await makePerson('Anna', { [ws.id]: 'owner' }));
+  await webSignIn(page, await makePerson('Alma', { [ws.id]: 'owner' }));
   await result('The beds are drawn: roses at the wall, herbs by the kitchen.', 4); await round(1);
   await page.reload();
   const thread = page.locator('#b-thread'), open = async () => { await page.locator('.x-filter [data-tab=tickets]').click(); await page.locator('#b-list .short-row', { hasText: t.title }).click(); };
