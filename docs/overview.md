@@ -15,7 +15,7 @@
 ```
 
 - **workspace** works alone: tickets, checklists with evidence, questions, history. No server needed.
-- **workspace-addons**: optional add-ons, turned on per workspace: dashboard (your tickets and what needs you, hosts add-on tabs), Focus (live helper sessions), automation (starts agent runs), Factory, pull requests (merge queue), files, lessons, context (mails and notes), monitor (this computer), insights, usage, skills, services, browse, personal and sync ([addons.md](addons.md)).
+- **workspace-addons**: optional add-ons, turned on per workspace: dashboard (your tickets and what needs you, hosts add-on tabs), Focus (live helper sessions), automation (starts agent runs), Factory, pull requests (merge queue), files, lessons, context (mails and notes), monitor (this computer), usage, skills, services, browse, personal and sync ([addons.md](addons.md)).
   The core knows no add-on by name; contract in `contracts/addon-manifest.md`. Once on, an add-on feels like part of orch (same CLI rules, design, skills).
 - **publish**: shares files (end-to-end encrypted) and small apps under a public link.
 - **relay**: workspaces talk to each other and to the phone; webhooks; shared skills, MCP servers, credentials.

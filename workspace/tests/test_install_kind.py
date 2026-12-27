@@ -789,11 +789,11 @@ def test_start_json_with_launch_urls_is_valid_json(proj, monkeypatch, capsys):
     from orch import cli, services
 
     monkeypatch.setattr(pagelaunch, "is_test_workspace", lambda r: True)
-    monkeypatch.setattr(services, "start", lambda root: [{"addon": "insights", "url": "http://127.0.0.1:9"}])
+    monkeypatch.setattr(services, "start", lambda root: [{"addon": "dashboard", "url": "http://127.0.0.1:9"}])
     monkeypatch.setattr(pagelaunch, "printable_launch_url", lambda r, s, b: b + "/#launch=tok")
     assert cli.main(["start", "--json", "--print-launch-url"]) == 0
     data = json.loads(capsys.readouterr().out)
-    assert data["launch"] == [{"addon": "insights", "url": "http://127.0.0.1:9/#launch=tok"}]
+    assert data["launch"] == [{"addon": "dashboard", "url": "http://127.0.0.1:9/#launch=tok"}]
 
 
 def test_installers_print_a_visible_line_and_validate_the_kind():
