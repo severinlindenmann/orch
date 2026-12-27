@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from test_relay_client import PEER, connect, msg
 
-from orch import relay, relayask, runs, startrule, tickets, toread, webhookcheck
+from orch import relay, relay_inbox, relayask, runs, startrule, tickets, toread, webhookcheck
 
 ME = "human:tester"
 TASK = "m_task000000000001"
@@ -218,8 +218,8 @@ def test_an_allowed_task_is_on_the_list_before_it_counts_as_read(proj, run, rel,
     tid = _ticket(proj)
     rel.inbox.append(msg(TASK, "delegate", {"title": "Check the disks", "checklist": []}))
     run("relay", "inbox")
-    monkeypatch.setattr(relay, "allowed", lambda *a, **k: True)
-    monkeypatch.setattr(relay, "_ticket_by_message", lambda *a, **k: tid)
+    monkeypatch.setattr(relay_inbox, "allowed", lambda *a, **k: True)
+    monkeypatch.setattr(relay_inbox, "_ticket_by_message", lambda *a, **k: tid)
     seen_then = []
     real = toread.add
     monkeypatch.setattr(
