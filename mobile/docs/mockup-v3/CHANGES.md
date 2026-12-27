@@ -292,7 +292,6 @@ also in a workspace hidden on this phone, and says so on the row ("hidden on thi
 - **Inbox:** with items picked, only the bar at the bottom has buttons, and it names the ticket: "2 picked, for PIL-412 Kitchen offer Meier". New ticket and Delete are behind its "…".
 - **Settings** fits on one screen: "9 workspaces" / "8 online · Home not reachable" opens the list, **Security** opens Accepted workspaces only and the fingerprint.
 - The relay web app: the same in its list and ticket (`relay/web-app/ticket-not-reachable.html`), Add as an icon in the head, and the workspaces of Settings behind one line.
-||||||| 9493abb0e3
 
 
 ## 27 Dec Dashboard and pinned pages above the chats (ORCH-6216, owner: "feels a bit out of place")
