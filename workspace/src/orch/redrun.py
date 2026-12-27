@@ -70,9 +70,9 @@ def _out(gh: Gh, args: list[str]) -> str | None:
 
 
 def _view(gh: Gh, repo: str, rid: str) -> dict | None:
-    """{"where": workflow and branch, "sha", "jobs": the failed ones} of a run; None = not known, or a run of a pull
-    request (it says nothing about the branch itself). The roll-up job does not count: it says nothing about
-    what failed."""
+    """{"where": workflow and branch, "sha", "jobs": the failed ones} of a run; None = not known, or a run of
+    a pull request (it says nothing about the branch itself). The roll-up job does not count: it says nothing
+    about what failed."""
     from orch.releasekeeper import ROLLUP_JOBS  # it imports this module
 
     fields = "workflowName,headBranch,headSha,event,jobs"
