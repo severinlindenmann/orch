@@ -120,11 +120,11 @@ if (Test-Path $repo) {
             $tested = $testedTmp
         } catch {
             if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404) { break }
-            if ($try -ge 3) {
+            if ($try -ge 6) {
                 Remove-Item -LiteralPath $testedTmp -Force -ErrorAction SilentlyContinue
                 throw "orch install stopped: the list of tested package versions could not be downloaded from raw.githubusercontent.com ($($_.Exception.Message)). Next: check the internet connection, then run the install line again."
             }
-            Start-Sleep -Seconds 3
+            Start-Sleep -Seconds ([math]::Pow(2, $try))  # 2 to 32 s: a 503 can last longer than a few seconds
         }
     }
 }
