@@ -223,13 +223,13 @@ def test_only_the_cli_calls_take_back():
     hits = {n for n, s in texts.items() if re.search(r"take_back(?!_itself)", s)}
     # ORCH-6236: the merge unblocker settles merge cards that no longer apply: one call, in its own name, and
     # only for questions it asked itself
-    assert hits <= {"tickets.py", "cli.py", "unblock.py"}, hits
+    assert hits <= {"tickets.py", "tickets_questions.py", "cli.py", "unblock.py"}, hits
     if "unblock.py" in hits:
         assert re.findall(r"take_back\(.*", texts["unblock.py"]) == ["take_back(root, tid, qid, why, BY)"]
         assert 'if q.get("asked_by") != BY or q.get("answer") is not None:' in texts["unblock.py"]
     # orch's own line under Answered (ORCH-4904) has its own function, called by the security review only
     itself = {n for n, s in texts.items() if "take_back_itself" in s}
-    assert itself <= {"tickets.py", "autoreview.py"}, itself
+    assert itself <= {"tickets.py", "tickets_questions.py", "autoreview.py"}, itself
 
 
 def test_the_asker_settles_its_own_question_on_a_closed_ticket_and_nothing_else(tk, run):
