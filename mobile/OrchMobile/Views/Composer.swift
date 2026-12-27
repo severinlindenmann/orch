@@ -28,6 +28,8 @@ struct Composer: View {
     let target: SendTarget?
     var placeholder: String
     var note: String?
+    /// The workspace whose computer reads what is sent here: while it is not reachable a line above says since when.
+    var computer: String?
     var autoFocus: Bool
     @Binding var reply: ReplyPreview?
     var currentReviewId: String?
@@ -84,7 +86,8 @@ struct Composer: View {
          reply: Binding<ReplyPreview?>, currentReviewId: String? = nil, onSent: (() -> Void)? = nil,
          fieldId: String = "composer-field", sendId: String = "composer-send", groupKey: GroupKey? = nil,
          unavailableText: String = "Starting ticket…", humanReview: Bool? = nil, mentionables: [Mentionable] = [],
-         answerFiles: [DraftFile] = []) {
+         answerFiles: [DraftFile] = [], computer: String? = nil) {
+        self.computer = computer
         _answerFiles = State(initialValue: answerFiles)
         self.humanReview = humanReview; self.mentionables = mentionables
         self.groupKey = groupKey; self.unavailableText = unavailableText
@@ -100,6 +103,13 @@ struct Composer: View {
 
     var body: some View {
         VStack(spacing: 4) {
+            if let computer, target != nil {
+                WhenAway(workspace: computer) { presence in
+                    Text(TicketStepWords.waits(presence, now: MinuteClock.shared.now)).themeFont(13).foregroundStyle(Theme.warn)
+                        .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 10).padding(.vertical, 4).accessibilityIdentifier("composer-away")
+                } here: { EmptyView() }
+            }
             if let error {
                 HStack {
                     Text(error).themeFont(13).foregroundStyle(Theme.danger).accessibilityIdentifier("composer-error")
@@ -142,7 +152,10 @@ struct Composer: View {
                 Text("\(text.unicodeScalars.count)/2000").themeFont(13).foregroundStyle(Theme.muted)
             }
             if target == nil { Text(unavailableText).themeFont(13).foregroundStyle(Theme.muted) }
-            else if let note, !hasAudio, !isAnswering { Text(note).themeFont(13).foregroundStyle(Theme.muted).accessibilityIdentifier("composer-note") }
+            else if let note, !hasAudio, !isAnswering {
+                let line = Text(note).themeFont(13).foregroundStyle(Theme.muted).accessibilityIdentifier("composer-note")
+                if let computer { WhenAway(workspace: computer) { _ in EmptyView() } here: { line } } else { line }
+            }
         }.padding(.horizontal, 8).padding(.vertical, 8)
             .frame(maxWidth: .infinity)
             .background(Theme.surface)

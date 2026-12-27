@@ -98,6 +98,7 @@ struct ChatHistoryView: View {
                 case .ticket(let ws, let ticket): TicketChatView(workspaceId: ws, ticketId: ticket)
                 case .info(let ws, let ticket):
                     ConversationInfoView(conversation: ticket.map { .topic(workspace: ws, ticket: $0) } ?? .general(workspace: ws))
+                case .files(let ws, let ticket): ConversationInfoView(conversation: .topic(workspace: ws, ticket: ticket), mediaOnly: true, all: true)
                 case .generalDay(let ws, let day):
                     ConversationView(id: .general(workspace: ws), historyDay: day, goToToday: { dismiss() })
                 case .group(let host, let id): GroupRoomView(key: GroupKey(host: host, id: id))

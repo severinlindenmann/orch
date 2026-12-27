@@ -133,6 +133,12 @@ body.d2516a .w-cbid{flex:1;min-width:0;display:flex;align-items:center;gap:10px;
 body.d2516a .w-cbid>span:last-child{min-width:0;display:flex;flex-direction:column}
 body.d2516a .w-cbid b{font-size:16px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 body.d2516a .w-cbid small{font-size:12.5px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.d2516a .w-two{padding:4px 0 4px 2px}
+body.d2516a .w-two b{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:1.2}
+body.d2516a .w-cb:has(.w-two){height:auto;min-height:50px}
+body.d2516a .w-thead{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px;padding:0 18px;font-size:13px;color:var(--text-muted);background:var(--bg);border-bottom:1px solid var(--w-line);flex-shrink:0}
+body.d2516a .w-thead a{display:flex;align-items:center;min-height:0;height:30px;padding:0 12px;border-radius:99px;background:var(--surface-2);color:var(--w-tint);font-weight:600}
+body.d2516a .w-awayline{margin:0;padding:8px 18px 0;font-size:13px;color:var(--warning);flex-shrink:0}
 body.d2516a .w-wall{background-color:var(--bg);background-image:radial-gradient(circle at 10px 12px,color-mix(in srgb,var(--text) 7%,transparent) 1.4px,transparent 2px),radial-gradient(circle at 34px 40px,transparent 5px,color-mix(in srgb,var(--brand) 9%,transparent) 5.500px,transparent 6.500px),radial-gradient(circle at 52px 14px,color-mix(in srgb,var(--text) 5%,transparent) 1px,transparent 1.600px),linear-gradient(color-mix(in srgb,var(--brand-soft) 22%,transparent),transparent 60%);background-size:64px 58px,64px 58px,64px 58px,100% 100%;padding:8px 10px 10px}
 body.d2516a .w-day{display:flex;justify-content:center;margin:10px 0 8px}
 body.d2516a .w-day span{background:var(--surface-2);color:var(--text-muted);font-size:12.500px;font-weight:500;padding:4px 11px;border-radius:9px;box-shadow:0 1px 0 color-mix(in srgb,var(--ink) 30%,transparent)}
@@ -769,6 +775,14 @@ body.d2516a .w-tabs a.on{color:var(--brand)}
 body.d2516a .w-need{padding:14px;display:flex;flex-direction:column;gap:6px}
 body.d2516a .w-need>a{display:flex;flex-direction:column;gap:4px;color:var(--text)}
 body.d2516a .w-needbtns{display:flex;flex-wrap:wrap;gap:8px}
+/* ORCH-6361: why an answer is suggested, and the bar to the next one that needs you */
+body.d2516a .w-because{margin:4px 0;font-size:14px;color:var(--text-muted)}
+body.d2516a .w-because b{color:var(--text)}
+body.d2516a .w-nextbar{display:flex;align-items:center;gap:8px;background:var(--surface);border-top:1px solid var(--w-line);padding:8px 8px 8px 16px;flex-shrink:0}
+body.d2516a .w-nextbar>span{flex:1;min-width:0;display:flex;flex-direction:column}
+body.d2516a .w-nextbar>span *{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body.d2516a .w-nextbar small{color:var(--text-muted)}
+body.d2516a .w-nextbar button{min-width:44px;min-height:44px;color:var(--text-muted)}
 body.d2516a .w-needh{margin:18px 16px 0;font-size:13px;color:var(--muted);text-transform:uppercase}
 body.d2516a .w-pins{display:flex;gap:8px;overflow-x:auto;padding:4px 16px 8px}
 body.d2516a .w-need.w-holds{border:1px solid var(--warning)}
