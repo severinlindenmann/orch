@@ -129,3 +129,19 @@ def test_their_words_and_name_cannot_say_which_file_of_the_ticket_it_is(proj, ru
     (line,) = [h for h in hist if h.startswith("File from Fernscout: ")]
     assert line.startswith("File from Fernscout: a-b.md - see [on this ticket as contract.pdf)")
     assert line.count("(on this ticket as") == 1 and f"(on this ticket as {kept})" in line
+
+
+def test_a_question_back_lands_on_its_own_ticket_when_two_wait_on_them(proj, run, rel, new_ticket):
+    """ORCH-6414: with two tasks at the same workspace its question became a new request here."""
+    rel.snapshot["workspaces"]["workspaces"] = [{"id": PEER, "name": "Fernscout"}]
+    connect(run, rel)
+    first, second = new_ticket("Poster"), new_ticket("Flyer")
+    _hand_over(run, rel, first)
+    sent = _hand_over(run, rel, second)
+    before = len(tickets.list_all(proj))
+    rel.inbox.append(
+        msg("m_askback000000001", "text", {"text": "Which size?"}, reply_to=sent, ticket="t_theirs01")
+    )
+    run("relay", "inbox")
+    assert "m_askback000000001" in tickets.load(proj, second)["ext"]["relay"]["messages"]
+    assert len(tickets.list_all(proj)) == before, "no new request"

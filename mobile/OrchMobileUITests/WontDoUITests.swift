@@ -14,7 +14,7 @@ final class WontDoUITests: XCTestCase {
         app.reveal(ticket)
         ticket.tap()
         let tasks = app.descendants(matching: .any)["tasks-toggle"]
-        XCTAssertTrue(tasks.waitForExistence(timeout: 10))
+        XCTAssertTrue(tasks.waitToTap(timeout: 10))
         tasks.tap()
         XCTAssertTrue(app.staticTexts["Won't do · Nobody uses it"].waitForExistence(timeout: 10))
     }

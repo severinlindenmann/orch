@@ -42,7 +42,7 @@ final class R8V3ShotsUITests: XCTestCase {
         let app = launch(["-mockChatDays", "YES", "-open", "general:ws_pilatus001"])
         XCTAssertTrue(el(app, "composer-field").waitForExistence(timeout: 15))
         try shot(app, "chat-today")
-        let h = el(app, "chat-history"); XCTAssertTrue(h.waitForExistence(timeout: 5)); h.tap()
+        let h = el(app, "chat-history"); XCTAssertTrue(h.waitToTap(timeout: 5)); h.tap()
         sleep(1)
         try shot(app, "chat-history")
     }

@@ -39,7 +39,7 @@ final class SpacesUITests: XCTestCase {
         XCTAssertTrue(pay.exists)
         app.buttons["space-part-chat"].tap()
         let field = app.descendants(matching: .any)["composer-field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertTrue(field.waitToTap(timeout: 10))
         field.tap(); field.typeText("Start with the shop page")
         app.buttons["composer-send"].tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Start with the shop page")).firstMatch.waitForExistence(timeout: 10))
@@ -51,7 +51,7 @@ final class SpacesUITests: XCTestCase {
     func testASpaceWithNothingYet() {
         let app = launch()
         let row = app.buttons["space-ws_pilatus001|s_camp2027"]
-        XCTAssertTrue(row.waitForExistence(timeout: 15)); row.tap()
+        XCTAssertTrue(row.waitToTap(timeout: 15)); row.tap()
         XCTAssertTrue(app.descendants(matching: .any)["space-nothing-said"].waitForExistence(timeout: 10))
         snap(app, "spaces-5-nothing-said")
         app.buttons["space-part-needs"].tap()
