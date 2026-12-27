@@ -12,7 +12,7 @@ import re
 import threading
 from pathlib import Path
 
-from orch import history, msgsummary, people, relay, relay_space, runs, tickets
+from orch import history, msgsummary, people, relay, relay_space, review, runs, tickets
 from orch.errors import LockBusy, Refused
 
 DO, ANSWER, DECLINE = relay.REQUEST_YES, relay.REQUEST_ANSWER, relay.REQUEST_NO
@@ -657,6 +657,8 @@ def apply_answers(root: Path) -> list[str]:
             decided[r["id"]] = ("drop", "its ticket is gone")
             continue
         q = next((x for x in t.get("questions") or [] if x.get("id") == r["hold"]), None)
+        if q is not None and q.get("kind") == relay_space.LOOP_KIND:
+            q = review.applies_now(t, q)  # changed before it took effect: the newest answer
         if t.get("status") in ("done", "dropped"):
             decided[r["id"]] = ("drop", "the ticket was closed")
         elif r["id"] in (((t.get("ext") or {}).get("relay") or {}).get("left") or []):
