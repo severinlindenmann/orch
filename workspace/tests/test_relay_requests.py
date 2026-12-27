@@ -126,6 +126,23 @@ def test_a_follow_up_stays_held_after_a_helpers_answer(proj, run, rel):
     assert relay.pickups(proj, waiting=True) == [], "only a person's Work on it releases it"
 
 
+def test_a_follow_up_in_the_pass_that_applies_answer_only_is_let_go_in_that_pass(proj, run, rel):
+    """ORCH-6422: the person's Answer only is applied before the new messages are pulled, so a follow-up of
+    that same pull stayed held. One helper read both messages, and the next pass started another for it."""
+    connect(run, rel)
+    _request(rel, "m_reqs000000000071", ticket="t_theirs01")
+    run("relay", "inbox")
+    (row,) = relay.pickups(proj)
+    tid = row["ticket"]
+    q = tickets.load(proj, tid)["questions"][0]
+    tickets.answer(proj, tid, q["id"], relay.REQUEST_ANSWER, "human:me", "dashboard")
+    _request(rel, "m_reqs000000000072", text="More on it", ticket="t_theirs01")
+    run("relay", "inbox")
+    assert [r for r in relay.pickups(proj) if r.get("hold")] == [], "nothing is left for a later pass"
+    said = [i["text"] for i in runs.undelivered(proj, tid) if "Answer only for the request" in i["text"]]
+    assert len(said) == 2, "the one helper reads both messages, each with what the person picked"
+
+
 def test_a_crash_before_the_card_asks_on_the_retry(proj, run, rel):
     connect(run, rel)
     m = msg("m_reqs000000000009", "text", {"text": "Half made"})
