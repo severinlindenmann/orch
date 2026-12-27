@@ -89,7 +89,7 @@ module.exports = {
     await reload();
     must(await level('start').getAttribute('aria-checked') === 'true', 'Sort and start is not kept');
     must(/starts its helper|No helper starts while/.test(await page.locator(`[data-key="came-h-${s.mk}"]`).innerText()), 'the space does not say what Sort and start does');
-    await shot('inbox-sort-and-start');
+    await shot('inbox-sort-and-start', level('start'));
     await act('inbox.level', () => level('suggest').click());
     await act('inbox.gatekeeper', () => keeper.getByRole('switch').click());
     await reload();

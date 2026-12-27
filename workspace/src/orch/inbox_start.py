@@ -64,8 +64,8 @@ LEAD_TEXT = (
 def _rule_may(root: Path, rule: dict) -> bool:
     """Who made the rule may start work here. A rule from before orch kept who made it counts only while no
     people list is on."""
-    if by := str(rule.get("by") or ""):
-        return by.startswith("human:") and people.person_may(root, by, "start")
+    if rule.get("by"):
+        return history.is_person_line(rule) and people.person_may(root, rule["by"], "start")
     try:
         return people.load(root) is None
     except people.Broken:
@@ -92,10 +92,8 @@ def _sender(root: Path, sid: str, group: list[dict]) -> tuple[bool, str]:
                 return False, "the rule for this sender is gone"
             if not _rule_may(root, rule):
                 return False, "who made the rule for this sender may not start work here"
-        else:
-            by = str(sp.get("by") or "")
-            if not by.startswith("human:") or not people.person_may(root, by, "start"):
-                return False, "who put it in the space may not start work here"
+        elif not history.is_person_line(sp) or not people.person_may(root, sp["by"], "start"):
+            return False, "who put it in the space may not start work here"
         if e.get("source") == "workspace":
             from orch import relay
 

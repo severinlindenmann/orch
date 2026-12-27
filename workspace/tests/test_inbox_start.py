@@ -138,7 +138,7 @@ def _to_sort(proj, sid, mp):
     inbox_space.set_level(proj, sid, "sort", by=ME)
 
 
-def _gate_off(proj, sid, mp):
+def _keeper_off(proj, sid, mp):
     inbox_space.set_gatekeeper(proj, False, by=ME)
 
 
@@ -158,7 +158,7 @@ def _damaged(proj, sid, mp):
     inbox_space._file(proj).write_text("{", encoding="utf-8")
 
 
-@pytest.mark.parametrize("away", [_to_sort, _gate_off, _finish, _no_auto, _giver_may_not, _damaged])
+@pytest.mark.parametrize("away", [_to_sort, _keeper_off, _finish, _no_auto, _giver_may_not, _damaged])
 def test_one_thing_taken_away_and_a_sorted_item_starts_nothing(proj, space, starts, monkeypatch, away):
     """Taken away between the sorting and the start too: the facts are read again at the start."""
     mid = _mail(proj, space)
@@ -385,7 +385,7 @@ def test_a_running_lead_gets_it_as_input(proj, space, starts, unsure, monkeypatc
     assert starts == [] and len(runs.undelivered(proj, lead)) == 1
 
 
-@pytest.mark.parametrize("away", [_to_sort, _gate_off, _no_auto, _giver_may_not, _damaged])
+@pytest.mark.parametrize("away", [_to_sort, _keeper_off, _no_auto, _giver_may_not, _damaged])
 def test_no_lead_starts_when_one_thing_is_taken_away(proj, space, starts, unsure, monkeypatch, away):
     away(proj, space, monkeypatch)
     mid = _mail(proj, space)
