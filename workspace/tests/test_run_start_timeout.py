@@ -108,7 +108,7 @@ def test_chat_gets_a_message_instead_of_thinking_forever(proj, monkeypatch):
     texts = [m["text"] for m in st["messages"]]
     assert "Couldn't start the helper: it did not start in time" in texts
     last = st["messages"][-1]
-    assert last["by"] != "you"  # from the workspace: the dashboard shows it instead of "is thinking"
+    assert last["by"] != "you"  # from the workspace: the dashboard shows it instead of "is working"
     assert tickets.load(proj, gid)["status"] != "waiting"  # Chat is not parked as Waiting
 
 

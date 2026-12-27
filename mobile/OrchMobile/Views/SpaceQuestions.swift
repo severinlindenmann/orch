@@ -93,7 +93,7 @@ struct SpaceQuestionsView: View {
         }.listStyle(.plain).scrollContentBackground(.hidden)
             .listRowBackground(Theme.bg).listRowSeparatorTint(Theme.border)
             .background(Theme.bg.ignoresSafeArea())
-            .navigationTitle(row?.space.name ?? "Space").navigationBarTitleDisplayMode(.large)
+            .navigationTitle(row?.space.name ?? "Space").navigationBarTitleDisplayMode(.inline)   // as WorkspaceView
             .refreshable { await model.refresh() }
     }
 

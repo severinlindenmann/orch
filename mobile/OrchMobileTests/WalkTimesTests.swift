@@ -75,6 +75,17 @@ final class WalkTimesTests: XCTestCase {
         XCTAssertEqual(m.recentTickets(400).map(\.id), rows.map(\.id)); XCTAssertEqual(rows.count, 300)
     }
 
+    /// ORCH-6289: a long chat is drawn near its end only. The jump to its end looks at each row once; with a second id on
+    /// every row each redraw built all of them (four times each). A count, so the CI Mac's speed does not matter.
+    func testALongChatDoesNotBuildAllItsRowsAgainAndAgain() async throws {
+        let m = try await loaded(all: false), id = ConversationID.topic(workspace: MockRelay.pilatus, ticket: MockBig.longChat)
+        let rows = m.conversationItems(id).count
+        XCTAssertTrue(ConversationRules.laysOutLazily(rows: rows))
+        PerfCount.reset()
+        try firstPicture("long_chat_rows", m) { NavigationStack { ConversationView(id: id) } }   // opens it 5 times
+        XCTAssertGreaterThan(PerfCount.value(.chatRow), 0); XCTAssertLessThan(PerfCount.value(.chatRow) / 5, 2 * rows)
+    }
+
     func testTimesWithEveryMessageLoaded() async throws {
         let m = try await loaded(all: true)
         XCTAssertGreaterThanOrEqual(m.messages.count, MockBig.messageCount)   // and the updates, which are listed as texts too

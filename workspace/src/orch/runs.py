@@ -1732,7 +1732,7 @@ def _stuck(rec: dict, at: float) -> bool:
 def check_start_timeout(root: Path, tid: str, at: float | None = None) -> str | None:
     """`orch run status` and Chat (polled): a run that had START_TIMEOUT_SECONDS and still has no agent
     is ended, and a person is told why (the ticket waits with the reason; in Chat a message from the workspace
-    replaces "is thinking"). Returns the text said, else None (also when the one retry of a start that ran
+    replaces "is working"). Returns the text said, else None (also when the one retry of a start that ran
     out of time is going). Never raises."""
     at = time.time() if at is None else at
     try:
@@ -1874,7 +1874,7 @@ def _say_start_failed(root: Path, tid: str, rec: dict, text: str) -> None:
             tickets.set_prepare(
                 root, tid, "not_prepared", "orch", why="the helper did not start", run=rec["run"]
             )
-    if tickets.is_general(root, tid):  # Chat: an answer from the workspace instead of "is thinking" for ever
+    if tickets.is_general(root, tid):  # Chat: an answer from the workspace instead of "is working" for ever
         from orch import chat, relay
 
         with contextlib.suppress(Exception):
@@ -1997,6 +1997,7 @@ from orch.runs_prompt import (  # noqa: E402, F401
     found_text,
     fresh_prompt,
     pick_card_text,
+    picked_text,
     prepare_prompt,
     prepare_text,
     resume_prompt,
