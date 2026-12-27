@@ -291,7 +291,7 @@
     const v = withFiles(t), st = status(t);
     const qs = D.questions.filter((q) => q.message.from === t.ws && q.message.ticket === t.ticket);
     for (const q of Object.values(V.answeredQ)) if (q.message.from === t.ws && q.message.ticket === t.ticket && !qs.some((x) => x.message.id === q.message.id)) qs.push(q);
-    const reviews = qs.filter(isReviewQ), asks = qs.filter((q) => !isReviewQ(q));
+    const reviews = qs.filter((q) => isReviewQ(q) && !(V.answered[q.message.id] && reviewed[q.message.id])), asks = qs.filter((q) => !isReviewQ(q));
     const v2open = v2Of(t.ws, t.ticket).filter((m) => isCard(m) && cardOpen(m));
     let h = reviews.map((q) => reviewCard(q, 'ticket')).join('') + asks.map((q) => questionCard(q, 'ticket')).join('') + v2open.map((m) => v2Html(m)).join('');
     const steps = Array.isArray(v.checklist) ? v.checklist : [];
@@ -312,6 +312,7 @@
       if (!x.chat || (x.id && chat.some((c) => c.id === x.id))) continue;
       chat.push({ k: x.role !== 'person' ? 'helper' : x.name ? 'other' : 'me', at: x.at, text: x.text, id: 'h_' + (x.id || x.at), who: x.name, typed: true, delivered: true });
     }
+    chat.push(...reviewedLines(t, chat)); // an answered result is a line of the chat, no longer a card on top
     chat.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
     const stop = stopRow(t, w, chat);
     h = stop + h;

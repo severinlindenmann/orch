@@ -14,7 +14,7 @@ const read = (f) => fs.readFileSync(path.join(WEB, f), 'utf8');
 // the order of api.rs app_js(); the last line hands the test what it looks at
 const PARTS = ['core', 'data', 'feed', 'cards-v2', 'cards', 'signin', 'screens', 'more', 'offline', 'main'];
 const SRC = `${read('app/rules.js')}\n;\n(function () {\n'use strict';\n${PARTS.map((p) => read('app/' + p + '.js')).join('\n')}
-;window.__app = { P, D, V, S, speak, cut, startWeb, startRec, stopRec, sendText, recEnd: () => finishRec(rec), draftOf: (c) => drafts[c], moreClick, openView, answerQ, F, H, needsItems, needsHtml, ticketsShown, ticketsHtml, unreadOf, chatsHtml, hiddenHereHtml, hereSync, readUndoEnd, render, refresh, get DEV() { return DEV; } };\n})();\n`;
+;window.__app = { P, D, V, S, speak, cut, startWeb, startRec, stopRec, sendText, recEnd: () => finishRec(rec), draftOf: (c) => drafts[c], moreClick, openView, answerQ, ticketPane, F, H, needsItems, needsHtml, ticketsShown, ticketsHtml, unreadOf, chatsHtml, hiddenHereHtml, hereSync, readUndoEnd, render, refresh, get DEV() { return DEV; } };\n})();\n`;
 
 // Anything on the page: takes every call, keeps what is set on it.
 function el() {
@@ -436,6 +436,41 @@ test('Tickets: the filter thins out the list, stays after a new start, and an em
   assert.strictEqual(opened(app.ticketsHtml()).length, 2, 'several');
   press(app, { ticketWs: 'ws_a' }); press(app, { hideHere: 'ws_b' });
   assert.deepStrictEqual(opened(app.ticketsHtml()), ['ws_a/t_1'], 'the one picked is hidden here: it filters nothing, and it is not listed');
+});
+
+// ---- an answered result leaves a line in the ticket chat (ORCH-6358) ----
+test('Accept and a change request stand in the ticket chat, once, also after a new start; sign-out forgets them', async () => {
+  const s = twoWs(), local = {}, at = new Date(Date.now() + 60000).toISOString(); // the computer's clock is a minute ahead
+  const round = (n, ticket) => ({ message: { id: 'm_r' + n, from: 'ws_a', ticket, created_at: at, body: { question_id: 'review-' + n, text: 'Is this done?', options: ['accept', 'changes'], review: true, digest: 'd'.repeat(64) } } });
+  s.more = [round(1, 't_1')];
+  let { app } = await signedIn({ net: s.net, local, tab: 'start' });
+  await app.refresh();
+  const show = async (a) => { a.V.kind = 'ticket'; a.V.id = 'ws_a/t_1'; a.render(); await tick(30); return a.ticketPane(a.D.tickets.find((t) => t.id === 'ws_a/t_1'), a.D.ws.find((w) => w.id === 'ws_a')); };
+  assert.match(await show(app), /class="card pad attention x-review"/, 'the result waits');
+  await app.answerQ('m_r1', { answer: 'Send back', verdict: { verdict: 'talk', digest: 'd'.repeat(64), note: { words: { text: 'Make the <b>heading blue' } } } }, 'Ask for changes');
+  s.more = [];
+  const count = (h, re) => (h.match(re) || []).length;
+  let h = await show(app);
+  assert.strictEqual(count(h, /thread-line-text">Make the &lt;b&gt;heading blue/g), 1, 'my words, as my message');
+  assert.strictEqual(count(h, /x-review/g), 0, 'and not a second time as a card');
+  s.more = [round(2, 't_1')]; await app.refresh();
+  assert.match(await show(app), /class="card pad attention x-review"/, 'the next round waits again');
+  await app.answerQ('m_r2', { answer: 'Looks good', verdict: { verdict: 'ok', digest: 'd'.repeat(64) } }, 'Looks good');
+  s.more = [];
+  ({ app } = await signedIn({ net: s.net, local, tab: 'start' }));
+  h = await show(app);
+  assert.strictEqual(count(h, /class="sys-line">You accepted this · /g), 1, 'after a new start too');
+  assert.strictEqual(count(h, /heading blue/g), 1);
+  assert.ok(h.indexOf('heading blue') < h.indexOf('You accepted this'), 'in the order they were said');
+  app.cut();
+  assert.ok(!('orch.app.reviewed' in local), 'sign-out forgets them');
+});
+test('a choice on a draft is no line of the chat, and "changes" without words says nothing', () => {
+  const { reviewSaid } = require(path.join(WEB, 'app/rules.js'));
+  assert.strictEqual(reviewSaid({ question_id: 'q1' }, { answer: 'accept' }), undefined);
+  assert.strictEqual(reviewSaid({ review: true }, { answer: 'changes' }), undefined);
+  assert.strictEqual(reviewSaid({ review: true }, { answer: ' Accept ' }), null);
+  assert.strictEqual(reviewSaid({ review: true }, { answer: 'Rename Y too' }), 'Rename Y too');
 });
 
 test('relay admin page: stopping one old browser link says "1 old browser link stopped"', async () => {

@@ -121,7 +121,7 @@
       const id = (V.answerIds[qid] = V.answerIds[qid] || cid()); // a retry of the same answer is not a second one
       await api('POST', '/v1/phone/answer', { question_message_id: qid, client_id: id, ...body });
       V.answered[qid] = shown;
-      const q = D.questions.find((x) => x.message.id === qid); if (q) V.answeredQ[qid] = q;
+      const q = D.questions.find((x) => x.message.id === qid); if (q) { V.answeredQ[qid] = q; reviewedPut(q, body); }
       delete V.own[qid];
       toast('Answer sent.');
       refresh();

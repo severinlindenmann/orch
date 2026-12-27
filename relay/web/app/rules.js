@@ -181,6 +181,16 @@
 
   // ---- step 4 (ORCH-4143): groups, team chat, the Start tab, comment pins, location, read aloud ----
 
+  // What an answer to a result ("Is this done?") says in the ticket chat (ORCH-6358): null = accepted, a text = the
+  // changes asked for, undefined = nothing to show (another question, or no words: they go to the chat by themselves).
+  function reviewSaid(qb, body) {
+    if (!qb || qb.review !== true) return undefined;
+    const v = body.verdict, word = String(body.answer || '').trim();
+    if (v ? v.verdict === 'ok' : word.toLowerCase() === 'accept') return null;
+    const text = v ? (((v.note || {}).words || {}).text || '').trim() : word.toLowerCase() === 'changes' ? '' : word;
+    return text || undefined;
+  }
+
   // A group's receive rules, the parts a browser can check (the phone app's GroupStore.accept): the sender is a
   // workspace on this list and the group's host (G3), the group belongs to the sender's ticket (G1), seq in range
   // (G12), 1..8 different members with the host among them and a title of 1..120 characters (limit). null = kept.
@@ -467,7 +477,7 @@
   // General chat (ORCH-6216): "Got it", "working" and where a text was put are marks on my own text, never lines of the chat.
   const isMark = (b) => !!b && !!((b.update && ['ack', 'working'].includes(b.update.kind)) || b.sorted);
 
-  const api = { isMark, keepFiles, askedFile, askedLast, FILE_WHY, mediaOf, linkParts, ticketStatus, ticketGroups, TICKET_SHOW, ticketPicked, ticketFilter, namesLine, filterHides, stampOf, ticketFact, STATUS_WORD, installMode, tabOf, ticketView, stopView, liveWord, reviewButtons, presence, initials, FRESH_MS,
+  const api = { reviewSaid, isMark, keepFiles, askedFile, askedLast, FILE_WHY, mediaOf, linkParts, ticketStatus, ticketGroups, TICKET_SHOW, ticketPicked, ticketFilter, namesLine, filterHides, stampOf, ticketFact, STATUS_WORD, installMode, tabOf, ticketView, stopView, liveWord, reviewButtons, presence, initials, FRESH_MS,
     groupDrop, cleanName, groupsOf, groupEventText, taskLabel, groupReplyTo, teamMembers, stripText, teamCandidates, addText, addedLine,
     mentionQuery, mentionMatches, mentionInsert, mentionsKept, dashboardUrl, publishLink, startRows, placeRows, imageAnchor, htmlAnchor, feedbackOf,
     feedbackText, locationOf, mapLink, canSpeak };

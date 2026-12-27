@@ -272,6 +272,32 @@
     if (sent) refresh(); else render();
   }
 
+  // ---- what I answered to a result (ORCH-6358): the workspace sends neither an Accept nor a change request back as a chat
+  // line, and an answered review question leaves the list. So this browser keeps its own (not on a shared computer), as
+  // the phone app does (ReviewRules.swift trace), and the ticket chat shows them. ----
+  const REVIEWED = 'orch.app.reviewed', REVIEWED_MAX = 200;
+  let reviewed = {}; // question id -> {ws, ticket, at, text}; text null = accepted
+  function reviewedLoad() {
+    let k = null; try { k = outKept() ? JSON.parse(lsGet(REVIEWED) || 'null') : null; } catch (_) { /* unreadable: none */ }
+    if (k && k.dev === DEV.id && k.answers) reviewed = { ...k.answers, ...reviewed };
+  }
+  function reviewedPut(q, body) {
+    const m = q.message, said = R.reviewSaid(qbOf(q), body);
+    if (!m.ticket || said === undefined) return;
+    const now = Date.now(), asked = Date.parse(m.created_at) || 0; // never above the result it answers
+    reviewed[m.id] = { ws: m.from, ticket: m.ticket, at: new Date(Math.max(now, asked)).toISOString(), text: said };
+    const old = Object.keys(reviewed).sort((a, b) => Date.parse(reviewed[b].at) - Date.parse(reviewed[a].at)).slice(REVIEWED_MAX);
+    for (const id of old) delete reviewed[id];
+    if (outKept()) lsSet(REVIEWED, JSON.stringify({ dev: DEV.id, answers: reviewed }));
+  }
+  // The lines of one ticket's chat; the same words that stand there already are not said twice.
+  function reviewedLines(t, chat) {
+    return Object.entries(reviewed).filter(([, a]) => a.ws === t.ws && a.ticket === t.ticket)
+      .filter(([, a]) => a.text == null || !chat.some((c) => c.k === 'me' && c.text === a.text && Date.parse(c.at) >= Date.parse(a.at)))
+      .map(([id, a]) => (a.text == null ? { k: 'sys', id: 'r_' + id, at: a.at, text: 'You accepted this · ' + clockOf(a.at) } : { k: 'me', id: 'r_' + id, at: a.at, text: a.text }));
+  }
+  const clockOf = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
   // ---- words typed but not sent: one draft per chat, kept in this browser (not on a shared computer) ----
   const DRAFTS = 'orch.app.drafts';
   const DBOX = '[data-composer] [name=text]', NBOX = '#new-text';
@@ -279,9 +305,10 @@
   function draftsLoad() {
     let k = null; try { k = outKept() ? JSON.parse(lsGet(DRAFTS) || 'null') : null; } catch (_) { /* unreadable: none */ }
     if (k && k.dev === DEV.id && k.chats) drafts = { ...k.chats, ...drafts };
+    reviewedLoad();
   }
   function draftsSave() { if (outKept()) lsSet(DRAFTS, Object.keys(drafts).length ? JSON.stringify({ dev: DEV.id, chats: drafts }) : null); }
-  function draftsForget() { picked.clear(); drafts = {}; V.files = {}; V.up = {}; P.sent = []; P.gone.clear(); outWait.clear(); lsSet(DRAFTS, null); }
+  function draftsForget() { reviewed = {}; lsSet(REVIEWED, null); picked.clear(); drafts = {}; V.files = {}; V.up = {}; P.sent = []; P.gone.clear(); outWait.clear(); lsSet(DRAFTS, null); }
   function draftPut(convo, text) {
     const d = drafts[convo], mentions = (d && d.mentions) || [];
     if (text || mentions.length) drafts[convo] = { text, mentions }; else delete drafts[convo];
@@ -303,7 +330,7 @@
 
   // ---- nothing behind: sign-out, a cut, or the shared-computer mark ----
   async function offlineForget() {
-    clearInterval(offlineWait.t); lsSet(DRAFTS, null);
+    clearInterval(offlineWait.t); lsSet(DRAFTS, null); lsSet(REVIEWED, null);
     P.out = []; P.snapAt = 0; P.pushState = ''; P.badge = -1; P.me = null; P.open = null;
     await swGone();
     // the feed and the key stores too: emptied by their own modules, deleted here so not even their names stay
