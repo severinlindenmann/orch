@@ -791,11 +791,11 @@ def send_text(
     wire: str | None = None,
     request_state: str | None = None,
     by: str | None = None,
-    hops: int = 0,
+    hops: int | None = None,
 ) -> dict:
     """wire: the words that leave this computer when not `text` (chat_wire); the History keeps `text`.
     by: the caller's --by, for who wrote a text to another workspace (the dashboard names its person so).
-    hops: how often it was passed on by itself (body.hops, ORCH-6223).
+    hops: how often it was passed on by itself (body.hops, ORCH-6223); 0 is said too (ORCH-6416).
     view: add the ticket snapshot for the phone (body.ticket_view); default for result, failure,
     stopped and question updates to a phone. A snapshot the relay refuses never blocks the text:
     it goes again without one. general (or a General ticket): the text goes to the General conversation
@@ -846,9 +846,10 @@ def send_text(
     if speak:
         body["speak"] = speak
     helper_reply = to.startswith("ws_") and not request_state and update not in ("ack", "working", "note")
-    if helper_reply and not hops and not _OWN_SEND.get() and tickets.acting_actor(by).startswith("agent:"):
+    counts = helper_reply and hops is None and not _OWN_SEND.get()
+    if counts and tickets.acting_actor(by).startswith("agent:"):
         hops = relay_space.next_hops(root, to, ticket, reply_to)  # ORCH-6254
-    if hops:
+    if hops is not None:
         body["hops"] = hops
     if update:
         if update not in UPDATE_KINDS:
@@ -1221,7 +1222,7 @@ def send_file(
     if text:
         body["text"] = text
     if to.startswith("ws_") and not _OWN_SEND.get() and tickets.acting_actor().startswith("agent:"):
-        if n := relay_space.next_hops(root, to, ticket, reply_to):
+        if (n := relay_space.next_hops(root, to, ticket, reply_to)) is not None:
             body["hops"] = n
     return relay._message(root, to, "file", body, ticket, reply_to, mid)
 
@@ -1248,7 +1249,7 @@ def send_delegate(
         raise Refused("--dry-run does not preview --group (the group card). Preview without --group.")
     hops = 0  # before the group opens: a talk that waits refuses with nothing done
     if to.startswith("ws_") and tickets.acting_actor(by).startswith("agent:"):
-        hops = relay_space.next_hops(root, to, ticket, None)
+        hops = relay_space.next_hops(root, to, ticket, None) or 0  # a new task answers nothing
     if group and ticket and to.startswith("ws_") and not tickets.is_general(root, ticket):
         # only when asked for (--group): the ticket's group opens and its card is shared with the workspace
         # (chat-groups.md); a workspace that can't join gets the plain delegate, and is not left a member
