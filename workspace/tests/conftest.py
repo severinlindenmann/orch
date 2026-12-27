@@ -17,7 +17,7 @@ import pytest
 import svc_guard
 import workspace_guard
 
-from orch import adapters, addons, cli, winfinish
+from orch import adapters, addons, addons_tested, cli, winfinish
 
 # never the real claude/codex/copilot, from collection on (a real copilot unpacks ~350 MB into a test's home)
 agent_guard.hide_process_wide()
@@ -211,9 +211,12 @@ def _no_source_catalog(monkeypatch):
     """orch update asks the source which add-ons the new orch ships (addons._fetch_source_catalog, a network
     read for a GitHub source): never from a test. None = unknown, the running orch's own catalog is used."""
     monkeypatch.setattr(addons, "_fetch_source_catalog", lambda r, at: None)
+    monkeypatch.setattr(addons_tested, "_fetch_tested", lambda r, at: None)  # the same
     addons._source_catalog_cache.clear()
+    addons_tested._tested_cache.clear()
     yield
     addons._source_catalog_cache.clear()
+    addons_tested._tested_cache.clear()
 
 
 @pytest.fixture(autouse=True)
