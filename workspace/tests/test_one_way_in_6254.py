@@ -223,3 +223,40 @@ def test_an_answer_to_another_question_needs_the_right_to_start_work(proj, run, 
     assert relay_space.waits(proj, tid, PEER) == 3
     monkeypatch.setattr(people, "answer_still_ok", lambda *a, **k: True)
     assert relay_space.waits(proj, tid, PEER) == 0
+
+
+@pytest.mark.parametrize("talk_waits", [True, False])
+def test_a_helpers_move_keeps_the_count_and_the_wait(proj, run, rel, talk_waits):
+    tid, asked = _our_ticket(proj, run, rel)
+    mid, hops = "m_move000000000001", 3 if talk_waits else 2
+    rel.inbox.append(msg(mid, "text", {"text": "More?", "via": "helper", "hops": hops}, reply_to=asked))
+    run("relay", "inbox")
+    other = tickets.create(proj, "Disks", ME)["id"]
+    relay.move_peer(proj, mid, other, "agent:claude")
+    rec = next(r for r in relay.pickups(proj) if r["id"] == mid)
+    cards = [q for q in tickets.load(proj, other)["questions"] if q["kind"] == relay_space.LOOP_KIND]
+    if talk_waits:
+        assert rec["hold"] == cards[0]["id"] and rec not in relay.pickups(proj, waiting=True)
+        with pytest.raises(Refused, match="waits for your person"):
+            relay_space.next_hops(proj, PEER, other, None)
+    else:
+        assert not cards and rec in relay.pickups(proj, waiting=True)
+        assert relay_space.next_hops(proj, PEER, other, None) == 3
+
+
+def test_a_persons_move_lets_a_waiting_message_go(proj, run, rel):
+    _waiting_talk(proj, run, rel)
+    other = tickets.create(proj, "Disks", ME)["id"]
+    relay.move_peer(proj, "m_wait000000000001", other, ME)
+    assert [r["id"] for r in relay.pickups(proj, waiting=True)] == ["m_wait000000000001"]
+    assert relay_space.next_hops(proj, PEER, other, None) == 0
+
+
+def test_a_helpers_move_after_go_on_asks_nothing_again(proj, run, rel):
+    tid, qid, _ = _waiting_talk(proj, run, rel)
+    tickets.answer(proj, tid, qid, "Go on", ME, "dashboard")
+    relay.apply_request_answers(proj)
+    other = tickets.create(proj, "Disks", ME)["id"]
+    relay.move_peer(proj, "m_wait000000000001", other, "agent:claude")
+    assert not tickets.load(proj, other)["questions"]
+    assert relay_space.next_hops(proj, PEER, other, None) == 1  # counts from the start again

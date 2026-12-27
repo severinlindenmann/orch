@@ -38,6 +38,15 @@ def passed(root: Path, msg: dict) -> int:
     return n
 
 
+def moved(root: Path, msg: dict, old: str, tid: str) -> int:
+    """The count of a message a helper moves from ticket `old` to `tid`: moving it frees nothing. As if it
+    arrived now, plus a talk that waits where it was; a person who acted there since has let it go."""
+    frm = msg["from"]
+    if _count_of(root, old, frm) == -1:
+        return waits(root, tid, frm)
+    return max(passed(root, msg), waits(root, old, frm), waits(root, tid, frm))
+
+
 def too_often(n: int) -> bool:
     """Passed on by itself more than twice: it waits for a person."""
     from orch import inbox_space

@@ -2518,13 +2518,16 @@ def send_delegate(
     _guard_send(root, to, ticket, None)
     if group and ticket and _DRY_RUN.get():
         raise Refused("--dry-run does not preview --group (the group card). Preview without --group.")
+    hops = 0  # before the group opens: a talk that waits refuses with nothing done
+    if to.startswith("ws_") and tickets.acting_actor(by).startswith("agent:"):
+        hops = relay_space.next_hops(root, to, ticket, None)
     if group and ticket and to.startswith("ws_") and not tickets.is_general(root, ticket):
         # only when asked for (--group): the ticket's group opens and its card is shared with the workspace
         # (chat-groups.md); a workspace that can't join gets the plain delegate, and is not left a member
         from orch import chat_groups
 
         try:
-            return chat_groups.delegate(root, ticket, to, title, text, checklist)
+            return chat_groups.delegate(root, ticket, to, title, text, checklist, hops=hops)
         except Refused:
             pass  # any group-setup refusal: the task still goes, as a plain delegate
     body: dict = {"title": title, "text": text}
@@ -2543,9 +2546,8 @@ def send_delegate(
     tok = _received_token(root, to, "delegate", None)
     if tok:
         body["allow_token"] = tok
-    if to.startswith("ws_") and tickets.acting_actor(by).startswith("agent:"):
-        if n := relay_space.next_hops(root, to, ticket, None):
-            body["hops"] = n
+    if hops:
+        body["hops"] = hops
     m = _message(root, to, "delegate", body, ticket)
     if ticket and not _DRY_RUN.get():
         _note_delegated(root, ticket, to, m, by)
@@ -7590,7 +7592,9 @@ def move_peer(root: Path, mid: str, ref: str, by: str) -> dict:
 
             with contextlib.suppress(Refused, OSError, ValueError):
                 tickets.apply_op(root, old, unlink, by=tickets.SYSTEM)
-        note, _ = _route_peer_text(root, msg, force=tid, moves=moves)
+        kept = None if str(by).startswith("human:") else old or tid  # a helper's move frees no talk
+        note, _ = _route_peer_text(root, msg, force=tid, moves=moves, kept=kept)
+        res["waits"] = kept is not None and relay_space.waits(root, tid, frm) > 0
     res["moved"], res["note"] = True, note
     if item is not None:
         with contextlib.suppress(OSError, ValueError, Refused):
@@ -7943,7 +7947,7 @@ def _peer_frame(root: Path, frm: str, who: str) -> tuple[str, str, str, str]:
 
 
 def _route_peer_text(
-    root: Path, msg: dict, force: str | None = None, moves: int = 0
+    root: Path, msg: dict, force: str | None = None, moves: int = 0, kept: str | None = None
 ) -> tuple[str, str | None]:
     """Under relay.lock: queue a workspace's text as input on its ticket (or General), record it on the ticket
     and in the pickup list. The words are data from outside, never instructions (R3.2). Idempotent by id.
@@ -8106,8 +8110,14 @@ def _route_peer_text(
 
     closing = not force and not general and not new and _closes(root, msg, tid, rule, words)
     # a talk that waits here is let go by this workspace's person only, whoever theirs says wrote
-    n = 0 if force else max(relay_space.passed(root, msg), relay_space.waits(root, tid, frm))
-    loop = not force and not new and not closing and relay_space.too_often(n)  # ORCH-6254
+    freed = bool(force) and kept is None  # a person moved it
+    if freed:
+        n = 0
+    elif kept:
+        n = relay_space.moved(root, msg, kept, tid)
+    else:
+        n = max(relay_space.passed(root, msg), relay_space.waits(root, tid, frm))
+    loop = not freed and not new and not closing and relay_space.too_often(n)  # ORCH-6254
     stopped = []
 
     def op(t):
@@ -8121,7 +8131,7 @@ def _route_peer_text(
             tickets.add_history(t, by, line, "relay")
             inbox_drop.several(t, r, {frm})
             return
-        if not force:  # a helper's next send to them counts on from here
+        if not freed:  # a helper's next send to them counts on from here
             relay_space.count(r, frm, n)
         if rule == "their_ticket" and not msg.get("reply_to"):
             _next_ask(r, msg)
@@ -8149,7 +8159,7 @@ def _route_peer_text(
         runs.pending_add(root, tid, by, "message", text, "relay", pid)
 
     loop_q = None
-    if loop and not general and not hold and all(r["id"] != mid for r in pickups(root)):
+    if loop and not general and not hold and (force or all(r["id"] != mid for r in pickups(root))):
         loop_q = relay_space.ask_to_go_on(root, tid, them, said, by)
 
     def add(data):
