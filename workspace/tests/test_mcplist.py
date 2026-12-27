@@ -615,6 +615,24 @@ def test_a_server_turned_off_here_is_left_out_for_claude(proj):
     assert set(json.loads((runs.run_dir(proj) / "mcp-r_1.json").read_text())["mcpServers"]) == {"crm", "docs"}
 
 
+def test_turning_a_server_off_keeps_an_ok_given_at_the_same_moment(proj, monkeypatch):
+    """The OKs and the off list share one record: set_off reads it again once it has the lock (ORCH-6143)."""
+    _two(proj)
+    read, given = mcplist._record, []
+
+    def record(root):  # another program gives its OK right after set_off's first look at the record
+        rec = read(root)
+        if not given:
+            given.append(True)
+            mcplist._set_ok(root, "drive", "v1")
+        return rec
+
+    monkeypatch.setattr(mcplist, "_record", record)
+    assert mcplist.set_off(proj, "crm", True)
+    rec = read(proj)
+    assert rec["off"] == ["crm"] and "drive" in json.dumps({k: v for k, v in rec.items() if k != "off"})
+
+
 def test_a_server_turned_off_here_is_left_out_for_codex_also_with_its_own_of_that_name(proj, monkeypatch):
     _two(proj)
     _codex_own(proj, monkeypatch, '[mcp_servers.crm]\ncommand = "own"\n')

@@ -96,6 +96,7 @@ from orch import (
     tickets,
 )
 from orch.errors import Refused
+from orch.nightlyred import flaws_red, quarantine_red
 
 BY = "agent:release-keeper"
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
@@ -3382,82 +3383,6 @@ def winvm_red(w: World, st: dict, role: str) -> list[str]:
             "The next windows (winvm) result on develop is green",
         )
     return []
-
-
-def quarantine_red(w: World, st: dict, role: str) -> list[str]:
-    """The quarantined checks (ORCH-2363, quarantine.yml) are never required: the newest finished nightly run
-    that is red opens one Backlog ticket with "later" in its title (not started, no revert, no rerun); while
-    that ticket is open each further red run adds a note to it. Once per run."""
-    try:  # a repository without the quarantine workflow has nothing to say here
-        rows = [r for r in w.runs(QUARANTINE_FILE, "schedule") if r.get("status") == "completed"]
-    except Refused:
-        return []
-    if not rows:
-        return []
-    r = max(rows, key=lambda x: str(x.get("createdAt")))
-    if r.get("conclusion") in ("success", "skipped", "cancelled"):
-        return []
-    rid = str(r.get("databaseId") or r.get("url") or r.get("createdAt"))
-    if st.get("quarantine_red_run") == rid:
-        return []
-    st["quarantine_red_run"] = rid
-    sha = str(r.get("headSha") or "")[:8]
-    note = (
-        f"The nightly quarantine run on develop {sha} is red: {r.get('url')}. These checks are out of the "
-        "merge queue because they are flaky (docs/ci-checks.md, Quarantine). Fix one, see it green in the "
-        "quarantine run, then move it back into ci.yml / addons.yml in the same pull request."
-    )
-    cur = open_red_ticket(w.tickets(), QUARANTINE_WORDS)
-    if cur:
-        key = str(cur.get("key") or cur["id"])
-        w.note(key, f"Release keeper: still red. {note}")
-        return [f"quarantine run red on develop {sha}: noted on {key}"]
-    tid = w.new_ticket(
-        role,
-        QUARANTINE_WORDS,
-        note,
-        "Every quarantined check is green and back in the merge queue",
-        start=False,
-    )
-    if not tid or str(tid).startswith("not opened"):
-        st.pop("quarantine_red_run", None)  # tried again next pass
-        return [f"quarantine run red on develop {sha}: the later ticket was {tid or 'not opened'}"]
-    return [f"quarantine run red on develop {sha}: opened later ticket {tid}"]
-
-
-def flaws_red(w: World, st: dict, role: str) -> list[str]:
-    """The known-flaw check (ORCH-6325): a red newest finished nightly run opens one ticket and starts its
-    helper; while that ticket is open each further red run adds a note to it. Once per run."""
-    try:  # a repository without the workflow has nothing to say here
-        rows = [r for r in w.runs(ghmerge.FLAWS_FILE, "schedule") if r.get("status") == "completed"]
-    except Refused:
-        return []
-    if not rows:
-        return []
-    r = max(rows, key=lambda x: str(x.get("createdAt")))
-    if r.get("conclusion") in ("success", "skipped", "cancelled"):
-        return []
-    rid = str(r.get("databaseId") or r.get("url") or r.get("createdAt"))
-    if st.get("flaws_red_run") == rid:
-        return []
-    sha = str(r.get("headSha") or "")[:8]
-    note = (
-        f"The known-flaws check on develop {sha} is red: {r.get('url')}. Its log names each held package "
-        "version with a fixed version (or says the OSV database did not answer: then run it again). Raise "
-        "those in the uv.lock files (uv lock --upgrade-package <name>), remake "
-        "workspace/tested-versions.txt with scripts/tested_versions.py, and open a normal pull request."
-    )
-    cur = open_red_ticket(w.tickets(), FLAWS_WORDS)
-    if cur:
-        key = str(cur.get("key") or cur["id"])
-        w.note(key, f"Release keeper: still red. {note}")
-        st["flaws_red_run"] = rid
-        return [f"known-flaws run red on develop {sha}: noted on {key}"]
-    tid = w.new_ticket(role, FLAWS_WORDS, note, "The known-flaws run on develop is green", small=True)
-    if not tid or str(tid).startswith("not opened"):
-        return [f"known-flaws run red on develop {sha}: the ticket was {tid or 'not opened'}"]  # next pass
-    st["flaws_red_run"] = rid
-    return [f"known-flaws run red on develop {sha}: opened ticket {tid}"]
 
 
 def pass_once(w: World, st: dict, role: str, hold: str | None) -> list[str]:

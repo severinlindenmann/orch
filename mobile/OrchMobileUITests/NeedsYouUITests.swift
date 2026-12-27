@@ -50,6 +50,8 @@ final class NeedsYouUITests: XCTestCase {
         let app = launch(["-open", "workspace:ws_reports001"])
         XCTAssertTrue(app.buttons["start-dashboard-ws_reports001"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons["general-ws_reports001"].exists, "the chats sit under it")
+        XCTAssertLessThan(app.buttons["start-dashboard-ws_reports001"].frame.maxY, app.buttons["general-ws_reports001"].frame.minY + 1,
+                          "above General chat, never between two chats (ORCH-6216)")
         snap(app, "needs-4-pinned-row")
     }
 

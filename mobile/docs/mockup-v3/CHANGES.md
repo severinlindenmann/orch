@@ -297,3 +297,10 @@ also in a workspace hidden on this phone, and says so on the row ("hidden on thi
 - **Why an answer is suggested:** "Suggested: TIMESTAMP. The old files carry a time of day." No reason, no line.
 - The relay web app has the same (`relay/web-app/needs-result.html`, `ticket-next.html`, `needs-nothing.html`), without the
   5 seconds of Undo: closing the browser tab would lose the answer.
+||||||| 13d371af08
+
+## 27 Dec Dashboard and pinned pages above the chats (ORCH-6216, owner: "feels a bit out of place")
+
+On a workspace's screen the row with Dashboard and the pinned pages stands right under the header, above General chat,
+as the mockup already draws it. It never stands between General chat and the other chats. General chat stays the first
+chat.
