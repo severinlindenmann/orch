@@ -587,8 +587,10 @@ phone text, ORCH-4003 sends it), the dashboard's Inbox page (drag and drop, op `
   of a call; a received id that cannot be looked up, or a mark `outside` without `outside_by`, so also one set before 27 Dec 2026, is not clean),
   `workflow.dispatcher` on, room on the ticket and the computer, at most 10 starts per space and day. What only lacks
   room is asked again, all of it, by each pass for 7 days; such a start never stands in the line for a free place. An older orch reads the level as `sort`.
-- **`hops`** (`body.hops`, additive): how often a workspace message was passed on by itself. A result sent back
-  carries the ticket's count plus one; a new request with 2 or more waits in the Inbox and no rule takes it.
+- **`hops`** (`body.hops`, additive): how often a workspace message was passed on by itself. A helper's text, file
+  or handed-over task and an automatic result carry one more than what they answer (ORCH-6254); more than 2 waits for
+  a person: no helper starts, no space rule takes it, and the pickup's `hold` names the question (`relay:loop`). `ext.relay.chain` `{<workspace id>: {n, at}}` is the last count a ticket got from each
+  and the sent log keeps the count of each sent message (`hops`).
 - **Sorting by itself:** drops get guesses like Chat items (`computer` drops may reach any open ticket; a mail,
   webhook or tool too, ORCH-4499). `workflow.sort_on` takes `computer` too. How sure a guess must be is per source:
   `orch config set workflow.sort_sure "80, phone:70"` (default 80 for every source, 50 to 100; only a person lowers

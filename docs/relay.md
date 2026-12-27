@@ -288,6 +288,11 @@ task) lands on the same ticket (rule `together`). A file with no words that belo
 to Chat.
 ### The request card (ORCH-6261)
 
+A task another workspace hands over (`delegate`, `start`) asks the same way (ORCH-6254): "<workspace> asks this
+workspace to do something", with **Do it** and **Decline**. "Always" is not on it: that is the rule in Settings
+below. A group's task and a phone command keep their own card.
+
+
 Three choices, each a tile that says what happens, nothing preselected. Only a person's answer counts.
 
 - **Do it**: a helper here does the work; the other workspace gets the summary and files at Review. Their new
@@ -312,6 +317,16 @@ taken back by a signed-in person's click only; every older standing allow for ta
 themselves, and Ask me first ends all of them. A ticket the rule started says so, with a link to the setting. It covers
 tasks that workspace hands over too. What a ticket started this way may do is not limited further: this workspace's
 own rules apply. A card from before that still answers "Always start theirs" counts as Do it for this request only.
+
+**Two workspaces never answer each other for long (ORCH-6254).** A helper's message to another workspace says how
+often the talk went on by itself (`body.hops`: one more than what it answers; 0 again once a person wrote or
+answered on the ticket). A reply to a message of ours counts on also when the sender says nothing, and a text their
+person wrote starts at 0. More than twice: no helper starts. The ticket shows their words with **Go on** and
+**Stop here**; only a person answers. Until then the message is held as a request is, and orch refuses what a helper
+that already runs there sends that workspace for the ticket. Go on starts the helper and the count again. After Stop
+here nobody is told and helpers stay refused until a person writes on the ticket. In Chat there is no card: their
+line shows, no helper starts, and the person's next message there goes on. A standing allow does not start a handed-over task that is past that count:
+it asks. A new request past it waits in the Inbox when that workspace may give tasks here.
 
 Nobody answered yet? The request stays on the receiving side's Home and in Review until a person answers it. On the
 asking side, when the message was sent for a ticket that is still open, orch asks its person once after 3 days

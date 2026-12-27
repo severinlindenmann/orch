@@ -119,7 +119,7 @@ Home: the question is body text; answering moves the card out, the next one in, 
 - Home needs area: one quiet notice line "New contact: Marketing, connected by your admin. Their messages are on the
   Relay page." with source "Relay" and a quiet "OK" button (same row pattern as `need-notice`). Added because RP8 B
   lets a contact the admin connected show up without a click. Relay task questions use the RP4 words
-  ("Allow this task", "Always allow tasks from <name>", "Decline"); see `relay/relay.html`.
+  ("Allow this task", "Always allow tasks from <name>", "Decline"; since ORCH-6254 "Do it", "Decline"); see `relay/relay.html`.
 
 ## 28 Nov 2026 (ORCH-2431, parked tickets)
 

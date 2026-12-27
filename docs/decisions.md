@@ -701,6 +701,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   "Always on" means a text starts the helper at once, not that a helper runs while nobody writes.
 - 2026-12-26 (ORCH-6217, owner): **Tickets on the phone stands by day, and a round New ticket button is at the thumb.**
   The new chat opens in the Tickets tab, where it was started.
+- 2026-12-27 (ORCH-6254, owner approved build step 2 of ORCH-6226): **a phone's share onto a ticket starts its helper
+  as a text does; a handed-over task asks the same card as a request; a talk between two workspaces that went on by
+  itself more than twice waits for a person.**
 - 2026-12-26 (ORCH-6261, owner picked draft A on ORCH-6257): **a request from another workspace is Do it, Answer
   only or Decline.** An answer leaves only after the person's Send, and orch refuses a helper's own send for such a
   request. Decline sends "Not taken on" and replaces Discard on this card. The sender cannot mark, preselect or
