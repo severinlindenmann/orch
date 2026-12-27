@@ -450,7 +450,7 @@ extension AppModel {
         do {
             try await sendDevice(msg)
             forgetChoice(key)
-            setV2Answer(card.id, accepted: .some(option.id))
+            setV2Answer(card.id, accepted: .some(option.id)); keepReview(card.id, words: option.label)
             announceV2((option.kind == .discard ? "Discarded. " : "Answered. ") + "\(senderName(card.owner)) is told.")
             await loadItems()
         } catch {

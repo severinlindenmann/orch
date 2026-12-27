@@ -156,8 +156,8 @@
   }
   const personAvatar = (who) => `<span class="avatar" aria-hidden="true">${esc(R.initials(who))}</span>`;
   function cardLine(inner, at) { return `<div class="thread-line msg-row"><span class="avatar helper" aria-hidden="true">${ic('spark', 14)}</span><div class="msg-bubble is-card">${inner}<span class="msg-time">${esc(when(at))}</span></div></div>`; }
-  function v2Html(m) {
-    if (m.kind === 'request') return requestCard(m);
+  function v2Html(m, told) {
+    if (m.kind === 'request') return requestCard(m, told);
     if (m.kind === 'command') return commandCard(m);
     if (m.subtype === 'update') return `<p class="sys-line">${rich(m.summary || '')}</p>`;
     const fl = v2Files(m), files = fl.length ? `<div class="msg-files">${sentFiles(fl)}</div>` : '';
@@ -218,7 +218,7 @@
       const d = new Date(it.at).toDateString();
       if (d !== day) { day = d; h += `<p class="day-line"><span>${esc(dayWord(it.at))}</span></p>`; }
       if (it.k === 'v2') {
-        h += isCard(it.m) ? cardLine(v2Html(it.m), it.at) : v2Html(it.m);
+        h += isCard(it.m) ? cardLine(v2Html(it.m, it.told), it.at) : v2Html(it.m);
         const r = readAt.get(it.m.chat);
         if (r && r.id === it.id) h += `<p class="meta x-read" data-read-mark>${ic('check', 12)} Read ${esc(PLACE[r.o.where] || 'elsewhere')}</p>`;
       } else if (it.k === 'q') h += cardLine(questionCard(it.q, it.where), it.at);
@@ -312,6 +312,7 @@
       if (!x.chat || (x.id && chat.some((c) => c.id === x.id))) continue;
       chat.push({ k: x.role !== 'person' ? 'helper' : x.name ? 'other' : 'me', at: x.at, text: x.text, id: 'h_' + (x.id || x.at), who: x.name, typed: true, delivered: true });
     }
+    for (const x of chat) if (x.k === 'v2') x.told = reviewTold(x.m);
     chat.push(...reviewedLines(t, chat)); // an answered result is a line of the chat, no longer a card on top
     chat.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
     const stop = stopRow(t, w, chat);

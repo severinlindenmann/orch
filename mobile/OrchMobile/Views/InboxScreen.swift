@@ -72,7 +72,7 @@ struct InboxScreen: View {
     private var header: some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Inbox").themeFont(34, .bold).accessibilityAddTraits(.isHeader)
+                ScreenTitle("Inbox").accessibilityAddTraits(.isHeader)
                 if model.inboxWorkspaces.count > 1, let ws = workspace {
                     Menu {
                         ForEach(model.inboxWorkspaces, id: \.id) { w in
@@ -561,9 +561,8 @@ struct InboxTicketPicker: View {
     let onPick: (InboxSnapshot.TicketRef) -> Void
     @State private var query = ""
     private var shown: [InboxSnapshot.TicketRef] {
-        let q = query.trimmingCharacters(in: .whitespaces).folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-        guard !q.isEmpty else { return Array(tickets.prefix(30)) }
-        return tickets.filter { $0.label.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).contains(q) }
+        let words = SearchWords(query)
+        return words.isEmpty ? Array(tickets.prefix(30)) : tickets.filter { words.match($0.label) }
     }
     var body: some View {
         NavigationStack {

@@ -465,6 +465,32 @@ test('Accept and a change request stand in the ticket chat, once, also after a n
   app.cut();
   assert.ok(!('orch.app.reviewed' in local), 'sign-out forgets them');
 });
+test('an answered result of the feed: my line or my words once, the card says it no second time, somebody else\'s answer stays on the card', async () => {
+  const { app } = await signedIn({ net: twoWs().net, tab: 'start' });
+  await app.refresh();
+  const { F, DEV } = app, at = '2026-12-27T08:00:00Z', chat = 'c_' + '1'.repeat(16);
+  const ask = (id) => ({ schema: 'orch.msg/2', id, from: 'ws_a', to: 'person', chat, ticket: { id: 't_1', owner: 'ws_a' }, created_at: at, kind: 'request', subtype: 'review', summary: 'Is this done?', request: { options: [{ id: 'accept', label: 'accept' }, { id: 'changes', label: 'changes' }], respondents: ['human:owner'] }, body: { review: true } });
+  const answer = (id, of, from, a) => ({ schema: 'orch.msg/2', id, from, to: 'ws_a', chat, ticket: { id: 't_1', owner: 'ws_a' }, created_at: '2026-12-27T08:05:00Z', kind: 'message', subtype: 'answer', reply_to: of, summary: 'x', answer: a });
+  const settled = (of, from) => F.states.set(of, [{ relay: true, state: { of, value: 'answered', rev: 1, where: 'browser', by: 'human:' + from } }]);
+  F.rows.push(ask('m_v1'), answer('m_a1', 'm_v1', DEV.id, { option: 'accept', label: 'accept' }), ask('m_v2'), answer('m_a2', 'm_v2', DEV.id, { option: 'changes', label: 'changes', text: 'Use the new price' }),
+    ask('m_v3'), answer('m_a3', 'm_v3', 'ph_other', { option: 'accept', label: 'accept' }));
+  settled('m_v1', DEV.id); settled('m_v2', DEV.id); settled('m_v3', 'ph_other');
+  const h = app.ticketPane(app.D.tickets.find((t) => t.id === 'ws_a/t_1'), app.D.ws.find((w) => w.id === 'ws_a')), count = (re) => (h.match(re) || []).length;
+  assert.strictEqual(count(/class="sys-line">You accepted this · /g), 1);
+  assert.strictEqual(count(/thread-line-text">Use the new price/g), 1);
+  assert.strictEqual(count(/data-settled=/g), 1, 'only the card somebody else answered says so');
+  assert.strictEqual(count(/data-item="m_v[123]"/g), 3, 'the cards stay: they name the result');
+});
+test('an answer is kept when the list is read again meanwhile, and a second tab takes nothing away', async () => {
+  const s = twoWs(), local = {};
+  const round = (n) => ({ message: { id: 'm_r' + n, from: 'ws_a', ticket: 't_1', created_at: '2026-12-27T08:00:00Z', body: { question_id: 'review-' + n, text: 'Is this done?', options: ['accept', 'changes'], review: true } } });
+  s.more = [round(1), round(2)];
+  const one = (await signedIn({ net: s.net, local, tab: 'start' })).app; await one.refresh();
+  const two = (await signedIn({ net: s.net, local, tab: 'start' })).app; await two.refresh();
+  const sending = one.answerQ('m_r1', { answer: 'accept' }, 'Accept'); one.D.questions = []; await sending;
+  await two.answerQ('m_r2', { answer: 'accept' }, 'Accept');
+  assert.deepStrictEqual(Object.keys(JSON.parse(local['orch.app.reviewed']).answers).sort(), ['m_r1', 'm_r2']);
+});
 test('a choice on a draft is no line of the chat, and "changes" without words says nothing', () => {
   const { reviewSaid } = require(path.join(WEB, 'app/rules.js'));
   assert.strictEqual(reviewSaid({ question_id: 'q1' }, { answer: 'accept' }), undefined);

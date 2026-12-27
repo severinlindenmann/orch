@@ -435,7 +435,7 @@ final class AppModel {
         questions = signedOnly ? checkedQuestions(s.questions) : s.questions
         questionLog = signedOnly ? s.questionLog.filter { $0.value.message.envelope != nil } : s.questionLog
         updates = s.updates
-        answerSentAt.merge(s.reviewedAt ?? [:]) { now, _ in now }
+        ownReviews.merge(s.ownReviews ?? [:]) { now, _ in now }
         answers = s.answers
         messagesNext = s.messagesNext
         if let kept = s.feed, var fold = kept.fold, feedCursor == nil, v2 == V2Fold() {   // ORCH-3535: go on from here
@@ -474,7 +474,7 @@ final class AppModel {
         let cut = listed.count > kept.count
         LocalSnapshotStore.save(LocalSnapshot(phoneId: phone, savedAt: lastUpdated ?? Date(), workspaces: workspaces.map(current), questions: questions,
             questionLog: questionLog, messages: kept, updates: updates, answers: answers,
-            reviewedAt: reviewedAt, messagesNext: cut ? nil : messagesNext, feed: feedCursor.map { KeptFeed(cursor: $0, fold: v2) },
+            ownReviews: ownReviews, messagesNext: cut ? nil : messagesNext, feed: feedCursor.map { KeptFeed(cursor: $0, fold: v2) },
             verdicts: verdicts.saved(messages: kept, questions: questions)), to: snapshotURL)
     }
 
@@ -1473,8 +1473,15 @@ final class AppModel {
         if answeredElsewhereAt[qid] == nil { answeredElsewhereAt[qid] = Date() }
     }
 
-    /// This phone's own answers to review rounds, with their time: kept over a restart, so the chat still shows them (ORCH-6358).
-    var reviewedAt: [String: Date] { answerSentAt.filter { questionLog[$0.key]?.isReview == true } }
+    /// This phone's own answers to results the relay took (question or request id -> words and time): kept over a restart, so
+    /// the ticket's chat still shows them (ORCH-6358).
+    private(set) var ownReviews: [String: OwnReview] = [:] { didSet { contentRevision &+= 1 } }
+    func keepReview(_ id: String, words: String) {
+        guard questionLog[id]?.isReview == true || questions.contains(where: { $0.id == id && $0.isReview }) || v2.requests[id]?.isReview == true else { return }
+        ownReviews[id] = OwnReview(words: words, at: Date())
+        for old in ownReviews.sorted(by: { $0.value.at > $1.value.at }).dropFirst(OwnReview.keep) { ownReviews[old.key] = nil }
+        scheduleSnapshot()
+    }
 
     func answerTime(for questionId: String) -> Date? {
         if let sent = answerSentAt[questionId] { return sent }
@@ -1487,7 +1494,7 @@ final class AppModel {
         for e in events {
             switch e {
             case .answered(_, let qid, let opt):
-                answerSentAt[qid] = Date()
+                answerSentAt[qid] = Date(); keepReview(qid, words: opt)
                 let shown = questions.first { $0.id == qid }.map { QuestionCardRules.label($0, opt) } ?? opt
                 answers[qid] = opt; answerTick += 1; announcement = "Answer sent: \(shown)"
             case .answerTaken(_, let qid, let text):
@@ -1614,6 +1621,7 @@ final class AppModel {
               closed: { [weak self] in self?.putBack($0) },
               answered: { [weak self] item in
                   guard let self, let q = item.questionMessageId else { return }
+                  self.keepReview(q, words: item.answer ?? "")
                   if item.feedAnswer != nil { self.setV2Answer(q, accepted: .some(RequestCard.Option.ownId), failed: .some(nil)) }
                   else { self.answerSentAt[q] = Date(); self.answers[q] = item.answer ?? "" }
               })
@@ -1661,7 +1669,7 @@ final class AppModel {
     /// What the conversation builders read.
     var conversationInputs: ConversationInputs {
         cached(\.inputs) {
-            ConversationInputs(workspaces: workspaces, messages: messages, tickets: tickets, questions: chatData.questions, answers: answers, reviewedAt: reviewedAt,
+            ConversationInputs(workspaces: workspaces, messages: messages, tickets: tickets, questions: chatData.questions, answers: answers, ownReviews: ownReviews,
                                outbox: outbox.items, speak: settings.speak, erased: archive.erased,
                                commands: v2Commands.value(v2.commands), requests: v2Requests.value(v2.requests),
                                notes: v2Notes.value(v2.notes), news: newsLeft(TicketNewsRules.unseen(settings.ticketNews)), spaceChats: spaceChats)
@@ -2222,7 +2230,7 @@ final class AppModel {
         speech.reset(); settings = PhoneSettings(); messagesNext = nil; messagesWholeTo = nil; readToTheStart = false; olderFailed = false; ticketPages = [:]; ticketOnly = []; relayLacksTicketPages = false
         SharedDropStore.shared()?.removeAll(); ShareUploadPass.save(nil)   // shared drops of this pairing never go up under the next one (ORCH-4003)
         liveFlushTask?.cancel(); liveFlushTask = nil; livePending = []; feedPulling = false
-        v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; feedReread = false; v2CapsTold = false; v2Pending = [:]; v2Accepted = [:]; v2Failed = [:]; v2ChosenTimers.values.forEach { $0.cancel() }; v2ChosenTimers = [:]; v2Chosen = [:]; v2OwnWords = [:]; v2ClientIds = [:]; v2Choices = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
+        v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; feedReread = false; v2CapsTold = false; v2Pending = [:]; v2Accepted = [:]; v2Failed = [:]; v2ChosenTimers.values.forEach { $0.cancel() }; v2ChosenTimers = [:]; v2Chosen = [:]; v2OwnWords = [:]; ownReviews = [:]; v2ClientIds = [:]; v2Choices = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
         UserDefaults.standard.removeObject(forKey: "v2ReadSent"); UserDefaults.standard.removeObject(forKey: "v2ClientIds")
         keptCommands = []; KeptCommands.wipe(besideOutbox: outboxDirectory); HeldAnswer.all = [:]
         UserDefaults.standard.removeObject(forKey: "chatOutbox")

@@ -90,6 +90,20 @@ final class FeedQuestionTests: XCTestCase {
         XCTAssertEqual(sent.count, 2); XCTAssertEqual(sent[0]["id"], sent[1]["id"])
     }
 
+    /// ORCH-6358: a result from the feed: the changes asked for stay in the chat as the person's message, once.
+    func testAnAnsweredResultStaysInTheChat() async throws {
+        let plain = MockV2.ticketRequest("m_feedreview00001", ticket: "t_7k3f9q", question: "Is this done?", options: ["accept", "changes"], freeText: false, questionId: "review-1")
+        var raw = try XCTUnwrap(plain.message.object); raw["subtype"] = .string("review")
+        let (m, _) = try await paired([PhoneItem(message: .object(raw), workspaceName: plain.workspaceName)])
+        let c = try XCTUnwrap(m.v2.requests["m_feedreview00001"]); XCTAssertTrue(c.isReview)
+        let chat = ConversationID.topic(workspace: MockRelay.pilatus, ticket: "t_7k3f9q")
+        XCTAssertFalse(m.conversationItems(chat).contains { ReviewRules.isTrace($0.id) })
+        await m.answerRequest(c, option: .own("Make the heading blue"))
+        XCTAssertEqual(m.conversationItems(chat).filter { ReviewRules.isTrace($0.id) }.map(\.text), ["Make the heading blue"])
+        await m.refresh()
+        XCTAssertEqual(m.conversationItems(chat).filter { $0.text == "Make the heading blue" }.count, 1)
+    }
+
     func testUndoSendsNothing() async throws {
         let (m, mock) = try await paired([MockV2.ticketQuestion()])
         let c = try XCTUnwrap(m.v2.requests[MockV2.ticketQuestionId])

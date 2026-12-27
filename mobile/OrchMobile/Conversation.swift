@@ -202,8 +202,8 @@ struct ConversationInputs: Sendable {
     /// Every question seen, answered or not.
     var questions: [Question] = []
     var answers: [String: String] = [:]
-    /// When this phone's own answer to a review question reached the relay (question id -> time, ORCH-6358).
-    var reviewedAt: [String: Date] = [:]
+    /// What this phone answered to results (question or request id -> words and time, ORCH-6358).
+    var ownReviews: [String: OwnReview] = [:]
     var outbox: [OutboxItem] = []
     var speak: PhoneSettings.Speak = .auto
     var now: Date = Date()
@@ -518,10 +518,13 @@ enum ConversationBuilder {
         for o in p.outbox[id] ?? [] where !listed.contains(o.clientId) {
             out.append(queuedBubble(o))
         }
-        for q in p.reviews[id] ?? [] {
-            guard let own = ReviewRules.trace(q, answer: d.answers[q.id], at: d.reviewedAt[q.id], outbox: d.outbox, ticket: id.ticket.flatMap { p.ticket(id.workspace, $0) }) else { continue }
-            out.append(own)
+        let rounds = p.reviews[id] ?? []
+        for q in rounds {
+            // the workspace has it once the ticket left this round
+            let here = !rounds.contains { $0.message.createdAt > q.message.createdAt } && id.ticket.flatMap { p.ticket(id.workspace, $0) }.map { TopicStatus($0) == .review } == true
+            if let own = ReviewRules.trace(q, own: d.ownReviews[q.id], outbox: d.outbox, waits: here) { out.append(own) }
         }
+        for r in p.requests[id] ?? [] { if let own = ReviewRules.trace(r, own: d.ownReviews[r.id]) { out.append(own) } }
         let texts = out.count
         for q in p.questions[id] ?? [] {
             var item = ConvItem(id: q.id, at: q.message.createdAt, side: .them, kind: .question, text: q.message.body.text)
