@@ -113,13 +113,27 @@ import XCTest
         HeldAccept.all = [c.id: HeldAccept(id: c.id, workspace: c.owner, ticket: t, seen: "s", request: c)]
         await mock.setOffline(true)
         await m.answerRequest(c, option: c.options[0], keeps: true)
-        XCTAssertTrue(m.waitsForConnection(c.id), "written down"); XCTAssertNil(HeldAccept.all[c.id])
+        XCTAssertTrue(m.waitsForConnection(c.id), "written down"); XCTAssertNotNil(HeldAccept.all[c.id], "with what the person saw")
         XCTAssertNil(m.v2Failed[c.id], "nothing to do for the person")
         await mock.setOffline(false)
         await m.refresh(); await m.refresh()
-        XCTAssertFalse(m.waitsForConnection(c.id)); XCTAssertEqual(m.v2Accepted[c.id], c.options[0].id)
+        XCTAssertFalse(m.waitsForConnection(c.id)); XCTAssertNil(HeldAccept.all[c.id]); XCTAssertEqual(m.v2Accepted[c.id], c.options[0].id)
         let sent = await mock.feedSent.filter { $0["reply_to"]?.string == c.id }
         XCTAssertEqual(Set(sent.map { $0["id"]?.string }).count, 1, "always the same message")
+    }
+
+    func testAnAcceptThatWaitedIsNotSentForAnotherFile() async throws {
+        let (m, mock) = try await model()
+        let r = try result(m), q = try XCTUnwrap(m.questions.first { $0.id == qid })
+        HeldAccept.all = [qid: HeldAccept(id: qid, workspace: ws, ticket: t, seen: try stamp(m), question: q)]
+        XCTAssertFalse(m.acceptIsStale(r.id))
+        await mock.changeWalkResult(WalkMock.view(blob: WalkMock.other, rev: "r2"))
+        await m.refresh()
+        m.keep(.object(["id": .string("m_kept"), "reply_to": .string(qid), "answer": .object(["option": .string("accept")])]))
+        XCTAssertTrue(m.waitsForConnection(qid)); XCTAssertTrue(m.acceptIsStale(qid))
+        await m.flushKept()
+        XCTAssertFalse(m.waitsForConnection(qid)); XCTAssertTrue(HeldAccept.all.isEmpty); XCTAssertEqual(m.message, HeldAccept.changed)
+        let sent = await mock.feedSent.filter { $0["reply_to"]?.string == self.qid }; XCTAssertEqual(sent.count, 0)
     }
 
     func testAWorkspaceTakenOffThePhoneTakesItsAcceptAlong() async throws {

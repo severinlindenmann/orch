@@ -21,6 +21,8 @@ extension AppModel {
     /// new items and apply the workspaces' read marks.
     func syncV2() async {
         await declareCaps()
+        // an Accept that waited goes out only for the result as it is now (ORCH-6361)
+        if kept.contains(where: { $0["answer"] != nil }) { await loadItems() }
         if readsV2 || feedOn == true { await flushKept() }
         await loadItems()
         applyReadMarks()
@@ -452,7 +454,7 @@ extension AppModel {
         let words = option.kind == .own ? "|\(V2.sha256(option.label).prefix(16))" : ""
         let key = "answer|\(card.id)|\(option.id)\(words)"
         let msg = choiceMessage(key) { V2Build.answer(card, option: option, phone: phone, clientId: $0) }
-        if keeps { keep(msg); HeldAccept.all[card.id] = nil }
+        if keeps { keep(msg) }
         do {
             try await sendDevice(msg)
             forgetChoice(key); dropKept(msg)
@@ -573,16 +575,21 @@ extension AppModel {
         let generation = dataGeneration
         for m in kept {
             guard generation == dataGeneration else { return }   // signed out meanwhile: never sent under the next pairing
+            if let id = m["reply_to"]?.string, m["answer"] != nil, acceptIsStale(id) {
+                dropKept(m); HeldAccept.all[id] = nil; showProblem(HeldAccept.changed); continue
+            }
             do {
                 try await sendDevice(m); dropKept(m)
                 // an Accept that waited for a connection (ORCH-6361)
                 if let id = m["reply_to"]?.string, let option = m["answer"]?["option"]?.string {
+                    HeldAccept.all[id] = nil
                     setV2Answer(id, accepted: .some(option)); keepReview(id, words: HeldAccept.word)
                 }
-            } catch { if !Self.isRetryable(error) { dropKept(m) } else { break } }
+            } catch { if !Self.isRetryable(error) { dropKept(m); if let id = m["reply_to"]?.string { HeldAccept.all[id] = nil } } else { break } }
         }
     }
 
+    func dropKeptAnswer(to id: String) { kept = kept.filter { $0["reply_to"]?.string != id || $0["answer"] == nil } }
     /// The answer to this request waits here for a connection.
     func waitsForConnection(_ id: String) -> Bool { kept.contains { $0["reply_to"]?.string == id && $0["answer"] != nil } }
 

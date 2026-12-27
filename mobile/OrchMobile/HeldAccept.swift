@@ -71,7 +71,7 @@ extension AppModel {
     /// Undo (the card's, or the ticket chat's own).
     func takeBackAccept(_ id: String) {
         guard HeldAccept.all[id] != nil else { return }
-        HeldAccept.all[id] = nil
+        HeldAccept.all[id] = nil; dropKeptAnswer(to: id)
         acceptTimers[id]?.cancel(); acceptTimers[id] = nil
         holdPending(id, nil); setV2Chosen(id, nil)
     }
@@ -100,8 +100,15 @@ extension AppModel {
         }
     }
 
+    /// An Accept that waited for a connection: another round or another file by now is not what was accepted. One that is no
+    /// longer open may be this very message, taken by the relay already: the relay says so.
+    func acceptIsStale(_ id: String) -> Bool {
+        guard let held = HeldAccept.all[id], let open = openResult(held.workspace, held.ticket) else { return false }
+        return HeldAccept.check(held, answering: false, open: open.id, stamp: lookStamp(open)) == .changed
+    }
+
     func sendAccept(_ id: String) async {
-        guard let held = HeldAccept.all[id] else { return }
+        guard let held = HeldAccept.all[id], !waitsForConnection(id) else { return }
         acceptTimers[id] = nil
         let open = openResult(held.workspace, held.ticket)
         let check = HeldAccept.check(held, answering: answersAlready(id), open: open?.id, stamp: open.flatMap(lookStamp))
@@ -121,7 +128,8 @@ extension AppModel {
         } else if let card = v2.requests[id] ?? held.request, let option = card.options.first(where: { $0.label == HeldAccept.word }) {
             setV2Chosen(id, nil)
             await answerRequest(card, option: option, coldStart: true, keeps: true)
-            HeldAccept.all[id] = nil   // written down to be sent, or refused with a word on the screen
+            // sent, or refused with a word on the screen; one that waits for a connection keeps what the person saw
+            if !waitsForConnection(id) { HeldAccept.all[id] = nil }
         } else { HeldAccept.all[id] = nil; holdPending(id, nil) }
     }
 
@@ -130,7 +138,7 @@ extension AppModel {
     func resumeAccepts() async {
         guard phase == .ready, !HeldAccept.all.isEmpty else { return }
         await restored()
-        for held in HeldAccept.all.values where held.left(of: acceptHold) > 0 && acceptTimers[held.id] == nil { waitForAccept(held) }
+        for held in HeldAccept.all.values where held.left(of: acceptHold) > 0 && acceptTimers[held.id] == nil && !waitsForConnection(held.id) { waitForAccept(held) }
         let due = HeldAccept.all.values.filter { acceptTimers[$0.id] == nil }.sorted { ($0.at, $0.id) < ($1.at, $1.id) }
         guard !due.isEmpty else { return }
         await refresh()
