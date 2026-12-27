@@ -82,7 +82,7 @@ Design note: `contracts/addons/browse/signin-design.md`.
 - One switch on top of "Allowed sites", only where the workspace has the shared browser (Linux). `?lock=off`: "Off: helpers use
   the shared browser and open any site. …", and the list says that it counts for your own browser and in locked mode.
   `?lock=on`: "Each ticket gets a fresh browser that only reads the sites on this list. The shared browser is off; its
-  sign-ins are kept." The shared browser's view is gone then.
+  logins are kept." The shared browser's view is gone then.
 - `?lock=closing`: the switch waits while the shared browser closes ("Closing the shared browser…"). `?lock=error`: what went wrong, under it.
-- One click each way, no question before it: nothing is lost, sign-ins stay.
+- One click each way, no question before it: the logins stay and the switch says that open pages close.
 - With locked mode off the page never asks "Which sites may helpers open?": every site opens for them.

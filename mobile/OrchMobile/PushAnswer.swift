@@ -27,7 +27,8 @@ enum PushAnswer {
         }
         let body = m["body"]?.object ?? [:]
         // a permission or an offer is more than a word: it is read in the app
-        guard Set(body.keys).isSubset(of: ["question_id", "general"]) else { return [] }
+        // (`because`, why an answer is suggested, is read in the app and changes no answer: ORCH-6361)
+        guard Set(body.keys).isSubset(of: ["question_id", "general", "because"]) else { return [] }
         var found: [(Choice, Bool)] = []
         for o in options {
             guard let o = o.object, o["file"] == nil, let id = o["id"]?.string, let label = o["label"]?.string,

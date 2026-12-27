@@ -463,7 +463,7 @@ def _locked(root: Path, rest: list[str], as_json: bool, by: str | None) -> tuple
     if is_on:
         return 0, (
             "Locked mode is on: each ticket gets a fresh browser that only reads the sites on its list. The shared "
-            "browser is off; its sign-ins are kept for when a person turns locked mode off: orch browse locked off"
+            "browser is off; its logins are kept for when a person turns locked mode off: orch browse locked off"
         )
     return 0, "Locked mode is off: helpers use the shared browser, and every site opens."
 

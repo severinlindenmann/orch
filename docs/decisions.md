@@ -720,4 +720,7 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   out, until they are unpinned. A pin never changes how a ticket runs or "I review the result".
 - 2026-12-18 (ORCH-4531 q2, owner; built as ORCH-4538): **the browser has full access by default, and locked mode is a
   switch per workspace.** On gives each ticket a fresh browser that only reads listed sites and turns the shared one off,
-  with its sign-ins kept. Only a person switches it.
+  with its logins kept. Only a person switches it.
+- 2026-12-27 (ORCH-6352, owner): **what the person marked as read leaves Needs you, unanswered.** Read all on a workspace
+  and Mark as read on a ticket take its entries off the list and out of the red number, on this phone or in this browser
+  only. The question stays open everywhere; a new or changed one comes back. Only opening a ticket takes nothing away.

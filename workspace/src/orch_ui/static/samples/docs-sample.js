@@ -2033,7 +2033,7 @@ window.DOCS_SAMPLE = {
     {
      "who": "you",
      "text": "On Linux you turn on Locked mode on the Browser page",
-     "detail": "Helpers normally use the shared browser there, where every site opens. Locked mode closes it, keeps its sign-ins for later, and gives each ticket this browser instead. Only a person turns it on or off. On macOS and Windows helpers always have this browser."
+     "detail": "Helpers normally use the shared browser there, where every site opens. Locked mode closes it, keeps its logins for later, and gives each ticket this browser instead. Only a person turns it on or off. On macOS and Windows helpers always have this browser."
     },
     {
      "who": "you",

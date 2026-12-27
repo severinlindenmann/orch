@@ -90,7 +90,7 @@ const IT = {
 };
 
 const QS = {
-  q1: { type: 'mc', text: 'How should the Workspaces list be sorted?', opts: [{ l: 'Newest message first', sug: true }, { l: 'Alphabetical' }, { l: 'Unread first' }, { l: 'None of these', no: true }] },
+  q1: { type: 'mc', because: 'You open the workspace that wrote last nine times out of ten.', text: 'How should the Workspaces list be sorted?', opts: [{ l: 'Newest message first', sug: true }, { l: 'Alphabetical' }, { l: 'Unread first' }, { l: 'None of these', no: true }] },
   q2: { type: 'yn', text: 'Keep search at the top of the Workspaces list?', opts: [{ l: 'Yes' }, { l: 'No' }] },
   q3: { type: 'mc', text: 'What should a tap on a shared file do?', opts: [{ l: 'Open it inside the app', sug: true }, { l: 'Open it in Safari' }, { l: 'Ask every time' }, { l: 'None of these', no: true }] },
   q4: { type: 'free', text: 'What should stand under the app icon on the home screen?' },
@@ -272,7 +272,8 @@ const toggle = (on, act, label) => `<button class="w-sw ${on ? 'on' : ''}" role=
 // ORCH-5922: what waits for you, from every workspace. Questions that hold up work, then results to check.
 function needs() {
   const open = [...CHATS, ...SPACES].filter(c => !state.hidden[c.ws]).flatMap(c => c.msgs.filter(m => m.q && !state.ans[m.q]).map(m => ({ c, m, q: QS[m.q] })));
-  return { holds: open.filter(x => x.q.type !== 'done'), results: open.filter(x => x.q.type === 'done') };
+  if (state.nothing) return { holds: [], results: [] }; // the two sample states of the list: #/needs?nothing, #/needs?one
+  return { holds: state.oneLook ? [] : open.filter(x => x.q.type !== 'done'), results: open.filter(x => x.q.type === 'done') };
 }
 function tabs(on) {
   const n = needs(), count = n.holds.length + n.results.length;
@@ -280,11 +281,29 @@ function tabs(on) {
   return `<nav class="w-tabs">${tab('needs', '#/needs', 'Needs you', count)}${tab('tickets', '#/tickets', 'Tickets')}${tab('home', '#/', 'Workspaces')}${tab('inbox', '#/needs', 'Inbox')}</nav>`;
 }
 // one card that holds up work: on Needs you, and in the Needs you part of a Space
-const needCard = ({ c, m, q }, inSpace) => `<div class="w-card w-need w-holds"><a href="#/${c.space ? 'space' : 'chat'}/${c.id}"><small class="w-warn">Question · ${inSpace ? q.key : `${esc(ws(c.ws).name)} · ${c.space ? esc(c.title) : c.key}`}</small><b>${esc(q.ticket || c.title)}</b></a><p>${esc(q.text)}</p><div class="w-needbtns">${(q.opts || []).filter(o => !o.no).map((o, i) => `<button class="w-btn ${o.sug || (!q.opts.some(x => x.sug) && !i) ? '' : 'w-ghost'}" data-act="ans" data-q="${m.q}" data-i="${i}">${esc(o.l)}</button>`).join('') || `<a class="w-btn w-ghost" href="#/${c.space ? 'space' : 'chat'}/${c.id}?reply=${m.q}">Reply</a>`}</div><div class="w-needfoot"><a href="#/${c.space ? 'space' : 'chat'}/${c.id}?reply=${m.q}">Write your own</a><button data-act="discard" data-q="${m.q}">Discard</button><time>${q.time || c.time}</time></div></div>`;
+const needCard = ({ c, m, q }, inSpace) => `<div class="w-card w-need w-holds"><a href="#/${c.space ? 'space' : 'chat'}/${c.id}"><small class="w-warn">Question · ${inSpace ? q.key : `${esc(ws(c.ws).name)} · ${c.space ? esc(c.title) : c.key}`}</small><b>${esc(q.ticket || c.title)}</b></a><p>${esc(q.text)}</p>${whyLine(q)}<div class="w-needbtns">${(q.opts || []).filter(o => !o.no).map((o, i) => `<button class="w-btn ${o.sug || (!q.opts.some(x => x.sug) && !i) ? '' : 'w-ghost'}" data-act="ans" data-q="${m.q}" data-i="${i}">${esc(o.l)}</button>`).join('') || `<a class="w-btn w-ghost" href="#/${c.space ? 'space' : 'chat'}/${c.id}?reply=${m.q}">Reply</a>`}</div><div class="w-needfoot"><a href="#/${c.space ? 'space' : 'chat'}/${c.id}?reply=${m.q}">Write your own</a><button data-act="discard" data-q="${m.q}">Discard</button><time>${q.time || c.time}</time></div></div>`;
+// ORCH-6361: why an answer is suggested. No reason, no line.
+const whyLine = q => { const o = q.because && (q.opts || []).find(x => x.sug); return o ? `<p class="w-because"><b>Suggested: ${esc(o.l)}.</b> ${esc(q.because)}</p>` : ''; };
+// ORCH-6361: a result that is one picture or page stands on its card, large enough to check. #/needs?one shows it.
+const oneCard = ({ c, m, q }) => `<div class="w-card w-need"><a href="#/chat/${c.id}"><small>Result · ${esc(ws(c.ws).name)} · ${c.key}</small><b>${esc(c.title)}</b></a><a class="w-att w-img" href="#/open/shot1" aria-label="Open the picture in full"><span class="w-ph w-ph1"></span></a><div class="w-needbtns"><button class="w-btn" data-act="acceptone" data-q="${m.q}">Accept</button><a class="w-btn w-ghost" href="#/chat/${c.id}?reply=${m.q}">Ask for changes</a></div></div>`;
+// ORCH-6361: nothing needs you: what is worked on now and what was finished today, three of each at most.
+function idle() {
+  const all = WS.filter(w => !state.hidden[w.id]).flatMap(w => chatsOf(w.id)).filter(c => c.key);
+  const row = (c, st, say, i) => `<a class="w-row w-hit" href="#/chat/${c.id}"><span class="w-rc"><span class="w-r1"><b>${esc(c.title)}</b><time>${st === 'done' ? `0${8 - i}:${i}5` : esc(c.time || '')}</time></span><span class="w-r2"><span class="w-pv one">${c.key} · ${esc(ws(c.ws).name)}</span></span><span class="w-tst w-tst-${st}">${say}</span></span></a>`;
+  const part = (title, st, say) => { const list = all.filter(c => c.status === st).slice(0, 3); return list.length ? `<h3 class="w-sec">${title}</h3><div class="w-list">${list.map((c, i) => row(c, st, say(c), i)).join('')}</div>` : ''; };
+  return part('Working now', 'work', c => ws(c.ws).offline ? 'Computer not reachable' : 'Working · step 2 of 4: Check the result') + part('Finished today', 'done', () => 'Done');
+}
+// ORCH-6361: after an answer in a chat, the next one that needs you. Next opens it, the X closes the bar.
+function nextBar(id) {
+  const { holds, results } = needs(), all = [...holds, ...results];
+  if (state.walk !== id || !all.length || all.some(x => x.c.id === id)) return '';
+  const { c, q } = all[0];
+  return `<div class="w-nextbar" role="status"><span><b>${all.length === 1 ? '1 more needs you' : all.length + ' more need you'}</b><span>${esc(q.ticket || c.title)}</span><small>${q.type === 'done' ? 'Result' : 'Question'} · ${esc(ws(c.ws).name)}</small></span><a class="w-btn w-ghost" data-replace href="#/${c.space ? 'space' : 'chat'}/${c.id}">Next</a><button data-act="walkend" aria-label="Close">${ic('x')}</button></div>`;
+}
 function scrNeeds() {
   const { holds, results } = needs();
-  const result = ({ c }) => `<div class="w-card w-need"><small>Result · ${esc(ws(c.ws).name)} · ${c.key}</small><b>${esc(c.title)}</b><div class="w-needbtns"><a class="w-btn" href="#/chat/${c.id}">Open the result</a></div></div>`;
-  const body = holds.length + results.length ? `${holds.length ? `<h3 class="w-needh">Holds up work</h3>${holds.map(x => needCard(x)).join('')}` : ''}${results.length ? `<h3 class="w-needh">Results to check</h3>${results.map(result).join('')}` : ''}` : '<p class="w-foot">Nothing needs you.</p>';
+  const result = (x) => state.oneLook ? oneCard(x) : openCard(x), openCard = ({ c }) => `<div class="w-card w-need"><small>Result · ${esc(ws(c.ws).name)} · ${c.key}</small><b>${esc(c.title)}</b><div class="w-needbtns"><a class="w-btn" href="#/chat/${c.id}">Open the result</a></div></div>`;
+  const body = holds.length + results.length ? `${holds.length ? `<h3 class="w-needh">Holds up work</h3>${holds.map(x => needCard(x)).join('')}` : ''}${results.length ? `<h3 class="w-needh">Results to check</h3>${results.map(result).join('')}` : ''}` : '<p class="w-foot">Nothing needs you.</p>' + idle();
   return `<div class="w-scr"><header class="w-nb"><h1 class="w-lt">Needs you</h1></header><div class="w-body">${body}</div>${tabs('needs')}</div>`;
 }
 
@@ -351,12 +370,16 @@ function scrWs(id) {
 }
 
 /* ---------- search ---------- */
+/* ORCH-6358: a search goes by words, as the computers' does: each one is there, in any order, no capitals, no accents. */
+const folded = t => t.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
+const wordsOf = q => q.trim().split(/\s+/).filter(Boolean);
+const allWords = (t, q) => wordsOf(folded(q)).every(w => folded(t).includes(w));
 function hl(text, q) {
-  const e = esc(text), rx = new RegExp('(' + esc(q).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'ig');
+  const e = esc(text), rx = new RegExp('(' + wordsOf(q).map(w => esc(w).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'ig');
   return e.replace(rx, '<mark>$1</mark>');
 }
 function snippet(t, q) {
-  const i = t.toLowerCase().indexOf(q.toLowerCase());
+  const i = folded(t).indexOf(wordsOf(folded(q))[0]);
   const from = Math.max(0, i - 28);
   return (from ? '…' : '') + t.slice(from, from + 90);
 }
@@ -366,8 +389,8 @@ const OLD = [
   { ws: 'fern', key: 'FERN-2', title: 'First release to the App Store', when: 'Done 2 Mar', open: 'fern-18' },
 ];
 function older(q) {
-  const asking = /[?&]ask=1/.test(location.hash), parts = q.toLowerCase().split(/\s+/);
-  const hits = asking ? [] : OLD.filter(o => parts.every(p => (o.key + ' ' + o.title).toLowerCase().includes(p)));
+  const asking = /[?&]ask=1/.test(location.hash);
+  const hits = asking ? [] : OLD.filter(o => allWords(o.key + ' ' + o.title, q));
   const off = WS.filter(w => w.offline).map(w => `<p class="w-foot">${esc(w.name)} is off, so its older tickets are not searched.</p>`).join('');
   const wait = asking ? `<p class="w-foot" role="status"><i class="w-spin"></i> Asking Fernscout…</p>` : '';
   return { n: hits.length, asking, html: `<h3 class="w-sec">Older, from your computers<span>${hits.length || ''}</span></h3><div class="w-list">${hits.map(o => `<a class="w-row w-hit" href="#/chat/${o.open}"><span class="w-rc"><span class="w-r1"><b>${hl(o.title, q)}</b></span><span class="w-r2"><span class="w-pv one">${o.key} · ${esc(ws(o.ws).name)} · ${o.when}</span></span></span></a>`).join('')}</div>${wait}${off}` };
@@ -375,15 +398,14 @@ function older(q) {
 function results(q) {
   q = q.trim();
   if (!q) return `<div class="w-hint">${ic('search')}<p>Search all workspaces: chat names and every message.</p></div>`;
-  const lq = q.toLowerCase();
   let total = 0;
   const out = WS.map(w => {
     const hits = [];
     chatsOf(w.id).forEach(c => {
-      if ((c.title + ' ' + c.key).toLowerCase().includes(lq)) hits.push(`<a class="w-row w-hit" href="#/chat/${c.id}">${chatAv(c, 'md')}<span class="w-rc"><span class="w-r1"><b>${hl(c.title, q)}</b><time>${c.time}</time></span><span class="w-r2"><span class="w-pv one">${hl(c.key, q)} · Chat</span></span></span></a>`);
+      if (allWords(c.title + ' ' + c.key, q)) hits.push(`<a class="w-row w-hit" href="#/chat/${c.id}">${chatAv(c, 'md')}<span class="w-rc"><span class="w-r1"><b>${hl(c.title, q)}</b><time>${c.time}</time></span><span class="w-r2"><span class="w-pv one">${hl(c.key, q)} · Chat</span></span></span></a>`);
       c.msgs.forEach(m => {
         const t = msgText(m);
-        if (t && t.toLowerCase().includes(lq)) hits.push(`<a class="w-row w-hit" href="#/chat/${c.id}">${chatAv(c, 'md')}<span class="w-rc"><span class="w-r1"><b>${esc(c.title)}</b><time>${m.time || ''}</time></span><span class="w-r2"><span class="w-pv">${m.from === 'me' ? 'You: ' : ''}${hl(snippet(t, q), q)}</span></span></span></a>`);
+        if (t && allWords(t, q)) hits.push(`<a class="w-row w-hit" href="#/chat/${c.id}">${chatAv(c, 'md')}<span class="w-rc"><span class="w-r1"><b>${esc(c.title)}</b><time>${m.time || ''}</time></span><span class="w-r2"><span class="w-pv">${m.from === 'me' ? 'You: ' : ''}${hl(snippet(t, q), q)}</span></span></span></a>`);
       });
     });
     total += hits.length;
@@ -402,7 +424,21 @@ function scrSearch(q) {
 const PINNED = new Set(['fern-18']);
 // the states of the app (TopicStatus): one colour set for every screen
 const TSTATE = { ask: 'Needs your OK', work: 'Working', done: 'Done', fresh: 'Not started', held: 'Paused', refused: 'Stopped' };
-const tkRow = (c, q) => `<a class="w-row w-hit" href="#/chat/${c.id}"><span class="w-rc"><span class="w-r1"><b>${q ? hl(c.title, q) : esc(c.title)}</b><time>${esc(c.time || '')}</time></span><span class="w-r2"><span class="w-pv one">${c.key} · ${esc(ws(c.ws).name)}</span></span><span class="w-tst w-tst-${c.status}">${TSTATE[c.status]}</span></span></a>`;
+// ORCH-6362: a working ticket names its step, or says that its computer is not reachable; the steps are the ones in its chat
+const stepsOf = (c) => (c.msgs.find(m => m.k === 'steps') || { steps: [] }).steps;
+const tkState = (c) => {
+  if (c.status !== 'work') return TSTATE[c.status];
+  if (ws(c.ws).offline) return '<span class="w-warn">Computer not reachable</span>';
+  const s = stepsOf(c), i = s.findIndex(x => x[1] !== 2);
+  return i < 0 ? TSTATE.work : `Working · step ${i + 1} of ${s.length}: ${esc(s[i][0])}`;
+};
+// the row under the title of a ticket: its steps and everything shared in it
+const ticketHead = (c) => {
+  const s = stepsOf(c), n = itemsOf(c.id).length;
+  return !s.length && !n ? '' : `<div class="w-thead">${s.length ? `<span>${s.filter(x => x[1] === 2).length} of ${s.length} steps done</span>` : '<span></span>'}${n ? `<a href="#/media/${c.id}/all">Files and links · ${n}</a>` : ''}</div>`;
+};
+const awayLine = (w) => w.offline ? `<p class="w-awayline">Not reachable since ${w.offline}. It reads your text when it is back.</p>` : '';
+const tkRow = (c, q) => `<a class="w-row w-hit" href="#/chat/${c.id}"><span class="w-rc"><span class="w-r1"><b>${q ? hl(c.title, q) : esc(c.title)}</b><time>${esc(c.time || '')}</time></span><span class="w-r2"><span class="w-pv one">${c.key} · ${esc(ws(c.ws).name)}</span></span><span class="w-tst w-tst-${c.status}">${tkState(c)}</span></span></a>`;
 const tkList = (title, list, q) => list.length ? `<h3 class="w-sec">${title}</h3><div class="w-list">${list.map(c => tkRow(c, q)).join('')}</div>` : '';
 // by the day of the last change; the sample times are "10:42", "Yesterday" or a date
 const tkDays = (list) => { const day = c => /^\d\d:\d\d$/.test(c.time || '') ? 'Today' : c.time || 'Earlier'; const heads = [...new Set(list.map(day))].sort((a, b) => ['Today', 'Yesterday'].includes(b) - ['Today', 'Yesterday'].includes(a) || (b === 'Today') - (a === 'Today')); return heads.map(h => tkList(h, list.filter(c => day(c) === h).sort((a, b) => (b.time || '').localeCompare(a.time || '')))).join(''); };
@@ -412,7 +448,7 @@ function scrTickets(q) {
   let body;
   if (q.length < 2) body = tkList('Pinned', all.filter(c => PINNED.has(c.id))) + tkDays(all.filter(c => !PINNED.has(c.id)).slice(0, 20));
   else {
-    const here = all.filter(c => (c.key + ' ' + c.title).toLowerCase().includes(q.toLowerCase())), old = older(q);
+    const here = all.filter(c => allWords(c.key + ' ' + c.title, q)), old = older(q);
     body = tkList('On this phone', here, q) + (here.length || old.n ? '' : '<p class="w-foot">No match on this phone or the computers that answered.</p>') + old.html;
   }
   return `<div class="w-scr"><header class="w-nb"><h1 class="w-lt">Tickets</h1></header><div class="w-body"><label class="w-search" style="margin:4px 16px">${ic('search')}<input type="search" id="tq" placeholder="Search tickets" aria-label="Search tickets" autocomplete="off" value="${esc(q)}"></label>${body}</div>${q ? '' : `<a class="w-newtk" href="#/new" aria-label="New ticket">${ic('compose')}</a>`}${tabs('tickets')}</div>`;
@@ -448,12 +484,14 @@ function qHTML(c, m) {
   // ORCH-3434: the answer shows at once; the line says where it is (Sent, then Accepted once the workspace wrote again)
   if (a) body = `<div class="w-qdone">${ic('check')}<span>${a.discard ? 'You discarded this question' : `You answered: <b>${esc(a.text)}</b>`} · ${a.accepted ? 'Accepted' : 'Sent'}</span><button data-act="undo" data-q="${m.q}">${ic('undo')}Undo</button></div>`;
   // ORCH-3336: Discard closes a question that no longer matters (the dashboard's word); never on a Finished card
-  else body = qButtons(m.q) + (q.type === 'done' ? '' : `<div class="w-qopts"><button class="w-qb w-qno" data-act="discard" data-q="${m.q}">Discard</button></div>`);
+  else body = whyLine(q) + qButtons(m.q) + (q.type === 'done' ? '' : `<div class="w-qopts"><button class="w-qb w-qno" data-act="discard" data-q="${m.q}">Discard</button></div>`);
 
 
   const label = q.key ? `<span class="w-qtag">Question</span><div class="w-nm w-from">${q.key} · ${esc(q.ticket)}</div>` : q.type === 'done' ? `<span class="w-qtag w-qfin">${ic('check')}Finished</span>` : `<span class="w-qtag">Question</span>`;
   let html = `<div class="w-m in tail" ${m.at ? `data-at="${m.at}"` : ''}>${grpAv(c, m)}<div class="w-bb w-q">${nameLine(c, m)}${label}${q.long ? `<p><b>${esc(q.title)}</b></p><span class="w-mt">${m.time}</span><a class="w-morerow w-qdetails" href="#/read/${c.id}/${m.id}"><span>Details<small>${readLabel(q.text)}</small></span>${ic('next', 'w-chev')}</a>${DESK && state.open[m.id] ? `<div class="w-md w-qfull">${mdBlocks(q.text).map(b => blockHTML(b, 'reader')).join('')}</div>` : ''}` : `<p>${esc(q.text)}</p><span class="w-mt">${m.time}</span>`}${body}</div></div>`;
-  if (a && !a.discard) html += `<div class="w-m out tail"><div class="w-bb"><div class="w-quote"><b>${esc(who(m.from).name)}</b><span>${esc(q.title || q.text)}</span></div><p>${esc(a.text)}</p><span class="w-mt">${a.time}${tick('read')}</span></div></div>`;
+  // ORCH-6358: Accept on a finished ticket is one quiet line; the changes asked for are the person's own message
+  if (a && q.type === 'done' && a.text === q.opts[0].l) html += `<div class="w-day w-sys"><span>${ic('check', 'w-pi')} You accepted this · ${a.time}</span></div>`;
+  else if (a && !a.discard) html += `<div class="w-m out tail"><div class="w-bb"><div class="w-quote"><b>${esc(who(m.from).name)}</b><span>${esc(q.title || q.text)}</span></div><p>${esc(a.text)}</p><span class="w-mt">${a.time}${tick('read')}</span></div></div>`;
   return html;
 }
 const nameLine = (c, m, first = true) => who(m.from).ext ? `<div class="w-nm w-hue-${who(m.from).hue}">From ${esc(who(m.from).name)}</div>` : first && multi(c) && m.from !== 'me' ? `<div class="w-nm w-hue-${who(m.from).hue}">${esc(who(m.from).name)}${who(m.from).person ? '' : '<small>workspace</small>'}</div>` : '';
@@ -515,16 +553,17 @@ function scrChat(id, q) {
   c.unread = 0;
   state.lastChat = c.id;
   const last = lastMsg(c);
-  const sub = multi(c) ? c.members.map(x => x === 'me' ? 'You' : who(x).person ? who(x).name.split(' ')[0] : who(x).name).join(', ')
-    : w.offline ? `${w.name} · computer not reachable` : last && last.k === 'working' && !helperOf(c) ? `${w.name} · <span class="w-typing">working…</span>` : `${w.name} · ${c.key}`;
+  // ORCH-6383: a result accepted here, until the computer answers
+  const q0 = last && last.k === 'q' && QS[last.q].type === 'done' && state.ans[last.q], took = q0 && q0.text === QS[last.q].opts[0].l;
+  const sub = took ? `<span class="w-typing">${ic('check', 'w-pi')} Accepted</span> · ${w.name}` : multi(c) ? c.members.map(x => x === 'me' ? 'You' : who(x).person ? who(x).name.split(' ')[0] : who(x).name).join(', ')
+    : w.offline ? `<span class="w-warn">Computer not reachable</span> · ${w.name}` : last && last.k === 'working' && !helperOf(c) ? `${w.name} · <span class="w-typing">working…</span>` : `${w.name} · ${c.key}`;
   const others = WS.reduce((s, x) => s + unreadOf(x.id), 0);
-  const banner = w.offline ? `<div class="w-banner">${ic('offline')}<span><b>Computer not reachable</b> since ${w.offline}. Your messages wait here and send by themselves when it is back.</span></div>` : '';
   const rq = state.reply && state.reply.chat === id && state.reply.q;
   const replyBar = replyBarHTML(c);
   const sheet = state.sheet === 'attach' ? `<div class="w-scrim" data-act="closesheet">${plusSheet(c)}</div>` : state.sheet === 'keyask' && state.keyask ? `<div class="w-scrim" data-act="closesheet">${keySheet(c)}</div>` : state.sheet === 'helper' && helperOf(c) ? `<div class="w-scrim" data-act="closesheet">${helperSheet(c)}</div>` : '';
-  return `<div class="w-scr w-chat"><header class="w-cb">${backLink('#/ws/' + c.ws, others ? String(others) : '')}<a class="w-cbid" href="#/info/${c.id}" aria-label="Chat info">${chatAv(c, 'sm')}<span><b>${esc(c.title)}</b><small>${sub}</small></span></a>${helperPill(c)}</header>
-  ${banner}<div class="w-body w-wall" id="thread">${c.msgs.map((m, i) => { if (m.k === 'working' && helperOf(c) === 'stopped') return ''; const n = c.msgs[i + 1], p = c.msgs[i - 1]; return msgHTML(c, m, !n || n.from !== m.from || m.tick === 'fail' ? 'tail' : '', !p || p.from !== m.from); }).join('')}</div>
-  ${replyBar}<footer class="w-cp ${state.kb ? 'w-onkb2' : ''}"><button class="w-cpb" data-act="attach" aria-label="Share or start something">${ic('plus')}</button><label class="w-cpf"><input id="msg" type="text" placeholder="${rq ? 'Type your answer' : 'Message'}" aria-label="Message" autocomplete="off"></label><button class="w-cpb w-cpsend" id="sendbtn" data-act="send" aria-label="Voice message">${ic('mic')}</button></footer>${state.kb ? keyboard() : ''}${sheet}${sheetWrap(c)}${state.menu != null ? ctxMenu(c) : ''}</div>`;
+  return `<div class="w-scr w-chat"><header class="w-cb">${backLink('#/ws/' + c.ws, others ? String(others) : '')}<a class="w-cbid w-two" href="#/info/${c.id}" aria-label="Chat info">${chatAv(c, 'sm')}<span><b>${esc(c.title)}</b><small>${sub}</small></span></a>${helperPill(c)}</header>
+  ${ticketHead(c)}<div class="w-body w-wall" id="thread">${c.msgs.map((m, i) => { if (m.k === 'working' && helperOf(c) === 'stopped') return ''; const n = c.msgs[i + 1], p = c.msgs[i - 1]; return msgHTML(c, m, !n || n.from !== m.from || m.tick === 'fail' ? 'tail' : '', !p || p.from !== m.from); }).join('')}</div>
+  ${nextBar(id)}${replyBar}${awayLine(w)}<footer class="w-cp ${state.kb ? 'w-onkb2' : ''}"><button class="w-cpb" data-act="attach" aria-label="Share or start something">${ic('plus')}</button><label class="w-cpf"><input id="msg" type="text" placeholder="${rq ? 'Type your answer' : 'Message'}" aria-label="Message" autocomplete="off"></label><button class="w-cpb w-cpsend" id="sendbtn" data-act="send" aria-label="Voice message">${ic('mic')}</button></footer>${state.kb ? keyboard() : ''}${sheet}${sheetWrap(c)}${state.menu != null ? ctxMenu(c) : ''}</div>`;
 }
 
 /* ---------- opening a shared thing ---------- */
@@ -566,7 +605,7 @@ function scrInfo(id) {
   const strip = all.length ? `<div class="w-strip">${all.slice(0, 4).map(([k, it]) => it.t === 'img' ? `<a href="#/open/${k}" aria-label="${esc(it.name)}"><span class="w-ph w-ph${it.ph}"></span></a>` : `<a href="#/open/${k}" class="w-stripdoc" aria-label="${esc(it.name)}">${ic(it.t === 'pdf' ? 'file' : 'link')}<small>${it.t === 'pdf' ? 'PDF' : 'Link'}</small></a>`).join('')}</div>` : `<p class="w-none">Nothing shared in this chat yet.</p>`;
   return `<div class="w-scr w-info"><header class="w-cb w-plainbar">${backLink('#/chat/' + id)}<b class="w-ctitle">Chat info</b><span class="w-vsp"></span></header>
   <div class="w-body"><div class="w-hero1">${chatAv(c, 'xxl')}<h2>${esc(c.title)}</h2><p>${c.key} · ${esc(w.name)}</p><p class="w-st w-st-${c.status}">${STATUS[c.status]}</p></div>
-  <div class="w-card"><a class="w-cell" href="#/media/${id}/media"><span class="w-celli w-hue-b">${ic('image')}</span><span>Media, links and files</span><em>${all.length}</em>${ic('next', 'w-chev')}</a>${strip}</div>
+  <div class="w-card"><a class="w-cell" href="#/media/${id}/all"><span class="w-celli w-hue-b">${ic('image')}</span><span>Media, links and files</span><em>${all.length}</em>${ic('next', 'w-chev')}</a>${strip}</div>
   <div class="w-card"><div class="w-cell"><span class="w-celli w-hue-a">${ic('plus')}</span><span>${PINNED.has(id) ? 'Unpin' : 'Pin this ticket'}</span></div></div>
   <div class="w-card"><div class="w-cell"><span class="w-celli w-hue-e">${ic('belloff')}</span><span>Mute this chat</span>${toggle(muted, 'mute" data-id="' + id, 'Mute this chat')}</div></div>
   <h3 class="w-glabel">${c.members.length} in this chat</h3>
@@ -574,19 +613,20 @@ function scrInfo(id) {
   ${maySection(c)}<p class="w-foot">${ic('lock', 'w-pi')}Only people in this chat can open what is shared here.</p></div>${sheetWrap(c)}</div>`;
 }
 function scrMedia(id, tab) {
-  if (!['media', 'files', 'links'].includes(tab)) tab = 'media';
+  if (!['all', 'media', 'files', 'links'].includes(tab)) tab = 'all';
   const c = chat(id);
   id = c.id;
-  const seg = ['media', 'files', 'links'].map(t => `<a href="#/media/${id}/${t}" data-replace class="${t === tab ? 'on' : ''}">${t[0].toUpperCase() + t.slice(1)}</a>`).join('');
-  const type = { media: 'img', files: 'pdf', links: 'link' }[tab];
+  const seg = ['all', 'media', 'files', 'links'].map(t => `<a href="#/media/${id}/${t}" data-replace class="${t === tab ? 'on' : ''}">${t[0].toUpperCase() + t.slice(1)}</a>`).join('');
+  const type = { media: 'img', files: 'pdf', links: 'link' }[tab]; // all: every kind, newest first
   const items = itemsOf(id, type);
   const groups = {};
   items.forEach(e => (groups[e[1].when] = groups[e[1].when] || []).push(e));
   let body = '';
-  if (!items.length) body = `<div class="w-hint">${ic(tab === 'media' ? 'image' : tab === 'files' ? 'file' : 'link')}<h2>No ${tab} yet</h2><p>${tab === 'media' ? 'Pictures' : tab === 'files' ? 'Files' : 'Links'} shared in this chat show up here.</p></div>`;
+  if (!items.length) body = `<div class="w-hint">${ic(tab === 'media' ? 'image' : tab === 'files' ? 'file' : 'link')}<h2>No ${tab === 'all' ? 'files' : tab} yet</h2><p>${tab === 'media' ? 'Pictures' : tab === 'files' ? 'Files' : 'Links'} shared in this chat show up here.</p></div>`;
   else Object.entries(groups).forEach(([when, list]) => {
     body += `<h3 class="w-glabel">${when}</h3>`;
     if (tab === 'media') body += `<div class="w-mgrid">${list.map(([k, it]) => it.away ? `<a class="w-fetch" href="#/open/${k}" aria-label="Fetch and open ${esc(it.name)}">${ic('download')}<span>${esc(it.name)}</span></a>` : `<a href="#/open/${k}" aria-label="${esc(it.name)}"><span class="w-ph w-ph${it.ph}"></span></a>`).join('')}</div>`;
+    else if (tab === 'all') body += `<div class="w-card w-flat">${list.map(([k, it]) => `<a class="w-frow" href="#/open/${k}">${it.t === 'pdf' ? `<span class="w-docic">${it.badge || 'PDF'}</span>` : `<span class="w-ph w-sq w-ph${it.ph}"></span>`}<span class="w-doct"><b>${esc(it.name)}</b><small>${it.meta || (it.t === 'img' ? 'Picture' : 'Link')}</small></span>${ic(it.away ? 'download' : 'next', 'w-chev')}</a>`).join('')}</div>`;
     else if (tab === 'files') body += `<div class="w-card w-flat">${list.map(([k, it]) => `<a class="w-frow ${it.ended ? 'gone' : ''}" href="#/open/${k}"><span class="w-docic">${it.badge || 'PDF'}</span><span class="w-doct"><b>${esc(it.name)}</b><small>${it.meta} · from ${it.from === 'me' ? 'you' : esc(who(it.from).name)}</small>${life(it)}</span>${it.away ? ic('download') : `<em class="w-act">${it.act || 'Open'}</em>`}</a>`).join('')}</div>`;
     else body += `<div class="w-card w-flat">${list.map(([k, it]) => `<a class="w-frow" href="#/open/${k}"><span class="w-ph w-sq w-ph${it.ph}"></span><span class="w-doct"><b>${esc(it.name)}</b><small>${esc(it.desc)}</small>${life(it)}</span>${ic('next', 'w-chev')}</a>`).join('')}</div>`;
   });
@@ -643,12 +683,22 @@ function scrType(id, ticket) {
 }
 
 /* ---------- settings ---------- */
+// ORCH-6362: one screen. The workspaces stand behind one line, the two security settings behind another.
+const setPage = (title, body) => `<div class="w-scr w-info"><header class="w-cb w-plainbar">${backLink('#/settings', 'Settings')}<b class="w-ctitle">${title}</b><span class="w-vsp"></span></header><div class="w-body">${body}</div></div>`;
+function scrSetWorkspaces() {
+  return setPage('Workspaces', `<div class="w-card">${WS.map(w => `<div class="w-row w-static">${av(w, 'md' + (w.offline ? ' w-off' : ''))}<span class="w-rc"><span class="w-r1"><b>${esc(w.name)}</b></span><span class="w-r2"><span class="w-pv one">${w.offline ? `last seen ${w.offline}` : 'Online'}</span></span></span>${ic('next', 'w-chev')}</div>`).join('')}</div>`);
+}
+function scrSetSecurity() {
+  return setPage('Security', `<div class="w-card"><div class="w-cell"><span>Accepted workspaces only</span>${toggle(true, 'accepted', 'Accepted workspaces only')}</div></div><p class="w-cardnote">Messages from a workspace you have not accepted are not shown</p>
+  <div class="w-card"><div class="w-cell"><span class="w-stack"><b>Fingerprint</b><small>7f3a 91c2 0be4 55d8</small></span></div></div><p class="w-cardnote">Your workspaces show this when they accept this phone. Check that it matches.</p>`);
+}
 function scrSettings() {
-  const rows = WS.map(w => `<div class="w-row w-static">${av(w, 'md' + (w.offline ? ' w-off' : ''))}<span class="w-rc"><span class="w-r1"><b>${esc(w.name)}</b></span><span class="w-r2"><span class="w-pv one">${w.offline ? '<span class="w-warn">Computer not reachable</span>' : '<span class="w-ok">Connected</span>'}</span></span></span></div>`).join('');
+  const away = WS.filter(w => w.offline), line = !away.length ? 'All online' : `${WS.length - away.length} online · ${away.length === 1 ? esc(away[0].name) : away.length} not reachable`;
+  const cell = (href, icon, title, sub) => `<a class="w-cell" href="${href}"><span class="w-celli w-hue-b">${ic(icon)}</span><span class="w-stack"><b>${title}</b><small>${sub}</small></span>${ic('next', 'w-chev')}</a>`;
   return `<div class="w-scr"><header class="w-nb"><div class="w-nbrow">${backLink('#/', 'Workspaces')}<span></span></div><h1 class="w-lt">Settings</h1></header>
-  <div class="w-body w-setbody"><h3 class="w-glabel">Workspaces connected</h3><div class="w-card">${rows}<a class="w-cell w-addrow" href="#/settings/add"><span class="w-celli w-hue-a">${ic('plus')}</span><span>Add workspace</span>${ic('next', 'w-chev')}</a></div>
-  <h3 class="w-glabel">Notifications</h3><div class="w-card"><div class="w-cell"><span class="w-celli w-hue-e">${ic('belloff')}</span><span>Mute all chats</span>${toggle(state.muteAll, 'muteall', 'Mute all chats')}</div></div><p class="w-cardnote">${state.muteAll ? 'No sounds or banners. Unread counts still show.' : 'You get a notification for questions, results to check, and tickets you wrote in or started here. Mute single chats in their chat info.'}</p>
-  <h3 class="w-glabel">Voice</h3><div class="w-card"><a class="w-cell" href="#/settings/language"><span class="w-celli w-hue-b">${ic('globe')}</span><span>Voice language</span><em>${state.lang}</em>${ic('next', 'w-chev')}</a></div><p class="w-cardnote">The language you speak in voice messages and new chats.</p></div></div>`;
+  <div class="w-body w-setbody"><h3 class="w-glabel">Notifications</h3><div class="w-card"><div class="w-cell"><span class="w-celli w-hue-e">${ic('belloff')}</span><span>Mute all</span>${toggle(state.muteAll, 'muteall', 'Mute all')}</div></div>
+  <h3 class="w-glabel">Workspaces</h3><div class="w-card"><div class="w-cell"><span>Connection</span><em>Connected</em></div>${cell('#/settings/workspaces', 'bolt', `${WS.length} workspaces`, line)}<a class="w-cell w-addrow" href="#/settings/add"><span class="w-celli w-hue-a">${ic('plus')}</span><span>Add workspace</span></a></div>
+  <h3 class="w-glabel">This phone</h3><div class="w-card">${cell('#/settings/language', 'globe', 'Voice', 'Voice and languages')}<div class="w-cell"><span class="w-stack"><b>Archive old chats automatically</b><small>A new message brings them back.</small></span>${toggle(true, 'archive', 'Archive old chats automatically')}</div>${cell('#/settings/security', 'lock', 'Security', 'Accepted workspaces only, fingerprint')}</div></div></div>`;
 }
 function scrLang() {
   const opts = [['Automatic', 'Deutsch and English, mixed is fine'], ['Deutsch (Schweiz)', ''], ['Deutsch (Deutschland)', ''], ['English', '']];
@@ -1132,13 +1182,13 @@ const INDEX = [
   ['6 · Shared file, picture, link', [['In the chat', '#/chat/fern-20?at=files'], ['File opens in the app', '#/open/notes'], ['Picture opens in the app', '#/open/shot1'], ['Link opens with its key', '#/open/test'], ['This link ended', '#/open/price26'], ['Save to Files / Open in Safari', '#/open/test?sheet=share'], ['Share a photo or file', '#/chat/fern-20?sheet=attach']]],
   ['7 · Finished work', [['Looks good / Ask for changes', '#/chat/fern-18']]],
   ['8 · Several workspaces and people', [['Chat with four', '#/chat/mgmt-22'], ['+ Add workspace or person', '#/add/mgmt-22']]],
-  ['0 · Needs you', [['Questions and results from every workspace', '#/needs'], ['Pinned pages on their workspace', '#/ws/fern']]],
-  ['9 · Chat info', [['Chat info', '#/info/fern-20'], ['Media', '#/media/fern-20/media'], ['Files', '#/media/fern-20/files'], ['Links', '#/media/fern-20/links'], ['Chat info, four members', '#/info/mgmt-22']]],
+  ['0 · Needs you', [['Questions and results from every workspace', '#/needs'], ['A result with one picture: Accept there', '#/needs?one'], ['Nothing needs you: what is going on', '#/needs?nothing'], ['Pinned pages on their workspace', '#/ws/fern']]],
+  ['9 · Chat info', [['Chat info', '#/info/fern-20'], ['Files and links, all kinds', '#/media/fern-20/all'], ['Media', '#/media/fern-20/media'], ['Files', '#/media/fern-20/files'], ['Links', '#/media/fern-20/links'], ['Chat info, four members', '#/info/mgmt-22']]],
   ['10 · New chat', [['Pick workspace', '#/new'], ['Talk, before', '#/new/fern/talk'], ['Talk, screen stays on', '#/new/fern/talk?rec=1'], ['Talk, after Stop: nothing sent yet', '#/new/fern/talk?rec=done'], ['Type, field on keyboard', '#/new/fern/type']]],
   ['11 · Voice message', [['Voice message with its words', '#/chat/fern-20?at=voice']]],
-  ['12 · Offline', [['Message and photo waiting to send', '#/chat/bh-4'], ['Not sent: a refused message, Try again', '#/chat/fern-21']]],
+  ['12 · Offline', [['Computer not reachable; message and photo waiting to send', '#/chat/bh-4'], ['Not sent: a refused message, Try again', '#/chat/fern-21']]],
   ['13 · Empty', [['Workspace without chats', '#/ws/pers'], ['Search without hits', '#/search?q=zebra']]],
-  ['14 · Settings', [['Settings', '#/settings'], ['Add workspace (invite link)', '#/settings/add'], ['Voice language', '#/settings/language']]],
+  ['14 · Settings', [['Settings', '#/settings'], ['The workspaces behind their line', '#/settings/workspaces'], ['Security', '#/settings/security'], ['Add workspace (invite link)', '#/settings/add'], ['Voice language', '#/settings/language']]],
   ['15 · Long messages', [["Today's style (no summary, folded by the app)", '#/chat/orch-2301?at=top'], ['With a summary', '#/chat/orch-rule?at=top'],
     ["Today's style: first line, rest folded", '#/chat/orch-2301?at=long'], ["Today's style in the reader", '#/read/orch-2301/report'], ['With a summary: real cards for the asks', '#/chat/orch-rule?at=cards'],
     ['Digest details: one row per ticket', '#/read/orch-rule/digest'], ["Today's style: digest opened", '#/read/orch-2301/digest'],
@@ -1176,7 +1226,7 @@ function render(keep, quiet) {
       case 'home':
         if (!keep) { state.swipe = r.q.get('swipe'); state.wsMenu = r.q.get('hold'); if (r.q.has('hidden')) { state.hidden = {}; for (const id of r.q.get('hidden') === 'all' ? WS.map(w => w.id) : r.q.get('hidden').split(',')) state.hidden[id] = true; state.hiddenOpen = r.q.has('open'); } }
         html = scrHome(); break;
-      case 'needs': html = scrNeeds(); break;
+      case 'needs': if (!keep) { state.oneLook = r.q.has('one'); state.nothing = r.q.has('nothing'); } html = scrNeeds(); break;
       case 'tickets': html = scrTickets(r.q.get('q') || ''); break;
       case 'ws': if (!keep) state.sheet = r.q.get('sheet') === 'wsplus' ? 'wsplus' : null; html = scrWs(s[1]); break;
       case 'search': html = scrSearch(r.q.get('q') || ''); break;
@@ -1201,7 +1251,7 @@ function render(keep, quiet) {
         else if (s[2] === 'type') html = scrType(s[1], !!r.q.get('ticket'));
         else { if (!keep) { stopTimers(); state.rec = r.q.get('rec') === 'done' ? { on: false, n: SAY.length, sec: 9 } : r.q.get('rec') ? { on: true, n: 9, sec: 6 } : null; if (state.rec && state.rec.on) runRec(); } html = scrTalk(s[1]); }
         break;
-      case 'settings': html = s[1] === 'add' ? scrAddWs() : s[1] === 'language' ? scrLang() : scrSettings(); break;
+      case 'settings': html = s[1] === 'add' ? scrAddWs() : s[1] === 'language' ? scrLang() : s[1] === 'workspaces' ? scrSetWorkspaces() : s[1] === 'security' ? scrSetSecurity() : scrSettings(); break;
       default: html = scrHome();
     }
   } catch (e) { html = scrHome(); console.error(e); }
@@ -1311,7 +1361,9 @@ document.addEventListener('click', e => {
   if (!b) { if (state.kb && e.target.closest('#thread') && !e.target.closest('a,button')) { state.kb = false; render(true); } return; }
   const act = b.dataset.act, r = parse(), c = DESK ? chat(state.lastChat) : ['chat', 'read', 'info', 'space'].includes(r.seg[0]) ? chat(r.seg[1]) : null, inRead = r.seg[0] === 'read';
   switch (act) {
-    case 'ans': { const q = QS[b.dataset.q], i = +b.dataset.i; state.ans[b.dataset.q] = { opt: i, text: q.opts[i].l, time: now() }; if (c && c.status === 'ask') c.status = q.type === 'done' ? 'done' : 'work'; if (inRead) { fromIndex = true; location.hash = '#/chat/' + c.id; } else render(true); break; }
+    case 'acceptone': { const id = b.dataset.q; state.ans[id] = { opt: 0, text: QS[id].opts[0].l, time: now() }; render(true); toast('Accepted', () => { delete state.ans[id]; render(true); }); break; }
+    case 'walkend': state.walk = null; render(true); break;
+    case 'ans': { const q = QS[b.dataset.q], i = +b.dataset.i; state.walk = c ? c.id : null; state.ans[b.dataset.q] = { opt: i, text: q.opts[i].l, time: now() }; if (c && c.status === 'ask') c.status = q.type === 'done' ? 'done' : 'work'; if (inRead) { fromIndex = true; location.hash = '#/chat/' + c.id; } else render(true); break; }
     case 'discard': state.ans[b.dataset.q] = { text: 'Discarded', discard: true, time: now() }; if (c && c.status === 'ask') c.status = 'work'; if (inRead) { fromIndex = true; location.hash = '#/chat/' + c.id; } else render(true); toast('Discarded · the helper is told'); break;
     case 'undo': delete state.ans[b.dataset.q]; if (c) c.status = 'ask'; render(true); toast('Answer taken back'); break;
     case 'reply': { const m = c.msgs.find(x => x.q === b.dataset.q); if (inRead) { fromIndex = true; location.hash = '#/chat/' + c.id + '?reply=' + m.q; break; } state.reply = { chat: c.id, q: m.q, from: m.from }; render(true); break; }

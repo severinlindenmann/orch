@@ -154,6 +154,16 @@ final class TicketChatsTests: XCTestCase {
         XCTAssertEqual(R.parts(busy, needsYou: true), [.needsYou("Needs your OK: "), .title("Mini GPS: "), .working("working…")])
     }
 
+    /// ORCH-6374: nobody knows that a computer that is not reachable works.
+    func testARowOfAComputerThatIsAwayNeverSaysWorking() {
+        typealias R = WorkspacesListRules
+        let busy = summary("ws_a", [topic("Mini GPS", .working, at: "2026-11-21T10:00:00Z")])
+        XCTAssertEqual(R.preview(busy, away: true), .init(title: "Mini GPS", text: "Computer not reachable", working: false))
+        XCTAssertEqual(R.preview(busy, away: true, told: true), .init(title: "Mini GPS", text: "Claude: on it", working: false), "the row says it above")
+        let done = summary("ws_a", [topic("Mini GPS", .done, at: "2026-11-21T10:00:00Z")])
+        XCTAssertEqual(R.preview(done, away: true).text, "Claude: on it")
+    }
+
     func testWorkspacesNewestActivityFirst() {
         let a = summary("ws_a", [topic("t_old", .working, at: "2026-11-20T09:00:00Z")])
         let b = summary("ws_b", [topic("t_new", .review, at: "2026-11-21T08:00:00Z")])

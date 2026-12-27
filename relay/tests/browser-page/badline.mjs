@@ -74,7 +74,7 @@ try {
     const say = async (text) => { const r = await call('POST', '/v1/messages', { schema: 'orch.msg/1', id: 'm_' + crypto.randomBytes(8).toString('hex'), from: id, to: 'phones', type: 'text', created_at: new Date().toISOString().replace(/\.\d+Z$/, 'Z'), body: { text } }); if (!r || r.error) throw new Error('say: ' + JSON.stringify(r)); };
     return { id, read, say };
   };
-  const ws = await desk('Offer desk'), other = await desk('Front desk'), mia = await makePerson('Mia', { [ws.id]: 'member', [other.id]: 'member' });
+  const ws = await desk('Offer desk'), other = await desk('Front desk'), mia = await makePerson('Bea', { [ws.id]: 'member', [other.id]: 'member' });
 
   browser = await headless.launch(chromium, {});
   const page = await (await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })).newPage();

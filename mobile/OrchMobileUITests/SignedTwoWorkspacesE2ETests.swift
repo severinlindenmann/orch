@@ -139,7 +139,10 @@ final class SignedTwoWorkspacesE2ETests: XCTestCase {
         XCTAssertTrue(held.contains("\"handled\": false"), "held until the phone is accepted: \(held)")
         app.terminate()
         app = launch(extra: ["-startTab", "settings"])
+        let security = el(app, "security-settings")
+        must(app, security, "Security"); app.revealWhole(security); security.tap()
         let phoneFp = el(app, "phone-fingerprint")
+        _ = phoneFp.waitForExistence(timeout: 5)
         for _ in 0..<6 where !phoneFp.isHittable { app.swipeUp() }
         must(app, phoneFp, "THIS PHONE fingerprint")
         shot("3-settings-phone-fingerprint")

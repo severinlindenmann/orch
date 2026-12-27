@@ -40,7 +40,7 @@ enum MockBig {
     static func updates(now: Date = Date()) -> [TicketUpdate] {
         names.indices.flatMap { w in (0..<ticketsPerWorkspace).map { n in
             let done = n % 5
-            var view = TicketSnapshot(title: title(w, n), status: n % 7 == 3 ? "review" : "open", summary: "The offer is compared, the letter is next.",
+            var view = TicketSnapshot(title: title(w, n), status: n % 7 == 3 ? "review" : n % 9 == 0 ? "active" : "open", summary: "The offer is compared, the letter is next.",
                                       checklist: ["Read what is there", "Compare the offers", "Write the letter", "Check the amounts", "Send it"]
                                           .enumerated().map { .init(text: $1, done: $0 < done) },
                                       running: n % 9 == 0, started: true)

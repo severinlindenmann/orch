@@ -350,7 +350,7 @@ function browseLockRow(on, empty) {
       h('div', {className:'grow stack-sm'}, h('strong', {id:'browse-lock-name'}, 'Locked mode'),
         h('p', {className:'meta', id:'browse-lock-hint', 'data-key':'browse-lock-hint', role:st.locking ? 'status' : null},
           st.locking ? (on ? 'Turning off…' : 'Closing the shared browser…')
-          : on ? 'Each ticket gets a fresh browser that only reads the sites on this list. The shared browser is off; its sign-ins are kept.'
+          : on ? 'Each ticket gets a fresh browser that only reads the sites on this list. The shared browser is off; its logins are kept.'
             : 'Off: helpers use the shared browser and open any site. Turn on to give each ticket a fresh browser that only reads the sites on this list. Pages that are open in the shared browser then close.' + (empty ? ' The list is empty, so in locked mode no page opens until you add one.' : ''))),
       h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':String(on), 'aria-labelledby':'browse-lock-name', 'aria-describedby':'browse-lock-hint',
         'data-browse-act':'lock', 'data-on':on ? '' : 'yes', 'data-key':'browse-lock-switch', disabled:st.locking})),

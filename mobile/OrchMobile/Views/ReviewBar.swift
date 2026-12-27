@@ -1,5 +1,18 @@
 import SwiftUI
 
+/// What the chat keeps of an Accept (ORCH-6358): "You accepted this · 09:35", quiet, in the middle like a day line.
+struct AcceptedLine: View {
+    let item: ConvItem
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "checkmark").accessibilityHidden(true)
+            Text([item.text, ShellTime.date(item.at).map(ShellTime.clock) ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                .multilineTextAlignment(.center)
+        }.themeFont(13).foregroundStyle(Theme.muted).padding(.vertical, 4).frame(maxWidth: .infinity)
+            .accessibilityElement(children: .combine).accessibilityIdentifier("accepted-line")
+    }
+}
+
 struct ReviewBar: View {
     let question: Question
     let onAskChanges: () -> Void
