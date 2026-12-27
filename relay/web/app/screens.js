@@ -22,14 +22,21 @@
 
   // ---- what waits for the person, from every workspace ----
   function openQs() { return D.questions.filter((q) => !V.answered[q.message.id] && wsById(q.message.from)); }
-  function needsItems() {
-    const out = openQs().filter((q) => !isHiddenHere(q.message.from)).map((q) => ({ at: q.message.created_at, q }));
-    for (const w of shownWs()) for (const m of F.rows) if (isCard(m) && wsOfItem(m) === w.id && cardOpen(m)) out.push({ at: m.created_at, m });
+  // Each entry knows its workspace, its ticket (null = the workspace's own chat) and what is kept of it once it is marked as read.
+  function needsOpen() {
+    const out = openQs().map((q) => { const b = q.message.body || {}, x = b.question || b; return { at: q.message.created_at, q, id: q.message.id, ws: q.message.from, ticket: q.message.ticket || null, words: [x.text, x.options] }; });
+    for (const m of F.rows) if (isCard(m) && wsById(wsOfItem(m)) && cardOpen(m)) out.push({ at: m.created_at, m, id: m.id, ws: wsOfItem(m), ticket: tidOf(m) || null, words: [m.summary, m.details, (m.request || {}).options, (m.command || {}).title, (m.command || {}).task] });
     return out.sort((a, b) => Date.parse(b.at || 0) - Date.parse(a.at || 0));
   }
-  function wsNeeds(ws) { return openQs().filter((q) => q.message.from === ws).length + F.rows.filter((m) => isCard(m) && wsOfItem(m) === ws && cardOpen(m)).length; }
+  const isRead = (it) => { const was = hereLoad().read[it.id]; return was !== undefined && was === R.stampOf(it.words); };
+  // the list, the red number and the icon: without what was marked as read in this browser (ORCH-6352)
+  const needsItems = () => needsOpen().filter((it) => !isHiddenHere(it.ws) && !isRead(it));
+  const needsRead = () => needsOpen().filter((it) => !isHiddenHere(it.ws) && isRead(it));
+  const wsNeeds = (ws) => needsOpen().filter((it) => it.ws === ws && !isRead(it)).length;
   function ticketsShown() {
-    return D.tickets.filter((t) => wsById(t.ws) && !isHiddenHere(t.ws)).map((t) => ({ ...t, status: status(t), review: D.questions.some((q) => q.message.from === t.ws && q.message.ticket === t.ticket && isReviewQ(q) && !V.answered[q.message.id]) }));
+    const open = new Map(), read = new Set(needsRead().map((it) => it.ws + '/' + it.ticket));
+    for (const it of needsItems()) open.set(it.ws + '/' + it.ticket, (open.get(it.ws + '/' + it.ticket) || 0) + 1);
+    return D.tickets.filter((t) => wsById(t.ws) && !isHiddenHere(t.ws)).map((t) => ({ ...t, status: status(t), open: open.get(t.id) || 0, read: read.has(t.id) && !open.has(t.id), review: D.questions.some((q) => q.message.from === t.ws && q.message.ticket === t.ticket && isReviewQ(q) && !V.answered[q.message.id]) }));
   }
 
   // The newest line of a workspace, its own chat and its tickets together, as the phone's chat list shows it.
@@ -91,22 +98,39 @@
       return `<div class="x-chat-row" role="listitem"><button type="button" class="b-row x-chat" data-open-chat="${esc(w.id)}" aria-current="${V.kind === 'chat' && V.id === w.id}">${wsb(w)}
         <span class="grow"><span class="x-line"><strong class="truncate">${esc(w.name)}</strong>${last ? `<time class="meta">${esc(when(last.at))}</time>` : ''}</span>
         <span class="x-line"><span class="truncate muted">${last ? esc((last.me ? 'You' : last.who || 'Helper') + ': ' + last.text) : 'Write here at any time.'}</span>${n ? `<span class="count" aria-label="${n} new">${n}</span>` : ''}</span>
-        <span class="x-line"><span class="meta">${esc(presenceWord(w))}</span>${need ? `<span class="badge needs">Needs you ${need}</span>` : ''}</span></span></button>${chatMenu(w, n)}</div>`;
+        <span class="x-line"><span class="meta">${esc(presenceWord(w))}</span>${need ? `<span class="badge needs">Needs you ${need}</span>` : ''}</span></span></button>${chatMenu(w, n || need)}</div>`;
     }).join('')}</div>`;
   }
   function ticketsHtml() {
-    const groups = R.ticketGroups(ticketsShown());
-    if (!groups.length) return `<div class="empty-state"><span class="ico">${ic('ticket', 20)}</span><strong>No tickets yet</strong><p>Write what you need under New ticket, and a helper starts on it.</p></div>`;
-    return groups.map((g) => `<section class="card short-group" aria-label="${esc(g.title)}"><div class="card-h x-group-h"><strong>${esc(g.title)}</strong><span class="count">${g.items.length}</span></div>
-      ${g.items.map((t) => { const w = wsById(t.ws), v = t.view || {}, tone = t.status === 'needs' || t.status === 'review' ? 'attn' : t.status === 'done' ? 'ok' : 'info';
-        const side = t.status === 'working' && v.total ? `<span class="progress-steps x-steps" role="img" aria-label="${v.done || 0} of ${v.total} steps done">${Array.from({ length: Math.min(v.total, 8) }, (_, i) => `<span class="${i < (v.done || 0) ? 'done' : i === (v.done || 0) ? 'doing' : ''}"></span>`).join('')}</span>` : badge(t.status === 'needs' && t.review ? 'review' : t.status);
+    const all = ticketsShown(), f = hereLoad().filter, ids = shownWs().map((w) => w.id), groups = R.ticketGroups(R.ticketFilter(all, f, ids));
+    if (!groups.length && all.length) return ticketFilterHtml() + `<div class="empty-state"><span class="ico">${ic('ticket', 20)}</span><strong>Nothing here</strong><p>${esc(R.filterHides(f, R.ticketPicked(f, ids).map((id) => wsById(id).name), all.length))}</p><button type="button" class="btn outline" data-ticket-show-all>Show all tickets</button></div>`;
+    if (!groups.length) return D.ws.length && !ids.length ? '<p class="muted x-list-note">All workspaces are hidden in this browser.</p>' : `<div class="empty-state"><span class="ico">${ic('ticket', 20)}</span><strong>No tickets yet</strong><p>Write what you need under New ticket, and a helper starts on it.</p></div>`;
+    return ticketFilterHtml() + groups.map((g) => `<section class="card short-group" aria-label="${esc(g.title)}"><div class="card-h x-group-h"><strong>${esc(g.title)}</strong><span class="count">${g.items.length}</span></div>
+      ${g.items.map((t) => { const w = wsById(t.ws), v = t.view || {}, tone = t.read ? 'info' : t.status === 'needs' || t.status === 'review' ? 'attn' : t.status === 'done' ? 'ok' : 'info';
+        const side = t.status === 'working' && v.total ? `<span class="progress-steps x-steps" role="img" aria-label="${v.done || 0} of ${v.total} steps done">${Array.from({ length: Math.min(v.total, 8) }, (_, i) => `<span class="${i < (v.done || 0) ? 'done' : i === (v.done || 0) ? 'doing' : ''}"></span>`).join('')}</span>` : t.read ? '<span class="badge">Read</span>' : badge(t.status === 'needs' && t.review ? 'review' : t.status);
         return `<button type="button" class="short-row" data-open-ticket="${esc(t.id)}" aria-current="${V.kind === 'ticket' && V.id === t.id}"><span class="short-ic" data-tone="${tone}">${ic(t.status === 'needs' ? (t.review ? 'cards' : 'comment') : t.status === 'done' ? 'check' : 'bolt', 16)}</span>
           <span class="grow"><span class="short-title">${t.key ? `<span class="key">${esc(t.key)}</span> ` : ''}${esc(t.title)}</span><span class="short-fact">${esc((w ? w.name + ' · ' : '') + R.ticketFact(t))}</span></span><span class="short-side">${side}</span></button>`; }).join('')}</section>`).join('');
   }
+  // The filter on top of Tickets (ORCH-6353). The last choice is there at the next start: no setting beside it.
+  function ticketFilterHtml() {
+    const f = hereLoad().filter, all = shownWs().slice().sort((a, b) => a.name.localeCompare(b.name)), picked = R.ticketPicked(f, all.map((w) => w.id));
+    const words = picked.length ? R.namesLine(picked.map((id) => wsById(id).name)) : 'All workspaces';
+    const row = (id, name, on) => `<button type="button" class="menu-item" role="menuitemcheckbox" aria-checked="${on}" data-ticket-ws="${esc(id)}"><span class="x-tick${on ? ' done' : ''}" aria-hidden="true">${on ? ic('check', 14) : ''}</span><span class="grow truncate">${esc(name)}</span></button>`;
+    return `<div class="x-ticket-filter"><div class="segmented" role="group" aria-label="Show tickets">${R.TICKET_SHOW.map(([k, t]) => `<button type="button" class="btn" data-ticket-show="${k}" aria-pressed="${f.show === k}">${t}</button>`).join('')}</div>${all.length > 1 ? `
+      <details class="dropdown" data-place-menu="tickets"${V.placeMenu === 'tickets' ? ' open' : ''}><summary class="btn ghost sm" aria-label="Workspaces: ${esc(words)}"><span class="truncate">${esc(words)}</span>${ic('chevron-down', 14)}</summary><div class="menu-pop" role="menu" aria-label="Workspaces">${row('', 'All workspaces', !picked.length)}${all.map((w) => row(w.id, w.name, picked.includes(w.id))).join('')}</div></details>` : ''}</div>`;
+  }
+  // one entry of Needs you; `can`: with Mark as read under it (the whole ticket is read, nothing is answered)
+  const needsCard = (it, can) => `<div class="x-needs-v2">${it.q ? questionCard(it.q, 'needs') : `<p class="meta">${esc((wsById(it.ws) || {}).name || '')}</p>${v2Html(it.m)}`}${can ? `<button type="button" class="btn ghost sm" data-mark-read="${esc(it.ws + '/' + (it.ticket || ''))}">${ic('check', 14)}Mark as read</button>` : ''}</div>`;
+  // the way back to what was marked as read: a quiet line at the end
+  function needsReadHtml() {
+    const items = needsRead();
+    return items.length ? `<details class="x-fold x-away" data-needs-read${V.readOpen ? ' open' : ''}><summary class="btn ghost sm"><span class="chev" aria-hidden="true"></span>${items.length} read, still open</summary>
+      <p class="meta x-list-note">Reading answers nothing: these are still open on their tickets and on your computer.</p><div class="x-needs">${items.map((it) => needsCard(it, false)).join('')}</div></details>` : '';
+  }
   function needsHtml() {
     const items = needsItems();
-    if (!items.length) return `<div class="empty-state"><span class="ico">${ic('check', 20)}</span><strong>Nothing waits for you</strong><p>Questions and results that wait for you show here, from every workspace.</p></div>`;
-    return `<div class="x-needs">${items.map((it) => (it.q ? questionCard(it.q, 'needs') : `<div class="x-needs-v2"><p class="meta">${esc((wsById(wsOfItem(it.m)) || {}).name || '')}</p>${v2Html(it.m)}</div>`)).join('')}</div>
+    if (!items.length) return `<div class="empty-state"><span class="ico">${ic('check', 20)}</span><strong>Nothing waits for you</strong><p>Questions and results that wait for you show here, from every workspace.</p></div>${needsReadHtml()}`;
+    return `<div class="x-needs">${items.map((it) => needsCard(it, true)).join('')}</div>${needsReadHtml()}
       <p class="meta x-list-note">Questions and results that wait for you, from every workspace. Answer them here.</p>`;
   }
 

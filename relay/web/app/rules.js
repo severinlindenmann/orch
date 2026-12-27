@@ -21,9 +21,34 @@
   const GROUPS = [['needs', 'Needs you'], ['working', 'Working'], ['done', 'Done']];
   function ticketGroups(tickets) {
     const by = { needs: [], working: [], done: [] };
-    for (const t of tickets) by[t.status === 'review' ? 'needs' : t.status].push(t);
+    // read = its open questions were marked as read here (ORCH-6352): it no longer stands under Needs you
+    for (const t of tickets) by[t.read ? 'working' : t.status === 'review' ? 'needs' : t.status].push(t);
     const at = (t) => Date.parse(t.at || 0) || 0;
     return GROUPS.map(([k, title]) => ({ key: k, title, items: by[k].slice().sort((a, b) => at(b) - at(a)) })).filter((g) => g.items.length);
+  }
+
+  // The filter of the Tickets list (ORCH-6353), the same as on the phone (TicketFilter.swift). f = {show: all | active |
+  // needs, ws: [workspace ids, none = every one]}; shown = the workspaces that are on the lists. A picked one that is hidden
+  // or gone filters nothing. open = its entries on Needs you, without those marked as read.
+  const TICKET_SHOW = [['all', 'All'], ['active', 'Active'], ['needs', 'Needs you']];
+  function ticketPicked(f, shown) { return ((f && f.ws) || []).filter((id) => shown.includes(id)); }
+  function ticketFilter(tickets, f, shown) {
+    const only = ticketPicked(f, shown), show = f && f.show;
+    return tickets.filter((t) => shown.includes(t.ws) && (!only.length || only.includes(t.ws))
+      && (show === 'active' ? t.status !== 'done' : show === 'needs' ? t.open > 0 : true));
+  }
+  // "Active · Pilatus and Home"; names = the picked workspaces' names
+  function namesLine(l) { return l.length < 2 ? l.join('') : l.length < 4 ? l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1] : `${l[0]}, ${l[1]} and ${l.length - 2} more`; }
+  function filterHides(f, names, count) {
+    const show = f && f.show !== 'all' ? (TICKET_SHOW.find(([k]) => k === f.show) || [])[1] : '';
+    return `The filter ${[show, namesLine(names)].filter(Boolean).join(' · ')} hides ${count === 1 ? '1 ticket' : count + ' tickets'}.`;
+  }
+
+  // What is kept of an entry marked as read: its words, so a changed question comes back (FNV-1a, 32 bit).
+  function stampOf(words) {
+    let h = 0x811c9dc5;
+    for (const c of new TextEncoder().encode(JSON.stringify(words))) h = Math.imul(h ^ c, 0x01000193) >>> 0;
+    return h.toString(16);
   }
 
   // The one line under a ticket's title in the list.
@@ -441,7 +466,7 @@
   // General chat (ORCH-6216): "Got it", "working" and where a text was put are marks on my own text, never lines of the chat.
   const isMark = (b) => !!b && !!((b.update && ['ack', 'working'].includes(b.update.kind)) || b.sorted);
 
-  const api = { isMark, keepFiles, askedFile, askedLast, FILE_WHY, mediaOf, linkParts, ticketStatus, ticketGroups, ticketFact, STATUS_WORD, installMode, tabOf, ticketView, stopView, liveWord, reviewButtons, presence, initials, FRESH_MS,
+  const api = { isMark, keepFiles, askedFile, askedLast, FILE_WHY, mediaOf, linkParts, ticketStatus, ticketGroups, TICKET_SHOW, ticketPicked, ticketFilter, namesLine, filterHides, stampOf, ticketFact, STATUS_WORD, installMode, tabOf, ticketView, stopView, liveWord, reviewButtons, presence, initials, FRESH_MS,
     groupDrop, cleanName, groupsOf, groupEventText, taskLabel, groupReplyTo, teamMembers, stripText, teamCandidates, addText, addedLine,
     mentionQuery, mentionMatches, mentionInsert, mentionsKept, dashboardUrl, publishLink, startRows, placeRows, imageAnchor, htmlAnchor, feedbackOf,
     feedbackText, locationOf, mapLink, canSpeak };

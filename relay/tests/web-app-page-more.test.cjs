@@ -14,7 +14,7 @@ const read = (f) => fs.readFileSync(path.join(WEB, f), 'utf8');
 // the order of api.rs app_js(); the last line hands the test what it looks at
 const PARTS = ['core', 'data', 'feed', 'cards-v2', 'cards', 'signin', 'screens', 'more', 'offline', 'main'];
 const SRC = `${read('app/rules.js')}\n;\n(function () {\n'use strict';\n${PARTS.map((p) => read('app/' + p + '.js')).join('\n')}
-;window.__app = { P, D, V, S, speak, cut, startWeb, startRec, stopRec, sendText, recEnd: () => finishRec(rec), draftOf: (c) => drafts[c], moreClick, openView, answerQ, F, H, needsItems, ticketsShown, unreadOf, chatsHtml, hiddenHereHtml, hereSync, readUndoEnd, render, refresh, get DEV() { return DEV; } };\n})();\n`;
+;window.__app = { P, D, V, S, speak, cut, startWeb, startRec, stopRec, sendText, recEnd: () => finishRec(rec), draftOf: (c) => drafts[c], moreClick, openView, answerQ, F, H, needsItems, needsHtml, ticketsShown, ticketsHtml, unreadOf, chatsHtml, hiddenHereHtml, hereSync, readUndoEnd, render, refresh, get DEV() { return DEV; } };\n})();\n`;
 
 // Anything on the page: takes every call, keeps what is set on it.
 function el() {
@@ -237,8 +237,8 @@ function twoWs({ lines = 3, mutes = {} } = {}) {
     const m = o.method || 'GET';
     if (p === '/v1/phone/workspaces') return json(200, [wsItem('ws_a', 'Altyca'), wsItem('ws_b', 'Berg')]);
     if (p.startsWith('/v1/phone/workspaces/') && m === 'PATCH') { const id = p.split('/').pop(); s.mutes[id] = JSON.parse(o.body).muted_until; return json(200, wsItem(id, id)); }
-    if (p === '/v1/phone/questions') return json(200, ['ws_a', 'ws_b'].map((w) => ({ message: { id: 'm_q_' + w, from: w, created_at: at(1), body: { text: 'Which one?' } } })));
-    if (p.startsWith('/v1/phone/updates')) return json(200, { items: ['ws_a', 'ws_b'].map((w) => ({ workspace: w, ticket: 't_1', key: 'K-1', title: 'Laptops', at: at(1), text: 'x' })) });
+    if (p === '/v1/phone/questions') return json(200, ['ws_a', 'ws_b'].map((w) => ({ message: { id: 'm_q_' + w, from: w, created_at: at(1), body: { text: s.words || 'Which one?' } } })).concat(s.more || []));
+    if (p.startsWith('/v1/phone/updates')) return json(200, { items: ['ws_a', 'ws_b'].map((w) => ({ workspace: w, ticket: 't_1', key: 'K-1', title: 'Laptops', at: at(1), text: 'x', ticket_view: (s.views || {})[w] })) });
     if (p === '/v1/phone/settings') return json(200, { ticket_news: s.news });
     if (p.startsWith('/v1/phone/tickets/')) { s.news = []; return json(200, { ticket_news: [] }); }
     if (p === '/v1/feed/messages') { if (s.down) return json(503, {}); s.marks.push(JSON.parse(o.body)); return json(200, {}); }
@@ -337,7 +337,7 @@ test('Read all: 1,000 messages read at once, told to the other devices only when
   s.down = false; await app.hereSync();
   assert.deepStrictEqual(s.marks.map((m) => [m.to, m.subtype, m.state.read_up_to]), [['ws_a', 'read', 1000]]);
   assert.strictEqual(app.unreadOf('ws_a', null), 0);
-  assert.ok(!(HERE in local), 'nothing is left to tell');
+  assert.deepStrictEqual(JSON.parse(local[HERE]).marks, {}, 'nothing is left to tell');
 });
 
 test('Undo of Read all puts the keyboard back on the row', async () => {
@@ -356,6 +356,86 @@ test('Read all: a line that comes later is new again', async () => {
   s.extra = [s.item('ws_a', 7)];
   await app.refresh();
   await settle(() => app.unreadOf('ws_a', null) === 1, 'only the new one counts');
+});
+
+// ---- Read all and Mark as read empty Needs you (ORCH-6352) ----
+test('Read all takes the open questions out of Needs you and its number, and Undo brings them back', async () => {
+  const s = twoWs(), local = {}, { app } = await signedIn({ net: s.net, local, tab: 'start' });
+  await settle(() => app.unreadOf('ws_a', null) === 3, 'the feed');
+  assert.match(app.chatsHtml(), /Needs you 1[\s\S]*Needs you 1/);
+  press(app, { readAll: 'ws_a' });
+  assert.deepStrictEqual([...app.needsItems().map((x) => x.q.message.id)], ['m_q_ws_b'], 'the list, the red number and the icon');
+  assert.strictEqual((app.chatsHtml().match(/Needs you 1/g) || []).length, 1, 'the row of the workspace');
+  assert.match(app.needsHtml(), /1 read, still open/);
+  assert.strictEqual(app.D.questions.length, 2, 'nothing is answered');
+  press(app, { toastUndo: '' });
+  assert.strictEqual(app.needsItems().length, 2);
+  assert.doesNotMatch(app.needsHtml(), /still open/);
+});
+
+test('Read all works when only a question is left, and it stays read after a new start', async () => {
+  const s = twoWs({ lines: 0 }), local = {};
+  let { app } = await signedIn({ net: s.net, local, tab: 'start' });
+  assert.strictEqual(app.unreadOf('ws_a', null), 0);
+  assert.match(app.chatsHtml(), /data-read-all="ws_a"/, 'the menu offers it');
+  press(app, { readAll: 'ws_a' });
+  assert.strictEqual(app.needsItems().length, 1);
+  assert.doesNotMatch(app.chatsHtml(), /data-read-all="ws_a"/);
+  ({ app } = await signedIn({ net: s.net, local, tab: 'start' }));
+  assert.strictEqual(app.needsItems().length, 1, 'kept');
+  s.words = 'Which one, really?';
+  await app.refresh();
+  assert.strictEqual(app.needsItems().length, 2, 'a changed question comes back');
+  press(app, { readAll: 'ws_a' });
+  s.more = [{ message: { id: 'm_q_new', from: 'ws_a', ticket: 't_1', created_at: new Date().toISOString(), body: { text: 'And the colour?' } } }];
+  await app.refresh();
+  assert.ok(app.needsItems().some((x) => x.q.message.id === 'm_q_new'), 'a new question comes back');
+  app.cut();
+  assert.ok(!(HERE in local), 'sign-out forgets it');
+});
+
+test('Mark as read is one ticket; opening a ticket never takes its question off the list', async () => {
+  const s = twoWs(), { app, toasts } = await signedIn({ net: s.net, tab: 'start' });
+  s.more = [{ message: { id: 'm_q_t', from: 'ws_a', ticket: 't_1', created_at: new Date().toISOString(), body: { text: 'Blue or red?', options: ['Blue', 'Red'] } } }];
+  await app.refresh();
+  assert.strictEqual(app.needsItems().length, 3);
+  app.V.kind = 'ticket'; app.V.id = 'ws_a/t_1'; app.render(); await tick(30);
+  assert.strictEqual(app.needsItems().length, 3, 'looked at, not answered: it stays');
+  assert.match(app.needsHtml(), /data-mark-read="ws_a\/t_1"/);
+  press(app, { markRead: 'ws_a/t_1' });
+  assert.deepStrictEqual([...app.needsItems().map((x) => x.q.message.id)].sort(), ['m_q_ws_a', 'm_q_ws_b'], 'the workspace\'s other question stays');
+  assert.match(toasts[toasts.length - 1], /Laptops is read. Nothing was answered./);
+  const t = app.ticketsShown().find((x) => x.id === 'ws_a/t_1');
+  assert.strictEqual(t.status, 'needs', 'the question is still open on the ticket');
+  assert.strictEqual(t.read, true);
+  press(app, { toastUndo: '' });
+  assert.strictEqual(app.needsItems().length, 3);
+  press(app, { markRead: 'ws_a/' }); // the question of the workspace's own chat
+  assert.ok(!app.needsItems().some((x) => x.q.message.id === 'm_q_ws_a'));
+});
+
+// ---- the filter of Tickets (ORCH-6353) ----
+test('Tickets: the filter thins out the list, stays after a new start, and an empty list goes back in one tap', async () => {
+  const s = twoWs(), local = {};
+  s.views = { ws_b: { title: 'Laptops', status: 'dropped' } };
+  let { app } = await signedIn({ net: s.net, local, tab: 'start' });
+  const opened = (h) => [...h.matchAll(/data-open-ticket="([^"]+)"/g)].map((m) => m[1]).sort();
+  assert.deepStrictEqual(opened(app.ticketsHtml()), ['ws_a/t_1', 'ws_b/t_1']);
+  press(app, { ticketShow: 'active' });
+  assert.deepStrictEqual(opened(app.ticketsHtml()), ['ws_a/t_1'], 'Won\'t do is not active');
+  ({ app } = await signedIn({ net: s.net, local, tab: 'start' }));
+  assert.deepStrictEqual(opened(app.ticketsHtml()), ['ws_a/t_1'], 'the choice is the default now');
+  assert.match(app.ticketsHtml(), /data-ticket-show="active" aria-pressed="true"/);
+  press(app, { ticketWs: 'ws_b' });
+  assert.deepStrictEqual(opened(app.ticketsHtml()), []);
+  assert.match(app.ticketsHtml(), /The filter Active · Berg hides 2 tickets\./);
+  press(app, { ticketShowAll: '' });
+  assert.deepStrictEqual(opened(app.ticketsHtml()), ['ws_a/t_1', 'ws_b/t_1']);
+  assert.ok(!(HERE in local), 'nothing is kept for All');
+  press(app, { ticketWs: 'ws_a' }); press(app, { ticketWs: 'ws_b' });
+  assert.strictEqual(opened(app.ticketsHtml()).length, 2, 'several');
+  press(app, { ticketWs: 'ws_a' }); press(app, { hideHere: 'ws_b' });
+  assert.deepStrictEqual(opened(app.ticketsHtml()), ['ws_a/t_1'], 'the one picked is hidden here: it filters nothing, and it is not listed');
 });
 
 test('relay admin page: stopping one old browser link says "1 old browser link stopped"', async () => {

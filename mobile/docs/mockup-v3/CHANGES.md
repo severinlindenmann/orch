@@ -256,3 +256,17 @@ Read (a helper has it); "is working…" shows only while a helper has it.
   workspace confirms, then "<workspace> is working…" (the dashboard said "is thinking…").
 - **+** works while answering in own words: up to 10 pictures or files stand above the box, each with a remove button. They go
   first; the answer names them ("See pot.jpg") and leaves only when they have arrived.
+
+## 27 Dec Reading empties Needs you (ORCH-6352)
+
+**Read all** on a workspace, and the new **Mark as read** on a ticket (under its entry on Needs you, and in the long press
+of its row), take its entries off Needs you and out of the red number. Nothing is answered: the question stands in the
+ticket with its buttons, and on the computer. Undo brings them back. A new or changed question comes back by itself.
+At the end of Needs you one quiet line, "2 read, still open", shows them again. Only opening a ticket takes nothing away.
+
+## 27 Dec A filter on Tickets that stays (ORCH-6353)
+
+On top of Tickets: **All, Active, Needs you**, and a menu with the workspaces (one, several or all). The last choice is
+there after a restart; there is no setting for it. Active leaves out Done and Won't do. When the filter leaves nothing,
+the page says which filter hides how many tickets, with **Show all tickets**. The search looks through every ticket,
+also in a workspace hidden on this phone, and says so on the row ("hidden on this phone").

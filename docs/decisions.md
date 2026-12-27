@@ -708,3 +708,6 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-26 (ORCH-6227, owner picked draft D4): **a ticket can be pinned** when it is made or opened, to follow it. Home
   shows only what is new on pinned tickets; the tab Pinned of Tickets keeps all of them, also closed ones with what came
   out, until they are unpinned. A pin never changes how a ticket runs or "I review the result".
+- 2026-12-27 (ORCH-6352, owner): **what the person marked as read leaves Needs you, unanswered.** Read all on a workspace
+  and Mark as read on a ticket take its entries off the list and out of the red number, on this phone or in this browser
+  only. The question stays open everywhere; a new or changed one comes back. Only opening a ticket takes nothing away.

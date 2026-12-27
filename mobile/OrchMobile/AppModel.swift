@@ -110,6 +110,10 @@ final class AppModel {
     /// The workspaces hidden on this phone (ORCH-6215, HiddenHere.swift).
     var hiddenHere = HiddenWorkspaces.load() { didSet { guard hiddenHere != oldValue else { return }; contentRevision &+= 1; hiddenHere.save() } }
     @ObservationIgnored let hiddenFlight = SingleFlight()
+    /// The entries of Needs you marked as read on this phone (ORCH-6352, NeedsRead.swift).
+    var needsRead = NeedsRead.load() { didSet { if needsRead != oldValue { needsRead.save() } } }
+    /// The filter of the Tickets page (ORCH-6353, TicketFilter.swift): kept, so it is there at the next start.
+    var ticketFilter = TicketFilter.load() { didSet { if ticketFilter != oldValue { ticketFilter.save() } } }
     /// Read all (ORCH-6215, ReadAll.swift): the one that can still be taken back, and per chat key what the person's
     /// other devices still have to hear (the value: how many news it took in), kept over a restart.
     @ObservationIgnored var readAllUndo: ReadAllUndo?
@@ -593,6 +597,7 @@ final class AppModel {
         var ticketsByKey: [String: Ticket]?
         var summaries: [WorkspaceSummary]?
         var rooms: [RoomRow]?
+        var allRooms: [RoomRow]?
         var archivedCount: Int?
         var items: [ConversationID: [ConvItem]] = [:]
         var resolved: [ConversationID: ConversationID] = [:]
@@ -633,7 +638,7 @@ final class AppModel {
         let read = reads.state
         guard derivedCache.read != read else { return }
         derivedCache.read = read
-        derivedCache.rooms = nil; derivedCache.summaries = nil; derivedCache.archivedCount = nil
+        derivedCache.rooms = nil; derivedCache.allRooms = nil; derivedCache.summaries = nil; derivedCache.archivedCount = nil
     }
 
     /// Everything the chat views draw from.
@@ -650,6 +655,10 @@ final class AppModel {
             d.workspaces = shownWorkspaces   // hidden on this phone: not in Tickets, the search or the count
             return ChatBuilder.rooms(d, read: readState)
         }
+    }
+    /// With the ones hidden on this phone: only the search of the Tickets page looks there (ORCH-6353).
+    var allChatRooms: [RoomRow] {
+        hiddenHere.hidden.isEmpty ? chatRooms : cached(\.allRooms, marks: true) { ChatBuilder.rooms(chatData, read: readState) }
     }
     var totalUnread: Int { chatRooms.reduce(0) { $0 + $1.unread } }
     func workspace(_ id: String) -> Workspace? { workspaces.first { $0.id == id } }
@@ -1971,6 +1980,7 @@ final class AppModel {
             questions.removeAll { $0.message.from == workspaceId }; questionLog = questionLog.filter { $0.value.message.from != workspaceId }
             ticketPins.removeAll { $0.workspace == workspaceId }
             hiddenHere.forget(workspaceId)
+            ticketFilter.workspaces.removeAll { $0 == workspaceId }
             for i in outbox.items where i.workspace == workspaceId { outbox.discard(i.clientId) }
             path = []; message = nil
         } catch { handle(error) }
@@ -2212,7 +2222,7 @@ final class AppModel {
         UserDefaults.standard.removeObject(forKey: "v2ReadSent"); UserDefaults.standard.removeObject(forKey: "v2ClientIds")
         keptCommands = []; KeptCommands.wipe(besideOutbox: outboxDirectory); HeldAnswer.all = [:]
         UserDefaults.standard.removeObject(forKey: "chatOutbox")
-        ticketPins = []; hiddenHere = HiddenWorkspaces(); readAllTimer?.cancel(); readAllTimer = nil; readAllUndo = nil; readAllWaiting = [:]
+        ticketPins = []; hiddenHere = HiddenWorkspaces(); needsRead = NeedsRead(); ticketFilter = TicketFilter(); readAllTimer?.cancel(); readAllTimer = nil; readAllUndo = nil; readAllWaiting = [:]
         reads.clear(); blobCache.empty(); BlobDiskCache.delete(blobDirectory); verifiedCardFiles = [:]
         archive = ArchiveStore(); UserDefaults.standard.removeObject(forKey: ArchiveStore.defaultsKey)
         UserDefaults.standard.removeObject(forKey: HiddenQuestions.defaultsKey); NotificationCenter.default.post(name: .orchPhoneReset, object: nil)

@@ -139,9 +139,9 @@ extension AppModel {
     func space(_ id: String, workspace: String) -> WorkspaceSpace? { self.workspace(workspace)?.spaces?.first { $0.id == id } }
     func space(chat ticket: String, workspace: String) -> WorkspaceSpace? { self.workspace(workspace)?.spaces?.first { $0.chat == ticket } }
 
-    /// What waits for the person in one Space: its part of the Needs you list.
+    /// What waits for the person in one Space, marked as read or not: like a ticket, the Space keeps its open questions.
     func spaceHolds(_ id: String, workspace: String) -> [NeedsYouRules.Hold] {
-        needsYou.holds.filter { $0.conversation.workspace == workspace && $0.space?.id == id }
+        needsOpen.holds.filter { $0.conversation.workspace == workspace && $0.space?.id == id }
     }
 
     /// The Space's chat as the screen shows it.

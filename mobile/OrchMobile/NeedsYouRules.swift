@@ -95,8 +95,11 @@ enum NeedsYouRules {
 }
 
 extension AppModel {
-    /// Everything that waits for the person, from every workspace.
-    var needsYou: NeedsYouRules.List {
+    /// What the list and its red number show: what waits for the person and was not marked as read here (ORCH-6352).
+    var needsYou: NeedsYouRules.List { needsSplit.left }
+    var needsSplit: (left: NeedsYouRules.List, read: NeedsYouRules.List) { NeedsYouRules.split(needsOpen, read: needsRead) }
+    /// Everything that waits for the person, from every workspace, read or not.
+    var needsOpen: NeedsYouRules.List {
         let known = Set(workspaces.map(\.id)), shown = Set(shownWorkspaces.map(\.id))
         let requests = Array(v2.requests.values)
         let answered = Set(v2Accepted.keys)

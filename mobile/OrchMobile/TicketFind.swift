@@ -63,6 +63,8 @@ struct TicketFind: Equatable, Sendable {
     var hits: [FoundTicket] = []
     /// How many more tickets match on the computers than they listed.
     var more = 0
+    /// The workspaces hidden on this phone were asked too (the Tickets page).
+    var withHidden = false
     /// The relay is older than the search: nothing is asked.
     var relayOld = false
 

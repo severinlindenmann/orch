@@ -3054,6 +3054,15 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 .device-app .x-away-row>.grow{flex:1;min-width:0}
 .device-app .x-away-row>.btn{flex:none}
 .device-app .x-away-row+.x-away-row{border-top:1px solid var(--border)}
+/* ORCH-6352, ORCH-6353: Mark as read under an entry of Needs you, what was read (.x-away), the filter on top of Tickets */
+.device-app .x-needs-v2{display:grid;gap:var(--s1);min-width:0}
+.device-app .x-needs-v2>.btn{justify-self:start;color:var(--text-muted)}
+.device-app .x-ticket-filter{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);min-width:0}
+.device-app .x-ticket-filter .segmented{flex-wrap:nowrap}
+.device-app .x-ticket-filter .segmented .btn{white-space:nowrap}
+.device-app .x-ticket-filter>.dropdown{margin-left:auto;min-width:0;max-width:100%}
+.device-app .x-ticket-filter>.dropdown>summary{max-width:12rem}
+.device-app .x-ticket-filter .menu-pop{max-width:min(20rem,calc(100vw - 32px));max-height:60dvh;overflow-y:auto}
 .device-app .x-start-body{display:grid;gap:var(--s2);padding:var(--s3) var(--s4)}
 .device-app .x-start-body>.meta{margin:0}
 .device-app .x-start-open{justify-content:center;width:100%}
