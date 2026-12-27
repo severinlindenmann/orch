@@ -228,7 +228,7 @@ REST = {
     "workspace/src/orch/triage.py": {"start": PRESSED},
     "workspace/src/orch/walkcall.py": {"start_helper": OWN},
     "workspace/src/orch/watchdog.py": {"_start": OWN},
-    "workspace-addons/insights/src/orch_insights/checkup_core.py": {"start": PRESSED},
+    "workspace-addons/skills/src/orch_skills/checkup_core.py": {"start": PRESSED},
     "workspace-addons/dashboard/src/orch_dashboard/actions.py": {
         "_run_start": PRESSED,
         "_session_reopen": PRESSED,

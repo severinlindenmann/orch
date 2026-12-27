@@ -10,7 +10,7 @@ import pytest
 from conftest import seal_append
 from jsonschema import Draft202012Validator, FormatChecker
 
-from orch import cli_record, config, hider, pagelaunch, pagesession
+from orch import cli_record, config, hider, pagelaunch
 from orch import home as orch_home
 from orch.errors import Refused
 from orch.record import RecordWriter, record_dir
@@ -144,13 +144,6 @@ def test_relay_refresh_keeps_the_admin_policy(ws):
 # ------------------------------------------------------------------ narrowing and retention
 
 
-def test_insights_is_a_page_server(ws):
-    assert "insights" in pagelaunch.LAUNCH_SERVERS and "insights" in pagesession.SERVERS
-    pagesession.PageSession(ws, "insights")  # accepted as a page server
-    token = pagelaunch.write_launch_token(ws, "insights")  # orch ships the add-on (its manifest)
-    assert token and pagelaunch.consume_launch_token(ws, "insights", token)
-
-
 def test_a_wrong_launch_token_leaves_the_pending_link(ws, monkeypatch):
     """ORCH-3724: any well-formed POST /session spent the pending one-time link (it then said "already
     used"). A wrong token now leaves it; the right one spends it, and so does expiry."""
@@ -165,23 +158,15 @@ def test_a_wrong_launch_token_leaves_the_pending_link(ws, monkeypatch):
     assert not (orch_home.key_dir(ws) / "launch-dashboard.token").exists()  # expired: spent
 
 
-def test_insights_launch_token_refused_without_a_shipped_manifest(ws, monkeypatch):
-    """Insights in LAUNCH_SERVERS is not enough: the launch token needs the add-on in SHIPPED_ADDONS. With it
-    unshipped (an older orch) no token is written and none is accepted; focus and dashboard keep theirs."""
-    from orch import addons
-
-    monkeypatch.setattr(addons, "SHIPPED_ADDONS", tuple(n for n in addons.SHIPPED_ADDONS if n != "insights"))
-    assert "insights" not in addons.SHIPPED_ADDONS
-    assert not pagelaunch.launch_server_ok("insights")
+def test_an_add_on_page_gets_no_launch_token(ws):
+    """Only the dashboard has a sign-in: a planted token file for another page does not count either
+    (Insights had a sign-in of its own until ORCH-4795)."""
     with pytest.raises(orch_home.Refused):
         pagelaunch.write_launch_token(ws, "insights")
-    assert not (orch_home.key_dir(ws) / "launch-insights.token").exists()
     orch_home._write_private(
         orch_home.key_dir(ws) / "launch-insights.token", f"{'a' * 32}\n{int(time.time()) + 30}\n"
     )
-    assert (
-        pagelaunch.consume_launch_token(ws, "insights", "a" * 32) is False
-    )  # a planted token file does not count
+    assert pagelaunch.consume_launch_token(ws, "insights", "a" * 32) is False
     assert pagelaunch.launch_url(ws, "insights", "http://127.0.0.1:1/") == "http://127.0.0.1:1/"
     token = pagelaunch.write_launch_token(ws, "dashboard")
     assert token and pagelaunch.consume_launch_token(ws, "dashboard", token)

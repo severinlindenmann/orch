@@ -24,6 +24,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
 
+from . import checkup
+
 DEFAULT_PORT = 8436
 NONCE_ENV = "ORCH_SKILLS_NONCE"
 KIT_FILES = (
@@ -38,7 +40,7 @@ KIT_FILES = (
     "date.js",
     "widgets.js",
 )
-WEB_FILES = ("index.html", "skills.js")
+WEB_FILES = ("index.html", "skills.js", "health.js")
 TYPES = {"html": "text/html; charset=utf-8", "css": "text/css; charset=utf-8", "js": "text/javascript"}
 PLAIN = "text/plain; charset=utf-8"
 NOT_READ = "Skills could not read its data. Try again in a moment."
@@ -116,11 +118,21 @@ def _vouch_keys(root: Path) -> tuple[str | None, str | None]:
         return None, None
 
 
+def _usage_on(root: Path) -> bool:
+    """The page that shows how often each skill is used is on here (the list links to it)."""
+    try:
+        from orch import addons
+
+        return "usage" in addons.active(root)
+    except Exception:  # noqa: BLE001 - a link is never worth a failure
+        return False
+
+
 class Handler(BaseHTTPRequestHandler):
     timeout = 10
 
-    def __init__(self, *args, data: PageData, nonce: str, vouch=None, **kwargs):
-        self.data, self.nonce = data, nonce
+    def __init__(self, *args, data: PageData, health: PageData, nonce: str, vouch=None, **kwargs):
+        self.data, self.health, self.nonce = data, health, nonce
         self.vouch = vouch if vouch is not None else (lambda: _vouch_keys(data.root))
         super().__init__(*args, **kwargs)
 
@@ -181,6 +193,14 @@ class Handler(BaseHTTPRequestHandler):
             except (RuntimeError, OSError) as e:
                 return self._not_read(503, path, e)
             return self._send(200, json.dumps(body, ensure_ascii=False).encode(), "application/json")
+        if path == "/api/health":  # the Health check card: read on its own, so the list never waits for it
+            body = {**self.health.get(fresh=query == "fresh=1"), "usage": _usage_on(self.data.root)}
+            return self._send(200, json.dumps(body, ensure_ascii=False).encode(), "application/json")
+        if path.startswith("/api/health/") and checkup.PROPOSAL.fullmatch(path[12:]):
+            shown = checkup.shown(self.data.root, path[12:])
+            if shown is None:
+                return self._send(404, b"not found")
+            return self._send(200, json.dumps(shown, ensure_ascii=False).encode(), "application/json")
         if path.startswith(
             "/api/item/"
         ):  # one editable item's text for the editor (read only; Save is a dashboard click)
@@ -220,8 +240,11 @@ def make_server(root: Path, port: int = DEFAULT_PORT, gather=None, nonce: str | 
     """Bind 127.0.0.1:<port>; with port 0 any free port. Callers own its lifetime; tests pass a fake gather and
     `vouch` (a callable giving the vouch words)."""
     data = PageData(root.resolve(), gather)
+    health = PageData(root.resolve(), checkup.page)
     nonce = os.environ.get(NONCE_ENV, "") if nonce is None else nonce
-    return ThreadingHTTPServer(("127.0.0.1", port), partial(Handler, data=data, nonce=nonce, vouch=vouch))
+    return ThreadingHTTPServer(
+        ("127.0.0.1", port), partial(Handler, data=data, health=health, nonce=nonce, vouch=vouch)
+    )
 
 
 def serve_in_background(root: Path, port: int | None = None) -> ThreadingHTTPServer | None:
