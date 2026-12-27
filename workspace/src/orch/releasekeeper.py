@@ -126,6 +126,7 @@ def fix_target(labels) -> int | None:
 
 
 PHASE_CHECKS = "gate"  # the stored phase of a release whose pull request waits for checks and its card
+REPLACEABLE_JOB = "mobile"  # the one job another develop push may replace (ORCH-6346)
 ROLLUP_JOBS = {"gate"}  # a roll-up of the other jobs: the jobs themselves are judged
 # The checks a release pull request must REPORT before it is judged: the required checks of the branch it goes
 # INTO (main). main has none of its own today, so the roll-up. Never develop's: develop's banned-words is
@@ -793,8 +794,9 @@ class World:
         """The newest develop commit whose own push runs finished green (ORCH-314), judged job by job like any
         other run (known-red jobs and the roll-up do not count): every workflow of the after-merge set
         (github.release_after_merge, ORCH-1128), so a commit with one of them red, running or missing is never
-        a release candidate. develop's push runs are never cancelled, so every commit has an answer. None when
-        none of the last ten push runs is green."""
+        a release candidate. A newer push never cancels a whole develop run; a commit whose waiting phone
+        suite another push replaced is not green (run_state, ORCH-6346). None when none of the last ten push
+        runs is green."""
         first, *rest = self.cfg.after_merge
         known = self.known_red()
         seen: set[str] = set()
@@ -2655,6 +2657,16 @@ def highlight_block(items: list[str], budget: int) -> str:
 # ---------------------------------------------------------------- the pass
 
 
+def replaced_jobs(jobs: list[dict]) -> set[str]:
+    """The names of the phone jobs another develop push replaced while they waited (ORCH-6346, ci.yml):
+    every one cancelled without a single step. Empty when one started, or the list does not say its steps.
+    Which push is newer does not matter: an older one that asks for its turn late replaces a newer one."""
+    phone = [j for j in jobs if str(j.get("name") or "").split(" / ")[0] == REPLACEABLE_JOB]
+    if not all(j.get("conclusion") == "cancelled" and j.get("steps") == [] for j in phone):
+        return set()
+    return {str(j.get("name")) for j in phone}
+
+
 def run_state(
     w: World,
     workflow: str,
@@ -2671,7 +2683,8 @@ def run_state(
     so the run's own conclusion (red through them) is not the signal. `strict`: a failed read of the jobs is
     Refused, never judged (see World.jobs). `own` (the ids of the runs the keeper started for this release):
     only those runs are looked at, so a run somebody else started on the same branch decides nothing
-    (ORCH-5297)."""
+    (ORCH-5297). A develop push whose waiting phone suite another push replaced, with nothing else red, is
+    "none": not red, and not green either, because the phone suite never ran on it (ORCH-6346)."""
     mine = [
         r
         for e in events
@@ -2690,9 +2703,11 @@ def run_state(
             return "pending", r, []
         return ("green" if r.get("conclusion") == "success" else "red"), r, []
     noted, state = [], "green"
+    pushed = branch == "develop" and r.get("event") == "push"  # only a develop push shares the phone turn
+    replaced = replaced_jobs(jobs) if pushed else set()
     for j in jobs:
         name = j.get("name") or ""
-        if name in ROLLUP_JOBS:
+        if name in ROLLUP_JOBS or name in replaced:
             continue
         entry = known_name(name, known)
         if entry is not None:
@@ -2703,6 +2718,8 @@ def run_state(
             state = "pending" if state == "green" else state
         elif j.get("conclusion") not in ("success", "skipped", "neutral"):
             state = "red"
+    if replaced and state == "green":
+        state = "none"
     return state, r, noted
 
 
