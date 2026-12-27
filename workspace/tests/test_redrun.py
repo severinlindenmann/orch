@@ -13,6 +13,7 @@ from orch import redrun, runs, tickets
 from orch import releasekeeper as rk
 
 REPO = "acme/app"
+(ROLLUP,) = rk.ROLLUP_JOBS
 SHA = "4" * 40
 URL = f"https://github.com/{REPO}/actions/runs/"
 RELEASE, NIGHTLY, CLOCK = 52049448701, 52049886466, 52055855036
@@ -54,7 +55,7 @@ def actions():
     gh = Actions()
     gh.add(RELEASE, "e2e", ["e2e (1/2)", "e2e (2/2)"], e2e_log(*SCENARIOS), "release-test/108-44444444")
     gh.add(NIGHTLY, "e2e", ["e2e (2/2)", "e2e (1/2)"], e2e_log(*reversed(SCENARIOS)))
-    gh.add(CLOCK, "ci", ["clock / at 23:59:40 UTC", "gate"], f"clock\tx\t2026Z FAILED {NODE}", event="push")
+    gh.add(CLOCK, "ci", ["clock / at 23:59:40 UTC", ROLLUP], f"clock\tx\t2026Z FAILED {NODE}", event="push")
     return gh
 
 
@@ -159,7 +160,7 @@ def test_the_expert_says_a_later_run_on_the_ticket_it_joined(proj, role, actions
         ("ci", ["e2e (1/2)"], e2e_log("P5"), {}),  # another workflow
         ("e2e", ["e2e (1/2)"], "no test named", {}),  # not known which tests
         ("e2e", ["e2e (1/2)"], None, {}),  # the log is not there
-        ("e2e", ["gate"], "", {}),  # only the roll-up job: nothing to compare
+        ("e2e", [ROLLUP], "", {}),  # only the roll-up job: nothing to compare
     ],
 )
 def test_a_really_different_failure_gets_its_own_ticket(proj, role, actions, started, wf, jobs, log, kw):

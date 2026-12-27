@@ -21,7 +21,6 @@ from orch.errors import Refused
 
 DONE = frozenset({"done", "dropped", "wontdo", "archived"})
 RED = ("failure", "timed_out", "startup_failure")
-ROLLUP_JOBS = frozenset({"gate"})  # a roll-up of the other jobs: it says nothing about what failed
 TEST_BRANCH = "release-test/"  # the release keeper tests a develop commit on a branch of this name
 MAX_LOOK = 20  # runs named on open tickets that are read from GitHub per look-up, the newest first
 
@@ -69,7 +68,10 @@ def _out(gh: Gh, args: list[str]) -> str | None:
 
 def _view(gh: Gh, repo: str, rid: str) -> dict | None:
     """{"where": workflow and branch, "jobs": the failed ones} of a run; None = not known, or a run of a pull
-    request (it says nothing about the branch itself)."""
+    request (it says nothing about the branch itself). The roll-up job does not count: it says nothing about
+    what failed."""
+    from orch.releasekeeper import ROLLUP_JOBS  # it imports this module
+
     fields = "workflowName,headBranch,event,jobs"
     try:
         v = json.loads(_out(gh, ["run", "view", rid, "--repo", repo, "--json", fields]) or "null")
