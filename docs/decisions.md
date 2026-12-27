@@ -118,6 +118,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   a person at a terminal chooses the sign-in and its account (`python -m orch.spare use`), kept in the orch home and
   never in `.orch/config.toml`. The session there works without asking, whatever the workspace's permission mode is;
   the person says yes to that in the same step (`workspace/src/orch/spare_auto.py`).
+- 2026-12-27 (ORCH-6409): **spare computers are set up on the dashboard, Settings > Spare computers**, not with a
+  new orch command. Only the signed-in owner; adding a computer, choosing the sign-in and switching on take the
+  one-time person grant, so a helper stays refused. Off keeps the chosen sign-in.
 - 2026-12-22 (ORCH-4719, owner picked the full version): **a refused command prints the command that works** on its
   own `Next:` line, in the command line only; people also see the refusal's text (dashboard, phone), so
   no new command goes into it. Refusals are counted over all workspaces of a computer (`orch diag refusals`), with

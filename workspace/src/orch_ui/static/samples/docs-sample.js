@@ -612,7 +612,7 @@ window.DOCS_SAMPLE = {
       },
       {
        "if": "No",
-       "then": "It waits its turn: high, normal, low priority, then oldest first"
+       "then": "It waits its turn (priority, then age), or goes to a spare computer you switched on"
       }
      ]
     },
