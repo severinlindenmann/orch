@@ -481,7 +481,7 @@ def test_do_it_starts_the_helper_at_once_not_at_the_next_pass(ws, monkeypatch):
     thread = threading.Thread(target=s.run_forever, daemon=True)
     thread.start()
     try:
-        assert _soon(lambda: any(c["args"] == ["relay", "pickups"] for c in calls(ws)), 30), "no first pass"
+        assert _soon(lambda: any(c["args"][:2] == ["run", "to-read"] for c in calls(ws)), 30), "no first pass"
         time.sleep(1)  # that pass is over, the loop waits
         add_ticket(ws, "t_doit0001", title="From Management")
         (ws / "ended-t_doit0001").write_text("")
