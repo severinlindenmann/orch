@@ -211,9 +211,12 @@ def _no_source_catalog(monkeypatch):
     """orch update asks the source which add-ons the new orch ships (addons._fetch_source_catalog, a network
     read for a GitHub source): never from a test. None = unknown, the running orch's own catalog is used."""
     monkeypatch.setattr(addons, "_fetch_source_catalog", lambda r, at: None)
+    monkeypatch.setattr(addons, "_fetch_tested", lambda r, at: None)  # the same for the tested versions
     addons._source_catalog_cache.clear()
+    addons._tested_cache.clear()
     yield
     addons._source_catalog_cache.clear()
+    addons._tested_cache.clear()
 
 
 @pytest.fixture(autouse=True)

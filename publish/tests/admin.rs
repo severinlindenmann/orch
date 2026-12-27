@@ -81,8 +81,11 @@ async fn admin_create_shows_prompt_and_edit() {
     assert!(id.starts_with("ws_") && id.len() == 13);
     assert!(prompt.contains("orch addon add publish --yes\n  orch publish connect"));
     assert!(prompt.contains(&format!(
-        "orch publish connect https://publish.test --workspace {id} --token {tok}"
+        "orch publish connect https://publish.test --workspace {id}\nWhen it asks for the token, paste: {tok}\n"
     )));
+    // never on a command line (ORCH-5187)
+    assert!(!prompt.contains("--token") && !prompt.contains("-Token"));
+    assert_eq!(prompt.matches(tok).count(), 1);
     assert!(prompt.contains("onboarding.sh") && prompt.contains("onboarding.ps1"));
 
     let l = t
@@ -247,15 +250,17 @@ async fn admin_onboarding_scripts() {
             && sh.text().contains("https://publish.test")
             && sh
                 .text()
-                .contains("orch addon add publish --yes\nexec orch publish connect")
+                .contains("orch addon add publish --yes\nprintf '%s\\n' \"$TOKEN\" | orch publish connect")
     );
+    assert!(!sh.text().contains("--token \"$TOKEN\""));
     assert!(!sh.text().contains("__PUBLISH_URL__"));
     // test config uses the default ref
     assert!(sh.text().contains("orch/main/install.sh") && sh.text().contains("ORCH_REF=\"main\""));
     let ps = call(&t.public, "GET", "/onboarding.ps1", &[], vec![]).await;
     assert!(
         ps.text().contains("param(")
-            && ps.text().contains("orch publish connect")
+            && ps.text().contains("$Token | orch publish connect")
+            && !ps.text().contains("--token")
             && !ps.text().contains("__INSTALL_URL__")
     );
     assert_eq!(

@@ -98,6 +98,9 @@ def test_installer_refuses_an_address_that_changes_the_rest_of_the_line(tmp_path
         f = tmp_path / name
         f.write_text(f"#!/bin/sh\necho \"$*\" >> '{asked}'\nexit 1\n")
         f.chmod(0o755)
+    curl = tmp_path / "curl"  # the list of tested versions: this source has none
+    curl.write_text("#!/bin/sh\nprintf 404\n")
+    curl.chmod(0o755)
     env = {
         "PATH": f"{tmp_path}:/usr/bin:/bin",
         "HOME": str(tmp_path),
