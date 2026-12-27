@@ -687,7 +687,7 @@ snapshots and `grant` states. It sends each **once**, to `person` or the chat; t
 - The relay only moves a value forward (§6.2) and never over a settled value.
 - The owner moves forward, confirms the relay's value, or **overrides** it with another settled or run value. It
   never moves back to `open` or `read`.
-- Views add "· from the relay" to the label ("Allowed in the browser · from the relay") until the owner's event is
+- Views add "· sent" to the label ("Allowed in the browser · sent") until the owner's event is
   applied. Only the `relay` envelope field makes an event the relay's.
 
 ### 12.5 Device keys (D4)
@@ -828,7 +828,7 @@ chat (its General chat, its ticket chats), so it numbers them itself; the relay 
 | `ms_device_key`, `ms_device_write` | key only by pairing; every device write signed by its own key |
 | `ms_relay_settle` | first settled wins, `409`, retries, `rev`, the `relay` field |
 | `ms_owner_recheck` | the owner checks again, confirms or overrides with a higher `rev` |
-| `ms_fold_relay` | relay and owner state together, "from the relay" label |
+| `ms_fold_relay` | relay and owner state together, "sent" label |
 | `ms_reader`, `ms_read_marks` | one mark per (reader, chat), only grows, never past the last `seq` |
 | `ms_next_seq`, `ms_host_seq` | the host numbers its items to `person`, outside the envelope bytes; the relay keeps the number (§12.11) |
 | `ms_sub_event`, `ms_sub_text` | the reduced subscriber event; its texts without a file key or view token |

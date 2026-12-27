@@ -563,7 +563,7 @@ pub fn ms_fold_relay(events: &[Value]) -> Value {
         }
     }
     if cur.from_relay {
-        label.push_str(" · from the relay");
+        label.push_str(" · sent");
     }
     json!({"value": cur.value, "where": cur.where_, "from_relay": cur.from_relay, "ignored": ignored,
         "gap": gap, "label": label})

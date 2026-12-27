@@ -159,7 +159,7 @@ final class VisualFixTests: XCTestCase {
         XCTAssertEqual(ChatsRowRules.preview("Hi", starting: true, working: true), "Getting started…")
         XCTAssertEqual(WorkspaceView.helperLine(name: "Finance", lastLine: " Hi "), "Hi", "its own last message, also while a ticket's helper works")
         XCTAssertEqual(WorkspaceView.helperLine(name: "Finance", lastLine: ""), "Talk to Finance")
-        XCTAssertEqual(WorkspaceView.activeOrder, [.waitingOnYou, .review, .working, .paused, .backlog])
+        XCTAssertEqual(WorkspaceView.activeOrder, [.waitingOnYou, .review, .working, .waiting, .paused, .backlog])
         for token in LookData.colors.map(\.id) {
             XCTAssertFalse(["amber", "teal", "green", "lime"].contains(WorkspaceBadge.identityColor(token)), token)
         }

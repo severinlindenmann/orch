@@ -921,7 +921,7 @@ def _fanout_v2(root: Path, m: dict, env) -> str | None:
       checked here the same way and refused when it fails.
     - a `state` `item` the relay wrote itself (`relay: {settled}`, D1): the relay is its author, like
       RELAY_MADE_TYPES; no sender may write `relay` (the relay refuses it). About an item this workspace owns
-      it only shows "· from the relay" until this workspace's own state replaces it. About another
+      it only shows "· sent" until this workspace's own state replaces it. About another
       workspace's item (a copy the relay fans out to the chat's other workspaces, §12.1) nothing here uses
       it (onesend.note_relay_state); it is not that workspace's message, so it never counts against its
       contact as unsigned or Not valid (ORCH-2872).

@@ -2,7 +2,7 @@ import SwiftUI
 
 /// A request to the person from the feed (message standard §4, §6.2, §12; ORCH-2834): the summary, the details, then
 /// one button per option (the recommended one filled). After the answer the buttons go and the state shows where it was
-/// answered: "Answered on the phone · from the relay" until the workspace checks it, "Answered in the browser",
+/// answered: "Answered on the phone · sent" until the workspace checks it, "Answered in the browser",
 /// "Answered in the workspace", "No longer needed".
 struct RequestCardView: View {
     let card: RequestCard
