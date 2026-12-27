@@ -532,16 +532,15 @@ def test_a_handed_over_task_holds_up_the_workspace_that_sent_it(proj, run, rel):
     assert card["waits"] == {"group": "work", "name": "Work waits", "holds": "Reports waits"}
 
 
-def test_a_wait_on_a_workspace_knows_whether_it_received_the_task(proj, run, rel, monkeypatch):
+def test_a_wait_on_a_workspace_knows_whether_it_received_the_task(proj, run, rel):
     from orch import relay_view, tickets
 
     connect(run, rel)
     tid, mid = _handed(run)
     assert run("wait", tid, "--on", "external:Reports")[0] == 0
     off = lambda: relay_view.not_received(proj, tickets.load(proj, tid))  # noqa: E731
-    assert not off(), "just sent: it may still arrive"
-    monkeypatch.setattr(relay_view, "NOT_THERE_AFTER_S", -1)
-    assert off()
+    sent = next(e for e in relay_view._sent(proj) if e["id"] == mid)
+    assert off() == sent["at"], "since when: the page counts the minute"
     assert run("wait", tid, "--on", "external:the printer")[0] == 0
     assert not off(), "only a wait on that workspace"
     assert run("wait", tid, "--on", "external:Reports")[0] == 0

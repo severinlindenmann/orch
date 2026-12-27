@@ -968,8 +968,9 @@ def _mark_wait_workspace(root: Path, t: dict) -> None:
 
 
 def _mark_wait_unreceived(root: Path, t: dict) -> None:
-    """ORCH-6418: `wait_unreceived` on a ticket that waits on a workspace which has not received its message yet
-    (the core reads its own files, no network), so the page says more than "Waits: Archive"."""
+    """ORCH-6418: `wait_unreceived` on a ticket that waits on a workspace which has not received its message yet:
+    when that was sent (the core reads its own files, no network). The page says so once a minute is over: this
+    answer is kept until a file changes, so it cannot count the minute itself."""
     t.pop("wait_unreceived", None)  # never a stored one
     w = t.get("waiting_on")
     if t.get("status") != "waiting" or not isinstance(w, dict) or w.get("kind") != "external":
@@ -977,8 +978,9 @@ def _mark_wait_unreceived(root: Path, t: dict) -> None:
     try:
         from orch import relay_view
 
-        if relay_view.not_received(root, t):
-            t["wait_unreceived"] = True
+        at = relay_view.not_received(root, t)
+        if at:
+            t["wait_unreceived"] = at
     except Exception:  # noqa: BLE001 - an older orch core or an unreadable file: only "Waits: <name>"
         return
 

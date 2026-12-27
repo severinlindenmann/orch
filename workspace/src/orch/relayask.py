@@ -456,13 +456,23 @@ def tell_working(root: Path) -> None:
     for r in waiting:
         mid, tid = r["id"], r["ticket"]
         try:
-            closed = tickets.load(root, tid).get("status") in tickets.CLOSED
+            t = tickets.load(root, tid)
         except (Refused, OSError, ValueError, KeyError):
-            closed = True  # its ticket is gone
-        if not closed and _has_read(root, tid, mid, r.get("run")):
+            over[mid] = tid  # its ticket is gone
+            continue
+        closed = t.get("status") in tickets.CLOSED
+        # ORCH-6417: a line on a task they handed over goes with the task: kept until that is finished
+        on_task = bool(((t.get("ext") or {}).get("relay") or {}).get("message"))
+        if on_task and r.get("run") and t.get("status") in ("review", "done"):
+            _tell_state(root, mid, tid, "done", "Done")
+            if f"{mid}/done" not in relay.receipts(root)["given"] and _message_here(root, mid):
+                continue  # a file was busy: asked again on the next pass
+        elif not closed and _has_read(root, tid, mid, r.get("run")):
             _tell_state(root, mid, tid, "working", "Working on it")
             if f"{mid}/working" not in relay.receipts(root)["given"] and _message_here(root, mid):
                 continue  # a file was busy: asked again on the next pass
+            if on_task:
+                continue
         elif not closed:
             continue
         over[mid] = tid

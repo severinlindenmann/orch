@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 
 import pytest
-from test_relay_hand_over_result import HAND_OVER, PEER, connect, msg
+from test_relay_hand_over_result import HAND_OVER, connect, msg
 
 from orch import relay, runs, tickets
 
@@ -149,3 +149,28 @@ def test_a_line_a_person_moved_away_is_not_started_by_do_it(proj, run, rel):
     relay.apply_request_answers(proj)
     assert [r for r in relay.pickups(proj, waiting=True) if r["ticket"] == t["id"]] == []
     assert tickets.load(proj, t["id"])["status"] != "dropped", "the task itself goes on"
+
+
+@pytest.mark.parametrize("while_it_ran", [True, False])
+def test_the_sender_reads_done_for_the_line_when_the_task_is_finished(
+    proj, run, rel, monkeypatch, while_it_ran
+):
+    """The task's helper has the line in its first prompt, so a short run can end before orch looked once."""
+    from orch import relayask, toread
+
+    t = _waits_with_a_line(proj, run, rel)
+    run("relay", "allow", HAND_OVER, "--once")
+    run("relay", "done", HAND_OVER)
+    relay.apply_request_answers(proj)
+    toread.pickup_started(proj, LINE, "r_task0001")
+    if while_it_ran:
+        with monkeypatch.context() as m:
+            m.setattr(relayask, "_has_read", lambda *a: True)
+            for _ in range(2):
+                relayask.tell_working(proj)
+        assert _states(rel) == ["waiting", "accepted", "working"]
+    assert run("ticket", "status", t["id"], "review")[0] == 0
+    for _ in range(2):
+        relayask.tell_working(proj)
+    assert _states(rel)[-1] == "done" and _states(rel).count("done") == 1
+    assert "accepted" not in _row(proj)

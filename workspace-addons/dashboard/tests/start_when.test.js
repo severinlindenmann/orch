@@ -80,7 +80,9 @@ test('the status line names the event; an old wait keeps its words', () => {
   // ORCH-6418: a workspace that is off
   const onArchive = {id:'t_a', status:'waiting', waiting_on:{kind:'external', ref:'Archive'}};
   assert.equal(helpers.waitWords(onArchive, all), 'Waits: Archive');
-  assert.equal(helpers.waitWords({...onArchive, wait_unreceived:true}, all), 'Waits: Archive, which has not received this yet. It arrives by itself when that workspace runs again');
+  const ago = s => new Date(Date.now() - s * 1000).toISOString();
+  assert.equal(helpers.waitWords({...onArchive, wait_unreceived:ago(20)}, all), 'Waits: Archive', 'just sent: it may still arrive');
+  assert.equal(helpers.waitWords({...onArchive, wait_unreceived:ago(70)}, all), 'Waits: Archive, which has not received this yet. It arrives by itself when that workspace runs again');
   assert.equal(helpers.waitWords({...waiting, waiting_on:{kind:'ticket', ref:'ORCH-12', on:'done'}}, all), 'Starts when ORCH-12 is Done');
   assert.equal(helpers.waitWords({...waiting, waiting_on:{kind:'ticket', ref:'ORCH-12'}}, all), 'Waits for ORCH-12');
 });
