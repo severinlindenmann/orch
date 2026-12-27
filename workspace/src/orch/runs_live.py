@@ -55,6 +55,7 @@ from orch import (
     procs,
     runhooks,
     runs,
+    startrule,
     termserver,
     tickets,
 )
@@ -2613,7 +2614,7 @@ def pass_answer(root: Path, tid: str, q: dict, by: str, *, wait: bool = True) ->
     webhookcheck.settle hands over a released call.
     wait=False (a person's answer command): the start runs in a detached `orch run _resume`, so the answer
     returns right after it is saved; a start can take minutes (filling the ticket's copy, a slow disk)."""
-    if by.startswith("agent:") or _quotes_a_held_call(q):
+    if not startrule.ask("answer", None, sender=not (by.startswith("agent:") or _quotes_a_held_call(q))):
         return None
     target = answer_target(root, tid, q)
     if target != tid:
@@ -3736,8 +3737,9 @@ def start_waiting(root: Path, quick: bool = False) -> list[str]:
             continue  # ORCH-2510: a live session outside orch works it; it starts once that session ends
         if _line_limit(root, tid):
             continue  # ORCH-4784: its account is used up; one behind it on another account may go
-        phone = items[0].get("phone")
-        if phone and not people.phone_may_start(root, str(phone), items[0].get("at")):
+        phone, at = items[0].get("phone"), items[0].get("at")
+        may = not phone or people.phone_may_start(root, str(phone), at)
+        if not startrule.ask("in_line", None, sender=may):
             continue  # ORCH-1161: the phone that asked for it was cut, unpaired or tied again meanwhile
         prepare = all(i.get("prepare") for i in items)  # Save without starting (ORCH-738)
         with contextlib.suppress(Exception):

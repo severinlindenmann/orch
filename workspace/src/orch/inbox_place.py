@@ -28,7 +28,7 @@ import contextlib
 import hashlib
 from pathlib import Path
 
-from orch import config, dispatcher, inbox_sorted, inbox_suggest, people, runs, tickets, worklimits
+from orch import config, dispatcher, inbox_sorted, inbox_suggest, people, runs, startrule, tickets, worklimits
 from orch.errors import Refused
 from orch.text import clean_untrusted
 
@@ -141,44 +141,56 @@ def _point_line(pt: dict) -> str:
 
 
 def may_start(root: Path, item: dict, msg: dict, ticket: dict, how: str, by: str) -> tuple[bool, str]:
-    """(True, "") when this put may start or wake the ticket's helper, else (False, the plain reason)."""
+    """(True, "") when this put may start or wake the ticket's helper, else (False, the plain reason): the one
+    start rule (startrule.ask), with what the Inbox knows about the item."""
     if how not in MAY_START:
-        return False, "a guess or a helper only adds the note"
-    if item.get("point"):  # ORCH-3062: a call holds other people's words: who sent it is not who wrote it
-        return False, "a point from a call only adds the note"
-    if how == "named":
-        frm, src = str(item.get("from", "")), item.get("source")
-        if msg.get("ticket") != ticket["id"]:
-            return False, "the sender did not name this ticket"
-        if src == "phone":
-            if not people.phone_may_start(root, frm, item.get("came_at")):
-                return False, "the sender may not start work here"
-        elif src == "workspace":
-            from orch import relay
+        kind = "guess" if how == "guess" else "agent"
+    elif item.get("point"):  # ORCH-3062: a call holds other people's words: who sent it is not who wrote it
+        kind = "point"
+    else:
+        kind = "share" if how == "named" else "put"
+    said = startrule.ask(
+        kind,
+        ticket,
+        sender=lambda: _sender_may(root, item, msg, ticket, how, by),
+        auto=lambda: config.dispatcher_on(root),
+        running=lambda: bool(runs.snapshot(root, ticket["id"]).held),
+        line=lambda: _held_back(root, ticket),
+    )
+    return said.yes, said.why
 
-            if not relay.may_give_tasks(root, frm):
-                return False, "that workspace may not give tasks here"
-        else:
-            return False, "this sender may not start work here"
-    elif not people.person_may(root, by, "start"):
-        return False, "you may not start work here"
-    if not config.dispatcher_on(root):
-        return False, "orch starts no helper by itself (turn it on: orch config set workflow.dispatcher on)"
-    if runs.snapshot(root, ticket["id"]).held:
-        return True, ""  # a helper is on it: it gets the item as input (a wake, no new start)
+
+def _sender_may(root: Path, item: dict, msg: dict, ticket: dict, how: str, by: str) -> tuple[bool, str]:
+    if how != "named":
+        return people.person_may(root, by, "start"), "you may not start work here"
+    frm, src = str(item.get("from", "")), item.get("source")
+    if msg.get("ticket") != ticket["id"]:
+        return False, "the sender did not name this ticket"
+    if src == "phone":
+        ok = people.phone_may_start(root, frm, item.get("came_at"))
+        return ok, "the sender may not start work here"
+    if src == "workspace":
+        from orch import relay
+
+        return relay.may_give_tasks(root, frm), "that workspace may not give tasks here"
+    return False, "this sender may not start work here"
+
+
+def _held_back(root: Path, ticket: dict) -> str | None:
+    """What holds a start orch makes by itself on this ticket right now, or None."""
     if why := dispatcher.why_not(root, ticket):
-        return False, why
+        return why
     may, why = worklimits.may_build(root, ticket)
     if not may:
-        return False, why
+        return why
     tg = dispatcher.target(root)
     if tg["held"]:
-        return False, tg["held"]
+        return tg["held"]
     if tg["target"] <= 0:
-        return False, tg["why"]  # e.g. the weekly budget is used up
+        return tg["why"]  # e.g. the weekly budget is used up
     if dispatcher.working(root) >= tg["target"]:
-        return False, f"every helper place is in use ({tg['why']})"
-    return True, ""
+        return f"every helper place is in use ({tg['why']})"
+    return None
 
 
 def wake_id(mid: str, tid: str) -> str:

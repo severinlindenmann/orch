@@ -63,7 +63,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from orch import brake, config, history, holders, runs, runs_live, tickets, worklimits
+from orch import brake, config, history, holders, runs, runs_live, startrule, tickets, worklimits
 from orch.errors import Refused
 
 BY = "agent:dispatcher"
@@ -395,7 +395,7 @@ def candidates(root: Path, every: list[dict] | None = None) -> list[dict]:
     rows = []
     for t in tickets.list_all(root) if every is None else every:
         tid = t.get("id")
-        if why_not(root, t, queued) is not None:
+        if not startrule.ask("dispatcher", t, line=lambda t=t: why_not(root, t, queued)):
             continue
         factory = _factory_work(t, root)
         prio = runs_live.PRIORITIES.index(tickets.priority(t))

@@ -18,7 +18,7 @@ import contextlib
 import re
 from pathlib import Path
 
-from orch import config, runs, spaces, statefile, tickets
+from orch import config, runs, spaces, startrule, statefile, tickets
 from orch.errors import LockBusy, Refused
 
 _BUSY = "Another helper of this space is being started. Try again in a moment."
@@ -584,6 +584,8 @@ def start_woken(root: Path, tid: str, by: str, w: dict, priority: str = "normal"
     add-on's wake (ORCH-6171): within the space's helper limit, on the tool kept with the wait.
     Returns how it went, for the history line."""
     agent = w.get("agent") if isinstance(w.get("agent"), str) else None
+    if not (may := startrule.ask("woken", None)):
+        return f"it could not start: {may.why}"
     try:
         got = start_or_line(root, tid, by, agent)
         if got == "line":
