@@ -51,6 +51,7 @@ from .data import (
     patch_settings,
 )
 from .events import Revisions
+from .parts import Waiting
 from .state_cache import StateCache
 from .views import ViewPuller
 
@@ -1631,6 +1632,13 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         return origin.lower() in (f"http://{host}", f"https://{host}")
 
     def do_GET(self):
+        waiting = getattr(self.server, "waiting", None)
+        if waiting is None:
+            return self._get()
+        with waiting.on(self.path.partition("?")[0]):  # Health names an answer that takes too long (ORCH-6428)
+            return self._get()
+
+    def _get(self):
         self._t_in = time.perf_counter()  # the speed chip's ping says how long this request was in here
         self._trace()
         path, _, query = self.path.partition("?")
@@ -3733,7 +3741,13 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             state = self.server.state_cache.patch_click(tid)
         if state is None:
             look = self.server.state_cache.look()  # before the read: a change during it makes the copy stale
-            state = load_state(self.root, orch_bin=self.orch_bin, fresh=True, with_settings=True)
+            state = load_state(
+                self.root,
+                orch_bin=self.orch_bin,
+                fresh=True,
+                with_settings=True,
+                parts=self.server.state_cache.parts_now(fresh=True),
+            )
             self.server.state_cache.invalidate(state, look)  # before the reply's own keys are added
         self._send_state(state, reply)
 
@@ -4138,6 +4152,7 @@ def make_server(
     srv.frame_passes = framepass.FramePasses()
     srv.revisions = Revisions(root)
     srv.state_cache = StateCache(root, orch_bin, srv.revisions)
+    srv.waiting = Waiting(srv.state_cache.note_slow)
     srv.act_ids = actids.ActIds()
     srv.root = root  # warm() reads every ticket for /api/tickets once the first state is built (ORCH-523)
     srv.puller = puller  # ... and pulls each add-on tab's view once (warm_views)
@@ -4155,7 +4170,7 @@ def make_server(
             other.page_port = srv.page_port
             other.frame_passes = srv.frame_passes
             other.revisions, other.state_cache = srv.revisions, srv.state_cache
-            other.act_ids = srv.act_ids
+            other.act_ids, other.waiting = srv.act_ids, srv.waiting
             srv.remote_servers.append(other)
     srv.remote_server = srv.remote_servers[0] if srv.remote_servers else None
     if orch_bin == actions.SELF:  # the real server: the automatic update looks once a minute (off by default)
