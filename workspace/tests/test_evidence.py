@@ -473,3 +473,14 @@ def test_a_ticket_file_is_found_from_a_folder_below_the_workspace(proj, run, mon
     code, out, _ = run("check", "done", tid, "c1", "--file", spelling.format(tid=tid))
     assert code == 0, out
     assert tickets.load(proj, tid)["checklist"][0]["evidence"][0]["type"] == "file"
+
+
+def test_a_summary_alone_is_refused_and_says_so(proj, run, tid):
+    """ORCH-6368: helpers gave only --summary and were not told why that is no evidence."""
+    code, out, err = run("check", "done", tid, "c1", "--summary", "exported 3 files")
+    said = out + err
+    assert code == 2 and "a summary alone is not evidence" in said
+    assert "--summary" in said and "--note" in said and "exported 3 files" not in said
+    assert not read(proj, tid)["checklist"][0].get("done")
+    code, out, err = run("check", "done", tid, "c1", "--summary", "  ")
+    assert code == 2 and "summary alone" not in out + err

@@ -2616,6 +2616,10 @@ def pass_answer(root: Path, tid: str, q: dict, by: str, *, wait: bool = True) ->
     returns right after it is saved; a start can take minutes (filling the ticket's copy, a slow disk)."""
     if not startrule.ask("answer", None, sender=not (by.startswith("agent:") or _quotes_a_held_call(q))):
         return None
+    if q.get("kind") == "relay:request":  # ORCH-6311: orch asked, so only the automation starts this helper
+        with contextlib.suppress(OSError):
+            runs.wake_path(root).parent.mkdir(parents=True, exist_ok=True)
+            runs.wake_path(root).touch()
     target = answer_target(root, tid, q)
     if target != tid:
         return _pass_to_asker(root, tid, target, q, by, wait)
