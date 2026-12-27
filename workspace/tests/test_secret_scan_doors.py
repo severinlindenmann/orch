@@ -468,7 +468,7 @@ OUTBOUND = {
         "scan_outgoing"
     },  # an old outbox entry is scanned again before it posts
     ("relay.py", "post_v2"): {"scan_outgoing"},  # a v2 read mark or command state, before it is sealed
-    ("relay.py", "transcribe"): {"scan_blob"},  # the recording is scanned before it goes to the relay
+    ("relay_files.py", "transcribe"): {"scan_blob"},  # the recording is scanned before it goes to the relay
     # ORCH-4021 (owner): publish scans the NAMES only (file, folder, app, every path inside), never contents
     ("publish.py", "scan_names"): {"find"},  # the shared name and every path inside (ORCH-2076)
     ("publish.py", "bundle"): {"scan_names"},
@@ -494,7 +494,7 @@ WIRE_CALLERS = {
     ): "share_file scans names via _file_content / scan_names; deploy scans names via pack",
     ("publish.py", "profile"): "net.profile scans the body (refuse_if_secret_in) before the PATCH",
     ("relay_send.py", "_post_message"): "posts the outbox bytes after _message / _flush_outbox scanned them",
-    ("relay.py", "transcribe"): "scans the recording itself (scan_blob) before the POST",
+    ("relay_files.py", "transcribe"): "scans the recording itself (scan_blob) before the POST",
     ("relay_pairing.py", "connect_code"): "sends the one-time code and the access key orch just made, "
     "over https, never after a redirect; no text or file of the person",
 }
