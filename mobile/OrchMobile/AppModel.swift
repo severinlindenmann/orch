@@ -110,6 +110,10 @@ final class AppModel {
     /// The workspaces hidden on this phone (ORCH-6215, HiddenHere.swift).
     var hiddenHere = HiddenWorkspaces.load() { didSet { guard hiddenHere != oldValue else { return }; contentRevision &+= 1; hiddenHere.save() } }
     @ObservationIgnored let hiddenFlight = SingleFlight()
+    /// The entries of Needs you marked as read on this phone (ORCH-6352, NeedsRead.swift).
+    var needsRead = NeedsRead.load() { didSet { if needsRead != oldValue { needsRead.save() } } }
+    /// The filter of the Tickets page (ORCH-6353, TicketFilter.swift): kept, so it is there at the next start.
+    var ticketFilter = TicketFilter.load() { didSet { if ticketFilter != oldValue { ticketFilter.save() } } }
     /// Read all (ORCH-6215, ReadAll.swift): the one that can still be taken back, and per chat key what the person's
     /// other devices still have to hear (the value: how many news it took in), kept over a restart.
     @ObservationIgnored var readAllUndo: ReadAllUndo?
@@ -283,6 +287,8 @@ final class AppModel {
     let outboxDirectory: URL
     /// Commands waiting to be sent again, read from their file once (AppModel+V2 `kept`).
     @ObservationIgnored var keptCommands: [JSONValue]?
+    /// The last pull of the feed got to its end: only then an Accept that waited goes out (ORCH-6361).
+    @ObservationIgnored var feedWhole = false
     /// Forgets the logins and pages of the in-app browser (Safari view); tests put their own in.
     static var clearBrowser: () -> Void = { SFSafariViewController.DataStore.default.clearWebsiteData(completionHandler: nil) }
     private let defaults: UserDefaults
@@ -431,6 +437,7 @@ final class AppModel {
         questions = signedOnly ? checkedQuestions(s.questions) : s.questions
         questionLog = signedOnly ? s.questionLog.filter { $0.value.message.envelope != nil } : s.questionLog
         updates = s.updates
+        ownReviews.merge(s.ownReviews ?? [:]) { now, _ in now }
         answers = s.answers
         messagesNext = s.messagesNext
         if let kept = s.feed, var fold = kept.fold, feedCursor == nil, v2 == V2Fold() {   // ORCH-3535: go on from here
@@ -469,7 +476,7 @@ final class AppModel {
         let cut = listed.count > kept.count
         LocalSnapshotStore.save(LocalSnapshot(phoneId: phone, savedAt: lastUpdated ?? Date(), workspaces: workspaces.map(current), questions: questions,
             questionLog: questionLog, messages: kept, updates: updates, answers: answers,
-            messagesNext: cut ? nil : messagesNext, feed: feedCursor.map { KeptFeed(cursor: $0, fold: v2) },
+            ownReviews: ownReviews, messagesNext: cut ? nil : messagesNext, feed: feedCursor.map { KeptFeed(cursor: $0, fold: v2) },
             verdicts: verdicts.saved(messages: kept, questions: questions)), to: snapshotURL)
     }
 
@@ -593,6 +600,7 @@ final class AppModel {
         var ticketsByKey: [String: Ticket]?
         var summaries: [WorkspaceSummary]?
         var rooms: [RoomRow]?
+        var allRooms: [RoomRow]?
         var archivedCount: Int?
         var items: [ConversationID: [ConvItem]] = [:]
         var resolved: [ConversationID: ConversationID] = [:]
@@ -633,7 +641,7 @@ final class AppModel {
         let read = reads.state
         guard derivedCache.read != read else { return }
         derivedCache.read = read
-        derivedCache.rooms = nil; derivedCache.summaries = nil; derivedCache.archivedCount = nil
+        derivedCache.rooms = nil; derivedCache.allRooms = nil; derivedCache.summaries = nil; derivedCache.archivedCount = nil
     }
 
     /// Everything the chat views draw from.
@@ -650,6 +658,10 @@ final class AppModel {
             d.workspaces = shownWorkspaces   // hidden on this phone: not in Tickets, the search or the count
             return ChatBuilder.rooms(d, read: readState)
         }
+    }
+    /// With the ones hidden on this phone: only the search of the Tickets page looks there (ORCH-6353).
+    var allChatRooms: [RoomRow] {
+        hiddenHere.hidden.isEmpty ? chatRooms : cached(\.allRooms, marks: true) { ChatBuilder.rooms(chatData, read: readState) }
     }
     var totalUnread: Int { chatRooms.reduce(0) { $0 + $1.unread } }
     func workspace(_ id: String) -> Workspace? { workspaces.first { $0.id == id } }
@@ -690,9 +702,18 @@ final class AppModel {
     func undoAnswer(_ q: Question) {
         guard !sendingAnswers.contains(q.id), pendingAnswers[q.id] != nil else { return }
         undoTimers[q.id]?.cancel(); undoTimers[q.id] = nil; pendingAnswers[q.id] = nil; pendingAnswerAt[q.id] = nil
-        chosenAnswers[q.id] = nil
+        chosenAnswers[q.id] = nil; takeBackAccept(q.id)
         haptic(.light)
     }
+    /// An Accept on Needs you shows as the chosen answer while it can be undone (HeldAccept.swift sends it); nil ends that.
+    func holdPending(_ qid: String, _ option: String?, at: Date = Date()) {
+        pendingAnswers[qid] = option; pendingAnswerAt[qid] = option == nil ? nil : at
+    }
+    @ObservationIgnored var acceptTimers: [String: Task<Void, Never>] = [:]
+    /// The Undo of an Accept on Needs you (ORCH-6361): longer than on a card, a whole result is accepted.
+    @ObservationIgnored var acceptHold: Double = 5
+    /// The chat this phone just answered in: it offers the next one that needs the person (WalkRules).
+    var walkFrom: WalkRules.Answered?
     /// The question and Discard flag of each answer in its undo window.
     @ObservationIgnored private var chosenAnswers: [String: (question: Question, discard: Bool)] = [:]
     /// Ends the undo window of one answer and sends it (a second call for the same answer does nothing).
@@ -1388,13 +1409,16 @@ final class AppModel {
         chooseAnswer(q, QuestionCardRules.discarded, discard: true)
     }
 
-    func answer(_ q: Question, with option: String, discard: Bool = false) async {
+    /// `queued`: called with its client_id when the answer is in the outbox, before it is sent.
+    func answer(_ q: Question, with option: String, discard: Bool = false, queued: (String) async -> Void = { _ in }) async {
         if discard && !QuestionCardRules.showsDiscard(q) { return }
         if q.isAllow && !q.message.body.options.contains(option) { return }
         let me = credentials?.phoneId
         dropRefusedAnswer(to: q.id)
-        outbox.enqueueAnswer(question: q, answer: option, discard: discard)
+        let item = outbox.enqueueAnswer(question: q, answer: option, discard: discard)
         markAnswered(q)
+        walked(q.message.ticket.map { .topic(workspace: q.message.from, ticket: $0) } ?? .general(workspace: q.message.from))
+        await queued(item.clientId)
         let events = await outbox.flush(using: client, route: answerRoute)
         guard credentials?.phoneId == me, me != nil || useMock else { return }   // signed out meanwhile: drop the late result
         if events.contains(.offline) { transportDown = true; announcement = "No connection. Your answer waits on this phone." }
@@ -1463,6 +1487,16 @@ final class AppModel {
         if answeredElsewhereAt[qid] == nil { answeredElsewhereAt[qid] = Date() }
     }
 
+    /// This phone's own answers to results the relay took (question or request id -> words and time): kept over a restart, so
+    /// the ticket's chat still shows them (ORCH-6358).
+    private(set) var ownReviews: [String: OwnReview] = [:] { didSet { contentRevision &+= 1 } }
+    func keepReview(_ id: String, words: String) {
+        guard questionLog[id]?.isReview == true || questions.contains(where: { $0.id == id && $0.isReview }) || v2.requests[id]?.isReview == true else { return }
+        ownReviews[id] = OwnReview(words: words, at: Date())
+        for old in ownReviews.sorted(by: { $0.value.at > $1.value.at }).dropFirst(OwnReview.keep) { ownReviews[old.key] = nil }
+        scheduleSnapshot()
+    }
+
     func answerTime(for questionId: String) -> Date? {
         if let sent = answerSentAt[questionId] { return sent }
         return outbox.items.first { $0.kind == .answer && $0.questionMessageId == questionId }
@@ -1474,7 +1508,7 @@ final class AppModel {
         for e in events {
             switch e {
             case .answered(_, let qid, let opt):
-                answerSentAt[qid] = Date()
+                answerSentAt[qid] = Date(); keepReview(qid, words: opt)
                 let shown = questions.first { $0.id == qid }.map { QuestionCardRules.label($0, opt) } ?? opt
                 answers[qid] = opt; answerTick += 1; announcement = "Answer sent: \(shown)"
             case .answerTaken(_, let qid, let text):
@@ -1601,6 +1635,7 @@ final class AppModel {
               closed: { [weak self] in self?.putBack($0) },
               answered: { [weak self] item in
                   guard let self, let q = item.questionMessageId else { return }
+                  self.keepReview(q, words: item.answer ?? "")
                   if item.feedAnswer != nil { self.setV2Answer(q, accepted: .some(RequestCard.Option.ownId), failed: .some(nil)) }
                   else { self.answerSentAt[q] = Date(); self.answers[q] = item.answer ?? "" }
               })
@@ -1648,7 +1683,7 @@ final class AppModel {
     /// What the conversation builders read.
     var conversationInputs: ConversationInputs {
         cached(\.inputs) {
-            ConversationInputs(workspaces: workspaces, messages: messages, tickets: tickets, questions: chatData.questions, answers: answers,
+            ConversationInputs(workspaces: workspaces, messages: messages, tickets: tickets, questions: chatData.questions, answers: answers, ownReviews: ownReviews,
                                outbox: outbox.items, speak: settings.speak, erased: archive.erased,
                                commands: v2Commands.value(v2.commands), requests: v2Requests.value(v2.requests),
                                notes: v2Notes.value(v2.notes), news: newsLeft(TicketNewsRules.unseen(settings.ticketNews)), spaceChats: spaceChats)
@@ -1971,7 +2006,9 @@ final class AppModel {
             questions.removeAll { $0.message.from == workspaceId }; questionLog = questionLog.filter { $0.value.message.from != workspaceId }
             ticketPins.removeAll { $0.workspace == workspaceId }
             hiddenHere.forget(workspaceId)
+            ticketFilter.workspaces.removeAll { $0 == workspaceId }
             for i in outbox.items where i.workspace == workspaceId { outbox.discard(i.clientId) }
+            for held in HeldAccept.all.values where held.workspace == workspaceId { takeBackAccept(held.id) }
             path = []; message = nil
         } catch { handle(error) }
     }
@@ -2208,11 +2245,12 @@ final class AppModel {
         speech.reset(); settings = PhoneSettings(); messagesNext = nil; messagesWholeTo = nil; readToTheStart = false; olderFailed = false; ticketPages = [:]; ticketOnly = []; relayLacksTicketPages = false
         SharedDropStore.shared()?.removeAll(); ShareUploadPass.save(nil)   // shared drops of this pairing never go up under the next one (ORCH-4003)
         liveFlushTask?.cancel(); liveFlushTask = nil; livePending = []; feedPulling = false
-        v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; feedReread = false; v2CapsTold = false; v2Pending = [:]; v2Accepted = [:]; v2Failed = [:]; v2ChosenTimers.values.forEach { $0.cancel() }; v2ChosenTimers = [:]; v2Chosen = [:]; v2OwnWords = [:]; v2ClientIds = [:]; v2Choices = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
+        v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; feedReread = false; v2CapsTold = false; v2Pending = [:]; v2Accepted = [:]; v2Failed = [:]; v2ChosenTimers.values.forEach { $0.cancel() }; v2ChosenTimers = [:]; v2Chosen = [:]; v2OwnWords = [:]; ownReviews = [:]; v2ClientIds = [:]; v2Choices = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
         UserDefaults.standard.removeObject(forKey: "v2ReadSent"); UserDefaults.standard.removeObject(forKey: "v2ClientIds")
         keptCommands = []; KeptCommands.wipe(besideOutbox: outboxDirectory); HeldAnswer.all = [:]
+        HeldAccept.all = [:]; acceptTimers.values.forEach { $0.cancel() }; acceptTimers = [:]; walkFrom = nil
         UserDefaults.standard.removeObject(forKey: "chatOutbox")
-        ticketPins = []; hiddenHere = HiddenWorkspaces(); readAllTimer?.cancel(); readAllTimer = nil; readAllUndo = nil; readAllWaiting = [:]
+        ticketPins = []; hiddenHere = HiddenWorkspaces(); needsRead = NeedsRead(); ticketFilter = TicketFilter(); readAllTimer?.cancel(); readAllTimer = nil; readAllUndo = nil; readAllWaiting = [:]
         reads.clear(); blobCache.empty(); BlobDiskCache.delete(blobDirectory); verifiedCardFiles = [:]
         archive = ArchiveStore(); UserDefaults.standard.removeObject(forKey: ArchiveStore.defaultsKey)
         UserDefaults.standard.removeObject(forKey: HiddenQuestions.defaultsKey); NotificationCenter.default.post(name: .orchPhoneReset, object: nil)

@@ -31,6 +31,8 @@ import XCTest
 
     private func phoneFingerprint(_ size: String?) -> (XCUIApplication, XCUIElement) {
         let app = launch(["-startTab", "settings"], size: size)
+        let security = app.buttons["security-settings"]
+        XCTAssertTrue(security.waitForExistence(timeout: 15)); app.revealWhole(security); security.tap()
         let value = app.descendants(matching: .any)["phone-fingerprint"].firstMatch
         XCTAssertTrue(value.waitForExistence(timeout: 15))
         for _ in 0..<15 where !value.isHittable { app.swipeUp() }

@@ -3650,6 +3650,40 @@ def test_a_question_tells_the_phone_the_decision_first_lines_only_with_the_switc
     assert {k: sent[2][k] for k in new_keys & set(sent[2])} == {"decision_first": True}  # the flag-only shape
 
 
+def test_a_question_tells_the_phone_why_an_answer_is_suggested(proj, monkeypatch):
+    """ORCH-6361, contracts/vectors/question-because-v1.json: the helper's reason goes next to the recommended
+    option, one line, hidden and cut like the title; without a reason the body is as before."""
+    from conftest import CONTRACTS, ensure_keys
+
+    from orch import addons, config, relay, tickets
+
+    vec = json.loads((CONTRACTS / "vectors" / "question-because-v1.json").read_text(encoding="utf-8"))
+    want = {v["name"]: v["message"]["body"] for v in vec["valid"]}
+    addons.workspace_id(proj, create=True)
+    ensure_keys(proj)
+    config.set_decision_first(proj, False)
+    sent = []
+    monkeypatch.setattr(
+        relay, "_message", lambda root, to, type_, body, tid, **kw: sent.append(body) or {"id": "m_q1"}
+    )
+    monkeypatch.setattr(relay, "send_text", lambda *a, **k: None)
+    full = want["with-a-reason"]
+    tid = tickets.create(proj, full["title"], "human:tester")["id"]
+    tickets.ask(
+        proj, tid, full["text"], full["options"], full["recommended"], "agent:claude",
+        because=full["because"].replace(" DATE ", "  DATE\n"),
+    )  # fmt: skip
+    q = tickets.load(proj, tid)["questions"][0]
+    t = tickets.load(proj, tid)
+    relay.send_question(proj, t, q)
+    relay.send_question(proj, t, {**q, "because": None})
+    relay.send_question(proj, t, {**q, "recommended": None})
+    relay.send_question(proj, t, {**q, "because": "x" * 5000})  # cannot be shown safely: left out
+    assert sent[0] == full
+    assert sent[1] == want["no-reason-no-line"]
+    assert "because" not in sent[2] and "because" not in sent[3]
+
+
 def test_allow_words_rp4(proj, run, rel):
     """RP4 A: three buttons that say what they do; the sender's words are on the card; old words count."""
     from orch import relay

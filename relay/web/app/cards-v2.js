@@ -9,10 +9,20 @@
     const picked = chosen(m, st);
     return `${picked ? `<p class="x-chosen" data-chosen>${ic('check', 14)} ${esc(picked)}</p>` : ''}<p class="qstatus ${ok ? 'sent' : 'undone'}" role="status" data-settled="${esc(st.value)}">${esc(stateLabel(st))}</p>${st.reason ? `<p class="meta">${esc(st.reason)}</p>` : ''}`;
   }
-  // The answer or decision that settled the item, in the words the person picked (a device write in the feed).
+  // The answer or decision that settled the item (a device write in the feed).
+  const settledBy = (m, st) => F.rows.find((r) => r.subtype === (m.kind === 'command' ? 'decision' : 'answer') && r.reply_to === m.id && (!st.by || st.by === 'human:' + r.from || (r.via && r.via.person === st.by)));
+  // The person's own answer to a result, from any of their devices: a line of the ticket's chat (screens.js ticketPane), so the card does not say it
+  // a second time (ORCH-6358). null = open, answered by someone else, another answer counts, or no words.
+  function reviewTold(m) {
+    if (m.kind !== 'request' || m.subtype !== 'review') return null;
+    const st = itemState(m.id), w = RANK[st.value] < 2 ? null : settledBy(m, st);
+    if (!w || !isMine(w.from) || (st.value === 'answered' && !st.relay && st.reason)) return null;
+    const a = w.answer || {}, text = R.reviewSaid({ review: true }, { answer: a.option === 'accept' ? 'accept' : a.text });
+    return text === undefined ? null : { id: m.id, at: new Date(Math.max(Date.parse(w.created_at) || 0, Date.parse(m.created_at) || 0)).toISOString(), text };
+  }
+  // The same in the words the person picked.
   function chosen(m, st) {
-    const sub = m.kind === 'command' ? 'decision' : 'answer';
-    const w = F.rows.find((r) => r.subtype === sub && r.reply_to === m.id && (!st.by || st.by === 'human:' + r.from || (r.via && r.via.person === st.by)));
+    const sub = m.kind === 'command' ? 'decision' : 'answer', w = settledBy(m, st);
     if (!w) return '';
     if (sub === 'answer') return optWord(m, (w.answer && (w.answer.label || w.answer.text)) || '');
     const d = w.decision || {}, sc = (d.grant && d.grant.scope) || {};
@@ -36,7 +46,7 @@
   }
   // The review question's wire words (accept, changes) as every other view says them; other labels stay as written.
   const optWord = (m, label) => (m.subtype === 'review' && QWORD[label]) || label;
-  function requestCard(m) {
+  function requestCard(m, told) {
     const st = itemState(m.id), open = RANK[st.value] < 2 && cardOpen(m), rq = m.request || {}, dis = F.busy[m.id] || !DKEY ? ' disabled' : '';
     const opts = Array.isArray(rq.options) ? rq.options : [];
     const buttons = open ? `<div class="qoptions x-qoptions">${opts.map((o) => `<button type="button" class="btn qoption${o.recommended ? ' suggested' : ''}" data-v2-answer="${esc(o.id)}" data-item="${esc(m.id)}"${dis}><span>${esc(optWord(m, o.label))}</span>${o.recommended ? '<span class="suggested-label">Suggested</span>' : ''}</button>`).join('')}</div>` : '';
@@ -46,8 +56,9 @@
     const [asked, more] = askedSplit(m);
     const result = m.subtype === 'review' && m.details ? `<p class="muted">${rich(m.details)}</p>` : (asked ? `<p class="x-pre">${rich(asked)}</p>` : '') + detailsFold({ id: m.id, details: more });
     const t = tidOf(m) && tById(wsOfItem(m) + '/' + tidOf(m)), here = t && V.kind === 'ticket' && V.id === t.id;
+    const best = opts.find((o) => o.recommended), body = m.body || {}, why = open && best && m.subtype !== 'review' && !body.request_card ? whyLine(optWord(m, best.label), body.because) : '';
     const link = t && !here ? `<div class="row"><button type="button" class="btn ghost sm" data-open-ticket="${esc(t.id)}">Open ticket</button></div>` : '';
-    return `<section class="qcard" aria-label="Question" data-item="${esc(m.id)}"${open ? '' : ' data-phase="sent"'}><p class="qmeta meta">${open ? '<span class="badge needs">Needs you</span> ' : ''}Question</p><h3>${rich(m.summary)}</h3>${result}${box}${buttons}${cardFoot(m, open)}${waits}${settledLine(m)}${link}</section>`;
+    return `<section class="qcard" aria-label="Question" data-item="${esc(m.id)}"${open ? '' : ' data-phase="sent"'}><p class="qmeta meta">${open ? '<span class="badge needs">Needs you</span> ' : ''}Question</p><h3>${rich(m.summary)}</h3>${result}${open && m.subtype === 'review' && !here ? oneResult(t, m.id, m.created_at) : ''}${why}${box}${buttons}${cardFoot(m, open)}${waits}${told ? '' : settledLine(m)}${link}</section>`;
   }
   const DOES = { start_ticket: 'start a ticket here', make_ticket: 'make a ticket here', open_chat: 'open a chat with you' };
   const DOING = { start_ticket: 'start tickets', make_ticket: 'make tickets', open_chat: 'open chats' };

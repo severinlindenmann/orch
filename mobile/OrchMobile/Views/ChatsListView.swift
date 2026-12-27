@@ -78,7 +78,7 @@ struct ChatsListView: View {
                     Image(systemName: "square.and.pencil").themeFont(22).foregroundStyle(Theme.brand).frame(width: 44, height: 44).contentShape(Rectangle())
                 }.accessibilityIdentifier("new-chat").accessibilityLabel("New ticket")
             }.buttonStyle(PressStyle())
-            Text("Workspaces").themeFont(34, .bold).accessibilityAddTraits(.isHeader)
+            ScreenTitle("Workspaces").accessibilityAddTraits(.isHeader)
         }
     }
 
@@ -125,9 +125,10 @@ struct ChatsListView: View {
             let slim = WorkspacesListRules.isMany(all.count)
             let shown = WorkspacesListRules.ordered(all)
             // Lazy (ORCH-3434): with 30 workspaces only the rows on screen are built and redrawn
+            let needs = model.needsSplit
             LazyVStack(spacing: 0) {
                 ForEach(shown) { summary in
-                    workspaceRow(summary, slim: slim)
+                    workspaceRow(summary, slim: slim, needs: needs)
                     if summary.id != shown.last?.id { ShellDivider().padding(.leading, slim ? 64 : 76) }
                 }
             }.animation(Motion.smooth(reduceMotion), value: shown.map(\.id))
@@ -164,13 +165,17 @@ struct ChatsListView: View {
     }
 
     /// The row's values are worked out here; the row itself is built again only when one of them changed.
-    private func workspaceRow(_ summary: WorkspaceSummary, slim: Bool = false) -> some View {
+    private func workspaceRow(_ summary: WorkspaceSummary, slim: Bool, needs: (left: NeedsYouRules.List, read: NeedsYouRules.List)) -> some View {
         let now = MinuteClock.shared.now   // one shared clock, not one TimelineView per row (perf step 4)
+        let left = needs.left.of(summary.id), read = needs.read.of(summary.id)
         return WorkspaceListRow(summary: summary, slim: slim, name: WorkspaceAlias.name(for: summary.workspace),
                                 time: ShellTime.short(summary.lastAt),
                                 unreachable: WorkspacesListRules.unreachable(model.presence(of: summary.id, now: now), now: now),
+                                away: model.away(summary.id, now: now) != nil,
                                 muted: model.notificationsMuted(workspace: summary.id, now: now),
                                 menuMuted: summary.workspace.isMuted(now: now),
+                                asking: WorkspacesListRules.asking(left), canRead: summary.unread > 0 || left.count > 0,
+                                waiting: WorkspacesListRules.waiting(summary, read: read.tickets.subtracting(left.tickets)),
                                 readAll: { readAll(summary) }, hide: { hide(summary) })
             .steady()
     }
@@ -230,8 +235,9 @@ struct ChatsListView: View {
         let elsewhere = model.foundElsewhere(searched, shown: result)
         if result.isEmpty && rooms.isEmpty && elsewhere.isEmpty { Text(model.nothingFound(searched)).themeFont(14).foregroundStyle(Theme.muted).padding(.top, 20) }
         if !rooms.isEmpty {
+            let needs = model.needsSplit
             Eyebrow(text: "Workspaces")
-            ForEach(rooms) { summary in workspaceRow(summary, slim: WorkspacesListRules.isMany(model.workspaceSummaries.count)) }
+            ForEach(rooms) { summary in workspaceRow(summary, slim: WorkspacesListRules.isMany(model.workspaceSummaries.count), needs: needs) }
         }
         if !result.chats.isEmpty {
             Eyebrow(text: "Tickets")
@@ -335,9 +341,8 @@ enum WorkspacesListRules {
 
     /// Search by the name the list shows (`name`), case and accent blind.
     static func named(_ query: String, _ summaries: [WorkspaceSummary], name: (WorkspaceSummary) -> String) -> [WorkspaceSummary] {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return [] }
-        return summaries.filter { name($0).range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+        let words = SearchWords(query)
+        return summaries.filter { words.match(name($0)) }
     }
 
     static func ordered(_ summaries: [WorkspaceSummary]) -> [WorkspaceSummary] {
@@ -349,18 +354,26 @@ enum WorkspacesListRules {
 
     /// The chat the words "Needs your OK" are about (ORCH-6217): the newest one that waits. Before, they stood in front of
     /// the newest chat of all, and named a ticket that asked nothing. nil = the question is not in a ticket's chat.
-    static func waiting(_ summary: WorkspaceSummary) -> Preview? {
-        summary.topics.filter { $0.status == .waitingOnYou }.max { ($0.lastAt ?? "") < ($1.lastAt ?? "") }
+    /// `read`: the tickets ("<workspace>|<ticket>") whose questions were all marked as read (ORCH-6352).
+    static func waiting(_ summary: WorkspaceSummary, read: Set<String> = []) -> Preview? {
+        summary.topics.filter { $0.status == .waitingOnYou && !read.contains(summary.id + "|" + ($0.id.ticket ?? "")) }.max { ($0.lastAt ?? "") < ($1.lastAt ?? "") }
             .map { Preview(title: $0.title, text: ChatsRowRules.preview($0.lastLine), working: false) }
     }
 
+    /// The questions of a workspace that still ask: what Needs you lists of it, so Read all always takes the words off the
+    /// row (ORCH-6352). A command card was never one of them.
+    static func asking(_ left: NeedsYouRules.List) -> Int { left.holds.filter { $0.item.command == nil }.count }
+
     /// The newest chat of the workspace: its title, then its last line ("working…" while the helper is busy and
     /// nothing is unread). "No chats yet" when the workspace has no message at all.
-    static func preview(_ summary: WorkspaceSummary) -> Preview {
+    /// `away` (ORCH-6374): its computer is not reachable, so nobody knows that it works: the row says that instead, or the
+    /// chat's last line when it says so already (`told`).
+    static func preview(_ summary: WorkspaceSummary, away: Bool = false, told: Bool = false) -> Preview {
         let newest = summary.topics.filter { $0.lastAt != nil && $0.lastAt == summary.lastAt }.first
         if let topic = newest {
             let working = topic.status == .working && !topic.isStarting && topic.unread == 0
             let text = ChatsRowRules.preview(topic.lastLine, starting: topic.isStarting)
+            if working, away { return Preview(title: topic.title, text: told ? text : TicketStepWords.notReachable, working: false) }
             return Preview(title: topic.title, text: text, working: working)
         }
         let line = summary.general.lastLine.trimmingCharacters(in: .whitespacesAndNewlines)

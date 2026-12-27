@@ -65,6 +65,8 @@ final class M1ShellUITests: XCTestCase {
         let app = paired()
         XCTAssertTrue(app.buttons["settings-button"].waitForExistence(timeout: 15))
         app.buttons["settings-button"].tap()
+        XCTAssertTrue(app.buttons["settings-workspaces"].waitForExistence(timeout: 10))
+        app.buttons["settings-workspaces"].tap()
         let ws = app.buttons["settings-ws-ws_pilatus001"]
         XCTAssertTrue(ws.waitForExistence(timeout: 10))
         ws.tap()
@@ -76,7 +78,10 @@ final class M1ShellUITests: XCTestCase {
         let muted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'Muted'"), object: notifications)
         XCTAssertEqual(XCTWaiter.wait(for: [muted], timeout: 5), .completed)
         app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(ws.waitForExistence(timeout: 5))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
         let voice = app.buttons["voice-settings"]
+        XCTAssertTrue(voice.waitForExistence(timeout: 5))
         var tries = 0
         while !voice.isHittable && tries < 4 { app.swipeUp(); tries += 1 }
         voice.tap()

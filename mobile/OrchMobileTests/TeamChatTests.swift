@@ -95,8 +95,8 @@ final class TeamChatTests: XCTestCase {
         XCTAssertEqual(TeamChatRules.candidates(mine, members: members, host: finance), [], "an older relay: nobody is offered")
         XCTAssertEqual(TeamChatRules.candidates(mine, members: members, host: "ws_gone000001"), [], "host not on this phone")
         mine[0].talksWith = [home, "ws_rep0000001"]
-        XCTAssertTrue(TeamChatStrip.shows(members: [members[0]], candidates: [mine[2]]))
-        XCTAssertFalse(TeamChatStrip.shows(members: [members[0]], candidates: []), "nothing to add and nobody else: no strip")
+        XCTAssertTrue(TeamChatStrip.shows(members: members))
+        XCTAssertFalse(TeamChatStrip.shows(members: [members[0]]), "nobody else takes part: no row, Add is in Chat info (ORCH-6362)")
         let now = Date()
         XCTAssertEqual(TeamChatRules.pending([home: now, "ws_rep0000001": now], members: members, now: now), ["ws_rep0000001"])
         XCTAssertEqual(TeamChatRules.pending(["ws_rep0000001": now.addingTimeInterval(-121)], members: members, now: now), [],

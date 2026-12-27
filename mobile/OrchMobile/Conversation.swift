@@ -71,7 +71,8 @@ enum Receipt: Equatable, Sendable {
 
 struct ConvItem: Identifiable, Equatable, Sendable {
     enum Side: Sendable { case me, them }
-    enum Kind: Sendable { case message, question, command, request }
+    /// `accepted`: this phone's Accept of a result, one quiet line and no bubble (ORCH-6358).
+    enum Kind: Sendable { case message, question, command, request, accepted }
     let id: String
     /// ISO time; sorts the conversation. Queued items use their creation time.
     let at: String
@@ -201,6 +202,8 @@ struct ConversationInputs: Sendable {
     /// Every question seen, answered or not.
     var questions: [Question] = []
     var answers: [String: String] = [:]
+    /// What this phone answered to results (question or request id -> words and time, ORCH-6358).
+    var ownReviews: [String: OwnReview] = [:]
     var outbox: [OutboxItem] = []
     var speak: PhoneSettings.Speak = .auto
     var now: Date = Date()
@@ -287,6 +290,8 @@ enum ConversationBuilder {
         var listed: [String: Set<String>] = [:]
         var outbox: [ConversationID: [OutboxItem]] = [:]
         var questions: [ConversationID: [Question]] = [:]
+        /// The review rounds of a ticket: never a card in the chat, only what this phone answered (ReviewRules.trace).
+        var reviews: [ConversationID: [Question]] = [:]
         /// "<workspace>|<ticket>" -> the first ticket with that key.
         var tickets: [String: Ticket] = [:]
         var commands: [ConversationID: [CommandCard]] = [:]
@@ -318,8 +323,12 @@ enum ConversationBuilder {
             }
         }
         for o in d.outbox where o.kind == .send { p.outbox[outboxConversation(o), default: []].append(o) }
-        for q in d.questions where !q.isReview {
+        for q in d.questions {
             let w = q.message.from
+            if q.isReview {
+                if let t = q.message.ticket { p.reviews[.topic(workspace: w, ticket: t), default: []].append(q) }
+                continue
+            }
             let id: ConversationID = q.message.ticket.map { .topic(workspace: w, ticket: $0) } ?? .general(workspace: w)
             p.questions[id, default: []].append(q)
         }
@@ -509,6 +518,13 @@ enum ConversationBuilder {
         for o in p.outbox[id] ?? [] where !listed.contains(o.clientId) {
             out.append(queuedBubble(o))
         }
+        let rounds = p.reviews[id] ?? []
+        for q in rounds {
+            // the workspace has it once the ticket left this round
+            let here = !rounds.contains { $0.message.createdAt > q.message.createdAt } && id.ticket.flatMap { p.ticket(id.workspace, $0) }.map { TopicStatus($0) == .review } == true
+            if let own = ReviewRules.trace(q, own: d.ownReviews[q.id], outbox: d.outbox, waits: here) { out.append(own) }
+        }
+        for r in p.requests[id] ?? [] { if let own = ReviewRules.trace(r, own: d.ownReviews[r.id]) { out.append(own) } }
         let texts = out.count
         for q in p.questions[id] ?? [] {
             var item = ConvItem(id: q.id, at: q.message.createdAt, side: .them, kind: .question, text: q.message.body.text)
@@ -516,6 +532,7 @@ enum ConversationBuilder {
             out.append(item)
         }
         if case .topic(let ws, let t) = id { out += chatLines(p.ticket(ws, t), shown: out) }
+        out = ReviewRules.withoutDoubles(out)
         for c in p.commands[id] ?? [] {
             var item = ConvItem(id: c.id, at: c.message.createdAt, side: .them, kind: .command, text: c.title)
             item.command = c

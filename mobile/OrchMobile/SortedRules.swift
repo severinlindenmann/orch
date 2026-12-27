@@ -40,14 +40,11 @@ enum SortedRules {
     }
 
     /// What the Move sheet offers: orch's own options first, then the workspace's other open topics (newest work first),
-    /// never the place the text is on now. `query` filters by title or key (case and accent blind).
+    /// never the place the text is on now. `query` filters by title and key (SearchWords).
     static func moveTargets(_ s: SortedLine, topics: [(ticket: String, key: String?, title: String)], query: String = "") -> [SortedPlace] {
         let here = s.where.ticket
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-        func hit(_ p: SortedPlace) -> Bool {
-            guard !q.isEmpty else { return true }
-            return [p.title ?? "", p.key ?? ""].contains { $0.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).contains(q) }
-        }
+        let q = SearchWords(query)
+        func hit(_ p: SortedPlace) -> Bool { q.isEmpty || q.match((p.key ?? "") + " " + (p.title ?? "")) }
         var out: [SortedPlace] = [], seen = Set<String>()
         let best = q.isEmpty ? (s.options ?? []).filter(\.isTicket) : []
         let rest = topics.map { SortedPlace(kind: "ticket", ticket: $0.ticket, key: $0.key, title: $0.title) }

@@ -51,14 +51,17 @@ struct MuteAllSettings: View {
     var body: some View {
         TimelineView(.everyMinute) { context in
             let muted = model.isMutedAll(now: context.date)
-            VStack(alignment: .leading, spacing: 6) {
-                Toggle("Mute all", isOn: Binding(get: { muted }, set: { on in
-                    if on { choosing = true } else { Task { await model.muteAll(.off) } }
-                })).themeFont(17).tint(Theme.brand).accessibilityIdentifier("mute-all")
-                Text(muted ? MuteRules.mutedText(model.settings.muteAllUntil, now: context.date)
-                           : "You get a notification for questions, results to check, and tickets you wrote in or started here.")
-                    .themeFont(13).foregroundStyle(Theme.muted)
-                NotificationDeniedNote()
+            HStack(spacing: 14) {
+                Image(systemName: muted ? "bell.slash" : "bell").themeFont(20).foregroundStyle(Theme.muted).frame(width: 28).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle("Mute all", isOn: Binding(get: { muted }, set: { on in
+                        if on { choosing = true } else { Task { await model.muteAll(.off) } }
+                    })).themeFont(17).tint(Theme.brand).accessibilityIdentifier("mute-all")
+                    Text(muted ? MuteRules.mutedText(model.settings.muteAllUntil, now: context.date)
+                               : "You get a notification for questions, results to check, and tickets you wrote in or started here.")
+                        .themeFont(13).foregroundStyle(Theme.muted)
+                    NotificationDeniedNote()
+                }
             }.padding(16)
         }.confirmationDialog("Mute all", isPresented: $choosing, titleVisibility: .visible) {
             MuteChoices { mute in Task { await model.muteAll(mute) } }

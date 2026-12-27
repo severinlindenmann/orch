@@ -170,6 +170,7 @@ final class PerfLog: NSObject {
         case .newChat: return "new chat"
         case .newTopic: return "new ticket"
         case .info: return "chat info"
+        case .files: return "files and links"
         case .space: return "space"
         }
     }

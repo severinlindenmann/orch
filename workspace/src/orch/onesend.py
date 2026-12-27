@@ -392,6 +392,7 @@ _QUESTION_KEEP = (
     "previews",
     "scope",
     "action",
+    "because",  # ORCH-6361: why the recommended option is suggested
     "space",  # ORCH-4228: the Space of the ticket, so the phone shows the question in it
     "request_card",
 )

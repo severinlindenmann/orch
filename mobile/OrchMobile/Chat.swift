@@ -14,6 +14,7 @@ enum ChatRoute: Hashable {
     case newChat
     case newTopic(String)
     case info(workspace: String, ticket: String?)
+    case files(workspace: String, ticket: String)   // everything a ticket shared, newest first (ORCH-6362)
     case space(workspace: String, id: String)   // ORCH-4413: the open questions of one Space
 }
 
@@ -220,16 +221,17 @@ enum ChatBuilder {
     /// not show it (`GeneralArchive.cutoff`).
     static func search(_ query: String, _ d: ChatData, rows: [RoomRow], generalCutoff: String? = nil) -> ChatSearchResult {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return ChatSearchResult() }
+        let words = SearchWords(query)
+        guard !words.isEmpty else { return ChatSearchResult() }
         var r = ChatSearchResult()
-        r.rooms = rows.filter { $0.workspace.displayName.lowercased().contains(q) }
+        r.rooms = rows.filter { words.match($0.workspace.displayName) }
         r.chats = rows.flatMap(\.tickets).filter {
             // a chat deleted on this phone stays out until something newer arrives
             if let cut = d.erased[ReadState.ticketKey($0.ticket.workspace, $0.ticket.ticket ?? "")], $0.ticket.at <= cut { return false }
-            return ($0.ticket.key ?? "").lowercased().contains(q) || $0.ticket.displayTitle.lowercased().contains(q) || ($0.ticket.ticket ?? "").lowercased() == q
+            return words.match(($0.ticket.key ?? "") + " " + $0.ticket.displayTitle) || ($0.ticket.ticket ?? "").lowercased() == q
         }
         r.chats.sort { $0.ticket.at > $1.ticket.at }   // newest first, across the workspaces
-        r.chats += oldHits(q, d)
+        r.chats += oldHits(words, id: q, d)
         let inputs = ConversationInputs(messages: d.messages), ix = d.erased.isEmpty ? nil : ConversationBuilder.index(inputs)
         lazy var days = (ix ?? ConversationBuilder.index(inputs)).receiptDay   // only when an archived text of this phone is found
         func general(_ m: PhoneMessage) -> ChatRoute {
@@ -240,7 +242,7 @@ enum ChatBuilder {
         }
         for m in d.messages where m.message.body.update == nil || m.message.body.update?.kind == "result" {
             guard !(m.message.body.isSilentResult) else { continue }
-            guard m.message.body.text.lowercased().contains(q) else { continue }
+            guard words.match(m.message.body.text) else { continue }
             if let ix, let id = ConversationBuilder.conversation(of: m, ix, inputs), let cut = d.erased[ReadState.key(id)], m.message.createdAt <= cut { continue }
             let who = (m.fromPhone ? "You" : m.workspaceName)
             let route: ChatRoute = m.message.ticket.map { .ticket(workspace: m.workspaceId, ticket: $0) } ?? general(m)
@@ -252,9 +254,9 @@ enum ChatBuilder {
 
     static let oldHitsMax = 50
     /// Forgotten tickets by title or key, newest first.
-    private static func oldHits(_ q: String, _ d: ChatData) -> [TicketRow] {
+    private static func oldHits(_ words: SearchWords, id q: String, _ d: ChatData) -> [TicketRow] {
         let known = Set(d.workspaces.map(\.id))
-        return d.old.filter { $0.value.title.lowercased().contains(q) || ($0.value.key ?? "").lowercased().contains(q) || $0.key.hasSuffix("|" + q) }
+        return d.old.filter { words.match(($0.value.key ?? "") + " " + $0.value.title) || $0.key.hasSuffix("|" + q) }
             .sorted { ($0.value.at, $0.key) > ($1.value.at, $1.key) }.lazy
             .compactMap { $0.value.ticket(id: $0.key) }
             .filter { known.contains($0.workspace) && $0.at > (d.erased[ReadState.ticketKey($0.workspace, $0.ticket ?? "")] ?? "") }
@@ -304,7 +306,7 @@ enum ChatNames {
     }
 
     /// A chat line from the computer without a stable id gets a phone-only id ("chat-…"): it cannot be replied to.
-    static func isLocalId(_ id: String) -> Bool { id.hasPrefix("chat-") }
+    static func isLocalId(_ id: String) -> Bool { id.hasPrefix("chat-") || ReviewRules.isTrace(id) }
 
     /// Show the name only on the first bubble of a run from the same sender (as in a group chat).
     static func showsCaption(at index: Int, in items: [ConvItem]) -> Bool {

@@ -22,6 +22,35 @@ extension TopicStatus {
     }
 }
 
+/// The state line of a ticket in a list: a working one says its step, or that its computer is not reachable (ORCH-6362).
+/// A view of its own: when the computer was last there changes twice a minute, and only this line is drawn again.
+struct TicketStatusLine: View {
+    let ticket: Ticket
+    @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
+    var body: some View {
+        let status = TopicStatus(ticket)
+        let line = status == .working
+            ? TicketStepWords.line(status, view: ticket.view, reachable: model.away(ticket.workspace, now: MinuteClock.shared.now) == nil) : nil
+        let tone = line?.tone == .notReachable ? Theme.warn : status.tone
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Circle().fill(tone).frame(width: 8, height: 8).alignmentGuide(.firstTextBaseline) { $0[.bottom] }.accessibilityHidden(true)
+            Text(line?.words ?? status.label).themeFont(13, .semibold).foregroundStyle(tone).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+        }
+    }
+}
+
+/// One thing while the computer of a workspace is not reachable, another one while it is (or this phone does not know).
+struct WhenAway<Away: View, Here: View>: View {
+    let workspace: String
+    @ViewBuilder let away: (Presence) -> Away
+    @ViewBuilder let here: () -> Here
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        if let presence = model.away(workspace, now: MinuteClock.shared.now) { away(presence) } else { here() }
+    }
+}
+
 struct StatusPill: View {
     let status: Ticket.Status
     let kind: String
@@ -244,11 +273,14 @@ struct TicketLoadBanner: View {
     let ticket: String
     var body: some View {
         if let words = model.ticketLoadWords(workspace: workspace, ticket: ticket) {
-            let failed = words.hasPrefix("Computer not reachable")
+            let failed = words.hasPrefix(TicketStepWords.notReachable)
+            // the head and the line above the message box say it already (ORCH-6362)
+            if !failed || model.away(workspace, now: MinuteClock.shared.now) == nil {
             Label(words, systemImage: failed ? "desktopcomputer.trianglebadge.exclamationmark" : "arrow.down.circle")
                 .themeFont(12).foregroundStyle(failed ? Theme.warn : Theme.muted)
                 .frame(maxWidth: .infinity).padding(.vertical, 8).background((failed ? Theme.warn : Theme.muted).opacity(0.1))
                 .accessibilityIdentifier(failed ? "ticket-load-failed" : "ticket-loading")
+            }
         }
     }
 }
