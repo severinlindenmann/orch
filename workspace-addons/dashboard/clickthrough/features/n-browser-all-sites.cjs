@@ -6,10 +6,15 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
+// orch as the stand-in helper with the private browser of macOS and Windows, also when this runs on Linux: the shared
+// browser there opens every site, so ask-site has nothing to ask (ORCH-4535)
+const WALLED = "import os, runpy, sys\nos.environ.update(ORCH_AGENT='standin', ORCH_BROWSE_WALLED='1')\n"
+  + "sys.argv = ['orch', *sys.argv[1:]]\nrunpy.run_module('orch', run_name='__main__', alter_sys=True)";
+
 module.exports = {
   name: 'Browser: All sites on and off, the list kept, by * and by a helper’s card',
   covers: ['answer', 'page:ticket'],
-  async run({ page, open, reload, act, must, orch, workspace, addonOn, addonOff, until, seen, shot }) {
+  async run({ page, open, reload, act, must, orch, python, workspace, addonOn, addonOff, until, seen, shot }) {
     await page.setViewportSize({ width: 1280, height: 900 });
     const by = key => page.locator(`[data-key="${key}"]`);
     const file = path.join(workspace, '.orch', 'addons', 'browse', 'sites', '_workspace.json');
@@ -67,14 +72,14 @@ module.exports = {
     let refused = '';
     try { orch('browse', 'sites', 'add', '--workspace', '*'); } catch (e) { refused = String(e.stdout || '') + String(e.stderr || '') + e.message; }
     must(refused && !saved().all, 'a helper turned All sites on');
-    orch('browse', 'ask-site', 'hotel-bern.ch', 'The prices are on their own page', '--ticket', tid);
+    python(WALLED, 'browse', 'ask-site', 'hotel-bern.ch', 'The prices are on their own page', '--ticket', tid);
     await until(s => (s.tickets || []).find(t => t.id === tid)?.questions?.length, 'the helper’s card');
     await open('#ticket/' + tid);
     await page.getByText('Allow all sites').first().waitFor();
     if (shot) await shot('card');
     await act('answer', () => page.getByRole('button', { name: 'Allow all sites' }).first().click());
     must(!saved().all, 'the page itself turned it on: only the helper’s next browser step acts on the answer');
-    try { orch('browse', 'look', '--ticket', tid); } catch { /* no browser is open */ }
+    try { python(WALLED, 'browse', 'look', '--ticket', tid); } catch { /* no browser is open */ }
     must(saved().all === true, 'the person’s answer did not turn All sites on: ' + JSON.stringify(saved()));
     await open('#addon/browse');
     await shows(true);
