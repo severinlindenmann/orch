@@ -55,6 +55,20 @@ test('what a space says decides the main button', () => {
   }
 });
 
+test('a space set to Sort and start says what it does, and Came in says what became of the helper', () => {
+  const start = [{id:'s_one', name:'Marketing', level:'start'}];
+  assert.match(ctx([], {spaces:start, starts:true}).inboxLevelSay(start[0]), /starts its helper, at most 10 a day\. When it is not sure, its lead helper decides\.$/);
+  assert.match(ctx([], {spaces:start, starts:true, gatekeeper:false}).inboxLevelSay(start[0]), /only with the Gatekeeper on\.$/);
+  assert.match(ctx([], {spaces:start, starts:false}).inboxLevelSay(start[0]), /No helper starts while Start tickets by themselves is off\.$/);
+  assert.match(ctx([]).inboxLevelSay({name:'Marketing', level:'sort'}), /It starts no helper\.$/);
+  const came = more => text(ctx([]).inboxCameRow(drop('b_one111', item(1, {...space('done', {why:'the flyer', ...more}), ticket:{id:'t_aaaaaa', key:'PIL-1'}}))));
+  assert.match(came({start:'started'}), /The flyer\. Its helper started\./);
+  assert.match(came({start:'no', start_why:'a person holds it'}), /No helper started: a person holds it\./);
+  assert.doesNotMatch(came({}), /helper/);
+  const g = drop('b_one111', item(1, space('unsure', {why:'two fit', lead:'has'})));
+  assert.match(text(row(ctx([g]), g)), /two fit\. Its lead helper looks at it\./);
+});
+
 test('Somewhere else takes an item back from a space that is not sure', () => {
   const g = drop('b_one111', item(1, space('unsure')));
   assert.ok(buttons(row(ctx([g]), g)).includes('Take it back'));

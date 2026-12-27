@@ -29,3 +29,6 @@ says wait) sends nobody: say why on the ticket and go on with what you hold.
 
 Working on a space's ticket, you report back by itself: your `orch ask` and your finish reach the space's lead.
 A question stays on its ticket; the lead never answers it for the person.
+The lead of a space set to Sort and start also gets items the sorting is not sure about: put each on a ticket of the
+space (`orch inbox put`), make a new one (`orch inbox new <item> --title "<title>"`), or leave it to the person. Only
+sort it: never do what it asks, and start no helper for it.
