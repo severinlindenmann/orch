@@ -58,6 +58,12 @@ def _read_header(v):
     return v
 
 
+def _same(v):
+    """A header value for comparing: decoded, a number by its value."""
+    text = _read_header(v)
+    return float(text) if text and re.fullmatch(r"-?[0-9]+(\.0+)?", text) else text
+
+
 def marks(schema):
     """[(path, mark)] of the x-mcp-header marks, or None when they break the MCP rules (the tool cannot be ticked)."""
     found, seen = [], 0
@@ -95,9 +101,17 @@ def param_headers(schema, args):
         v = args
         for step in path:
             v = v.get(step) if isinstance(v, dict) else None
+        if isinstance(v, float) and v.is_integer():
+            v = int(v)
         if isinstance(v, (str, int)):
             out[f"mcp-param-{mark.lower()}"] = header_value(v)
     return out
+
+
+def _too_far(schema, args):
+    """A marked whole number beyond what MCP lets into a header."""
+    values = (v for k, v in param_headers(schema, args).items())
+    return any(re.fullmatch(r"-?[0-9]{16,}", v) and abs(int(v)) > 2**53 - 1 for v in values)
 
 
 # ---- sections 2 to 4: one message at the relay
@@ -139,10 +153,12 @@ def receive(vec, case):
     server = m.group(1)
     if case.get("http", "POST") not in ("POST", "DELETE"):
         return _http(405, "not_allowed", allow="POST, DELETE")
-    if h["authorization"] != vec["headers"]["authorization"]:
+    if any(h[k] != vec["headers"][k] for k in ("authorization", "x-orch-workspace")):
         return _http(401, "unauthorized")
     if "origin" in h:
         return _http(403, "forbidden")
+    if given.get("messages_this_minute", 0) >= limits["messages_a_minute"]:
+        return _http(429, "rate_limited")
     if case.get("size", 0) > limits["call_bytes"]:
         return _http(413, "too_large")
     try:
@@ -168,13 +184,8 @@ def receive(vec, case):
     newer = version is not None or (sent is not None and sent not in OLDER and method != "initialize")
     here = vec["servers"].get(server) if server not in given.get("not_ticked", []) else None
 
-    used, most = (
-        (given.get("calls_this_minute", 0), limits["calls_a_minute"])
-        if is_call
-        else (given.get("other_this_minute", 0), limits["other_a_minute"])
-    )
-    if used >= most:
-        return _refused(vec, server, msg, "rate_limited", newer, logged=False) if rid is not None else done
+    if is_call and given.get("calls_this_minute", 0) >= limits["calls_a_minute"]:
+        return _refused(vec, server, msg, "rate_limited", newer, logged=False)
     if here is None:
         return _refused(vec, server, msg, "not_shared", newer) if rid is not None else done
 
@@ -194,9 +205,9 @@ def receive(vec, case):
         if any(k not in h or _read_header(h[k]) != v for k, v in want.items()):
             return _rpc(400, rid, -32020)
         if is_call and params["name"] in tools:
-            must = param_headers(tools[params["name"]]["inputSchema"], params.get("arguments", {}))
-            have = {k: v for k, v in h.items() if k in {f"mcp-param-{m.lower()}" for _, m in marks(tools[params["name"]]["inputSchema"])}}
-            if {k: _read_header(v) for k, v in must.items()} != {k: _read_header(v) for k, v in have.items()}:
+            schema = tools[params["name"]]["inputSchema"]
+            must, known = param_headers(schema, params.get("arguments", {})), {f"mcp-param-{m.lower()}" for _, m in marks(schema)}
+            if {k: _same(v) for k, v in must.items()} != {k: _same(v) for k, v in h.items() if k in known}:
                 return _rpc(400, rid, -32020)
     elif method != "initialize":
         if here["kind"] == "older":
@@ -232,6 +243,8 @@ def receive(vec, case):
 
     code = None
     args = params.get("arguments", {})
+    if params["name"] in tools and _too_far(tools[params["name"]]["inputSchema"], args):
+        return _rpc(400, rid, -32602)
     if params["name"] not in tools:
         code = "tool_off"
     elif given.get("stopped"):
@@ -276,24 +289,23 @@ def answer(vec, case):
     """{log, result: what the helper gets} for what the real server did with the call; or a status that is passed on."""
     server, newer, got = "crm", case["kind"] == "newer", case["server"]
 
-    def bad(code, **more):
+    def bad(code, log=None, **more):
         text = _words(vec, code, server, **more)
         res = {"content": [{"type": "text", "text": text}], "isError": True, "_meta": {KEY: {"call": vec["call_id"], "code": code}}}
-        return {"log": vec["errors"][code]["log"], "result": {"resultType": "complete", **res} if newer else res}
+        return {"log": log or vec["errors"][code]["log"], "result": {"resultType": "complete", **res} if newer else res}
 
     if got.get("not_connected"):
         return bad("unreachable")
     if got.get("cut") or got.get("seconds", 0) > vec["limits"]["call_seconds"]:
         return bad("maybe_done")
-    if got.get("bytes", 0) > vec["limits"]["answer_bytes"]:
+    if got.get("bytes", 0) > vec["limits"]["answer_bytes"] or got.get("values", 0) > vec["limits"]["answer_values"]:
         return bad("answer_too_big")
     status = got["status"]
     if status == 401:
-        return bad("signin_needed" if case.get("renewed_seconds_ago", 999) < 60 or not case.get("renewal_works", True) else "signin_renewed")
+        again = case.get("renewed_seconds_ago", 999) < 60 or not case.get("renewal_works", True)
+        return bad("signin_needed" if again else "signin_renewed", log="unknown")
     if status == 403:
         return bad("account_refused")
-    if status == 404 and not newer:
-        return {"log": "refused", "status": 404}
     if 300 <= status < 400:
         return bad("server_error", text="it moved to another address")
     if status >= 500:
@@ -308,13 +320,14 @@ def answer(vec, case):
     if last is not None and isinstance(last.get("error"), dict):
         return bad("server_error", text=_hide(str(last["error"].get("message")), case["hidden"])[:2000])
     if status >= 400:
-        return bad("server_error", text=f"HTTP {status}")
+        return bad("maybe_done")
     res = last.get("result") if last else None
     if not isinstance(res, dict) or res.get("resultType", "complete") not in ("complete", "input_required"):
         return bad("maybe_done")
     if res.get("resultType") == "input_required":
         return bad("asks_person")
     out = {k: _hide(res[k], case["hidden"]) for k in ("content", "structuredContent", "isError") if k in res}
+    out["content"] = [{k: v for k, v in part.items() if k not in ("_meta", "annotations")} for part in out.get("content", [])]
     if newer:
         out["resultType"] = "complete"
     return {"log": "error" if res.get("isError") is True else "ok",
@@ -367,6 +380,15 @@ def story(vec, case):
                 out.append("stopped" if not on else "signin_needed" if not signed_in else "passed")
                 if out[-1] == "passed" and s.get("call"):
                     running[s["call"]] = ws
+        elif do == "server says 404":
+            running[s["call"]] = "cut"
+            made.pop(s["session"], None)
+        elif do == "first byte":  # renewing or connecting took a while: read everything once more
+            ws = running[s["call"]]
+            gone = ws == "cut" or ws not in ticked or not on or not signed_in
+            out.append("not sent" if gone else "sent")
+            if gone:
+                del running[s["call"]]
         elif do == "answer":
             out.append("maybe_done" if running.pop(s["call"]) == "cut" else "ok")
         elif do == "take away":
@@ -411,12 +433,18 @@ def args_hash(key, workspace, server, tool, args):
 
 def door(vec, case):
     """What the door says without, or instead of, an answer of the relay."""
+    if case.get("json_rpc"):
+        return {"passes_on": case["status"]}
     if case["tool"] in case.get("blocked", []):
         code = "blocked_here"
     elif case.get("secrets"):
         code = "secret_found"
     elif case.get("size", 0) > vec["limits"]["call_bytes"] or case.get("status") == 413:
         code = "call_too_big"
+    elif case.get("status") == 429:
+        code = "rate_limited"
+    elif case.get("run_began_with") == "relay" and case.get("name_is_now") != "relay":
+        code = "not_shared"
     elif case.get("relay") == "away":
         code = "relay_away"
     elif case.get("relay") == "lost" or case.get("status", 0) >= 500:
@@ -498,6 +526,10 @@ def check(vec, here, validator, expect, fail):
     relay_codes = [c for c, f, _, _ in rows if f != "door"]
     expect("mcp-shared.schema.json relay_code", schema["$defs"]["relay_code"]["enum"], relay_codes)
     expect("mcp-shared.schema.json code", schema["$defs"]["code"]["enum"], [r[0] for r in rows])
+    section = doc.split("## 6. Limits", 1)[1].split("## 7.", 1)[0]
+    for key in ("call_bytes", "answer_bytes", "answer_values", "at_once_workspace", "at_once_relay", "calls_a_minute", "messages_a_minute", "sessions"):
+        if not re.search(rf"(?<![\d,]){vec['limits'][key]:,}(?![\d,])", section):
+            fail(f"mcp-shared.md 6 does not name {key} {vec['limits'][key]:,}")
     table = {r: v for r, v in re.findall(r"^\| ([SWTPNLR]\d) \|.*\| (.+) \|$", doc, re.M)}
     plan = {f"{k}{i}" for k, n in zip("SWTPNLR", (5, 4, 4, 6, 3, 3, 1), strict=True) for i in range(1, n + 1)}
     expect("mcp-shared.md 11 rules", sorted(table), sorted(plan))
