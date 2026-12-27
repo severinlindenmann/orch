@@ -119,6 +119,20 @@ body[data-live-narrow] .new-ticket-step-row > .new-ticket-step-name { grid-area:
 body[data-live-narrow] .new-ticket-step-row > textarea { grid-area: text; }
 body[data-live-narrow] .new-ticket-step-row > .new-ticket-step-files { grid-area: files; }
 body[data-live-narrow] .new-ticket-step-row > :last-child { grid-area: remove; }
+/* ORCH-6421: one button on the page; parts, Start after a ticket, the helper, the space and Optional are folded under More. */
+.new-ticket-form.one { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-template-areas: none; }
+.new-ticket-form.one > :is(.new-ticket-main, .new-ticket-go) { grid-area: auto; }
+.new-ticket-form.one .new-ticket-buttons { grid-template-columns: minmax(0, 1fr) auto; }
+.new-ticket-form.one .new-ticket-buttons > .new-ticket-cancel { grid-column: auto; }
+.new-ticket-form.one .new-ticket-save-btn { max-width: 480px; }
+.new-ticket-fold { margin-top: var(--s3); }
+.new-ticket-fold > summary { display: inline-flex; align-items: center; min-height: var(--touch); color: var(--text-muted); cursor: pointer; }
+.new-ticket-fold > :not(summary) { margin-top: var(--s3); }
+.new-ticket-fold > :is(.new-ticket-helper, .new-ticket-more) { display: grid; gap: 12px; padding: var(--card-padding); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-card); }
+@media (max-width: 720px) {
+  .new-ticket-form.one .new-ticket-save-btn { max-width: none; }
+  .new-ticket-keys { display: none; }
+}
 @media (min-width: 1000px) {
   :where(body:not([data-live-narrow])) .new-ticket-form {
     /* the request spans the helper's row and the next, so Optional follows the helper and the buttons follow the

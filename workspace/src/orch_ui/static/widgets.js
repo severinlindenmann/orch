@@ -398,6 +398,21 @@ UI.launch=o=>{o=o||{};const box=el('div','launch');box.setAttribute('role','stat
   finish(t){rows.forEach(li=>mark_(li,'done'));box.dataset.done='true';if(t)title.textContent=t;box.classList.add('launch-out')},
   fail(){box.remove()}};
  api.step(0);return api};
+/* Example picture (ORCH-6421): "What you get" on a ticket orch is setting up. Labels only, grey bars where the real
+   content comes, so nobody takes it for a result. UI.examplePicture({title, rows, cols, ask, options}, {link}) -> figure:
+   rows alone = a list, rows + cols = a table, ask + options = a question people answer; link:true = a page with an
+   address. Text only (textContent). */
+UI.examplePicture=(s,o)=>{s=s||{};o=o||{};const arr=v=>Array.isArray(v)?v:[],W=[72,54,86,63,78,48];let w=0;
+ const bar=()=>el('i','expic-bar w'+W[w++%W.length]),f=el('figure','expic');f.setAttribute('role','img');
+ const rows=arr(s.rows).slice(0,4),cols=arr(s.cols).slice(0,3),opts=arr(s.options).slice(0,3),ask=s.ask&&opts.length>1;
+ f.setAttribute('aria-label','Example of what you get: '+[s.title,rows.length&&(cols.length?'a table with '+cols.join(', '):'a list'),ask&&'the question '+s.ask].filter(Boolean).join(', '));
+ const top=el('div','expic-top');top.append(el('span','chip','Example'));if(o.link||ask)top.append(el('span','expic-addr','Link'));
+ const body=el('div','expic-body'),parts=el('div','expic-parts'+(rows.length&&ask?' two':''));
+ if(rows.length&&cols.length){const t=el('div','expic-table c'+cols.length);t.append(el('b'),...cols.map(c=>el('b','',c)));
+  rows.forEach(r=>{t.append(el('span','',r));cols.forEach(()=>{const c=el('span');c.append(bar());t.append(c)})});parts.append(t)}
+ else if(rows.length){const l=el('div','expic-list');rows.forEach((r,i)=>{const li=el('div');li.append(el('b','',String(i+1)),el('span','',r),bar());l.append(li)});parts.append(l)}
+ if(ask){const a=el('div','expic-ask');a.append(el('strong','',s.ask),...opts.map(x=>el('span','expic-opt',x)));parts.append(a)}
+ body.append(el('strong','expic-title',s.title||''),parts);f.append(top,body);return f};
 /* Starting pane (W-047, owner 28 Nov: "a loading animation, then open"): what a pane shows between the click that starts
    a session and the session itself. The pane is already in its place and size; this fills it, and the session's own
    body replaces it (it fades in with .pane-settle, never a jump). UI.startingPane({name, state, text, onRetry}):

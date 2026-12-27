@@ -1,0 +1,133 @@
+// ORCH-6421: the set-up view after Create ticket: what it says, when it starts, and what never starts by itself.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const path = require('node:path');
+const source = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/ticketsetup.js'), 'utf8');
+
+const ticket = (choices = {}, more = {}) => ({id:'t_abc123', key:'ORCH-1', title:'Summer party', status:'open', note:'Find three places', checklist:[{id:'c1', text:'Find places'}, {id:'c2', text:'Ask everyone'}],
+  choices:{state:'set', at:'2026-12-27T10:00:00Z', on:[], maybe:[], assumed:[], open:[], ...choices}, ...more});
+const poll = () => ({id:'publish.answers', name:'Collect answers', how:'Everyone picks a Friday', tell:'x', by:'orch', task:'c2', yes:'Shared only after your yes. Anyone who has the link can open it.'});
+function setup({t = ticket(), logins = '', noTool = false, start = {ok:true}, stored = null} = {}) {
+  const calls = [], drawn = {n:0};
+  const node = (tag, props = {}, ...kids) => ({tag, props:{...props}, kids:kids.flat(9).filter(k => k != null), style:{setProperty() {}}});
+  const c = {Date, Math, Map, Set, JSON, Object, Array, String, array:v => Array.isArray(v) ? v : [], clean:x => String(x), snapshot:null, state:{runs:{}, logins:{}, addons:[]},
+    h:node, fragment:(...k) => node('#', {}, ...k), iconEl:n => node('svg', {icon:n}), locks:new Set(), saving:new Map(), taskEdit:{tid:null},
+    ticketButton:(label, cls, click, attrs = {}) => { const b = node('button', {className:cls, ...attrs}, label); b.click = () => click({detail:1}); b.press = e => click(e); return b; },
+    questions:x => (x.questions || []).filter(q => q.answer == null), ticketOf:() => t, addons:() => [], changeError:r => r.text,
+    ticketNoHelperTool:() => noTool, inlineField:(x, f) => node('span', {field:f}, x[f]), taskEditStart() {}, taskEditBox:() => node('input'),
+    act:async (op, args) => { calls.push({op, args}); return op === 'run.start' ? start : {ok:true}; }, render:() => { drawn.n++; }, location:{hash:'#ticket/t_abc123'},
+    sessionStorage:{getItem:() => stored, setItem(k, v) { c.kept = v; }}, document:{activeElement:null, addEventListener(k, f) { c.key = f; }, querySelector:() => null},
+    window:{DashHelpers:{helperStartReason:() => logins, keyTag:() => 'ORCH-1'}, UI:{statusIcon:() => node('svg'), examplePicture:(s, o) => node('figure', {s, o})}, orch:{toast() {}}}, setInterval:() => 1, clearInterval() {}};
+  vm.createContext(c); vm.runInContext(source, c);
+  const s = vm.runInContext('setups', c);
+  return {c, t, calls, drawn, setups:s, begin:() => { c.setupBegin(t.id); return s.get(t.id); }, phase:() => c.setupPhase(t, s.get(t.id)), page:() => c.setupPage(t)};
+}
+const all = n => typeof n === 'object' && n ? [n, ...n.kids.flatMap(all)] : [];
+const words = n => typeof n === 'object' && n ? n.kids.map(words).join(' ') : String(n);
+const buttons = n => all(n).filter(x => x.tag === 'button').map(words);
+// the clock with a made-up time: `ms` milliseconds in steps of 200
+let clockNow = 1e12;
+function run(s, ms) {
+  const bar = {dataset:{phase:''}}, line = {textContent:''}, host = {dataset:{setup:s.t.id}, querySelector:q => q === '.setup-bar' ? bar : q === '[data-setup-line]' ? line : null};
+  s.c.document.querySelector = q => q === '[data-setup]' ? host : null;
+  for (let i = 0; i <= ms; i += 200, clockNow += 200) { const st = s.setups.get(s.t.id); if (!st) break; bar.dataset.phase = s.phase().phase; s.c.setupStep(clockNow); }
+  return line.textContent;
+}
+
+test('it counts 10 seconds, then starts the helper once', async () => {
+  const s = setup(); s.begin();
+  assert.equal(s.phase().line, 'All set. Starts in 10 seconds.');
+  run(s, 9000); assert.deepEqual(s.calls, []);
+  run(s, 2400); await new Promise(r => setTimeout(r, 0));
+  assert.deepEqual(s.calls.map(x => x.op), ['run.start']);
+  assert.equal(s.setups.size, 0, 'after the start it is the normal ticket page');
+});
+test('Wait and Escape stop the countdown; nothing starts by itself any more', () => {
+  for (const how of ['wait', 'key']) {
+    const s = setup(); s.begin();
+    if (how === 'wait') all(s.page()).find(n => n.tag === 'button' && words(n) === 'Wait').click();
+    else { s.c.document.querySelector = q => q === '[data-setup]' ? {dataset:{setup:s.t.id}} : null; s.c.key({key:'Escape'}); }
+    assert.equal(s.phase().phase, 'waiting');
+    run(s, 30000); assert.deepEqual(s.calls, []);
+  }
+});
+test('no plan, a plan by plain rules, an unclear wish or an edit by the person: it waits and says why', () => {
+  for (const [choices, line] of [[{state:'rules', why:'x'}, /No plan came back/], [{state:'off', why:'You changed it first.'}, /Not started/], [{unclear:true}, /Not started/]]) {
+    const s = setup({t:ticket(choices)}); s.begin();
+    assert.equal(s.phase().phase, 'held'); assert.match(s.phase().line, line);
+    run(s, 30000); assert.deepEqual(s.calls, []);
+    assert.ok(buttons(s.page()).includes('Start now'), 'the person can start it all the same');
+  }
+});
+test('orch still writing: no countdown; after 40 seconds it says that no plan came', () => {
+  const s = setup({t:ticket({state:'writing'})}), st = s.begin();
+  assert.equal(s.phase().phase, 'writing');
+  st.made = Date.now() - 41000;
+  assert.match(s.phase().line, /No plan came back/);
+});
+test('signed out or no helper: it says so and offers the way out, never a Start that cannot work', () => {
+  for (const o of [{logins:'Your helper is signed out.'}, {noTool:true}]) {
+    const s = setup(o); s.begin();
+    assert.equal(s.phase().phase, 'held');
+    assert.ok(!buttons(s.page()).includes('Start now'));
+    assert.ok(all(s.page()).some(n => n.tag === 'a' && n.props.href === '#settings/helper'));
+  }
+});
+test('while something is open or typed the countdown rests and begins again with 10 seconds', () => {
+  const s = setup(), st = s.begin();
+  run(s, 6000); assert.ok(st.left < 5000);
+  s.c.taskEdit.tid = s.t.id; assert.equal(s.phase().phase, 'resting');
+  run(s, 1000); assert.equal(st.left, 10000);
+  s.c.taskEdit.tid = null; st.more = true; assert.equal(s.phase().phase, 'resting');
+  st.more = false; s.c.locks.add('inline-title-' + s.t.id); assert.equal(s.phase().phase, 'resting');
+});
+test('a computer that slept does not start it on waking up', () => {
+  const s = setup(), st = s.begin();
+  run(s, 1000); s.c.document.querySelector = () => ({dataset:{setup:s.t.id}, querySelector:() => ({dataset:{phase:'counting'}, style:{setProperty() {}}})});
+  s.c.setupStep(clockNow + 3600e3);
+  assert.deepEqual(s.calls, []); assert.ok(st.left > 5000);
+});
+test('a reload waits, and only the tab that made the ticket shows this view', () => {
+  const again = setup({stored:'["t_abc123"]'});
+  assert.equal(again.phase().phase, 'waiting');
+  assert.equal(setup().c.setupShown(ticket()), false);
+  const s = setup(); s.begin();
+  assert.equal(s.c.setupShown(s.t), true);
+  for (const more of [{status:'active'}, {status:'dropped'}, {sessions:[{}]}, {questions:[{id:'q1', answer:null}]}, {choices:undefined}]) assert.equal(s.c.setupShown({...s.t, ...more}), false);
+});
+test('a choice stands under its task with what waits for the yes; × takes it out, Undo brings it back', () => {
+  const s = setup({t:ticket({on:[poll()]})}); s.begin();
+  assert.match(s.phase().why, /Nothing goes out before your yes/);
+  const task = all(s.page()).find(n => n.props?.['data-key'] === 'setup-task-c2');
+  assert.match(words(task), /Everyone picks a Friday Shared only after your yes\./);
+  all(task).find(n => n.props?.['data-key'] === 'pick-out-publish.answers').click();
+  assert.deepEqual({...s.calls[0].args}, {ticket:s.t.id, id:'publish.answers', out:true});
+  s.t.choices.on[0].off = true;
+  const back = all(s.page()).find(n => n.props?.['data-key'] === 'pick-back-publish.answers');
+  assert.equal(words(back), 'Undo');
+  assert.doesNotMatch(s.phase().why, /yes/);
+});
+test('also possible leaves out what is chosen already; guesses fold; the picture is drawn from its labels', () => {
+  const s = setup({t:ticket({on:[poll()], maybe:[{id:'publish.answers', name:'Collect answers', how:''}, {id:'way.table', name:'Compare in a table', how:''}], assumed:['It is in June'], open:['The budget'], picture:{title:'Party', rows:['Place 1']}})}); const st = s.begin();
+  const also = all(s.page()).find(n => n.props?.['data-key'] === 'setup-also');
+  assert.deepEqual(buttons(also), ['Compare in a table']);
+  assert.match(words(s.page()), /Assumed: {1,2}It is in June/); assert.doesNotMatch(words(s.page()), /The budget/);
+  st.all = true; assert.match(words(s.page()), /Not known: {1,2}The budget/);
+  assert.equal(all(s.page()).find(n => n.tag === 'figure').props.o.link, true);
+});
+test('a start that is refused stays on the page with its reason', async () => {
+  const s = setup({start:{ok:false, text:'All helper places are taken.'}}); s.begin();
+  await s.c.setupStart(s.t);
+  assert.equal(s.phase().phase, 'held'); assert.equal(s.phase().why, 'All helper places are taken.');
+});
+test('on the normal ticket page: Skip this while the helper works, no card when nothing was chosen or it is done', () => {
+  const s = setup({t:ticket({on:[poll()]}, {status:'active'})});
+  assert.ok(buttons(s.c.ticketChosen(s.t)).includes('Skip this'));
+  const shut = s.c.ticketChosen(ticket({state:'off', held:[{id:'publish.answers', name:'A page where people answer', holds:['file']}]}, {status:'active'}));
+  assert.match(words(shut), /A page where people answer Your helper leaves this out until you add it\./);
+  assert.ok(buttons(shut).includes('Add'), 'the person can always open it');
+  assert.equal(s.c.ticketChosen(ticket()), null);
+  assert.equal(s.c.ticketChosen(ticket({on:[poll()]}, {status:'done'})), null);
+});
