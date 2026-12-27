@@ -483,6 +483,7 @@ def test_the_switch_file_stays_private_to_its_list(ws):
 def test_the_shared_browser_has_no_site_to_ask_for(ws, ticket, monkeypatch, capsys):
     """Linux's shared browser opens every site (ORCH-4535): ask-site says so and puts no card on the ticket."""
     from orch import tickets
+
     from orch_browse import use
 
     monkeypatch.setattr(use, "on", lambda: True)
