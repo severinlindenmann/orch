@@ -11,7 +11,7 @@ command -v xcodegen >/dev/null || brew install xcodegen
 xcodegen generate
 # this Mac's runner: one xcodebuild at a time with the helpers (scripts/mac-runner/lock.sh, ORCH-1125)
 LOCK=""; [ -n "${ORCH_MAC_RUNNER:-}" ] && LOCK="bash ../scripts/mac-runner/lock.sh run xcode ci-$GITHUB_RUN_ID --"
-# Ad hoc signing (not CODE_SIGNING_ALLOWED=NO): an unsigned app has no Keychain in the Simulator.
+# Not CODE_SIGNING_ALLOWED=NO: without the ad hoc identity the app has no Keychain in the Simulator.
 XB=(-scheme OrchMobile -destination "platform=iOS Simulator,name=$SIM_NAME" -derivedDataPath build/dd
   CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= CODE_SIGN_STYLE=Manual)
 red() { grep -E ":[0-9]+:[0-9]+: error:|error: " xcb.log | sort -u | head -60; tail -60 xcb.log; exit 1; }
