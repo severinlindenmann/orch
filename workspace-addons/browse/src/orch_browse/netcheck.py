@@ -158,6 +158,8 @@ def rfc6052_v4(ip: ipaddress.IPv6Address, plen: int) -> ipaddress.IPv4Address:
 def blocked_ip(ip: IP, local_nets: Iterable[NET] = (), nat64: Iterable[NET] = ()) -> str | None:
     """Why the browser may not connect to this address, in plain words; None when it may."""
     local_nets = tuple(local_nets)
+    if ip in METADATA:  # some are public addresses (168.63.129.16), so the ranges below do not hold them
+        return f"{ip} is a cloud metadata address"
     if isinstance(ip, ipaddress.IPv6Address):
         for inner in embedded_v4(ip, nat64):
             why = blocked_ip(inner, local_nets, ())
@@ -210,6 +212,7 @@ def norm_site(site: str) -> str:
     return s
 
 
+ALL = "*"  # alone in a list it is the switch "All sites" (ORCH-6376), never a site: norm_site refuses it
 _SPLIT = re.compile(r"[\s,;]+")
 PASTE_MAX = 20000  # entries looked at in one pasted list
 
@@ -218,14 +221,18 @@ def norm_many(entries) -> dict:
     """A pasted list as it would be stored (O-21): entries split at spaces, commas, semicolons and line ends,
     each through norm_site, so "*.20min.ch", "https://www.20min.ch/zuerich" and "20min.ch." read as written
     here: {"sites": the names, each once, in the order given; "changed": [{"entry", "site"}] where the stored
-    name differs from what was typed; "refused": [{"entry", "why"}]; "repeats": how many said a name again}."""
+    name differs from what was typed; "refused": [{"entry", "why"}]; "repeats": how many said a name again; "all":
+    an entry is "*" alone, the switch "All sites" ("*.example.com" is that one site)}."""
     if isinstance(entries, str):
         entries = _SPLIT.split(entries)
-    out: dict = {"sites": [], "changed": [], "refused": [], "repeats": 0}
+    out: dict = {"sites": [], "changed": [], "refused": [], "repeats": 0, "all": False}
     seen: set[str] = set()
     for raw in list(entries)[:PASTE_MAX]:
         entry = raw.strip() if isinstance(raw, str) else ""
         if not entry:
+            continue
+        if entry == ALL:
+            out["all"] = True
             continue
         try:
             site = norm_site(entry)
@@ -252,8 +259,9 @@ def site_allowed(host: str, sites: Iterable[str]) -> bool:
     return any(h == s or h.endswith("." + s) for s in sites)
 
 
-def check_target(host: str, port: int, sites: Iterable[str]) -> str | None:
-    """The checks that need no lookup, in order. None = go on and look the name up."""
+def check_target(host: str, port: int, sites: Iterable[str], every: bool = False) -> str | None:
+    """The checks that need no lookup, in order. None = go on and look the name up. every: "All sites" is on, so
+    the list is not asked; every other check stays."""
     if port not in ALLOWED_PORTS:
         return f"port {port} is not a web port"
     why = blocked_name(host)
@@ -261,7 +269,7 @@ def check_target(host: str, port: int, sites: Iterable[str]) -> str | None:
         return why
     if literal_ip(host) is not None:
         return "the browser opens sites by name only, not by address"
-    if not site_allowed(host, sites):
+    if every is not True and not site_allowed(host, sites):
         return f"{host.lower().rstrip('.')} is not on the site list (this ticket's or the workspace's)"
     return None
 

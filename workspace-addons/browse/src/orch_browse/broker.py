@@ -285,7 +285,7 @@ class Broker:
         local()  # refuse to start when the networks cannot be read
 
         self.filter = Filter(
-            lambda: paths.load_sites(self.root, self.tid),
+            lambda: paths.rule(self.root, self.tid),
             log_path=self.run / "net.jsonl",
             local_nets=local,
             nat64=netcheck.nat64_prefixes(),
@@ -1012,11 +1012,18 @@ class Broker:
             names = sorted(blocked)
             n = self.stopped_count = len(names)
             self.stopped_hosts = names[:HOSTS_KEPT]
+            ask = "" if self._every_site() else '; if the page needs one: orch browse ask-site <site> "<why>"'
             out.append(
                 f"Not loaded: the network filter stopped {n} site(s) the page asked for (their names: orch browse "
-                f"status; a person can add a site: orch browse sites add {self.tid} <site>)."
+                f"status{ask})."
             )
         return ("\n" + "\n".join(out)) if out else ""
+
+    def _every_site(self) -> bool:
+        try:
+            return paths.rule(self.root, self.tid)[1]
+        except Exception:  # noqa: BLE001 - only words depend on it
+            return False
 
     def _stopped_details(self) -> str:
         """The names behind look's one "Not loaded" line, inside the page-content markers, each one shortened."""
@@ -1084,12 +1091,18 @@ class Broker:
                 "Not opened: that is a bad address (its port or host cannot be read). Check the address and try "
                 "again."
             ) from None
-        why = netcheck.check_target(host, port, paths.load_sites(self.root, self.tid))
+        try:
+            sites, every = paths.rule(self.root, self.tid)
+        except (OSError, ValueError):
+            raise channel.Refusal(
+                "Not opened: the site list is damaged, so no page opens until a person fixes it."
+            ) from None
+        why = netcheck.check_target(host, port, sites, every)
         if why:
             raise channel.Refusal(
                 f"Not opened: {why}."
                 + (
-                    f" A person can add it: orch browse sites add {self.tid} {host}"
+                    f' Ask the person with one card: orch browse ask-site {host} "<why you need it>"'
                     if "site list" in why
                     else ""
                 )
@@ -1355,6 +1368,7 @@ async def _main(b: Broker) -> None:
             "started": time.time(),
             "state": "ready",
             "generation": b.generation,
+            "all_sites": True,  # this broker knows the switch; one from before an update only knows the list
         }
         paths.write_state(b.run, {**b.state_doc, "control": {"state": "helper"}})
         await b.stopped.wait()

@@ -3,7 +3,7 @@
 - Listens on 127.0.0.1 at a random port; every connection must carry this run's random user and password
   (Proxy-Authorization), so other programs cannot use the ticket's filter.
 - Handles CONNECT (HTTPS, secure WebSockets) and plain-HTTP requests (http://, ws://). Only ports 80/443.
-- Checks every connection: name rules, the ticket's site list, then ONE lookup whose every answer must be
+- Checks every connection: name rules, the ticket's site list (unless a person turned "All sites" on), then ONE lookup whose every answer must be
   outside the blocked ranges, and connects to exactly the address it checked. Redirect hops and WebSockets are
   new connections and meet the same checks.
 - Writes each decision to net.jsonl (host, port, verdict, why), never paths or bodies.
@@ -55,19 +55,20 @@ def test_map() -> dict[str, tuple[str, int]]:
 
 
 class Filter:
-    """One filter per broker. sites() is asked on every connection (the person may change the list)."""
+    """One filter per broker. rule() gives (the site list, is "All sites" on): it is asked on every connection, and
+    again for what the browser sends on an open one (the person may change both at any time)."""
 
     full = False  # True only in OpenFilter: sends, live connections and long quiet connections are fine
     idle: float | None = IDLE_TIMEOUT
 
     def __init__(
         self,
-        sites: Callable[[], list[str]],
+        rule: Callable[[], tuple[list[str], bool]],
         log_path: Path | None = None,
         local_nets: Callable[[], list] | None = None,
         nat64: list | None = None,
     ):
-        self.sites = sites
+        self.rule = rule
         self.user = "orch-" + secrets.token_hex(6)
         self.password = secrets.token_urlsafe(24)
         self._auth = "Basic " + base64.b64encode(f"{self.user}:{self.password}".encode()).decode()
@@ -97,14 +98,27 @@ class Filter:
             with self._lock:
                 self._log.write(json.dumps(line) + "\n")
 
+    def _rule(self) -> tuple[list[str], bool]:
+        sites, every = self.rule()
+        return [s for s in sites if isinstance(s, str)], every is True
+
+    def still(self, host: str) -> bool:
+        """May an open connection to host go on? A site taken off the list, or "All sites" turned off, also ends what
+        is open: a browser keeps a connection for its next requests."""
+        try:
+            sites, every = self._rule()
+        except Exception:  # noqa: BLE001 - as in decide
+            return False
+        return every or netcheck.site_allowed(host, sites)
+
     def decide(self, host: str, port: int) -> tuple[tuple[str, int] | None, str]:
         """(address to connect to, why). Never raises: anything odd is a refusal."""
         try:
-            sites = [s for s in self.sites() if isinstance(s, str)]
+            sites, every = self._rule()
         except Exception:  # noqa: BLE001 - a broken site list means nothing is allowed
             return None, "the site list could not be read, so nothing is allowed"
         h = (host or "").strip().lower().rstrip(".")
-        why = netcheck.check_target(h, port, sites)
+        why = netcheck.check_target(h, port, sites, every)
         if why:
             return None, why
         if h in self.mapped:
@@ -168,7 +182,7 @@ class OpenFilter(Filter):
     idle = None  # a chat or a live page may be quiet for hours
 
     def __init__(self, own_ports: Callable[[], set[int]], log_path: Path | None = None):
-        super().__init__(sites=list, log_path=log_path)
+        super().__init__(rule=lambda: ([], True), log_path=log_path)
         self.own_ports = own_ports
 
     def authorized(self, headers: list[str]) -> bool:
@@ -230,11 +244,11 @@ def _send_body(c: socket.socket, up: socket.socket, left: int) -> None:
         pass
 
 
-def _pipe(a: socket.socket, b: socket.socket) -> None:
+def _pipe(a: socket.socket, b: socket.socket, still: Callable[[], bool] | None = None) -> None:
     try:
         while True:
             data = a.recv(65536)
-            if not data:
+            if not data or (still is not None and not still()):
                 break
             b.sendall(data)
     except OSError:
@@ -355,7 +369,7 @@ class _Handler(socketserver.BaseRequestHandler):
             _pipe(up, c)
             up.close()
             return
-        t = threading.Thread(target=_pipe, args=(c, up), daemon=True)
+        t = threading.Thread(target=_pipe, args=(c, up, lambda: f.still(host)), daemon=True)
         t.start()
         _pipe(up, c)
         t.join(2)
