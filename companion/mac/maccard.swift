@@ -203,8 +203,8 @@ final class MacCards: NSObject {
         gridBox.widthAnchor.constraint(equalToConstant: Self.width - 32).isActive = true
         parts.append(gridBox)
         if !a.text.isEmpty {
-            // the whole text, never only its first lines (challenge point 11); the engine refuses control and
-            // invisible characters and more than 1024 characters before a card is shown
+            // the whole text or link, never only its start (challenge point 11); the engine refuses control and
+            // invisible characters and more than 1024 characters of text (2048 of a link) before a card is shown
             let tv = NSTextView()
             tv.string = a.text
             tv.font = .monospacedSystemFont(ofSize: 11, weight: .regular)

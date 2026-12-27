@@ -206,6 +206,16 @@ func macOpenableURL(_ s: String) -> URL? {
     return u
 }
 
+/// The whole link as it is opened, for the card: what stands behind the host can carry a file's words out. Letters
+/// that look like others or are not seen come percent-encoded. "" when it may not open (it is refused then).
+func macLinkWhole(_ s: String) -> String { macOpenableURL(s)?.absoluteString ?? "" }
+
+/// The same link for one line of Activity: whole up to 200 characters, else its start and how long it was.
+func macLinkLine(_ s: String) -> String {
+    let u = macLinkWhole(s)
+    return u.count <= 200 ? u : "\(u.prefix(200))… (\(u.count) characters)"
+}
+
 /// What the clipboard card shows of a text: lines, characters, and how many control characters (§3.2 cards).
 func macClipboardSummary(_ text: String) -> (lines: Int, chars: Int, controls: Int) {
     let controls = text.unicodeScalars.filter { CharacterSet.controlCharacters.contains($0) && $0 != "\n" && $0 != "\t" }.count
