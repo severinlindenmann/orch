@@ -6,7 +6,7 @@ import subprocess
 import pytest
 from conftest import turn_on
 
-from orch import addons, choices, inbox_suggest, offers, runs_prompt, tickets
+from orch import addons, choices, history, inbox_suggest, offers, runs_prompt, tickets
 from orch.errors import Refused
 
 PARTY = (
@@ -116,7 +116,7 @@ def test_quoted_words_of_somebody_else_choose_nothing(proj, quick, make, text):
     with pytest.raises(Refused, match="has not added this"):  # a helper cannot do it either
         choices.hold(proj, "publish", [["file", "a.html"]], "agent:claude", t["id"])
     choices.hold(proj, "publish", [["file", "a.html"]], "human:tester", t["id"])
-    assert "Do not carry it out" in choices.helper_lines(t)[0]
+    assert "Do not carry it out" in choices.helper_lines(proj, t)[0]
     added = choices.add(proj, t["id"], "publish.link", "human:tester")
     with pytest.raises(Refused, match="waits for the person's yes"):
         choices.hold(proj, "publish", [["file", "a.html"]], "agent:claude", added["id"])
@@ -243,7 +243,7 @@ def test_taking_out_removes_its_own_task_and_adding_brings_it_back(proj, quick, 
     t = choices.take_out(proj, tid, "publish.answers", "human:tester")
     assert on(t) == ["way.table"]
     assert "Make a page to vote on Fridays" not in [c["text"] for c in t["checklist"]]
-    assert "The person took out: A page where people answer" in choices.helper_lines(t)[0]
+    assert "The person took out: A page where people answer" in choices.helper_lines(proj, t)[0]
     t = choices.add(proj, tid, "publish.answers", "human:tester")
     assert [c["text"] for c in t["checklist"]] == ANSWER["tasks"] and "publish.answers" in on(t)
 
@@ -312,6 +312,31 @@ def test_taking_out_ends_the_yes(proj, quick, make, run):
     choices.add(proj, tid, "publish.answers", "human:tester")
     with pytest.raises(Refused, match="waits for the person's yes"):
         choices.hold(proj, "publish", [["app"]], "agent:claude", tid)
+
+
+def test_a_yes_that_came_with_sync_opens_nothing(proj, quick, make, run):
+    """A synced ticket file can say a person answered Yes. Only an answer given on this computer counts."""
+    turn_on(proj, "publish")
+    history.enable_sync(proj, adopt=True)  # as the sync add-on does
+    tid = make()
+    choices.fill(proj, tid)
+    _, q = choices.ask_yes(proj, tid, "publish.answers", "The page is ready.", "agent:claude")
+    f = proj / ".orch" / "tickets" / f"{tid}.json"
+    t = json.loads(f.read_text(encoding="utf-8"))
+    at = tickets.now()
+    t["questions"][-1].update(answer="Yes", answered_by="human:tester", answered_at=at, via="cli")
+    t["history"].append({"at": at, "by": "human:tester", "text": f"Answered {q['id']}: Yes", "via": "cli"})
+    f.write_text(json.dumps(t), encoding="utf-8")
+    with pytest.raises(Refused, match="waits for the person's yes"):
+        choices.hold(proj, "publish", [["app"]], "agent:claude", tid)
+    assert (
+        "do not carry it out before the person's yes"
+        in choices.helper_lines(proj, tickets.load(proj, tid))[0]
+    )
+    # asked again and answered here: open
+    _, q = choices.ask_yes(proj, tid, "publish.answers", "The page is ready, again.", "agent:claude")
+    assert run("answer", tid, q["id"], "Yes", "--by", "human:tester")[0] == 0
+    choices.hold(proj, "publish", [["app"]], "agent:claude", tid)
 
 
 def test_one_yes_does_not_open_another_choice(proj, quick, make, run):
@@ -397,7 +422,7 @@ def test_started_or_changed_first_it_still_waits_for_the_person(proj, quick, mak
     assert t["choices"]["state"] == "off" and [m["id"] for m in t["choices"]["held"]] == ["publish.answers"]
     with pytest.raises(Refused, match="has not added this"):
         choices.hold(proj, "publish", [["file", "a.html"]], "agent:claude", tid)
-    assert "Do not carry it out" in choices.helper_lines(t)[0]
+    assert "Do not carry it out" in choices.helper_lines(proj, t)[0]
 
 
 def test_a_part_of_the_ticket_waits_for_the_same_yes(proj, quick, make, run):

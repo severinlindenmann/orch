@@ -317,7 +317,7 @@ def _untouched(root: Path, ticket: dict) -> bool:
         and ticket.get("title") == c.get("title_was")
         and all(  # the files New ticket brings along are no change by the person
             str(h.get("text", "")).startswith("Attached")
-            for h in (ticket.get("history") or [])[c.get("lines_was", 0) :]
+            for h in history.lines(root, ticket)[c.get("lines_was", 0) :]
         )
     )
 
@@ -594,7 +594,7 @@ def _tell_line(root: Path, ticket: dict, by: str, line: str) -> dict:
 # ------------------------------------------------------------------ only after the person's yes
 
 
-def yes_given(ticket: dict, oid: str) -> bool:
+def yes_given(root: Path, ticket: dict, oid: str) -> bool:
     """The person's last answer to this offer's question was Yes, and they did not take it out since: taking
     it out ends that yes, also when it is added again. The question is one that only ask_yes can write."""
     e = _find(ticket, oid)
@@ -607,7 +607,10 @@ def yes_given(ticket: dict, oid: str) -> bool:
     ]
     if not asked or asked[-1]["answer"] != YES or asked[-1]["id"] in (e.get("ended") or []):
         return False
-    return str(asked[-1].get("answered_by")).startswith("human:")
+    # an answer that came with a synced file is no yes on this computer
+    return history.answer_proven(root, ticket, asked[-1]) and str(asked[-1].get("answered_by")).startswith(
+        "human:"
+    )
 
 
 def ask_yes(root: Path, tid: str, oid: str, text: str, by: str) -> tuple[dict, dict]:
@@ -698,7 +701,7 @@ def hold(
                 "under More options."
             )
         # each one that is on needs its own yes; one that was taken out is never opened by another's
-        waits = [e for e in held if not e.get("off") and not yes_given(t, e["id"])]
+        waits = [e for e in held if not e.get("off") and not yes_given(root, t, e["id"])]
         if waits or (held and all(e.get("off") for e in held)):
             e = (waits or held)[0]
             why = "The person took this out" if e.get("off") else "This waits for the person's yes"
@@ -711,7 +714,7 @@ def hold(
 # ------------------------------------------------------------------ what the helper reads
 
 
-def helper_lines(ticket: dict) -> list[str]:
+def helper_lines(root: Path, ticket: dict) -> list[str]:
     c = of(ticket)
     if c.get("state") not in (SET, RULES, OFF):
         return []
@@ -722,7 +725,7 @@ def helper_lines(ticket: dict) -> list[str]:
             continue
         who = "The person added" if e.get("by") == "person" else "Chosen"
         out.append(f"{who}: {e['name']}. {e['tell']}")
-        if e.get("yes") and not yes_given(ticket, e["id"]):
+        if e.get("yes") and not yes_given(root, ticket, e["id"]):
             out.append(
                 "  Prepare it, do not carry it out before the person's yes. "
                 f'Ask with: orch ticket choices {key} --ask {e["id"]} "<what is ready and who gets it>"'
