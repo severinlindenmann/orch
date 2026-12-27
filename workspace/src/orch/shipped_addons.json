@@ -178,9 +178,9 @@
  },
  "browse": {
   "about": {
-   "can": "Let helpers read the web pages you allowed",
+   "can": "Let helpers use web pages",
    "group": "helper",
-   "until": "Helpers read no web pages"
+   "until": "Helpers use no web pages"
   },
   "acts": {},
   "agents_block": "skills/orch-browse/AGENTS-block.md",
@@ -195,17 +195,18 @@
    "panel": "browser",
    "subtitle": "Each ticket that needs the web gets its own fresh browser, closed when the work is done."
   },
-  "description": "Helpers read allowed web pages in a private browser per ticket; it downloads a browser program (.exe on Windows).",
+  "description": "Helpers use web pages in a browser (Linux: one shared, signed-in browser); it downloads a browser program.",
   "docs": "docs.json",
   "docs_pages": [
    {
     "good": [
      "One browser per ticket, deleted at the end: no sign-in, cookie or history stays behind.",
-     "No AI call in the filter: a program decides each connection and writes it to the ticket's network log."
+     "No AI call in the filter: a program decides each connection and writes it to the ticket's network log.",
+     "On Linux helpers use the shared browser instead: see the next page."
     ],
     "icon": "eye",
     "id": "browse",
-    "one": "A helper reads public web pages in its own private browser per ticket; only sites you allow open.",
+    "one": "On macOS and Windows a helper reads web pages in its own private browser; only sites you allow open.",
     "related": [
      "helper-run",
      "questions",
@@ -306,7 +307,7 @@
       "self"
      ]
     },
-    "title": "Browser"
+    "title": "Browser on macOS and Windows"
    },
    {
     "good": [
@@ -316,15 +317,20 @@
     ],
     "icon": "eye",
     "id": "browse-shared",
-    "one": "On Linux a workspace can keep one browser that stays signed in; you watch it in the dashboard, or take control.",
+    "one": "On Linux a workspace keeps one browser that stays signed in; helpers use it, you watch or take control.",
     "related": [
      "browse",
      "safety"
     ],
     "steps": [
      {
-      "detail": "All tickets share this browser and every sign-in in it. It runs on a screen of its own that nothing outside this computer can reach.",
-      "text": "A helper opens a page in the workspace's one browser",
+      "detail": "Through its browser tools or orch browse. All tickets share this browser and every sign-in in it. Every website opens; only cloud metadata addresses are blocked.",
+      "text": "A helper opens a page in its own tab of the workspace's one browser",
+      "who": "helper"
+     },
+     {
+      "detail": "A download goes to the ticket's files. Its tabs close when its run ends; at most 12 tabs are open. At a sign-in or a robot check it asks you to take over, and waits up to 30 minutes.",
+      "text": "Reads, fills in, chooses, uploads and downloads",
       "who": "helper"
      },
      {
@@ -357,6 +363,14 @@
     "tech": {
      "cmds": [
       [
+       "orch browse open <address>",
+       "a page in the run's own tab"
+      ],
+      [
+       "orch browse ask-person \"<why>\"",
+       "the helper asks you to take over, and waits"
+      ],
+      [
        "orch browse real status",
        "whether the shared browser runs and can be shown"
       ],
@@ -388,6 +402,23 @@
   "home_card": [],
   "leave": false,
   "manager_task": [],
+  "mcp_server": {
+   "args": [
+    "real",
+    "mcp"
+   ],
+   "blocked_tools": [
+    "browser_run_code_unsafe",
+    "browser_run_code"
+   ],
+   "name": "orch-browser",
+   "needs": [
+    "npx"
+   ],
+   "platforms": [
+    "linux"
+   ]
+  },
   "name": "browse",
   "needs": false,
   "orch_api": 1,
@@ -402,7 +433,7 @@
   "requires": [],
   "rule_area": {
    "id": "web",
-   "label": "Web pages helpers may read",
+   "label": "Web pages helpers may use",
    "now": [
     "rules",
     "now"

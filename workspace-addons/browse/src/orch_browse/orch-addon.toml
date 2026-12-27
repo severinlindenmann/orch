@@ -5,7 +5,7 @@ orch_api = 1
 name = "browse"
 version = "0.1.0"
 recommended = false
-description = "Helpers read allowed web pages in a private browser per ticket; it downloads a browser program (.exe on Windows)."
+description = "Helpers use web pages in a browser (Linux: one shared, signed-in browser); it downloads a browser program."
 docs = "docs.json"                         # its pages on the Documentation page (contracts/docs-pages.md)
 run = "orch_browse"
 skill = "skills/orch-browse"
@@ -20,17 +20,27 @@ setup = ["setup"]
 # How Settings shows it (ORCH-4149): its group on the Settings home, Can do now / Cannot do
 [about]
 group = "helper"
-can = "Let helpers read the web pages you allowed"
-until = "Helpers read no web pages"
+can = "Let helpers use web pages"
+until = "Helpers use no web pages"
 
 [rule_area]
 id = "web"
-label = "Web pages helpers may read"
+label = "Web pages helpers may use"
 who = "Only a person"
 page = "#addon/browse"
 page_label = "Change on Browser page"
 now = ["rules", "now"]
 past = ["rules", "past"]
+
+# The browser tools of every helper run (ORCH-4535): orch's MCP door starts this program for the run, and it attaches
+# Playwright's MCP server to the workspace's browser. Linux, where that browser is; npx fetches the pinned server.
+[mcp_server]
+name = "orch-browser"
+args = ["real", "mcp"]
+platforms = ["linux"]
+needs = ["npx"]
+# runs any code inside the tool's own process, past every file rule; look for new ones like it at each update
+blocked_tools = ["browser_run_code_unsafe", "browser_run_code"]
 
 [[setup_check]]                            # its row in the setup check (orch doctor workspace, ORCH-4729)
 label = "Browser"

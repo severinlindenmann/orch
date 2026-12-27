@@ -187,7 +187,7 @@ never orch's own line (the page chose them, ORCH-3854/ORCH-3873).
 
 ## The real browser (ORCH-4534, concept ORCH-4531 option A; Linux, the Mac waits for ORCH-4533)
 One headed Chromium per workspace that keeps its logins; helpers attach to it at the same time. Everything above
-(one walled browser per ticket) stays as it is until the helpers move over (ORCH-4535) and is the later locked mode.
+(one walled browser per ticket) is now what `orch browse` uses on macOS and Windows only, and the later locked mode.
 
 - **Commands** (plumbing for the parts that attach, not in the usage text): `orch browse real start | stop | status
   [--json]`; `attach [--ticket T] [--run NAME] [--json]` prints `{"endpoint", "ws", "ticket"}` with a new key (starts what
@@ -224,6 +224,22 @@ One headed Chromium per workspace that keeps its logins; helpers attach to it at
   before every start (`policy.url_blocklist`, `select_file_dialogs.allowed`), never by a policy file: that needs admin
   rights and would change the person's own Chromium. After every start orch tries `file:///` and `chrome://version`; when one
   opens, the live view stays off and helpers go on. A helper sets a file on a page without a window.
+- **Helpers** (ORCH-4535): on Linux every `orch browse` command goes here (`use.py`): attach for the ticket, one step
+  in the run's own tab (its id in `run/<ticket>/tab`), leave; the tab stays. `open go look read click fill type select
+  upload download press back shot status close ask-person`, no site list. Uploads never take `.orch/secrets` or the
+  browser's own folder. The browser tools: manifest `[mcp_server]`, orch's MCP door starts `orch_browse real mcp` for
+  each helper run, which runs the pinned `@playwright/mcp` with the run's door address in its environment. It reads files to
+  upload itself (the door sees bytes, no path), so it starts in the ticket's files folder: it uploads only from
+  there and from its own pictures. Its tool that runs any code is blocked. A tab in the background
+  stops drawing after a few pictures, so the door films it (tiny, its own session) while one is taken.
+- **Tabs**: a helper's new tab is always a background tab, never a window. Keys made for an orch run end when that run
+  is over and no program of the ticket is connected, so its tabs close; at the 12-tab limit those close first.
+- **Downloads**: the door has the browser save them to `incoming/`; a helper's go to its ticket's files (one line on
+  the ticket, `downloads.jsonl`), the person's to `downloads/`. A download started inside a frame of another site is not matched to a
+  tab yet and lands in `downloads/`. The site picks the name, so one an agent
+  reads as its guide (`CLAUDE.md`, `AGENTS.md`) gets `received-` in front.
+- **ask-person**: `asks/<ticket>.json` while the command runs; the dashboard shows the usual "needs you" line
+  (`screen.asking`), and control opens at that helper's page. It returns after Give back.
 - **The live view of its screen** (`screen.py`, ORCH-4536): `b.sock` (0600 in the 0700 folder, the caller's user is checked).
   The caller sends one line, `{"mode": "watch"}` or `{"mode": "control", "page", "ticket", "who", "move"}`, hears `{"ok": true}` or
   `{"ok": false, "why"}` and then speaks VNC (RFB 3.8, no password). One x11vnc per viewer on stdin/stdout: it never listens
@@ -252,8 +268,7 @@ One headed Chromium per workspace that keeps its logins; helpers attach to it at
 - **Limits, said plainly**: in control a person can reach every page of the browser, a helper's tab too (tab search); a letter made of two
   key presses (^ then e) may not arrive, paste it instead; a program of the same user can read the profile, and any program on this computer,
   another account's too, can search for the private port and drive the browser: use it on a computer you do not share. Tickets share
-  logins, so one logging out logs out all; a page's own script, or a cookie set as already expired, can still remove a login. A popup's first moments are not seen by its helper. Downloads go to the
-  browser's own folder until ORCH-4535. A computer that reaches the web only through a company proxy is not supported yet.
+  logins, so one logging out logs out all; a page's own script, or a cookie set as already expired, can still remove a login. A popup's first moments are not seen by its helper. A computer that reaches the web only through a company proxy is not supported yet.
 - **Tests**: `test_door.py` (the rules, against a stand-in browser), `test_open_filter.py`, `test_screen.py` (the live view and the closed
   pages, also with real keys on the real screen), `test_hold.py` (control), the dashboard's `test_screenview.py` and click-through
   `n-browser-screen`, `test_real_browser.py` (two

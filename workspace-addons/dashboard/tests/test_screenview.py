@@ -205,13 +205,17 @@ def test_two_inputs_at_the_same_time_end_the_view(server, screen):  # noqa: F811
 
 def test_the_list_names_it_only_while_it_can_be_shown(tmp_path, monkeypatch):
     st = {"browser": "open", "view": True, "pid": None, "tickets": ["t_abc123", "../x"], "control": "person"}
-    shared = types.SimpleNamespace(home=lambda _r: tmp_path, Refused=Refused)
+    waiting = {}
+    shared = types.SimpleNamespace(home=lambda _r: tmp_path, Refused=Refused, asks=lambda _f: waiting)
     monkeypatch.setattr(browseview, "_part", {"shared": shared}.get)
     monkeypatch.setattr(browseview, "_on", lambda _r: True)
     monkeypatch.setattr(screenview.sys, "platform", "linux")
     assert screenview.state(tmp_path) is None
     (tmp_path / "state.json").write_text(json.dumps(st))
     assert screenview.state(tmp_path) == {"tickets": ["t_abc123"], "control": "person"}
+    waiting.update({"t_abc123": {"why": "Please sign in", "tab": "T1"}, "../x": {"why": "no", "tab": ""}})
+    assert screenview.state(tmp_path)["asking"] == {"t_abc123": "Please sign in"}
+    waiting.clear()
     for gone in ({"browser": "closed"}, {"view": False}):
         (tmp_path / "state.json").write_text(json.dumps({**st, **gone}))
         assert screenview.state(tmp_path) is None

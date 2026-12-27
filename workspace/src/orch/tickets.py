@@ -167,6 +167,14 @@ def agent_tool() -> str | None:
     return adapters.detect_env(os.environ)
 
 
+def outside_name(name: str) -> str:
+    """The name a file from outside gets in a ticket's files, never an agent's guide (adapters.outside_name).
+    For an add-on that puts such a file there itself."""
+    from orch import adapters
+
+    return adapters.outside_name(name)
+
+
 def helper_tool() -> str | None:
     """For the actor label only: the detected agent tool, else `unknown` inside an orch run (a helper whose
     tool orch does not recognise is still a helper, never the person)."""
