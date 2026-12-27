@@ -375,6 +375,9 @@ def core_rows(root: Path, now: str | None = None, only: str | None = None) -> li
 
     if row := ownpasses.need(root):  # ORCH-5821: a switch that came with the files
         rows.append(row)
+    from orch import addonmoved
+
+    rows += addonmoved.rows(root, now)  # an add-on that is part of another one now (ORCH-4795)
     return rows
 
 

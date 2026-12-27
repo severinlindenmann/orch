@@ -17,7 +17,7 @@ import time
 import unicodedata
 from pathlib import Path
 
-from orch import diag, history, net, secretscan, tickets
+from orch import diag, history, net, relay_space, secretscan, tickets
 from orch.errors import Refused
 from orch.text import clean_untrusted
 
@@ -845,6 +845,9 @@ def send_text(
         body["via"] = via or ("helper" if helper else tickets.PERSON_VIA)
     if speak:
         body["speak"] = speak
+    helper_reply = to.startswith("ws_") and not request_state and update not in ("ack", "working", "note")
+    if helper_reply and not hops and not _OWN_SEND.get() and tickets.acting_actor(by).startswith("agent:"):
+        hops = relay_space.next_hops(root, to, ticket, reply_to)  # ORCH-6254
     if hops:
         body["hops"] = hops
     if update:
@@ -1217,6 +1220,9 @@ def send_file(
     body.update(extra or {})
     if text:
         body["text"] = text
+    if to.startswith("ws_") and not _OWN_SEND.get() and tickets.acting_actor().startswith("agent:"):
+        if n := relay_space.next_hops(root, to, ticket, reply_to):
+            body["hops"] = n
     return relay._message(root, to, "file", body, ticket, reply_to, mid)
 
 
@@ -1265,6 +1271,9 @@ def send_delegate(
     tok = relay._received_token(root, to, "delegate", None)
     if tok:
         body["allow_token"] = tok
+    if to.startswith("ws_") and tickets.acting_actor(by).startswith("agent:"):
+        if n := relay_space.next_hops(root, to, ticket, None):
+            body["hops"] = n
     m = relay._message(root, to, "delegate", body, ticket)
     if ticket and not _DRY_RUN.get():
         _note_delegated(root, ticket, to, m, by)

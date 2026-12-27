@@ -100,7 +100,7 @@ def test_8_view_values_with_a_trailing_newline_are_refused():
 
     assert views._LINK.fullmatch("t_abcdef") and not views._LINK.fullmatch("t_abcdef\n")
     assert views._LINK.fullmatch("https://x.y/") and not views._LINK.fullmatch("https://x.y/\n")
-    for rx in (views._KEY, views._TIME, views._DATE, views._TAG, views._ICON):
+    for rx in (views._KEY, views._TIME, views._DATE, views._WS_TAG, views._FIND_TAG, views._ICON):
         assert not any(rx.fullmatch(s + "\n") for s in ("a", "2026-12-10", "2026-12-10T10:00:00Z"))
 
 

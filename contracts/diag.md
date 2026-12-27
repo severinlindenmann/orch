@@ -180,7 +180,7 @@ relay is a separate, explicit step of the relay client (relay-api.md, Problems),
   values; the way out is `orch restart`). A problem goes away by itself once its cause stops.
 - `report [--ticket T] [--addon A] [--since 2h] [--note ...] [--expected ...] [--content|--no-content]` writes
   `reports/r-<MMDD-HHMM>-<scope>/`: `SUMMARY.md` (< 20 KB, read first: note, window, checks, top errors, last 50 lines,
-  gaps), `manifest.json` (`orch.diag-report/1`), `checks.json`, `timeline.jsonl` (sources merged by time, each source in
+  gaps), `manifest.json` (`orch.diag-report/1`; `commit` and `release` of the installed orch, null when not recorded), `checks.json`, `timeline.jsonl` (sources merged by time, each source in
   its own seq order), `errors.json` (by fingerprint), `state/*.json`, `logs/<src>.jsonl` (cut to the window),
   `record/<run>.jsonl` (normalized events), `content/` only with content on (default on: that ticket's text and
   helper excerpts). The window starts at the scoped run's start, else the ticket's last successful change.

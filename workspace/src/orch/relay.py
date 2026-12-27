@@ -1048,7 +1048,8 @@ def sync_peer_results(root: Path) -> list[str]:
             continue
         if r.get("several"):
             continue  # ORCH-5594: it holds another workspace's words too: a person or helper answers by hand
-        finished = t.get("status") in ("review", "done")
+        # a group task's result leaves only once this workspace's person accepted it (chat-groups.md 3.4)
+        finished = t.get("status") in (("done",) if r.get("group_task") else ("review", "done"))
         if finished and r.get("result_sent"):
             continue  # told already (the usual case: no file is read for it)
         dropped = _dropped_lately(root, t)  # ORCH-6226: closed as Won't do: they waited for ever
@@ -1836,6 +1837,7 @@ from orch.relay_inbox import (  # noqa: E402, F401
     INBOX_KEEP,
     INBOX_MAX_ITEMS,
     INBOX_MAX_PAGES,
+    NOT_SHOWN,
     NOT_STARTED_LATE,
     NOT_TAKEN,
     ONLY_A_PERSON_ALLOWS,
@@ -1953,6 +1955,7 @@ from orch.relay_peers import (  # noqa: E402, F401
     FILE_FIRST_S,
     FITTING_MAX,
     LANDED,
+    LOOP_WHY,
     PASSED_ON_RECENT_S,
     PEER_TEXT_MAX,
     PEER_UPDATES_ROUTED,
@@ -2000,7 +2003,6 @@ from orch.relay_peers import (  # noqa: E402, F401
     _received_line,
     _request_ticket,
     _route_peer_text,
-    _say_not_applied,
     _sent_ticket,
     _shared_card,
     _sorted,
@@ -2088,6 +2090,7 @@ from orch.relay_questions import (  # noqa: E402, F401
     CLOSE_MAX,
     CLOSE_RETRY,
     PERMISSION_OPTIONS,
+    PERSON_KINDS,
     QUESTION_UNCHECKABLE,
     REASON_ANSWERED,
     REASON_DONE,

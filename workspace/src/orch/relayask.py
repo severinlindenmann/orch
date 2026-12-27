@@ -12,7 +12,7 @@ import re
 import threading
 from pathlib import Path
 
-from orch import history, msgsummary, people, relay, runs, tickets
+from orch import history, msgsummary, people, relay, relay_space, runs, tickets
 from orch.errors import LockBusy, Refused
 
 DO, ANSWER, DECLINE = relay.REQUEST_YES, relay.REQUEST_ANSWER, relay.REQUEST_NO
@@ -40,6 +40,31 @@ def request_notes(who: str) -> dict:
         ANSWER: "A helper writes an answer. You read it and press Send.",
         DECLINE: f'{who} is told "Not taken on". No helper starts.',
     }
+
+
+def task_card(who: str, task: str, said: str, more: str) -> dict:
+    """ORCH-6254: a task another workspace hands over asks the same way a request does (kind relay:allow)."""
+    name = who[:1].upper() + who[1:]
+    return {
+        "who": who,
+        "title": f"{name} asks this workspace to do something",
+        "said": f"{task}: {said}" if said else task,
+        "notes": {
+            DO: f"A helper here does the work with this workspace's files and tools. {name} gets the result.",
+            DECLINE: f"{name} is told no. No helper starts.",
+        },
+        **({"more": f"({more})"} if more else {}),
+    }
+
+
+def task_words(card: dict) -> str:
+    """The same card as plain words: for an older phone app and the terminal."""
+    notes = card["notes"]
+    return (
+        f'New request from {card["who"]}:\n\n"{card["said"]}"'
+        + (f"\n\n{card['more']}" if card.get("more") else "")
+        + f"\n\n{DO}: {notes[DO]} {DECLINE}: {notes[DECLINE]}"
+    )
 
 
 def first_and_whole(root: Path, text) -> dict:
@@ -83,6 +108,10 @@ def choice(root: Path, tid: str, q: dict | None) -> str:
     if q is None or q.get("answer") is None or not str(q.get("answered_by") or "").startswith("human:"):
         return "waiting"
     said = str(q["answer"])
+    if q.get("kind") == relay_space.LOOP_KIND:  # ORCH-6254: anything but Go on starts nothing
+        if said != relay_space.GO:
+            return "stop"
+        return "go" if relay._go_counts(root, tid, q) else "waiting"
     if said == DECLINE or said.startswith(DECLINE + ":"):
         return "decline" if _decides(root, tid, q) else "waiting"  # it starts no work here
     if not relay._go_counts(root, tid, q):
@@ -218,7 +247,9 @@ def card_words(q: dict) -> tuple[str, str] | None:
     """(title, the words under it) of a request card or an answer card for a screen, else None (an old card,
     another kind: shown as any question)."""
     info = q.get("request")
-    if q.get("kind") not in ("relay:request", KIND) or not isinstance(info, dict):
+    if q.get("kind") not in ("relay:request", "relay:allow", "relay:loop", KIND) or not isinstance(
+        info, dict
+    ):
         return None
     title = str(info.get("title") or "A request from another workspace")
     if q["kind"] == KIND:
@@ -238,7 +269,11 @@ def options(q: dict) -> list:
 def whole_message(q: dict) -> str:
     """Their whole message, opened under the card's first line; "" when that line is all."""
     info = q.get("request")
-    if q.get("kind") != "relay:request" or not isinstance(info, dict) or not info.get("first"):
+    if (
+        q.get("kind") not in ("relay:request", "relay:allow")
+        or not isinstance(info, dict)
+        or not info.get("first")
+    ):
         return ""
     return str(info.get("whole") or "")
 
@@ -580,3 +615,119 @@ def state_label(rec, name: str) -> tuple[str, str] | None:
         "declined": ("Declined", "warn"),
         "failed": (NOT_DELIVERED, "warn"),
     }.get(state)
+
+
+# ------------------------------------------------------------------ a person's answer takes effect
+
+
+def _say_not_applied(root: Path, tid: str, q: dict) -> None:
+    who = people.show(root, str(q.get("answered_by") or ""))
+    line = (
+        f"Not applied: {who} (or that phone) may not decide and start work here. Someone who may: press Start"
+    )
+
+    def op(tk):
+        said = (str(h.get("text") or "") for h in history.lines(root, tk))
+        if line in (x.removeprefix(history.SYNCED_UNVERIFIED) for x in said):
+            return tickets.NO_WRITE
+        tickets.add_history(tk, "agent:relay", line, "relay")
+
+    with contextlib.suppress(Refused, OSError, ValueError):
+        tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
+
+
+def apply_answers(root: Path) -> list[str]:
+    """ORCH-2575 / ORCH-6261: settle every new request that waits for the person's OK, once. Do it: the
+    helper is started by the next automation pass. Answer only: it is started to write the answer, which
+    leaves after the person's Send. Decline (or the ticket closed): no helper. Only a person's answer counts
+    (proven when sync is on); a helper, the Reviewer or a script never answers it for them. Also sends the
+    answers a person released."""
+    tell_working_quietly(root)  # before the early ways out below
+    notes = apply_sends(root)
+    held = [r for r in relay.pickups(root) if r.get("hold")]
+    if not held:
+        return notes
+    decided: dict[str, tuple[str, str | None]] = {}
+    cards: dict[str, tuple[dict, dict]] = {}
+    old_always: set[str] = set()
+    for r in held:
+        try:
+            t = history.shown_ticket(root, tickets.load(root, r["ticket"]))
+        except (Refused, ValueError, OSError):
+            decided[r["id"]] = ("drop", "its ticket is gone")
+            continue
+        q = next((x for x in t.get("questions") or [] if x.get("id") == r["hold"]), None)
+        if t.get("status") in ("done", "dropped"):
+            decided[r["id"]] = ("drop", "the ticket was closed")
+        elif r["id"] in (((t.get("ext") or {}).get("relay") or {}).get("left") or []):
+            decided[r["id"]] = ("drop", "the person moved it")  # ORCH-5582
+        elif q is None or q.get("taken_back"):
+            decided[r["id"]] = ("drop", "its question is gone")
+        elif q.get("answer") is None:
+            continue
+        elif not str(q.get("answered_by") or "").startswith("human:"):
+            continue  # not a person's answer: it stays held
+        else:
+            what = choice(root, t["id"], q)
+            if what == "waiting":
+                _say_not_applied(root, t["id"], q)  # said once; it stays held
+                continue
+            if q["answer"] == relay.REQUEST_ALWAYS:  # a card from before ORCH-6262: this one only, and say so
+                old_always.add(t["id"])
+            decided[r["id"]] = (what, None)
+            cards[r["id"]] = (t, q)
+    if not decided:
+        return notes
+
+    not_passed: set[str] = set()
+    for mid, (what, _) in decided.items():
+        if what == "answer":  # before the hold goes: the helper never starts without this line
+            t, q = cards[mid]
+            text = answer_only_input(root, t, mid, q)
+            pid = "p_" + relay._result_id(t["id"], "answer-only", 0, mid)[2:]  # two passes at once: one line
+            try:
+                runs.pending_add(root, t["id"], str(q["answered_by"]), "message", text, "relay", pid)
+            except (Refused, OSError, ValueError) as e:  # a file busy, the disk full: held, tried again
+                relay.log_send_failure(root, "handing a request to the helper that answers it", e)
+                not_passed.add(mid)
+    decided = {mid: d for mid, d in decided.items() if mid not in not_passed}
+
+    def fn(data):
+        for mid, (what, why) in decided.items():
+            rec = data.get(mid)
+            if not isinstance(rec, dict) or not rec.get("hold"):
+                continue
+            rec.pop("hold", None)
+            if what in ("go", "answer") and cards[mid][1].get("kind") != relay_space.LOOP_KIND:
+                rec["accepted"] = True  # until a helper read it (tell_working)
+            if what == "drop":
+                rec["not_started"] = why
+            elif what == "decline":
+                rec["not_started"] = "declined"
+            elif what == "stop":  # ORCH-6254: the person ended the talk; nobody is told, the ticket stays
+                rec["not_started"] = "your person stopped it here"
+            said = {"go": "helper starts", "answer": "a helper writes the answer", "decline": "declined"}
+            said["stop"] = "stopped"
+            notes.append(f"{mid}: {said.get(what) or why}")
+
+    with relay.locked(root):
+        relay._pickups_edit(root, fn)
+    for tid in old_always:
+        line = "Only this request starts. To start every later one by itself: Settings > Relay"
+        with contextlib.suppress(Refused, OSError, ValueError):
+            tickets.apply_op(
+                root,
+                tid,
+                lambda tk, line=line: tickets.add_history(tk, "agent:relay", line, "relay"),
+                by=tickets.SYSTEM,
+            )
+    declined: set[str] = set()
+    for mid, (what, _) in decided.items():
+        if what in ("go", "answer") and cards[mid][1].get("kind") != relay_space.LOOP_KIND:
+            mark_accepted(root, mid, cards[mid][0]["id"])
+        elif what == "decline" and cards[mid][0]["id"] not in declined:
+            t, q = cards[mid]
+            declined.add(t["id"])
+            with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
+                decline(root, t, words_with(q))
+    return notes

@@ -38,6 +38,10 @@ that already ran whole: ORCH-4872), the rule tests that
 read the whole tree (`RULE_TESTS` plus every file named `test_no_*`, `test_*_lint`, `test_*_seams`, `test_*_scan_doors`,
 `test_*names*` or `test_spawn_argv`, and the node ids in `RULE_NODES`; about 25 s; they made most red queue groups on
 18-19 Nov), the suites of the add-ons it changed, the click-throughs it changed. A new rule test runs on every pull request by its file name alone.
+When that sample runs and the pull request also touches the dashboard, the steps run as jobs side by side:
+`light (core)`, `light (dashboard)` (with the rule tests) and, when other add-ons changed, `light (add-ons)`. In one
+job they took about 12 minutes, over the target of 10 (ORCH-4872). Every other pull request keeps one `light` job and
+one machine (`scripts/ci_light.py --parts` says which).
 
 **One `ci` run per branch at a time (ORCH-3112).** A pull request from this repo and a manual run
 (`gh workflow run ci.yml --ref <branch>`, the full set) on the same branch share one group, the branch name. So the two
@@ -80,7 +84,9 @@ dashboard add-on's code, the master library, the story's own files) also runs th
 dashboard page, at 1280 and at 390 wide. It is **shown**: its story step is `continue-on-error`, a red story is a
 warning with the report and the pictures (artifact `story-run`), and the final ci check does not need the job. It
 never runs in a queue group, so a group gets no job more. The nightly full e2e runs it in part `long`, and there a
-red story is a red run. Making it required on pull requests, or running it in queue groups, is the owner's choice.
+red story is a red run. Only a story that says PASS counts as green: skipped, a known bug or missing is red. By hand,
+`gh workflow run e2e-story.yml --ref <branch> -f times=5` runs it 5 times in a row. Making it required on pull
+requests, or running it in queue groups, is the owner's choice.
 The heavy jobs run once in the queue group only: the workspace parts (Linux, and Windows for file,
 process or path code), the page smoke, the add-on suites and click-throughs, the browser wall (when its files change), clock, relay, publish and transcription.
 
@@ -140,6 +146,22 @@ names the source PR's **current head**, not a commit from before a rebase. The p
 merging; look for the *next* group and its members in `orch pull-requests queue list` and the runner log.
 Increasing `max_group` does not help a PR that must run alone.
 
+A push to develop is proven only when the group's run has every suite the push then skips green and whole (contracts,
+the Linux workspace parts, add-ons, brand, the clock hour of a group, and browser wall, publish, relay and
+transcription when the push changed them); a green final ci check over a skipped or missing job is not enough (ORCH-6232).
+
+## A release pull request with tested files (ORCH-6232)
+
+The release keeper runs the full `ci` on a `release-test/...` branch and opens the pull request into main only when
+it is green. The release branch merges main with `-s ours`, so the pull request has the very same files, and testing
+them a second time cost 57 to 90 minutes. So its `changes` job asks `scripts/ci_proven.py --release`, which answers
+**per suite** (`SUITES` there). A run counts only when the git tree is the same (tested commit, release branch tip and
+the merge commit GitHub checks out) and it is a manual, not nightly, `ci` run of that commit on a `release-test/`
+branch of this repository that ended green less than 24 hours ago. A suite is skipped only when every one of its
+jobs, with every part of it, is green in such a run. A skipped, cancelled, missing or unread job, or any GitHub
+error, means that suite runs as before. The CLI smoke, the e2e smoke, the story run and the dashboard pictures
+always run (a manual run has none of them). A skipped check is green for the final ci check and the release keeper.
+
 ## The list
 
 | Check | Pull request into develop | Queue group (`orch-queue/…`) | Push to develop | Nightly | Release (pull request into main + release check) |
@@ -160,7 +182,7 @@ Increasing `max_group` does not help a PR that must run alone.
 | story run MSG-STORY: one ticket from New ticket to Done across two workspaces, by clicks in both dashboards, at 1280 and 390 (`e2e-story` workflow, one job, about 6 minutes, 11 when the build cache is gone; ORCH-5736) | shown when it touches the relay path or the dashboard | not run | | in the full e2e (part `long`) | shown |
 | add-on suites (with `sync-windows`: the Backup add-on's Windows tests on a GitHub Windows runner, ORCH-3869) | in light (changed add-ons only) | required, always | runs unless proven | | required |
 | browser wall (the browser add-on's network wall in a closed Linux test world, `browse-wall` workflow, ORCH-4971) | | required, when it touches what the wall reads ⁴ | runs when it touches what the wall reads, unless proven | runs, always | required, always |
-| page smoke (Focus and Insights pages, Focus click-through with axe-core: a serious or critical finding fails, #2420) | (ORCH-1118 q6) | required, always | runs, also when proven (ORCH-1457) | | required |
+| page smoke (Focus and Usage pages, Focus click-through with axe-core: a serious or critical finding fails, #2420) | (ORCH-1118 q6) | required, always | runs, also when proven (ORCH-1457) | | required |
 | dashboard click-throughs | in light (changed add-ons only) | required, always | runs unless proven | | required |
 | clock (suites at a fake hour, 4 parts per hour: ORCH-1118; a queue group runs 23:59:40 UTC only, every other run 22:30 and 23:59:40: ORCH-4970; quarantined 27 Nov to 4 Dec: ORCH-2363, ORCH-2427) | | required, always | runs unless proven (both hours) | runs (both hours) | required (both hours) |
 | quarantined click-throughs (`QUARANTINED` in `clickthrough/run.cjs`; what is on it now: [Quarantine](#quarantine-orch-2363)), `quarantine` workflow (ORCH-2363) | | | | shown (02:23 UTC) | shown (push to `release/*`) |
@@ -270,7 +292,7 @@ database about every held version (`scripts/known_flaws.py`, no AI; only package
 job `nightlies` of `ci (nightly)` starts it as `known-flaws (nightly)`. It is red when a held version has a known flaw
 with a fixed version, or when the database did not answer; a flaw with no fixed version is only listed in the run's
 summary. The release keeper reads the run, opens one ticket with a helper and adds a note to it while it stays red
-(`releasekeeper.flaws_red`). The workflow is never required: its checks count for no pull request, release or Merge
+(`nightlyred.flaws_red`). The workflow is never required: its checks count for no pull request, release or Merge
 click. Rust crates and npm packages are not asked about.
 
 ## Quarantine (ORCH-2363)

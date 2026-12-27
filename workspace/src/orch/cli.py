@@ -2057,7 +2057,9 @@ def _run_check_done(args: argparse.Namespace, root: Path, by) -> None:
                 root, args.id, f, args.title, args.role, args.summary if i == 0 else None, by=by()
             )
             shorthand.append(json.dumps(attached))
-    t, c = tickets.check_done(root, args.id, args.check, args.evidence + shorthand, by(), args.proves)
+    t, c = tickets.check_done(
+        root, args.id, args.check, args.evidence + shorthand, by(), args.proves, args.summary
+    )
     kept = c["evidence"][-len(args.file) :] if args.file else []  # the files of this call, in order
     shown = kept or c["evidence"][-1:]
     copied = [e for e in kept if tickets.proof_present(root, e)]
@@ -2312,6 +2314,9 @@ def _run_answer(args: argparse.Namespace, root: Path) -> None:
         raise Refused(
             "This Allow for a task from another workspace waits for your person. Only they answer it."
         )
+    if who.startswith("agent:") and (shown_q or {}).get("kind") == "relay:loop":
+        # ORCH-6254: a helper never carries its own talk with another workspace on
+        raise Refused("Whether this talk with another workspace goes on waits for your person.")
     if who.startswith("agent:") and (shown_q or {}).get("kind") == "relay:webhook-hold":
         # ORCH-4404: a held webhook call is released or dropped only by the person
         raise Refused("This held webhook call waits for your person's Release or Drop. Only they answer it.")
@@ -3167,6 +3172,13 @@ def _main(argv: list[str] | None, watchdog) -> int:
                 raise Refused(addons.not_on_message(root, argv[0]))
             from orch import addonown
 
+            if (  # it left orch and another add-on answers its commands for one release (ORCH-4795)
+                argv[0] in addons.REMOVED_ADDONS and root is not None and not addonown.is_own(root, argv[0])
+            ):
+                from orch import addonmoved
+
+                if addonmoved.successors(argv[0]):
+                    return addonmoved.dispatch(root, argv[0], argv[1:])
             if addonown.is_own(root, argv[0]):  # made here, not on (or changed): say how (ORCH-4321)
                 raise Refused(addons.not_on_message(root, argv[0]))
         args = parser.parse_args(argv)

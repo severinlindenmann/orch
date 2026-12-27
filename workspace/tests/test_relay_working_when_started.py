@@ -4,7 +4,7 @@ hears Working only once a helper here has read the request; until then it hears 
 from __future__ import annotations
 
 import os
-import time
+import threading
 
 import pytest
 from test_relay_client import connect, msg
@@ -35,9 +35,11 @@ def _starts(proj, tid, mode="oneshot"):
 
 def _reads(proj, tid):
     runs.mark_delivered(proj, tid, [i["id"] for i in runs.undelivered(proj, tid)])
-    end = time.monotonic() + 10  # it is told beside the helper, which never waits for the relay
-    while any(r.get("accepted") for r in relay.pickups(proj)) and time.monotonic() < end:
-        time.sleep(0.02)
+    # It is told beside the helper, which never waits for the relay. Wait for those threads: one marks the
+    # message as given before it has sent it, and another may drop "accepted" in between (seen on Windows).
+    for th in threading.enumerate():
+        if th.name == "orch-tell-working":
+            th.join(30)
 
 
 def _helper_reads(proj, tid):

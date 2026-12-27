@@ -619,11 +619,13 @@ def _phone_drop(root: Path, msg: dict, who: str, by: str, final: bool) -> tuple[
         if why := r.get("put_refused"):  # kept, but not on the ticket the person picked: said why
             text += f". {why}"
     _ack_once(root, mid, frm, put.get("ticket") or "", not put.get("put"), text)
+    queued = put.get("started") == "queued"
     with contextlib.suppress(Refused, OSError, ValueError):
         from orch import phone_inbox
 
         phone_inbox.send(root, only={frm}, force=True)  # ORCH-4005: the phone's Inbox tab shows it at once
-    return text, put.get("ticket") or ""
+    # ORCH-6254: "added to" is what starts a helper for a phone text (loop._handle): the same for a share
+    return (f"added to {put['ticket']}" if queued else text), put.get("ticket") or ""
 
 
 _WEBHOOK_FROM = re.compile(r"webhook:wh_[a-z0-9]{10}")

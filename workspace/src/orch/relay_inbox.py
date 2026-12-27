@@ -18,7 +18,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from orch import diag, history, net, people, secretscan, tickets
+from orch import diag, history, net, people, relay_space, secretscan, tickets
 from orch import home as orch_home
 from orch.errors import LockBusy, Refused, SecretInTicket
 from orch.text import clean_untrusted
@@ -313,6 +313,9 @@ def allowed(root: Path, msg: dict) -> str | None:
         return commands.allowed(root, msg)
     kind, key = msg["type"], msg.get("body", {}).get("key")
     tok = msg.get("body", {}).get("allow_token")
+    again = relay_space.looped(
+        root, msg
+    )  # ORCH-6254: then only the person's own Allow of this message counts
     for g in live_given(root):
         if g.get("peer") != msg.get("from") or g.get("kind") != kind:
             continue
@@ -322,7 +325,8 @@ def allowed(root: Path, msg: dict) -> str | None:
             # the message the human just allowed runs once, for --once and --permanent alike
             return "once" if g.get("mode") == "once" else "permanent"
         if (
-            g.get("mode") == "permanent"
+            not again
+            and g.get("mode") == "permanent"
             and (kind != "start" or g.get("key") == key)
             and isinstance(tok, str)
             and g.get("token")
@@ -333,7 +337,7 @@ def allowed(root: Path, msg: dict) -> str | None:
     # a v1 sender has no chat, so only the workspace scope fits
     from orch import grants
 
-    g = grants.fits(root, str(msg.get("from")), grants.V1_ACTION[kind])
+    g = None if again else grants.fits(root, str(msg.get("from")), grants.V1_ACTION[kind])
     if g is not None and not g.get("v1") and (g.get("scope") or {}).get("of") == "workspace":
         return "permanent"
     return None
@@ -448,7 +452,8 @@ def _settle_allow_question(root: Path, msg: dict, mid: str, mode: str, by, via, 
         def settle(tk):
             q = next((x for x in tk["questions"] if x.get("kind") == "relay:allow"), None)
             if q is not None and q["answer"] is None:  # allowed by the CLI, not by answering the question
-                q["answer"], q["answered_by"], q["via"] = word, by or "unknown", via or "cli"
+                said = q["options"][0] if q.get("request") else word  # ORCH-6254: the card says Do it
+                q["answer"], q["answered_by"], q["via"] = said, by or "unknown", via or "cli"
                 tk["waiting_on"] = None
                 if tk["status"] == "waiting":
                     tk["status"] = "active"
@@ -839,7 +844,11 @@ def allow_choice(answer) -> str | None:
     from orch import chat_groups
 
     text = " ".join(str(answer or "").split()).casefold()
-    if text in ("allow this task", "allow this chat"):  # chat: an open_chat's card (commands.options)
+    if text in (
+        "do it",
+        "allow this task",
+        "allow this chat",
+    ):  # chat: an open_chat's card (commands.options)
         return "once"
     for pre in (_ALWAYS_PREFIX, _ALWAYS_CHATS):
         if text.startswith(pre) and len(text) > len(pre):
@@ -860,6 +869,9 @@ def _allow_ticket(root: Path, mid: str) -> str | None:
         if isinstance(r, dict) and r.get("allow_message") == mid:
             return t["id"]
     return None
+
+
+NOT_SHOWN = "(Their words are not shown: they look like they hold a password or token.)"
 
 
 def _ensure_allow_question(root: Path, msg: dict, notify: bool = True) -> str:
@@ -894,28 +906,34 @@ def _ensure_allow_question(root: Path, msg: dict, notify: bool = True) -> str:
         "key": b.get("key") if msg["type"] == "start" else None,
     }
     grouped = relay.msg_group(msg) and msg["type"] == "delegate"
+    card = None
     if v2:  # the exact action, who asks, the full task; Always names its scope (message-standard.md 5.3)
         text = commands.question_text(root, msg, tid)
     elif grouped:  # a group's question keeps its words: the phone's card reads them (chat-groups.md)
         text = f"{peer} wants {me or 'this workspace'} to: {task}. Allow it?"
-    else:  # RP4 A: who it is from, the task, their own words, and what allowing it does
+    else:  # ORCH-6254: the same card as a request: who it is from, the task, their words, what a choice does
         said, whole = relay.short_words(root, tid, msg["id"], b.get("text") or b.get("note"), 300, lines=True)
         if said:  # ORCH-4802: words the secret check refuses are left out, so the person can still answer
             try:
                 secretscan.refuse_if_secret_in(root, {"text": said}, "question", verb="saved")
             except Refused:
-                said = "(Their words are not shown: they look like they hold a password or token.)"
-        text = (
-            f"Task from {peer}: {task}"
-            + (f'\n\n"{said}"' if said and said != task else "")
-            + (f"\n\n({relay.shortened(whole)})" if whole else "")
-            + "\n\nIf you allow it, a helper here works on it as a new ticket, with this workspace's files "
-            f"and tools. It may send results, including files, back to {peer}."
-        )
-    options = ["once", "always", "no"] if grouped else allow_options(peer)  # G11 wire words for a group
+                said = NOT_SHOWN
+        from orch import relayask
+
+        card = relayask.task_card(peer, task, said if said != task else "", whole and relay.shortened(whole))
+        if said != NOT_SHOWN:
+            words = b.get("text") or b.get("note")
+            if relayask.first_and_whole(root, words):  # long: the task's name stays the line the card shows
+                card |= relayask.first_and_whole(root, f"{b.get('title') or task}\n\n{words}")
+        text = relayask.task_words(card)
+    options = (
+        ["once", "always", "no"] if grouped else [relay.REQUEST_YES, relay.REQUEST_NO]
+    )  # G11 wire words for a group
     if v2:
         options = commands.options(root, msg)
-    _, q = tickets.ask(root, tid, text, options, None, by, kind="relay:allow", action=json.dumps(action))
+    _, q = tickets.ask(
+        root, tid, text, options, None, by, kind="relay:allow", action=json.dumps(action), request=card
+    )
     with contextlib.suppress(Refused, OSError):
         tickets.ext_set(root, tid, "relay", json.dumps({"unasked": False}), by)
     if v2:

@@ -83,7 +83,9 @@ def _question_request_card(q: dict) -> dict:
     """body.request_card (relay-api.md 'Questions', ORCH-6261): a request from another workspace, or the
     answer to one, with what each choice does. Any other question sends nothing."""
     info = q.get("request")
-    if q.get("kind") not in ("relay:request", "relay:answer") or not isinstance(info, dict):
+    if q.get("kind") not in ("relay:request", "relay:answer", "relay:allow", "relay:loop") or not isinstance(
+        info, dict
+    ):
         return {}
     from orch import relayask
 
@@ -1079,6 +1081,10 @@ def _note_group_refusal(root: Path, msg: dict, why: str, asked: dict | None = No
     chat_groups.note_answer_refused(root, asked, msg, why)
 
 
+# another workspace's work starts or goes on here, or words leave to it: only a person who may start work
+PERSON_KINDS = ("relay:allow", "relay:request", "relay:answer", "relay:loop")
+
+
 def _phone_action(root: Path, asked: dict | None) -> str:
     """What answering this question does, for the rights check: a relay:allow lets another workspace start
     work here, a Merge card merges; every other answer only decides."""
@@ -1088,7 +1094,7 @@ def _phone_action(root: Path, asked: dict | None) -> str:
     except (Refused, StopIteration, ValueError, KeyError, TypeError, OSError):
         return "answer"
     # these let another workspace's work start here, or words leave to it: only the person
-    if q.get("kind") in ("relay:allow", "relay:request", "relay:answer"):
+    if q.get("kind") in PERSON_KINDS:
         return "allow"
     return "merge" if review.merge_url(q) else "answer"
 
@@ -1118,7 +1124,7 @@ def _ask_again(root: Path, asked: dict | None, mid: str = "") -> None:
             return
         if isinstance(q.get("card"), dict):
             phone_view.send_card_again(root, t, q)
-        elif q.get("kind") in (None, "plain", "relay:allow", "relay:request", "relay:answer"):
+        elif q.get("kind") in (None, "plain", *PERSON_KINDS):
             relay.send_question(root, t, q)
 
 
