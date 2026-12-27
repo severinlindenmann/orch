@@ -68,10 +68,16 @@ def met_all(when: dict, value: float | None, second: float | None) -> bool:
 
 
 def step(
-    rule: dict, value: float | None, ep: dict | None, now: float, second: float | None = None
+    rule: dict,
+    value: float | None,
+    ep: dict | None,
+    now: float,
+    second: float | None = None,
+    eased: float | None = None,
 ) -> tuple[str | None, dict]:
     """(event, new episode). event: "fire" (just started counting), "still" (fired before and still past the
-    threshold), "clear" (back on the safe side of the clear level), or None. `second` is the number of `when.and`."""
+    threshold), "clear" (back on the safe side of the clear level), or None. `second` is the number of `when.and`.
+    `eased` stands in for a missing `value` on the safe side only: it ends a wait or a warning, never starts one."""
     when = rule["when"]
     also = when.get("and")
     ep = dict(ep or {})
@@ -81,7 +87,16 @@ def step(
     vals = [x for x in ep.get("vals", []) if isinstance(x, list) and len(x) == 2][-VALS_KEEP:]
     if value is None:
         ep["vals"] = vals
-        return None, ep
+        if eased is None or not cleared(when, eased):
+            return None, ep
+        was_firing = ep["firing"]
+        ep.update(firing=False, since=None)
+        if not was_firing:
+            return None, ep
+        ep["cleared_at"] = now
+        ep.pop("spoke_value", None)
+        ep.pop("value", None)
+        return "clear", ep
     if not vals or now - vals[-1][0] >= VAL_EVERY_S:
         vals.append([now, value])
     ep["vals"] = vals[-VALS_KEEP:]
