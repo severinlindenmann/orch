@@ -55,7 +55,7 @@ final class InboxUITests: XCTestCase {
     func testAnItemOpensWithTimePlaceAndCameraAndPlusOffersTheWays() {
         let app = launch()
         let open = app.buttons["inbox-open-m_ib00000000000001"]
-        XCTAssertTrue(open.waitForExistence(timeout: 20))
+        XCTAssertTrue(open.waitToTap(timeout: 20))
         open.tap()
         XCTAssertTrue(app.descendants(matching: .any)["inbox-item-details"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["iPhone 17"].exists)

@@ -28,7 +28,7 @@ final class ShotsUITests: XCTestCase {
         try shot(app, "1-chats"); app.terminate()
 
         app = launch([])
-        let search = app.textFields["chat-search"]; XCTAssertTrue(search.waitForExistence(timeout: 15))
+        let search = app.textFields["chat-search"]; XCTAssertTrue(search.waitToTap(timeout: 15))
         search.tap(); search.typeText("board"); try shot(app, "2-search"); app.terminate()
 
         // The DATE/TIMESTAMP question belongs to topic PIL-13, not General.
@@ -50,7 +50,7 @@ final class ShotsUITests: XCTestCase {
         dir = out
         let app = launch(["-openChat", "ws_reports001", "-openTicket", "t_9k2m4q", "-openInfo", "YES"])
         defer { app.terminate() }
-        XCTAssertTrue(app.buttons["info-media"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["info-media"].waitToTap(timeout: 20))
         app.buttons["info-media"].tap()
         let links = app.buttons["info-tab-links"]
         if links.exists { links.tap() }   // with links as the only filter there is no tab row

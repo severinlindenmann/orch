@@ -68,6 +68,31 @@ def test_every_way_into_the_shared_browser_is_closed(ws, folder, linux, capsys, 
     assert use.on(ws) and "any web page" in json.loads(run(capsys, "rules", "now")[1])["line"]
 
 
+def test_the_kept_sign_ins_can_all_be_forgotten_and_nothing_starts(ws, folder, linux, capsys):
+    import sqlite3
+
+    from orch_browse import signins
+
+    default = folder / "profile" / "Default"
+    default.mkdir(parents=True)
+    with contextlib.closing(sqlite3.connect(default / "Cookies")) as db:
+        db.execute("CREATE TABLE cookies (host_key TEXT, is_httponly INTEGER)")
+        db.execute("INSERT INTO cookies VALUES ('.example.com', 1)")
+        db.commit()
+    signins.write_visited(folder, ["https://example.com"])
+    shared.set_locked(ws, True)
+    assert json.loads(run(capsys, "signins", "--json")[1]) == {"sites": ["example.com"]}
+    code, out = run(capsys, "signins", "forget", "example.com")  # needs the browser itself, and that is off
+    assert code == 2 and "Forget all of them" in out and default.exists()
+    if sys.platform != "win32":
+        held = paths.broker_lock(folder)  # the browser is still ending
+        code, out = run(capsys, "signins", "forget", "--all")
+        os.close(held)
+        assert code == 2 and "still closing" in out and default.exists()
+    code, out = run(capsys, "signins", "forget", "--all")
+    assert code == 0 and not default.exists() and shared.locked(ws)
+
+
 def test_a_start_that_waited_while_it_was_turned_on_starts_nothing(ws, folder, linux, monkeypatch):
     asked = iter([False, True])
     monkeypatch.setattr(shared, "locked", lambda _root: next(asked))

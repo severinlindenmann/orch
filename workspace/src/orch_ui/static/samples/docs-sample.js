@@ -2188,7 +2188,12 @@ window.DOCS_SAMPLE = {
     {
      "who": "orch",
      "text": "Closes your pages, lets helpers in and notes it on the ticket",
-     "detail": "Your sign-in stays, and helpers can use it. The ticket says who controlled the browser from when to when, never what was typed.",
+     "detail": "Your sign-in stays, and helpers can use it. The ticket says who controlled the browser from when to when, never what was typed."
+    },
+    {
+     "who": "you",
+     "text": "Under Signed-in sites you forget one sign-in, or all of them",
+     "detail": "A site you never signed in to can show up too. Forget all deletes the browser's folder. It never closes while you control it. A first sign-in from a new computer may bring extra checks, or lock the account.",
      "end": true
     }
    ],
@@ -2219,6 +2224,10 @@ window.DOCS_SAMPLE = {
      [
       "orch browse real stop",
       "close it; every sign-in stays"
+     ],
+     [
+      "orch browse signins [forget <site> | forget --all]",
+      "the signed-in sites; only a person forgets one"
      ]
     ],
     "files": [

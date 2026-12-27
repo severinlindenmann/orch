@@ -651,3 +651,57 @@ def test_the_persons_own_browser_is_its_own_run_that_no_ticket_can_be(
     cli = __import__("importlib").import_module("orch_browse.cli")
     with pytest.raises(cli.Refused):
         cli._ticket(ws, own)  # what every `orch browse ... --ticket` goes through
+
+
+# ---- ORCH-4537: the signed-in sites of the workspace's one browser ----
+def test_the_owner_reads_the_signed_in_sites(real_browse, server, ws, monkeypatch):
+    # the add-on's browser process needs its own libraries; here only what the dashboard asks of it
+    shared = types.SimpleNamespace(signed_in=lambda _r: ["example.com"])
+    part = browseview._part
+    monkeypatch.setattr(browseview, "_part", lambda name: shared if name == "shared" else part(name))
+    monkeypatch.setattr(browseview.sys, "platform", "linux")
+    port = server()
+    code, text = get(port, "/api/browse/signins")
+    assert code == 200 and json.loads(text) == {
+        "on": True,
+        "shared": True,
+        "locked": False,
+        "sites": ["example.com"],
+    }
+    with monkeypatch.context() as m:  # locked mode: that browser is off, its sign-ins are kept (ORCH-4538)
+        m.setattr(browseview, "locked", lambda _r: True)
+        assert json.loads(get(port, "/api/browse/signins")[1])["locked"] is True
+    assert "/api/browse/signins" not in framepass.ALL_ROOT_PATHS  # no add-on page reads it
+    monkeypatch.setattr(browseview.sys, "platform", "darwin")
+    assert json.loads(get(port, "/api/browse/signins")[1]) == {"on": True, "shared": False, "sites": []}
+
+
+def test_only_a_persons_own_session_forgets_a_sign_in(real_browse, server, ws, monkeypatch):
+    from orch_dashboard import actions
+
+    ran = []
+
+    def run(argv, **_kw):
+        ran.append(argv[argv.index("browse") :])
+        return types.SimpleNamespace(returncode=0, stdout='{"sites": ["b.example"]}\n', stderr="")
+
+    monkeypatch.setattr(actions, "_run", run)
+    port = server()
+    one = {"site": "a.example", "all": False}
+    assert post(port, "/api/browse/signins", one, secret="wrong")[0] == 403
+    assert post(port, "/api/browse/signins", one, origin="http://evil.example")[0] == 403
+    assert post(port, "/api/browse/signins", {**one, "extra": 1})[0] == 400
+    for odd in (
+        {"site": "", "all": False},
+        {"site": "a.example", "all": True},
+        {"site": "--all", "all": False},
+    ):
+        assert post(port, "/api/browse/signins", odd)[0] == 400, odd
+    assert ran == []
+    code, text = post(port, "/api/browse/signins", one)
+    assert code == 200 and json.loads(text) == {"sites": ["b.example"]}
+    assert post(port, "/api/browse/signins", {"site": "", "all": True})[0] == 200
+    assert ran == [
+        ["browse", "signins", "forget", "a.example", "--json"],
+        ["browse", "signins", "forget", "--all", "--json"],
+    ]
