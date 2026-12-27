@@ -1,10 +1,11 @@
-"""The full phone suite runs as two jobs (ORCH-4972): together they run every test once.
+"""The full phone suite is built once and runs as three jobs (ORCH-4972): together they run every test once.
 
-One job took about 66 minutes and a release check waited for it alone. Part 2 of mobile.yml names its UI classes;
-part 1 skips exactly those, so the unit tests and every other UI class (a new one too) run there. The choice is a
-piece of shell in the workflow: run here as it stands, without Xcode.
+Two jobs took 72 to 81 and 38 to 50 minutes, each with its own build beside its simulator's first start. Which class
+runs where comes from mobile/scripts/ci_parts.py (test_phone_parts.py); here: that mobile.yml uses its answer as it
+stands. The choice is a piece of shell in the workflow, run here without Xcode.
 """
 
+import json
 import re
 import subprocess
 import sys
@@ -15,43 +16,83 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 WF = (ROOT / ".github" / "workflows" / "mobile.yml").read_text(encoding="utf-8")
-HARNESS = {"RealRelayE2ETests", "RealRelayUITests", "SignedTwoWorkspacesE2ETests", "W2WPhoneE2ETests"}
-CLASSES = {
-    m
-    for f in (ROOT / "mobile" / "OrchMobileUITests").glob("*.swift")
-    for m in re.findall(r"^(?:@\w+ )*(?:final )?class (\w+)\s*:", f.read_text(encoding="utf-8"), re.M)
-}
+BUILD, TEST = WF.split("\njobs:\n", 1)[1].split("\n  test:\n", 1)
+PARTS = ["1/3", "2/3", "3/3"]
+
+
+def plan() -> str:
+    """What the build job hands on: the step's own command."""
+    cmd = re.search(r'plan="\$\((python3 .*)\)"', BUILD)[1].split()
+    assert cmd[1:3] == ["scripts/ci_parts.py", "plan"]
+    got = subprocess.run([sys.executable, *cmd[1:]], cwd=ROOT / "mobile", capture_output=True, text=True, check=True)
+    return got.stdout.strip()
 
 
 def choose(**env) -> list[str]:
-    """What the "Build and test" step hands xcodebuild for these variables."""
-    block = WF.split('          ONLY=""\n', 1)[1].split('          echo "UI tests:', 1)[0]
-    script = 'ONLY=""\n' + textwrap.dedent(block) + '\nprintf "%s" "$ONLY"\n'
-    base = {"PATH": "/usr/bin:/bin", "HUNT": "", "HUNT_TIMES": "", "W2W": "", "SMOKE": "", "PART": "1/1"}
-    return subprocess.run(["bash", "-c", script], env={**base, **env}, capture_output=True, text=True, check=True).stdout.split()
+    """What the "Test" step hands xcodebuild for these variables."""
+    block = TEST.split('          ONLY=""\n', 1)[1].split('          echo "UI tests:', 1)[0]
+    script = 'set -eu\nONLY=""\n' + textwrap.dedent(block) + '\nprintf "%s" "$ONLY"\n'
+    base = {"PATH": "/usr/bin:/bin:/usr/local/bin", "HUNT": "", "HUNT_TIMES": "", "W2W": "", "SMOKE": "", "PART": "1/1"}
+    got = subprocess.run(["bash", "-c", script], env={**base, **env}, capture_output=True, text=True, check=True)
+    return got.stdout.split()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the step is bash on a Mac")
-def test_the_two_parts_together_run_every_test_once():
-    one, two = choose(PART="1/2"), choose(PART="2/2")
-    assert all(a.startswith("-skip-testing:OrchMobileUITests/") for a in one)
-    assert all(a.startswith("-only-testing:OrchMobileUITests/") for a in two)
-    skipped = [a.rsplit("/", 1)[1] for a in one]
-    named = [a.rsplit("/", 1)[1] for a in two]
-    assert len(named) > 5 and len(set(named)) == len(named)
-    assert set(skipped) == HARNESS | set(named) and not HARNESS & set(named)
-    missing = set(named) - CLASSES
-    assert not missing, f"part 2 names classes that do not exist: {sorted(missing)}"
+def test_the_three_jobs_run_the_plan_as_it_stands():
+    answer = plan()
+    assert "\n" not in answer and list(json.loads(answer)) == PARTS
+    one, *others = [choose(PART=p, PLAN=answer) for p in PARTS]
+    named = [a.removeprefix("-only-testing:") for args in others for a in args]
+    skipped = [a.removeprefix("-skip-testing:") for a in one]
+    assert all(n.startswith("OrchMobileUITests/") for n in [*named, *skipped])
+    assert len(named) > 20 and len(set(named)) == len(named) and set(named) < set(skipped)
+    assert {s.split("/")[1] for s in set(skipped) - set(named)} == {
+        "RealRelayE2ETests",
+        "RealRelayUITests",
+        "SignedTwoWorkspacesE2ETests",
+        "W2WPhoneE2ETests",
+    }
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the step is bash on a Mac")
+def test_a_part_the_plan_does_not_know_is_red_and_never_runs_everything_or_nothing():
+    for given in ({"PART": "4/3", "PLAN": plan()}, {"PART": "1/3", "PLAN": ""}):
+        with pytest.raises(subprocess.CalledProcessError):
+            choose(**given)
 
 
 def test_only_the_full_suite_is_split():
     assert (
         "part: ${{ fromJSON((inputs.w2w || (github.event_name == 'pull_request' && github.base_ref != 'main') || "
-        "(github.event_name == 'workflow_dispatch' && inputs.only)) && '[\"1/1\"]' || '[\"1/2\", \"2/2\"]') }}"
-    ) in WF
-    assert "fail-fast: false" in WF and "PART: ${{ matrix.part }}" in WF
+        '(github.event_name == \'workflow_dispatch\' && inputs.only)) && \'["1/1"]\' || \'["1/3", "2/3", "3/3"]\') }}'
+    ) in TEST
+    assert "fail-fast: false" in TEST and "PART: ${{ matrix.part }}" in TEST
 
 
-def test_the_two_jobs_upload_under_names_of_their_own():
+def test_the_app_is_built_once_and_every_job_tests_that_build():
+    assert WF.count("build-for-testing") == 1 and "build-for-testing" in BUILD
+    assert "    needs: build\n" in TEST and "xcodebuild test-without-building -xctestrun" in TEST
+    assert "name: phone-build" in BUILD and "name: phone-build" in TEST
+    assert "plan: ${{ steps.plan.outputs.plan }}" in BUILD and "PLAN: ${{ needs.build.outputs.plan }}" in TEST
+
+
+def test_the_jobs_upload_under_names_of_their_own():
+    assert 'if [ "$PART" != 1/1 ]; then echo "PART_NAME=-${PART%/*}"; fi' in TEST
     for name in ("phone-shots", "mobile-red-run"):
-        assert f"name: {name}${{{{ matrix.part == '1/2' && '-1' || matrix.part == '2/2' && '-2' || '' }}}}" in WF
+        assert f"name: {name}${{{{ env.PART_NAME }}}}" in TEST
+
+
+def test_the_times_of_a_green_run_on_develop_reach_the_next_plan():
+    """Saved under the names the build job looks for; only develop's cache can be read from every branch."""
+    assert "key: phone-times${{ env.PART_NAME }}-${{ github.run_id }}" in TEST
+    assert "path: mobile/times${{ env.PART_NAME }}.json" in TEST
+    assert TEST.count("if: success() && env.PART_NAME != '' && github.ref == 'refs/heads/develop'") == 2
+    for k in range(1, len(PARTS) + 1):
+        assert f"path: mobile/times-{k}.json, " in BUILD and f"restore-keys: phone-times-{k}- }}" in BUILD
+        assert f"times-{k}.json" in re.search(r"ci_parts\.py plan 3 (.*)\)", BUILD)[1]
+
+
+def test_a_simulator_that_has_only_just_started_is_not_called_calm():
+    wait = TEST.index("SIM_STARTED)) -lt 180")
+    assert TEST.index('echo "SIM_STARTED=$(date +%s)"') < TEST.index('simctl boot "$NAME"') < wait
+    assert wait < TEST.index('sysctl -n vm.loadavg)"\n            if awk')
