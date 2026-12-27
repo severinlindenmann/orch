@@ -689,16 +689,29 @@ def mcp(root: Path, ticket: str) -> int:
         print("npx is not installed, so there are no browser tools.", file=sys.stderr)
         return 2
     run = os.environ.get("ORCH_RUN", "")
+    # It reads a file to upload itself and sends the browser the bytes, so the door never sees the path. Its own rule
+    # holds instead: only files in the folder it starts in and in its output folder (links resolved), so it starts
+    # in the ticket's files. Its tool that runs any code would get past that: blocked in the manifest.
+    files = root / ".orch" / "tickets" / ticket / "artifacts"
+    files.mkdir(parents=True, exist_ok=True)
+    if not files.resolve().is_relative_to(root.resolve()):
+        print("The ticket's files are not in this workspace, so there are no browser tools.", file=sys.stderr)
+        return 2
     doc = attach(root, ticket, run, via="mcp", of_run=True)
     env = {
-        **os.environ,
+        k: v for k, v in os.environ.items() if not k.upper().startswith("PLAYWRIGHT_")
+    }  # none widens the rule
+    env |= {
         "PLAYWRIGHT_MCP_CDP_ENDPOINT": doc["endpoint"],
-        "PLAYWRIGHT_MCP_OUTPUT_DIR": str(paths.shots_dir(root, ticket)),
+        "PLAYWRIGHT_MCP_OUTPUT_DIR": str(paths.shots_dir(root, ticket).resolve()),
+        "PLAYWRIGHT_MCP_IGNORE_ROOTS": "true",
+        "PLAYWRIGHT_MCP_FILE_PATHS": "absolute",  # the helper stands in another folder
     }
     # --prefix: npx looks for the package and its settings (.npmrc, node_modules) in the browser's private folder,
     # never in the folder the helper works in, which could name another program
     where = home(root) / "tools"
     where.mkdir(mode=0o700, exist_ok=True)
+    os.chdir(files)
     os.execve(npx, [npx, "--prefix", str(where), "-y", MCP_PACKAGE], env)
 
 

@@ -39,6 +39,8 @@ name = "orch-browser"
 args = ["real", "mcp"]
 platforms = ["linux"]
 needs = ["npx"]
+# runs any code inside the tool's own process, past every file rule; look for new ones like it at each update
+blocked_tools = ["browser_run_code_unsafe", "browser_run_code"]
 
 [[setup_check]]                            # its row in the setup check (orch doctor workspace, ORCH-4729)
 label = "Browser"

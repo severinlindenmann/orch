@@ -801,6 +801,13 @@ def test_an_add_ons_server_reaches_every_helper_without_an_ok(proj, monkeypatch)
     assert _by(proj)[("orch-browser", "addon")]["state"] == "off"
 
 
+def test_an_add_on_blocks_tools_of_its_own_server(proj, monkeypatch):
+    _addon_with_server(monkeypatch, blocked_tools=["run_any_code"])
+    addons._check_mcp_server(addons.active_manifests(proj)["browse"])
+    assert mcplist.handed(proj)["orch-browser"]["blocked_tools"] == ["run_any_code"]  # the door reads it here
+    assert _by(proj)[("orch-browser", "addon")]["blocked_tools"] == ["run_any_code"]  # orch mcp list shows it
+
+
 def test_an_add_ons_server_is_left_out_where_it_cannot_run_and_gives_way_to_the_list(proj, monkeypatch):
     _addon_with_server(monkeypatch, platforms=["no-such-system"])
     assert mcplist.handed(proj) == {}

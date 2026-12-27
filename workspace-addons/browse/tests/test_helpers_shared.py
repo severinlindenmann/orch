@@ -6,7 +6,9 @@ import json
 import os
 import sys
 import threading
+import tomllib
 import types
+from pathlib import Path
 
 import pytest
 from test_hold import control, until
@@ -81,6 +83,35 @@ def test_a_site_never_names_a_download_like_a_helpers_instructions(ws, folder, c
 
 def test_without_the_core_no_name_of_a_site_is_trusted(folder):
     assert shared.free_name(folder, "a.csv").name == "received-a.csv"
+
+
+def test_the_browser_tools_read_files_only_from_the_tickets_files(ws, folder, monkeypatch):
+    """They send a file's bytes themselves, so the door cannot check the path: their own rule does (the folder they
+    start in), and nothing inherited switches it off."""
+    ran = {}
+    monkeypatch.setattr(shared.shutil, "which", lambda _p: "/bin/npx")
+    monkeypatch.setattr(shared, "attach", lambda *_a, **_k: {"endpoint": "ws://door"})
+    monkeypatch.setattr(shared.os, "chdir", lambda p: ran.update(cwd=p))
+    monkeypatch.setattr(shared.os, "execve", lambda _p, argv, env: ran.update(argv=argv, env=env))
+    monkeypatch.setenv("PLAYWRIGHT_MCP_ALLOW_UNRESTRICTED_FILE_ACCESS", "true")
+    monkeypatch.setenv("PLAYWRIGHT_MCP_CONFIG", "/x.json")
+    shared.mcp(ws, A)
+    assert ran["cwd"] == ws / ".orch" / "tickets" / A / "artifacts" and ran["cwd"].is_dir()
+    assert ran["argv"][-1] == shared.MCP_PACKAGE
+    assert {k for k in ran["env"] if k.startswith("PLAYWRIGHT_")} == {
+        "PLAYWRIGHT_MCP_CDP_ENDPOINT",
+        "PLAYWRIGHT_MCP_OUTPUT_DIR",
+        "PLAYWRIGHT_MCP_IGNORE_ROOTS",
+        "PLAYWRIGHT_MCP_FILE_PATHS",
+    }
+    manifest = tomllib.loads((Path(shared.__file__).parent / "orch-addon.toml").read_text(encoding="utf-8"))
+    assert "browser_run_code_unsafe" in manifest["mcp_server"]["blocked_tools"]
+    elsewhere = folder / "elsewhere"
+    elsewhere.mkdir()
+    ran["cwd"].rmdir()
+    ran["cwd"].symlink_to(elsewhere)
+    ran.clear()
+    assert shared.mcp(ws, A) == 2 and not ran
 
 
 def test_a_question_counts_only_while_its_command_runs(folder):

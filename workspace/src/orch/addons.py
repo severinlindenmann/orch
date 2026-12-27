@@ -2759,17 +2759,17 @@ def _check_mcp_server(m: dict) -> None:
         return
     if not (
         isinstance(s, dict)
-        and not set(s) - {"name", "args", "platforms", "needs"}
+        and not set(s) - {"name", "args", "platforms", "needs", "blocked_tools"}
         and isinstance(s.get("name"), str)
         and re.fullmatch(r"orch-[a-z0-9-]{1,30}", s["name"])
         and _args_ok(s.get("args"))
         and all(
             isinstance(s.get(k, []), list)
             and all(isinstance(x, str) and re.fullmatch(r"[a-z0-9_-]{1,30}", x) for x in s.get(k, []))
-            for k in ("platforms", "needs")
+            for k in ("platforms", "needs", "blocked_tools")
         )
     ):
-        raise _bad("[mcp_server] has a name starting with orch-, args, and optional platforms and needs")
+        raise _bad("[mcp_server] has a name starting with orch-, args, and only known keys next to them")
 
 
 def active(root: Path) -> dict[str, dict]:

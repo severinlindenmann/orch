@@ -348,6 +348,8 @@ def addon_servers(root: Path) -> dict[str, dict]:
         if any(not shutil.which(x) for x in s.get("needs") or []):
             continue
         out[s["name"]] = {"command": sys.executable, "args": ["-P", "-m", m["run"], *s["args"]]}
+        if s.get("blocked_tools"):
+            out[s["name"]]["blocked_tools"] = list(s["blocked_tools"])
     return out
 
 
@@ -404,6 +406,8 @@ def entries(root: Path) -> list[dict]:
     for name, got in addon_servers(root).items():
         e = {"name": name, "source": "addon", "state": "on", "why": None, "server": got}
         e["version"] = version(got)
+        if blocked(got):
+            e["blocked_tools"] = blocked(got)
         if name in taken:
             e.update(
                 state="shadowed", why="a server of this list has the name; that one is used", server=None
