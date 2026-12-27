@@ -42,7 +42,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                                             withCompletionHandler completionHandler: @escaping @Sendable () -> Void) {
         let info = response.notification.request.content.userInfo
         let id = PushPayload.messageId(info), textWorkspace = PushPayload.textWorkspace(info), ticket = PushPayload.ticket(info)
-        let textId = PushPayload.textId(info)
+        let textId = PushPayload.textId(info), workspace = info["workspace"] as? String
         // ORCH-5927: an option tapped on the notification itself; iOS keeps the app awake until the handler is called
         if let option = PushAnswer.option(of: response.actionIdentifier), let id, let ws = info["workspace"] as? String {
             let c = response.notification.request.content
@@ -56,7 +56,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         }
         DispatchQueue.main.async {
             if let id { (AppDelegate.model ?? AppDelegate.launched)?.takeBackHeld(id) }
-            if let textWorkspace { AppDelegate.handleTap(textWorkspace: textWorkspace, ticket: ticket, textId: textId) } else { AppDelegate.handleTap(messageId: id) }
+            if let textWorkspace { AppDelegate.handleTap(textWorkspace: textWorkspace, ticket: ticket, textId: textId) } else { AppDelegate.handleTap(messageId: id, workspace: workspace) }
             completionHandler()
         }
     }
@@ -86,12 +86,16 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     /// A tap that arrives before the model exists (app launched from terminated by the tap) waits here.
     static var pendingQuestion: String?
+    static var pendingQuestionWorkspace: String?
     static var pendingText: String?
     static var pendingTextTicket: String?
     static var pendingTextId: String?
     static weak var model: AppModel? {
         didSet {
-            if let m = model, let id = pendingQuestion { pendingQuestion = nil; m.openQuestion(messageId: id) }
+            if let m = model, let id = pendingQuestion {
+                let ws = pendingQuestionWorkspace; pendingQuestion = nil; pendingQuestionWorkspace = nil
+                m.openQuestion(messageId: id, workspace: ws)
+            }
             if let m = model, let ws = pendingText {
                 pendingText = nil; let t = pendingTextTicket, tid = pendingTextId; pendingTextTicket = nil; pendingTextId = nil
                 m.openMessages(workspaceId: ws, ticket: t, textId: tid)
@@ -104,9 +108,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         else { pendingText = textWorkspace; pendingTextTicket = ticket; pendingTextId = textId }
     }
 
-    @MainActor static func handleTap(messageId: String?) {
+    @MainActor static func handleTap(messageId: String?, workspace: String? = nil) {
         guard let messageId else { return }
-        if let model { model.openQuestion(messageId: messageId) } else { pendingQuestion = messageId }
+        if let model { model.openQuestion(messageId: messageId, workspace: workspace) }
+        else { pendingQuestion = messageId; pendingQuestionWorkspace = workspace }
     }
 }
 

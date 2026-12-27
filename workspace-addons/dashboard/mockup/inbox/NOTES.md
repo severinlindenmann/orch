@@ -2,7 +2,7 @@
 
 - `inbox.html`: the Inbox page as the product draws it, in look B (the owner picked it on ORCH-6223, 26 Dec): one list
   in groups. The Gatekeeper (its switch and what it blocked: Let it through, Delete), Needs your click, With a space,
-  Came in (per space: where each item went, Undo, Suggest or Sort). A row has one main button and "Somewhere else"
+  Came in (per space: where each item went, Undo, Suggest, Sort or Sort and start (ORCH-6224)). A row has one main button and "Somewhere else"
   (spaces and tickets with one search, Make ticket and start, New ticket, Forward, Delete). After a give to a space the
   row offers "Always for this sender"; Settings › Inbox lists those with Remove. The click-through `g-inbox-spaces.cjs`
   takes the pictures of the open menu, the offer and the Gatekeeper switched off.

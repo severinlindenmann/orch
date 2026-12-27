@@ -10,8 +10,8 @@ way (inbox_place.put, a person's put): no second format, no new kind of card. Th
 list, so it is raised once per item and goes away as soon as a person decided.
 
 Move tells the helper that had the item: not read yet = taken back from its queue (it never sees it); read
-already = one short message "the person moved it, ignore it here". Only a person moves (R2: a helper uses
-`orch chat put`).
+already = one short message "the person moved it, ignore it here". Only a person moves (R2: a helper
+puts what is on no ticket yet: `orch chat put`).
 """
 
 from __future__ import annotations
@@ -483,7 +483,10 @@ def move(root: Path, mid: str, to: str, *, by: str, title: str = "", held: bool 
     named `title`, else the item's summary). Returns {id, from, to, changed, old_helper, started, why_not} and
     `made` ("dropped" or "open again") when the ticket New ticket made went with it."""
     if not str(by).startswith("human:"):
-        raise Refused("Only a person moves an item. A helper uses: orch chat put <id> <ticket>")
+        raise Refused(
+            "Only a person moves an item. A helper puts one that is on no ticket yet: "
+            "orch chat put <id> <ticket>"
+        )
     item = inbox_place._item(root, mid)
     cache: dict = {}
     gid = tickets.general_id(root)
@@ -494,7 +497,7 @@ def move(root: Path, mid: str, to: str, *, by: str, title: str = "", held: bool 
         name = " ".join(str(title or item.get("summary") or "From the inbox").split())[:200]
         from orch import inbox_drop
 
-        ext = {} if inbox_drop.is_own(item) else tickets.outside_ext()
+        ext = {} if inbox_drop.is_own(item) else {"relay": inbox_drop.mark_outside({})}
         ext.setdefault("relay", {})["made_for"] = mid  # ORCH-5528: Undo finds the ticket it made
         to = tickets.create(root, name, by, ext=ext)["id"]
     if to == "chat":

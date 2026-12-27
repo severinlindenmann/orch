@@ -124,3 +124,28 @@ def test_an_option_has_one_limit_and_the_refusal_says_what_to_do(proj, run, new_
     assert code == 2 and "at most 2000 characters. Shorten it" in out + err
     assert tickets.load(proj, tid)["questions"] == []
     assert run("ask", tid, "How?", "--option", "x" * 2000, "--option", "No", "--by", "agent:helper")[0] == 0
+
+
+def test_on_a_card_because_is_the_cards_why(proj, run, new_ticket):
+    """ORCH-6331: helpers were refused again and again for writing a card's reason as --because."""
+    tid = new_ticket("Files")
+    (proj / "plan.md").write_text("The plan\n", encoding="utf-8")
+    card = (
+        "ask",
+        tid,
+        "Shall I build this?",
+        "--plan",
+        "The plan",
+        "--file",
+        "plan.md",
+        "--then",
+        "I build it",
+    )
+    code, out, err = run(*card, "--because", "it is small", "--why", "it is quick", "--by", "agent:helper")
+    assert code == 2 and "one reason" in out + err
+    assert tickets.load(proj, tid)["questions"] == []
+    code, out, err = run(*card, "--because", "it is small", "--by", "agent:helper")
+    assert code == 0, out + err
+    q = tickets.load(proj, tid)["questions"][0]
+    assert q["card"]["why"] == "it is small"
+    assert "because" not in q

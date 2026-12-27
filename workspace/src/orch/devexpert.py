@@ -19,7 +19,8 @@ Each pass
      role ticket, and a helper starts on it at once with high priority. Never a second ticket for one
      problem
      while the first is open (a new red run, or another nightly with the same cause, is a dated line on it,
-     and no helper starts for it); a known problem can point at an existing
+     and no helper starts for it), nor while any open ticket is about the same failure, whoever made it
+     (redrun, ORCH-6343: the run is linked there); a known problem can point at an existing
      ticket
      (`--known <problem>=<ticket>`).
   3. LOST (an open pull request whose tickets are all closed, ORCH-5893): one ticket in To do names them all;
@@ -46,7 +47,7 @@ import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from orch import brake, cibusy, config, ghmerge, history, mergequeue, runs, tickets
+from orch import brake, cibusy, config, ghmerge, history, mergequeue, redrun, runs, tickets
 from orch import text as textmod
 from orch.errors import Refused
 
@@ -202,15 +203,19 @@ class GitHub:
         self.gh = shutil.which("gh")
 
     def _json(self, args: list[str], repo_flag: bool = True):
-        if self.gh is None:
-            raise Refused("the GitHub command line (gh) is not installed")
-        r = ghmerge._gh_plain(self.gh, [*args, "--repo", self.repo] if repo_flag else args, 90)
+        r = self.read([*args, "--repo", self.repo] if repo_flag else args)
         if r.returncode != 0:
             raise Refused(" ".join((r.stderr or r.stdout or "gh failed").split())[:200])
         try:
             return json.loads(r.stdout or "null")
         except ValueError:
             raise Refused("gh gave an answer that is not JSON") from None
+
+    def read(self, args: list[str]):
+        """One gh read as it came back (redrun)."""
+        if self.gh is None:
+            raise Refused("the GitHub command line (gh) is not installed")
+        return ghmerge._gh_plain(self.gh, args, 90)
 
     def branch(self) -> str:
         d = self._json(["repo", "view", self.repo, "--json", "defaultBranchRef"], repo_flag=False)
@@ -924,9 +929,26 @@ def handle_missed(
     return done
 
 
+def missed_tickets(st: dict) -> set[str]:
+    """The tickets of nightlies that were late, cancelled or did not run: they name runs, but are not about
+    what failed in them."""
+    return {
+        str(v.get("ticket"))
+        for k, v in (st.get("red") or {}).items()
+        if k.startswith(("cause-", "missed-")) and isinstance(v, dict)
+    }
+
+
+def _no_read(args: list[str]):
+    raise Refused("GitHub is not read here")
+
+
 def handle_red(
-    root: Path, role_id: str, red: list[dict], st: dict, dry: bool, t: datetime | None = None
+    root: Path, role_id: str, red: list[dict], st: dict, dry: bool, t: datetime | None = None, gh=None
 ) -> list[str]:
+    """gh: reads the runs named on open tickets (redrun); without `read` only a ticket that names this very
+    run is found."""
+    read = getattr(gh, "read", None) or _no_read
     t = t or datetime.now(UTC)
     done = handle_missed(root, role_id, [r for r in red if r["kind"] == "missed"], st, t, dry)
     mine = st.setdefault("red", {})
@@ -948,6 +970,24 @@ def handle_red(
             continue
         if cur and not new_jobs and cur.get("run") == r["run"]:
             continue  # its ticket was closed for this very run: a person decided
+        there = redrun.open_ticket(
+            tickets.list_all(root),
+            r["run"],
+            getattr(gh, "repo", ""),
+            read,
+            skip={role_id, *redrun.role_tickets(root), *missed_tickets(st)},
+        )
+        if there:  # whoever made it (ORCH-6343)
+            key = there.get("key") or there["id"]
+            if dry:
+                done.append(f"would add red {r['key']} run {r['run']} to {key}, open for the same failure")
+                continue
+            if r.get("url"):
+                with contextlib.suppress(Refused, OSError, ValueError):
+                    redrun.add_run(root, there, r["run"], r["url"], BY)
+            mine[r["key"]] = {"ticket": key, "run": r["run"], "jobs": r.get("jobs") or []}
+            done.append(f"added red {r['key']} run {r['run']} to {key}, open for the same failure")
+            continue
         where = st.get("branch") or "the main branch"
         what = "Nightly" if r["kind"] == "nightly" else "Branch"
         title = f"{what} {r['workflow']} run is red on {where}"[:200]
@@ -1195,7 +1235,7 @@ def run(
         st["default_branch"] = {"repo": gh.repo, "name": s["branch_read"]}
     st["branch"] = s["branch"]
     lines = judgement(s)
-    changed = handle_red(root, role_id, s["red"] + s["missed"], st, dry_run, t)
+    changed = handle_red(root, role_id, s["red"] + s["missed"], st, dry_run, t, gh)
     changed += handle_lost(root, role_id, s, st, dry_run)
     changed += handle_review(root, role_key, lines, st, t, dry_run)
     fp = stable_fp([f"{r['key']}{r['run']}" for r in s["red"] + s["missed"]] + lines)

@@ -125,6 +125,21 @@ final class IncomingCheckTests: XCTestCase {
 /// The phone holds a workspace's messages until the person accepts it, then shows them; a changed one never shows.
 @MainActor
 final class AcceptOnPhoneTests: XCTestCase {
+    /// ORCH-6332: the question of a workspace not accepted yet is not on the phone, so a tap on its notification opens
+    /// that workspace, where the Accept card is.
+    func testQuestionTapBeforeAcceptOpensTheWorkspace() {
+        let model = AppModel(useMock: true)
+        let ws = "ws_abcdefghij"
+        model.testSetWorkspaces([Workspace(id: ws, name: "Dev", description: nil, tags: [], online: true, lastSeen: nil, openQuestions: 1)])
+        AppDelegate.model = model
+        defer { AppDelegate.model = nil }
+        AppDelegate.handleTap(messageId: "m_notonthephone001", workspace: ws)
+        XCTAssertEqual(model.path, [.workspace(ws)])
+        model.path = []
+        AppDelegate.handleTap(messageId: "m_notonthephone001", workspace: "ws_unknown000")
+        XCTAssertEqual(model.path, [], "a workspace the phone does not have opens nothing")
+    }
+
     func testHeldUntilAcceptThenShownAndChangedNeverShown() async throws {
         let model = AppModel(useMock: true)
         let wsKey = Curve25519.Signing.PrivateKey()

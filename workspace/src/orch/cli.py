@@ -2131,10 +2131,10 @@ def _run_ask(args: argparse.Namespace, root: Path, by) -> None:
         raise Refused("--preview and --scope go with --phone.")
     card = cli_review.has_card_flags(args)
     if card and args.because is not None:
-        raise Refused(
-            "A card says why with --why and suggests with --suggest; --because is for a plain question.",
-            hint=refusals.again(rename={"--because": "--why"}) if args.why is None else "",
-        )
+        # ORCH-6331: helpers write a card's reason as --because, like a plain question's: it is --why
+        if args.why is not None:
+            raise Refused("A card has one reason: give --why or --because, not both.")
+        args.why, args.because = args.because, None
     if card and (args.phone or args.kind or args.action):
         flags = {"--phone": False, "--kind": True, "--action": True}
         raise Refused(

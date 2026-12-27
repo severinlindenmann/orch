@@ -46,7 +46,7 @@ struct MacAsk {
     let what: String  // exact folder and path, or web host, or ""
     let canAlways: Bool
     let preview: [UInt8]?  // a screenshot to look at before it is sent (ORCH-4452 fills it)
-    var text: String = ""  // mac.clipboard_set: the whole text, shown on the card (plain, at most 1024 characters)
+    var text: String = ""  // shown whole on the card: mac.clipboard_set's text (plain, at most 1024 characters), mac.open_url's link
     var session: MacSessionAsk? = nil  // mac.session (ORCH-4580): minutes, apps, sites, why
     var opens = ""  // mac.open_file: "app", "file" or "reveal" (the card's question and row)
 }
@@ -689,6 +689,8 @@ final class MacLink {
         let t = macTarget(action: r.action, args: r.args, folders: settings.folders, putPath: putPath)
         var line = MacActivity(at: now(), ws: r.ws, wsName: r.wsName, ticket: r.ticket, ticketTitle: r.ticketTitle, action: r.action,
                                what: t.what, outcome: "", decided: "")
+        let link = r.action == "mac.open_url" ? (r.args["url"]?.string ?? "") : ""
+        if !macLinkWhole(link).isEmpty { line.what = macLinkLine(link) }  // the host alone hides what left with it
         if cancelled.removeValue(forKey: r.ws + " " + r.id) != nil {
             line.outcome = "cancelled"; line.decided = "rule"
             await answer(r, status: "cancelled", decided: "rule", reason: "cancelled", line: line)
@@ -734,7 +736,7 @@ final class MacLink {
             let ask = MacAsk(request: r.id, ws: r.ws, wsName: c.name, wsShort: c.short, nameChanged: !c.nameNow.isEmpty, ticket: r.ticket,
                              ticketTitle: r.ticketTitle, action: r.action, what: t.what,
                              canAlways: !r.ticket.isEmpty && !macNoAlways.contains(r.action) && !(r.action == "mac.open_file" && t.target.isEmpty),
-                             preview: preview, text: r.action == "mac.clipboard_set" ? (r.args["text"]?.string ?? "") : "",
+                             preview: preview, text: r.action == "mac.clipboard_set" ? (r.args["text"]?.string ?? "") : macLinkWhole(link),
                              opens: r.action == "mac.open_file" ? macOpens(r.args) : "")
             let a = await askCard(ask, ws: r.ws)
             asking.remove(r.id)

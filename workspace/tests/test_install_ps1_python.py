@@ -20,7 +20,7 @@ def test_orch_is_installed_on_the_versioned_python_folder():
 def test_only_a_link_this_window_cannot_use_is_taken_away():
     assert '$link.LinkType -and -not (Test-Path -LiteralPath (Join-Path $pyLink "python.exe"))' in PS
     assert "[IO.Directory]::Delete($pyLink)" in PS
-    assert "Remove-Item" not in PS.split("$pyLink = ")[1].split("uv tool install")[0]
+    assert "Remove-Item" not in PS.split("$pyLink = ")[1].split("$tested = ")[0]
 
 
 def test_a_448_failure_names_the_way_out():

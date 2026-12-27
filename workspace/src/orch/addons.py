@@ -1028,6 +1028,7 @@ def _tool_args(entries: list[dict]) -> list[str]:
         *_same_python(),
         spec("workspace"),
     ]
+    used = []
     for e in entries:
         if e.get("env") is not None or e.get("own") is not None:
             continue  # from a link: its own environment (ORCH-4320); made here: orch's Python (ORCH-4321)
@@ -1038,8 +1039,11 @@ def _tool_args(entries: list[dict]) -> list[str]:
                 f"Note: add-on {n} was left out: {why}. Remove it: orch addon uninstall {n}", file=sys.stderr
             )
             continue
+        used.append(e)
         args += ["--with", _entry_spec(e)]
-    return args
+    from orch import addons_tested
+
+    return [*args, *addons_tested._tested_flags(used)]
 
 
 def _receipt_bins(env: Path) -> list[str]:
