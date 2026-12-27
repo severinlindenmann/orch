@@ -592,7 +592,9 @@ phone text, ORCH-4003 sends it), the dashboard's Inbox page (drag and drop, op `
 - **`hops`** (`body.hops`, additive): how often a workspace message was passed on by itself. A helper's text, file
   or handed-over task and an automatic result carry one more than what they answer (ORCH-6254); more than 2 waits for
   a person: no helper starts, no space rule takes it, and the pickup's `hold` names the question (`relay:loop`). `ext.relay.chain` `{<workspace id>: {n, at}}` is the last count a ticket got from each
-  and the sent log keeps the count of each sent message (`hops`).
+  and the sent log keeps the count of each sent message (`hops`). A said `0` (ORCH-6416): a person of the sender
+  let the talk go on (Go on, or their own words on the ticket), so the receiver starts at 0 too; left out, a reply
+  counts one more than the message it answers. It frees no talk that already waits at the receiver.
 - **Sorting by itself:** drops get guesses like Chat items (`computer` drops may reach any open ticket; a mail,
   webhook or tool too, ORCH-4499). `workflow.sort_on` takes `computer` too. How sure a guess must be is per source:
   `orch config set workflow.sort_sure "80, phone:70"` (default 80 for every source, 50 to 100; only a person lowers
