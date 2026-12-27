@@ -4,7 +4,7 @@
 # Web app switch, sign-out), clickthrough.mjs (the page itself), screens.mjs, install.mjs and more.mjs (step 4: read
 # aloud, groups, team chat, Start, the viewer with comment pins, location) walk.mjs (the release walk: an Android
 # phone, a desktop, a shared computer; ORCH-4144) places.mjs (Your workspaces, ORCH-4249) and history.mjs
-# (earlier chats after a new sign-in, ORCH-4940), updates.mjs (what shows after an update, ORCH-5602), stop.mjs (Stop a helper, ORCH-5928), read.mjs (Mark as read and the Tickets filter, ORCH-6352, ORCH-6353), reviewed.mjs (an answered result stays in the chat, ORCH-6358) and badline.mjs
+# (earlier chats after a new sign-in, ORCH-4940), updates.mjs (what shows after an update, ORCH-5602), stop.mjs (Stop a helper, ORCH-5928), read.mjs (Mark as read and the Tickets filter, ORCH-6352, ORCH-6353), reviewed.mjs (an answered result stays in the chat, ORCH-6358), tickets.mjs (the step, a computer that is not reachable, Settings, ORCH-6362) and badline.mjs
 # (a bad line and a killed relay, with its own relay). ONLY=webapp runs one of them.
 #
 #   relay/tests/browser-page/run.sh [path/to/orch-relay]     default: relay/target/debug/orch-relay
@@ -58,4 +58,4 @@ node --test "$here/../../web/sw.test.js"
 node --test "$here/../signin-setup.test.cjs"
 # no word is lost to a bad line, a wrong clock or a reload (ORCH-5839), no browser
 node --test --test-timeout=20000 --test-force-exit "$here/../web-app-words.test.cjs"
-for s in ${ONLY:-webapp clickthrough screens install more walk places continue history chat updates stop read reviewed badline}; do node "$here/$s.mjs"; done
+for s in ${ONLY:-webapp clickthrough screens install more walk places continue history chat updates stop read reviewed tickets badline}; do node "$here/$s.mjs"; done

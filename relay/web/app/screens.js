@@ -298,7 +298,7 @@
     const steps = Array.isArray(v.checklist) ? v.checklist : [];
     if (steps.length) {
       h += `<section class="card" aria-labelledby="st-h"><div class="card-h"><h2 id="st-h">Steps</h2><span class="muted">${v.done || 0} of ${v.total || steps.length} done</span></div>
-        <ul class="x-ticks">${steps.map((s, i) => { const doing = !s.done && !s.wont_do && steps.findIndex((x) => !x.done && !x.wont_do) === i && v.running; return `<li class="card-row"><span class="x-tick${s.done ? ' done' : ''}" aria-hidden="true">${s.done ? ic('check', 14) : ''}</span><span class="grow${s.wont_do ? ' x-wont' : ''}">${esc(s.text)}</span><span class="meta">${s.done ? 'done' : s.wont_do ? "won't do" : doing ? 'working on it' : ''}</span></li>`; }).join('')}</ul></section>`;
+        <ul class="x-ticks">${steps.map((s, i) => { const doing = !s.done && !s.wont_do && steps.findIndex((x) => !x.done && !x.wont_do) === i && v.running && !awayNow(w); return `<li class="card-row"><span class="x-tick${s.done ? ' done' : ''}" aria-hidden="true">${s.done ? ic('check', 14) : ''}</span><span class="grow${s.wont_do ? ' x-wont' : ''}">${esc(s.text)}</span><span class="meta">${s.done ? 'done' : s.wont_do ? "won't do" : doing ? 'working on it' : ''}</span></li>`; }).join('')}</ul></section>`;
     }
     const files = Array.isArray(v.attachments) ? v.attachments : [];
     if (files.length) {
@@ -319,9 +319,9 @@
     const stop = stopRow(t, w, chat);
     h = stop + h;
     h += `<section class="x-sec" aria-labelledby="tc-h"><h2 id="tc-h" class="x-h2">Ticket chat</h2><div class="x-log">${olderRow()}${chat.length ? linesHtml(chat) : Older.next ? '' : '<p class="meta">Nothing written here yet.</p>'}</div></section>`;
-    const word = reviews.some((q) => !V.answered[q.message.id]) ? 'review' : st;
+    const word = reviews.some((q) => !V.answered[q.message.id]) ? 'review' : st, away = st !== 'done' && awayNow(w);
     return `<header class="b-thread-h"><button type="button" class="btn ghost icon b-back" data-back aria-label="Back to tickets">${ic('chevron-right', 18)}</button>
-      <div class="grow"><h1 class="x-title-2">${esc(t.title)}</h1><span class="meta truncate">${t.key ? esc(t.key) + ' · ' : ''}${esc(w.name)}</span></div>${st !== 'done' && awayNow(w) ? `<span class="badge needs">${R.NOT_REACHABLE}</span>` : word === 'working' && stop.includes('data-stop-row="stopped"') ? '' : badge(word)}${teamAddButton(t, w)}</header>
+      <div class="grow"><h1 class="x-title-2">${esc(t.title)}</h1><span class="meta truncate">${away ? `<span class="warn">${R.NOT_REACHABLE}</span> · ` : t.key ? esc(t.key) + ' · ' : ''}${esc(w.name)}</span></div>${word === 'working' && (away || stop.includes('data-stop-row="stopped"')) ? '' : badge(word)}${teamAddButton(t, w)}</header>
       ${newsRow(t)}${teamStrip(t, w)}<div class="b-scroll" tabindex="0" aria-label="Ticket ${esc(t.title)}"><div class="x-col">${h}</div></div><div class="b-compose">${composerHtml(w, t)}</div>`;
   }
   function resultCard(a, t, i) {
@@ -364,7 +364,7 @@
     const all = shownWs(), rows = all.map((w) => { const u = w.muted_until, val = muteValue(u); return `<div class="card-row x-set"><label class="grow" for="mu-${esc(w.id)}"><span class="title">${esc(w.name)}</span>${val === 'set' ? `<p class="meta">Muted until ${esc(when(u))}</p>` : ''}</label><select class="input x-select" id="mu-${esc(w.id)}" data-mute="${esc(w.id)}">${MUTES.map(([k, t]) => `<option value="${k}"${(val === 'forever' && k === 'forever') || (!val && !k) ? ' selected' : ''}>${esc(t)}</option>`).join('')}${val === 'set' ? `<option value="keep" selected>Muted until ${esc(when(u))}</option>` : ''}</select></div>`; }).join('');
     if (all.length < 2) return rows;
     const muted = all.filter((w) => muteValue(w.muted_until)).length;
-    return `<details class="x-fold" data-fold="settings-ws"><summary class="card-row"><span class="grow"><span class="title">${all.length} workspaces</span><span class="meta">${muted ? muted + ' muted' : 'Mute one of them'}</span></span><span class="chev" aria-hidden="true"></span></summary>${rows}</details>`;
+    return `<details class="x-fold" data-fold="settings-ws"><summary class="card-row"><div class="grow"><span class="title">${all.length} workspaces</span><p class="meta">${muted ? muted + ' muted' : 'Mute one of them'}</p></div><span class="chev" aria-hidden="true"></span></summary>${rows}</details>`;
   }
   function settingsPane() {
     const s = V.settings, me = DEV.name || 'This browser';

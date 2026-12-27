@@ -170,17 +170,14 @@ enum InboxRules {
         return "\(s)% sure"
     }
 
-    /// The ONE main button of a drop: "Put all 4 on ORCH-412 Kitchen offer Meier" (all waiting items), "Put 3 on …"
-    /// (a selection), "Put on …" (one item); "New ticket" when orch proposes one; nil without a proposal (then the
-    /// card offers Other ticket first) or with nothing waiting.
-    static func main(_ g: InboxSnapshot.Group, selected: Set<String>? = nil) -> String? {
+    /// The ONE main button of a drop: "Put all 4 on ORCH-412 Kitchen offer Meier" (all waiting items), "Put on …" (one
+    /// item); "New ticket" when orch proposes one; nil without a proposal (then the card offers Other ticket first) or
+    /// with nothing waiting. A part of the drop has its buttons in the bar (`barMain`).
+    static func main(_ g: InboxSnapshot.Group) -> String? {
         let waiting = g.items.filter(\.waiting)
         guard !waiting.isEmpty, let p = g.proposal else { return nil }
         guard let t = p.ticket else { return "New ticket" }
-        let picked = selected.map { s in waiting.filter { s.contains($0.id) } } ?? waiting
-        guard !picked.isEmpty else { return nil }
-        let n = picked.count
-        let count = n == 1 ? "" : n == waiting.count ? "all \(n) " : "\(n) "
+        let count = waiting.count == 1 ? "" : "all \(waiting.count) "
         return "Put " + count + "on " + t.label
     }
 

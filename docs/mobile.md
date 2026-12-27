@@ -37,7 +37,9 @@ mobile/
 | Send: pick workspace, type or hold the mic, send | `POST /v1/phone/send` |
 | What this phone answered to a result (ORCH-6358): "You accepted this" with the time, or the changes asked for as the person's own message, in the ticket's chat. The workspace sends neither back as a chat line, so the phone keeps the time with its lists (`ReviewRules.trace`) | none |
 | Search on this phone (ORCH-6358): every word must be there, in any order, capitals and accents ignored, as the computers search (`SearchWords`) | none |
-| Settings: relay, workspaces, sign out (deletes the token) | – |
+| A ticket's step and a computer that is not reachable (ORCH-6362): "Working · step 2 of 4: Read the export file" in the list, or "Computer not reachable"; in the ticket also since when. Not reachable = the workspace's last call was more than 5 minutes before the server's last answer, and the phone itself has a connection (`TicketStepWords`) | none: `last_seen` and the ticket's page |
+| Files and links of a ticket (ORCH-6362): the button beside the steps counts and opens everything shared in it, each thing once, newest first (`SharedFiles`) | none |
+| Settings: relay, workspaces (one line, the list behind it), Security (accepted workspaces only, fingerprint), sign out (deletes the token) | – |
 | Add workspace (paired phone: Settings, or an `orch://pair?…` link opened from outside → the same "Add this workspace?" confirmation; nothing is sent before Add, closing keeps the pairing; an invitation for another server (scheme, host, port) is shown, never sent) | `POST /v1/phone/invitations/redeem` |
 
 | Stop a working helper (ORCH-5928): **Working ›** at the top of the ticket opens a sheet with what the helper does and **Stop**; then "Stopping…", "Stopped at 14:03" and **Continue** (it sends the text "Continue"). Computer off: "Will stop when the computer is back."; it stops only that run, never later work. Only who may start a ticket from the phone sees it; an older relay or workspace shows no pill | `GET /v1/feed`, `POST /v1/feed/messages` (`stop_ticket`) |

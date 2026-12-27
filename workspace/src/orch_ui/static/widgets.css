@@ -2846,6 +2846,7 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 .device-app .b-thread-h{display:flex;align-items:center;gap:var(--s3);padding:var(--s3) var(--s5);border-bottom:1px solid var(--border);flex:none}
 .device-app .b-thread-h h1{font-size:var(--fs-4);line-height:var(--s5);letter-spacing:0}
 .device-app .b-thread-h .x-title-2{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere} /* a ticket's title: two lines */
+.device-app .card-row+.x-fold{border-top:1px solid var(--border)}
 .device-app .b-thread-h .grow{display:grid;gap:var(--s0);min-width:0}
 .device-app .b-steps{display:grid;gap:var(--s1);width:calc(var(--s9) * 2);flex:none}
 .device-app .b-scroll{flex:1;overflow:auto;padding:var(--s5)}
