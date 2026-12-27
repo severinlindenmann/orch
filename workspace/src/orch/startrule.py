@@ -59,7 +59,7 @@ RULES: dict[str, Rule] = {
         "a mail, a website form, a tool's or a workspace's file from the Inbox",
         never="from outside: a helper starts only when you press Start",
     ),
-    # a space set to Sort and start (inbox_start, spacelead.hand_over)
+    # a space set to Sort and start (inbox_start)
     "space": Rule("an item a space put on a ticket", (SENDER, CLEAN, AUTO, TAKES, LINE, DAY)),
     "lead": Rule("an item a space is not sure about, for its lead", (SENDER, CLEAN, AUTO, TAKES, LINE, DAY)),
     # the phone
@@ -154,8 +154,8 @@ def ask(
     closed: bool = False,
 ) -> Answer:
     """May a helper start on `ticket` for something of this kind that came in? See RULES.
-    sender, auto, status, switch, clean, day: a bool, (bool, reason) or a function giving one. No status: it is
-    OPEN.
+    sender, auto, status, switch, clean, day: a bool, (bool, reason) or a function giving one. No status:
+    it is OPEN.
     running: a helper is on the ticket (None: not known). line: the reason that holds it, None for none.
     closed: what arrived was only noted on a closed ticket."""
     rule = RULES[kind]

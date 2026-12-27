@@ -45,7 +45,7 @@ def starts(monkeypatch):
         return {"run": "r_fresh0001", "mode": "live", "resumed": False, "notes": []}
 
     monkeypatch.setattr(runs, "start", fake)
-    monkeypatch.setattr(inbox_place, "room_holds", lambda root, t: None)
+    monkeypatch.setattr(inbox_start, "_room", lambda root, t: None)
     return calls
 
 
@@ -113,7 +113,7 @@ def test_a_clean_item_starts_the_helper_of_a_to_do_ticket(proj, space, starts, m
 def test_a_helper_at_work_gets_it_and_no_other_starts(proj, space, starts, models, monkeypatch):
     t = _todo(proj, space, status="active")
     models["say"] = {"do": "ticket", "ticket": t["key"]}
-    monkeypatch.setattr(runs, "snapshot", lambda *a, **k: type("S", (), {"held": True, "alive": True})())
+    monkeypatch.setattr(runs, "snapshot", lambda *a, **k: type("S", (), {"held": True, "alive": False})())
     mid = _mail(proj, space)
     assert inbox_space.run(proj)["starts"] == {"woke": 1}
     assert starts == [] and inbox_space.starts_left(proj, space) == inbox_space.START_PER_DAY
@@ -225,7 +225,7 @@ def test_a_damaged_count_is_a_used_up_day(proj, space, starts):
 
 def test_no_room_waits_and_is_asked_again_then_given_up(proj, space, starts, monkeypatch):
     held = ["automation is paused"]
-    monkeypatch.setattr(inbox_place, "room_holds", lambda root, t: held[0])
+    monkeypatch.setattr(inbox_start, "_room", lambda root, t: held[0])
     mid = _mail(proj, space)
     inbox_space.run(proj)
     lines = len(_row(proj, mid)["earlier"])
@@ -282,14 +282,15 @@ def test_the_rule_switched_off_starts_nothing(proj, space, starts, monkeypatch):
     assert starts == []
 
 
-def test_a_start_that_is_refused_says_why_and_one_in_line_leaves_it_with_undo(proj, space, monkeypatch):
+def test_a_refused_start_says_why_and_one_that_would_wait_in_line_is_asked_again(proj, space, monkeypatch):
     def refused(root, tid, by, **kw):
-        raise runs.Refused("No helper started: automation is paused.")
+        raise runs.Refused("No helper started: the folder is gone.")
 
     monkeypatch.setattr(runs, "start", refused)
     mid = _mail(proj, space, "one")
     assert inbox_space.run(proj)["starts"] == {"no": 1}
-    assert "paused" in _row(proj, mid)["space"]["start_why"]
+    assert "folder is gone" in _row(proj, mid)["space"]["start_why"]
+    left = inbox_space.starts_left(proj, space)
 
     def in_line(root, tid, by, **kw):
         runs_live._queue_for_slot(root, tid, by, "start it")
@@ -297,10 +298,49 @@ def test_a_start_that_is_refused_says_why_and_one_in_line_leaves_it_with_undo(pr
 
     monkeypatch.setattr(runs, "start", in_line)
     mid = _mail(proj, space, "two")
-    assert inbox_space.run(proj)["starts"] == {"line": 1}
+    assert inbox_space.run(proj)["starts"] == {"waits": 1}
     tid = _row(proj, mid)["ticket"]["id"]
-    inbox_drop.back_to_inbox(proj, [mid], by=ME)
-    assert runs.undelivered(proj, tid) == []
+    assert runs.undelivered(proj, tid) == [] and runs_live.waiting_line(proj) == []
+    assert inbox_space.starts_left(proj, space) == left  # it did not start: not counted
+    # turned off meanwhile: nothing is left that would start it all the same
+    inbox_space.set_level(proj, space, "sort", by=ME)
+    assert inbox_space.run(proj)["starts"] == {"no": 1}
+
+
+def test_a_persons_undo_wins_over_a_pass_that_read_the_list_before(proj, space, starts, monkeypatch):
+    mids = [_mail(proj, space, "one"), _mail(proj, space, "two")]
+    with monkeypatch.context() as mp:
+        mp.setattr(inbox_start, "run", lambda *a: {})
+        inbox_space.run(proj)
+    was = runs.start
+
+    def undo_the_other(root, tid, by, **kw):
+        other = next(m for m in mids if (_row(proj, m)["ticket"] or {}).get("id") != tid)
+        inbox_drop.back_to_inbox(proj, [other], by=ME)
+        return was(root, tid, by, **kw)
+
+    monkeypatch.setattr(runs, "start", undo_the_other)
+    assert inbox_start.run(proj) == {"started": 1, "moved": 1}
+    assert len(starts) == 1
+
+    def undo_itself(root, tid, by, **kw):
+        inbox_drop.back_to_inbox(proj, [mid], by=ME)
+        return was(root, tid, by, **kw)
+
+    monkeypatch.setattr(runs, "start", undo_itself)
+    mid = _mail(proj, space, "three")
+    assert inbox_space.run(proj)["starts"] == {"moved": 1}
+    assert runs.undelivered(proj, starts[-1]) == []  # its words went with it
+    assert _row(proj, mid)["space"]["state"] == "undone"
+
+
+def test_who_may_not_start_work_makes_no_space_or_rule_do_it(proj, space, starts, monkeypatch):
+    inbox_space.set_rule(proj, "mail", "bob@example.com", space, by=ME)
+    inbox_drop.drop(proj, text="by rule", source="mail", frm="bob@example.com")
+    monkeypatch.setattr(people, "person_may", lambda root, by, *rights: False)
+    with pytest.raises(Refused, match="may not start work"):
+        inbox_space.set_level(proj, space, "start", by=ME)
+    assert inbox_space.run(proj)["starts"] == {"no": 1} and starts == []
 
 
 def test_the_real_brake_and_room_hold_a_start(proj, space, starts, monkeypatch):
@@ -374,6 +414,14 @@ def test_a_refused_lead_start_leaves_nothing_queued(proj, space, unsure, monkeyp
     assert _row(proj, mid)["space"]["state"] == "unsure"
 
 
+def test_a_lead_that_waits_in_line_gets_the_next_one_later(proj, space, starts, unsure):
+    lead = spacelead.ensure(proj, space, ME)
+    runs_live._queue_for_slot(proj, lead, ME, "start it")
+    mid = _mail(proj, space)
+    assert inbox_space.run(proj)["starts"] == {"waits": 1}
+    assert starts == [] and _row(proj, mid)["space"]["lead"] == "waits"
+
+
 def test_the_lead_puts_it_only_on_a_ticket_of_the_space_and_starts_nothing(proj, space, starts, unsure):
     t, out = _todo(proj, space), _todo(proj, None, "Tax return")
     mid = _mail(proj, space)
@@ -381,6 +429,8 @@ def test_the_lead_puts_it_only_on_a_ticket_of_the_space_and_starts_nothing(proj,
     starts.clear()
     with pytest.raises(Refused, match="only on a ticket of its space"):
         inbox_drop.put(proj, [mid], out["id"], how="agent", by="agent:claude")
+    with pytest.raises(Refused, match="only on a ticket of its space"):
+        inbox_place.put(proj, mid, out["id"], how="agent", by="agent:claude")
     r = inbox_drop.put(proj, [mid], t["id"], how="agent", by="agent:claude")
     assert starts == [] and not r["started"]
     assert _row(proj, mid)["space"]["state"] == "done" and "start" not in _row(proj, mid)["space"]

@@ -652,9 +652,8 @@ def put(
                 raise Refused(f"The sender of {e['id']} may not reach {key}.")
         if how == "space" and not inbox_space.may_put(root, e, tid):
             raise Refused(f"{e['id']} may not go on {key} by itself: a person puts it there.")
-        if how == "agent" and inbox_space.with_lead(e):  # ORCH-6224: what a space may reach, no more
-            if not inbox_space.may_put(root, e, tid):
-                raise Refused(f"{e['id']} goes only on a ticket of its space it may reach, not on {key}.")
+        if how == "agent" and inbox_space.with_lead(e):
+            inbox_space.refuse_elsewhere(root, e, tid, key)
             why = why or "its lead helper decided"
         todo.append(e)
     have = set(((t.get("ext") or {}).get("relay") or {}).get("messages") or [])
@@ -947,10 +946,6 @@ def back_to_inbox(root: Path, refs: list[str], *, by: str) -> dict:
     for tid, gone in by_ticket.items():
         kept: list[str] = []
         _unqueue(root, tid, gone)
-        if any((e.get("space") or {}).get("start") == "line" for e in gone):
-            from orch import inbox_start
-
-            inbox_start.leave_line(root, tid)
 
         def op(tk, gone=gone, kept=kept):
             ids = [e["id"] for e in gone]

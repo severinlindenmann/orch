@@ -261,6 +261,10 @@ def put(root: Path, mid: str, ref: str, *, how: str, by: str) -> dict:
         raise ValueError("a person's put needs a person")
     if how in ("guess", "agent") and item.get("secret"):  # as inbox_drop.put (ORCH-4172)
         raise Refused(f"{mid} holds a secret: a person puts it on a ticket.")
+    from orch import inbox_space
+
+    if how == "agent" and inbox_space.with_lead(item):  # ORCH-6224: as inbox_drop.put
+        inbox_space.refuse_elsewhere(root, item, tid, key)
     msg = _message(root, mid)
     words = _words(item, msg)
     saved = _saved_files(root, mid)

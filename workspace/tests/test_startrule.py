@@ -24,7 +24,22 @@ from orch import (
     startwhen,
     tickets,
 )
-from orch.startrule import AUTO, CLEAN, CLOSED, DAY, FREE, IDLE, LINE, NEVER, SENDER, STATUS, SWITCH, TAKES, Rule, ask
+from orch.startrule import (
+    AUTO,
+    CLEAN,
+    CLOSED,
+    DAY,
+    FREE,
+    IDLE,
+    LINE,
+    NEVER,
+    SENDER,
+    STATUS,
+    SWITCH,
+    TAKES,
+    Rule,
+    ask,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 ME = "human:tester"
@@ -148,8 +163,7 @@ ASKS = {
         "may_start",
         ("point", "share", "put", "guess", "agent"),
     ),
-    ("workspace/src/orch/inbox_start.py", "_start_one"): ("ask", ("space",)),
-    ("workspace/src/orch/spacelead.py", "hand_over"): ("hand_over", ("lead",)),
+    ("workspace/src/orch/inbox_start.py", "_begin"): ("ask", ("space", "lead")),
     ("workspace/src/orch/runs_live.py", "_start_for_answer"): ("pass_answer", ("answer",)),
     ("workspace/src/orch/runs_live.py", "start_waiting"): ("start_waiting", ("in_line",)),
     ("workspace/src/orch/startwhen.py", "after_answer"): ("after_answer", ("answer",)),

@@ -296,7 +296,9 @@ def _spaces(args, root: Path, who: str) -> None:
         text = f"{r['name']}: {r['level']}."
         if r["level"] == "start":
             if not inbox_space.settings(root)["gatekeeper"]:
-                text += " While the Gatekeeper is off nothing from outside starts one: orch inbox gatekeeper on"
+                text += (
+                    " While the Gatekeeper is off nothing from outside starts one: orch inbox gatekeeper on"
+                )
             if not config.dispatcher_on(root):
                 text += " No helper starts while Start tickets by themselves is off."
     else:

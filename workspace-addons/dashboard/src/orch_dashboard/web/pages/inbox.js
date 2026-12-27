@@ -394,7 +394,7 @@ function inboxGate(rows) {
 }
 const INBOX_CAME_MAX = 8;
 // ORCH-6224: what became of the helper a space set to Sort and start may start
-const inboxStarted = sp => ({started:'Its helper started.', woke:'Its helper got it.', line:'Its helper waits for a free place.', waits:'Its helper starts when there is room.',
+const inboxStarted = sp => ({started:'Its helper started.', woke:'Its helper got it.', waits:'Its helper starts when there is room.',
   no:'No helper started' + (sp.start_why ? ': ' + clean(sp.start_why).replace(/[.]$/, '') : '') + '.'})[sp.start] || '';
 function inboxLevelSay(s) {
   const name = clean(s.name), d = inboxUi.data.get('waiting') || {};

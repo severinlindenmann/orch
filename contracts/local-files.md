@@ -570,18 +570,18 @@ phone text, ORCH-4003 sends it), the dashboard's Inbox page (drag and drop, op `
   keeps `reason: "drop"` and gets `space: {id, via: person|rule, state, why?, to?, title?, tries?, day}`; states:
   `waiting`, `suggested`, `nothing`, `unsure`, `limit` (again the next day), `error`, `undone` (never sorted again),
   `done` (on a ticket, reason `space`). `.orch/inbox/spaces.json` is a person's file: `{gatekeeper, levels: {space:
-  sort|suggest|start}, rules: [{source, from, space}]}`; damaged = Gatekeeper on, suggest only, no rules. `orch chat sort`
+  sort|suggest|start}, rules: [{source, from, space, by?}]}`; damaged = Gatekeeper on, suggest only, no rules. `orch chat sort`
   runs the pass: rules, Gatekeeper, then one group at a time. The model may only answer a ticket of that space, a new
   ticket, nothing or unsure; a program carries it out. Per space and day 50 sorts and 10 new tickets, all spaces
   together 1 dollar (`space-day.json`). Its new tickets carry `ext.relay.outside`
   and `inbox_batch` (a retry finds them). Gatekeeper off: what came from outside is only suggested.
 - **Sort and start** (ORCH-6224, level `start`, off until a person sets it; `sort` and `suggest` start nothing): the
-  space's line also gets `start: waits|started|woke|line|no` with `start_why` (the helper of the ticket it went on), or, with
+  space's line also gets `start: waits|started|woke|no` with `start_why` (the helper of the ticket it went on), or, with
   state `unsure`, `lead: waits|has|no` with `lead_why` (the space's lead helper, which may put it on a ticket of the space or
   make a new one, and starts nothing); `by` is the person who gave it to the space. Every start asks the start rule
   (`space`, `lead`): only an own item or one with the verdict `safe` (never `let_through`) while the Gatekeeper is on,
   `workflow.dispatcher` on, room on the ticket and the computer, at most 10 starts per space and day. What only lacks
-  room is asked again by each pass for 7 days. An older orch reads the level as `sort`.
+  room is asked again, all of it, by each pass for 7 days; such a start never stands in the line for a free place. An older orch reads the level as `sort`.
 - **`hops`** (`body.hops`, additive): how often a workspace message was passed on by itself. A result sent back
   carries the ticket's count plus one; a new request with 2 or more waits in the Inbox and no rule takes it.
 - **Sorting by itself:** drops get guesses like Chat items (`computer` drops may reach any open ticket; a mail,

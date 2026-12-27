@@ -22,6 +22,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from orch import (
+    brake,
     config,
     dispatcher,
     history,
@@ -37,9 +38,11 @@ from orch import (
     spaces,
     startrule,
     tickets,
+    toolhold,
 )
 from orch.errors import Refused
 
+BY = dispatcher.BY
 WAIT_DAYS = 7  # a start that found no room this long is a person's again
 LEAD_MAX = 7900  # one input holds 8000 characters (runs._pending_add_locked)
 OFF = "the space does not start helpers"
@@ -58,6 +61,17 @@ LEAD_TEXT = (
 # ------------------------------------------------------------------ the facts for the rule
 
 
+def _rule_may(root: Path, rule: dict) -> bool:
+    """Who made the rule may start work here. A rule from before orch kept who made it counts only while no
+    people list is on."""
+    if by := str(rule.get("by") or ""):
+        return by.startswith("human:") and people.person_may(root, by, "start")
+    try:
+        return people.load(root) is None
+    except people.Broken:
+        return False
+
+
 def _sender(root: Path, sid: str, group: list[dict]) -> tuple[bool, str]:
     """A person set the space to start helpers, and who put or sent each item may start work here."""
     cfg = inbox_space.settings(root)
@@ -73,8 +87,11 @@ def _sender(root: Path, sid: str, group: list[dict]) -> tuple[bool, str]:
         if sp.get("id") != sid:
             return False, "it is not in this space any more"
         if sp.get("via") == "rule":
-            if (inbox_space.rule_for(cfg, e) or {}).get("space") != sid:
+            rule = inbox_space.rule_for(cfg, e) or {}
+            if rule.get("space") != sid:
                 return False, "the rule for this sender is gone"
+            if not _rule_may(root, rule):
+                return False, "who made the rule for this sender may not start work here"
         else:
             by = str(sp.get("by") or "")
             if not by.startswith("human:") or not people.person_may(root, by, "start"):
@@ -125,24 +142,36 @@ def _ticket_holds(root: Path, ticket: dict, fresh: bool) -> str | None:
     return why
 
 
-def ask(root: Path, sid: str, group: list[dict], ticket: dict | None, made: bool) -> tuple:
-    """(the rule's answer for the helper of `ticket`, whether a no only lacks room for now). ticket None: the
-    new ticket is not made yet."""
+def _room(root: Path, ticket: dict | None) -> str | None:
+    """What holds a start now and passes by itself. Everything that would put it in the line for a free place
+    is asked here: a place in the line would start later without these questions."""
+    if why := inbox_place.room_holds(root, ticket or {}):
+        return why
+    if ticket and (hold := runs_live.may_start(root, ticket["id"], dispatcher.BY)):
+        return hold.why
+    return toolhold.why(root, dispatcher.BY)
+
+
+def ask(
+    root: Path, sid: str, group: list[dict], ticket: dict | None, *, lead: bool = False, made: bool = False
+) -> tuple[startrule.Answer, bool]:
+    """(the rule's answer for a helper on `ticket`, whether a no only lacks room for now). lead: the ticket is
+    the lead's own. made: the space made the ticket for this group. ticket None: it is not made yet."""
     tid = ticket["id"] if ticket else None
-    fresh = made and (tid is None or runs.read(root, tid) is None)
+    fresh = lead or (made and (tid is None or runs.read(root, tid) is None))
     held: list[str] = []  # what about the ticket itself holds it: this does not pass by itself
 
     def line() -> str | None:
-        if ticket and (why := _ticket_holds(root, ticket, fresh)):
+        why = _ticket_holds(root, ticket, fresh) if ticket else None
+        if why and not (lead and why == dispatcher.IN_LINE):  # the lead takes it as input once it runs
             held.append(why)
-            return why
-        return inbox_place.room_holds(root, ticket or {})
+        return why or _room(root, ticket)
 
     said = startrule.ask(
-        "space",
+        "lead" if lead else "space",
         ticket,
         sender=lambda: _sender(root, sid, group),
-        clean=lambda: _clean(root, group, tid),
+        clean=lambda: _clean(root, group, None if lead else tid),
         auto=lambda: config.dispatcher_on(root),
         running=lambda: bool(tid and runs.snapshot(root, tid).held),
         line=line,
@@ -153,7 +182,7 @@ def ask(root: Path, sid: str, group: list[dict], ticket: dict | None, made: bool
 
 def over_today(root: Path, sid: str, group: list[dict], ticket: dict | None) -> str | None:
     """Why the group stays in the Inbox until tomorrow: only today's limit keeps its helper from starting."""
-    said, _ = ask(root, sid, group, ticket, ticket is None)
+    said, _ = ask(root, sid, group, ticket, made=ticket is None)
     return said.why if said.code == startrule.DAY else None
 
 
@@ -176,26 +205,69 @@ def _too_old(e: dict) -> bool:
     return at is None or datetime.now(UTC) - at > timedelta(days=WAIT_DAYS)
 
 
-def _start_one(root: Path, sid: str, group: list[dict]) -> str:
-    """The helper of the ticket this group is on. Returns "started", "woke", "line", "no" or "waits"."""
-    e = group[0]
-    ticket = tickets.load(root, e["ticket"]["id"])
-    said, waits = ask(root, sid, group, ticket, bool(e["space"].get("new")))
+def _begin(root: Path, sid: str, tid: str, text: str, pid: str) -> tuple[str, str]:
+    """Start the helper of `tid` with the item as its input: ("started" | "woke" | "waits" | "no", why). It
+    never stays in the line for a free place, where nobody would ask the rule again."""
+    inbox_space.count_start(root, sid)  # before the start: a crash never gives one more
+    runs.pending_add(root, tid, inbox_place.BY, "message", text, inbox_place.VIA, pid)
+    try:
+        runs.start(root, tid, dispatcher.BY, addons_win=True)
+        return "started", ""
+    except Exception as e:  # noqa: BLE001 - the reason is kept on the item
+        if isinstance(e, runs.Busy) and runs.snapshot(root, tid).held:
+            return "woke", ""  # someone else's start was faster: that helper reads the input
+        line = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
+        if line and not any(brake.is_person(runs_live.line_by(i)) for i in line):
+            runs_live.leave_line(root, tid)
+        runs.pending_discard(root, tid, pid)
+        if line or getattr(e, "held", None):
+            inbox_space.uncount_start(root, sid)
+            return "waits", str(e)
+        return "no", str(e).splitlines()[0] if str(e) else "it failed"
+
+
+def _same(root: Path, group: list[dict]) -> bool:
+    """Nobody moved any of these in between: a person's Undo, Delete or other space wins over a pass."""
+    rows = {e["id"]: e for e in inbox_sorted.items(root)}
+    keys = ("ticket", "space", "reason", "keeper")
+    return all((now := rows.get(e["id"])) and all(now.get(k) == e.get(k) for k in keys) for e in group)
+
+
+def _one(root: Path, sid: str, group: list[dict], lead: bool) -> str:
+    """One group: the helper of the ticket it is on, or the lead of its space. Returns how it ended."""
+    field, e = "lead" if lead else "start", group[0]
+    if not _same(root, group):
+        return "moved"
+    if lead:
+        tid = spacelead.lead_id(root, sid)
+        # when: the same item given again later is a new input
+        pid, text = inbox_place.wake_id(f"{e['id']}:{e.get('at')}", sid), _lead_text(root, group)
+    else:
+        tid, pid = e["ticket"]["id"], inbox_place.wake_id(e["id"], e["ticket"]["id"])
+        text = inbox_drop._note(root, group, [n for x in group for n in x.get("attached") or []], [], "space")
+    ticket = tickets.load(root, tid) if tid else None
+    said, waits = ask(root, sid, group, ticket, lead=lead, made=bool(e["space"].get("new")))
     if not said:
-        return _ended(root, group, "waits" if waits else "no", said.why, "start")
-    if said.code != startrule.TAKES:
-        inbox_space.count_start(root, sid)  # before the start: a crash never gives one more
-    note = inbox_drop._note(root, group, [n for x in group for n in x.get("attached") or []], [], "space")
-    got = inbox_place._wake(root, e, ticket, note)
-    if got in ("started", "woke"):
-        return _ended(root, group, got, "", "start")
-    if any(i.get("via") == "slots" for i in runs.undelivered(root, ticket["id"])):
-        return _ended(root, group, "line", "", "start")
-    return _ended(root, group, "no", got.removeprefix("not started: "), "start")
+        return _ended(root, group, "waits" if waits else "no", said.why, field)
+    tid = tid or spacelead.ensure(root, sid, spacelead.BY)
+    if said.code == startrule.TAKES:  # only its input: should that helper end now, nothing starts for it
+        runs_live.send(root, tid, inbox_place.BY, text, pid=pid)
+        state, why = "woke", ""
+    else:
+        state, why = _begin(root, sid, tid, text, pid)
+    if state in ("started", "woke") and not _same(root, group):  # taken back while it started
+        runs.pending_discard(root, tid, pid)
+        return "moved"
+    if state == "started":
+        with contextlib.suppress(Exception):
+            tickets.log(root, tid, f"Started by its space for an item from the inbox ({e['id']}).", BY)
+    if lead and state in ("started", "woke"):
+        state = "has"
+    return _ended(root, group, state, why, field)
 
 
 def _ended(root: Path, group: list[dict], state: str, why: str, field: str) -> str:
-    if state == "waits":
+    if state == "waits":  # nothing is written: it would be a line in the list on every pass
         if not _too_old(group[0]):
             return state
         state, why = "no", TOO_LATE
@@ -218,34 +290,6 @@ def _lead_text(root: Path, group: list[dict]) -> str:
     return text if len(text) <= LEAD_MAX else text[:LEAD_MAX].rstrip() + "…"
 
 
-def _lead_one(root: Path, sid: str, group: list[dict]) -> str:
-    """The space's lead helper gets what the sorting was not sure about. "has", "no" or "waits"."""
-    held: list[str] = []
-
-    def line(lead: dict | None) -> str | None:
-        if lead and (why := _ticket_holds(root, lead, True)):
-            held.append(why)
-            return why
-        return inbox_place.room_holds(root, lead or {})
-
-    said = spacelead.hand_over(
-        root,
-        sid,
-        _lead_text(root, group),
-        inbox_place.wake_id(group[0]["id"], sid),
-        line=line,
-        count=lambda: inbox_space.count_start(root, sid),
-        sender=lambda: _sender(root, sid, group),
-        clean=lambda: _clean(root, group, None),
-        auto=lambda: config.dispatcher_on(root),
-        day=lambda: _day(root, sid),
-    )
-    if said:
-        return _ended(root, group, "has", "", "lead")
-    waits = said.code == startrule.DAY or (said.code == startrule.LINE and not held)
-    return _ended(root, group, "waits" if waits else "no", said.why, "lead")
-
-
 def run(root: Path, only: str | None = None) -> dict:
     """Every start that waits (only: of this group), one after the other. Called by inbox_space.run under its
     lock: after each group it sorted, so the day's count is right for the next one, and once for the rest."""
@@ -262,20 +306,12 @@ def run(root: Path, only: str | None = None) -> dict:
     res: dict = {}
     for (kind, sid, _batch, _on), group in todo.items():
         try:
-            state = (_start_one if kind == "start" else _lead_one)(root, sid, group)
+            state = _one(root, sid, group, kind == "lead")
         except Exception as err:  # noqa: BLE001 - it says why; the next one is still looked at
             state = _ended(root, group, "no", str(err).splitlines()[0] if str(err) else "it failed", kind)
         name = "lead" if state == "has" else state
         res[name] = res.get(name, 0) + 1
     return res
-
-
-def leave_line(root: Path, tid: str) -> None:
-    """Undo of a put whose helper still waits in line: its place goes too. A person's own place stays."""
-    with contextlib.suppress(Refused, OSError, ValueError):
-        mine = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
-        if mine and all(runs_live.line_by(i) == dispatcher.BY for i in mine):
-            runs_live.leave_line(root, tid)
 
 
 # ------------------------------------------------------------------ what the lead decides

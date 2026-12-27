@@ -9,14 +9,14 @@
   and answers one of: a ticket of this list, a new ticket with a title, nothing to do, not sure. A program
   carries the answer out (inbox_drop), so words in a mail can never make it do anything else.
 - **Level per space:** "sort" (default) puts items on tickets and makes new tickets in Backlog; "suggest"
-  shows where they would go. Neither starts a helper. "start" sorts and may start one, and its lead helper gets
+  shows where they would go. Neither starts a helper. "start" sorts and may start one; its lead helper gets
   what the sorting is not sure about (inbox_start, ORCH-6224).
 - **Nothing is lost:** a limit, an error or a finished space leaves the item in the Inbox with the reason.
 - **One file only a person changes:** `.orch/inbox/spaces.json` {gatekeeper, levels: {space: level}, rules:
   [{source, from, space}]}.
 
-A item's space lives on its line in the list: {id, via person|rule, by?, state, why, to?, title?, day?, start?,
-lead?}.
+A item's space lives on its line in the list: {id, via person|rule, by?, state, why, to?, title?, day?,
+start?, lead?}.
 """
 
 from __future__ import annotations
@@ -28,7 +28,18 @@ import subprocess
 from collections import Counter
 from pathlib import Path
 
-from orch import inbox_codes, inbox_drop, inbox_keeper, inbox_sorted, net, procs, spacefit, spaces, tickets
+from orch import (
+    inbox_codes,
+    inbox_drop,
+    inbox_keeper,
+    inbox_sorted,
+    net,
+    people,
+    procs,
+    spacefit,
+    spaces,
+    tickets,
+)
 from orch.errors import Refused
 
 LEVELS = ("sort", "suggest", "start")
@@ -123,6 +134,8 @@ def set_level(root: Path, ref: str, value: str, *, by: str) -> dict:
     if value not in LEVELS:
         raise Refused("Choose suggest, sort or start.")
     sp = spaces.resolve(root, ref)
+    if value == "start" and not people.person_may(root, by, "start"):
+        raise Refused("You may not start work here, so a space cannot do it for you. Choose sort or suggest.")
     _edit(root, by, lambda d: d["levels"].__setitem__(sp["id"], value))
     return {"space": sp["id"], "name": sp["name"], "level": value}
 
@@ -141,7 +154,7 @@ def set_rule(root: Path, source: str, frm: str, ref: str | None, *, by: str) -> 
     def fn(d):
         d["rules"] = [r for r in d["rules"] if (r["source"], r["from"]) != (source, frm)]
         if sp:
-            d["rules"].append({"source": source, "from": frm, "space": sp["id"]})
+            d["rules"].append({"source": source, "from": frm, "space": sp["id"], "by": by})
 
     _edit(root, by, fn)
     return {"source": source, "from": frm, "space": (sp or {}).get("id")}
@@ -279,6 +292,20 @@ def new_left(root: Path, sid: str) -> int:
 
 def count_new(root: Path, sid: str) -> None:
     _count(root, sid, "new")
+
+
+def uncount_start(root: Path, sid: str) -> None:
+    """The start counted a moment ago certainly did not happen."""
+    d = _spent(root)
+    if (n := int((d["spaces"].get(sid) or {}).get("start") or 0)) > 0:
+        d["spaces"][sid]["start"] = n - 1
+        net.write_atomic(_spend_file(root), json.dumps(d).encode("utf-8"))
+
+
+def refuse_elsewhere(root: Path, item: dict, tid: str, key: str) -> None:
+    """What the lead helper decides on reaches what its space may reach, no more."""
+    if not may_put(root, item, tid):
+        raise Refused(f"{item['id']} goes only on a ticket of its space it may reach, not on {key}.")
 
 
 def with_lead(item: dict) -> bool:
