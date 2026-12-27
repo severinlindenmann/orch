@@ -59,10 +59,10 @@
       window.parent.postMessage({type: 'orch.save', id, target, revision, text, chan: (window.OrchFrame || {}).chan}, location.origin);
     });
   }
-  function askDashboard(verb, target) {
+  function askDashboard(verb, target, wait) {
     return new Promise(resolve => {
       const id = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => (b % 36).toString(36)).join('');
-      const timer = setTimeout(() => finish({ok: false, error: 'The dashboard did not answer. Reload the page and try again.'}), 30000);
+      const timer = setTimeout(() => finish({ok: false, error: 'The dashboard did not answer. Reload the page and try again.'}), wait || 30000);
       function finish(r) { clearTimeout(timer); asked.delete(id); resolve(r); }
       asked.set(id, finish);
       window.parent.postMessage({type: 'orch.act', id, verb, target, chan: (window.OrchFrame || {}).chan}, location.origin);
@@ -235,7 +235,8 @@
     const search = h('input', {className: 'input', type: 'search', placeholder: 'Find by name or words', 'aria-label': 'Find', value: query});
     search.addEventListener('input', () => { query = search.value.toLowerCase(); $('list').replaceWith(drawList()); });
     const make = tab === 'skills' ? h('button', {className: 'btn outline', type: 'button', text: 'New skill', onclick: newSkill}) : null;
-    return h('div', {className: 'list-tools'}, tab === 'bin' ? null : seg, search, make);
+    const used = tab === 'skills' && usageOn && embedded ? h('a', {className: 'btn ghost', href: '/#addon/usage#work', target: '_top', text: 'See how often each is used'}) : null;
+    return h('div', {className: 'list-tools'}, tab === 'bin' ? null : seg, search, used, make);
   }
   function binRows() {
     return items('bin').filter(b => !query || (b.name + ' ' + b.from).toLowerCase().includes(query));
@@ -529,6 +530,9 @@
     input.focus();
   }
 
+  // The Health check card (health.js) on the Skills tab; the Usage page counts how often each skill is used
+  let usageOn = false;
+  const health = window.SkillsHealth({ask: askDashboard, say, h, P, embedded, onUsage: on => { if (on !== usageOn) { usageOn = on; if (model) draw(); } }});
   function draw() {
     try {  // the dashboard's sandboxed frame may refuse; its own history state (the frame channel) is kept
       const u = new URL(location.href);
@@ -541,7 +545,7 @@
       h('p', {className: 'meta', text: 'Connected services (MCP servers) your helpers can use. Sign in once here and every helper uses it. Ask the helper to add one, or run orch mcp add in your terminal.' + checked()
         + (items(tab).some(it => it.apps) ? ' Some can show a small app in a Chat answer. On: it shows without asking, until it wants a new address. Off: Chat asks you first.' : '')}),
       h('a', {className: 'btn outline sm', href: ASK.href, target: ASK.target, text: ASK.label})) : null;
-    $('loaded').replaceChildren(...[drawTabs(), intro, drawTools(), drawList()].filter(Boolean));
+    $('loaded').replaceChildren(...[drawTabs(), tab === 'skills' ? health.node : null, intro, drawTools(), drawList()].filter(Boolean));
   }
   function show(which) {
     for (const id of ['loading', 'error', 'loaded']) $(id).hidden = id !== which;
@@ -568,4 +572,5 @@
   // the list is drawn again only when the room crosses into or out of the narrow form (never on every resize step)
   addEventListener('resize', () => { if (model && tab !== 'bin' && formNow() !== drawnForm && $('list')) $('list').replaceWith(drawList()); });
   load();
+  health.load();
 })();
