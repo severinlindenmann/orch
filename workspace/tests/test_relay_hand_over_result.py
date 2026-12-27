@@ -451,3 +451,46 @@ def test_the_chat_helper_may_send_the_answer_its_prompt_names(proj, run, rel, mo
         and "update" not in m["body"]
     ]
     assert len(back) == 1 and back[0]["body"]["text"] == "Yes, here."
+
+
+# -- ORCH-6414: what is written on a handed-over ticket names the hand-over
+
+
+def _said(rel, type_="text"):
+    """What this workspace wrote to Reports (no receipt, no allow)."""
+    return [m for m in rel.sent if m["type"] == type_ and m["to"] == PEER and "update" not in m["body"]]
+
+
+def test_a_question_back_on_a_handed_over_ticket_names_the_hand_over(proj, run, rel):
+    """Before, it named only our own ticket: a workspace with two tickets waiting on us could not tell which
+    one was meant, and the question became a new request there."""
+    connect(run, rel)
+    tid = _taken(proj, run, rel)
+    f = proj / "sample.md"
+    f.write_text("# Sample\n")
+    assert run("relay", "send", PEER, "Which size, A3 or A2?", "--ticket", tid)[0] == 0
+    assert run("relay", "send", PEER, "--file", str(f), "--ticket", tid)[0] == 0
+    (text,), (file,) = _said(rel), _said(rel, "file")
+    assert text["reply_to"] == file["reply_to"] == HAND_OVER
+    assert text["ticket"] == file["ticket"] == tid
+
+
+def test_only_the_workspace_that_handed_it_over_gets_that_link(proj, run, rel):
+    connect(run, rel)
+    tid = _taken(proj, run, rel)
+    row = {**rel.snapshot["workspaces"]["workspaces"][0], "id": OTHER, "name": "Contoso"}
+    rel.snapshot["workspaces"]["workspaces"].append(row)
+    assert run("relay", "refresh")[0] == 0
+    assert run("relay", "send", OTHER, "Can you help with this?", "--ticket", tid)[0] == 0
+    own = json.loads(run("ticket", "new", "Ours", "--json")[1])["id"]
+    assert run("relay", "send", PEER, "Another matter: is the plan ready?", "--ticket", own)[0] == 0
+    assert (
+        run("relay", "send", PEER, "About your note", "--ticket", tid, "--reply-to", "m_note000000000001")[0]
+        == 0
+    )
+    # a ticket file that only claims a hand-over names nothing
+    forged = {"from": PEER, "message": "m_neverreceived001"}
+    assert run("ext", "set", own, "relay", json.dumps(forged))[0] == 0
+    assert run("relay", "send", PEER, "And this one?", "--ticket", own)[0] == 0
+    links = [m.get("reply_to") for m in rel.sent if m["type"] == "text" and "update" not in m["body"]]
+    assert links == [None, None, "m_note000000000001", None]
