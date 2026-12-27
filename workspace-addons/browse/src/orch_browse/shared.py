@@ -80,28 +80,34 @@ def locked(root: Path) -> bool:
     not run. The switch lies next to the logins, not in the workspace, so a changed workspace file never unlocks.
     A file that cannot be read counts as on."""
     try:
-        doc = json.loads((home(root) / "locked.json").read_text(encoding="utf-8"))
-        return doc["locked"] is not False
-    except (FileNotFoundError, Refused):  # Refused: no folder of its own, so no shared browser either
+        folder = home(root)
+    except Refused:  # no folder of its own, so no shared browser either
+        return False
+    return _locked_in(folder)
+
+
+def _locked_in(folder: Path) -> bool:
+    try:
+        return json.loads((folder / "locked.json").read_text(encoding="utf-8"))["locked"] is not False
+    except FileNotFoundError:
         return False
     except (OSError, ValueError, KeyError, TypeError):
         return True
 
 
-def set_locked(root: Path, on: bool) -> bool:
-    """Turn locked mode on or off; the caller checked that a person asks. True: it was changed. On returns only when
+def set_locked(root: Path, on: bool) -> None:
+    """Turn locked mode on or off; the caller checked that a person asks. On returns only when
     the shared browser has ended; its keys end too, its logins stay."""
-    folder, was = home(root), locked(root)
+    folder = home(root)
     paths._replace_text(folder / "locked.json", json.dumps({"locked": on}))
     if on and realbrowser.supported():
+        with _keys(folder) as keys:  # first, so none is left when the rest fails; new_key gives no new one
+            keys.clear()
         with paths.start_lock(folder) as got:  # a start under way ends first; a later one reads the switch
             if not got:
                 raise Refused(STILL_CLOSING)
-            stop(root)
-            _wait_ended(folder)
-        with _keys(folder) as keys:
-            keys.clear()
-    return was != on
+            if not stop(root):  # no answer from it: it may still be starting or ending
+                _wait_ended(folder)
 
 
 # ------------------------------------------------------------------ uploads
@@ -172,6 +178,8 @@ def new_key(folder: Path, ticket: str, run: str = "", via: str = "", of_run: boo
     run is orch's own, so the key ends with it."""
     key = secrets.token_urlsafe(32)
     with _keys(folder) as keys:
+        if _locked_in(folder):  # turned on since the caller looked
+            raise Refused(LOCKED)
         if via:
             for h, k in list(keys.items()):
                 if (k["ticket"], k.get("run"), k.get("via")) == (ticket, run, via):
@@ -557,6 +565,9 @@ def serve(root: Path, service: bool = False) -> int:
     if lock is None:  # one per folder, also for two copies of a workspace with the same id
         print("The workspace's browser is already looked after by another process.")
         return BUSY
+    if locked(root):  # turned on between the look above and the lock
+        os.close(lock)
+        return 0
     try:
         asyncio.run(Server(root, folder, service).run())
     finally:

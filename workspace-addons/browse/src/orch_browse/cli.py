@@ -195,7 +195,7 @@ def _start_broker(root: Path, tid: str, run: Path) -> None:
 
 
 def _not_own_ticket(root: Path, tid: str) -> str:
-    """Why this caller may not use the shared browser for tid, or "". A helper run uses its own ticket's only."""
+    """Why this caller may not use the browser for tid, or "". A helper run uses its own ticket's only."""
     own = os.environ.get("ORCH_TICKET")
     if os.environ.get("ORCH_RUN") and not own:
         return "This run has no ticket of its own, so it cannot use the browser."
@@ -208,12 +208,14 @@ def _browser(root: Path, tid: str, cmd: str, rest: list[str]) -> tuple[int, str]
     from . import shared, use
 
     # a browser the person opens for themselves is always a private one of its own, never the helpers' (O-20)
-    if tid != paths.OWN_RUN and use.on(root):
-        # the shared browser holds other tickets' tabs and the person's logins: a helper uses its own ticket's only
+    if tid != paths.OWN_RUN:
+        # the shared browser holds other tickets' tabs and the person's logins, and in locked mode another ticket may
+        # have sites of its own: a helper uses its own ticket's only, in both
         refused = _not_own_ticket(root, tid)
         if refused:
             return 2, refused
-        return use.command(root, tid, cmd, rest)
+        if use.on(root):
+            return use.command(root, tid, cmd, rest)
     if cmd in SHARED_ONLY:
         return 2, (
             "Locked mode is on, so the browser only reads: no fill, select, upload or download."
@@ -436,16 +438,19 @@ def _locked(root: Path, rest: list[str], as_json: bool, by: str | None) -> tuple
             tickets.require_human(f"Turn locked mode {rest[0]}?", "Turning locked mode on or off", by)
         except Exception as e:  # noqa: BLE001 - the core's refusal: not a person, or not confirmed
             return 2, str(e)
+        was = shared.locked(root)
         try:
-            changed = shared.set_locked(root, on)
+            shared.set_locked(root, on)
         except shared.Refused as e:
+            if shared.locked(root) != was:  # it is on; only the closing takes longer
+                _locked_log(root, on, by)
             if not shared.locked(root):
                 return 2, str(e)
             return (
                 2,
                 "Locked mode is on, but the shared browser has not ended yet. It closes by itself; look again in a minute.",
             )
-        if changed:
+        if was != on:
             _locked_log(root, on, by)
     is_on = shared.locked(root)
     if as_json:

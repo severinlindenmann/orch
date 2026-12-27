@@ -75,6 +75,22 @@ def test_a_start_that_waited_while_it_was_turned_on_starts_nothing(ws, folder, l
         shared.ensure(ws)
 
 
+def test_no_key_is_given_and_nothing_served_when_it_is_turned_on_meanwhile(ws, folder, linux, monkeypatch):
+    def ensure(_root):  # the switch falls right after the caller got the port
+        shared.set_locked(ws, True)
+        return 4242
+
+    monkeypatch.setattr(shared, "ensure", ensure)
+    with pytest.raises(shared.Refused, match="Locked mode"):
+        shared.attach(ws, A)
+    assert shared.read_keys(folder) == {}
+    asked = iter([False, True])
+    monkeypatch.setattr(shared, "locked", lambda _root: next(asked))
+    monkeypatch.setattr(shared, "Server", lambda *_a: pytest.fail("the shared browser was started"))
+    assert shared.serve(ws) == 0
+    os.close(paths.broker_lock(folder))  # and its lock is free again
+
+
 def test_a_shared_browser_that_still_runs_ends_by_itself(ws, folder):
     import asyncio
 
@@ -102,6 +118,8 @@ def test_on_is_said_only_when_the_shared_browser_has_ended(ws, person, monkeypat
     t0 = time.monotonic()
     shared.set_locked(ws, True)
     assert time.monotonic() - t0 > 0.7
+    shared.set_locked(ws, False)
+    shared.new_key(folder, A)
     held = paths.broker_lock(folder)
     monkeypatch.setattr(shared, "ENDED_SECONDS", 0.5)
     out = io.StringIO()
@@ -109,6 +127,8 @@ def test_on_is_said_only_when_the_shared_browser_has_ended(ws, person, monkeypat
     assert cli.main(["locked", "on", "--by", "human:Anna"]) == 2
     os.close(held)
     assert "has not ended yet" in out.getvalue() and shared.locked(ws)
+    assert shared.read_keys(folder) == {}  # no key comes back when it is turned off again
+    assert person() == [("Locked mode turned on", "human:Anna")]
 
 
 def test_the_browser_tools_answer_without_a_tool(ws, folder, linux, monkeypatch, capsys):
@@ -205,3 +225,17 @@ def test_turning_it_on_ends_a_running_browser_and_off_brings_the_sign_in_back(ws
         page = p.chromium.connect_over_cdp(up.attach(A)).contexts[0].new_page()
         page.goto(site + "/")
         assert "session=1" in page.inner_text("#c")
+
+
+def test_a_helper_uses_its_own_tickets_browser_only_in_locked_mode_too(ws, monkeypatch):
+    from orch_browse import channel
+
+    shared.set_locked(ws, True)
+    monkeypatch.setattr(cli, "_in_helper", lambda: True)
+    monkeypatch.setattr(cli, "_ticket", lambda _root, ref: ref)
+    monkeypatch.setenv("ORCH_TICKET", A)
+    with monkeypatch.context() as m:
+        m.setattr(channel, "call", lambda *_a, **_k: pytest.fail("the other ticket's browser was asked"))
+        for cmd in ("status", "read", "close", "open"):
+            assert cli._browser(ws, "t_other1", cmd, []) == (2, "A helper uses the browser for its own ticket only.")
+    assert cli._browser(ws, A, "status", [])[0] == 0
