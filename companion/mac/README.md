@@ -155,7 +155,8 @@ home). `--check-update <app>` says whether an app would be accepted; `release.sh
 
 This Mac, the actions (ORCH-4901): `macconnect.swift` hands a request that passed the workspace check, the rule and the
 card to `macactions.swift`. Not there yet, each refused with its reason: messages (`mac.tell`, `no_card`: the framed
-message card is missing), opening an app (`app_not_in_list`: there is no list the person fills) and the front browser
+message card is missing), opening an app (`app_not_in_list`: there is no list the person fills), opening Word, Excel and PowerPoint files (`not_a_plain_document`: what they fetch from elsewhere
+cannot be seen yet) and the front browser
 tab in "What is open" (the Automation text in Info.plist says the address of a page is never read).
 
 Build: `companion/mac/build.sh [out-dir]` (ad-hoc signed, for tests). Release: `companion/mac/release.sh` signs

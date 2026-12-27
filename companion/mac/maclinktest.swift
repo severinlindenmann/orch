@@ -112,8 +112,8 @@ private final class TestActions: MacActionHandler {
     var ran: [String] = []
     var file: [UInt8] = []
     func refusal(_ r: MacRequest) async -> MacActionResult? { nil }
-    func preview(_ r: MacRequest) async -> MacActionResult { await run(r) }
-    func run(_ r: MacRequest) async -> MacActionResult {
+    func preview(_ r: MacRequest) async -> MacActionResult { await run(r) { nil } }
+    func run(_ r: MacRequest, still: @escaping @MainActor () -> String?) async -> MacActionResult {
         ran.append(r.action)
         return MacActionResult(status: "done", json: Array("{\"opened\":true}".utf8), file: file)
     }
@@ -315,7 +315,7 @@ private func macLinkActionCases(_ check: (Bool, String) -> Void) async throws {
     let link = MacLink.withActions(home: tmp, keys: keys, tokens: tokens)
     link.relay.retryAfter = [0, 0, 0]
     link.takePlaces([a.place(ticked: true), b.place(ticked: false)])
-    guard let mac = (link.actions as? MacLinkActions)?.mac else { check(false, "actions: connected as in the app"); return }
+    guard let real = link.actions as? MacLinkActions, case let mac = real.mac else { check(false, "actions: connected as in the app"); return }
     let pb = NSPasteboard(name: NSPasteboard.Name("orch-selftest-" + UUID().uuidString))
     defer { pb.releaseGlobally() }
     pb.clearContents()
@@ -502,6 +502,44 @@ private func macLinkActionCases(_ check: (Bool, String) -> Void) async throws {
     pb.writeObjects([secret])
     let c3 = try await ask("mac.clipboard_get")
     check(said(c3) == ["refused", "rule", "concealed"] && result(c3)?["sealed"] == nil, "actions: a password is not read: \(said(c3))")
+
+    // an Office file is kept but not opened; a name the card would show in another form is refused
+    let x1 = try await ask("mac.files_put", "{\"name\":\"Offer.docx\"}", file: [0x50, 0x4B, 3, 4])
+    let x2 = try await ask("mac.open_file", "{\"put_id\":\"\(opened(x1, "mac.files_put").0["put_id"] as? String ?? "")\"}")
+    check(said(x2) == ["refused", "rule", "not_a_plain_document"], "actions: an Office file does not open: \(said(x2))")
+    for name in ["../a.txt", ".b", "key.p8", String(repeating: "a", count: 107) + ".mobileconfig report.pdf"] {
+        let id = try await ask("mac.files_put", "{\"name\":\"\(name)\"}", file: [120], card: nil)
+        check(said(id) == ["refused", "rule", "bad_name"], "actions: the name \(name): \(said(id))")
+    }
+    // a picture that never comes does not hold a card for ever
+    mac.takePicture = { _, _ in }
+    real.pictureWait = 0.1
+    let s6 = try await ask("mac.screenshot")
+    check(said(s6)[2] == "capture_failed", "actions: a picture that never comes: \(said(s6))")
+    (mac.takePicture, real.pictureWait) = (good, 20)
+
+    // work that waited behind other files: Off counts when it starts, and a folder taken away while it is read
+    link.setRule("files_put", .allowed)
+    let hold = DispatchSemaphore(value: 0)
+    real.fileWork.async { hold.wait() }
+    let late = try await send(a, "mac.files_put", "{\"name\":\"late.txt\"}", file: [120])
+    try? await Task.sleep(nanoseconds: 200_000_000)
+    check(result(late) == nil, "actions: the file waits")
+    link.setOn(false)
+    hold.signal()
+    await until("a file that waited is refused after Off") { said(late) == ["refused", "off", "off"] }
+    check(!FileManager.default.fileExists(atPath: put.appendingPathComponent("late.txt").path), "actions: and not written")
+    link.setOn(true)
+    link.setRule("files_get", .allowed)
+    let picked = mac.folders
+    mac.folders = {
+        let f = picked()
+        if !Thread.isMainThread { DispatchQueue.main.sync { MainActor.assumeIsolated { link.removeFolder("f_test") } } }
+        return f
+    }
+    let gone = try await ask("mac.files_get", "{\"folder\":\"f_test\",\"path\":\"offer.txt\"}", card: nil)
+    check(said(gone) == ["refused", "rule", "unknown_folder"] && result(gone)?["sealed"] == nil, "actions: a folder taken away while it was read: \(said(gone))")
+    mac.folders = { [MacPickedFolder(id: "f_test", name: "Clients", path: clients.path)] }
 
     // not there yet: said without a card, also under Allowed
     for rule in [MacRule.ask, .allowed] {

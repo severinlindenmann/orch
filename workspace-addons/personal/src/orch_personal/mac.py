@@ -1085,7 +1085,8 @@ def explain(rec: dict) -> str:
             "blocked_path": " That path is private or outside the folders the person picked.",
             "alias": " An alias is not followed: name the file itself.",
             "not_https": " Only plain https addresses open.",
-            "not_a_plain_document": " Only plain documents open from orch.",
+            "not_a_plain_document": " Only PDF, pictures and text files open from orch.",
+            "bad_name": " The Mac does not take that file name: use a plain one of at most 120 characters.",
             "not_readable_kind": " Only text, PDF and pictures can be read; get copies the file.",
         }.get(reason, "")
         if reason.startswith("stopped_"):

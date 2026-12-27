@@ -87,7 +87,8 @@ protocol MacActionHandler: AnyObject {
     func refusal(_ r: MacRequest) async -> MacActionResult?
     /// A screenshot under Ask is taken first and shown on the card; Send sends exactly this picture.
     func preview(_ r: MacRequest) async -> MacActionResult
-    func run(_ r: MacRequest) async -> MacActionResult
+    /// `still` says why it may no longer run (nil: it may); asked again when the work really starts, not when it is queued.
+    func run(_ r: MacRequest, still: @escaping @MainActor () -> String?) async -> MacActionResult
 }
 
 /// `mac.open_file` opens an app, a file put earlier, or shows a file in Finder (in the order `MacActions.openFile` looks).
@@ -574,6 +575,8 @@ final class MacLink {
             if checked[ws] == nil { await untick(ws) }
             return false
         }
+        // another key: what was always allowed was allowed to the old one (a grant holds only its first characters)
+        if checked[ws]?.key != c.key { grants.removeAll { $0.ws == ws } }
         checked[ws] = c
         r.state = .showB
         rounds[ws] = r
@@ -721,6 +724,11 @@ final class MacLink {
         if case let .allow(d) = decision { decided = d }
         var taken: MacActionResult?  // the screenshot on the card (or why there is none)
         if decision == .ask {
+            if let why = noLonger(r, key: c.key) {
+                asking.remove(r.id)
+                await answer(r, status: "refused", decided: "off", reason: why, line: line)
+                return
+            }
             if r.action == "mac.screenshot" { taken = await actions?.preview(r) }
             let preview = taken?.status == "done" ? taken?.file : nil
             let ask = MacAsk(request: r.id, ws: r.ws, wsName: c.name, wsShort: c.short, nameChanged: !c.nameNow.isEmpty, ticket: r.ticket,
@@ -772,7 +780,7 @@ final class MacLink {
         } else if let taken {
             result = taken  // the picture the person saw, never a new one
         } else if let h = actions {
-            result = await h.run(r)
+            result = await h.run(r) { [weak self] in self.map { $0.noLonger(r, key: c.key) } ?? "off" }
         } else {
             result = .failed("not_available")
         }
@@ -781,7 +789,7 @@ final class MacLink {
             await answer(r, status: "refused", decided: "off", reason: why, line: line)
             return
         }
-        if result.status == "refused" { decided = "rule" }  // the person said yes, a guard of the action said no
+        if result.status == "refused" { decided = result.reason == "off" ? "off" : "rule" }  // the person said yes, a guard of the action said no
         await answer(r, status: result.status, decided: decided, reason: result.reason, line: line, result: result)
     }
 
