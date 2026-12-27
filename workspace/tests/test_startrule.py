@@ -181,22 +181,22 @@ ASKS |= {
         ("held_starts", "held_starts", ("hold_over",)),
         ("close_paused", "close_paused", ("pause_over",)),
         ("act_on_answers", "act_on_answers", ("try_again",)),
-        ("phone_tickets", "phone_tickets", ("phone_ticket",)),
-        ("_queued_locked", "_queued_one", ("queued",)),
         ("tick_ticket", "tick_ticket", ("wait_over", "repeat")),
         ("report_tickets", "report_tickets", ("report",)),
-        ("peer_pickups", "peer_pickups", ("peer_text",)),
-        ("released_webhooks", "released_webhooks", ("webhook_released",)),
-        ("_handle", "_handle", ("peer_task", "relay_answer", "phone_text")),
-        ("_wake_for_calls", "_webhook_calls", ("webhook",)),
     )
 }
+# ORCH-6255: one pass starts the helpers for all that waits on the one list; it asks each entry's own kind
+READPASS = "workspace-addons/automation/src/orch_automation/readpass.py"
+LIST_KINDS = ("phone_ticket", "phone_text", "queued", "peer_text", "peer_task", "relay_answer")
+ASKS[(READPASS, "_one")] = ("_may", (*LIST_KINDS, "webhook", "webhook_released"))
 # kinds asked where it is decided that nothing starts, or before the start is queued
 ALSO = {
     ("workspace/src/orch/inbox_drop.py", "put"): ("outside",),
     ("workspace/src/orch/runs.py", "human_waiting"): ("waiting_text",),
     ("workspace/src/orch/relay.py", "_request_ticket"): ("peer_request",),
     ("workspace/src/orch/inbox_chat.py", "_answer_for_a_wait"): ("peer_moved",),
+    (LOOP, "Scheduler._handle"): ("peer_task", "relay_answer"),  # before it goes on the list
+    (LOOP, "Scheduler._webhook_calls"): ("webhook",),
 }
 # not something that came in: a person pressed it, orch goes on with its own work, or it is the way to the
 # start itself. All of them meet the kind "start" and the brake, the cap and the limits in runs.start.

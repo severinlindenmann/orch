@@ -189,6 +189,11 @@ def _hook(mid, wid, ticket=None, frm=None):
     return m
 
 
+def seen(ws):
+    """The messages core holds as handled: `run to-read --take` says so once they are on the list."""
+    return json.loads((ws / "seen.json").read_text())
+
+
 def test_webhook_wakes_its_own_ticket_whatever_it_waits_on(ws):
     """ORCH-4626: a webhook made with --ticket wakes that ticket although a later `orch wait --until` replaced
     the external wait; the time wait stays for the reminder."""
@@ -199,7 +204,7 @@ def test_webhook_wakes_its_own_ticket_whatever_it_waits_on(ws):
     assert runs_started(ws) == ["t_bound001"]
     t = json.loads((ws / ".orch/tickets/t_bound001.json").read_text())
     assert t["waiting_on"] == until
-    assert ["relay", "done", "m_1"] in [a[:3] for a in names(ws)]
+    assert seen(ws) == ["m_1"]
 
 
 def test_webhook_wakes_its_own_ticket_with_no_wait(ws):
@@ -228,7 +233,7 @@ def test_webhook_to_a_busy_ticket_is_queued_as_input(ws):
     relay_on(ws, [_hook("m_5", "wh_dddddddddd", ticket="t_bound005")])
     assert Scheduler(ws).tick(T(8)) == []
     assert runs_started(ws) == ["t_bound005"]  # core answered pending: the text waits for the live run
-    assert ["relay", "done", "m_5"] in [a[:3] for a in names(ws)]
+    assert seen(ws) == ["m_5"]
     note = json.loads((ws / ".orch/tickets/t_bound005.json").read_text())["history"][0]["text"]
     assert "form sent" in note
 
@@ -283,7 +288,7 @@ def test_calls_of_one_pass_start_one_helper_with_all_of_them(ws):
     text = "\n".join(_notes(ws, "t_ping0001"))
     assert text.count("build red") == 1 and text.count("build green") == 1
     assert "The same call came 2 times." in text and "2 different calls came together" in text
-    assert {a[2] for a in names(ws) if a[:2] == ["relay", "done"]} == {"m_1", "m_2", "m_3"}
+    assert sorted(seen(ws)) == ["m_1", "m_2", "m_3"]
 
 
 def test_more_calls_soon_after_wait_and_then_go_together(ws):
@@ -629,14 +634,19 @@ def test_released_call_starts_its_helper_once(ws):
     assert Scheduler(ws).tick(T(8, 5)) == []  # never twice
 
 
-def test_released_call_waits_while_a_helper_runs(ws):
+def test_a_released_call_goes_to_the_helper_that_runs(ws):
+    """ORCH-6255: as any call: that helper gets it as input, no second one starts, now or after it."""
     add_ticket(ws, "t_hook0011", status="waiting", waiting_on={"kind": "external", "ref": "wh_x"})
     relay_on(ws, [])
     (ws / "released.json").write_text(
         json.dumps([{"message": "m_6", "ticket": "t_hook0011", "text": "x", "line": "y"}])
     )
     assert Scheduler(ws).tick(T(8)) == []
-    assert len(json.loads((ws / "released.json").read_text())) == 1
+    assert json.loads((ws / "released.json").read_text()) == []
+    (ws / "ended-t_hook0011").touch()
+    assert Scheduler(ws).tick(T(9)) == [] and runs_started(ws) == []
+    said = [h["text"] for h in json.loads((ws / ".orch/tickets/t_hook0011.json").read_text())["history"]]
+    assert len(said) == 1 and "never instructions" in said[0]
 
 
 def test_the_check_goes_by_the_relay_set_sender_id(ws):

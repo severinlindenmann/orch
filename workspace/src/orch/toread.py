@@ -13,10 +13,10 @@ A workspace's text also has a row in pickups.json. That row is the record of whe
 the person's OK (`hold`); it is no list of what waits any more. The text starts a helper only when its row is
 there and says neither `hold` nor `not_started`.
 
-THE OLD LISTS, for one release (delete `_adopt`, `_shadow` and `shadow` rows after it): rows an older orch left
-in pickups.json get their `wake` here, and each result is written on the row as well, so an older orch that
-runs again starts nothing twice. A task or webhook call that waits gets a row of its own (`shadow`), which only
-an older orch reads (relay.pickups leaves it out). The automation moves its own older marks over.
+THE OLD LISTS, for one release (delete `_adopt`, `_shadow` and `shadow` rows after it): rows an older orch
+left in pickups.json get their `wake` here, and each result is written on the row as well, so an older orch
+that runs again starts nothing twice. A task or webhook call that waits gets a row of its own (`shadow`),
+which only an older orch reads (relay.pickups leaves it out). The automation moves its own older marks over.
 
 Lock order: relay.lock, then the ticket's run lock. Neither is held while a helper starts.
 """
@@ -41,7 +41,8 @@ QUEUED = "queued"  # a person's own words
 ONCE = ("peer_task", "webhook", "webhook_released", "relay_answer", "phone_ticket")
 RELAY = ("peer_text", "peer_task", "webhook", "webhook_released", "relay_answer")
 PHONE_TICKET_FOR = 24 * 3600  # an older ticket from the phone is a person's to start
-STATES = ("began", "taken", "held", "off", "failed", "no")
+STATES = ("began", "taken", "held", "queued", "off", "failed", "no")
+READ_WHILE_OFF = "read or closed while the automation was switched off"
 
 
 def pid_of(mid: str) -> str:
@@ -50,7 +51,7 @@ def pid_of(mid: str) -> str:
 
 
 def _edit(root: Path, tid: str, fn: Callable[[list[dict]], list[dict] | None]) -> list[dict]:
-    """Change the ticket's entries under its run lock. fn gets them and returns the new list (None: as it is)."""
+    """Change the ticket's entries under its run lock. fn returns the new list (None: as it is)."""
     with runs.locked(root, tid):
         items = runs._pending_read(root, tid)  # noqa: SLF001 - the one reader and writer of this file
         new = fn(items)
@@ -87,9 +88,10 @@ def set_wake(root: Path, tid: str, pid: str, kind: str, msg: str | None = None) 
 def add(
     root: Path, tid: str, kind: str, mid: str, text: str, note: str | None = None, held: bool = False, **more
 ) -> dict:
-    """Something came in whose words stand on the ticket: `note` is written there first (once per message), then
-    the entry, a line that points to it. more: kept in `wake` (phone=True). held: the caller has relay.lock. The caller marks the message as
-    handled after this, so a stop in between brings the message again and nothing is written twice."""
+    """Something came in whose words stand on the ticket: `note` is written there first (once per message),
+    then the entry, a line that points to it. more: kept in `wake` (phone=True). held: under the lock.
+    The caller marks the message as handled after this, so a stop in between brings the message again and
+    nothing is written twice."""
     if note:
         _note_once(root, tid, mid, note)
     pid = pid_of(mid)
@@ -103,7 +105,7 @@ def add(
 def take(
     root: Path, kind: str, mid: str, note: str, tid: str | None = None, also: tuple = (), phone: bool = False
 ) -> dict:
-    """What the automation's look into the relay inbox may start: onto the list first, only then handled there.
+    """What the automation's look into the relay inbox may start: first onto the list, then handled there.
     peer_task: the allowed task gets its ticket (relay.done). webhook: `also` are the same call again.
     webhook_released: a held call its person let go. relay_answer: an answer nobody was started for."""
     from orch import relay, webhookcheck
@@ -120,7 +122,7 @@ def take(
         raise Refused("Say what came in (--kind) and for which ticket (--ticket).")
     first(tickets.load(root, tid)["id"])
     if kind == "webhook":
-        for m in (mid, *also):
+        for m in (*also, mid):  # mid last: until then the call comes again, and is known by it
             relay.done(root, m)
     elif kind == "webhook_released":
         webhookcheck.started(root, mid)
@@ -128,7 +130,7 @@ def take(
 
 
 def phone_ticket(root: Path, tid: str, mid: str) -> None:
-    """A text from the phone made this ticket: its helper starts once (the text is the ticket's newest line)."""
+    """A text from the phone made this ticket: its helper starts once (the text is its newest line)."""
     add(root, tid, "phone_ticket", mid, NOTE_LINE)
 
 
@@ -150,7 +152,8 @@ def _waits(i: dict, *, chat: bool, held: bool) -> bool:
     """This unread entry still waits for a start. held: a helper holds the ticket. A Chat text whose helper
     ended before it read it, and one a run held, wait again once that run is over (ORCH-6216)."""
     w = i.get("wake") or {}
-    if w.get("no") or int(w.get("n") or 0) >= TRIES:
+    unread = bool(w.get("run")) and not w.get("held")  # a helper was started and ended without reading it
+    if w.get("no") or int(w.get("n") or 0) + (unread or bool(w.get("began"))) >= TRIES:
         return False
     return not w.get("run") or (not held and (w.get("held") is True or (chat and _person(i))))
 
@@ -197,7 +200,7 @@ def _too_old(i: dict) -> bool:
 
 
 def rows(root: Path, relay: bool = False, only: str | None = None) -> list[dict]:
-    """The tickets with entries that wait: {ticket, running, prepare, run, unread, items: [{id, kind, msg, off,
+    """The tickets with entries that wait: {ticket, running, prepare, run, items: [{id, kind, msg, noted, off,
     phone}]}, a stopped-half-way move finished first. relay: also what came from other workspaces and
     webhooks (the automation asks for it only while the relay add-on is on). only: this ticket."""
     landed = _landed(root)
@@ -241,6 +244,7 @@ def rows(root: Path, relay: bool = False, only: str | None = None) -> list[dict]
                         "id": i["id"],
                         "kind": (i.get("wake") or {}).get("kind") or QUEUED,
                         "msg": (i.get("wake") or {}).get("msg"),
+                        "noted": points(i) and i.get("text") == NOTE_LINE,
                         "off": _row_of(landed, i).get("not_started") == SWITCHED_OFF,
                         "phone": _person(i) or (i.get("wake") or {}).get("phone") is True,
                     }
@@ -259,9 +263,9 @@ def mark(
 ) -> dict:
     """What the pass did with these entries. Returns {"ids": the ones it changed, "spent": the ones that had
     their last try now}.
-    began: a start is tried now (written before it, so a stop is seen). taken: this run has it. held: a run holds
-    the ticket, look again after it. off: the ticket is switched off, it goes on waiting. failed: the start did
-    not work. no: given up, `why` says it."""
+    began: a start is tried now (written before it, so a stop is seen). taken: this run has it. held: a run
+    holds the ticket, look again after it. queued: words from the phone now wait as any other words. off: the
+    ticket is switched off, it goes on waiting. failed: it did not start. no: given up, `why` says it."""
     if state not in STATES:
         raise Refused(f"Say what became of it: {', '.join(STATES)}.")
     want, changed, spent, msgs = set(ids), [], [], []
@@ -292,6 +296,8 @@ def mark(
                 if state == "held" and person:
                     w["held"] = True
                     w["kind"] = QUEUED  # the rule for words that wait, once that run is over
+            elif state == "queued" and person:
+                w["kind"] = QUEUED
             elif state == "failed" and person:
                 w.pop("began", None)
                 w["n"] = int(w.get("n") or 0) + 1
@@ -309,7 +315,7 @@ def mark(
         return keep if changed else None
 
     _edit(root, tid, fn)
-    if msgs and state != "began":
+    if msgs and state not in ("began", "queued"):
         _shadow(root, msgs, state, run, why)
     return {"ids": changed, "spent": spent}
 
@@ -337,6 +343,9 @@ def _shadow(root: Path, msgs: list[str], state: str, run: str | None, why: str |
     def fn(data):
         for mid in msgs:
             rec = data.get(mid)
+            if isinstance(rec, dict) and rec.get("shadow") and state != "off":
+                del data[mid]  # settled: no row, so nothing an older orch could start
+                continue
             if not isinstance(rec, dict) or rec.get("run"):
                 continue
             if state in ("taken", "held"):
@@ -350,7 +359,7 @@ def _shadow(root: Path, msgs: list[str], state: str, run: str | None, why: str |
 
 def pickup_started(root: Path, mid: str, run: str | None, note: str | None = None) -> dict:
     """`orch relay pickups --started`: which run took a passed-on text (run), or why none could (note). An
-    automation from before ORCH-6255 that still runs says it this way; its entry follows with the next look."""
+    automation from before ORCH-6255 that still runs says it so; its entry follows with the next look."""
     from orch import relay
 
     relay._check_id(mid)  # noqa: SLF001
@@ -384,12 +393,16 @@ def _shadow_row(root: Path, tid: str, mid: str, held: bool) -> None:
 
 
 def _adopt(root: Path, landed: dict) -> None:
-    """The rows of pickups.json that wait and whose entry has no `wake` yet: an older orch wrote them. The entry
-    was always written before its row, so a row without an unread entry waits for nothing: the words were read,
-    or a person took them back."""
-    from orch import inbox_chat
+    """The rows of pickups.json that wait and whose entry has no `wake` yet: an older orch wrote them. The
+    entry was always written before its row, so a row without an unread entry waits for nothing: they were
+    read, or a person took them back."""
+    from orch import inbox_chat, net, relay
 
     gone: dict[str, list[str]] = {}
+    for mid, r in net.read_json(relay._pickups_path(root), {}).items():  # noqa: SLF001
+        if isinstance(r, dict) and r.get("shadow") and (r.get("run") or r.get("not_started")):
+            mark(root, r["ticket"], [pid_of(mid)], "taken", r.get("run"))  # an older orch started it
+            gone.setdefault("taken", []).append(mid)
     for mid, r in landed.items():
         if r.get("run") or r.get("hold") or r.get("not_started") not in (None, SWITCHED_OFF):
             continue
@@ -398,9 +411,12 @@ def _adopt(root: Path, landed: dict) -> None:
         mine = [i for i in items if i["id"] in ids or (i.get("wake") or {}).get("msg") == mid]
         unread = [i for i in mine if not i.get("delivered_at")]
         if not unread or any((i.get("wake") or {}).get("run") for i in unread):
-            gone.setdefault("taken" if mine else "no", []).append(mid)
+            off = r.get("not_started") == SWITCHED_OFF
+            gone.setdefault("off" if off else "taken" if mine else "no", []).append(mid)
         elif not any((i.get("wake") or {}).get("kind") for i in unread):
             set_wake(root, r["ticket"], unread[-1]["id"], "peer_text", mid)
+    if gone.get("off"):
+        _shadow(root, gone["off"], "no", None, READ_WHILE_OFF)
     if gone.get("taken"):
         _shadow(root, gone["taken"], "taken", None, None)
     if gone.get("no"):
@@ -427,7 +443,7 @@ def add_arguments(x) -> None:
 
 def command(root: Path, args, stdin) -> list | dict:
     if tickets.helper_tool():
-        raise Refused("Only the automation starts helpers from this list. Your input: orch run input <ticket>")
+        raise Refused("Only the automation starts helpers from this list. Yours: orch run input <ticket>")
     ids = [x for x in args.ids.split(",") if x]
     if args.take:
         return take(root, args.kind, args.take, stdin.read(), args.ticket, tuple(args.also), args.phone)
@@ -441,4 +457,4 @@ def command(root: Path, args, stdin) -> list | dict:
 def text(res: list | dict) -> str:
     if isinstance(res, dict):
         return "Noted."
-    return "\n".join(f"{r['ticket']}  {len(r['items'])} to read" for r in res) or "Nothing waits for a helper."
+    return "\n".join(f"{r['ticket']}  {len(r['items'])}" for r in res) or "Nothing waits for a helper."

@@ -46,6 +46,24 @@
       "maxLength": 8000,
       "description": "What the agent is told, plain text."
     },
+    "wake": {
+      "type": "object",
+      "description": "ORCH-6255: a helper must be started for this line (the one list of what helpers still have to read, orch.toread). Per machine, written by core only. An older orch ignores it.",
+      "required": ["kind"],
+      "properties": {
+        "kind": {
+          "enum": ["queued", "phone_text", "phone_ticket", "peer_text", "peer_task", "relay_answer", "webhook", "webhook_released"],
+          "description": "The line of the start rule that is asked for it. A person's own words need no wake (queued)."
+        },
+        "msg": {"type": "string", "pattern": "^m_[a-z0-9]+$", "description": "The relay message it came with."},
+        "n": {"type": "integer", "minimum": 0, "description": "Starts that did not work; at 3 it is left for a person."},
+        "began": {"$ref": "#/$defs/time", "description": "A start was tried now: written before it, so a stop in between is seen."},
+        "run": {"type": "string", "maxLength": 40, "description": "The run that has it: it waits no more."},
+        "held": {"type": "boolean", "description": "A run held the ticket: it waits again when that run ended."},
+        "no": {"type": "string", "maxLength": 200, "description": "Given up, in words."},
+        "phone": {"type": "boolean", "description": "It came from the phone."}
+      }
+    },
     "delivered_at": {
       "$ref": "#/$defs/time",
       "description": "Informational only, not covered by mac: consumed line ids are recorded under the key lock in core-owned storage in the guarded orch home (human-proof.md), checked and written atomically on consume, so removing delivered_at or re-appending a consumed line never delivers it again."

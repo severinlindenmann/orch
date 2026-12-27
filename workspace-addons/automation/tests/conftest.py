@@ -167,6 +167,76 @@ elif args[:2] == ["chat", "id"]:
     cf, lf = root / "chat-ticket", root / "space-leads"
     out = {{"ticket": cf.read_text().strip(), "paused": (root / "chat-paused").exists()}} if cf.exists() else {{"ticket": None}}
     print(json.dumps({{**out, "leads": json.loads(lf.read_text()) if lf.exists() else []}}))
+elif args[:2] == ["run", "to-read"]:  # core's one list (orch.toread), read from the files the tests lay down:
+    # pending-<ticket> a person's waiting words, pickups.json a workspace's texts, toread.json what was taken here
+    f, val = root / "toread.json", lambda k: args[args.index(k) + 1]
+    mine = json.loads(f.read_text()) if f.exists() else {{}}
+    OFF = "the ticket's automation is switched off here"
+    pk = root / "pickups.json"; texts = json.loads(pk.read_text()) if pk.exists() else []
+    if "--take" in args:
+        mid, kind, note = val("--take"), val("--kind"), sys.stdin.read()
+        seenf = root / "seen.json"; seen = json.loads(seenf.read_text()) if seenf.exists() else []
+        tid = val("--ticket") if "--ticket" in args else None
+        if kind == "peer_task":
+            t = root / "done-tickets.json"; tid = json.loads(t.read_text()).get(mid) if t.exists() else None
+        if tid and "p_" + mid[2:] not in mine.get(tid, {{}}):
+            mine.setdefault(tid, {{}})["p_" + mid[2:]] = {{"kind": kind, "msg": mid, "noted": bool(note), "phone": "--phone" in args}}
+            if note: t = load(tid); note_ = t.setdefault("history", []).append({{"by": "agent:automation", "text": note}}); save(t)
+            f.write_text(json.dumps(mine))
+        if kind == "webhook_released":
+            p = root / "released.json"
+            p.write_text(json.dumps([r for r in json.loads(p.read_text()) if r["message"] != mid]))
+        elif kind in ("peer_task", "webhook"):
+            seenf.write_text(json.dumps(seen + [mid] + [args[i + 1] for i, a in enumerate(args) if a == "--also"]))
+        print(json.dumps({{"ticket": tid}}))
+    elif "--mark" in args:
+        tid, ids, spent = val("--mark"), val("--ids").split(","), []
+        for i in ids:
+            w = mine.setdefault(tid, {{}}).setdefault(i, {{}}); person = w.get("kind") in (None, "phone_text")
+            if "--wake" in args: w["kind"] = val("--wake"); continue
+            st = val("--as"); run = val("--run") if "--run" in args else "already running"
+            why = val("--why") if "--why" in args else "not started"
+            if st == "began":
+                if w.pop("run", None) and not w.pop("held", None): w["n"] = w.get("n", 0) + 1
+            elif st in ("taken", "held"):
+                w["run"] = run
+                if st == "held" and person: w["held"] = True
+            elif st == "queued": w.pop("kind", None)
+            elif st == "failed" and person:
+                w.pop("kind", None); w["n"] = w.get("n", 0) + 1
+                if w["n"] == 3: spent.append(i)
+            elif st in ("failed", "no"): w["no"] = why
+            for r in texts:
+                if "p_" + r["id"][2:] != i or st == "began": continue
+                if st in ("taken", "held"): r["run"] = run; r.pop("not_started", None)
+                else: r["not_started"] = OFF if st == "off" else why
+        f.write_text(json.dumps(mine)); pk.write_text(json.dumps(texts))
+        print(json.dumps({{"ids": ids, "spent": spent}}))
+    else:
+        out, relay = {{}}, "--relay" in args
+        chats = [(root / "chat-ticket").read_text().strip()] if (root / "chat-ticket").exists() else []
+        chats += json.loads((root / "space-leads").read_text()) if (root / "space-leads").exists() else []
+        def ended(t): return (root / ("ended-" + t)).exists()
+        def put(t, i, kind, **more): out.setdefault(t, []).append({{"id": i, "kind": kind, **more}})
+        for p in sorted(root.glob("pending-*")):
+            t = p.name[8:]; sh = root / ("stop-held-" + t)
+            stopped = json.loads(sh.read_text()) if sh.exists() else []
+            for i in json.loads(p.read_text()):
+                w = mine.get(t, {{}}).get(i, {{}})
+                n = w.get("n", 0) + bool(w.get("run") and not w.get("held"))
+                if not ended(t) or (isinstance(stopped, list) and i in stopped) or n >= 3: continue
+                if not w.get("run") or w.get("held") or t in chats: put(t, i, w.get("kind") or "queued", phone=True)
+        for r in texts if relay else []:
+            if not r.get("run") and not r.get("hold") and r.get("not_started") in (None, OFF):
+                put(r["ticket"], "p_" + r["id"][2:], "peer_text", off=bool(r.get("not_started")))
+        for t, es in mine.items():
+            for i, w in es.items():
+                k = w.get("kind")
+                if k is None or w.get("run") or w.get("no") or (k != "phone_ticket" and k != "phone_text" and not relay): continue
+                if k != "phone_text" or i not in [x["id"] for x in out.get(t, [])]:
+                    put(t, i, k, noted=w.get("noted"), phone=w.get("phone") or k == "phone_text")
+        print(json.dumps([{{"ticket": t, "running": not ended(t) and any(x["kind"] not in ("webhook", "peer_task", "phone_ticket") for x in v), "prepare": (root / ("prepares-" + t)).exists(),
+                           "run": "", "items": v}} for t, v in out.items()]))
 elif args[:2] == ["run", "status"]:
     d = {{"ticket": args[2], "running": not (root / ("ended-" + args[2])).exists()}}
     pq = root / ("pending-" + args[2])

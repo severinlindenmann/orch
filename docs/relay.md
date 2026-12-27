@@ -266,7 +266,11 @@ A plain text from another workspace starts work by itself (#2051, no setup): cor
 from them, or we sent them a message about it),
 else to the ticket of the message it answers, as queued input framed as outside data, and records it in
 `.orch/run/relay/pickups.json`; the automation host starts one helper run per ticket and records the run on each
-message (`orch relay pickups`). Status updates and group copies are not passed on.
+message (`orch relay pickups`). Everything a helper must be started for (such a text, an allowed task, a webhook call,
+an answer, a text or ticket from the phone, a person's own words) waits in one list, the ticket's input (ORCH-6255,
+`orch.toread`): it is there before the message counts as handled, and one look per pass starts one helper for all of
+a ticket. For one release orch still reads the older lists and writes them along, so going back a version loses and
+repeats nothing. Status updates and group copies are not passed on.
 Two kinds of text reach no ticket and still make none (ORCH-5124, "A chat line, a request, an answer" above): the
 answer (`reply_to`) to a text this workspace sent for no ticket lands in Chat (a person asked: it stays a line of
 the conversation, no pickup; a helper asked: the Chat ticket, rule `chat`, "answer to a message sent with no

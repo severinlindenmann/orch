@@ -3778,7 +3778,7 @@ def test_ticket_made_for_a_workspace_request_stays_open_to_it(proj, run, rel):
     ticket); once the person says Work on it, that workspace's messages from the same ticket of theirs come
     straight to this ticket (also after Done, which opens it again) and wake its helper. Another workspace
     sending the same ticket id reaches nothing of it; a dropped ticket takes no more."""
-    from orch import relay, runs, tickets
+    from orch import relay, runs, tickets, toread
 
     connect(run, rel)
     rel.inbox.append(
@@ -3796,7 +3796,7 @@ def test_ticket_made_for_a_workspace_request_stays_open_to_it(proj, run, rel):
     relay.apply_request_answers(proj)
     assert {r["ticket"] for r in relay.pickups(proj, waiting=True)} == {tid}
     for r in relay.pickups(proj, waiting=True):
-        relay.pickup_started(proj, r["id"], "r_test0001")
+        toread.pickup_started(proj, r["id"], "r_test0001")
     tickets.apply_op(proj, tid, lambda tk: tk.update(status="done"), by=tickets.SYSTEM)
 
     rel.inbox.append(msg("m_week000000000049", "text", {"text": "And KW49 please"}, ticket="t_weekly01"))
@@ -3980,7 +3980,7 @@ def test_unreadable_pickups_are_never_saved_over(proj, run, rel, monkeypatch):
     """ORCH-3981: pickups.json read as {} on a sharing violation, and the next edit wrote one entry over the
     whole list, so waiting peer texts were lost. Now pickup_started refuses, a peer text stays unseen and is
     passed on once the file can be read again, and every entry is kept."""
-    from orch import relay
+    from orch import relay, toread
 
     connect(run, rel)
     rel.inbox.append(msg("m_text000000003981", "text", {"text": "First"}))
@@ -3999,7 +3999,7 @@ def test_unreadable_pickups_are_never_saved_over(proj, run, rel, monkeypatch):
     run("relay", "inbox")
     assert [r["id"] for r in relay.pickups(proj)] == ["m_text000000003981", "m_text000000003982"]
     assert "m_text000000003982" in relay.seen(proj)
-    assert relay.pickup_started(proj, "m_text000000003981", "r_abc123")
+    assert toread.pickup_started(proj, "m_text000000003981", "r_abc123")
 
 
 def test_unreadable_phone_state_is_never_saved_over(proj, monkeypatch):
