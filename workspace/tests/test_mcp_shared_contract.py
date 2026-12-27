@@ -1,5 +1,5 @@
-"""ORCH-5189: what the workspace already has of contracts/mcp-shared.md (shared MCP servers through the relay).
-The rules are checked by contracts/validate.py mcp-shared; the door replays the rest once built (ORCH-5192)."""
+"""ORCH-5189: what the workspace already has of contracts/mcp-shared.md (shared MCP servers over the relay).
+The rules are checked by contracts/validate.py mcp-shared; the door replays the rest in ORCH-5192."""
 
 import json
 from pathlib import Path

@@ -1,8 +1,8 @@
 # Shared MCP servers: calls through the relay (ORCH-5189)
 
-**Not built yet.** This is the contract for ORCH-5190 to 5194, the plan the owner picked on ORCH-4623: the relay admin signs
-in to an MCP server once with a team account, ticks tools and workspaces, and helpers in those workspaces use the server
-through the relay. No workspace ever holds that sign-in.
+**Not built yet.** This is the contract for ORCH-5190 to 5194, the plan the owner picked on ORCH-4623: the relay admin
+signs in to an MCP server once with a team account, ticks tools and workspaces, and helpers in those workspaces use the
+server through the relay. No workspace ever holds that sign-in.
 
 Written against the official MCP documents of version **2026-07-28** (Streamable HTTP, Versioning, Multi Round-Trip
 Requests, Tools, Authorization, Security Best Practices; read on 27 Dec 2026) and, for older servers and helper tools,
@@ -31,20 +31,20 @@ server and ask the person to sign in):
 - Holds exactly the servers ticked for this workspace; none = `{}`. A missing field (older relay) reads as `{}`. An entry
   that breaks the rules is left out by itself, unknown fields are ignored.
 - **Never in it:** the server's address, the account, its tools, whether it is stopped or signed out, other workspaces.
-- A tick or *Take away* raises `version` and sends the usual refresh-hint. The field only says what to show: whether a call
-  passes is decided on the relay, on every call.
+- A tick or *Take away* raises `version` and sends the usual refresh-hint. The field only says what to show: whether a
+  call passes is decided on the relay, on every call.
 - What is no longer in it is gone in the workspace: no row, no address for the next helper run.
 - **Name taken twice:** the shared server wins over an entry of the same name in `mcp` and over the workspace's own. The
-  relay refuses to save a second server of the name (`409 conflict`). The workspace's own sign-in for that name is never sent to
-  the relay, and the Skills page says that the relay's server is used instead of the workspace's own.
-- **A run keeps what a name meant when it started.** A shared server that is gone never turns into the workspace's own of that
-  name, or the other way round, in the middle of a run: the helper reads `not_shared`.
+  relay refuses to save a second server of the name (`409 conflict`). The workspace's own sign-in for that name is never
+  sent to the relay, and the Skills page says that the relay's server is used instead of the workspace's own.
+- **A run keeps what a name meant when it started.** A shared server that is gone never turns into the workspace's own of
+  that name, or the other way round, in the middle of a run: the helper reads `not_shared`.
 - A relay passes nothing of this on to partner relays, phones or other people.
 
 ## 2. The route
 
-`POST /v1/mcp/shared/<server>` with the workspace's existing relay key. One JSON-RPC message per call. The workspace takes the
-relay's address from its own link, never from the refresh field or an answer, and follows no redirect.
+`POST /v1/mcp/shared/<server>` with the workspace's existing relay key. One JSON-RPC message per call. The workspace takes
+the relay's address from its own link, never from the refresh field or an answer, and follows no redirect.
 
 | Request | Answer |
 |---|---|
@@ -54,18 +54,19 @@ relay's address from its own link, never from the refresh field or an answer, an
 | `GET` and every other method | `405`, `Allow: POST, DELETE` |
 | a `<server>` that breaks the name rule, anything after it | `404` |
 
-The relay offers **no sign-in to workspaces** here: no `WWW-Authenticate`, no `/.well-known/` document about this route, no
-page a workspace could send a person to. So nobody can reuse the admin's consent.
+The relay offers **no sign-in to workspaces** here: no `WWW-Authenticate`, no `/.well-known/` document about this route,
+no page a workspace could send a person to. So nobody can reuse the admin's consent.
 
 ### 2.1 Headers the relay reads
 
 `Authorization: Bearer <relay key>`, `X-Orch-Workspace`, `X-Orch-Version`, `Content-Type`, `Content-Length`, `Accept`,
 `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`, `Mcp-Param-*`, `Mcp-Session-Id`. Everything else is ignored, also
-`Last-Event-ID`, `Cookie` and an `Mcp-Param-*` the ticked copy does not mark. An `Origin` header: `403` (no browser calls this).
-One of these headers twice: `400`. The workspace is the one the key belongs to: another id in `X-Orch-Workspace` is `401`.
+`Last-Event-ID`, `Cookie` and an `Mcp-Param-*` the ticked copy does not mark. An `Origin` header: `403` (no browser calls
+this). One of these headers twice: `400`. The workspace is the one the key belongs to: another id in `X-Orch-Workspace` is
+`401`.
 
-The door sends only these. It takes the `Mcp-*` ones from the helper and never the helper's `Authorization`, which is
-the key of the run.
+The door sends only these. It takes the `Mcp-*` ones from the helper and never the helper's `Authorization`, which is the
+key of the run.
 
 ### 2.2 Headers the real server gets
 
@@ -85,19 +86,21 @@ Nothing sent up names the workspace, its person, the run or the ticket.
 ### 2.3 Headers the workspace gets back
 
 `Content-Type`, `Content-Length` or `Transfer-Encoding`, `Cache-Control: no-store`, `X-Accel-Buffering: no` on a stream,
-`Mcp-Session-Id` (the relay's own, older servers) and `X-Orch-Call` (the call id, on every logged tool call; on a stream it
-arrives with the first sign of life, so a call cut later is found in both logs). **No header of the real server is copied**: no `Set-Cookie`, `WWW-Authenticate`, `Location`.
+`Mcp-Session-Id` (the relay's own, older servers) and `X-Orch-Call` (the call id, on every logged tool call; on a stream
+it arrives with the first heartbeat, so a call cut later is found in both logs). **No header of the real server is
+copied**: no `Set-Cookie`, `WWW-Authenticate`, `Location`.
 
 ## 3. What a helper can do
 
 ### 3.1 Order of the checks
 
-The first that fails answers: method and path, the relay key, `Origin`, messages a minute (every request with a good key counts,
-also one that cannot be read), length, one readable message, tool calls a minute, **the tick**, version and headers, session,
-the MCP method, and for `tools/call`: the tool, stopped, signed in, calls at once, the log line.
+The first that fails answers: method and path, the relay key, `Origin`, messages a minute (every request with a good key
+counts, also one that cannot be read), length, one readable message, tool calls a minute, **the tick**, version and
+headers, session, the MCP method, and for `tools/call`: the tool, stopped, signed in, calls at once, the log line.
 
-Renewing and connecting take time, so tick, tool, stopped, address and sign-in are read **together, once more, right before the
-first byte goes out** (changed: refused, nothing sent), and the tick, the tool and stopped again right before the answer goes back.
+Renewing and connecting take time, so tick, tool, stopped, address and sign-in are read **together, once more, right
+before the first byte goes out** (changed: refused, nothing sent), and the tick, the tool and stopped again right before
+the answer goes back.
 
 "Not ticked for you", "no longer", and "no such server" are one and the same answer (`not_shared`).
 
@@ -115,42 +118,45 @@ first byte goes out** (changed: refused, nothing sent), and the tick, the tool a
 | every other request | `-32601`; newer: with status `404`, as MCP says; older: with `200`, because there a `404` means "session over" |
 | every other notification | `202`, dropped |
 
-- The relay's own answers name the server as `{"name": "<server>", "version": "1"}` and hold no `instructions`: a text of the
-  server reaches a helper only after the admin saw it. Newer: `resultType: "complete"`, `ttlMs: 0`, `cacheScope: "private"`.
+- The relay's own answers name the server as `{"name": "<server>", "version": "1"}` and hold no `instructions`: a text of
+  the server reaches a helper only after the admin saw it. Newer: `resultType: "complete"`, `ttlMs: 0`,
+  `cacheScope: "private"`.
 - These answers also come while the server is stopped or signed out, so that the helper reads the reason when it calls.
 - **A tool in the list** has `name`, `description` and `inputSchema`, nothing else: no `annotations` ("only reads" is the
   server's word; the portal shows it, a helper tool could trust it), no `icons`, `_meta`, `title`, `outputSchema`.
-- **Cannot be ticked:** a name outside `^[A-Za-z0-9_./-]{1,128}$`, a tool made only for an app, and one whose `x-mcp-header`
-  marks break the MCP rules. Small apps (ORCH-4670) do not work through the relay.
+- **Cannot be ticked:** a name outside `^[A-Za-z0-9_./-]{1,128}$`, a tool made only for an app, and one whose
+  `x-mcp-header` marks break the MCP rules. Small apps (ORCH-4670) do not work through the relay.
 
 ### 3.3 Newer and older
 
-A request is **newer** when its `_meta` holds `io.modelcontextprotocol/protocolVersion`, or when `MCP-Protocol-Version` names
-something else than `2025-11-25`, `2025-06-18` or `2025-03-26` and the method is not `initialize`. Everything else is older.
+A request is **newer** when its `_meta` holds `io.modelcontextprotocol/protocolVersion`, or when `MCP-Protocol-Version`
+names something else than `2025-11-25`, `2025-06-18` or `2025-03-26` and the method is not `initialize`. Everything else
+is older.
 
 The helper meets the kind of server it would meet without the relay:
 
-- **Newer server:** newer requests are served without any state. An older helper tool may connect with `initialize` too; it
-  gets no session id, and one it sends is ignored.
+- **Newer server:** newer requests are served without any state. An older helper tool may connect with `initialize` too;
+  it gets no session id, and one it sends is ignored.
 - **Older server:** only `initialize` starts. A newer request gets `400 older_protocol`, which is no MCP error on purpose:
   a tool that knows both goes on with `initialize`.
 - A newer request must carry `io.modelcontextprotocol/protocolVersion` and `…/clientCapabilities` in `_meta` (else `400`,
   `-32602`), a version the relay knows (else `400`, `-32022` with `supported`), and the headers `MCP-Protocol-Version`,
-  `Mcp-Method`, for a tool call `Mcp-Name` and the `Mcp-Param-*` of the ticked copy, equal to the message
-  once decoded, numbers by their value (else `400`, `-32020`).
+  `Mcp-Method`, for a tool call `Mcp-Name` and the `Mcp-Param-*` of the ticked copy, equal to the message once decoded,
+  numbers by their value (else `400`, `-32020`).
 
 ### 3.4 Sessions (older servers only)
 
 - The answer to `initialize` carries `Mcp-Session-Id: mcs_` and 43 random base64url characters, made by the relay. One per
   `initialize`, so one per helper run. Every further message needs it: none `400 no_session`.
-- It counts only for this workspace, this server and the sign-in it began with. Any other one is unknown: `404`, the same for
-  ended, never made and another workspace's. The helper's tool then starts anew.
-- The relay opens the real server's session with the first tool call and keeps that id to itself. No session there, no call:
-  `unreachable`.
+- It counts only for this workspace, this server and the sign-in it began with. Any other one is unknown: `404`, the same
+  for ended, never made and another workspace's. The helper's tool then starts anew.
+- The relay opens the real server's session with the first tool call and keeps that id to itself. No session there, no
+  call: `unreachable`.
 - Ended by `DELETE`, an hour without a message, *Take away*, *Stop for everyone*, *Sign out*, another account or address,
-  a restart of the relay (kept in memory only), and by the real server's own `404`: that call is `maybe_done`, the next message gets
-  the `404`. A workspace holds at most 32 per server; one more ends the one unused for longest.
-- One session opens at most one at the real server, and its end is told there with `DELETE`, so none pile up on the team account.
+  a restart of the relay (kept in memory only), and by the real server's own `404`: that call is `maybe_done`, the next
+  message gets the `404`. A workspace holds at most 32 per server; one more ends the one unused for longest.
+- One session opens at most one at the real server, and its end is told there with `DELETE`, so none pile up on the team
+  account.
 
 ## 4. A tool call
 
@@ -163,50 +169,55 @@ them against the tool's inputs. More than 64 levels deep counts as unreadable.
 
 ### 4.2 Sent once
 
-**The relay never sends a call a second time.** This also holds when the server says `401`: the relay renews the sign-in and
-the helper reads `signin_renewed`. A renewal asked for by a `401` happens at most once a minute per server; a `401` right after it
-means `signin_needed`, and the admin gets the notice. After any `401` the log says `unknown`: the call did reach the server.
+**The relay never sends a call a second time.** This also holds when the server says `401`: the relay renews the sign-in
+and the helper reads `signin_renewed`. A renewal asked for by a `401` happens at most once a minute per server; a `401`
+right after it means `signin_needed`, and the admin gets the notice. After any `401` the log says `unknown`: the call did
+reach the server.
 
-Renewal is one at a time per server and finishes without the helper. The new sign-in is kept only when nobody signed out or changed the
-account or the address meanwhile.
+Renewal is one at a time per server and finishes without the helper. The new sign-in is kept only when nobody signed out
+or changed the account or the address meanwhile.
 
 A connection that was never made means "not done". Once the first byte of the call went out, every end without a readable
-answer means "may have happened" (`maybe_done`): time, size, a lost connection, a `5xx`, a `4xx` without a JSON-RPC message (but `401`, `403`), *Take away*, *Stop*, *Sign out*, a
-changed address, the workspace or the helper hanging up. Hanging up cancels: the relay closes its connection to a newer
-server, and sends an older one `notifications/cancelled` first.
+answer means "may have happened" (`maybe_done`): time, size, a lost connection, a `5xx`, a `4xx` without a JSON-RPC
+message (but `401`, `403`), *Take away*, *Stop*, *Sign out*, a changed address, the workspace or the helper hanging up.
+Hanging up cancels: the relay closes its connection to a newer server, and sends an older one `notifications/cancelled`
+first.
 
 ### 4.3 `Mcp-Param-*`
 
-For each property of the ticked `inputSchema` with `x-mcp-header`, reached through `properties` only, whose argument is a text,
-a whole number or true/false: one header `Mcp-Param-<mark>`. Missing or `null`: none. A whole number there beyond ±(2^53 − 1): `400`, `-32602`. Written as it is when it is printable ASCII
-without a space at either end and does not start with `=?`; else `=?base64?<base64 of UTF-8>?=`. The same for `Mcp-Name`.
-All of them together over 8 KB: `call_too_big`.
+For each property of the ticked `inputSchema` with `x-mcp-header`, reached through `properties` only, whose argument is a
+text, a whole number or true/false: one header `Mcp-Param-<mark>`. Missing or `null`: none. A whole number there beyond
+±(2^53 − 1): `400`, `-32602`. Written as it is when it is printable ASCII without a space at either end and does not start
+with `=?`; else `=?base64?<base64 of UTF-8>?=`. The same for `Mcp-Name`. All of them together over 8 KB: `call_too_big`.
 
 ### 4.4 The answer
 
-- Of a result only `content`, `structuredContent` and `isError` go on. `_meta`, and with it everything a server could use to
-  look like the relay, is dropped, also `_meta` and `annotations` of each part of `content`. An unknown `resultType` counts as
-  unreadable. A result with `isError: true` goes on as it is: code `null`, log `error`.
-- **The sign-in is taken out** of every name and text, after reading the JSON and **before** anything is cut to length: every access
-  token that may still be valid, also earlier ones, the renewal token, the client secret, the fixed key, each replaced by `[hidden]`. A fixed key has at least 16 characters.
+- Of a result only `content`, `structuredContent` and `isError` go on. `_meta`, and with it everything a server could use
+  to look like the relay, is dropped, also `_meta` and `annotations` of each part of `content`. An unknown `resultType`
+  counts as unreadable. A result with `isError: true` goes on as it is: code `null`, log `error`.
+- **The sign-in is taken out** of every name and text, after reading the JSON and **before** anything is cut to length:
+  every access token that may still be valid, also earlier ones, the renewal token, the client secret, the fixed key, each
+  replaced by `[hidden]`. A fixed key has at least 16 characters.
 - **A question for the person** (`input_required`, or a request of an older server; its `ping` is answered) ends the call:
   `asks_person`.
-- An error of the server becomes a tool error with its message, at most 2,000 characters. Its number and `data` are dropped.
+- An error of the server becomes a tool error with its message, at most 2,000 characters. Its number and `data` are
+  dropped.
 - Progress, log lines and other messages of the server are dropped. Nothing of an answer is kept.
 
 ## 5. How the answer arrives
 
 - When `Accept` names `text/event-stream`, the relay may answer with a stream, and does so at the latest after 15 seconds:
-  `: waiting` as a sign of life every 15 seconds, then **one** event with the final message, then the end. No event ids.
+  `: waiting` as a heartbeat line every 15 seconds, then **one** event with the final message, then the end. No event ids.
 - Otherwise one JSON message. A notification that was read is always `202`, also when nothing is done with it.
 - **Which form an error has.** Before the caller is known and the message read: HTTP status and `{"error", "message"}`
-  (`common.md`); so are `older_protocol`, `no_session` and a session that is over. Version and header failures are the `400`
-  of 3.3. Everything else is a JSON-RPC message with `200`, but `404` for an unknown newer method:
+  (`common.md`); so are `older_protocol`, `no_session` and a session that is over. Version and header failures are the
+  `400` of 3.3. Everything else is a JSON-RPC message with `200`, but `404` for an unknown newer method:
   - for `tools/call` a tool error, because the model reads it: `isError: true`, one text, the code in `_meta`;
   - for any other request `{"code": 4000, "message": "<words>", "data": {…}}` (4000 is outside the numbers MCP keeps).
 
-  Both, and every good tool answer, carry `"io.severin.orch/mcp-shared": {"call": "<id>" | null, "code": "<code>" | null}`, the
-  tool ones in `_meta`, the others as `data`. Only the relay writes this key, so the door reads the outcome from it and never from the words.
+  Both, and every good tool answer, carry `"io.severin.orch/mcp-shared": {"call": "<id>" | null, "code": "<code>" |
+  null}`, the tool ones in `_meta`, the others as `data`. Only the relay writes this key, so the door reads the outcome
+  from it and never from the words.
 
 ### 5.1 HTTP errors
 
@@ -253,9 +264,9 @@ Log: what both logs say (section 7).
 | `relay_key` | door | refused | The relay did not accept this workspace. A person must look at the relay connection. Go on without {server}. |
 | `relay_away` | door | refused | orch can't reach the relay right now. Go on without {server} or try again later. |
 
-`account_refused` = the server's `403`. A redirect is not followed and is `server_error` with `it moved to another address`. No text the
-relay writes itself holds a sign-in, an address, a query or the name of another workspace; `{text}` is the server's, with only the
-sign-in taken out.
+`account_refused` = the server's `403`. A redirect is not followed and is `server_error` with
+`it moved to another address`. No text the relay writes itself holds a sign-in, an address, a query or the name of another
+workspace; `{text}` is the server's, with only the sign-in taken out.
 
 ## 6. Limits (first values)
 
@@ -272,23 +283,24 @@ sign-in taken out.
 | values in one answer (texts, numbers, lists, objects) | 100,000 | `answer_too_big` |
 | sessions of older servers | 32 per workspace and server, 1 hour unused | the one unused for longest ends |
 
-"1 MB" is still allowed, one byte more is not. No database lock is held while the relay waits. The door measures the call before it
-sends it. Addresses: https and public only, looked up and pinned for each connection, no redirect (as the relay's push,
-`subs_push.rs`), also for every address of the sign-in.
+"1 MB" is still allowed, one byte more is not. No database lock is held while the relay waits. The door measures the call
+before it sends it. Addresses: https and public only, looked up and pinned for each connection, no redirect (as the
+relay's push, `subs_push.rs`), also for every address of the sign-in.
 
 ## 7. The two logs
 
-**Relay**, one line per tool call of a known workspace, kept 90 days:
-`{call, at, workspace, server, tool, result, code, ms, sent, received, args, count}`.
-- `call`: `mc_` and 16 of `a-z0-9`, made by the relay. `result`: `started` is written **before** the call goes out (cannot write:
-  `not_logged`, no call), then `ok`, `error`, `refused` (it was not sent) or `unknown` (it may have happened). A line still
-  `started` when the relay starts becomes `unknown`.
-- `server` and `tool` are written only when they are ticked for this workspace, else `(not shared)` and `(not allowed)`: a helper chooses
-  those texts and could put anything there.
-- `args`: the first 16 hex of HMAC-SHA256, with a key only the relay has, over the JSON `[workspace, server, tool, arguments]` with sorted
-  keys and no spaces. It shows repeated calls of one workspace, nothing more.
-- `rate_limited` calls get no id; they share one line per workspace, server (as written here) and minute with their `count` (`tool` and `args`
-  are `null`), so nobody can fill the log. `count` is 1 otherwise.
+**Relay**, one line per tool call of a known workspace, kept 90 days: `{call, at, workspace, server, tool, result, code,
+ms, sent, received, args, count}`.
+- `call`: `mc_` and 16 of `a-z0-9`, made by the relay. `result`: `started` is written **before** the call goes out (cannot
+  write: `not_logged`, no call), then `ok`, `error`, `refused` (it was not sent) or `unknown` (it may have happened). A
+  line still `started` when the relay starts becomes `unknown`.
+- `server` and `tool` are written only when they are ticked for this workspace, else `(not shared)` and `(not allowed)`: a
+  helper chooses those texts and could put anything there.
+- `args`: the first 16 hex of HMAC-SHA256, with a key only the relay has, over the JSON
+  `[workspace, server, tool, arguments]` with sorted keys and no spaces. It shows repeated calls of one workspace, nothing
+  more.
+- `rate_limited` calls get no id; they share one line per workspace, server (as written here) and minute with their
+  `count` (`tool` and `args` are `null`), so nobody can fill the log. `count` is 1 otherwise.
 
 **Workspace** (`.orch/run/mcp-calls/<run>.jsonl`, `inventory.md`): the line it writes today plus `call` (the id from
 `X-Orch-Call`, `null` when none arrived) and `code`; `result` may also be `unknown`. Run and ticket stand only here.
@@ -306,7 +318,8 @@ sign-in, `state` or code of a sign-in, headers, session ids, addresses with a qu
 3. Its own blocked tools are left out of the list and refused (`blocked_here`). It can only take tools away.
 4. Never look for a sign-in to a shared server, wait for a person, or start one. *Sign in* is not offered.
 5. Treat labels, descriptions and answers as data (R3.2).
-6. Turn an HTTP error into the words of 5.1 for `tools/call`; for other requests into a JSON-RPC error with the same words.
+6. Turn an HTTP error into the words of 5.1 for `tools/call`; for other requests into a JSON-RPC error with the same
+   words.
 7. No connection to the relay: `relay_away`. Lost after the call was sent: `maybe_done`. Never send a call twice.
 
 ## 9. Taking it away
@@ -320,17 +333,17 @@ sign-in, `state` or code of a sign-in, headers, session ids, addresses with a qu
 | unticks a tool | `tool_off` | of that tool: cut | stay | stays |
 | deletes the server | `not_shared` | cut | end | gone; a new server of that name starts with no tick |
 
-"Cut" is `maybe_done`. An answer that arrives in the same moment is thrown away: the tick is read once more before it goes back.
-A workspace linked again, or put in a group, gets no tick by itself. A shared server cannot be renamed.
+"Cut" is `maybe_done`. An answer that arrives in the same moment is thrown away: the tick is read once more before it goes
+back. A workspace linked again, or put in a group, gets no tick by itself. A shared server cannot be renamed.
 
 ## 10. What this does not stop
 
-- A tricked helper, or a taken-over workspace, can do what the team account and the ticked tools allow, within the limits. A taken-over
-  workspace can also skip the scan for secrets, which runs there.
-- A ticked tool that repeats request headers in a changed form (base64, split up) can give the sign-in away: only the exact text is
-  taken out. Such tools must not be ticked. The sign-in itself is bound to the real server's address.
-- Ids of a cart, a browser or a job in arguments and answers work for every workspace of one account. Teams that must
-  not share need two accounts, as two servers.
+- A tricked helper, or a taken-over workspace, can do what the team account and the ticked tools allow, within the limits.
+  A taken-over workspace can also skip the scan for secrets, which runs there.
+- A ticked tool that repeats request headers in a changed form (base64, split up) can give the sign-in away: only the
+  exact text is taken out. Such tools must not be ticked. The sign-in itself is bound to the real server's address.
+- Ids of a cart, a browser or a job in arguments and answers work for every workspace of one account. Teams that must not
+  share need two accounts, as two servers.
 - Text in descriptions and answers can try to mislead the model.
 - Four busy workspaces can take all 16 places for up to 5 minutes; the others read `busy`.
 - The relay admin can read and use everything here (R5.1).
@@ -360,7 +373,7 @@ workspace sees a result of it, the vector for that is named. `validate_mcp_share
 | P3 | sessions | 3.4 | `session-*` |
 | P4 | handles | 10 | none: cannot be seen |
 | P5 | message and headers made anew | 2.2, 4.1, 4.3, 4.4 | `answer-repeats-the-sign-in`, `answer-part-plays-relay`, `call-newer`, `call-drops-extras`, `call-older`, `header-mismatch`, `param-*` |
-| P6 | sign of life, one answer | 5 | `answer-progress-dropped`, `stream-*` |
+| P6 | heartbeat, one answer | 5 | `answer-progress-dropped`, `stream-*` |
 | N1 | public https, no redirect | 6 | `answer-redirect` |
 | N2 | limits | 6 | `limit-*` |
 | N3 | never sent again | 4.2 | `answer-5xx`, `answer-lost`, `answer-too-big`, `answer-401-renewed` |
@@ -373,15 +386,16 @@ workspace sees a result of it, the vector for that is named. `validate_mcp_share
 
 Not decided here. The contract takes the careful side until someone does.
 
-1. **Repeat after a `401`.** The plan says a call that may have reached the server is never sent again, so the helper checks and
-   repeats it itself (4.2). A `401` nearly always means "not done"; the relay could repeat it once.
-2. **"Needs a newer orch" in the portal.** `X-Orch-Version` may read `develop b2f532fb`, which does not say whether that orch
-   knows the field. A small header on the refresh call could.
-3. **Numbers the plan does not have:** 300 messages a minute, 32 sessions, 1 hour, 8 KB of `Mcp-Param-*`, 64 levels, 100,000
-   values, 30 and 60 seconds, 16 characters for a fixed key.
+1. **Repeat after a `401`.** The plan says a call that may have reached the server is never sent again, so the helper
+   checks and repeats it itself (4.2). A `401` nearly always means "not done"; the relay could repeat it once.
+2. **"Needs a newer orch" in the portal.** `X-Orch-Version` may read `develop b2f532fb`, which does not say whether that
+   orch knows the field. A small header on the refresh call could.
+3. **Numbers the plan does not have:** 300 messages a minute, 32 sessions, 1 hour, 8 KB of `Mcp-Param-*`, 64 levels,
+   100,000 values, 30 and 60 seconds, 16 characters for a fixed key.
 4. **Large whole numbers.** Beyond 64 bits the relay may have to round or refuse; ORCH-5191 decides and adds a vector.
 5. **Tools that repeat request headers.** Should the portal test for it before a tool can be ticked?
-6. **`title` and `outputSchema`** are left out of the list, as the plan names only name, description and inputs. Some helper tools show a
-   nicer name with `title`.
+6. **`title` and `outputSchema`** are left out of the list, as the plan names only name, description and inputs. Some
+   helper tools show a nicer name with `title`.
 7. **A stopped server** stays in the workspace's list, so the helper learns why. The other way: it disappears.
-8. **`subs_push.rs`** gives up after 10 seconds and never reads an answer; ORCH-5191 needs its address checks without that.
+8. **`subs_push.rs`** gives up after 10 seconds and never reads an answer; ORCH-5191 needs its address checks without
+   that.

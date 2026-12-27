@@ -418,7 +418,7 @@ def story(vec, case):
 
 
 def stream(case):
-    """The body of an answer that takes `seconds`: a sign of life every 15 seconds, then one message."""
+    """The body of an answer that takes `seconds`: a heartbeat line every 15 seconds, then one message."""
     if "text/event-stream" not in case["accept"]:
         return case["message"]
     if case["seconds"] < 15:
@@ -527,7 +527,8 @@ def check(vec, here, validator, expect, fail):
     expect("mcp-shared.schema.json relay_code", schema["$defs"]["relay_code"]["enum"], relay_codes)
     expect("mcp-shared.schema.json code", schema["$defs"]["code"]["enum"], [r[0] for r in rows])
     section = doc.split("## 6. Limits", 1)[1].split("## 7.", 1)[0]
-    for key in ("call_bytes", "answer_bytes", "answer_values", "at_once_workspace", "at_once_relay", "calls_a_minute", "messages_a_minute", "sessions"):
+    for key in ("call_bytes", "answer_bytes", "answer_values", "at_once_workspace", "at_once_relay", "calls_a_minute",
+                "messages_a_minute", "sessions"):
         if not re.search(rf"(?<![\d,]){vec['limits'][key]:,}(?![\d,])", section):
             fail(f"mcp-shared.md 6 does not name {key} {vec['limits'][key]:,}")
     table = {r: v for r, v in re.findall(r"^\| ([SWTPNLR]\d) \|.*\| (.+) \|$", doc, re.M)}
