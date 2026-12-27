@@ -122,29 +122,41 @@ struct NewTopicScreen: View {
         let shown = NewTopicRules.tiles(ids: ids, preferred: lastUsed.isEmpty ? workspaceId : lastUsed, selected: selected?.id)
         return VStack(alignment: .leading, spacing: 8) {
             Text("To").themeFont(13, .semibold).foregroundStyle(Theme.muted)
-            HStack(spacing: 8) {
-                ForEach(shown, id: \.self) { id in
-                    if let summary = model.workspaceSummaries.first(where: { $0.id == id }) { tile(summary) }
-                }
-                if NewTopicRules.hasMore(count: ids.count) {
-                    Button { morePicking = true } label: {
-                        VStack(spacing: 6) {
-                            Image(systemName: "ellipsis").themeFont(20).frame(width: 40, height: 40)
-                            Text("More").themeFont(13).lineLimit(2)
-                        }.frame(maxWidth: .infinity, minHeight: 88).background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
-                            .foregroundStyle(Theme.text)
-                    }.buttonStyle(PressStyle()).accessibilityIdentifier("nt-more")
-                }
+            // Side by side while every word fits; with large letters one under the other, so no name breaks inside a word.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { tiles(shown, row: false) }
+                VStack(spacing: 8) { tiles(shown, row: true) }
             }
         }
     }
-    private func tile(_ summary: WorkspaceSummary) -> some View {
+    @ViewBuilder private func tiles(_ shown: [String], row: Bool) -> some View {
+        ForEach(shown, id: \.self) { id in
+            if let summary = model.workspaceSummaries.first(where: { $0.id == id }) { tile(summary, row: row) }
+        }
+        if NewTopicRules.hasMore(count: ids.count) {
+            Button { morePicking = true } label: {
+                tileShape(row: row) { Image(systemName: "ellipsis").themeFont(20).frame(width: 40, height: 40) } name: {
+                    if row { Text("More").themeFont(13) } else { Text("More").themeFont(13).fixedSize() }
+                }.background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
+                    .foregroundStyle(Theme.text)
+            }.buttonStyle(PressStyle()).accessibilityIdentifier("nt-more")
+        }
+    }
+    @ViewBuilder private func tileShape<Mark: View, Name: View>(row: Bool, @ViewBuilder mark: () -> Mark, @ViewBuilder name: () -> Name) -> some View {
+        if row {
+            HStack(spacing: 12) { mark(); name(); Spacer(minLength: 0) }.padding(.horizontal, 12).padding(.vertical, 8)
+                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+        } else {
+            VStack(spacing: 6) { mark(); name() }.padding(.horizontal, 4).frame(maxWidth: .infinity, minHeight: 88)
+        }
+    }
+    private func tile(_ summary: WorkspaceSummary, row: Bool) -> some View {
         let on = summary.id == selected?.id, label = WorkspaceAlias.name(for: summary.workspace)
         return Button { choose(summary.id) } label: {
-            VStack(spacing: 6) {
-                WorkspaceBadge(name: label, icon: summary.workspace.icon, color: summary.workspace.color, size: 40)
-                Text(label).themeFont(13, .semibold).lineLimit(2).multilineTextAlignment(.center)
-            }.padding(.horizontal, 4).frame(maxWidth: .infinity, minHeight: 88)
+            tileShape(row: row) { WorkspaceBadge(name: label, icon: summary.workspace.icon, color: summary.workspace.color, size: 40) } name: {
+                if row { Text(label).themeFont(13, .semibold).lineLimit(LargeLetters.lines(label)).minimumScaleFactor(0.5).multilineTextAlignment(.leading) }
+                else { WholeWords(text: label, size: 13) }
+            }
                 .background(on ? Theme.brand.opacity(0.14) : Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous).stroke(on ? Theme.brand : .clear, lineWidth: 2))
                 .foregroundStyle(Theme.text)
@@ -248,12 +260,21 @@ struct NewTopicScreen: View {
 }
 
 
+/// How many lines a name on a full-width row may take: one long word shrinks on its one line, words break between them.
+enum LargeLetters {
+    static func lines(_ name: String) -> Int {
+        let words = name.split(whereSeparator: \.isWhitespace)
+        return words.contains { $0.count > 14 } ? 1 : max(1, min(words.count, 3))
+    }
+}
+
 /// "Send to": every workspace as a big tile, one tap picks and closes.
 private struct WorkspaceGridPicker: View {
     let selectedId: String?
     let select: (String) -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var letters
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 12) {
@@ -264,13 +285,13 @@ private struct WorkspaceGridPicker: View {
                 Spacer()
             }
             ScrollView {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: letters.isAccessibilitySize ? 1 : 2), spacing: 12) {
                     ForEach(model.workspaceSummaries) { summary in
                         let on = summary.id == selectedId, label = WorkspaceAlias.name(for: summary.workspace)
                         Button { select(summary.id); dismiss() } label: {
                             VStack(spacing: 8) {
                                 WorkspaceBadge(name: label, icon: summary.workspace.icon, color: summary.workspace.color, size: 48)
-                                Text(label).themeFont(15, .semibold).lineLimit(2).multilineTextAlignment(.center)
+                                Text(label).themeFont(15, .semibold).lineLimit(LargeLetters.lines(label)).minimumScaleFactor(0.5).multilineTextAlignment(.center)
                             }.padding(8).frame(maxWidth: .infinity, minHeight: 120)
                                 .background(on ? Theme.brand.opacity(0.14) : Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
                                 .overlay(RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous).stroke(on ? Theme.brand : .clear, lineWidth: 2))

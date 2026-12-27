@@ -65,7 +65,7 @@ struct QuestionCard: View, Equatable {
                     options(q)
                     if let refused { notSentLine(refused) }
                 }
-                if chosen == nil && !insideCard {
+                if isStale && chosen == nil && !insideCard {   // an open card has the time in its last row
                     timeText.frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }.foregroundStyle(isStale ? Theme.muted : Theme.text)
@@ -138,11 +138,7 @@ struct QuestionCard: View, Equatable {
                 ForEach(q.message.body.options, id: \.self) { option in choiceButton(q, option: option, primary: option == primary) }
             }
         }
-        if insideCard {
-            CardFootRow { ownWaysOut(q) } end: { timeText }
-        } else {
-            ownWaysOut(q)
-        }
+        CardFootRow { ownWaysOut(q) } end: { timeText }
     }
 
     private var timeText: some View { Text(ChatBuilder.timeText(item.at)).themeFont(13).foregroundStyle(Theme.muted) }

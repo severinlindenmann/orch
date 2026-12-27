@@ -94,7 +94,7 @@ enum GeneralArchive {
         case .question: if openQuestions.contains(item.id) { return true }
         case .command: if item.command?.isOpen == true { return true }
         case .request: if item.request?.needsOK == true { return true }
-        case .message: break
+        case .message, .accepted: break
         }
         switch item.receipt {
         case .queued, .sent, .failed: return true

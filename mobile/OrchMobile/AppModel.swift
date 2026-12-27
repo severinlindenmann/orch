@@ -435,6 +435,7 @@ final class AppModel {
         questions = signedOnly ? checkedQuestions(s.questions) : s.questions
         questionLog = signedOnly ? s.questionLog.filter { $0.value.message.envelope != nil } : s.questionLog
         updates = s.updates
+        answerSentAt.merge(s.reviewedAt ?? [:]) { now, _ in now }
         answers = s.answers
         messagesNext = s.messagesNext
         if let kept = s.feed, var fold = kept.fold, feedCursor == nil, v2 == V2Fold() {   // ORCH-3535: go on from here
@@ -473,7 +474,7 @@ final class AppModel {
         let cut = listed.count > kept.count
         LocalSnapshotStore.save(LocalSnapshot(phoneId: phone, savedAt: lastUpdated ?? Date(), workspaces: workspaces.map(current), questions: questions,
             questionLog: questionLog, messages: kept, updates: updates, answers: answers,
-            messagesNext: cut ? nil : messagesNext, feed: feedCursor.map { KeptFeed(cursor: $0, fold: v2) },
+            reviewedAt: reviewedAt, messagesNext: cut ? nil : messagesNext, feed: feedCursor.map { KeptFeed(cursor: $0, fold: v2) },
             verdicts: verdicts.saved(messages: kept, questions: questions)), to: snapshotURL)
     }
 
@@ -1472,6 +1473,9 @@ final class AppModel {
         if answeredElsewhereAt[qid] == nil { answeredElsewhereAt[qid] = Date() }
     }
 
+    /// This phone's own answers to review rounds, with their time: kept over a restart, so the chat still shows them (ORCH-6358).
+    var reviewedAt: [String: Date] { answerSentAt.filter { questionLog[$0.key]?.isReview == true } }
+
     func answerTime(for questionId: String) -> Date? {
         if let sent = answerSentAt[questionId] { return sent }
         return outbox.items.first { $0.kind == .answer && $0.questionMessageId == questionId }
@@ -1657,7 +1661,7 @@ final class AppModel {
     /// What the conversation builders read.
     var conversationInputs: ConversationInputs {
         cached(\.inputs) {
-            ConversationInputs(workspaces: workspaces, messages: messages, tickets: tickets, questions: chatData.questions, answers: answers,
+            ConversationInputs(workspaces: workspaces, messages: messages, tickets: tickets, questions: chatData.questions, answers: answers, reviewedAt: reviewedAt,
                                outbox: outbox.items, speak: settings.speak, erased: archive.erased,
                                commands: v2Commands.value(v2.commands), requests: v2Requests.value(v2.requests),
                                notes: v2Notes.value(v2.notes), news: newsLeft(TicketNewsRules.unseen(settings.ticketNews)), spaceChats: spaceChats)

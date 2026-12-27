@@ -34,6 +34,8 @@ struct LocalSnapshot: Codable, Equatable {
     var messages: [PhoneMessage]
     var updates: [TicketUpdate]
     var answers: [String: String]
+    /// When this phone answered a review round (ORCH-6358): nil in a file from before.
+    var reviewedAt: [String: Date]? = nil
     /// Cursor for older messages; nil when the list was cut (the next refresh sets it again).
     var messagesNext: String?
     /// The device feed read so far (ORCH-3535, issue 4459): nil in a file from before, then the feed is read from the start.

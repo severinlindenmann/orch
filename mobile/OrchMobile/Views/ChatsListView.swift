@@ -78,7 +78,7 @@ struct ChatsListView: View {
                     Image(systemName: "square.and.pencil").themeFont(22).foregroundStyle(Theme.brand).frame(width: 44, height: 44).contentShape(Rectangle())
                 }.accessibilityIdentifier("new-chat").accessibilityLabel("New ticket")
             }.buttonStyle(PressStyle())
-            Text("Workspaces").themeFont(34, .bold).accessibilityAddTraits(.isHeader)
+            ScreenTitle("Workspaces").accessibilityAddTraits(.isHeader)
         }
     }
 
@@ -340,9 +340,8 @@ enum WorkspacesListRules {
 
     /// Search by the name the list shows (`name`), case and accent blind.
     static func named(_ query: String, _ summaries: [WorkspaceSummary], name: (WorkspaceSummary) -> String) -> [WorkspaceSummary] {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return [] }
-        return summaries.filter { name($0).range(of: q, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+        let words = SearchWords(query)
+        return summaries.filter { words.match(name($0)) }
     }
 
     static func ordered(_ summaries: [WorkspaceSummary]) -> [WorkspaceSummary] {

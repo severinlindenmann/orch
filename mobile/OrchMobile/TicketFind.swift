@@ -79,6 +79,20 @@ struct TicketFind: Equatable, Sendable {
     static let again: TimeInterval = 60
 }
 
+/// What a person typed in a search on this phone (ORCH-6358), matched as the computers match it (relay-api.md "Find a
+/// ticket"): split at the spaces, every word must be there, in any order; capitals and accents do not matter.
+struct SearchWords: Equatable, Sendable {
+    let parts: [String]
+    init(_ query: String) { parts = TicketFindRules.plain(query).split(whereSeparator: \.isWhitespace).map(String.init) }
+    var isEmpty: Bool { parts.isEmpty }
+    /// No words match nothing.
+    func match(_ text: String) -> Bool {
+        guard !parts.isEmpty else { return false }
+        let text = TicketFindRules.plain(text)
+        return parts.allSatisfy { text.contains($0) }
+    }
+}
+
 enum TicketFindRules {
     static let minLetters = 2, maxLetters = 200
     /// A computer counts the other matches up to here: this many or more (relay-api.md Find a ticket).

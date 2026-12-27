@@ -13,7 +13,6 @@ struct RequestCardView: View {
     /// Files and links of the card's ticket: a file named in the question opens, a pull request number finds its address.
     var attachments: [TicketSnapshot.Attachment] = []
     @Environment(AppModel.self) private var model
-    @Environment(\.insideCard) private var insideCard
 
     /// An answer with files waits in the outbox, also after a restart (ORCH-6312).
     private var kept: OutboxItem? { card.isOpen ? model.keptAnswer(to: card.id) : nil }
@@ -67,9 +66,7 @@ struct RequestCardView: View {
                 undoWindow(waiting)
             } else if card.isOpen && chosen == nil {
                 buttons
-                if insideCard {
-                    CardFootRow { ownWaysOut } end: { Text(ChatBuilder.timeText(card.message.createdAt)).themeFont(13).foregroundStyle(Theme.muted) }
-                } else { ownWaysOut }
+                CardFootRow { ownWaysOut } end: { Text(ChatBuilder.timeText(card.message.createdAt)).themeFont(13).foregroundStyle(Theme.muted) }
             }
         }
             // ORCH-5778: an address, a shared page or a file named in a question opens from the card, as in a message
