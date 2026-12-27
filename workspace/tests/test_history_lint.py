@@ -161,7 +161,10 @@ PERSON_OK = {
         "workspace/src/orch/adapters.py",
         "render",
     ): "v['person'] is the adapter's template value, not a ticket's",
-    ("workspace/src/orch/relay.py", "_answer_by"): "a relay message's body (its own rule), not a ticket",
+    (
+        "workspace/src/orch/relay_questions.py",
+        "_answer_by",
+    ): "a relay message's body (its own rule), not a ticket",
     (
         "workspace/src/orch/relay_peers.py",
         "_go_counts",
@@ -171,7 +174,7 @@ PERSON_OK = {
         "_say_not_applied",
     ): "q is of the ticket apply_request_answers took from history.shown_ticket",
     (
-        "workspace/src/orch/relay.py",
+        "workspace/src/orch/relay_questions.py",
         "_is_mine",
     ): "writer-side crash check: compares the raw stored by with what this verdict wrote",
     (
@@ -191,7 +194,7 @@ PERSON_OK = {
         "who",
     ): "CLI JSON (shown); Factory's one reader of answered_by",
     (
-        "workspace/src/orch/relay.py",
+        "workspace/src/orch/relay_questions.py",
         "_applied_ticket",
     ): "writer check: did this message's own answer land (compares stored bytes, shows nothing)",
     (
