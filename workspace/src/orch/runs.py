@@ -1958,6 +1958,20 @@ def footer(root: Path, argv_by: str | None, tid_hint: str | None = None) -> str 
     if not rec or rec["run"] != run:
         return None
     ticket = tickets.load(root, tid)
+    said = (_news_line(root, tid, rec, ticket, argv_by), _input_waits_line(root, tid, rec, ticket))
+    return "\n".join(line for line in said if line) or None
+
+
+def _input_waits_line(root: Path, tid: str, rec: dict, ticket: dict) -> str | None:
+    """ORCH-6369: said after every command while input waits that would refuse the finish, so the helper reads
+    it before that. After the news line, which marks what it showed whole as read."""
+    if rec.get("stop_requested") or not unread_for_finish(root, tid):
+        return None
+    return f"New input waits for you: orch run input {ticket.get('key') or tid}"
+
+
+def _news_line(root: Path, tid: str, rec: dict, ticket: dict, argv_by: str | None) -> str | None:
+    run = rec["run"]
     if tickets.revision(ticket) <= rec.get("seen_revision", 0):
         renew(root, tid, run)
         return None
