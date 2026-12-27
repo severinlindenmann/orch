@@ -30,7 +30,7 @@ goes to the file named by ORCH_CHECK_FAILED when that is set.
 Usage: python3 scripts/ci_light.py --base origin/develop --plan   prints the steps as JSON, runs nothing
        python3 scripts/ci_light.py --base origin/develop          runs the steps in order, stops at the first red
        python3 scripts/ci_light.py --base origin/develop --parts  the jobs CI splits the steps over: ["all"], or
-                                                                  ["core", "add-ons"] (ORCH-4872; --part <name> runs one)
+                                                                  ["core", "dashboard"] and "add-ons" (ORCH-4872; --part runs one)
        python3 scripts/ci_light.py --rules                        only the whole-tree rule checks (seconds; the
                                                                   merge queue's precheck on a group's tree)
        node scripts/spare_mac.cjs light --base origin/develop     the same steps on a spare Mac (--steps: the plan it
@@ -156,20 +156,20 @@ GITHUB_ONLY = re.compile(
     r"|workspace/src/orch/templates/|workspace-addons/dashboard/mockup/relay/portal-demo\.js$|" + W2W + "|" + SERVER_CONTRACTS + ")"
 )
 GITHUB_ONLY_EXIT = 2  # the local check's code for broken: the group is checked on GitHub as before
-# Focus or Insights, or a script the page smoke itself runs (group 2409 of 21 Nov: red in e2e/focus_d/ on GitHub),
+# Focus or Usage, or a script the page smoke itself runs (group 2409 of 21 Nov: red in e2e/focus_d/ on GitHub),
 # or the dashboard's own code: Focus is served by the dashboard (its Chat, sessions, live panes), and group 2718 of
 # 23 Nov changed only the dashboard's Chat data and was red on GitHub in the Focus Chat step
 GROUP_PAGE_SMOKE = re.compile(
-    r"^(workspace-addons/(focus|insights)/|workspace-addons/dashboard/src/"
+    r"^(workspace-addons/(focus|usage)/|workspace-addons/dashboard/src/"
     r"|e2e/(focus_insights|focus_d/|headless\.cjs$|dash_[^/]+\.cjs$)"
     r"|docs/wording\.md$)"  # its plain words are banned on every page (dash_page_health, ORCH-6151)
 )
 # Playwright in a folder of the check's own home, never a global install on a shared Mac. The browser goes to
 # PLAYWRIGHT_BROWSERS_PATH when the runner sets it (then it is kept between checks); else it is downloaded into the
-# throwaway home each time (about a minute; only groups that touch Focus or Insights run this)
+# throwaway home each time (about a minute; only groups that touch Focus or Usage run this)
 PAGE_SMOKE_PARTS = ("pages", "focus-1", "focus-2")  # e2e/focus_insights_smoke.cjs --part, together all of it
 PAGE_SMOKE_STEP = {
-    "name": "Focus and Insights pages load in a browser",
+    "name": "Focus and Usage pages load in a browser",
     "cwd": ".",
     "cmd": 'P="$HOME/.orch-check-pw" && npm install -s --no-audit --no-fund --prefix "$P" playwright@'
     + PLAYWRIGHT
@@ -439,7 +439,7 @@ def plan(
             )
         steps.append({"name": f"add-on {name}", "cwd": f"workspace-addons/{name}", "cmd": cmd})
     clicks = sorted({m.group(1) for f in files if (m := CLICK.match(f))})
-    # The Focus and Insights page smoke (e2e/focus_insights_smoke.cjs, with the whole Focus click-through: about
+    # The Focus and Usage page smoke (e2e/focus_insights_smoke.cjs, with the whole Focus click-through: about
     # 6 minutes) is not a step here: it runs in the queue group (addons.yml page-smoke, ORCH-1118 q6).
     if clicks:  # the browser only when a click-through of this pull request needs it (about a minute)
         steps.append(
@@ -465,26 +465,32 @@ def plan(
     return steps
 
 
-# A broad core change that also touches the dashboard took about 12 minutes in one job (rule tests 1.4, sample 4-5,
-# dashboard 4, brand and set-up; ORCH-4872): only then CI runs the steps as two jobs side by side. Everything else
-# keeps its one machine.
+# A broad core change that also touches the dashboard took about 12 minutes in one job (rule tests 1.4-1.9, sample
+# 5-6, dashboard 4.5, brand and set-up; ORCH-4872): only then CI runs the steps as jobs side by side. Everything else
+# keeps its one machine. Three jobs, not two: with a few other add-ons touched, two still left one at 13 minutes.
 SAMPLE = "workspace: test sample"
+PARTS = ("core", "dashboard", "add-ons")
 
 
-def in_addons_part(step: dict) -> bool:
-    """An add-on's suite, or a click-through with the browser it needs. All other steps are the core part."""
-    return step["cwd"].startswith("workspace-addons/") or step["name"].startswith(("dashboard: ", "headless Chromium"))
+def part_name(step: dict) -> str:
+    """The job of one step when they are split. dashboard: its suite, its click-throughs with the browser they need,
+    and the rule tests (they keep core under 10 minutes). add-ons: the other add-ons' suites. core: all the rest."""
+    if step["cwd"] == "workspace-addons/dashboard":
+        return "dashboard"
+    if step["name"].startswith(("dashboard: ", "headless Chromium", "rule tests")):
+        return "dashboard"
+    return "add-ons" if step["cwd"].startswith("workspace-addons/") else "core"
 
 
 def parts(steps: list[dict]) -> list[str]:
     """The light jobs these steps run in."""
     split = any(s["name"].startswith(SAMPLE) for s in steps) and any(s["name"] == "add-on dashboard" for s in steps)
-    return ["core", "add-ons"] if split else ["all"]
+    return [p for p in PARTS if any(part_name(s) == p for s in steps)] if split else ["all"]
 
 
 def part_of(steps: list[dict], part: str) -> list[dict]:
-    """The steps of one light job. core and add-ons together are always every step."""
-    return steps if part == "all" else [s for s in steps if in_addons_part(s) == (part == "add-ons")]
+    """The steps of one light job. The parts together are always every step."""
+    return steps if part == "all" else [s for s in steps if part_name(s) == part]
 
 
 def rules_plan(texts: dict[str, str]) -> list[dict]:
@@ -867,7 +873,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("--steps", type=json.loads, help="run these steps (the JSON of --plan) instead of working them out")
     ap.add_argument("--parts", action="store_true", help="print the names of the jobs the steps run in, run nothing")
-    ap.add_argument("--part", choices=("all", "core", "add-ons"), default="all", help="only the steps of this job")
+    ap.add_argument("--part", choices=("all", *PARTS), default="all", help="only the steps of this job")
     a = ap.parse_args(argv)
     if a.group and not a.plan and (code := hand_to_github(a.base)) is not None:
         return code  # before the test slot: such a group waited up to 6.7 minutes for one to run nothing

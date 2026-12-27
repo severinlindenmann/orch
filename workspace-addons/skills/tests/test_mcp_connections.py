@@ -184,6 +184,7 @@ def test_turn_off_takes_a_workspace_server_from_every_helper_tool(ws, tmp_path, 
     kept = {"mcp": {"ok": {"stock": mcplist.version(server)}}}  # the key store's record, kept here
     monkeypatch.setattr(keystore, "record_read", lambda root, name: kept.get(name))
     monkeypatch.setattr(keystore, "record_write", lambda root, name, value: kept.__setitem__(name, value))
+    monkeypatch.setattr(mcplist, "_record_lock", lambda root: contextlib.nullcontext())  # and its lock
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "nocodex"))
     monkeypatch.setenv("COPILOT_HOME", str(tmp_path / "nocopilot"))
     monkeypatch.setattr(adapters, "_help_text", lambda b: "--additional-mcp-config --disable-mcp-server")
