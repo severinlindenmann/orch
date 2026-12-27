@@ -13,7 +13,9 @@
     if (r) { location.href = 'needs-read.html'; return; }
     if (f) { location.href = f.dataset.ticketShow === 'all' || f.dataset.ticketWs === '' || f.hasAttribute('data-ticket-show-all') ? 'tickets.html' : 'tickets-filtered.html'; return; }
     // ORCH-6358: an answered result leaves a line in the ticket's chat
-    if (e.target.closest('[data-verdict="ok"], [data-verdict="talk"]')) { location.href = 'ticket-accepted.html'; return; }
+    // ORCH-6361: with another one waiting, the bar to it stands above the message box; the x closes it, Next opens it
+    if (e.target.closest('[data-verdict="ok"], [data-verdict="talk"]')) { location.href = 'ticket-next.html'; return; }
+    if (e.target.closest('[data-next-close]')) { location.href = 'ticket-accepted.html'; return; }
     const t = e.target.closest('[data-tab], [data-go], [data-open-ticket], [data-open-chat], [data-signin], [data-open-group], [data-view], [data-team-open]');
     if (!t) return;
     e.preventDefault();

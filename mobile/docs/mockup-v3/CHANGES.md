@@ -283,3 +283,17 @@ also in a workspace hidden on this phone, and says so on the row ("hidden on thi
   when the letters are too large.
 - **Settings:** every heading in sentence case ("Preferences").
 - The relay web app keeps the same line and message in the ticket chat (`relay/web-app/ticket-accepted.html`).
+
+## 27 Dec Needs you as one walk (ORCH-6361)
+
+- **Accept on the card:** a result that is one picture or one page stands on its card (`#/needs?one`), large enough to
+  check. A tap opens it in full. **Accept** goes out after 5 seconds; Undo takes it back until then, also when the app is
+  closed meanwhile. A page longer than the card, or one with more pages, says **Open in full** first. Several files, a PDF
+  or a web link keep **Open the result**.
+- **On to the next:** after an answer in a chat a bar above the message box names the next one that needs you. **Next**
+  opens it, the X closes the bar.
+- **Nothing needs you** (`#/needs?nothing`): what is worked on now with its step, and what was finished today, three of each
+  at most. "Computer not reachable" stands in place of the step. When there is nothing at all, only the one line.
+- **Why an answer is suggested:** "Suggested: TIMESTAMP. The old files carry a time of day." No reason, no line.
+- The relay web app has the same (`relay/web-app/needs-result.html`, `ticket-next.html`, `needs-nothing.html`), without the
+  5 seconds of Undo: closing the browser tab would lose the answer.

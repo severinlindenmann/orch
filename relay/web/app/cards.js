@@ -15,6 +15,17 @@
     return 'Question' + (parts.length ? ' · ' + parts.join(' · ') : '');
   }
 
+  // why the suggested answer is suggested (ORCH-6361)
+  function whyLine(option, because) {
+    const s = R.suggestion(option, because);
+    return s ? `<p class="meta" data-because><strong>${esc(s.lead)}</strong> ${esc(s.reason)}</p>` : '';
+  }
+  // a result that is one picture or page stands on its card, and a click opens it in full (ORCH-6361)
+  function oneResult(t) {
+    const v = t ? withFiles(t) : {}, files = Array.isArray(v.attachments) ? v.attachments : [];
+    if (files.length !== 1 || (v.away || []).length || (v.files_total || 0) > 1 || !viewOf(files[0], t)) return '';
+    return `<div class="result-grid" data-one-result>${resultCard(files[0], t, 0)}</div>`;
+  }
   function questionCard(q, where) {
     const m = q.message, qb = qbOf(q), id = m.id;
     if (isReviewQ(q)) return reviewCard(q, where);
@@ -39,8 +50,9 @@
       body = `<div class="qoptions x-qoptions">${opts.map((o) => `<button type="button" class="btn outline qoption${o === qb.recommended ? ' suggested' : ''}" data-answer="${esc(o)}" data-q="${esc(id)}"${dis}><span>${esc(QWORD[o] || o)}</span>${o === qb.recommended ? '<span class="suggested-label">Suggested</span>' : ''}</button>`).join('')}
         ${own ? `<button type="button" class="btn outline qoption x-own" data-own-open="${esc(id)}"${dis}>${ic('pencil', 14)}<span>Write your own</span></button>` : ''}</div>`;
     }
+    const why = !V.own[id] && opts.includes(qb.recommended) && !qb.request_card ? whyLine(QWORD[qb.recommended] || qb.recommended, qb.because) : '';
     const busy = V.answering[id] ? `<p class="qstatus pending" role="status"><span class="spinner x-spin" aria-hidden="true"></span> Sending…</p>` : '';
-    return `<article class="qcard" aria-label="Question" data-qcard="${esc(id)}"><p class="qmeta meta">${esc(qHead(q, where))}</p>${title}${qb.scope ? `<p class="meta">Always covers: ${esc(qb.scope)}</p>` : ''}${body}${busy}${link ? `<div class="row">${link}</div>` : ''}</article>`;
+    return `<article class="qcard" aria-label="Question" data-qcard="${esc(id)}"><p class="qmeta meta">${esc(qHead(q, where))}</p>${title}${qb.scope ? `<p class="meta">Always covers: ${esc(qb.scope)}</p>` : ''}${why}${body}${busy}${link ? `<div class="row">${link}</div>` : ''}</article>`;
   }
 
   // ---- review cards ----
@@ -106,7 +118,7 @@
     return `<section class="card pad attention x-review" aria-labelledby="rv-${esc(id)}" data-qcard="${esc(id)}">
       <p class="eyebrow">${esc(eyebrow)}</p><h2 class="x-h2" id="rv-${esc(id)}">${esc(title)}</h2>${top}
       ${why.map((x) => `<p class="muted">${rich(x)}</p>`).join('')}
-      ${card ? previewHtml(card, files, id) : ''}
+      ${card ? previewHtml(card, files, id) : where !== 'ticket' ? oneResult(t) : ''}
       <div class="field"><label for="rvc-${esc(id)}">Comment (optional)</label><textarea class="input x-comment" id="rvc-${esc(id)}" data-comment="${esc(id)}" placeholder="What should change?" maxlength="2000"></textarea></div>
       <div class="actions">${btns.map((b) => `<button type="button" class="btn ${b.primary ? 'primary' : 'outline'}" data-q="${esc(id)}" ${b.verdict ? `data-verdict="${esc(b.verdict)}"` : `data-answer="${esc(b.answer)}"`}${dis}>${esc(b.label)}</button>`).join('')}${open}${link}</div>
       ${V.answering[id] ? `<p class="qstatus pending" role="status"><span class="spinner x-spin" aria-hidden="true"></span> Sending…</p>` : ''}
@@ -124,7 +136,8 @@
       V.answered[qid] = shown;
       if (q) { V.answeredQ[qid] = q; reviewedPut(q, body); }
       delete V.own[qid];
-      toast('Answer sent.');
+      if (q) walked(q.message.from, q.message.ticket);
+      if (!nextBar()) toast('Answer sent.'); // the bar to the next one says it, and nothing covers it
       refresh();
     } catch (x) {
       if (x instanceof Cut) return cut();

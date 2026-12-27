@@ -127,9 +127,36 @@
     return items.length ? `<details class="x-fold x-away" data-needs-read${V.readOpen ? ' open' : ''}><summary class="btn ghost sm"><span class="chev" aria-hidden="true"></span>${items.length} read, still open</summary>
       <p class="meta x-list-note">Reading answers nothing: these are still open on their tickets and on your computer.</p><div class="x-needs">${items.map((it) => needsCard(it, false)).join('')}</div></details>` : '';
   }
+  // nothing waits: what is going on, in the rows of the Tickets list (ORCH-6361)
+  function idleHtml() {
+    const day = new Date(); day.setHours(0, 0, 0, 0);
+    const l = R.idleLists(ticketsShown(), shownWs().filter((w) => !P.offline && !reachable(w)).map((w) => w.id), day.getTime());
+    const part = (title, rows, icon, tone) => (!rows.length ? '' : `<section class="card short-group" aria-label="${title}" data-idle><div class="card-h x-group-h"><strong>${title}</strong></div>${rows.map((r) => {
+      const t = tById(r.id), w = wsById(t.ws);
+      return `<button type="button" class="short-row" data-open-ticket="${esc(t.id)}"><span class="short-ic" data-tone="${tone}">${ic(icon, 16)}</span><span class="grow"><span class="short-title">${t.key ? `<span class="key">${esc(t.key)}</span> ` : ''}${esc(t.title)}</span><span class="short-fact wrap">${esc([w && w.name, r.line].filter(Boolean).join(' · '))}</span></span><span class="short-side"><time class="meta">${esc(when(t.at))}</time></span></button>`;
+    }).join('')}</section>`);
+    return part('Working now', l.working, 'bolt', 'info') + part('Finished today', l.finished, 'check', 'ok');
+  }
+  // After an answer in an open chat: the next one that waits for the person (ORCH-6361). Another chat, or the x, ends it.
+  function walked(ws, tid) {
+    const here = V.kind === 'ticket' ? V.id : V.kind === 'chat' ? V.id + '/' : null;
+    if (here !== null && here === ws + '/' + (V.kind === 'ticket' ? tid || '' : '')) V.walk = here;
+  }
+  function nextBar() {
+    const here = V.kind === 'ticket' ? V.id : V.kind === 'chat' ? V.id + '/' : null;
+    if (here === null || V.walk !== here) return '';
+    if (V.tab === 'needs' && !matchMedia('(max-width:720px)').matches) return ''; // the list itself stands beside the chat
+    // in a workspace's own chat the cards of its tickets show too: they come first there
+    const n = R.nextNeed(needsItems().map((it) => ({ ...it, place: V.kind === 'chat' && it.ws === V.id ? here : it.ws + '/' + (it.ticket || '') })), here);
+    if (!n) return '';
+    const it = n.next, said = it.q ? ((it.q.message.body || {}).question || it.q.message.body || {}) : { title: it.m.summary };
+    const t = it.ticket && tById(it.ws + '/' + it.ticket), w = wsById(it.ws) || {}, kind = it.q ? (isReviewQ(it.q) ? 'Result' : 'Question') : it.m.kind === 'command' ? 'Permission' : it.m.subtype === 'review' ? 'Result' : 'Question', title = t ? t.title : said.title || said.text || w.name;
+    return `<div class="banner" data-next-bar><div class="grow"><strong>${esc(n.words)}</strong><p class="truncate">${esc(title)}</p><span class="meta">${esc(kind + ' · ' + (w.name || ''))}</span></div>
+      <div class="actions"><button type="button" class="btn outline sm" ${t ? `data-open-ticket="${esc(t.id)}"` : `data-open-chat="${esc(it.ws)}"`}>Next</button><button type="button" class="btn ghost icon sm" data-next-close aria-label="Close">${ic('x', 14)}</button></div></div>`;
+  }
   function needsHtml() {
     const items = needsItems();
-    if (!items.length) return `<div class="empty-state"><span class="ico">${ic('check', 20)}</span><strong>Nothing waits for you</strong><p>Questions and results that wait for you show here, from every workspace.</p></div>${needsReadHtml()}`;
+    if (!items.length) return `<div class="empty-state"><span class="ico">${ic('check', 20)}</span><strong>Nothing waits for you</strong><p>Questions and results that wait for you show here, from every workspace.</p></div>${idleHtml()}${needsReadHtml()}`;
     return `<div class="x-needs">${items.map((it) => needsCard(it, true)).join('')}</div>${needsReadHtml()}
       <p class="meta x-list-note">Questions and results that wait for you, from every workspace. Answer them here.</p>`;
   }
@@ -256,12 +283,13 @@
     const note = up ? upWords(up) : !reachable(w) ? 'Not reachable. Your message waits until it is back.' : g ? 'Everyone in this group reads it.' : !t ? 'Your helper answers here. For a piece of work use New ticket.' : status(t) === 'done' ? 'Saved for the next run.' : mentionables().length ? 'Your helper reads it after the current step. Type @ to ask another workspace in this chat.' : 'Your helper reads it after the current step.';
     const label = g ? 'Write to the group' : t ? 'Write about this ticket' : 'Write a message';
     const hint = 'Write a message'; // a longer one is cut at phone width (ORCH-4939); the title says where it goes
-    return `<form class="x-composer" data-composer${g ? ` data-group="${esc(g.key)}"` : ''}><div class="menu-pop x-mentions" role="listbox" aria-label="Workspaces in this chat" data-mention-list hidden></div><div class="x-staged" data-staged>${V.staged.map((f, i) => `<span class="x-chip">${fileChip(f)}<button type="button" class="btn ghost icon xs" data-unstage="${i}" aria-label="Remove ${esc(f.name)}">${ic('x', 14)}</button></span>`).join('')}</div>
+    const bar = g ? '' : nextBar();
+    return `${bar ? `<div class="x-col">${bar}` : ''}<form class="x-composer" data-composer${g ? ` data-group="${esc(g.key)}"` : ''}><div class="menu-pop x-mentions" role="listbox" aria-label="Workspaces in this chat" data-mention-list hidden></div><div class="x-staged" data-staged>${V.staged.map((f, i) => `<span class="x-chip">${fileChip(f)}<button type="button" class="btn ghost icon xs" data-unstage="${i}" aria-label="Remove ${esc(f.name)}">${ic('x', 14)}</button></span>`).join('')}</div>
       <div class="x-composer-line"><label class="btn icon ghost" aria-label="Add files or photos">${ic('clip', 18)}<input type="file" class="sr-only" data-attach multiple></label>
       <textarea class="input" name="text" rows="1" autocomplete="off" maxlength="20000" aria-label="${esc(label)}" placeholder="${esc(hint)}"${up ? ' readonly' : ''}${t && mentionables().length ? ' role="combobox" aria-autocomplete="list" aria-expanded="false"' : ''}></textarea>
       ${geoButton()}${micButton('composer')}
       <button class="btn primary" type="submit" aria-label="Send"${up ? ' disabled aria-busy="true"' : ''}>${ic('send', 16)}<span class="x-send-word">Send</span></button></div>
-      ${V.rec === 'composer' ? recBar() : ''}<p class="meta" data-note${up ? ' role="status"' : ''}>${up ? '<span class="spinner x-spin" aria-hidden="true"></span> ' : ''}${esc(note)}</p></form>`;
+      ${V.rec === 'composer' ? recBar() : ''}<p class="meta" data-note${up ? ' role="status"' : ''}>${up ? '<span class="spinner x-spin" aria-hidden="true"></span> ' : ''}${esc(note)}</p></form>${bar ? '</div>' : ''}`;
   }
   // Voice: recorded in this tab, written out by the relay (POST /v1/phone/transcribe), put in the box to check first.
   const micOk = () => !!(window.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);

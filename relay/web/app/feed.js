@@ -280,6 +280,7 @@
     try {
       await api('POST', '/v1/feed/messages', await signedBody(msg));
       delete F.pend[pk];
+      walked(wsOfItem(m), tidOf(m));
     } catch (x) {
       if (x instanceof Cut) return cut();
       if (x.status === 409 && x.body && x.body.settled) { delete F.pend[pk]; const s = x.body.settled; toast((m.kind === 'command' ? 'Already decided: ' : 'Already answered: ') + stateLabel({ value: s.value, where: s.where }) + '.', true); }

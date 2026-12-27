@@ -28,6 +28,7 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | what the Tickets list of the phone and the web app shows (owner, ORCH-6353) | All / Active / Needs you, and the workspaces; "Show all tickets" | (this phone or browser keeps it) | - |
 | a ticket the person follows, on Home and in Tickets › Pinned, also after it is closed (owner, ORCH-6227) | Pin (button) / Pinned (button, card, tab); "Pin this ticket"; "Got it" (off Home only) | `pinned`, `orch ticket list --pinned` | Star (for a pin), Favourite (for a pin), Watch (for a pin), Bookmark (for a pin) |
 | what the ticket chat of the phone and the web app keeps after Accept (owner, ORCH-6358) | "You accepted this" with the time | (this phone or browser keeps it) | - |
+| the walk through Needs you on the phone and in the web app (owner, ORCH-6361) | "2 more need you", Next (the bar after an answer); Working now / Finished today (an empty list); "Suggested: <answer>. <reason>" | `because` (the reason) | - |
 | question with options | Question / Your answer | `question`, `q1` | Approval, Sign-off |
 | a click that decides for the person (a sync address, which version to keep) | Confirm / Needs your OK / Confirmed | `sign` (the click), `seen` | Sign, Signed, Signature, signed, signature ("Sign in" for the page login stays) |
 | a question the helper withdrew | Taken back: <reason> | `--take-back`, `taken_back` | Cancelled, Deleted, Withdrawn |

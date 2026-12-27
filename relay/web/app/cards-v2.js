@@ -56,8 +56,9 @@
     const [asked, more] = askedSplit(m);
     const result = m.subtype === 'review' && m.details ? `<p class="muted">${rich(m.details)}</p>` : (asked ? `<p class="x-pre">${rich(asked)}</p>` : '') + detailsFold({ id: m.id, details: more });
     const t = tidOf(m) && tById(wsOfItem(m) + '/' + tidOf(m)), here = t && V.kind === 'ticket' && V.id === t.id;
+    const best = opts.find((o) => o.recommended), body = m.body || {}, why = open && best && m.subtype !== 'review' && !body.request_card ? whyLine(optWord(m, best.label), body.because) : '';
     const link = t && !here ? `<div class="row"><button type="button" class="btn ghost sm" data-open-ticket="${esc(t.id)}">Open ticket</button></div>` : '';
-    return `<section class="qcard" aria-label="Question" data-item="${esc(m.id)}"${open ? '' : ' data-phase="sent"'}><p class="qmeta meta">${open ? '<span class="badge needs">Needs you</span> ' : ''}Question</p><h3>${rich(m.summary)}</h3>${result}${box}${buttons}${cardFoot(m, open)}${waits}${told ? '' : settledLine(m)}${link}</section>`;
+    return `<section class="qcard" aria-label="Question" data-item="${esc(m.id)}"${open ? '' : ' data-phase="sent"'}><p class="qmeta meta">${open ? '<span class="badge needs">Needs you</span> ' : ''}Question</p><h3>${rich(m.summary)}</h3>${result}${open && m.subtype === 'review' && !here ? oneResult(t) : ''}${why}${box}${buttons}${cardFoot(m, open)}${waits}${told ? '' : settledLine(m)}${link}</section>`;
   }
   const DOES = { start_ticket: 'start a ticket here', make_ticket: 'make a ticket here', open_chat: 'open a chat with you' };
   const DOING = { start_ticket: 'start tickets', make_ticket: 'make tickets', open_chat: 'open chats' };

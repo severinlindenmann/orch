@@ -2203,6 +2203,346 @@
      "open": 0
     }
    ]
+  },
+  {
+   "why": "why an answer is suggested",
+   "fn": "suggestion",
+   "args": [
+    "TIMESTAMP",
+    "The old files carry a time of day; DATE would lose it."
+   ],
+   "want": {
+    "lead": "Suggested: TIMESTAMP.",
+    "reason": "The old files carry a time of day; DATE would lose it."
+   }
+  },
+  {
+   "why": "no reason, no line",
+   "fn": "suggestion",
+   "args": [
+    "TIMESTAMP",
+    null
+   ],
+   "want": null
+  },
+  {
+   "why": "a reason of spaces is none",
+   "fn": "suggestion",
+   "args": [
+    "TIMESTAMP",
+    "  \n "
+   ],
+   "want": null
+  },
+  {
+   "why": "nothing is suggested: no line",
+   "fn": "suggestion",
+   "args": [
+    null,
+    "The old files carry a time of day; DATE would lose it."
+   ],
+   "want": null
+  },
+  {
+   "why": "an option that ends its own sentence, a reason on two lines",
+   "fn": "suggestion",
+   "args": [
+    "Now?",
+    "One\ntwo"
+   ],
+   "want": {
+    "lead": "Suggested: Now?",
+    "reason": "One two"
+   }
+  },
+  {
+   "why": "the next one and how many are left",
+   "fn": "nextNeed",
+   "args": [
+    [
+     {
+      "id": "m1",
+      "place": "a/t1"
+     },
+     {
+      "id": "m2",
+      "place": "b/t2"
+     }
+    ],
+    "a/t9"
+   ],
+   "want": {
+    "next": {
+     "id": "m1",
+     "place": "a/t1"
+    },
+    "left": 2,
+    "words": "2 more need you"
+   }
+  },
+  {
+   "why": "one left",
+   "fn": "nextNeed",
+   "args": [
+    [
+     {
+      "id": "m2",
+      "place": "b/t2"
+     }
+    ],
+    "a/t1"
+   ],
+   "want": {
+    "next": {
+     "id": "m2",
+     "place": "b/t2"
+    },
+    "left": 1,
+    "words": "1 more needs you"
+   }
+  },
+  {
+   "why": "this chat still asks something",
+   "fn": "nextNeed",
+   "args": [
+    [
+     {
+      "id": "m2",
+      "place": "b/t2"
+     },
+     {
+      "id": "m1",
+      "place": "a/t1"
+     }
+    ],
+    "a/t1"
+   ],
+   "want": null
+  },
+  {
+   "why": "nothing is left",
+   "fn": "nextNeed",
+   "args": [
+    [],
+    "a/t1"
+   ],
+   "want": null
+  },
+  {
+   "why": "the first open step, without the declined one",
+   "fn": "stepWords",
+   "args": [
+    {
+     "total": 4,
+     "checklist": [
+      {
+       "text": "Find the files",
+       "done": true
+      },
+      {
+       "text": "Skip",
+       "wont_do": true
+      },
+      {
+       "text": "Read the  export file"
+      },
+      {
+       "text": "Compare"
+      }
+     ]
+    }
+   ],
+   "want": "step 2 of 3: Read the export file"
+  },
+  {
+   "why": "the list was cut: no guess",
+   "fn": "stepWords",
+   "args": [
+    {
+     "total": 9,
+     "checklist": [
+      {
+       "text": "Find the files",
+       "done": true
+      },
+      {
+       "text": "Skip",
+       "wont_do": true
+      },
+      {
+       "text": "Read the  export file"
+      },
+      {
+       "text": "Compare"
+      }
+     ]
+    }
+   ],
+   "want": ""
+  },
+  {
+   "why": "all done",
+   "fn": "stepWords",
+   "args": [
+    {
+     "checklist": [
+      {
+       "text": "a",
+       "done": true
+      }
+     ]
+    }
+   ],
+   "want": ""
+  },
+  {
+   "why": "what is going on: at work (its computer away), finished today, three at most; not one that is saved or asks",
+   "fn": "idleLists",
+   "args": [
+    [
+     {
+      "id": "w1",
+      "ws": "a",
+      "status": "working",
+      "at": "2026-12-27T08:00:00Z",
+      "view": {
+       "status": "active",
+       "total": 4,
+       "checklist": [
+        {
+         "text": "Find the files",
+         "done": true
+        },
+        {
+         "text": "Skip",
+         "wont_do": true
+        },
+        {
+         "text": "Read the  export file"
+        },
+        {
+         "text": "Compare"
+        }
+       ]
+      }
+     },
+     {
+      "id": "w2",
+      "ws": "b",
+      "status": "working",
+      "at": "2026-12-27T09:00:00Z",
+      "view": {
+       "status": "active"
+      }
+     },
+     {
+      "id": "b1",
+      "ws": "a",
+      "status": "working",
+      "at": "2026-12-27T10:00:00Z",
+      "view": {
+       "status": "open"
+      }
+     },
+     {
+      "id": "q1",
+      "ws": "a",
+      "status": "needs",
+      "at": "2026-12-27T10:00:00Z",
+      "view": {
+       "status": "active"
+      }
+     },
+     {
+      "id": "d0",
+      "ws": "a",
+      "status": "done",
+      "at": "2026-12-26T23:00:00Z",
+      "view": {
+       "status": "done"
+      }
+     },
+     {
+      "id": "d1",
+      "ws": "a",
+      "status": "done",
+      "at": "2026-12-27T11:00:00Z",
+      "view": {
+       "status": "done"
+      }
+     },
+     {
+      "id": "d2",
+      "ws": "a",
+      "status": "done",
+      "at": "2026-12-27T12:00:00Z",
+      "view": {
+       "status": "done"
+      }
+     },
+     {
+      "id": "d3",
+      "ws": "a",
+      "status": "done",
+      "at": "2026-12-27T13:00:00Z",
+      "view": {
+       "status": "done"
+      }
+     },
+     {
+      "id": "d4",
+      "ws": "a",
+      "status": "done",
+      "at": "2026-12-27T14:00:00Z",
+      "view": {
+       "status": "done"
+      }
+     }
+    ],
+    [
+     "b"
+    ],
+    1798329600000
+   ],
+   "want": {
+    "working": [
+     {
+      "id": "w2",
+      "line": "Computer not reachable"
+     },
+     {
+      "id": "w1",
+      "line": "Working · step 2 of 3: Read the export file"
+     }
+    ],
+    "finished": [
+     {
+      "id": "d4",
+      "line": "Done"
+     },
+     {
+      "id": "d3",
+      "line": "Done"
+     },
+     {
+      "id": "d2",
+      "line": "Done"
+     }
+    ]
+   }
+  },
+  {
+   "why": "nothing at all",
+   "fn": "idleLists",
+   "args": [
+    [],
+    [],
+    1798329600000
+   ],
+   "want": {
+    "working": [],
+    "finished": []
+   }
   }
  ]
 }

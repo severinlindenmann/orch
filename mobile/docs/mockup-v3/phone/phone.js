@@ -90,7 +90,7 @@ const IT = {
 };
 
 const QS = {
-  q1: { type: 'mc', text: 'How should the Workspaces list be sorted?', opts: [{ l: 'Newest message first', sug: true }, { l: 'Alphabetical' }, { l: 'Unread first' }, { l: 'None of these', no: true }] },
+  q1: { type: 'mc', because: 'You open the workspace that wrote last nine times out of ten.', text: 'How should the Workspaces list be sorted?', opts: [{ l: 'Newest message first', sug: true }, { l: 'Alphabetical' }, { l: 'Unread first' }, { l: 'None of these', no: true }] },
   q2: { type: 'yn', text: 'Keep search at the top of the Workspaces list?', opts: [{ l: 'Yes' }, { l: 'No' }] },
   q3: { type: 'mc', text: 'What should a tap on a shared file do?', opts: [{ l: 'Open it inside the app', sug: true }, { l: 'Open it in Safari' }, { l: 'Ask every time' }, { l: 'None of these', no: true }] },
   q4: { type: 'free', text: 'What should stand under the app icon on the home screen?' },
@@ -272,7 +272,8 @@ const toggle = (on, act, label) => `<button class="w-sw ${on ? 'on' : ''}" role=
 // ORCH-5922: what waits for you, from every workspace. Questions that hold up work, then results to check.
 function needs() {
   const open = [...CHATS, ...SPACES].filter(c => !state.hidden[c.ws]).flatMap(c => c.msgs.filter(m => m.q && !state.ans[m.q]).map(m => ({ c, m, q: QS[m.q] })));
-  return { holds: open.filter(x => x.q.type !== 'done'), results: open.filter(x => x.q.type === 'done') };
+  if (state.nothing) return { holds: [], results: [] }; // the two sample states of the list: #/needs?nothing, #/needs?one
+  return { holds: state.oneLook ? [] : open.filter(x => x.q.type !== 'done'), results: open.filter(x => x.q.type === 'done') };
 }
 function tabs(on) {
   const n = needs(), count = n.holds.length + n.results.length;
@@ -280,11 +281,29 @@ function tabs(on) {
   return `<nav class="w-tabs">${tab('needs', '#/needs', 'Needs you', count)}${tab('tickets', '#/tickets', 'Tickets')}${tab('home', '#/', 'Workspaces')}${tab('inbox', '#/needs', 'Inbox')}</nav>`;
 }
 // one card that holds up work: on Needs you, and in the Needs you part of a Space
-const needCard = ({ c, m, q }, inSpace) => `<div class="w-card w-need w-holds"><a href="#/${c.space ? 'space' : 'chat'}/${c.id}"><small class="w-warn">Question · ${inSpace ? q.key : `${esc(ws(c.ws).name)} · ${c.space ? esc(c.title) : c.key}`}</small><b>${esc(q.ticket || c.title)}</b></a><p>${esc(q.text)}</p><div class="w-needbtns">${(q.opts || []).filter(o => !o.no).map((o, i) => `<button class="w-btn ${o.sug || (!q.opts.some(x => x.sug) && !i) ? '' : 'w-ghost'}" data-act="ans" data-q="${m.q}" data-i="${i}">${esc(o.l)}</button>`).join('') || `<a class="w-btn w-ghost" href="#/${c.space ? 'space' : 'chat'}/${c.id}?reply=${m.q}">Reply</a>`}</div><div class="w-needfoot"><a href="#/${c.space ? 'space' : 'chat'}/${c.id}?reply=${m.q}">Write your own</a><button data-act="discard" data-q="${m.q}">Discard</button><time>${q.time || c.time}</time></div></div>`;
+const needCard = ({ c, m, q }, inSpace) => `<div class="w-card w-need w-holds"><a href="#/${c.space ? 'space' : 'chat'}/${c.id}"><small class="w-warn">Question · ${inSpace ? q.key : `${esc(ws(c.ws).name)} · ${c.space ? esc(c.title) : c.key}`}</small><b>${esc(q.ticket || c.title)}</b></a><p>${esc(q.text)}</p>${whyLine(q)}<div class="w-needbtns">${(q.opts || []).filter(o => !o.no).map((o, i) => `<button class="w-btn ${o.sug || (!q.opts.some(x => x.sug) && !i) ? '' : 'w-ghost'}" data-act="ans" data-q="${m.q}" data-i="${i}">${esc(o.l)}</button>`).join('') || `<a class="w-btn w-ghost" href="#/${c.space ? 'space' : 'chat'}/${c.id}?reply=${m.q}">Reply</a>`}</div><div class="w-needfoot"><a href="#/${c.space ? 'space' : 'chat'}/${c.id}?reply=${m.q}">Write your own</a><button data-act="discard" data-q="${m.q}">Discard</button><time>${q.time || c.time}</time></div></div>`;
+// ORCH-6361: why an answer is suggested. No reason, no line.
+const whyLine = q => { const o = q.because && (q.opts || []).find(x => x.sug); return o ? `<p class="w-because"><b>Suggested: ${esc(o.l)}.</b> ${esc(q.because)}</p>` : ''; };
+// ORCH-6361: a result that is one picture or page stands on its card, large enough to check. #/needs?one shows it.
+const oneCard = ({ c, m, q }) => `<div class="w-card w-need"><a href="#/chat/${c.id}"><small>Result · ${esc(ws(c.ws).name)} · ${c.key}</small><b>${esc(c.title)}</b></a><a class="w-att w-img" href="#/open/shot1" aria-label="Open the picture in full"><span class="w-ph w-ph1"></span></a><div class="w-needbtns"><button class="w-btn" data-act="acceptone" data-q="${m.q}">Accept</button><a class="w-btn w-ghost" href="#/chat/${c.id}?reply=${m.q}">Ask for changes</a></div></div>`;
+// ORCH-6361: nothing needs you: what is worked on now and what was finished today, three of each at most.
+function idle() {
+  const all = WS.filter(w => !state.hidden[w.id]).flatMap(w => chatsOf(w.id)).filter(c => c.key);
+  const row = (c, st, say, i) => `<a class="w-row w-hit" href="#/chat/${c.id}"><span class="w-rc"><span class="w-r1"><b>${esc(c.title)}</b><time>${st === 'done' ? `0${8 - i}:${i}5` : esc(c.time || '')}</time></span><span class="w-r2"><span class="w-pv one">${c.key} · ${esc(ws(c.ws).name)}</span></span><span class="w-tst w-tst-${st}">${say}</span></span></a>`;
+  const part = (title, st, say) => { const list = all.filter(c => c.status === st).slice(0, 3); return list.length ? `<h3 class="w-sec">${title}</h3><div class="w-list">${list.map((c, i) => row(c, st, say(c), i)).join('')}</div>` : ''; };
+  return part('Working now', 'work', c => ws(c.ws).offline ? 'Computer not reachable' : 'Working · step 2 of 4: Check the result') + part('Finished today', 'done', () => 'Done');
+}
+// ORCH-6361: after an answer in a chat, the next one that needs you. Next opens it, the X closes the bar.
+function nextBar(id) {
+  const { holds, results } = needs(), all = [...holds, ...results];
+  if (state.walk !== id || !all.length || all.some(x => x.c.id === id)) return '';
+  const { c, q } = all[0];
+  return `<div class="w-nextbar" role="status"><span><b>${all.length === 1 ? '1 more needs you' : all.length + ' more need you'}</b><span>${esc(q.ticket || c.title)}</span><small>${q.type === 'done' ? 'Result' : 'Question'} · ${esc(ws(c.ws).name)}</small></span><a class="w-btn w-ghost" data-replace href="#/${c.space ? 'space' : 'chat'}/${c.id}">Next</a><button data-act="walkend" aria-label="Close">${ic('x')}</button></div>`;
+}
 function scrNeeds() {
   const { holds, results } = needs();
-  const result = ({ c }) => `<div class="w-card w-need"><small>Result · ${esc(ws(c.ws).name)} · ${c.key}</small><b>${esc(c.title)}</b><div class="w-needbtns"><a class="w-btn" href="#/chat/${c.id}">Open the result</a></div></div>`;
-  const body = holds.length + results.length ? `${holds.length ? `<h3 class="w-needh">Holds up work</h3>${holds.map(x => needCard(x)).join('')}` : ''}${results.length ? `<h3 class="w-needh">Results to check</h3>${results.map(result).join('')}` : ''}` : '<p class="w-foot">Nothing needs you.</p>';
+  const result = (x) => state.oneLook ? oneCard(x) : openCard(x), openCard = ({ c }) => `<div class="w-card w-need"><small>Result · ${esc(ws(c.ws).name)} · ${c.key}</small><b>${esc(c.title)}</b><div class="w-needbtns"><a class="w-btn" href="#/chat/${c.id}">Open the result</a></div></div>`;
+  const body = holds.length + results.length ? `${holds.length ? `<h3 class="w-needh">Holds up work</h3>${holds.map(x => needCard(x)).join('')}` : ''}${results.length ? `<h3 class="w-needh">Results to check</h3>${results.map(result).join('')}` : ''}` : '<p class="w-foot">Nothing needs you.</p>' + idle();
   return `<div class="w-scr"><header class="w-nb"><h1 class="w-lt">Needs you</h1></header><div class="w-body">${body}</div>${tabs('needs')}</div>`;
 }
 
@@ -451,7 +470,7 @@ function qHTML(c, m) {
   // ORCH-3434: the answer shows at once; the line says where it is (Sent, then Accepted once the workspace wrote again)
   if (a) body = `<div class="w-qdone">${ic('check')}<span>${a.discard ? 'You discarded this question' : `You answered: <b>${esc(a.text)}</b>`} · ${a.accepted ? 'Accepted' : 'Sent'}</span><button data-act="undo" data-q="${m.q}">${ic('undo')}Undo</button></div>`;
   // ORCH-3336: Discard closes a question that no longer matters (the dashboard's word); never on a Finished card
-  else body = qButtons(m.q) + (q.type === 'done' ? '' : `<div class="w-qopts"><button class="w-qb w-qno" data-act="discard" data-q="${m.q}">Discard</button></div>`);
+  else body = whyLine(q) + qButtons(m.q) + (q.type === 'done' ? '' : `<div class="w-qopts"><button class="w-qb w-qno" data-act="discard" data-q="${m.q}">Discard</button></div>`);
 
 
   const label = q.key ? `<span class="w-qtag">Question</span><div class="w-nm w-from">${q.key} · ${esc(q.ticket)}</div>` : q.type === 'done' ? `<span class="w-qtag w-qfin">${ic('check')}Finished</span>` : `<span class="w-qtag">Question</span>`;
@@ -529,7 +548,7 @@ function scrChat(id, q) {
   const sheet = state.sheet === 'attach' ? `<div class="w-scrim" data-act="closesheet">${plusSheet(c)}</div>` : state.sheet === 'keyask' && state.keyask ? `<div class="w-scrim" data-act="closesheet">${keySheet(c)}</div>` : state.sheet === 'helper' && helperOf(c) ? `<div class="w-scrim" data-act="closesheet">${helperSheet(c)}</div>` : '';
   return `<div class="w-scr w-chat"><header class="w-cb">${backLink('#/ws/' + c.ws, others ? String(others) : '')}<a class="w-cbid" href="#/info/${c.id}" aria-label="Chat info">${chatAv(c, 'sm')}<span><b>${esc(c.title)}</b><small>${sub}</small></span></a>${helperPill(c)}</header>
   ${banner}<div class="w-body w-wall" id="thread">${c.msgs.map((m, i) => { if (m.k === 'working' && helperOf(c) === 'stopped') return ''; const n = c.msgs[i + 1], p = c.msgs[i - 1]; return msgHTML(c, m, !n || n.from !== m.from || m.tick === 'fail' ? 'tail' : '', !p || p.from !== m.from); }).join('')}</div>
-  ${replyBar}<footer class="w-cp ${state.kb ? 'w-onkb2' : ''}"><button class="w-cpb" data-act="attach" aria-label="Share or start something">${ic('plus')}</button><label class="w-cpf"><input id="msg" type="text" placeholder="${rq ? 'Type your answer' : 'Message'}" aria-label="Message" autocomplete="off"></label><button class="w-cpb w-cpsend" id="sendbtn" data-act="send" aria-label="Voice message">${ic('mic')}</button></footer>${state.kb ? keyboard() : ''}${sheet}${sheetWrap(c)}${state.menu != null ? ctxMenu(c) : ''}</div>`;
+  ${nextBar(id)}${replyBar}<footer class="w-cp ${state.kb ? 'w-onkb2' : ''}"><button class="w-cpb" data-act="attach" aria-label="Share or start something">${ic('plus')}</button><label class="w-cpf"><input id="msg" type="text" placeholder="${rq ? 'Type your answer' : 'Message'}" aria-label="Message" autocomplete="off"></label><button class="w-cpb w-cpsend" id="sendbtn" data-act="send" aria-label="Voice message">${ic('mic')}</button></footer>${state.kb ? keyboard() : ''}${sheet}${sheetWrap(c)}${state.menu != null ? ctxMenu(c) : ''}</div>`;
 }
 
 /* ---------- opening a shared thing ---------- */
@@ -1137,7 +1156,7 @@ const INDEX = [
   ['6 · Shared file, picture, link', [['In the chat', '#/chat/fern-20?at=files'], ['File opens in the app', '#/open/notes'], ['Picture opens in the app', '#/open/shot1'], ['Link opens with its key', '#/open/test'], ['This link ended', '#/open/price26'], ['Save to Files / Open in Safari', '#/open/test?sheet=share'], ['Share a photo or file', '#/chat/fern-20?sheet=attach']]],
   ['7 · Finished work', [['Looks good / Ask for changes', '#/chat/fern-18']]],
   ['8 · Several workspaces and people', [['Chat with four', '#/chat/mgmt-22'], ['+ Add workspace or person', '#/add/mgmt-22']]],
-  ['0 · Needs you', [['Questions and results from every workspace', '#/needs'], ['Pinned pages on their workspace', '#/ws/fern']]],
+  ['0 · Needs you', [['Questions and results from every workspace', '#/needs'], ['A result with one picture: Accept there', '#/needs?one'], ['Nothing needs you: what is going on', '#/needs?nothing'], ['Pinned pages on their workspace', '#/ws/fern']]],
   ['9 · Chat info', [['Chat info', '#/info/fern-20'], ['Media', '#/media/fern-20/media'], ['Files', '#/media/fern-20/files'], ['Links', '#/media/fern-20/links'], ['Chat info, four members', '#/info/mgmt-22']]],
   ['10 · New chat', [['Pick workspace', '#/new'], ['Talk, before', '#/new/fern/talk'], ['Talk, screen stays on', '#/new/fern/talk?rec=1'], ['Talk, after Stop: nothing sent yet', '#/new/fern/talk?rec=done'], ['Type, field on keyboard', '#/new/fern/type']]],
   ['11 · Voice message', [['Voice message with its words', '#/chat/fern-20?at=voice']]],
@@ -1181,7 +1200,7 @@ function render(keep, quiet) {
       case 'home':
         if (!keep) { state.swipe = r.q.get('swipe'); state.wsMenu = r.q.get('hold'); if (r.q.has('hidden')) { state.hidden = {}; for (const id of r.q.get('hidden') === 'all' ? WS.map(w => w.id) : r.q.get('hidden').split(',')) state.hidden[id] = true; state.hiddenOpen = r.q.has('open'); } }
         html = scrHome(); break;
-      case 'needs': html = scrNeeds(); break;
+      case 'needs': if (!keep) { state.oneLook = r.q.has('one'); state.nothing = r.q.has('nothing'); } html = scrNeeds(); break;
       case 'tickets': html = scrTickets(r.q.get('q') || ''); break;
       case 'ws': if (!keep) state.sheet = r.q.get('sheet') === 'wsplus' ? 'wsplus' : null; html = scrWs(s[1]); break;
       case 'search': html = scrSearch(r.q.get('q') || ''); break;
@@ -1316,7 +1335,9 @@ document.addEventListener('click', e => {
   if (!b) { if (state.kb && e.target.closest('#thread') && !e.target.closest('a,button')) { state.kb = false; render(true); } return; }
   const act = b.dataset.act, r = parse(), c = DESK ? chat(state.lastChat) : ['chat', 'read', 'info', 'space'].includes(r.seg[0]) ? chat(r.seg[1]) : null, inRead = r.seg[0] === 'read';
   switch (act) {
-    case 'ans': { const q = QS[b.dataset.q], i = +b.dataset.i; state.ans[b.dataset.q] = { opt: i, text: q.opts[i].l, time: now() }; if (c && c.status === 'ask') c.status = q.type === 'done' ? 'done' : 'work'; if (inRead) { fromIndex = true; location.hash = '#/chat/' + c.id; } else render(true); break; }
+    case 'acceptone': { const id = b.dataset.q; state.ans[id] = { opt: 0, text: QS[id].opts[0].l, time: now() }; render(true); toast('Accepted', () => { delete state.ans[id]; render(true); }); break; }
+    case 'walkend': state.walk = null; render(true); break;
+    case 'ans': { const q = QS[b.dataset.q], i = +b.dataset.i; state.walk = c ? c.id : null; state.ans[b.dataset.q] = { opt: i, text: q.opts[i].l, time: now() }; if (c && c.status === 'ask') c.status = q.type === 'done' ? 'done' : 'work'; if (inRead) { fromIndex = true; location.hash = '#/chat/' + c.id; } else render(true); break; }
     case 'discard': state.ans[b.dataset.q] = { text: 'Discarded', discard: true, time: now() }; if (c && c.status === 'ask') c.status = 'work'; if (inRead) { fromIndex = true; location.hash = '#/chat/' + c.id; } else render(true); toast('Discarded · the helper is told'); break;
     case 'undo': delete state.ans[b.dataset.q]; if (c) c.status = 'ask'; render(true); toast('Answer taken back'); break;
     case 'reply': { const m = c.msgs.find(x => x.q === b.dataset.q); if (inRead) { fromIndex = true; location.hash = '#/chat/' + c.id + '?reply=' + m.q; break; } state.reply = { chat: c.id, q: m.q, from: m.from }; render(true); break; }

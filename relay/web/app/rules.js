@@ -62,6 +62,38 @@
     return 'working';
   }
 
+  // ---- Needs you as one walk (ORCH-6361), the same rules as on the phone (WalkRules.swift, TicketStepWords.swift) ----
+  // Why an answer is suggested: "Suggested: TIMESTAMP. The old files carry a time of day." No reason, no line.
+  function suggestion(option, because) {
+    const why = typeof because === 'string' ? because.split(/\s+/).filter(Boolean).join(' ') : '';
+    if (!option || !why) return null;
+    return { lead: 'Suggested: ' + option + (/[.!?]$/.test(option) ? '' : '.'), reason: [...why].length > 200 ? [...why].slice(0, 199).join('') + '…' : why };
+  }
+  // After an answer in the chat `here` ("<workspace>/<ticket>"): the next entry of Needs you and how many are left. null =
+  // none, or that chat still asks something itself: it comes first.
+  function nextNeed(items, here) {
+    if (!items.length || items.some((it) => it.place === here)) return null;
+    return { next: items[0], left: items.length, words: items.length === 1 ? '1 more needs you' : items.length + ' more need you' };
+  }
+  // The step a ticket is on: "step 2 of 4: Read the export file"; '' when the list of steps is not whole or all are done.
+  function stepWords(view) {
+    const l = (view && view.checklist) || [], v = view || {};
+    if (!l.length || (typeof v.total === 'number' && v.total !== l.length)) return '';
+    const steps = l.filter((s) => !s.wont_do), i = steps.findIndex((s) => !s.done);
+    if (i < 0) return '';
+    const name = String(steps[i].text || '').split(/\s+/).filter(Boolean).join(' ');
+    return `step ${i + 1} of ${steps.length}` + (name ? ': ' + name : '');
+  }
+  // An empty Needs you: what is worked on now and what was finished today, three of each at most. since = the start of today.
+  function idleLists(tickets, away, since) {
+    const at = (t) => Date.parse(t.at || 0) || 0, list = tickets.slice().sort((a, b) => at(b) - at(a));
+    const line = (t) => (away.includes(t.ws) ? 'Computer not reachable' : ['Working', stepWords(t.view)].filter(Boolean).join(' · '));
+    return {
+      working: list.filter((t) => (t.view || {}).status === 'active' && t.status === 'working').slice(0, 3).map((t) => ({ id: t.id, line: line(t) })),
+      finished: list.filter((t) => (t.view || {}).status === 'done' && at(t) >= since).slice(0, 3).map((t) => ({ id: t.id, line: 'Done' })),
+    };
+  }
+
   // The words on a ticket's status badge (one word set for list and page).
   const STATUS_WORD = { needs: 'Needs you', review: 'Review', working: 'Working', done: 'Done' };
 
@@ -477,7 +509,7 @@
   // General chat (ORCH-6216): "Got it", "working" and where a text was put are marks on my own text, never lines of the chat.
   const isMark = (b) => !!b && !!((b.update && ['ack', 'working'].includes(b.update.kind)) || b.sorted);
 
-  const api = { reviewSaid, isMark, keepFiles, askedFile, askedLast, FILE_WHY, mediaOf, linkParts, ticketStatus, ticketGroups, TICKET_SHOW, ticketPicked, ticketFilter, namesLine, filterHides, stampOf, ticketFact, STATUS_WORD, installMode, tabOf, ticketView, stopView, liveWord, reviewButtons, presence, initials, FRESH_MS,
+  const api = { suggestion, nextNeed, stepWords, idleLists, reviewSaid, isMark, keepFiles, askedFile, askedLast, FILE_WHY, mediaOf, linkParts, ticketStatus, ticketGroups, TICKET_SHOW, ticketPicked, ticketFilter, namesLine, filterHides, stampOf, ticketFact, STATUS_WORD, installMode, tabOf, ticketView, stopView, liveWord, reviewButtons, presence, initials, FRESH_MS,
     groupDrop, cleanName, groupsOf, groupEventText, taskLabel, groupReplyTo, teamMembers, stripText, teamCandidates, addText, addedLine,
     mentionQuery, mentionMatches, mentionInsert, mentionsKept, dashboardUrl, publishLink, startRows, placeRows, imageAnchor, htmlAnchor, feedbackOf,
     feedbackText, locationOf, mapLink, canSpeak };
