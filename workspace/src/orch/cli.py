@@ -1213,7 +1213,9 @@ def _ticket_parsers(sub, common):
     g.add_argument(
         "--ask", nargs=2, metavar=("ID", "TEXT"), help="ask for the yes this one waits for (what is ready)"
     )
+    g.add_argument("--change", metavar="GUESS", help="a person: this guess is wrong; say with --to what is right")
     g.add_argument("--fill", action="store_true", help=argparse.SUPPRESS)  # the New ticket page
+    x.add_argument("--to", metavar="TEXT", help="with --change: what is right")
     x = t.add_parser(
         "tidy",
         parents=[common],

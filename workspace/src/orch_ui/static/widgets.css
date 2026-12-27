@@ -5760,6 +5760,11 @@ p.queue-sep{padding-top:var(--s2)}
 .setup-words{display:grid;color:var(--text-muted)}
 .setup-guess{display:flex;flex-wrap:wrap;align-items:center;gap:0 var(--s2);color:var(--text-muted)}
 .setup-guess.all{display:grid;gap:var(--s1)}
+.setup-guess-val{display:inline;min-height:0;padding:0 var(--s1);white-space:normal;text-align:left;font-size:inherit;color:var(--text);text-decoration:underline dashed var(--brand);text-underline-offset:var(--s1)}
+.setup-guess-val.blank{text-decoration-color:var(--warning)}
+.setup-guess-edit{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s1) var(--s2);width:100%}
+.setup-guess-edit .input{flex:1 1 calc(var(--s9) * 3);min-width:0}
+.setup-zoom{display:none}
 .setup-see h2{font-size:var(--fs-meta);font-weight:500;color:var(--text-muted)}
 .setup .setup-plan{display:grid;gap:var(--s3);padding:var(--s4)}
 .setup-tasks{list-style:none;margin:0;padding:0;display:grid;gap:var(--s2)}
@@ -5797,6 +5802,9 @@ p.queue-sep{padding-top:var(--s2)}
   .setup-acts>.primary{flex:1;justify-content:center}
   .setup-acts>.meta{display:none}
   .setup :is(.btn,.chosen){min-height:var(--touch)}
+  .setup .setup-guess-val{min-height:0;padding-block:calc((var(--touch) - 1lh) / 2)}
+  .setup-zoom{display:inline-flex;justify-self:start}
+  .setup-see:not(.big) .setup-pic{max-height:calc(var(--s9) * 2.6);overflow:hidden;-webkit-mask-image:linear-gradient(var(--ink) 70%,transparent);mask-image:linear-gradient(var(--ink) 70%,transparent)}
   .setup-head h1{font-size:var(--fs-4)}
   .chosen>.btn{min-width:var(--touch)}
   .chosen-opts{max-height:none;grid-template-columns:minmax(0,1fr)}

@@ -11,7 +11,7 @@ const ticket = (choices = {}, more = {}) => ({id:'t_abc123', key:'ORCH-1', title
 const poll = () => ({id:'publish.answers', name:'Collect answers', how:'Everyone picks a Friday', tell:'x', by:'orch', task:'c2', yes:'Shared only after your yes. Anyone who has the link can open it.'});
 function setup({t = ticket(), logins = '', noTool = false, start = {ok:true}, stored = null} = {}) {
   const calls = [], drawn = {n:0};
-  const node = (tag, props = {}, ...kids) => ({tag, props:{...props}, kids:kids.flat(9).filter(k => k != null), style:{setProperty() {}}});
+  const node = (tag, props = {}, ...kids) => ({tag, props:{...props}, kids:kids.flat(9).filter(k => k != null), style:{setProperty() {}}, addEventListener() {}});
   const c = {Date, Math, Map, Set, JSON, Object, Array, String, array:v => Array.isArray(v) ? v : [], clean:x => String(x), snapshot:null, state:{runs:{}, logins:{}, addons:[]},
     h:node, fragment:(...k) => node('#', {}, ...k), iconEl:n => node('svg', {icon:n}), locks:new Set(), saving:new Map(), taskEdit:{tid:null},
     ticketButton:(label, cls, click, attrs = {}) => { const b = node('button', {className:cls, ...attrs}, label); b.click = () => click({detail:1}); b.press = e => click(e); return b; },
@@ -130,4 +130,36 @@ test('on the normal ticket page: Skip this while the helper works, no card when 
   assert.ok(buttons(shut).includes('Add'), 'the person can always open it');
   assert.equal(s.c.ticketChosen(ticket()), null);
   assert.equal(s.c.ticketChosen(ticket({on:[poll()]}, {status:'done'})), null);
+});
+
+test('a guess is changed with one press; what the person writes is sent as theirs', async () => {
+  const s = setup({t:ticket({assumed:['40 people come', 'It is in June'], open:['Who pays for drinks']})}), st = s.begin();
+  assert.match(words(s.page()), /Assumed:\s+40 people come/);
+  all(s.page()).find(n => n.props?.['aria-label'] === 'Change: 40 people come').click();
+  assert.equal(s.phase().phase, 'resting', 'the countdown rests while it is changed');
+  const save = () => all(s.page()).find(n => n.tag === 'button' && words(n) === 'Save');
+  assert.ok(save());
+  st.guess.value = ' About 45 people ';
+  save().click(); await new Promise(r => setTimeout(r, 0));
+  assert.deepEqual(JSON.parse(JSON.stringify(s.calls)), [{op:'ticket.choices', args:{ticket:'t_abc123', was:'40 people come', to:'About 45 people'}}]);
+  assert.equal(st.guess, null); assert.equal(s.phase().phase, 'counting');
+});
+test('a blank opens empty; empty or unchanged saves nothing', async () => {
+  const s = setup({t:ticket({assumed:['40 people come'], open:['Who pays for drinks']})}), st = s.begin();
+  st.all = true;
+  all(s.page()).find(n => n.props?.['aria-label'] === 'Fill in: Who pays for drinks').click();
+  assert.equal(st.guess.value, '');
+  s.c.guessSave(s.t, st); assert.equal(st.guess, null);
+  s.c.guessStart(s.t, st, '40 people come', false); s.c.guessSave(s.t, st);
+  await new Promise(r => setTimeout(r, 0)); assert.deepEqual(s.calls, []);
+});
+test('what the person said stands first and says what it is about', () => {
+  const s = setup({t:ticket({said:[{text:'The company', was:'Who pays for drinks', about:'open'}], assumed:['It is in June']})}); s.begin();
+  assert.match(words(s.page()), /You said:\s+Who pays for drinks:\s+The company/);
+});
+test('the example picture opens and closes', () => {
+  const s = setup({t:ticket({picture:{title:'Party', rows:['Place 1']}})}), st = s.begin();
+  all(s.page()).find(n => words(n) === 'Show it bigger' && n.tag === 'button').click();
+  assert.equal(st.big, true); assert.ok(buttons(s.page()).includes('Show it smaller'));
+  assert.equal(s.phase().phase, 'counting', 'looking at it does not stop the countdown');
 });

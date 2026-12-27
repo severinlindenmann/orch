@@ -653,7 +653,13 @@ CHOICE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
 
 
 def _ticket_choices(a):
-    """ORCH-6421: a person takes out or adds what orch chose for a new ticket: `orch ticket choices`."""
+    """ORCH-6421: a person takes out or adds what orch chose for a new ticket, or puts a guess right:
+    `orch ticket choices`."""
+    if "was" in a:
+        _only(a, ("ticket", "was", "to"))
+        if not all(isinstance(a.get(k), str) and 0 < len(a[k].strip()) <= 400 for k in ("was", "to")):
+            raise BadRequest("Write what is right instead.")
+        return ["ticket", "choices", _tid(a.get("ticket"))], [f"--change={a['was']}", f"--to={a['to']}"], []
     _only(a, ("ticket", "id", "out"))
     if not isinstance(a.get("id"), str) or not CHOICE_ID.fullmatch(a["id"]) or type(a.get("out")) is not bool:
         raise BadRequest("Pick one from the list.")

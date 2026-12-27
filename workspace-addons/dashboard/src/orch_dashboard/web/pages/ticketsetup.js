@@ -4,7 +4,7 @@
 // only takes out or adds. The countdown lives in the tab that made the ticket: a closed tab starts nothing, a
 // reloaded one waits. Later, and in every other tab, the ticket is the normal ticket page with the chosen lines on it.
 const SETUP_SECONDS = 10, SETUP_LATE = 40000, SETUP_STORE = 'orch-ticket-setup';
-const setups = new Map();  // ticket id -> {left (ms), at, waiting, why, starting, more, all, find, made, moved}
+const setups = new Map();  // ticket id -> {left (ms), waiting, why, starting, more, all, find, made, guess, big}
 function setupRemember() {
   try { sessionStorage.setItem(SETUP_STORE, JSON.stringify([...setups.keys()].slice(-5))); } catch (_) { /* no store: a reload shows the normal page */ }
 }
@@ -24,7 +24,7 @@ function setupShown(t) {
 }
 // Something is open or being typed: the countdown rests, and begins again with 10 seconds.
 function setupResting(t, s) {
-  if (s.more || s.all || saving.has(t.id) || taskEdit.tid === t.id) return true;
+  if (s.more || s.all || s.guess || saving.has(t.id) || taskEdit.tid === t.id) return true;
   const at = document.activeElement;
   if (at?.closest?.('[data-setup]') && /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName)) return true;
   return ['title', 'note'].some(f => locks.has('inline-' + f + '-' + t.id));
@@ -58,7 +58,7 @@ function setupWho(t, c) {
 async function setupStart(t) {
   const s = setups.get(t.id);
   if (!s || s.starting) return;
-  s.starting = true; s.why = ''; s.more = s.all = false;
+  s.starting = true; s.why = ''; s.more = s.all = false; if (s.guess) guessEnd(t, s, false);
   render();
   const r = await act('run.start', {ticket:t.id});
   if (r.ok) { setupLeave(t.id); render(); return; }
@@ -79,7 +79,7 @@ async function setupDelete(t) {
   location.hash = '#new';
 }
 // ---- what orch chose: one line each, under its task; the same lines on the normal ticket page
-const CHOSEN_ICONS = {'way.versions':'cards', 'way.table':'table', 'way.second-look':'check', 'way.languages':'globe'};
+const CHOSEN_ICONS = {'way.talk':'chat', 'way.versions':'cards', 'way.table':'table', 'way.second-look':'check', 'way.languages':'globe'};
 function chosenIcon(id) {
   const from = String(id).split('.')[0];
   return iconEl(CHOSEN_ICONS[id] || (from === 'skill' ? 'spark' : from === 'way' ? 'check' : addons().find(a => a.name === from)?.dashboard?.icon || 'plus'));
@@ -167,12 +167,50 @@ function setupBar(t, s) {
     h('div', {className:'setup-acts'}, acts));
 }
 const setupPart = s => Math.round(100 - s.left / (SETUP_SECONDS * 10));
+// What orch assumed or does not know: one line, the rest behind "+N more". A press changes it in place; what the person
+// writes counts as their words (orch ticket choices --change), and the countdown begins again.
+const guessKey = id => 'setup-guess-in-' + id;
 function setupGuess(t, s, c) {
-  const rows = [...array(c.assumed).map(x => ['Assumed: ', x]), ...array(c.open).map(x => ['Not known: ', x])];
+  const rows = [...array(c.said).map(x => ['You said: ', x.text, x.about === 'open' ? x.was : '']), ...array(c.assumed).map(x => ['Assumed: ', x]), ...array(c.open).map(x => ['Not known: ', x, '', true])].filter(r => r[1]);
   if (!rows.length) return null;
-  const line = ([k, x]) => h('p', {}, h('strong', {}, k), clean(x));
+  if (s.guess && !rows.some(r => r[1] === s.guess.was)) guessEnd(t, s, false);  // that line is gone meanwhile
+  const line = ([k, x, about, blank]) => {
+    if (s.guess?.was === x) return guessBox(t, s, k, x, blank);
+    const b = ticketButton(clean(x), 'ghost xs setup-guess-val' + (blank ? ' blank' : ''), () => guessStart(t, s, x, blank), {'data-key':'setup-guess-' + x, 'aria-label':(blank ? 'Fill in: ' : 'Change: ') + clean(x)});
+    return h('p', {'data-key':'setup-guess-row-' + x}, h('strong', {}, k), about ? clean(about) + ': ' : null, b);
+  };
   const more = rows.length > 1 ? ticketButton(s.all ? 'Show less' : '+' + (rows.length - 1) + ' more', 'ghost xs', () => { s.all = !s.all; render(); }, {'data-key':'setup-guess-more', 'aria-expanded':String(!!s.all)}) : null;
-  return h('div', {className:'setup-guess' + (s.all ? ' all' : ''), 'data-key':'setup-guess'}, (s.all ? rows : rows.slice(0, 1)).map(line), s.all ? h('p', {className:'meta'}, 'Something not right? Change your words above: they count first.') : null, more ? h('div', {}, more) : null);
+  const shown = s.all ? rows : rows.filter((r, i) => i === 0 || r[1] === s.guess?.was);
+  return h('div', {className:'setup-guess' + (s.all || s.guess ? ' all' : ''), 'data-key':'setup-guess'}, shown.map(line), more ? h('div', {}, more) : null);
+}
+function guessStart(t, s, was, blank) {
+  s.guess = {was, value:blank ? '' : was, busy:false};
+  render();
+  const box = document.querySelector('[data-key="' + guessKey(t.id) + '"]');
+  if (box) { box.focus(); box.select?.(); }
+}
+function guessEnd(t, s, draw = true) { s.guess = null; locks.delete(guessKey(t.id)); if (draw) render(); }
+async function guessSave(t, s) {
+  const g = s.guess, to = String(g?.value || '').trim();
+  if (!g || g.busy) return;
+  if (!to || to === g.was) { guessEnd(t, s); return; }
+  g.busy = true; render();
+  const r = await act('ticket.choices', {ticket:t.id, was:g.was, to});
+  if (!r.ok) { g.busy = false; window.orch.toast(changeError(r), 'error'); render(); return; }
+  if (s.guess === g) guessEnd(t, s);
+}
+function guessBox(t, s, k, was, blank) {
+  const g = s.guess, key = guessKey(t.id), label = (blank ? 'Fill in: ' : 'What is right instead of: ') + clean(was);
+  const box = h('input', {type:'text', className:'input', maxlength:'200', 'data-key':key, 'aria-label':label, placeholder:blank ? 'Leave it empty: your helper asks you later' : 'What is right'});
+  box.value = g.value; box.disabled = g.busy;
+  box.addEventListener('input', () => { g.value = box.value; });
+  box.addEventListener('focusin', () => locks.add(key));
+  box.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); guessSave(t, s); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); guessEnd(t, s); }
+  });
+  return h('div', {className:'setup-guess-edit', 'data-key':'setup-guess-edit'}, h('strong', {}, k), blank ? h('span', {}, clean(was)) : null, box,
+    ticketButton('Save', 'outline sm', () => guessSave(t, s), {'data-key':'setup-guess-save'}), ticketButton('Cancel', 'ghost sm', () => guessEnd(t, s), {'data-key':'setup-guess-cancel'}));
 }
 function setupTasks(t, c) {
   const list = array(t.checklist), on = setupOn(t);
@@ -205,7 +243,8 @@ function setupPage(t) {
         h('section', {className:'card setup-plan', 'aria-label':'Plan', 'aria-busy':String(c.state === 'writing'), 'data-key':'setup-plan'}, setupTasks(t, c),
           also.length ? h('div', {className:'setup-also', 'data-key':'setup-also'}, 'Also possible:', also.map(m => ticketButton(clean(m.name), 'ghost xs', () => chosenSet(t, m.id, false), {'data-key':'setup-may-' + m.id, title:clean(m.how || '')}))) : null,
           c.state === 'writing' ? null : chosenMore(t, s))),
-      pic ? h('section', {className:'setup-see', 'data-key':'setup-see'}, h('h2', {}, 'What you get'), pic) : null)));
+      pic ? h('section', {className:'setup-see' + (s.big ? ' big' : ''), 'data-key':'setup-see'}, h('h2', {}, 'What you get'), h('div', {className:'setup-pic'}, pic),
+        ticketButton(s.big ? 'Show it smaller' : 'Show it bigger', 'ghost sm setup-zoom', () => { s.big = !s.big; render(); }, {'data-key':'setup-zoom', 'aria-expanded':String(!!s.big)})) : null)));
 }
 // One clock for the page on screen: it moves the words and the ring, and starts the ticket at 0.
 let setupClock = null, setupLast = 0;
@@ -234,6 +273,6 @@ if (typeof document === 'object' && document.addEventListener) document.addEvent
   if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('dialog[open]')) return;
   const id = document.querySelector('[data-setup]')?.dataset.setup, s = id && setups.get(id), t = s && ticketOf(id);
   if (!t || !setupShown(t)) return;
-  if (s.more || s.all) { s.more = s.all = false; render(); return; }
+  if (s.more || s.all || s.guess) { s.more = s.all = false; guessEnd(t, s); return; }
   if (['writing', 'counting'].includes(setupPhase(t, s).phase)) setupWait(t);
 });

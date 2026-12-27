@@ -1,5 +1,5 @@
 """What a new ticket can be offered (ORCH-6421): the `[[offer]]` entries of the add-ons that are on here,
-the workspace's own skills and four ways of working. Contract: contracts/addon-manifest.md, section
+the workspace's own skills and five ways of working. Contract: contracts/addon-manifest.md, section
 "Offers for a new ticket".
 
 An offer is data, read from the manifest; no add-on code runs. An add-on that is off is never listed or named
@@ -20,6 +20,15 @@ LIMITS = {"name": 40, "say": 120, "when": 200, "not_when": 200, "tell": 300, "ye
 
 # Ways of working: the core's own, always there
 WAYS: tuple[dict, ...] = (
+    {
+        "id": "way.talk",
+        "name": "Talk it through first",
+        "say": "Your helper asks you a few questions in the ticket's chat before it begins.",
+        "when": "The person wants to talk, think it over, be asked questions or be interviewed first.",
+        "not_when": "They only ask for a result, or a detail is missing. A question to somebody else.",
+        "words": ["talk it through", "ask me questions", "interview me", "let's discuss", "frag mich", "lass uns besprechen"],
+        "tell": "Before the work, talk it through with the person on this ticket: one short question at a time (orch ask), at most five. Then say what you will do and begin.",
+    },
     {
         "id": "way.versions",
         "name": "Pick from several versions",

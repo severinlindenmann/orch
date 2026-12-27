@@ -70,7 +70,7 @@ All paths are relative to the manifest's folder and must stay inside it (no `..`
 ## Offers for a new ticket (`[[offer]]`, ORCH-6421)
 
 A person writes one sentence on New ticket. While the ticket gets its title and tasks, orch chooses what fits from the
-offers of the add-ons that are **on**, the workspace's own skills and four ways of working. An offer is data: no
+offers of the add-ons that are **on**, the workspace's own skills and five ways of working (talk it through first is the chat's). An offer is data: no
 add-on code runs to list or choose it, and an add-on that is off is never named.
 
 | Key | Meaning |
@@ -85,7 +85,7 @@ add-on code runs to list or choose it, and an add-on that is off is never named.
 | `holds` | Needs `yes`. At most 12 commands after `orch <name>` (each also behind `act`, wherever options stand) that a helper on this ticket cannot run before that yes. It asks with `orch ticket choices <ticket> --ask <offer> "<what is ready>"` |
 
 The words are copied onto the ticket (`choices` in ticket.schema.json), so removing the add-on changes no ticket.
-Examples: Automation (`repeat`), Relay (`workspace`), Publish (`link`, `answers`).
+Examples: Automation (`repeat`), Relay (`workspace`), Publish (`link`, `answers`), Browser (`read`), Files (`find`), Personal (`mail`).
 
 ## Install and activation
 

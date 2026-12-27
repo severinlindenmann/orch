@@ -433,8 +433,12 @@ def choices(args: argparse.Namespace, root: Path, by) -> None:
         t, q = chosen.ask_yes(root, tid, args.ask[0], args.ask[1], by())
         cli._out(args, t, f"Asked {q['id']} on {t['key']}. Go on with what does not need the yes.")
         return
+    if (args.change is None) != (args.to is None):
+        raise Refused('Give both: orch ticket choices <ticket> --change "<the guess>" --to "<what is right>"')
     if args.fill:
         t = chosen.fill(root, tid)
+    elif args.change is not None:
+        t = chosen.change(root, tid, args.change, args.to, by())
     elif args.take_out:
         t = chosen.take_out(root, tid, args.take_out, by())
     elif args.add:

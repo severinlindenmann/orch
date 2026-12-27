@@ -452,6 +452,56 @@ def test_the_helper_reads_what_was_chosen(proj, quick, make):
     assert "do not invent it" in text and "Budget for drinks" in text
 
 
+def test_a_guess_the_person_puts_right_counts_as_their_words(proj, quick, make, run):
+    tid = make()
+    choices.fill(proj, tid)
+    code, out, err = run(
+        "ticket", "choices", tid, "--change=It is in summer 2027", "--to=It is in June 2028",
+        "--json", "--by", "human:tester",
+    )  # fmt: skip
+    assert code == 0, err
+    choices.change(proj, tid, "Budget for drinks", "- 400 francs", "human:tester")
+    t = tickets.load(proj, tid)
+    assert t["choices"]["assumed"] == [] and t["choices"]["open"] == []
+    text = runs_prompt.fresh_prompt(t, [], proj)
+    assert "The person said: It is in June 2028 (not: It is in summer 2027)" in text
+    assert "The person said: Budget for drinks: - 400 francs" in text
+    assert "Assumed, not said" not in text and "do not invent it" not in text
+    again = choices.change(proj, tid, "It is in June 2028", "It is in May 2028", "human:tester")
+    assert [x["text"] for x in again["choices"]["said"]] == ["It is in May 2028", "- 400 francs"]
+    assert again["choices"]["said"][0]["was"] == "It is in summer 2027"
+
+
+def test_only_a_person_puts_a_guess_right(proj, quick, make, run):
+    tid = make()
+    choices.fill(proj, tid)
+    was = "It is in summer 2027"
+    with pytest.raises(Refused, match="Only a person"):
+        choices.change(proj, tid, was, "x", "agent:claude")
+    for bad, why in ((" ", "Say what is right"), ("token ghp_" + "a1B2" * 9, "")):
+        with pytest.raises(Refused, match=why):
+            choices.change(proj, tid, was, bad, "human:tester")
+    with pytest.raises(Refused, match="not on this ticket any more"):
+        choices.change(proj, tid, "gone", "x", "human:tester")
+    assert run("ticket", "choices", tid, "--change", was, "--by", "human:tester")[0] != 0
+    assert tickets.load(proj, tid)["choices"]["assumed"] == [was]
+
+
+def test_talking_first_is_there_without_any_add_on(proj):
+    ids = [o["id"] for o in offers.available(proj)]
+    assert "way.talk" in ids and all(i.startswith(("way.", "skill.")) for i in ids)
+    assert [e["id"] for e in choices.by_rules("Interview me for my speech", offers.available(proj))] == [
+        "way.talk"
+    ]
+
+
+def test_the_relay_offer_says_all_that_leaves(proj):
+    """A message for a ticket also carries its title, status and summary line: the promise must say so."""
+    turn_on(proj, "relay")
+    o = next(o for o in offers.available(proj) if o["id"] == "relay.workspace")
+    assert "title" in o["yes"] and "summary" in o["yes"] and "only that question" not in o["yes"]
+
+
 def test_the_picture_holds_labels_only(proj, quick, make):
     quick["answer"] = {
         **ANSWER,
@@ -499,7 +549,8 @@ def test_the_shipped_offers_are_sound():
         if "offer" in m:
             assert offers.problem(m["offer"]) is None, f
             found[m["name"]] = {o["id"] for o in m["offer"]}
-    assert {"automation", "relay", "publish", "pull-requests"} <= set(found)
+    assert "read" in found["browse"] and "find" in found["files"] and "mail" in found["personal"]
+    assert {"automation", "relay", "publish", "pull-requests", "browse", "files", "personal"} <= set(found)
     assert (
         offers.problem([{**w, "id": w["id"].split(".")[1], "examples": ["a", "b"]} for w in offers.WAYS])
         is None

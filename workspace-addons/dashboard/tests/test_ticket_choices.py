@@ -44,9 +44,20 @@ def test_taking_out_and_adding_are_one_command_each(act_server, act_orch):
         assert last[2] == "t_abcdef" and flag in last
 
 
+def test_putting_a_guess_right_is_one_command(act_server, act_orch):
+    args = {"ticket": "t_abcdef", "was": "About 40 people", "to": "--take-out=x"}
+    assert post(act_server, {"op": "ticket.choices", "args": args})[0] == 200
+    last = [c for c in acts(act_orch) if c[:2] == ["ticket", "choices"]][-1]
+    assert "--change=About 40 people" in last and "--to=--take-out=x" in last
+
+
 @pytest.mark.parametrize(
     "args",
     [
+        {"ticket": "t_abcdef", "was": "About 40 people"},
+        {"ticket": "t_abcdef", "was": "About 40 people", "to": " "},
+        {"ticket": "t_abcdef", "was": "About 40 people", "to": "x" * 401},
+        {"ticket": "t_abcdef", "was": "About 40 people", "to": "50", "id": "publish.link"},
         {"ticket": "t_abcdef", "id": "--fill", "out": True},
         {"ticket": "t_abcdef", "id": "publish.answers\n", "out": True},
         {"ticket": "t_abcdef", "id": "publish.answers", "out": "yes"},

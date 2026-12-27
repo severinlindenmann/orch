@@ -40,6 +40,7 @@ TIMEOUT = 25  # seconds: then the ticket goes on without it
 WRITING_MAX = 120  # seconds a ticket can be "still set up" before that holds nothing back any more
 TEXT_MAX = 4000
 ON_MAX, MAYBE_MAX, TASKS_MAX, ASSUMED_MAX, OPEN_MAX = 4, 2, 6, 4, 3
+SAID_MAX = 200  # what a person writes in place of a guess
 QUESTION_KIND = "choices:yes"
 YES, NO = "Yes", "Not now"
 WRITING, SET, RULES, OFF = "writing", "set", "rules", "off"
@@ -529,16 +530,60 @@ def add(root: Path, tid: str, oid: str, by: str) -> dict:
     return _tell(root, tickets.apply_op(root, tid, op, by=by)[0], by, oid, out=False)
 
 
-def _tell(root: Path, ticket: dict, by: str, oid: str, out: bool) -> dict:
-    """A helper that already works on it is told at its next step."""
-    from orch import runs, runs_live
+def change(root: Path, tid: str, was: str, text: str, by: str) -> dict:
+    """The person puts a guess right, or fills in what orch did not know: from then on it counts as said by
+    them (`said`: {text, was, about}), not as a guess. `was` is the line as it stands on the ticket."""
+    from orch import secretscan
 
+    _person(by)
+    new = _line(text, SAID_MAX)
+    if not new:
+        raise Refused("Say what is right instead.")
+    secretscan.refuse_if_secret_in(root, {"text": new}, "ticket", verb="saved")
+
+    def op(ticket):
+        c = of(ticket)
+        said = next((x for x in c.get("said") or [] if x.get("text") == was), None)
+        if new == was:
+            return tickets.NO_WRITE
+        if said is not None:
+            said["text"] = new
+        else:
+            key = next((k for k in ("assumed", "open") if was in (c.get(k) or [])), None)
+            if key is None:
+                raise Refused("That line is not on this ticket any more. Nothing was changed.")
+            c[key].remove(was)
+            c.setdefault("said", []).append({"text": new, "was": was, "about": key})
+        tickets.add_history(ticket, by, f"Changed: {was} -> {new}")
+        return True
+
+    t = tickets.apply_op(root, tid, op, by=by)[0]
+    said = next((x for x in of(t).get("said") or [] if x.get("text") == new), None)
+    return _tell_line(root, t, by, _said_line(said)) if said else t
+
+
+def _said_line(x: dict) -> str:
+    """What the helper reads for a line the person put right or filled in."""
+    was = str(x.get("was") or "").rstrip(".")
+    return f"{was}: {x['text']}" if x.get("about") == "open" else f"{x['text']} (not: {was})"
+
+
+def _tell(root: Path, ticket: dict, by: str, oid: str, out: bool) -> dict:
     e = _find(ticket, oid)
-    if e is None or ticket.get("status") == "open" or not runs.snapshot(root, ticket["id"]).held:
+    if e is None:
         return ticket
     line = (
         f"I took this out, do not use it: {e['name']}." if out else f"I added this: {e['name']}. {e['tell']}"
     )
+    return _tell_line(root, ticket, by, line)
+
+
+def _tell_line(root: Path, ticket: dict, by: str, line: str) -> dict:
+    """A helper that already works on it is told at its next step."""
+    from orch import runs, runs_live
+
+    if ticket.get("status") == "open" or not runs.snapshot(root, ticket["id"]).held:
+        return ticket
     try:
         runs_live.send(root, ticket["id"], by, line, starts=False)
     except (Refused, OSError):
@@ -682,6 +727,7 @@ def helper_lines(ticket: dict) -> list[str]:
                 "  Prepare it, do not carry it out before the person's yes. "
                 f'Ask with: orch ticket choices {key} --ask {e["id"]} "<what is ready and who gets it>"'
             )
+    out += [f"The person said: {_line(_said_line(x), 400)}" for x in c.get("said") or []]
     out += [f"Assumed, not said by the person: {_line(a, 160)}" for a in c.get("assumed") or []]
     out += [
         f"Not known, do not invent it (leave a blank or ask): {_line(a, 120)}" for a in c.get("open") or []
