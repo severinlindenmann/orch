@@ -55,7 +55,7 @@ class _Link:
             tid = f"t{len(self.sent)}"
             self.door.infos[tid] = {"targetId": tid, "type": "page"}
             return {"targetId": tid}
-        return {}
+        return {"sessionId": "s1"}
 
 
 def _door(own_window: bool):
