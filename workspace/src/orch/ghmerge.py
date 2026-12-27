@@ -988,6 +988,11 @@ def _login_of(gh: str, repo: str) -> str:
     return login
 
 
+def _policy_refused(done) -> bool:
+    """gh did not merge because of the branch rules (a missing review reads like this, without its name)."""
+    return done.returncode != 0 and "base branch policy prohibits" in f"{done.stderr}{done.stdout}"
+
+
 def _merge_once(url: str, head: str, add_review: bool, excused: frozenset) -> dict:
     """One try of merge(); GitHubUnreachable when GitHub gave no answer at any step."""
     repo, num = _parts(url)
@@ -1018,10 +1023,10 @@ def _merge_once(url: str, head: str, add_review: bool, excused: frozenset) -> di
     # branch protection) asks for the code owner's review without GitHub saying REVIEW_REQUIRED: the decision
     # comes back empty, so a CI workflow change (ORCH-305: always the code owner's) is approved as well
     # (ORCH-314: the owner's click on #1343 failed with "the base branch policy prohibits the merge").
-    refused = ""
-    if add_review and (
-        review == "REVIEW_REQUIRED" or (review == "" and workflow_check(url, head, own=True) is not None)
-    ):
+    reviewed, refused = False, ""
+
+    def approve() -> str:
+        """Add the person's review on this commit; GitHub's reason when it did not take it."""
         if author.lower() == login.lower():  # GitHub refuses an author's own review (ORCH-1118)
             diag.log("ghmerge.own_pull_request", "info", repo=repo, number=num)
             raise OwnPullRequest(OWN_PR, base)
@@ -1031,12 +1036,30 @@ def _merge_once(url: str, head: str, add_review: bool, excused: frozenset) -> di
              "-f", "event=APPROVE", "-f", f"body={REVIEW_BODY}"],
             15,
         ))  # fmt: skip
-        if got.returncode != 0:  # #1764: else the person only sees "base branch policy prohibits the merge"
-            refused = _first_line(got.stderr or got.stdout)
-            diag.log("ghmerge.review_failed", "warn", repo=repo, number=num, rc=got.returncode)
-    done = _answered(_gh(gh, ["pr", "merge", url, "--merge", "--match-head-commit", head], 25))
-    if done.returncode != 0 and _view(gh, url, env_own=True)[0] == "MERGED":
-        return {"login": login, "already": True}  # an earlier try landed, GitHub only showed it late
+        if got.returncode == 0:
+            return ""
+        # #1764: else the person only sees "base branch policy prohibits the merge"
+        diag.log("ghmerge.review_failed", "warn", repo=repo, number=num, rc=got.returncode)
+        return _first_line(got.stderr or got.stdout) or "no reason given"
+
+    def merge_now():
+        """(gh's answer, True when it is merged already: an earlier try landed, GitHub only showed it late)"""
+        out = _answered(_gh(gh, ["pr", "merge", url, "--merge", "--match-head-commit", head], 25))
+        return out, out.returncode != 0 and _view(gh, url, env_own=True)[0] == "MERGED"
+
+    if add_review and (
+        review == "REVIEW_REQUIRED" or (review == "" and workflow_check(url, head, own=True) is not None)
+    ):
+        reviewed, refused = True, approve()
+    done, landed = merge_now()
+    # ORCH-5187: the code owner's review can be wanted for any file CODEOWNERS names (#6947 changed only that
+    # list), and only GitHub's refusal says so: the click's review is added then, and the merge tried again.
+    if add_review and review == "" and not reviewed and not landed and _policy_refused(done):
+        refused = approve()
+        if not refused:
+            done, landed = merge_now()
+    if landed:
+        return {"login": login, "already": True}
     if done.returncode != 0 and refused:
         raise MergeFailed(
             f"GitHub did not add your review ({refused}), so it did not merge it: "
