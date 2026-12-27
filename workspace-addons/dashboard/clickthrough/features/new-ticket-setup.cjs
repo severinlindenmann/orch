@@ -1,7 +1,8 @@
 // ORCH-6421 (draft R of ORCH-6356): press Create ticket and the ticket sets itself up. The plan comes from a quick call
 // of the helper; here the stand-in helper cannot give one, so the click-through writes a real answer through orch's own
 // code (choices.fill with the answer below). Then, as a person: the plan with what orch chose, take one thing out and
-// Undo, add one under More options, a guess read, the countdown rests meanwhile, Wait, a reload keeps waiting, Start
+// Undo, add one under More options, change a guess with a click, open the example on the phone, the countdown rests
+// meanwhile, Wait, a reload keeps waiting, Start
 // now starts the helper. A second ticket is left alone: it counts to 0 and starts by itself. Without a plan nothing
 // starts, and the page says so.
 const PLAN = {
@@ -89,7 +90,31 @@ module.exports = {
     must(narrow.wide <= 320 && !narrow.out.length, 'at 320 px something is cut off: ' + JSON.stringify(narrow));
     await page.setViewportSize({ width: 390, height: 844 });
     await shot('plan-end', page.locator('.setup-see'), [[390, 844], [320, 700]]);
+    // the example is cut short on the phone, and opens
+    const tall = () => page.evaluate(() => document.querySelector('.setup-pic').getBoundingClientRect().height);
+    const small = await tall();
+    await by('setup-zoom').click();
+    await page.getByRole('button', { name: 'Show it smaller' }).waitFor();
+    must(await tall() > small + 40, `Show it bigger does not open the example: ${small} -> ${await tall()}`);
+    await by('setup-zoom').click();
     await page.setViewportSize(size);
+
+    // a guess is changed with a click, and what orch does not know is filled in: both are the person's words now
+    must(!(await by('setup-zoom').isVisible()), 'Show it bigger stands on a wide page, where the example is whole');
+    await by('setup-guess-more').click();
+    await page.getByRole('button', { name: 'Change: The budget covers place, food and drinks' }).click();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Change: The budget covers place, food and drinks' }).click();
+    await by('setup-guess-in-' + id).fill('The budget is for the place only');
+    await shot('guess', page.locator('.setup-guess-edit'));
+    await act('ticket.choices', () => by('setup-guess-save').click());
+    await page.getByRole('button', { name: 'Fill in: Who is invited' }).click();
+    await by('setup-guess-in-' + id).fill('Colleagues with their families');
+    await act('ticket.choices', () => page.keyboard.press('Enter'));
+    await page.getByRole('button', { name: 'Change: Colleagues with their families' }).waitFor();
+    await until(s => { const c = (s.tickets || []).find(t => t.id === id)?.choices; return c?.said?.map(x => x.text).join() === 'The budget is for the place only,Colleagues with their families' && !c.open.length && c.assumed.length === 1; }, 'both changes on the ticket');
+    await shot('said', page.locator('.setup-guess'));
+    await by('setup-guess-more').click();
 
     // take one out, Undo, take it out again: its own task goes and comes back with it
     const tasks = () => page.locator('.setup-task').count();
@@ -127,7 +152,12 @@ module.exports = {
     const second = await create('Compare three printers for the office in a table');
     await phase('held', 45000);
     python(ANSWER, second, JSON.stringify({ title: 'Compare three printers', tasks: ['Find three printers', 'Compare them in a table'], done_when: 'One is recommended', clear: true,
-      use: [{ id: 'way.table', how: 'Compares the printers side by side', task: 2, own: false, why: 'in a table' }] }));
+      use: [{ id: 'way.table', how: 'Compares the printers side by side', task: 2, own: false, why: 'in a table' }], assumed: ['A printer for ten people'] }));
+    await phase('counting');
+    // while a guess is changed the countdown rests, then it counts again
+    await page.getByRole('button', { name: 'Change: A printer for ten people' }).click();
+    await phase('resting');
+    await by('setup-guess-cancel').click();
     await phase('counting');
     await until(s => (s.tickets || []).some(t => t.id === second && t.status !== 'open'), 'the ticket that starts by itself', 30);
     await addonOff('publish');

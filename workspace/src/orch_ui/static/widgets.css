@@ -5760,10 +5760,10 @@ p.queue-sep{padding-top:var(--s2)}
 .setup-words{display:grid;color:var(--text-muted)}
 .setup-guess{display:flex;flex-wrap:wrap;align-items:center;gap:0 var(--s2);color:var(--text-muted)}
 .setup-guess.all{display:grid;gap:var(--s1)}
-.setup-guess-val{display:inline;min-height:0;padding:0 var(--s1);white-space:normal;text-align:left;font-size:inherit;color:var(--text);text-decoration:underline dashed var(--brand);text-underline-offset:var(--s1)}
-.setup-guess-val.blank{text-decoration-color:var(--warning)}
+.setup .setup-guess-val{display:inline;height:auto;min-height:0;line-height:inherit;border:0;padding:0 var(--s1);white-space:normal;text-align:left;font-size:inherit;color:var(--text);text-decoration:underline dashed var(--brand);text-underline-offset:var(--s1)}
+.setup .setup-guess-val.blank{text-decoration-color:var(--warning)}
 .setup-guess-edit{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s1) var(--s2);width:100%}
-.setup-guess-edit .input{flex:1 1 calc(var(--s9) * 3);min-width:0}
+.setup-guess-edit .input{flex:1 1 calc(var(--s9) * 2);min-width:0}
 .setup-zoom{display:none}
 .setup-see h2{font-size:var(--fs-meta);font-weight:500;color:var(--text-muted)}
 .setup .setup-plan{display:grid;gap:var(--s3);padding:var(--s4)}

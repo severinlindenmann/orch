@@ -445,7 +445,10 @@ ticket's rows with one state each. Look: the kit's answer tiles, `.answer-more` 
 - The bar: Setting it up…, "All set. Starts in 10 seconds.", Waiting, or why it has not started. Start now, Wait (also
   Escape), Delete ticket; Full page once it does not start by itself. On a phone it stands on the tab bar.
 - What goes to other people says "Shared only after your yes." and stays chosen: only that step waits.
-- "What you get" is an example made of labels only, never facts; no picture for a bug or a question.
+- "What you get" is an example made of labels only, never facts; no picture for a bug or a question. On a phone it is
+  cut short, with "Show it bigger" / "Show it smaller" under it.
+- A guess ("Assumed", "Not known") is changed with a click. Save makes it "You said", and the helper reads it as the
+  person's words; Escape or Cancel leaves it. Until the start only.
 - On the normal ticket page: what was chosen with Skip this, and what the text only speaks of ("no survey", a quoted
   mail) as a dashed row, "Your helper leaves this out until you add it.", with Add.
 - The countdown rests while something is open or typed, a reload waits, a closed tab starts nothing.
