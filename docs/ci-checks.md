@@ -51,7 +51,8 @@ request, or reopening it). A pull request that opens or leaves draft and a manua
 never throws a running full run away, and a manual run started next to a fresh pull request starts when its quick set
 has ended, so the pull request shows no cancelled check. A second manual run on the branch waits for the first. Not
 changed: queue groups (`orch-queue/...`) and pull requests from forks (one group per pull request, a new push cancels
-the older run), pushes to develop (one group per commit, never cancelled), and manual or nightly runs on develop or
+the older run), pushes to develop (one group per commit, never cancelled by a newer run; only its waiting phone suite can be
+replaced, see below), and manual or nightly runs on develop or
 main (a group of their own). `brand/tests/test_ci_one_run_per_branch.py` works the two `concurrency` lines out for
 every kind of run.
 
@@ -72,10 +73,11 @@ develop runs only what R3.4 asks for: the e2e smoke (the fake-agent F1/F2 scenar
 `workspace-addons/`, the installers or `e2e/ci/`; plus, by path, contracts (seconds), the phone smoke set (the phone
 build is not in queue groups, owner 20 Nov) and the dashboard pictures (its review card reads them from the pull
 request's own run). A pull request that touches the relay path also runs the workspace-to-workspace flows MSG-A to
-MSG-G (ORCH-2552, `e2e-w2w.yml`: one job, three test workspaces on a local relay with a scripted helper), and so does
+MSG-G (ORCH-2552, `e2e-w2w.yml`: two jobs at once, `MSG flows (1/2)` and `(2/2)`, each with three test workspaces on a local relay with a scripted helper), and so does
 its queue group, so a break of workspace messaging is red before the merge. The relay path is the filter `w2w` in
 `ci.yml`: `relay/`, the relay client, Chat, messaging and phone view modules of `workspace/src/orch/`, the automation
-add-on's code, the relay contracts and the flows themselves. The servers' build comes from a cache that only a run
+add-on's code, the relay contracts and the flows themselves. Each flow runs in exactly one of the two jobs
+(split by measured time, ORCH-6347; `brand/tests/test_ci_w2w.py` holds both lists). The servers' build comes from a cache that only a run
 on develop writes, so the push to develop that changes the relay path runs the job too. The phone walk in the iOS
 Simulator stays nightly and by hand (`w2w-phone.yml`). With `group_check = local` such a group is checked on GitHub
 (`W2W` in `scripts/ci_light.py`). A pull request that touches the relay path or the dashboard (filter `story`: the
@@ -178,13 +180,13 @@ always run (a manual run has none of them). A skipped check is green for the fin
 | Windows install as a standard user | | with the Windows parts ¹ | runs | runs | required, in the release check |
 | CLI smoke, Windows + macOS | required (R3.4) | required, always | | | required |
 | e2e smoke (5 minutes) | required (R3.4) | required, always | | | required |
-| workspace-to-workspace flows MSG-A to MSG-G on a local relay (`e2e-w2w` workflow, one job, about 6 minutes; ORCH-2552) | required when it touches the relay path (R3.4) | required when it touches the relay path | runs when it touches the relay path, also when proven (it writes the build cache) | in the full e2e | required |
+| workspace-to-workspace flows MSG-A to MSG-G on a local relay (`e2e-w2w` workflow, two jobs at once, each under 7 minutes; ORCH-2552, ORCH-6347) | required when it touches the relay path (R3.4) | required when it touches the relay path | runs when it touches the relay path, also when proven (it writes the build cache) | in the full e2e | required |
 | story run MSG-STORY: one ticket from New ticket to Done across two workspaces, by clicks in both dashboards, at 1280 and 390 (`e2e-story` workflow, one job, about 6 minutes, 11 when the build cache is gone; ORCH-5736) | shown when it touches the relay path or the dashboard | not run | | in the full e2e (part `long`) | shown |
 | add-on suites (with `sync-windows`: the Backup add-on's Windows tests on a GitHub Windows runner, ORCH-3869) | in light (changed add-ons only) | required, always | runs unless proven | | required |
 | browser wall (the browser add-on's network wall in a closed Linux test world, `browse-wall` workflow, ORCH-4971) | | required, when it touches what the wall reads ⁴ | runs when it touches what the wall reads, unless proven | runs, always | required, always |
 | page smoke (Focus and Usage pages, Focus click-through with axe-core: a serious or critical finding fails, #2420) | (ORCH-1118 q6) | required, always | runs, also when proven (ORCH-1457) | | required |
 | dashboard click-throughs | in light (changed add-ons only) | required, always | runs unless proven | | required |
-| clock (suites at a fake hour, 4 parts per hour: ORCH-1118; a queue group runs 23:59:40 UTC only, every other run 22:30 and 23:59:40: ORCH-4970; quarantined 27 Nov to 4 Dec: ORCH-2363, ORCH-2427) | | required, always | runs unless proven (both hours) | runs (both hours) | required (both hours) |
+| clock (suites at a fake hour, 6 parts per hour by measured time, every suite in exactly one: ORCH-1118, ORCH-6348; a queue group runs 23:59:40 UTC only, every other run 22:30 and 23:59:40: ORCH-4970; quarantined 27 Nov to 4 Dec: ORCH-2363, ORCH-2427) | | required, always | runs unless proven (both hours) | runs (both hours) | required (both hours) |
 | quarantined click-throughs (`QUARANTINED` in `clickthrough/run.cjs`; what is on it now: [Quarantine](#quarantine-orch-2363)), `quarantine` workflow (ORCH-2363) | | | | shown (02:23 UTC) | shown (push to `release/*`) |
 | contracts | required | required, always |
 | publish, relay (two jobs at once: the tests, and the relay browser page click-through, #2495, with the admin page DOM checks `relay/tests/portal-polish.cjs`, ORCH-5337), transcription | (ORCH-1118 q6) | required | runs unless proven | | required |
@@ -208,6 +210,15 @@ its own workflow. Contract texts (`.md`) and other examples do not start it: fro
 181 phone runs of single pull requests, each about 30 minutes on one of GitHub's five Macs, while the CLI smoke of
 queue groups waited in the same line. `brand/tests/test_ci_phone_filter.py` goes red when a phone test reads a
 contract file the filter does not name. The nightly runs the full suite whatever changed.
+
+**After a merge only the newest full phone suite waits** (ORCH-6346): all develop pushes share one group for the
+`mobile` job. The suite that runs ends; a newer push replaces the one waiting behind it, so a phone fault is pinned
+to a few merges, not to one. A replaced `mobile` is cancelled without one step and its run shows as cancelled, not
+red: the final check passes over it, and the release keeper reads that run as neither
+red nor green (the phone suite never ran on that commit, so no release is cut from it). Nightly, release check,
+pull request smoke set and a re-run keep a group of their own. The turn goes by who asks last, so when two pushes
+land seconds apart the older one can take the newer one's place; the next push, the nightly or the release check
+then covers it. `brand/tests/test_ci_phone_newest.py` proves the rule.
 
 ¹ While Windows is known red, `scripts/touches_os_code.py --pr` answers `false` for every queue group and pull request, so the
 Windows parts run only on develop pushes, nightly and the release check (or a manual run with `windows=true`).
@@ -245,6 +256,11 @@ through a file the filter does not name shows within a day. `brand/tests/test_ci
 **Parts that run at once in a queue group (ORCH-4971).** A group is as slow as its longest job, so the long ones are split:
 the Linux workspace tests in 4 parts, the dashboard click-throughs in 3, and relay in 2 jobs (tests with the release
 build, browser page click-through).
+
+**The clock parts (ORCH-6348).** Each hour of `clock.yml` runs in six parts of about the same length: `workspace-1` and
+`workspace-2` (half of the workspace tests that name a day each, plus a few small add-ons), `dashboard`, `factory`,
+`sync` and `rest` (every other add-on, a new one too, and the page tests). Every suite runs in exactly one part
+(`brand/tests/test_ci_clock_parts.py`). Target: every part under 7 minutes at the middle in 10 green queue groups.
 
 ## Scheduled runs that GitHub drops or delays (#2657)
 

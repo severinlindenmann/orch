@@ -2532,6 +2532,7 @@ def delegate(
     text: str,
     checklist: list[str] | None = None,
     by: str = "agent:relay",
+    hops: int = 0,
 ) -> dict:
     """ "Task for <member>": the existing `delegate` + body.group. Records it as a delegate sent to that
     member
@@ -2559,6 +2560,8 @@ def delegate(
             }
             if checklist:
                 body["checklist"] = [_line(c, 200) for c in checklist[:20]]
+            if hops:
+                body["hops"] = hops
             if tok := relay._received_token(root, ws, "delegate", None):
                 body["allow_token"] = tok
             if g["seq"] >= SEQ_MAX:

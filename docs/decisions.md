@@ -5,8 +5,10 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 
 - 2026-12-27 (ORCH-6376; owner on ORCH-4531, 18 Dec: "right now full access"): **a person can let the browser open every
   site** with one switch, All sites; the list is kept and counts again when it is off. Only a person turns it on, a helper asks
-  with one card. The browser still only reads (ORCH-4535 is that part); this computer, the local network and cloud
-  metadata addresses stay closed in it.
+  with one card. This is for the walled browser (macOS and Windows), which still only reads and keeps this computer, the
+  local network and cloud metadata addresses closed; Linux's shared browser (ORCH-4535) opens every site anyway.
+- 2026-12-27 (ORCH-5187, owner answer on q1): **the actions the CI workflows run are protected like the workflows.**
+  Every pull request that changes a file in `.github/actions/` waits for the owner's Merge click.
 - 2026-12-27 (ORCH-6224, owner approved questions 1 and 3 on ORCH-6222): **a space set to Sort and start starts helpers
   by itself, for clean mail too.** Off by default, only a person turns it on per space. Only what the Gatekeeper found
   clean (or a person's own item) starts one, at most 10 a day per space, and only while Start tickets by themselves is

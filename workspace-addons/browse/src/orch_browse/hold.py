@@ -50,6 +50,7 @@ class Hold:
         self, door: Door, line: Callable[[str, str], None], changed: Callable[[], None] = lambda: None
     ):
         self.door, self.line, self.changed = door, line, changed
+        self.asked: Callable[[str], str] = lambda _ticket: ""  # the tab a helper asked a person to see
         self.control = takeover.Control()
         self.busy = asyncio.Lock()  # one change of hands at a time
         self.view: asyncio.Task | None = None  # the viewer that may type
@@ -81,7 +82,7 @@ class Hold:
                 self.changed()
                 try:
                     await self.door.hold()
-                    await self.door.persons_window()
+                    await self.door.persons_window(self.asked(ticket), ticket)
                     if gone():
                         raise screen.NoView(CLOSED_PAGE)
                 except (Refuse, TimeoutError, ConnectionClosed, OSError, screen.NoView) as e:

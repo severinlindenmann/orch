@@ -145,7 +145,7 @@ def _signin(root: Path, e: dict) -> str | None:
 
 
 def _line(e: dict, raw: dict | None) -> str:
-    source = "admin" if e["source"] == "admin" else "workspace"
+    source = {"admin": "admin", "addon": "add-on"}.get(e["source"], "workspace")
     head = f"{mcplist.plain(e['name'])}  ({source}): {STATE_WORDS[e['state']]}"
     if e.get("signin"):
         head += f", {SIGNIN_WORDS[e['signin']]}"
@@ -181,7 +181,7 @@ def dispatch(args, root: Path) -> bool:
             _line(
                 e,
                 raw[e["source"]].get(e["name"])
-                if e["source"] == "workspace" or e["state"] == "needs-ok"
+                if e["source"] == "workspace" or (e["source"] == "admin" and e["state"] == "needs-ok")
                 else None,
             )
             for e in found

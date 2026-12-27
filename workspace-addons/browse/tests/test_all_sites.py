@@ -478,3 +478,14 @@ def test_the_switch_file_stays_private_to_its_list(ws):
     paths.save_workspace_sites(ws, ["example.com"], True)
     names = sorted(os.listdir(paths.workspace_sites_file(ws).parent))
     assert names == ["_workspace.json"]
+
+
+def test_the_shared_browser_has_no_site_to_ask_for(ws, ticket, monkeypatch, capsys):
+    """Linux's shared browser opens every site (ORCH-4535): ask-site says so and puts no card on the ticket."""
+    from orch import tickets
+    from orch_browse import use
+
+    monkeypatch.setattr(use, "on", lambda: True)
+    assert cli.main(["ask-site", "example.com", "For the price list.", "--ticket", ticket]) == 0
+    assert "Every site already opens" in capsys.readouterr().out
+    assert not tickets.load(ws, ticket).get("questions")

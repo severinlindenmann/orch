@@ -4,8 +4,8 @@
   {
    "id": "browse",
    "icon": "eye",
-   "title": "Browser",
-   "one": "A helper reads public web pages in its own private browser per ticket; only the sites you allow open, or all sites.",
+   "title": "Browser on macOS and Windows",
+   "one": "On macOS and Windows a helper reads web pages in its own private browser; only the sites you allow open, or all sites.",
    "steps": [
     {
      "who": "you",
@@ -58,7 +58,8 @@
    ],
    "good": [
     "One browser per ticket, deleted at the end: no sign-in, cookie or history stays behind.",
-    "No AI call in the filter: a program decides each connection and writes it to the ticket's network log."
+    "No AI call in the filter: a program decides each connection and writes it to the ticket's network log.",
+    "On Linux helpers use the shared browser instead: see the next page."
    ],
    "related": [
     "helper-run",
@@ -115,12 +116,17 @@
    "id": "browse-shared",
    "icon": "eye",
    "title": "Shared browser: watch or control",
-   "one": "On Linux a workspace can keep one browser that stays signed in; you watch it in the dashboard, or take control.",
+   "one": "On Linux a workspace keeps one browser that stays signed in; helpers use it, you watch or take control.",
    "steps": [
     {
      "who": "helper",
-     "text": "A helper opens a page in the workspace's one browser",
-     "detail": "All tickets share this browser and every sign-in in it. It runs on a screen of its own that nothing outside this computer can reach."
+     "text": "A helper opens a page in its own tab of the workspace's one browser",
+     "detail": "Through its browser tools or orch browse. All tickets share this browser and every sign-in in it. Every website opens; only cloud metadata addresses are blocked."
+    },
+    {
+     "who": "helper",
+     "text": "Reads, fills in, chooses, uploads and downloads",
+     "detail": "A download goes to the ticket's files. Its tabs close when its run ends; at most 12 tabs are open. At a sign-in or a robot check it asks you to take over, and waits up to 30 minutes."
     },
     {
      "who": "orch",
@@ -160,6 +166,14 @@
    ],
    "tech": {
     "cmds": [
+     [
+      "orch browse open <address>",
+      "a page in the run's own tab"
+     ],
+     [
+      "orch browse ask-person \"<why>\"",
+      "the helper asks you to take over, and waits"
+     ],
      [
       "orch browse real status",
       "whether the shared browser runs and can be shown"

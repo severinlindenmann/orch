@@ -520,7 +520,9 @@ function browserListPage(a) {
 // empty host keeps the list read while Home shows, so a new question appears within 5 s.
 function browseAskBanner() {
   if (!browseOn()) return null;
-  const asks = (browseList.doc?.browsers || []).filter(r => r && r.open && r.asking);
+  // the walled browsers' questions, then those of the workspace's one browser (`screen.asking`)
+  const shared = Object.entries(browseList.doc?.screen?.asking || {}).map(([ticket, asking]) => ({ticket, asking, open:true}));
+  const asks = [...(browseList.doc?.browsers || []).filter(r => r && r.open && r.asking), ...shared];
   if (!asks.length) return h('div', {hidden:true, 'data-browse-asks':'', 'data-key':'browse-asks'});
   return h('div', {className:'stack', 'data-browse-asks':'', 'data-key':'browse-asks'}, asks.map(r =>
     h('div', {className:'banner attn', role:'status', 'data-key':'browse-ask-' + r.ticket},

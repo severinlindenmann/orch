@@ -68,7 +68,7 @@ class FakeDoor:
     async def hold(self):
         self.did.append("shut")
 
-    async def persons_window(self):
+    async def persons_window(self, prefer="", ticket=""):
         if self.fail:
             raise self.fail
         self.did.append("window")
