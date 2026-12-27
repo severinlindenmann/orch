@@ -702,6 +702,15 @@ ACT_ARGS = {
     "manager.may": {"task": "low", "level": "ask"},
     "manager.always": {"line": "del", "on": True},
     "manager.limit": {"dollars": 5},
+    "manager.add": {
+        "what": "Tell me what is due",
+        "when": "day:08:00",
+        "may": "tell",
+        "model": "auto",
+    },  # ORCH-4700
+    "manager.remove": {"task": "own-1a2b3c"},
+    "manager.setup": {"kind": "quiet", "picks": [{"n": 1, "may": "tell"}]},
+    "manager.alone": {"task": "low", "action": "ready", "on": True},
     "manager.undo": {"id": "m_1a2b3c4d"},
     "manager.check": {"task": "low"},
     "review.undo": {"ticket": TID},

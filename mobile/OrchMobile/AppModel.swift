@@ -215,7 +215,7 @@ final class AppModel {
     /// ORCH-3999: a request answer the relay took (card id -> option id), and one that did not go (card id -> option id).
     /// The card keeps the chosen answer in sight with its ticks or "Not sent" instead of showing its buttons again as if
     /// nothing happened. The taken one outlives `v2Pending`, which a settled fold clears (the relay settles at once).
-    private(set) var v2Accepted: [String: String] = [:]
+    private(set) var v2Accepted: [String: String] = [:] { didSet { contentRevision &+= 1 } }   // the tickets read it (ORCH-6276)
     private(set) var v2Failed: [String: String] = [:]
     func setV2Answer(_ id: String, accepted: String?? = nil, failed: String?? = nil) {
         if let accepted { v2Accepted[id] = accepted }
@@ -558,14 +558,18 @@ final class AppModel {
     var phoneName: String { credentials?.phoneName ?? "This iPhone" }
     /// "Your tickets": Needs you, Working on, Done.
     /// The older update list, then the tickets of workspaces on the one feed (ORCH-3183; a newer feed update wins).
-    var tickets: [Ticket] { cached(\.tickets) { ticketsMemo.value(TicketInputs(updates: updates, v2: v2.tickets, questions: questions, answers: answers)) } }
+    var tickets: [Ticket] { cached(\.tickets) { ticketsMemo.value(TicketInputs(updates: updates, v2: v2.tickets, questions: questions, answers: answers, asking: askingTickets)) } }
     /// What the tickets are built from. Kept across changes (ORCH-3460): a read mark or a new message no longer rebuilds
     /// every ticket (~110 ms with 30 workspaces x 200 chats); unchanged lists compare by storage.
     private struct TicketInputs: Equatable {
         var updates: [TicketUpdate]; var v2: [String: TicketUpdate]; var questions: [Question]; var answers: [String: String]
+        var asking: Set<String>
+    }
+    private var askingTickets: Set<String> {
+        TicketBuilder.asking(requests: Array(v2.requests.values), commands: Array(v2.commands.values), answered: Set(v2Accepted.keys), known: Set(workspaces.map(\.id)))
     }
     @ObservationIgnored private var ticketsMemo = InputMemo<TicketInputs, [Ticket]> {
-        TicketBuilder.build(updates: $0.updates + V2Fold.sortedTicketUpdates($0.v2), questions: $0.questions, answers: $0.answers)
+        TicketBuilder.build(updates: $0.updates + V2Fold.sortedTicketUpdates($0.v2), questions: $0.questions, answers: $0.answers, asking: $0.asking)
     }
     /// The v2 card lists as arrays, the same array while their dictionary is unchanged (the list key compares by storage).
     @ObservationIgnored private var v2Commands = InputMemo<[String: CommandCard], [CommandCard]> { Array($0.values) }
@@ -1558,6 +1562,16 @@ final class AppModel {
         // Already listed by the relay (so removed from the outbox): report it as sent.
         var done = item; done.sentMessageId = messages.first { ($0.clientId ?? $0.message.body.clientId) == item.clientId }?.id
         return done
+    }
+    /// Whether the relay has this message: a refused one is tried again, one on its way is waited for. nil = dropped by the
+    /// person. An answer in own words goes only after the files that belong to it (ORCH-6291).
+    func arrived(_ clientId: String) async -> Bool? {
+        if let item = outbox.item(clientId: clientId), item.sentMessageId == nil {
+            if item.failure != nil { await retrySend(clientId) } else { await flushOutbox() }
+            while outbox.isSending(clientId), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
+        }
+        if let item = outbox.item(clientId: clientId) { return item.sentMessageId != nil }
+        return messages.contains { ($0.clientId ?? $0.message.body.clientId) == clientId } ? true : nil
     }
     /// Try a refused message again / drop it.
     func retrySend(_ clientId: String) async { outbox.retry(clientId); await flushOutbox() }

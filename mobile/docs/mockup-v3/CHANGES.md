@@ -225,7 +225,7 @@ It opens at its newest message from what the phone kept, also without a connecti
 while scrolling. With "Archive old chats automatically" on, messages older than the setting (3, 7, 14 or 30 days) stand
 behind a row at the top, **Older messages** with their number; the clock in the header opens the same list, and its
 search reads every day. The newest own text says its state in a word: Waiting, Sent, Delivered (the computer has it),
-Read (a helper has it); "is thinking…" shows only while a helper has it.
+Read (a helper has it); "is working…" shows only while a helper has it.
 
 ## 26 Dec Where Hide, General chat and the walk meet (ORCH-6217)
 
@@ -243,3 +243,16 @@ Read (a helper has it); "is thinking…" shows only while a helper has it.
   everywhere: Working green, Needs your OK and Ready for review amber, Stopped red, the others grey).
 - A round button at the thumb starts a ticket. The new chat opens in Tickets, and Back returns to the list. It is away
   while searching.
+
+## 26 Dec Four small things: waiting, links, videos, answers with a file (ORCH-6276, ORCH-6277, ORCH-6291)
+
+- A ticket says **Needs your OK** only while a question or request is open for the person. One that waits for a time, another
+  ticket or a pull request says **Waiting**, in grey, and stands below the ones at work.
+- The page over the chat that a link opens has a readable site name: from iOS 26 on its bar takes its colour from the page.
+- A workspace's page shows the workspace's name in the bar beside the back button, as the mockup does. The large name under the
+  bar was never drawn on iOS 26.
+- A video or a sound can be marked **Looks good** once it is there. A file that can only be handed on has no such button.
+- After an answer both the phone and the web app say "Answered on the phone · sent" (was: "from the relay") until the
+  workspace confirms, then "<workspace> is working…" (the dashboard said "is thinking…").
+- **+** works while answering in own words: up to 10 pictures or files stand above the box, each with a remove button. They go
+  first; the answer names them ("See pot.jpg") and leaves only when they have arrived.

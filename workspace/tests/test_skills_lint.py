@@ -19,6 +19,8 @@ BUILTIN = ROOT / "workspace/src/orch/builtin"
 # Commands a person types (or the installer runs); no skill needs to teach them to an agent.
 HUMAN_ONLY = {
     "relay reason",  # ORCH-6261: a person adds a reason to a declined request (helpers are refused)
+    # ORCH-4700: the owner's own tasks of the Manager and what it earned (its page; helpers are refused)
+    *(f"manager {x}" for x in ("read", "add", "remove", "propose", "set-up", "earned", "alone")),
     "relay act",  # ORCH-4802: the OK button of a Home line; `relay done` is the command for helpers
     "review run",  # ORCH-848: the signed-in person's Run it now click on a run card
     "review signin",  # ORCH-865: only the terminal window a sign-in card's Run it now opened runs it

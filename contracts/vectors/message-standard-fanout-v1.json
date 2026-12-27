@@ -2562,7 +2562,7 @@
    "result": {
     "value": "allowed",
     "from_relay": true,
-    "label": "Allowed in the browser · from the relay"
+    "label": "Allowed in the browser · sent"
    }
   },
   {

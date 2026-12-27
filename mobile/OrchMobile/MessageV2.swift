@@ -276,7 +276,7 @@ struct V2ItemState: Codable, Equatable, Sendable {
     var by: String? = nil
     var reason: String? = nil
     var at: String? = nil
-    /// The relay settled it and the owner has not said its word yet: views add "· from the relay".
+    /// The relay settled it and the owner has not said its word yet: views add "· sent".
     var fromRelay: Bool = false
 
     init(value: String, rev: Int = 0, where_: String? = nil, by: String? = nil, reason: String? = nil, at: String? = nil, fromRelay: Bool = false) {
@@ -860,9 +860,9 @@ enum V2Words {
     }
 
     /// Added to a label while the relay's settle (§12.3) waits for the owner's word (§12.4).
-    static let fromRelay = " · from the relay"
+    static let fromRelay = " · sent"
 
-    /// The label of one item state (§6.2 table, §12.4), "Allowed in the browser · from the relay"; nil while open.
+    /// The label of one item state (§6.2 table, §12.4), "Allowed in the browser · sent"; nil while open.
     static func label(_ s: V2ItemState) -> String? {
         let place = placeWord(s.where_)
         func with(_ w: String) -> String { place.isEmpty ? w : "\(w) \(place)" }
