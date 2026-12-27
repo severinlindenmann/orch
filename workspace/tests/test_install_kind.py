@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -1041,6 +1042,13 @@ function powershell {
 if ($Mode -ne "bootstrap") {
     function uv {
         if ($args[0] -eq "tool" -and $args[1] -eq "install") {
+            $knows = $true  # an older uv does not know the option
+            if ($args -contains "--help") {
+                if ($knows) { "  -b, --build-constraints <BUILD_CONSTRAINTS>" }
+                $global:LASTEXITCODE = 0
+                return
+            }
+            [IO.File]::WriteAllText((Join-Path $env:TEMP "uv-install.txt"), ($args -join "`n"))
             [Console]::Error.WriteLine("stub: uv could not build orch-workspace")
             $global:LASTEXITCODE = [int]$env:STUB_INSTALL_EXIT
             return
@@ -1171,6 +1179,10 @@ _INIT = "local tickets: enough to start"
 def test_install_ps1_success_still_ends_with_init(tmp_path):
     code, out, _ = _run_install_ps1(tmp_path, "success", path=[tmp_path / "bin"])
     assert code == 0, out
+    asked = (tmp_path / "uv-install.txt").read_text().splitlines()
+    listed = str(ROOT / "workspace" / "tested-versions.txt")  # the versions orch was tested with (ORCH-5187)
+    assert asked[asked.index("--constraints") + 1] == asked[asked.index("--build-constraints") + 1] == listed
+    assert "Note:" not in out
     assert "stub: orch update --after-install" in out and "orch is installed." in out
     assert "stopped" not in out
     record = json.loads((tmp_path / "tools" / "orch-workspace" / "orch-install.json").read_text())
@@ -1179,6 +1191,16 @@ def test_install_ps1_success_still_ends_with_init(tmp_path):
     assert "Open a new terminal, go to your project folder and run one of these:" in out
     assert f"  orch init                  {_INIT}" in out and "  orch init --recommended    the same" in out
     assert "Typing orch" not in out and "SetEnvironmentVariable" not in out and "& '" not in out
+
+
+@_POSIX_STUB
+def test_install_ps1_with_an_older_uv_installs_without_the_list_and_says_so(tmp_path, monkeypatch):
+    stubs = _PS_STUBS.replace("$knows = $true", "$knows = $false")
+    monkeypatch.setattr(sys.modules[__name__], "_PS_STUBS", stubs)
+    code, out, _ = _run_install_ps1(tmp_path, "success", path=[tmp_path / "bin"])
+    assert code == 0 and "orch is installed." in out, out
+    assert "Note: no list of tested package versions could be used, so uv picks the newest ones." in out
+    assert "constraints" not in (tmp_path / "uv-install.txt").read_text()
 
 
 def _printed_init_line(out):
