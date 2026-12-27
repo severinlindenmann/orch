@@ -6,9 +6,9 @@ import os
 import threading
 import time
 
-from orch_dashboard import data, state_cache
-
 from orch import record
+
+from orch_dashboard import data, state_cache
 
 
 def test_a_build_never_waits_for_the_size_of_the_record(ws, monkeypatch):
@@ -42,7 +42,7 @@ def _row(name, active):
         "label": name.title(),
         "active": active,
         "installed": True,
-        "dashboard": {"label": name.title(), "icon": sorted(data.ICONS)[0]},
+        "dashboard": {"label": name.title(), "icon": min(data.ICONS)},
     }
 
 

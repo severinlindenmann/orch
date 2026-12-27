@@ -2374,7 +2374,9 @@ def _detail_size(root) -> int | None:
     at, size = _detail_mb.get(key, (float("-inf"), None))
     with _detail_lock:
         if time.monotonic() - at > _DETAIL_FRESH and key not in _detail_measuring:
-            threading.Thread(target=_measure_detail, args=(root, key), daemon=True, name="record-size").start()
+            threading.Thread(
+                target=_measure_detail, args=(root, key), daemon=True, name="record-size"
+            ).start()
             _detail_measuring.add(key)
     return size
 
