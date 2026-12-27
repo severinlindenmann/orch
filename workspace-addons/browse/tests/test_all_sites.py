@@ -268,14 +268,8 @@ def test_another_workspaces_helper_may_not_run_it():
 
 
 @pytest.fixture
-def core(monkeypatch, tmp_path):
-    before = set(sys.modules)
-    monkeypatch.syspath_prepend(str(CORE))
-    monkeypatch.setenv("PYTHONPATH", str(CORE))
-    yield
-    for name in set(sys.modules) - before:
-        if name == "orch" or name.startswith("orch."):
-            del sys.modules[name]
+def core(core, monkeypatch):
+    monkeypatch.setenv("PYTHONPATH", str(CORE))  # for `orch ask`, which runs as its own program
 
 
 @pytest.fixture
