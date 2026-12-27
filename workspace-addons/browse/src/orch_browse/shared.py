@@ -66,6 +66,19 @@ def home(root: Path) -> Path:
     return base / "browse" / wid
 
 
+# ------------------------------------------------------------------ uploads
+
+
+def may_upload(root: Path, folder: Path, name: str) -> Path:
+    """The file as it may go to a site: never orch's keys or anything of the person's orch folder (every
+    workspace's sign-ins live there), however the path is written."""
+    f = Path(name).expanduser().resolve()
+    private = [(root / ".orch" / "secrets").resolve(), folder.parent.parent.resolve()]
+    if any(f.is_relative_to(p) for p in private):
+        raise Refused(f"{name} holds keys or sign-ins and is never uploaded.")
+    return f
+
+
 # ------------------------------------------------------------------ keys
 
 
@@ -246,6 +259,7 @@ class Server:
             self.used,
             {"workspace": folder.name},
             room=self.make_room,
+            uploadable=lambda name: may_upload(root, folder, name),
             downloads=folder / "incoming",
             downloaded=lambda t, got, name, url: keep_download(root, folder, t, got, name, url),
         )
@@ -666,7 +680,11 @@ def mcp(root: Path, ticket: str) -> int:
         "PLAYWRIGHT_MCP_CDP_ENDPOINT": doc["endpoint"],
         "PLAYWRIGHT_MCP_OUTPUT_DIR": str(paths.shots_dir(root, ticket)),
     }
-    os.execve(npx, [npx, "-y", MCP_PACKAGE], env)
+    # --prefix: npx looks for the package and its settings (.npmrc, node_modules) in the browser's private folder,
+    # never in the folder the helper works in, which could name another program
+    where = home(root) / "tools"
+    where.mkdir(mode=0o700, exist_ok=True)
+    os.execve(npx, [npx, "--prefix", str(where), "-y", MCP_PACKAGE], env)
 
 
 def command(root: Path, rest: list[str], ticket, run: str, as_json: bool) -> tuple[int, str]:

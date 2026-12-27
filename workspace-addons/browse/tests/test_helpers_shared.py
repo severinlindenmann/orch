@@ -76,16 +76,24 @@ def test_a_helper_uses_the_shared_browser_for_its_own_ticket_only(ws, folder, ca
     monkeypatch.setenv("ORCH_RUN", "r1")
     assert cli.main(["look", "--ticket", A]) == 2
     assert "own ticket only" in capsys.readouterr().out
+    monkeypatch.delenv("ORCH_TICKET")
+    assert cli.main(["look", "--ticket", A]) == 2
+    assert "no ticket of its own" in capsys.readouterr().out
 
 
-def test_uploads_never_take_orchs_keys(ws, folder):
-    secret = ws / ".orch" / "secrets" / "k"
-    secret.parent.mkdir(parents=True)
-    secret.write_text("x")
-    for f in (secret, folder / ".." / folder.name / "keys.json"):
-        f.touch()
-        with pytest.raises(use.Stop, match="never uploaded"):
+def test_uploads_never_take_orchs_keys_or_files_from_elsewhere(ws, folder, tmp_path, monkeypatch):
+    monkeypatch.chdir(ws)
+    for f in (ws / ".orch" / "secrets" / "k", folder / "keys.json", folder.parent.parent / "keys" / "k"):
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("x")
+        with pytest.raises(shared.Refused, match="never uploaded"):
             use._upload_files(ws, [str(f)])
+    elsewhere = tmp_path / "elsewhere.txt"
+    elsewhere.write_text("x")
+    with pytest.raises(use.Stop, match="outside the workspace"):
+        use._upload_files(ws, [str(elsewhere)])
+    (ws / "ok.txt").write_text("x")
+    assert use._upload_files(ws, ["ok.txt"]) == [str((ws / "ok.txt").resolve())]
 
 
 @real

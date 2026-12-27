@@ -335,6 +335,8 @@ class Client:
             if sid not in self.sessions:
                 raise Refuse("Session with given id not found.")
             what = check_page_command(method, params)
+            if method == "DOM.setFileInputFiles":
+                self._files(params)
             if what == "answer":
                 return {}
             if what == "pass":
@@ -363,6 +365,14 @@ class Client:
         if method == "Target.createBrowserContext":
             raise Refuse("The workspace's browser has one shared set of logins. Use its first context.")
         raise Refuse(f"{method} is not available in the workspace's browser.")
+
+    def _files(self, params: dict) -> None:
+        files = params.get("files")
+        for name in files if isinstance(files, list) else []:
+            try:
+                self.door.uploadable(str(name))
+            except Exception as e:  # noqa: BLE001 - the reason goes to the client
+                raise Refuse(str(e)) from None
 
     def _own(self, params: dict) -> str:
         tid = str(params.get("targetId") or "")
@@ -467,6 +477,7 @@ class Door:
         used: Callable[[], None] = lambda: None,
         health: dict | None = None,
         room: Callable[[], Awaitable[None]] | None = None,
+        uploadable: Callable[[str], object] = lambda _name: None,
         downloads: Path | None = None,
         downloaded: Callable[[str, Path, str, str], None] = lambda _t, _f, _n, _u: None,
     ):
@@ -475,6 +486,7 @@ class Door:
         # room(): tabs of runs that have ended close before a new one is refused. downloads: where the browser
         # puts a download; downloaded(ticket or "", file, suggested name, address) files it (ORCH-4535).
         self.room, self.downloads, self.downloaded = room, downloads, downloaded
+        self.uploadable = uploadable  # raises for a file that never goes to a site
         self.port = 0
         self.server = None
         self.numbers = itertools.count(1)

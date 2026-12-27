@@ -158,17 +158,16 @@ def _address(url: str) -> str:
 
 
 def _upload_files(root: Path, names: list[str]) -> list[str]:
-    """Never orch's keys or the browser's own folder, however the path is written."""
-    private = [(root / ".orch" / "secrets").resolve()]
-    with contextlib.suppress(shared.Refused):
-        private.append(shared.home(root).parent.resolve())
+    """Files of the workspace or of the folder the helper works in, never orch's keys (shared.may_upload)."""
+    folder = shared.home(root)
+    inside = [root.resolve(), Path.cwd().resolve()]
     out = []
     for name in names:
-        f = Path(name).expanduser().resolve()
+        f = shared.may_upload(root, folder, name)
         if not f.is_file():
             raise Stop(f"No file {name}.")
-        if any(f.is_relative_to(p) for p in private):
-            raise Stop(f"{name} holds keys or sign-ins and is never uploaded.")
+        if not any(f.is_relative_to(p) for p in inside):
+            raise Stop(f"{name} is outside the workspace. Copy it into the ticket's files first.")
         out.append(str(f))
     return out
 

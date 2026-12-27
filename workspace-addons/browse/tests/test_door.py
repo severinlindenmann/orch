@@ -395,3 +395,20 @@ async def test_a_download_is_filed_for_the_ticket_whose_tab_started_it(tmp_path)
             ("", "g2", "f.txt", "https://a.test/f"),
             ("t_aaaaaa", "g1", "f.txt", "https://a.test/f"),
         ]
+
+
+@run
+async def test_a_file_that_never_goes_to_a_site_is_refused_at_the_door():
+    async with world() as (door, helper):
+
+        def uploadable(name):
+            if "secrets" in name:
+                raise ValueError("never uploaded")
+
+        door.uploadable = uploadable
+        a = await helper("ka")
+        tab = (await a("Target.createTarget", {"url": "about:blank"}))["targetId"]
+        sid = (await a("Target.attachToTarget", {"targetId": tab, "flatten": True}))["sessionId"]
+        no = await a("DOM.setFileInputFiles", {"files": ["/x/ok", "/x/.orch/secrets/k"]}, sid)
+        assert no["message"] == "never uploaded"
+        assert (sid, "DOM.setFileInputFiles") not in door.fake.heard

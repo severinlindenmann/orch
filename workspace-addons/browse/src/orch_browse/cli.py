@@ -193,14 +193,24 @@ def _start_broker(root: Path, tid: str, run: Path) -> None:
     raise Refused("The browser did not start. Its log: " + str(log_file))
 
 
+def _not_own_ticket(root: Path, tid: str) -> str:
+    """Why this caller may not use the shared browser for tid, or "". A helper run uses its own ticket's only."""
+    own = os.environ.get("ORCH_TICKET")
+    if os.environ.get("ORCH_RUN") and not own:
+        return "This run has no ticket of its own, so it cannot use the browser."
+    if own and _in_helper() and tid != _ticket(root, own):
+        return "A helper uses the browser for its own ticket only."
+    return ""
+
+
 def _browser(root: Path, tid: str, cmd: str, rest: list[str]) -> tuple[int, str]:
     from . import use
 
     if use.on():
         # the shared browser holds other tickets' tabs and the person's sign-ins: a helper uses its own ticket's only
-        own = os.environ.get("ORCH_TICKET")
-        if own and _in_helper() and tid != _ticket(root, own):
-            return 2, "A helper uses the browser for its own ticket only."
+        refused = _not_own_ticket(root, tid)
+        if refused:
+            return 2, refused
         return use.command(root, tid, cmd, rest)
     if cmd in SHARED_ONLY:
         return 2, "This computer's browser only reads: fill, select, upload and download are not there yet."
@@ -445,12 +455,10 @@ def _real(root: Path, ref: str | None, run: str | None, rest: list[str], as_json
     from . import realbrowser, shared
 
     def ticket() -> str:
-        own = os.environ.get("ORCH_TICKET")
-        if os.environ.get("ORCH_RUN") and not own:
-            raise Refused("This run has no ticket of its own, so it cannot attach.")
-        tid = _ticket(root, ref)
-        if own and _in_helper() and tid != _ticket(root, own):
-            raise Refused("A helper attaches for its own ticket only.")
+        tid = _ticket(root, ref or os.environ.get("ORCH_TICKET"))
+        refused = _not_own_ticket(root, tid)
+        if refused:
+            raise Refused(refused)
         return tid
 
     try:
