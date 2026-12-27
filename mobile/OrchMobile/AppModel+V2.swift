@@ -385,7 +385,7 @@ extension AppModel {
     /// Tap on an option or Discard: the card shows it at once, it is sent when the undo window ends or when the app
     /// leaves the screen (`sendChosenAnswersNow`).
     func chooseRequest(_ card: RequestCard, option: RequestCard.Option) {
-        guard v2Chosen[card.id] == nil, v2Pending[card.id] == nil, card.isOpen else { return }
+        guard v2Chosen[card.id] == nil, v2Pending[card.id] == nil, card.isOpen, keptAnswer(to: card.id)?.isWaiting != true else { return }
         guard phoneId != nil, signsWrites else { showProblem("Pair this phone again to answer here."); return }
         setV2Answer(card.id, accepted: .some(nil), failed: .some(nil))
         setV2Chosen(card.id, ChosenRequest(card: card, option: option)); haptic(.light)
@@ -426,7 +426,7 @@ extension AppModel {
     /// The option this phone chose, by the id it is kept under (own words and Discard are no options of the request).
     func requestOption(_ card: RequestCard, id: String) -> RequestCard.Option? {
         switch id {
-        case RequestCard.Option.ownId: return RequestCard.Option.own(v2OwnWords[card.id] ?? "")
+        case RequestCard.Option.ownId: return RequestCard.Option.own(keptAnswer(to: card.id)?.answer ?? v2OwnWords[card.id] ?? "")
         case RequestCard.Option.discardId: return RequestCard.Option.discard
         default: return card.options.first { $0.id == id }
         }
@@ -437,6 +437,8 @@ extension AppModel {
     /// `coldStart`: iOS woke the app for a tap on a notification, and the first pull may not have said yet which relay this is.
     func answerRequest(_ card: RequestCard, option: RequestCard.Option, coldStart: Bool = false) async {
         guard v2Pending[card.id] == nil, card.isOpen else { return }
+        dropRefusedAnswer(to: card.id)   // one answer per question; a refused one with files makes room (ORCH-6312)
+        guard keptAnswer(to: card.id) == nil else { return }
         guard let phone = phoneId, signsWrites || (coldStart && feedOn == nil && PhoneKey.current() != nil) else { showProblem("Pair this phone again to answer here."); return }
         setV2Answer(card.id, accepted: .some(nil), failed: .some(nil))
         if option.kind == .own { v2OwnWords[card.id] = option.label }
@@ -460,6 +462,19 @@ extension AppModel {
             showProblem(Self.v2Problem(error, workspace: senderName(card.owner)))
             if case RelayError.api(409, _, _) = error { await loadItems() }
         }
+    }
+
+    /// Own words with files to a feed question (ORCH-6312): the message is built now and waits in the outbox behind its files.
+    func answerRequest(_ card: RequestCard, words: String, typed: String, files: [DraftFile], in target: SendTarget) async throws {
+        guard let phone = phoneId, signsWrites else { throw V2AnswerProblem.pairAgain }
+        let msg = V2Build.answer(card, option: .own(words), phone: phone, clientId: UUID().uuidString.lowercased())
+        setV2Answer(card.id, accepted: .some(nil), failed: .some(nil))
+        try await answerWithFiles(files, to: card.id, feed: msg, answer: words, typed: typed, in: target)
+        v2OwnWords[card.id] = words
+    }
+    enum V2AnswerProblem: LocalizedError {
+        case pairAgain
+        var errorDescription: String? { "Pair this phone again to answer here." }
     }
 
     /// The message of one choice (§3.1, ORCH-5612): built once and kept, so every retry of the same choice is the same
