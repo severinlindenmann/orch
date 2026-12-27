@@ -83,7 +83,7 @@ import SwiftUI
             "ticket": .object(["id": .string(t), "owner": .string(ws)]), "summary": .string("Is this done? Fish"),
             "request": .object(["respondents": .array([.string("human:owner")]),
                 "options": .array(["accept", "changes"].map { .object(["id": .string($0), "label": .string($0)]) })])])
-        var card = RequestCard(message: V2Message(raw: raw, workspaceName: "A", fromName: nil, signed: nil)); card.state = state
+        var card = RequestCard(message: V2Message(PhoneItem(message: raw, workspaceName: "A"))!); card.state = state
         XCTAssertTrue(card.isReview)
         return card
     }
