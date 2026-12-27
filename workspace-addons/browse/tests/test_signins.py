@@ -102,6 +102,36 @@ def test_the_browser_stays_open_while_a_person_controls_also_with_their_page_awa
     asyncio.run(go())
 
 
+# ------------------------------------------------------------------ Forget and the helpers
+
+
+@pytest.mark.parametrize("control", ["helper", "person"])
+def test_no_helper_reaches_the_browser_while_a_site_is_forgotten(ws, folder, control):  # noqa: F811
+    async def go():
+        server = shared.Server(ws, folder, service=True)
+        seen = []
+
+        async def started():
+            return ""
+
+        async def forget(site, _origins):  # noqa: F811
+            seen.append((site, server.door.free.is_set()))
+
+        class Running:
+            def running(self):
+                return True
+
+        server.browser, server.ensure_browser, server.door.forget = Running(), started, forget
+        server.hold.control.state = control
+        if control == "person":
+            server.door.free.clear()
+        await server.forget("www.example.com")
+        assert seen == [("example.com", False)]
+        assert server.door.free.is_set() == (control == "helper")  # a person in control keeps them out
+
+    asyncio.run(go())
+
+
 # ------------------------------------------------------------------ the real browser
 
 

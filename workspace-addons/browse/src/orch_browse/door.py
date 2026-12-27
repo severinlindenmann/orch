@@ -746,10 +746,17 @@ class Door:
         return not self.free.is_set()
 
     async def hold(self) -> None:
-        """No helper reaches the browser when this returns. What a helper has under way gets a moment to finish."""
-        self.free.clear()
-        self.waited = {c.ticket for c in self.clients}
+        """No helper reaches the browser when this returns. What a helper has under way gets a moment to finish.
+        What opens from now on is the person's."""
+        self.waited = set()
         self.persons, self.theirs = set(), False
+        await self.shut()
+        self.theirs = True
+
+    async def shut(self) -> None:
+        """The helpers' connections end and no new one gets in until release()."""
+        self.free.clear()
+        self.waited |= {c.ticket for c in self.clients}
         deadline = asyncio.get_running_loop().time() + FINISH_SECONDS
         while any(c.link and c.link.waiting for c in self.clients) and (
             asyncio.get_running_loop().time() < deadline
@@ -768,7 +775,6 @@ class Door:
             await asyncio.sleep(0.05)
         if self.opening:  # a helper's tab is still on its way: it could open over the person's page
             raise TimeoutError
-        self.theirs = True
 
     def release(self) -> None:
         self.theirs = False

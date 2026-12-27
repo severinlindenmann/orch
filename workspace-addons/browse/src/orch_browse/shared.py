@@ -434,7 +434,16 @@ class Server:
             if not self.browser.running():  # it closed in the moment between
                 raise Refused("The browser just closed. Try again.")
             theirs = [o for o in self.origins if signins.site_of(urlsplit(o).hostname or "") == site]
-            await self.door.forget(site, theirs)
+            async with self.hold.busy:  # nobody takes control halfway
+                # no helper opens the site again while it is forgotten; with a person in control they are out already
+                helpers = self.hold.state == "helper"
+                try:
+                    if helpers:
+                        await self.door.shut()
+                    await self.door.forget(site, theirs)
+                finally:
+                    if helpers:
+                        self.door.release()
             for o in theirs:
                 self.origins.pop(o, None)
             with contextlib.suppress(OSError):  # the sign-in is gone either way
