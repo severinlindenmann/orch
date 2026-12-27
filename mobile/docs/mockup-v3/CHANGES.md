@@ -256,3 +256,9 @@ Read (a helper has it); "is working…" shows only while a helper has it.
   workspace confirms, then "<workspace> is working…" (the dashboard said "is thinking…").
 - **+** works while answering in own words: up to 10 pictures or files stand above the box, each with a remove button. They go
   first; the answer names them ("See pot.jpg") and leaves only when they have arrived.
+
+## 27 Dec Dashboard and pinned pages above the chats (ORCH-6216, owner: "feels a bit out of place")
+
+On a workspace's screen the row with Dashboard and the pinned pages stands right under the header, above General chat,
+as the mockup already draws it. It never stands between General chat and the other chats. General chat stays the first
+chat.

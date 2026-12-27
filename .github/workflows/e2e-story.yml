@@ -9,15 +9,25 @@ name: e2e-story
 # merge. ci.yml never calls it for a queue group (it would add a job to every group) and its final check does not
 # need it. Making it required, or running it in queue groups, is the owner's choice. The nightly full e2e (e2e.yml,
 # part `long`) runs the story too, and there a red story is a red run.
+# By hand (`gh workflow run e2e-story.yml --ref <branch> -f times=5`): the story up to 5 times in a row on one machine,
+# to see that it is steady. It stops at the first red one, and there a red story is a red run.
 on:
   workflow_call:
+  workflow_dispatch:
+    inputs:
+      times:
+        description: "how many times in a row"
+        type: choice
+        options: ["1", "5"]
+        default: "5"
 permissions:
   contents: read
 jobs:
   story:
     name: MSG-STORY (shown)
     runs-on: ubuntu-latest
-    timeout-minutes: 30  # 11 min measured with a cold build of both servers (24 Dec), about 6 with the build from the cache
+    # 11 min measured with a cold build of both servers (24 Dec), about 6 with the build from the cache; by hand 5 stories
+    timeout-minutes: ${{ inputs.times && 60 || 30 }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-uv
@@ -37,9 +47,20 @@ jobs:
       - uses: ./.github/actions/playwright-chromium
       - name: Story MSG-STORY
         id: story
-        timeout-minutes: 25
+        timeout-minutes: ${{ inputs.times && 55 || 25 }}
         continue-on-error: true  # shown: on the step, so the check stays green (brand/tests/test_ci_known_red.py)
-        run: PW_DIR="$(npm root -g)" E2E_SHOTS="$RUNNER_TEMP/story-shots" e2e/run.sh MSG-STORY --mode local
+        shell: bash  # with pipefail: a red run.sh stays red behind tee
+        env:
+          TIMES: ${{ inputs.times || '1' }}
+        # Green is only a story that says PASS: run.sh also ends well when the scenario was skipped or is a known bug.
+        run: |
+          PW_DIR="$(npm root -g)"
+          export PW_DIR E2E_SHOTS="$RUNNER_TEMP/story-shots"
+          for n in $(seq "$TIMES"); do
+            echo "story $n of $TIMES"
+            e2e/run.sh MSG-STORY --mode local | tee "$RUNNER_TEMP/story.log"
+            grep -q '^MSG-STORY PASS ' "$RUNNER_TEMP/story.log"
+          done
       - name: A red story is said, with its report
         if: steps.story.outcome != 'success'
         run: |
@@ -52,3 +73,6 @@ jobs:
           path: ${{ runner.temp }}/story-shots
           retention-days: 14
           if-no-files-found: ignore
+      - name: By hand a red story is a red run
+        if: inputs.times && steps.story.outcome != 'success'
+        run: exit 1
