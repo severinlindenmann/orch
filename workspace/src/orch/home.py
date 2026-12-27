@@ -799,7 +799,10 @@ def _held_file(lock: Path, end: float):
     """The O_EXCL lock file itself, waited for until `end` (monotonic)."""
     while True:
         try:
-            os.close(os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+            fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with contextlib.suppress(OSError):  # who holds it (ORCH-6422); empty: the 30 s rule alone
+                os.write(fd, str(os.getpid()).encode())
+            os.close(fd)
             break
         except PermissionError:
             # Windows: a lock file another holder is deleting right now refuses O_EXCL with EACCES, not EEXIST
@@ -809,10 +812,8 @@ def _held_file(lock: Path, end: float):
                 raise Refused("The key store is busy. Try again.") from None
             time.sleep(0.02)
         except FileExistsError:
-            with contextlib.suppress(OSError):
-                if time.time() - lock.stat().st_mtime > 30:  # a crashed holder
-                    lock.unlink()
-                    continue
+            if _left_behind(lock) and _break_lock(lock):
+                continue
             if time.monotonic() > end:
                 raise Refused("The key store is busy. Try again.") from None
             time.sleep(0.02)
@@ -821,6 +822,42 @@ def _held_file(lock: Path, end: float):
     finally:
         with contextlib.suppress(OSError):
             lock.unlink()
+
+
+def _left_behind(lock: Path) -> bool:
+    """Nobody holds this lock any more: the process it names was ended, or it is older than 30 s."""
+    from orch.services import pid_alive
+
+    try:
+        if time.time() - lock.stat().st_mtime > 30:
+            return True
+        pid = int(lock.read_bytes())
+    except (OSError, ValueError):
+        return False
+    return pid > 1 and not pid_alive(pid)
+
+
+def _break_lock(lock: Path) -> bool:
+    """Remove a lock left behind. One waiter at a time, and it looks again first: a second one would
+    else remove the lock the first has just taken."""
+    guard = lock.with_name(lock.name + ".break")
+    try:
+        os.close(os.open(guard, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    except OSError:
+        with contextlib.suppress(OSError):
+            if time.time() - guard.stat().st_mtime > 30:
+                guard.unlink()
+        return False
+    try:
+        if not _left_behind(lock):
+            return False
+        lock.unlink()
+        return True
+    except OSError:
+        return False
+    finally:
+        with contextlib.suppress(OSError):
+            guard.unlink()
 
 
 def _read_json(root: Path, path: Path, default):
