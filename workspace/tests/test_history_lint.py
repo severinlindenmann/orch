@@ -17,9 +17,9 @@ ALLOW = {
     ("workspace/src/orch/chat.py", "copy_history"): "writer: sets the time of the line add_history just made",
     ("workspace/src/orch/people.py", "stamp"): "writer: names the person on a line core just made",
     # readers that read no author
-    ("workspace/src/orch/tickets.py", "attach"): "writer: is the line already there (its text only)",
-    ("workspace/src/orch/tickets.py", "note_results"): "writer: files with a line already (text only)",
-    ("workspace/src/orch/tickets.py", "quiet_since"): "timestamps only (Quiet since, G2)",
+    ("workspace/src/orch/tickets_files.py", "attach"): "writer: is the line already there (its text only)",
+    ("workspace/src/orch/tickets_files.py", "note_results"): "writer: files with a line already (text only)",
+    ("workspace/src/orch/tickets_status.py", "quiet_since"): "timestamps only (Quiet since, G2)",
     ("workspace/src/orch/ticketindex.py", "_row"): "timestamps only (newest line time for Quiet since)",
     ("workspace/src/orch/standing.py", "quiet_week"): "timestamps only (Quiet for a week, ORCH-4985)",
     ("workspace/src/orch/ticketindex.py", "event_at"): "timestamps only (work-check, ORCH-4802)",
@@ -28,7 +28,7 @@ ALLOW = {
         "chat line count picks which tickets ticketchats reads; it counts the shown lines (ORCH-1621)"
     ),
     ("workspace/src/orch/phone_view.py", "phone_proof"): "evidence files for the phone, no author",
-    ("workspace/src/orch/tickets.py", "trim_runs"): "writer: caps recorded runs",
+    ("workspace/src/orch/tickets_steps.py", "trim_runs"): "writer: caps recorded runs",
     ("workspace/src/orch/spacelead.py", "_own_lines"): "writer: is this report there (report ids only)",
     # add-ons that read tickets from orch's CLI JSON (already shown by cli._out -> history.shown_json)
     ("workspace-addons/automation/src/orch_automation/loop.py", "others"): "CLI JSON (shown); counts lines",
@@ -75,9 +75,12 @@ ALLOW = {
 # (file, function) -> why it may read a step/ref/plan `by` or another person field (answered_by, wont_by,
 # person, description_by) raw. History reads stay under ALLOW.
 PERSON_OK = {
-    ("workspace/src/orch/tickets.py", "itself_open"): "only asks if the answer is still orch's own (agent:)",
     (
-        "workspace/src/orch/tickets.py",
+        "workspace/src/orch/tickets_questions.py",
+        "itself_open",
+    ): "only asks if the answer is still orch's own (agent:)",
+    (
+        "workspace/src/orch/tickets_questions.py",
         "standing_answer",
     ): "reads history.shown_ticket (its first line): an unproven name is no person (ORCH-4722)",
     (
@@ -218,7 +221,7 @@ PERSON_OK = {
         "_shown_sessions",
     ): "a session record's person, to show only their own browsers (ORCH-4980), not a ticket",
     (
-        "workspace/src/orch/tickets.py",
+        "workspace/src/orch/tickets_questions.py",
         "_reviewer_answer_stored",
     ): "writer guard: does the stored question still hold the Reviewer's answer (ORCH-425 undo)",
 }
@@ -249,8 +252,14 @@ SHOWN = {
     ): "history.shown_json(root, tickets.list_all(root)) first",
     ("workspace/src/orch/cli_review.py", "_wait"): "history.shown_ticket(root, tickets.load(...)) each poll",
     ("workspace/src/orch/runs_prompt.py", "fresh_prompt"): "ticket = history.shown_ticket(...) first",
-    ("workspace/src/orch/tickets.py", "worked_since_prepare"): "history.shown_ticket(...) for the steps",
-    ("workspace/src/orch/tickets.py", "new_answers"): "ticket = history.shown_ticket(root, ticket) first",
+    (
+        "workspace/src/orch/tickets_prepare.py",
+        "worked_since_prepare",
+    ): "history.shown_ticket(...) for the steps",
+    (
+        "workspace/src/orch/tickets_questions.py",
+        "new_answers",
+    ): "ticket = history.shown_ticket(root, ticket) first",
     ("workspace/src/orch/cli.py", "_show"): "t = history.shown_ticket(...) first",
     (
         "workspace/src/orch/review.py",
