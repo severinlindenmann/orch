@@ -1116,7 +1116,7 @@ async function act(op, args, opts = {}) {
         const text = window.DashHelpers.answerText(res.status, await res.text()); queued = op === 'run.start' && /waits in line/i.test(text);
         const keepKey = res.headers?.get?.('X-Orch-Keep-Key') || '';  // ORCH-3022: the name Keep it as a key offers
         const keepPart = Number.parseInt(res.headers?.get?.('X-Orch-Keep-Part') ?? '', 10);  // ORCH-4312: which part of an epic
-        return {ok:false, status:res.status, text, queued, ...heldOf(op, res), ...(keepKey ? {keepKey} : {}), ...(keepKey && keepPart >= 0 ? {keepPart} : {})};
+        return {ok:false, status:res.status, text, queued, ...(res.headers?.get?.('X-Orch-Decided') === '1' ? {decided:true} : {}), ...heldOf(op, res), ...(keepKey ? {keepKey} : {}), ...(keepKey && keepPart >= 0 ? {keepPart} : {})};
       }
       next = await actAnswer(await res.json(), held);
     } catch (err) {
@@ -1229,6 +1229,16 @@ async function actAnswer(next, held = state) {
 // A notice that comes while a fetch or a change is under way is kept, never dropped: that fetch may have read the
 // tickets before the change (load_state reads tickets first, run status last), so one more fetch follows it.
 let refreshAgain = false;
+// ORCH-6431: since when the copy this page shows misses changes (0: it holds them all). Said from STATE_OLD_MS on: a
+// normal build takes a few seconds and is no news.
+const STATE_OLD_MS = 30000;
+let stateOldAt = 0, oldChanged = false;  // changed: not drawn yet
+function noteOld(res) {
+  const ms = Number(res.headers?.get?.('X-State-Behind-Ms')) || 0, was = stateOldAt;
+  // the same moment as before, but for the time the answer took on its way: the words stay still
+  stateOldAt = ms < STATE_OLD_MS ? 0 : was && Math.abs(Date.now() - ms - was) < 5000 ? was : Date.now() - ms;
+  return stateOldAt !== was;
+}
 let wantFull = false;  // the last delta did not fit the state held: ask for the whole state once
 // ORCH-3569: no sign-in (an ended or old session, a restart that did not keep it): the sign-in opens at once, whatever
 // words the 401 carries (session.js knows only the server's own), never the loading shapes and "Still loading".
@@ -1276,6 +1286,7 @@ async function refresh() {
     if (res.headers?.get?.('X-Orch-Updated') === '1') { location.reload(); return; }
     if (!res.ok) { failKind = 'error'; throw new Error('Could not load the workspace.'); }
     noteBoot(res);
+    if (noteOld(res)) oldChanged = true;
     let next = await res.json();
     if (next.delta) {  // only what changed since the revision held (ORCH-517); a delta that does not fit: the whole state
       const merged = window.DashHelpers.applyStateDelta(base, next);
@@ -1287,6 +1298,7 @@ async function refresh() {
       connection.hidden = true;
       lastOk = Date.now();
       paintUpdated();
+      if (oldChanged) { oldChanged = false; render(); }
       return;
     }
     if (writing || version !== mutation) { refreshAgain = true; return; }
@@ -1295,7 +1307,8 @@ async function refresh() {
     paintUpdated();
     // rev is the server's hash of the whole state (every ticket field, runs, needs ...); without one, always take it.
     window.DiagTrail?.install(window).state(state?.rev, next.rev, res.headers.get('X-State-Age-Ms'));  // client vs server revision, cache age
-    if (!state || !next.rev || next.rev !== state.rev) { if (saving.size) savedOver = true; accept(next); }
+    if (!state || !next.rev || next.rev !== state.rev) { if (saving.size) savedOver = true; oldChanged = false; accept(next); }
+    else if (oldChanged) { oldChanged = false; render(); }
   } catch (_) {
     connectionNotice(connection, !!state, failKind);
   } finally {

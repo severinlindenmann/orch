@@ -3393,6 +3393,56 @@ def _patch_one(root: Path, orch_bin: str | None, state: dict, tid: str) -> tuple
     return out, (None if hidden else (before, t))
 
 
+REVIEW_CARD = re.compile(r"core:(?:q:(t_[a-z0-9]{6,16}):(q[0-9]{1,4})|review:(t_[a-z0-9]{6,16}))")
+
+
+def _open_cards(state: dict) -> dict[str, set[str]]:
+    """{ticket: {question id or "review"}}: what this copy says waits for the person (its Review cards and its count)."""
+    out: dict[str, set[str]] = {}
+    for c in (state.get("review") or {}).get("cards") or []:
+        m = REVIEW_CARD.fullmatch(str(c.get("id") or "")) if isinstance(c, dict) else None
+        if m:
+            out.setdefault(m[1] or m[3], set()).add(m[2] or "review")
+    needs = (state.get("counts") or {}).get("needs_you")
+    for i in (needs.get("items") if isinstance(needs, dict) else None) or []:
+        if isinstance(i, dict) and isinstance(i.get("ticket"), str) and isinstance(i.get("question"), str):
+            out.setdefault(i["ticket"], set()).add(i["question"])
+    return out
+
+
+def card_tickets(state: dict | None) -> list[str]:
+    """The tickets with a card on Review in this copy."""
+    return list(_open_cards(state)) if state else []
+
+
+def card_closed(root: Path, tid: str, key: str) -> bool:
+    """Is this card decided already, by its ticket file: the question answered or taken back, the result out of
+    Review? False when the file cannot say (a build says then)."""
+    return bool(_closed_keys(root, tid, {key}))
+
+
+def _closed_keys(root: Path, tid: str, keys: set[str]) -> set[str]:
+    path = root / ".orch" / "tickets" / f"{tid}.json"
+    t = None if path.is_symlink() else _load(path)
+    if not isinstance(t, dict) or not isinstance(t.get("status"), str):
+        return set()
+    done = {
+        q.get("id")
+        for q in t.get("questions") or []
+        if isinstance(q, dict) and (q.get("answer") is not None or q.get("taken_back"))
+    }
+    if t["status"] != "review":
+        done.add("review")
+    return keys & done
+
+
+def closed_cards(root: Path, state: dict, only: list[str] | None = None) -> list[str]:
+    """The tickets whose card this copy still shows although it is decided (ORCH-6431: a copy built from files read
+    minutes ago brought answered cards back). Reads only the few tickets that have a card; `only`: of these."""
+    cards = _open_cards(state)
+    return [t for t, keys in cards.items() if (only is None or t in only) and _closed_keys(root, t, keys)]
+
+
 def catch_up(root: Path, orch_bin: str | None, state: dict) -> dict | None:
     """The copy with what changed outside a click read in (state_cache: while clicks hold the full build back); None
     when it holds everything already."""

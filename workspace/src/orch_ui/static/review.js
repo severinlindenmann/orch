@@ -67,6 +67,7 @@
      discard({id, digest}) -> Promise<{ok, error?}>   optional (ORCH-3443): the card's Discard closes a question that no longer
                   matters (it waits o.hold ms for Undo, as an answer does); canDiscard(item) -> bool says which cards get it
      fileUrl(card, ref) -> string       URL of one reviewed file of that card or entry
+     settled(item)  optional (ORCH-6431): the answer was refused because the card is decided already: it stays away (default: release)
      hold(item, verdict) / release(item)  optional (ORCH-548): an answer was made (it waits o.hold ms for Undo, then
                   saves) / it was taken back (Undo) or not saved. The dashboard shows a Looks good ticket as Done meanwhile.
    answer() error code 'decided': the Test results card, or a question (ORCH-921), was decided elsewhere; the message says who and when.
@@ -405,6 +406,7 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
  const err=e=>{if(isAuth(e))return signIn();deck=null;deckEl.replaceChildren(UI.state({kind:'error',title:"Can't reach orch",text:'Is the review page still running in your terminal?',action:{label:'Try again',onClick:()=>load(true)}}));waitCount(0)};
  const touchMeta=()=>{if(o.meta&&api.workspace)o.meta.textContent='Review · '+api.workspace};
  /* answers go to orch; a failed one brings the card back */
+ const letGo=(it,code)=>{if(code==='decided'&&api.settled)api.settled(it);else if(api.release)api.release(it)};
  const send=(it,verdict,note)=>{if(note&&note.ran){gone.add(sig(it));return}/* Run it now answered the card itself (ORCH-848): nothing to hold or save */
   const body={id:it.id,digest:it.digest,verdict,picked:null,note:null};
   if(note&&note.picked)body.picked=note.picked;else if(note&&note.about&&note.about!=='all')body.picked=note.about;
@@ -436,7 +438,7 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
   upload(it,body).catch(()=>null).then(up=>up&&up.ok?Promise.all(ms.map(m=>save(Object.assign({},body,{id:m.id,digest:m.digest})))):ms.map(()=>({ok:false,error:(up&&up.error)||{code:'error',message:'The files could not be added.'}}))).then(rs=>{
    const bad=ms.map((m,i)=>({m,res:rs[i]||{},name:it.jointRows[i].name})).filter(x=>!x.res.ok);
    if(!bad.length){if(view==='answered')drawAnswered();return}
-   const why=new Map();bad.forEach(x=>{const code=x.res.error&&x.res.error.code;if(api.release)api.release(x.m);if(code!=='decided'){gone.delete(sig(x.m));back=back||x.m.id}
+   const why=new Map();bad.forEach(x=>{const code=x.res.error&&x.res.error.code;letGo(x.m,code);if(code!=='decided'){gone.delete(sig(x.m));back=back||x.m.id}
     const w=code==='changed'?'the question changed, look at it again.':code==='needs_person'?signInWords(x.res):(x.res.error&&x.res.error.message)||(code==='decided'?'decided already.':'could not be saved, it waits again.');why.set(w,(why.get(w)||[]).concat(x))});
    const open=bad.filter(x=>!(x.res.error&&x.res.error.code==='decided')),kept=open.length?keepWords(it,draft,open.map(x=>x.m.id)):'',ok=ms.length-bad.length,said=[...why].map(([w,xs])=>(xs.every(x=>x.name)?andList(xs.map(x=>x.name)):xs.length+' of '+ms.length)+': '+w).join(' ');
    UI.toast(said+(ok?' '+(ok===1?'The other answer is saved.':'The other '+ok+' answers are saved.'):'')+kept,null,bad.every(x=>x.res.error&&x.res.error.code==='decided')?undefined:'error');
@@ -446,7 +448,7 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
     came while Undo was open) comes back; the others stay closed. */
  const postAll=async(it,leaving)=>{const out=r=>lastCards.some(c=>c.id===r.id&&c.digest===r.digest&&!c.closes_in_list),todo=it.rows.slice(),bad=[];
   const lane=async()=>{for(let r=todo.shift();r;r=todo.shift()){let res;if(out(r))res={ok:false,error:{code:'changed'}};else try{res=await api.answer({id:r.id,digest:r.digest,verdict:'ok',picked:null,note:null})}catch{res=null}
-   if(res&&res.ok)continue;const e=(res&&res.error)||{code:'error',message:'Could not reach orch.'};if(api.release)api.release(r);if(e.code==='decided')continue;gone.delete(sig(r));bad.push({r,e})}};
+   if(res&&res.ok)continue;const e=(res&&res.error)||{code:'error',message:'Could not reach orch.'};letGo(r,e.code);if(e.code==='decided')continue;gone.delete(sig(r));bad.push({r,e})}};
   await Promise.all(Array.from({length:leaving?it.rows.length:3},lane));if(!alive)return;if(view==='answered')drawAnswered();if(!bad.length)return;
   const m=String(bad[0].e.message||'Could not save your answer.'),why=bad[0].e.code==='changed'?'It changed after you saw it.':m;
   UI.toast(bad.length===1?(bad[0].r.ticket||'One ticket')+' is not closed and waits again. '+why:bad.length+' of '+it.rows.length+' tickets are not closed and wait again. '+m,null,'error');dirty=true;load(true)};
@@ -454,7 +456,7 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
   if(it.joint)return postJoint(it,body,draft);if(it.rows){postAll(it,leaving);return}
   upload(it,body).then(up=>up&&up.ok?(body.verdict==='discard'&&api.discard?api.discard(body):api.answer(body)):{ok:false,error:(up&&up.error)||{code:'error',message:'The files could not be added. Your answer is waiting again.'}}).catch(()=>({ok:false,error:{code:'error',message:'Could not reach orch.'}})).then(res=>{
    if(res&&res.ok){if(view==='answered')drawAnswered();return}
-   const code=res&&res.error&&res.error.code;if(api.release)api.release(it);
+   const code=res&&res.error&&res.error.code;letGo(it,code);
    /* decided elsewhere (ORCH-548: the Reviewer, the phone, another tab): say who and when; the card stays answered */
    if(code==='decided'){UI.toast((res.error.message)||'This was decided already.');load(true);return}
    gone.delete(sig(it));back=it.id;/* the refused card is the one on screen again, not the next one (ORCH-4882) */const kept=keepWords(it,draft);
@@ -469,7 +471,7 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
  const look=(it,row)=>{members(it).filter(x=>!row||x.id===row.id).forEach(x=>apart.add(x.id));const to=row?row.id:it.rows[0].id;if(round){flushAll();round=null}o.startId=to;apply(lastCards,true);pressed();if(deck){deckEl.classList.add('quiet-focus');deckEl.focus({preventScroll:true})}};
  const build=(items,start,later,pins,drafts)=>{const was=deck?{picking:deck.picking,ticked:deck.ticked}:{};deckEl.replaceChildren();/* a new card arriving keeps Compare mode and its ticks */
   flushAll();/* a new deck has no Undo for the old one's answers: save them now */
-  dfDrawn=dfNow();deck=UI.swipeDeck(deckEl,items,{mode:'desk',voice:false,listTitle:'Needs you',compare:o.compare,decisionFirst:o.decisionFirst,...(round?{endView:roundEnd,onEscape:toStart}:{}),start,later,pins,drafts,onLook:look,picking:was.picking,ticked:was.ticked,onDecide:send,onAlone:m=>openAlone(m),onTogether:it=>together(it),canDiscard:typeof api.discard==='function'?(it=>!api.canDiscard||members(it).every(m=>!!api.canDiscard(m))):undefined,onRun:(it,x)=>api.run?api.run({id:it.id,digest:it.digest,confirmed:!!x.confirmed}):Promise.resolve({ok:false,error:'This page cannot run it.'}),onShowTerminal:api.showTerminal?id=>api.showTerminal(id):undefined,onTermRun:api.termRun?it=>api.termRun({id:it.id,digest:it.digest}):undefined,onMountTerminal:api.mountTerminal?(h,id)=>api.mountTerminal(h,id):undefined,onTypeIn:api.typeIn?c=>api.typeIn(c):undefined,moreItems:typeof o.moreItems==='function'?o.moreItems:undefined,ticketLink:typeof o.ticketPanel==='function'?it=>it.ticketId?o.ticketPanel(it.ticketId):'':undefined,laterDays:typeof o.laterDays==='function'?o.laterDays:undefined,runTyping:api.typing?it=>api.typing(it.raw):undefined,onNote:api.note?(it,text,files)=>api.note({id:it.id,ticket:it.ticketId,text,files:files||[]}):undefined,...(api.attach&&api.box?{attach:api.box}:{}),canUndo:it=>held.has(it.id),onUndo:it=>{unhold(it)},onChange:()=>{if(deck){waitCount(left(deck),true);if(o.onChange)o.onChange(deck)}}});
+  dfDrawn=dfNow();deck=UI.swipeDeck(deckEl,items,{mode:'desk',voice:false,listTitle:'Needs you',compare:o.compare,decisionFirst:o.decisionFirst,...(round?{endView:roundEnd,onEscape:toStart}:{}),start,later,pins,drafts,onLook:look,picking:was.picking,ticked:was.ticked,onDecide:send,onAlone:m=>openAlone(m),onTogether:it=>together(it),canDiscard:typeof api.discard==='function'?(it=>!api.canDiscard||members(it).every(m=>!!api.canDiscard(m))):undefined,onRun:(it,x)=>api.run?api.run({id:it.id,digest:it.digest,confirmed:!!x.confirmed}):Promise.resolve({ok:false,error:'This page cannot run it.'}),onShowTerminal:api.showTerminal?id=>api.showTerminal(id):undefined,onTermRun:api.termRun?it=>api.termRun({id:it.id,digest:it.digest}):undefined,onMountTerminal:api.mountTerminal?(h,id)=>api.mountTerminal(h,id):undefined,onTypeIn:api.typeIn?c=>api.typeIn(c):undefined,moreItems:typeof o.moreItems==='function'?o.moreItems:undefined,ticketLink:typeof o.ticketPanel==='function'?it=>it.ticketId?o.ticketPanel(it.ticketId):'':undefined,laterDays:typeof o.laterDays==='function'?o.laterDays:undefined,runTyping:api.typing?it=>api.typing(it.raw):undefined,onNote:api.note?(it,text,files)=>api.note({id:it.id,ticket:it.ticketId,text,files:files||[]}):undefined,...(api.attach&&api.box?{attach:api.box}:{}),canUndo:it=>held.has(it.id),onUndo:it=>{unhold(it)},onChange:()=>{if(deck&&alive){waitCount(left(deck),true);if(o.onChange)o.onChange(deck)}}});
   waitCount(left(deck),true);if(o.onChange)o.onChange(deck);
   const ae=document.activeElement;if(view==='deck'&&(!ae||ae===document.body)){deckEl.classList.add('quiet-focus');deckEl.focus({preventScroll:true})}};
  /* ORCH-5197: a question of a joint card opened to be answered alone, and back */
@@ -477,7 +479,10 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
  const openAlone=m=>{alone.add(m.id);redraw(m.id)};
  const together=it=>{const j=jointOf(it);if(!j)return;lastItems.forEach(i=>{const x=jointOf(i);if(x&&x.key===j.key)alone.delete(i.id)});redraw(it.id)};
  const holds=(i,id)=>i.id===id||members(i).some(m=>m.id===id);
- const apply=(cards,force)=>{loaded=true;lastCards=cards;const own=cards.map(c=>mapCard(c,api,o.now)).filter(it=>!gone.has(sig(it)));if(o.startId&&own.some(i=>i.id===o.startId))apart.add(o.startId);/* opened for one result: its own card */
+ /* ORCH-6431: an answer that still waits for Undo while the list has no such card any more: it was answered elsewhere, so it
+    is sent now and the page says who and when, not seconds later */
+ const overtaken=cards=>{const ids=new Set(cards.map(c=>c.id));[...held].forEach(([k,h])=>{if(!members(h.it).some(m=>!/^core:/.test(m.id)||ids.has(m.id)))flushOne(k)})};
+ const apply=(cards,force)=>{loaded=true;lastCards=cards;if(held.size)overtaken(cards);const own=cards.map(c=>mapCard(c,api,o.now)).filter(it=>!gone.has(sig(it)));if(o.startId&&own.some(i=>i.id===o.startId))apart.add(o.startId);/* opened for one result: its own card */
   /* ORCH-5059: what waits first; R2 A: the list's groups in order, the stack's own order inside */
   const all=joinItems(foldResults(own,apart).map((it,i)=>[it,i]).sort((a,b)=>waitsRank(a[0])-waitsRank(b[0])||laneRank(a[0])-laneRank(b[0])||a[1]-b[1]).map(x=>x[0]),alone);
   lastItems=all;if(firstGroup){const g=firstGroup;firstGroup='';if(all.some(i=>groupOf(i)===g))round={group:g,decided:[]}}/* a group with no card left opens Waiting */
@@ -491,7 +496,7 @@ UI.reviewPage=(host,api,o)=>{o=o||{};const pollMs=o.poll==null?5000:o.poll;
   const shape=i=>sig(i)+'@'+(i.waits||'')+'@'+(i.holds||'')+'@'+(held.size?'':i.jointAll||'');/* while an answer can still be undone, a partner that left draws nothing new: a new deck would save it at once */
   if(deck){const have=deck.items.filter(i=>!deck.answers[i.id]).map(shape).sort().join('|');if(!force&&!dfFlip&&have===items.map(shape).sort().join('|'))return;
    if(deck.busy){dirty=true;return}/* a sheet or a move is open: try again on the next poll */}
-  dirty=false;const cur=deck&&deck.items[deck.index],same=cur?items.findIndex(i=>i.id===cur.id):-1,at=cur&&same<0?items.findIndex(i=>members(cur).some(m=>holds(i,m.id))):same;
+  dirty=false;const cur=deck&&deck.items[deck.index],same=cur?items.findIndex(i=>i.id===cur.id):-1,part=cur&&same<0?items.findIndex(i=>members(cur).some(m=>holds(i,m.id))):same,after=cur&&part<0?deck.items.slice(deck.index+1).map(n=>items.findIndex(i=>i.id===n.id)).find(n=>n>=0):undefined,at=after==null?part:after;/* ORCH-6431: answered elsewhere: the next one, not the first */
   const keep=new Set(deck?deck.items.map(sig):[]),pins={};if(deck)Object.keys(deck.pins).forEach(id=>{const n=items.find(i=>i.id===id);if(n&&keep.has(sig(n)))pins[id]=deck.pins[id]});
   const later=deck?[...deck.later].filter(id=>items.some(i=>i.id===id)):[];
   let first=-1;if(o.startId){first=items.findIndex(i=>holds(i,o.startId));if(first>=0)o.startId=null}/* opened for one card (the ticket page's Look and answer) */

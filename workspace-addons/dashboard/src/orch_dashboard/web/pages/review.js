@@ -303,20 +303,47 @@ function acceptTicketOf(it) {
 // answers: they stay counted. ORCH-5656: a result the Reviewer left for the person is its Check card (the core sends
 // only that item for the ticket, stopped: reviewer:unsure, counts.py), so its answer takes it out like any result.
 const reviewHeld = new Set();  // review card ids answered here whose answer is not in the server's state yet
+// ORCH-6431: cards that are decided for sure (the answer was saved, or refused because they were answered elsewhere). A
+// state read before that can still come (two answers cross, a slow page build): it never brings such a card back. After
+// REVIEW_SETTLED_MS every older copy is gone and the server's word counts again (a question can be opened anew). A card
+// with another content (a result sent back that is finished again) is a new one at once.
+const REVIEW_SETTLED_MS = 30000;
+const reviewSettled = new Map();  // review card id -> {at, digest}
+function reviewSettledNow(next) {
+  for (const [id, was] of reviewSettled) {
+    const anew = was.digest && array(next?.review?.cards).some(c => c?.id === id && c.digest && c.digest !== was.digest);
+    if (anew || Date.now() - was.at > REVIEW_SETTLED_MS) reviewSettled.delete(id);
+  }
+  return reviewSettled;
+}
+const reviewOut = id => reviewHeld.has(id) || reviewSettled.has(id);
 function reviewHeldItem(i) {
   if (!i || typeof i.ticket !== 'string') return false;
-  if (i.question) return reviewHeld.has('core:q:' + i.ticket + ':' + i.question);
-  return !window.DashHelpers.workStopped(i) && !i.start && reviewHeld.has('core:review:' + i.ticket);
+  if (i.question) return reviewOut('core:q:' + i.ticket + ':' + i.question);
+  return !window.DashHelpers.workStopped(i) && !i.start && reviewOut('core:review:' + i.ticket);
 }
 function reviewHeldOverlay(next) {
-  const items = next?.counts?.needs_you?.items;
-  if (!reviewHeld.size || !Array.isArray(items) || !items.some(reviewHeldItem)) return next;
+  const items = next?.counts?.needs_you?.items, settled = reviewSettledNow(next);
+  // the cards of a held answer stay in the list (Undo brings them back); a settled one leaves it, and Home's rows
+  if (settled.size) {
+    const left = c => !settled.has(c?.id);
+    if (array(next?.review?.cards).some(c => !left(c))) next = {...next, review:{...next.review, cards:next.review.cards.filter(left)}};
+    if (array(next?.needs).some(n => !left(n))) next = {...next, needs:next.needs.filter(left)};
+  }
+  if (!(reviewHeld.size || settled.size) || !Array.isArray(items) || !items.some(reviewHeldItem)) return next;
   return {...next, counts:{...next.counts, needs_you:{...next.counts.needs_you, items:items.filter(i => !reviewHeldItem(i))}}};
 }
 function reviewHold(it) {
   const id = String(it?.id || '');
   if (snapshot || !REVIEW_ID.test(id) || reviewHeld.has(id)) return;
   reviewHeld.add(id);
+  if (state) { state = reviewHeldOverlay(state); render(); }
+}
+function reviewSettle(it) {
+  const id = String(it?.id || '');
+  if (snapshot || !REVIEW_ID.test(id)) return;
+  reviewSettled.set(id, {at:Date.now(), digest:String(it.digest || '')});
+  reviewHeld.delete(id);
   if (state) { state = reviewHeldOverlay(state); render(); }
 }
 // back: Undo or a refusal (the server's state says how it is); saved: the answer's own state already left it out
@@ -560,6 +587,11 @@ function reviewIsRequest(id) {
   const q = m && array(ticketOf(m[1])?.questions).find(x => x.id === m[2]);
   return !!q && !!requestInfo(q);
 }
+// the sentence of a refused answer: the core's own, plain or in the Review page's JSON
+function reviewRefusal(text) {
+  try { const m = JSON.parse(text)?.error?.message; if (typeof m === 'string' && m) return m.slice(0, 300); } catch (_) { /* plain words */ }
+  return String(text || 'This was answered already.').slice(0, 300);
+}
 async function reviewSendAnswer({id, digest, verdict, picked, note}) {
   if (STUCK_CARD.test(String(id || ''))) return snapshot ? {ok:false, error:{code:'refused', message:'Nothing can be changed here.'}} : reviewStuckAnswer(id, digest, picked);
   const draft = REVIEW_DRAFT_ID.exec(String(id || ''));
@@ -575,8 +607,9 @@ async function reviewSendAnswer({id, digest, verdict, picked, note}) {
   if (picked) args.picked = picked;
   if (note) args.note = note;
   const r = await act('review.answer', args);
-  if (r.ok) { reviewUnhold({id}, false); acceptRelease({id}, true); return {ok:true}; }
+  if (r.ok) { reviewSettle({id, digest}); acceptRelease({id}, true); return {ok:true}; }
   if (r.status === 403) return {ok:false, error:{code:'needs_person', message:r.text}};
+  if (r.decided) return {ok:false, error:{code:'decided', message:reviewRefusal(r.text)}};
   try {
     const body = JSON.parse(r.text);
     if (body?.error?.code) return {ok:false, error:body.error};
@@ -670,6 +703,7 @@ function reviewApi() {
     typing: row => runCardTyping(row, {node:null}),
     hold: (it, verdict) => { reviewHold(it); acceptHold(it, verdict); },
     release: it => { reviewUnhold(it, true); acceptRelease(it, false); },
+    settled: it => { reviewSettle(it); acceptRelease(it, false); },
     // ORCH-3443 (owner, 8 Dec): Discard on a question card closes a question that no longer matters (superseded, old)
     // through the one Discard of ORCH-3069; no helper starts for it. Not on a ticket's Review card or a page's own card.
     // ORCH-6261: on a request from another workspace Decline is the way to say no, not Discard
@@ -678,7 +712,8 @@ function reviewApi() {
       const m = REVIEW_ID.exec(String(id || ''));
       if (!m || !m[2]) return {ok:false, error:{code:'not_found', message:'That card is not here any more.'}};
       const r = await act('question.discard', {ticket:m[1], question:m[2], digest});  // ORCH-5522: the question as the card showed it
-      if (r.ok) { reviewUnhold({id}, false); acceptRelease({id}, true); return {ok:true}; }
+      if (r.ok) { reviewSettle({id, digest}); acceptRelease({id}, true); return {ok:true}; }
+      if (r.decided) return {ok:false, error:{code:'decided', message:reviewRefusal(r.text)}};
       if (r.status === 403) return {ok:false, error:{code:'needs_person', message:r.text}};
       return {ok:false, error:{code:r.status === 400 ? 'refused' : 'error', message:String(r.text || 'Could not discard this question.').slice(0, 300)}};
     },
@@ -698,6 +733,8 @@ let reviewListFrom = 0;              // the first row the list shows (a multiple
 let reviewListAll = false;           // "All": every row
 let reviewListCur = '';              // the card that was on screen at the last draw (the list follows a new one)
 const reviewListOpen = new Set();    // the causes whose cards are listed
+let reviewListShut = '';             // the cause closed by hand while the card on screen is in it (until another card comes)
+let reviewListHeld = false;          // the row of the card on screen was among the rows shown at the last draw
 let reviewDeck = null;               // the deck on screen (the list is drawn from it)
 const STUCK_CAUSE = {'helper:unmerged':'Pull request not merged', 'helper:idle':'Helper stopped working', 'helper:gone':'Work stopped', 'helper:failing':'Checks keep failing',
   'helper:permission':'Helper waits for your OK', 'reviewer:unsure':'Waits for your check'};
@@ -759,9 +796,14 @@ function reviewListModel(deck, follow = false) {
     if (!g) { g = {group:x.cause.key, label:x.cause.label, rows:[], now:false, open:reviewListOpen.has(x.cause.key), waits:x.waits}; groups.set(x.cause.key, g); rows.push(g); }
     g.rows.push(x); g.now = g.now || x.now;
   }
+  // ORCH-6431: the marked row is the card on screen, never the name of the group it is folded in: that group is open
+  const nowId = String(items[cur]?.id || '');
+  if (follow && nowId !== reviewListCur) reviewListShut = '';
+  rows.forEach(r => { if (r.group && r.now && r.group !== reviewListShut) r.open = true; });
   const at = rows.findIndex(r => r.now), id = at >= 0 ? String((rows[at].group ? rows[at].rows.find(x => x.now) : rows[at]).it.id) : '';
   if (follow) {  // a new card on screen: the five rows that hold it
-    if (id && id !== reviewListCur && !reviewListAll) reviewListFrom = Math.floor(at / REVIEW_PAGE) * REVIEW_PAGE;
+    // ... or that row left the five shown because rows above it are gone
+    if (id && (id !== reviewListCur || reviewListHeld && (at < reviewListFrom || at >= reviewListFrom + REVIEW_PAGE)) && !reviewListAll) reviewListFrom = Math.floor(at / REVIEW_PAGE) * REVIEW_PAGE;
     // the chat beside the page comes along with the card (chatfollow.js, ORCH-4701): the deck draws it after the page
     if (id !== reviewListCur && typeof liveDockSync === 'function' && typeof requestAnimationFrame === 'function') requestAnimationFrame(liveDockSync);
     reviewListCur = id;
@@ -789,7 +831,7 @@ function reviewListRow(x, sub) {
 function reviewListGroup(g) {
   const b = h('button', {type:'button', className:'btn ghost review-queue-row' + (g.now && !g.open ? ' is-now' : ''), 'aria-expanded':g.open ? 'true' : 'false', title:g.label, 'data-review-group':g.group},
     h('span', {className:'review-queue-title'}, g.rows.length + ' · ' + g.label), h('span', {className:'meta'}, g.open ? 'Close' : 'Open'));
-  b.onclick = () => { if (reviewListOpen.has(g.group)) reviewListOpen.delete(g.group); else reviewListOpen.add(g.group); reviewDrawList(); };
+  b.onclick = () => { if (g.open) { reviewListOpen.delete(g.group); if (g.now) reviewListShut = g.group; } else { reviewListOpen.add(g.group); reviewListShut = ''; } reviewDrawList(); };
   return [h('div', {className:'review-queue-item', role:'listitem'}, b), ...(g.open ? g.rows.map(x => reviewListRow(x, true)) : [])];
 }
 // ORCH-5059: the rows under three headings by what waits (Work waits, Look at the result, Can wait), each with the
@@ -834,6 +876,7 @@ function reviewReviewerLine() {
 }
 function reviewListNodes(deck, follow = false) {
   const m = reviewListModel(deck, follow), queue = reviewQueueLine(), reviewer = reviewScope ? null : reviewReviewerLine();
+  reviewListHeld = m.rows.some(r => r.now);
   // one card alone needs no list; the lines under it still show
   if (m.total < 2 && !queue && !reviewer) return [];
   const step = (word, key, go) => { const b = h('button', {type:'button', className:'btn ' + (key === 'next' ? 'outline' : 'ghost') + ' sm', 'data-review-more':key}, word); b.onclick = () => { go(); reviewDrawList(); }; return b; };
@@ -985,7 +1028,7 @@ async function reviewTakeBack(a, button) {
   button.disabled = true;
   const r = await act('review.undo', {ticket:a.ticket, question:a.question});
   window.orch.toast(r.ok ? clean(a.undo_label) + ': saved' : String(r.text || 'Could not save it. Try again.').slice(0, 200), r.ok ? 'ok' : 'error');
-  if (r.ok) { reviewChosen.set(reviewRowKey(a), a.undo_label); reviewUndone.add(reviewRowKey(a)); render(); } else button.disabled = false;
+  if (r.ok) { reviewSettled.delete(a.question ? 'core:q:' + a.ticket + ':' + a.question : 'core:review:' + a.ticket); reviewChosen.set(reviewRowKey(a), a.undo_label); reviewUndone.add(reviewRowKey(a)); render(); } else button.disabled = false;
   return r.ok;
 }
 function reviewItselfRow(a) {
@@ -1031,6 +1074,11 @@ async function reviewResume() {
   if (r.ok && state) state.paused = null;
   render();
   return r;
+}
+// ORCH-6431: a page that misses changes for a while (a slow page build, the last copy after a restart) says since when.
+function reviewOldLine() {
+  const at = snapshot || typeof stateOldAt === 'undefined' ? 0 : stateOldAt;
+  return at ? h('p', {className:'meta', role:'status', 'data-key':'review-old'}, 'This page is from ' + time(new Date(at).toISOString()) + '. Newer changes are being loaded. Your answers are saved as usual.') : null;
 }
 function reviewPausedLine() {
   const p = state?.paused;
@@ -1336,6 +1384,7 @@ function reviewPage(scope = '') {
     // the sheet the row above the card opens (the kit's UI.reviewBar). The heading stays for screen readers.
     scope ? null : phone ? h('h1', {className:'sr-only', 'data-key':'heading-phone'}, 'Review') : heading('Review', reviewSubtitle(), {actions:reviewAutoMenu()}),
     scope ? null : reviewPausedLine(),
+    reviewOldLine(),
     scope || narrow || answered || !room ? null : reviewWaitsTiles(),
     // The card comes before the list in the page in every layout, so Tab reaches the decision first (W-036). Wide: the
     // master still stands the list on the left; an open ticket takes the list's place (ORCH-1804). Narrow: one column.
@@ -1402,7 +1451,7 @@ function mountReview(main) {
       : !snapshot && reviewNoTickets() ? {step:{label:'New ticket', href:'#new'}} : null;
     // nav: the switch stands above the Reviewer's blocks of Answered; compare:false: no Compare in the kit's own lists (O-06)
     const page = window.UI.reviewPage(host, reviewApi(), {poll:3000, nav, phoneBar:!snapshot, barText:() => reviewScope ? '' : reviewSubtitle(), barMenu:() => reviewScope ? null : reviewAutoMenu(), compare:false, empty, extra:() => reviewExtraRows().length, startId, group:(reviewQuery().find(p => p.startsWith('group=')) || '').slice(6), onGroup:reviewKeepGroup, onChange:deck => { reviewDrawSide(queue(), deck); reviewSetWaiting(main, deck); reviewTicketFollow(deck); reviewGroupFollow(mounts.get(host)?.page); openComment(deck); }, ticketHref:id => '#ticket/' + encodeURIComponent(id), ticketPanel:snapshot ? undefined : id => reviewTicketHref(id), laterDays:snapshot ? undefined : reviewLaterDays, decisionFirst:() => state?.settings?.decision_first_on === true, moreItems:snapshot ? undefined : reviewMoreItems});
-    mounts.set(host, {destroy() { reviewWaiting = null; reviewDeck = null; reviewListFrom = 0; reviewListAll = false; reviewListCur = ''; reviewListOpen.clear(); reviewPanelWas = null; reviewMotionWas = null; reviewPanelGoing = null; reviewMainFrom = null; reviewGroup = ''; page.destroy(); }, page});
+    mounts.set(host, {destroy() { reviewWaiting = null; reviewDeck = null; reviewListFrom = 0; reviewListAll = false; reviewListCur = ''; reviewListShut = ''; reviewListHeld = false; reviewListOpen.clear(); reviewPanelWas = null; reviewMotionWas = null; reviewPanelGoing = null; reviewMainFrom = null; reviewGroup = ''; page.destroy(); }, page});
   });
   main.querySelectorAll('[data-review-host]').forEach(host => mounts.get(host)?.page?.syncBar?.());  // the phone's row and its sheet follow each paint (a switch saved)
   mountReviewPanel(main);

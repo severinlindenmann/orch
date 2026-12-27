@@ -124,6 +124,10 @@ test('O-05: cards that wait for one cause are one row with Open (their cards und
   c.document.querySelector = () => queue;
   c.reviewDrawSide(queue, deck);
   const group = key => buttons(queue).find(b => b.attrs['data-review-group'] === key);
+  // ORCH-6431: the marked row is the card on screen, so the group that holds it stands open; Close folds it
+  assert.deepEqual(nodes(queue).filter(n => n.attrs?.['aria-current']).map(n => n.attrs['data-review-row']), ['s2']);
+  assert.doesNotMatch(group('cause:helper:unmerged').attrs.className, /is-now/);
+  group('cause:helper:unmerged').onclick();
   assert.equal(text(group('cause:helper:unmerged')), '2 · Pull request not mergedOpen');
   assert.equal(text(group('title:check:recorded as passed for release 53')), '2 · Recorded as passed for release 53Open');
   assert.match(group('cause:helper:unmerged').attrs.className, /is-now/, 'the card on screen is in this group');
@@ -146,6 +150,8 @@ test('ORCH-5058: waiting cards asked with one --group name are one row under tha
   c.document.querySelector = () => queue;
   c.reviewDrawSide(queue, deck);
   const group = key => buttons(queue).find(b => b.attrs['data-review-group'] === key);
+  assert.deepEqual(nodes(queue).filter(n => n.attrs?.['aria-current']).map(n => n.attrs['data-review-row']), ['d'], 'the card on screen is marked, not its set');
+  group('set:settings').onclick();
   assert.equal(text(group('set:settings')), '3 · SettingsOpen');
   assert.match(group('set:settings').attrs.className, /is-now/, 'the card on screen is in the set');
   assert.equal(group('set:home look'), undefined, 'one card is no set');
@@ -165,7 +171,7 @@ test('ORCH-5058: a set comes before the fold of one ticket, and never crosses th
   c.reviewDrawSide(queue, listDeck(0, {items, index:0}));
   const groups = buttons(queue).filter(b => b.attrs['data-review-group']);
   assert.deepEqual(groups.map(b => b.attrs['data-review-group']), ['work|set:settings', 'work|ticket:t1'], 'the set and the rest of the ticket are two rows');
-  assert.equal(text(groups[0]), '2 · SettingsOpen');
+  assert.equal(text(groups[0]), '2 · SettingsClose', 'it holds the card on screen');
   assert.ok(nodes(queue).some(n => n.attrs?.['data-review-row'] === 'e'), 'the one card of the set under another heading is a plain row');
 });
 test('ORCH-3597: two result cards the Reviewer marked ready are two rows named by their tickets, never one folded group', () => {
@@ -941,9 +947,12 @@ test('W-003: a card answered on Review leaves the one count at once (badge, head
   api.release({id:'core:q:t_abcdef:q3'});
   assert.ok(refreshed >= 1); assert.equal(c.state.rev, '');
   assert.deepEqual(c.acceptOverlay({counts:{needs_you:{items:[{ticket:'t_abcdef', question:'q3'}, {ticket:'t_aaaa01', question:null}]}}}).counts.needs_you.items.map(i => i.ticket), ['t_abcdef']);
-  // saved: nothing more to hide
+  // ORCH-6431: saved: an older copy never brings it back (list, number, Home); finished again it is a new card
   await api.answer({id:'core:review:t_aaaa01', digest:ID, verdict:'no'});
-  assert.equal(c.acceptOverlay({counts:{needs_you:{items:[{ticket:'t_aaaa01', question:null}]}}}).counts.needs_you.items.length, 1);
+  const copy = digest => ({needs:[{id:'core:review:t_aaaa01', ticket:'t_aaaa01'}], review:{cards:[{id:'core:review:t_aaaa01', ticket:'t_aaaa01', digest}]}, counts:{needs_you:{items:[{ticket:'t_aaaa01', question:null}]}}});
+  const sizes = n => [n.needs.length, n.review.cards.length, n.counts.needs_you.items.length];
+  assert.deepEqual(sizes(c.acceptOverlay(copy(ID))), [0, 0, 0]);
+  assert.deepEqual(sizes(c.acceptOverlay(copy('b'.repeat(64)))), [1, 1, 1]);
 });
 // ORCH-5656: for a ticket in Check that the Reviewer left for the person the core sends ONLY the item with
 // stopped: reviewer:unsure (orch/counts.py: "that row is its Check card"), never a plain result item beside it.
@@ -1112,6 +1121,7 @@ test('ORCH-5059 (pick B): the cards of one ticket are one row with Open; each ca
   c.document.querySelector = () => queue;
   c.reviewDrawSide(queue, deck);
   const group = key => buttons(queue).find(b => b.attrs['data-review-group'] === key);
+  group('work|ticket:t1').onclick();  // it holds the card on screen, so it stood open
   assert.equal(text(group('work|ticket:t1')), '2 · Ticket t1Open', 'questions orch did not join are one row, each answered alone');
   assert.equal(text(group('can_wait|ticket:t3')), '2 · Ticket t3Open');
   assert.deepEqual(nodes(queue).filter(n => n.attrs?.['data-review-row']).map(n => n.attrs['data-review-row']), ['x', 'y'], 'a card of another ticket with the same words is not folded in');
