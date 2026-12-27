@@ -124,7 +124,7 @@ def _recent(at) -> bool:
 def _person_since(root: Path, tid: str, at: str) -> bool:
     """A person who may decide here wrote or answered on the ticket since: not a Decline or Stop here, and on
     the card of a talk that waits only a Go on that counts (relayask.choice)."""
-    from orch import history, people, relay, relayask, runs, tickets
+    from orch import history, relay, relayask, runs, tickets
 
     with contextlib.suppress(Refused, OSError, ValueError, KeyError):
         if runs.person_wrote_since(root, tid, at):
@@ -138,7 +138,7 @@ def _person_since(root: Path, tid: str, at: str) -> bool:
                     return True
             elif q.get("kind") in relay.PERSON_KINDS and (said.startswith(relayask.DECLINE) or said == "no"):
                 continue
-            elif people.answer_still_ok(root, tid, q["id"], by, "decide", via=q.get("via") or "cli"):
+            elif relay._go_counts(root, tid, q):
                 return True
     return False
 

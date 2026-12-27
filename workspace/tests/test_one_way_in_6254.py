@@ -199,3 +199,27 @@ def test_a_long_task_keeps_its_name_on_the_card(proj, run, rel):
     assert "Delete the old backups" in relayask.card_words(q)[1]
     whole = relayask.whole_message(q)
     assert whole.startswith("Delete the old backups") and "do it today" in whole
+
+
+@pytest.mark.parametrize("said", ["Go on", "Stop here"])
+def test_the_copy_of_the_answer_a_running_helper_gets_is_no_word_to_go_on(proj, run, rel, said):
+    tid, qid, _ = _waiting_talk(proj, run, rel)
+    tickets.answer(proj, tid, qid, said, ME, "dashboard")
+    runs.pending_add(proj, tid, ME, "answer", f"Answer to your question {qid}: {said}", "dashboard")
+    if said == "Go on":
+        assert relay_space.next_hops(proj, PEER, tid, None) == 0
+        return
+    with pytest.raises(Refused, match="waits for your person"):
+        relay_space.next_hops(proj, PEER, tid, None)
+    runs.pending_add(proj, tid, ME, "message", "Tell them Zurich", "dashboard")  # their own words do count
+    assert relay_space.next_hops(proj, PEER, tid, None) == 0
+
+
+def test_an_answer_to_another_question_needs_the_right_to_start_work(proj, run, rel, monkeypatch):
+    tid, _, _ = _waiting_talk(proj, run, rel)
+    _, q = tickets.ask(proj, tid, "Which colour?", ["Red", "Blue"], None, "agent:claude")
+    tickets.answer(proj, tid, q["id"], "Red", ME, "dashboard")
+    monkeypatch.setattr(people, "answer_still_ok", lambda *a, **k: "start" not in a)
+    assert relay_space.waits(proj, tid, PEER) == 3
+    monkeypatch.setattr(people, "answer_still_ok", lambda *a, **k: True)
+    assert relay_space.waits(proj, tid, PEER) == 0
