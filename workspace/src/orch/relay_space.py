@@ -24,11 +24,15 @@ LOOP_KIND = "relay:loop"
 def passed(root: Path, msg: dict) -> int:
     """ORCH-6254: how often the talk a received message is part of went on by itself: what it says (body.hops)
     or, when it answers a message of ours, one more than ours said (a sender with an older orch says nothing).
-    A message their person wrote starts the count again."""
+    A message their person wrote starts the count again, and so does a said 0: a person there let the talk go
+    on (ORCH-6416). Like body.via it is the sender's word: it never frees a talk that waits here (waits)."""
     from orch import relay_view
 
     body = msg.get("body") if isinstance(msg.get("body"), dict) else {}
     if relay_view.wrote(body) == "person":
+        return 0
+    said = body.get("hops")
+    if isinstance(said, int) and not isinstance(said, bool) and said == 0:
         return 0
     n, rt = hops(body), msg.get("reply_to")
     if isinstance(rt, str) and rt:
@@ -58,11 +62,12 @@ def looped(root: Path, msg: dict) -> bool:
     return too_often(passed(root, msg))
 
 
-def next_hops(root: Path, to: str, ticket: str | None, reply_to: str | None) -> int:
+def next_hops(root: Path, to: str, ticket: str | None, reply_to: str | None) -> int | None:
     """body.hops of a message a helper sends the workspace `to`: one more than what it answers (the newest one
-    this ticket got from them, else the one `reply_to` names). 0: it answers nothing from them, or a person
-    did something on the ticket since (then this is their talk, not one that runs by itself). Refused while
-    the talk waits for the person, or was stopped by them."""
+    this ticket got from them, else the one `reply_to` names). 0: a person did something on the ticket since
+    (then this is their talk, not one that runs by itself); the message says so, so the other side starts
+    again too (ORCH-6416). None: it answers nothing from them, the message says nothing. Refused while the
+    talk waits for the person, or was stopped by them."""
     from orch import relay
 
     seen = next((r for r in relay.pickups(root) if r.get("id") == reply_to), {}) if reply_to else {}
@@ -73,9 +78,11 @@ def next_hops(root: Path, to: str, ticket: str | None, reply_to: str | None) -> 
         with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
             msg = relay.load_message(root, reply_to)
             at, tid = str(seen.get("at") or msg.get("created_at") or ""), seen.get("ticket") or ticket
-            if msg.get("from") == to and at and not (tid and _person_since(root, tid, at)):
-                counts = [passed(root, msg)]
-    if not counts or max(counts) < 0:
+            if msg.get("from") == to and at:
+                counts = [-1 if tid and _person_since(root, tid, at) else passed(root, msg)]
+    if not counts:
+        return None
+    if max(counts) < 0:
         return 0
     n = max(counts)
     if too_often(n):  # a helper that already runs would else go on with them past the card
