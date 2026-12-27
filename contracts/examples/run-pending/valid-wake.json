@@ -1,0 +1,8 @@
+{
+  "id": "p_7d3k9q2m",
+  "at": "2026-12-27T09:12:00Z",
+  "by": "agent:automation",
+  "kind": "event",
+  "text": "More work arrived for this ticket: read the newest note on it.",
+  "wake": { "kind": "webhook", "msg": "m_7d3k9q2m", "n": 1, "began": "2026-12-27T09:12:05Z" }
+}

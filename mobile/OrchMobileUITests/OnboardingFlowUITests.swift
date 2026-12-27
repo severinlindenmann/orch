@@ -18,10 +18,10 @@ final class OnboardingFlowUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Let's get connected"].waitForExistence(timeout: 10))
         app.buttons["sample-invite"].tap()
         let connect = app.buttons["Connect this phone"]
-        XCTAssertTrue(connect.waitForExistence(timeout: 5))
+        XCTAssertTrue(connect.waitToTap(timeout: 5))
         connect.tap()
         let notNow = app.buttons["Not now"]
-        XCTAssertTrue(notNow.waitForExistence(timeout: 10))
+        XCTAssertTrue(notNow.waitToTap(timeout: 10))
         notNow.tap()
         XCTAssertTrue(app.buttons["room-ws_pilatus001"].waitForExistence(timeout: 15))
     }
@@ -29,7 +29,7 @@ final class OnboardingFlowUITests: XCTestCase {
     /// Workspaces -> workspace -> ticket chat -> answer a question (with its undo window), draft A (ORCH-2537).
     func testChatsToWorkspaceToAnswerToTicketChat() {
         let app = paired()
-        XCTAssertTrue(app.buttons["room-ws_pilatus001"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["room-ws_pilatus001"].waitToTap(timeout: 15))
         app.buttons["room-ws_pilatus001"].tap()
         XCTAssertTrue(app.buttons["ticket-ws_pilatus001|t_q3sum1"].waitForExistence(timeout: 10), "ticket chat row with its key")
         // Questions live in their topic (v3): open PIL-13, answer there.
@@ -37,7 +37,7 @@ final class OnboardingFlowUITests: XCTestCase {
         XCTAssertTrue(topic.waitForExistence(timeout: 10), "the topic with the open question")
         app.reveal(topic); topic.tap()
         let answer = app.buttons["request-option-timestamp"]
-        XCTAssertTrue(answer.waitForExistence(timeout: 10))
+        XCTAssertTrue(answer.waitToTap(timeout: 10))
         answer.tap()
         let state = app.descendants(matching: .any)["request-m_q1date0ts0000001"].staticTexts["request-state"]
         XCTAssertTrue(state.waitForExistence(timeout: 15))
@@ -50,10 +50,10 @@ final class OnboardingFlowUITests: XCTestCase {
         app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-undoSeconds", "30", "-openChat", "ws_pilatus001", "-openTicket", "t_7k3f9q"]
         app.launch()
         let answer = app.buttons["request-option-timestamp"]
-        XCTAssertTrue(answer.waitForExistence(timeout: 15))
+        XCTAssertTrue(answer.waitToTap(timeout: 15))
         answer.tap()
         let undo = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'undo-'")).firstMatch
-        XCTAssertTrue(undo.waitForExistence(timeout: 10))
+        XCTAssertTrue(undo.waitToTap(timeout: 10))
         undo.tap()
         XCTAssertTrue(app.buttons["request-option-timestamp"].waitForExistence(timeout: 3))
     }
@@ -61,13 +61,13 @@ final class OnboardingFlowUITests: XCTestCase {
     /// `-openChat ws` lands on the workspace (topics); the General conversation is one tap further.
     private func openGeneral(_ app: XCUIApplication) {
         let g = app.buttons["general-ws_pilatus001"]
-        if g.waitForExistence(timeout: 15) { g.tap() }
+        if g.waitToTap(timeout: 15) { g.tap() }
     }
 
     func testSearchFindsATicketByKey() {
         let app = paired()
         let search = app.textFields["chat-search"]
-        XCTAssertTrue(search.waitForExistence(timeout: 15))
+        XCTAssertTrue(search.waitToTap(timeout: 15))
         search.tap(); expectKeyboardFocus(search); search.typeText("RGS-4")
         XCTAssertTrue(app.buttons["ticket-ws_reports001|t_9k2m4q"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["ticket-ws_pilatus001|t_q3sum1"].exists)
@@ -77,15 +77,15 @@ final class OnboardingFlowUITests: XCTestCase {
     func testNewChatCreatesATicket() {
         let app = paired()
         let new = app.buttons["new-chat"]
-        XCTAssertTrue(new.waitForExistence(timeout: 15))
+        XCTAssertTrue(new.waitToTap(timeout: 15))
         new.tap()
-        XCTAssertTrue(app.buttons["nt-type"].waitForExistence(timeout: 10)); app.buttons["nt-type"].tap()   // "Type instead"
-        XCTAssertTrue(app.buttons["workspace-picker"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["nt-type"].waitToTap(timeout: 10)); app.buttons["nt-type"].tap()   // "Type instead"
+        XCTAssertTrue(app.buttons["workspace-picker"].waitToTap(timeout: 10))
         app.buttons["workspace-picker"].tap()
-        XCTAssertTrue(app.buttons["pick-ws_reports001"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["pick-ws_reports001"].waitToTap(timeout: 10))
         app.buttons["pick-ws_reports001"].tap()
         let field = app.textViews["topic-field"].exists ? app.textViews["topic-field"] : app.textFields["topic-field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitToTap(timeout: 5))
         field.tap(); expectKeyboardFocus(field); field.typeText("Book the team lunch")
         app.buttons["topic-start"].tap()
         XCTAssertTrue(app.staticTexts["composer-note"].waitForExistence(timeout: 25), "landed in the new ticket chat")
@@ -152,7 +152,7 @@ final class OnboardingFlowUITests: XCTestCase {
         app.buttons["invite-scan"].tap()
         let paste = app.buttons["scanner-paste"]
         if !paste.waitForExistence(timeout: 5) { app.tap() }   // lets the monitor answer a system alert
-        XCTAssertTrue(paste.waitForExistence(timeout: 10))
+        XCTAssertTrue(paste.waitToTap(timeout: 10))
         paste.tap()
         XCTAssertTrue(app.textFields["invite-field"].waitForExistence(timeout: 10))
     }
@@ -164,7 +164,7 @@ final class OnboardingFlowUITests: XCTestCase {
         app.launch()
         app.buttons["invite-paste"].tap()
         let field = app.textFields["invite-field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertTrue(field.waitToTap(timeout: 10))
         field.tap(); expectKeyboardFocus(field)
         field.typeText("https://example.com/nope")
         let cont = app.buttons["invite-continue"]
@@ -182,7 +182,7 @@ final class OnboardingFlowUITests: XCTestCase {
         app.launch()
         app.buttons["invite-paste"].tap()
         let field = app.textFields["invite-field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertTrue(field.waitToTap(timeout: 10))
         field.tap(); expectKeyboardFocus(field)
         field.typeText("orch://pair?relay=https%3A%2F%2Frelay.severin.io&code=pc_expired0000000000000000\n")
         let connect = app.buttons["Connect this phone"]

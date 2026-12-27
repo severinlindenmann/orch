@@ -981,7 +981,7 @@ def _queue_for_slot(
             # a start for a phone's answer (people list on) keeps that phone: checked again when it starts
             phone = people.acting_phone()
             item = runs._pending_add_locked(root, tid, by, "event", text, "slots", None, phone=phone)
-            items = runs._pending_read(root, tid)
+            items = runs._pending_read(root, tid, True)
             mine = [i for i in items if i["id"] == item["id"]]
             made = True
         # ORCH-5430: a person starts a ticket that waits for later: from now on it stands in line all the same
@@ -1826,7 +1826,7 @@ def _give_up_locked(root: Path, rec: dict) -> None:
     prompt is dropped (the next start builds it again), and if nothing else waits, a note item is queued so
     the next start is one step too. Never lost, never a live loop."""
     tid = rec["ticket"]
-    items = runs._pending_read(root, tid)
+    items = runs._pending_read(root, tid, True)
     back = False
     for i in items:
         if i.get("delivered_at"):
@@ -1843,7 +1843,7 @@ def _give_up_locked(root: Path, rec: dict) -> None:
             "The live session did not take its task. Continue the work on this ticket.",
             "live_retry", None,
         )  # fmt: skip
-        items = runs._pending_read(root, tid)
+        items = runs._pending_read(root, tid, True)
         for i in items:
             if i["id"] == note["id"]:
                 i["live_retry"] = True
@@ -2616,7 +2616,8 @@ def pass_answer(root: Path, tid: str, q: dict, by: str, *, wait: bool = True) ->
     returns right after it is saved; a start can take minutes (filling the ticket's copy, a slow disk)."""
     if not startrule.ask("answer", None, sender=not (by.startswith("agent:") or _quotes_a_held_call(q))):
         return None
-    if q.get("kind") == "relay:request":  # ORCH-6311: orch asked, so only the automation starts this helper
+    # ORCH-6311: orch asked (a request, a task handed over, a talk that waits): the automation starts it
+    if q.get("kind") in ("relay:request", "relay:allow", "relay:loop"):
         with contextlib.suppress(OSError):
             runs.wake_path(root).parent.mkdir(parents=True, exist_ok=True)
             runs.wake_path(root).touch()

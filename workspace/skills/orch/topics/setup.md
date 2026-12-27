@@ -49,6 +49,7 @@ Base it on what is in the folder (never `.orch/secrets/`). Choose icons and colo
     orch shot <address or html file> --width 1280,1920,390 --out <folder>    # one picture per width, prints the paths
     orch shot <address or html file> --page home,tickets --out <folder>     # several pages (after #) in one run
     orch shot <address> --page "review?card=<card id>" --out <folder>       # one Review card alone (the id from orch review list --json)
+    orch shot <html file> --width 552 --height <page height> --scale 3.125   # print page: larger picture, same layout
 
 When the project's checks already take pictures of the pages a pull request changes, take none yourself: `orch ask <id> "<question>" --draft "<title>" --ci-shots <pull request address> --then "<what next>"`
 puts them on the card, every page at each width.

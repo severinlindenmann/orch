@@ -193,15 +193,25 @@ One headed Chromium per workspace that keeps its logins; helpers attach to it at
   [--json]`; `attach [--ticket T] [--run NAME] [--json]` prints `{"endpoint", "ws", "ticket"}` with a new key (starts what
   is needed; inside a helper only for its own ticket); `detach [--ticket T] [--run NAME]` ends the keys; `serve` is the
   process itself.
+- **Each kept sign-in** (`signins.py`, ORCH-4537): `orch browse signins [list | forget <site> | forget --all] [--json]`
+  (`{"sites": [...]}`; forget is refused inside a helper run). A site (a whole site: subdomains included) is listed when
+  a page of it was opened here (`visited.json`: origins, never paths) and the browser keeps an HttpOnly cookie of it.
+  Running: cookies over the door; closed: read from a copy of the cookie file, values never read. Forget closes the
+  site's pages, deletes its cookies (also partitioned ones) and clears its origins' storage through the browser,
+  starting it if needed. Forget all closes the browser and deletes `profile/` and `visited.json`. The socket below
+  takes `{"do": "signins"}`, `{"do": "forget", "site"}`, `{"do": "forget-all"}` and answers `{"ok", "sites" | "why"}`.
+  Dashboard, owner only: `GET /api/browse/signins` (`{on, shared, sites?}`), `POST /api/browse/signins {site, all}`;
+  `screen.first` in `/api/browse/list` says nothing is signed in yet.
 - **Files**: `<orch home>/browse/<workspace id>/` (0700, never in the workspace): `profile/` (every sign-in, as
-  sensitive as a password), `keys.json` (sha256 of each key, ticket, run, last use), `state.json` (`pid, port, state,
+  sensitive as a password), `visited.json`, `keys.json` (sha256 of each key, ticket, run, last use), `state.json` (`pid, port, state,
   browser: open|closed, screen, view, tickets, control, headless?, why?`), `opened.jsonl` (`{t, ticket, host}` for what a ticket opened, `{t,
   host, port, verdict, why}` for what was blocked; never a path), `browser.log`, `serve.log`, `broker.lock`,
   `b.sock` (the live view, below).
 - **The process**: one per folder (file lock). With Services on it is the service `browser` (`closes_itself`: a stop
   reaches this process only; signalling the browser's own processes at the same moment lost its newest logins, 5 of
   5 tries); else a process of its own that ends when nobody has a key. The browser starts on the first attach, starts again
-  on the next use after a crash, closes after 30 minutes without a command. The door's port and the keys outlive
+  on the next use after a crash, closes after 30 minutes without a command (never while a person
+  controls it, also while their page is away, or while a helper waits for one). The door's port and the keys outlive
   a restart, so a helper's address stays good. Ends when the add-on is turned off.
 - **The browser**: the system's Chromium package (never a snap), else Playwright's full Chromium (`orch browse setup`
   downloads it on Linux). Started plainly with a free port orch picks: automation switches, port 0 and a pipe make sites

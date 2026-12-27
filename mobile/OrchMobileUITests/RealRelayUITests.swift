@@ -29,28 +29,28 @@ final class RealRelayUITests: XCTestCase {
     /// Pair with the invitation link, see the workspace chat, start a new chat with a text.
     func test1PairAndNewChat() {
         let app = launch(reset: true)
-        XCTAssertTrue(app.buttons["invite-paste"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["invite-paste"].waitToTap(timeout: 15))
         app.buttons["invite-paste"].tap()
         let f = app.textFields["invite-field"]
-        XCTAssertTrue(f.waitForExistence(timeout: 5))
+        XCTAssertTrue(f.waitToTap(timeout: 5))
         f.tap(); f.typeText(env["ORCH_PAIR_LINK"] ?? "")
         app.buttons["invite-continue"].tap()
         XCTAssertTrue(app.buttons["Connect this phone"].waitForExistence(timeout: 5))
         shot("02-invite-found")
         app.buttons["Connect this phone"].tap()
-        XCTAssertTrue(app.buttons["Not now"].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["Not now"].waitToTap(timeout: 20))
         app.buttons["Not now"].tap()
         let ws = env["ORCH_WS"] ?? ""
         XCTAssertTrue(app.buttons["room-\(ws)"].waitForExistence(timeout: 20))
         shot("03-chats")
         app.buttons["new-chat"].tap()
-        if app.buttons["nt-type"].waitForExistence(timeout: 10) { app.buttons["nt-type"].tap() }
+        if app.buttons["nt-type"].waitToTap(timeout: 10) { app.buttons["nt-type"].tap() }
         if app.buttons["workspace-picker"].waitForExistence(timeout: 3), app.buttons["workspace-picker"].isHittable {
             app.buttons["workspace-picker"].tap()
-            if app.buttons["pick-\(ws)"].waitForExistence(timeout: 3) { app.buttons["pick-\(ws)"].tap() }
+            if app.buttons["pick-\(ws)"].waitToTap(timeout: 3) { app.buttons["pick-\(ws)"].tap() }
         }
         let topic = field(app, "topic-field")
-        XCTAssertTrue(topic.waitForExistence(timeout: 5))
+        XCTAssertTrue(topic.waitToTap(timeout: 5))
         topic.tap(); topic.typeText("Make the Q3 chart")
         shot("04-new-chat")
         app.buttons["topic-start"].tap()
@@ -90,7 +90,7 @@ final class RealRelayUITests: XCTestCase {
         XCTAssertTrue(undo.waitForExistence(timeout: 3))
         shot("10-undo")
         undo.tap()
-        XCTAssertTrue(app.buttons["answer-yes"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["answer-yes"].waitToTap(timeout: 3))
         app.buttons["answer-yes"].tap()
         let answered = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'answered-'")).firstMatch
         XCTAssertTrue(answered.waitForExistence(timeout: 15))
@@ -102,7 +102,7 @@ final class RealRelayUITests: XCTestCase {
         let app = launch()
         let ws = env["ORCH_WS"] ?? "", tid = env["ORCH_TICKET"] ?? ""
         let row = app.buttons["ticket-\(ws)|\(tid)"]
-        XCTAssertTrue(row.waitForExistence(timeout: 20))
+        XCTAssertTrue(row.waitToTap(timeout: 20))
         row.tap()
         XCTAssertTrue(app.staticTexts["composer-note"].waitForExistence(timeout: 10))
         sleep(4)
@@ -118,7 +118,7 @@ final class RealRelayUITests: XCTestCase {
         let app = launch()
         let ws = env["ORCH_WS"] ?? "", tid = env["ORCH_TICKET"] ?? ""
         let row = app.buttons["ticket-\(ws)|\(tid)"]
-        XCTAssertTrue(row.waitForExistence(timeout: 20))
+        XCTAssertTrue(row.waitToTap(timeout: 20))
         row.tap()
         let f = field(app, "composer-field")
         XCTAssertTrue(f.waitForExistence(timeout: 10))
@@ -138,7 +138,7 @@ final class RealRelayUITests: XCTestCase {
         let app = launch()
         let ws = env["ORCH_WS"] ?? "", tid = env["ORCH_TICKET"] ?? ""
         let row = app.buttons["ticket-\(ws)|\(tid)"]
-        XCTAssertTrue(row.waitForExistence(timeout: 20))
+        XCTAssertTrue(row.waitToTap(timeout: 20))
         row.tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Sent while offline'")).firstMatch.waitForExistence(timeout: 10))
         var waited = 0
@@ -150,14 +150,14 @@ final class RealRelayUITests: XCTestCase {
     /// Tickets made on the host (never texted from the phone) show nested under the workspace; each opens its ticket chat.
     func test6ThreeTicketsNested() {
         let app = launch(reset: true)
-        XCTAssertTrue(app.buttons["invite-paste"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["invite-paste"].waitToTap(timeout: 15))
         app.buttons["invite-paste"].tap()
         let f = app.textFields["invite-field"]
-        XCTAssertTrue(f.waitForExistence(timeout: 5))
+        XCTAssertTrue(f.waitToTap(timeout: 5))
         f.tap(); f.typeText(env["ORCH_PAIR_LINK"] ?? "")
         app.buttons["invite-continue"].tap()
         app.buttons["Connect this phone"].tap()
-        XCTAssertTrue(app.buttons["Not now"].waitForExistence(timeout: 20)); app.buttons["Not now"].tap()
+        XCTAssertTrue(app.buttons["Not now"].waitToTap(timeout: 20)); app.buttons["Not now"].tap()
         let ws = env["ORCH_WS"] ?? ""
         XCTAssertTrue(app.buttons["room-\(ws)"].waitForExistence(timeout: 20))
         // the host refreshes its phone list and syncs its open tickets once this phone is paired (handshake files)

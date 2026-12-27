@@ -518,6 +518,8 @@ def move(root: Path, mid: str, to: str, *, by: str, title: str = "", held: bool 
         "started": "",
         "request": "",
     }
+    # a workspace's text starts its helper only through its row in the pickup list, whose gates it keeps
+    peer = {"kind": "peer_text", "msg": mid} if item.get("source") == "workspace" else None
     wake = None  # ORCH-5722: the waiting ticket whose helper the next pass starts with the item
     same = (old or {}).get("id") == (target or {}).get("id")
     if same and not (target is None and item.get("guess") and not _decided(item)):
@@ -546,9 +548,8 @@ def move(root: Path, mid: str, to: str, *, by: str, title: str = "", held: bool 
                 names = [p.name for p in inbox_place._saved_files(root, mid)]
                 note = inbox_place._note(item, inbox_place._words(item, msg), "person", names)
             with contextlib.suppress(Refused, OSError):
-                runs.pending_add(
-                    root, target["id"], BY, "message", note, VIA, _pid(mid, target["id"], "back", str(moves))
-                )
+                pid = _pid(mid, target["id"], "back", str(moves))
+                runs.pending_add(root, target["id"], BY, "message", note, VIA, pid, wake=peer)
         else:
             p = inbox_place.put(root, mid, target["id"], how="person", by=by)
             res["started"] = p.get("started", "")
@@ -561,7 +562,8 @@ def move(root: Path, mid: str, to: str, *, by: str, title: str = "", held: bool 
                 names = [f.name for f in inbox_place._saved_files(root, mid)]
                 note = inbox_place._note(item, inbox_place._words(item, msg), "person", names)
                 with contextlib.suppress(Refused, OSError):
-                    runs.pending_add(root, target["id"], BY, "message", note, VIA, _pid(mid, target["id"]))
+                    pid = _pid(mid, target["id"])
+                    runs.pending_add(root, target["id"], BY, "message", note, VIA, pid, wake=peer)
                     wake = target
     res["changed"] = True
     if not same:

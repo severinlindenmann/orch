@@ -101,7 +101,7 @@ final class AccessibilityIdUITests: XCTestCase {
     @MainActor
     func testNewChatSheetHasUniqueAccessibilityIds() {
         let app = launch()
-        XCTAssertTrue(app.buttons["new-chat"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["new-chat"].waitToTap(timeout: 15))
         app.buttons["new-chat"].tap()
         XCTAssertTrue(app.buttons["nt-mic"].waitForExistence(timeout: 5))   // + opens New topic directly
         assertUniqueIds(in: app)

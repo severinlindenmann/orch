@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 import pytest
 from conftest import T, add_ticket, calls, runs_started
 
+from orch_automation import readpass
 from orch_automation.loop import Scheduler
 from orch_automation.runner import load_config, load_state
 
@@ -932,16 +933,16 @@ def test_a_failed_start_gives_the_input_back_at_most_three_times(ws):
     assert Scheduler(ws).tick(T(9)) == ["t_queue005"]  # a new item still starts
 
 
-def test_the_seen_set_keeps_only_what_still_waits(ws):
-    from orch_automation.runner import load_state
+def test_the_marks_for_an_older_version_stay_few(ws):
+    from orch_automation.runner import load_state, update_state
 
+    update_state(ws, "t_queue006", queued_started=[f"p_old{n:06}" for n in range(300)])
     add_ticket(ws, "t_queue006", status="ready")
     (ws / "ended-t_queue006").write_text("")
     (ws / "pending-t_queue006").write_text(json.dumps(["p_a0000001"]))
     Scheduler(ws).tick(T(8))
-    (ws / "pending-t_queue006").write_text(json.dumps([]))  # delivered
-    Scheduler(ws).tick(T(8, 1))
-    assert load_state(ws)["t_queue006"]["queued_started"] == []
+    marks = load_state(ws)["t_queue006"]["queued_started"]
+    assert marks[-1] == "p_a0000001" and len(marks) == 50
 
 
 def test_a_ticket_started_this_pass_or_switched_off_is_skipped(ws):
@@ -949,11 +950,11 @@ def test_a_ticket_started_this_pass_or_switched_off_is_skipped(ws):
     (ws / "ended-t_queue007").write_text("")
     (ws / "pending-t_queue007").write_text(json.dumps(["p_b0000001"]))
     s = Scheduler(ws)
-    assert s.queued_input(T(8), skip=[]) == []  # switched off
+    assert readpass.run(s, T(8), []) == []  # switched off
     add_ticket(ws, "t_queue008", status="ready")
     (ws / "ended-t_queue008").write_text("")
     (ws / "pending-t_queue008").write_text(json.dumps(["p_b0000002"]))
-    assert s.queued_input(T(8), skip=["t_queue008"]) == []  # already started this pass
+    assert readpass.run(s, T(8), ["t_queue008"]) == []  # already started this pass
     assert runs_started(ws) == []
 
 
@@ -1041,10 +1042,48 @@ def test_an_unknown_status_changes_nothing(ws, monkeypatch):
     from orch_automation.runner import load_state, update_state
 
     add_ticket(ws, "t_queue014", status="ready")
+    (ws / "ended-t_queue014").write_text("")
+    (ws / "pending-t_queue014").write_text(json.dumps(["p_h0000001"]))
     update_state(ws, "t_queue014", queued_started=["p_h0000001"], queued_held=["p_h0000001"])
-    monkeypatch.setattr(orchcli, "run_status", lambda root, tid: None)
-    assert Scheduler(ws).tick(T(8)) == []
+    real = orchcli.call
+    with monkeypatch.context() as m:
+        m.setattr(
+            orchcli, "call", lambda r, *a, **k: None if a[:2] == ("run", "to-read") else real(r, *a, **k)
+        )
+        assert Scheduler(ws).tick(T(8)) == []
     assert load_state(ws)["t_queue014"]["queued_held"] == ["p_h0000001"]
+    assert Scheduler(ws).tick(T(8, 1)) == ["t_queue014"]
+
+
+@pytest.mark.parametrize(
+    ("old", "starts"),
+    [
+        ({"queued_started": ["p_old000001"]}, 0),  # a helper was started for it: not again
+        (
+            {"queued_started": ["p_old000001"], "queued_held": ["p_old000001"]},
+            1,
+        ),  # a run held it, and it ended
+        ({"queued_tries": {"p_old000001": 3}}, 0),  # given up already
+        ({"queued_tries": {"p_old000001": 1}}, 1),
+        (
+            {"queued_started": "p_old000001", "queued_held": 3, "queued_tries": []},
+            1,
+        ),  # damaged: holds nothing
+    ],
+)
+def test_the_marks_of_an_older_automation_are_taken_over(ws, old, starts):
+    """ORCH-6255: after the update nothing is started twice and nothing that waits is lost, also on later passes."""
+    from orch_automation.runner import update_state
+
+    add_ticket(ws, "t_queue015", status="ready")
+    (ws / "ended-t_queue015").write_text("")
+    (ws / "pending-t_queue015").write_text(json.dumps(["p_old000001"]))
+    update_state(ws, "t_queue015", **old)
+    for m in range(3):
+        Scheduler(ws).tick(T(8, m))
+    assert runs_started(ws).count("t_queue015") == starts
+    (ws / "pending-t_queue015").write_text(json.dumps(["p_old000001", "p_new000001"]))
+    assert Scheduler(ws).tick(T(8, 5)) == ["t_queue015"]  # what came after it still starts one
 
 
 def test_an_answer_and_a_change_note_start_one_run(ws):
