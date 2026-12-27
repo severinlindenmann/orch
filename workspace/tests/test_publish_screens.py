@@ -30,6 +30,10 @@ def test_the_connect_line_is_found_in_the_whole_pasted_text():
         "ws_pilatus001",
         "orp_" + "a" * 43,
     )
+    # the admin's text since ORCH-5187: the token on its own line, on no command line
+    new = text.replace(" --token orp_" + "a" * 43, "").replace(" -Token orp_" + "a" * 43, "")
+    new = new.replace("If orch is", "When it asks for the token, paste: orp_" + "a" * 43 + "\nIf orch is")
+    assert new.count("orp_") == 1 and publish.parse_connect_text(new) == publish.parse_connect_text(text)
     # quotes, flag=value, other order, a quote left open by a copy: still the same three values
     odd = '> orch publish connect --token="orp_x1" --workspace \'ws_a\' "https://p.test/orch'
     assert publish.parse_connect_text(odd) == ("https://p.test/orch", "ws_a", "orp_x1")
