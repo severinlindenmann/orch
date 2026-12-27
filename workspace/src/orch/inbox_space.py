@@ -302,9 +302,19 @@ def uncount_start(root: Path, sid: str) -> None:
         net.write_atomic(_spend_file(root), json.dumps(d).encode("utf-8"))
 
 
-def refuse_elsewhere(root: Path, item: dict, tid: str, key: str) -> None:
-    """What the lead helper decides on reaches what its space may reach, no more."""
-    if not may_put(root, item, tid):
+def refuse_for_helper(root: Path, item: dict, tid: str, key: str) -> None:
+    """Every put by a helper (inbox_drop.put, inbox_place.put) asks this. It takes no item off another ticket:
+    a person moves it. What a space handed to its lead helper reaches what that space may reach, no more, also
+    after it was placed or taken back (ORCH-6334), until a person takes it out of the space."""
+    on = item.get("ticket") or {}
+    if on.get("id") == tid:
+        return
+    if on.get("id"):
+        raise Refused(
+            f"{item['id']} is on {on.get('key') or on['id']} already. Only a person moves it: "
+            f"orch chat move {item['id']} {key}"
+        )
+    if (item.get("space") or {}).get("lead") == "has" and not may_put(root, item, tid):
         raise Refused(f"{item['id']} goes only on a ticket of its space it may reach, not on {key}.")
 
 
