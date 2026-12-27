@@ -3105,6 +3105,7 @@ _SCHEMA = {
                                                     "switched_off",
                                                     "agent_command",
                                                     "other_ticket",
+                                                    "get_agent",
                                                 ]
                                             },
                                         },

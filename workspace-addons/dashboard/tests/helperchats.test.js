@@ -414,3 +414,58 @@ test('ORCH-4875: Enter waits for the list of what is typed now, and never picks 
   assert.equal(b.field.value, '@noon');
   assert.equal(b.press('Enter'), false);
 });
+
+// ORCH-6356: next steps under the newest ticket card, once the ticket is Done
+function nextCtx({status = 'done', addons = [{name:'publish'}, {name:'relay'}], messages} = {}) {
+  const ref = {kind:'ticket', id:'t_venue1', key:'PIL-14', title:'Compare three venues'};
+  const c = context({chats:[{id:'m_venue00000000000a', title:'Venues', last_at:'2026-12-20T10:00:00Z', count:2}],
+    messages:messages || [{id:'m_venue00000000000a', chat:'m_venue00000000000a', by:'you', text:'Compare venues', at:'2026-12-20T09:00:00Z'},
+      {id:'m_venue00000000000b', chat:'m_venue00000000000a', by:'helper', text:'Ready.', at:'2026-12-20T10:00:00Z', refs:[ref]}]}, '#chat/m_venue00000000000a');
+  c.chatUi.open = 'chat'; c.state.addons = addons;
+  vm.runInContext(`ticketOf = id => id === 't_venue1' ? {id, key:'PIL-14', status:${JSON.stringify(status)}} : null; toast = []; window.orch = {toast:t => toast.push(t)};
+    clickNext = data => hcClick({preventDefault(){}, target:{closest:() => ({dataset:data, closest:() => ({}), getAttribute:() => null})}});
+    box = {value:'', dispatchEvent(){}, focus(){}}; Event = class {}; document.querySelectorAll = () => []; command = false; document.querySelector = q => command && /cmd-off|composer-command/.test(q) ? {click(){}} : null; hcUi.box = {composer:{field:box}};`, Object.getPrototypeOf(c));
+  return c;
+}
+const nextRow = (c, id = 'm_venue00000000000b') => c.hcNextRow(c.state.chat.messages.find(m => m.id === id));
+const labels = row => nodes(row, n => n.attrs?.['data-hc'] === 'next').map(n => n.textContent);
+
+test('ORCH-6356: two next steps show only once the ticket is Done, and only for parts that are on', () => {
+  assert.equal(nextRow(nextCtx({status:'review'})), null);
+  assert.deepEqual(labels(nextRow(nextCtx())), ['Share by link', 'Collect answers']);
+  assert.deepEqual(labels(nextRow(nextCtx({addons:[{name:'publish'}]}))), ['Share by link', 'Make it a page']);
+  assert.deepEqual(labels(nextRow(nextCtx({addons:[{name:'relay'}]}))), ['Make it a page', 'Make it a table']);
+  assert.equal(nextRow(nextCtx(), 'm_venue00000000000a'), null, 'never under your own message');
+});
+
+test('ORCH-6356: a click only writes the ask into the box, once, and keeps what is typed', async () => {
+  const c = nextCtx(), step = nodes(nextRow(c), n => n.attrs?.['data-hc'] === 'next')[0].attrs;
+  c.box.value = 'Thanks!';
+  const data = {hc:'next', id:step['data-id'], text:step['data-text']};
+  await c.clickNext(data); await c.clickNext(data);
+  assert.equal(c.box.value, 'Thanks!\n\nGive me a private link to the result of PIL-14 that I can send. Only people with the link should see it.');
+  assert.match(nextRow(c).textContent, /Nothing happens until you press Send/);
+  c.box.value = '';
+  assert.doesNotMatch(nextRow(c).textContent, /Nothing happens/, 'sent or taken out: the line goes');
+  vm.runInContext('command = true', Object.getPrototypeOf(c));
+  await c.clickNext(data);
+  assert.equal(c.box.value, '', 'never onto a command line');
+});
+
+test('ORCH-6356: x hides them for this ticket, the menu turns them off and on again', async () => {
+  const c = nextCtx();
+  await c.clickNext({hc:'next-hide', id:'t_venue1'});
+  assert.equal(nextRow(c), null);
+  await c.clickNext({hc:'next-never'}); await c.clickNext({hc:'next-never'});
+  assert.deepEqual(labels(nextRow(c)), ['Share by link', 'Collect answers']);
+  await c.clickNext({hc:'next-never'});
+  assert.equal(nextRow(c), null);
+  assert.match(nodes(c.hcMenu('m_venue00000000000a', {}), n => n.attrs?.['data-hc'] === 'next-never')[0].textContent, /Show next steps again/);
+});
+
+test('ORCH-6356: a proposal that was made into a ticket gets them too', () => {
+  const made = {kind:'proposal', title:'Compare three venues', made:{id:'t_venue1', key:'PIL-14'}};
+  const c = nextCtx({messages:[{id:'m_venue00000000000a', chat:'m_venue00000000000a', by:'you', text:'Compare', at:'2026-12-20T09:00:00Z'},
+    {id:'m_venue00000000000b', chat:'m_venue00000000000a', by:'helper', text:'Shall I?', at:'2026-12-20T10:00:00Z', refs:[made]}]});
+  assert.equal(labels(nextRow(c)).length, 2);
+});

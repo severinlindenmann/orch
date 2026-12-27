@@ -69,8 +69,9 @@ def test_a_task_that_needs_allow_reaches_the_phone_once(proj, run, phone):
     run("relay", "inbox")
     run("relay", "inbox")
     (q,) = _asked(phone)
-    assert "Add rate limit" in q["body"]["text"] and q["body"]["options"][0] == "Allow this task"
-    _from_phone(phone, "m_answ000000005816", q, "Allow this task")
+    assert "Add rate limit" in q["body"]["text"] and q["body"]["options"] == ["Do it", "Decline"]
+    assert q["body"]["request_card"]["notes"].keys() == {"Do it", "Decline"}  # the same tiles as a request
+    _from_phone(phone, "m_answ000000005816", q, "Do it")
     run("relay", "inbox")
     run("relay", "inbox")
     run("relay", "outbox")

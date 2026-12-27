@@ -1,0 +1,133 @@
+// The Health check card on the Skills tab (ORCH-4795; it was on the Insights page): a helper reads the last 30 days
+// and proposes fixes; the person tests, accepts, undoes or dismisses each one. Read from GET api/health, on its own, so
+// the list never waits for it. Every click is one of Skills' own acts (`health-…`), run by the dashboard as the person.
+// A helper wrote the titles, words and files: always text nodes. window.SkillsHealth({ask, say, h, P, embedded, onUsage})
+// gives {node, load}; onUsage(on) says whether the page with the counts is on here.
+'use strict';
+window.SkillsHealth = ({ask, say, h, P, embedded, onUsage}) => {
+  const STATE = {
+    proposed: ['Not tested', ''], tested: ['Tested', ' working'], accepted: ['Accepted', ' done'],
+    rolled_back: ['Undone', ' paused'], stale: ['Out of date', ' attn'], sent_to_admin: ['Sent to your admin', ''],
+  };
+  const SLOW = 65000;  // a start and a test take a while; the dashboard itself gives an act 60 s
+  const LOOK_AGAIN = 5000;
+  const node = h('section', {className: 'card', id: 'health', 'aria-labelledby': 'health-h', hidden: true});
+  let view = null, busy = '', timer = 0;
+
+  const when = iso => {
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(undefined, {weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false});
+  };
+  // `answered` (ORCH-5050): true = the helper said it is done, false = it ended without that, null = not known
+  const stopped = () => !view.running && !!view.last && view.last.answered === false;
+  function emptyLine() {
+    if (view.running) return 'The helper is looking for things to improve. What it finds shows up here.';
+    if (stopped()) return 'There is no result yet. Run it again to look for things to improve.';
+    if (view.last && view.last.answered) return 'Nothing to propose right now.';
+    return view.last ? 'Run a health check to look for things to improve.' : '';
+  }
+  function lastLine() {
+    if (view.running) return 'A health check is running.';  // no result before there is one
+    const what = 'A helper reads the last 30 days and proposes fixes.', at = view.last ? when(view.last.at) : '';
+    if (stopped()) return what + ' The last run' + (at ? ' (' + at + ')' : '') + ' stopped before it was finished.';
+    // only a run a person started writes this time, so beside a Monday switch that is on it says whose run it was
+    return at ? what + ' Last run ' + (view.weekly === 'on' ? 'by hand ' : '') + at + '.' : what;
+  }
+
+  // One click: the act runs, then the card is read again whatever happened.
+  async function click(label, verb, target, done) {
+    if (busy) return;
+    if (!embedded) return say('Open Skills from the dashboard to change it.', 'error');
+    busy = label;
+    draw();
+    const r = await ask(verb, target, SLOW);
+    busy = '';
+    if (!r.ok) say(r.error || 'That did not work. Nothing was changed.', 'error');
+    else if (r.answer?.changed === false) say('A health check is already running.');
+    else if (done) say(done);
+    await load(true);
+  }
+  const button = (text, cls, onclick) => h('button', {type: 'button', className: 'btn ' + cls, disabled: !!busy, text, onclick});
+
+  function weekly() {
+    const off = view.weekly === 'unavailable';
+    const box = h('input', {className: 'switch', type: 'checkbox', role: 'switch', 'aria-label': 'Every Monday 07:00', disabled: off || !!busy});
+    box.checked = view.weekly === 'on';
+    box.addEventListener('change', () => click('Saving…', 'health-weekly', box.checked ? 'on' : 'off', box.checked ? 'It runs every Monday at 07:00.' : 'It no longer runs by itself.'));
+    const row = h('label', {className: 'row check-row'}, box, h('span', {text: 'Every Monday 07:00'}), off ? h('span', {className: 'meta', text: 'Needs Automation'}) : null);
+    if (!off || !embedded) return row;  // only the dashboard has the add-ons page
+    return h('div', {className: 'row'}, row, h('a', {className: 'btn ghost sm', href: '/#addons', target: '_top', text: 'See add-ons'}));
+  }
+  function head() {
+    const ticket = (view.running || stopped()) && view.last ? view.last.ticket : '';
+    return h('div', {className: 'card-h card-h-split'},
+      h('div', {className: 'grow'}, h('h2', {id: 'health-h', text: 'Health check'}), h('p', {className: 'meta', role: 'status', text: busy || lastLine()})),
+      weekly(),
+      ticket && embedded ? h('a', {className: 'btn ghost sm', href: '/#ticket/' + encodeURIComponent(ticket), target: '_top', text: 'See the ticket'}) : null,
+      h('button', {type: 'button', className: 'btn outline', disabled: !!busy || view.running, text: view.running ? 'Checking…' : stopped() ? 'Run it again' : 'Run a health check',
+        onclick: () => click('Starting…', 'health-start', 'health', 'A health check starts. It takes about 10 minutes.')}));
+  }
+
+  const askAdmin = p => p.target.source === 'admin' || p.kind === 'key.ask_admin';
+  const canTest = p => !askAdmin(p) && p.kind !== 'note' && p.kind !== 'connection.fix';
+  const didNotPass = p => p.tests.state === 'failed' || p.tests.state === 'error';
+  function badge(p) {
+    if (p.status === 'proposed' && !canTest(p)) return null;  // nothing to test: no state to show
+    if (p.status === 'proposed' && didNotPass(p)) return h('span', {className: 'badge failed', text: 'Did not pass'});
+    const [text, cls] = STATE[p.status] || STATE.proposed;
+    return h('span', {className: 'badge' + cls, text});
+  }
+  function mainButton(p) {
+    if (!canTest(p)) return null;
+    if (p.status === 'proposed') return button(didNotPass(p) ? 'Test again' : 'Test it', 'outline sm', () => click('Trying it in a copy…', 'health-test', p.id));
+    if (p.status === 'tested') return button('Accept', 'outline sm', () => openAccept(p));
+    if (p.status === 'accepted') return button('Undo', 'outline sm', () => click('Undoing…', 'health-undo', p.id, 'Undone.'));
+    return null;
+  }
+  function row(p) {
+    const more = askAdmin(p) ? 'Ask your admin' : p.status === 'stale' ? 'The skill changed since this was proposed. Run a new health check.' : p.likely ? 'The cause is a guess' : '';
+    return h('div', {className: 'card-row row-split', 'data-state': p.status},
+      h('div', {className: 'grow'}, h('h3', {text: p.title}), more ? h('p', {className: 'meta', text: more}) : null),
+      badge(p),
+      p.status === 'proposed' || p.status === 'tested' ? button('Dismiss', 'ghost sm', () => click('Dismissing…', 'health-dismiss', p.id, 'Dismissed.')) : null,
+      mainButton(p));
+  }
+
+  const change = f => h('div', {className: 'stack'}, h('p', {className: 'meta', text: f.path}),
+    f.before_text === null ? null : h('pre', {className: 'code-block dim', text: f.before_text}),
+    h('pre', {className: 'code-block after', text: f.after === null ? '(file removed)' : f.after}));
+  // Accept shows what will happen first: the helper's words, and the change behind one small click.
+  async function openAccept(p) {
+    if (busy) return;
+    let shown;
+    try {
+      const r = await fetch(P + '/api/health/' + encodeURIComponent(p.id), {cache: 'no-store'});
+      if (!r.ok) throw new Error();
+      shown = await r.json();
+    } catch (_) { return say('This proposal could not be read. Reload the page and try again.', 'error'); }
+    const cancel = h('button', {type: 'button', className: 'btn ghost', text: 'Cancel', onclick: () => sheet.close()});
+    const yes = h('button', {type: 'button', className: 'btn primary', text: 'Accept', onclick: () => { sheet.close(); click('Accepting…', 'health-accept', p.id, 'Accepted. You can undo it.'); }});
+    const sheet = window.UI.sheet(p.title, h('div', {className: 'stack'}, h('p', {text: shown.plain}),
+      shown.diff.length ? h('details', {className: 'disclosure'}, h('summary', {text: 'Show the change'}), shown.diff.map(change)) : null,
+      h('div', {className: 'row actions-end'}, cancel, yes)));
+  }
+
+  function draw() {
+    node.hidden = !(view && view.available);
+    if (node.hidden) return;
+    const rows = view.proposals.map(row), empty = emptyLine();
+    node.replaceChildren(head(), ...(rows.length ? rows : empty ? [h('p', {className: 'muted pad', text: empty})] : []));
+  }
+  async function load(fresh) {
+    clearTimeout(timer);
+    try {
+      const r = await fetch(P + '/api/health' + (fresh ? '?fresh=1' : ''), {cache: 'no-store'});
+      if (!r.ok) throw new Error();
+      view = await r.json();
+    } catch (_) { view = null; }  // the list below still works; the next open tries again
+    draw();
+    onUsage(!!(view && view.usage));
+    if (view && view.available && view.running) timer = setTimeout(load, LOOK_AGAIN, true);
+  }
+  return {node, load};
+};
