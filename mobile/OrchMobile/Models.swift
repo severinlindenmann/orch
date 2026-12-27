@@ -153,6 +153,8 @@ struct QuestionBody: Codable, Sendable, Equatable {
     /// ORCH-6261 (relay-api.md "Questions"): another workspace's request, or the answer to one, drawn as tiles.
     /// `request_card` via JSONCoding.
     var requestCard: WorkspaceRequestCard? = nil
+    /// ORCH-6361 (relay-api.md "Questions"): why the recommended option is suggested. Read through `SuggestionRules`.
+    var because: String? = nil
 }
 
 /// A Space as a question names it: its id and its name (hidden and cut by the workspace like the title).
@@ -191,6 +193,7 @@ extension QuestionBody {
         // Forgiving too: a Space this phone cannot read leaves the question in its own row, never a lost one.
         space = (try? c.decodeIfPresent(SpaceRef.self, forKey: .space)).flatMap(SpaceQuestionRules.usable)
         requestCard = try? c.decodeIfPresent(WorkspaceRequestCard.self, forKey: .requestCard)
+        because = try? c.decodeIfPresent(String.self, forKey: .because)
     }
 }
 
@@ -784,6 +787,8 @@ struct TicketSnapshot: Codable, Sendable, Equatable {
         /// Stable per artifact across revisions (`a_` + 12 hex), and this revision. Optional for older workspaces; feedback needs both.
         var artifactId: String? = nil
         var rev: String? = nil
+        /// A page only: the id of its own picture, which stands right behind it in the list (one result, not two).
+        var preview: String? = nil
         /// image | file are blobs; link | html | pr | commit are addresses.
         var isBlob: Bool { kind == "image" || kind == "file" }
         var id: String { artifactId ?? [kind, blobId ?? url ?? name ?? title ?? "", at ?? ""].joined(separator: "|") }
@@ -804,8 +809,9 @@ struct TicketSnapshot: Codable, Sendable, Equatable {
             linkType = try? c.decodeIfPresent(String.self, forKey: .linkType); icon = try? c.decodeIfPresent(String.self, forKey: .icon)
             mono = try? c.decodeIfPresent(String.self, forKey: .mono); status = try? c.decodeIfPresent(String.self, forKey: .status)
             artifactId = try? c.decodeIfPresent(String.self, forKey: .artifactId); rev = try? c.decodeIfPresent(String.self, forKey: .rev)
+            preview = try? c.decodeIfPresent(String.self, forKey: .preview)
         }
-        enum CodingKeys: String, CodingKey { case kind, title, url, blobId, name, size, at, linkType = "label", icon, mono, status, artifactId = "id", rev }
+        enum CodingKeys: String, CodingKey { case kind, title, url, blobId, name, size, at, linkType = "label", icon, mono, status, artifactId = "id", rev, preview }
     }
     struct Line: Codable, Sendable, Equatable, Identifiable {
         var at: String? = nil

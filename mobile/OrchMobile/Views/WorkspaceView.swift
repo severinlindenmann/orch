@@ -128,6 +128,11 @@ struct WorkspaceView: View {
         withAnimation(Motion.smooth(reduceMotion)) { model.archiveChat(id) }
         toast = ArchiveToast(text: "Chat archived") { withAnimation(Motion.smooth(reduceMotion)) { model.moveBack(id) } }
     }
+    private func markRead(_ topic: TopicSummary) {
+        guard model.markAsRead(topic.id) else { return }
+        toast = ArchiveToast(text: NeedsYouRules.readDone(topic.title), undo: { model.undoReadAll() }, kind: "read")
+        model.showAnnouncement(NeedsYouRules.readDone(topic.title))
+    }
     @ViewBuilder private func chatMenu(_ id: ConversationID, status: TopicStatus) -> some View {
         // A long swipe only shows the two buttons: it never archives or deletes on its own.
         Button { archive(id) } label: { Label("Archive", systemImage: "archivebox") }.tint(Theme.brand)
@@ -157,17 +162,28 @@ struct WorkspaceView: View {
         }
     }
 
+    private func topicLabel(_ topic: TopicSummary, away: Bool) -> some View {
+        ChatRowLabel(badgeName: topic.title, title: topic.title, status: WorkspaceChatsRules.status(topic, away: away),
+                     preview: ChatsRowRules.preview(topic.lastLine),   // "Getting started…" is the status line above, said once
+                     at: topic.lastAt, unread: topic.unread)
+    }
+
     @ViewBuilder private func topicRow(_ topic: TopicSummary) -> some View {
-        let label = ChatRowLabel(badgeName: topic.title, title: topic.title,
-                                 status: WorkspaceChatsRules.status(topic),
-                                 preview: ChatsRowRules.preview(topic.lastLine),   // "Getting started…" is the status line above, said once
-                                 at: topic.lastAt, unread: topic.unread)
+        let label = Group {
+            // only a working one says that its computer is not reachable, as in Tickets (ORCH-6362)
+            if topic.status == .working, !topic.isStarting {
+                WhenAway(workspace: workspaceId) { _ in topicLabel(topic, away: true) } here: { topicLabel(topic, away: false) }
+            } else { topicLabel(topic, away: false) }
+        }
         if let ticket = topic.id.ticket, !topic.isStarting {
             NavigationLink(value: ChatRoute.ticket(workspace: workspaceId, ticket: ticket)) { label }
                 .buttonStyle(PressStyle()).foregroundStyle(Theme.text).navigationLinkIndicatorVisibility(.hidden)
                 .accessibilityIdentifier("ticket-\(workspaceId)|\(ticket)")
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) { chatMenu(topic.id, status: topic.status) }
-                .contextMenu { chatMenu(topic.id, status: topic.status) }
+                .contextMenu {
+                    MarkReadItem(chat: topic.id) { markRead(topic) }
+                    chatMenu(topic.id, status: topic.status)
+                }
         } else {
             label.accessibilityElement(children: .combine).accessibilityIdentifier("ticket-" + ReadState.key(topic.id))
         }
@@ -196,9 +212,10 @@ enum WorkspaceChatsRules {
         }
     }
 
-    static func status(_ topic: TopicSummary) -> Status {
+    static func status(_ topic: TopicSummary, away: Bool = false) -> Status {
         if topic.isStarting { return Status(key: nil, words: "Getting started…", tone: .muted) }
         switch topic.status {
+        case .working where away: return Status(key: topic.key, words: TicketStepWords.notReachable, tone: .needsYou)
         case .working: return Status(key: topic.key, words: "Helper is working", tone: .working)
         case .waitingOnYou: return Status(key: topic.key, words: topic.status.chip, tone: .needsYou)   // owner words: "Needs your OK"
         default: return Status(key: topic.key, words: topic.status.chip, tone: .muted)

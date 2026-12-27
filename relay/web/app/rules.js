@@ -21,23 +21,93 @@
   const GROUPS = [['needs', 'Needs you'], ['working', 'Working'], ['done', 'Done']];
   function ticketGroups(tickets) {
     const by = { needs: [], working: [], done: [] };
-    for (const t of tickets) by[t.status === 'review' ? 'needs' : t.status].push(t);
+    // read = its open questions were marked as read here (ORCH-6352): it no longer stands under Needs you
+    for (const t of tickets) by[t.read ? 'working' : t.status === 'review' ? 'needs' : t.status].push(t);
     const at = (t) => Date.parse(t.at || 0) || 0;
     return GROUPS.map(([k, title]) => ({ key: k, title, items: by[k].slice().sort((a, b) => at(b) - at(a)) })).filter((g) => g.items.length);
   }
 
-  // The one line under a ticket's title in the list.
-  function ticketFact(t) {
+  // The filter of the Tickets list (ORCH-6353), the same as on the phone (TicketFilter.swift). f = {show: all | active |
+  // needs, ws: [workspace ids, none = every one]}; shown = the workspaces that are on the lists. A picked one that is hidden
+  // or gone filters nothing. open = its entries on Needs you, without those
+  // marked as read; a ticket in review stands under Needs you in the list too.
+  const TICKET_SHOW = [['all', 'All'], ['active', 'Active'], ['needs', 'Needs you']];
+  function ticketPicked(f, shown) { return ((f && f.ws) || []).filter((id) => shown.includes(id)); }
+  function ticketFilter(tickets, f, shown) {
+    const only = ticketPicked(f, shown), show = f && f.show;
+    return tickets.filter((t) => shown.includes(t.ws) && (!only.length || only.includes(t.ws))
+      && (show === 'active' ? t.status !== 'done' : show === 'needs' ? t.open > 0 || (t.status === 'review' && !t.read) : true));
+  }
+  // "Active · Pilatus and Home"; names = the picked workspaces' names
+  function namesLine(l) { return l.length < 2 ? l.join('') : l.length < 4 ? l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1] : `${l[0]}, ${l[1]} and ${l.length - 2} more`; }
+  function filterHides(f, names, count) {
+    const show = f && f.show !== 'all' ? (TICKET_SHOW.find(([k]) => k === f.show) || [])[1] : '';
+    return `The filter ${[show, namesLine(names)].filter(Boolean).join(' · ')} hides ${count === 1 ? '1 ticket' : count + ' tickets'}.`;
+  }
+
+  // What is kept of an entry marked as read: its words, so a changed question comes back (FNV-1a, 32 bit).
+  function stampOf(words) {
+    let h = 0x811c9dc5;
+    for (const c of new TextEncoder().encode(JSON.stringify(words))) h = Math.imul(h ^ c, 0x01000193) >>> 0;
+    return h.toString(16);
+  }
+
+  // The first step still open, as on the phone (TicketStepWords.swift, ORCH-6362): "step 2 of 4: Read the export file".
+  // Declined steps ("Won't do") do not count. '' = no steps, all done, or the page does not carry every step.
+  function stepWords(v) {
+    const all = v && Array.isArray(v.checklist) ? v.checklist : [];
+    if (!all.length || (typeof v.total === 'number' && v.total !== all.length)) return '';
+    const steps = all.filter((s) => s.done || !s.wont_do), i = steps.findIndex((s) => !s.done);
+    if (i < 0) return '';
+    const name = String(steps[i].text || '').split(/\s+/).filter(Boolean).join(' ');
+    return 'step ' + (i + 1) + ' of ' + steps.length + (name ? ': ' + name : '');
+  }
+  const NOT_REACHABLE = 'Computer not reachable';
+  // Above the message box of a ticket; since = the time in words ('05:57', 'yesterday'), '' = never seen.
+  const awayWords = (since) => 'Not reachable' + (since ? ' since ' + since : '') + '. It reads your text when it is back.';
+
+  // The one line under a ticket's title in the list. away = the computer of its workspace is not reachable.
+  function ticketFact(t, away) {
     if (t.status === 'needs') return t.review ? 'a draft to look at' : 'a question for you';
     if (t.status === 'review') return 'ready for your look';
-    const v = t.view || {};
+    if (t.status === 'working' && away) return NOT_REACHABLE;
+    const v = t.view || {}, step = t.status === 'working' ? stepWords(v) : '';
+    if (step) return step;
     if (t.status === 'working' && typeof v.total === 'number' && v.total > 0) return 'step ' + Math.min(v.total, (v.done || 0) + 1) + ' of ' + v.total;
     if (t.status === 'done') return 'done';
     return 'working';
   }
 
+  // ---- Needs you as one walk (ORCH-6361), the same rules as on the phone (WalkRules.swift, TicketStepWords.swift) ----
+  // Why an answer is suggested: "Suggested: TIMESTAMP. The old files carry a time of day." No reason, no line.
+  function suggestion(option, because) {
+    const why = typeof because === 'string' ? because.split(/\s+/).filter(Boolean).join(' ') : '';
+    if (!option || !why) return null;
+    return { lead: 'Suggested: ' + option + (/[.!?]$/.test(option) ? '' : '.'), reason: [...why].length > 200 ? [...why].slice(0, 199).join('') + '…' : why };
+  }
+  // The one file of a result: only a whole list says so, made after the result was asked about.
+  function oneFile(view, listAt, asked) {
+    const v = view || {}, files = Array.isArray(v.attachments) ? v.attachments : [];
+    return files.length === 1 && v.files_total === 1 && !(v.away || []).length && Date.parse(listAt) >= Date.parse(asked) ? files[0] : null;
+  }
+  // After an answer in the chat `here` ("<workspace>/<ticket>"): the next entry of Needs you and how many are left. null =
+  // none, or that chat still asks something itself: it comes first.
+  function nextNeed(items, here) {
+    if (!items.length || items.some((it) => it.place === here)) return null;
+    return { next: items[0], left: items.length, words: items.length === 1 ? '1 more needs you' : items.length + ' more need you' };
+  }
+  // An empty Needs you: what is worked on now and what was finished today, three of each at most. since = the start of today.
+  function idleLists(tickets, away, since) {
+    const at = (t) => Date.parse(t.at || 0) || 0, list = tickets.slice().sort((a, b) => at(b) - at(a));
+    const line = (t) => (away.includes(t.ws) ? NOT_REACHABLE : ['Working', stepWords(t.view)].filter(Boolean).join(' · '));
+    return {
+      working: list.filter((t) => (t.view || {}).status === 'active' && t.status === 'working').slice(0, 3).map((t) => ({ id: t.id, line: line(t) })),
+      finished: list.filter((t) => (t.view || {}).status === 'done' && at(t) >= since).slice(0, 3).map((t) => ({ id: t.id, line: 'Done' })),
+    };
+  }
+
   // The words on a ticket's status badge (one word set for list and page).
-  const STATUS_WORD = { needs: 'Needs you', review: 'Review', working: 'Working', done: 'Done' };
+  const STATUS_WORD = { needs: 'Needs you', review: 'Review', working: 'Working', done: 'Done', accepted: 'Accepted' };
 
   // The install row: 'button' = an Install button (the browser offered its install prompt: Chrome, Edge, Android),
   // 'share' = the one line for iPhone and iPad Safari (Share, then Add to Home Screen), 'none' = nothing (already
@@ -154,6 +224,22 @@
   }
 
   // ---- step 4 (ORCH-4143): groups, team chat, the Start tab, comment pins, location, read aloud ----
+
+  // What an answer to a result ("Is this done?") says in the ticket chat (ORCH-6358): null = accepted, a text = the
+  // changes asked for, undefined = nothing to show (another question, or no words: they go to the chat by themselves).
+  function reviewSaid(qb, body) {
+    if (!qb || qb.review !== true) return undefined;
+    const v = body.verdict, word = String(body.answer || '').trim();
+    if (v ? v.verdict === 'ok' : word.toLowerCase() === 'accept') return null;
+    const text = v ? (((v.note || {}).words || {}).text || '').trim() : word.toLowerCase() === 'changes' ? '' : word;
+    return text || undefined;
+  }
+
+  // The word at the top of a ticket after an Accept here (ORCH-6383, the phone's isAcceptedSince): the page that says Review is
+  // from before it, so the top says Accepted until the workspace sends the next one. accepts = the times of the Accepts.
+  function topWord(word, pageAt, accepts) {
+    return word === 'review' && accepts.some((at) => Date.parse(at) >= Date.parse(pageAt)) ? 'accepted' : word;
+  }
 
   // A group's receive rules, the parts a browser can check (the phone app's GroupStore.accept): the sender is a
   // workspace on this list and the group's host (G3), the group belongs to the sender's ticket (G1), seq in range
@@ -441,7 +527,7 @@
   // General chat (ORCH-6216): "Got it", "working" and where a text was put are marks on my own text, never lines of the chat.
   const isMark = (b) => !!b && !!((b.update && ['ack', 'working'].includes(b.update.kind)) || b.sorted);
 
-  const api = { isMark, keepFiles, askedFile, askedLast, FILE_WHY, mediaOf, linkParts, ticketStatus, ticketGroups, ticketFact, STATUS_WORD, installMode, tabOf, ticketView, stopView, liveWord, reviewButtons, presence, initials, FRESH_MS,
+  const api = { suggestion, oneFile, nextNeed, idleLists, stepWords, awayWords, NOT_REACHABLE, reviewSaid, topWord, isMark, keepFiles, askedFile, askedLast, FILE_WHY, mediaOf, linkParts, ticketStatus, ticketGroups, TICKET_SHOW, ticketPicked, ticketFilter, namesLine, filterHides, stampOf, ticketFact, STATUS_WORD, installMode, tabOf, ticketView, stopView, liveWord, reviewButtons, presence, initials, FRESH_MS,
     groupDrop, cleanName, groupsOf, groupEventText, taskLabel, groupReplyTo, teamMembers, stripText, teamCandidates, addText, addedLine,
     mentionQuery, mentionMatches, mentionInsert, mentionsKept, dashboardUrl, publishLink, startRows, placeRows, imageAnchor, htmlAnchor, feedbackOf,
     feedbackText, locationOf, mapLink, canSpeak };

@@ -19,7 +19,12 @@ struct OrchMobileApp: App {
                 .environment(model)
                 .environment(hiddenQuestions)
                 .preferredColorScheme(.dark)
-                .task { AppDelegate.model = model; await model.seedIfRequested(); await model.sendLeftHeld() }
+                .task {
+                    AppDelegate.model = model; await model.seedIfRequested()
+                    async let answers: Void = model.sendLeftHeld()
+                    async let accepts: Void = model.resumeAccepts()
+                    _ = await (answers, accepts)
+                }
                 .onOpenURL { url in model.openInvite(url.absoluteString) }
         }
     }

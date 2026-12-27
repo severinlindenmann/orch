@@ -36,7 +36,11 @@ struct ArtifactViewer: View {
         case failed(String)
     }
 
-    init(item: ArtifactItem, approval: ArtifactApproval? = nil) {
+    /// Its content is on screen: what was seen can be accepted (ORCH-6361).
+    private let onShown: (ArtifactItem) -> Void
+
+    init(item: ArtifactItem, approval: ArtifactApproval? = nil, onShown: @escaping (ArtifactItem) -> Void = { _ in }) {
+        self.onShown = onShown
         given = item
         self.approval = approval
     }
@@ -221,7 +225,7 @@ struct ArtifactViewer: View {
     @ViewBuilder private func surface(_ content: ArtifactSurfaceContent) -> some View {
         switch content {
         case .publish(.page), .publish(.bundle):
-            HTMLSurface(content: content, commentMode: commentMode, store: store) { loadState = .failed($0) }
+            HTMLSurface(content: content, commentMode: commentMode, store: store, onFailure: { loadState = .failed($0) }, onFinished: { _ in onShown(item) })
         case .data(let data, _, let mime):
             if mime == "application/pdf" { PDFSurface(data: data, commentMode: commentMode, store: store) }
             else { ImageSurface(data: data, commentMode: commentMode, store: store) }
@@ -282,6 +286,9 @@ struct ArtifactViewer: View {
             }
             guard !Task.isCancelled else { return }
             loadState = .ready(content)
+            // a page says so itself once it is there (`surface`)
+            if case .data(let data, _, let mime) = content, mime.hasPrefix("image/"), UIImage(data: data) != nil { onShown(item) }
+            if case .publish(.file(let file)) = content, file.type.hasPrefix("image/"), UIImage(data: file.bytes) != nil { onShown(item) }
         } catch {
             guard !Task.isCancelled else { return }
             loadState = .failed(error.localizedDescription)

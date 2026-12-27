@@ -23,6 +23,13 @@ extension ConversationRules {
         }
     }
 
+    /// The person accepted the result here and the ticket's page is still the one from before: its "Ready for review" is
+    /// old news until the workspace sends the next one (ORCH-6383). A page after that says how the ticket stands.
+    static func isAcceptedSince(_ pageAt: String, in items: [ConvItem]) -> Bool {
+        guard let page = date(pageAt) else { return false }
+        return items.contains { $0.kind == .accepted && (date($0.at) ?? .distantPast) >= page }
+    }
+
     static func openPosition(of id: String, in items: [ConvItem]) -> (n: Int, of: Int)? {
         let open = items.indices.filter { isOpenQuestion(index: $0, in: items) }
         guard let position = open.firstIndex(where: { items[$0].id == id }) else { return nil }

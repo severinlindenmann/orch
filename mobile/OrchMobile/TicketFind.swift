@@ -63,6 +63,8 @@ struct TicketFind: Equatable, Sendable {
     var hits: [FoundTicket] = []
     /// How many more tickets match on the computers than they listed.
     var more = 0
+    /// The workspaces hidden on this phone were asked too (the Tickets page).
+    var withHidden = false
     /// The relay is older than the search: nothing is asked.
     var relayOld = false
 
@@ -75,6 +77,20 @@ struct TicketFind: Equatable, Sendable {
     static let typing: Duration = .milliseconds(600)
     /// The same words within this time show the answer the phone has.
     static let again: TimeInterval = 60
+}
+
+/// What a person typed in a search on this phone (ORCH-6358), matched as the computers match it (relay-api.md "Find a
+/// ticket"): split at the spaces, every word must be there, in any order; capitals and accents do not matter.
+struct SearchWords: Equatable, Sendable {
+    let parts: [String]
+    init(_ query: String) { parts = TicketFindRules.plain(query).split(whereSeparator: \.isWhitespace).map(String.init) }
+    var isEmpty: Bool { parts.isEmpty }
+    /// No words match nothing.
+    func match(_ text: String) -> Bool {
+        guard !parts.isEmpty else { return false }
+        let text = TicketFindRules.plain(text)
+        return parts.allSatisfy { text.contains($0) }
+    }
 }
 
 enum TicketFindRules {

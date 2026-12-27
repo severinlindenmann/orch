@@ -23,9 +23,10 @@ struct StopPill: View {
         // the clock: "Stopping…" ends by itself when the computer went off or gives no answer
         TimelineView(.periodic(from: .now, by: 15)) { context in
             if let show = Self.show(model, ticket, items: items, now: context.date) {
+                let word = StopRules.pill(show, away: model.away(ticket.workspace, now: context.date) != nil)
                 Button(action: open) {
                     HStack(spacing: 4) {
-                        Text(StopRules.pill(show)).lineLimit(1)
+                        Text(word).lineLimit(1)
                         Image(systemName: "chevron.right").imageScale(.small)
                     }.themeFont(13, .semibold).foregroundStyle(show == .stopped ? Theme.muted : Theme.brand)
                         .padding(.horizontal, 12).frame(minHeight: 32)
@@ -33,7 +34,7 @@ struct StopPill: View {
                         .frame(minHeight: 44).contentShape(Rectangle())
                         .dynamicTypeSize(...DynamicTypeSize.xxLarge)   // the top bar has a fixed height
                 }.buttonStyle(PressStyle()).fixedSize()
-                    .accessibilityLabel("Helper: \(StopRules.pill(show))").accessibilityHint("Shows what it does and lets you stop it")
+                    .accessibilityLabel("Helper: \(word)").accessibilityHint("Shows what it does and lets you stop it")
                     .accessibilityIdentifier("helper-pill")
             }
         }
@@ -57,7 +58,7 @@ struct StopSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(show.map { StopRules.title($0, at: StopRules.time(last?.at)) } ?? "The helper is not working")
+                        Text(show.map { StopRules.title($0, at: StopRules.time(last?.at), away: model.away(ticket.workspace, now: context.date) != nil) } ?? "The helper is not working")
                             .themeFont(18, .semibold).accessibilityAddTraits(.isHeader).accessibilityIdentifier("helper-title")
                         let line = show.map { StopRules.line($0, run: run, since: StopRules.time(run?.since), workspace: workspaceName, reason: last?.reason) } ?? ""
                         if !line.isEmpty { Text(verbatim: line).themeFont(15).foregroundStyle(Theme.muted).accessibilityIdentifier("helper-line") }

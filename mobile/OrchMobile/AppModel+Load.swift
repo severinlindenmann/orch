@@ -58,10 +58,11 @@ extension AppModel {
     /// meanwhile is the answer (the computer sends nothing for a second ask within 30 seconds, relay-api.md "Load
     /// on open"), so there is nothing to ask or wait for; when it has not come yet, the phone asks again and any
     /// page newer than that base ends the wait.
-    func loadTicket(workspace: String, ticket: String, now: Date = Date(), wait limit: Duration = TicketLoad.wait) async {
-        if !isSpaceChat(workspace, ticket) { rememberOpenTicket(workspace: workspace, ticket: ticket) }   // the share sheet offers it first (ORCH-4004)
+    /// `opened` false: a card on Needs you shows its result; the person did not open the ticket (ORCH-6361).
+    func loadTicket(workspace: String, ticket: String, opened: Bool = true, now: Date = Date(), wait limit: Duration = TicketLoad.wait) async {
+        if opened, !isSpaceChat(workspace, ticket) { rememberOpenTicket(workspace: workspace, ticket: ticket) }   // the share sheet offers it first (ORCH-4004)
         await restored()
-        keepOpened(workspace: workspace, ticket: ticket)
+        if opened { keepOpened(workspace: workspace, ticket: ticket) }
         let key = Self.loadKey(workspace: workspace, ticket: ticket)
         if ticketLoads[key]?.phase == .loading { return }
         if let asked = ticketLoadAsked[key], now.timeIntervalSince(asked) < TicketLoad.again, ticketLoads[key] == nil { return }

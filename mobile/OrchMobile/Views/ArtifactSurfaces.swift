@@ -105,6 +105,8 @@ struct HTMLSurface: UIViewRepresentable {
     var commentMode: Bool
     let store: PinStore
     var onFailure: (String) -> Void = { _ in }
+    /// The page is on screen (a card on Needs you then measures it, ORCH-6361).
+    var onFinished: ((WKWebView) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -176,7 +178,7 @@ struct HTMLSurface: UIViewRepresentable {
             else if let pin = AnchorMaker.html(fromScript: message.body) { parent.store.beginPin(anchor: pin.anchor, place: pin.place) }
         }
 
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { sync(webView, force: true) }
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { sync(webView, force: true); parent.onFinished?(webView) }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
