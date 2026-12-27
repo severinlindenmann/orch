@@ -1,0 +1,35 @@
+{
+  "path": "/v1/mcp/shared/crm",
+  "headers": {
+    "authorization": "Bearer example-relay-key",
+    "x-orch-workspace": "ws_abc1234567",
+    "x-orch-version": "108",
+    "content-type": "application/json",
+    "accept": "application/json, text/event-stream",
+    "mcp-protocol-version": "2026-07-28",
+    "mcp-method": "tools/call",
+    "mcp-name": "find_customer",
+    "mcp-param-region": "eu",
+    "cookie": "a=b"
+  },
+  "message": {
+    "jsonrpc": "2.0",
+    "id": 7,
+    "method": "tools/call",
+    "params": {
+      "name": "find_customer",
+      "arguments": {
+        "region": "eu",
+        "query": "Muster AG"
+      },
+      "_meta": {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": {
+          "name": "helper",
+          "version": "1"
+        },
+        "io.modelcontextprotocol/clientCapabilities": {}
+      }
+    }
+  }
+}
