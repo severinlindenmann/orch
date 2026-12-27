@@ -143,7 +143,7 @@ def _went(item: dict) -> str:
     return st
 
 
-def _hand_over(n: Net, ticket: str, title: str, *checks: str, word: str = "Allow this task") -> tuple[str, dict]:
+def _hand_over(n: Net, ticket: str, title: str, *checks: str, word: str = "Do it") -> tuple[str, dict]:
     """Management's helper hands a task to Fernscout from `ticket`; Fernscout's person allows it when asked;
     Fernscout's helper works it. Returns (hand-over message id, Fernscout's ticket)."""
     e, i = n.e, n.ids
@@ -435,7 +435,7 @@ def flow_c(e):
             and x["status"] == "waiting"]
     if card:  # no Always yet: the person sees exactly one card with the three choices
         q = card[0]["questions"][0]
-        check(len(card) == 1 and q["options"] == ["Allow this task", "Always allow tasks from Management", "Decline"],
+        check(len(card) == 1 and q["options"] == ["Do it", "Decline"],
               f"the allow card: {q.get('options')}")
         check("C0 probe" in q["text"] and "Management" in q["text"], f"the card does not say what is asked: {q['text']!r}")
         e.person(F, "answer", card[0]["id"], "q1", "Decline")
@@ -691,7 +691,7 @@ def flow_f(e):
             check(rc == 0, f"Fernscout's pass with a dead helper: {(err or out)[-200:]}")
             wait_for(lambda: not list((e.ws(F) / ".orch/run/tickets").glob("*.json")), 60, 0.3)
             if step == 0:
-                _allow(n, "Allow this task")
+                _allow(n, "Do it")
         ft = _copy(n, mid)
         check(ft["status"] == "waiting" and (ft.get("waiting_on") or {}).get("start") is True,
               f"Fernscout's ticket does not say its helper could not start: {ft['status']} {ft.get('waiting_on')}")

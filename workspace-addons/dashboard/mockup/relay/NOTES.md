@@ -72,6 +72,8 @@ Round 2 validation: the shared browser sweep passed all 171 loaded/loading/empty
   Own messages say "Sent" or "Not sent yet"; a handed-over task is a small card "Waiting for Marketing".
 - RP4 A: an incoming task is one card "Task from Marketing": their words in quotes, what allowing does, then
   "Allow this task", "Always allow tasks from Marketing", "Decline". No "Allow once". Mirrors blocks.js and relay_view.py.
+  Replaced 27 Dec 2026 (ORCH-6254): the card of a request, two tiles "Do it" and "Decline"; "always" is in Settings > Relay.
+  A talk that went on by itself more than twice: tiles "Go on" and "Stop here" under their last words.
 
 ## 27 Nov 2026 (ORCH-2348, receipts)
 

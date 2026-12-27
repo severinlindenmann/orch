@@ -11,7 +11,7 @@ import os
 import re
 from pathlib import Path
 
-from orch import history, msgsummary, people, relay, runs, tickets
+from orch import history, msgsummary, people, relay, relay_space, runs, tickets
 from orch.errors import LockBusy, Refused
 
 DO, ANSWER, DECLINE = relay.REQUEST_YES, relay.REQUEST_ANSWER, relay.REQUEST_NO
@@ -39,6 +39,31 @@ def request_notes(who: str) -> dict:
         ANSWER: "A helper writes an answer. You read it and press Send.",
         DECLINE: f'{who} is told "Not taken on". No helper starts.',
     }
+
+
+def task_card(who: str, task: str, said: str, more: str) -> dict:
+    """ORCH-6254: a task another workspace hands over asks the same way a request does (kind relay:allow)."""
+    name = who[:1].upper() + who[1:]
+    return {
+        "who": who,
+        "title": f"{name} asks this workspace to do something",
+        "said": f"{task}: {said}" if said else task,
+        "notes": {
+            DO: f"A helper here does the work with this workspace's files and tools. {name} gets the result.",
+            DECLINE: f"{name} is told no. No helper starts.",
+        },
+        **({"more": f"({more})"} if more else {}),
+    }
+
+
+def task_words(card: dict) -> str:
+    """The same card as plain words: for an older phone app and the terminal."""
+    notes = card["notes"]
+    return (
+        f'New request from {card["who"]}:\n\n"{card["said"]}"'
+        + (f"\n\n{card['more']}" if card.get("more") else "")
+        + f"\n\n{DO}: {notes[DO]} {DECLINE}: {notes[DECLINE]}"
+    )
 
 
 def first_and_whole(root: Path, text) -> dict:
@@ -82,6 +107,10 @@ def choice(root: Path, tid: str, q: dict | None) -> str:
     if q is None or q.get("answer") is None or not str(q.get("answered_by") or "").startswith("human:"):
         return "waiting"
     said = str(q["answer"])
+    if q.get("kind") == relay_space.LOOP_KIND:  # ORCH-6254: anything but Go on starts nothing
+        if said != relay_space.GO:
+            return "stop"
+        return "go" if relay._go_counts(root, tid, q) else "waiting"
     if said == DECLINE or said.startswith(DECLINE + ":"):
         return "decline" if _decides(root, tid, q) else "waiting"  # it starts no work here
     if not relay._go_counts(root, tid, q):
@@ -217,7 +246,9 @@ def card_words(q: dict) -> tuple[str, str] | None:
     """(title, the words under it) of a request card or an answer card for a screen, else None (an old card,
     another kind: shown as any question)."""
     info = q.get("request")
-    if q.get("kind") not in ("relay:request", KIND) or not isinstance(info, dict):
+    if q.get("kind") not in ("relay:request", "relay:allow", "relay:loop", KIND) or not isinstance(
+        info, dict
+    ):
         return None
     title = str(info.get("title") or "A request from another workspace")
     if q["kind"] == KIND:
@@ -237,7 +268,11 @@ def options(q: dict) -> list:
 def whole_message(q: dict) -> str:
     """Their whole message, opened under the card's first line; "" when that line is all."""
     info = q.get("request")
-    if q.get("kind") != "relay:request" or not isinstance(info, dict) or not info.get("first"):
+    if (
+        q.get("kind") not in ("relay:request", "relay:allow")
+        or not isinstance(info, dict)
+        or not info.get("first")
+    ):
         return ""
     return str(info.get("whole") or "")
 

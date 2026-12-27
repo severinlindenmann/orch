@@ -2151,19 +2151,16 @@ def test_allow_question_once_applied_once(proj, run, rel):
     t = _allow_ticket_of(run)
     assert len(_tickets(run)) == 1 and t["status"] == "waiting"
     q = t["questions"][0]
+    assert q["kind"] == "relay:allow" and q["options"] == ["Do it", "Decline"]
     assert (
-        q["kind"] == "relay:allow" and q["options"][0] == "Allow this task" and q["options"][2] == "Decline"
-    )
-    assert q["options"][1].startswith("Always allow tasks from ")
-    assert (
-        q["text"].startswith("Task from ")
+        q["text"].startswith("New request from ")
         and "Add rate limit" in q["text"]
-        and "If you allow it" in q["text"]
+        and "Do it: A helper here does the work" in q["text"]
     )
     assert q["action"]["message"] == mid and q["action"]["peer"] == PEER
     assert relay.allowed(proj, msg(mid, "delegate", {"title": "Add rate limit"})) is None
     # answered on the dashboard; the next relay command applies it once
-    run("answer", t["id"], q["id"], "Allow this task", "--via", "dashboard", "--by", "human:Marco")
+    run("answer", t["id"], q["id"], "Do it", "--via", "dashboard", "--by", "human:Marco")
     run("relay", "inbox")
     run("relay", "inbox")
     run("relay", "outbox")
@@ -2578,7 +2575,7 @@ def test_delegate_allowed_by_cli_is_one_ticket(proj, run, rel):
     assert a["ticket"] == b["ticket"] == q_ticket and len(_tickets(run)) == 1
     t = json.loads(run("ticket", "show", q_ticket, "--json")[1])
     assert t["title"] == f"From {PEER}: Add rate limit" and t["status"] == "active"
-    assert t["questions"][0]["answer"] == "Allow this task"
+    assert t["questions"][0]["answer"] == "Do it"
     assert [c["text"] for c in t["checklist"]] == [f"From {PEER}: Code"]
     assert t["ext"]["relay"]["message"] == mid and t["ext"]["relay"]["from"] == PEER
 
@@ -3666,8 +3663,9 @@ def test_allow_words_rp4(proj, run, rel):
     run("relay", "inbox")
     by_msg = {t["ext"]["relay"]["allow_message"]: t for t in _tickets(run) if t.get("ext", {}).get("relay")}
     q = by_msg[mid]["questions"][0]
-    assert '"PDF, valid from 1 Jan."' in q["text"]
-    run("answer", by_msg[mid]["id"], "q1", q["options"][1], "--via", "dashboard", "--by", "human:Marco")
+    assert '"Price list: PDF, valid from 1 Jan."' in q["text"] and q["options"] == ["Do it", "Decline"]
+    always = "Always allow tasks from Marketing"  # not on the card any more (Settings > Relay); still counts
+    run("answer", by_msg[mid]["id"], "q1", always, "--via", "dashboard", "--by", "human:Marco")
     run("answer", by_msg[deny]["id"], "q1", "Decline", "--via", "dashboard", "--by", "human:Marco")
     run("relay", "inbox")
     run("relay", "outbox")

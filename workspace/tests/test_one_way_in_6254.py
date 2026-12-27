@@ -1,0 +1,144 @@
+"""ORCH-6254: a phone's share onto a ticket starts its helper as a text does, a handed-over task asks the same
+card as a request, and two workspaces stop answering each other by themselves after two times."""
+
+from __future__ import annotations
+
+import pytest
+from test_relay_client import PEER, connect, msg
+from test_requests_on_phone import phone  # noqa: F401 - the fixture: a paired phone
+
+from orch import inbox_drop, relay, relay_space, relayask, runs, tickets
+from orch.errors import Refused
+
+ME = "human:tester"
+
+
+def _share(proj, tid, mid="m_01ABCDEFGHJKMNPQRSTVWXYZ00", text="paint it green"):
+    m = {"id": mid, "from": "ph_abcdefgh", "ticket": tid, "body": {"drop": True, "text": text}}
+    return inbox_drop.from_phone(proj, m, "Ada", lambda a: b"", by="human:phone")
+
+
+def test_a_share_is_the_persons_words_on_the_ticket_and_undo_takes_them_back(proj):
+    tid = tickets.create(proj, "Kitchen", ME)["id"]  # Backlog, and nothing starts by itself here
+    r = _share(proj, tid)
+    assert r["put"]["started"] == "queued"
+    (waiting,) = runs.human_waiting(proj, tid)
+    (mid,) = tickets.load(proj, tid)["ext"]["relay"]["messages"]
+    assert waiting["id"] == "p_" + mid[2:] and waiting["phone"] == "ph_abcdefgh"
+    assert tickets.load(proj, tid)["ext"]["relay"]["phone"] is True  # the automation finds it (phone_inputs)
+    inbox_drop.back_to_inbox(proj, r["put"]["put"], by=ME)
+    assert runs.human_waiting(proj, tid) == []
+
+
+def _exchange(proj, run, rel, monkeypatch, mid, reply_to, hops=0):
+    """Their helper writes; returns (note, what our helper's answer carries)."""
+    body = {"text": "And which region?", "via": "helper", **({"hops": hops} if hops else {})}
+    rel.inbox.append(msg(mid, "text", body, **({"reply_to": reply_to} if reply_to else {})))
+    run("relay", "inbox")
+    rec = next(r for r in relay.pickups(proj) if r["id"] == mid)
+    monkeypatch.setenv("CLAUDECODE", "1")
+    code, _, err = run("relay", "send", PEER, "Zurich?", "--ticket", rec["ticket"], "--reply-to", mid)
+    monkeypatch.delenv("CLAUDECODE")
+    assert code == 0, err
+    return rec, rel.sent[-1]
+
+
+def _our_ticket(proj, run, rel):
+    connect(run, rel)
+    tid = tickets.create(proj, "Backups", ME)["id"]
+    code, _, err = run("relay", "send", PEER, "Which disks?", "--ticket", tid)
+    assert code == 0, err
+    return tid, rel.sent[-1]["id"]
+
+
+@pytest.mark.parametrize("said", ["Go on", "Stop here"])
+def test_the_third_pass_by_itself_waits_for_the_person(proj, run, rel, monkeypatch, said):
+    tid, asked = _our_ticket(proj, run, rel)  # 0: our question, from a person's ticket
+    # 1: their helper's answer (an older orch says no count: it counts on from our message). 2: ours
+    rec, ours = _exchange(proj, run, rel, monkeypatch, "m_loop000000000001", asked)
+    assert not rec.get("not_started") and ours["body"]["hops"] == 2
+    rel.inbox.append(
+        msg("m_loop000000000003", "text", {"text": "More?", "via": "helper"}, reply_to=ours["id"])
+    )
+    run("relay", "inbox")
+    rec = next(r for r in relay.pickups(proj) if r["id"] == "m_loop000000000003")
+    assert rec not in relay.pickups(proj, waiting=True)
+    (q,) = [q for q in tickets.load(proj, tid)["questions"] if q["kind"] == relay_space.LOOP_KIND]
+    assert q["options"] == ["Go on", "Stop here"] and rec["hold"] == q["id"]
+    sent = len(rel.sent)
+    monkeypatch.setenv("CLAUDECODE", "1")  # a helper that already runs may not go on with them either
+    for more in (["--ticket", tid, "--reply-to", "m_loop000000000003"], ["--ticket", tid]):
+        code, _, err = run("relay", "send", PEER, "Bern?", *more)
+        assert code == 2 and "waits for your person" in err and len(rel.sent) == sent
+    code, _, err = run("answer", tid, q["id"], "Go on")
+    assert code == 2 and "waits for your person" in err
+    monkeypatch.delenv("CLAUDECODE")
+    tickets.answer(proj, tid, q["id"], said, ME, "dashboard")
+    relay.apply_request_answers(proj)
+    waiting = [r["id"] for r in relay.pickups(proj, waiting=True)]  # what the automation starts a helper for
+    monkeypatch.setenv("CLAUDECODE", "1")
+    code, _, err = run("relay", "send", PEER, "Bern?", "--ticket", tid)
+    if said == "Go on":
+        assert "m_loop000000000003" in waiting and code == 0, err
+        assert not rel.sent[-1]["body"].get("hops")  # the person said so: it counts from 0
+    else:
+        assert "m_loop000000000003" not in waiting and code == 2 and "waits for your person" in err
+        assert tickets.load(proj, tid)["status"] not in ("done", "dropped")
+
+
+def test_their_persons_reply_starts_the_count_again(proj, run, rel, monkeypatch):
+    _, asked = _our_ticket(proj, run, rel)
+    rel.inbox.append(
+        msg("m_loop000000000004", "text", {"text": "Yes?", "via": "dashboard", "hops": 9}, reply_to=asked)
+    )
+    run("relay", "inbox")
+    (rec,) = relay.pickups(proj)
+    assert not rec.get("not_started")
+
+
+def test_a_handed_over_task_asks_the_same_card_as_a_request(proj, run, rel):
+    connect(run, rel)
+    rel.inbox.append(msg("m_deleg00000006254", "delegate", {"title": "Add rate limit", "text": "Per user."}))
+    run("relay", "inbox")
+    (t,) = [t for t in tickets.list_all(proj) if t["questions"]]
+    (q,) = t["questions"]
+    assert q["kind"] == "relay:allow" and q["options"] == ["Do it", "Decline"]
+    title, words = relayask.card_words(q)
+    assert title.endswith("asks this workspace to do something") and "Add rate limit" in words
+    tickets.answer(proj, t["id"], q["id"], "Do it", ME, "dashboard")
+    assert relay.apply_allow_answers(proj)
+    assert relay.allowed(proj, relay.load_message(proj, "m_deleg00000006254")) == "once"
+
+
+def test_a_standing_allow_does_not_carry_a_task_passed_on_too_often(proj, run, rel):
+    connect(run, rel)
+    for mid, hops in (("m_deleg00000006255", 0), ("m_deleg00000006256", 3)):
+        rel.inbox.append(msg(mid, "delegate", {"title": "Again", "text": "x", "hops": hops}))
+    run("relay", "inbox")
+    relay.give_allow(proj, "m_deleg00000006255", "permanent", by="human:me", via="dashboard", proven=True)
+    g = relay.allows(proj)["given"][0]
+    fresh = {
+        "type": "delegate",
+        "id": "m_deleg00000006257",
+        "from": PEER,
+        "body": {"allow_token": g["token"]},
+    }
+    assert relay.allowed(proj, fresh) == "permanent"
+    assert relay.allowed(proj, {**fresh, "body": {**fresh["body"], "hops": 3}}) is None
+
+
+def test_a_third_workspace_or_a_pause_never_frees_a_talk_that_waits(proj, run, rel):
+    connect(run, rel)
+    tid = tickets.create(proj, "Backups", ME)["id"]
+
+    def op(t, at):
+        r = t.setdefault("ext", {}).setdefault("relay", {})
+        relay_space.count(r, PEER, 3)
+        relay_space.count(r, "ws_third000", 0)
+        r["chain"][PEER]["at"] = at
+
+    for at in (tickets.now(), "2020-01-01T00:00:00Z"):
+        tickets.apply_op(proj, tid, lambda t, at=at: op(t, at), by=tickets.SYSTEM)
+        with pytest.raises(Refused, match="waits for your person"):
+            relay_space.next_hops(proj, PEER, tid, None)
+        assert relay_space.next_hops(proj, "ws_third000", tid, None) == 1

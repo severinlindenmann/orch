@@ -854,6 +854,9 @@ def allowed(root: Path, msg: dict) -> str | None:
         return commands.allowed(root, msg)
     kind, key = msg["type"], msg.get("body", {}).get("key")
     tok = msg.get("body", {}).get("allow_token")
+    again = relay_space.looped(
+        root, msg
+    )  # ORCH-6254: then only the person's own Allow of this message counts
     for g in live_given(root):
         if g.get("peer") != msg.get("from") or g.get("kind") != kind:
             continue
@@ -863,7 +866,8 @@ def allowed(root: Path, msg: dict) -> str | None:
             # the message the human just allowed runs once, for --once and --permanent alike
             return "once" if g.get("mode") == "once" else "permanent"
         if (
-            g.get("mode") == "permanent"
+            not again
+            and g.get("mode") == "permanent"
             and (kind != "start" or g.get("key") == key)
             and isinstance(tok, str)
             and g.get("token")
@@ -874,7 +878,7 @@ def allowed(root: Path, msg: dict) -> str | None:
     # a v1 sender has no chat, so only the workspace scope fits
     from orch import grants
 
-    g = grants.fits(root, str(msg.get("from")), grants.V1_ACTION[kind])
+    g = None if again else grants.fits(root, str(msg.get("from")), grants.V1_ACTION[kind])
     if g is not None and not g.get("v1") and (g.get("scope") or {}).get("of") == "workspace":
         return "permanent"
     return None
@@ -987,7 +991,8 @@ def _settle_allow_question(root: Path, msg: dict, mid: str, mode: str, by, via, 
         def settle(tk):
             q = next((x for x in tk["questions"] if x.get("kind") == "relay:allow"), None)
             if q is not None and q["answer"] is None:  # allowed by the CLI, not by answering the question
-                q["answer"], q["answered_by"], q["via"] = word, by or "unknown", via or "cli"
+                said = q["options"][0] if q.get("request") else word  # ORCH-6254: the card says Do it
+                q["answer"], q["answered_by"], q["via"] = said, by or "unknown", via or "cli"
                 tk["waiting_on"] = None
                 if tk["status"] == "waiting":
                     tk["status"] = "active"
@@ -2117,6 +2122,9 @@ def send_text(
         body["via"] = via or ("helper" if helper else tickets.PERSON_VIA)
     if speak:
         body["speak"] = speak
+    helper_reply = to.startswith("ws_") and not request_state and update not in ("ack", "working", "note")
+    if helper_reply and not hops and not _OWN_SEND.get() and tickets.acting_actor(by).startswith("agent:"):
+        hops = relay_space.next_hops(root, to, ticket, reply_to)  # ORCH-6254
     if hops:
         body["hops"] = hops
     if update:
@@ -2484,6 +2492,9 @@ def send_file(
     body.update(extra or {})
     if text:
         body["text"] = text
+    if to.startswith("ws_") and not _OWN_SEND.get() and tickets.acting_actor().startswith("agent:"):
+        if n := relay_space.next_hops(root, to, ticket, reply_to):
+            body["hops"] = n
     return _message(root, to, "file", body, ticket, reply_to, mid)
 
 
@@ -2532,6 +2543,9 @@ def send_delegate(
     tok = _received_token(root, to, "delegate", None)
     if tok:
         body["allow_token"] = tok
+    if to.startswith("ws_") and tickets.acting_actor(by).startswith("agent:"):
+        if n := relay_space.next_hops(root, to, ticket, None):
+            body["hops"] = n
     m = _message(root, to, "delegate", body, ticket)
     if ticket and not _DRY_RUN.get():
         _note_delegated(root, ticket, to, m, by)
@@ -2635,7 +2649,9 @@ def _question_request_card(q: dict) -> dict:
     """body.request_card (relay-api.md 'Questions', ORCH-6261): a request from another workspace, or the
     answer to one, with what each choice does. Any other question sends nothing."""
     info = q.get("request")
-    if q.get("kind") not in ("relay:request", "relay:answer") or not isinstance(info, dict):
+    if q.get("kind") not in ("relay:request", "relay:answer", "relay:allow", "relay:loop") or not isinstance(
+        info, dict
+    ):
         return {}
     from orch import relayask
 
@@ -4359,7 +4375,11 @@ def allow_choice(answer) -> str | None:
     from orch import chat_groups
 
     text = " ".join(str(answer or "").split()).casefold()
-    if text in ("allow this task", "allow this chat"):  # chat: an open_chat's card (commands.options)
+    if text in (
+        "do it",
+        "allow this task",
+        "allow this chat",
+    ):  # chat: an open_chat's card (commands.options)
         return "once"
     for pre in (_ALWAYS_PREFIX, _ALWAYS_CHATS):
         if text.startswith(pre) and len(text) > len(pre):
@@ -5060,11 +5080,13 @@ def _phone_drop(root: Path, msg: dict, who: str, by: str, final: bool) -> tuple[
         if why := r.get("put_refused"):  # kept, but not on the ticket the person picked: said why
             text += f". {why}"
     _ack_once(root, mid, frm, put.get("ticket") or "", not put.get("put"), text)
+    queued = put.get("started") == "queued"
     with contextlib.suppress(Refused, OSError, ValueError):
         from orch import phone_inbox
 
         phone_inbox.send(root, only={frm}, force=True)  # ORCH-4005: the phone's Inbox tab shows it at once
-    return text, put.get("ticket") or ""
+    # ORCH-6254: "added to" is what starts a helper for a phone text (loop._handle): the same for a share
+    return (f"added to {put['ticket']}" if queued else text), put.get("ticket") or ""
 
 
 _WEBHOOK_FROM = re.compile(r"webhook:wh_[a-z0-9]{10}")
@@ -5298,6 +5320,9 @@ def _allow_ticket(root: Path, mid: str) -> str | None:
     return None
 
 
+NOT_SHOWN = "(Their words are not shown: they look like they hold a password or token.)"
+
+
 def _ensure_allow_question(root: Path, msg: dict, notify: bool = True) -> str:
     """A delegate/start without an allow becomes a waiting ticket with the relay:allow question, once. A
     ticket an earlier pull made whose question was never asked (refused, or busy just then) gets it now."""
@@ -5330,28 +5355,30 @@ def _ensure_allow_question(root: Path, msg: dict, notify: bool = True) -> str:
         "key": b.get("key") if msg["type"] == "start" else None,
     }
     grouped = msg_group(msg) and msg["type"] == "delegate"
+    card = None
     if v2:  # the exact action, who asks, the full task; Always names its scope (message-standard.md 5.3)
         text = commands.question_text(root, msg, tid)
     elif grouped:  # a group's question keeps its words: the phone's card reads them (chat-groups.md)
         text = f"{peer} wants {me or 'this workspace'} to: {task}. Allow it?"
-    else:  # RP4 A: who it is from, the task, their own words, and what allowing it does
+    else:  # ORCH-6254: the same card as a request: who it is from, the task, their words, what a choice does
         said, whole = short_words(root, tid, msg["id"], b.get("text") or b.get("note"), 300, lines=True)
         if said:  # ORCH-4802: words the secret check refuses are left out, so the person can still answer
             try:
                 secretscan.refuse_if_secret_in(root, {"text": said}, "question", verb="saved")
             except Refused:
-                said = "(Their words are not shown: they look like they hold a password or token.)"
-        text = (
-            f"Task from {peer}: {task}"
-            + (f'\n\n"{said}"' if said and said != task else "")
-            + (f"\n\n({shortened(whole)})" if whole else "")
-            + "\n\nIf you allow it, a helper here works on it as a new ticket, with this workspace's files "
-            f"and tools. It may send results, including files, back to {peer}."
-        )
-    options = ["once", "always", "no"] if grouped else allow_options(peer)  # G11 wire words for a group
+                said = NOT_SHOWN
+        from orch import relayask
+
+        card = relayask.task_card(peer, task, said if said != task else "", whole and shortened(whole))
+        if said != NOT_SHOWN:
+            card |= relayask.first_and_whole(root, b.get("text") or b.get("note"))
+        text = relayask.task_words(card)
+    options = ["once", "always", "no"] if grouped else [REQUEST_YES, REQUEST_NO]  # G11 wire words for a group
     if v2:
         options = commands.options(root, msg)
-    _, q = tickets.ask(root, tid, text, options, None, by, kind="relay:allow", action=json.dumps(action))
+    _, q = tickets.ask(
+        root, tid, text, options, None, by, kind="relay:allow", action=json.dumps(action), request=card
+    )
     with contextlib.suppress(Refused, OSError):
         tickets.ext_set(root, tid, "relay", json.dumps({"unasked": False}), by)
     if v2:
@@ -7783,6 +7810,7 @@ def _note_thanks(root: Path, msg: dict, who: str, words: str) -> tuple[str, str 
 
 
 CLOSING_WHY = startrule.RULES["peer_closing"].never
+LOOP_WHY = startrule.RULES["peer_looped"].never
 
 
 def _closes(root: Path, msg: dict, tid: str, rule: str, words: str) -> bool:
@@ -8070,6 +8098,8 @@ def _route_peer_text(
     from orch import inbox_drop
 
     closing = not force and not general and not new and _closes(root, msg, tid, rule, words)
+    n = 0 if force else relay_space.passed(root, msg)
+    loop = not force and not new and not closing and relay_space.too_often(n)  # ORCH-6254
     stopped = []
 
     def op(t):
@@ -8083,6 +8113,8 @@ def _route_peer_text(
             tickets.add_history(t, by, line, "relay")
             inbox_drop.several(t, r, {frm})
             return
+        if not force:  # a helper's next send to them counts on from here
+            relay_space.count(r, frm, n)
         if rule == "their_ticket" and not msg.get("reply_to"):
             _next_ask(r, msg)
         _keep_line(r, got)
@@ -8108,6 +8140,10 @@ def _route_peer_text(
             pid = inbox_chat._pid(mid, tid, "back", str(moves))
         runs.pending_add(root, tid, by, "message", text, "relay", pid)
 
+    loop_q = None
+    if loop and not general and not hold and all(r["id"] != mid for r in pickups(root)):
+        loop_q = relay_space.ask_to_go_on(root, tid, them, said, by)
+
     def add(data):
         if mid not in data or force:  # a move gives it to the new ticket's helper (a fresh pickup)
             data[mid] = {"from": frm, "ticket": tid, "general": general, "at": tickets.now(), "rule": rule}
@@ -8117,6 +8153,10 @@ def _route_peer_text(
                 data[mid]["hold"] = hold
             if closing:
                 data[mid]["not_started"] = CLOSING_WHY
+            elif loop_q:
+                data[mid]["hold"] = loop_q  # apply_request_answers lets it go on a person's Go on
+            elif loop and not hold:
+                data[mid]["not_started"] = LOOP_WHY
 
     _pickups_edit(root, add)
     if not is_file and (kind := _update_kind(body)) in ("result", "failure"):
@@ -8124,11 +8164,13 @@ def _route_peer_text(
         with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
             _note_task_state(root, msg, "result" if kind == "result" else "failed")
     if general:
-        note = "picked up in Chat"
+        note = "picked up in Chat" + (f", no helper started: {LOOP_WHY}" if loop else "")
     elif new:
         note = f"made {key}" + (", waiting for your OK" if hold else "")
     elif closing:
         note = f"noted on {key}: {CLOSING_WHY}"
+    elif loop:
+        note = f"added to {key}, waiting for you: {LOOP_WHY}"
     else:
         note = f"added to {key}"
     if why := landed_why("answer" if answers else rule):
@@ -8383,6 +8425,7 @@ def _request_ticket(root: Path, msg: dict, who: str, words: str, by: str) -> tup
     add_ask(ext, frm, mid)
     if hops := relay_space.hops(msg["body"]):
         ext["hops"] = hops
+    relay_space.count(ext, frm, relay_space.passed(root, msg))
     if named := _shown_name(root, frm, ""):
         ext["from_name"] = named  # shown as who asked; a label only, never checked
     if pt := _peer_ticket(msg):
@@ -8569,7 +8612,10 @@ def apply_request_answers(root: Path) -> list[str]:
                 rec["not_started"] = why
             elif what == "decline":
                 rec["not_started"] = "declined"
+            elif what == "stop":  # ORCH-6254: the person ended the talk; nobody is told, the ticket stays
+                rec["not_started"] = "your person stopped it here"
             said = {"go": "helper starts", "answer": "a helper writes the answer", "decline": "declined"}
+            said["stop"] = "stopped"
             notes.append(f"{mid}: {said.get(what) or why}")
 
     with locked(root):
@@ -8585,7 +8631,7 @@ def apply_request_answers(root: Path) -> list[str]:
             )
     declined: set[str] = set()
     for mid, (what, _) in decided.items():
-        if what in ("go", "answer"):
+        if what in ("go", "answer") and cards[mid][1].get("kind") != relay_space.LOOP_KIND:
             relayask.mark_working(root, mid, cards[mid][0]["id"])
         elif what == "decline" and cards[mid][0]["id"] not in declined:
             t, q = cards[mid]

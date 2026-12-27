@@ -34,7 +34,7 @@ SORT_PER_DAY = 50  # model sorts a space gets a day
 USD_PER_DAY = 1.0  # all spaces together
 PASS_MAX = 10
 TRIES_MAX = 3  # model sorts of one item before it stays with the error
-HOPS_MAX = 2  # a message passed on by itself this often waits for a person
+HOPS_MAX = 2  # a message passed on by itself more often than this waits for a person
 LIST_MAX = 30  # tickets the sorter sees
 LINES_MAX = 600  # characters of a text file the sorter sees
 TITLE_MAX = 90
@@ -207,7 +207,7 @@ def apply_rules(root: Path, rows: list[dict], cfg: dict) -> int:
     out, or undid it) is left alone."""
     n = 0
     for e in rows:
-        if e.get("reason") != "drop" or "space" in e or int(e.get("hops") or 0) >= HOPS_MAX:
+        if e.get("reason") != "drop" or "space" in e or int(e.get("hops") or 0) > HOPS_MAX:
             continue
         rule = rule_for(cfg, e)
         if not rule:

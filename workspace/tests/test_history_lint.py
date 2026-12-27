@@ -234,6 +234,7 @@ SHOWN = {
         "send_reason",
     ): "t = history.shown_ticket(root, tickets.load(...)) first",
     ("workspace/src/orch/reviewer.py", "_itself_rows"): "shown = history.shown_ticket(root, t) first",
+    ("workspace/src/orch/relay_space.py", "_person_since"): "reads history.shown_ticket(...) itself",
     (
         "workspace-addons/usage/src/orch_usage/sentence.py",
         "_undo_pass",

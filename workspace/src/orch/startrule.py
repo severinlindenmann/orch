@@ -50,6 +50,8 @@ RULES: dict[str, Rule] = {
     # the Inbox (inbox_drop.put, inbox_place.put)
     "put": Rule("an item a person puts on a ticket", (SENDER, AUTO, TAKES, LINE)),
     "share": Rule("an item whose sender named the ticket", (SENDER, AUTO, TAKES, LINE)),
+    # ORCH-6254: a share from the phone onto a ticket is that person's words, as a text is
+    "phone_share": Rule("a phone's share onto the ticket the person picked", (SENDER,)),
     "guess": Rule("an item orch guessed the ticket of", never=ONLY_NOTE),
     "agent": Rule("an item a helper puts on a ticket", never=ONLY_NOTE),
     "point": Rule("a point from a call", never="a point from a call only adds the note"),
@@ -69,6 +71,10 @@ RULES: dict[str, Rule] = {
     "peer_text": Rule("a workspace's text on a ticket", (SWITCH,)),
     "peer_moved": Rule("a workspace's message a person moved to a waiting ticket", (SENDER,)),
     "peer_task": Rule("a task a workspace handed over", (SENDER,)),
+    "peer_looped": Rule(
+        "a workspace's message passed on by itself more than twice",
+        never="it went back and forth between the workspaces more than twice by itself",
+    ),
     "peer_thanks": Rule("a workspace's thank-you", never="a thank-you needs no helper"),
     "peer_closing": Rule(
         "a workspace's last word on a finished ticket",

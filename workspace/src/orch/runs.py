@@ -632,6 +632,17 @@ def _writer_may(root: Path, i: dict) -> bool:
     return people.person_may(root, str(i.get("by", "")), "start")
 
 
+def person_wrote_since(root: Path, tid: str, at: str) -> bool:
+    """A person wrote to the ticket or answered on it after `at` (read or not)."""
+    return any(
+        i.get("human") in (True, None)
+        and i.get("via") not in ("start", "slots")
+        and _human_author(i.get("by", ""), i.get("via"), i.get("kind"), i.get("phone"))
+        and str(i.get("at") or "") >= at  # whole seconds: the same one counts
+        for i in _pending_read(root, tid)
+    )
+
+
 def human_waiting(root: Path, tid: str) -> list[dict]:
     """Undelivered input a person wrote (owner, phone, a page), never an agent's (agent:*, or written from
     inside an agent) and never a run's own start prompt or slot request. Only this may start a run. The

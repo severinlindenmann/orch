@@ -62,7 +62,15 @@ def is_chat_line(e) -> bool:
 # request (the router's "Work on it / No", ORCH-2575), of a task it wants to give or start (Allow once /
 # Always / No) and of a held webhook call (Release / Drop, ORCH-4404): owner 30 Nov, ORCH-2538: they show in
 # the dashboard chat like on the phone.
-CHAT_QUESTION_KINDS = (None, "plain", "relay:request", "relay:answer", "relay:allow", "relay:webhook-hold")
+CHAT_QUESTION_KINDS = (
+    None,
+    "plain",
+    "relay:request",
+    "relay:answer",
+    "relay:allow",
+    "relay:webhook-hold",
+    "relay:loop",
+)
 
 
 def _open_questions(t: dict) -> list[dict]:
