@@ -9,6 +9,7 @@ import contextvars
 import hashlib
 import os
 import re
+import threading
 from pathlib import Path
 
 from orch import history, msgsummary, people, relay, runs, tickets
@@ -353,7 +354,8 @@ def _tell_state(root: Path, mid: str, tid: str, state: str, words: str) -> None:
     with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
         msg = relay.load_message(root, mid)
         if relay.is_peer_message(root, msg):
-            relay._give_receipt(root, msg, tid, False, passed=False, words=words, step=f"/{state}", state=state)
+            step = f"/{state}"
+            relay._give_receipt(root, msg, tid, False, passed=False, words=words, step=step, state=state)
 
 
 def _message_here(root: Path, mid: str) -> bool:
@@ -368,11 +370,53 @@ def mark_accepted(root: Path, mid: str, tid: str) -> None:
     _tell_state(root, mid, tid, "accepted", "Delivered")
 
 
+def request_state(root: Path, tid: str, rec: dict) -> str | None:
+    """ "waiting", "accepted" (no helper has read it yet, ORCH-6311) or None (no request's ticket)."""
+    with contextlib.suppress(Refused, OSError, ValueError, KeyError):
+        if rec.get("hold"):
+            return "waiting"
+        if rec.get("not_started"):  # a closing word: noted, no helper will read it
+            return None
+        t = tickets.load(root, tid)
+        r = (t.get("ext") or {}).get("relay") or {}
+        if r.get("request_message") and (rec.get("new") or request_question(t)):
+            return "accepted"
+    return None
+
+
+def _accepted(root: Path) -> list[dict]:
+    return [r for r in relay.pickups(root) if r.get("accepted") and not r.get("hold")]
+
+
+def tell_working_soon(root: Path) -> None:
+    """tell_working beside a starting helper: its first words never wait for the relay."""
+    if _accepted(root):
+        threading.Thread(target=tell_working_quietly, args=(root,), name="orch-tell-working").start()
+
+
+def tell_working_quietly(root: Path) -> None:
+    with contextlib.suppress(Exception):  # the next pass tells it
+        tell_working(root)
+
+
+def _has_read(root: Path, tid: str, mid: str, run) -> bool:
+    """A helper is on the ticket and has the message. A live start marks what stands in its first prompt as
+    read before its window is there, so there the prompt itself must be read (`orch run input`)."""
+    rec = runs.read(root, tid)
+    if not rec or not runs.snapshot(root, rec=rec).held:
+        return False
+    if rec.get("mode") == "live" and any(i.get("via") == "start" for i in runs.undelivered(root, tid)):
+        return False
+    pid = "p_" + mid[2:]
+    # no such input there (the message was moved and got a new one): the run that took it counts
+    return runs.read_state(root, tid, [pid]).get(pid, bool(run))
+
+
 def tell_working(root: Path) -> None:
-    """ORCH-6311: Working goes out once a helper here has read the request, not when the person says yes to it:
-    the start can wait for the next pass, a place in the line or the end of a pause. Asked when a helper takes
-    its input, when the automation names a run and on every pass; without such a request it is one file read."""
-    waiting = [r for r in relay.pickups(root) if r.get("accepted") and not r.get("hold")]
+    """ORCH-6311: Working goes out once a helper here has read the request, not when the person says yes: the
+    start can wait for the next pass, a place in the line or the end of a pause. Asked when a helper takes its
+    input, when the automation names a run and on every pass; without such a request it is one file read."""
+    waiting = _accepted(root)
     over: dict[str, str] = {}
     for r in waiting:
         mid, tid = r["id"], r["ticket"]
@@ -380,9 +424,7 @@ def tell_working(root: Path) -> None:
             closed = tickets.load(root, tid).get("status") in tickets.CLOSED
         except (Refused, OSError, ValueError, KeyError):
             closed = True  # its ticket is gone
-        read = runs.read_state(root, tid, ["p_" + mid[2:]]).get("p_" + mid[2:])
-        # no such input there (the message was moved and got a new one): the run that took it counts
-        if read or (read is None and r.get("run") and runs.snapshot(root, tid).held):
+        if not closed and _has_read(root, tid, mid, r.get("run")):
             _tell_state(root, mid, tid, "working", "Working on it")
             if f"{mid}/working" not in relay.receipts(root)["given"] and _message_here(root, mid):
                 continue  # a file was busy: asked again on the next pass

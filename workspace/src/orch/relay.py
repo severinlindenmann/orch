@@ -88,11 +88,11 @@ def post_v2(root: Path, msg: dict):
     message (ORCH-2743): a relay with signed messages only refuses one without its envelope. The message is
     scanned as written; the envelope then only repeats it in base64 (its random signature bytes are no
     secret to scan)."""
-    from orch import msgtrust
+    from orch import msgtrust, signkey
 
     scan_outgoing(root, msg, "request")
     sealed = msgtrust.seal_v2(root, msg)
-    return _with_own_key(root, 30, lambda: _call(root, "POST", "/v1/messages", sealed, 60))
+    return signkey.with_own_key(root, 30, lambda: _call(root, "POST", "/v1/messages", sealed, 60))
 
 
 def local_port(root: Path) -> int | None:
@@ -1298,56 +1298,17 @@ def _with_push_copy(root: Path, raw: bytes) -> bytes:
     return raw if env is None else json.dumps({**msg, "push_envelope": env}).encode("utf-8")
 
 
-def _with_own_key(root: Path, timeout: float, post):
-    """ORCH-6316: post(); when the relay has no signing key of this workspace, register it and post once more.
-    Not registered: the real reason and the next step, never only "no signing key". A relay that gives no answer
-    meanwhile is said as such, so the message waits like any other."""
-    try:
-        return post()
-    except Refused as e:
-        if getattr(e, "code", None) != "unknown_key":
-            raise
-    from orch import signkey
-
-    again = "Run orch relay key to try again, then send the message again."
-    try:
-        state = signkey.register(root, timeout)["state"]
-    except Refused as e:
-        # an answer of the network or about the access key keeps its own meaning (kept, or connect again)
-        if hasattr(e, "status") and (_unreachable(e) or e.status == 401):
-            raise
-        why = f"The relay has no signing key of this workspace yet, and orch could not register it: {e} {again}"
-    except (OSError, ValueError) as e:
-        why = f"This workspace's signing key could not be read ({type(e).__name__}). {again}"
-    else:
-        if state in ("stored", "unchanged"):
-            try:
-                return post()
-            except Refused as e:
-                if getattr(e, "code", None) != "unknown_key":
-                    raise
-        why = (
-            "The relay does not take this workspace's signing key"
-            + (": it holds a different one. " if state == "other_key" else ". ")
-            + "Ask the relay admin about it, then send the message again."
-        )
-    err = Refused(why)
-    err.status, err.code = 422, "unknown_key"  # an answer about this workspace: the message does not wait
-    raise err
-
-
 def _post_message(root: Path, raw: bytes) -> None:
     raw = _with_push_copy(root, raw)
     cfg = _cfg(root)
     headers = {**net.auth_headers(cfg), "Content-Type": "application/json"}
     wait = _post_timeout.get() or POST_TIMEOUT
+    from orch import signkey
+
     try:
         with net.server_time() as clock:
-            _with_own_key(
-                root,
-                wait,
-                lambda: net.call_json("POST", cfg["url"] + "/v1/messages", headers, raw, wait),
-            )
+            url = cfg["url"] + "/v1/messages"
+            signkey.with_own_key(root, wait, lambda: net.call_json("POST", url, headers, raw, wait))
     except Refused as e:
         if not (why := key_refusal(e)):
             raise
@@ -6410,9 +6371,9 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                     rec = next((p for p in pickups(root) if p["id"] == m["id"]), None)
                     if rec is not None:
                         general = bool(rec.get("general"))
-                        state = None if general else _request_state(root, applied, rec)
-                        if state == "accepted":
-                            _pickup_accepted(root, m["id"])
+                        from orch import relayask
+
+                        state = None if general else relayask.request_state(root, applied, rec)
                         _give_receipt(root, m, applied, general, passed=True, state=state)
                 elif auto and applied == "":  # ORCH-4711: a file that waits in the Inbox here
                     _give_receipt(root, m, None, False, passed=False, words=IN_INBOX)
@@ -7002,20 +6963,6 @@ def tell_read(root: Path, ws: str, mid: str) -> None:
         pass  # not connected, or a one-way pair: nothing to tell, nothing wrong
     except (OSError, ValueError, KeyError, TypeError) as e:
         log_send_failure(root, "the note that a message was read", e)
-
-
-def _request_state(root: Path, tid: str, rec: dict) -> str | None:
-    """ "waiting", "accepted" (no helper has read it yet, ORCH-6311) or None (no request's ticket)."""
-    from orch import relayask
-
-    with contextlib.suppress(Refused, OSError, ValueError, KeyError):
-        if rec.get("hold"):
-            return "waiting"
-        t = tickets.load(root, tid)
-        r = (t.get("ext") or {}).get("relay") or {}
-        if r.get("request_message") and (rec.get("new") or relayask.request_question(t)):
-            return "accepted"
-    return None
 
 
 def _request_failed(root: Path, e: dict) -> None:
@@ -7686,17 +7633,6 @@ def _pickups_edit(root: Path, fn) -> None:
     net.write_atomic(p, json.dumps(data, indent=1).encode("utf-8"), True)
 
 
-def _pickup_accepted(root: Path, mid: str) -> None:
-    """The sender is told Accepted now and Working later (relayask.tell_working)."""
-
-    def fn(data):
-        if isinstance(data.get(mid), dict):
-            data[mid]["accepted"] = True
-
-    with contextlib.suppress(Refused, OSError), locked(root):
-        _pickups_edit(root, fn)
-
-
 def pickup_started(root: Path, mid: str, run: str | None, note: str | None = None) -> dict:
     """The automation host says which run took a passed-on text (run), or why none could (note)."""
     _check_id(mid)
@@ -7721,11 +7657,9 @@ def pickup_started(root: Path, mid: str, run: str | None, note: str | None = Non
             raise Refused(
                 f"orch could not read the pickup list just now ({e.strerror or e}). Try again in a moment."
             ) from None
-    if run:
-        from orch import relayask
+    from orch import relayask
 
-        with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
-            relayask.tell_working(root)
+    relayask.tell_working_quietly(root)
     return out
 
 
@@ -8168,6 +8102,8 @@ def _route_peer_text(
             pid = inbox_chat._pid(mid, tid, "back", str(moves))
         runs.pending_add(root, tid, by, "message", text, "relay", pid)
 
+    from orch import relayask
+
     def add(data):
         if mid not in data or force:  # a move gives it to the new ticket's helper (a fresh pickup)
             data[mid] = {"from": frm, "ticket": tid, "general": general, "at": tickets.now(), "rule": rule}
@@ -8177,6 +8113,8 @@ def _route_peer_text(
                 data[mid]["hold"] = hold
             if closing:
                 data[mid]["not_started"] = CLOSING_WHY
+            if not general and relayask.request_state(root, tid, data[mid]) == "accepted":
+                data[mid]["accepted"] = True  # until a helper has read it (relayask.tell_working)
 
     _pickups_edit(root, add)
     if not is_file and (kind := _update_kind(body)) in ("result", "failure"):
@@ -8570,8 +8508,7 @@ def apply_request_answers(root: Path) -> list[str]:
     answers a person released."""
     from orch import relayask
 
-    with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
-        relayask.tell_working(root)  # before the early ways out below
+    relayask.tell_working_quietly(root)  # before the early ways out below
     notes = relayask.apply_sends(root)
     held = [r for r in pickups(root) if r.get("hold")]
     if not held:

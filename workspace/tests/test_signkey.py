@@ -314,3 +314,19 @@ def test_a_send_waits_when_the_relay_goes_away_while_registering(proj, run, rel,
     assert m["sent"] is False and len(relay.outbox_list(proj)) == 1
     rel.routes[at] = put
     assert relay.resend_outbox(proj)["sent"] == [m["id"]]
+
+
+def test_a_send_waits_and_says_so_when_the_key_store_is_busy(
+    proj, run, rel, signkey_home, key_needed, monkeypatch
+):
+    _connect(run, rel)
+    rel.sign_key = None
+
+    def busy(root):
+        raise signkey.Refused("The key store is busy. Try again.")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(signkey, "ensure", busy)
+        m = relay.send_text(proj, PEER, "Which plant?", None)
+    assert m["sent"] is False and "The key store is busy" in m["problem"] and "orch relay key" in m["problem"]
+    assert relay.resend_outbox(proj)["sent"] == [m["id"]]

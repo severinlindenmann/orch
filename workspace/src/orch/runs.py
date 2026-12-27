@@ -112,9 +112,9 @@ def chat_poke_path(root: Path) -> Path:
 
 
 def wake_path(root: Path) -> Path:
-    """Touched when a person's answer lets a helper start that only the automation's pass starts (Do it on another
-    workspace's request, ORCH-6311): the loop makes that pass now, not up to a minute later. Only a nudge, as
-    above: the pass decides everything as always, and finds the answer without it too."""
+    """Touched when a person's answer lets a helper start that only the automation's pass starts (Do it on
+    another workspace's request, ORCH-6311): the loop makes that pass now, not up to a minute later. Only a
+    nudge, as above: the pass decides everything as always, and finds the answer without it too."""
     return run_dir(root) / "wake"
 
 
@@ -891,7 +891,7 @@ def notify_working(root: Path) -> None:
     try:  # ORCH-6311: a workspace whose request a helper here just read hears Working
         from orch import relayask
 
-        relayask.tell_working(root)
+        relayask.tell_working_soon(root)
     except Exception:  # noqa: BLE001 - as above
         return
 

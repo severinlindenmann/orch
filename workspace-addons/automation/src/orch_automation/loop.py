@@ -1848,7 +1848,9 @@ class Scheduler:
             from .listen import Listener  # LS-09: a long poll wakes the loop when something arrives
 
             threading.Thread(target=Listener(self.root, self.wake).run, args=(stop,), daemon=True).start()
-            threading.Thread(target=Scheduler(self.root).watch_chat, args=(stop, self.wake), daemon=True).start()
+            threading.Thread(
+                target=Scheduler(self.root).watch_chat, args=(stop, self.wake), daemon=True
+            ).start()
         off = 0
         whole: float | None = None  # when the last whole pass began
         try:
