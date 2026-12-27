@@ -75,7 +75,7 @@ final class StatusRefsUITests: XCTestCase {
         shot(app, "5-reference-opened")
     }
 
-    /// Mobile mode off: no empty banner row. General chat, then the pinned row sit right below the header (workspace screen) and the search field right
+    /// Mobile mode off: no empty banner row. The pinned row, then General chat sit right below the header (workspace screen) and the search field right
     /// below the title row (chats list).
     func testNoEmptyBannerGapWithMobileModeOff() {
         let app = launch("ws_pilatus001")
@@ -83,11 +83,11 @@ final class StatusRefsUITests: XCTestCase {
         XCTAssertTrue(general.waitForExistence(timeout: 20))
         XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'mobile-mode-banner-'")).firstMatch.exists)
         let nav = app.navigationBars.firstMatch
-        let pinned = el(app, "start-ws_pilatus001")   // ORCH-6216: General chat is first, the pinned pages follow it
+        let pinned = el(app, "start-ws_pilatus001")   // ORCH-6216: above the chats, never between General chat and the next one
         XCTAssertTrue(pinned.exists, "the pinned row shows")
-        XCTAssertLessThan(general.frame.minY - nav.frame.maxY, 40, "General chat sits right below the header")
-        XCTAssertGreaterThanOrEqual(pinned.frame.minY, general.frame.maxY, "the pinned row comes after General chat")
-        XCTAssertLessThan(pinned.frame.minY - general.frame.maxY, 40, "the pinned row sits right below General chat")
+        XCTAssertLessThan(pinned.frame.minY - nav.frame.maxY, 40, "the pinned row sits right below the header")
+        XCTAssertGreaterThanOrEqual(general.frame.minY, pinned.frame.maxY, "General chat comes after the pinned row")
+        XCTAssertLessThan(general.frame.minY - pinned.frame.maxY, 40, "General chat sits right below the pinned row")
         shot(app, "7-workspace-no-gap")
         app.terminate()
 
