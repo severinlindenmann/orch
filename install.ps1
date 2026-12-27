@@ -113,7 +113,10 @@ if (Test-Path $repo) {
     $testedTmp = [IO.Path]::GetTempFileName()
     for ($try = 1; -not $tested; $try++) {
         try {
-            [IO.File]::WriteAllText($testedTmp, [string](Invoke-RestMethod -Uri $testedUrl -ErrorAction Stop))
+            $list = [string](Invoke-RestMethod -Uri $testedUrl -ErrorAction Stop)
+            # a sign-in page of a network answers too: only a real list counts
+            if (@($list -split "`r?`n" | Where-Object { $_ -notmatch '^(#.*|[a-z0-9._-]+==[A-Za-z0-9.+!]+)?$' }).Count) { throw "the answer is not the list" }
+            [IO.File]::WriteAllText($testedTmp, $list)
             $tested = $testedTmp
         } catch {
             if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404) { break }

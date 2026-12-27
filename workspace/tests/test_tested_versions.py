@@ -98,7 +98,7 @@ def test_an_orch_without_a_list_has_none_and_no_answer_is_refused(monkeypatch):
             FETCH(SRC, "main")
 
 
-def _install_part(tmp_path, code, helps="--build-constraints"):
+def _install_part(tmp_path, code, helps="--build-constraints", body="pillow==1.0"):
     """The part of install.sh between tested-begin and tested-end, with a fake curl and uv."""
     part = (
         (ROOT / "install.sh").read_text(encoding="utf-8").split("# tested-begin")[1].split("# tested-end")[0]
@@ -107,8 +107,10 @@ def _install_part(tmp_path, code, helps="--build-constraints"):
     bin_.mkdir()
     log = tmp_path / "log"
     (bin_ / "curl").write_text(
-        '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && echo "pillow==1.0" > "$2"; shift; done\n'
-        f"printf {code}\n"
+        '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && echo "BODY" > "$2"; shift; done\n'.replace(
+            "BODY", body
+        )
+        + f"printf {code}\n"
     )
     (bin_ / "uv").write_text(
         f'#!/bin/sh\nif [ "$3" = --help ]; then echo "{helps}"; exit 0; fi\necho "$*" >> "{log}"\n'
@@ -141,8 +143,9 @@ def test_install_sh_without_a_list_or_with_an_old_uv_says_so_and_goes_on(tmp_pat
 
 
 @posix
-def test_install_sh_stops_when_the_list_can_not_be_downloaded(tmp_path):
-    r, log = _install_part(tmp_path, 503)
+@pytest.mark.parametrize("code, body", [(503, "busy"), (200, "<html>Sign in</html>")])
+def test_install_sh_stops_when_the_list_can_not_be_downloaded(tmp_path, code, body):
+    r, log = _install_part(tmp_path, code, body=body)
     assert r.returncode == 1 and "tested package versions could not be downloaded" in r.stderr and not log
 
 
@@ -183,3 +186,17 @@ def test_publish_onboarding_hands_the_token_over_on_standard_input(tmp_path):
     lines = log.read_text().splitlines()
     assert "stdin: orp_secret" in lines
     assert not [ln for ln in lines if ln.startswith("args:") and "orp_" in ln]
+
+
+@posix
+@pytest.mark.parametrize("sh", ["sh", "dash"])
+@pytest.mark.parametrize("server", ["publish", "relay"])
+def test_onboarding_without_a_terminal_says_what_is_missing(tmp_path, server, sh):
+    if not shutil.which(sh):
+        pytest.skip(f"no {sh}")
+    r = subprocess.run(
+        [sh, str(ROOT / server / "onboarding/onboarding.sh"), "--workspace", "ws_a"],
+        env={"PATH": "/usr/bin:/bin"}, cwd=tmp_path, capture_output=True, text=True,
+        stdin=subprocess.DEVNULL, start_new_session=True,
+    )  # fmt: skip
+    assert r.returncode == 2 and "No token given" in r.stderr

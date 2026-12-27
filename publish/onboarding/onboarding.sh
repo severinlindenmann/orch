@@ -20,11 +20,13 @@ if [ -z "$WS" ]; then
   echo "Need --workspace (from the publish admin)." >&2
   exit 2
 fi
-if [ -z "$TOKEN" ] && { : </dev/tty; } 2>/dev/null; then
+if [ -z "$TOKEN" ] && ( : </dev/tty ) 2>/dev/null; then  # ( ): in dash a failed ":" ends the script
   printf 'Workspace token from your admin (typing stays hidden): ' >/dev/tty
+  trap 'stty echo </dev/tty 2>/dev/null; exit 130' INT TERM
   stty -echo </dev/tty 2>/dev/null || true
   IFS= read -r TOKEN </dev/tty || TOKEN=""
   stty echo </dev/tty 2>/dev/null || true
+  trap - INT TERM
   printf '\n' >/dev/tty
 fi
 if [ -z "$TOKEN" ]; then

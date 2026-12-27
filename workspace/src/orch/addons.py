@@ -934,10 +934,10 @@ def _uv_holds_versions() -> bool:
     if not uv:
         return False
     try:
-        r = subprocess.run([uv, "tool", "install", "--help"], capture_output=True, text=True, timeout=60)
+        r = subprocess.run([uv, "tool", "install", "--help"], capture_output=True, timeout=60)
     except (OSError, subprocess.SubprocessError):
         return False
-    return "--build-constraints" in (r.stdout or "")
+    return b"--build-constraints" in (r.stdout or b"")
 
 
 def _tested_flags(entries: list[dict]) -> list[str]:

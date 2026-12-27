@@ -99,6 +99,8 @@ else
       TESTED_TMP="$(mktemp)"
       CODE="$(curl -sSL --retry 5 --retry-max-time 120 -o "$TESTED_TMP" -w '%{http_code}' \
         "https://raw.githubusercontent.com/${R#https://github.com/}/$REF/workspace/tested-versions.txt")" || CODE=000
+      # a sign-in page of a network answers 200 too: only a real list counts
+      if [ "$CODE" = 200 ] && grep -qvE '^(#.*|[a-z0-9._-]+==[A-Za-z0-9.+!]+)?$' "$TESTED_TMP"; then CODE="200, not the list"; fi
       case "$CODE" in
         200) TESTED="$TESTED_TMP" ;;
         404) ;;
