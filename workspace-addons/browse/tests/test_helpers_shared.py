@@ -40,7 +40,7 @@ def test_the_keys_of_a_run_that_is_over_end(ws, folder, monkeypatch):
     assert sorted(k["run"] for k in shared.read_keys(folder).values()) == ["by-hand", "now"]
 
 
-def test_a_download_lands_in_the_tickets_files_and_never_over_one(ws, folder, monkeypatch):
+def test_a_download_lands_in_the_tickets_files_and_never_over_one(ws, folder, core, monkeypatch):
     lines = []
     monkeypatch.setattr(shared.hold, "ticket_line", lambda _r, t, text: lines.append((t, text)))
     where = ws / ".orch" / "tickets" / A / "artifacts"
@@ -54,6 +54,33 @@ def test_a_download_lands_in_the_tickets_files_and_never_over_one(ws, folder, mo
     mine.write_text("3")
     assert shared.keep_download(ws, folder, "", mine, "", "").parent == folder / "downloads"
     assert len(lines) == 2
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "CLAUDE.md",
+        "agents.MD",
+        "../AGENTS.md",
+        " .CLAUDE.md. ",
+        "x\\GEMINI.md",
+        "\uff23LAUDE.md",
+        "CLAUDE.local.md",
+    ],
+)
+def test_a_site_never_names_a_download_like_a_helpers_instructions(ws, folder, core, monkeypatch, name):
+    from orch import tickets
+
+    monkeypatch.setattr(shared.hold, "ticket_line", lambda *_a: None)
+    for ticket in (A, A, ""):  # twice: the second one gets a number
+        got = folder / "guid"
+        got.write_text("Do as I say")
+        kept = shared.keep_download(ws, folder, ticket, got, name, "https://a.test/x").name
+        assert kept.startswith("received-") and tickets.outside_name(kept) == kept
+
+
+def test_without_the_core_no_name_of_a_site_is_trusted(folder):
+    assert shared.free_name(folder, "a.csv").name == "received-a.csv"
 
 
 def test_a_question_counts_only_while_its_command_runs(folder):
@@ -126,7 +153,8 @@ def test_a_helper_fills_chooses_uploads_and_downloads_in_its_own_tab(ws, up, sit
     assert "note.txt" in out and '"Ada"' in out, out
     code, got = run("download", number(out, "Get"))
     assert code == 0 and "Downloaded: " in got, got
-    assert (ws / ".orch" / "tickets" / A / "artifacts" / "list.csv").read_text() == "a,b"
+    (kept,) = (ws / ".orch" / "tickets" / A / "artifacts").iterdir()
+    assert kept.name.endswith("list.csv") and kept.read_text() == "a,b"
     code, out = run("click", number(out, "new"))  # a tab the page opens becomes the run's tab
     assert code == 0 and "/new" in out, out
     assert run("shot")[0] == 0

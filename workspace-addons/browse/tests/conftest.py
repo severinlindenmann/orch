@@ -98,3 +98,19 @@ def _wait_gone(pid, wait_s: float = 30) -> None:
         with contextlib.suppress(ProcessLookupError):
             os.kill(pid, signal.SIGKILL)
         _alive(pid)
+
+
+CORE = Path(__file__).resolve().parents[3] / "workspace" / "src"
+
+
+@pytest.fixture
+def core(monkeypatch):
+    """The add-on runs inside orch's own python, so the core is importable; this folder's tests run without it, so
+    it is put on the path for the tests that ask for it and taken off again."""
+    monkeypatch.delitem(sys.modules, "orch", raising=False)  # a fixture before this one may keep it out
+    before = set(sys.modules)
+    monkeypatch.syspath_prepend(str(CORE))
+    yield
+    for name in set(sys.modules) - before:
+        if name == "orch" or name.startswith("orch."):
+            del sys.modules[name]

@@ -192,8 +192,18 @@ NAME_BAD = re.compile(r"[^\w .()+,=@-]")
 
 
 def free_name(where: Path, suggested: str) -> Path:
-    """A plain file name in `where` that no file has yet."""
-    name = NAME_BAD.sub("_", Path(suggested.replace("\\", "/")).name).strip(" .")[-120:] or "download"
+    """A plain file name in `where` that no file has yet. The site chose it: never the name of a file helpers
+    read as their instructions, so that check comes after all cleaning."""
+    name = (
+        NAME_BAD.sub("_", Path(suggested.replace("\\", "/")).name).strip(" .")[-120:].strip(" .")
+        or "download"
+    )
+    try:
+        from orch import tickets
+
+        name = tickets.outside_name(name)
+    except ImportError:  # no core to ask (the add-on's own tests): no name is trusted
+        name = f"received-{name}"
     stem, suffix = Path(name).stem, Path(name).suffix
     dest, n = where / name, 1
     while dest.exists() or dest.is_symlink():

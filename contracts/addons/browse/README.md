@@ -233,7 +233,8 @@ One headed Chromium per workspace that keeps its logins; helpers attach to it at
   is over and no program of the ticket is connected, so its tabs close; at the 12-tab limit those close first.
 - **Downloads**: the door has the browser save them to `incoming/`; a helper's go to its ticket's files (one line on
   the ticket, `downloads.jsonl`), the person's to `downloads/`. A download started inside a frame of another site is not matched to a
-  tab yet and lands in `downloads/`.
+  tab yet and lands in `downloads/`. The site picks the name, so one an agent
+  reads as its guide (`CLAUDE.md`, `AGENTS.md`) gets `received-` in front.
 - **ask-person**: `asks/<ticket>.json` while the command runs; the dashboard shows the usual "needs you" line
   (`screen.asking`), and control opens at that helper's page. It returns after Give back.
 - **The live view of its screen** (`screen.py`, ORCH-4536): `b.sock` (0600 in the 0700 folder, the caller's user is checked).
