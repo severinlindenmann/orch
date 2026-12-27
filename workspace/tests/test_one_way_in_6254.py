@@ -226,10 +226,14 @@ def test_an_answer_to_another_question_needs_the_right_to_start_work(proj, run, 
 
 
 @pytest.mark.parametrize("talk_waits", [True, False])
-def test_a_helpers_move_keeps_the_count_and_the_wait(proj, run, rel, talk_waits):
+@pytest.mark.parametrize("kind", ["text", "file"])
+def test_a_helpers_move_keeps_the_count_and_the_wait(proj, run, rel, kind, talk_waits):
     tid, asked = _our_ticket(proj, run, rel)
     mid, hops = "m_move000000000001", 3 if talk_waits else 2
-    rel.inbox.append(msg(mid, "text", {"text": "More?", "via": "helper", "hops": hops}, reply_to=asked))
+    body = {"text": "More?", "via": "helper", "hops": hops}
+    if kind == "file":
+        body |= {"name": "list.txt", "size": 1, "blob_id": "b_none", "sha256": "0" * 64}
+    rel.inbox.append(msg(mid, kind, body, reply_to=asked))
     run("relay", "inbox")
     other = tickets.create(proj, "Disks", ME)["id"]
     relay.move_peer(proj, mid, other, "agent:claude")
@@ -289,3 +293,26 @@ def test_a_status_note_starts_no_helper_and_leaves_the_count(proj, run, rel, kin
     run("relay", "inbox")
     assert relay.pickups(proj) == [] and runs.undelivered(proj, tid) == []
     assert relay_space._count_of(proj, tid, PEER) is None
+
+
+def test_a_helpers_start_request_counts_on_and_obeys_the_stop(proj, run, rel, monkeypatch):
+    tid, asked = _our_ticket(proj, run, rel)
+    _exchange(proj, run, rel, monkeypatch, "m_start00000000001", asked)
+    monkeypatch.setenv("CLAUDECODE", "1")
+    start = ("relay", "start", PEER, "weekly-report", "Run it", "--ticket", tid)
+    code, _, err = run(*start)
+    assert code == 0, err
+    assert rel.sent[-1]["type"] == "start" and rel.sent[-1]["body"]["hops"] == 2
+    monkeypatch.delenv("CLAUDECODE")
+
+    def op(t):
+        relay_space.count(t.setdefault("ext", {}).setdefault("relay", {}), PEER, 3)
+
+    tickets.apply_op(proj, tid, op, by=tickets.SYSTEM)
+    monkeypatch.setenv("CLAUDECODE", "1")
+    sent = len(rel.sent)
+    code, _, err = run(*start)
+    assert code == 2 and "waits for your person" in err and len(rel.sent) == sent
+    monkeypatch.delenv("CLAUDECODE")
+    code, _, err = run(*start)  # the person's own start is theirs to send
+    assert code == 0 and not rel.sent[-1]["body"].get("hops"), err
