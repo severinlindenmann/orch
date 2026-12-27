@@ -26,8 +26,18 @@ WAYS: tuple[dict, ...] = (
         "say": "Your helper asks you a few questions in the ticket's chat before it begins.",
         "when": "The person wants to talk, think it over, be asked questions or be interviewed first.",
         "not_when": "They only ask for a result, or a detail is missing. A question to somebody else.",
-        "words": ["talk it through", "ask me questions", "interview me", "let's discuss", "frag mich", "lass uns besprechen"],
-        "tell": "Before the work, talk it through with the person on this ticket: one short question at a time (orch ask), at most five. Then say what you will do and begin.",
+        "words": [
+            "talk it through",
+            "ask me questions",
+            "interview me",
+            "let's discuss",
+            "frag mich",
+            "lass uns besprechen",
+        ],
+        "tell": (
+            "Before the work, talk it through with the person on this ticket: one short question at a time "
+            "(orch ask), at most five. Then say what you will do and begin."
+        ),
     },
     {
         "id": "way.versions",
