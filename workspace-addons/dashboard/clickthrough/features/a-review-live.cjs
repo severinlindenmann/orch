@@ -126,6 +126,7 @@ print(json.dumps(out))`).trim().split('\n').pop());
 
       // the copy misses changes for a while: the page says since when
       await page.locator('[data-key="review-old"]').waitFor({timeout:45000});
+      must(!/just now/.test(await page.locator('#updated').innerText()), 'the top bar says just now while the page is old');
       await shot('old-state');
       // the slow build read the files long ago; its copy brings nothing back, and the note goes
       fs.rmSync(slow, {force:true});

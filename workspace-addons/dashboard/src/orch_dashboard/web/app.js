@@ -387,6 +387,7 @@ const navMoreOpen = () => navRead(NAV_MORE) === 'open';
 // (place = "settings") wait under More (D2 A: nothing is hidden for good).
 const menuPages = () => addons().filter(a => a.dashboard && a.dashboard.panel !== 'phone');
 let lastOk = 0, lastFetch = 0;
+let stateOldAt = 0, oldChanged = false;  // noteOld: since when the copy misses changes (0: it does not); changed: not drawn yet
 function paintUpdated() {
   const node = document.getElementById('updated');
   if (!node) return;
@@ -394,8 +395,10 @@ function paintUpdated() {
   const down = banner && banner.hidden === false && banner.dataset.kind !== 'slow';
   // unreachable or failing: the real time of the last good answer, never a fresh-looking "just now"; in the one date and
   // time format of every page ("today 15:34", ORCH-3780: not the browser's "03:35 PM")
-  const at = new Date(lastOk), when = window.UI?.stamp ? window.UI.stamp(at) : at.toTimeString().slice(0, 5);
-  const text = !lastOk ? '' : down ? ' · Last updated ' + when : ' · ' + window.DashHelpers.updatedText(lastOk, Date.now());
+  // ORCH-6431: the same for a page that misses changes for a while (noteOld)
+  const old = typeof stateOldAt === 'undefined' ? 0 : stateOldAt;
+  const at = new Date(old || lastOk), when = window.UI?.stamp ? window.UI.stamp(at) : at.toTimeString().slice(0, 5);
+  const text = !lastOk ? '' : down || old ? ' · Last updated ' + when : ' · ' + window.DashHelpers.updatedText(lastOk, Date.now());
   if (node.textContent !== text) node.textContent = text;
 }
 // ORCH-3004 (4 Dec look): the page name in the top bar stays a whole word. When it is cut (beside an open side panel, on a
@@ -1232,7 +1235,6 @@ let refreshAgain = false;
 // ORCH-6431: since when the copy this page shows misses changes (0: it holds them all). Said from STATE_OLD_MS on: a
 // normal build takes a few seconds and is no news.
 const STATE_OLD_MS = 30000;
-let stateOldAt = 0, oldChanged = false;  // changed: not drawn yet
 function noteOld(res) {
   const ms = Number(res.headers?.get?.('X-State-Behind-Ms')) || 0, was = stateOldAt;
   // the same moment as before, but for the time the answer took on its way: the words stay still
