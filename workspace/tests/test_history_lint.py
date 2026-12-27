@@ -291,6 +291,14 @@ SHOWN = {
         "_answer",
     ): "t = history.shown_ticket(root, raw) first; `raw` only for the proof (history.answer_proven)",
     (
+        "workspace-addons/browse/src/orch_browse/ask.py",
+        "_by_owner",
+    ): "questions of history.shown_ticket (_load); acts only when answer_proven holds too (ORCH-6376)",
+    (
+        "workspace-addons/browse/src/orch_browse/ask.py",
+        "_act",
+    ): "the actor of the rules log line, a question of history.shown_ticket (ORCH-6376)",
+    (
         "workspace-addons/monitor/src/orch_monitor/trycard.py",
         "_answer",
     ): "shown = history.shown_ticket(root, raw) first; `raw` only for the proof (history.answer_proven)",
