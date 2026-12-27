@@ -721,6 +721,21 @@ _FLAG_REF = re.compile(
 )
 
 
+# ORCH-6396: "session" is also an ordinary word. A flag that is secret only because of it (--session,
+# --resume-session, --no-session-persistence; not --session-token) followed by a blank and a plain lower-case
+# word is prose ("the --session flag"). A session value has digits, capitals, marks or no vowels.
+_SESSION_WORD = re.compile(r"(?i)(?<![a-z])sessions?(?![a-z])")
+_PLAIN_NEXT = re.compile(r"(?![a-z]*[b-df-hj-np-tv-xz]{5})[a-z]{1,15}+(?=[.,:;!?)\]]*+(?:\s|\Z))")
+
+
+def _prose_after_session(text: str, flag, end: int) -> bool:
+    return (
+        flag.group(0)[-1] in " \t"
+        and not secret_name(_SESSION_WORD.sub("", flag.group(1)))
+        and _PLAIN_NEXT.match(text, flag.end(), end) is not None
+    )
+
+
 def _closes_open_quote(text: str, pos: int, tail: str) -> bool:
     """Does every quote in `tail` close a quote of the same kind that is still open before pos on its line?"""
     start = text.rfind("\n", 0, pos) + 1
@@ -757,6 +772,8 @@ def _flag_values(text: str, code: bool = False) -> list[tuple[int, int]]:
             eol = _line_end(text, pos)
         if not secret_name(flag.group(1)) or (text.startswith(_NEXT_FLAG, pos) and flag.group(0)[-1] != "="):
             continue  # a plain flag, or a secret one with no value: --password --token x, "--password", "--x"
+        if _prose_after_session(text, flag, eol):
+            continue
         if code and flag.group("item") is not None and _NAME_ITEM.match(text, pos, eol):
             continue
         if (ph := _flag_placeholder(text, pos, eol)) is not None:
