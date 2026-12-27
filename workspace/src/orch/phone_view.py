@@ -723,7 +723,8 @@ _FLAG_REF = re.compile(
 
 # ORCH-6396: "session" is also an ordinary word. A flag that is secret only because of it (--session,
 # --resume-session, --no-session-persistence; not --session-token) followed by a blank and a plain lower-case
-# word is prose ("the --session flag"). A real session value (digits, capitals, marks, long, or a run of consonants) still counts.
+# word is prose ("the --session flag"). A session value with digits, capitals, marks, over 15 letters or
+# five consonants in a row still counts.
 _SESSION_WORD = re.compile(r"(?i)(?<![a-z])sessions?(?![a-z])")
 _PLAIN_NEXT = re.compile(r"(?![a-z]*[b-df-hj-np-tv-xz]{5})[a-z]{1,15}+(?=[.,:;!?)\]]*+(?:\s|\Z))")
 
