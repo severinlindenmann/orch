@@ -331,7 +331,10 @@ often the talk went on by itself (`body.hops`: one more than what it answers; 0 
 answered on the ticket). A reply to a message of ours counts on also when the sender says nothing, and a text their
 person wrote starts at 0. More than twice: no helper starts. The ticket shows their words with **Go on** and
 **Stop here**; only a person answers. Until then the message is held as a request is, and orch refuses what a helper
-that already runs there sends that workspace for the ticket. Go on starts the helper and the count again. After Stop
+that already runs there sends that workspace for the ticket. Go on starts the helper and the count again, in both
+workspaces: the helper's next message says 0, so the other workspace starts again too and its person need not press
+Go on as well (ORCH-6416; an older orch there still counts on). A talk that already waits there keeps waiting for its
+own person. After Stop
 here nobody is told and helpers stay refused until a person writes on the ticket. In Chat there is no card: their
 line shows, no helper starts, and the person's next message there goes on. A standing allow does not start a handed-over task that is past that count:
 it asks. A new request past it waits in the Inbox when that workspace may give tasks here.
