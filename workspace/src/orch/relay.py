@@ -2669,7 +2669,7 @@ def _question_decision(root: Path, q: dict) -> dict:
 
 def _question_because(root: Path, q: dict) -> dict:
     """body.because (relay-api.md 'Questions', ORCH-6361): why the helper suggests the recommended option.
-    Hidden and cut like the title; without a recommended option, or when it cannot be shown safely, nothing."""
+    Hidden and cut like the title; without a recommended option, or when unsafe to show, nothing."""
     why = q.get("because")
     if q.get("recommended") is None or not isinstance(why, str):
         return {}

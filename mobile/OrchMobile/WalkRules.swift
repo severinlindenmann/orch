@@ -89,6 +89,7 @@ extension AppModel {
     /// Answered here, whatever became of it so far.
     private var answeredHere: Set<String> {
         Set(pendingAnswers.keys).union(queuedAnswers.keys).union(sendingAnswers).union(v2Chosen.keys).union(v2Pending.keys)
+            .union(v2.requests.keys.filter(waitsForConnection))
             .union(outbox.items.compactMap { $0.feedAnswer != nil && $0.isWaiting ? $0.questionMessageId : nil })
     }
     /// The bar of this chat, opened at `opened`; nil = nothing was answered in it since, or nothing is left.

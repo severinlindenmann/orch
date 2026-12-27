@@ -1407,16 +1407,16 @@ final class AppModel {
         chooseAnswer(q, QuestionCardRules.discarded, discard: true)
     }
 
-    /// `queued`: called when the answer is in the outbox, before it is sent.
-    func answer(_ q: Question, with option: String, discard: Bool = false, queued: () -> Void = {}) async {
+    /// `queued`: called with its client_id when the answer is in the outbox, before it is sent.
+    func answer(_ q: Question, with option: String, discard: Bool = false, queued: (String) async -> Void = { _ in }) async {
         if discard && !QuestionCardRules.showsDiscard(q) { return }
         if q.isAllow && !q.message.body.options.contains(option) { return }
         let me = credentials?.phoneId
         dropRefusedAnswer(to: q.id)
-        outbox.enqueueAnswer(question: q, answer: option, discard: discard)
-        queued()
+        let item = outbox.enqueueAnswer(question: q, answer: option, discard: discard)
         markAnswered(q)
         walked(q.message.ticket.map { .topic(workspace: q.message.from, ticket: $0) } ?? .general(workspace: q.message.from))
+        await queued(item.clientId)
         let events = await outbox.flush(using: client, route: answerRoute)
         guard credentials?.phoneId == me, me != nil || useMock else { return }   // signed out meanwhile: drop the late result
         if events.contains(.offline) { transportDown = true; announcement = "No connection. Your answer waits on this phone." }
@@ -2006,6 +2006,7 @@ final class AppModel {
             hiddenHere.forget(workspaceId)
             ticketFilter.workspaces.removeAll { $0 == workspaceId }
             for i in outbox.items where i.workspace == workspaceId { outbox.discard(i.clientId) }
+            for held in HeldAccept.all.values where held.workspace == workspaceId { takeBackAccept(held.id) }
             path = []; message = nil
         } catch { handle(error) }
     }

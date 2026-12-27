@@ -50,7 +50,7 @@ extension AppModel {
     private func lookStamp(_ r: NeedsYouRules.Result) -> String? { resultLook(workspace: r.workspace, ticket: r.ticket, asked: r.at)?.stamp }
     /// This phone answers the result already (it waits in the outbox, is on its way, or the relay has it).
     private func answersAlready(_ id: String) -> Bool {
-        answers[id] != nil || queuedAnswers[id] != nil || sendingAnswers.contains(id) || v2Pending[id] != nil || v2Accepted[id] != nil
+        answers[id] != nil || queuedAnswers[id] != nil || sendingAnswers.contains(id) || v2Pending[id] != nil || v2Accepted[id] != nil || waitsForConnection(id)
             || keptAnswer(to: id)?.isWaiting == true
     }
 
@@ -111,13 +111,18 @@ extension AppModel {
             return
         }
         if let q = held.question {
-            // from here the outbox keeps it, with one client_id for every try
-            await answer(q, with: HeldAccept.word) { HeldAccept.all[id] = nil; holdPending(id, nil) }
+            // from here the outbox keeps it, with one client_id for every try; forgotten here only once that is on the disk
+            await answer(q, with: HeldAccept.word) { clientId in
+                holdPending(id, nil)
+                if await outbox.waitUntilSaved(clientId) { HeldAccept.all[id] = nil }
+            }
+            holdPending(id, nil)
+            if answersAlready(id) { HeldAccept.all[id] = nil }
         } else if let card = v2.requests[id] ?? held.request, let option = card.options.first(where: { $0.label == HeldAccept.word }) {
             setV2Chosen(id, nil)
-            await answerRequest(card, option: option)
-        }
-        HeldAccept.all[id] = nil; holdPending(id, nil)
+            await answerRequest(card, option: option, coldStart: true, keeps: true)
+            HeldAccept.all[id] = nil   // written down to be sent, or refused with a word on the screen
+        } else { HeldAccept.all[id] = nil; holdPending(id, nil) }
     }
 
     /// What a closed app left behind. One still in its 5 seconds can be undone; the others go once the phone has heard

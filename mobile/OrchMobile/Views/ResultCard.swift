@@ -25,7 +25,13 @@ struct ResultCard: View {
     private var question: Question? { model.questions.first { $0.id == result.id } }
     /// Accepted here: since when, while it can be undone.
     private var held: Date? { model.pendingAnswerAt[result.id] ?? model.v2Chosen[result.id]?.at }
-    private var onItsWay: Bool { model.queuedAnswers[result.id] != nil || model.v2Pending[result.id] != nil }
+    private var onItsWay: Bool { model.queuedAnswers[result.id] != nil || model.v2Pending[result.id] != nil || model.waitsForConnection(result.id) }
+    /// What is on its way is the Accept, not the changes asked for in the chat.
+    private var acceptsIt: Bool {
+        if let words = model.queuedAnswers[result.id] { return words == HeldAccept.word }
+        if let id = model.v2Pending[result.id] { return request?.options.first { $0.id == id }?.label == HeldAccept.word }
+        return true
+    }
     private var notSent: Bool {
         if model.v2Failed[result.id] != nil { return true }
         if let question, case .failed? = model.answerStatus(question) { return true }
@@ -114,7 +120,7 @@ struct ResultCard: View {
     }
 
     private var accepted: some View {
-        Label("Accepted", systemImage: "checkmark").themeFont(15, .semibold).foregroundStyle(Theme.brand)
+        Label(held != nil || acceptsIt ? "Accepted" : "Changes asked for", systemImage: "checkmark").themeFont(15, .semibold).foregroundStyle(Theme.brand)
             .frame(minHeight: 44).accessibilityIdentifier("needs-accepted-\(result.id)")
     }
     private func undo(since: Date) -> some View {

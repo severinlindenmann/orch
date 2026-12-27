@@ -69,6 +69,11 @@
     if (!option || !why) return null;
     return { lead: 'Suggested: ' + option + (/[.!?]$/.test(option) ? '' : '.'), reason: [...why].length > 200 ? [...why].slice(0, 199).join('') + '…' : why };
   }
+  // The one file of a result: only a whole list says so, made after the result was asked about.
+  function oneFile(view, listAt, asked) {
+    const v = view || {}, files = Array.isArray(v.attachments) ? v.attachments : [];
+    return files.length === 1 && v.files_total === 1 && !(v.away || []).length && Date.parse(listAt) >= Date.parse(asked) ? files[0] : null;
+  }
   // After an answer in the chat `here` ("<workspace>/<ticket>"): the next entry of Needs you and how many are left. null =
   // none, or that chat still asks something itself: it comes first.
   function nextNeed(items, here) {
@@ -509,7 +514,7 @@
   // General chat (ORCH-6216): "Got it", "working" and where a text was put are marks on my own text, never lines of the chat.
   const isMark = (b) => !!b && !!((b.update && ['ack', 'working'].includes(b.update.kind)) || b.sorted);
 
-  const api = { suggestion, nextNeed, stepWords, idleLists, reviewSaid, isMark, keepFiles, askedFile, askedLast, FILE_WHY, mediaOf, linkParts, ticketStatus, ticketGroups, TICKET_SHOW, ticketPicked, ticketFilter, namesLine, filterHides, stampOf, ticketFact, STATUS_WORD, installMode, tabOf, ticketView, stopView, liveWord, reviewButtons, presence, initials, FRESH_MS,
+  const api = { suggestion, oneFile, nextNeed, stepWords, idleLists, reviewSaid, isMark, keepFiles, askedFile, askedLast, FILE_WHY, mediaOf, linkParts, ticketStatus, ticketGroups, TICKET_SHOW, ticketPicked, ticketFilter, namesLine, filterHides, stampOf, ticketFact, STATUS_WORD, installMode, tabOf, ticketView, stopView, liveWord, reviewButtons, presence, initials, FRESH_MS,
     groupDrop, cleanName, groupsOf, groupEventText, taskLabel, groupReplyTo, teamMembers, stripText, teamCandidates, addText, addedLine,
     mentionQuery, mentionMatches, mentionInsert, mentionsKept, dashboardUrl, publishLink, startRows, placeRows, imageAnchor, htmlAnchor, feedbackOf,
     feedbackText, locationOf, mapLink, canSpeak };

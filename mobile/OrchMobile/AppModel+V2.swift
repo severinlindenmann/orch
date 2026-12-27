@@ -370,6 +370,7 @@ extension AppModel {
         do {
             try await sendDevice(msg)
             forgetChoice(key)
+            walked(V2Place.conversation(card.message, workspaces: Set(workspaces.map(\.id))))
             announceV2(choice == "no" ? "Not allowed. \(senderName(card.target)) is told." : "Allowed. \(senderName(card.target)) is told.")
             await loadItems()
         } catch {
@@ -437,7 +438,9 @@ extension AppModel {
     /// Answer a request from the feed (§12.3): signed with this phone's key, settled by the relay at once ("Answered on
     /// the phone · sent" until the workspace checks it), first answer wins.
     /// `coldStart`: iOS woke the app for a tap on a notification, and the first pull may not have said yet which relay this is.
-    func answerRequest(_ card: RequestCard, option: RequestCard.Option, coldStart: Bool = false) async {
+    /// `keeps` (an Accept whose time to undo is over, ORCH-6361): the message is written down first and goes out again with
+    /// every refresh until the relay had its say, also after a restart: always the same message, so it counts once.
+    func answerRequest(_ card: RequestCard, option: RequestCard.Option, coldStart: Bool = false, keeps: Bool = false) async {
         guard v2Pending[card.id] == nil, card.isOpen else { return }
         dropRefusedAnswer(to: card.id)   // one answer per question; a refused one with files makes room (ORCH-6312)
         guard keptAnswer(to: card.id) == nil else { return }
@@ -449,17 +452,20 @@ extension AppModel {
         let words = option.kind == .own ? "|\(V2.sha256(option.label).prefix(16))" : ""
         let key = "answer|\(card.id)|\(option.id)\(words)"
         let msg = choiceMessage(key) { V2Build.answer(card, option: option, phone: phone, clientId: $0) }
+        if keeps { keep(msg); HeldAccept.all[card.id] = nil }
         do {
             try await sendDevice(msg)
-            forgetChoice(key)
+            forgetChoice(key); dropKept(msg)
             setV2Answer(card.id, accepted: .some(option.id)); keepReview(card.id, words: option.label)
             walked(V2Place.conversation(card.message, workspaces: Set(workspaces.map(\.id))))
             announceV2((option.kind == .discard ? "Discarded. " : "Answered. ") + "\(senderName(card.owner)) is told.")
             await loadItems()
         } catch {
             // ORCH-3999: the chosen answer stays in sight as "Not sent" with Try again (it used to vanish without a word)
-            setV2Pending(card.id, nil); haptic(.error)
-            if !Self.isRetryable(error) { forgetChoice(key) }
+            setV2Pending(card.id, nil)
+            if keeps, Self.isRetryable(error) { announceV2("No connection. Your answer waits on this phone."); return }
+            haptic(.error)
+            if !Self.isRetryable(error) { forgetChoice(key); dropKept(msg) }
             // answered elsewhere first (409): the card's own state says so, never a "Not sent" that cannot be sent again
             if case RelayError.api(409, _, _) = error {} else { setV2Answer(card.id, failed: .some(option.id)) }
             showProblem(Self.v2Problem(error, workspace: senderName(card.owner)))
@@ -567,10 +573,18 @@ extension AppModel {
         let generation = dataGeneration
         for m in kept {
             guard generation == dataGeneration else { return }   // signed out meanwhile: never sent under the next pairing
-            do { try await sendDevice(m); dropKept(m) }
-            catch { if !Self.isRetryable(error) { dropKept(m) } else { break } }
+            do {
+                try await sendDevice(m); dropKept(m)
+                // an Accept that waited for a connection (ORCH-6361)
+                if let id = m["reply_to"]?.string, let option = m["answer"]?["option"]?.string {
+                    setV2Answer(id, accepted: .some(option)); keepReview(id, words: HeldAccept.word)
+                }
+            } catch { if !Self.isRetryable(error) { dropKept(m) } else { break } }
         }
     }
+
+    /// The answer to this request waits here for a connection.
+    func waitsForConnection(_ id: String) -> Bool { kept.contains { $0["reply_to"]?.string == id && $0["answer"] != nil } }
 
     private func announceV2(_ text: String) { showAnnouncement(text) }
 

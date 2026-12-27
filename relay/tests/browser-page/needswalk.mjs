@@ -59,8 +59,8 @@ const REASON = 'The old files carry a time of day; DATE would lose it.';
   await send(T.work, 'text', 240, { text: 'Comparing now.', update: { kind: 'working', title: T.work.title }, ticket_view: view(T.work, 'active', { done: 1, total: 3, checklist: [step('Read both lists', true), step('Mark what changed', false), step('Write the summary', false)] }) });
   await send(T.type, 'text', 200, { text: 'Reading the files.', update: { kind: 'working', title: T.type.title }, ticket_view: view(T.type, 'active', {}) });
   await send(T.type, 'question', 120, { question_id: 'q1', title: T.type.title, text: 'Which type should the column "created" get?', options: ['TIMESTAMP', 'DATE'], recommended: 'TIMESTAMP', because: REASON });
-  await send(T.chart, 'text', 60, { text: 'The chart is drawn.', update: { kind: 'result', title: T.chart.title }, ticket_view: view(T.chart, 'review', { done: 1, total: 1, checklist: [step('Draw it', true)], attachments: [pic] }) });
   await send(T.chart, 'question', 30, { question_id: 'review-1', title: T.chart.title, text: 'Is this done?', options: ['accept', 'changes'], review: true, digest: '1'.repeat(64) });
+  await send(T.chart, 'text', 20, { text: 'The chart is drawn.', update: { kind: 'result', title: T.chart.title }, ticket_view: view(T.chart, 'review', { done: 1, total: 1, checklist: [step('Draw it', true)], attachments: [pic], away: [], files_total: 1 }) });
   await page.reload();
 
   const list = page.locator('#b-list'), thread = page.locator('#b-thread'), bar = page.locator('[data-next-bar]');

@@ -2543,6 +2543,114 @@
     "working": [],
     "finished": []
    }
+  },
+  {
+   "why": "the one file, listed after the question",
+   "fn": "oneFile",
+   "args": [
+    {
+     "attachments": [
+      {
+       "id": "a_1"
+      }
+     ],
+     "files_total": 1
+    },
+    "2026-12-27T09:00:05Z",
+    "2026-12-27T09:00:00Z"
+   ],
+   "want": {
+    "id": "a_1"
+   }
+  },
+  {
+   "why": "a list from before the question may be of the round before",
+   "fn": "oneFile",
+   "args": [
+    {
+     "attachments": [
+      {
+       "id": "a_1"
+      }
+     ],
+     "files_total": 1
+    },
+    "2026-12-27T08:59:59Z",
+    "2026-12-27T09:00:00Z"
+   ],
+   "want": null
+  },
+  {
+   "why": "no whole list: there may be more",
+   "fn": "oneFile",
+   "args": [
+    {
+     "attachments": [
+      {
+       "id": "a_1"
+      }
+     ]
+    },
+    "2026-12-27T09:00:00Z",
+    "2026-12-27T09:00:00Z"
+   ],
+   "want": null
+  },
+  {
+   "why": "one of several",
+   "fn": "oneFile",
+   "args": [
+    {
+     "attachments": [
+      {
+       "id": "a_1"
+      }
+     ],
+     "files_total": 2
+    },
+    "2026-12-27T09:00:00Z",
+    "2026-12-27T09:00:00Z"
+   ],
+   "want": null
+  },
+  {
+   "why": "one is only on the computer",
+   "fn": "oneFile",
+   "args": [
+    {
+     "attachments": [
+      {
+       "id": "a_1"
+      }
+     ],
+     "files_total": 1,
+     "away": [
+      {
+       "name": "b.zip"
+      }
+     ]
+    },
+    "2026-12-27T09:00:00Z",
+    "2026-12-27T09:00:00Z"
+   ],
+   "want": null
+  },
+  {
+   "why": "nobody knows when",
+   "fn": "oneFile",
+   "args": [
+    {
+     "attachments": [
+      {
+       "id": "a_1"
+      }
+     ],
+     "files_total": 1
+    },
+    null,
+    "2026-12-27T09:00:00Z"
+   ],
+   "want": null
   }
  ]
 }

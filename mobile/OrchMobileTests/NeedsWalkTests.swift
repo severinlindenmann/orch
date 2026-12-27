@@ -7,7 +7,7 @@ import XCTest
     private var dir: URL!
     private var savedKeyStore = PhoneKey.store
     private let flags = ["mockReview", "mockWalk"]
-    private let keys = ["v2ClientIds", "chatRead", "v2ReadSent", HeldAccept.key]
+    private let keys = ["v2ClientIds", "v2Choices", "v2KeptCommands", "chatRead", "v2ReadSent", HeldAccept.key]
 
     override func setUp() async throws {
         Keychain.delete(); savedKeyStore = PhoneKey.store; PhoneKey.store = .memory()
@@ -101,6 +101,34 @@ import XCTest
         await until("dropped") { HeldAccept.all.isEmpty }
         let sent = await accepts(mock); XCTAssertEqual(sent.count, 0)
         XCTAssertNil(m.pendingAnswers[qid], "the card offers it again"); XCTAssertNotNil(try? result(m))
+    }
+
+    /// A result of the feed has no outbox: its Accept is written down before it is sent and goes with the next refresh.
+    func testAnAcceptOfTheFeedWaitsForAConnection() async throws {
+        let (m, mock) = try await model()
+        await mock.seedV2([MockV2.ticketQuestion()]); await mock.setFeedOn(true)
+        m.feedState = nil; m.feedCursor = nil; m.v2Missing = false
+        await m.refresh()
+        let c = try XCTUnwrap(m.v2.requests[MockV2.ticketQuestionId])
+        HeldAccept.all = [c.id: HeldAccept(id: c.id, workspace: c.owner, ticket: t, seen: "s", request: c)]
+        await mock.setOffline(true)
+        await m.answerRequest(c, option: c.options[0], keeps: true)
+        XCTAssertTrue(m.waitsForConnection(c.id), "written down"); XCTAssertNil(HeldAccept.all[c.id])
+        XCTAssertNil(m.v2Failed[c.id], "nothing to do for the person")
+        await mock.setOffline(false)
+        await m.refresh(); await m.refresh()
+        XCTAssertFalse(m.waitsForConnection(c.id)); XCTAssertEqual(m.v2Accepted[c.id], c.options[0].id)
+        let sent = await mock.feedSent.filter { $0["reply_to"]?.string == c.id }
+        XCTAssertEqual(Set(sent.map { $0["id"]?.string }).count, 1, "always the same message")
+    }
+
+    func testAWorkspaceTakenOffThePhoneTakesItsAcceptAlong() async throws {
+        let (m, mock) = try await model(hold: 1)
+        m.acceptResult(try result(m), seen: try stamp(m))
+        await m.removeWorkspace(ws)
+        XCTAssertTrue(HeldAccept.all.isEmpty)
+        try? await Task.sleep(for: .milliseconds(1300))
+        let sent = await accepts(mock); XCTAssertEqual(sent.count, 0)
     }
 
     func testWhatBecomesOfAHeldAccept() {

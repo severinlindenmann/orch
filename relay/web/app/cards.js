@@ -20,11 +20,15 @@
     const s = R.suggestion(option, because);
     return s ? `<p class="meta" data-because><strong>${esc(s.lead)}</strong> ${esc(s.reason)}</p>` : '';
   }
-  // a result that is one picture or page stands on its card, and a click opens it in full (ORCH-6361)
-  function oneResult(t) {
-    const v = t ? withFiles(t) : {}, files = Array.isArray(v.attachments) ? v.attachments : [];
-    if (files.length !== 1 || (v.away || []).length || (v.files_total || 0) > 1 || !viewOf(files[0], t)) return '';
-    return `<div class="result-grid" data-one-result>${resultCard(files[0], t, 0)}</div>`;
+  // A result that is one picture or page stands on its card, and a click opens it in full (ORCH-6361). Only the whole file
+  // list says so, and only one as new as the question: the computer is asked for it once, for the first three results.
+  const ONE_ASKED = new Set();
+  function oneResult(t, id, asked) {
+    if (!t) return '';
+    const p = pageOf(t), file = R.oneFile(withFiles(t), p ? p.listAt : t.at, asked);
+    if (file && viewOf(file, t)) return `<div class="result-grid" data-one-result>${resultCard(file, t, 0)}</div>`;
+    if (!file && !ONE_ASKED.has(id) && needsItems().filter((it) => (it.q ? isReviewQ(it.q) : it.m.subtype === 'review')).slice(0, 3).some((it) => it.id === id)) { ONE_ASKED.add(id); loadPage(t); }
+    return '';
   }
   function questionCard(q, where) {
     const m = q.message, qb = qbOf(q), id = m.id;
@@ -118,7 +122,7 @@
     return `<section class="card pad attention x-review" aria-labelledby="rv-${esc(id)}" data-qcard="${esc(id)}">
       <p class="eyebrow">${esc(eyebrow)}</p><h2 class="x-h2" id="rv-${esc(id)}">${esc(title)}</h2>${top}
       ${why.map((x) => `<p class="muted">${rich(x)}</p>`).join('')}
-      ${card ? previewHtml(card, files, id) : where !== 'ticket' ? oneResult(t) : ''}
+      ${card ? previewHtml(card, files, id) : where !== 'ticket' ? oneResult(t, id, m.created_at) : ''}
       <div class="field"><label for="rvc-${esc(id)}">Comment (optional)</label><textarea class="input x-comment" id="rvc-${esc(id)}" data-comment="${esc(id)}" placeholder="What should change?" maxlength="2000"></textarea></div>
       <div class="actions">${btns.map((b) => `<button type="button" class="btn ${b.primary ? 'primary' : 'outline'}" data-q="${esc(id)}" ${b.verdict ? `data-verdict="${esc(b.verdict)}"` : `data-answer="${esc(b.answer)}"`}${dis}>${esc(b.label)}</button>`).join('')}${open}${link}</div>
       ${V.answering[id] ? `<p class="qstatus pending" role="status"><span class="spinner x-spin" aria-hidden="true"></span> Sending…</p>` : ''}
