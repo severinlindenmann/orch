@@ -7,7 +7,7 @@ import pytest
 from test_relay_client import PEER, connect, msg
 from test_requests_on_phone import phone  # noqa: F401 - the fixture: a paired phone
 
-from orch import inbox_drop, relay, relay_space, relayask, runs, tickets
+from orch import inbox_drop, people, relay, relay_space, relayask, runs, tickets
 from orch.errors import Refused
 
 ME = "human:tester"
@@ -142,3 +142,60 @@ def test_a_third_workspace_or_a_pause_never_frees_a_talk_that_waits(proj, run, r
         with pytest.raises(Refused, match="waits for your person"):
             relay_space.next_hops(proj, PEER, tid, None)
         assert relay_space.next_hops(proj, "ws_third000", tid, None) == 1
+
+
+def _waiting_talk(proj, run, rel):
+    tid, asked = _our_ticket(proj, run, rel)
+    hops = {"text": "More?", "via": "helper", "hops": 3}
+    rel.inbox.append(msg("m_wait000000000001", "text", hops, reply_to=asked))
+    run("relay", "inbox")
+    (q,) = tickets.load(proj, tid)["questions"]
+    assert q["kind"] == relay_space.LOOP_KIND
+    return tid, q["id"], asked
+
+
+def test_leaving_the_ticket_out_does_not_get_past_the_stop(proj, run, rel, monkeypatch):
+    tid, _, _ = _waiting_talk(proj, run, rel)
+    for reply_to in ("m_wait000000000001", None):
+        monkeypatch.setenv("ORCH_TICKET", tid)
+        with pytest.raises(Refused, match="waits for your person"):
+            relay_space.next_hops(proj, PEER, None, reply_to)
+    monkeypatch.delenv("ORCH_TICKET")
+    with pytest.raises(Refused, match="waits for your person"):
+        relay_space.next_hops(proj, PEER, None, "m_wait000000000001")
+
+
+def test_their_word_that_a_person_wrote_frees_no_talk_that_waits_here(proj, run, rel):
+    tid, _, asked = _waiting_talk(proj, run, rel)
+    rel.inbox.append(msg("m_wait000000000002", "text", {"text": "Hi", "via": "dashboard"}, reply_to=asked))
+    run("relay", "inbox")
+    assert relay.pickups(proj, waiting=True) == [] and relay_space.waits(proj, tid, PEER) == 3
+
+
+def test_go_on_from_someone_who_may_not_start_work_frees_nothing(proj, run, rel, monkeypatch):
+    tid, qid, _ = _waiting_talk(proj, run, rel)
+    monkeypatch.setattr(people, "answer_still_ok", lambda *a, **k: False)
+    tickets.answer(proj, tid, qid, "Go on", ME, "dashboard")
+    relay.apply_request_answers(proj)
+    assert relay.pickups(proj, waiting=True) == [] and relay_space.waits(proj, tid, PEER) == 3
+
+
+def test_the_phone_rights_check_and_resend_know_the_card(proj, run, rel, monkeypatch):
+    tid, qid, _ = _waiting_talk(proj, run, rel)
+    asked = {"ticket": tid, "question_id": qid}
+    assert relay._phone_action(proj, asked) == "allow"
+    again = []
+    monkeypatch.setattr(relay, "send_question", lambda root, t, q: again.append(q["id"]))
+    relay._ask_again(proj, asked)
+    assert again == [qid]
+
+
+def test_a_long_task_keeps_its_name_on_the_card(proj, run, rel):
+    connect(run, rel)
+    body = {"title": "Delete the old backups", "text": "Hello!\nPlease do it today."}
+    rel.inbox.append(msg("m_deleg00000006260", "delegate", body))
+    run("relay", "inbox")
+    (q,) = [q for t in tickets.list_all(proj) for q in t["questions"]]
+    assert "Delete the old backups" in relayask.card_words(q)[1]
+    whole = relayask.whole_message(q)
+    assert whole.startswith("Delete the old backups") and "do it today" in whole

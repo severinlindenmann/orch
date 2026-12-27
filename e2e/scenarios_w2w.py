@@ -752,6 +752,13 @@ def flow_g(e):
     m2 = e.orchj(M, "relay", "send", i[F], "G2 the list", "--file", str(f), "--ticket", t, by="agent:e2e")["id"]
     n.tick(F)
     n.tick(M)
+    # ORCH-6254: question, answer, file, answer, and no person said a word: the second answer waits for them
+    held = [q for q in n.ticket(M, t).get("questions") or [] if q.get("kind") == "relay:loop" and q.get("answer") is None]
+    check(len(held) == 1 and held[0]["options"] == ["Go on", "Stop here"], f"the talk does not wait for Management's person: {held}")
+    rc, _, err = e.orch(M, "relay", "send", i[F], "G2b one more", "--ticket", t, by="agent:e2e", ok=False)
+    check(rc != 0 and "waits for your person" in err, f"a helper went on past the card: {rc} {err[-200:]}")
+    e.person(M, "answer", t, held[0]["id"], "Go on")
+    n.tick(M)
     m3, ft = _hand_over(n, t, "G3 sort the list", "Sort it")
     n.tick(F)
     n.tick(M)

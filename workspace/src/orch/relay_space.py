@@ -4,6 +4,7 @@ and the Inbox as the place where a rule or a person takes it from. A part of rel
 from __future__ import annotations
 
 import contextlib
+import os
 from pathlib import Path
 
 from orch.errors import Refused
@@ -53,25 +54,21 @@ def next_hops(root: Path, to: str, ticket: str | None, reply_to: str | None) -> 
     this ticket got from them, else the one `reply_to` names). 0: it answers nothing from them, or a person
     did something on the ticket since (then this is their talk, not one that runs by itself). Refused while
     the talk waits for the person, or was stopped by them."""
-    from orch import relay, tickets
+    from orch import relay
 
-    chain, tid = None, None
-    if ticket:
-        with contextlib.suppress(Refused, OSError, ValueError, KeyError):
-            tid = tickets.resolve(root, ticket)
-            chain = _chains((tickets.load(root, tid).get("ext") or {}).get("relay") or {}).get(to)
-    n, at = 0, ""
-    if chain and (_recent(chain.get("at")) or too_often(hops({"hops": chain.get("n")}))):  # a stop never ages
-        n, at = hops({"hops": chain.get("n")}), str(chain.get("at"))
-    elif reply_to:
+    seen = next((r for r in relay.pickups(root) if r.get("id") == reply_to), {}) if reply_to else {}
+    # also the run's own ticket and the one their message landed on: leaving --ticket out frees nothing
+    refs = dict.fromkeys(x for x in (ticket, os.environ.get("ORCH_TICKET"), seen.get("ticket")) if x)
+    counts = [c for ref in refs if (c := _count_of(root, ref, to)) is not None]
+    if not counts and reply_to:
         with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
             msg = relay.load_message(root, reply_to)
-            if msg.get("from") == to:
-                seen = next((r for r in relay.pickups(root) if r.get("id") == reply_to), {})
-                n, at = passed(root, msg), str(seen.get("at") or msg.get("created_at") or "")
-                tid = tid or seen.get("ticket")  # in Chat too: what a person wrote there since counts
-    if not at or (tid and _person_since(root, tid, at)):
+            at, tid = str(seen.get("at") or msg.get("created_at") or ""), seen.get("ticket") or ticket
+            if msg.get("from") == to and at and not (tid and _person_since(root, tid, at)):
+                counts = [passed(root, msg)]
+    if not counts or max(counts) < 0:
         return 0
+    n = max(counts)
     if too_often(n):  # a helper that already runs would else go on with them past the card
         raise Refused(
             "Not sent: this talk with the other workspace went on by itself more than twice, so it waits for "
@@ -79,6 +76,28 @@ def next_hops(root: Path, to: str, ticket: str | None, reply_to: str | None) -> 
             "answer from them."
         )
     return min(n + 1, 99)
+
+
+def _count_of(root: Path, ref: str, ws: str) -> int | None:
+    """The count of the talk with `ws` on a ticket;
+    -1 when a person here did something since, None: no talk."""
+    from orch import tickets
+
+    with contextlib.suppress(Refused, OSError, ValueError, KeyError):
+        tid = tickets.resolve(root, ref)
+        c = _chains((tickets.load(root, tid).get("ext") or {}).get("relay") or {}).get(ws)
+        if c is None:
+            return None
+        n, at = hops({"hops": c.get("n")}), str(c.get("at") or "")
+        if _recent(at) or too_often(n):  # a stop never ages
+            return -1 if _person_since(root, tid, at) else n
+    return None
+
+
+def waits(root: Path, tid: str, ws: str) -> int:
+    """The count of a talk with `ws` that waits for (or was stopped by) the person here, else 0."""
+    n = _count_of(root, tid, ws) or 0
+    return n if too_often(n) else 0
 
 
 def _chains(r: dict) -> dict[str, dict]:
@@ -103,17 +122,24 @@ def _recent(at) -> bool:
 
 
 def _person_since(root: Path, tid: str, at: str) -> bool:
-    from orch import history, runs, tickets
+    """A person who may decide here wrote or answered on the ticket since: not a Decline or Stop here, and on
+    the card of a talk that waits only a Go on that counts (relayask.choice)."""
+    from orch import history, people, relay, relayask, runs, tickets
 
     with contextlib.suppress(Refused, OSError, ValueError, KeyError):
         if runs.person_wrote_since(root, tid, at):
             return True
-        return any(
-            str(q.get("answered_by") or "").startswith("human:")
-            and str(q.get("answered_at") or "") >= at
-            and not (q.get("kind") == LOOP_KIND and q.get("answer") != GO)  # Stop here is no word to go on
-            for q in history.shown_ticket(root, tickets.load(root, tid)).get("questions") or []
-        )
+        for q in history.shown_ticket(root, tickets.load(root, tid)).get("questions") or []:
+            by, said = str(q.get("answered_by") or ""), str(q.get("answer") or "")
+            if not by.startswith("human:") or str(q.get("answered_at") or "") < at:
+                continue
+            if q.get("kind") == LOOP_KIND:
+                if relayask.choice(root, tid, q) == "go":
+                    return True
+            elif q.get("kind") in relay.PERSON_KINDS and (said.startswith(relayask.DECLINE) or said == "no"):
+                continue
+            elif people.answer_still_ok(root, tid, q["id"], by, "decide", via=q.get("via") or "cli"):
+                return True
     return False
 
 

@@ -3706,6 +3706,10 @@ def _note_group_refusal(root: Path, msg: dict, why: str, asked: dict | None = No
     chat_groups.note_answer_refused(root, asked, msg, why)
 
 
+# another workspace's work starts or goes on here, or words leave to it: only a person who may start work
+PERSON_KINDS = ("relay:allow", "relay:request", "relay:answer", "relay:loop")
+
+
 def _phone_action(root: Path, asked: dict | None) -> str:
     """What answering this question does, for the rights check: a relay:allow lets another workspace start
     work here, a Merge card merges; every other answer only decides."""
@@ -3715,7 +3719,7 @@ def _phone_action(root: Path, asked: dict | None) -> str:
     except (Refused, StopIteration, ValueError, KeyError, TypeError, OSError):
         return "answer"
     # these let another workspace's work start here, or words leave to it: only the person
-    if q.get("kind") in ("relay:allow", "relay:request", "relay:answer"):
+    if q.get("kind") in PERSON_KINDS:
         return "allow"
     return "merge" if review.merge_url(q) else "answer"
 
@@ -3745,7 +3749,7 @@ def _ask_again(root: Path, asked: dict | None, mid: str = "") -> None:
             return
         if isinstance(q.get("card"), dict):
             phone_view.send_card_again(root, t, q)
-        elif q.get("kind") in (None, "plain", "relay:allow", "relay:request", "relay:answer"):
+        elif q.get("kind") in (None, "plain", *PERSON_KINDS):
             send_question(root, t, q)
 
 
@@ -5371,7 +5375,9 @@ def _ensure_allow_question(root: Path, msg: dict, notify: bool = True) -> str:
 
         card = relayask.task_card(peer, task, said if said != task else "", whole and shortened(whole))
         if said != NOT_SHOWN:
-            card |= relayask.first_and_whole(root, b.get("text") or b.get("note"))
+            words = b.get("text") or b.get("note")
+            if relayask.first_and_whole(root, words):  # long: the task's name stays the line the card shows
+                card |= relayask.first_and_whole(root, f"{b.get('title') or task}\n\n{words}")
         text = relayask.task_words(card)
     options = ["once", "always", "no"] if grouped else [REQUEST_YES, REQUEST_NO]  # G11 wire words for a group
     if v2:
@@ -8098,7 +8104,8 @@ def _route_peer_text(
     from orch import inbox_drop
 
     closing = not force and not general and not new and _closes(root, msg, tid, rule, words)
-    n = 0 if force else relay_space.passed(root, msg)
+    # a talk that waits here is let go by this workspace's person only, whoever theirs says wrote
+    n = 0 if force else max(relay_space.passed(root, msg), relay_space.waits(root, tid, frm))
     loop = not force and not new and not closing and relay_space.too_often(n)  # ORCH-6254
     stopped = []
 

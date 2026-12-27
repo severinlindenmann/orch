@@ -633,12 +633,13 @@ def _writer_may(root: Path, i: dict) -> bool:
 
 
 def person_wrote_since(root: Path, tid: str, at: str) -> bool:
-    """A person wrote to the ticket or answered on it after `at` (read or not)."""
+    """A person who may start work wrote to the ticket or answered on it after `at` (read or not)."""
     return any(
         i.get("human") in (True, None)
         and i.get("via") not in ("start", "slots")
         and _human_author(i.get("by", ""), i.get("via"), i.get("kind"), i.get("phone"))
         and str(i.get("at") or "") >= at  # whole seconds: the same one counts
+        and _writer_may(root, i)
         for i in _pending_read(root, tid)
     )
 
