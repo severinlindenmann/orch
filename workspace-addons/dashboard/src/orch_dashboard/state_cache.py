@@ -262,7 +262,9 @@ class StateCache:
         # ORCH-6428: each part of a build with its time limit and its last known value
         self.parts = Parts(again=self.kick, on_slow=self.note_slow)
         self.slow: dict[str, dict] = {}  # what Health names (note_slow)
-        self.old_at: float | None = None  # the copy is from before a rest, changes since are being read (_mark_old)
+        self.old_at: float | None = (
+            None  # the copy is from before a rest, changes since are being read (_mark_old)
+        )
         # fingerprints of the last revisions served (ORCH-517): a poll that holds one of them gets only the change
         self.prints: OrderedDict[str, dict] = OrderedDict()
         self.prints_lock = threading.Lock()

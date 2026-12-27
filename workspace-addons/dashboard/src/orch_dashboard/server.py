@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from functools import partial
+from functools import partial, wraps
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
@@ -732,6 +732,20 @@ BROWSE_SCREEN = {
     "/api/browse/screen/input": ({"stream", "n", "data"}, 48 * 1024),
     "/api/browse/screen/act": ({"stream", "action", "epoch"}, 1024),
 }
+
+
+def _timed(answer):
+    """Health names a page answer that takes too long, or never comes (parts.Waiting, ORCH-6428)."""
+
+    @wraps(answer)
+    def timed(self):
+        waiting = getattr(getattr(self, "server", None), "waiting", None)
+        if waiting is None:
+            return answer(self)
+        with waiting.on(self.path.partition("?")[0]):
+            return answer(self)
+
+    return timed
 
 
 class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
@@ -1631,14 +1645,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         host = (self.headers.get("Host") or "").strip().lower()
         return origin.lower() in (f"http://{host}", f"https://{host}")
 
+    @_timed
     def do_GET(self):
-        waiting = getattr(self.server, "waiting", None)
-        if waiting is None:
-            return self._get()
-        with waiting.on(self.path.partition("?")[0]):  # Health names an answer that takes too long (ORCH-6428)
-            return self._get()
-
-    def _get(self):
         self._t_in = time.perf_counter()  # the speed chip's ping says how long this request was in here
         self._trace()
         path, _, query = self.path.partition("?")

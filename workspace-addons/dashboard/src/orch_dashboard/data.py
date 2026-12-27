@@ -3557,7 +3557,7 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
     f_ticket_chats = go("ticket_chats", load_ticket_chats, root, orch_bin) if with_addons else None
     f_services = go("services", load_services, root, orch_bin, default=[]) if with_addons else None
     f_groups = go("groups", mobile.load_groups, root, orch_bin) if with_addons else None
-    # beside the build: it asks the relay and the sharing server, and the other workspaces for their numbers
+    # beside the build: it asks the connected servers, and the other workspaces for their numbers
     f_look = go("look", look.load_look, root, orch_bin, fresh, beside=True) if with_settings else None
     f_settings = go("settings", load_settings, root, orch_bin) if with_settings else None
     try:
@@ -3623,7 +3623,9 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         "tickets": ticket_rows_view(tickets) if with_settings else tickets,
         # every ticket's count per status, finished ones too (the live rows above are open and recent only)
         "ticket_counts": counts,
-        "spaces": now("spaces", load_spaces, root, default=[]),  # ORCH-4223: Show menu and Space chips on the Tickets page
+        "spaces": now(
+            "spaces", load_spaces, root, default=[]
+        ),  # ORCH-4223: Show menu and Space chips on the Tickets page
         "skipped": skipped,
         # ORCH-5108: the ticket files no list can show, for the banner on Home and Tickets; live page only
         "broken_files": now("broken_files", load_broken_files, root, default=[]) if with_settings else [],

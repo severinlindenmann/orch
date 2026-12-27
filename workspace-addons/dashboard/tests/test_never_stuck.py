@@ -230,7 +230,10 @@ def test_the_first_look_after_a_rest_shows_the_old_copy_and_says_since_when(ws, 
         assert state["rev"] != cache.state["rev"]
         go.set()
         until = time.monotonic() + 10
-        while not any(t["title"] == "Made meanwhile" for t in cache.state["tickets"]) and time.monotonic() < until:
+        while (
+            not any(t["title"] == "Made meanwhile" for t in cache.state["tickets"])
+            and time.monotonic() < until
+        ):
             time.sleep(0.02)
         assert cache.get()[0]["late"] == []
     finally:
@@ -248,7 +251,9 @@ def test_after_an_update_or_an_addon_change_the_last_page_shows_at_once(ws, monk
     go = threading.Event()
     # the add-on list hangs too
     monkeypatch.setattr(data, "corrected_addons", lambda *a: go.wait(30))
-    monkeypatch.setattr(state_cache, "load_state", lambda *a, **kw: (go.wait(30), {"tickets": [], "rev": "n"})[1])
+    monkeypatch.setattr(
+        state_cache, "load_state", lambda *a, **kw: (go.wait(30), {"tickets": [], "rev": "n"})[1]
+    )
     cache = state_cache.StateCache(ws, "/no/such/orch")
     cache.expect_saved()
     threading.Thread(target=cache.warm, daemon=True).start()

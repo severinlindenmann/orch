@@ -100,6 +100,7 @@ class Parts:
         self.lock = threading.Lock()
         self.known: dict[str, _Part] = {}
         self.places = threading.Semaphore(SIDE)
+        self.times: dict[str, float] = {}  # seconds each part took last (e2e/perf/first_page.py prints them)
         self.timer: threading.Timer | None = None
         self.closed = False
 
@@ -150,6 +151,7 @@ class Parts:
                     part.has, part.value, part.wall = True, run.value, run.wall
                 if left and run.error is None:
                     part.unread = run
+            self.times[name] = run.took
             run.done.set()
             closed = self.closed
         if run.took >= SLOW and not run.beside:
@@ -308,11 +310,12 @@ def iso(at: float) -> str:
     return datetime.fromtimestamp(at, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+PAGES = {"/api/tickets": "Tickets page", "/api/sessions": "Live page", "/api/links": "Shared files"}
+
+
 class Waiting:
     """The page answers being made now. One over SLOW seconds is named in Health, also while it still does not
     answer: each new request looks at the ones before it."""
-
-    WORDS = {"/api/tickets": "Tickets page", "/api/sessions": "Live page", "/api/links": "Shared files"}
 
     def __init__(self, on_slow):
         self.on_slow, self.lock, self.now = on_slow, threading.Lock(), {}
@@ -320,7 +323,9 @@ class Waiting:
     @staticmethod
     def counts(path: str) -> bool:
         """An answer a person waits for: not a stream that stays open, not an add-on's own page."""
-        return path == "/" or (path.startswith("/api/") and not re.search(r"event|stream|activity|term", path))
+        return path == "/" or (
+            path.startswith("/api/") and not re.search(r"event|stream|activity|term", path)
+        )
 
     @contextlib.contextmanager
     def on(self, path: str):
@@ -342,7 +347,7 @@ class Waiting:
                 self._say(path, took)
 
     def _say(self, path: str, took: float) -> None:
-        self.on_slow(self.WORDS.get(path, "The page"), took)
+        self.on_slow(PAGES.get(path, "The page"), took)
 
 
 # ---- what Health says -------------------------------------------------------------------------------------------
