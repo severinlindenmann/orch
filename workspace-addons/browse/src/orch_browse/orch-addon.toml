@@ -26,7 +26,7 @@ when = "Facts from the web are needed: prices, places, opening hours, news, a na
 not_when = "All it needs is in the text or in this workspace. Code that is only to be changed. General knowledge."
 examples = ["What does a stand at the spring fair cost?", "Schau auf der Webseite der Gemeinde nach, wann die Sammelstelle offen hat"]
 words = ["on the web", "on the internet", "on their website", "look online", "im internet", "im netz", "auf der webseite"]
-tell = "Read the web pages it needs in the workspace's browser and name each source. Only read: sending, posting, buying or signing up needs the person's yes."
+tell = "Read the web pages it needs in the workspace's browser and name each source. Only read: sending, posting, buying or creating an account needs the person's yes."
 
 # How Settings shows it (ORCH-4149): its group on the Settings home, Can do now / Cannot do
 [about]

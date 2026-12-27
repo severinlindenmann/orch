@@ -482,7 +482,7 @@
     "name": "Read web pages",
     "not_when": "All it needs is in the text or in this workspace. Code that is only to be changed. General knowledge.",
     "say": "Your helper looks things up on the web.",
-    "tell": "Read the web pages it needs in the workspace's browser and name each source. Only read: sending, posting, buying or signing up needs the person's yes.",
+    "tell": "Read the web pages it needs in the workspace's browser and name each source. Only read: sending, posting, buying or creating an account needs the person's yes.",
     "when": "Facts from the web are needed: prices, places, opening hours, news, a named website, or how a page looks.",
     "words": [
      "on the web",
