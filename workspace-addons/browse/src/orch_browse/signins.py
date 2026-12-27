@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 from . import paths
 
 VISITED = "visited.json"
-MAX_VISITED = 2000
+MAX_VISITED = 10_000  # far past what a person signs in to: a dropped site would leave the list
 MAX_LISTED = 500
 # endings under which every name is a site of its own, beyond the two-part country ones (co.uk, com.au, ...)
 SHARED_ENDINGS = frozenset(
@@ -39,9 +39,11 @@ SHARED_ENDINGS = frozenset(
         "azurewebsites.net",
         "cloudfront.net",
         "appspot.com",
+        "blogspot.com",
+        "myshopify.com",
     )
 )
-COUNTRY_SECOND = frozenset(("co", "com", "net", "org", "ac", "gov", "edu"))
+COUNTRY_SECOND = frozenset(("co", "com", "net", "org", "ac", "gov", "edu", "ne", "or", "gob"))
 
 
 def site_of(host: str) -> str:

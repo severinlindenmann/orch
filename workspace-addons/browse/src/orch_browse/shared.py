@@ -32,6 +32,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import hold, netcheck, paths, realbrowser, screen, signins
+from .door import Refuse
 from .proxy import OpenFilter
 
 IDLE_SECONDS = 30 * 60
@@ -409,7 +410,7 @@ class Server:
             elif asked["do"] == "forget":
                 await self.forget(asked["site"])
             return {"ok": True, "sites": await self.signed_in()}
-        except (Refused, realbrowser.NoBrowser) as e:
+        except (Refused, Refuse, realbrowser.NoBrowser) as e:
             return {"ok": False, "why": str(e)[:300]}
         except Exception as e:  # noqa: BLE001 - the person hears that it did not work, never a half answer
             print(f"{time.strftime('%FT%T')} sign-ins: {type(e).__name__}: {e}", flush=True)
@@ -430,11 +431,14 @@ class Server:
         await self.ensure_browser()  # only the browser itself can take one site's sign-in out of its folder
         self.used()
         async with self.starting:
+            if not self.browser.running():  # it closed in the moment between
+                raise Refused("The browser just closed. Try again.")
             theirs = [o for o in self.origins if signins.site_of(urlsplit(o).hostname or "") == site]
             await self.door.forget(site, theirs)
             for o in theirs:
                 self.origins.pop(o, None)
-            signins.write_visited(self.folder, list(self.origins))
+            with contextlib.suppress(OSError):  # the sign-in is gone either way
+                signins.write_visited(self.folder, list(self.origins))
 
     async def forget_all(self) -> None:
         async with self.starting:  # nothing starts the browser while its folder goes

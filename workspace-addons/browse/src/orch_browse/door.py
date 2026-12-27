@@ -861,12 +861,7 @@ class Door:
         for tid, info in list(self.infos.items()):
             if signins.site_of(urlsplit(str(info.get("url") or "")).hostname or "") == site:
                 await self._close(tid)
-        mine = []
-        for c in await self.cookies():
-            key = c.get("partitionKey")
-            top = key.get("topLevelSite", "") if isinstance(key, dict) else ""
-            if site in (signins.site_of(c["domain"]), signins.site_of(urlsplit(top).hostname or "")):
-                mine.append(c)
+        mine = await self._cookies_of(site)
         hosts = {c["domain"].lstrip(".") for c in mine if signins.site_of(c["domain"]) == site}
         every = {*origins, *(f"{s}://{h}" for h in (*hosts, site) for s in ("https", "http"))}
         tid = (await self.link.call("Target.createTarget", {"url": "about:blank", "background": True}))[
@@ -881,8 +876,24 @@ class Door:
                 await self.link.call("Network.deleteCookies", which, sid)
             for o in sorted(every):
                 await self.link.call("Storage.clearDataForOrigin", {"origin": o, "storageTypes": "all"}, sid)
+            # a helper's page may have opened the site again meanwhile: what it wrote back goes too
+            for c in await self._cookies_of(site):
+                which = {k: c[k] for k in ("name", "domain", "path", "partitionKey") if k in c}
+                await self.link.call("Network.deleteCookies", which, sid)
+            if await self._cookies_of(site):
+                raise Refuse(f"{site} is still signed in: a page of it keeps signing in again. Try again.")
         finally:
             await self._close(tid)
+
+    async def _cookies_of(self, site: str) -> list[dict]:
+        """The site's cookies, also the ones it has inside other sites (and theirs inside it)."""
+        out = []
+        for c in await self.cookies():
+            key = c.get("partitionKey")
+            top = key.get("topLevelSite", "") if isinstance(key, dict) else ""
+            if site in (signins.site_of(c["domain"]), signins.site_of(urlsplit(top).hostname or "")):
+                out.append(c)
+        return out
 
     async def close_browser(self) -> None:
         """The polite end: cookies are written. Its pages go first, so the next start does not open them again."""
