@@ -18,11 +18,10 @@
 // out: the real path must lie under the folder's real path, checked again on the open file (F_GETPATH).
 // Pure parts are checked by `--selftest` (macActionsSelftest); nothing here runs without a request.
 //
-// Plugging in (ORCH-4451, companion/mac/maclink.swift): the picked folders and the app list live in Companion's
-// Mac settings (MacLink's `settings.folders`, `macFolderRefusal` decides what can be picked); `mac.status` is
-// answered by MacLink itself. A MacActionHandler adapter maps MacRequest -> `MacActions.run`/`runPut` and
-// MacResult -> MacActionResult (json bytes = JSONSerialization of `json`), with
-// `folders: { link.settings.folders.map { MacPickedFolder(id: $0.id, name: $0.name, path: $0.path) } }`.
+// Plugged in by MacLinkActions (macconnect.swift, ORCH-4901): the picked folders live in Companion's Mac settings
+// (MacLink's `settings.folders`, `macFolderRefusal` decides what can be picked); `mac.status` is answered by MacLink
+// itself. Not there yet, so refused with a reason: the card for mac.tell ("no_card"), the person's list of apps
+// ("app_not_in_list") and the front tab (`readsFrontTab`).
 
 import AppKit
 import CoreGraphics
@@ -278,6 +277,18 @@ final class MacActions {
     var apps: () -> [String]
     var hiddenApps: () -> Set<String> = { macHiddenApps }
     var tell: ((String, [String], String, @escaping (String?) -> Void) -> Void)?
+    /// The front tab in mac.whats_open. Off: the text macOS shows for the Automation permission says Companion never
+    /// reads the address of a page, and this would send it to the workspace.
+    var readsFrontTab = false
+    // What touches the screen, the clipboard and other apps; the self-test puts its own in.
+    var openLink: (URL) -> Bool = macOpenInBrowser
+    /// Open a document in the app with this bundle id (nil: the Mac's own choice).
+    var openDocument: (URL, String?) -> Bool = macOpenDocument
+    var reveal: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
+    var pasteboard: () -> NSPasteboard = { .general }
+    var mayTakePicture: () -> Bool = { CGPreflightScreenCaptureAccess() }  // looks only, never asks
+    var takePicture: (([String: Any], @escaping (MacResult) -> Void) -> Void)?
+    var lookAtOpen: (() -> MacResult)?
     var downloads = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
 
     init(puts: MacPuts, folders: @escaping () -> [MacPickedFolder], apps: @escaping () -> [String] = { [] }) {
@@ -288,8 +299,10 @@ final class MacActions {
 
     func run(_ action: String, _ args: [String: Any], workspaceName: String, done: @escaping (MacResult) -> Void) {
         switch action {
-        case "mac.screenshot": screenshot(args, done)
-        case "mac.whats_open": done(whatsOpen())
+        case "mac.screenshot":
+            guard mayTakePicture() else { return done(.failed("no_screen_permission")) }
+            if let takePicture { takePicture(args, done) } else { screenshot(args, done) }
+        case "mac.whats_open": done(lookAtOpen?() ?? whatsOpen())
         case "mac.open_url": done(openURL(args))
         case "mac.open_file": done(openFile(args))
         case "mac.files_list": done(filesList(args))
@@ -427,7 +440,7 @@ final class MacActions {
     // ---- opening
     func openURL(_ args: [String: Any]) -> MacResult {
         guard let u = macOpenableURL(args["url"] as? String ?? "") else { return .refused("not_https") }
-        return NSWorkspace.shared.open(u) ? .done(["opened": true]) : .failed("not_opened")
+        return openLink(u) ? .done(["opened": true]) : .failed("not_opened")
     }
 
     func openFile(_ args: [String: Any]) -> MacResult {
@@ -439,12 +452,7 @@ final class MacActions {
                 return .refused("not_a_plain_document")
             }
             let app: String? = kind == "pdf" || kind == "picture" ? "com.apple.Preview" : kind == "text" ? "com.apple.TextEdit" : nil
-            let url = URL(fileURLWithPath: real)
-            if let app, let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app) {
-                NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration())
-                return .done(["opened": true])
-            }
-            return NSWorkspace.shared.open(url) ? .done(["opened": true]) : .failed("not_opened")
+            return openDocument(URL(fileURLWithPath: real), app) ? .done(["opened": true]) : .failed("not_opened")
         }
         if let app = args["app"] as? String {
             guard apps().contains(app), let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app) else {
@@ -457,7 +465,7 @@ final class MacActions {
             switch macResolve(f, r["path"] as? String ?? "") {
             case .failure(let e): return refusedPath(e)
             case .success(let u):
-                NSWorkspace.shared.activateFileViewerSelecting([u])
+                reveal(u)
                 return .done(["opened": true])
             }
         }
@@ -467,12 +475,12 @@ final class MacActions {
     // ---- clipboard
     func clipboardSet(_ args: [String: Any]) -> MacResult {
         guard let t = args["text"] as? String, !t.isEmpty, t.utf8.count <= macTextMax else { return .refused("bad_text") }
-        let pb = NSPasteboard.general
+        let pb = pasteboard()
         pb.clearContents()
         return pb.setString(t, forType: .string) ? .done(["done": true]) : .failed("not_set")
     }
 
-    func clipboardGet() -> MacResult { Self.readClipboard(.general) }
+    func clipboardGet() -> MacResult { Self.readClipboard(pasteboard()) }
 
     static func readClipboard(_ pb: NSPasteboard) -> MacResult {
         if macClipboardConcealed((pb.types ?? []) + (pb.pasteboardItems ?? []).flatMap(\.types)) { return .refused("concealed") }
@@ -508,13 +516,12 @@ final class MacActions {
             .prefix(60)
             .map { a -> [String: Any] in ["name": a.localizedName ?? "", "windows": Array((titles[a.localizedName ?? ""] ?? []).prefix(20))] }
         var out: [String: Any] = ["front_app": hidden.contains(front?.bundleIdentifier ?? "") ? "" : (front?.localizedName ?? ""), "apps": apps]
-        if let b = front?.bundleIdentifier, let tab = macFrontTab(b) { out["front_tab"] = tab }
+        if readsFrontTab, let b = front?.bundleIdentifier, let tab = macFrontTab(b) { out["front_tab"] = tab }
         return .done(out)
     }
 
     // ---- screenshot
     func screenshot(_ args: [String: Any], _ done: @escaping (MacResult) -> Void) {
-        guard CGPreflightScreenCaptureAccess() else { return done(.failed("no_screen_permission")) }
         let target = args["target"] as? String ?? "window"
         let hidden = hiddenApps().union([Bundle.main.bundleIdentifier ?? "ch.orch.companion"])
         let frontBundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
@@ -561,6 +568,21 @@ final class MacActions {
             }
         }
     }
+}
+
+/// Open a link in the default browser itself: opened without naming it, macOS may hand the link to another app.
+func macOpenInBrowser(_ u: URL) -> Bool {
+    guard let any = URL(string: "https://example.com"), let browser = NSWorkspace.shared.urlForApplication(toOpen: any) else { return false }
+    NSWorkspace.shared.open([u], withApplicationAt: browser, configuration: NSWorkspace.OpenConfiguration())
+    return true
+}
+
+func macOpenDocument(_ u: URL, _ app: String?) -> Bool {
+    if let app, let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app) {
+        NSWorkspace.shared.open([u], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration())
+        return true
+    }
+    return NSWorkspace.shared.open(u)
 }
 
 /// One second for a browser's answer, not the system's two minutes: this runs on the thread that also handles Stop.

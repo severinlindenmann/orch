@@ -204,7 +204,13 @@ func macOutcomeWords(_ a: MacActivity) -> String {
     case ("done", "rule"): return "Allowed by your rule"
     case ("done", "once"): return "Allowed once"
     case ("done", "always"): return "Allowed: always for this ticket"
-    case ("failed", _): return a.reason == "upload_failed" ? "Allowed, but the file did not reach the relay" : "Allowed, but it did not work"
+    case ("failed", _):
+        switch a.reason {
+        case "upload_failed": return "Allowed, but the file did not reach the relay"
+        case "no_screen_permission": return "Not done: Companion may not record the screen"
+        case "no_card", "not_available": return "Not done: this Companion cannot do that yet"
+        default: return "Allowed, but it did not work"
+        }
     case ("refused", "off"): return "Refused: turned off"
     case ("refused", "person"): return "You said No"
     case ("refused", _):
@@ -221,6 +227,12 @@ func macOutcomeWords(_ a: MacActivity) -> String {
         case "app_not_allowed": return "Refused: app or site outside the session"
         case "unknown_browser": return "Refused: a browser orch cannot check"
         case "no_ticket": return "Refused: no ticket"
+        case "app_not_in_list": return "Refused: helpers cannot open apps yet"
+        case "unknown_folder": return "Refused: not a folder you picked"
+        case "blocked_path", "alias": return "Refused: outside your folders or private"
+        case "not_a_plain_document", "not_readable_kind": return "Refused: that kind of file"
+        case "concealed": return "Refused: a password was on the clipboard"
+        case "not_https": return "Refused: not a web address (https)"
         case "no_sign": return "Refused: this Companion cannot show the sign yet"
         default: return a.reason.hasPrefix("stopped_") ? "Refused: the session had ended" : "Refused"
         }

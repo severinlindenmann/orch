@@ -1080,6 +1080,13 @@ def explain(rec: dict) -> str:
             "needs_sites": " A browser needs --site.",
             "bad_sites": " Name one site, not an ending many sites share (github.io, co.uk).",
             "concealed": " A password manager marked what is on the clipboard as secret.",
+            "app_not_in_list": " Companion cannot open apps for a helper yet. Ask the person to open it.",
+            "unknown_folder": " That is not a folder the person picked: see orch personal mac files folders.",
+            "blocked_path": " That path is private or outside the folders the person picked.",
+            "alias": " An alias is not followed: name the file itself.",
+            "not_https": " Only plain https addresses open.",
+            "not_a_plain_document": " Only plain documents open from orch.",
+            "not_readable_kind": " Only text, PDF and pictures can be read; get copies the file.",
         }.get(reason, "")
         if reason.startswith("stopped_"):
             return f"{label}: the session ended ({reason[8:].replace('_', ' ')}). Do not start a new one on your own."
@@ -1090,6 +1097,13 @@ def explain(rec: dict) -> str:
     if s == "failed" and rec.get("reason") == "upload_failed":
         return f"{label}: it ran on the Mac, but its file did not reach the relay." + (
             DONT_RESEND if changes else " Ask again."
+        )
+    if s == "failed" and rec.get("reason") == "no_card":
+        return f"{label}: Companion on the Mac cannot show messages yet. Ask on the ticket: orch ask."
+    if s == "failed" and rec.get("reason") == "no_screen_permission":
+        return (
+            f"{label}: Companion may not record the screen on the Mac. The person allows it in "
+            "System Settings, Privacy & Security, Screen & System Audio Recording."
         )
     if s == "failed":
         return (

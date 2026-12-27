@@ -3,7 +3,7 @@ import Foundation
 
 // A person's Mac (ORCH-4451): sign-in, the workspaces the person ticks after the key check, the stream, the rules,
 // the ask card and Activity. The relay only passes sealed messages on; the Mac decides. Design note ORCH-4449 §1-§6.
-// The actions themselves (screenshot, files, …) plug in through MacActionHandler (ORCH-4452); this file answers
+// The actions themselves (screenshot, files, …) plug in through MacActionHandler (macconnect.swift); this file answers
 // mac.status itself and refuses an action no handler takes.
 
 /// A workspace the person checked (by the two codes) on this Mac: its sign key is trusted from then on.
@@ -82,8 +82,11 @@ struct MacActionResult {
 }
 
 protocol MacActionHandler: AnyObject {
-    /// Ask before it runs? (e.g. a screenshot under Ask is taken first and shown on the card)
-    func preview(_ r: MacRequest) async -> [UInt8]?
+    /// Why this Mac cannot do it whatever the person says (nil: it can). Said before a card comes, so it holds
+    /// nothing about the Mac's files, apps or windows.
+    func refusal(_ r: MacRequest) async -> MacActionResult?
+    /// A screenshot under Ask is taken first and shown on the card; Send sends exactly this picture.
+    func preview(_ r: MacRequest) async -> MacActionResult
     func run(_ r: MacRequest) async -> MacActionResult
 }
 
@@ -123,6 +126,8 @@ func macTarget(action: String, args: [String: MS.JSON], folders: [MacFolder],
         let u = args["url"]?.string ?? ""
         let host = URL(string: u)?.host?.lowercased()
         return (host ?? "", host ?? u, host)
+    case "mac.files_list" where args["folder"] == nil:
+        return ("", "the folders you picked", nil)
     case "mac.files_list", "mac.files_find", "mac.files_read", "mac.files_get":
         let f = args["folder"]?.string ?? ""
         let p = args["path"]?.string ?? (args["words"]?.string.map { "“\($0)”" } ?? "")
@@ -155,7 +160,7 @@ func macPresence() -> String {
 final class MacLink {
     let files: MacFiles
     let relay: MacRelay
-    weak var actions: MacActionHandler?
+    var actions: MacActionHandler?
 
     private(set) var settings: MacSettings
     private(set) var grants: [MacGrant]
@@ -689,6 +694,10 @@ final class MacLink {
         if r.action == "mac.session" { await takeSession(r, line: line); return }
         if macSessionActions.contains(r.action) { await takeInSession(r, line: line); return }
         guard let c = checked[r.ws] else { return }  // signed out since it came
+        if !signedIn || !usable(r.ws) {  // unticked since it came
+            await answer(r, status: "refused", decided: "off", reason: "off", line: line)
+            return
+        }
         let decision = macDecide(action: r.action, settings: settings, grants: grants, ws: r.ws, wsKey: c.short, ticket: r.ticket,
                                  target: t.target, host: t.host, runRead: runRead.has(r.ws, r.run, now: now()), now: now())
         if case let .refuse(decided, reason) = decision {
@@ -702,14 +711,21 @@ final class MacLink {
             return
         }
         files.write("limits.json", limits)
+        if decision == .ask { asking.insert(r.id) }  // counted from here on: nothing below may let a fourth card in
+        if let no = await actions?.refusal(r) {
+            asking.remove(r.id)
+            await answer(r, status: no.status, decided: "rule", reason: no.reason, line: line, result: no)
+            return
+        }
         var decided = "rule"
         if case let .allow(d) = decision { decided = d }
+        var taken: MacActionResult?  // the screenshot on the card (or why there is none)
         if decision == .ask {
-            asking.insert(r.id)
-            let preview = r.action == "mac.screenshot" ? await actions?.preview(r) : nil
+            if r.action == "mac.screenshot" { taken = await actions?.preview(r) }
+            let preview = taken?.status == "done" ? taken?.file : nil
             let ask = MacAsk(request: r.id, ws: r.ws, wsName: c.name, wsShort: c.short, nameChanged: !c.nameNow.isEmpty, ticket: r.ticket,
                              ticketTitle: r.ticketTitle, action: r.action, what: t.what,
-                             canAlways: !r.ticket.isEmpty && r.action != "mac.clipboard_set" && !(r.action == "mac.open_file" && t.target.isEmpty),
+                             canAlways: !r.ticket.isEmpty && r.action != "mac.clipboard_set" && r.action != "mac.screenshot" && !(r.action == "mac.open_file" && t.target.isEmpty),
                              preview: preview, text: r.action == "mac.clipboard_set" ? (r.args["text"]?.string ?? "") : "",
                              opens: r.action == "mac.open_file" ? macOpens(r.args) : "")
             let a = await askCard(ask, ws: r.ws)
@@ -721,6 +737,7 @@ final class MacLink {
             }
             switch a {
             case .once: decided = "once"
+            case .always where !ask.canAlways: decided = "once"
             case .always:
                 decided = "always"
                 grants.append(MacGrant(id: MacCrypto.newId("g_"), ws: r.ws, wsName: c.name, wsKey: c.short, ticket: r.ticket,
@@ -742,16 +759,29 @@ final class MacLink {
                 return
             }
         }
-        // allowed: run it
-        if macReadingActions.contains(r.action) { noteRead(r.ws, r.run) }
+        // allowed: run it (what the person turned off since it was decided stays off)
+        if let why = noLonger(r, key: c.key) {
+            await answer(r, status: "refused", decided: "off", reason: why, line: line)
+            return
+        }
+        let reads = macReadingActions.contains(r.action)
+        if reads { noteRead(r.ws, r.run) }
         let result: MacActionResult
         if r.action == "mac.status" {
             result = MacActionResult(status: "done", json: Array("{\"present\":\(MacCrypto.jstr(macPresence()))}".utf8))
+        } else if let taken {
+            result = taken  // the picture the person saw, never a new one
         } else if let h = actions {
             result = await h.run(r)
         } else {
             result = .failed("not_available")
         }
+        // turned off or unticked while it read: what it read stays here
+        if reads, let why = noLonger(r, key: c.key) {
+            await answer(r, status: "refused", decided: "off", reason: why, line: line)
+            return
+        }
+        if result.status == "refused" { decided = "rule" }  // the person said yes, a guard of the action said no
         await answer(r, status: result.status, decided: decided, reason: result.reason, line: line, result: result)
     }
 

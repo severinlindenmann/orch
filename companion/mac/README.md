@@ -153,6 +153,11 @@ call runs. An unsigned build never updates itself. The helper account can publis
 check is the barrier; the signing key is used only in the owner-run `release.sh` (it refuses to run in CI or a test
 home). `--check-update <app>` says whether an app would be accepted; `release.sh` runs it on the stapled build.
 
+This Mac, the actions (ORCH-4901): `macconnect.swift` hands a request that passed the workspace check, the rule and the
+card to `macactions.swift`. Not there yet, each refused with its reason: messages (`mac.tell`, `no_card`: the framed
+message card is missing), opening an app (`app_not_in_list`: there is no list the person fills) and the front browser
+tab in "What is open" (the Automation text in Info.plist says the address of a page is never read).
+
 Build: `companion/mac/build.sh [out-dir]` (ad-hoc signed, for tests). Release: `companion/mac/release.sh` signs
 with the Developer ID certificate (hardened runtime, `entitlements.plist`), notarizes with the App Store Connect
 key, staples, and makes `orch-Companion-X.Y.Z.dmg` (what people download: open it, drag orch Companion to

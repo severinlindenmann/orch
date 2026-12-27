@@ -1,0 +1,97 @@
+import Foundation
+
+// orch Companion: connects a request the Mac took (MacLink) to the actions (MacActions), ORCH-4901.
+//
+// MacLink did everything that decides before this is called: ticked and checked workspace, signature, the person's
+// rule, limits, the card. Here only the shape changes, plus what no answer of the person could allow (`refusal`).
+
+@MainActor
+final class MacLinkActions: MacActionHandler {
+    let mac: MacActions
+    /// One file action after the other, away from the main thread: a search or a big file never holds up Stop or a card.
+    private let fileWork = DispatchQueue(label: "orch.mac.files", qos: .userInitiated)
+
+    init(link: MacLink, home: URL) {
+        // read when the action looks, not when the request came: a folder removed meanwhile is gone
+        let picked = { [weak link] () -> [MacPickedFolder] in
+            let read = { MainActor.assumeIsolated { (link?.settings.folders ?? []).map { MacPickedFolder(id: $0.id, name: $0.name, path: $0.path) } } }
+            return Thread.isMainThread ? read() : DispatchQueue.main.sync(execute: read)
+        }
+        mac = MacActions(puts: MacPuts(home: home), folders: picked)
+    }
+
+    func refusal(_ r: MacRequest) async -> MacActionResult? {
+        let no: MacResult?
+        switch r.action {
+        case "mac.screenshot": no = mac.mayTakePicture() ? nil : .failed("no_screen_permission")
+        case "mac.tell": no = mac.tell == nil ? .failed("no_card") : nil
+        case "mac.open_url":
+            // the host the card names and a grant or the list of hosts is about is the host that opens
+            let u = r.args["url"]?.string ?? ""
+            let opens = macOpenableURL(u)?.host?.lowercased()
+            no = opens != nil && opens == macTarget(action: r.action, args: r.args, folders: []).host ? nil : .refused("not_https")
+        case "mac.open_file":
+            switch macOpens(r.args) {
+            case "app": no = mac.apps().contains(r.args["app"]?.string ?? "") ? nil : .refused("app_not_in_list")
+            case "reveal": no = known(r.args["reveal"]?.object?["folder"])
+            case "file": no = nil
+            default: no = .failed("bad_args")
+            }
+        case "mac.files_list": no = r.args["folder"] == nil ? nil : known(r.args["folder"])
+        case "mac.files_find", "mac.files_read", "mac.files_get": no = known(r.args["folder"])
+        default: no = nil
+        }
+        return no.map(Self.result)
+    }
+
+    private func known(_ folder: MS.JSON?) -> MacResult? {
+        mac.folders().contains { $0.id == folder?.string } ? nil : .refused("unknown_folder")
+    }
+
+    func preview(_ r: MacRequest) async -> MacActionResult { await run(r) }
+
+    func run(_ r: MacRequest) async -> MacActionResult {
+        let args = r.args.mapValues(Self.plain), mac = mac
+        let got: MacResult = await withCheckedContinuation { k in
+            switch r.action {
+            case "mac.files_put":
+                fileWork.async { k.resume(returning: r.file.isEmpty ? .failed("no_file") : mac.runPut(args, file: Data(r.file))) }
+            case "mac.files_list", "mac.files_find", "mac.files_read", "mac.files_get":
+                fileWork.async { mac.run(r.action, args, workspaceName: r.wsName) { k.resume(returning: $0) } }
+            default:
+                mac.run(r.action, args, workspaceName: r.wsName) { k.resume(returning: $0) }
+            }
+        }
+        return Self.result(got)
+    }
+
+    static func plain(_ v: MS.JSON) -> Any {
+        switch v {
+        case let .object(o): return o.mapValues(plain)
+        case let .array(a): return a.map(plain)
+        case let .string(s): return s
+        case let .int(n): return Int(n)
+        case let .bool(b): return b
+        case .null: return NSNull()
+        }
+    }
+
+    static func result(_ m: MacResult) -> MacActionResult {
+        if m.status != "done" {
+            var r = MacActionResult.failed(m.reason ?? "")
+            r.status = m.status
+            return r
+        }
+        guard let d = try? JSONSerialization.data(withJSONObject: m.json, options: [.sortedKeys]) else { return .failed("no_answer") }
+        return MacActionResult(status: "done", json: [UInt8](d), file: [UInt8](m.file))
+    }
+}
+
+extension MacLink {
+    /// The Mac part as the app runs it, with its actions.
+    static func withActions(home: URL, keys: MacKeyStore, tokens: MacTokenStore) -> MacLink {
+        let l = MacLink(home: home, keys: keys, tokens: tokens)
+        l.actions = MacLinkActions(link: l, home: home)
+        return l
+    }
+}
