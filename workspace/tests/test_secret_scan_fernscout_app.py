@@ -35,7 +35,7 @@ def _hits(proj, rel: str, text: str) -> list[dict]:
 
 @pytest.mark.parametrize("folder", [".", "server", "web", "demo-content", "ios"])
 def test_every_folder_of_the_app_passes(proj, folder):
-    # packed from a copy: the checkout may itself sit in a hidden folder, which orch never shares (the local check)
+    # packed from a copy: the local check's checkout sits in a hidden folder, which orch never shares
     app = proj / "fsmini"
     shutil.copytree(APP, app)
     assert publish.pack(app / folder, root=proj, name="travel")
