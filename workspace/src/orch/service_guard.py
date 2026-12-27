@@ -123,8 +123,8 @@ _REFUSED = {  # these subcommands are refused (_ALL: the whole command)
         + ("put", "new", "delete", "restore", "back", "sort")
     ),
     # sort and points ask that workspace's own AI and put items on tickets; put and move are the same act as
-    # `inbox put` by another name (ORCH-6294). reply speaks as the helper there, also on that person's phones; keep
-    # and kept hold that workspace's keys; daily --post writes its card in Chat (ORCH-6317)
+    # `inbox put` by another name (ORCH-6294). reply speaks as the helper there, also on that person's phones;
+    # keep and kept hold that workspace's keys; daily --post writes its card in Chat (ORCH-6317)
     "chat": frozenset({"sort", "points", "put", "move", "reply", "keep", "kept", "daily --post"}),
     "logins": _ALL,  # plain `orch logins` runs every check with the logins here; the rest changes them
     # not `pause`: the brake (R8.6) works from anywhere

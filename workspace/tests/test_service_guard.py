@@ -353,7 +353,7 @@ OTHER = [
     lambda w: ["chat", "points", "call.json"],
     lambda w: ["chat", "put", "m_abc", w.ticket_b],
     lambda w: ["chat", "move", "m_abc", w.ticket_b],
-    # ORCH-6317: it would speak as the helper there (also on that person's phones), keep keys there, write its card
+    # ORCH-6317: it would speak as the helper there (also on that person's phones), keep keys, write its card
     lambda w: ["chat", "reply", "from a run of A"],
     lambda w: ["chat", "reply", "from a run of A", "--ticket", w.ticket_b],
     lambda w: ["chat", "keep", "a login"],
