@@ -255,7 +255,16 @@ def _note_registered(root: Path, url: str, workspace: str, kid: str, state: str)
         )
 
 
-def register(root: Path) -> dict:
+def _own_public_part(root: Path, raw: bytes) -> str:
+    """The wire form of this workspace's own public key, only when `raw` is exactly that key as the guarded
+    key file gives it. It is random text that looks like an API key about once in 36,000 workspaces, and such
+    a workspace could never register (ORCH-6316). This one value skips the secret scan, nothing else does."""
+    if public_key(root) != raw:
+        raise Refused("That is not this workspace's own public key, so nothing was sent.")
+    return b64url(raw)
+
+
+def register(root: Path, timeout: float = 30) -> dict:
     """Make the pair if needed and register its public half with the connected relay. Returns
     {state, made, alg, public_key, key_id, fingerprint}; state is stored, unchanged, other_key (the relay
     holds a different key for this workspace) or not_supported (an older relay)."""
@@ -263,12 +272,12 @@ def register(root: Path) -> dict:
 
     cfg = net.load_service(root, "relay")
     raw, made = ensure(root)
-    body = {"alg": ALG, "public_key": b64url(raw)}
     out = {**info(raw), "made": made}
-    from orch import relay  # the one way out: its body is scanned like every relay call (R5.2)
+    from orch import relay
 
+    body = {"alg": ALG, "public_key": _own_public_part(root, raw)}  # all of the body: not scanned (R5.2)
     try:
-        status, resp = relay._api(root, "PUT", "/v1/me/signing-key", body, timeout=30)
+        status, resp = relay._call(root, "PUT", "/v1/me/signing-key", body, timeout)
     except Refused as e:
         code = getattr(e, "status", None)
         if code == 404:
@@ -282,6 +291,46 @@ def register(root: Path) -> dict:
     state = "stored" if status == 201 else "unchanged"
     _note_registered(root, cfg["url"], cfg["workspace"], out["key_id"], "registered")
     return {**out, "state": state}
+
+
+def with_own_key(root: Path, timeout: float, post):
+    """ORCH-6316: post() a message; when the relay has no signing key of this workspace, register it and post
+    once more. Not registered: the real reason and the next step, never only "no signing key". A relay that
+    gives no answer meanwhile, or a key this computer cannot read right now, keeps the message waiting."""
+    from orch import relay
+
+    try:
+        return post()
+    except Refused as e:
+        if getattr(e, "code", None) != "unknown_key":
+            raise
+    try:
+        state = register(root, timeout)["state"]
+    except (Refused, OSError, ValueError) as e:
+        status = getattr(e, "status", None)
+        if hasattr(e, "status") and (relay._unreachable(e) or status == 401):
+            raise  # no answer, or the access key: said and kept as for every call
+        said = str(e) if isinstance(e, Refused) else f"its file could not be used ({type(e).__name__})."
+        err = Refused(
+            f"The relay has no signing key of this workspace yet, and orch could not register it: {said} "
+            "Run orch relay key to try again" + (", then send the message again." if status else ".")
+        )
+        # the relay's no is an answer: the message does not wait. A fault on this computer: it waits
+        err.status, err.blocked = status, status is None
+        raise err from None
+    if state in ("stored", "unchanged"):
+        try:
+            return post()
+        except Refused as e:
+            if getattr(e, "code", None) != "unknown_key":
+                raise
+    err = Refused(
+        "The relay does not take this workspace's signing key"
+        + (": it holds a different one. " if state == "other_key" else ". ")
+        + "Ask the relay admin about it, then send the message again."
+    )
+    err.status = 422
+    raise err
 
 
 def needs_register(root: Path) -> bool:
