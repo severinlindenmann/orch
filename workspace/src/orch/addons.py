@@ -64,7 +64,7 @@ TOP_KEYS = frozenset(
     "before_start_required ticket_text "
     "api-credits setup run_card event_formats merge_queue chat_notes about permissions min_orch "
     "home_card ticket_panel commands outside_workspace rule_area starts_waiting "
-    "read_commands watch manager_task replaces".split()
+    "read_commands watch manager_task replaces mcp_server".split()
 )
 # [permissions] (ORCH-4320): what an add-on says it uses outside its own folder, shown on the add card and
 # marked when an update adds one. Declared, not enforced: an add-on runs as the person.
@@ -1926,6 +1926,7 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
         if not isinstance(q, dict) or set(q) != {"read", "add"} or not all(map(_args_ok, q.values())):
             raise _bad("[merge_queue] needs read and add command arguments")
     _check_setup(m)
+    _check_mcp_server(m)
     _check_run_card(m)
     _check_chat_notes(m)
     rc = m.get("read_commands")
@@ -2749,6 +2750,26 @@ def still_on(root: Path, name: str) -> bool:
     """For an add-on's background process: is it still turned on here? Also yes while the add-on list
     cannot be read, so a damaged file ends no running process."""
     return name in active(root) or list_problem(root) is not None
+
+
+def _check_mcp_server(m: dict) -> None:
+    """[mcp_server] (ORCH-4535): one program server of the add-on's own that every helper run gets."""
+    s = m.get("mcp_server")
+    if s is None:
+        return
+    if not (
+        isinstance(s, dict)
+        and not set(s) - {"name", "args", "platforms", "needs", "blocked_tools"}
+        and isinstance(s.get("name"), str)
+        and re.fullmatch(r"orch-[a-z0-9-]{1,30}", s["name"])
+        and _args_ok(s.get("args"))
+        and all(
+            isinstance(s.get(k, []), list)
+            and all(isinstance(x, str) and re.fullmatch(r"[a-z0-9_-]{1,30}", x) for x in s.get(k, []))
+            for k in ("platforms", "needs", "blocked_tools")
+        )
+    ):
+        raise _bad("[mcp_server] has a name starting with orch-, args, and only known keys next to them")
 
 
 def active(root: Path) -> dict[str, dict]:

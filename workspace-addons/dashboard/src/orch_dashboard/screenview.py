@@ -80,7 +80,17 @@ def state(root: Path) -> dict | None:
     if not browseview._alive(st.get("pid")):
         return None
     tickets = [t for t in st.get("tickets") or [] if isinstance(t, str) and browseview._TID.match(t)]
-    return {"tickets": tickets, "control": str(st.get("control") or "helper")}
+    # the helpers that wait for a person here (orch browse ask-person)
+    asking = {
+        t: a["why"]
+        for t, a in shared.asks(shared.home(root)).items()
+        if browseview._TID.match(t) and a["why"]
+    }
+    return {
+        "tickets": tickets,
+        "control": str(st.get("control") or "helper"),
+        **({"asking": asking} if asking else {}),
+    }
 
 
 def new_pass(root: Path, body: dict, tag: str, who: str) -> tuple[int, str]:

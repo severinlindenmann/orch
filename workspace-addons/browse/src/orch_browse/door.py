@@ -23,6 +23,7 @@ import itertools
 import json
 from collections.abc import Awaitable, Callable
 from http import HTTPStatus
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from websockets.asyncio.client import connect
@@ -232,6 +233,7 @@ class Client:
         self.sessions: dict[
             str, str | None
         ] = {}  # open session -> the session it was opened from (None: the top)
+        self.tab_of: dict[str, str] = {}  # session of a whole tab -> the tab
         self.nested: set[str] = set()  # sessions a page opened by itself: its frames and workers
         self.pages: dict[str, asyncio.Future] = {}  # tab the client is attached to by itself -> its session
         self.browser_sessions: set[str] = set()  # answered here; the browser never hears of them
@@ -282,6 +284,7 @@ class Client:
                 return
             parent = self.sessions.pop(sid)
             self.nested.discard(sid)
+            self.tab_of.pop(sid, None)
             for tid, s in list(self.pages.items()):
                 if s.done() and not s.cancelled() and s.exception() is None and s.result() == sid:
                     del self.pages[tid]
@@ -328,17 +331,44 @@ class Client:
 
         await self.link.send(method, params, sid, answer)
 
+    async def _picture(self, back: dict, params: dict, sid: str) -> None:
+        """A tab in the background stops drawing after a few pictures, and the next one hangs. It keeps drawing while
+        it is filmed: so film it, tiny, for as long as the picture takes, in a session the client never hears of."""
+        film = ""
+
+        async def answer(m: dict) -> None:
+            await self.tell({**back, **{k: m[k] for k in ("result", "error") if k in m}})
+            if film:
+                await self.link.send("Target.detachFromTarget", {"sessionId": film}, None, lambda _m: None)
+
+        with contextlib.suppress(Refuse, TimeoutError):  # without it the picture is asked for all the same
+            to = {"targetId": self.tab_of[sid], "flatten": True}
+            film = (await self.link.call("Target.attachToTarget", to))["sessionId"]
+            self.infos.pop(film, None)
+            tiny = {"format": "jpeg", "quality": 1, "maxWidth": 16, "maxHeight": 16}
+            await self.link.call("Page.startScreencast", tiny, film)
+        await self.link.send("Page.captureScreenshot", params, sid, answer)
+
     async def _command(self, back: dict, method: str, params: dict, sid: str | None) -> dict | None:
         """The answer, or None when the browser's own answer goes back."""
         if sid and sid not in self.browser_sessions:
             if sid not in self.sessions:
                 raise Refuse("Session with given id not found.")
             what = check_page_command(method, params)
+            if method == "DOM.setFileInputFiles":  # the two commands that give a page a file by its path
+                params = {**params, "files": self._files(params.get("files"))}
+            elif method == "Input.dispatchDragEvent" and isinstance(params.get("data"), dict):
+                data = params["data"]
+                if data.get("files"):
+                    params = {**params, "data": {**data, "files": self._files(data["files"])}}
             if what == "answer":
                 return {}
             if what == "pass":
                 if method == "Target.setAutoAttach":
                     params = {**params, "flatten": True}  # the old way wraps messages the door could not read
+                if method == "Page.captureScreenshot" and sid in self.tab_of:
+                    await self._picture(back, params, sid)
+                    return None
                 await self._pass(back, method, params, sid)
                 return None
         if method in WIPES:
@@ -362,6 +392,15 @@ class Client:
         if method == "Target.createBrowserContext":
             raise Refuse("The workspace's browser has one shared set of logins. Use its first context.")
         raise Refuse(f"{method} is not available in the workspace's browser.")
+
+    def _files(self, names) -> list[str]:
+        """The checked paths: the browser gets exactly what was looked at."""
+        if not isinstance(names, list):
+            return []
+        try:
+            return [str(self.door.uploadable(str(n))) for n in names]
+        except Exception as e:  # noqa: BLE001 - the reason goes to the client
+            raise Refuse(str(e)) from None
 
     def _own(self, params: dict) -> str:
         tid = str(params.get("targetId") or "")
@@ -434,6 +473,7 @@ class Client:
         sid = (await self.link.call("Target.attachToTarget", {"targetId": tid, "flatten": True}))["sessionId"]
         info = self.infos.pop(sid, None) or self.door.infos.get(tid) or {"targetId": tid, "type": "page"}
         self.sessions[sid] = parent
+        self.tab_of[sid] = tid
         await self.event(
             "Target.attachedToTarget",
             {"sessionId": sid, "targetInfo": info, "waitingForDebugger": False},
@@ -465,9 +505,17 @@ class Door:
         opened: Callable[[str, str], None] = lambda _t, _h: None,
         used: Callable[[], None] = lambda: None,
         health: dict | None = None,
+        room: Callable[[], Awaitable[None]] | None = None,
+        uploadable: Callable[[str], object] = lambda name: name,
+        downloads: Path | None = None,
+        downloaded: Callable[[str, Path, str, str], None] = lambda _t, _f, _n, _u: None,
     ):
         self.key_ticket, self.browser, self.opened, self.used = key_ticket, browser, opened, used
         self.health = health or {}
+        # room(): tabs of runs that have ended close before a new one is refused. downloads: where the browser
+        # puts a download; downloaded(ticket or "", file, suggested name, address) files it (ORCH-4535).
+        self.room, self.downloads, self.downloaded = room, downloads, downloaded
+        self.uploadable = uploadable  # raises for a file that never goes to a site
         self.port = 0
         self.server = None
         self.numbers = itertools.count(1)
@@ -484,6 +532,8 @@ class Door:
         self.reader: asyncio.Task | None = None
         self.infos: dict[str, dict] = {}  # every page the browser has
         self.owner: dict[str, str] = {}  # tab -> ticket
+        self.was: dict[str, str] = {}  # also of closed tabs: a download can outlive the tab that started it
+        self.coming: dict[str, tuple[str, str, str]] = {}  # download -> ticket, name, address
         self.hosts: dict[str, str] = {}
         self.context = ""
         self.opening = 0
@@ -505,6 +555,12 @@ class Door:
             "V8-Version": v.get("jsVersion", ""),
         }
         await self.link.call("Target.setDiscoverTargets", {"discover": True})
+        if self.downloads:
+            self.downloads.mkdir(mode=0o700, parents=True, exist_ok=True)
+            await self.link.call(
+                "Browser.setDownloadBehavior",
+                {"behavior": "allowAndName", "downloadPath": str(self.downloads), "eventsEnabled": True},
+            )
         # Tabs an earlier run left (the browser opens them again): one empty tab stays, it keeps the browser open.
         old = [
             t["targetId"]
@@ -533,7 +589,20 @@ class Door:
 
     async def _event(self, m: dict) -> None:
         method, params = m.get("method", ""), m.get("params") or {}
-        if method == "Target.targetDestroyed":
+        if method == "Browser.downloadWillBegin":
+            frame = str(params.get("frameId") or "")
+            self.coming[str(params.get("guid") or "")] = (
+                "" if frame in self.persons else self.was.get(frame, ""),
+                str(params.get("suggestedFilename") or ""),
+                str(params.get("url") or ""),
+            )
+        elif method == "Browser.downloadProgress":
+            guid, state = str(params.get("guid") or ""), params.get("state")
+            if state in ("completed", "canceled") and guid in self.coming:
+                ticket, name, url = self.coming.pop(guid)
+                if state == "completed" and self.downloads and guid and Path(guid).name == guid:
+                    self._spawn(asyncio.to_thread(self.downloaded, ticket, self.downloads / guid, name, url))
+        elif method == "Target.targetDestroyed":
             tid = params.get("targetId", "")
             self.infos.pop(tid, None)
             self.hosts.pop(tid, None)
@@ -614,7 +683,7 @@ class Door:
 
     def claim(self, tid: str, ticket: str) -> None:
         """The tab is this ticket's from now on, and so is every tab it opened before anyone knew that."""
-        self.owner[tid] = ticket
+        self.owner[tid] = self.was[tid] = ticket
         if self.theirs:  # a helper's tab that came late: never the person's, never left over their page
             self.persons.discard(tid)
             self._spawn(self._reject(tid))
@@ -633,8 +702,13 @@ class Door:
     def tabs_of(self, ticket: str) -> list[str]:
         return [t for t, k in self.owner.items() if k == ticket and t in self.infos]
 
+    def _full(self) -> bool:
+        return sum(1 for t in self.owner if t in self.infos) + self.opening >= MAX_TABS
+
     async def new_tab(self, ticket: str, params: dict) -> str:
-        if sum(1 for t in self.owner if t in self.infos) + self.opening >= MAX_TABS:
+        if self._full() and self.room:
+            await self.room()  # tabs of runs that have ended go first; a live run's tab never
+        if self._full():
             raise Refuse(
                 f"The browser has {MAX_TABS} tabs open, the most it may have. Close one you no longer need."
             )
@@ -645,12 +719,12 @@ class Door:
         return await asyncio.shield(made)
 
     async def _make_tab(self, ticket: str, params: dict) -> str:
-        allowed = ("url", "width", "height", "newWindow", "background")
+        # Always a tab behind the others, never a window: a normal new tab brings a Mac's browser to the front
+        # (spike ORCH-4533).
+        asked = {k: v for k, v in params.items() if k in ("url", "width", "height")}
         self.opening += 1
         try:
-            made = await self.link.call(
-                "Target.createTarget", {k: v for k, v in params.items() if k in allowed}
-            )
+            made = await self.link.call("Target.createTarget", {**asked, "background": True})
             tid = made["targetId"]
             if tid not in self.infos:
                 info = (await self.link.call("Target.getTargetInfo", {"targetId": tid}))["targetInfo"]
@@ -695,13 +769,17 @@ class Door:
         self.theirs = False
         self.free.set()
 
-    async def persons_window(self) -> None:
+    async def persons_window(self, prefer: str = "", ticket: str = "") -> None:
         """The address in front, opened afresh in a window of the person's own, on top of the helpers'. Their
         pages stay as they are underneath, without a way in."""
         url = ""
+        # only a tab of the asking ticket: the tab's id comes from a file a helper writes
+        asked = str(self.infos.get(prefer, {}).get("url") or "") if self.owner.get(prefer) == ticket else ""
         for tid, info in list(self.infos.items()):
             if str(info.get("url") or "").startswith(("http://", "https://")) and await self._shows(tid):
                 url = info["url"]
+        if asked.startswith(("http://", "https://")):
+            url = asked
         await self._open_window(url or "about:blank")
 
     async def _shows(self, tid: str) -> bool:
