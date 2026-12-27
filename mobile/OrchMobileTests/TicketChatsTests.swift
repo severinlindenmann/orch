@@ -152,6 +152,8 @@ final class TicketChatsTests: XCTestCase {
         XCTAssertEqual(R.parts(general, needsYou: true), [.needsYou("Needs your OK: "), .line("Hello")])
         let busy = R.preview(summary("ws_a", [topic("Mini GPS", .working, at: "2026-11-21T10:00:00Z")]))
         XCTAssertEqual(R.parts(busy, needsYou: true), [.needsYou("Needs your OK: "), .title("Mini GPS: "), .working("working…")])
+        // ORCH-6374: a computer that is not reachable is not working: the last line stands there instead
+        XCTAssertEqual(R.parts(busy, needsYou: true, away: true), [.needsYou("Needs your OK: "), .title("Mini GPS: "), .line(busy.text)])
     }
 
     func testWorkspacesNewestActivityFirst() {

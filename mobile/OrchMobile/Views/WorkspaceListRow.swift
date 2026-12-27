@@ -48,7 +48,9 @@ struct WorkspaceListRow: View, Equatable {
                                 Label("Computer not reachable", systemImage: "wifi.slash").themeFont(15).foregroundStyle(Theme.warn)
                                     .labelStyle(.titleAndIcon).accessibilityElement(children: .combine).accessibilityIdentifier("unreachable-\(summary.id)")
                             }
-                            previewText(line, needsYou: asks)
+                            // Reads the last contact itself, like the badge: the row is not built again for it
+                            WhenAway(workspace: summary.id) { _ in previewText(line, needsYou: asks, away: true) }
+                                here: { previewText(line, needsYou: asks) }
                                 .lineLimit(unreachable || slim ? 1 : ChatsRowRules.detailLines(typeSize.isAccessibilitySize, 2))
                         }.frame(maxWidth: .infinity, alignment: .leading)
                         ShellBadge(count: summary.unread, muted: muted).padding(.top, 2)
@@ -73,8 +75,8 @@ struct WorkspaceListRow: View, Equatable {
     }
 
     /// "Mini GPS: App Store release: working…": the chat title bright, the line muted, "working…" in the brand colour.
-    private func previewText(_ line: WorkspacesListRules.Preview, needsYou: Bool = false) -> Text {
-        WorkspacesListRules.parts(line, needsYou: needsYou).reduce(Text("")) { out, part in
+    private func previewText(_ line: WorkspacesListRules.Preview, needsYou: Bool, away: Bool = false) -> Text {
+        WorkspacesListRules.parts(line, needsYou: needsYou, away: away).reduce(Text("")) { out, part in
             switch part {
             case .needsYou(let words): out + Text(words).foregroundColor(Theme.warn)
             case .title(let words): out + Text(words).foregroundColor(Theme.text)

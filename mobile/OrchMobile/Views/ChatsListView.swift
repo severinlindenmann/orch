@@ -331,10 +331,11 @@ enum WorkspacesListRules {
     enum PreviewPart: Equatable { case needsYou(String), title(String), working(String), line(String) }
     /// "Needs your OK: " comes first on a row that waits, also when the newest line is in a topic and its title
     /// follows (ORCH-5517: the title used to replace the words).
-    static func parts(_ line: Preview, needsYou: Bool) -> [PreviewPart] {
+    /// `away`: the computer is not reachable (`AppModel.away`), so the last line stands in place of "working…" (ORCH-6374).
+    static func parts(_ line: Preview, needsYou: Bool, away: Bool = false) -> [PreviewPart] {
         var out: [PreviewPart] = needsYou ? [.needsYou(needsYouPrefix)] : []
         if let title = line.title { out.append(.title(title + ": ")) }
-        out.append(line.working ? .working("working…") : .line(line.text))
+        out.append(line.working && !away ? .working("working…") : .line(line.text))
         return out
     }
 
