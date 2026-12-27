@@ -657,6 +657,10 @@ opening its card in its ticket chat; the relay starts the push of such a questio
 WEB-12 · <the question>"). A name the relay finds not clean (empty, over 80 characters, a control character) is left
 out of the push. Absent when the ticket is in no Space; an older phone ignores it. ORCH-4228 (Spaces on the phone)
 replaces the row later.
+A question with a recommended option may carry `because` (ORCH-6361): why the helper suggests it (`orch ask --recommend
+--because`), one line, at most 200 characters, hidden and cut like the title. The phone and the web app show "Suggested:
+<option>. <reason>" under the question. Without a reason, or without `recommended`, there is no such line. The v2
+request carries it as `body.because`. An older phone ignores it (vectors/question-because-v1.json).
 With `[workflow] decision_first` on in the sending workspace (ORCH-2187, Focused review F) a question to the phones
 also carries `decision_first: true` and, when the helper gave them (`orch ask --if-wait --fact`), `if_wait` (one line,
 at most 200 characters) and `facts` (1 to 4 lines of at most 200 characters). The phone then draws the card as the

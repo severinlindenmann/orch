@@ -3558,6 +3558,14 @@ for v in dfvec["invalid"]:
     bad = {**dfvec["valid"][0]["message"], "body": {**dfvec["valid"][0]["message"]["body"], **v["body"]}}
     check("message", bad, False, f"question-decision-first vector invalid {v['name']}")
 
+# Why an answer is suggested (relay-api.md, Questions; ORCH-6361): additive, one bounded line.
+bcvec = json.loads((HERE / "vectors" / "question-because-v1.json").read_text(encoding="utf-8"))
+for v in bcvec["valid"]:
+    check("message", v["message"], True, f"question-because vector valid {v['name']}")
+for v in bcvec["invalid"]:
+    bad = {**bcvec["valid"][0]["message"], "body": {**bcvec["valid"][0]["message"]["body"], **v["body"]}}
+    check("message", bad, False, f"question-because vector invalid {v['name']}")
+
 # Ticket proposal question (relay-api.md, Ticket proposal question).
 pqvec = json.loads((HERE / "vectors" / "proposal-question-v1.json").read_text(encoding="utf-8"))
 for v in pqvec["valid"]:

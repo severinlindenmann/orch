@@ -2667,6 +2667,16 @@ def _question_decision(root: Path, q: dict) -> dict:
     return out
 
 
+def _question_because(root: Path, q: dict) -> dict:
+    """body.because (relay-api.md 'Questions', ORCH-6361): why the helper suggests the recommended option. Hidden
+    and cut like the title; without a recommended option, or when it cannot be shown safely, nothing."""
+    why = q.get("because")
+    if q.get("recommended") is None or not isinstance(why, str):
+        return {}
+    line = _phone_line(root, why, tickets.BECAUSE_MAX)
+    return {"because": line} if line else {}
+
+
 def send_question(
     root: Path,
     ticket: dict,
@@ -2694,6 +2704,7 @@ def send_question(
         if val is not None:
             body[key] = val
     body.update(_question_task(root, ticket, q))
+    body.update(_question_because(root, q))
     body.update(_question_decision(root, q))
     body.update(_question_space(root, ticket))
     body.update(_question_request_card(q))
