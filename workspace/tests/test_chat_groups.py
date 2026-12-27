@@ -826,7 +826,8 @@ def test_ticket_card_is_resent_when_it_changes(proj, run, rel, host):
         and c[1]["body"]["shared_ticket"]["rev"] == 2
         and len(c[1]["body"]["shared_ticket"]["checklist"]) == 2
     )
-    assert "ghp_" not in json.dumps(c[1]) and "seq" not in c[1]["body"]["group"]
+    # the body only: the random letters beside it can hold these four by chance (release 108)
+    assert "ghp_" not in json.dumps(c[1]["body"]) and "seq" not in c[1]["body"]["group"]
     for m in c:
         assert contract_errors(m) == []
     # never the history or other fields
