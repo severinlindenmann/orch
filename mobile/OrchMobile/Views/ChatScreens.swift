@@ -255,6 +255,8 @@ struct ConversationView: View {
     private var resolved: ConversationID { model.resolve(id) }
     /// One clock for the General "Working" receipt and the "is working…" line, so both end together.
     @State private var now = Date()
+    /// When this chat was opened: an answer given in it since brings the bar with the next one (ORCH-6361).
+    @State private var openedAt = Date()
     private var isGeneral: Bool { if case .general = resolved { true } else { false } }
     private var today: String { ChatDay.key(for: now) }
     private var allItems: [ConvItem] {
@@ -414,6 +416,9 @@ struct ConversationView: View {
                     }
                     if let q = reviewQuestion {
                         ReviewBar(question: q) { reply = ReplyPreview(messageId: q.id, title: "Changes:", quote: "", answering: q) }.id(q.id)
+                    }
+                    if space == nil, let next = model.nextNeed(after: resolved, opened: openedAt) {
+                        NextBar(next: next, onNext: { goOn(to: next.chat) }, onClose: { model.walkFrom = nil }).id(next.id)
                     }
                     Composer(target: resolved.target, placeholder: space == nil ? "Message…" : reply?.answersId == nil ? SpaceRules.tellLead : "Type your answer",
                              note: resolved.ticket == nil ? nil : ChatBuilder.composerNote(workspaceName: space == nil ? workspaceName : "The lead helper", running: space != nil ? leadWorks : ticket.map { TopicStatus($0) == .working }, review: ticket.map { TopicStatus($0) == .review } ?? false, finished: ticket.map { [.done, .dropped, .stopped, .didntWork].contains(TopicStatus($0)) } ?? false), reply: $reply, currentReviewId: reviewQuestion?.id, mentionables: mentionables)
@@ -914,6 +919,16 @@ struct ConversationView: View {
                 }
             }
         }
+    }
+    /// Next: that chat in the place of this one, so Back returns to where the walk began.
+    private func goOn(to chat: ConversationID) {
+        model.walkFrom = nil
+        let route: ChatRoute = switch chat {
+        case .general(let ws): .general(ws)
+        case .topic(let ws, let t): .ticket(workspace: ws, ticket: t)
+        case .starting(let ws, let id): .starting(workspace: ws, id: id)
+        }
+        if let swap = openRoute?.swap { swap(route) } else if let openRoute { openRoute(route) } else { model.path.append(route) }
     }
     /// A question of one of the Space's tickets in the Space's chat: which ticket asks, then the same card as in its own chat.
     private func spaceQuestion(_ item: ConvItem, chat: ConversationID) -> some View {

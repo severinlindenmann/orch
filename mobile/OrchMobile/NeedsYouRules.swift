@@ -8,12 +8,15 @@ enum NeedsYouRules {
     static let resultsTitle = "Results to check"
     static let empty = "Nothing needs you."
     static let openResult = "Open the result"
+    static let openFull = "Open in full"
+    static let notSent = "Your Accept was not sent. Try again."
 
     /// One card that holds up work: the chat it is in and the chat's own item (the card is drawn from it).
     struct Hold: Equatable, Identifiable {
         let conversation: ConversationID
         let item: ConvItem
         var id: String { item.id }
+        var kind: String { item.command != nil || item.question?.isAllow == true ? "Permission" : "Question" }
         /// The Space its ticket is in (ORCH-4228).
         var space: SpaceRef? { item.space }
     }

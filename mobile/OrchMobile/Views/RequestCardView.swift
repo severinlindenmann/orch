@@ -70,6 +70,7 @@ struct RequestCardView: View {
             } else if let waiting = model.v2Chosen[card.id], card.isOpen {
                 undoWindow(waiting)
             } else if card.isOpen && chosen == nil {
+                if let line = SuggestionRules.line(card) { SuggestionLine(line: line) }
                 buttons
                 CardFootRow { ownWaysOut } end: { Text(ChatBuilder.timeText(card.message.createdAt)).themeFont(13).foregroundStyle(Theme.muted) }
             }

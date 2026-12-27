@@ -28,9 +28,11 @@ struct NeedsYouView: View {
                         if model.showsLoadingPlaceholder {   // nothing is known yet: with a message above there is nothing more to say
                             if model.message == nil { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 40) }
                         } else {
+                            let idle = model.idleLists()
                             Text(NeedsYouRules.empty).themeFont(17).foregroundStyle(Theme.muted)
-                                .frame(maxWidth: .infinity).padding(.vertical, 40)
+                                .frame(maxWidth: .infinity, alignment: idle.isEmpty ? .center : .leading).padding(.vertical, idle.isEmpty ? 40 : 0)
                                 .accessibilityIdentifier("needs-empty")
+                            IdleLists(lists: idle) { open($0) }
                         }
                     }
                     if !list.holds.isEmpty {
@@ -42,7 +44,9 @@ struct NeedsYouView: View {
                     }
                     if !list.results.isEmpty {
                         Eyebrow(text: NeedsYouRules.resultsTitle).padding(.top, 8)
-                        ForEach(list.results) { result in resultCard(result, canRead: true).transition(slide) }
+                        ForEach(Array(list.results.enumerated()), id: \.element.id) { place, result in
+                            resultCard(result, shows: place < ResultLook.shownAtOnce, canRead: true).transition(slide)
+                        }
                     }
                     readLine(read)
                 }
@@ -76,7 +80,7 @@ struct NeedsYouView: View {
                     HoldCard(hold: hold, onOpen: { open(hold.conversation) }, onWriteOwn: { open(hold.conversation, reply: $0) },
                              onOpenArtifact: { openArtifact($0, in: hold.conversation) }).transition(.opacity)
                 }
-                ForEach(read.results) { result in resultCard(result, canRead: false).transition(.opacity) }
+                ForEach(read.results) { result in resultCard(result, shows: false, canRead: false).transition(.opacity) }
             }
         }
     }
@@ -112,23 +116,14 @@ struct NeedsYouView: View {
         if let url = item.webPage { openURL(url) } else if item.kind != ArtifactItem.Kind.link { viewing = item }
     }
 
-    private func resultCard(_ result: NeedsYouRules.Result, canRead: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(NeedsYouRules.place("Result", workspace: name(result.workspace), key: result.key, time: ShellTime.short(result.at)))
-                .themeFont(13).foregroundStyle(Theme.muted)
-            Text(result.title).themeFont(17, .semibold).fixedSize(horizontal: false, vertical: true)
-            Button(NeedsYouRules.openResult) { open(.topic(workspace: result.workspace, ticket: result.ticket)) }
-                .buttonStyle(ChoiceButtonStyle(primary: true))
-                .accessibilityIdentifier("needs-result-\(result.id)")
-            if canRead { MarkReadButton(id: result.id) { markRead(result.conversation) } }
-        }
-        .cardFrame(waits: false)
-        .accessibilityElement(children: .contain)
+    private func resultCard(_ result: NeedsYouRules.Result, shows: Bool, canRead: Bool) -> some View {
+        ResultCard(result: result, shows: shows, onOpen: { open(result.conversation) }, onAskChanges: { open(result.conversation, reply: $0) },
+                   onRead: canRead ? { markRead(result.conversation) } : nil)
     }
 }
 
 /// The quiet way off the list: the whole ticket is read, nothing is answered (ORCH-6352).
-private struct MarkReadButton: View {
+struct MarkReadButton: View {
     let id: String
     let read: () -> Void
     var body: some View {
@@ -156,9 +151,6 @@ struct HoldCard: View {
     private var chat: ConversationID { hold.conversation }
     private var ticket: Ticket? { chat.ticket.flatMap { model.ticket(chat.workspace, $0) } }
     private var name: String { model.workspace(chat.workspace).map { WorkspaceAlias.name(for: $0) } ?? "Workspace" }
-    private var kind: String {
-        hold.item.command != nil || hold.item.question?.isAllow == true ? "Permission" : "Question"
-    }
 
     var body: some View {
         let _ = aliasRevision
@@ -171,7 +163,7 @@ struct HoldCard: View {
 
     private var heading: some View {
         let key = hold.item.ticketKey ?? ticket?.key
-        let line = NeedsYouRules.place(kind, workspace: inSpace ? "" : name, key: inSpace ? key : hold.space?.name ?? key)
+        let line = NeedsYouRules.place(hold.kind, workspace: inSpace ? "" : name, key: inSpace ? key : hold.space?.name ?? key)
         return Button(action: onOpen) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {

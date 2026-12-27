@@ -36,7 +36,11 @@ struct ArtifactViewer: View {
         case failed(String)
     }
 
-    init(item: ArtifactItem, approval: ArtifactApproval? = nil) {
+    /// Its content is on screen: what was seen can be accepted (ORCH-6361).
+    private let onShown: (ArtifactItem) -> Void
+
+    init(item: ArtifactItem, approval: ArtifactApproval? = nil, onShown: @escaping (ArtifactItem) -> Void = { _ in }) {
+        self.onShown = onShown
         given = item
         self.approval = approval
     }
@@ -282,6 +286,7 @@ struct ArtifactViewer: View {
             }
             guard !Task.isCancelled else { return }
             loadState = .ready(content)
+            if content.canApprove { onShown(item) }
         } catch {
             guard !Task.isCancelled else { return }
             loadState = .failed(error.localizedDescription)

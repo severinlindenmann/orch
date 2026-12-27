@@ -398,6 +398,7 @@ extension AppModel {
     func undoRequest(_ id: String) {
         guard v2Chosen[id] != nil else { return }
         takeBackHeld(id)   // tapped on its notification (ORCH-5927)
+        takeBackAccept(id)
         v2ChosenTimers[id]?.cancel(); v2ChosenTimers[id] = nil; setV2Chosen(id, nil)
         haptic(.light)
     }
@@ -409,7 +410,8 @@ extension AppModel {
     }
     func sendChosenRequestsNow() {
         // one tapped on a notification waits out its own time: coming back to take it back must not send it
-        let held = HeldAnswer.all, ids = v2Chosen.keys.filter { held[$0] == nil }
+        // (an Accept on Needs you too: ORCH-6361)
+        let held = Set(HeldAnswer.all.keys).union(HeldAccept.all.keys), ids = v2Chosen.keys.filter { !held.contains($0) }
         guard !ids.isEmpty else { return }
         for id in ids { v2ChosenTimers[id]?.cancel() }
         #if canImport(UIKit)
@@ -451,6 +453,7 @@ extension AppModel {
             try await sendDevice(msg)
             forgetChoice(key)
             setV2Answer(card.id, accepted: .some(option.id)); keepReview(card.id, words: option.label)
+            walked(V2Place.conversation(card.message, workspaces: Set(workspaces.map(\.id))))
             announceV2((option.kind == .discard ? "Discarded. " : "Answered. ") + "\(senderName(card.owner)) is told.")
             await loadItems()
         } catch {
@@ -471,6 +474,7 @@ extension AppModel {
         setV2Answer(card.id, accepted: .some(nil), failed: .some(nil))
         try await answerWithFiles(files, to: card.id, feed: msg, answer: words, typed: typed, in: target)
         v2OwnWords[card.id] = words
+        walked(V2Place.conversation(card.message, workspaces: Set(workspaces.map(\.id))))
     }
     enum V2AnswerProblem: LocalizedError {
         case pairAgain

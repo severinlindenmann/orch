@@ -700,9 +700,18 @@ final class AppModel {
     func undoAnswer(_ q: Question) {
         guard !sendingAnswers.contains(q.id), pendingAnswers[q.id] != nil else { return }
         undoTimers[q.id]?.cancel(); undoTimers[q.id] = nil; pendingAnswers[q.id] = nil; pendingAnswerAt[q.id] = nil
-        chosenAnswers[q.id] = nil
+        chosenAnswers[q.id] = nil; takeBackAccept(q.id)
         haptic(.light)
     }
+    /// An Accept on Needs you shows as the chosen answer while it can be undone (HeldAccept.swift sends it); nil ends that.
+    func holdPending(_ qid: String, _ option: String?, at: Date = Date()) {
+        pendingAnswers[qid] = option; pendingAnswerAt[qid] = option == nil ? nil : at
+    }
+    @ObservationIgnored var acceptTimers: [String: Task<Void, Never>] = [:]
+    /// The Undo of an Accept on Needs you (ORCH-6361): longer than on a card, a whole result is accepted.
+    @ObservationIgnored var acceptHold: Double = 5
+    /// The chat this phone just answered in: it offers the next one that needs the person (WalkRules).
+    var walkFrom: WalkRules.Answered?
     /// The question and Discard flag of each answer in its undo window.
     @ObservationIgnored private var chosenAnswers: [String: (question: Question, discard: Bool)] = [:]
     /// Ends the undo window of one answer and sends it (a second call for the same answer does nothing).
@@ -1398,13 +1407,16 @@ final class AppModel {
         chooseAnswer(q, QuestionCardRules.discarded, discard: true)
     }
 
-    func answer(_ q: Question, with option: String, discard: Bool = false) async {
+    /// `queued`: called when the answer is in the outbox, before it is sent.
+    func answer(_ q: Question, with option: String, discard: Bool = false, queued: () -> Void = {}) async {
         if discard && !QuestionCardRules.showsDiscard(q) { return }
         if q.isAllow && !q.message.body.options.contains(option) { return }
         let me = credentials?.phoneId
         dropRefusedAnswer(to: q.id)
         outbox.enqueueAnswer(question: q, answer: option, discard: discard)
+        queued()
         markAnswered(q)
+        walked(q.message.ticket.map { .topic(workspace: q.message.from, ticket: $0) } ?? .general(workspace: q.message.from))
         let events = await outbox.flush(using: client, route: answerRoute)
         guard credentials?.phoneId == me, me != nil || useMock else { return }   // signed out meanwhile: drop the late result
         if events.contains(.offline) { transportDown = true; announcement = "No connection. Your answer waits on this phone." }
@@ -2233,6 +2245,7 @@ final class AppModel {
         v2 = V2Fold(); v2Cursor = nil; v2Missing = false; feedState = nil; feedCursor = nil; feedReread = false; v2CapsTold = false; v2Pending = [:]; v2Accepted = [:]; v2Failed = [:]; v2ChosenTimers.values.forEach { $0.cancel() }; v2ChosenTimers = [:]; v2Chosen = [:]; v2OwnWords = [:]; ownReviews = [:]; v2ClientIds = [:]; v2Choices = [:]; v2ReadSent = [:]; v2ReadApplied = [:]
         UserDefaults.standard.removeObject(forKey: "v2ReadSent"); UserDefaults.standard.removeObject(forKey: "v2ClientIds")
         keptCommands = []; KeptCommands.wipe(besideOutbox: outboxDirectory); HeldAnswer.all = [:]
+        HeldAccept.all = [:]; acceptTimers.values.forEach { $0.cancel() }; acceptTimers = [:]; walkFrom = nil
         UserDefaults.standard.removeObject(forKey: "chatOutbox")
         ticketPins = []; hiddenHere = HiddenWorkspaces(); needsRead = NeedsRead(); ticketFilter = TicketFilter(); readAllTimer?.cancel(); readAllTimer = nil; readAllUndo = nil; readAllWaiting = [:]
         reads.clear(); blobCache.empty(); BlobDiskCache.delete(blobDirectory); verifiedCardFiles = [:]

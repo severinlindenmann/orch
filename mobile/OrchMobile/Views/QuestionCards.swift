@@ -62,6 +62,7 @@ struct QuestionCard: View, Equatable {
                     selectedChip(q, answer: answer)
                     sendingLine(status ?? .sending)
                 } else {
+                    if let line = SuggestionRules.line(q) { SuggestionLine(line: line) }
                     options(q)
                     if let refused { notSentLine(refused) }
                 }

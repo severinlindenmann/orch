@@ -64,6 +64,8 @@ final class NoticeAnswerTests: XCTestCase {
         XCTAssertEqual(PushAnswer.choices(try checked(MockV2.pictureQuestion())), [], "its options are pictures")
         let q = MockV2.dayQuestion()
         XCTAssertEqual(PushAnswer.choices(try checked(q) { $0["details"] = .string("If you wait: the slot goes.") }), [], "there is more to read")
+        XCTAssertEqual(PushAnswer.choices(try checked(q) { $0["body"] = .object(["question_id": .string("q1"), "because": .string("It is free.")]) }).count, 2,
+                       "why an answer is suggested takes no button away (ORCH-6361)")
         XCTAssertEqual(PushAnswer.choices(try checked(q) { $0["attachments"] = .array([.object(["id": .string("a_bbbbbbbbbbbb")])]) }), [], "a file to look at")
         XCTAssertEqual(PushAnswer.choices(try checked(q) { $0["subtype"] = .string("review") }), [], "a review")
         XCTAssertEqual(PushAnswer.choices(try checked(q) { $0["body"] = .object(["question_id": .string("q1"), "allow_question": .bool(true)]) }), [], "a permission")
