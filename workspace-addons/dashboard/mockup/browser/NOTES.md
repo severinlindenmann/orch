@@ -60,6 +60,10 @@ picture; the product gets the real pictures from the browser add-on's stream.
   the count ("1,004 sites"), a search field once the list is longer than a glance, at most twenty rows ("And 999
   more sites. Search to find one."). "Add sites" takes one or a pasted list; before saving the page says what is
   stored under another name ("*.nzz.ch → nzz.ch") and what cannot be a site, then "Add 2 sites". Remove has Undo.
+- "All sites" (`?state=all`, ORCH-6376): one switch on top of the list. On: helpers open any site without asking, still to
+  read only; the list below is kept and rests, and "Your browser" opens any site too. Off: the list counts again. On first
+  use (`?state=first`) it sits under "Nothing else opens."; a ticket with a switch of its own is a row "All sites" with
+  its ticket and Remove. A `*` in "Add sites" is the same switch; in a pasted list the page says so before it saves.
 - Opening (`?state=opening`, ORCH-2458): starting can take over 10 s. From then on the row says the step and how
   long it has taken ("Starting the browser · 14 s. It can take up to a minute.") and has Cancel next to the busy
   "Opening…" button. Cancel puts the form back at once ("Cancelled. No browser stays open."); a browser that still

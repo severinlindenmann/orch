@@ -7,7 +7,7 @@ filter sits in front of it; the helper only gets a fixed set of commands. Off an
 In a helper's shell that step only says how a person does it: `orch browse setup`.
 
 What it guards against: a page tricking the helper into reaching this computer, the local network, cloud metadata
-or a site the person did not allow, and any send (form, beacon, POST) in this first step. What it does not guard
+or a site the person did not allow (with "All sites" on, every public site is allowed), and any send (form, beacon, POST) in this first step. What it does not guard
 against: a helper that breaks out with its own shell (same as today; said plainly in the wall note).
 
 ## Manifest (`workspace-addons/browse/src/orch_browse/orch-addon.toml`)
@@ -28,7 +28,8 @@ The ticket comes from `ORCH_TICKET` inside a helper run, else `--ticket <id>`.
 | `shot` | saves a PNG under `.orch/addons/browse/shots/<ticket>/` and prints its path |
 | `status` | open or not, the page; after an end the reason; the names behind the last "Not loaded" line (page content, up to 50, each shortened) |
 | `close` | closes the browser; the temporary profile folder is deleted |
-| `sites [list\|add\|remove] [<ticket>] <site>...` | the ticket's site list; `add`/`remove` refused inside a helper (a person runs it); local names and addresses refused |
+| `sites [list\|add\|remove] [<ticket>] <site>...` | the ticket's site list, with `--workspace` in place of the ticket the list for every ticket; `add`/`remove` refused inside a helper (a person runs it); local names and addresses refused. `"*"` alone is the switch "All sites" (below), `*.example.com` is example.com |
+| `ask-site <site>\|"*" "<why>"` | the helper's one card for a site that does not open (below) |
 | `setup` | a person downloads the pinned browser (`playwright install chromium-headless-shell`); in a helper's shell it asks for a yes typed at a terminal, without one it names the own terminal. `--check` only says whether it is downloaded (the add-on's self-check after an update) |
 
 Every answer after a page step adds, once each: what the broker stopped (a send, a WebSocket, a download, a file
@@ -38,11 +39,35 @@ never orch's own line (the page chose them, ORCH-3854/ORCH-3873).
 
 ## Files (`.orch/addons/browse/`, gitignored)
 - `sites/<ticket>.json`: `{"sites": ["example.com", ...]}`. A site entry covers the name and its subdomains. Missing =
-  empty (nothing opens); unreadable = nothing opens.
+  empty (nothing opens); unreadable = nothing opens. `sites/_workspace.json` is the list for every ticket. Both may hold
+  `"all": true` ("All sites" is on) and `"all_at"` (when that last changed, UTC); any other value of `all` = unreadable.
+- `sites/asked/<ticket>.json`: the ids of the ticket's `browse:sites` cards that were acted on.
 - `run/<ticket>/` (0700): `channel.json` (0600: socket or pipe address and the run's random key), `state.json`
   (`{"pid", "state": "ready"|"ended", "why"}`), `net.jsonl` (one line per connection: `t`, `host`, `port`,
   `verdict`, `why`; never paths or bodies), `broker.log`, `profile.path`.
 - `shots/<ticket>/page-<time>-<n>.png`.
+
+## All sites (ORCH-6376; owner, ORCH-4531: "right now full access")
+- One switch, for every ticket (the Browser page, `sites --workspace add "*"`) or for one ticket (`sites add <ticket> "*"`). On:
+  any site opens and the list is kept and rests. Off: the list counts again, from the next request, and an open
+  connection ends with the next data on it, in either direction.
+- What it does not change: the browser only reads (no sign-in, nothing sent; ORCH-4535 is that part). A web address
+  can itself carry words to a site, on a listed site as well: with every site open, that is any site. While a person drives,
+  "Forms may go to" still takes a site of the list only. Ports 80 and 443 only.
+- What stays shut whatever the switch says: this computer and orch's own services on it, the local network, cloud metadata
+  addresses, and every name one of whose answers points there (the check after the one lookup). The owner allowed the
+  local network for the real browser (ORCH-4531 q3); this browser keeps it closed, because it opens names a page chose and the
+  check of the address is what keeps such a page away from this computer. Not covered: the public address of the router the
+  computer sits behind, which orch does not know.
+- Only a person turns it on, by the rules of adding a site: never a helper's session, a page, an add-on page or another
+  workspace's helper; with a people list only the owner. Beyond adding a site, the command must name a person or run at a
+  terminal (a script orch does not know is refused). One line in the rules log (area `web`) per change.
+- `ask-site`: one question on the ticket (kind `browse:sites`, `contracts/addons/question-kinds.md`): `Allow <site>` (this ticket's
+  list), `Allow all sites` (every ticket), `No`. The ticket's next `orch browse` command acts on the answer, once per
+  question, and only on a person's own answer given on this computer to exactly the card orch words; never when the switch
+  changed after the answer, nor when the answer is more than 7 days old. One open card per ticket; a No is not asked again.
+- Versions: one from before the switch reads `sites` only, so there the list counts, and a list it saves has no switch. A
+  browser still running from before an update keeps to the list; `open` and `go` say to close it (`state.json` `all_sites`).
 
 ## The broker
 - One per ticket, a separate process (`python -m orch_browse.broker <root> <ticket>`). Channel: Unix socket in the
@@ -62,14 +87,15 @@ never orch's own line (the page chose them, ORCH-3854/ORCH-3873).
   `<-loopback>` keeps localhost on the proxy, `--host-resolver-rules=MAP * ~NOTFOUND` stops the browser's own name
   lookups, QUIC is off, WebRTC may only use the proxy, background traffic is off.
 - Per connection: port 80/443 only; local and metadata names refused by name; addresses refused (sites open by name);
-  the name must be on the site list; then one lookup whose every answer must be outside loopback, private, link-local,
+  the name must be on the site list, unless "All sites" is on; then one lookup whose every answer must be outside loopback, private, link-local,
   carrier NAT, unique local, multicast, reserved, benchmark, the same inside IPv4-mapped/compatible, 6to4, Teredo
   and NAT64 (well-known and the network's own prefix from `ipv4only.arpa`), and outside every network this computer
   is on. It connects to exactly the checked address.
 - Test-only exemption `ORCH_BROWSE_TEST_MAP` (name=127.0.0.1:port) is read only with `ORCH_HOME_STRICT=1`.
 
 ## Tests
-- Unit: `tests/test_netcheck.py`, `tests/test_proxy.py`, `tests/test_cli.py`.
+- Unit: `tests/test_netcheck.py`, `tests/test_proxy.py`, `tests/test_cli.py`, `tests/test_all_sites.py` (the switch, who may turn
+  it on, the card). The leak runs below run with the list and with "All sites" on.
 - Leak run with the real browser against a hostile test world (`tests/world.py`, `tests/test_wall_local.py`):
   canaries on 127.0.0.1 and ::1, an attacker site off the list, a page that tries fetch, images, frames, WebSockets,
   forms, beacons, redirects, prefetch, workers, WebRTC and tricky address spellings: zero hits. Runs on Linux, macOS

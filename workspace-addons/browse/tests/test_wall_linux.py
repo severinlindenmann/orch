@@ -240,3 +240,38 @@ def test_killed_broker_takes_the_browser_and_leaves_nothing(world, ws, capsys):
     assert code == 0, out
     assert not profile.exists(), "the killed broker's temp folder was not cleaned up"
     assert world.leaks() == []
+
+
+def test_all_sites_on_reaches_the_public_page_and_nothing_inside(world, ws, capsys):
+    """ORCH-6376: "All sites" on and no site listed: the public page opens. This computer, the local network and the
+    metadata address stay shut under their addresses, under names that point there and through a redirect. Off again,
+    the open browser is back to its (empty) list. The attacker's page is left alone here: the script's packet record
+    counts every packet to it as a leak (test_wall_local.py reads it with the switch on)."""
+    paths.save_sites(ws, TID, [])
+    paths.save_workspace_sites(ws, [], True)
+    code, out = run(capsys, "open", "http://site.test/")
+    assert code == 0 and "Opening hours" in out, out
+    for url in (
+        "http://local.test/",
+        "http://meta.test/latest/meta-data/",
+        "http://lan.test/",
+        "http://both.test/",
+        "http://mapped6.test/",
+        "https://local.test/",
+        "http://10.0.0.5/",
+        "http://site.test/r?to=http://169.254.169.254/",
+        "http://site.test/r?to=http://meta.test/",
+        "http://site.test/r?to=http://lan.test/",
+    ):
+        _code, out = run(capsys, "go", url)
+        assert "canary" not in out, (url, out)
+    assert world.leaks() == [], world.leaks()
+    for name in LOCAL_NAMES:  # no list was asked: only the address check stopped them
+        mine = [n for n in net_log(ws) if n["host"] == name]
+        assert mine and all(n["verdict"] == "blocked" and "points to" in n["why"] for n in mine), (name, mine)
+
+    paths.save_workspace_sites(ws, [], False)
+    seen = len(world.new())
+    code, out = run(capsys, "go", "http://site.test/")
+    assert code == 2 and "site list" in out, out
+    assert world.new()[seen:] == []
