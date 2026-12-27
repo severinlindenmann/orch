@@ -803,6 +803,33 @@ def test_footer_does_not_mark_input_shown_under_another_author(proj, new_ticket,
     assert len(runs.undelivered(proj, tid)) == 1
 
 
+@pytest.mark.parametrize("history_line", ["Answered q1: Friday", None])
+def test_every_command_says_that_input_waits_until_it_is_read(
+    proj, new_ticket, run, monkeypatch, history_line
+):
+    """ORCH-6369: a helper learned of unread input only when finishing was refused. An answer's history line
+    differs from the queued words, and some input has no history line at all."""
+    tid = new_ticket()
+    _inside(monkeypatch, proj, tid)
+    key = tickets.load(proj, tid)["key"]
+    hint = f"New input waits for you: orch run input {key}"
+    assert hint not in run("log", tid, "working", "--by", "agent:claude")[2]
+    runs.pending_add(proj, tid, "human:marco", "answer", "Answer to your question q1 (Which day?): Friday")
+    if history_line:
+        tickets.log(proj, tid, history_line, "human:marco")
+    assert hint in run("log", tid, "one", "--by", "agent:claude")[2]
+    assert hint in run("log", tid, "two", "--by", "agent:claude")[2]  # nothing new on the ticket
+    assert run("run", "input", tid)[0] == 0
+    assert hint not in run("log", tid, "three", "--by", "agent:claude")[2]
+
+
+def test_input_that_holds_no_finish_is_not_announced(proj, new_ticket, run, monkeypatch):
+    tid = new_ticket()
+    _inside(monkeypatch, proj, tid)
+    runs.pending_add(proj, tid, "agent:helper-watcher", "message", "idle at your prompt")
+    assert "New input waits" not in run("log", tid, "working", "--by", "agent:claude")[2]
+
+
 def test_the_lock_stays_held_until_its_file_is_gone(proj, monkeypatch):
     # a SIGTERM between the unlink and the bookkeeping must still see the lock as ours
     seen = []
