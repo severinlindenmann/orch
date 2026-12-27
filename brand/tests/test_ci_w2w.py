@@ -142,7 +142,8 @@ def test_every_flow_runs_in_exactly_one_part():
     assert first.index("MSG-C") < first.index("MSG-F")  # F needs the standing allow C gives
     # a new flow cannot be forgotten: every MSG scenario is in a part, or named here with why not
     elsewhere = {"MSG-I", "MSG-J", "MSG-M", "MSG-CTX", "MSG-CHAT-UI", "MSG-MOVE", "MSG-WEB-APP", "MSG-STORY",
-                 "MSG-SIM", "MSG-IN1", "MSG-IN2", "MSG-IN3", "MSG-IN4", "MSG-IN5", "MSG-IN6"}  # nightly or by hand
+                 "MSG-SIM", "MSG-IN1", "MSG-IN2", "MSG-IN3", "MSG-IN4", "MSG-IN5", "MSG-IN6",
+                 "MSG-IN7"}  # nightly or by hand
     registered = {m for p in (ROOT / "e2e").glob("scenarios_*.py")
                   for m in re.findall(r'scenario\("(MSG-[A-Z0-9-]+)"', p.read_text(encoding="utf-8"))}
     assert registered == set(ran) | elsewhere, registered ^ (set(ran) | elsewhere)

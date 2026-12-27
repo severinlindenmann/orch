@@ -74,7 +74,9 @@ text for everyone) and `AGENTS.md merge=union` in `.gitattributes`. Off removes 
                                   passed_on|inbox|delivered, where?, at, from}}, "asked": {"<ticket>/<workspace>":
                                   {message, question, at}}}; the newest 500 of each
     tickets/<ticket id>.json      the claim of the one agent run on that ticket (run.schema.json); <ticket id>.lock = O_EXCL lock file
-    pending/<ticket id>.jsonl     input waiting for a busy run, one line each (run-pending.schema.json)
+    pending/<ticket id>.jsonl     the one list of what a helper still has to read, one line each (run-pending.schema.json).
+                                  ORCH-6255: `wake` on a line says a helper must be started for it, and what became of that
+                                  (`orch.toread`, `orch run to-read`); the automation keeps no list of its own
     logs/<ticket id>-<run>.log    output of a oneshot run
     logs/<run>-start.log          what the terminal of a live start that died at once showed last (private, redacted)
     terminal-server.json          {current, older}: numbers of this folder's tmux servers; only after tmux was updated under a running one
@@ -332,7 +334,7 @@ Reject absolute paths, `..`, drive letters, and symlinks or hard links in archiv
    ORCH-4711: a ticket made from a workspace's plain message keeps `ext.relay.asks`: `[{from, message, result_sent?,
    results?, told?}]` (at most 10): the message its result answers, the id of the result sent, how many went, and a
    digest of the words and files told last. Each row of
-   `.orch/run/relay/pickups.json` keeps `rule`, the reason it landed there (inbox_sorted reasons, `put` for a move).
+   `.orch/run/relay/pickups.json` (where each message landed; what waits is in `run/pending`) keeps `rule`, the reason it landed there (inbox_sorted reasons, `put` for a move).
 4. `start` with key K runs the ticket whose `ext.relay.start_key` is K **and** `ext.relay.from` is the sender, while it is open/active/waiting; if there is none, a new ticket is made with that key.
 5. `answer` → written into the ticket's question (`via: relay` or `phone`); `refresh-hint` → the workspace runs the refresh by itself (inbox pull and Relay tab); `orch relay refresh` still works by hand.
 

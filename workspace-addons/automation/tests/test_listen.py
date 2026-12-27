@@ -386,11 +386,11 @@ def test_no_reason_for_a_start_holds_an_id():
     import inspect
     import re
 
-    from orch_automation import loop
+    from orch_automation import loop, readpass
 
     src = inspect.getsource(loop)
-    reasons = re.findall(r"start_run\(\s*tid,\s*(f?\"[^\"]*\")", src)
-    assert len(reasons) >= 5 and not [r for r in reasons if "{" in r]
+    reasons = re.findall(r"start_run\(\s*tid,\s*(f?\"[^\"]*\")", src) + list(readpass.REASON.values())
+    assert len(reasons) >= 10 and not [r for r in reasons if "{" in r]
 
 
 def test_answer_to_one_of_several_questions_resumes_a_stopped_phone_ticket_once(ws):

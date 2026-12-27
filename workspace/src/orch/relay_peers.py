@@ -510,7 +510,7 @@ def pickups(root: Path, waiting: bool = False) -> list[dict]:
     rows = [
         {"id": k, **v}
         for k, v in (data.items() if isinstance(data, dict) else [])
-        if isinstance(v, dict) and isinstance(v.get("ticket"), str)
+        if isinstance(v, dict) and isinstance(v.get("ticket"), str) and not v.get("shadow")
     ]
     return [
         r for r in rows if not waiting or not r.get("run") and not r.get("not_started") and not r.get("hold")
@@ -554,36 +554,6 @@ def _pickups_edit(root: Path, fn) -> None:
     data = {k: v for k, v in data.items() if k not in drop}
     p.parent.mkdir(parents=True, exist_ok=True)
     net.write_atomic(p, json.dumps(data, indent=1).encode("utf-8"), True)
-
-
-def pickup_started(root: Path, mid: str, run: str | None, note: str | None = None) -> dict:
-    """The automation host says which run took a passed-on text (run), or why none could (note)."""
-    relay._check_id(mid)
-    out: dict = {}
-
-    def fn(data):
-        rec = data.get(mid)
-        if not isinstance(rec, dict):
-            raise Refused(f"Message {mid} was not passed on to a ticket here.")
-        if run:
-            rec["run"] = clean_untrusted(run, 40)
-            rec["started_at"] = tickets.now()
-            rec.pop("not_started", None)
-        else:
-            rec["not_started"] = clean_untrusted(note or "no helper could be started", 200)
-        out.update({"id": mid, **rec})
-
-    with relay.locked(root):
-        try:
-            relay._pickups_edit(root, fn)
-        except OSError as e:
-            raise Refused(
-                f"orch could not read the pickup list just now ({e.strerror or e}). Try again in a moment."
-            ) from None
-    from orch import relayask
-
-    relayask.tell_working_quietly(root)
-    return out
 
 
 # ORCH-3932: where a workspace's message landed and why, in the words the ticket, Chat and the inbox show
@@ -1039,7 +1009,8 @@ def _route_peer_text(
             from orch import inbox_chat
 
             pid = inbox_chat._pid(mid, tid, "back", str(moves))
-        runs.pending_add(root, tid, by, "message", text, "relay", pid)
+        wake = {"kind": "peer_text", "msg": mid}  # starts nothing before its row below is there
+        runs.pending_add(root, tid, by, "message", text, "relay", pid, wake=wake)
 
     from orch import relayask
 
