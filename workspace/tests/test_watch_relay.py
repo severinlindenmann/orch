@@ -216,7 +216,7 @@ def test_an_event_marks_the_ticket_as_from_outside(ws, run, rel, new_ticket, sta
     )  # fmt: skip
     assert run("relay", "inbox")[0] == 0
     r = tickets.load(ws, tid)["ext"]["relay"]
-    assert r["outside"] is True and "outside_by" not in r  # not only an Inbox item's mark any more (ORCH-6334)
+    assert r["outside"] is True and "outside_by" not in r  # not only an Inbox item's (ORCH-6334)
 
 
 def test_an_event_from_another_workspace_or_for_another_event_starts_nothing(

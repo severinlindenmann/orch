@@ -7770,7 +7770,7 @@ def _note_thanks(root: Path, msg: dict, who: str, words: str) -> tuple[str, str 
         if mid in r.get("messages", []):
             return tickets.NO_WRITE
         r["messages"] = [*r.get("messages", []), mid][-50:]
-        r["outside"] = True  # their words are on it (dispatcher.refill)
+        tickets.set_outside(r)  # their words are on it (dispatcher.refill)
         tickets.add_history(t, _by_relay(frm), line, "relay")
 
     tickets.apply_op(root, tid, op, by=tickets.SYSTEM)
@@ -8077,7 +8077,7 @@ def _route_peer_text(
         if mid in r.get("messages", []) and not force:  # force: it may come back here (ORCH-5541)
             return tickets.NO_WRITE
         r["messages"] = [*(m for m in r.get("messages", []) if m != mid), mid][-50:]
-        r["outside"] = True  # stays when the id drops off the list (dispatcher.refill)
+        tickets.set_outside(r)  # stays when the id drops off the list (dispatcher.refill)
         if closing:
             _keep_line(r, got)
             tickets.add_history(t, by, line, "relay")
@@ -8624,7 +8624,7 @@ def _note_peer_status(root: Path, msg: dict) -> tuple[str, str | None]:
         if mid in r.get("messages", []):
             return tickets.NO_WRITE
         r["messages"] = [*r.get("messages", []), mid][-50:]
-        r["outside"] = True  # stays when the id drops off the list (dispatcher.refill)
+        tickets.set_outside(r)  # stays when the id drops off the list (dispatcher.refill)
         tickets.add_history(t, _by_relay(frm), line, "relay")
         if said and not _own_receipt(said):  # someone's words, whatever kind the sender gave them: ORCH-5594
             inbox_drop.several(t, r, {frm})

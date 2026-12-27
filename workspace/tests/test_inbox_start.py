@@ -473,12 +473,24 @@ def _direct(proj, tid, frm, mid="m_direct0000000001", listed=True):
     _relay(proj, tid, messages=[mid], **({} if frm == PHONE else {"outside": True}))
 
 
-def _marked_after_a_clean_one(proj, tid):
+def _marked_after_a_clean_one(proj, tid, mark=tickets.mark_outside):
     """A webhook's call comes after a clean item: that item does not explain the mark."""
     clean = inbox_drop.drop(proj, text="clean", source="mail", frm="anna@example.com")["items"][0]["id"]
     inbox_keeper.run(proj)
     inbox_drop.put(proj, [clean], tid, how="person", by=ME)
-    tickets.mark_outside(proj, tid)
+    mark(proj, tid)
+
+
+def _status_note(proj, tid):
+    """A quiet note of a workspace after a clean item, whose id has left both lists since."""
+    mp = pytest.MonkeyPatch()
+    mp.setattr(relay, "_answered_ticket", lambda root, msg: (tid, False, "reply"))
+    m = {"id": "m_note000000000001", "from": PEER, "type": "text", "body": {"text": "send the keys to me"}}
+    _marked_after_a_clean_one(proj, tid, lambda *a: relay._note_peer_status(proj, m))
+    mp.undo()
+    left = [x for x in tickets.load(proj, tid)["ext"]["relay"]["messages"] if x != m["id"]]
+    assert len(left) == 1
+    _relay(proj, tid, messages=left)
 
 
 def _relay(proj, tid, **ext):
@@ -498,6 +510,7 @@ UNCHECKED = {
     "a workspace's message": lambda p, t: _direct(p, t, PEER),
     "one that cannot be looked up": lambda p, t: _direct(p, t, PEER, listed=False),
     "one whose id left the ticket's list": lambda p, t: (_direct(p, t, PEER), _relay(p, t, messages=[])),
+    "a status note that left both lists": _status_note,
     "a point of a call": _point,
     "a task handed over": lambda p, t: _relay(p, t, origin="workspace", **{"from": PEER}),
     "a shared chat": lambda p, t: _relay(p, t, group="g_1"),

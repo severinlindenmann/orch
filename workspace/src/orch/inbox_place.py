@@ -378,7 +378,7 @@ def put_points(root: Path, mids: list[str], ref: str, *, by: str) -> dict:
         note += "\n".join([*rows_, "> " + _point_line({**first, "at": "", "who": ""})])
         note += f"\nWhy here: {inbox_sorted.REASONS['guess']}."
         r["messages"] = [*r.get("messages", []), *(p["id"] for p in new)][-50:]
-        r["outside"] = True  # what people said in a call: never started by itself (dispatcher.refill)
+        tickets.set_outside(r)  # what people said in a call: never started by itself (dispatcher.refill)
         tickets.add_history(tk, BY, note, VIA, chat=True)
         wrote.extend(p["id"] for p in new)
 

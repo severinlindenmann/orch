@@ -1652,6 +1652,13 @@ def outside_ext() -> dict[str, dict]:
     return {"relay": {"outside": True}}
 
 
+def set_outside(r: dict) -> None:
+    """The mark inside a ticket write (r: its ext.relay), for all but an item of the Inbox: that one says so in
+    `outside_by` (inbox_drop.mark_outside), and here it is no longer only such items."""
+    r["outside"] = True
+    r.pop("outside_by", None)
+
+
 def mark_outside(root: Path, tid: str) -> bool:
     """The same mark on a ticket that is there already, set before the words go on it. It stays when they are
     taken off again. True when it is new; marked already: nothing is written."""
@@ -1660,8 +1667,7 @@ def mark_outside(root: Path, tid: str) -> bool:
         r = ticket.setdefault("ext", {}).setdefault("relay", {})
         if r.get("outside") is True and "outside_by" not in r:
             return NO_WRITE
-        r["outside"] = True
-        r.pop("outside_by", None)  # not only items of the Inbox (inbox_drop.mark_outside)
+        set_outside(r)
         return True
 
     return apply_op(root, tid, op, by=SYSTEM)[1] is True
