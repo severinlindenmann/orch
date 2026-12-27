@@ -35,7 +35,9 @@ module.exports = {
     await act('spare.use', () => dlg.getByRole('button', { name: 'Save and switch on' }).click());
     await reload();
     await k('spare-chosen').waitFor();
-    must(/spare-key/.test(await k('spare-chosen').innerText()), 'the chosen sign-in is not shown after a reload');
+    const chosen = await k('spare-chosen').innerText();
+    must(/spare-key/.test(chosen), 'the chosen sign-in is not shown after a reload, but: ' + chosen
+      + ' · the server says ' + await page.evaluate(() => fetch('/api/spare').then(r => r.text())));
     must(await on(), 'sending is not on after choosing the sign-in');
 
     await act('spare.off', () => k('spare-switch').click());

@@ -4684,7 +4684,7 @@ def spare_op(root: Path, orch_bin: str | None, op: str, args, session: bool) -> 
     try:
         r = _run_with_fds(
             spareops.argv(tail), fds, check=False, cwd=root, capture_output=True, text=True,
-            stdin=subprocess.DEVNULL, timeout=60, env=env,
+            encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=60, env=env,
         )  # fmt: skip
     except subprocess.TimeoutExpired:
         return 504, "That took too long. Please try again.", None
