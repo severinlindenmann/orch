@@ -716,3 +716,6 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-26 (ORCH-6227, owner picked draft D4): **a ticket can be pinned** when it is made or opened, to follow it. Home
   shows only what is new on pinned tickets; the tab Pinned of Tickets keeps all of them, also closed ones with what came
   out, until they are unpinned. A pin never changes how a ticket runs or "I review the result".
+- 2026-12-18 (ORCH-4531 q2, owner; built as ORCH-4538): **the browser has full access by default, and locked mode is a
+  switch per workspace.** On gives each ticket a fresh browser that only reads listed sites and turns the shared one off,
+  with its sign-ins kept. Only a person switches it.

@@ -10,6 +10,7 @@ Everything lives in `<orch home>/browse/<workspace id>/` (0700):
   b.sock         the live view of its screen (screen.py), for this user only
   state.json     {pid, port, state, browser, screen, view, tickets, control, why}: what runs, never a key or the
                  private debugging port
+  locked.json    {"locked": true} while a person has locked mode on: this browser does not run (ORCH-4538)
   opened.jsonl   {t, ticket, host} for each site a ticket opened, and {t, host, why} for what was blocked
 """
 
@@ -64,6 +65,43 @@ def home(root: Path) -> Path:
         p.mkdir(parents=True, exist_ok=True)
         os.chmod(p, 0o700)
     return base / "browse" / wid
+
+
+# ------------------------------------------------------------------ locked mode
+
+LOCKED = (
+    "Locked mode is on, so the shared browser is off. Use orch browse open <address>: a fresh browser for the "
+    "ticket that only reads the listed sites."
+)
+
+
+def locked(root: Path) -> bool:
+    """A person has locked mode on (ORCH-4538): each ticket gets the walled browser (broker.py), and this one does
+    not run. The switch lies next to the logins, not in the workspace, so a changed workspace file never unlocks.
+    A file that cannot be read counts as on."""
+    try:
+        doc = json.loads((home(root) / "locked.json").read_text(encoding="utf-8"))
+        return doc["locked"] is not False
+    except (FileNotFoundError, Refused):  # Refused: no folder of its own, so no shared browser either
+        return False
+    except (OSError, ValueError, KeyError, TypeError):
+        return True
+
+
+def set_locked(root: Path, on: bool) -> bool:
+    """Turn locked mode on or off; the caller checked that a person asks. True: it was changed. On returns only when
+    the shared browser has ended; its keys end too, its logins stay."""
+    folder, was = home(root), locked(root)
+    paths._replace_text(folder / "locked.json", json.dumps({"locked": on}))
+    if on and realbrowser.supported():
+        with paths.start_lock(folder) as got:  # a start under way ends first; a later one reads the switch
+            if not got:
+                raise Refused(STILL_CLOSING)
+            stop(root)
+            _wait_ended(folder)
+        with _keys(folder) as keys:
+            keys.clear()
+    return was != on
 
 
 # ------------------------------------------------------------------ uploads
@@ -331,6 +369,8 @@ class Server:
         async with self.starting:
             if self.stopping.is_set():
                 raise Refused("The browser is closing. Try again in a minute.")
+            if locked(self.root):
+                raise Refused(LOCKED)
             if self.browser.running() and self.gone and not self.gone.done():
                 return self.browser.ws_url
             await self._after_end()
@@ -428,6 +468,9 @@ class Server:
         await self.door.drop({k["ticket"] for k in self.keys.values()})
 
     async def tick(self, n: int) -> None:
+        if locked(self.root):  # the switch stops it itself; this is for a switch that was cut off half way
+            self.stopping.set()
+            return
         if n % 5 == 0:
             await asyncio.to_thread(end_over, self.root, self.folder, {c.ticket for c in self.door.clients})
         self._load_keys()
@@ -497,12 +540,17 @@ class Server:
 
 
 BUSY = 3
+ENDED_SECONDS = 40
+STILL_CLOSING = "The browser is still closing. Look again in a minute: orch browse real status"
 
 
 def serve(root: Path, service: bool = False) -> int:
     if not realbrowser.supported():
         print("The real browser works on Linux for now.")
         return 2
+    if locked(root):
+        print(LOCKED)
+        return 0  # not a failure: the service tool does not start it again
     os.umask(0o077)  # every file here is the person's alone
     folder = home(root)
     lock = paths.broker_lock(folder)
@@ -607,6 +655,8 @@ def ensure(root: Path) -> int:
     """The door's port; starts the process that looks after the browser when it does not run."""
     if not realbrowser.supported():
         raise Refused("The real browser works on Linux for now. Use orch browse open here.")
+    if locked(root):
+        raise Refused(LOCKED)
     folder = home(root)
     port = health(folder)
     if port:
@@ -617,6 +667,8 @@ def ensure(root: Path) -> int:
         port = health(folder)
         if port:
             return port
+        if locked(root):  # turned on while this start waited
+            raise Refused(LOCKED)
         if not _start_service(root):
             _spawn(root, folder)
         deadline = time.monotonic() + 30
@@ -668,22 +720,54 @@ def stop(root: Path) -> bool:
             os.kill(pid, signal.SIGTERM)
         except (FileNotFoundError, ProcessLookupError):
             pass  # it just ended by itself
-    deadline = time.monotonic() + 40
+    _wait_ended(folder)
+    return True
+
+
+def _wait_ended(folder: Path) -> None:
+    deadline = time.monotonic() + ENDED_SECONDS
     while time.monotonic() < deadline:
         lock = paths.broker_lock(folder)
         if lock is not None:
             os.close(lock)
-            return True
+            return
         time.sleep(0.2)
-    raise Refused("The browser is still closing. Look again in a minute: orch browse real status")
+    raise Refused(STILL_CLOSING)
 
 
 MCP_PACKAGE = "@playwright/mcp@0.0.88"  # pinned; an update is its own pull request
 
 
+def _no_tools() -> int:
+    """The browser tools' server in locked mode: it answers and has no tool, so no helper's tool list shows a broken
+    server."""
+    for line in sys.stdin:
+        try:
+            msg = json.loads(line)
+            n, method, params = msg["id"], msg["method"], msg.get("params") or {}
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue  # a notification, or nothing to answer
+        out: dict = {"jsonrpc": "2.0", "id": n}
+        if method == "initialize":
+            out["result"] = {
+                "protocolVersion": params.get("protocolVersion") or "2025-06-18",
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "orch-browser", "version": "1"},
+                "instructions": LOCKED,
+            }
+        elif method in ("tools/list", "ping"):
+            out["result"] = {"tools": []} if method == "tools/list" else {}
+        else:
+            out["error"] = {"code": -32601, "message": LOCKED}
+        print(json.dumps(out), flush=True)
+    return 0
+
+
 def mcp(root: Path, ticket: str) -> int:
     """The browser tools of one helper run: Playwright's MCP server, attached to the door for this ticket. orch's
     MCP door starts it (manifest [mcp_server]). The key goes in its environment, never on a command line."""
+    if locked(root):
+        return _no_tools()
     npx = shutil.which("npx")
     if not npx:
         print("npx is not installed, so there are no browser tools.", file=sys.stderr)
@@ -730,6 +814,8 @@ def command(root: Path, rest: list[str], ticket, run: str, as_json: bool) -> tup
         st = status(root)
         if as_json:
             return 0, json.dumps(st)
+        if locked(root):
+            return 0, LOCKED
         if not st["running"]:
             return 0, "The workspace's browser does not run." + (
                 f" Last time: {st['why']}." if st.get("why") else ""

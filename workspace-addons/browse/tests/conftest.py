@@ -36,6 +36,18 @@ def _shell_exists() -> bool:
     return bool(base) and any(Path(base).glob("chromium_headless_shell-*"))
 
 
+WID = "0123456789abcdef0123456789abcdef"
+
+
+def lock(root: Path, home: Path) -> None:
+    """The workspace is in locked mode (ORCH-4538): the walled per-ticket browser answers, on Linux too. The switch is
+    written as a person's `orch browse locked on` leaves it; test_locked.py turns it on and off for real."""
+    (root / ".orch" / ".local-id").write_text(WID + "\n", encoding="utf-8")
+    folder = home / "browse" / WID
+    folder.mkdir(parents=True, mode=0o700)
+    (folder / "locked.json").write_text('{"locked": true}', encoding="utf-8")
+
+
 @pytest.fixture
 def ws(tmp_path, monkeypatch):
     root = tmp_path / "ws"
@@ -45,7 +57,7 @@ def ws(tmp_path, monkeypatch):
     )
     monkeypatch.setenv("ORCH_ROOT", str(root))
     monkeypatch.setenv("ORCH_HOME_STRICT", "1")
-    monkeypatch.setenv("ORCH_BROWSE_WALLED", "1")  # these tests are about the walled per-ticket browser
+    lock(root, Path(os.environ["ORCH_HOME"]))
     for k in ("ORCH_RUN", "ORCH_AGENT", "ORCH_TICKET"):
         monkeypatch.delenv(k, raising=False)
     return root
@@ -110,6 +122,11 @@ def core(monkeypatch):
     monkeypatch.delitem(sys.modules, "orch", raising=False)  # a fixture before this one may keep it out
     before = set(sys.modules)
     monkeypatch.syspath_prepend(str(CORE))
+    from orch import addons
+
+    monkeypatch.setattr(
+        addons, "real_home", lambda: Path(os.environ["HOME"])
+    )  # as isolated_orch_home, too early here
     yield
     for name in set(sys.modules) - before:
         if name == "orch" or name.startswith("orch."):

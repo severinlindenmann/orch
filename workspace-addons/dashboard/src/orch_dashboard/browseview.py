@@ -316,13 +316,14 @@ def _ticket_status(root: Path, tid: str) -> str:
 
 
 def sites(root: Path) -> dict:
-    """GET /api/browse/sites: {"on", "workspace": [site], "tickets": [{ticket, title, sites}], "error"?}. The
-    workspace's list holds for every ticket; a ticket's own extra sites are listed while the ticket is open
+    """GET /api/browse/sites: {"on", "locked", "workspace": [site], "tickets": [{ticket, title, sites}], "error"?}.
+    locked: a person has locked mode on (ORCH-4538), so the list counts for helpers; null where the computer has no
+    shared browser and the list always counts. The workspace's list holds for every ticket; a ticket's own extra sites are listed while the ticket is open
     (not done or dropped). A site on both lists is shown once, as the workspace's."""
     paths = _part("paths")
     if paths is None or not _on(root):
-        return {"on": False, "workspace": [], "tickets": []}
-    out: dict = {"on": True, "workspace": [], "tickets": [], "max": paths.MAX_SITES}
+        return {"on": False, "locked": None, "workspace": [], "tickets": []}
+    out: dict = {"on": True, "locked": locked(root), "workspace": [], "tickets": [], "max": paths.MAX_SITES}
     try:
         out["workspace"] = paths.load_workspace_sites(root)
     except (ValueError, OSError):
@@ -347,6 +348,25 @@ def sites(root: Path) -> dict:
         if len(out["tickets"]) >= SITES_TICKETS_MAX:
             break
     return out
+
+
+def locked(root: Path) -> bool | None:
+    """Is locked mode on? None: it changes nothing on this computer (no shared browser), or an older browse add-on."""
+    real, shared = _part("realbrowser"), _part("shared")
+    if real is None or not hasattr(shared, "locked") or not real.supported():
+        return None
+    return shared.locked(root)
+
+
+def locked_change(root: Path, body: dict, orch_bin: str | None = None) -> tuple[int, str]:
+    """POST /api/browse/locked {on} (the person's session): `orch browse locked on|off --by <person>`, the one way it
+    is switched. On answers when the shared browser has ended."""
+    if not _on(root) or locked(root) is None:
+        return 404, NOT_ON
+    if not isinstance(body.get("on"), bool):
+        return 400, "That request could not be read."
+    trouble = _browse_cli(root, orch_bin, ["locked", "on" if body["on"] else "off"], timeout=180)
+    return (409, trouble) if trouble else (200, json.dumps({"locked": locked(root)}))
 
 
 def sites_change(root: Path, body: dict, orch_bin: str | None = None) -> tuple[int, str]:
@@ -389,24 +409,22 @@ def sites_change(root: Path, body: dict, orch_bin: str | None = None) -> tuple[i
 
 
 def _sites_cli(root: Path, orch_bin: str | None, tid: str | None, verb: str, names: list[str]) -> str | None:
-    """`orch browse sites [--ticket <id> | --workspace] add|remove -` as the person, the sites on stdin. None when
-    it worked, else one plain sentence."""
+    """`orch browse sites [--ticket <id> | --workspace] add|remove -`, the sites on stdin."""
+    args = ["sites", *(["--ticket", tid] if tid else ["--workspace"]), verb, "-"]
+    return _browse_cli(root, orch_bin, args, "\n".join(names) + "\n")
+
+
+def _browse_cli(
+    root: Path, orch_bin: str | None, args: list[str], stdin: str = "", timeout: int = 60
+) -> str | None:
+    """`orch browse <args>` as the person. None when it worked, else one plain sentence."""
     import subprocess
 
     from . import actions
 
     if not orch_bin:
         return "The orch command is not available here."
-    argv = [
-        *actions.argv0(orch_bin),
-        "browse",
-        "sites",
-        *(["--ticket", tid] if tid else ["--workspace"]),
-        verb,
-        "-",
-        "--by",
-        actions.actor(root),
-    ]
+    argv = [*actions.argv0(orch_bin), "browse", *args, "--by", actions.actor(root)]
     try:
         r = actions._run(
             argv,
@@ -414,8 +432,8 @@ def _sites_cli(root: Path, orch_bin: str | None, tid: str | None, verb: str, nam
             cwd=root,
             capture_output=True,
             text=True,
-            input="\n".join(names) + "\n",
-            timeout=60,
+            input=stdin,
+            timeout=timeout,
             env=actions.human_env(root, orch_bin),
         )
     except subprocess.TimeoutExpired:
