@@ -826,7 +826,8 @@ def test_ticket_card_is_resent_when_it_changes(proj, run, rel, host):
         and c[1]["body"]["shared_ticket"]["rev"] == 2
         and len(c[1]["body"]["shared_ticket"]["checklist"]) == 2
     )
-    assert "ghp_" not in json.dumps(c[1]) and "seq" not in c[1]["body"]["group"]
+    # the body only: the random letters beside it can hold these four by chance (release 108)
+    assert "ghp_" not in json.dumps(c[1]["body"]) and "seq" not in c[1]["body"]["group"]
     for m in c:
         assert contract_errors(m) == []
     # never the history or other fields
@@ -2913,11 +2914,8 @@ def test_ordinary_allow_answers_with_the_old_words_still_work(proj, run, rel, wo
              "created_at": "2026-11-08T10:03:00Z", "body": {"title": f"Plain {n}", "text": "x"}}  # fmt: skip
         inbox(run, rel, d)
         t = next(t for t in tickets.list_all(proj) if t["questions"] and f"Plain {n}" in t["title"])
-        assert t["questions"][0]["options"] == [
-            "Allow this task",
-            "Always allow tasks from Finance",
-            "Decline",
-        ]  # New questions use RP4 words; old answers remain valid.
+        # ORCH-6254: the card says Do it or Decline, as a request's does; old answers remain valid.
+        assert t["questions"][0]["options"] == ["Do it", "Decline"]
         rel.sent.clear()
         run("answer", t["id"], "q1", word, "--via", "cli")
         relay_mod.apply_allow_answers(proj)

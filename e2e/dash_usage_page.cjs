@@ -110,7 +110,7 @@ function check(cond, msg) { if (!cond) throw new Error(msg); }
       await f.locator('[data-f=bar-save]').click();
       await until('Change rules closed after Save', async () => await edit.isVisible(), 60000);
       check(await f.locator('[data-save-bar]').isHidden(), 'the Save bar stayed after Save');
-      const subs = await f.locator('section[aria-label=Subscriptions] .usage-tile strong').allInnerTexts();
+      const subs = await f.locator('section[aria-label=Subscriptions] .usage-tile-h strong').allInnerTexts();
       check(subs.indexOf('backup') === 1, 'backup is not second after Save: ' + subs.join(', '));
       step('Save');
 

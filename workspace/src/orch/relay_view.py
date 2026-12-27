@@ -193,6 +193,8 @@ def record_sent(root: Path, msg: dict) -> None:
     if isinstance(upd, dict) and isinstance(upd.get("kind"), str):
         entry["update"] = upd["kind"][:20]  # an automatic status note, not something a person wrote
     body = msg.get("body") if isinstance(msg.get("body"), dict) else {}
+    if body.get("hops"):
+        entry["hops"] = body["hops"]  # ORCH-6254: an answer to it counts on from here
     if (
         msg["type"] in ("text", "file")
         and str(msg["to"]).startswith("ws_")

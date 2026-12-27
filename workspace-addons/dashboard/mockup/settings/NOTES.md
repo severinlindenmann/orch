@@ -533,6 +533,7 @@ the page is new work, not a move, and was not built here.
 
 - `settings-inbox.html`: Settings > Inbox, one switch and level per source, open from the start (ORCH-4547),
   with the accepted count. Mail is shown just turned on: a source from outside says its safety note once. Made from the running dashboard on sample data.
+  It has the four headings of ORCH-5016 like the other pages, and their Inbox row opens it.
 
 ## Made here (ORCH-4321)
 
