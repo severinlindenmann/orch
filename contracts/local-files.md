@@ -584,7 +584,7 @@ phone text, ORCH-4003 sends it), the dashboard's Inbox page (drag and drop, op `
   tickets its space may reach, also after it was placed or taken back, until a person takes it out of the space. Every start asks the start rule
   (`space`, `lead`): only an own item or one with the verdict `safe` (never `let_through`) while the Gatekeeper is on, and only when that
   holds for everything from outside on the ticket too (ORCH-6334: a message sent straight to it, a handed-over task, a point
-  of a call; a received id that cannot be looked up, or a mark `outside` without `outside_by`, is not clean),
+  of a call; a received id that cannot be looked up, or a mark `outside` without `outside_by`, so also one set before 27 Dec 2026, is not clean),
   `workflow.dispatcher` on, room on the ticket and the computer, at most 10 starts per space and day. What only lacks
   room is asked again, all of it, by each pass for 7 days; such a start never stands in the line for a free place. An older orch reads the level as `sort`.
 - **`hops`** (`body.hops`, additive): how often a workspace message was passed on by itself. A result sent back

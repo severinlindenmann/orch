@@ -104,6 +104,15 @@ def _sender(root: Path, sid: str, group: list[dict]) -> tuple[bool, str]:
     return True, ""
 
 
+def _from_own_phone(root: Path, mid: str) -> bool:
+    """A command of the person's phone (Start this ticket) is in no list: the message kept here says so."""
+    from orch import relay
+
+    with contextlib.suppress(Refused, OSError, ValueError, AttributeError):
+        return str(relay.load_message(root, mid).get("from") or "").startswith("ph_")
+    return False
+
+
 def _unchecked_on(root: Path, ticket: dict, ok) -> bool:
     """ORCH-6334: the ticket holds words from outside that are not `ok`, whatever way they came: by the Inbox,
     straight from another workspace, from a call. A received item nobody can look up counts, as in
@@ -117,7 +126,9 @@ def _unchecked_on(root: Path, ticket: dict, ok) -> bool:
         for e in rows
         if e["id"] in listed or any((x.get("ticket") or {}).get("id") == tid for x in [e, *e["earlier"]])
     ]
-    if not all(ok(e) for e in been) or dispatcher.outside_words(r, {e["id"] for e in rows if ok(e)}):
+    unlisted = listed - {e["id"] for e in rows}
+    fine = {e["id"] for e in rows if ok(e)} | {m for m in unlisted if _from_own_phone(root, m)}
+    if not all(ok(e) for e in been) or dispatcher.outside_words(r, fine):
         return True
     # marked by something that leaves no item to look up: a webhook, a call, news of a watched ticket
     return bool(r.get("outside")) and r.get("outside_by") != inbox_drop.VIA

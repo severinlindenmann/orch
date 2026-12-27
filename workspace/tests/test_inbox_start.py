@@ -541,6 +541,19 @@ def test_the_persons_phone_and_other_clean_items_hold_no_start(proj, space, star
     assert starts == [t["id"]] * 2
 
 
+@pytest.mark.parametrize("frm, begun", [(PHONE, {"started": 1}), (PEER, {"no": 1})])
+def test_a_start_from_the_persons_phone_holds_no_later_one(proj, space, starts, models, frm, begun):
+    """A command is on the ticket but in no list: the message kept here says who sent it."""
+    t, mid = _todo(proj, space), "m_command000000001"
+    p = proj / ".orch" / "inbox" / f"{mid}.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"id": mid, "from": frm, "type": "start", "body": {}}), encoding="utf-8")
+    _relay(proj, t["id"], messages=[mid])
+    models["say"] = {"do": "ticket", "ticket": t["key"]}
+    _mail(proj, space)
+    assert inbox_space.run(proj)["starts"] == begun
+
+
 def test_a_clean_item_taken_back_holds_no_start(proj, space, starts, models):
     t = _todo(proj, space)
     models["say"] = {"do": "ticket", "ticket": t["key"]}
