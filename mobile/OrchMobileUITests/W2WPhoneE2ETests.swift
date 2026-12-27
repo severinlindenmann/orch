@@ -376,6 +376,11 @@ final class W2WPhoneE2ETests: XCTestCase {
         var app = pair("M", notify: true).app
         letPhoneIn("M")
         let run = Int(Date().timeIntervalSince1970) % 100000
+        // and the person lets Management in, once per phone: until then its questions wait and do not show (ORCH-5779)
+        must(app, app.buttons["room-\(ws)"], "Management in Chats"); app.buttons["room-\(ws)"].tap()
+        let accept = el(app, "accept-workspace")
+        must(app, accept, "Accept Management on the phone"); accept.tap()
+        XCTAssertTrue(accept.waitForNonExistence(timeout: 10), "Management is accepted")
 
         // 1. from the notification
         XCUIDevice.shared.press(.home)
