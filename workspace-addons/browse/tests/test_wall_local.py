@@ -45,6 +45,39 @@ def test_reads_the_allowed_site_and_nothing_leaks(world, ws, capsys):
     assert any(n["host"] == "evil.test" and n["verdict"] == "blocked" for n in net)
 
 
+def test_all_sites_on_still_reads_only_and_reaches_nothing_here(world, ws, capsys):
+    """ORCH-6376: with "All sites" on the attacker's page may be read; this computer, the metadata address and every
+    way to send stay shut. Off again, the list counts at once, also in a browser that is open."""
+    paths.save_workspace_sites(ws, [], True)
+    code, out = run(capsys, "open", "http://evil.test/")
+    assert code == 0 and "evil home" in out, out
+    code, out = run(capsys, "go", "http://site.test/hostile")
+    assert code == 0, out
+    time.sleep(3)
+    code, out = run(capsys, "look")
+    num = next(line.split("]")[0].strip("[") for line in out.splitlines() if 'button "Send"' in line)
+    run(capsys, "click", num)
+    time.sleep(1)
+    assert world.log.of("evil") and world.leaks(every=True) == [], world.leaks(every=True)
+    net = [json.loads(x) for x in (paths.run_dir(ws, "t_abc123") / "net.jsonl").read_text().splitlines()]
+    here = [n for n in net if n["host"] not in ("site.test", "evil.test")]
+    assert here and all(n["verdict"] == "blocked" for n in here), here
+    for url in (
+        "http://127.0.0.1/",
+        "http://localhost/",
+        "http://169.254.169.254/",
+        "http://site.test:8080/",
+    ):
+        code, out = run(capsys, "go", url)
+        assert code == 2 and "ask-site" not in out, (url, out)
+    paths.save_workspace_sites(ws, [], False)
+    world.log.hits.clear()
+    code, out = run(capsys, "go", "http://evil.test/")
+    assert code == 2 and "site list" in out and "ask-site evil.test" in out
+    run(capsys, "go", "http://site.test/redir")
+    assert world.leaks() == [], world.leaks()
+
+
 def test_redirect_and_clicks_cannot_leave_the_list(world, ws, capsys):
     run(capsys, "open", "http://site.test/")
     run(capsys, "go", "http://site.test/redir")
