@@ -10,6 +10,15 @@ from fakes import WS
 PEER = "ws_reports001"
 
 
+@pytest.fixture(autouse=True)
+def no_retry_pauses(monkeypatch):
+    """A stopped fake relay costs 1+2+4 s of real retry pauses per request: about a minute in this file, in a
+    clock check that runs close to its time limit (ORCH-6364). Same number of tries, no pause."""
+    from orch import net
+
+    monkeypatch.setattr(net, "RETRY_DELAYS", (0,) * len(net.RETRY_DELAYS))
+
+
 @pytest.fixture
 def ghome(proj, monkeypatch):
     """A usable guarded orch home for the proj workspace (the real pairing rules are tested in
