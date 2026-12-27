@@ -362,7 +362,7 @@ def test_site_list_empty_states_and_mistakes(ws, capsys):
     code, out = run(capsys, "sites", "list", "--ticket", "t_abc123")
     assert code == 0 and "empty" in out
     code, out = run(capsys, "sites", "list", "--ticket", "t_abc123", "--json")
-    assert json.loads(out) == {"ticket": "t_abc123", "sites": [], "by_source": []}
+    assert json.loads(out) == {"ticket": "t_abc123", "sites": [], "by_source": [], "all": False}
     code, out = run(capsys, "sites", "add", "--ticket", "t_abc123")
     assert code == 2 and out.startswith("orch browse sites [list|add|remove]")
     code, out = run(capsys, "sites", "rename", "t_abc123", "example.com")
@@ -370,7 +370,7 @@ def test_site_list_empty_states_and_mistakes(ws, capsys):
     code, out = run(capsys, "sites", "add", "t_abc123", "user@example.com")
     assert code == 2 and out.startswith("Not added:")
     code, out = run(capsys, "open", "https://example.com/", "--ticket", "t_abc123")
-    assert code == 2 and "site list is empty" in out and "orch browse sites add t_abc123" in out
+    assert code == 2 and "site list is empty" in out and "orch browse ask-site" in out
 
 
 @pytest.mark.parametrize("text", ['["example.com"]', '{"sites": [5]}', "{ not json"])
@@ -471,7 +471,7 @@ def test_only_a_person_changes_the_workspace_list_and_a_bad_entry_adds_nothing(w
     assert code == 2 and "Not added" in out and paths.load_workspace_sites(ws) == []
     monkeypatch.setenv("ORCH_RUN", "r_1")
     code, out = run(capsys, "sites", "--workspace", "add", "example.com")
-    assert code == 2 and "Only a person changes the site list" in out and "--workspace add example.com" in out
+    assert code == 2 and "Only a person changes the site list" in out and "ask-site example.com" in out
     assert paths.load_workspace_sites(ws) == []
 
 
