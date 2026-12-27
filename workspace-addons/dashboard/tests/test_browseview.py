@@ -459,7 +459,7 @@ def test_the_page_reads_the_workspace_list_and_each_open_tickets_own(real_browse
     doc = json.loads(text)
     assert code == 200 and doc["on"] is True and doc["workspace"] == ["20min.ch", "sbb.ch"]
     # a site on both lists is the workspace's; a finished ticket's list is not shown
-    assert doc["tickets"] == [{"ticket": TID, "title": "T", "sites": ["docs.python.org"]}]
+    assert doc["tickets"] == [{"ticket": TID, "title": "T", "sites": ["docs.python.org"], "all": False}]
     assert get(server(Person(False)), "/api/browse/sites")[0] == 401
     assert get(port, "/api/browse/sites", {"Origin": "http://evil.example"})[0] == 403
 
@@ -532,6 +532,44 @@ def test_a_thousand_sites_save_and_read_back(real_browse, server, ws):
     assert len(paths.load_sites(ws, TID)) == 1000
 
 
+def test_all_sites_is_the_star_in_the_same_request(real_browse, server, ws):
+    """ORCH-6376: adding or removing "*" is the switch; the list is kept, and the change is one line in the rules log."""
+    paths, port = real_browse, server()
+    paths.save_workspace_sites(ws, ["sbb.ch"])
+    assert json.loads(get(port, "/api/browse/sites")[1])["all"] is False
+    code, text = _sites_post(port, add="*, *.20min.ch", check=True)
+    doc = json.loads(text)
+    assert code == 200 and doc["all"] is True and doc["new"] == ["20min.ch"] and doc["refused"] == []
+    assert paths.all_sites(ws) is None  # a check writes nothing
+    code, text = _sites_post(port, add=["*"])
+    assert code == 200 and json.loads(text)["saved"] is True
+    doc = json.loads(get(port, "/api/browse/sites")[1])
+    assert doc["all"] is True and doc["workspace"] == ["sbb.ch"]
+    assert _sites_post(port, remove=["*"])[0] == 200
+    assert _sites_post(port, remove=["*"])[0] == 200  # off already: nothing to do, no refusal
+    doc = json.loads(get(port, "/api/browse/sites")[1])
+    assert doc["all"] is False and doc["workspace"] == ["sbb.ch"]
+    assert _sites_post(port, scope="ticket", ticket=TID, add=["*"])[0] == 200
+    doc = json.loads(get(port, "/api/browse/sites")[1])
+    assert doc["all"] is False and doc["tickets"] == [{"ticket": TID, "title": "T", "sites": [], "all": True}]
+
+
+def test_with_all_sites_on_the_persons_own_browser_opens_any_site(real_browse, server, ws, monkeypatch):
+    import importlib
+
+    cli, opened = importlib.import_module("orch_browse.cli"), []
+    monkeypatch.setattr(cli, "_browser", lambda root, tid, cmd, rest: (opened.append(rest), (0, "ok"))[1])
+    port = server()
+    real_browse.save_sites(ws, TID, [], True)  # a ticket's own switch is not the person's
+    assert post(port, "/api/browse/open", {"address": "example.com"})[0] == 409
+    real_browse.save_workspace_sites(ws, [], True)
+    assert post(port, "/api/browse/open", {"address": "example.com"})[0] == 200
+    assert opened == [["https://example.com"]]
+    for inside in ("127.0.0.1", "localhost", "169.254.169.254", "*"):
+        assert post(port, "/api/browse/open", {"address": inside})[0] == 409
+    assert len(opened) == 1
+
+
 @pytest.mark.parametrize("path", ["/api/browse/sites", "/api/browse/open"])
 def test_only_a_persons_own_session_changes_sites_or_opens_a_browser(real_browse, server, ws, path):
     body = (
@@ -546,6 +584,10 @@ def test_only_a_persons_own_session_changes_sites_or_opens_a_browser(real_browse
     assert post(port, path, body, extra={"Content-Type": "text/plain"})[0] == 415
     assert path not in framepass.ALL_ROOT_PATHS  # no add-on page reaches it
     assert real_browse.load_workspace_sites(ws) == []
+    if path.endswith("sites"):  # nor "All sites" (ORCH-6376)
+        for kw in ({"secret": "wrong"}, {"origin": "http://evil.example"}):
+            assert post(port, path, {**body, "add": "*"}, **kw)[0] == 403
+        assert real_browse.all_sites(ws) is None
 
 
 def test_open_a_browser_only_on_an_allowed_site(real_browse, server, ws, monkeypatch):

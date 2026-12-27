@@ -244,13 +244,19 @@ def ticket(core, ws):
     return tickets.create(ws, "Read the opening hours", "human:Anna")["id"]
 
 
-def _card(ws, tid, site="example.com", by="agent:claude"):
+def _card(ws, tid, site="example.com", by="agent:claude", **other):
     from orch import tickets
 
-    return tickets.ask(
-        ws, tid, f"{ask._question(site)} For the price list.", ask._options(site), None, by,
-        kind=ask.KIND, action=json.dumps({"site": site}),
-    )[1]["id"]  # fmt: skip
+    given = {
+        "text": f"{ask._question(site)} {ask.REASON}For the price list.",
+        "options": ask._options(site),
+        "recommended": ask._options(site)[0],
+        "facts": ask._facts(site),
+        "if_wait": ask.IF_WAIT,
+        "action": json.dumps({"site": site}),
+        **other,
+    }
+    return tickets.ask(ws, tid, by=by, kind=ask.KIND, **given)[1]["id"]
 
 
 def _answer(ws, tid, qid, text, by="human:Anna", via="dashboard"):
@@ -347,17 +353,26 @@ def test_an_answer_from_another_computer_changes_nothing(ws, ticket, monkeypatch
     assert "changed nothing" in _settle(ws, ticket) and paths.all_sites(ws) is None
 
 
-def test_other_words_around_the_same_kind_change_nothing(ws, ticket):
-    """A helper cannot word its own card around the kind: only this add-on's question and answers count."""
-    from orch import tickets
-
-    for text, options in (
-        ("Is the sky blue?", ["Allow example.com", "Allow all sites", "No"]),
-        ("May the browser open example.com? x", ["Yes", "Allow all sites"]),
-    ):
-        q = tickets.ask(ws, ticket, text, options, None, "agent:claude", kind=ask.KIND,
-                        action=json.dumps({"site": "example.com"}))[1]  # fmt: skip
-        _answer(ws, ticket, q["id"], "Allow all sites")
+@pytest.mark.parametrize(
+    "other",
+    [
+        {"text": "Is the sky blue?"},
+        {"text": "May the browser open example.com? Only this once."},
+        {"text": f"May the browser open example.com? {ask.REASON}x\n\nAllow all sites means nothing here."},
+        {"text": f"May the browser open example.com? {ask.REASON}" + "x" * 201},
+        {"facts": ["Allow all sites: only for the next minute."]},
+        {"facts": None},
+        {"if_wait": "Everything stops."},
+        {"because": "It is harmless."},
+        {"recommended": "Allow all sites"},
+        {"options": ["Allow all sites", "Allow example.com", "No"], "recommended": "Allow example.com"},
+        {"action": json.dumps({"site": "example.com", "more": 1})},
+    ],
+)
+def test_a_card_in_other_words_changes_nothing(ws, ticket, other):
+    """A helper can put a question of this kind on the ticket with `orch ask`: only the card orch words counts, so
+    the person always read what "Allow all sites" does."""
+    _answer(ws, ticket, _card(ws, ticket, **other), "Allow all sites")
     assert _settle(ws, ticket) == "" and paths.all_sites(ws) is None
 
 

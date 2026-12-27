@@ -20,6 +20,13 @@ ALLOW_ALL = "Allow all sites"
 NO = "No"
 WHY_MAX = 200
 READS_ONLY = "The browser only reads either way: no sign-in, nothing sent."
+ALL_MEANS = f"{ALLOW_ALL}: every ticket opens any site, until you turn it off on the Browser page."
+IF_WAIT = "The page stays closed."
+REASON = (
+    "The helper's reason: "  # what follows is the helper's own text; everything else on the card is orch's
+)
+# what else a question may show or do: this add-on's card has none of it
+NOT_OURS = ("because", "card", "shown", "links", "group", "said", "ideas", "idea_words", "check", "checks")
 
 
 def _allow(site: str) -> str:
@@ -27,7 +34,6 @@ def _allow(site: str) -> str:
 
 
 def _question(site: str) -> str:
-    """The card's own first sentence: an answer counts only on a card that asked this."""
     if site == netcheck.ALL:
         return "May the browser open every site from now on?"
     return f"May the browser open {site}?"
@@ -35,6 +41,32 @@ def _question(site: str) -> str:
 
 def _options(site: str) -> list[str]:
     return [ALLOW_ALL, NO] if site == netcheck.ALL else [_allow(site), ALLOW_ALL, NO]
+
+
+def _facts(site: str) -> list[str]:
+    facts = [ALL_MEANS, READS_ONLY]
+    return facts if site == netcheck.ALL else [f"{_allow(site)}: it opens for this ticket only.", *facts]
+
+
+def _why_ok(why: str) -> bool:
+    return 0 < len(why) <= WHY_MAX and why == " ".join(why.split()) and why.isprintable()
+
+
+def _ours(q: dict, site: str) -> bool:
+    """Is all the person was shown on this card what ask() writes, but for the helper's reason? A helper can put a
+    question of this kind on a ticket with `orch ask` too: an answer to other words must not open a site."""
+    head = f"{_question(site)} {REASON}"
+    text = str(q.get("text") or "")
+    return (
+        text.startswith(head)
+        and _why_ok(text[len(head) :])
+        and q.get("action") == {"site": site}
+        and q.get("options") == _options(site)
+        and q.get("recommended") == _options(site)[0]
+        and q.get("facts") == _facts(site)
+        and q.get("if_wait") == IF_WAIT
+        and not any(q.get(k) for k in NOT_OURS)
+    )
 
 
 def _load(root: Path, tid: str) -> tuple[dict, dict] | None:
@@ -49,7 +81,7 @@ def _load(root: Path, tid: str) -> tuple[dict, dict] | None:
 
 
 def _cards(ticket: dict) -> list[tuple[dict, str]]:
-    """(question, its site or "*") of this add-on's own cards, in the exact words it asks them."""
+    """(question, its site or "*") of this add-on's own cards (_ours)."""
     out = []
     for q in ticket.get("questions") or []:
         if not isinstance(q, dict) or q.get("kind") != KIND:
@@ -62,8 +94,7 @@ def _cards(ticket: dict) -> list[tuple[dict, str]]:
             plain = site == netcheck.ALL or netcheck.norm_site(site) == site
         except ValueError:
             continue
-        said = str(q.get("text") or "")
-        if plain and q.get("options") == _options(site) and said.startswith(_question(site)):
+        if plain and _ours(q, site):
             out.append((q, site))
     return out
 
@@ -172,7 +203,7 @@ def ask(root: Path, tid: str, entry: str, why: str, orch_cmd: list[str]) -> tupl
     why = " ".join(why.split())
     if not why:
         return 2, 'Say why you need it, in one line: orch browse ask-site <site> "<why>"'
-    if len(why) > WHY_MAX:
+    if not _why_ok(why):
         return 2, f"Keep the reason to one line of at most {WHY_MAX} characters."
     try:
         sites, every = paths.rule(root, tid)
@@ -189,20 +220,14 @@ def ask(root: Path, tid: str, entry: str, why: str, orch_cmd: list[str]) -> tupl
             )
         if asked == site and q["answer"] == NO:
             return 2, f"The person said no to this ({q['id']}). Say on the ticket what you could not do."
-    facts = [
-        f"{ALLOW_ALL}: every ticket opens any site, until you turn it off on the Browser page.",
-        READS_ONLY,
-    ]
-    if site != netcheck.ALL:
-        facts.insert(0, f"{_allow(site)}: it opens for this ticket only.")
     options = _options(site)
-    argv = [*orch_cmd, "ask", tid, f"{_question(site)} {why}", "--kind", KIND]
+    argv = [*orch_cmd, "ask", tid, f"{_question(site)} {REASON}{why}", "--kind", KIND]
     argv += ["--action", json.dumps({"site": site}), "--recommend", options[0]]
     for o in options:
         argv += ["--option", o]
-    for x in facts:
+    for x in _facts(site):
         argv += ["--fact", x]
-    argv += ["--if-wait", "The page stays closed.", "--json"]
+    argv += ["--if-wait", IF_WAIT, "--json"]
     try:
         r = subprocess.run(
             argv,

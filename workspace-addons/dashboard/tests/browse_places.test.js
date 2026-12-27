@@ -242,6 +242,60 @@ test('O-21: a clean entry is added with one click; a pasted list is read first a
   assert.equal(lb.browseSites.said, 'Added 2 sites.');
 });
 
+test('ORCH-6376: All sites is one switch on top of the list; on, the list is kept and rests', async () => {
+  reset(sitesDoc(['sbb.ch']));
+  const sw = () => find(lb.browseSitesCard(), n => n.props?.['data-browse-act'] === 'all');
+  assert.equal(sw().props['aria-checked'], 'false'); assert.equal(sw().props['data-on'], 'yes');
+  assert.match(words(lb.browseSitesCard()), /^Allowed sites · 1 siteAll sitesTurn on to let helpers open any site without asking, to read only: no sign-in, nothing sent\./);
+  assert.equal(lb.browseOwnSection(null) && /Only the allowed sites open/.test(words(lb.browseOwnSection(null))), true);
+  const posts = [];
+  global.fetch = async (url, o) => {
+    if (!o?.body) return {ok: true, json: async () => ({...sitesDoc(['sbb.ch']), all: posts.length === 1})};
+    posts.push(JSON.parse(o.body)); return {ok: true, status: 200, text: async () => '{"saved":true,"all":true,"new":[]}'};
+  };
+  await lb.browseAllSet(true);
+  assert.deepEqual([posts[0].scope, posts[0].add, posts[0].remove, posts[0].check], ['workspace', ['*'], [], false]);
+  assert.equal(sw().props['aria-checked'], 'true'); assert.equal(sw().props['data-on'], '');
+  const on = words(lb.browseSitesCard());
+  assert.match(on, /Helpers open any site without asking, to read only: no sign-in, nothing sent\. The list below is kept and rests\./);
+  assert.match(on, /sbb\.ch/);
+  assert.match(words(lb.browseOwnSection(null)), /Any site opens, to read\./);
+  await lb.browseAllSet(false);
+  assert.deepEqual([posts[1].add, posts[1].remove], ['', ['*']]);
+  assert.equal(sw().props['aria-checked'], 'false');
+});
+
+test('ORCH-6376: with no site and the switch on the page is not the first question; a ticket of its own is a row', () => {
+  reset({...sitesDoc([]), all: true});
+  assert.match(words(lb.browseSitesCard()), /^Allowed sites · 0 sites/);
+  assert.equal(find(lb.browseOwnSection(null), n => n.props?.['data-browse-act'] === 'open').props.disabled, false);
+  reset(sitesDoc([], [{ticket: 't_abc123', title: 'x', sites: [], all: true}]));
+  const row = find(lb.browseSitesCard(), n => n.props?.['data-browse-act'] === 'remove');
+  assert.equal(row.props['data-site'], '*'); assert.equal(row.props['aria-label'], 'Remove All sites');
+  assert.equal(row.props['data-ticket'], 't_abc123');
+  assert.equal(find(lb.browseSitesCard(), n => n.props?.['data-browse-act'] === 'all').props['aria-checked'], 'false');
+});
+
+test('ORCH-6376: a typed * is the switch; in a pasted list it is said before anything is saved', async () => {
+  const posts = [];
+  global.fetch = async (url, o) => {
+    if (!o?.body) return {ok: true, json: async () => sitesDoc([])};
+    const b = JSON.parse(o.body); posts.push(b);
+    const many = b.add !== '*' && b.add.length !== 1;
+    return {ok: true, status: 200, text: async () => JSON.stringify({new: many ? ['sbb.ch'] : [], known: 0, changed: [], refused: [], refused_count: 0, repeats: 0, all: true, saved: !b.check})};
+  };
+  reset(sitesDoc([])); lb.browseSites.draft = ' * ';
+  await lb.browseSitesAdd(false);
+  assert.deepEqual(posts.map(p => p.add), ['*', ['*']]); assert.equal(lb.browseSites.said, 'All sites is on.');
+  posts.length = 0; lb.browseSites.draft = 'sbb.ch *';
+  await lb.browseSitesAdd(false);
+  assert.equal(posts.length, 1, 'nothing is saved yet');
+  assert.match(words(lb.browseCheckNote(lb.browseSites.check)), /The \* in it turns All sites on: .*Add 1 site and turn on All sites/);
+  await lb.browseSitesAdd(true);
+  assert.deepEqual(posts.at(-1).add, ['sbb.ch', '*']);
+  assert.equal(lb.browseSites.said, 'Added 1 site. All sites is on.');
+});
+
 test('O-21: Remove names the list it came from; a refusal is said next to the list', async () => {
   const posts = [];
   global.window.orch = {toast() {}};
