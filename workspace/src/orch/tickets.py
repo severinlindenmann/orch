@@ -1861,6 +1861,7 @@ from orch.tickets_files import (  # noqa: E402, F401
     size_text,
 )
 from orch.tickets_prepare import (  # noqa: E402, F401
+    _PICKED_ACTIONS,
     _PREPARE_FIELDS,
     _SEEN_FILES_MAX,
     _START_NOISE,
@@ -1917,6 +1918,7 @@ from orch.tickets_prepare import (  # noqa: E402, F401
     next_model,
     parse_range,
     pick_model,
+    picked_card,
     placeholder_title,
     prepare_lines,
     prepare_state,
