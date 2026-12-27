@@ -97,7 +97,8 @@ before (folded when long); an older receiver ignores the field. Example body: `{
 ORCH-5124 (additive, no new field): a receiver also reads `via: "dashboard"` on a
 text with no `ticket` and no `reply_to` as "a person typed this in Chat" and keeps it a line of the conversation
 (no ticket, no card, no helper, no `Passed on` receipt; `Read` follows as usual), or passes it to the one ticket
-of its own that waits for an answer from the sender (as a reply link to that ticket's question would). It never
+of its own that waits for an answer from the sender (as a reply link to that ticket's question would). A text
+that only greets is never passed to a waiting ticket that way (ORCH-6430): it stays a line. It never
 makes a new ticket, a card or a right: the only work it can continue is a ticket that itself asked the sender. A sender sets `dashboard` only for words a person wrote (the dashboard's Chat,
 `orch chat send`, a person's own `orch relay send`); a text without the field, or with `helper`, is handled as
 before on every receiver.

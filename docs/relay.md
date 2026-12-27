@@ -136,6 +136,9 @@ In more words:
   your workspace something and has no answer yet, the next line you type is its answer: it lands on that ticket
   and its helper goes on. The conversation says "Added to <ticket>" under the line, with Move to undo it. Two
   waiting tickets are a guess, so the line stays a chat line.
+- **A pure hello stays in Chat** (ORCH-6430). A line that only greets ("Hello", "Guten Morgen") answers nothing,
+  so it never lands on a ticket just because that ticket waits. Any other line goes as above; a hello with a
+  reply link still lands where the question came from.
 - **An answer comes back to where it was asked.** You ask from a ticket: the answer lands on the ticket. You ask
   from Chat, or with `orch relay send --no-ticket`: the answer lands in Chat, under your question ("Answers your
   message"). When a person asked, they read it there; when a helper asked, the Chat helper gets it. It never

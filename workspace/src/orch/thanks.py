@@ -36,6 +36,29 @@ _POLITE = re.compile(
     r"|(?:liebe|viele|beste|freundliche) grüsse|schönen (?:tag|abend)"
 )
 _PARTS = re.compile(r"[.!,;:\n]+| [-–—] ")
+_HELLO = re.compile(
+    r"(?:hello|hi|hey|hallo|hoi|grüezi|moin|servus|salut|bonjour|bonsoir|buongiorno|ciao"
+    r"|good (?:morning|afternoon|evening|day)|guten (?:morgen|tag|abend))"
+    r"(?: there| all| everyone| again| zusammen| miteinander)?"
+)
+
+
+def _phrases(raw: str) -> list[str]:
+    """The text cut into its phrases, lower case, for the two "nothing but" checks."""
+    raw = raw.lower().replace("ß", "ss").replace("’", "'")
+    # emoji and their joiners say nothing to act on; every other character stays and so fails the match below
+    raw = "".join(" " if unicodedata.category(c) == "So" else "" if c in "\ufe0f\u200d" else c for c in raw)
+    parts = [" ".join(p.split()) for p in _PARTS.split(raw)]
+    return [p for p in parts if p]
+
+
+def only_hello(text) -> bool:
+    """ORCH-6430: True when the text greets and says nothing else ("Hello?" too)."""
+    raw = unicodedata.normalize("NFC", str(text or ""))
+    if len(raw) > MAX:
+        return False
+    parts = _phrases(raw.replace("?", "."))
+    return bool(parts) and all(_HELLO.fullmatch(p) for p in parts)
 
 
 def only_thanks(text) -> bool:
@@ -43,11 +66,7 @@ def only_thanks(text) -> bool:
     raw = unicodedata.normalize("NFC", str(text or ""))
     if len(raw) > MAX or "?" in raw or "¿" in raw:
         return False
-    raw = raw.lower().replace("ß", "ss").replace("’", "'")
-    # emoji and their joiners say nothing to act on; every other character stays and so fails the match below
-    raw = "".join(" " if unicodedata.category(c) == "So" else "" if c in "\ufe0f\u200d" else c for c in raw)
-    parts = [" ".join(p.split()) for p in _PARTS.split(raw)]
-    parts = [p for p in parts if p]
+    parts = _phrases(raw)
     return any(_THANKS.fullmatch(p) for p in parts) and all(
         _THANKS.fullmatch(p) or _POLITE.fullmatch(p) for p in parts
     )
