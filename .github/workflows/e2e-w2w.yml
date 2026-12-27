@@ -2,8 +2,8 @@ name: e2e-w2w
 # ORCH-2552: the workspace-to-workspace flows MSG-A to MSG-G (e2e/scenarios_w2w.py, ORCH-2530) on every pull request
 # and merge queue group that touches the relay path (ci.yml filter w2w: the relay server, the relay client, Chat,
 # messaging, the phone view, automation), so a break of workspace messaging is red before the merge (R3.4, R8.1).
-# One job on GitHub's machines: three real local workspaces on a local relay with a scripted helper, no real agent, no
-# browser, no secrets. About 4 minutes of scenarios plus the build of the two servers, which comes from the cache.
+# Two jobs at once on GitHub's machines (ORCH-6347), the flows split by measured time; each with three real local workspaces on a local relay with a scripted helper, no real agent, no
+# browser, no secrets. About 4 minutes of scenarios a part plus the build of the two servers, which comes from the cache.
 # The cache is written only by a run on develop (a pull request's own cache is of no use to the next one), so
 # ci.yml also runs this job on the push to develop that changes the relay path.
 # The phone walk in the iOS Simulator stays nightly and by hand (w2w-phone.yml, e2e.yml scenario MSG-PHONE).
@@ -18,9 +18,20 @@ permissions:
   contents: read
 jobs:
   flows:
-    name: MSG-A to MSG-G
+    name: MSG flows (${{ matrix.part }}/2)
     runs-on: ubuntu-latest
-    timeout-minutes: 30  # about 6 min with the build from the cache; room for a cold cargo build of both servers
+    timeout-minutes: 30  # about 7 min with the build from the cache; room for a cold cargo build of both servers
+    strategy:
+      fail-fast: false
+      matrix:
+        # ORCH-6347: split by the middle time of each flow in 6 green queue groups of 27 Dec, about 245 and 255 s.
+        # MSG-F stays with MSG-C: it needs the "always allow" MSG-C gives.
+        # Every flow is in exactly one part (brand/tests/test_ci_w2w.py); a new one goes to the shorter part.
+        include:
+          - part: 1
+            flows: MSG-A,MSG-B,MSG-C,MSG-F,MSG-G,MSG-H
+          - part: 2
+            flows: MSG-D,MSG-E,MSG-K,MSG-L,MSG-N,MSG-O,MSG-CHAT,MSG-CLOCK,MSG-NIGHT
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-uv
@@ -33,7 +44,15 @@ jobs:
             publish
             relay
           shared-key: e2e-w2w
-          save-if: ${{ github.ref == 'refs/heads/develop' }}
-      - name: Flows MSG-A to MSG-O
+          save-if: ${{ github.ref == 'refs/heads/develop' && matrix.part == 1 }}  # one writer
+      # the two release links are the long part (about 140 s one after the other): at once, run.sh then finds them built
+      - name: Build the two servers at once
         timeout-minutes: 25
-        run: e2e/run.sh MSG-A,MSG-B,MSG-C,MSG-D,MSG-E,MSG-F,MSG-G,MSG-H,MSG-K,MSG-L,MSG-N,MSG-O,MSG-CHAT,MSG-CLOCK,MSG-NIGHT --mode local
+        run: |
+          (cd publish && cargo build --release -j 4 -q) & publish=$!
+          (cd relay && cargo build --release -j 4 -q) & relay=$!
+          wait "$publish"
+          wait "$relay"
+      - name: Flows of part ${{ matrix.part }}
+        timeout-minutes: 25
+        run: e2e/run.sh ${{ matrix.flows }} --mode local
