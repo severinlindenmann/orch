@@ -37,8 +37,8 @@ _POLITE = re.compile(
 )
 _PARTS = re.compile(r"[.!,;:\n]+| [-–—] ")
 _GREETING = (
-    r"(?:hello|hi|hey|hallo|hoi|sali|grüezi|grüss gott|moin|servus|salut|bonjour|bonsoir|buongiorno|ciao|hola|hej"
-    r"|good (?:morning|afternoon|evening|day)|guten (?:morgen|tag|abend))"
+    r"(?:hello|hi|hey|hallo|hoi|sali|grüezi|grüss gott|moin|servus|salut|bonjour|bonsoir"
+    r"|buongiorno|ciao|hola|hej|good (?:morning|afternoon|evening|day)|guten (?:morgen|tag|abend))"
 )
 _HELLO = re.compile(
     rf"{_GREETING}(?: (?:and )?{_GREETING})*(?: there| all| everyone| again| zusammen| zäme| miteinander)?"
