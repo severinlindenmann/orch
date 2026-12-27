@@ -92,8 +92,14 @@ http.createServer((req, res) => {
     return {"app.toml": head, "server.js": js}
 
 
+def app_dir(e, ws: str, name: str) -> Path:
+    """A plain folder inside the workspace, where a helper builds an app. The run's own folder is under ~/.orch-test, and
+    orch never shares what sits in a hidden folder outside the workspace (ORCH-6258). It goes with the workspace."""
+    return e.ws(ws) / "apps" / name
+
+
 def write_app(e, ws: str, name: str, stack: str, **kw) -> Path:
-    d = e.tmp / "apps" / f"{ws}-{name}"
+    d = app_dir(e, ws, name)
     d.mkdir(parents=True, exist_ok=True)
     for fn, content in app_files(stack, name, **kw).items():
         (d / fn).write_text(content)
@@ -253,7 +259,7 @@ def p5(e):
     # the shipped python + sqlite template: deploys (its own test runs on the server) and redeploys
     tok = None
     n = name_for(e, "p5-tpl")
-    d = e.tmp / "apps" / n
+    d = app_dir(e, "Pilatus", n)
     e.orch("Pilatus", "publish", "new", "python", "--store", "sqlite", str(d))
     for round_ in (1, 2):
         r = e.orchj("Pilatus", "publish", "app", str(d))

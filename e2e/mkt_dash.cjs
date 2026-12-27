@@ -36,7 +36,7 @@ async function text(dir, name, file) {
 }
 
 async function dash(base, launch, dir, plan) {
-  const out = { rows: {}, steps: [], errors: [] };
+  const out = { rows: {}, repeats: [], steps: [], errors: [] };
   const b = await headless.launch(chromium);
   const page = await (await b.newContext()).newPage();
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -64,10 +64,12 @@ async function dash(base, launch, dir, plan) {
     await key('settings-why-' + name).waitFor({ timeout: WAIT });
   };
   await home();
-  // the Marketplace: every add-on of the plan has a row that says where it comes from
+  // the Marketplace: every add-on of the plan has a row under the heading that says where it comes from, and the row
+  // does not say it again (ORCH-4802)
   for (const a of plan) {
-    const src = await key('settings-src-' + a.name).textContent({ timeout: WAIT }).catch(() => null);
-    out.rows[a.name] = src;
+    const group = page.locator('[data-tier-group]').filter({ has: key('settings-row-' + a.name) });
+    out.rows[a.name] = await group.locator('.mkt-group-h h3').textContent({ timeout: WAIT }).catch(() => null);
+    if (await key('settings-src-' + a.name).count()) out.repeats.push(a.name);
   }
   await shoot(page, dir, 'list', true);
   await key('settings-filter-none').click();
