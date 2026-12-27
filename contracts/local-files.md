@@ -426,7 +426,8 @@ automatic sort, ORCH-3063) puts an item from the list on an open ticket (not Cha
   `ext.relay.messages` (as the router does), so the same item on the same ticket again, or an item the router put
   there, writes nothing and wakes nothing. An item that did not come by the person's own ways in (computer, phone)
   also sets `ext.relay.outside: true`, in the first write of a ticket made from it; the mark stays when the item is
-  taken back, and the dispatcher never moves such a ticket from Backlog to Ready. The same mark goes on a ticket
+  taken back, and the dispatcher never moves such a ticket from Backlog to Ready. `ext.relay.outside_by: "inbox"` says that
+  only such items set the mark, each with its id on the ticket; any other mark takes it off. The same mark goes on a ticket
   that gets a mail, a chat, a call (its transcript, summary, next steps or to-dos), a webhook call, or a message,
   status or answer of another workspace. An add-on sets it with `tickets.outside_ext()` (a new ticket's first write)
   or `tickets.mark_outside()` (before the words go on a ticket). A ticket the person's New ticket made for an item
@@ -579,8 +580,11 @@ phone text, ORCH-4003 sends it), the dashboard's Inbox page (drag and drop, op `
 - **Sort and start** (ORCH-6224, level `start`, off until a person sets it; `sort` and `suggest` start nothing): the
   space's line also gets `start: waits|started|woke|no` with `start_why` (the helper of the ticket it went on), or, with
   state `unsure`, `lead: waits|has|no` with `lead_why` (the space's lead helper, which may put it on a ticket of the space or
-  make a new one, and starts nothing); `by` is the person who gave it to the space. Every start asks the start rule
-  (`space`, `lead`): only an own item or one with the verdict `safe` (never `let_through`) while the Gatekeeper is on,
+  make a new one, and starts nothing); `by` is the person who gave it to the space. An item with `lead: has` stays, for every helper's put, on
+  tickets its space may reach, also after it was placed or taken back, until a person takes it out of the space. Every start asks the start rule
+  (`space`, `lead`): only an own item or one with the verdict `safe` (never `let_through`) while the Gatekeeper is on, and only when that
+  holds for everything from outside on the ticket too (ORCH-6334: a message sent straight to it, a handed-over task, a point
+  of a call; a received id that cannot be looked up, or a mark `outside` without `outside_by`, is not clean),
   `workflow.dispatcher` on, room on the ticket and the computer, at most 10 starts per space and day. What only lacks
   room is asked again, all of it, by each pass for 7 days; such a start never stands in the line for a free place. An older orch reads the level as `sort`.
 - **`hops`** (`body.hops`, additive): how often a workspace message was passed on by itself. A result sent back

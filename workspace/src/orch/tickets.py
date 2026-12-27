@@ -1658,9 +1658,10 @@ def mark_outside(root: Path, tid: str) -> bool:
 
     def op(ticket):
         r = ticket.setdefault("ext", {}).setdefault("relay", {})
-        if r.get("outside") is True:
+        if r.get("outside") is True and "outside_by" not in r:
             return NO_WRITE
         r["outside"] = True
+        r.pop("outside_by", None)  # not only items of the Inbox (inbox_drop.mark_outside)
         return True
 
     return apply_op(root, tid, op, by=SYSTEM)[1] is True

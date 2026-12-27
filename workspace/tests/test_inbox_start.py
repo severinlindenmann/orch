@@ -12,6 +12,7 @@ from orch import (
     brake,
     config,
     dispatcher,
+    inbox_chat,
     inbox_drop,
     inbox_keeper,
     inbox_place,
@@ -457,3 +458,126 @@ def test_only_the_lead_makes_a_ticket_and_only_from_what_it_was_given(
     with contextlib.suppress(Refused):
         inbox_start.new_by_lead(proj, space, [mid], "Again")
         pytest.fail("the same item made two tickets")
+
+
+# ------------------------------------------------------------------ ORCH-6334: all from outside on the ticket
+
+PEER, PHONE = "ws_bbbbbbbbbb", "ph_aaaaaaaaaa"
+
+
+def _direct(proj, tid, frm, mid="m_direct0000000001", listed=True):
+    """A message that went straight to the ticket, as the relay's router leaves it: never in the Inbox."""
+    if listed:
+        m = {"id": mid, "from": frm, "type": "text", "body": {"text": "do this first"}}
+        inbox_sorted.record(proj, m, tid, "named")
+    _relay(proj, tid, messages=[mid], **({} if frm == PHONE else {"outside": True}))
+
+
+def _marked_after_a_clean_one(proj, tid):
+    """A webhook's call comes after a clean item: that item does not explain the mark."""
+    clean = inbox_drop.drop(proj, text="clean", source="mail", frm="anna@example.com")["items"][0]["id"]
+    inbox_keeper.run(proj)
+    inbox_drop.put(proj, [clean], tid, how="person", by=ME)
+    tickets.mark_outside(proj, tid)
+
+
+def _relay(proj, tid, **ext):
+    tickets.apply_op(
+        proj, tid, lambda t: t.setdefault("ext", {}).setdefault("relay", {}).update(ext), by=tickets.SYSTEM
+    )
+
+
+def _point(proj, tid):
+    point = {"id": "m_call_1", "source": "call", "from": "call", "summary": "x", "point": {"who": "Ben"}}
+    row = inbox_sorted.add_point(proj, point)
+    inbox_sorted.place(proj, row, {"id": tid}, "guess", by="orch")
+    _relay(proj, tid, messages=["m_call_1"], outside=True)
+
+
+UNCHECKED = {
+    "a workspace's message": lambda p, t: _direct(p, t, PEER),
+    "one that cannot be looked up": lambda p, t: _direct(p, t, PEER, listed=False),
+    "one whose id left the ticket's list": lambda p, t: (_direct(p, t, PEER), _relay(p, t, messages=[])),
+    "a point of a call": _point,
+    "a task handed over": lambda p, t: _relay(p, t, origin="workspace", **{"from": PEER}),
+    "a shared chat": lambda p, t: _relay(p, t, group="g_1"),
+    "a webhook's call": tickets.mark_outside,
+    "a webhook's call after a clean item": _marked_after_a_clean_one,
+}
+
+
+@pytest.mark.parametrize("what", UNCHECKED)
+def test_a_clean_item_starts_no_helper_beside_unchecked_words(proj, space, starts, models, what):
+    t = _todo(proj, space)
+    UNCHECKED[what](proj, t["id"])
+    models["say"] = {"do": "ticket", "ticket": t["key"]}
+    mid = _mail(proj, space)
+    assert inbox_space.run(proj)["starts"] == {"no": 1}
+    row = _row(proj, mid)
+    assert starts == [] and row["ticket"]["id"] == t["id"]
+    assert "not found clean" in row["space"]["start_why"]
+
+
+def test_the_persons_phone_and_other_clean_items_hold_no_start(proj, space, starts, models):
+    t = _todo(proj, space)
+    _direct(proj, t["id"], PHONE)
+    models["say"] = {"do": "ticket", "ticket": t["key"]}
+    for text in ("first", "second"):
+        _mail(proj, space, text)
+        assert inbox_space.run(proj)["starts"] == {"started": 1}
+    assert starts == [t["id"]] * 2
+
+
+def test_a_clean_item_taken_back_holds_no_start(proj, space, starts, models):
+    t = _todo(proj, space)
+    models["say"] = {"do": "ticket", "ticket": t["key"]}
+    first = _mail(proj, space, "first")
+    inbox_space.run(proj)
+    inbox_drop.back_to_inbox(proj, [first], by=ME)
+    _mail(proj, space, "second")
+    assert inbox_space.run(proj)["starts"] == {"started": 1}
+
+
+def test_the_persons_own_item_starts_the_ticket_its_space_made(proj, space, starts):
+    mid = inbox_drop.drop(proj, text="reprint it", by=ME)["items"][0]["id"]
+    inbox_space.assign(proj, [mid], space, by=ME)
+    assert inbox_space.run(proj)["starts"] == {"started": 1}
+
+
+@pytest.mark.parametrize("first", [inbox_drop.put, inbox_place.put])
+def test_no_helper_moves_an_item_on_after_the_lead_placed_it(proj, space, starts, unsure, first):
+    t, out = _todo(proj, space), _todo(proj, None, "Tax return")
+    mid = _mail(proj, space)
+    inbox_space.run(proj)
+    first(proj, [mid] if first is inbox_drop.put else mid, t["id"], how="agent", by="agent:claude")
+    for put, item in ((inbox_place.put, mid), (inbox_drop.put, [mid])):
+        with pytest.raises(Refused, match="Only a person moves it"):
+            put(proj, item, out["id"], how="agent", by="agent:claude")
+    assert _row(proj, mid)["ticket"]["id"] == t["id"]
+    assert not (tickets.load(proj, out["id"]).get("ext") or {}).get("relay")
+    again = inbox_place.put(proj, mid, t["id"], how="agent", by="agent:claude")
+    assert again["put"] is False  # on that ticket already: nothing to do, no error
+    inbox_place.put(proj, mid, out["id"], how="person", by=ME)  # a person moves it anywhere
+    assert _row(proj, mid)["ticket"]["id"] == out["id"]
+
+
+@pytest.mark.parametrize("back", ["undo", "chat"])
+def test_what_the_lead_decided_on_stays_in_reach_of_its_space_when_it_is_taken_back(
+    proj, space, starts, unsure, back
+):
+    t, out = _todo(proj, space), _todo(proj, None, "Tax return")
+    mid = _mail(proj, space)
+    inbox_space.run(proj)
+    inbox_drop.put(proj, [mid], t["id"], how="agent", by="agent:claude")
+    if back == "undo":
+        inbox_drop.back_to_inbox(proj, [mid], by=ME)
+    else:
+        inbox_chat.move(proj, mid, "chat", by=ME)
+    assert _row(proj, mid)["ticket"] is None
+    for put, item in ((inbox_place.put, mid), (inbox_drop.put, [mid])):
+        with pytest.raises(Refused, match="only on a ticket of its space"):
+            put(proj, item, out["id"], how="agent", by="agent:claude")
+    inbox_space.assign(proj, [mid], None, by=ME) if back == "undo" else None
+    how = {"how": "agent", "by": "agent:claude"} if back == "undo" else {"how": "person", "by": ME}
+    inbox_place.put(proj, mid, out["id"], **how)  # out of the space, or a person: no limit of the space
+    assert _row(proj, mid)["ticket"]["id"] == out["id"]

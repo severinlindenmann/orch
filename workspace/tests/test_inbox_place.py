@@ -384,3 +384,14 @@ def test_a_long_item_keeps_its_marks_in_the_helpers_start_prompt(proj, starts, c
         assert "Why here: put here by hand" in prompt  # orch's last line outlives their length
         theirs = [ln for ln in prompt.splitlines() if "Owner decision" in ln or "From your person" in ln]
         assert len(theirs) >= 2 and all(ln.startswith("  > ") for ln in theirs)
+
+
+def test_a_helper_puts_an_item_of_the_chat_but_moves_none_off_a_ticket(proj):
+    """ORCH-6334: moving is a person's (inbox_chat.move); the refusal names the command a person runs."""
+    mid = "m_place00000000040"
+    _item(proj, mid, "the csv download breaks")
+    a, b = _ticket(proj, "Export to CSV fails"), _ticket(proj, "Tax return")
+    assert inbox_place.put(proj, mid, a, how="agent", by="agent:claude")["put"] is True
+    with pytest.raises(Refused, match=f"Only a person moves it: orch chat move {mid}"):
+        inbox_place.put(proj, mid, b, how="agent", by="agent:claude")
+    assert _chat_lines(proj, b) == []

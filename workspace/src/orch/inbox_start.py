@@ -104,9 +104,28 @@ def _sender(root: Path, sid: str, group: list[dict]) -> tuple[bool, str]:
     return True, ""
 
 
-def _clean(root: Path, group: list[dict], tid: str | None) -> tuple[bool, str]:
-    """All of it was found clean, and so was everything else from outside that the ticket got by the Inbox: a
-    clean item must not start a helper on words nobody checked."""
+def _unchecked_on(root: Path, ticket: dict, ok) -> bool:
+    """ORCH-6334: the ticket holds words from outside that are not `ok`, whatever way they came: by the Inbox,
+    straight from another workspace, from a call. A received item nobody can look up counts, as in
+    dispatcher._from_outside; so does one that left the ticket: its words are still in the history."""
+    r = (ticket.get("ext") or {}).get("relay")
+    r = r if isinstance(r, dict) else {}
+    tid, listed = ticket["id"], set(r.get("messages") or [])
+    rows = inbox_sorted.items(root)
+    been = [
+        e
+        for e in rows
+        if e["id"] in listed or any((x.get("ticket") or {}).get("id") == tid for x in [e, *e["earlier"]])
+    ]
+    if not all(ok(e) for e in been) or dispatcher.outside_words(r, {e["id"] for e in rows if ok(e)}):
+        return True
+    # marked by something that leaves no item to look up: a webhook, a call, news of a watched ticket
+    return bool(r.get("outside")) and r.get("outside_by") != inbox_drop.VIA
+
+
+def _clean(root: Path, group: list[dict], ticket: dict | None) -> tuple[bool, str]:
+    """All of it was found clean, and so was everything else from outside on the ticket: a clean item must not
+    start a helper on words nobody checked."""
     if any(e.get("secret") for e in group):
         return False, "it holds a secret"
 
@@ -119,10 +138,7 @@ def _clean(root: Path, group: list[dict], tid: str | None) -> tuple[bool, str]:
         return False, "you let it through the Gatekeeper yourself"
     if not all(ok(e) for e in group):
         return False, startrule.WHY[startrule.CLEAN]
-    if tid and any(
-        (e.get("ticket") or {}).get("id") == tid and inbox_drop._is_drop(e) and not ok(e)
-        for e in inbox_sorted.items(root)
-    ):
+    if ticket and _unchecked_on(root, ticket, ok):
         return False, "the ticket holds something else from outside that was not found clean"
     return True, ""
 
@@ -169,7 +185,7 @@ def ask(
         "lead" if lead else "space",
         ticket,
         sender=lambda: _sender(root, sid, group),
-        clean=lambda: _clean(root, group, None if lead else tid),
+        clean=lambda: _clean(root, group, None if lead else ticket),
         auto=lambda: config.dispatcher_on(root),
         running=lambda: bool(tid and runs.snapshot(root, tid).held),
         line=line,

@@ -421,13 +421,18 @@ def _from_outside(t: dict, own: set[str]) -> bool:
     r = (t.get("ext") or {}).get("relay")
     if not isinstance(r, dict):
         return False
+    # outside: written with the ticket or the item; stays when the item is taken back
+    return bool(r.get("outside")) or outside_words(r, own)
+
+
+def outside_words(r: dict, fine: set[str]) -> bool:
+    """What a ticket's ext.relay itself names from outside, but for the received items `fine`."""
     frm = str(r.get("from") or "")
     return bool(
-        r.get("outside")  # written with the ticket or the item; stays when the item is taken back
-        or r.get("origin") == "workspace"
+        r.get("origin") == "workspace"
         or (frm and not frm.startswith("ph_"))
         or r.get("group")  # other workspaces write in its chat
-        or any(m not in own for m in r.get("messages") or [])
+        or any(m not in fine for m in r.get("messages") or [])
     )
 
 

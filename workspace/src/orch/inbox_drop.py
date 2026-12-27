@@ -164,6 +164,15 @@ def is_own(e: dict) -> bool:
     return e.get("source") in OWN and (e.get("type") == "drop" or str(e.get("from") or "").startswith("ph_"))
 
 
+def mark_outside(r: dict) -> dict:
+    """The mark "words from outside" on a ticket's ext.relay, for an item of the list (dispatcher.refill never
+    starts it from Backlog). `outside_by`: items alone set it, so inbox_start can look each of them up; any
+    other mark, before or after, has none (tickets.mark_outside)."""
+    if not r.get("outside"):
+        r["outside"], r["outside_by"] = True, VIA
+    return r
+
+
 def _is_drop(e: dict) -> bool:
     return e.get("type") == "drop" or bool(e.get("batch"))
 
@@ -641,6 +650,8 @@ def put(
         if on == tid:
             skipped.append(e["id"])
             continue
+        if how == "agent":
+            inbox_space.refuse_for_helper(root, e, tid, key)
         if on:
             raise Refused(
                 f"{e['id']} is on {(e.get('ticket') or {}).get('key') or on} already: orch chat move"
@@ -653,7 +664,6 @@ def put(
         if how == "space" and not inbox_space.may_put(root, e, tid):
             raise Refused(f"{e['id']} may not go on {key} by itself: a person puts it there.")
         if how == "agent" and inbox_space.with_lead(e):
-            inbox_space.refuse_elsewhere(root, e, tid, key)
             why = why or "its lead helper decided"
         todo.append(e)
     have = set(((t.get("ext") or {}).get("relay") or {}).get("messages") or [])
@@ -717,7 +727,7 @@ def put(
             return tickets.NO_WRITE
         r["messages"] = [*r.get("messages", []), *new][-50:]
         if any(not is_own(e) for e in todo):
-            r["outside"] = True  # never started by itself from Backlog (dispatcher.refill)
+            mark_outside(r)
         tickets.add_history(tk, BY, note, VIA, chat=True)
         several(tk, r, {e.get("from") for e in todo if e.get("source") == "workspace"})
         wrote.extend(new)
@@ -802,7 +812,7 @@ def new(root: Path, refs: list[str], *, title: str = "", by: str) -> dict:
         name = (words or f"{n} file{'s' if n != 1 else ''} from the Inbox")[:120].strip()
     _refuse_unsavable(root, items)
     # the mark is in the ticket's first write: no moment where it looks like the person's own words
-    ext = tickets.outside_ext() if any(not is_own(e) for e in items) else None
+    ext = {"relay": mark_outside({})} if any(not is_own(e) for e in items) else None
     in_space = {(e.get("space") or {}).get("id") for e in items}
     space = in_space.pop() if len(in_space) == 1 else None
     if named_by:
@@ -843,7 +853,7 @@ def new_for_space(root: Path, items: list[dict], space: str, title: str) -> dict
     outside whatever the source, so nothing starts it by itself; its items go on it with `put`."""
     _refuse_unsavable(root, items)
     name = " ".join(clean_untrusted(title, 400).split())[:120] or "From the Inbox"
-    ext = tickets.outside_ext()
+    ext = {"relay": mark_outside({})}
     ext["relay"]["inbox_batch"] = str(items[0].get("batch") or items[0]["id"])  # a retry finds this ticket
     if any(not is_own(e) for e in items):  # ORCH-6306: the sorter wrote it from the sender's words
         ext["relay"]["their_title"] = name
