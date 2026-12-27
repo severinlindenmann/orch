@@ -68,6 +68,21 @@ def inputs(root: Path, tid: str) -> list[dict]:
     return list(_items(Path(root) / ".orch" / "run" / "pending" / f"{tid}.jsonl"))
 
 
+def unread(root: Path) -> bool:
+    """Some input of a ticket was not read yet (a place in the line is none)."""
+    folder = Path(root) / ".orch" / "run" / "pending"
+    return any(
+        i.get("via") != "slots" and not i.get("delivered_at")
+        for f in folder.glob("t_*.jsonl")
+        for i in _items(f)
+    )
+
+
+def listed(root: Path, tid: str, mid: str) -> bool:
+    """This message is an input of the ticket already (core's id for it, orch.toread.pid_of)."""
+    return any(i.get("id") == "p_" + mid[2:] for i in inputs(root, tid))
+
+
 def _hit(status: object, on: object) -> bool:
     """core's startwhen.hit, plus Dropped for a wait with an event (core then asks Start anyway / Drop it too)."""
     if on == "done":
