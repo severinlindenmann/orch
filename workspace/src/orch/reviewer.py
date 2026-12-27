@@ -955,6 +955,15 @@ def _send_back(root: Path, tid: str, why: str) -> dict:
 
 def run(root: Path, dry_run: bool = False, facts_of=None) -> dict:
     """One pass: {"off", "paused", "actions": [{ticket, key, verdict, why, done}]}. dry_run only says it."""
+    res = _run(root, dry_run, facts_of)
+    if not (dry_run or res["off"] or res["paused"]):
+        from orch import ownpasses
+
+        ownpasses.note_ran(root, "reviewer")
+    return res
+
+
+def _run(root: Path, dry_run: bool, facts_of) -> dict:
     from orch import autoreview
 
     facts_of = facts_of or pr_facts

@@ -1321,7 +1321,7 @@ final class MenuApp: NSObject, NSApplicationDelegate {
     let pauseItem = NSMenuItem(title: "", action: #selector(menuThisMac), keyEquivalent: "")
     var signInSession: ASWebAuthenticationSession?
     @MainActor lazy var mac: MacLink = {
-        let l = MacLink(home: watcher.home.url, keys: EnclaveKeyStore(), tokens: KeychainTokenStore())
+        let l = MacLink.withActions(home: watcher.home.url, keys: EnclaveKeyStore(), tokens: KeychainTokenStore())
         l.onChange = { [weak self] in DispatchQueue.main.async { self?.refreshMac() } }
         l.showCard = { [weak self] a, done in DispatchQueue.main.async { self?.macCards.show(a, answer: done) } }
         l.closeCard = { [weak self] id in DispatchQueue.main.async { self?.macCards.close(id) } }

@@ -8385,10 +8385,10 @@ def _request_ticket(root: Path, msg: dict, who: str, words: str, by: str) -> tup
         ext["from_name"] = named  # shown as who asked; a label only, never checked
     if pt := _peer_ticket(msg):
         ext["peer_ticket"], ext["peer_key"] = pt  # their next message about it finds this ticket
-    if starts := may_give_tasks(root, frm):
+    if starts := startrule.ask("peer_request", None, sender=may_give_tasks(root, frm)):
         ext["started_by_rule"] = True  # the ticket page says so and links to the setting (ORCH-6262)
     tid = tickets.create(root, title, by, ext={"relay": ext})["id"]
-    if startrule.ask("peer_request", None, sender=starts):
+    if starts:
         tickets.apply_op(
             root,
             tid,

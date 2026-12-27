@@ -50,7 +50,7 @@ def test_the_refusal_of_a_card_answered_by_a_helper(proj, run, new_ticket):
         tickets.answer(proj, tickets.load(proj, tid)["id"], "q1", "yes", "agent:helper", "cli")
     assert [a.cmd for a in _parse(str(e.value))] == ["review"]
     entry = tickets.load(proj, tid)["questions"][0]
-    said = [x for x in _strings("tickets.py") if x.startswith("This card waits for the owner")]
+    said = [x for x in _strings("tickets_questions.py") if x.startswith("This card waits for the owner")]
     assert entry["answer"] is None and len(said) == 2 and set(said) == {str(e.value)}
 
 

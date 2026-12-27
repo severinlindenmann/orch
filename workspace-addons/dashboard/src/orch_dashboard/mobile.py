@@ -595,7 +595,7 @@ def mark_chat_history(t: dict) -> None:
 
 def settled_labels(root: Path | None, tid: str) -> dict[str, str]:
     """{question id: label} for a ticket's questions a device answered and the relay settled, before this
-    workspace checked the answer itself (message-standard.md §12.4: "Answered on the phone · from the relay").
+    workspace checked the answer itself (message-standard.md §12.4: "Answered on the phone · sent").
     Empty with an older core or no relay add-on."""
     if root is None:
         return {}

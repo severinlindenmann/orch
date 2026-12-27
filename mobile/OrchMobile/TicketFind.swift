@@ -147,7 +147,7 @@ enum TicketFindRules {
         case "done": return ["Done", day(h.at, now: now, calendar: calendar)].filter { !$0.isEmpty }.joined(separator: " ")
         case "dropped": return ["Stopped", day(h.at, now: now, calendar: calendar)].filter { !$0.isEmpty }.joined(separator: " ")
         case "active": return "Working on it"
-        case "waiting": return "Needs your OK"
+        case "waiting": return "Waiting"   // one with an open question is on the phone already and is no hit (ORCH-6276)
         case "review": return "Ready for review"
         default: return "Not started"
         }

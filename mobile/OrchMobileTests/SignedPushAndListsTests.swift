@@ -113,7 +113,8 @@ final class SignedPushAndListsTests: XCTestCase {
                 "message_id": q.id, "key": "DM1-12", "envelope": e.wire]
     }
 
-    private let now = MessageSigner.nowMs()
+    /// Read when a test runs: a kept one is made as the whole suite loads, and five minutes later its messages are "from the future".
+    private var now: Int64 { MessageSigner.nowMs() }
 
     func testAPushWithChangedTextShowsOnlyNewMessage() throws {
         let q = try question("Delete the old backups?")
