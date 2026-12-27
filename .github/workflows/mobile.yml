@@ -142,16 +142,7 @@ jobs:
           # about ten minutes (health, mail, Siri, search index); on GitHub's Mac (3 cores, 7 GB) that used up the
           # memory, the machine stood still for up to 90 seconds and UI queries timed out ("Timed out while
           # evaluating UI query"). The test step waits until most of that is over.
-          # ORCH-4972: without the log services. The Mac's diagnosticd and the simulator's copy every log line of every
-          # service in the simulator and took more than half a processor of three for the whole run (27 Dec, load.txt).
-          # No test reads those logs; what the app and the tests print and the result bundle do not go through them.
-          # The Mac's copy first; without it the simulator's comes back but has little to do: 60 % of a processor became
-          # 9 % (run 52088676742). Only on GitHub's machine, which is thrown away after the job. (support.circleci.com/hc/en-us/articles/46737392770203; simctl boot --disabledJob had no effect.)
-          if [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then
-            sudo launchctl unload -w /System/Library/LaunchDaemons/com.apple.diagnosticd.plist || true
-          fi
           xcrun simctl boot "$NAME" || true
-          if [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then xcrun simctl spawn "$NAME" killall diagnosticd || true; fi
           # the machine's load every few seconds, kept with a red run (at most 100 minutes; the job's end stops it).
           # When the test log says the app's main thread is busy, also what the app is doing right then (a sample,
           # at most 8 a run): the second cause of the red ticket chat test is a hang in the app itself after a photo
