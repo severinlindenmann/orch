@@ -2349,6 +2349,7 @@ _DETAIL_FRESH = 3600.0  # seconds until the size is measured again
 _DETAIL_WAIT = 30.0  # the measuring starts this much later: the first build after a start has the processor
 _detail_mb: dict[str, tuple[float, int | None]] = {}
 _detail_measuring: set[str] = set()
+_detail_lock = threading.Lock()  # one measuring thread per workspace
 
 
 def _measure_detail(root, key: str) -> None:
@@ -2371,9 +2372,10 @@ def _detail_size(root) -> int | None:
     """The last measured size of the kept details in MB (None: not measured yet); starts a measure when due."""
     key = str(root)
     at, size = _detail_mb.get(key, (float("-inf"), None))
-    if time.monotonic() - at > _DETAIL_FRESH and key not in _detail_measuring:
-        _detail_measuring.add(key)
-        threading.Thread(target=_measure_detail, args=(root, key), daemon=True, name="record-size").start()
+    with _detail_lock:
+        if time.monotonic() - at > _DETAIL_FRESH and key not in _detail_measuring:
+            threading.Thread(target=_measure_detail, args=(root, key), daemon=True, name="record-size").start()
+            _detail_measuring.add(key)
     return size
 
 

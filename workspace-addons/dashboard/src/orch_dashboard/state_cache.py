@@ -84,14 +84,18 @@ PAGE_KEYS = ("now", "rev", "auto_update_note", "update_check")
 
 def _code_mark() -> str:
     """Which dashboard code made a copy: another install (`orch update`) may shape the state differently, and its
-    page would read the old copy's shape. A hash of the data module, no version number to keep. Not the file time:
-    `orch addon add` reinstalls the same code, which must not cost the copy (ORCH-6427)."""
+    page would read the old copy's shape. A hash of the dashboard's modules, no version number to keep. Not the
+    file times: `orch addon add` reinstalls the same code, which must not cost the copy (ORCH-6427)."""
     from . import data
 
+    mark = hashlib.sha256()
     try:
-        return hashlib.sha256(Path(data.__file__).read_bytes()).hexdigest()
+        for module in sorted(Path(data.__file__).parent.glob("*.py")):
+            body = module.read_bytes()
+            mark.update(f"{module.name}:{len(body)}:".encode() + body)
     except OSError:
         return ""
+    return mark.hexdigest()
 
 
 # The code this process runs: taken once at the start. `orch update` changes the files under a dashboard that still

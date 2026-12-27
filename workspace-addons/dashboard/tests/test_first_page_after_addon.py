@@ -103,5 +103,5 @@ def test_a_reinstall_of_the_same_code_keeps_the_copy(tmp_path, monkeypatch):
     before = state_cache._code_mark()
     os.utime(module, (1, 1))
     assert state_cache._code_mark() == before
-    module.write_text("SHAPE = 2\n", encoding="utf-8")
+    (tmp_path / "look.py").write_text("SHAPE = 2\n", encoding="utf-8")  # another module shapes the state too
     assert state_cache._code_mark() != before
