@@ -604,6 +604,18 @@ def _topic_of_message(root: Path, mid: str) -> str | None:
     return None
 
 
+def _hand_over_of(root: Path, ticket: str | None, to: str) -> str | None:
+    """ORCH-6414: the hand-over from `to` this ticket was made from. What we write to them on it answers
+    that message: it lands on the ticket they handed over from, also when more of theirs wait on us."""
+    if not ticket or not to.startswith("ws_"):
+        return None
+    try:
+        r = relay._relay_ext(root, ticket)
+    except (Refused, ValueError, OSError):
+        return None
+    return r["message"] if r.get("from") == to and relay._handed_over_here(root, r) else None
+
+
 def _joined_topic(root: Path, msg: dict) -> str | None:
     """ORCH-3546: the ticket the new-topic text named by reply_to started here, when that text came from the
     same phone; else None."""
@@ -819,6 +831,8 @@ def send_text(
     _guard_send(root, to, ticket, reply_to)
     if request_state:  # ORCH-6261: where their request stands
         body["request_state"] = request_state
+    if not reply_to and update not in ("ack", "working"):
+        reply_to = _hand_over_of(root, ticket, to)
     # ORCH-3539 (A1): the person's own phones get every link this workspace shared or published whole
     if not _DRY_RUN.get() and own_phone(root, to):
         body["text"] = phone_view.whole_links(root, out)
@@ -1204,6 +1218,7 @@ def send_file(
     if not ticket and reply_to:
         ticket = _topic_of_message(root, reply_to)  # answers a text that started a topic: stays in that topic
     _guard_send(root, to, ticket, reply_to)
+    reply_to = reply_to or _hand_over_of(root, ticket, to)
     data = path.read_bytes()
     if _DRY_RUN.get():  # nothing is uploaded: the body shows the file's name, size and fingerprint
         # the preview blocks what the real upload would (R5.2)
