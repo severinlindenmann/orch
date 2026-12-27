@@ -40,6 +40,11 @@ def _found(line: str) -> list[bool]:
         """h('button', {'data-key':key + '-send'}, 'Keep working')""",
         """h('div', {'data-key':key}, title)""",
         """page.locator('[data-key="ticket-chat-' + tid + '"]')""",
+        # ORCH-6314: a part in brackets that only picks between variables and names
+        """+  return h('div', {className:'card-row', 'data-key':'phone-ws-' + (w.id || w.name)},""",
+        """{'data-key':'phone-rule-' + (start ? 'start-' : 'ask-') + w.id, disabled:busy === w.id}""",
+        """{'data-key':'row-' + (!open ? name : 'closed')}""",
+        """{'data-key':'row-' + (w.id ?? index), role:'row'}""",
     ],
 )
 def test_the_name_of_an_element_is_no_secret(line):
@@ -76,6 +81,15 @@ def test_the_name_of_an_element_is_no_secret(line):
         f"{{'data-key':'card', {RANDOM}}}",
         f"""{{'data-key':'card', "{RANDOM}"}}""",
         f'data-key="card"{RANDOM}',
+        # ORCH-6314: brackets hide nothing
+        f"""{{'data-key':'ws-' + (w.id || '{RANDOM}')}}""",
+        f"{{'data-key':'ws-' + (w.id || {RANDOM})}}",
+        f"{{'data-key':'ws-' + ({RANDOM} ? 'a' : 'b')}}",
+        f"""{{'data-key':'ws-' + (on ? 'a-' : "{RANDOM}") + w.id}}""",
+        "{'data-key':'ws-' + (w.id || '" + "hunter2')}",
+        f"""{{'data-key':'ws-' + (w.id || w.name) + "{RANDOM}"}}""",
+        f"{{'data-key':'ws-' + (w.id || w.name) {RANDOM}}}",
+        f"""{{'data-key':'ws-' + (w.id, "{RANDOM}")}}""",
         f"data-key=\"card\"'{RANDOM}'",
         '<div data-key="card" data-token="' + 'hunter2x">',
         "{'data-key':'card-go-' + q.id, password: '" + "hunter2'}",

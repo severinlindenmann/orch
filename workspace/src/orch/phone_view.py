@@ -335,6 +335,10 @@ _DOM_NAME = re.compile(
 )
 _DOM_QUOTE = re.compile(r"\\*+[\"'`]")
 _DOM_PLUS = re.compile(r"[ \t]*+\+[ \t]*+")
+_DOM_OPEN = re.compile(r"\([ \t]*+!?+")
+_DOM_PICK = re.compile(r"[ \t]*+(\|\||\?\?|\?)[ \t]*+")
+_DOM_ELSE = re.compile(r"[ \t]*+:[ \t]*+")
+_DOM_CLOSE = re.compile(r"[ \t]*+\)")
 _DOM_VAR = re.compile(r"[A-Za-z_$][\w$]{0,40}+(?:\??\.[A-Za-z_$][\w$]{0,40}+){0,5}+")
 _DOM_FIRST = re.compile(r"[a-z][A-Za-z]{0,11}+(?:\??\.[a-z][A-Za-z]{0,11}+){0,3}+(?=[ \t]*+[+},])")
 _DOM_GLUE = re.compile(rf"{_DOM_SEP}++")  # the `'-'` between two variables
@@ -366,6 +370,31 @@ def _dom_name(text: str, head) -> int | None:
     return None if end is None or _dom_random(text[head.end() : end]) else end
 
 
+def _dom_item(text: str, pos: int, *, quoted: bool = True) -> int | None:
+    """Where one item in the brackets ends: a quoted name (`'start-'`) or a variable; else None."""
+    if quoted and (q := _DOM_QUOTE.match(text, pos)) is not None:
+        m = _DOM_NAME.match(text, q.end())
+        return m.end() + len(q.group(0)) if m is not None and text.startswith(q.group(0), m.end()) else None
+    m = _DOM_VAR.match(text, pos)
+    return None if m is None or secretscan._looks_secret(m.group(0)) else m.end()
+
+
+def _dom_group(text: str, pos: int) -> int | None:
+    """Where a bracketed part of a name ends that only picks one of two, `(w.id || w.name)` or
+    `(on ? 'start-' : 'ask-')`, else None (ORCH-6314)."""
+    if (m := _DOM_OPEN.match(text, pos)) is None:
+        return None
+    if (end := _dom_item(text, m.end(), quoted=False)) is None or (op := _DOM_PICK.match(text, end)) is None:
+        return None
+    if (end := _dom_item(text, op.end())) is None:
+        return None
+    if op.group(1) == "?":
+        if (colon := _DOM_ELSE.match(text, end)) is None or (end := _dom_item(text, colon.end())) is None:
+            return None
+    close = _DOM_CLOSE.match(text, end)
+    return None if close is None else close.end()
+
+
 def _dom_end(text: str, head, first) -> int | None:
     """Where the value ends by its form alone; `first` is the variable it starts with, if any."""
     pos = head.end()
@@ -380,6 +409,8 @@ def _dom_end(text: str, head, first) -> int | None:
             if m is None or not text.startswith(q.group(0), m.end()):
                 return None
             pos = m.end() + len(q.group(0))
+        elif part and (group := _dom_group(text, pos)) is not None:
+            pos = group
         else:
             m = _DOM_VAR.match(text, pos) if part else first
             if m is None or secretscan._looks_secret(m.group(0)):
