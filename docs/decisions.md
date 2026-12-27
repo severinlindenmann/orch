@@ -3,6 +3,8 @@
 One line per decision, newest first. Agents never reopen a decision without the owner (AGENTS.md R9.5).
 Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 
+- 2026-12-27 (ORCH-5187, owner answer on q1): **the actions the CI workflows run are protected like the workflows.**
+  Every pull request that changes a file in `.github/actions/` waits for the owner's Merge click.
 - 2026-12-27 (ORCH-6224, owner approved questions 1 and 3 on ORCH-6222): **a space set to Sort and start starts helpers
   by itself, for clean mail too.** Off by default, only a person turns it on per space. Only what the Gatekeeper found
   clean (or a person's own item) starts one, at most 10 a day per space, and only while Start tickets by themselves is
