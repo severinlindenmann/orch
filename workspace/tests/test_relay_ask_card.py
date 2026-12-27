@@ -46,7 +46,7 @@ def test_the_card_offers_three_choices_and_nothing_is_suggested(proj, run, rel):
 
 
 @pytest.mark.parametrize("word", ["Do it", "Work on it"])
-def test_do_it_starts_the_helper_and_says_working(proj, run, rel, word):
+def test_do_it_starts_the_helper_and_says_accepted_until_it_reads(proj, run, rel, word):
     t, q = _ask_us(proj, run, rel)
     if word not in q["options"]:  # an open card from before
         tickets.apply_op(
@@ -57,7 +57,7 @@ def test_do_it_starts_the_helper_and_says_working(proj, run, rel, word):
         )
     _pick(proj, t, q, word)
     assert len(relay.pickups(proj, waiting=True)) == 1
-    assert len(_sent(rel, "working")) == 1
+    assert len(_sent(rel, "accepted")) == 1 and not _sent(rel, "working")  # Working: when it reads it
     assert not relayask.guarded(proj, tickets.load(proj, t["id"]))
 
 
@@ -185,8 +185,12 @@ def test_the_asking_ticket_shows_one_state(proj, run, rel):
     ack = {"update": {"kind": "ack"}, "general": True, "day": "2026-12-26"}
     they({"text": "Passed on to RPT-3", "request_state": "waiting", **ack})
     assert "Waiting for an OK in " in state()
+    they({"text": "Delivered", "request_state": "accepted", **ack})
+    assert ": Accepted, not started yet" in state()
     they({"text": "Working on it", "request_state": "working", **ack})
     assert ": Working" in state()
+    they({"text": "Delivered", "request_state": "accepted", **ack})
+    assert ": Working" in state(), "a late Accepted never takes it back"
     they({"text": "Is Monday fine for you?"})  # their helper writes back while it works, no state in it
     assert ": Answered" in state()
     they({"text": "Not taken on", "request_state": "declined"})
