@@ -81,6 +81,16 @@ def test_the_times_of_a_run_come_from_its_log(tmp_path):
     assert parts.seconds([out]) == doc["seconds"]
 
 
+def test_the_unit_tests_count_by_the_clock_until_the_ui_tests_start():
+    """Run 52076989813: 483 seconds of tests took 503, and part 1 ended last."""
+    log = (
+        "Test Suite 'OrchMobileTests.xctest' started at 2026-12-27 07:59:58.198.\n"
+        "Test Case '-[OrchMobileTests.FeedTests testA]' passed (0.500 seconds).\n"
+        "Test Suite 'OrchMobileUITests.xctest' started at 2026-12-27 08:08:21.623.\n"
+    )
+    assert parts.times(log, "now") == {"at": "now", "seconds": {"unit": 503.4}}
+
+
 def test_only_a_wait_before_a_tap_of_the_same_element_skips_the_first_second():
     """waitToTap looks at once. Before a read that would weaken the test: what must not show gets less time to show."""
     seen = 0

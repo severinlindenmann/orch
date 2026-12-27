@@ -34,6 +34,13 @@ ENDED = re.compile(
     r"^Test Case '-\[(OrchMobile\w*Tests)\.(\w+) \w+\]' (?:passed|failed|skipped) \(([0-9.]+) seconds\)", re.MULTILINE
 )
 
+# the unit tests run first: what they cost is the time until the UI tests start, more than their own seconds add up to
+UNIT_CLOCK = re.compile(
+    r"^Test Suite 'OrchMobileTests\.xctest' started at ([0-9 :.-]+)\.$.*?"
+    r"^Test Suite 'OrchMobileUITests\.xctest' started at ([0-9 :.-]+)\.$",
+    re.MULTILINE | re.DOTALL,
+)
+
 
 def classes(folder: Path = UI_TESTS) -> list[str]:
     found = {c for f in folder.glob("*.swift") for c in CLASS.findall(f.read_text(encoding="utf-8"))}
@@ -82,6 +89,9 @@ def times(log: str, at: str) -> dict:
     for bundle, name, s in ENDED.findall(log):
         key = name if bundle == "OrchMobileUITests" else UNIT
         secs[key] = secs.get(key, 0.0) + float(s)
+    if m := UNIT_CLOCK.search(log):
+        start, end = (datetime.datetime.strptime(t, "%Y-%m-%d %H:%M:%S.%f") for t in m.groups())
+        secs[UNIT] = max(secs.get(UNIT, 0.0), (end - start).total_seconds())
     return {"at": at, "seconds": {k: round(v, 1) for k, v in sorted(secs.items())}}
 
 
