@@ -73,6 +73,7 @@ print(json.dumps(out))`).trim().split('\n').pop());
       await open('#review?card=' + encodeURIComponent(quick[0]));
       await other.goto(base + '/#review');
       await other.waitForFunction(() => document.querySelector('#deck .swipe-card'));
+      await shot('folded');
       await fits(page, new Set(), 'a card of a folded row is open');
       fs.writeFileSync(slow, '60');
       orch('check', 'add', fresh, 'Write the list');  // starts a build that is slow from here on
