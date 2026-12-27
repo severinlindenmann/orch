@@ -31,7 +31,8 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import hold, netcheck, paths, realbrowser, screen
+from . import hold, netcheck, paths, realbrowser, screen, signins
+from .door import Refuse
 from .proxy import OpenFilter
 
 IDLE_SECONDS = 30 * 60
@@ -244,6 +245,48 @@ def asks(folder: Path) -> dict[str, dict]:
     return out
 
 
+# ------------------------------------------------------------------ signed-in sites
+
+
+def delete_profile(browser: realbrowser.Browser) -> None:
+    """Every sign-in goes: the browser's own folder and the list of what was opened. The caller holds the folder's
+    lock and the browser is closed."""
+    browser.clear_leftovers()  # nothing may still write into it
+    try:
+        shutil.rmtree(browser.profile)
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        raise Refused(f"Not every sign-in could be deleted ({e.strerror}). Try again.") from None
+    (browser.folder / signins.VISITED).unlink(missing_ok=True)
+
+
+def signed_in(root: Path) -> list[str]:
+    folder = home(root)
+    if health(folder):
+        return screen.ask_signins(root, "signins")["sites"]
+    return signins.from_file(folder)
+
+
+def forget(root: Path, site: str) -> list[str]:
+    ensure(root)
+    return screen.ask_signins(root, "forget", site)["sites"]
+
+
+def forget_all(root: Path) -> None:
+    folder = home(root)
+    if not health(folder):
+        lock = paths.broker_lock(folder)  # no process may start on the folder meanwhile
+        if lock is not None:
+            try:
+                delete_profile(realbrowser.Browser(folder))
+                return
+            finally:
+                os.close(lock)
+        ensure(root)  # one is starting: it does it
+    screen.ask_signins(root, "forget-all")
+
+
 # ------------------------------------------------------------------ the process
 
 
@@ -277,11 +320,15 @@ class Server:
             uploadable=lambda name: may_upload(root, folder, name),
             downloads=folder / "incoming",
             downloaded=lambda t, got, name, url: keep_download(root, folder, t, got, name, url),
+            visited=self.visited,
         )
+        self.origins = dict.fromkeys(signins.visited(folder))  # in the order they were first opened
         self.blocked = False  # files and settings pages were tried in the browser that runs, and do not open
         self.hold = hold.Hold(self.door, lambda t, text: hold.ticket_line(root, t, text), self.state)
         self.hold.asked = lambda t: asks(folder).get(t, {}).get("tab", "")
-        self.views = screen.Views(folder, self.shown, hold=self.hold, stop=self._stopped_by_person)
+        self.views = screen.Views(
+            folder, self.shown, hold=self.hold, stop=self._stopped_by_person, signins=self.about_signins
+        )
         self.said: tuple = ()
 
     # -- what the live view asks
@@ -348,6 +395,68 @@ class Server:
             self.state()
             return self.browser.ws_url
 
+    def visited(self, url: str) -> None:
+        o = signins.origin(url)
+        if o and o not in self.origins:
+            self.origins[o] = None
+            with contextlib.suppress(OSError):
+                signins.write_visited(self.folder, list(self.origins))
+
+    async def about_signins(self, asked: dict) -> dict:
+        """The Browser page's list, and Forget: the running browser does it itself."""
+        try:
+            if asked["do"] == "forget-all":
+                await self.forget_all()
+            elif asked["do"] == "forget":
+                await self.forget(asked["site"])
+            return {"ok": True, "sites": await self.signed_in()}
+        except (Refused, Refuse, realbrowser.NoBrowser) as e:
+            return {"ok": False, "why": str(e)[:300]}
+        except Exception as e:  # noqa: BLE001 - the person hears that it did not work, never a half answer
+            print(f"{time.strftime('%FT%T')} signed-in sites: {type(e).__name__}: {e}", flush=True)
+            what = (
+                "That did not work." if asked["do"] != "signins" else "The signed-in sites could not be read."
+            )
+            return {"ok": False, "why": f"{what} Try again."}
+
+    async def signed_in(self) -> list[str]:
+        async with self.starting:  # never while it starts or closes
+            if not (self.browser.running() and self.gone and not self.gone.done()):
+                return await asyncio.to_thread(signins.from_file, self.folder)
+            cookies = await self.door.cookies()
+        return signins.sites([(c["domain"], c["httpOnly"]) for c in cookies], list(self.origins))
+
+    async def forget(self, name: str) -> None:
+        site = signins.site_of(name)
+        if not site:
+            raise Refused("Which site?")
+        await self.ensure_browser()  # only the browser itself can take one site's sign-in out of its folder
+        self.used()
+        async with self.starting:
+            if not self.browser.running():  # it closed in the moment between
+                raise Refused("The browser just closed. Try again.")
+            theirs = [o for o in self.origins if signins.site_of(urlsplit(o).hostname or "") == site]
+            async with self.hold.busy:  # nobody takes control halfway
+                # no helper opens the site again while it is forgotten; with a person in control they are out already
+                helpers = self.hold.state == "helper"
+                try:
+                    if helpers:
+                        await self.door.shut()
+                    await self.door.forget(site, theirs)
+                finally:
+                    if helpers:
+                        self.door.release()
+            for o in theirs:
+                self.origins.pop(o, None)
+            with contextlib.suppress(OSError):  # the sign-in is gone either way
+                signins.write_visited(self.folder, list(self.origins))
+
+    async def forget_all(self) -> None:
+        async with self.starting:  # nothing starts the browser while its folder goes
+            await self._close_now("a person forgot every sign-in")
+            await asyncio.to_thread(delete_profile, self.browser)
+            self.origins = {}
+
     async def _stopped_by_person(self) -> None:
         await self.close_browser("a person stopped it; it starts again when a helper needs it")
 
@@ -363,12 +472,16 @@ class Server:
 
     async def close_browser(self, why: str) -> None:
         async with self.starting:
-            if self.browser.proc is None:
-                return
-            await self.door.close_browser()
-            await asyncio.to_thread(self.browser.wait_closed)
-            await self._after_end()
-            self.state(why=why)
+            await self._close_now(why)
+
+    async def _close_now(self, why: str) -> None:
+        """The caller holds `starting`."""
+        if self.browser.proc is None:
+            return
+        await self.door.close_browser()
+        await asyncio.to_thread(self.browser.wait_closed)
+        await self._after_end()
+        self.state(why=why)
 
     # -- its own upkeep
 
@@ -439,7 +552,8 @@ class Server:
                 return
         await self.door.drop({k["ticket"] for k in self.keys.values()})
         await self.hold.tick()
-        if self.hold.state == "person" or asks(self.folder):
+        # a person's control, also while their page is away (paused): closing then would end it mid sign-in
+        if self.hold.state != "helper" or asks(self.folder):
             self.used()
         if self.said != self._said():
             self.state()

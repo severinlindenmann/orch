@@ -86,9 +86,14 @@ def state(root: Path) -> dict | None:
         for t, a in shared.asks(shared.home(root)).items()
         if browseview._TID.match(t) and a["why"]
     }
+    signins, first = browseview._part("signins"), False
+    if signins is not None:
+        with contextlib.suppress(Exception):  # cannot tell: nothing is said
+            first = not signins.from_file(shared.home(root))
     return {
         "tickets": tickets,
         "control": str(st.get("control") or "helper"),
+        **({"first": True} if first else {}),  # nothing is signed in yet: the page says what to expect
         **({"asking": asking} if asking else {}),
     }
 

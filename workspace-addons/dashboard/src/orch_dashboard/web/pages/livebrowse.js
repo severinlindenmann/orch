@@ -474,7 +474,8 @@ function browserListPage(a) {
   // With no allowed site at all (and no browser open) the sites card is the page's one step; while the list loads,
   // when it did not load, or with sites of single tickets only, "Your browser" stays and says why it is off.
   const noSite = !!browseSites.doc && !browseSiteRows(browseSites.doc).length;
-  const body = [typeof screenSection === 'function' ? screenSection() : null, noSite && !own ? null : browseOwnSection(own)].filter(Boolean);
+  const body = [typeof screenSection === 'function' ? screenSection() : null, typeof browseSigninsCard === 'function' ? browseSigninsCard() : null,
+    noSite && !own ? null : browseOwnSection(own)].filter(Boolean);
   if (noSite) body.push(browseSitesCard());
   if (live.length) body.push(h('section', {className:'stack', 'data-key':'browse-live'}, h('h2', {}, 'Live now', h('span', {className:'muted'}, ' · ' + live.length)),
     live.map(r => h('section', {className:'stack', 'data-key':'browse-row-' + r.ticket},

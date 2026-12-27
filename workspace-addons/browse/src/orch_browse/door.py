@@ -32,6 +32,8 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
+from . import signins
+
 MAX_TABS = 12
 SCREEN = (1280, 800)
 CALL_SECONDS = 30
@@ -509,6 +511,7 @@ class Door:
         uploadable: Callable[[str], object] = lambda name: name,
         downloads: Path | None = None,
         downloaded: Callable[[str, Path, str, str], None] = lambda _t, _f, _n, _u: None,
+        visited: Callable[[str], None] = lambda _url: None,
     ):
         self.key_ticket, self.browser, self.opened, self.used = key_ticket, browser, opened, used
         self.health = health or {}
@@ -516,6 +519,7 @@ class Door:
         # puts a download; downloaded(ticket or "", file, suggested name, address) files it (ORCH-4535).
         self.room, self.downloads, self.downloaded = room, downloads, downloaded
         self.uploadable = uploadable  # raises for a file that never goes to a site
+        self.visited = visited  # every address a page of anyone's shows: what was signed in to (signins.py)
         self.port = 0
         self.server = None
         self.numbers = itertools.count(1)
@@ -618,6 +622,7 @@ class Door:
                 return
             tid = info["targetId"]
             self.infos[tid] = info
+            self.visited(str(info.get("url") or ""))
             ticket = self.owner.get(tid)
             if not ticket:
                 opener = info.get("openerId") or ""
@@ -741,10 +746,17 @@ class Door:
         return not self.free.is_set()
 
     async def hold(self) -> None:
-        """No helper reaches the browser when this returns. What a helper has under way gets a moment to finish."""
-        self.free.clear()
-        self.waited = {c.ticket for c in self.clients}
+        """No helper reaches the browser when this returns. What a helper has under way gets a moment to finish.
+        What opens from now on is the person's."""
+        self.waited = set()
         self.persons, self.theirs = set(), False
+        await self.shut()
+        self.theirs = True
+
+    async def shut(self) -> None:
+        """The helpers' connections end and no new one gets in until release()."""
+        self.free.clear()
+        self.waited |= {c.ticket for c in self.clients}
         deadline = asyncio.get_running_loop().time() + FINISH_SECONDS
         while any(c.link and c.link.waiting for c in self.clients) and (
             asyncio.get_running_loop().time() < deadline
@@ -763,7 +775,6 @@ class Door:
             await asyncio.sleep(0.05)
         if self.opening:  # a helper's tab is still on its way: it could open over the person's page
             raise TimeoutError
-        self.theirs = True
 
     def release(self) -> None:
         self.theirs = False
@@ -843,6 +854,52 @@ class Door:
             if ticket not in live and self.link:
                 with contextlib.suppress(Refuse, TimeoutError, ConnectionClosed):
                     await self.link.call("Target.closeTarget", {"targetId": tid})
+
+    # ------------------------------------------------------------------ signed-in sites (ORCH-4537)
+
+    async def cookies(self) -> list[dict]:
+        return (await self.link.call("Storage.getCookies"))["cookies"]
+
+    async def forget(self, site: str, origins: list[str]) -> None:
+        """Sign out of one site in the running browser: its pages close first (a page could write its sign-in
+        back), then its cookies go, also the ones it has inside other sites, and everything it stored.
+        origins: the pages of it that were opened here."""
+        for tid, info in list(self.infos.items()):
+            if signins.site_of(urlsplit(str(info.get("url") or "")).hostname or "") == site:
+                await self._close(tid)
+        mine = await self._cookies_of(site)
+        hosts = {c["domain"].lstrip(".") for c in mine if signins.site_of(c["domain"]) == site}
+        every = {*origins, *(f"{s}://{h}" for h in (*hosts, site) for s in ("https", "http"))}
+        tid = (await self.link.call("Target.createTarget", {"url": "about:blank", "background": True}))[
+            "targetId"
+        ]
+        try:
+            sid = (await self.link.call("Target.attachToTarget", {"targetId": tid, "flatten": True}))[
+                "sessionId"
+            ]
+            for c in mine:
+                which = {k: c[k] for k in ("name", "domain", "path", "partitionKey") if k in c}
+                await self.link.call("Network.deleteCookies", which, sid)
+            for o in sorted(every):
+                await self.link.call("Storage.clearDataForOrigin", {"origin": o, "storageTypes": "all"}, sid)
+            # a helper's page may have opened the site again meanwhile: what it wrote back goes too
+            for c in await self._cookies_of(site):
+                which = {k: c[k] for k in ("name", "domain", "path", "partitionKey") if k in c}
+                await self.link.call("Network.deleteCookies", which, sid)
+            if await self._cookies_of(site):
+                raise Refuse(f"{site} is still signed in: a page of it wrote its sign-in back. Try again.")
+        finally:
+            await self._close(tid)
+
+    async def _cookies_of(self, site: str) -> list[dict]:
+        """The site's cookies, also the ones it has inside other sites (and theirs inside it)."""
+        out = []
+        for c in await self.cookies():
+            key = c.get("partitionKey")
+            top = key.get("topLevelSite", "") if isinstance(key, dict) else ""
+            if site in (signins.site_of(c["domain"]), signins.site_of(urlsplit(top).hostname or "")):
+                out.append(c)
+        return out
 
     async def close_browser(self) -> None:
         """The polite end: cookies are written. Its pages go first, so the next start does not open them again."""
