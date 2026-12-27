@@ -26,9 +26,12 @@ import XCTest
     func testALongGeneralChatIsReachedToItsFirstDay() {
         let app = launch(["-mockGeneralLong", "YES", "-open", "general:\(ws)"])
         XCTAssertTrue(el(app, "composer-field").waitForExistence(timeout: 20))
-        let list = el(app, "conversation-view"), oldest = text(app, "of day 10 is saved")
-        for _ in 0..<60 where !(oldest.exists && oldest.isHittable) { list.swipeDown(velocity: .fast) }
-        XCTAssertTrue(oldest.isHittable, "the first day is reached")
+        // (the chat's very first message: a swipe on a busy Mac can go past a later one, which then lies below the screen for good)
+        let list = el(app, "conversation-view")
+        let oldest = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'I can answer your phone'"))
+        func atTheTop() -> Bool { oldest.allElementsBoundByIndex.contains { $0.isHittable } }
+        for _ in 0..<60 where !atTheTop() { list.swipeDown(velocity: .fast) }
+        XCTAssertTrue(atTheTop(), "the first day is reached")
         XCTAssertTrue(el(app, "jump-latest").exists, "growing never jumped to the end")
         shot(app, "joined-long-general-first-day")
         el(app, "jump-latest").tap()

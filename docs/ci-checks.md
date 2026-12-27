@@ -262,6 +262,17 @@ about 01:00 UTC; the runs keep their `(nightly)` names. The `ci` nightly gets no
 green group proved it (ORCH-1107), and the release check runs everything again. The Development expert still reports
 a nightly that came late or did not come (ORCH-454).
 
+## Known flaws in the held package versions (ORCH-6325)
+
+Installs get the versions in `workspace/tested-versions.txt` (the `uv.lock` files while that list is not there), so a
+security fix on PyPI reaches people only after the lock files change. The `known-flaws` workflow asks the public OSV
+database about every held version (`scripts/known_flaws.py`, no AI; only package names and versions are sent). The
+job `nightlies` of `ci (nightly)` starts it as `known-flaws (nightly)`. It is red when a held version has a known flaw
+with a fixed version, or when the database did not answer; a flaw with no fixed version is only listed in the run's
+summary. The release keeper reads the run, opens one ticket with a helper and adds a note to it while it stays red
+(`nightlyred.flaws_red`). The workflow is never required: its checks count for no pull request, release or Merge
+click. Rust crates and npm packages are not asked about.
+
 ## Quarantine (ORCH-2363)
 
 Owner, 27 Nov: the merge queue was red 756 of 840 minutes because of flaky checks, so they left every required set
