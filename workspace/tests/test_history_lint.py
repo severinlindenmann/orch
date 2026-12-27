@@ -261,7 +261,7 @@ SHOWN = {
         "answered_elsewhere",
     ): "ticket = history.shown_ticket(root, ticket) first",
     (
-        "workspace/src/orch/relay.py",
+        "workspace/src/orch/relay_inbox.py",
         "apply_allow_answers",
     ): "t = history.shown_ticket(...); `raw` only for the proof (history.answer_proven)",
     (
