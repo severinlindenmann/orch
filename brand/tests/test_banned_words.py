@@ -55,7 +55,7 @@ def test_false_positives_pass(tmp_path):
 
 
 def test_login_words_pass():
-    for w in ["Sign in", "sign-in", "signed in", "Sign out", "sign up", "sign_in"]:
+    for w in ["Sign in", "sign-in", "signed in", "Sign out", "sign up", "sign_in", "sign-ins", "sign-ups", "Sign-outs", "sign-ons"]:
         assert cbw.find_hits(f"+++ b/x\n@@ -0,0 +1 @@\n+{w} to the page\n", []) == [], w
     assert cbw.find_hits("+++ b/x\n@@ -0,0 +1 @@\n+sign it, then sign in\n", []) != []
 
