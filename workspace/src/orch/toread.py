@@ -177,6 +177,8 @@ def _entries(root: Path, tid: str) -> list[dict]:
     if not unread:
         return []
     human = {i["id"] for i in runs.human_waiting(root, tid)}
+    # a text that just came from a phone has its own line in the rule: the start itself asks about its person
+    human |= {i["id"] for i in unread if (i.get("wake") or {}).get("kind") == "phone_text"}
     human -= set(runs_live.stop_held(root, tid, sorted(human)))  # a person's Stop: no start for them
     return [i for i in unread if i["id"] in human or not _person(i)]
 
@@ -303,9 +305,10 @@ def mark(
             elif state in ("taken", "held", "reading"):
                 w.pop("began", None)
                 w["run"] = (run or TAKEN)[:40]
+                if person:  # should it wait again, then by the rule for words that wait
+                    w["kind"] = QUEUED
                 if state == "held" and person:
                     w["held"] = True
-                    w["kind"] = QUEUED  # the rule for words that wait, once that run is over
             elif state == "queued" and person:
                 w["kind"] = QUEUED
             elif state == "failed" and person:
