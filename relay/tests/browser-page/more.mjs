@@ -207,9 +207,9 @@ try {
   // ---- team chat: Add and @ ----
   await page.locator('.x-filter [data-tab=tickets]').click();
   await page.locator('[data-open-ticket$="/t_price1"]').click();
-  await page.locator('[data-team]').waitFor();
-  must(/In this chat:\s*orch development/.test(await page.locator('[data-team]').textContent()), 'a ticket chat says who is in it');
-  await page.locator('[data-team-open]').click();
+  await page.locator('#b-thread [data-team-open]').waitFor();
+  must((await page.locator('[data-team]').count()) === 0, 'nobody else takes part: no row, only the button in the head (ORCH-6362)');
+  await page.locator('#b-thread [data-team-open]').click();
   await page.locator('#team[open]').waitFor();
   await shot('team-add-1280');
   await page.locator('[data-team-add="' + office.id + '"]').click();

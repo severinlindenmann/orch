@@ -42,7 +42,7 @@ enum SpacePart: Hashable { case chat, needs }
 enum SpaceRules {
     static let tellLead = "Tell the lead helper what you need"
     static let nothingHere = "Nothing needs you here."
-    static let notReachable = "Computer not reachable"
+    static let notReachable = TicketStepWords.notReachable
 
     static func chatKeys(_ workspaces: [Workspace]) -> Set<String> {
         Set(workspaces.flatMap { w in (w.spaces ?? []).compactMap { s in s.chat.map { w.id + "|" + $0 } } })

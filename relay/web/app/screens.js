@@ -106,10 +106,10 @@
     if (!groups.length && all.length) return ticketFilterHtml() + `<div class="empty-state"><span class="ico">${ic('ticket', 20)}</span><strong>Nothing here</strong><p>${esc(R.filterHides(f, R.ticketPicked(f, ids).map((id) => wsById(id).name), all.length))}</p><button type="button" class="btn outline" data-ticket-show-all>Show all tickets</button></div>`;
     if (!groups.length) return D.ws.length && !ids.length ? '<p class="muted x-list-note">All workspaces are hidden in this browser.</p>' : `<div class="empty-state"><span class="ico">${ic('ticket', 20)}</span><strong>No tickets yet</strong><p>Write what you need under New ticket, and a helper starts on it.</p></div>`;
     return ticketFilterHtml() + groups.map((g) => `<section class="card short-group" aria-label="${esc(g.title)}"><div class="card-h x-group-h"><strong>${esc(g.title)}</strong><span class="count">${g.items.length}</span></div>
-      ${g.items.map((t) => { const w = wsById(t.ws), v = t.view || {}, tone = t.read ? 'info' : t.status === 'needs' || t.status === 'review' ? 'attn' : t.status === 'done' ? 'ok' : 'info';
-        const side = t.status === 'working' && v.total ? `<span class="progress-steps x-steps" role="img" aria-label="${v.done || 0} of ${v.total} steps done">${Array.from({ length: Math.min(v.total, 8) }, (_, i) => `<span class="${i < (v.done || 0) ? 'done' : i === (v.done || 0) ? 'doing' : ''}"></span>`).join('')}</span>` : t.read ? '<span class="badge">Read</span>' : badge(t.status === 'needs' && t.review ? 'review' : t.status);
+      ${g.items.map((t) => { const w = wsById(t.ws), v = t.view || {}, away = t.status === 'working' && awayNow(w), tone = t.read ? 'info' : t.status === 'needs' || t.status === 'review' ? 'attn' : t.status === 'done' ? 'ok' : 'info';
+        const side = away ? '' : t.status === 'working' && v.total ? `<span class="progress-steps x-steps" role="img" aria-label="${v.done || 0} of ${v.total} steps done">${Array.from({ length: Math.min(v.total, 8) }, (_, i) => `<span class="${i < (v.done || 0) ? 'done' : i === (v.done || 0) ? 'doing' : ''}"></span>`).join('')}</span>` : t.read ? '<span class="badge">Read</span>' : badge(t.status === 'needs' && t.review ? 'review' : t.status);
         return `<button type="button" class="short-row" data-open-ticket="${esc(t.id)}" aria-current="${V.kind === 'ticket' && V.id === t.id}"><span class="short-ic" data-tone="${tone}">${ic(t.status === 'needs' ? (t.review ? 'cards' : 'comment') : t.status === 'done' ? 'check' : 'bolt', 16)}</span>
-          <span class="grow"><span class="short-title">${t.key ? `<span class="key">${esc(t.key)}</span> ` : ''}${esc(t.title)}</span><span class="short-fact">${esc((w ? w.name + ' · ' : '') + R.ticketFact(t))}</span></span><span class="short-side">${side}</span></button>`; }).join('')}</section>`).join('');
+          <span class="grow"><span class="short-title">${t.key ? `<span class="key">${esc(t.key)}</span> ` : ''}${esc(t.title)}</span><span class="short-fact${t.status === 'working' ? ' wrap' : ''}">${esc((w ? w.name + ' · ' : '') + R.ticketFact(t, away))}</span></span><span class="short-side">${side}</span></button>`; }).join('')}</section>`).join('');
   }
   // The filter on top of Tickets (ORCH-6353). The last choice is there at the next start: no setting beside it.
   function ticketFilterHtml() {
@@ -130,7 +130,7 @@
   // nothing waits: what is going on, in the rows of the Tickets list (ORCH-6361)
   function idleHtml() {
     const day = new Date(); day.setHours(0, 0, 0, 0);
-    const l = R.idleLists(ticketsShown(), shownWs().filter((w) => !P.offline && !reachable(w)).map((w) => w.id), day.getTime());
+    const l = R.idleLists(ticketsShown(), shownWs().filter(awayNow).map((w) => w.id), day.getTime());
     const part = (title, rows, icon, tone) => (!rows.length ? '' : `<section class="card short-group" aria-label="${title}" data-idle><div class="card-h x-group-h"><strong>${title}</strong></div>${rows.map((r) => {
       const t = tById(r.id), w = wsById(t.ws);
       return `<button type="button" class="short-row" data-open-ticket="${esc(t.id)}"><span class="short-ic" data-tone="${tone}">${ic(icon, 16)}</span><span class="grow"><span class="short-title">${t.key ? `<span class="key">${esc(t.key)}</span> ` : ''}${esc(t.title)}</span><span class="short-fact wrap">${esc([w && w.name, r.line].filter(Boolean).join(' · '))}</span></span><span class="short-side"><time class="meta">${esc(when(t.at))}</time></span></button>`;
@@ -278,9 +278,11 @@
       <div class="b-scroll" tabindex="0" role="log" aria-label="General chat with ${esc(w.name)}"><div class="x-log">${h}</div></div><div class="b-compose">${composerHtml(w, null)}</div>`;
   }
 
+  // "05:57", "yesterday 18:40", "Mon 18:40", as on the phone
+  const sinceWords = (iso) => { if (!iso) return ''; const day = when(iso), at = clockOf(iso); return day === at ? at : (day === 'Yesterday' ? 'yesterday' : day) + ' ' + at; };
   function composerHtml(w, t, o) {
     const g = o && o.group, up = V.up[V.kind + ':' + V.id]; // up: its files go up right now; other chats stay free
-    const note = up ? upWords(up) : !reachable(w) ? 'Not reachable. Your message waits until it is back.' : g ? 'Everyone in this group reads it.' : !t ? 'Your helper answers here. For a piece of work use New ticket.' : status(t) === 'done' ? 'Saved for the next run.' : mentionables().length ? 'Your helper reads it after the current step. Type @ to ask another workspace in this chat.' : 'Your helper reads it after the current step.';
+    const note = up ? upWords(up) : t && !g && awayNow(w) ? R.awayWords(sinceWords(w.last_seen)) : !reachable(w) ? 'Not reachable. Your message waits until it is back.' : g ? 'Everyone in this group reads it.' : !t ? 'Your helper answers here. For a piece of work use New ticket.' : status(t) === 'done' ? 'Saved for the next run.' : mentionables().length ? 'Your helper reads it after the current step. Type @ to ask another workspace in this chat.' : 'Your helper reads it after the current step.';
     const label = g ? 'Write to the group' : t ? 'Write about this ticket' : 'Write a message';
     const hint = 'Write a message'; // a longer one is cut at phone width (ORCH-4939); the title says where it goes
     const bar = g ? '' : nextBar();
@@ -307,7 +309,7 @@
     const doing = run ? [run.doing, at(run.since) && 'since ' + at(run.since), 'on ' + w.name].filter(Boolean).join(' · ') : '';
     const busy = !!F.busy['stop|' + t.id], stop = `<button type="button" class="btn outline" data-stop-run="${esc(t.id)}"${busy || !DKEY ? ' disabled' : ''}>Stop</button>`;
     const [head, text, button] = {
-      working: ['The helper is working', doing, stop],
+      working: [awayNow(w) ? R.NOT_REACHABLE : 'The helper is working', doing, stop], // nobody knows that it works; a Stop waits for it
       stopping: ['Stopping…', doing, ''],
       waiting: ['Will stop when the computer is back.', doing, ''],
       again: ['Not stopped', cmd && cmd.reason ? cmd.reason : 'No answer yet. Press Stop again.', stop],
@@ -325,7 +327,7 @@
     const steps = Array.isArray(v.checklist) ? v.checklist : [];
     if (steps.length) {
       h += `<section class="card" aria-labelledby="st-h"><div class="card-h"><h2 id="st-h">Steps</h2><span class="muted">${v.done || 0} of ${v.total || steps.length} done</span></div>
-        <ul class="x-ticks">${steps.map((s, i) => { const doing = !s.done && !s.wont_do && steps.findIndex((x) => !x.done && !x.wont_do) === i && v.running; return `<li class="card-row"><span class="x-tick${s.done ? ' done' : ''}" aria-hidden="true">${s.done ? ic('check', 14) : ''}</span><span class="grow${s.wont_do ? ' x-wont' : ''}">${esc(s.text)}</span><span class="meta">${s.done ? 'done' : s.wont_do ? "won't do" : doing ? 'working on it' : ''}</span></li>`; }).join('')}</ul></section>`;
+        <ul class="x-ticks">${steps.map((s, i) => { const doing = !s.done && !s.wont_do && steps.findIndex((x) => !x.done && !x.wont_do) === i && v.running && !awayNow(w); return `<li class="card-row"><span class="x-tick${s.done ? ' done' : ''}" aria-hidden="true">${s.done ? ic('check', 14) : ''}</span><span class="grow${s.wont_do ? ' x-wont' : ''}">${esc(s.text)}</span><span class="meta">${s.done ? 'done' : s.wont_do ? "won't do" : doing ? 'working on it' : ''}</span></li>`; }).join('')}</ul></section>`;
     }
     const files = Array.isArray(v.attachments) ? v.attachments : [];
     if (files.length) {
@@ -346,9 +348,9 @@
     const stop = stopRow(t, w, chat);
     h = stop + h;
     h += `<section class="x-sec" aria-labelledby="tc-h"><h2 id="tc-h" class="x-h2">Ticket chat</h2><div class="x-log">${olderRow()}${chat.length ? linesHtml(chat) : Older.next ? '' : '<p class="meta">Nothing written here yet.</p>'}</div></section>`;
-    const word = reviews.some((q) => !V.answered[q.message.id]) ? 'review' : st;
+    const word = reviews.some((q) => !V.answered[q.message.id]) ? 'review' : st, away = st !== 'done' && awayNow(w);
     return `<header class="b-thread-h"><button type="button" class="btn ghost icon b-back" data-back aria-label="Back to tickets">${ic('chevron-right', 18)}</button>
-      <div class="grow"><h1 class="truncate">${esc(t.title)}</h1><span class="meta truncate">${t.key ? esc(t.key) + ' · ' : ''}${esc(w.name)}</span></div>${word === 'working' && stop.includes('data-stop-row="stopped"') ? '' : badge(word)}</header>
+      <div class="grow"><h1 class="x-title-2">${esc(t.title)}</h1><span class="meta truncate">${away ? `<span class="warn">${R.NOT_REACHABLE}</span> · ` : ''}${t.key ? esc(t.key) + ' · ' : ''}${esc(w.name)}</span></div>${word === 'working' && (away || stop.includes('data-stop-row="stopped"')) ? '' : badge(word)}${teamAddButton(t, w)}</header>
       ${newsRow(t)}${teamStrip(t, w)}<div class="b-scroll" tabindex="0" aria-label="Ticket ${esc(t.title)}"><div class="x-col">${h}</div></div><div class="b-compose">${composerHtml(w, t)}</div>`;
   }
   function resultCard(a, t, i) {
@@ -386,6 +388,13 @@
     if (until === 'forever') return 'forever';
     return 'set';
   }
+  // The workspaces of Settings stand behind one line (ORCH-6362); a single one needs no line.
+  function muteRows() {
+    const all = shownWs(), rows = all.map((w) => { const u = w.muted_until, val = muteValue(u); return `<div class="card-row x-set"><label class="grow" for="mu-${esc(w.id)}"><span class="title">${esc(w.name)}</span>${val === 'set' ? `<p class="meta">Muted until ${esc(when(u))}</p>` : ''}</label><select class="input x-select" id="mu-${esc(w.id)}" data-mute="${esc(w.id)}">${MUTES.map(([k, t]) => `<option value="${k}"${(val === 'forever' && k === 'forever') || (!val && !k) ? ' selected' : ''}>${esc(t)}</option>`).join('')}${val === 'set' ? `<option value="keep" selected>Muted until ${esc(when(u))}</option>` : ''}</select></div>`; }).join('');
+    if (all.length < 2) return rows;
+    const muted = all.filter((w) => muteValue(w.muted_until)).length;
+    return `<details class="x-fold" data-fold="settings-ws"><summary class="card-row"><div class="grow"><span class="title">${all.length} workspaces</span><p class="meta">${muted ? muted + ' muted' : 'Mute one of them'}</p></div><span class="chev" aria-hidden="true"></span></summary>${rows}</details>`;
+  }
   function settingsPane() {
     const s = V.settings, me = DEV.name || 'This browser';
     const sw = (on, attr, label) => `<button type="button" role="switch" class="switch" aria-checked="${!!on}" ${attr} aria-label="${esc(label)}"${s ? '' : ' disabled'}></button>`;
@@ -395,7 +404,7 @@
       <section class="card" aria-labelledby="se-n"><div class="card-h"><h2 id="se-n">Notifications</h2></div>
         ${DEV.web ? notifySetting() : ''}
         <div class="card-row x-set"><span class="grow"><span class="title">Mute all</span><p class="meta">Nothing rings for this browser until you turn this off.</p></span>${sw(s && s.mute_all_until, 'data-set="mute_all"', 'Mute all')}</div>
-        ${shownWs().map((w) => { const u = w.muted_until, val = muteValue(u); return `<div class="card-row x-set"><label class="grow" for="mu-${esc(w.id)}"><span class="title">${esc(w.name)}</span>${val === 'set' ? `<p class="meta">Muted until ${esc(when(u))}</p>` : ''}</label><select class="input x-select" id="mu-${esc(w.id)}" data-mute="${esc(w.id)}">${MUTES.map(([k, t]) => `<option value="${k}"${(val === 'forever' && k === 'forever') || (!val && !k) ? ' selected' : ''}>${esc(t)}</option>`).join('')}${val === 'set' ? `<option value="keep" selected>Muted until ${esc(when(u))}</option>` : ''}</select></div>`; }).join('')}
+        ${muteRows()}
       </section>
       <section class="card" aria-labelledby="se-v"><div class="card-h"><h2 id="se-v">Voice</h2></div>
         <div class="card-row x-set"><label class="grow" for="se-speak"><span class="title">Read aloud</span><p class="meta">Whether a helper's text can be read to you.</p></label><select class="input x-select" id="se-speak" data-set="speak"${s ? '' : ' disabled'}>${[['auto', 'When the helper suggests it'], ['always', 'Always'], ['never', 'Never']].map(([k, t]) => `<option value="${k}"${s && s.speak === k ? ' selected' : ''}>${t}</option>`).join('')}</select></div>

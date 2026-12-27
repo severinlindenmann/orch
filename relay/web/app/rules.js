@@ -52,11 +52,27 @@
     return h.toString(16);
   }
 
-  // The one line under a ticket's title in the list.
-  function ticketFact(t) {
+  // The first step still open, as on the phone (TicketStepWords.swift, ORCH-6362): "step 2 of 4: Read the export file".
+  // Declined steps ("Won't do") do not count. '' = no steps, all done, or the page does not carry every step.
+  function stepWords(v) {
+    const all = v && Array.isArray(v.checklist) ? v.checklist : [];
+    if (!all.length || (typeof v.total === 'number' && v.total !== all.length)) return '';
+    const steps = all.filter((s) => s.done || !s.wont_do), i = steps.findIndex((s) => !s.done);
+    if (i < 0) return '';
+    const name = String(steps[i].text || '').split(/\s+/).filter(Boolean).join(' ');
+    return 'step ' + (i + 1) + ' of ' + steps.length + (name ? ': ' + name : '');
+  }
+  const NOT_REACHABLE = 'Computer not reachable';
+  // Above the message box of a ticket; since = the time in words ('05:57', 'yesterday'), '' = never seen.
+  const awayWords = (since) => 'Not reachable' + (since ? ' since ' + since : '') + '. It reads your text when it is back.';
+
+  // The one line under a ticket's title in the list. away = the computer of its workspace is not reachable.
+  function ticketFact(t, away) {
     if (t.status === 'needs') return t.review ? 'a draft to look at' : 'a question for you';
     if (t.status === 'review') return 'ready for your look';
-    const v = t.view || {};
+    if (t.status === 'working' && away) return NOT_REACHABLE;
+    const v = t.view || {}, step = t.status === 'working' ? stepWords(v) : '';
+    if (step) return step;
     if (t.status === 'working' && typeof v.total === 'number' && v.total > 0) return 'step ' + Math.min(v.total, (v.done || 0) + 1) + ' of ' + v.total;
     if (t.status === 'done') return 'done';
     return 'working';
@@ -80,19 +96,10 @@
     if (!items.length || items.some((it) => it.place === here)) return null;
     return { next: items[0], left: items.length, words: items.length === 1 ? '1 more needs you' : items.length + ' more need you' };
   }
-  // The step a ticket is on: "step 2 of 4: Read the export file"; '' when the list of steps is not whole or all are done.
-  function stepWords(view) {
-    const l = (view && view.checklist) || [], v = view || {};
-    if (!l.length || (typeof v.total === 'number' && v.total !== l.length)) return '';
-    const steps = l.filter((s) => !s.wont_do), i = steps.findIndex((s) => !s.done);
-    if (i < 0) return '';
-    const name = String(steps[i].text || '').split(/\s+/).filter(Boolean).join(' ');
-    return `step ${i + 1} of ${steps.length}` + (name ? ': ' + name : '');
-  }
   // An empty Needs you: what is worked on now and what was finished today, three of each at most. since = the start of today.
   function idleLists(tickets, away, since) {
     const at = (t) => Date.parse(t.at || 0) || 0, list = tickets.slice().sort((a, b) => at(b) - at(a));
-    const line = (t) => (away.includes(t.ws) ? 'Computer not reachable' : ['Working', stepWords(t.view)].filter(Boolean).join(' · '));
+    const line = (t) => (away.includes(t.ws) ? NOT_REACHABLE : ['Working', stepWords(t.view)].filter(Boolean).join(' · '));
     return {
       working: list.filter((t) => (t.view || {}).status === 'active' && t.status === 'working').slice(0, 3).map((t) => ({ id: t.id, line: line(t) })),
       finished: list.filter((t) => (t.view || {}).status === 'done' && at(t) >= since).slice(0, 3).map((t) => ({ id: t.id, line: 'Done' })),
@@ -514,7 +521,7 @@
   // General chat (ORCH-6216): "Got it", "working" and where a text was put are marks on my own text, never lines of the chat.
   const isMark = (b) => !!b && !!((b.update && ['ack', 'working'].includes(b.update.kind)) || b.sorted);
 
-  const api = { suggestion, oneFile, nextNeed, stepWords, idleLists, reviewSaid, isMark, keepFiles, askedFile, askedLast, FILE_WHY, mediaOf, linkParts, ticketStatus, ticketGroups, TICKET_SHOW, ticketPicked, ticketFilter, namesLine, filterHides, stampOf, ticketFact, STATUS_WORD, installMode, tabOf, ticketView, stopView, liveWord, reviewButtons, presence, initials, FRESH_MS,
+  const api = { suggestion, oneFile, nextNeed, idleLists, stepWords, awayWords, NOT_REACHABLE, reviewSaid, isMark, keepFiles, askedFile, askedLast, FILE_WHY, mediaOf, linkParts, ticketStatus, ticketGroups, TICKET_SHOW, ticketPicked, ticketFilter, namesLine, filterHides, stampOf, ticketFact, STATUS_WORD, installMode, tabOf, ticketView, stopView, liveWord, reviewButtons, presence, initials, FRESH_MS,
     groupDrop, cleanName, groupsOf, groupEventText, taskLabel, groupReplyTo, teamMembers, stripText, teamCandidates, addText, addedLine,
     mentionQuery, mentionMatches, mentionInsert, mentionsKept, dashboardUrl, publishLink, startRows, placeRows, imageAnchor, htmlAnchor, feedbackOf,
     feedbackText, locationOf, mapLink, canSpeak };

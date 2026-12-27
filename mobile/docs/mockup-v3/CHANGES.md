@@ -298,6 +298,15 @@ also in a workspace hidden on this phone, and says so on the row ("hidden on thi
 - The relay web app has the same (`relay/web-app/needs-result.html`, `ticket-next.html`, `needs-nothing.html`), without the
   5 seconds of Undo: closing the browser tab would lose the answer.
 
+## 27 Dec A computer that is not reachable, the head of a ticket, the Inbox bar, short Settings (ORCH-6362, the owner's picks of ORCH-6354)
+- **Tickets:** a working ticket says its step, "Working · step 2 of 4: Read the export file". Its computer is not reachable: "Computer not reachable" in amber instead. Other tickets as before.
+- **In the ticket:** "Computer not reachable · Home" under the title, and above the message box "Not reachable since 05:57. It reads your text when it is back." The banner is gone. A finished ticket keeps "Done". While it is not reachable nothing says Working: the button top right reads **Stop**, and Chat info and the chats of the workspace say "Computer not reachable" too.
+- **The title** of a ticket takes two lines. The row "In this chat …" with **Add** comes only when a second workspace takes part; **Add to this chat** is always in Chat info.
+- **Files and links · 7** stands in the row with the steps and opens everything of the ticket, newest first (the screen Media, links and files, first tab **All**). Nothing shared: no button. No steps: the row has only this button.
+- **Inbox:** with items picked, only the bar at the bottom has buttons, and it names the ticket: "2 picked, for PIL-412 Kitchen offer Meier". New ticket and Delete are behind its "…".
+- **Settings** fits on one screen: "9 workspaces" / "8 online · Home not reachable" opens the list, **Security** opens Accepted workspaces only and the fingerprint.
+- The relay web app: the same in its list and ticket (`relay/web-app/ticket-not-reachable.html`), Add as an icon in the head, and the workspaces of Settings behind one line.
+
 ## 27 Dec Dashboard and pinned pages above the chats (ORCH-6216, owner: "feels a bit out of place")
 
 On a workspace's screen the row with Dashboard and the pinned pages stands right under the header, above General chat,

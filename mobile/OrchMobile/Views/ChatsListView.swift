@@ -171,6 +171,7 @@ struct ChatsListView: View {
         return WorkspaceListRow(summary: summary, slim: slim, name: WorkspaceAlias.name(for: summary.workspace),
                                 time: ShellTime.short(summary.lastAt),
                                 unreachable: WorkspacesListRules.unreachable(model.presence(of: summary.id, now: now), now: now),
+                                away: model.away(summary.id, now: now) != nil,
                                 muted: model.notificationsMuted(workspace: summary.id, now: now),
                                 menuMuted: summary.workspace.isMuted(now: now),
                                 asking: WorkspacesListRules.asking(left), canRead: summary.unread > 0 || left.count > 0,
@@ -365,11 +366,14 @@ enum WorkspacesListRules {
 
     /// The newest chat of the workspace: its title, then its last line ("working…" while the helper is busy and
     /// nothing is unread). "No chats yet" when the workspace has no message at all.
-    static func preview(_ summary: WorkspaceSummary) -> Preview {
+    /// `away` (ORCH-6374): its computer is not reachable, so nobody knows that it works: the row says that instead, or the
+    /// chat's last line when it says so already (`told`).
+    static func preview(_ summary: WorkspaceSummary, away: Bool = false, told: Bool = false) -> Preview {
         let newest = summary.topics.filter { $0.lastAt != nil && $0.lastAt == summary.lastAt }.first
         if let topic = newest {
             let working = topic.status == .working && !topic.isStarting && topic.unread == 0
             let text = ChatsRowRules.preview(topic.lastLine, starting: topic.isStarting)
+            if working, away { return Preview(title: topic.title, text: told ? text : TicketStepWords.notReachable, working: false) }
             return Preview(title: topic.title, text: text, working: working)
         }
         let line = summary.general.lastLine.trimmingCharacters(in: .whitespacesAndNewlines)

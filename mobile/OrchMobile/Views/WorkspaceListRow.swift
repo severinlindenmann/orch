@@ -8,6 +8,8 @@ struct WorkspaceListRow: View, Equatable {
     let name: String
     let time: String
     let unreachable: Bool
+    /// Its computer is known to be away, also for less than the time `unreachable` waits (ORCH-6374).
+    let away: Bool
     /// The bell next to the name, and what the long-press menu offers.
     let muted: Bool
     let menuMuted: Bool
@@ -23,14 +25,14 @@ struct WorkspaceListRow: View, Equatable {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     nonisolated static func == (a: WorkspaceListRow, b: WorkspaceListRow) -> Bool {
-        a.slim == b.slim && a.name == b.name && a.time == b.time && a.unreachable == b.unreachable
+        a.slim == b.slim && a.name == b.name && a.time == b.time && a.unreachable == b.unreachable && a.away == b.away
             && a.muted == b.muted && a.menuMuted == b.menuMuted && a.asking == b.asking && a.canRead == b.canRead && a.waiting == b.waiting && a.summary == b.summary
     }
 
     var body: some View {
         let _ = PerfCount.add(.listRow)
         let asks = slim && asking > 0
-        let line = (asks ? waiting : nil) ?? WorkspacesListRules.preview(summary)
+        let line = (asks ? waiting : nil) ?? WorkspacesListRules.preview(summary, away: away, told: unreachable)
         return NavigationLink(value: ChatRoute.workspace(summary.id)) {
             HStack(alignment: .top, spacing: 14) {
                 LiveWorkspaceBadge(name: name, workspace: summary.workspace, size: slim ? 40 : 52)

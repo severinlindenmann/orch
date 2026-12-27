@@ -424,7 +424,21 @@ function scrSearch(q) {
 const PINNED = new Set(['fern-18']);
 // the states of the app (TopicStatus): one colour set for every screen
 const TSTATE = { ask: 'Needs your OK', work: 'Working', done: 'Done', fresh: 'Not started', held: 'Paused', refused: 'Stopped' };
-const tkRow = (c, q) => `<a class="w-row w-hit" href="#/chat/${c.id}"><span class="w-rc"><span class="w-r1"><b>${q ? hl(c.title, q) : esc(c.title)}</b><time>${esc(c.time || '')}</time></span><span class="w-r2"><span class="w-pv one">${c.key} · ${esc(ws(c.ws).name)}</span></span><span class="w-tst w-tst-${c.status}">${TSTATE[c.status]}</span></span></a>`;
+// ORCH-6362: a working ticket names its step, or says that its computer is not reachable; the steps are the ones in its chat
+const stepsOf = (c) => (c.msgs.find(m => m.k === 'steps') || { steps: [] }).steps;
+const tkState = (c) => {
+  if (c.status !== 'work') return TSTATE[c.status];
+  if (ws(c.ws).offline) return '<span class="w-warn">Computer not reachable</span>';
+  const s = stepsOf(c), i = s.findIndex(x => x[1] !== 2);
+  return i < 0 ? TSTATE.work : `Working · step ${i + 1} of ${s.length}: ${esc(s[i][0])}`;
+};
+// the row under the title of a ticket: its steps and everything shared in it
+const ticketHead = (c) => {
+  const s = stepsOf(c), n = itemsOf(c.id).length;
+  return !s.length && !n ? '' : `<div class="w-thead">${s.length ? `<span>${s.filter(x => x[1] === 2).length} of ${s.length} steps done</span>` : '<span></span>'}${n ? `<a href="#/media/${c.id}/all">Files and links · ${n}</a>` : ''}</div>`;
+};
+const awayLine = (w) => w.offline ? `<p class="w-awayline">Not reachable since ${w.offline}. It reads your text when it is back.</p>` : '';
+const tkRow = (c, q) => `<a class="w-row w-hit" href="#/chat/${c.id}"><span class="w-rc"><span class="w-r1"><b>${q ? hl(c.title, q) : esc(c.title)}</b><time>${esc(c.time || '')}</time></span><span class="w-r2"><span class="w-pv one">${c.key} · ${esc(ws(c.ws).name)}</span></span><span class="w-tst w-tst-${c.status}">${tkState(c)}</span></span></a>`;
 const tkList = (title, list, q) => list.length ? `<h3 class="w-sec">${title}</h3><div class="w-list">${list.map(c => tkRow(c, q)).join('')}</div>` : '';
 // by the day of the last change; the sample times are "10:42", "Yesterday" or a date
 const tkDays = (list) => { const day = c => /^\d\d:\d\d$/.test(c.time || '') ? 'Today' : c.time || 'Earlier'; const heads = [...new Set(list.map(day))].sort((a, b) => ['Today', 'Yesterday'].includes(b) - ['Today', 'Yesterday'].includes(a) || (b === 'Today') - (a === 'Today')); return heads.map(h => tkList(h, list.filter(c => day(c) === h).sort((a, b) => (b.time || '').localeCompare(a.time || '')))).join(''); };
@@ -540,15 +554,14 @@ function scrChat(id, q) {
   state.lastChat = c.id;
   const last = lastMsg(c);
   const sub = multi(c) ? c.members.map(x => x === 'me' ? 'You' : who(x).person ? who(x).name.split(' ')[0] : who(x).name).join(', ')
-    : w.offline ? `${w.name} · computer not reachable` : last && last.k === 'working' && !helperOf(c) ? `${w.name} · <span class="w-typing">working…</span>` : `${w.name} · ${c.key}`;
+    : w.offline ? `<span class="w-warn">Computer not reachable</span> · ${w.name}` : last && last.k === 'working' && !helperOf(c) ? `${w.name} · <span class="w-typing">working…</span>` : `${w.name} · ${c.key}`;
   const others = WS.reduce((s, x) => s + unreadOf(x.id), 0);
-  const banner = w.offline ? `<div class="w-banner">${ic('offline')}<span><b>Computer not reachable</b> since ${w.offline}. Your messages wait here and send by themselves when it is back.</span></div>` : '';
   const rq = state.reply && state.reply.chat === id && state.reply.q;
   const replyBar = replyBarHTML(c);
   const sheet = state.sheet === 'attach' ? `<div class="w-scrim" data-act="closesheet">${plusSheet(c)}</div>` : state.sheet === 'keyask' && state.keyask ? `<div class="w-scrim" data-act="closesheet">${keySheet(c)}</div>` : state.sheet === 'helper' && helperOf(c) ? `<div class="w-scrim" data-act="closesheet">${helperSheet(c)}</div>` : '';
-  return `<div class="w-scr w-chat"><header class="w-cb">${backLink('#/ws/' + c.ws, others ? String(others) : '')}<a class="w-cbid" href="#/info/${c.id}" aria-label="Chat info">${chatAv(c, 'sm')}<span><b>${esc(c.title)}</b><small>${sub}</small></span></a>${helperPill(c)}</header>
-  ${banner}<div class="w-body w-wall" id="thread">${c.msgs.map((m, i) => { if (m.k === 'working' && helperOf(c) === 'stopped') return ''; const n = c.msgs[i + 1], p = c.msgs[i - 1]; return msgHTML(c, m, !n || n.from !== m.from || m.tick === 'fail' ? 'tail' : '', !p || p.from !== m.from); }).join('')}</div>
-  ${nextBar(id)}${replyBar}<footer class="w-cp ${state.kb ? 'w-onkb2' : ''}"><button class="w-cpb" data-act="attach" aria-label="Share or start something">${ic('plus')}</button><label class="w-cpf"><input id="msg" type="text" placeholder="${rq ? 'Type your answer' : 'Message'}" aria-label="Message" autocomplete="off"></label><button class="w-cpb w-cpsend" id="sendbtn" data-act="send" aria-label="Voice message">${ic('mic')}</button></footer>${state.kb ? keyboard() : ''}${sheet}${sheetWrap(c)}${state.menu != null ? ctxMenu(c) : ''}</div>`;
+  return `<div class="w-scr w-chat"><header class="w-cb">${backLink('#/ws/' + c.ws, others ? String(others) : '')}<a class="w-cbid w-two" href="#/info/${c.id}" aria-label="Chat info">${chatAv(c, 'sm')}<span><b>${esc(c.title)}</b><small>${sub}</small></span></a>${helperPill(c)}</header>
+  ${ticketHead(c)}<div class="w-body w-wall" id="thread">${c.msgs.map((m, i) => { if (m.k === 'working' && helperOf(c) === 'stopped') return ''; const n = c.msgs[i + 1], p = c.msgs[i - 1]; return msgHTML(c, m, !n || n.from !== m.from || m.tick === 'fail' ? 'tail' : '', !p || p.from !== m.from); }).join('')}</div>
+  ${nextBar(id)}${replyBar}${awayLine(w)}<footer class="w-cp ${state.kb ? 'w-onkb2' : ''}"><button class="w-cpb" data-act="attach" aria-label="Share or start something">${ic('plus')}</button><label class="w-cpf"><input id="msg" type="text" placeholder="${rq ? 'Type your answer' : 'Message'}" aria-label="Message" autocomplete="off"></label><button class="w-cpb w-cpsend" id="sendbtn" data-act="send" aria-label="Voice message">${ic('mic')}</button></footer>${state.kb ? keyboard() : ''}${sheet}${sheetWrap(c)}${state.menu != null ? ctxMenu(c) : ''}</div>`;
 }
 
 /* ---------- opening a shared thing ---------- */
@@ -590,7 +603,7 @@ function scrInfo(id) {
   const strip = all.length ? `<div class="w-strip">${all.slice(0, 4).map(([k, it]) => it.t === 'img' ? `<a href="#/open/${k}" aria-label="${esc(it.name)}"><span class="w-ph w-ph${it.ph}"></span></a>` : `<a href="#/open/${k}" class="w-stripdoc" aria-label="${esc(it.name)}">${ic(it.t === 'pdf' ? 'file' : 'link')}<small>${it.t === 'pdf' ? 'PDF' : 'Link'}</small></a>`).join('')}</div>` : `<p class="w-none">Nothing shared in this chat yet.</p>`;
   return `<div class="w-scr w-info"><header class="w-cb w-plainbar">${backLink('#/chat/' + id)}<b class="w-ctitle">Chat info</b><span class="w-vsp"></span></header>
   <div class="w-body"><div class="w-hero1">${chatAv(c, 'xxl')}<h2>${esc(c.title)}</h2><p>${c.key} · ${esc(w.name)}</p><p class="w-st w-st-${c.status}">${STATUS[c.status]}</p></div>
-  <div class="w-card"><a class="w-cell" href="#/media/${id}/media"><span class="w-celli w-hue-b">${ic('image')}</span><span>Media, links and files</span><em>${all.length}</em>${ic('next', 'w-chev')}</a>${strip}</div>
+  <div class="w-card"><a class="w-cell" href="#/media/${id}/all"><span class="w-celli w-hue-b">${ic('image')}</span><span>Media, links and files</span><em>${all.length}</em>${ic('next', 'w-chev')}</a>${strip}</div>
   <div class="w-card"><div class="w-cell"><span class="w-celli w-hue-a">${ic('plus')}</span><span>${PINNED.has(id) ? 'Unpin' : 'Pin this ticket'}</span></div></div>
   <div class="w-card"><div class="w-cell"><span class="w-celli w-hue-e">${ic('belloff')}</span><span>Mute this chat</span>${toggle(muted, 'mute" data-id="' + id, 'Mute this chat')}</div></div>
   <h3 class="w-glabel">${c.members.length} in this chat</h3>
@@ -598,19 +611,20 @@ function scrInfo(id) {
   ${maySection(c)}<p class="w-foot">${ic('lock', 'w-pi')}Only people in this chat can open what is shared here.</p></div>${sheetWrap(c)}</div>`;
 }
 function scrMedia(id, tab) {
-  if (!['media', 'files', 'links'].includes(tab)) tab = 'media';
+  if (!['all', 'media', 'files', 'links'].includes(tab)) tab = 'all';
   const c = chat(id);
   id = c.id;
-  const seg = ['media', 'files', 'links'].map(t => `<a href="#/media/${id}/${t}" data-replace class="${t === tab ? 'on' : ''}">${t[0].toUpperCase() + t.slice(1)}</a>`).join('');
-  const type = { media: 'img', files: 'pdf', links: 'link' }[tab];
+  const seg = ['all', 'media', 'files', 'links'].map(t => `<a href="#/media/${id}/${t}" data-replace class="${t === tab ? 'on' : ''}">${t[0].toUpperCase() + t.slice(1)}</a>`).join('');
+  const type = { media: 'img', files: 'pdf', links: 'link' }[tab]; // all: every kind, newest first
   const items = itemsOf(id, type);
   const groups = {};
   items.forEach(e => (groups[e[1].when] = groups[e[1].when] || []).push(e));
   let body = '';
-  if (!items.length) body = `<div class="w-hint">${ic(tab === 'media' ? 'image' : tab === 'files' ? 'file' : 'link')}<h2>No ${tab} yet</h2><p>${tab === 'media' ? 'Pictures' : tab === 'files' ? 'Files' : 'Links'} shared in this chat show up here.</p></div>`;
+  if (!items.length) body = `<div class="w-hint">${ic(tab === 'media' ? 'image' : tab === 'files' ? 'file' : 'link')}<h2>No ${tab === 'all' ? 'files' : tab} yet</h2><p>${tab === 'media' ? 'Pictures' : tab === 'files' ? 'Files' : 'Links'} shared in this chat show up here.</p></div>`;
   else Object.entries(groups).forEach(([when, list]) => {
     body += `<h3 class="w-glabel">${when}</h3>`;
     if (tab === 'media') body += `<div class="w-mgrid">${list.map(([k, it]) => it.away ? `<a class="w-fetch" href="#/open/${k}" aria-label="Fetch and open ${esc(it.name)}">${ic('download')}<span>${esc(it.name)}</span></a>` : `<a href="#/open/${k}" aria-label="${esc(it.name)}"><span class="w-ph w-ph${it.ph}"></span></a>`).join('')}</div>`;
+    else if (tab === 'all') body += `<div class="w-card w-flat">${list.map(([k, it]) => `<a class="w-frow" href="#/open/${k}">${it.t === 'pdf' ? `<span class="w-docic">${it.badge || 'PDF'}</span>` : `<span class="w-ph w-sq w-ph${it.ph}"></span>`}<span class="w-doct"><b>${esc(it.name)}</b><small>${it.meta || (it.t === 'img' ? 'Picture' : 'Link')}</small></span>${ic(it.away ? 'download' : 'next', 'w-chev')}</a>`).join('')}</div>`;
     else if (tab === 'files') body += `<div class="w-card w-flat">${list.map(([k, it]) => `<a class="w-frow ${it.ended ? 'gone' : ''}" href="#/open/${k}"><span class="w-docic">${it.badge || 'PDF'}</span><span class="w-doct"><b>${esc(it.name)}</b><small>${it.meta} · from ${it.from === 'me' ? 'you' : esc(who(it.from).name)}</small>${life(it)}</span>${it.away ? ic('download') : `<em class="w-act">${it.act || 'Open'}</em>`}</a>`).join('')}</div>`;
     else body += `<div class="w-card w-flat">${list.map(([k, it]) => `<a class="w-frow" href="#/open/${k}"><span class="w-ph w-sq w-ph${it.ph}"></span><span class="w-doct"><b>${esc(it.name)}</b><small>${esc(it.desc)}</small>${life(it)}</span>${ic('next', 'w-chev')}</a>`).join('')}</div>`;
   });
@@ -667,12 +681,22 @@ function scrType(id, ticket) {
 }
 
 /* ---------- settings ---------- */
+// ORCH-6362: one screen. The workspaces stand behind one line, the two security settings behind another.
+const setPage = (title, body) => `<div class="w-scr w-info"><header class="w-cb w-plainbar">${backLink('#/settings', 'Settings')}<b class="w-ctitle">${title}</b><span class="w-vsp"></span></header><div class="w-body">${body}</div></div>`;
+function scrSetWorkspaces() {
+  return setPage('Workspaces', `<div class="w-card">${WS.map(w => `<div class="w-row w-static">${av(w, 'md' + (w.offline ? ' w-off' : ''))}<span class="w-rc"><span class="w-r1"><b>${esc(w.name)}</b></span><span class="w-r2"><span class="w-pv one">${w.offline ? `last seen ${w.offline}` : 'Online'}</span></span></span>${ic('next', 'w-chev')}</div>`).join('')}</div>`);
+}
+function scrSetSecurity() {
+  return setPage('Security', `<div class="w-card"><div class="w-cell"><span>Accepted workspaces only</span>${toggle(true, 'accepted', 'Accepted workspaces only')}</div></div><p class="w-cardnote">Messages from a workspace you have not accepted are not shown</p>
+  <div class="w-card"><div class="w-cell"><span class="w-stack"><b>Fingerprint</b><small>7f3a 91c2 0be4 55d8</small></span></div></div><p class="w-cardnote">Your workspaces show this when they accept this phone. Check that it matches.</p>`);
+}
 function scrSettings() {
-  const rows = WS.map(w => `<div class="w-row w-static">${av(w, 'md' + (w.offline ? ' w-off' : ''))}<span class="w-rc"><span class="w-r1"><b>${esc(w.name)}</b></span><span class="w-r2"><span class="w-pv one">${w.offline ? '<span class="w-warn">Computer not reachable</span>' : '<span class="w-ok">Connected</span>'}</span></span></span></div>`).join('');
+  const away = WS.filter(w => w.offline), line = !away.length ? 'All online' : `${WS.length - away.length} online · ${away.length === 1 ? esc(away[0].name) : away.length} not reachable`;
+  const cell = (href, icon, title, sub) => `<a class="w-cell" href="${href}"><span class="w-celli w-hue-b">${ic(icon)}</span><span class="w-stack"><b>${title}</b><small>${sub}</small></span>${ic('next', 'w-chev')}</a>`;
   return `<div class="w-scr"><header class="w-nb"><div class="w-nbrow">${backLink('#/', 'Workspaces')}<span></span></div><h1 class="w-lt">Settings</h1></header>
-  <div class="w-body w-setbody"><h3 class="w-glabel">Workspaces connected</h3><div class="w-card">${rows}<a class="w-cell w-addrow" href="#/settings/add"><span class="w-celli w-hue-a">${ic('plus')}</span><span>Add workspace</span>${ic('next', 'w-chev')}</a></div>
-  <h3 class="w-glabel">Notifications</h3><div class="w-card"><div class="w-cell"><span class="w-celli w-hue-e">${ic('belloff')}</span><span>Mute all chats</span>${toggle(state.muteAll, 'muteall', 'Mute all chats')}</div></div><p class="w-cardnote">${state.muteAll ? 'No sounds or banners. Unread counts still show.' : 'You get a notification for questions, results to check, and tickets you wrote in or started here. Mute single chats in their chat info.'}</p>
-  <h3 class="w-glabel">Voice</h3><div class="w-card"><a class="w-cell" href="#/settings/language"><span class="w-celli w-hue-b">${ic('globe')}</span><span>Voice language</span><em>${state.lang}</em>${ic('next', 'w-chev')}</a></div><p class="w-cardnote">The language you speak in voice messages and new chats.</p></div></div>`;
+  <div class="w-body w-setbody"><h3 class="w-glabel">Notifications</h3><div class="w-card"><div class="w-cell"><span class="w-celli w-hue-e">${ic('belloff')}</span><span>Mute all</span>${toggle(state.muteAll, 'muteall', 'Mute all')}</div></div>
+  <h3 class="w-glabel">Workspaces</h3><div class="w-card"><div class="w-cell"><span>Connection</span><em>Connected</em></div>${cell('#/settings/workspaces', 'bolt', `${WS.length} workspaces`, line)}<a class="w-cell w-addrow" href="#/settings/add"><span class="w-celli w-hue-a">${ic('plus')}</span><span>Add workspace</span></a></div>
+  <h3 class="w-glabel">This phone</h3><div class="w-card">${cell('#/settings/language', 'globe', 'Voice', 'Voice and languages')}<div class="w-cell"><span class="w-stack"><b>Archive old chats automatically</b><small>A new message brings them back.</small></span>${toggle(true, 'archive', 'Archive old chats automatically')}</div>${cell('#/settings/security', 'lock', 'Security', 'Accepted workspaces only, fingerprint')}</div></div></div>`;
 }
 function scrLang() {
   const opts = [['Automatic', 'Deutsch and English, mixed is fine'], ['Deutsch (Schweiz)', ''], ['Deutsch (Deutschland)', ''], ['English', '']];
@@ -1157,12 +1181,12 @@ const INDEX = [
   ['7 · Finished work', [['Looks good / Ask for changes', '#/chat/fern-18']]],
   ['8 · Several workspaces and people', [['Chat with four', '#/chat/mgmt-22'], ['+ Add workspace or person', '#/add/mgmt-22']]],
   ['0 · Needs you', [['Questions and results from every workspace', '#/needs'], ['A result with one picture: Accept there', '#/needs?one'], ['Nothing needs you: what is going on', '#/needs?nothing'], ['Pinned pages on their workspace', '#/ws/fern']]],
-  ['9 · Chat info', [['Chat info', '#/info/fern-20'], ['Media', '#/media/fern-20/media'], ['Files', '#/media/fern-20/files'], ['Links', '#/media/fern-20/links'], ['Chat info, four members', '#/info/mgmt-22']]],
+  ['9 · Chat info', [['Chat info', '#/info/fern-20'], ['Files and links, all kinds', '#/media/fern-20/all'], ['Media', '#/media/fern-20/media'], ['Files', '#/media/fern-20/files'], ['Links', '#/media/fern-20/links'], ['Chat info, four members', '#/info/mgmt-22']]],
   ['10 · New chat', [['Pick workspace', '#/new'], ['Talk, before', '#/new/fern/talk'], ['Talk, screen stays on', '#/new/fern/talk?rec=1'], ['Talk, after Stop: nothing sent yet', '#/new/fern/talk?rec=done'], ['Type, field on keyboard', '#/new/fern/type']]],
   ['11 · Voice message', [['Voice message with its words', '#/chat/fern-20?at=voice']]],
-  ['12 · Offline', [['Message and photo waiting to send', '#/chat/bh-4'], ['Not sent: a refused message, Try again', '#/chat/fern-21']]],
+  ['12 · Offline', [['Computer not reachable; message and photo waiting to send', '#/chat/bh-4'], ['Not sent: a refused message, Try again', '#/chat/fern-21']]],
   ['13 · Empty', [['Workspace without chats', '#/ws/pers'], ['Search without hits', '#/search?q=zebra']]],
-  ['14 · Settings', [['Settings', '#/settings'], ['Add workspace (invite link)', '#/settings/add'], ['Voice language', '#/settings/language']]],
+  ['14 · Settings', [['Settings', '#/settings'], ['The workspaces behind their line', '#/settings/workspaces'], ['Security', '#/settings/security'], ['Add workspace (invite link)', '#/settings/add'], ['Voice language', '#/settings/language']]],
   ['15 · Long messages', [["Today's style (no summary, folded by the app)", '#/chat/orch-2301?at=top'], ['With a summary', '#/chat/orch-rule?at=top'],
     ["Today's style: first line, rest folded", '#/chat/orch-2301?at=long'], ["Today's style in the reader", '#/read/orch-2301/report'], ['With a summary: real cards for the asks', '#/chat/orch-rule?at=cards'],
     ['Digest details: one row per ticket', '#/read/orch-rule/digest'], ["Today's style: digest opened", '#/read/orch-2301/digest'],
@@ -1225,7 +1249,7 @@ function render(keep, quiet) {
         else if (s[2] === 'type') html = scrType(s[1], !!r.q.get('ticket'));
         else { if (!keep) { stopTimers(); state.rec = r.q.get('rec') === 'done' ? { on: false, n: SAY.length, sec: 9 } : r.q.get('rec') ? { on: true, n: 9, sec: 6 } : null; if (state.rec && state.rec.on) runRec(); } html = scrTalk(s[1]); }
         break;
-      case 'settings': html = s[1] === 'add' ? scrAddWs() : s[1] === 'language' ? scrLang() : scrSettings(); break;
+      case 'settings': html = s[1] === 'add' ? scrAddWs() : s[1] === 'language' ? scrLang() : s[1] === 'workspaces' ? scrSetWorkspaces() : s[1] === 'security' ? scrSetSecurity() : scrSettings(); break;
       default: html = scrHome();
     }
   } catch (e) { html = scrHome(); console.error(e); }

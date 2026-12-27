@@ -11,15 +11,21 @@ struct ConversationInfoView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     @Environment(\.openRoute) private var openRoute
-    @State private var selection: InfoGroup = .photos
+    /// The chosen kind; nil = all of them, newest first (ORCH-6362).
+    @State private var selection: InfoGroup?
     @State private var expandedResults: [String: Bool] = [:]
     @State private var viewer: ArtifactItem?
     @State private var preview: InfoPreview?
     @State private var previewFolder: URL?
     @State private var loadingFile = false
+    @State private var addShown = false
     @State private var fileError: String?
 
-    init(conversation: ConversationID, mediaOnly: Bool = false) { self.conversation = conversation; self.mediaOnly = mediaOnly }
+    /// `all`: opens with everything in one list, newest first (the button in a ticket's chat).
+    init(conversation: ConversationID, mediaOnly: Bool = false, all: Bool = false) {
+        self.conversation = conversation; self.mediaOnly = mediaOnly
+        _selection = State(initialValue: all ? nil : .photos)
+    }
 
     private var workspaceName: String {
         model.workspace(conversation.workspace).map(WorkspaceAlias.name(for:)) ?? "Workspace"
@@ -49,58 +55,29 @@ struct ConversationInfoView: View {
         return done.map { "\($0) tasks complete - \(status)" } ?? status
     }
 
-    private var entries: [InfoEntry] {
-        InfoGrouping.entries(messages: model.conversationItems(conversation), ticketAttachments: ticket?.view?.attachments ?? [],
-                             ticketAt: ticket?.at ?? "", conversation: conversation)
-    }
-
     private var refs: [TicketRef] { ticket?.view?.refs ?? [] }
 
-    private var referenceRows: [RefRow] {
-        RefRow.rows(refs, lookup: { id in
-            model.ticket(conversation.workspace, id).map { (key: $0.key, title: $0.displayTitle) }
-        }, attachments: { ticketId, name in
-            model.ticket(conversation.workspace, ticketId)?.view?.attachments
-                .first { $0.name == name || $0.title == name }
-                .map { ArtifactItem($0, in: .topic(workspace: conversation.workspace, ticket: ticketId)) }
-        })
-    }
-
-    private func remainingLinks(_ all: [InfoEntry], rows: [RefRow]) -> [InfoEntry] {
-        let urls = Set(rows.compactMap { row -> URL? in
-            if case .link(_, _, _, let url) = row { return url }
-            return nil
-        })
-        return entries(in: .links, from: all).filter { entry in
-            guard let url = entry.item.url else { return true }
-            return !urls.contains(url)
-        }
-    }
-
-    private func entries(in group: InfoGroup, from all: [InfoEntry]) -> [InfoEntry] { InfoGrouping.entries(in: group, from: all) }
-
     var body: some View {
-        let all = entries
-        let references = referenceRows
-        let links = remainingLinks(all, rows: references)
-        let counts = Dictionary(uniqueKeysWithValues: InfoGroup.allCases.map { g in
-            (g, g == .links ? references.count + links.count : entries(in: g, from: all).count + away(in: g).count)
-        })
+        let shared = model.sharedFiles(conversation)
+        let counts = shared.counts
         let shown = InfoGroup.visible(counts: counts)
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 if mediaOnly {
-                    if let current = InfoGroup.current(selection, visible: shown) {
-                        if InfoGroup.showsTabs(shown) { segments(shown, counts: counts, current: current) }
-                        if current == .links { referenceContent(references, links: links) }
-                        else { content(entries(in: current, from: all), group: current) }
+                    if let current = InfoGroup.current(selection ?? .photos, visible: shown) {
+                        // one kind only: the same list either way, so no tabs
+                        let everything = selection == nil && !shared.all.isEmpty
+                        if InfoGroup.showsTabs(shown) { segments(shown, counts: counts, total: shared.all.count, current: everything ? nil : current) }
+                        if everything { allContent(shared.all) }
+                        else if current == .links { referenceContent(shared.references, links: shared.links) }
+                        else { content(shared.entries(in: current), group: current) }
                     } else {
                         Text("Nothing shared yet.").themeFont(15).foregroundStyle(Theme.muted)
                     }
                 } else {
                     header
                     pinRow
-                    mediaCard(all, total: counts.values.reduce(0, +))
+                    mediaCard(shared)
                     resultsSection
                     membersSection
                     whoMaySection
@@ -114,7 +91,7 @@ struct ConversationInfoView: View {
             .padding(16).padding(.top, 8)
         }
         .foregroundStyle(Theme.text).background(Theme.bg)
-        .navigationTitle(mediaOnly ? "Media, links and files" : "Chat info").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(mediaOnly ? SharedFiles.screen : "Chat info").navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(Theme.bg, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .tint(Theme.brand).preferredColorScheme(.dark)
@@ -145,18 +122,19 @@ struct ConversationInfoView: View {
     }
 
     /// "Media, links and files · 10 ›" with the newest four as tiles; the count comes from what was shared, never from text.
-    @ViewBuilder private func mediaCard(_ all: [InfoEntry], total: Int) -> some View {
+    @ViewBuilder private func mediaCard(_ shared: SharedFiles) -> some View {
+        let total = shared.all.count
         NavigationLink { ConversationInfoView(conversation: conversation, mediaOnly: true) } label: {
             VStack(spacing: 0) {
                 HStack(spacing: 14) {
                     Image(systemName: "photo.on.rectangle").themeFont(18).foregroundStyle(Theme.text).frame(width: 36, height: 36)
                         .background(Theme.surface3, in: RoundedRectangle(cornerRadius: Theme.Radius.s, style: .continuous)).accessibilityHidden(true)
-                    Text("Media, links and files").themeFont(17)
+                    Text(SharedFiles.screen).themeFont(17)
                     Spacer(minLength: 4)
                     Text("\(total)").themeFont(17).foregroundStyle(Theme.muted)
                     Image(systemName: "chevron.right").themeFont(14, .semibold).foregroundStyle(Theme.muted).accessibilityHidden(true)
                 }.padding(.horizontal, 14).frame(minHeight: 56)
-                let tiles = InfoGrouping.tiles(all)
+                let tiles = InfoGrouping.tiles(shared.entries)
                 if !tiles.isEmpty {
                     Rectangle().fill(Theme.border).frame(height: 1)
                     HStack(spacing: 8) {
@@ -178,7 +156,7 @@ struct ConversationInfoView: View {
                 }
             }.background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
         }.buttonStyle(PressStyle()).foregroundStyle(Theme.text)
-            .accessibilityLabel("Media, links and files").accessibilityValue("\(total)").accessibilityIdentifier("info-media")
+            .accessibilityLabel(SharedFiles.screen).accessibilityValue("\(total)").accessibilityIdentifier("info-media")
     }
 
     private var members: [InfoMember] {
@@ -199,6 +177,19 @@ struct ConversationInfoView: View {
                     Rectangle().fill(Theme.border).frame(height: 0.5).padding(.leading, 70)
                 }
                 memberRow(name: "You", line: "Person · that is you", tag: nil, icon: nil, color: nil)
+                if let id = conversation.ticket, !model.isSpaceChat(conversation.workspace, id) {
+                    Rectangle().fill(Theme.border).frame(height: 0.5).padding(.leading, 70)
+                    Button { addShown = true } label: {
+                        HStack(spacing: 14) {
+                            Image(systemName: "plus").themeFont(18).frame(width: 44, height: 44).background(Theme.surface3, in: Circle()).accessibilityHidden(true)
+                            Text("Add to this chat").themeFont(17)
+                            Spacer(minLength: 4)
+                        }.foregroundStyle(Theme.brand).padding(.horizontal, 14).padding(.vertical, 10).contentShape(Rectangle())
+                    }.buttonStyle(PressStyle()).accessibilityIdentifier("info-add")
+                        .sheet(isPresented: $addShown) {
+                            AddToChatSheet(workspace: conversation.workspace, ticket: id, workspaceName: workspaceName).presentationDetents([.medium, .large])
+                        }
+                }
             }.background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
         }.accessibilityElement(children: .contain).accessibilityIdentifier("info-members")
     }
@@ -309,7 +300,7 @@ struct ConversationInfoView: View {
                 WorkspaceBadge(name: ticket.displayTitle, size: 100, id: "info-\(conversation.workspace)")
                 Text(ticket.displayTitle).themeFont(24, .bold).multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
                 Text([ticket.key, workspaceName].compactMap { $0 }.joined(separator: " · ")).themeFont(16).foregroundStyle(Theme.muted)
-                Text(InfoHeaderRules.status(ticket)).themeFont(15).foregroundStyle(Theme.muted).accessibilityIdentifier("info-summary")
+                Text(InfoHeaderRules.status(ticket, away: model.away(ticket.workspace, now: MinuteClock.shared.now) != nil)).themeFont(15).foregroundStyle(Theme.muted).accessibilityIdentifier("info-summary")
                 if let due = TicketDue.words(ticket.view?.due, status: ticket.view?.status) {
                     Text(due).themeFont(13).foregroundStyle(Theme.muted).accessibilityIdentifier("info-due")
                 }
@@ -324,12 +315,13 @@ struct ConversationInfoView: View {
 
     /// One row of short tabs. They share the width
     /// when they fit; with large text the same row scrolls sideways instead of wrapping a label onto two lines.
-    private func segments(_ tabs: [InfoGroup], counts: [InfoGroup: Int], current: InfoGroup) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 4) { ForEach(tabs) { tabButton($0, count: counts[$0] ?? 0, fill: true, current: current) } }
+    private func segments(_ groups: [InfoGroup], counts: [InfoGroup: Int], total: Int, current: InfoGroup?) -> some View {
+        let tabs: [InfoGroup?] = [nil] + groups.map { $0 }
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) { ForEach(tabs, id: \.self) { tabButton($0, count: $0.map { counts[$0] ?? 0 } ?? total, fill: true, current: current) } }
             ScrollViewReader { reader in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 4) { ForEach(tabs) { tabButton($0, count: counts[$0] ?? 0, fill: false, current: current).id($0) } }
+                    HStack(spacing: 4) { ForEach(tabs, id: \.self) { tabButton($0, count: $0.map { counts[$0] ?? 0 } ?? total, fill: false, current: current).id($0) } }
                 }
                 .onAppear { reader.scrollTo(current, anchor: .center) }   // the selected filter is always in view
                 .onChange(of: selection) { _, new in withAnimation(Motion.smooth) { reader.scrollTo(new, anchor: .center) } }
@@ -338,10 +330,11 @@ struct ConversationInfoView: View {
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
     }
 
-    private func tabButton(_ group: InfoGroup, count: Int, fill: Bool, current: InfoGroup) -> some View {
-        Button { selection = group } label: {
+    private func tabButton(_ group: InfoGroup?, count: Int, fill: Bool, current: InfoGroup?) -> some View {
+        let label = group?.tabLabel(count: count) ?? "All (\(count))"
+        return Button { selection = group } label: {
             HStack(spacing: 5) {
-                Text(group.tabLabel(count: count)).themeFont(13, .semibold).lineLimit(1).fixedSize()
+                Text(label).themeFont(13, .semibold).lineLimit(1).fixedSize()
             }
             .foregroundStyle(current == group ? Theme.brand : Theme.muted)
             .padding(.horizontal, 10).frame(maxWidth: fill ? .infinity : nil, minHeight: 44)
@@ -351,9 +344,9 @@ struct ConversationInfoView: View {
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(group.tabLabel(count: count))
+        .accessibilityLabel(label)
         .accessibilityAddTraits(current == group ? .isSelected : [])
-        .accessibilityIdentifier("info-tab-\(group.rawValue)")
+        .accessibilityIdentifier("info-tab-\(group?.rawValue ?? "all")")
     }
 
     @ViewBuilder private func content(_ selected: [InfoEntry], group: InfoGroup) -> some View {
@@ -363,12 +356,27 @@ struct ConversationInfoView: View {
                 listContent(selected, group: group)
                 awayRows(onComputer)
             }
-            if onComputer.contains(where: \.canFetch) {
-                Text(group == .photos ? "Tap a name: the phone fetches that one picture from your computer and opens it."
-                     : "Tap a name: the phone fetches that one file from your computer and opens it.")
-                    .themeFont(13).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity).padding(.top, 4).accessibilityIdentifier("info-fetch-line")
+            if onComputer.contains(where: \.canFetch) { fetchLine(group == .photos ? "picture" : "file") }
+        }
+    }
+
+    private func fetchLine(_ what: String) -> some View {
+        Text("Tap a name: the phone fetches that one \(what) from your computer and opens it.")
+            .themeFont(13).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity).padding(.top, 4).accessibilityIdentifier("info-fetch-line")
+    }
+
+    /// Everything in one list, newest first; what the ticket points at without a time stands at the end.
+    private func allContent(_ all: [SharedFiles.Item]) -> some View {
+        LazyVStack(spacing: 12) {
+            ForEach(all) { item in
+                switch item {
+                case .entry(let entry): entryButton(entry)
+                case .away(_, let file): awayRow(file)
+                case .reference(let row): referenceRow(row).accessibilityIdentifier("info-ref-\(row.id)")
+                }
             }
+            if all.contains(where: { if case .away(_, let f) = $0 { f.canFetch } else { false } }) { fetchLine("file") }
         }
     }
 
@@ -413,24 +421,26 @@ struct ConversationInfoView: View {
     /// Files that are only on the computer: a tap fetches one and opens it (ORCH-5925); one that stays there says why.
     @ViewBuilder private func awayRows(_ away: [TicketSnapshot.AwayFile]) -> some View {
         LazyVStack(spacing: 12) {
-            ForEach(Array(away.enumerated()), id: \.offset) { _, f in
-                if f.canFetch {
-                    let busy = isFetching(f)
-                    Button { fetch(f) } label: {
-                        fileCard(f.name, detail: [f.size.map(FileFace.size), "on the computer"].compactMap { $0 }.joined(separator: " · ")) {
-                            if busy { ProgressView().tint(Theme.brand) }
-                            else { Image(systemName: "arrow.down").themeFont(16, .semibold).foregroundStyle(Theme.brand) }
-                        }
-                    }
-                    .buttonStyle(PressStyle())
-                    .accessibilityLabel(busy ? "Fetching \(f.name)" : "Fetch and open \(f.name)")
-                    .accessibilityIdentifier("info-away-\(f.name)")
-                } else {
-                    fileCard(f.name, detail: FileFetch.why(f.why) ?? FileFetch.why("size") ?? "") { EmptyView() }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier("info-away-\(f.name)")
+            ForEach(Array(away.enumerated()), id: \.offset) { _, f in awayRow(f) }
+        }
+    }
+
+    @ViewBuilder private func awayRow(_ f: TicketSnapshot.AwayFile) -> some View {
+        if f.canFetch {
+            let busy = isFetching(f)
+            Button { fetch(f) } label: {
+                fileCard(f.name, detail: [f.size.map(FileFace.size), "on the computer"].compactMap { $0 }.joined(separator: " · ")) {
+                    if busy { ProgressView().tint(Theme.brand) }
+                    else { Image(systemName: "arrow.down").themeFont(16, .semibold).foregroundStyle(Theme.brand) }
                 }
             }
+            .buttonStyle(PressStyle())
+            .accessibilityLabel(busy ? "Fetching \(f.name)" : "Fetch and open \(f.name)")
+            .accessibilityIdentifier("info-away-\(f.name)")
+        } else {
+            fileCard(f.name, detail: FileFetch.why(f.why) ?? FileFetch.why("size") ?? "") { EmptyView() }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("info-away-\(f.name)")
         }
     }
 
@@ -439,23 +449,34 @@ struct ConversationInfoView: View {
             EmptyView()
         } else {
             LazyVStack(spacing: 12) {
-                ForEach(selected) { entry in
-                    Button { open(entry) } label: {
-                        if group == .files {
-                            let name = entry.item.name ?? entry.item.title
-                            fileCard(entry.item.title, name: name, detail: FileFace.detail(name: name, mime: entry.item.mime, size: entry.size)) {
-                                Text(FileFace.action(name: name, mime: entry.item.mime)).themeFont(15).foregroundStyle(Theme.brand)
-                            }
-                        } else if group == .artifacts { artifactCard(entry) }
-                        else { row(entry) }
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(loadingFile)
-                    .accessibilityLabel("Open \(entry.item.title), \(entry.kindLabel)")
-                    .accessibilityIdentifier("info-item-\(entry.id)")
-                }
+                ForEach(selected) { entry in entryButton(entry, as: group) }
             }
         }
+    }
+
+    /// One shared thing as a row; `group`: the list it stands in (a PDF of the ticket is a file and a preview).
+    private func entryButton(_ entry: InfoEntry, as group: InfoGroup? = nil) -> some View {
+        Button { open(entry) } label: {
+            switch group ?? entry.group {
+            case .photos:
+                HStack(spacing: 12) {
+                    InfoThumbnail(blobID: entry.item.blobId).frame(width: 56, height: 56)
+                    Text(entry.item.title).themeFont(16, .semibold).lineLimit(2).truncationMode(.middle).multilineTextAlignment(.leading)
+                    Spacer(minLength: 0)
+                }.padding(14).background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous)).contentShape(Rectangle())
+            case .files:
+                let name = entry.item.name ?? entry.item.title
+                fileCard(entry.item.title, name: name, detail: FileFace.detail(name: name, mime: entry.item.mime, size: entry.size)) {
+                    Text(FileFace.action(name: name, mime: entry.item.mime)).themeFont(15).foregroundStyle(Theme.brand)
+                }
+            case .artifacts: artifactCard(entry)
+            case .links: row(entry)
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(loadingFile)
+        .accessibilityLabel("Open \(entry.item.title), \(entry.kindLabel)")
+        .accessibilityIdentifier("info-item-\(entry.id)")
     }
 
     @ViewBuilder private func referenceContent(_ rows: [RefRow], links: [InfoEntry]) -> some View {
@@ -730,10 +751,13 @@ enum InfoGrouping {
     }
 
     static func entries(in group: InfoGroup, from all: [InfoEntry]) -> [InfoEntry] {
+        unique(all.filter { $0.group == group || (group == .artifacts && $0.isTicket && $0.item.kind == .pdf) })
+    }
+
+    /// The same file or link only once: the first one stays.
+    static func unique(_ all: [InfoEntry]) -> [InfoEntry] {
         var seen = Set<String>()
         return all.filter { entry in
-            let belongs = entry.group == group || (group == .artifacts && entry.isTicket && entry.item.kind == .pdf)
-            guard belongs else { return false }
             let keys = [entry.item.blobId.map { "blob:\($0)" },
                         entry.item.artifactId.map { "artifact:\($0)" },
                         entry.item.url.map { "url:\($0.absoluteString)" }, "id:\(entry.id)"].compactMap { $0 }
@@ -741,6 +765,67 @@ enum InfoGrouping {
             seen.formUnion(keys)
             return !duplicate
         }
+    }
+}
+
+/// Everything a chat shared, collected once for the button in the ticket, the card in Chat info and the screen itself
+/// (ORCH-6362), so all three name the same number.
+struct SharedFiles {
+    /// The short button in a ticket, and the name the screen has everywhere (the dashboard says it too).
+    static let button = "Files and links", screen = "Media, links and files"
+    enum Item: Identifiable {
+        case entry(InfoEntry)
+        case away(Int, TicketSnapshot.AwayFile)   // only on the computer; the number keeps two of the same name apart
+        case reference(RefRow)
+        var id: String {
+            switch self { case .entry(let e): "e|" + e.id; case .away(let i, let f): "a\(i)|" + f.id; case .reference(let r): "r|" + r.id }
+        }
+        var at: String { switch self { case .entry(let e): e.at; case .away(_, let f): f.at ?? ""; case .reference: "" } }
+    }
+    let entries: [InfoEntry]
+    /// What the ticket points at and does not stand here already as a file or link: the tabs, the counts and All use the same rows.
+    let references: [RefRow]
+    let away: [TicketSnapshot.AwayFile]
+
+    init(entries: [InfoEntry], references: [RefRow], away: [TicketSnapshot.AwayFile]) {
+        self.entries = InfoGrouping.unique(entries); self.away = away
+        let urls = Set(entries.compactMap(\.item.url)), files = Set(entries.flatMap { [$0.item.blobId, $0.item.artifactId] }.compactMap { $0 })
+        self.references = references.filter { row in
+            switch row {
+            case .link(_, _, _, let url): !urls.contains(url)
+            case .artifact(_, _, let item): !(item.map { i in [i.blobId, i.artifactId].compactMap { $0 }.contains(where: files.contains) } ?? false)
+            case .ticket, .file: true
+            }
+        }
+    }
+
+    func entries(in group: InfoGroup) -> [InfoEntry] { InfoGrouping.entries(in: group, from: entries) }
+    var links: [InfoEntry] { entries(in: .links) }
+    var counts: [InfoGroup: Int] {
+        Dictionary(uniqueKeysWithValues: InfoGroup.allCases.map { g in
+            (g, g == .links ? references.count + links.count : entries(in: g).count + InfoGrouping.away(in: g, from: away).count)
+        })
+    }
+    /// All of it once, newest first; what the ticket points at carries no time and comes last.
+    var all: [Item] {
+        let dated = entries.map(Item.entry) + away.enumerated().map { Item.away($0, $1) }
+        return dated.enumerated().sorted { ($0.element.at, $1.offset) > ($1.element.at, $0.offset) }.map(\.element) + references.map(Item.reference)
+    }
+}
+
+extension AppModel {
+    func sharedFiles(_ conversation: ConversationID) -> SharedFiles {
+        let ticket = conversation.ticket.flatMap { self.ticket(conversation.workspace, $0) }
+        let references = RefRow.rows(ticket?.view?.refs ?? [], lookup: { id in
+            self.ticket(conversation.workspace, id).map { (key: $0.key, title: $0.displayTitle) }
+        }, attachments: { ticketId, name in
+            self.ticket(conversation.workspace, ticketId)?.view?.attachments
+                .first { $0.name == name || $0.title == name }
+                .map { ArtifactItem($0, in: .topic(workspace: conversation.workspace, ticket: ticketId)) }
+        })
+        return SharedFiles(entries: InfoGrouping.entries(messages: conversationItems(conversation), ticketAttachments: ticket?.view?.attachments ?? [],
+                                                         ticketAt: ticket?.at ?? "", conversation: conversation),
+                           references: references, away: ticket?.view?.away ?? [])
     }
 }
 
@@ -775,9 +860,9 @@ struct InfoMember: Identifiable, Equatable {
 
 /// "Helper is working · 3 of 5 done": the status line under the chat title.
 enum InfoHeaderRules {
-    static func status(_ ticket: Ticket) -> String {
+    static func status(_ ticket: Ticket, away: Bool = false) -> String {
         let words = WorkspaceChatsRules.status(TopicSummary(id: .topic(workspace: ticket.workspace, ticket: ticket.ticket ?? ""), title: "", key: nil,
-                                                            status: TopicStatus(ticket), lastLine: "", lastAt: nil, unread: 0, isStarting: false, ticket: ticket)).words
+                                                            status: TopicStatus(ticket), lastLine: "", lastAt: nil, unread: 0, isStarting: false, ticket: ticket), away: away).words
         let progress = InfoGroup.progressText(done: ticket.view?.done ?? ticket.view.map { $0.checklist.filter(\.done).count }, total: ticket.view?.totalCount ?? 0)
         return [words, progress].compactMap { $0 }.joined(separator: " · ")
     }

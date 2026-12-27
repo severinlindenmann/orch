@@ -74,7 +74,7 @@ final class PhoneFiveFaultsUITests: XCTestCase {
         snap(app, "five-2-search")
         app.terminate()
         app = launch(["-startTab", "settings"])
-        XCTAssertTrue(app.staticTexts["Preferences"].waitForExistence(timeout: 20)); XCTAssertFalse(app.staticTexts["PREFERENCES"].exists)
+        XCTAssertTrue(app.staticTexts["This phone"].waitForExistence(timeout: 20)); XCTAssertFalse(app.staticTexts["THIS PHONE"].exists)
         snap(app, "five-5-settings")
         app.swipeUp()
         snap(app, "five-5-settings-end")

@@ -128,6 +128,9 @@ enum ConversationRules {
         return "\(done) of \(total) steps done"
     }
 
+    /// A ticket's title may take two lines in its chat (ORCH-6362); General, a new ticket and a Space keep one.
+    static func titleLines(ticket: Bool, _ accessibilitySize: Bool) -> Int { ticket ? 2 : ChatsRowRules.titleLines(accessibilitySize) }
+
     /// The steps row whenever the topic has steps (a single step shows as "1 step", it still opens the sheet).
     static func showsStepsRow(total: Int, wontDo: Int) -> Bool { total >= 1 || wontDo > 0 }  // one step still opens the steps sheet (second opinion on P23)
 
@@ -218,6 +221,7 @@ struct ConversationView: View {
     var space: WorkspaceSpace? = nil
     @State private var spacePart = SpacePart.chat
     @AppStorage("workspaceAliasRevision") private var aliasRevision = 0
+    @State private var titleWraps = false
     @State private var historyShown = false
     @State private var dayDetails = false
     @Environment(AppModel.self) private var model
@@ -326,9 +330,7 @@ struct ConversationView: View {
             }
             if let ticket, space == nil {
                 if let row = PrepareRules.foundRow(ticket.view?.found) { foundRow(row) }
-                if ConversationRules.showsStepsRow(total: ticket.view?.totalCount ?? 0, wontDo: ticket.view?.wontDoCount ?? 0) {
-                    summary(ticket)
-                }
+                TicketHeadRow(workspace: resolved.workspace, ticketId: ticket.ticket ?? "") { tasksShown = true }
                 if let due = TicketDue.words(ticket.view?.due, status: ticket.view?.status, now: now) {
                     dueLine(due)
                 }
@@ -361,14 +363,20 @@ struct ConversationView: View {
                 ToolbarItem(placement: .principal) {
                     HStack(spacing: 10) {
                     if let space { SpaceIcon(space: space, size: 34) }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(title).themeFont(16, .semibold).lineLimit(ChatsRowRules.titleLines(typeSize.isAccessibilitySize)).truncationMode(.tail).accessibilityIdentifier("chat-title")
+                    let isTicket = resolved.ticket != nil && space == nil
+                    VStack(alignment: .leading, spacing: titleWraps ? 0 : 2) {
+                        Text(title).themeFont(16, .semibold).lineLimit(ConversationRules.titleLines(ticket: isTicket, typeSize.isAccessibilitySize)).truncationMode(.tail)
+                            .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("chat-title")
+                            .onGeometryChange(for: Bool.self) { $0.size.height > 30 } action: { titleWraps = isTicket && $0 }
                         if ChatsRowRules.showsHeaderSubtitle(typeSize.isAccessibilitySize) { presence }
                     }
+                    // the bar centres it a little high: two lines and the one under them would be cut at the top (ORCH-6362)
+                    .offset(y: titleWraps && !typeSize.isAccessibilitySize ? 6 : 0)
+                    .dynamicTypeSize(...(isTicket && !typeSize.isAccessibilitySize ? DynamicTypeSize.large : .accessibility5))
                     }
-                    .padding(.vertical, 8)
-                    // The toolbar slot has a fixed height: two title lines fit up to AX2, larger sizes would clip.
-                    .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+                    // The toolbar slot has a fixed height: two title lines fit up to AX2 (without the line under them) and at
+                    // the usual size with it, so a ticket's head stays at that; one line fits up to xxLarge. Larger would clip.
+                    .dynamicTypeSize(...(typeSize.isAccessibilitySize ? DynamicTypeSize.accessibility2 : .xxLarge))
                 }
                 // ORCH-3434 pick A (8 Dec): Earlier, bell and info in one tight group, 44 pt apart (one toolbar item, no gaps).
                 if historyDay == nil && space == nil {
@@ -409,7 +417,10 @@ struct ConversationView: View {
                             else { self.historyDay = nil }
                         }.buttonStyle(WideButtonStyle(color: Theme.brand))
                     } else if spacePart == .chat {
-                    if working(items, now: now) { StatusLine(space != nil ? "Lead helper is working…" : "\(workspaceName) is working…") }
+                    if working(items, now: now) {
+                        let line = StatusLine(space != nil ? "Lead helper is working…" : "\(workspaceName) is working…")
+                        if resolved.ticket == nil { line } else { WhenAway(workspace: resolved.workspace) { _ in EmptyView() } here: { line } }
+                    }
                     TapProblemLine().padding(.horizontal, 16)
                     let reviewQuestion = resolved.ticket.flatMap { ticketId in
                         ReviewRules.reviewQuestion(ticket: ticket, workspaceId: resolved.workspace, ticketId: ticketId, questions: model.questions, answers: model.answers)
@@ -421,7 +432,7 @@ struct ConversationView: View {
                         NextBar(next: next, onNext: { goOn(to: next.chat) }, onClose: { model.walkFrom = nil }).id(next.id)
                     }
                     Composer(target: resolved.target, placeholder: space == nil ? "Message…" : reply?.answersId == nil ? SpaceRules.tellLead : "Type your answer",
-                             note: resolved.ticket == nil ? nil : ChatBuilder.composerNote(workspaceName: space == nil ? workspaceName : "The lead helper", running: space != nil ? leadWorks : ticket.map { TopicStatus($0) == .working }, review: ticket.map { TopicStatus($0) == .review } ?? false, finished: ticket.map { [.done, .dropped, .stopped, .didntWork].contains(TopicStatus($0)) } ?? false), reply: $reply, currentReviewId: reviewQuestion?.id, mentionables: mentionables)
+                             note: resolved.ticket == nil ? nil : ChatBuilder.composerNote(workspaceName: space == nil ? workspaceName : "The lead helper", running: space != nil ? leadWorks : ticket.map { TopicStatus($0) == .working }, review: ticket.map { TopicStatus($0) == .review } ?? false, finished: finished), reply: $reply, currentReviewId: reviewQuestion?.id, mentionables: mentionables, computer: resolved.ticket == nil ? nil : resolved.workspace)
                     }
                 }
             }
@@ -478,7 +489,22 @@ struct ConversationView: View {
                 .themeFont(13).foregroundStyle(Theme.muted).lineLimit(1).accessibilityIdentifier("space-lead-\(space.id)")
         }
         else if case .starting = resolved { Text("Getting started…").themeFont(13).foregroundStyle(Theme.muted) }
-        else if historyDay == nil, let mark = PrepareRules.mark(ticket?.view) {
+        else if case .topic = resolved, !finished {
+            WhenAway(workspace: resolved.workspace) { _ in
+                HStack(spacing: 4) {
+                    Text(TicketStepWords.notReachable).foregroundStyle(Theme.warn).lineLimit(1).layoutPriority(1)
+                    Text("· \(workspaceName)").lineLimit(1).truncationMode(.tail)
+                }.themeFont(13).foregroundStyle(Theme.muted)
+                    .accessibilityElement(children: .combine).accessibilityLabel("\(TicketStepWords.notReachable), \(workspaceName)")
+                    .accessibilityIdentifier("chat-away")
+            } here: { state }
+        } else { state }
+    }
+    /// A finished ticket says Done: nothing waits for its computer.
+    private var finished: Bool { ticket.map { [.done, .dropped, .stopped, .didntWork].contains(TopicStatus($0)) } ?? false }
+    /// How the ticket or the chat stands while nothing is known to be wrong with its computer.
+    @ViewBuilder private var state: some View {
+        if historyDay == nil, let mark = PrepareRules.mark(ticket?.view) {
             // ORCH-742 (look B): a saved ticket says Preparing / Prepared (described by the helper, not checked)
             HStack(spacing: 4) {
                 if mark == .preparing { ProgressView().controlSize(.mini).tint(Theme.muted) }
@@ -545,19 +571,6 @@ struct ConversationView: View {
         }.themeFont(13).foregroundStyle(Theme.muted).padding(.horizontal, 18).padding(.vertical, 2)
             .background(Theme.bg, ignoresSafeAreaEdges: .top)
             .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
-    }
-    private func summary(_ ticket: Ticket) -> some View {
-        let text = ConversationRules.summaryText(done: ticket.view?.doneCount ?? 0, total: ticket.view?.totalCount ?? 0, status: TopicStatus(ticket).label, wontDo: ticket.view?.wontDoCount ?? 0)
-        return Button { tasksShown = true } label: {
-            HStack {
-                Text(text)
-                Spacer(minLength: 8)
-                Image(systemName: "chevron.down")
-            }.themeFont(13).foregroundStyle(Theme.muted).padding(.horizontal, 18).frame(minHeight: 44)
-                .background(Theme.bg, ignoresSafeAreaEdges: .top)
-                .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
-        }.buttonStyle(PressStyle()).accessibilityLabel("Steps, " + text)
-            .accessibilityIdentifier("tasks-toggle")
     }
     /// What I found (ORCH-742, look B): one row with the count; the sources it could not open are named on it.
     private func foundRow(_ row: (count: String, closed: String?)) -> some View {
@@ -1141,5 +1154,53 @@ private struct ConversationStack<Content: View>: View {
     @ViewBuilder let content: () -> Content
     var body: some View {
         if lazy { LazyVStack(spacing: 8, content: content) } else { VStack(spacing: 8, content: content) }
+    }
+}
+
+/// The row under a ticket's title: its steps, and its files and links one tap away (ORCH-6362). Not there without either.
+/// A view of its own: the files are only counted again when something of the ticket changed.
+struct TicketHeadRow: View {
+    let workspace: String
+    let ticketId: String
+    let openSteps: () -> Void
+    @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let view = model.ticket(workspace, ticketId)?.view
+        let steps = ConversationRules.showsStepsRow(total: view?.totalCount ?? 0, wontDo: view?.wontDoCount ?? 0)
+        let files = model.sharedFiles(.topic(workspace: workspace, ticket: ticketId)).all.count
+        if steps || files > 0 {
+            let row = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 8))
+            row {
+                if let view, steps { stepsButton(view, wide: files == 0) }
+                if files > 0 {
+                    if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+                    filesButton(files)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.bg, ignoresSafeAreaEdges: .top)
+                .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
+        }
+    }
+
+    private func stepsButton(_ view: TicketSnapshot, wide: Bool) -> some View {
+        let text = ConversationRules.summaryText(done: view.doneCount, total: view.totalCount, status: "", wontDo: view.wontDoCount)
+        return Button(action: openSteps) {
+            HStack(spacing: 8) {
+                Text(text).multilineTextAlignment(.leading)
+                if wide { Spacer(minLength: 0) }
+                Image(systemName: "chevron.down")
+            }.themeFont(13).foregroundStyle(Theme.muted).padding(.horizontal, 18).frame(minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(PressStyle()).accessibilityLabel("Steps, " + text).accessibilityIdentifier("tasks-toggle")
+    }
+
+    private func filesButton(_ count: Int) -> some View {
+        NavigationLink(value: ChatRoute.files(workspace: workspace, ticket: ticketId)) {
+            Text("\(SharedFiles.button) · \(count)").themeFont(13, .semibold).foregroundStyle(Theme.brand)
+                .padding(.horizontal, 12).padding(.vertical, 7).background(Theme.surface2, in: Capsule())
+                .frame(minHeight: 44).contentShape(Rectangle())
+        }.buttonStyle(PressStyle()).fixedSize().padding(.horizontal, 18)
+            .accessibilityLabel("\(SharedFiles.button), \(count)").accessibilityIdentifier("ticket-files")
     }
 }

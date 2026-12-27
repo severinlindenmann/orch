@@ -32,6 +32,7 @@ extension View {
                 case .starting(let ws, let id): ConversationView(id: .starting(workspace: ws, id: id))
                 case .info(let ws, let ticket):
                     ConversationInfoView(conversation: ticket.map { .topic(workspace: ws, ticket: $0) } ?? .general(workspace: ws))
+                case .files(let ws, let ticket): ConversationInfoView(conversation: .topic(workspace: ws, ticket: ticket), mediaOnly: true, all: true)
                 case .group(let host, let id): GroupRoomView(key: GroupKey(host: host, id: id))
                 case .groupHistory: GroupHistoryView()
                 case .newChat: NewTopicScreen(workspaceId: nil)

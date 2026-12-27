@@ -261,6 +261,7 @@ function png(name) {
   await page.locator('#b-thread h1', { hasText: 'Settings' }).waitFor();
   await page.locator('[data-set=speak]').waitFor();
   await shot('settings-1280'); await shot('settings-1280-full', true);
+  await page.locator('[data-fold=settings-ws] summary').click();   // the workspaces stand behind one line (ORCH-6362)
   await page.locator(`[data-mute="${office.id}"]`).selectOption('1h');
   await page.getByText('Muted.').waitFor();
   const shared = page.getByRole('switch', { name: 'This is a shared computer' });

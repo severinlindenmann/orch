@@ -190,7 +190,7 @@ import SwiftUI
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("OrchMobile/Views/SettingsView.swift")
         let source = try String(contentsOf: file, encoding: .utf8)
         let heads = source.matches(of: /(?:section\(|Eyebrow\(text: )"([^"]+)"/).map { String($0.1) }
-        XCTAssertGreaterThanOrEqual(heads.count, 8)
+        XCTAssertGreaterThanOrEqual(heads.count, 6)
         for h in heads { XCTAssertNotEqual(h, h.uppercased(), "docs/wording.md: sentence case") }
     }
 }
