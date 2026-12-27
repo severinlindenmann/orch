@@ -79,7 +79,9 @@ def add_parsers(sub, common) -> None:
     x.add_argument("target", help="an address (http://...) or an HTML file")
     x.add_argument("--width", default=",".join(map(str, DEFAULT_WIDTHS)), metavar="W[,W...]")
     x.add_argument("--height", type=int, metavar="PX", help="default 800 (1080 at 1920, 844 under 500 wide)")
-    x.add_argument("--scale", default="1", metavar="N", help="picture pixels per page pixel, 1 to 4 (print pages)")
+    x.add_argument(
+        "--scale", default="1", metavar="N", help="picture pixels per page pixel, 1 to 4 (print pages)"
+    )
     x.add_argument("--out", default=".", metavar="FOLDER", help="folder for the pictures")
     x.add_argument("--name", default="shot", help="start of each file name")
     x.add_argument("--wait", type=int, default=8, metavar="SEC", help="longest wait for the page to settle")
