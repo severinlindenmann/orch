@@ -48,7 +48,7 @@ def test_opened_files_still_count_when_many_files_were_opened(ws):
     assert tot["files_measured"] is True
 
 
-# 2. loop.py queued_input: every pass wrote an empty entry (queued_started [], queued_tries {}) into state.json
+# 2. loop.py (now readpass.py): every pass wrote an empty entry (queued_started [], queued_tries {}) into state.json
 #    for every Ready ticket without waiting input: one lock and one rewrite of the whole file per ticket and
 #    pass, and an entry that never goes (a real workspace: 1,728 of 2,474 entries held nothing else).
 def test_a_ready_ticket_without_waiting_input_leaves_the_state_alone(ws):
@@ -59,15 +59,14 @@ def test_a_ready_ticket_without_waiting_input_leaves_the_state_alone(ws):
     assert not (ws / ".orch" / "addons" / "automation" / "state.json").exists()
 
 
-def test_a_ticket_whose_input_was_read_still_gets_its_marks_cleared(ws):
-    """The other half of the same rule: what was stored is still taken away once nothing waits."""
+def test_the_marks_for_an_older_version_name_what_a_helper_was_started_for(ws):
+    """ORCH-6255: core keeps what waits. For one release the old marks are written too, so a workspace that goes
+    back a version starts nothing twice."""
     add_ticket(ws, "t_idle0002", status="ready")
     (ws / "ended-t_idle0002").write_text("")
     (ws / "pending-t_idle0002").write_text(json.dumps(["p_a0000001"]))
     Scheduler(ws).tick(T(8))
-    (ws / "pending-t_idle0002").write_text(json.dumps([]))
-    Scheduler(ws).tick(T(8, 1))
-    assert load_state(ws)["t_idle0002"]["queued_started"] == []
+    assert load_state(ws)["t_idle0002"]["queued_started"] == ["p_a0000001"]
 
 
 # 3. actions.py act("run"): Start now on a one-time wake-up used the wake-up only when the ticket had no

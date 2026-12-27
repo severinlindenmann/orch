@@ -6,7 +6,7 @@ from datetime import timedelta
 
 from conftest import T, add_ticket, calls, runs_started
 
-from orch_automation import needs, orchcli, runner, startwaits
+from orch_automation import needs, orchcli, readpass, runner, startwaits
 from orch_automation.cron import fmt
 from orch_automation.loop import WATCH_FULL, Scheduler
 from orch_automation.runner import update_state
@@ -130,34 +130,34 @@ def test_a_run_that_ended_or_new_input_brings_the_whole_pass_at_once(ws):
 def test_core_is_asked_about_waiting_input_only_when_a_file_of_the_ticket_changed(ws, monkeypatch):
     """At 10,000 tickets every pass asked core about 437 Ready tickets nobody wrote to (ORCH-5741)."""
     add_ticket(ws, "t_quiet001", status="ready")
-    asked, waiting = [], []
+    (ws / "ended-t_quiet001").touch()
 
-    def status(root, tid):
-        asked.append(tid)
-        return {"running": False, "pending": len(waiting), "human_pending_ids": list(waiting)}
+    def asked():
+        return [c for c in calls(ws) if c["args"] == ["run", "to-read"]]
 
-    monkeypatch.setattr(orchcli, "run_status", status)
     s = Scheduler(ws)
     for _ in range(3):
-        assert s.queued_input(T(9)) == []
-    assert asked == ["t_quiet001"]
+        assert readpass.run(s, T(9), []) == []
+    assert len(asked()) == 1
     pending = ws / ".orch" / "run" / "pending"
     pending.mkdir(parents=True)
     (pending / "t_quiet001.jsonl").write_text('{"id": "i1"}\n')
-    waiting.append("i1")
-    assert s.queued_input(T(9)) == ["t_quiet001"]
-    assert len(asked) == 2
+    (ws / "pending-t_quiet001").write_text('["p_i0000001"]')
+    assert readpass.run(s, T(9), []) == ["t_quiet001"]
+    assert len(asked()) == 2
 
 
 def test_input_that_may_not_start_yet_is_asked_about_again(ws, monkeypatch):
     """Input waits, but not a person's who may start work now: core decides that anew each time."""
     add_ticket(ws, "t_later001", status="ready")
-    said = {"running": False, "pending": 1, "human_pending_ids": []}
-    monkeypatch.setattr(orchcli, "run_status", lambda root, tid: dict(said))
+    (ws / "ended-t_later001").touch()
+    pending = ws / ".orch" / "run" / "pending"
+    pending.mkdir(parents=True)
+    (pending / "t_later001.jsonl").write_text('{"id": "p_i0000001"}\n')
     s = Scheduler(ws)
-    assert s.queued_input(T(9)) == []
-    said["human_pending_ids"] = ["i1"]
-    assert s.queued_input(T(9)) == ["t_later001"]
+    assert readpass.run(s, T(9), []) == []
+    (ws / "pending-t_later001").write_text('["p_i0000001"]')  # their right came back: no file changed
+    assert readpass.run(s, T(9), []) == ["t_later001"]
 
 
 def test_a_pass_that_changes_nothing_writes_no_state(ws, monkeypatch):
@@ -173,22 +173,22 @@ def test_a_pass_that_changes_nothing_writes_no_state(ws, monkeypatch):
     assert writes == [1]
 
 
-def test_a_ticket_that_only_waits_in_line_is_not_asked_about_on_every_pass(ws, monkeypatch):
+def test_a_ticket_that_only_waits_in_line_is_not_asked_about_on_every_pass(ws):
     """ORCH-5790: its one waiting input is the queued start itself, no message of a person: 26 of the 30 processor
     seconds the loop took in five quiet minutes were these questions."""
     add_ticket(ws, "t_line0001", status="ready")
-    said = {"running": False, "pending": 1, "human_pending_ids": [], "line": {"at": 1, "of": 1}}
-    asked = []
-    monkeypatch.setattr(orchcli, "run_status", lambda root, tid: asked.append(tid) or dict(said))
-    s = Scheduler(ws)
-    for _ in range(3):
-        assert s.queued_input(T(9)) == []
-    assert asked == ["t_line0001"]
+    (ws / "ended-t_line0001").touch()
     pending = ws / ".orch" / "run" / "pending"
     pending.mkdir(parents=True)
-    (pending / "t_line0001.jsonl").write_text('{"id": "i1"}\n')  # a person wrote: asked again
-    said.update(pending=2, human_pending_ids=["i1"])
-    assert s.queued_input(T(9)) == ["t_line0001"]
+    line = '{"id": "p_s0000001", "via": "slots"}\n'
+    (pending / "t_line0001.jsonl").write_text(line)
+    s = Scheduler(ws)
+    for _ in range(3):
+        assert readpass.run(s, T(9), []) == []
+    assert len([c for c in calls(ws) if c["args"] == ["run", "to-read"]]) == 1
+    (pending / "t_line0001.jsonl").write_text(line + '{"id": "p_i0000001"}\n')  # a person wrote: asked again
+    (ws / "pending-t_line0001").write_text('["p_i0000001"]')
+    assert readpass.run(s, T(9), []) == ["t_line0001"]
 
 
 def test_a_line_that_cannot_move_starts_no_process_every_minute(ws, monkeypatch):
