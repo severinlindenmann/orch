@@ -2184,6 +2184,7 @@ from orch.relay_send import (  # noqa: E402, F401
     _flush_outbox,
     _for_scan,
     _guard_send,
+    _hand_over_of,
     _is_general,
     _joined_topic,
     _key_copies,

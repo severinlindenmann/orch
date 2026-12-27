@@ -139,9 +139,30 @@ def test_do_it_wakes_the_automation_and_a_helpers_answer_or_another_card_does_no
     t, q = _ask_us(proj, run, rel)
     wake = runs.wake_path(proj)
     runs_live.pass_answer(proj, t["id"], {**q, "answer": "Do it"}, "agent:claude", wait=False)
-    runs_live.pass_answer(proj, t["id"], {**q, "kind": "relay:allow", "answer": "x"}, ME, wait=False)
+    runs_live.pass_answer(proj, t["id"], {**q, "kind": "plain", "answer": "x"}, ME, wait=False)
     assert not wake.exists()
     said = ("--verdict", "ok", "--picked", "Do it", "--by", ME)
     code, _, err = run("review", "answer", t["id"], q["id"], *said)
     assert code == 0, err
     assert wake.exists()
+
+
+def test_do_it_on_a_handed_over_task_wakes_the_automation_too(proj, run, rel):
+    """ORCH-6414: the task waited for the automation's next round, up to a minute after the person's Do it."""
+    connect(run, rel)
+    rel.inbox.append(msg(MID, "delegate", {"title": "Print the flyer", "text": "10 copies."}))
+    run("relay", "inbox")
+    (t,) = [x for x in tickets.list_all(proj) if any(q.get("kind") == "relay:allow" for q in x["questions"])]
+    q = next(q for q in t["questions"] if q.get("kind") == "relay:allow")
+    wake = runs.wake_path(proj)
+    assert not wake.exists()
+    said = ("--verdict", "ok", "--picked", q["options"][0], "--by", ME)
+    code, _, err = run("review", "answer", t["id"], q["id"], *said)
+    assert code == 0, err
+    assert wake.exists()
+
+
+def test_go_on_wakes_the_automation_too(proj, run, rel):
+    t, q = _ask_us(proj, run, rel)
+    runs_live.pass_answer(proj, t["id"], {**q, "kind": "relay:loop", "answer": "Go on"}, ME, wait=False)
+    assert runs.wake_path(proj).exists()
