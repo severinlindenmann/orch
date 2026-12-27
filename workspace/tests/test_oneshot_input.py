@@ -132,9 +132,18 @@ def test_the_record_hook_with_the_tool_gives_the_same_notice(proj, run, monkeypa
 
 
 @pytest.mark.parametrize(
-    ("reads_steps", "hook"), [(True, "record hook --with claude"), (False, "work-check --hook claude")]
+    ("windows", "reads_steps", "hook"),
+    [
+        (False, True, "record hook --with claude"),
+        (False, False, "work-check --hook claude"),
+        (True, True, "work-check --hook claude"),  # no record hooks on Windows (reminder_doc)
+    ],
 )
-def test_the_step_hooks_go_only_into_the_runs_own_settings(proj, monkeypatch, reads_steps, hook):
+def test_the_step_hooks_go_only_into_the_runs_own_settings(proj, monkeypatch, windows, reads_steps, hook):
+    if windows:
+        monkeypatch.setattr(adapters, "_is_windows", lambda: True)
+    elif adapters._is_windows():
+        pytest.skip("Windows has no record hooks: its own case covers it")
     if not reads_steps:
         monkeypatch.setattr(adapters, "COLLECTORS", {})
     doc = adapters.reminder_doc("claude", proj)
