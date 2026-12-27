@@ -424,7 +424,7 @@ function nextCtx({status = 'done', addons = [{name:'publish'}, {name:'relay'}], 
   c.chatUi.open = 'chat'; c.state.addons = addons;
   vm.runInContext(`ticketOf = id => id === 't_venue1' ? {id, key:'PIL-14', status:${JSON.stringify(status)}} : null; toast = []; window.orch = {toast:t => toast.push(t)};
     clickNext = data => hcClick({preventDefault(){}, target:{closest:() => ({dataset:data, closest:() => ({}), getAttribute:() => null})}});
-    box = {value:'', dispatchEvent(){}, focus(){}}; Event = class {}; document.querySelectorAll = () => []; hcUi.box = {composer:{field:box}};`, Object.getPrototypeOf(c));
+    box = {value:'', dispatchEvent(){}, focus(){}}; Event = class {}; document.querySelectorAll = () => []; command = false; document.querySelector = q => command && /cmd-off|composer-command/.test(q) ? {click(){}} : null; hcUi.box = {composer:{field:box}};`, Object.getPrototypeOf(c));
   return c;
 }
 const nextRow = (c, id = 'm_venue00000000000b') => c.hcNextRow(c.state.chat.messages.find(m => m.id === id));
@@ -445,6 +445,11 @@ test('ORCH-6356: a click only writes the ask into the box, once, and keeps what 
   await c.clickNext(data); await c.clickNext(data);
   assert.equal(c.box.value, 'Thanks!\n\nGive me a private link to the result of PIL-14 that I can send. Only people with the link should see it.');
   assert.match(nextRow(c).textContent, /Nothing happens until you press Send/);
+  c.box.value = '';
+  assert.doesNotMatch(nextRow(c).textContent, /Nothing happens/, 'sent or taken out: the line goes');
+  vm.runInContext('command = true', Object.getPrototypeOf(c));
+  await c.clickNext(data);
+  assert.equal(c.box.value, '', 'never onto a command line');
 });
 
 test('ORCH-6356: x hides them for this ticket, the menu turns them off and on again', async () => {
@@ -456,4 +461,11 @@ test('ORCH-6356: x hides them for this ticket, the menu turns them off and on ag
   await c.clickNext({hc:'next-never'});
   assert.equal(nextRow(c), null);
   assert.match(nodes(c.hcMenu('m_venue00000000000a', {}), n => n.attrs?.['data-hc'] === 'next-never')[0].textContent, /Show next steps again/);
+});
+
+test('ORCH-6356: a proposal that was made into a ticket gets them too', () => {
+  const made = {kind:'proposal', title:'Compare three venues', made:{id:'t_venue1', key:'PIL-14'}};
+  const c = nextCtx({messages:[{id:'m_venue00000000000a', chat:'m_venue00000000000a', by:'you', text:'Compare', at:'2026-12-20T09:00:00Z'},
+    {id:'m_venue00000000000b', chat:'m_venue00000000000a', by:'helper', text:'Shall I?', at:'2026-12-20T10:00:00Z', refs:[made]}]});
+  assert.equal(labels(nextRow(c)).length, 2);
 });

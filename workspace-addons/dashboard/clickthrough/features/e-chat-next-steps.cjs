@@ -35,6 +35,16 @@ module.exports = {
     must((await next.innerText()).includes('Nothing happens until you press Send'), 'nothing says that it is not sent');
     must((await page.locator('.chat-page .chat-out').count()) === before, 'the click sent a message');
 
+    // sent or taken out: the line goes; from "Run a command" the sentence goes into the chat, never on the command line
+    await box.fill('');
+    await page.waitForFunction(() => !document.querySelector('.chat-page .chat-next-said')?.textContent);
+    await page.locator('.chat-page [data-key="hc-plus"] > summary').click();
+    await page.locator('.chat-page [data-key="hc-plus"]').getByText('Run a command').click();
+    await page.locator('.chat-page .composer-command').waitFor();
+    await steps.first().click();
+    must(!(await page.locator('.chat-page .composer-command').count()), 'the box still takes commands');
+    must(/^Turn the result of/.test(await box.inputValue()), 'the ask is not in the chat box');
+
     const was = page.viewportSize();
     try {
       for (const [w, tall] of [[1280, 800], [1920, 1080], [390, 844]]) {

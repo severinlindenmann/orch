@@ -211,18 +211,20 @@ function hcNextSteps() {
   return [['Share by link', key => 'Give me a private link to the result of ' + key + ' that I can send. Only people with the link should see it.'],
     on('relay') ? ['Collect answers', key => 'Make a page about the result of ' + key + ' where people can answer. Give me a private link for it and bring the answers back to the ticket.'] : page];
 }
+// The tickets of an answer: its ticket cards, and a proposal that was made into a ticket.
+const hcTicketRefs = m => chatObjects(m.refs).map(r => r.kind === 'proposal' ? r.made : r.kind === 'ticket' ? r : null).filter(r => r?.id);
 function hcNextRow(m) {
   if (hcNext.never || !m?.id) return null;
-  const ref = chatObjects(m.refs).filter(r => r.kind === 'ticket').at(-1), ticket = ref && ticketOf(ref.id);
+  const ref = hcTicketRefs(m).at(-1), ticket = ref && ticketOf(ref.id);
   if (ticket?.status !== 'done' || array(hcNext.hidden).includes(ticket.id)) return null;
-  const newest = chatConversation().filter(x => x.by !== 'you' && chatObjects(x.refs).some(r => r.kind === 'ticket')).at(-1);
+  const newest = chatConversation().filter(x => x.by !== 'you' && hcTicketRefs(x).length).at(-1);
   if (newest?.id !== m.id) return null;
   const key = clean(ref.key || ticket.key);
   return h('div', {className:'chat-next', role:'group', 'aria-label':'What you could do next', 'data-key':'hc-next-' + m.id},
     chatText('span', 'meta', 'Next:'),
     hcNextSteps().map(([label, ask], i) => h('button', {type:'button', className:'btn ghost sm', 'data-hc':'next', 'data-id':m.id, 'data-text':ask(key), 'data-key':'hc-next-' + i}, label)),
     h('button', {type:'button', className:'btn ghost icon sm', 'data-hc':'next-hide', 'data-id':ticket.id, 'data-key':'hc-next-hide', 'aria-label':'Hide next steps for this ticket', title:'Hide for this ticket'}, iconEl('x')),
-    h('span', {className:'meta chat-next-said', role:'status', 'data-key':'hc-next-said'}, hcUi.nextSaid === m.id ? 'Added to your message. Nothing happens until you press Send.' : ''));
+    h('span', {className:'meta chat-next-said', role:'status', 'data-key':'hc-next-said'}, hcUi.nextSaid?.id === m.id && hcUi.box?.composer?.field?.value.includes(hcUi.nextSaid.text) ? 'Added to your message. Nothing happens until you press Send.' : ''));
 }
 
 // ---------------------------------------------------------------- a message (draft E): yours a bubble on the right,
@@ -347,6 +349,7 @@ chatBoxMounted = (id, composer, host) => {
   field.addEventListener('input', () => {
     if (field.value === '/') { field.value = ''; hcOpenPlus(); }
     hcDrafts[hcDraftKey()] = field.value; hcSaveDrafts();
+    if (hcUi.nextSaid && !field.value.includes(hcUi.nextSaid.text)) { hcUi.nextSaid = null; render(); }  // taken out again
   });
   field.addEventListener('keydown', event => {
     if (event.key === 'ArrowUp' && !field.value) {
@@ -576,13 +579,15 @@ async function hcClick(event) {
   }
   if (a === 'next') {
     const f = hcUi.box?.composer?.field, text = b.dataset.text || '';
-    if (!f || !text) return;
+    // "Run a command" uses the same box: back to the chat first, a sentence never lands on the command line
+    document.querySelector('.chat-page [data-clw="cmd-off"]')?.click();
+    if (!f || !text || document.querySelector('.chat-page .composer-command')) return;
     if (!f.value.includes(text)) f.value = f.value.trim() ? f.value.trimEnd() + '\n\n' + text : text;
-    hcUi.nextSaid = id;
+    hcUi.nextSaid = {id, text};
     f.dispatchEvent(new Event('input', {bubbles:true})); f.focus(); render();
     return;
   }
-  if (a === 'next-hide') { hcNext.hidden = [...array(hcNext.hidden).filter(x => x !== id), id].slice(-200); hcWrite(HC_NEXT, hcNext); render(); return; }
+  if (a === 'next-hide') { hcNext.hidden = [...array(hcNext.hidden).filter(x => x !== id), id].slice(-200); hcWrite(HC_NEXT, hcNext); render(); document.querySelector('.chat-page [data-key="chat-title"]')?.focus?.(); return; }
   if (a === 'next-never') {
     hcNext.never = !hcNext.never;
     if (!hcNext.never) hcNext.hidden = [];
