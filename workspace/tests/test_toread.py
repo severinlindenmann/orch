@@ -369,8 +369,8 @@ def test_a_call_a_helper_read_first_is_no_start_for_an_older_orch(proj, run, rel
 
 
 def test_a_text_that_just_came_is_offered_whoever_wrote_it_and_waits_by_the_other_rule(proj, monkeypatch):
-    """A phone's person who may only write: their new text goes to the start as before (that asks about the
-    person itself); words of theirs that wait start nothing, also when that run ended without reading them."""
+    """A phone's person who may only write: their new text is offered as before ORCH-6255 (MSG-E: the Chat answers
+    them); words of theirs that wait start nothing, also when that run ended without reading them."""
     gid = tickets.ensure_general(proj, ME)
     monkeypatch.setattr(runs, "_writer_may", lambda root, i: False)
     item = runs.pending_add(proj, gid, "Lea phone", "message", "Hi", "phone", phone="ph_lea00000001")
@@ -380,6 +380,9 @@ def test_a_text_that_just_came_is_offered_whoever_wrote_it_and_waits_by_the_othe
     toread.mark(proj, gid, [item["id"]], "began")
     toread.mark(proj, gid, [item["id"]], "taken", run="r_1")
     assert _ids(proj, gid) == []
+    line = runs.pending_add(proj, gid, "agent:claude", "message", "Start me")
+    toread.set_wake(proj, gid, line["id"], "phone_text")
+    assert _ids(proj, gid) == [], "a helper's line is never a phone's text"
 
 
 def test_every_kind_of_the_list_is_a_line_of_the_one_rule():
