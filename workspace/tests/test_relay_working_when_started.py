@@ -35,8 +35,8 @@ def _starts(proj, tid, mode="oneshot"):
 
 def _reads(proj, tid):
     runs.mark_delivered(proj, tid, [i["id"] for i in runs.undelivered(proj, tid)])
-    # It is told beside the helper, which never waits for the relay. Wait for those threads themselves: one marks
-    # the message as given before it has sent it, and another may drop "accepted" in between (seen on Windows).
+    # It is told beside the helper, which never waits for the relay. Wait for those threads: one marks the
+    # message as given before it has sent it, and another may drop "accepted" in between (seen on Windows).
     for th in threading.enumerate():
         if th.name == "orch-tell-working":
             th.join(30)
