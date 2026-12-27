@@ -63,12 +63,14 @@ enum WorkspaceSwipeRules {
     static let allHidden = "All workspaces are hidden on this phone."
     static func readDone(_ name: String) -> String { "Everything in \(name) is read." }
     static func hideDone(_ name: String) -> String { "\(name) is hidden on this phone only. No notifications here, nothing deleted." }
+    /// Behind the workspace's name on a hit of the Tickets search (ORCH-6353).
+    static func hit(_ name: String) -> String { "\(name) · hidden on this phone" }
     static func line(_ count: Int) -> String { "\(count) hidden on this phone" }
 }
 
 extension AppModel {
     func isHiddenHere(_ workspace: String) -> Bool { hiddenHere.contains(workspace) }
-    /// The workspaces the lists, Needs you, Tickets, the search and the counts work with.
+    /// The workspaces the lists, Needs you, Tickets, the Workspaces search and the counts work with.
     var shownWorkspaces: [Workspace] { hiddenHere.hidden.isEmpty ? workspaces : workspaces.filter { !isHiddenHere($0.id) } }
     /// What the line at the end of the list brings back, by the name shown on this phone.
     var hiddenWorkspaces: [Workspace] {

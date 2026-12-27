@@ -119,9 +119,10 @@
     V.answering[qid] = true; redraw();
     try {
       const id = (V.answerIds[qid] = V.answerIds[qid] || cid()); // a retry of the same answer is not a second one
+      const q = D.questions.find((x) => x.message.id === qid); // now: a refresh meanwhile takes the answered one off the list
       await api('POST', '/v1/phone/answer', { question_message_id: qid, client_id: id, ...body });
       V.answered[qid] = shown;
-      const q = D.questions.find((x) => x.message.id === qid); if (q) V.answeredQ[qid] = q;
+      if (q) { V.answeredQ[qid] = q; reviewedPut(q, body); }
       delete V.own[qid];
       toast('Answer sent.');
       refresh();

@@ -14,7 +14,7 @@ const read = (f) => fs.readFileSync(path.join(WEB, f), 'utf8');
 // the order of api.rs app_js(); the last line hands the test what it looks at
 const PARTS = ['core', 'data', 'feed', 'cards-v2', 'cards', 'signin', 'screens', 'more', 'offline', 'main'];
 const SRC = `${read('app/rules.js')}\n;\n(function () {\n'use strict';\n${PARTS.map((p) => read('app/' + p + '.js')).join('\n')}
-;window.__app = { P, D, V, S, speak, cut, startWeb, startRec, stopRec, sendText, recEnd: () => finishRec(rec), draftOf: (c) => drafts[c], moreClick, openView, answerQ, F, H, needsItems, ticketsShown, unreadOf, chatsHtml, hiddenHereHtml, hereSync, readUndoEnd, render, refresh, get DEV() { return DEV; } };\n})();\n`;
+;window.__app = { P, D, V, S, speak, cut, startWeb, startRec, stopRec, sendText, recEnd: () => finishRec(rec), draftOf: (c) => drafts[c], moreClick, openView, answerQ, ticketPane, F, H, needsItems, needsHtml, ticketsShown, ticketsHtml, unreadOf, chatsHtml, hiddenHereHtml, hereSync, readUndoEnd, render, refresh, get DEV() { return DEV; } };\n})();\n`;
 
 // Anything on the page: takes every call, keeps what is set on it.
 function el() {
@@ -237,8 +237,8 @@ function twoWs({ lines = 3, mutes = {} } = {}) {
     const m = o.method || 'GET';
     if (p === '/v1/phone/workspaces') return json(200, [wsItem('ws_a', 'Altyca'), wsItem('ws_b', 'Berg')]);
     if (p.startsWith('/v1/phone/workspaces/') && m === 'PATCH') { const id = p.split('/').pop(); s.mutes[id] = JSON.parse(o.body).muted_until; return json(200, wsItem(id, id)); }
-    if (p === '/v1/phone/questions') return json(200, ['ws_a', 'ws_b'].map((w) => ({ message: { id: 'm_q_' + w, from: w, created_at: at(1), body: { text: 'Which one?' } } })));
-    if (p.startsWith('/v1/phone/updates')) return json(200, { items: ['ws_a', 'ws_b'].map((w) => ({ workspace: w, ticket: 't_1', key: 'K-1', title: 'Laptops', at: at(1), text: 'x' })) });
+    if (p === '/v1/phone/questions') return json(200, ['ws_a', 'ws_b'].map((w) => ({ message: { id: 'm_q_' + w, from: w, created_at: at(1), body: { text: s.words || 'Which one?' } } })).concat(s.more || []));
+    if (p.startsWith('/v1/phone/updates')) return json(200, { items: ['ws_a', 'ws_b'].map((w) => ({ workspace: w, ticket: 't_1', key: 'K-1', title: 'Laptops', at: at(1), text: 'x', ticket_view: (s.views || {})[w] })) });
     if (p === '/v1/phone/settings') return json(200, { ticket_news: s.news });
     if (p.startsWith('/v1/phone/tickets/')) { s.news = []; return json(200, { ticket_news: [] }); }
     if (p === '/v1/feed/messages') { if (s.down) return json(503, {}); s.marks.push(JSON.parse(o.body)); return json(200, {}); }
@@ -337,7 +337,7 @@ test('Read all: 1,000 messages read at once, told to the other devices only when
   s.down = false; await app.hereSync();
   assert.deepStrictEqual(s.marks.map((m) => [m.to, m.subtype, m.state.read_up_to]), [['ws_a', 'read', 1000]]);
   assert.strictEqual(app.unreadOf('ws_a', null), 0);
-  assert.ok(!(HERE in local), 'nothing is left to tell');
+  assert.deepStrictEqual(JSON.parse(local[HERE]).marks, {}, 'nothing is left to tell');
 });
 
 test('Undo of Read all puts the keyboard back on the row', async () => {
@@ -356,6 +356,147 @@ test('Read all: a line that comes later is new again', async () => {
   s.extra = [s.item('ws_a', 7)];
   await app.refresh();
   await settle(() => app.unreadOf('ws_a', null) === 1, 'only the new one counts');
+});
+
+// ---- Read all and Mark as read empty Needs you (ORCH-6352) ----
+test('Read all takes the open questions out of Needs you and its number, and Undo brings them back', async () => {
+  const s = twoWs(), local = {}, { app } = await signedIn({ net: s.net, local, tab: 'start' });
+  await settle(() => app.unreadOf('ws_a', null) === 3, 'the feed');
+  assert.match(app.chatsHtml(), /Needs you 1[\s\S]*Needs you 1/);
+  press(app, { readAll: 'ws_a' });
+  assert.deepStrictEqual([...app.needsItems().map((x) => x.q.message.id)], ['m_q_ws_b'], 'the list, the red number and the icon');
+  assert.strictEqual((app.chatsHtml().match(/Needs you 1/g) || []).length, 1, 'the row of the workspace');
+  assert.match(app.needsHtml(), /1 read, still open/);
+  assert.strictEqual(app.D.questions.length, 2, 'nothing is answered');
+  press(app, { toastUndo: '' });
+  assert.strictEqual(app.needsItems().length, 2);
+  assert.doesNotMatch(app.needsHtml(), /still open/);
+});
+
+test('Read all works when only a question is left, and it stays read after a new start', async () => {
+  const s = twoWs({ lines: 0 }), local = {};
+  let { app } = await signedIn({ net: s.net, local, tab: 'start' });
+  assert.strictEqual(app.unreadOf('ws_a', null), 0);
+  assert.match(app.chatsHtml(), /data-read-all="ws_a"/, 'the menu offers it');
+  press(app, { readAll: 'ws_a' });
+  assert.strictEqual(app.needsItems().length, 1);
+  assert.doesNotMatch(app.chatsHtml(), /data-read-all="ws_a"/);
+  ({ app } = await signedIn({ net: s.net, local, tab: 'start' }));
+  assert.strictEqual(app.needsItems().length, 1, 'kept');
+  s.words = 'Which one, really?';
+  await app.refresh();
+  assert.strictEqual(app.needsItems().length, 2, 'a changed question comes back');
+  press(app, { readAll: 'ws_a' });
+  s.more = [{ message: { id: 'm_q_new', from: 'ws_a', ticket: 't_1', created_at: new Date().toISOString(), body: { text: 'And the colour?' } } }];
+  await app.refresh();
+  assert.ok(app.needsItems().some((x) => x.q.message.id === 'm_q_new'), 'a new question comes back');
+  app.cut();
+  assert.ok(!(HERE in local), 'sign-out forgets it');
+});
+
+test('Mark as read is one ticket; opening a ticket never takes its question off the list', async () => {
+  const s = twoWs(), { app, toasts } = await signedIn({ net: s.net, tab: 'start' });
+  s.more = [{ message: { id: 'm_q_t', from: 'ws_a', ticket: 't_1', created_at: new Date().toISOString(), body: { text: 'Blue or red?', options: ['Blue', 'Red'] } } }];
+  await app.refresh();
+  assert.strictEqual(app.needsItems().length, 3);
+  app.V.kind = 'ticket'; app.V.id = 'ws_a/t_1'; app.render(); await tick(30);
+  assert.strictEqual(app.needsItems().length, 3, 'looked at, not answered: it stays');
+  assert.match(app.needsHtml(), /data-mark-read="ws_a\/t_1"/);
+  press(app, { markRead: 'ws_a/t_1' });
+  assert.deepStrictEqual([...app.needsItems().map((x) => x.q.message.id)].sort(), ['m_q_ws_a', 'm_q_ws_b'], 'the workspace\'s other question stays');
+  assert.match(toasts[toasts.length - 1], /Laptops is read. Nothing was answered./);
+  const t = app.ticketsShown().find((x) => x.id === 'ws_a/t_1');
+  assert.strictEqual(t.status, 'needs', 'the question is still open on the ticket');
+  assert.strictEqual(t.read, true);
+  press(app, { toastUndo: '' });
+  assert.strictEqual(app.needsItems().length, 3);
+  press(app, { markRead: 'ws_a/' }); // the question of the workspace's own chat
+  assert.ok(!app.needsItems().some((x) => x.q.message.id === 'm_q_ws_a'));
+});
+
+// ---- the filter of Tickets (ORCH-6353) ----
+test('Tickets: the filter thins out the list, stays after a new start, and an empty list goes back in one tap', async () => {
+  const s = twoWs(), local = {};
+  s.views = { ws_b: { title: 'Laptops', status: 'dropped' } };
+  let { app } = await signedIn({ net: s.net, local, tab: 'start' });
+  const opened = (h) => [...h.matchAll(/data-open-ticket="([^"]+)"/g)].map((m) => m[1]).sort();
+  assert.deepStrictEqual(opened(app.ticketsHtml()), ['ws_a/t_1', 'ws_b/t_1']);
+  press(app, { ticketShow: 'active' });
+  assert.deepStrictEqual(opened(app.ticketsHtml()), ['ws_a/t_1'], 'Won\'t do is not active');
+  ({ app } = await signedIn({ net: s.net, local, tab: 'start' }));
+  assert.deepStrictEqual(opened(app.ticketsHtml()), ['ws_a/t_1'], 'the choice is the default now');
+  assert.match(app.ticketsHtml(), /data-ticket-show="active" aria-pressed="true"/);
+  press(app, { ticketWs: 'ws_b' });
+  assert.deepStrictEqual(opened(app.ticketsHtml()), []);
+  assert.match(app.ticketsHtml(), /The filter Active · Berg hides 2 tickets\./);
+  press(app, { ticketShowAll: '' });
+  assert.deepStrictEqual(opened(app.ticketsHtml()), ['ws_a/t_1', 'ws_b/t_1']);
+  assert.ok(!(HERE in local), 'nothing is kept for All');
+  press(app, { ticketWs: 'ws_a' }); press(app, { ticketWs: 'ws_b' });
+  assert.strictEqual(opened(app.ticketsHtml()).length, 2, 'several');
+  press(app, { ticketWs: 'ws_a' }); press(app, { hideHere: 'ws_b' });
+  assert.deepStrictEqual(opened(app.ticketsHtml()), ['ws_a/t_1'], 'the one picked is hidden here: it filters nothing, and it is not listed');
+});
+
+// ---- an answered result leaves a line in the ticket chat (ORCH-6358) ----
+test('Accept and a change request stand in the ticket chat, once, also after a new start; sign-out forgets them', async () => {
+  const s = twoWs(), local = {}, at = new Date(Date.now() + 60000).toISOString(); // the computer's clock is a minute ahead
+  const round = (n, ticket) => ({ message: { id: 'm_r' + n, from: 'ws_a', ticket, created_at: at, body: { question_id: 'review-' + n, text: 'Is this done?', options: ['accept', 'changes'], review: true, digest: 'd'.repeat(64) } } });
+  s.more = [round(1, 't_1')];
+  let { app } = await signedIn({ net: s.net, local, tab: 'start' });
+  await app.refresh();
+  const show = async (a) => { a.V.kind = 'ticket'; a.V.id = 'ws_a/t_1'; a.render(); await tick(30); return a.ticketPane(a.D.tickets.find((t) => t.id === 'ws_a/t_1'), a.D.ws.find((w) => w.id === 'ws_a')); };
+  assert.match(await show(app), /class="card pad attention x-review"/, 'the result waits');
+  await app.answerQ('m_r1', { answer: 'Send back', verdict: { verdict: 'talk', digest: 'd'.repeat(64), note: { words: { text: 'Make the <b>heading blue' } } } }, 'Ask for changes');
+  s.more = [];
+  const count = (h, re) => (h.match(re) || []).length;
+  let h = await show(app);
+  assert.strictEqual(count(h, /thread-line-text">Make the &lt;b&gt;heading blue/g), 1, 'my words, as my message');
+  assert.strictEqual(count(h, /x-review/g), 0, 'and not a second time as a card');
+  s.more = [round(2, 't_1')]; await app.refresh();
+  assert.match(await show(app), /class="card pad attention x-review"/, 'the next round waits again');
+  await app.answerQ('m_r2', { answer: 'Looks good', verdict: { verdict: 'ok', digest: 'd'.repeat(64) } }, 'Looks good');
+  s.more = [];
+  ({ app } = await signedIn({ net: s.net, local, tab: 'start' }));
+  h = await show(app);
+  assert.strictEqual(count(h, /class="sys-line">You accepted this · /g), 1, 'after a new start too');
+  assert.strictEqual(count(h, /heading blue/g), 1);
+  assert.ok(h.indexOf('heading blue') < h.indexOf('You accepted this'), 'in the order they were said');
+  app.cut();
+  assert.ok(!('orch.app.reviewed' in local), 'sign-out forgets them');
+});
+test('an answered result of the feed: my line or my words once, the card says it no second time, somebody else\'s answer stays on the card', async () => {
+  const { app } = await signedIn({ net: twoWs().net, tab: 'start' });
+  await app.refresh();
+  const { F, DEV } = app, at = '2026-12-27T08:00:00Z', chat = 'c_' + '1'.repeat(16);
+  const ask = (id) => ({ schema: 'orch.msg/2', id, from: 'ws_a', to: 'person', chat, ticket: { id: 't_1', owner: 'ws_a' }, created_at: at, kind: 'request', subtype: 'review', summary: 'Is this done?', request: { options: [{ id: 'accept', label: 'accept' }, { id: 'changes', label: 'changes' }], respondents: ['human:owner'] }, body: { review: true } });
+  const answer = (id, of, from, a) => ({ schema: 'orch.msg/2', id, from, to: 'ws_a', chat, ticket: { id: 't_1', owner: 'ws_a' }, created_at: '2026-12-27T08:05:00Z', kind: 'message', subtype: 'answer', reply_to: of, summary: 'x', answer: a });
+  const settled = (of, from) => F.states.set(of, [{ relay: true, state: { of, value: 'answered', rev: 1, where: 'browser', by: 'human:' + from } }]);
+  F.rows.push(ask('m_v1'), answer('m_a1', 'm_v1', DEV.id, { option: 'accept', label: 'accept' }), ask('m_v2'), answer('m_a2', 'm_v2', DEV.id, { option: 'changes', label: 'changes', text: 'Use the new price' }),
+    ask('m_v3'), answer('m_a3', 'm_v3', 'ph_other', { option: 'accept', label: 'accept' }));
+  settled('m_v1', DEV.id); settled('m_v2', DEV.id); settled('m_v3', 'ph_other');
+  const h = app.ticketPane(app.D.tickets.find((t) => t.id === 'ws_a/t_1'), app.D.ws.find((w) => w.id === 'ws_a')), count = (re) => (h.match(re) || []).length;
+  assert.strictEqual(count(/class="sys-line">You accepted this · /g), 1);
+  assert.strictEqual(count(/thread-line-text">Use the new price/g), 1);
+  assert.strictEqual(count(/data-settled=/g), 1, 'only the card somebody else answered says so');
+  assert.strictEqual(count(/data-item="m_v[123]"/g), 3, 'the cards stay: they name the result');
+});
+test('an answer is kept when the list is read again meanwhile, and a second tab takes nothing away', async () => {
+  const s = twoWs(), local = {};
+  const round = (n) => ({ message: { id: 'm_r' + n, from: 'ws_a', ticket: 't_1', created_at: '2026-12-27T08:00:00Z', body: { question_id: 'review-' + n, text: 'Is this done?', options: ['accept', 'changes'], review: true } } });
+  s.more = [round(1), round(2)];
+  const one = (await signedIn({ net: s.net, local, tab: 'start' })).app; await one.refresh();
+  const two = (await signedIn({ net: s.net, local, tab: 'start' })).app; await two.refresh();
+  const sending = one.answerQ('m_r1', { answer: 'accept' }, 'Accept'); one.D.questions = []; await sending;
+  await two.answerQ('m_r2', { answer: 'accept' }, 'Accept');
+  assert.deepStrictEqual(Object.keys(JSON.parse(local['orch.app.reviewed']).answers).sort(), ['m_r1', 'm_r2']);
+});
+test('a choice on a draft is no line of the chat, and "changes" without words says nothing', () => {
+  const { reviewSaid } = require(path.join(WEB, 'app/rules.js'));
+  assert.strictEqual(reviewSaid({ question_id: 'q1' }, { answer: 'accept' }), undefined);
+  assert.strictEqual(reviewSaid({ review: true }, { answer: 'changes' }), undefined);
+  assert.strictEqual(reviewSaid({ review: true }, { answer: ' Accept ' }), null);
+  assert.strictEqual(reviewSaid({ review: true }, { answer: 'Rename Y too' }), 'Rename Y too');
 });
 
 test('relay admin page: stopping one old browser link says "1 old browser link stopped"', async () => {

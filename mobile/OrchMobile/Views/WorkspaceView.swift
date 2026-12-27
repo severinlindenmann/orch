@@ -128,6 +128,11 @@ struct WorkspaceView: View {
         withAnimation(Motion.smooth(reduceMotion)) { model.archiveChat(id) }
         toast = ArchiveToast(text: "Chat archived") { withAnimation(Motion.smooth(reduceMotion)) { model.moveBack(id) } }
     }
+    private func markRead(_ topic: TopicSummary) {
+        guard model.markAsRead(topic.id) else { return }
+        toast = ArchiveToast(text: NeedsYouRules.readDone(topic.title), undo: { model.undoReadAll() }, kind: "read")
+        model.showAnnouncement(NeedsYouRules.readDone(topic.title))
+    }
     @ViewBuilder private func chatMenu(_ id: ConversationID, status: TopicStatus) -> some View {
         // A long swipe only shows the two buttons: it never archives or deletes on its own.
         Button { archive(id) } label: { Label("Archive", systemImage: "archivebox") }.tint(Theme.brand)
@@ -167,7 +172,10 @@ struct WorkspaceView: View {
                 .buttonStyle(PressStyle()).foregroundStyle(Theme.text).navigationLinkIndicatorVisibility(.hidden)
                 .accessibilityIdentifier("ticket-\(workspaceId)|\(ticket)")
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) { chatMenu(topic.id, status: topic.status) }
-                .contextMenu { chatMenu(topic.id, status: topic.status) }
+                .contextMenu {
+                    MarkReadItem(chat: topic.id) { markRead(topic) }
+                    chatMenu(topic.id, status: topic.status)
+                }
         } else {
             label.accessibilityElement(children: .combine).accessibilityIdentifier("ticket-" + ReadState.key(topic.id))
         }

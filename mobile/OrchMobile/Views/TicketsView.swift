@@ -12,6 +12,7 @@ struct TicketsView: View {
     @State private var searched = ""
     @State private var limit = TicketTabRules.recentStep
     @State private var newTicket = false
+    @State private var toast: ArchiveToast?
     @FocusState private var typing: Bool
     /// Moves at midnight, so Today and Yesterday stay true while the app is open.
     @State private var today = Date()
@@ -22,12 +23,13 @@ struct TicketsView: View {
         NavigationStack(path: $path) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
-                    Text(TicketTabRules.title).themeFont(34, .bold).accessibilityAddTraits(.isHeader).padding(.top, 8)
+                    ScreenTitle(TicketTabRules.title).accessibilityAddTraits(.isHeader).padding(.top, 8)
                     ModelMessage()
                     searchField
                     if !WorkspacesListRules.isBlank(query), !WorkspacesListRules.isBlank(searched) { results } else { lists }
                 }.padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 88)   // the last row stays free of the button
             }
+            .onChange(of: model.ticketFilter) { _, _ in limit = TicketTabRules.recentStep }
             .overlay(alignment: .bottomTrailing) { if !typing && query.isEmpty { newTicketButton } }
             .background(Theme.bg.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
@@ -41,6 +43,7 @@ struct TicketsView: View {
                 try? await Task.sleep(for: WorkspacesListRules.searchWait)
                 if !Task.isCancelled { searched = query }
             }
+            .archiveToast($toast, bottom: 80)   // above the round button
             .chatDestinations($path, tab: .tickets)
         }
     }
@@ -68,13 +71,15 @@ struct TicketsView: View {
     }
 
     @ViewBuilder private var lists: some View {
-        let pins = model.shownPins
-        let recent = model.recentTickets(limit)
+        let page = model.ticketPage(limit), pins = page.pins, recent = page.recent
+        TicketFilterBar()
         if pins.isEmpty && recent.isEmpty {
             if model.showsLoadingPlaceholder {   // nothing is known yet: with a message above there is nothing more to say
                 if model.message == nil { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 40) }
+            } else if page.hiddenByFilter > 0 {
+                filteredOut(page.hiddenByFilter)
             } else {
-                Text(TicketTabRules.empty).themeFont(17).foregroundStyle(Theme.muted)
+                Text(model.shownWorkspaces.isEmpty && !model.hiddenWorkspaces.isEmpty ? WorkspaceSwipeRules.allHidden : TicketTabRules.empty).themeFont(17).foregroundStyle(Theme.muted)
                     .frame(maxWidth: .infinity).padding(.vertical, 40).accessibilityIdentifier("tickets-empty")
             }
         }
@@ -100,10 +105,22 @@ struct TicketsView: View {
         }
     }
 
+    /// Nothing passes the filter: which one hides how much, and one tap back.
+    private func filteredOut(_ count: Int) -> some View {
+        let words = model.ticketFilter.words(Set(model.shownWorkspaces.map(\.id))) { model.senderName($0) }
+        return VStack(spacing: 14) {
+            Text(TicketFilter.hides(count, by: words)).themeFont(17).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
+                .accessibilityIdentifier("tickets-filtered-out")
+            Button(TicketFilter.showAll) { model.haptic(.tick); model.ticketFilter = TicketFilter() }
+                .buttonStyle(ChoiceButtonStyle(primary: true)).accessibilityIdentifier("tickets-show-all")
+        }.frame(maxWidth: .infinity).padding(.vertical, 40)
+    }
+
+    /// The filter thins out the list, never the search: it looks through every ticket, also those of a workspace hidden here.
     @ViewBuilder private var results: some View {
-        let result = ChatBuilder.search(searched, model.searchData, rows: model.chatRooms)
+        let result = ChatBuilder.search(searched, model.chatData, rows: model.allChatRooms)
         let here = result.chats.filter { $0.ticket.ticket != nil }
-        let elsewhere = model.foundElsewhere(searched, shown: result)
+        let elsewhere = model.foundElsewhere(searched, shown: result, withHidden: true)
         if here.isEmpty && elsewhere.isEmpty { Text(model.nothingFound(searched)).themeFont(14).foregroundStyle(Theme.muted).padding(.top, 20) }
         if !here.isEmpty {
             Eyebrow(text: TicketTabRules.onThisPhone)
@@ -111,14 +128,15 @@ struct TicketsView: View {
                 row(r.ticket.workspace, r.ticket.ticket ?? "", title: r.ticket.displayTitle, key: r.ticket.key, status: TopicStatus(r.ticket), time: ShellTime.short(r.ticket.at), section: "here")
             }
         }
-        OlderTicketsSection(query: searched, hits: elsewhere) { hit in
+        OlderTicketsSection(query: searched, hits: elsewhere, withHidden: true) { hit in
             model.learnFound(hit)
             path.append(.ticket(workspace: hit.workspace, ticket: hit.ticket))
         }
     }
 
     private func row(_ workspace: String, _ ticket: String, title: String, key: String?, status: TopicStatus?, time: String = "", section: String, forgotten: PinnedTicket? = nil) -> some View {
-        let pinned = model.isPinned(workspace, ticket)
+        let pinned = model.isPinned(workspace, ticket), chat = ConversationID.topic(workspace: workspace, ticket: ticket)
+        let place = model.isHiddenHere(workspace) ? WorkspaceSwipeRules.hit(model.senderName(workspace)) : model.senderName(workspace)
         return Button {
             // a pinned ticket the phone let go of gets its short line back first, as a found one does
             if let forgotten { model.learnPin(forgotten) }
@@ -131,7 +149,7 @@ struct TicketsView: View {
                     Spacer(minLength: 0)
                     if !large && !time.isEmpty { Text(time).themeFont(13).monospacedDigit().foregroundStyle(Theme.muted).fixedSize() }
                 }
-                Text(TicketTabRules.line(key: key, workspace: model.senderName(workspace), time: large ? time : "")).themeFont(13).foregroundStyle(Theme.muted)
+                Text(TicketTabRules.line(key: key, workspace: place, time: large ? time : "")).themeFont(13).foregroundStyle(Theme.muted)
                 if let status {
                     HStack(spacing: 6) {
                         Circle().fill(status.tone).frame(width: 8, height: 8).accessibilityHidden(true)
@@ -142,6 +160,11 @@ struct TicketsView: View {
         }
         .buttonStyle(PressStyle()).foregroundStyle(Theme.text)
         .contextMenu {
+            MarkReadItem(chat: chat) {
+                guard model.markAsRead(chat) else { return }
+                toast = ArchiveToast(text: NeedsYouRules.readDone(title), undo: { model.undoReadAll() }, kind: "read")
+                model.showAnnouncement(NeedsYouRules.readDone(title))
+            }
             Button(pinned ? TicketTabRules.unpin : TicketTabRules.pin, systemImage: pinned ? "pin.slash" : "pin") { model.togglePin(workspace, ticket) }
         }
         .accessibilityIdentifier("tickets-\(section)-\(workspace)|\(ticket)")

@@ -87,7 +87,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     section("Notifications") { MuteAllSettings() }
                     ModelMessage()
-                    section("WORKSPACES") {
+                    section("Workspaces") {
                         VStack(spacing: 0) {
                             HStack {
                                 Text("Connection").themeFont(17)
@@ -116,7 +116,7 @@ struct SettingsView: View {
                             }.buttonStyle(PressStyle()).accessibilityIdentifier("add-workspace")
                         }
                     }
-                    section("PREFERENCES") {
+                    section("Preferences") {
                         VStack(spacing: 0) {
                             NavigationLink { VoiceSettingsView() } label: {
                                 HStack(spacing: 12) {
@@ -136,7 +136,7 @@ struct SettingsView: View {
                             }.padding(16).frame(minHeight: 52)
                         }
                     }
-                    section("CHATS") {
+                    section("Chats") {
                         VStack(alignment: .leading, spacing: 0) {
                             Toggle("Archive old chats automatically", isOn: Binding(get: { model.archive.autoDays > 0 },
                                 set: { model.setAutoArchive(days: $0 ? 7 : 0) }))
@@ -155,7 +155,7 @@ struct SettingsView: View {
                         }
                     }
                     if let fingerprint = PhoneKey.fingerprint() {
-                        section("THIS PHONE") {
+                        section("This phone") {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text("Fingerprint").themeFont(17)
                                 Text(fingerprint).themeFont(15, design: .monospaced).foregroundStyle(Theme.text)
@@ -168,7 +168,7 @@ struct SettingsView: View {
                         }
                     }
                     if PerfLog.enabled {
-                        section("TEST BUILD") {
+                        section("Test build") {
                             if let perfReport {
                                 ShareLink(item: perfReport) {
                                     HStack(spacing: 12) {
@@ -240,7 +240,7 @@ struct WorkspaceSettingsView: View {
             VStack(alignment: .leading, spacing: 22) {
                 ModelMessage()
                 VStack(alignment: .leading, spacing: 10) {
-                    Eyebrow(text: "NAME")
+                    Eyebrow(text: "Name")
                     TextField("Workspace name", text: $name).themeFont(17).padding(16)
                         .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous)).accessibilityLabel("Workspace name")
                         .submitLabel(.done).onSubmit { WorkspaceAlias.set(name, for: workspaceId) }
@@ -334,7 +334,7 @@ struct VoiceSettingsView: View {
                     Text("Defaults for all chats").themeFont(13).foregroundStyle(Theme.muted).padding(.horizontal, 16)
                 }
                 VStack(alignment: .leading, spacing: 10) {
-                    Eyebrow(text: "VOICE BUDGET")
+                    Eyebrow(text: "Voice budget")
                     row("Monthly limit (USD)") {
                         Picker("Monthly limit (USD)", selection: Binding(get: { model.settings.ttsCapUsd }, set: { update(SettingsPatch(ttsCapUsd: $0)) })) {
                             ForEach([0, 5, 10, 20, 50], id: \.self) { amount in

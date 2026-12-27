@@ -888,6 +888,8 @@ struct ConversationView: View {
                 reply = ReplyPreview(messageId: q.id, title: "Answer:", quote: q.message.body.text, answering: q)
             }, onOpenArtifact: openArtifact, isStale: stale, position: ConversationRules.openPosition(of: item.id, in: items))
                 .steady()
+        } else if item.kind == .accepted {
+            AcceptedLine(item: item)
         } else if item.side == .me && item.voice != nil {
             OwnVoiceBubble(item: item, conversationLanguage: language, onRetry: historyDay == nil ? retry : {}, onDiscard: historyDay == nil ? discard : {}, onReply: historyDay == nil ? replyHere : nil, waitNote: wait,
                            readOnly: historyDay != nil, day: Calendar.current.startOfDay(for: Date()))

@@ -15,6 +15,8 @@ struct RequestCardView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.insideCard) private var insideCard
 
+    /// The ticket's chat shows this phone's answer as a line of its own (ReviewRules.trace): the card does not repeat it.
+    private var told: Bool { !insideCard && ReviewRules.trace(card, own: model.ownReviews[card.id]) != nil }
     /// An answer with files waits in the outbox, also after a restart (ORCH-6312).
     private var kept: OutboxItem? { card.isOpen ? model.keptAnswer(to: card.id) : nil }
     private var pending: String? { model.v2Pending[card.id] ?? (kept?.isWaiting == true ? RequestCard.Option.ownId : nil) }
@@ -53,10 +55,12 @@ struct RequestCardView: View {
             }
             // ORCH-6262: another workspace's words stay text, their links too
             if request?.isAnswer != false, !MessageChips.find(words).isEmpty { MessageChipRow(text: words, workspace: card.owner, attachments: attachments) }
-            if let chosen, let receipt {
+            if !told, let chosen, let receipt {
                 answerLine(chosen, receipt)
             }
-            if let label {
+            if told {
+                EmptyView()
+            } else if let label {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(label).themeFont(15, .semibold).foregroundStyle(Theme.muted).accessibilityIdentifier("request-state")
                     if let reason = card.state?.reason, !reason.isEmpty, ["answered", "expired", "taken_back"].contains(card.state?.value ?? "") {
@@ -67,9 +71,7 @@ struct RequestCardView: View {
                 undoWindow(waiting)
             } else if card.isOpen && chosen == nil {
                 buttons
-                if insideCard {
-                    CardFootRow { ownWaysOut } end: { Text(ChatBuilder.timeText(card.message.createdAt)).themeFont(13).foregroundStyle(Theme.muted) }
-                } else { ownWaysOut }
+                CardFootRow { ownWaysOut } end: { Text(ChatBuilder.timeText(card.message.createdAt)).themeFont(13).foregroundStyle(Theme.muted) }
             }
         }
             // ORCH-5778: an address, a shared page or a file named in a question opens from the card, as in a message

@@ -351,12 +351,16 @@ function scrWs(id) {
 }
 
 /* ---------- search ---------- */
+/* ORCH-6358: a search goes by words, as the computers' does: each one is there, in any order, no capitals, no accents. */
+const folded = t => t.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
+const wordsOf = q => q.trim().split(/\s+/).filter(Boolean);
+const allWords = (t, q) => wordsOf(folded(q)).every(w => folded(t).includes(w));
 function hl(text, q) {
-  const e = esc(text), rx = new RegExp('(' + esc(q).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'ig');
+  const e = esc(text), rx = new RegExp('(' + wordsOf(q).map(w => esc(w).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'ig');
   return e.replace(rx, '<mark>$1</mark>');
 }
 function snippet(t, q) {
-  const i = t.toLowerCase().indexOf(q.toLowerCase());
+  const i = folded(t).indexOf(wordsOf(folded(q))[0]);
   const from = Math.max(0, i - 28);
   return (from ? '…' : '') + t.slice(from, from + 90);
 }
@@ -366,8 +370,8 @@ const OLD = [
   { ws: 'fern', key: 'FERN-2', title: 'First release to the App Store', when: 'Done 2 Mar', open: 'fern-18' },
 ];
 function older(q) {
-  const asking = /[?&]ask=1/.test(location.hash), parts = q.toLowerCase().split(/\s+/);
-  const hits = asking ? [] : OLD.filter(o => parts.every(p => (o.key + ' ' + o.title).toLowerCase().includes(p)));
+  const asking = /[?&]ask=1/.test(location.hash);
+  const hits = asking ? [] : OLD.filter(o => allWords(o.key + ' ' + o.title, q));
   const off = WS.filter(w => w.offline).map(w => `<p class="w-foot">${esc(w.name)} is off, so its older tickets are not searched.</p>`).join('');
   const wait = asking ? `<p class="w-foot" role="status"><i class="w-spin"></i> Asking Fernscout…</p>` : '';
   return { n: hits.length, asking, html: `<h3 class="w-sec">Older, from your computers<span>${hits.length || ''}</span></h3><div class="w-list">${hits.map(o => `<a class="w-row w-hit" href="#/chat/${o.open}"><span class="w-rc"><span class="w-r1"><b>${hl(o.title, q)}</b></span><span class="w-r2"><span class="w-pv one">${o.key} · ${esc(ws(o.ws).name)} · ${o.when}</span></span></span></a>`).join('')}</div>${wait}${off}` };
@@ -375,15 +379,14 @@ function older(q) {
 function results(q) {
   q = q.trim();
   if (!q) return `<div class="w-hint">${ic('search')}<p>Search all workspaces: chat names and every message.</p></div>`;
-  const lq = q.toLowerCase();
   let total = 0;
   const out = WS.map(w => {
     const hits = [];
     chatsOf(w.id).forEach(c => {
-      if ((c.title + ' ' + c.key).toLowerCase().includes(lq)) hits.push(`<a class="w-row w-hit" href="#/chat/${c.id}">${chatAv(c, 'md')}<span class="w-rc"><span class="w-r1"><b>${hl(c.title, q)}</b><time>${c.time}</time></span><span class="w-r2"><span class="w-pv one">${hl(c.key, q)} · Chat</span></span></span></a>`);
+      if (allWords(c.title + ' ' + c.key, q)) hits.push(`<a class="w-row w-hit" href="#/chat/${c.id}">${chatAv(c, 'md')}<span class="w-rc"><span class="w-r1"><b>${hl(c.title, q)}</b><time>${c.time}</time></span><span class="w-r2"><span class="w-pv one">${hl(c.key, q)} · Chat</span></span></span></a>`);
       c.msgs.forEach(m => {
         const t = msgText(m);
-        if (t && t.toLowerCase().includes(lq)) hits.push(`<a class="w-row w-hit" href="#/chat/${c.id}">${chatAv(c, 'md')}<span class="w-rc"><span class="w-r1"><b>${esc(c.title)}</b><time>${m.time || ''}</time></span><span class="w-r2"><span class="w-pv">${m.from === 'me' ? 'You: ' : ''}${hl(snippet(t, q), q)}</span></span></span></a>`);
+        if (t && allWords(t, q)) hits.push(`<a class="w-row w-hit" href="#/chat/${c.id}">${chatAv(c, 'md')}<span class="w-rc"><span class="w-r1"><b>${esc(c.title)}</b><time>${m.time || ''}</time></span><span class="w-r2"><span class="w-pv">${m.from === 'me' ? 'You: ' : ''}${hl(snippet(t, q), q)}</span></span></span></a>`);
       });
     });
     total += hits.length;
@@ -412,7 +415,7 @@ function scrTickets(q) {
   let body;
   if (q.length < 2) body = tkList('Pinned', all.filter(c => PINNED.has(c.id))) + tkDays(all.filter(c => !PINNED.has(c.id)).slice(0, 20));
   else {
-    const here = all.filter(c => (c.key + ' ' + c.title).toLowerCase().includes(q.toLowerCase())), old = older(q);
+    const here = all.filter(c => allWords(c.key + ' ' + c.title, q)), old = older(q);
     body = tkList('On this phone', here, q) + (here.length || old.n ? '' : '<p class="w-foot">No match on this phone or the computers that answered.</p>') + old.html;
   }
   return `<div class="w-scr"><header class="w-nb"><h1 class="w-lt">Tickets</h1></header><div class="w-body"><label class="w-search" style="margin:4px 16px">${ic('search')}<input type="search" id="tq" placeholder="Search tickets" aria-label="Search tickets" autocomplete="off" value="${esc(q)}"></label>${body}</div>${q ? '' : `<a class="w-newtk" href="#/new" aria-label="New ticket">${ic('compose')}</a>`}${tabs('tickets')}</div>`;
@@ -453,7 +456,9 @@ function qHTML(c, m) {
 
   const label = q.key ? `<span class="w-qtag">Question</span><div class="w-nm w-from">${q.key} · ${esc(q.ticket)}</div>` : q.type === 'done' ? `<span class="w-qtag w-qfin">${ic('check')}Finished</span>` : `<span class="w-qtag">Question</span>`;
   let html = `<div class="w-m in tail" ${m.at ? `data-at="${m.at}"` : ''}>${grpAv(c, m)}<div class="w-bb w-q">${nameLine(c, m)}${label}${q.long ? `<p><b>${esc(q.title)}</b></p><span class="w-mt">${m.time}</span><a class="w-morerow w-qdetails" href="#/read/${c.id}/${m.id}"><span>Details<small>${readLabel(q.text)}</small></span>${ic('next', 'w-chev')}</a>${DESK && state.open[m.id] ? `<div class="w-md w-qfull">${mdBlocks(q.text).map(b => blockHTML(b, 'reader')).join('')}</div>` : ''}` : `<p>${esc(q.text)}</p><span class="w-mt">${m.time}</span>`}${body}</div></div>`;
-  if (a && !a.discard) html += `<div class="w-m out tail"><div class="w-bb"><div class="w-quote"><b>${esc(who(m.from).name)}</b><span>${esc(q.title || q.text)}</span></div><p>${esc(a.text)}</p><span class="w-mt">${a.time}${tick('read')}</span></div></div>`;
+  // ORCH-6358: Accept on a finished ticket is one quiet line; the changes asked for are the person's own message
+  if (a && q.type === 'done' && a.text === q.opts[0].l) html += `<div class="w-day w-sys"><span>${ic('check', 'w-pi')} You accepted this · ${a.time}</span></div>`;
+  else if (a && !a.discard) html += `<div class="w-m out tail"><div class="w-bb"><div class="w-quote"><b>${esc(who(m.from).name)}</b><span>${esc(q.title || q.text)}</span></div><p>${esc(a.text)}</p><span class="w-mt">${a.time}${tick('read')}</span></div></div>`;
   return html;
 }
 const nameLine = (c, m, first = true) => who(m.from).ext ? `<div class="w-nm w-hue-${who(m.from).hue}">From ${esc(who(m.from).name)}</div>` : first && multi(c) && m.from !== 'me' ? `<div class="w-nm w-hue-${who(m.from).hue}">${esc(who(m.from).name)}${who(m.from).person ? '' : '<small>workspace</small>'}</div>` : '';

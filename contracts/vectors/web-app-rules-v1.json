@@ -1798,6 +1798,411 @@
      "since": "2026-12-24T14:02:00Z"
     }
    }
+  },
+  {
+   "why": "All: every ticket, but none of a workspace that is hidden here (ORCH-6353)",
+   "fn": "ticketFilter",
+   "args": [
+    [
+     {
+      "ws": "a",
+      "ticket": "A-1",
+      "status": "working",
+      "open": 0,
+      "view": {}
+     },
+     {
+      "ws": "a",
+      "ticket": "A-2",
+      "status": "needs",
+      "open": 1,
+      "view": {}
+     },
+     {
+      "ws": "b",
+      "ticket": "B-1",
+      "status": "done",
+      "open": 0,
+      "view": {}
+     },
+     {
+      "ws": "h",
+      "ticket": "H-1",
+      "status": "needs",
+      "open": 1,
+      "view": {}
+     }
+    ],
+    {
+     "show": "all",
+     "ws": []
+    },
+    [
+     "a",
+     "b"
+    ]
+   ],
+   "want": [
+    {
+     "ws": "a",
+     "ticket": "A-1",
+     "status": "working",
+     "open": 0,
+     "view": {}
+    },
+    {
+     "ws": "a",
+     "ticket": "A-2",
+     "status": "needs",
+     "open": 1,
+     "view": {}
+    },
+    {
+     "ws": "b",
+     "ticket": "B-1",
+     "status": "done",
+     "open": 0,
+     "view": {}
+    }
+   ]
+  },
+  {
+   "why": "Active leaves out what is done",
+   "fn": "ticketFilter",
+   "args": [
+    [
+     {
+      "ws": "a",
+      "ticket": "A-1",
+      "status": "working",
+      "open": 0,
+      "view": {}
+     },
+     {
+      "ws": "a",
+      "ticket": "A-2",
+      "status": "needs",
+      "open": 1,
+      "view": {}
+     },
+     {
+      "ws": "b",
+      "ticket": "B-1",
+      "status": "done",
+      "open": 0,
+      "view": {}
+     },
+     {
+      "ws": "h",
+      "ticket": "H-1",
+      "status": "needs",
+      "open": 1,
+      "view": {}
+     }
+    ],
+    {
+     "show": "active",
+     "ws": []
+    },
+    [
+     "a",
+     "b"
+    ]
+   ],
+   "want": [
+    {
+     "ws": "a",
+     "ticket": "A-1",
+     "status": "working",
+     "open": 0,
+     "view": {}
+    },
+    {
+     "ws": "a",
+     "ticket": "A-2",
+     "status": "needs",
+     "open": 1,
+     "view": {}
+    }
+   ]
+  },
+  {
+   "why": "Needs you: only tickets with an entry on Needs you",
+   "fn": "ticketFilter",
+   "args": [
+    [
+     {
+      "ws": "a",
+      "ticket": "A-1",
+      "status": "working",
+      "open": 0,
+      "view": {}
+     },
+     {
+      "ws": "a",
+      "ticket": "A-2",
+      "status": "needs",
+      "open": 1,
+      "view": {}
+     },
+     {
+      "ws": "b",
+      "ticket": "B-1",
+      "status": "done",
+      "open": 0,
+      "view": {}
+     },
+     {
+      "ws": "h",
+      "ticket": "H-1",
+      "status": "needs",
+      "open": 1,
+      "view": {}
+     }
+    ],
+    {
+     "show": "needs",
+     "ws": []
+    },
+    [
+     "a",
+     "b"
+    ]
+   ],
+   "want": [
+    {
+     "ws": "a",
+     "ticket": "A-2",
+     "status": "needs",
+     "open": 1,
+     "view": {}
+    }
+   ]
+  },
+  {
+   "why": "one workspace",
+   "fn": "ticketFilter",
+   "args": [
+    [
+     {
+      "ws": "a",
+      "ticket": "A-1",
+      "status": "working",
+      "open": 0,
+      "view": {}
+     },
+     {
+      "ws": "a",
+      "ticket": "A-2",
+      "status": "needs",
+      "open": 1,
+      "view": {}
+     },
+     {
+      "ws": "b",
+      "ticket": "B-1",
+      "status": "done",
+      "open": 0,
+      "view": {}
+     },
+     {
+      "ws": "h",
+      "ticket": "H-1",
+      "status": "needs",
+      "open": 1,
+      "view": {}
+     }
+    ],
+    {
+     "show": "all",
+     "ws": [
+      "b"
+     ]
+    },
+    [
+     "a",
+     "b"
+    ]
+   ],
+   "want": [
+    {
+     "ws": "b",
+     "ticket": "B-1",
+     "status": "done",
+     "open": 0,
+     "view": {}
+    }
+   ]
+  },
+  {
+   "why": "a picked workspace that is hidden filters nothing",
+   "fn": "ticketFilter",
+   "args": [
+    [
+     {
+      "ws": "a",
+      "ticket": "A-1",
+      "status": "working",
+      "open": 0,
+      "view": {}
+     },
+     {
+      "ws": "a",
+      "ticket": "A-2",
+      "status": "needs",
+      "open": 1,
+      "view": {}
+     },
+     {
+      "ws": "b",
+      "ticket": "B-1",
+      "status": "done",
+      "open": 0,
+      "view": {}
+     },
+     {
+      "ws": "h",
+      "ticket": "H-1",
+      "status": "needs",
+      "open": 1,
+      "view": {}
+     }
+    ],
+    {
+     "show": "all",
+     "ws": [
+      "h"
+     ]
+    },
+    [
+     "a",
+     "b"
+    ]
+   ],
+   "want": [
+    {
+     "ws": "a",
+     "ticket": "A-1",
+     "status": "working",
+     "open": 0,
+     "view": {}
+    },
+    {
+     "ws": "a",
+     "ticket": "A-2",
+     "status": "needs",
+     "open": 1,
+     "view": {}
+    },
+    {
+     "ws": "b",
+     "ticket": "B-1",
+     "status": "done",
+     "open": 0,
+     "view": {}
+    }
+   ]
+  },
+  {
+   "why": "the empty list names its filter",
+   "fn": "filterHides",
+   "args": [
+    {
+     "show": "active",
+     "ws": [
+      "b"
+     ]
+    },
+    [
+     "Pilatus"
+    ],
+    1
+   ],
+   "want": "The filter Active · Pilatus hides 1 ticket."
+  },
+  {
+   "why": "three workspaces by name",
+   "fn": "filterHides",
+   "args": [
+    {
+     "show": "all",
+     "ws": [
+      "a",
+      "b",
+      "c"
+     ]
+    },
+    [
+     "Garden",
+     "Home",
+     "Pilatus"
+    ],
+    4
+   ],
+   "want": "The filter Garden, Home and Pilatus hides 4 tickets."
+  },
+  {
+   "why": "four: two by name and the rest as a number",
+   "fn": "namesLine",
+   "args": [
+    [
+     "A",
+     "B",
+     "C",
+     "D"
+    ]
+   ],
+   "want": "A, B and 2 more"
+  },
+  {
+   "why": "the stamp of an entry's words",
+   "fn": "stampOf",
+   "args": [
+    [
+     "Which beds first?",
+     [
+      "Roses",
+      "Herbs"
+     ]
+    ]
+   ],
+   "want": "9a9acffd"
+  },
+  {
+   "why": "Needs you: a ticket in review too, as in the list's group, until it was marked as read",
+   "fn": "ticketFilter",
+   "args": [
+    [
+     {
+      "ws": "a",
+      "ticket": "A-1",
+      "status": "review",
+      "open": 0
+     },
+     {
+      "ws": "a",
+      "ticket": "A-2",
+      "status": "review",
+      "open": 0,
+      "read": true
+     }
+    ],
+    {
+     "show": "needs",
+     "ws": []
+    },
+    [
+     "a"
+    ]
+   ],
+   "want": [
+    {
+     "ws": "a",
+     "ticket": "A-1",
+     "status": "review",
+     "open": 0
+    }
+   ]
   }
  ]
 }
