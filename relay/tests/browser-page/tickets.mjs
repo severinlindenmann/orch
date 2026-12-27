@@ -62,7 +62,7 @@ try {
   await webSignIn(pg, jonas);
   // a new browser gets what is sent from its sign-in on
   for (const ws of [pil, home]) {
-    await ticket(ws, T.works, { title: LONG, status: 'active', running: true, checklist: steps, done: 1, total: 4 });
+    await ticket(ws, T.works, { title: LONG, status: 'active', running: true, run: { id: 'r_first01', since: nowZ(), doing: 'Reads the file' }, checklist: steps, done: 1, total: 4 });
     await ticket(ws, T.review, { title: 'Invoice check', status: 'review', running: false, done: 0, total: 0 });
   }
   const pictures = async (name) => {
@@ -88,8 +88,9 @@ try {
   const head = pg.locator('#b-thread .b-thread-h').first(), note = pg.locator('#b-thread .b-compose').first();
   await head.getByText('Computer not reachable').waitFor();
   must(/Not reachable since .*\d\d:\d\d( [AP]M)?\. It reads your text when it is back\./.test(await note.innerText()), 'above the message box: since when, and when the text is read');
-  must((await head.innerText()).includes('Computer not reachable · Home') && !/Working/.test(await head.innerText()), 'the head says it instead of Working');
+  must((await head.innerText()).includes('Computer not reachable · PIL-60 · Home') && !/Working/.test(await head.innerText()), 'the head says it instead of Working');
   must((await pg.locator('#b-thread .x-ticks').getByText('working on it').count()) === 0, 'and no step is worked on');
+  must(!/is working/.test(await pg.locator('#b-thread [data-stop-row]').innerText()), 'the row with Stop does not say that it works');
   await pictures('not-reachable');
   for (const [w, h] of [[390, 844], [1280, 800]]) {
     await pg.setViewportSize({ width: w, height: h }); await pg.waitForTimeout(200);

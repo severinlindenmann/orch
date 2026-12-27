@@ -300,7 +300,7 @@ struct ConversationInfoView: View {
                 WorkspaceBadge(name: ticket.displayTitle, size: 100, id: "info-\(conversation.workspace)")
                 Text(ticket.displayTitle).themeFont(24, .bold).multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
                 Text([ticket.key, workspaceName].compactMap { $0 }.joined(separator: " · ")).themeFont(16).foregroundStyle(Theme.muted)
-                Text(InfoHeaderRules.status(ticket)).themeFont(15).foregroundStyle(Theme.muted).accessibilityIdentifier("info-summary")
+                Text(InfoHeaderRules.status(ticket, away: model.away(ticket.workspace, now: MinuteClock.shared.now) != nil)).themeFont(15).foregroundStyle(Theme.muted).accessibilityIdentifier("info-summary")
                 if let due = TicketDue.words(ticket.view?.due, status: ticket.view?.status) {
                     Text(due).themeFont(13).foregroundStyle(Theme.muted).accessibilityIdentifier("info-due")
                 }
@@ -783,35 +783,33 @@ struct SharedFiles {
         var at: String { switch self { case .entry(let e): e.at; case .away(_, let f): f.at ?? ""; case .reference: "" } }
     }
     let entries: [InfoEntry]
+    /// What the ticket points at and does not stand here already as a file or link: the tabs, the counts and All use the same rows.
     let references: [RefRow]
     let away: [TicketSnapshot.AwayFile]
 
-    func entries(in group: InfoGroup) -> [InfoEntry] { InfoGrouping.entries(in: group, from: entries) }
-    /// The links a reference row does not show already.
-    var links: [InfoEntry] {
-        let urls = Set(references.compactMap { if case .link(_, _, _, let url) = $0 { url } else { nil } })
-        return entries(in: .links).filter { $0.item.url.map { !urls.contains($0) } ?? true }
+    init(entries: [InfoEntry], references: [RefRow], away: [TicketSnapshot.AwayFile]) {
+        self.entries = InfoGrouping.unique(entries); self.away = away
+        let urls = Set(entries.compactMap(\.item.url)), files = Set(entries.flatMap { [$0.item.blobId, $0.item.artifactId] }.compactMap { $0 })
+        self.references = references.filter { row in
+            switch row {
+            case .link(_, _, _, let url): !urls.contains(url)
+            case .artifact(_, _, let item): !(item.map { i in [i.blobId, i.artifactId].compactMap { $0 }.contains(where: files.contains) } ?? false)
+            case .ticket, .file: true
+            }
+        }
     }
+
+    func entries(in group: InfoGroup) -> [InfoEntry] { InfoGrouping.entries(in: group, from: entries) }
+    var links: [InfoEntry] { entries(in: .links) }
     var counts: [InfoGroup: Int] {
         Dictionary(uniqueKeysWithValues: InfoGroup.allCases.map { g in
             (g, g == .links ? references.count + links.count : entries(in: g).count + InfoGrouping.away(in: g, from: away).count)
         })
     }
-    /// All of it once, newest first. A reference to something that stands here already, or that a tap cannot open, is left
-    /// out; the others carry no time and come last.
+    /// All of it once, newest first; what the ticket points at carries no time and comes last.
     var all: [Item] {
-        let shown = InfoGrouping.unique(entries)
-        let urls = Set(shown.compactMap(\.item.url)), files = Set(shown.flatMap { [$0.item.blobId, $0.item.artifactId] }.compactMap { $0 })
-        let dated = shown.map(Item.entry) + away.enumerated().map { Item.away($0, $1) }
-        let rest = references.filter { row in
-            switch row {
-            case .link(_, _, _, let url): !urls.contains(url)
-            case .ticket(_, _, let known): known
-            case .artifact(_, _, let item): item.map { i in ![i.blobId, i.artifactId].compactMap { $0 }.contains(where: files.contains) } ?? false
-            case .file: false
-            }
-        }
-        return dated.enumerated().sorted { ($0.element.at, $1.offset) > ($1.element.at, $0.offset) }.map(\.element) + rest.map(Item.reference)
+        let dated = entries.map(Item.entry) + away.enumerated().map { Item.away($0, $1) }
+        return dated.enumerated().sorted { ($0.element.at, $1.offset) > ($1.element.at, $0.offset) }.map(\.element) + references.map(Item.reference)
     }
 }
 
@@ -862,9 +860,9 @@ struct InfoMember: Identifiable, Equatable {
 
 /// "Helper is working · 3 of 5 done": the status line under the chat title.
 enum InfoHeaderRules {
-    static func status(_ ticket: Ticket) -> String {
+    static func status(_ ticket: Ticket, away: Bool = false) -> String {
         let words = WorkspaceChatsRules.status(TopicSummary(id: .topic(workspace: ticket.workspace, ticket: ticket.ticket ?? ""), title: "", key: nil,
-                                                            status: TopicStatus(ticket), lastLine: "", lastAt: nil, unread: 0, isStarting: false, ticket: ticket)).words
+                                                            status: TopicStatus(ticket), lastLine: "", lastAt: nil, unread: 0, isStarting: false, ticket: ticket), away: away).words
         let progress = InfoGroup.progressText(done: ticket.view?.done ?? ticket.view.map { $0.checklist.filter(\.done).count }, total: ticket.view?.totalCount ?? 0)
         return [words, progress].compactMap { $0 }.joined(separator: " · ")
     }

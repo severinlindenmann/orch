@@ -37,19 +37,34 @@ final class PhoneTicketsSettingsTests: XCTestCase {
         XCTAssertEqual(names(f), ["Offer page", "notes.txt", "a.jpg", "old.pdf"])
     }
 
-    func testAReferenceStandsOnceAndOnlyWhenATapOpensIt() throws {
+    func testAReferenceStandsOnceAndTheNumbersAgree() throws {
         let offer = try XCTUnwrap(URL(string: "https://example.com/offer")), plan = try XCTUnwrap(URL(string: "https://example.com/plan"))
         let f = files(attachments: [.init(kind: "link", title: "Offer page", url: offer.absoluteString, at: "2026-12-27T09:00:00Z")], refs: [
             .link(id: "same", title: "Offer page", host: "example.com", url: offer), .link(id: "plan", title: "Plan", host: "example.com", url: plan),
             .ticket(id: "known", label: "PIL-12", known: true), .ticket(id: "unknown", label: "Another ticket", known: false),
             .artifact(id: "gone", name: "x.png", item: nil), .file(id: "path", text: "src/a.py:3"),
         ])
-        XCTAssertEqual(names(f), ["Offer page", "plan", "known"])
+        XCTAssertEqual(names(f), ["Offer page", "plan", "known", "unknown", "gone", "path"])
+        XCTAssertEqual(f.counts[.links], 6, "Links and All list the same rows")
+        XCTAssertEqual(f.all.count, f.counts.values.reduce(0, +))
     }
 
     func testNothingSharedNoButton() {
         XCTAssertTrue(files().all.isEmpty)
-        XCTAssertTrue(files(refs: [.file(id: "path", text: "src/a.py:3")]).all.isEmpty, "a path alone opens nothing")
+    }
+
+    // MARK: nothing says Working while the computer is not reachable
+
+    func testNoPlaceSaysWorkingWhileTheComputerIsNotReachable() {
+        XCTAssertEqual(StopRules.pill(.working, away: true), "Stop"); XCTAssertEqual(StopRules.pill(.working), "Working")
+        XCTAssertEqual(StopRules.pill(.stopped, away: true), "Stopped")
+        XCTAssertEqual(StopRules.title(.working, at: nil, away: true), TicketStepWords.notReachable)
+        XCTAssertEqual(StopRules.title(.waiting, at: nil, away: true), "Will stop when the computer is back.")
+        func row(_ s: TopicStatus) -> TopicSummary {
+            TopicSummary(id: .topic(workspace: "ws_1", ticket: "t_1"), title: "T", key: "A-1", status: s, lastLine: "", lastAt: nil, unread: 0, isStarting: false, ticket: nil)
+        }
+        XCTAssertEqual(WorkspaceChatsRules.status(row(.working), away: true).words, TicketStepWords.notReachable)
+        XCTAssertEqual(WorkspaceChatsRules.status(row(.review), away: true), WorkspaceChatsRules.status(row(.review)))
     }
 
     // MARK: Settings

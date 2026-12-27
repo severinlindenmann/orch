@@ -251,7 +251,8 @@
       <div class="b-scroll" tabindex="0" role="log" aria-label="General chat with ${esc(w.name)}"><div class="x-log">${h}</div></div><div class="b-compose">${composerHtml(w, null)}</div>`;
   }
 
-  const sinceWords = (iso) => { const s = iso ? when(iso) : ''; return s === 'Yesterday' ? 'yesterday' : s; };
+  // "05:57", "yesterday 18:40", "Mon 18:40", as on the phone
+  const sinceWords = (iso) => { if (!iso) return ''; const day = when(iso), at = clockOf(iso); return day === at ? at : (day === 'Yesterday' ? 'yesterday' : day) + ' ' + at; };
   function composerHtml(w, t, o) {
     const g = o && o.group, up = V.up[V.kind + ':' + V.id]; // up: its files go up right now; other chats stay free
     const note = up ? upWords(up) : t && !g && awayNow(w) ? R.awayWords(sinceWords(w.last_seen)) : !reachable(w) ? 'Not reachable. Your message waits until it is back.' : g ? 'Everyone in this group reads it.' : !t ? 'Your helper answers here. For a piece of work use New ticket.' : status(t) === 'done' ? 'Saved for the next run.' : mentionables().length ? 'Your helper reads it after the current step. Type @ to ask another workspace in this chat.' : 'Your helper reads it after the current step.';
@@ -280,7 +281,7 @@
     const doing = run ? [run.doing, at(run.since) && 'since ' + at(run.since), 'on ' + w.name].filter(Boolean).join(' · ') : '';
     const busy = !!F.busy['stop|' + t.id], stop = `<button type="button" class="btn outline" data-stop-run="${esc(t.id)}"${busy || !DKEY ? ' disabled' : ''}>Stop</button>`;
     const [head, text, button] = {
-      working: ['The helper is working', doing, stop],
+      working: [awayNow(w) ? R.NOT_REACHABLE : 'The helper is working', doing, stop], // nobody knows that it works; a Stop waits for it
       stopping: ['Stopping…', doing, ''],
       waiting: ['Will stop when the computer is back.', doing, ''],
       again: ['Not stopped', cmd && cmd.reason ? cmd.reason : 'No answer yet. Press Stop again.', stop],
@@ -321,7 +322,7 @@
     h += `<section class="x-sec" aria-labelledby="tc-h"><h2 id="tc-h" class="x-h2">Ticket chat</h2><div class="x-log">${olderRow()}${chat.length ? linesHtml(chat) : Older.next ? '' : '<p class="meta">Nothing written here yet.</p>'}</div></section>`;
     const word = reviews.some((q) => !V.answered[q.message.id]) ? 'review' : st, away = st !== 'done' && awayNow(w);
     return `<header class="b-thread-h"><button type="button" class="btn ghost icon b-back" data-back aria-label="Back to tickets">${ic('chevron-right', 18)}</button>
-      <div class="grow"><h1 class="x-title-2">${esc(t.title)}</h1><span class="meta truncate">${away ? `<span class="warn">${R.NOT_REACHABLE}</span> · ` : t.key ? esc(t.key) + ' · ' : ''}${esc(w.name)}</span></div>${word === 'working' && (away || stop.includes('data-stop-row="stopped"')) ? '' : badge(word)}${teamAddButton(t, w)}</header>
+      <div class="grow"><h1 class="x-title-2">${esc(t.title)}</h1><span class="meta truncate">${away ? `<span class="warn">${R.NOT_REACHABLE}</span> · ` : ''}${t.key ? esc(t.key) + ' · ' : ''}${esc(w.name)}</span></div>${word === 'working' && (away || stop.includes('data-stop-row="stopped"')) ? '' : badge(word)}${teamAddButton(t, w)}</header>
       ${newsRow(t)}${teamStrip(t, w)}<div class="b-scroll" tabindex="0" aria-label="Ticket ${esc(t.title)}"><div class="x-col">${h}</div></div><div class="b-compose">${composerHtml(w, t)}</div>`;
   }
   function resultCard(a, t, i) {

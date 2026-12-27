@@ -236,7 +236,7 @@ struct InboxScreen: View {
                 .accessibilityElement(children: .contain).accessibilityIdentifier("inbox-refusal")
             }
             // items picked: only the bar at the bottom has buttons (ORCH-6362)
-            if sel.isEmpty { actions(g, ws: ws, items: waiting.map(\.id)) }
+            if pickedNow == nil { actions(g, ws: ws, items: waiting.map(\.id)) }
         }
         .padding(16).themeCard(Theme.Radius.l)
         .accessibilityElement(children: .contain).accessibilityIdentifier("inbox-drop-\(g.batch)")
@@ -390,11 +390,16 @@ struct InboxScreen: View {
 
     // MARK: Bars above the tab bar
 
+    /// The picked items that still wait; nil as well when the computer put them away meanwhile (ORCH-6362).
+    private var pickedNow: (String, InboxSnapshot.Group, [String])? {
+        guard let ws = workspace, let first = picked.first, let g = model.inboxView(ws)?.groups.first(where: { $0.batch == first.key }) else { return nil }
+        let items = g.items.filter { $0.waiting && first.value.contains($0.id) }.map(\.id)
+        return items.isEmpty ? nil : (ws, g, items)
+    }
+
     @ViewBuilder private var bottomBar: some View {
-        if let ws = workspace, let first = picked.first, !first.value.isEmpty,
-           let g = model.inboxView(ws)?.groups.first(where: { $0.batch == first.key }) {
-            let batch = first.key, sel = first.value
-            let items = g.items.filter { $0.waiting && sel.contains($0.id) }.map(\.id)
+        if let (ws, g, items) = pickedNow {
+            let batch = g.batch
             let suggestion = Self.suggestedTitle(g)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 10) {

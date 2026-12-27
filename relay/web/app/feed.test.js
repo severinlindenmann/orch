@@ -177,7 +177,7 @@ test('a Stop stands on the ticket row only, with how it went', () => {
 });
 test('the ticket row says what happens to the helper, and names a hostile word safely', () => {
   const row = (view, cmd, online = true, chat = []) => {
-    const deps = { R, V: { sending: false }, F: { busy: {} }, DKEY: {}, isDev: (a) => /^ph_/.test(a), lastStop: () => cmd, reachable: () => online, status: () => 'working', when: (x) => x.slice(11, 16), esc: (x) => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;') };
+    const deps = { R, V: { sending: false }, F: { busy: {} }, DKEY: {}, isDev: (a) => /^ph_/.test(a), lastStop: () => cmd, reachable: () => online, awayNow: () => !online, status: () => 'working', when: (x) => x.slice(11, 16), esc: (x) => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;') };
     return new Function(...Object.keys(deps), fnOf('screens.js', 'stopRow') + '\n  return stopRow;')(...Object.values(deps))({ id: 'x', ws: WS, ticket: 't_1', view }, { name: 'Pilatus' }, chat);
   };
   const run = { id: 'r_abc123', since: '2026-12-24T14:02:00Z', doing: 'Renames <photos>' }, cmd = (state, more) => ({ run: run.id, state, age: 5, sent: '2026-12-24T14:03:00Z', at: '2026-12-24T14:03:09Z', ...more });
