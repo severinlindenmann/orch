@@ -1,5 +1,15 @@
 # settings redesign notes
 
+## Four headings (ORCH-5016, the owner's pick A)
+
+- The same pages and addresses, sorted under four headings in the left column: Add-ons (All add-ons, the phone
+  add-on's page when it is on, Inbox), Helpers (Your helper, What helpers may do, Limits), This workspace
+  (Name and look, People, Sign-in, Notifications, Working copies), Help (Report a problem, About & updates).
+- Below 760 px Settings opens as that list (`settings.html`): one card per heading, each row with one line saying how
+  it is set now. A page hides the list and starts with "Back to Settings". The add-on list is `settings-addons.html`
+  (`#settings/addons`); a wide window shows it on `#settings` too.
+- The page This workspace is called Name and look, so no page is called like its heading. Its content is unchanged.
+
 ## Only what applies (ORCH-4899, the owner's pick A)
 
 - Safety rules (the last card of `settings-rules.html`): one plain sentence, then the closed line **For software projects** with
@@ -67,11 +77,9 @@
 - Helpers at once (a hard limit on every start) shows only while one is set, so it can be taken off; the demo has
   none. "Helpers orch starts by itself" and "Helpers while on pace" are gone (one number now).
 
-## Three groups on the rail (ORCH-4802)
+## Safety rules and the count line (ORCH-4802)
 
-- Under Add-ons: **Helpers** (What helpers may do, Limits, Your helper, Working copies), **Workspace and people** (This
-  workspace, People, Notifications) and **Connections and help** (Relay, Inbox, Sign-in, Report a problem, About &
-  updates). On the phone the tab row keeps the order and drops the headings.
+- Its three groups on the rail gave way to the four headings above (ORCH-5016, the owner's newer pick).
 - **Safety rules** is the last card of What helpers may do; `#settings/safety` opens that page at it.
 - The add-on count line under the title shows on Add-ons only.
 
