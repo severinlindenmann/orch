@@ -18,11 +18,10 @@
 // out: the real path must lie under the folder's real path, checked again on the open file (F_GETPATH).
 // Pure parts are checked by `--selftest` (macActionsSelftest); nothing here runs without a request.
 //
-// Plugging in (ORCH-4451, companion/mac/maclink.swift): the picked folders and the app list live in Companion's
-// Mac settings (MacLink's `settings.folders`, `macFolderRefusal` decides what can be picked); `mac.status` is
-// answered by MacLink itself. A MacActionHandler adapter maps MacRequest -> `MacActions.run`/`runPut` and
-// MacResult -> MacActionResult (json bytes = JSONSerialization of `json`), with
-// `folders: { link.settings.folders.map { MacPickedFolder(id: $0.id, name: $0.name, path: $0.path) } }`.
+// Plugged in by MacLinkActions (macconnect.swift, ORCH-4901): the picked folders live in Companion's Mac settings
+// (MacLink's `settings.folders`, `macFolderRefusal` decides what can be picked); `mac.status` is answered by MacLink
+// itself. Not there yet, so refused with a reason: the card for mac.tell ("no_card"), the person's list of apps
+// ("app_not_in_list") and the front tab (`readsFrontTab`).
 
 import AppKit
 import CoreGraphics
@@ -58,9 +57,11 @@ func macFold(_ s: String) -> String {
 }
 
 let macBlockedNames: Set<String> = ["library", "keychains", "1password", "bitwarden", "lastpass", "dashlane",
-                                    "keepassxc", "enpass", "orch-tool", "applications"]
+                                    "keepassxc", "enpass", "orch-tool", "applications",
+                                    "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"]
 let macBlockedExtensions: Set<String> = ["kdbx", "kdb", "1pux", "1pif", "opvault", "agilekeychain", "keychain",
-                                         "keychain-db", "psafe3", "pem", "key", "p12", "pfx", "ovpn", "mobileconfig"]
+                                         "keychain-db", "psafe3", "pem", "key", "p12", "pfx", "ovpn", "mobileconfig",
+                                         "p8", "ppk", "jks", "keystore", "gpg", "asc"]
 
 /// True when one path component may never be touched: hidden (also .ssh, .aws, .env, .orch), a blocked folder
 /// name or a password-manager or key file.
@@ -235,7 +236,15 @@ func macISO(_ d: Date?) -> String {
 /// Apps whose windows never go into a picture or the list of what is open (password managers, Companion itself).
 let macHiddenApps: Set<String> = ["com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop",
                                   "com.apple.keychainaccess", "com.apple.Passwords", "com.lastpass.LastPass",
-                                  "in.sinew.Enpass-Desktop", "org.keepassxc.keepassxc", "com.dashlane.Dashlane"]
+                                  "in.sinew.Enpass-Desktop", "org.keepassxc.keepassxc", "com.dashlane.Dashlane",
+                                  "com.lastpass.lastpassmacdesktop", "com.dashlane.dashlanephonefinal", "me.proton.pass.electron",
+                                  "me.proton.pass.catalyst", "com.markmcguill.strongbox", "com.markmcguill.strongbox.pro"]
+
+/// Bundle ids are the same in any case.
+func macHides(_ apps: Set<String>) -> (String?) -> Bool {
+    let low = Set(apps.map { $0.lowercased() })
+    return { low.contains(($0 ?? "").lowercased()) }
+}
 
 /// The marks password managers put on a copied password (nspasteboard.org): such a clipboard is never read.
 let macConcealedTypes: Set<String> = ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"]
@@ -278,6 +287,18 @@ final class MacActions {
     var apps: () -> [String]
     var hiddenApps: () -> Set<String> = { macHiddenApps }
     var tell: ((String, [String], String, @escaping (String?) -> Void) -> Void)?
+    /// The front tab in mac.whats_open. Off: the text macOS shows for the Automation permission says Companion never
+    /// reads the address of a page, and this would send it to the workspace.
+    var readsFrontTab = false
+    // What touches the screen, the clipboard and other apps; the self-test puts its own in.
+    var openLink: (URL) -> Bool = macOpenInBrowser
+    /// Open a document in the app with this bundle id (nil: the Mac's own choice).
+    var openDocument: (URL, String?) -> Bool = macOpenDocument
+    var reveal: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
+    var pasteboard: () -> NSPasteboard = { .general }
+    var mayTakePicture: () -> Bool = { CGPreflightScreenCaptureAccess() }  // looks only, never asks
+    var takePicture: (([String: Any], @escaping (MacResult) -> Void) -> Void)?
+    var lookAtOpen: (() -> MacResult)?
     var downloads = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
 
     init(puts: MacPuts, folders: @escaping () -> [MacPickedFolder], apps: @escaping () -> [String] = { [] }) {
@@ -288,8 +309,10 @@ final class MacActions {
 
     func run(_ action: String, _ args: [String: Any], workspaceName: String, done: @escaping (MacResult) -> Void) {
         switch action {
-        case "mac.screenshot": screenshot(args, done)
-        case "mac.whats_open": done(whatsOpen())
+        case "mac.screenshot":
+            guard mayTakePicture() else { return done(.failed("no_screen_permission")) }
+            if let takePicture { takePicture(args, done) } else { screenshot(args, done) }
+        case "mac.whats_open": done(lookAtOpen?() ?? whatsOpen())
         case "mac.open_url": done(openURL(args))
         case "mac.open_file": done(openFile(args))
         case "mac.files_list": done(filesList(args))
@@ -416,9 +439,16 @@ final class MacActions {
         let fd = open(target.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
         guard fd >= 0 else { return .failed("cannot_write") }
         let h = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        do { try h.write(contentsOf: file); try h.close() } catch { return .failed("cannot_write") }
+        // the mark first, on the open file: never a file from orch without it
         let q = String(format: "0081;%08x;orch Companion;", Int(Date().timeIntervalSince1970))
-        _ = q.withCString { setxattr(target.path, "com.apple.quarantine", $0, strlen($0), 0, 0) }
+        guard q.withCString({ fsetxattr(fd, "com.apple.quarantine", $0, strlen($0), 0, 0) }) == 0 else {
+            try? FileManager.default.removeItem(at: target)
+            return .failed("cannot_write")
+        }
+        do { try h.write(contentsOf: file); try h.close() } catch {
+            try? FileManager.default.removeItem(at: target)  // no half file (a full disk)
+            return .failed("cannot_write")
+        }
         let id = macNewId("p_")
         puts.note(id, path: target.path)
         return .done(["put_id": id, "path": "Downloads/From orch/" + target.lastPathComponent])
@@ -427,7 +457,7 @@ final class MacActions {
     // ---- opening
     func openURL(_ args: [String: Any]) -> MacResult {
         guard let u = macOpenableURL(args["url"] as? String ?? "") else { return .refused("not_https") }
-        return NSWorkspace.shared.open(u) ? .done(["opened": true]) : .failed("not_opened")
+        return openLink(u) ? .done(["opened": true]) : .failed("not_opened")
     }
 
     func openFile(_ args: [String: Any]) -> MacResult {
@@ -435,16 +465,12 @@ final class MacActions {
             guard let p = puts.path(id), let real = macRealPath(p),
                   macUnder(real, downloads.appendingPathComponent("From orch").path) || macUnder(real, macRealPath(downloads.appendingPathComponent("From orch").path) ?? "/nonexistent"),
                   let data = FileManager.default.contents(atPath: real) else { return .refused("unknown_put") }
-            guard let kind = macDocumentKind(name: real, head: data.prefix(4096)), !(kind == "office" && macHasMacros(data)) else {
+            // no Office files: what they fetch from elsewhere is named in compressed parts `macHasMacros` cannot see
+            guard let kind = macDocumentKind(name: real, head: data.prefix(4096)), kind != "office" else {
                 return .refused("not_a_plain_document")
             }
             let app: String? = kind == "pdf" || kind == "picture" ? "com.apple.Preview" : kind == "text" ? "com.apple.TextEdit" : nil
-            let url = URL(fileURLWithPath: real)
-            if let app, let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app) {
-                NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration())
-                return .done(["opened": true])
-            }
-            return NSWorkspace.shared.open(url) ? .done(["opened": true]) : .failed("not_opened")
+            return openDocument(URL(fileURLWithPath: real), app) ? .done(["opened": true]) : .failed("not_opened")
         }
         if let app = args["app"] as? String {
             guard apps().contains(app), let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app) else {
@@ -457,7 +483,7 @@ final class MacActions {
             switch macResolve(f, r["path"] as? String ?? "") {
             case .failure(let e): return refusedPath(e)
             case .success(let u):
-                NSWorkspace.shared.activateFileViewerSelecting([u])
+                reveal(u)
                 return .done(["opened": true])
             }
         }
@@ -467,16 +493,18 @@ final class MacActions {
     // ---- clipboard
     func clipboardSet(_ args: [String: Any]) -> MacResult {
         guard let t = args["text"] as? String, !t.isEmpty, t.utf8.count <= macTextMax else { return .refused("bad_text") }
-        let pb = NSPasteboard.general
+        let pb = pasteboard()
         pb.clearContents()
         return pb.setString(t, forType: .string) ? .done(["done": true]) : .failed("not_set")
     }
 
-    func clipboardGet() -> MacResult { Self.readClipboard(.general) }
+    func clipboardGet() -> MacResult { Self.readClipboard(pasteboard()) }
 
     static func readClipboard(_ pb: NSPasteboard) -> MacResult {
+        let change = pb.changeCount
         if macClipboardConcealed((pb.types ?? []) + (pb.pasteboardItems ?? []).flatMap(\.types)) { return .refused("concealed") }
         let t = pb.string(forType: .string) ?? ""
+        guard pb.changeCount == change else { return .failed("changed") }  // copied just now: its marks were not looked at
         let (s, cut) = macCut(t, macTextMax)
         return .done(["text": s, "cut": cut])
     }
@@ -492,31 +520,30 @@ final class MacActions {
 
     // ---- what is open
     func whatsOpen() -> MacResult {
-        let hidden = hiddenApps()
+        let hidden = macHides(hiddenApps())
         let front = NSWorkspace.shared.frontmostApplication
         var titles: [String: [String]] = [:]
         let info = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
         for w in info where (w[kCGWindowLayer as String] as? Int) == 0 {
             guard let pid = w[kCGWindowOwnerPID as String] as? pid_t,
-                  let app = NSRunningApplication(processIdentifier: pid), !hidden.contains(app.bundleIdentifier ?? ""),
+                  let app = NSRunningApplication(processIdentifier: pid), !hidden(app.bundleIdentifier),
                   app.bundleIdentifier != Bundle.main.bundleIdentifier else { continue }
             let t = (w[kCGWindowName as String] as? String) ?? ""
             if !t.isEmpty { titles[app.localizedName ?? "", default: []].append(String(t.prefix(200))) }
         }
         let apps = NSWorkspace.shared.runningApplications
-            .filter { $0.activationPolicy == .regular && !hidden.contains($0.bundleIdentifier ?? "") && $0.bundleIdentifier != Bundle.main.bundleIdentifier }
+            .filter { $0.activationPolicy == .regular && !hidden($0.bundleIdentifier) && $0.bundleIdentifier != Bundle.main.bundleIdentifier }
             .prefix(60)
             .map { a -> [String: Any] in ["name": a.localizedName ?? "", "windows": Array((titles[a.localizedName ?? ""] ?? []).prefix(20))] }
-        var out: [String: Any] = ["front_app": hidden.contains(front?.bundleIdentifier ?? "") ? "" : (front?.localizedName ?? ""), "apps": apps]
-        if let b = front?.bundleIdentifier, let tab = macFrontTab(b) { out["front_tab"] = tab }
+        var out: [String: Any] = ["front_app": hidden(front?.bundleIdentifier) ? "" : (front?.localizedName ?? ""), "apps": apps]
+        if readsFrontTab, let b = front?.bundleIdentifier, let tab = macFrontTab(b) { out["front_tab"] = tab }
         return .done(out)
     }
 
     // ---- screenshot
     func screenshot(_ args: [String: Any], _ done: @escaping (MacResult) -> Void) {
-        guard CGPreflightScreenCaptureAccess() else { return done(.failed("no_screen_permission")) }
         let target = args["target"] as? String ?? "window"
-        let hidden = hiddenApps().union([Bundle.main.bundleIdentifier ?? "ch.orch.companion"])
+        let hidden = macHides(hiddenApps().union([Bundle.main.bundleIdentifier ?? "io.severin.orch.companion"]))
         let frontBundle = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         Task {
             do {
@@ -528,7 +555,7 @@ final class MacActions {
                     let n = (args["display"] as? Int) ?? 1
                     guard n >= 1, n <= content.displays.count else { return done(.failed("no_such_display")) }
                     let d = content.displays[n - 1]
-                    let skip = content.applications.filter { hidden.contains($0.bundleIdentifier) }
+                    let skip = content.applications.filter { hidden($0.bundleIdentifier) }
                     filter = SCContentFilter(display: d, excludingApplications: skip, exceptingWindows: [])
                     size = CGSize(width: d.width, height: d.height)
                 default:
@@ -539,7 +566,7 @@ final class MacActions {
                     } else {
                         want = frontBundle
                     }
-                    guard let b = want, !hidden.contains(b),
+                    guard let b = want, !hidden(b),
                           let w = content.windows.first(where: { $0.owningApplication?.bundleIdentifier == b && $0.windowLayer == 0 && $0.isOnScreen })
                     else { return done(.failed("no_window")) }
                     filter = SCContentFilter(desktopIndependentWindow: w)
@@ -561,6 +588,21 @@ final class MacActions {
             }
         }
     }
+}
+
+/// Open a link in the default browser itself: opened without naming it, macOS may hand the link to another app.
+func macOpenInBrowser(_ u: URL) -> Bool {
+    guard let any = URL(string: "https://example.com"), let browser = NSWorkspace.shared.urlForApplication(toOpen: any) else { return false }
+    NSWorkspace.shared.open([u], withApplicationAt: browser, configuration: NSWorkspace.OpenConfiguration())
+    return true
+}
+
+func macOpenDocument(_ u: URL, _ app: String?) -> Bool {
+    if let app, let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app) {
+        NSWorkspace.shared.open([u], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration())
+        return true
+    }
+    return NSWorkspace.shared.open(u)
 }
 
 /// One second for a browser's answer, not the system's two minutes: this runs on the thread that also handles Stop.
@@ -678,6 +720,10 @@ func macActionsSelftest() -> Int {
     }
     let s = macClipboardSummary("line1\nline2\u{001B}[31m")
     check(s.lines == 2 && s.controls == 1, "clipboard summary \(s)")
+    let hides = macHides(macHiddenApps)
+    check(hides("com.Bitwarden.Desktop") && hides("com.lastpass.lastpassmacdesktop") && !hides("com.apple.Safari") && !hides(nil), "hidden apps in any case")
+    check(macHiddenApps.allSatisfy(macIsNeverListed), "a hidden app is never in a session either")
+    for n in ["AuthKey.p8", "id_ed25519", "server.jks", "secret.gpg"] { check(macBlocked(n), "\(n) is a key") }
     check(macCut("äöü", 4) == ("äö", true), "cut on a character boundary")
     try? FileManager.default.removeItem(at: tmp)
     if failed == 0 { print("ok   mac actions: folders, block list, put and open, links, clipboard") }

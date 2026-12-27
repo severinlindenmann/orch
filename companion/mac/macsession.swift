@@ -58,7 +58,7 @@ let macMacroApps: Set<String> = ["com.microsoft.excel", "com.microsoft.word", "c
 
 func macIsNeverListed(_ bundle: String) -> Bool {
     let b = bundle.lowercased()
-    return macNeverListed.contains(b) || macNeverListedPrefixes.contains { b.hasPrefix($0) }
+    return macNeverListed.contains(b) || macHides(macHiddenApps)(b) || macNeverListedPrefixes.contains { b.hasPrefix($0) }
 }
 
 /// A bundle id as a session may name it: reverse-DNS letters, digits, dots, dashes; lowercased.

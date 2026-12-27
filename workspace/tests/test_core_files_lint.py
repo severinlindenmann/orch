@@ -1,8 +1,8 @@
 """Lint: the core stays easy to change (ORCH-4927).
 
 1. No other module uses a private name of orch.tickets (`tickets._x`, also through an alias such as
-   `from orch import tickets as core`). What others need has a public name, so it is plain what is safe to
-   change.
+   `from orch import tickets as core`) or of a file its topics moved to (`tickets_steps.py` and so on).
+   What others need has a public name, so it is plain what is safe to change.
 2. A core file has at most LIMIT lines. The files that were larger when the rule came are listed in LARGER
    with a ceiling (their size then, plus room for the work that was open). A ceiling only ever goes down:
    whoever moves a topic out of a listed file lowers its number in the same pull request. A file that reaches
@@ -18,7 +18,6 @@ ROOTS = [REPO / "workspace" / "src", *sorted((REPO / "workspace-addons").glob("*
 LIMIT = 2500
 ROOM = 1000  # a ceiling further above the file than this was forgotten when a topic moved out
 LARGER = {
-    "tickets.py": 9100,
     "worktrees.py": 5000,
     "addons.py": 5000,
     "releasekeeper.py": 4700,
@@ -32,9 +31,9 @@ LARGER = {
 
 
 def _is_tickets(module: str | None, level: int = 0) -> bool:
-    """orch.tickets or a part of it (`orch.tickets.x`), also as a relative import inside orch."""
+    """orch.tickets or a part of it (`orch.tickets_x`), also as a relative import inside orch."""
     full = f"orch.{module}" if level and module else module or ""
-    return full == "orch.tickets" or full.startswith("orch.tickets.")
+    return full == "orch.tickets" or full.startswith(("orch.tickets.", "orch.tickets_"))
 
 
 def private_uses(src: str) -> list[tuple[int, str]]:
@@ -47,6 +46,8 @@ def private_uses(src: str) -> list[tuple[int, str]]:
             if _is_tickets(n.module, n.level):
                 out += [(n.lineno, a.name) for a in n.names if a.name.startswith("_")]
             called |= {a.asname for a in n.names if a.name == "tickets" and a.asname}
+            if n.module == "orch" or (n.level and not n.module):
+                called |= {a.asname or a.name for a in n.names if a.name.startswith("tickets_")}
         elif isinstance(n, ast.Import):
             called |= {a.asname for a in n.names if a.name == "orch.tickets" and a.asname}
     for n in ast.walk(tree):
@@ -60,7 +61,7 @@ def private_uses(src: str) -> list[tuple[int, str]]:
 
 
 def _is_part_of_tickets(path: Path) -> bool:
-    return path == CORE / "tickets.py" or CORE / "tickets" in path.parents
+    return path.parent == CORE and (path.name == "tickets.py" or path.name.startswith("tickets_"))
 
 
 def too_long(sizes: dict[str, int], larger: dict[str, int], limit: int = LIMIT) -> list[str]:
@@ -98,6 +99,8 @@ def test_the_lint_sees_every_way_to_reach_a_private_name():
     assert private_uses("import orch.tickets as t\nt._a()\n") == [(2, "_a")]
     assert private_uses("from .tickets import _a, b\n") == [(1, "_a")]
     assert private_uses("from orch.tickets.questions import _a\n") == [(1, "_a")]
+    assert private_uses("from orch.tickets_questions import _a\n") == [(1, "_a")]
+    assert private_uses("from orch import tickets_steps\ntickets_steps._a()\n") == [(2, "_a")]
     assert private_uses("from .other import _a\nself.tickets._a()\n") == []
     assert private_uses("# tickets._a\nother._a()\ntickets.__name__\n") == []
 
