@@ -198,6 +198,7 @@ elif args[:2] == ["run", "to-read"]:  # core's one list (orch.toread), read from
             why = val("--why") if "--why" in args else "not started"
             if st == "began":
                 if w.pop("run", None) and not w.pop("held", None): w["n"] = w.get("n", 0) + 1
+                w["began"] = True
             elif st in ("taken", "held"):
                 w["run"] = run
                 if st == "held" and person: w["held"] = True
@@ -234,7 +235,7 @@ elif args[:2] == ["run", "to-read"]:  # core's one list (orch.toread), read from
                 k = w.get("kind")
                 if k is None or w.get("run") or w.get("no") or (k != "phone_ticket" and k != "phone_text" and not relay): continue
                 if k != "phone_text" or i not in [x["id"] for x in out.get(t, [])]:
-                    put(t, i, k, noted=w.get("noted"), phone=w.get("phone") or k == "phone_text")
+                    put(t, i, k, noted=w.get("noted"), began=w.get("began", False), phone=w.get("phone") or k == "phone_text")
         print(json.dumps([{{"ticket": t, "running": not ended(t) and any(x["kind"] not in ("webhook", "peer_task", "phone_ticket") for x in v), "prepare": (root / ("prepares-" + t)).exists(),
                            "run": "", "items": v}} for t, v in out.items()]))
 elif args[:2] == ["run", "status"]:

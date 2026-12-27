@@ -154,8 +154,28 @@ def test_a_phone_ticket_whose_person_may_not_start_work_says_so_once(ws):
     assert said == [line] and t["ext"]["automation"]["phone_started"] is True
 
 
+def test_a_phone_ticket_is_not_lost_when_a_pass_stops_before_its_start(ws, monkeypatch):
+    """ORCH-6255: marked, then the computer went off: the next pass asks for the person again and starts it once."""
+    phone_ticket(ws)
+    (ws / f"ended-{TID}").write_text("")
+    asked = []
+
+    def stops(self, tid):
+        asked.append(tid)
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as m:
+        m.setattr(Scheduler, "_phone_person_may", stops)
+        with pytest.raises(KeyboardInterrupt):
+            Scheduler(ws).tick(T(8))
+    assert runs_started(ws) == [] and asked == [TID]
+    monkeypatch.setattr(Scheduler, "_phone_person_may", lambda self, tid: (asked.append(tid) or True, ""))
+    assert Scheduler(ws).tick(T(8, 1)) == [TID] and asked == [TID, TID]
+    assert Scheduler(ws).tick(T(8, 2)) == []
+
+
 def test_a_phone_ticket_is_marked_before_its_person_is_asked(ws, monkeypatch):
-    """A crash while core is asked leaves the mark, so the ticket never starts later on its own (as before)."""
+    """An older automation that runs again finds the mark, so it never starts the ticket a second time."""
     phone_ticket(ws)
     seen = []
 

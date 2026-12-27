@@ -201,7 +201,7 @@ def _too_old(i: dict) -> bool:
 
 def rows(root: Path, relay: bool = False, only: str | None = None) -> list[dict]:
     """The tickets with entries that wait: {ticket, running, prepare, run, items: [{id, kind, msg, noted, off,
-    phone}]}, a stopped-half-way move finished first. relay: also what came from other workspaces and
+    began, phone}]}, a stopped-half-way move finished first. relay: also what came from other workspaces and
     webhooks (the automation asks for it only while the relay add-on is on). only: this ticket."""
     landed = _landed(root)
     if relay:
@@ -246,6 +246,7 @@ def rows(root: Path, relay: bool = False, only: str | None = None) -> list[dict]
                         "msg": (i.get("wake") or {}).get("msg"),
                         "noted": points(i) and i.get("text") == NOTE_LINE,
                         "off": _row_of(landed, i).get("not_started") == SWITCHED_OFF,
+                        "began": bool((i.get("wake") or {}).get("began")),
                         "phone": _person(i) or (i.get("wake") or {}).get("phone") is True,
                     }
                     for i in got

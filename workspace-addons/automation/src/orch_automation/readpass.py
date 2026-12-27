@@ -92,10 +92,14 @@ def _may(s, i: dict, t: dict | None, tid: str, running: bool):
     if kind == "phone_ticket":
         if not startrule.ask(kind, t, sender=True):
             return startrule.Answer(False, startrule.STATUS)  # not open: it stays on the list
-        if ((t.get("ext") or {}).get("automation") or {}).get("phone_started"):
-            return startrule.Answer(False, startrule.NEVER)
-        # the person only after the mark: a crash while core is asked never starts it later
-        if not orchcli.set_ext(s.root, t, phone_started=True):
+        marked = ((t.get("ext") or {}).get("automation") or {}).get("phone_started")
+        if marked and not i.get("began"):
+            return startrule.Answer(False, startrule.NEVER)  # an older automation started it
+        # began first: a stop from here on is seen, and the person is asked again before the next try
+        if i["id"] not in mark(s, tid, [i], "began")["ids"]:
+            return None
+        i["marked"] = True
+        if not marked and not orchcli.set_ext(s.root, t, phone_started=True):
             return None  # the ticket changed: look again next pass
         sender = lambda: s._phone_person_may(tid)
     return startrule.ask(kind, t, status=status, switch=switched_on(t), running=running, sender=sender)
@@ -137,7 +141,9 @@ def _one(s, r: dict, t: dict | None, mine: dict, now: datetime) -> bool:
     _held_up(s, tid, items, on)
     if not ok:
         return False
-    ok = [i for i in ok if i["id"] in mark(s, tid, ok, "began")["ids"]]  # read or taken meanwhile: not again
+    # read or taken meanwhile: not again
+    ids = mark(s, tid, [i for i in ok if not i.get("marked")], "began")["ids"]
+    ok = [i for i in ok if i.get("marked") or i["id"] in ids]
     if not ok:
         return False
     first = min(ok, key=lambda i: list(REASON).index(i["kind"]))
