@@ -165,6 +165,13 @@ real = pytest.mark.skipif(not _ready(), reason="needs Linux, Xvfb, a full Chromi
 
 class _Site(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path == "/file":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/csv")
+            self.send_header("Content-Disposition", 'attachment; filename="list.csv"')
+            self.end_headers()
+            self.wfile.write(b"a,b")
+            return
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         if self.path == "/signin":
@@ -174,6 +181,11 @@ class _Site(http.server.BaseHTTPRequestHandler):
             self.send_header("Set-Cookie", "kept=1; Path=/; Max-Age=86400")
         self.end_headers()
         page = "<title>t</title><button onclick=\"document.title='clicked'\">Go</button><a id=n target=_blank rel=noopener href=/new>new</a>"
+        if self.path == "/form":
+            page = (
+                "<title>f</title><input aria-label=Name><select aria-label=Pick><option>One<option>Two</select>"
+                "<input type=file><a href=/file>Get</a><a target=_blank href=/new>new</a>"
+            )
         self.wfile.write(f"{page}<p id=c>{self.headers.get('Cookie', '')}</p>".encode())
 
     def log_message(self, *_a):
