@@ -217,6 +217,8 @@ One headed Chromium per workspace that keeps its logins; helpers attach to it at
   (`target=_blank`, `window.open`) does bring the browser to the front: tried minimised, open in the background, with
   Cmd-click and a script's click. No idle close: a person uses the window itself, which orch does not see. No live view
   or control: `ask-person` does not wait, it gives the words for an `orch ask`. Processes are found with `/bin/ps`.
+  The keychain-safe start flags mean a Mac does not encrypt the stored sign-ins with a key of its own: the folder's
+  0700 is their only protection, as on Linux, also in a backup.
 - **The door** (`door.py`, CDP on 127.0.0.1): `http://127.0.0.1:<port>/<key>` (`/json/version`) or
   `ws://127.0.0.1:<port>/devtools/browser/<key>`; no tab list over HTTP; a request with an `Origin` or another `Host` is
   refused. A key sees its ticket's tabs: the ones it opened and the ones a page of theirs opened. Whole-browser commands

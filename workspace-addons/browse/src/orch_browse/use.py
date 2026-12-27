@@ -311,10 +311,12 @@ def _ask(root: Path, tid: str, folder: Path, why: str) -> str:
         if tab.page is None:
             raise Stop(f"{NOT_OPEN} Open the page the person is needed on first: orch browse open <address>")
         if realbrowser.mac():  # nothing to take over in the dashboard there: the window is on their screen
+            # only the site's name goes into the question: the rest of an address is the site's own text
+            site = urlsplit(tab.page.url).hostname or "the site"
             return (
                 "On a Mac the person uses the browser window itself, and nothing here waits for them. Ask on the "
-                f'ticket (orch ask): "In the browser in your Dock (Chrome for Testing), open {tab.page.url} and '
-                f'{why.strip()[:300]}" Then run orch browse open with that address again.'
+                f'ticket (orch ask): "In a new tab of the browser in your Dock (Chrome for Testing), go to {site}: '
+                f'{why.strip()[:300]}" Then open the page again with orch browse open.'
             )
         tab.page.bring_to_front()  # what the person sees first
     mine = folder / "asks" / f"{tid}.json"

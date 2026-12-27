@@ -7,7 +7,7 @@ import types
 import pytest
 
 from orch_browse import door as g
-from orch_browse import realbrowser
+from orch_browse import realbrowser, shared
 
 
 @pytest.fixture
@@ -20,7 +20,7 @@ def test_it_starts_with_no_window_and_is_never_headless(mac, tmp_path, monkeypat
     args = b.args("chrome", 4567, 9)
     assert args[-1] == "--no-startup-window" and "about:blank" not in args
     assert "--restore-last-session" in args and "--use-mock-keychain" in args
-    assert not [a for a in args if a.startswith("--headless")]
+    assert not [a for a in args if "headless" in a]
     monkeypatch.setattr(realbrowser.shutil, "which", lambda _n: "/opt/X11/bin/Xvfb")
     b._start_screen()  # an X server on a Mac changes nothing
     b.proc = object()
@@ -29,7 +29,7 @@ def test_it_starts_with_no_window_and_is_never_headless(mac, tmp_path, monkeypat
 
 
 def test_its_processes_are_read_from_ps(mac, monkeypatch):
-    profile = "--user-data-dir=/Users/a b/profile"
+    profile = "--profile=/Users/a b/profile"  # any word; a path with a space in it
     rows = [
         f"  10 /Apps/Chrome {profile} --no-startup-window",
         f"  11 /Apps/Helper --type=gpu {profile}",
@@ -38,7 +38,8 @@ def test_its_processes_are_read_from_ps(mac, monkeypatch):
     monkeypatch.setattr(realbrowser, "_ps", lambda *_a: rows)
     assert realbrowser._procs_with(profile, skip=" --type=") == [10]
     assert realbrowser._procs_with(profile) == [10, 11]
-    assert "vim" in realbrowser.command_words(12) and realbrowser.command_words(99) == set()
+    assert "vim" in realbrowser.command_words(12) and realbrowser.command_words(99) is None
+    assert realbrowser.command_words(None) is None
 
 
 class _Link:
@@ -92,3 +93,16 @@ def test_no_helper_raises_the_window(own_window):
 
     sent = asyncio.run(go())
     assert sent == ([] if own_window else ["Page.bringToFront", "Target.activateTarget"])
+
+
+def test_secrets_are_not_uploaded_under_another_spelling(tmp_path):
+    root, folder = tmp_path / "ws", tmp_path / "home" / "browse" / "w"
+    secrets = root / ".orch" / "secrets"
+    for d in (secrets, folder):
+        d.mkdir(parents=True)
+    (secrets / "key").write_text("x")
+    other = root / ".ORCH" / "Secrets" / "key"
+    if not other.exists():
+        pytest.skip("this disk tells upper and lower case apart")
+    with pytest.raises(shared.Refused):
+        shared.may_upload(root, folder, str(other))

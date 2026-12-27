@@ -151,7 +151,7 @@ def find_browser() -> str:
 def _ps(*args: str) -> list[str]:
     """macOS has no /proc. Its own ps, with a UTF-8 locale so that a folder with an umlaut reads as it is."""
     r = subprocess.run(
-        ["/bin/ps", "-ww", *args], check=False, capture_output=True, env={"LC_ALL": "en_US.UTF-8"}
+        ["/bin/ps", "-ww", *args], check=False, capture_output=True, env={"LC_ALL": "en_US.UTF-8"}, timeout=10
     )
     return os.fsdecode(r.stdout).splitlines()
 
@@ -176,9 +176,17 @@ def _processes() -> list[tuple[int, bytes]]:
     return out
 
 
-def command_words(pid: int) -> set[str]:
-    """The words of this user's process with that number; empty when there is none."""
-    return {w for p, line in _processes() if p == pid for w in os.fsdecode(line).split()}
+def command_words(pid: object) -> set[str] | None:
+    """The words of the command of the process with that number; None when there is no such process. Linux keeps them
+    apart, so an argument with a space in it stays one word; a Mac's ps only has the whole line."""
+    if not isinstance(pid, int):
+        return None
+    if mac():
+        return next((set(os.fsdecode(line).split()) for p, line in _processes() if p == pid), None)
+    try:
+        return {os.fsdecode(w) for w in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")}
+    except (FileNotFoundError, ProcessLookupError):
+        return None
 
 
 def _procs_with(word: str, skip: str = "") -> list[int]:
