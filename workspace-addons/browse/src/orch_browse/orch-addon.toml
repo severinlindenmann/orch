@@ -21,7 +21,6 @@ setup = ["setup"]
 [about]
 group = "helper"
 can = "Let helpers use web pages"
-until = "Helpers use no web pages"
 
 [rule_area]
 id = "web"
