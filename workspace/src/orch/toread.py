@@ -184,8 +184,8 @@ def _entries(root: Path, tid: str) -> list[dict]:
     if not unread:
         return []
     human = {i["id"] for i in runs.human_waiting(root, tid)}
-    # a text that just came from a phone has its own line in the rule (phone_text). As before ORCH-6255 that line
-    # does not look at the person's right to start work; words that wait longer do (waiting_text, human_waiting)
+    # a text that just came from a phone has its own line in the rule (phone_text). As before ORCH-6255 that
+    # line does not look at the person's right to start work; the one for words that wait longer does
     human |= {i["id"] for i in unread if _new_phone_text(i)}
     human -= set(runs_live.stop_held(root, tid, sorted(human)))  # a person's Stop: no start for them
     return [i for i in unread if i["id"] in human or not _person(i)]
