@@ -248,9 +248,9 @@ async fn admin_onboarding_scripts() {
     assert!(
         sh.text().starts_with("#!/bin/sh")
             && sh.text().contains("https://publish.test")
-            && sh
-                .text()
-                .contains("orch addon add publish --yes\nprintf '%s\\n' \"$TOKEN\" | orch publish connect")
+            && sh.text().contains(
+                "orch addon add publish --yes\nprintf '%s\\n' \"$TOKEN\" | orch publish connect"
+            )
     );
     assert!(!sh.text().contains("--token \"$TOKEN\""));
     assert!(!sh.text().contains("__PUBLISH_URL__"));
