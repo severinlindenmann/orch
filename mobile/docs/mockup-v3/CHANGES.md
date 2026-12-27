@@ -270,3 +270,16 @@ On top of Tickets: **All, Active, Needs you**, and a menu with the workspaces (o
 there after a restart; there is no setting for it. Active leaves out Done and Won't do. When the filter leaves nothing,
 the page says which filter hides how many tickets, with **Show all tickets**. The search looks through every ticket,
 also in a workspace hidden on this phone, and says so on the row ("hidden on this phone").
+
+## 27 Dec What you answered to a result stays in the chat (ORCH-6358)
+
+- **Accept** leaves one quiet line in the ticket's chat: "✓ You accepted this · 09:35". **Ask for changes** leaves your
+  words as your own message. Both are there after a restart, and never twice. Only what this phone answered is shown.
+- **Search** goes by words: "customer bern" finds "Reply to the customer in Bern". Every word must be there, in any order;
+  capitals and accents do not matter. It is the computers' rule.
+- **Largest letters:** "Workspaces" gets smaller instead of breaking; the workspaces on New ticket stand one under the other
+  when a word of a name does not fit.
+- **A question in a chat** ends in one row, as on Needs you: Write your own, Discard, the date. One under the other only
+  when the letters are too large.
+- **Settings:** every heading in sentence case ("Preferences").
+- The relay web app keeps the same line and message in the ticket chat (`relay/web-app/ticket-accepted.html`).

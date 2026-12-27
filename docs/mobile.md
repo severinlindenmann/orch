@@ -35,6 +35,8 @@ mobile/
 | An answer in own words with pictures or files (ORCH-6291, ORCH-6312): the files go as a message in the question's chat, the answer that names them right after. Both wait on the phone as one, also when the app is closed; not sent: Try again on the card. When the question closed first, the words come back into the message box | `POST /v1/phone/blobs`, `POST /v1/phone/send`, then the answer |
 | Review cards: a draft, a result, a link, a choice or a plan to look at, with its files, answered on the card | the same as Questions, files from `GET /v1/phone/blobs/<id>` |
 | Send: pick workspace, type or hold the mic, send | `POST /v1/phone/send` |
+| What this phone answered to a result (ORCH-6358): "You accepted this" with the time, or the changes asked for as the person's own message, in the ticket's chat. The workspace sends neither back as a chat line, so the phone keeps the time with its lists (`ReviewRules.trace`) | none |
+| Search on this phone (ORCH-6358): every word must be there, in any order, capitals and accents ignored, as the computers search (`SearchWords`) | none |
 | Settings: relay, workspaces, sign out (deletes the token) | – |
 | Add workspace (paired phone: Settings, or an `orch://pair?…` link opened from outside → the same "Add this workspace?" confirmation; nothing is sent before Add, closing keeps the pairing; an invitation for another server (scheme, host, port) is shown, never sent) | `POST /v1/phone/invitations/redeem` |
 
