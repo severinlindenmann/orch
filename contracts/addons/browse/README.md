@@ -49,20 +49,23 @@ never orch's own line (the page chose them, ORCH-3854/ORCH-3873).
 
 ## All sites (ORCH-6376; owner, ORCH-4531: "right now full access")
 - One switch, for every ticket (the Browser page, `sites --workspace add "*"`) or for one ticket (`sites add <ticket> "*"`). On:
-  any site opens and the list is kept and rests. Off: the list counts again, from the next request, and what is sent on a
-  connection that is still open is checked again too.
-- What it does not change: the browser only reads (no sign-in, nothing sent; ORCH-4535 is that part). While a person drives,
+  any site opens and the list is kept and rests. Off: the list counts again, from the next request, and an open
+  connection ends with the next data on it, in either direction.
+- What it does not change: the browser only reads (no sign-in, nothing sent; ORCH-4535 is that part). A web address
+  can itself carry words to a site, on a listed site as well: with every site open, that is any site. While a person drives,
   "Forms may go to" still takes a site of the list only. Ports 80 and 443 only.
 - What stays shut whatever the switch says: this computer and orch's own services on it, the local network, cloud metadata
   addresses, and every name one of whose answers points there (the check after the one lookup). The owner allowed the
   local network for the real browser (ORCH-4531 q3); this browser keeps it closed, because it opens names a page chose and the
-  check of the address is what keeps such a page away from this computer.
+  check of the address is what keeps such a page away from this computer. Not covered: the public address of the router the
+  computer sits behind, which orch does not know.
 - Only a person turns it on, by the rules of adding a site: never a helper's session, a page, an add-on page or another
-  workspace's helper; with a people list only the owner. One line in the rules log (area `web`) per change.
+  workspace's helper; with a people list only the owner. Beyond adding a site, the command must name a person or run at a
+  terminal (a script orch does not know is refused). One line in the rules log (area `web`) per change.
 - `ask-site`: one question on the ticket (kind `browse:sites`, `contracts/addons/question-kinds.md`): `Allow <site>` (this ticket's
   list), `Allow all sites` (every ticket), `No`. The ticket's next `orch browse` command acts on the answer, once per
   question, and only on a person's own answer given on this computer to exactly the card orch words; never when the switch
-  changed after the answer. One open card per ticket; a No is not asked again.
+  changed after the answer, nor when the answer is more than 7 days old. One open card per ticket; a No is not asked again.
 - Versions: one from before the switch reads `sites` only, so there the list counts, and a list it saves has no switch. A
   browser still running from before an update keeps to the list; `open` and `go` say to close it (`state.json` `all_sites`).
 

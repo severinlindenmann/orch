@@ -131,6 +131,16 @@ def _in_helper() -> bool:
     return bool(os.environ.get("ORCH_RUN") or os.environ.get("ORCH_AGENT"))
 
 
+def _by_person(by: str | None) -> bool:
+    """Named as a person, or typed at a terminal, and no helper: a script or an agent tool orch does not know is not."""
+    try:
+        from orch import tickets
+
+        return tickets.acting_actor(by).startswith("human:")
+    except Exception:  # noqa: BLE001 - who runs it cannot be told: no
+        return False
+
+
 BROKER_BUSY = 3  # broker.BUSY: not imported, the broker module loads the browser library
 
 
@@ -295,13 +305,18 @@ def _sites(
         )
     entries = rest[1:]
     if entries == ["-"]:  # the dashboard sends a long list on stdin, never in the argument line
-        entries = sys.stdin.read(2_000_000).split()
+        entries = sys.stdin.read(2_000_000)
     read = netcheck.norm_many(entries)
     if read["refused"]:
         bad = read["refused"][0]
         more = f" (and {len(read['refused']) - 1} more)" if len(read["refused"]) > 1 else ""
         return 2, f"Not {'added' if action == 'add' else 'removed'}: {bad['why']}{more}."
     names, switch = read["sites"], read["all"]
+    if switch and action == "add" and not _by_person(by):
+        return 2, (
+            "Not turned on: only a person turns All sites on, and this command does not say who runs it. Turn it on "
+            "on the Browser page, or run it in a terminal."
+        )
     was = now_on = False
     try:
         with paths.sites_lock(root):  # read again under the lock: a change on the dashboard meanwhile stays

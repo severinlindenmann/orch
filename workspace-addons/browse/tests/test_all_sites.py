@@ -2,10 +2,12 @@
 and that nobody but a person can turn it on. The runs with the real browser are in test_wall_local.py."""
 
 import base64
+import io
 import json
 import os
 import socket
 import sys
+import threading
 import time
 import tomllib
 from pathlib import Path
@@ -20,6 +22,9 @@ CORE = Path(__file__).resolve().parents[3] / "workspace" / "src"
 TID = "t_abc123"
 
 
+ANNA = ("--by", "human:Anna")
+
+
 def run(capsys, *argv):
     code = cli.main([*argv])
     return code, capsys.readouterr().out
@@ -29,9 +34,9 @@ def run(capsys, *argv):
 
 
 @pytest.mark.parametrize("scope", [("--workspace",), ("--ticket", TID)])
-def test_a_star_is_the_switch_and_the_list_rests(ws, capsys, scope):
+def test_a_star_is_the_switch_and_the_list_rests(core, ws, capsys, scope):
     assert run(capsys, "sites", "add", "example.com", *scope)[0] == 0
-    code, out = run(capsys, "sites", "add", "*", *scope)
+    code, out = run(capsys, "sites", "add", "*", *scope, *ANNA)
     assert code == 0 and "All sites is on" in out and "read only" in out
     assert paths.rule(ws, TID) == (["example.com"], True)  # kept
     code, out = run(capsys, "sites", "list", "--json", *scope)
@@ -48,11 +53,11 @@ def test_a_star_is_the_switch_and_the_list_rests(ws, capsys, scope):
     assert run(capsys, "sites", "remove", "*", *scope)[0] == 2  # was not on
 
 
-def test_a_tickets_switch_is_its_own(ws, capsys):
-    run(capsys, "sites", "add", "*", "--ticket", TID)
+def test_a_tickets_switch_is_its_own(core, ws, capsys):
+    run(capsys, "sites", "add", "*", "--ticket", TID, *ANNA)
     assert paths.rule(ws, TID)[1] is True
     assert paths.rule(ws, "t_other1")[1] is False
-    run(capsys, "sites", "add", "*", "--workspace")
+    run(capsys, "sites", "add", "*", "--workspace", *ANNA)
     assert paths.all_sites(ws, "t_other1") == "workspace"
     _code, out = run(capsys, "sites", "remove", "*", "--ticket", TID)
     assert "still on for every ticket" in out and paths.rule(ws, TID)[1] is True
@@ -176,6 +181,25 @@ def test_turning_it_off_ends_an_open_connection(monkeypatch):
         w.stop()
 
 
+def test_turning_it_off_ends_what_a_site_still_sends():
+    """A download or a stream of events that was running: the next piece of it ends the connection."""
+    from orch_browse import proxy
+
+    on = [True]
+    (site, up), (c, browser) = socket.socketpair(), socket.socketpair()
+    t = threading.Thread(target=proxy._pipe, args=(up, c, lambda: on[0]), daemon=True)
+    t.start()
+    browser.settimeout(5)
+    site.sendall(b"one")
+    assert browser.recv(10) == b"one"
+    on[0] = False
+    site.sendall(b"two")
+    assert browser.recv(10) == b""
+    t.join(5)
+    for s in (site, up, c, browser):
+        s.close()
+
+
 def test_a_browser_from_before_an_update_is_named(ws, capsys, monkeypatch):
     """An old broker still running only knows the list: it refuses, and the helper hears what to do."""
     monkeypatch.setattr(cli.channel, "call", lambda *_a, **_k: {"ok": True, "out": "page"})
@@ -198,6 +222,22 @@ def test_a_helper_cannot_turn_it_on_or_off(ws, capsys, monkeypatch, scope, by):
         code, out = run(capsys, "sites", verb, "*", *scope, *by)
         assert code == 2 and "Only a person" in out and "ask-site" in out
     assert not paths.workspace_sites_file(ws).exists() and not paths.sites_file(ws, TID).exists()
+
+
+@pytest.mark.parametrize("by", [(), ("--by", "agent:other")])
+def test_a_script_that_does_not_say_who_it_is_cannot_turn_it_on(core, ws, capsys, by):
+    """An agent tool orch does not know sets none of the variables _in_helper looks for."""
+    code, out = run(capsys, "sites", "--workspace", "add", "*", *by)
+    assert code == 2 and "only a person" in out and paths.all_sites(ws) is None
+
+
+def test_a_list_pasted_with_bullets_is_no_switch(ws, capsys, monkeypatch):
+    read = netcheck.norm_many("* example.com\n  * sbb.ch")
+    assert read["sites"] == ["example.com", "sbb.ch"] and read["all"] is False
+    assert netcheck.norm_many("*, post.ch")["all"] and netcheck.norm_many("post.ch\n*\nsbb.ch")["all"]
+    monkeypatch.setattr(sys, "stdin", io.StringIO("* example.com\n* sbb.ch\n"))
+    assert run(capsys, "sites", "--workspace", "add", "-", *ANNA)[0] == 0
+    assert paths.all_sites(ws) is None and paths.load_workspace_sites(ws) == ["example.com", "sbb.ch"]
 
 
 def test_a_helper_cannot_slip_it_in_on_stdin(ws, capsys, monkeypatch):
@@ -344,6 +384,14 @@ def test_an_answer_that_is_not_a_persons_changes_nothing(ws, ticket, monkeypatch
     assert paths.all_sites(ws) is None and paths.load_ticket_sites(ws, ticket) == []
 
 
+@pytest.mark.parametrize("answer", ["Allow all sites", "Allow example.com"])
+def test_an_old_answer_changes_nothing(ws, ticket, monkeypatch, answer):
+    _answer(ws, ticket, _card(ws, ticket), answer)
+    monkeypatch.setattr(ask, "COUNTS_DAYS", -1)
+    assert "days old" in _settle(ws, ticket)
+    assert paths.all_sites(ws) is None and paths.load_ticket_sites(ws, ticket) == []
+
+
 def test_an_answer_from_another_computer_changes_nothing(ws, ticket, monkeypatch):
     from orch import history
 
@@ -374,6 +422,17 @@ def test_a_card_in_other_words_changes_nothing(ws, ticket, other):
     the person always read what "Allow all sites" does."""
     _answer(ws, ticket, _card(ws, ticket, **other), "Allow all sites")
     assert _settle(ws, ticket) == "" and paths.all_sites(ws) is None
+
+
+@pytest.mark.parametrize(
+    "extra", [{"previewed": True}, {"card": {"title": "Fine"}}, {"some_later_field": "x"}]
+)
+def test_a_card_with_a_field_it_does_not_know_changes_nothing(ws, ticket, extra):
+    from orch import tickets
+
+    _answer(ws, ticket, _card(ws, ticket), "Allow all sites")
+    (q,) = tickets.load(ws, ticket)["questions"]
+    assert ask._ours(q, "example.com") and not ask._ours({**q, **extra}, "example.com")
 
 
 def test_a_no_is_not_asked_again(ws, ticket):

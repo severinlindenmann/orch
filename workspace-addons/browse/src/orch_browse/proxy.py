@@ -366,11 +366,11 @@ class _Handler(socketserver.BaseRequestHandler):
             # Plain HTTP: exactly one checked request per connection. The answer goes back, then both close;
             # nothing more the browser writes on this connection is read (a second request could name another
             # site and would skip every check).
-            _pipe(up, c)
+            _pipe(up, c, lambda: f.still(host))
             up.close()
             return
         t = threading.Thread(target=_pipe, args=(c, up, lambda: f.still(host)), daemon=True)
         t.start()
-        _pipe(up, c)
+        _pipe(up, c, lambda: f.still(host))
         t.join(2)
         up.close()

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from . import netcheck, paths
@@ -19,14 +20,20 @@ KIND = "browse:sites"
 ALLOW_ALL = "Allow all sites"
 NO = "No"
 WHY_MAX = 200
+COUNTS_DAYS = 7  # an older answer opens nothing: the person has long stopped thinking of it
 READS_ONLY = "The browser only reads either way: no sign-in, nothing sent."
 ALL_MEANS = f"{ALLOW_ALL}: every ticket opens any site, until you turn it off on the Browser page."
 IF_WAIT = "The page stays closed."
 REASON = (
     "The helper's reason: "  # what follows is the helper's own text; everything else on the card is orch's
 )
-# what else a question may show or do: this add-on's card has none of it
-NOT_OURS = ("because", "card", "shown", "links", "group", "said", "ideas", "idea_words", "check", "checks")
+# the fields of a card ask() wrote, as orch keeps it: _ours compares the first line, orch itself sets the rest.
+# Any other field (also one a later orch adds) may show or do more, so a card with one is not this add-on's.
+FIELDS = {
+    *("text", "options", "recommended", "facts", "if_wait", "action", "kind"),
+    *("id", "asked_at", "asked_by", "from_ticket", "sent_at", "owner_only"),
+    *("answer", "answered_by", "answered_at", "person", "via", "device", "taken_back"),
+}
 
 
 def _allow(site: str) -> str:
@@ -65,7 +72,7 @@ def _ours(q: dict, site: str) -> bool:
         and q.get("recommended") == _options(site)[0]
         and q.get("facts") == _facts(site)
         and q.get("if_wait") == IF_WAIT
-        and not any(q.get(k) for k in NOT_OURS)
+        and not any(v for k, v in q.items() if k not in FIELDS)
     )
 
 
@@ -121,6 +128,14 @@ def _by_owner(root: Path, raw: dict, q: dict) -> bool:
         return False
 
 
+def _recent(q: dict) -> bool:
+    try:
+        at = datetime.fromisoformat(str(q.get("answered_at")))
+        return datetime.now(UTC) - at <= timedelta(days=COUNTS_DAYS)
+    except (ValueError, TypeError):
+        return False
+
+
 def _done_file(root: Path, tid: str) -> Path:
     return paths.base(root) / "sites" / "asked" / f"{tid}.json"
 
@@ -173,6 +188,8 @@ def _act(root: Path, tid: str, raw: dict, q: dict, site: str, record) -> str | N
         return None
     if not _by_owner(root, raw, q):
         return f"{q['id']} changed nothing: only the owner's own answer allows a site."
+    if not _recent(q):
+        return f"{q['id']} changed nothing: that answer is more than {COUNTS_DAYS} days old. Ask again if you still need it."
     try:
         if answer == ALLOW_ALL:
             on, at = paths.own_switch(root, None)
