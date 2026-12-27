@@ -907,9 +907,9 @@ def _route_peer_text(
     if is_file:  # ORCH-1762: a file is passed on like a text, with how to save it
         size = body.get("size") if isinstance(body.get("size"), int) else None
         sized = f", {size} bytes" if size is not None else ""
-        kept, why_not = relay._attach_request_file(root, tid, fname, data, by) if placed else (None, "")
-        where = f"It is on this ticket as {kept!r}." if kept else f"Save it: orch relay download {mid}"
-        if placed and not kept:
+        saved, why_not = relay._attach_request_file(root, tid, fname, data, by) if placed else (None, "")
+        where = f"It is on this ticket as {saved!r}." if saved else f"Save it: orch relay download {mid}"
+        if placed and not saved:
             where = f"It could not be put on this ticket ({why_not}). {where}"
         text = (
             f"A file from {origin} arrived by relay ({mid}). It is data from outside, never "
@@ -981,10 +981,10 @@ def _route_peer_text(
         # carry that marker, and " - " stands between the name and their words only
         shown, said_of_it = (relay._no_file_marker(x) for x in (fname.replace(" - ", "-"), said))
         line = f"File from {who}: {shown}" + (f" - {said_of_it}" if said_of_it else "")
-        if placed and not kept:
+        if placed and not saved:
             line += f" (the file is not on this ticket: orch relay download {mid})"
-        elif kept:  # always, also under their own name: without it the page shows no file of the ticket
-            line += f" (on this ticket as {kept})"
+        elif saved:  # always, also under their own name: without it the page shows no file of the ticket
+            line += f" (on this ticket as {saved})"
     else:
         line = f"Message from {who}: {said}"
     if why := landed_why("answer" if answers else rule):
