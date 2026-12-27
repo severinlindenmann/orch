@@ -2343,31 +2343,53 @@ def _setting_rules(root) -> list[dict]:
         return []
 
 
-_DETAIL_FRESH = (
-    300.0  # seconds the size of the kept details is not measured again (it walks the whole record)
-)
+# The size of the kept details needs a look at every record file (hundreds of thousands on a busy workspace), so
+# no build waits for it (ORCH-6427): a thread of its own measures, the build shows the last known number.
+_DETAIL_FRESH = 3600.0  # seconds until the size is measured again
+_DETAIL_WAIT = 30.0  # the measuring starts this much later: the first build after a start has the processor
 _detail_mb: dict[str, tuple[float, int | None]] = {}
+_detail_measuring: set[str] = set()
+
+
+def _measure_detail(root, key: str) -> None:
+    size = _detail_mb.get(key, (0.0, None))[1]  # a failed measure keeps the last number
+    try:
+        time.sleep(_DETAIL_WAIT)
+        from orch import record
+
+        got = record.record_sizes(root)
+        if got.status == "ok":
+            size = -(-got.value["detail"] // (1024 * 1024))
+    except Exception:  # noqa: BLE001, S110 - no number is shown, tried again after _DETAIL_FRESH
+        pass
+    finally:
+        _detail_mb[key] = (time.monotonic(), size)
+        _detail_measuring.discard(key)
+
+
+def _detail_size(root) -> int | None:
+    """The last measured size of the kept details in MB (None: not measured yet); starts a measure when due."""
+    key = str(root)
+    at, size = _detail_mb.get(key, (float("-inf"), None))
+    if time.monotonic() - at > _DETAIL_FRESH and key not in _detail_measuring:
+        _detail_measuring.add(key)
+        threading.Thread(target=_measure_detail, args=(root, key), daemon=True, name="record-size").start()
+    return size
 
 
 def _recorded(root) -> dict | None:
     """This workspace > What helpers did (ORCH-4795): how long and how much is kept, what is shared, and why sharing
     cannot be turned on here. None when the core cannot say."""
     try:
-        from orch import config, record
+        from orch import config
 
-        key, now = str(root), time.monotonic()
-        at, size = _detail_mb.get(key, (float("-inf"), None))
-        if now - at > _DETAIL_FRESH:
-            got = record.record_sizes(root)
-            size = -(-got.value["detail"] // (1024 * 1024)) if got.status == "ok" else None
-            _detail_mb[key] = (now, size)
         return {
             "keep_days": config.record_keep_days(root),
             "max_mb": config.record_max_mb(root),
             "share_counts": config.insights_share_counts(root),
             "share_names": config.insights_share_names(root),
             "share_blocked": config.share_counts_blocked(root),
-            "detail_mb": size,
+            "detail_mb": _detail_size(root),
         }
     except Exception:  # noqa: BLE001  never let the record break the Settings page
         return None
@@ -2483,6 +2505,75 @@ def _setup_check(root: Path) -> dict | None:
         return setupcheck.last(root)
     except Exception:  # noqa: BLE001 - an older orch: no card
         return None
+
+
+def _addon_lists(root: Path, rows, manifests) -> dict:
+    """The Settings rows of every add-on, from `orch addon list --catalog --json`."""
+    return {
+        "addons": [
+            {
+                "name": r["name"],
+                "label": _label(r),  # the menu name from the add-on toml, same as the sidebar
+                "icon": _icon(r),  # its menu icon, for the All add-ons page (ORCH-3903)
+                "description": str(r.get("description") or "")[:200],
+                # how the Settings home shows it (ORCH-4149): group, can, until, turn_on; its native card
+                # (phone, links, ...) is how the page finds it without its name
+                "about": _about(r),
+                "panel": _panel(r),
+                "active": r.get("active") is True,
+                "consent": _consent(r),
+                **_requires(r, manifests),
+                "detail": _addon_detail(root, r["name"]),
+                **_tier(r),
+                **_link(r),
+                **_own(r),
+                # core says: part of orch, only turned off; so does the Built in tier of the marketplace index
+                "removable": r["name"] not in _core_addons() and r.get("tier") != "built-in",
+                # the add-on page of a live-session add-on carries the Typing switch
+                **(
+                    {"page": {"live_session": True}}
+                    if isinstance(r.get("page"), dict) and r["page"].get("live_session") is True
+                    else {}
+                ),
+            }
+            for r in _addon_rows(rows)
+            if r.get("installed") is not False
+        ],
+        # shipped with orch but not installed yet (`installed: false`): the catalogue lists them, Add turns one on
+        "available": [
+            {
+                "name": r["name"],
+                "label": _label(r),
+                "icon": _icon(r),
+                "description": str(r.get("description") or "")[:200],
+                "version": str(r.get("version") or "")[:20],
+                "about": _about(r),
+                "panel": _panel(r),
+                "recommended": r.get("recommended") is True,
+                **_tier(r),
+                "background": r.get("background") is True,
+                "consent": _consent(r),
+                **_requires(r, manifests),
+            }
+            for r in _addon_rows(rows)
+            if r.get("installed") is False
+        ],
+    }
+
+
+def corrected_addons(root: Path, orch_bin: str | None, state: dict) -> dict | None:
+    """A kept copy with the add-on tabs and Settings rows as they are now (ORCH-6427: after `orch addon add` the
+    first page shows the last copy at once instead of waiting for a whole build). None when they cannot be read."""
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f_raw = pool.submit(run_orch, orch_bin, ["addon", "list", "--json"], root)
+        f_rows = pool.submit(run_orch, orch_bin, ["addon", "list", "--catalog", "--json"], root)
+    raw, rows = f_raw.result(), f_rows.result()
+    if not isinstance(raw, list) or not isinstance(rows, list):
+        return None
+    out = {**state, "addons": load_addons(root, orch_bin, raw)}
+    if isinstance(state.get("settings"), dict):
+        out["settings"] = {**state["settings"], **_addon_lists(root, rows, _manifests(rows))}
+    return out
 
 
 def load_settings(root: Path, orch_bin: str | None) -> dict:
@@ -2624,54 +2715,7 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
             for a in (agents if isinstance(agents, list) else [])
             if isinstance(a, dict) and isinstance(a.get("name"), str)
         ],
-        "addons": [
-            {
-                "name": r["name"],
-                "label": _label(r),  # the menu name from the add-on toml, same as the sidebar
-                "icon": _icon(r),  # its menu icon, for the All add-ons page (ORCH-3903)
-                "description": str(r.get("description") or "")[:200],
-                # how the Settings home shows it (ORCH-4149): group, can, until, turn_on; its native card
-                # (phone, links, ...) is how the page finds it without its name
-                "about": _about(r),
-                "panel": _panel(r),
-                "active": r.get("active") is True,
-                "consent": _consent(r),
-                **_requires(r, manifests),
-                "detail": _addon_detail(root, r["name"]),
-                **_tier(r),
-                **_link(r),
-                **_own(r),
-                # core says: part of orch, only turned off; so does the Built in tier of the marketplace index
-                "removable": r["name"] not in _core_addons() and r.get("tier") != "built-in",
-                # the add-on page of a live-session add-on carries the Typing switch
-                **(
-                    {"page": {"live_session": True}}
-                    if isinstance(r.get("page"), dict) and r["page"].get("live_session") is True
-                    else {}
-                ),
-            }
-            for r in _addon_rows(rows)
-            if r.get("installed") is not False
-        ],
-        # shipped with orch but not installed yet (`installed: false`): the catalogue lists them, Add turns one on
-        "available": [
-            {
-                "name": r["name"],
-                "label": _label(r),
-                "icon": _icon(r),
-                "description": str(r.get("description") or "")[:200],
-                "version": str(r.get("version") or "")[:20],
-                "about": _about(r),
-                "panel": _panel(r),
-                "recommended": r.get("recommended") is True,
-                **_tier(r),
-                "background": r.get("background") is True,
-                "consent": _consent(r),
-                **_requires(r, manifests),
-            }
-            for r in _addon_rows(rows)
-            if r.get("installed") is False
-        ],
+        **_addon_lists(root, rows, manifests),
     }
 
 

@@ -74,22 +74,24 @@ SAVED = "last-state.gz"
 SAVE_EVERY = 60.0
 # an older copy is no stand-in (a person away for a day would see yesterday's page first): the first page waits
 SAVED_MAX_AGE = 24 * 3600.0
-# How long a first request waits for the saved copy to be read (the warm thread reads it before it builds)
-SAVED_READ_WAIT = 2.0
+# How long a first request waits for the saved copy to be read (the warm thread reads it before it builds, so
+# giving up earlier would only wait for that build instead). After `orch addon add|remove` the read asks orch for
+# the add-ons once.
+SAVED_READ_WAIT = 15.0
 # The keys a page's copy may set on its own (_served): left out of the kept bytes of a copy, added per answer
 PAGE_KEYS = ("now", "rev", "auto_update_note", "update_check")
 
 
 def _code_mark() -> str:
     """Which dashboard code made a copy: another install (`orch update`) may shape the state differently, and its
-    page would read the old copy's shape. The data module's file time and size, no version number to keep."""
+    page would read the old copy's shape. A hash of the data module, no version number to keep. Not the file time:
+    `orch addon add` reinstalls the same code, which must not cost the copy (ORCH-6427)."""
     from . import data
 
     try:
-        st = os.stat(data.__file__)
+        return hashlib.sha256(Path(data.__file__).read_bytes()).hexdigest()
     except OSError:
         return ""
-    return f"{st.st_mtime_ns}-{st.st_size}"
 
 
 # The code this process runs: taken once at the start. `orch update` changes the files under a dashboard that still
@@ -111,8 +113,9 @@ def _saved_path(root: Path) -> Path:
     return runfiles.run_dir(root, "dashboard") / SAVED
 
 
-def read_saved(root: Path) -> dict | None:
-    """The copy the last run of this dashboard kept, or None (none, another install, too old, broken)."""
+def read_saved(root: Path, orch_bin: str | None = None) -> dict | None:
+    """The copy the last run of this dashboard kept, or None (none, another install, too old, broken). Add-ons
+    added or removed since: with `orch_bin` the copy gets the tabs as they are now, without it it is refused."""
     try:
         path = _saved_path(root)
         if path.is_symlink() or not path.is_file():
@@ -122,14 +125,27 @@ def read_saved(root: Path) -> dict | None:
         return None
     if not isinstance(doc, dict) or doc.get("code") != _code_mark() or not isinstance(doc.get("state"), dict):
         return None
-    if doc.get("addons") != _addons_mark(root):  # an add-on added or removed since: its tab would be wrong
-        return None
     at = doc.get("at")
     if not isinstance(at, (int, float)) or not 0 <= time.time() - at <= SAVED_MAX_AGE:
         return None
-    if not isinstance(doc["state"].get("tickets"), list):
+    state = doc["state"]
+    if not isinstance(state.get("tickets"), list):
         return None
-    return {"state": doc["state"], "at": float(at)}
+    mark = _addons_mark(root)
+    if doc.get("addons") != mark:  # an add-on added or removed since: its tab would be wrong
+        if orch_bin is None:
+            return None
+        from . import data
+
+        try:
+            state = data.corrected_addons(root, orch_bin, state)
+        except Exception:  # noqa: BLE001 - the first page waits for the build instead
+            return None
+        if state is None:
+            return None
+        # another revision than the copy's: a page that holds that one must take the new tabs
+        state["rev"] = f"{state.get('rev', '')}-t{hashlib.sha256(repr(mark).encode()).hexdigest()[:8]}"
+    return {"state": state, "at": float(at)}
 
 
 def write_saved(root: Path, state: dict, addons: list | None = None) -> None:
@@ -376,7 +392,7 @@ class StateCache:
         first requests get it at once instead of waiting for this build (ORCH-3652), then the build."""
         try:
             if self.orch_bin is not None and self.state is None:
-                saved = read_saved(self.root)
+                saved = read_saved(self.root, self.orch_bin)
                 with self.lock:
                     if self.state is None:
                         self.saved = saved
