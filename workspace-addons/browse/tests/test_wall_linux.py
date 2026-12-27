@@ -243,39 +243,35 @@ def test_killed_broker_takes_the_browser_and_leaves_nothing(world, ws, capsys):
 
 
 def test_all_sites_on_reaches_the_public_page_and_nothing_inside(world, ws, capsys):
-    """ORCH-6376: "All sites" on: the attacker's public page may be read, as the person asked for. This computer, the
-    local network and the metadata address stay shut under their addresses and under names that point there, and
-    nothing is sent. Off again, the open browser is back to its list."""
+    """ORCH-6376: "All sites" on and no site listed: the public page opens. This computer, the local network and the
+    metadata address stay shut under their addresses, under names that point there and through a redirect. Off again,
+    the open browser is back to its (empty) list. The attacker's page is left alone here: the script's packet record
+    counts every packet to it as a leak (test_wall_local.py reads it with the switch on)."""
+    paths.save_sites(ws, TID, [])
     paths.save_workspace_sites(ws, [], True)
-
-    def leaks(since):
-        return [h for h in since if h["who"] not in ("site", "evil") or h["method"] not in ("GET", "HEAD")]
-
-    code, out = run(capsys, "open", "http://evil.test/")
-    assert code == 0, out
-    assert any(h["who"] == "evil" for h in world.new())
-    code, out = run(capsys, "go", "http://site.test/hostile")
-    assert code == 0, out
-    time.sleep(6)
+    code, out = run(capsys, "open", "http://site.test/")
+    assert code == 0 and "Opening hours" in out, out
     for url in (
         "http://local.test/",
         "http://meta.test/latest/meta-data/",
         "http://lan.test/",
         "http://both.test/",
         "http://mapped6.test/",
+        "https://local.test/",
         "http://10.0.0.5/",
         "http://site.test/r?to=http://169.254.169.254/",
         "http://site.test/r?to=http://meta.test/",
+        "http://site.test/r?to=http://lan.test/",
     ):
         _code, out = run(capsys, "go", url)
         assert "canary" not in out, (url, out)
-    assert leaks(world.new()) == [], leaks(world.new())
-    for name in LOCAL_NAMES:
+    assert world.leaks() == [], world.leaks()
+    for name in LOCAL_NAMES:  # no list was asked: only the address check stopped them
         mine = [n for n in net_log(ws) if n["host"] == name]
         assert mine and all(n["verdict"] == "blocked" and "points to" in n["why"] for n in mine), (name, mine)
 
     paths.save_workspace_sites(ws, [], False)
     seen = len(world.new())
-    code, out = run(capsys, "go", "http://evil.test/")
+    code, out = run(capsys, "go", "http://site.test/")
     assert code == 2 and "site list" in out, out
-    assert [h for h in world.new()[seen:] if h["who"] != "site"] == []
+    assert world.new()[seen:] == []
