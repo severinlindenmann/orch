@@ -821,6 +821,7 @@ HINTS = {
     "check stop": _on_ticket,
     "check wont-do": _on_ticket,
     "ticket model": _on_ticket,
+    "ticket choices": _on_ticket,
     "ticket kind": _on_ticket,
     "check note": _on_ticket,
     "check record": _record,
