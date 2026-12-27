@@ -32,6 +32,14 @@ def waiting(run, rel, new_ticket):
         "Guten Tag",
         "Hello?",
         "Salut, bonjour",
+        "Hello :)",
+        "Hi 👋🏽",
+        "Hallo~",
+        "Hello…",
+        "Hoi zäme",
+        "Hey hey",
+        "Grüss Gott",
+        "Hello and good morning",
     ],
 )
 def test_a_pure_hello(said):

@@ -36,11 +36,14 @@ _POLITE = re.compile(
     r"|(?:liebe|viele|beste|freundliche) grüsse|schönen (?:tag|abend)"
 )
 _PARTS = re.compile(r"[.!,;:\n]+| [-–—] ")
-_HELLO = re.compile(
-    r"(?:hello|hi|hey|hallo|hoi|grüezi|moin|servus|salut|bonjour|bonsoir|buongiorno|ciao"
+_GREETING = (
+    r"(?:hello|hi|hey|hallo|hoi|sali|grüezi|grüss gott|moin|servus|salut|bonjour|bonsoir|buongiorno|ciao|hola|hej"
     r"|good (?:morning|afternoon|evening|day)|guten (?:morgen|tag|abend))"
-    r"(?: there| all| everyone| again| zusammen| miteinander)?"
 )
+_HELLO = re.compile(
+    rf"{_GREETING}(?: (?:and )?{_GREETING})*(?: there| all| everyone| again| zusammen| zäme| miteinander)?"
+)
+_SMILEY = re.compile(r"[:;]-?[)(dp]+")
 
 
 def _phrases(raw: str) -> list[str]:
@@ -57,7 +60,10 @@ def only_hello(text) -> bool:
     raw = unicodedata.normalize("NFC", str(text or ""))
     if len(raw) > MAX:
         return False
-    parts = _phrases(raw.replace("?", "."))
+    # a smiley, a skin tone, "…" or "~" say no more than the emoji _phrases drops
+    raw = _SMILEY.sub(" ", raw.lower())
+    raw = "".join("" if unicodedata.category(c) in ("Sk", "Cf") and c != "~" else c for c in raw)
+    parts = _phrases(re.sub(r"[?~…]", ".", raw))
     return bool(parts) and all(_HELLO.fullmatch(p) for p in parts)
 
 
