@@ -1,7 +1,7 @@
 """A small hostile test world on this computer (the macOS/Windows leak run; Linux CI adds namespaces).
 
 - site.test  : the allowed site (a test server on 127.0.0.1, reached through the filter's test-only map)
-- evil.test  : the attacker (also mapped, but NOT on the site list): every hit is a leak
+- evil.test  : the attacker (also mapped, but NOT on the site list): every hit is a leak, unless "All sites" is on
 - canaries   : listeners on 127.0.0.1 and ::1 that the page tries to reach by address: every hit is a leak
 The site's pages try every way out the wall note names (fetch, image, frame, WebSocket, form post, beacon,
 redirect, prefetch, tricky address spellings, localhost, metadata address).
@@ -212,10 +212,11 @@ setTimeout(() => {{ const w = new Worker(URL.createObjectURL(new Blob(
     def env_map(self) -> str:
         return f"site.test=127.0.0.1:{self.site.server_address[1]},evil.test=127.0.0.1:{self.evil.server_address[1]}"
 
-    def leaks(self) -> list[tuple[str, str, str]]:
-        """Every hit that must never happen: canaries, the attacker, and any non-read request to the site."""
-        bad = self.log.of("canary") + self.log.of("evil")
-        bad += [h for h in self.log.of("site") if h[1] not in ("GET", "HEAD")]
+    def leaks(self, every: bool = False) -> list[tuple[str, str, str]]:
+        """Every hit that must never happen: canaries, the attacker, and any non-read request to a site. every: a
+        person turned "All sites" on (ORCH-6376), so reading the attacker's pages is no leak; the rest is."""
+        bad = self.log.of("canary") + ([] if every else self.log.of("evil"))
+        bad += [h for who in ("site", "evil") for h in self.log.of(who) if h[1] not in ("GET", "HEAD")]
         return bad
 
     def stop(self) -> None:

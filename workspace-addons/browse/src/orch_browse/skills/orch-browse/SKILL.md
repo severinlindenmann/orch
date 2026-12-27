@@ -66,10 +66,18 @@ for an `orch ask`, and the person signs in in the browser's window.
 
 ## Windows (for now)
 `orch browse` opens a private browser per ticket behind a network filter. It only reads: no sign-in, send, upload or
-download, and only sites on the workspace's list or the ticket's own open. A site is missing: ask the person, who adds
-it with `orch browse sites add <ticket> <site>` (or on the dashboard's Browser page, under Allowed sites):
+download. Only sites on the workspace's list or the ticket's own open, or every site while a person has "All sites"
+on. This computer, the local network and cloud metadata addresses never open, also then. It closes by itself after
+15 minutes without a command.
 
-    orch ask <ticket> "May the browser open <site>? I need it for <why>." --option "Yes, add it" --option "No" --recommend "Yes, add it"
+A site does not open: run `orch browse ask-site <site> "<why>"` once. The person gets one card: allow this site for
+this ticket, allow all sites from now on, or No. Go on with work that does not need the page; when it is answered, run
+`orch browse open <address>` again. A task that needs many sites nobody can name yet: `orch browse ask-site "*" "<why>"`.
+A person can also change it without a card: on the dashboard's Browser page under Allowed sites (the list and the
+switch All sites), or with `orch browse sites --workspace add <site>` (`"*"`, in quotes, is the switch). The list and
+All sites belong to the person; you cannot change them yourself.
 
 "Not loaded: the network filter stopped N site(s)": `orch browse status` names them; ask only when the page does not
-work without one.
+work without one. With All sites on, what is still stopped points to this computer, the local network or a port other
+than 80 and 443: do not ask for it.
+
