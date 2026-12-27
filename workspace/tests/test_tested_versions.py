@@ -10,12 +10,12 @@ from urllib.error import HTTPError, URLError
 
 import pytest
 
-from orch import addons
+from orch import addons, addons_tested
 from orch.errors import Refused
 
 ROOT = Path(__file__).resolve().parents[2]
 LIST = ROOT / "workspace" / "tested-versions.txt"
-FETCH = addons._fetch_tested  # the real one; conftest replaces it in every test
+FETCH = addons_tested._fetch_tested  # the real one; conftest replaces it in every test
 SRC = "https://github.com/a/b"
 posix = pytest.mark.skipif(os.name == "nt", reason="a POSIX shell script")
 
@@ -31,7 +31,7 @@ def test_the_list_matches_the_lock_files():
     text = LIST.read_text(encoding="utf-8")
     assert text == _script().text(), "run: python scripts/tested_versions.py"
     assert "cryptography==" in text and "hatchling==" in text
-    assert all(addons._TESTED_LINE.fullmatch(ln) for ln in text.splitlines())
+    assert all(addons_tested._TESTED_LINE.fullmatch(ln) for ln in text.splitlines())
 
 
 def test_the_core_wins_and_an_undecided_package_is_left_out(tmp_path):
@@ -55,8 +55,8 @@ def source(monkeypatch):
     monkeypatch.setattr(addons, "repo", lambda: SRC)
     monkeypatch.setattr(addons, "ref", lambda: "main")
     monkeypatch.setattr(addons, "_is_local", lambda r: False)
-    monkeypatch.setattr(addons, "_fetch_tested", lambda r, at: "pillow==1.0\n")
-    monkeypatch.setattr(addons, "_uv_holds_versions", lambda: True)
+    monkeypatch.setattr(addons_tested, "_fetch_tested", lambda r, at: "pillow==1.0\n")
+    monkeypatch.setattr(addons_tested, "_uv_holds_versions", lambda: True)
 
 
 BUILT_IN = {"name": "focus", "source": "built-in", "version": "0"}
@@ -70,10 +70,10 @@ def test_an_update_hands_the_list_to_uv(source):
 
 
 def test_an_addon_from_elsewhere_or_an_old_uv_still_updates(source, monkeypatch, capsys):
-    assert addons._tested_flags([{"name": "mine", "source": "/x/mine"}]) == []
+    assert addons_tested._tested_flags([{"name": "mine", "source": "/x/mine"}]) == []
     assert "mine is not part of orch" in capsys.readouterr().out
-    monkeypatch.setattr(addons, "_uv_holds_versions", lambda: False)
-    assert addons._tested_flags([BUILT_IN]) == []
+    monkeypatch.setattr(addons_tested, "_uv_holds_versions", lambda: False)
+    assert addons_tested._tested_flags([BUILT_IN]) == []
     assert "too old" in capsys.readouterr().out
 
 
@@ -87,7 +87,7 @@ def test_an_orch_without_a_list_has_none_and_no_answer_is_refused(monkeypatch):
 
         monkeypatch.setattr("urllib.request.urlopen", urlopen)
 
-    monkeypatch.setattr(addons.time, "sleep", lambda s: None)
+    monkeypatch.setattr(addons_tested.time, "sleep", lambda s: None)
     answer(HTTPError("u", 404, "no", {}, None))
     assert FETCH(SRC, "main") is None
     assert asked == ["https://raw.githubusercontent.com/a/b/main/workspace/tested-versions.txt"]
