@@ -227,6 +227,10 @@ the real browser does not exist (macOS, Windows): the walled one answers there a
   ends within a second. The helpers' `orch-browser` server answers without a tool and says to use `orch browse`.
 - **Off**: the real browser starts at the next use, with every login. A ticket's walled browser still open ends by itself.
 - `GET /api/browse/sites` has `locked`: true, false, or null where there is no switch.
+- **With "All sites" on** (ORCH-6376) a locked browser opens any site, still only to read. The page shows that switch where the
+  list counts for helpers, and wherever it is on, so it can always be turned off.
+- **Kept sign-ins** (ORCH-4537) stay listed. Forgetting one site needs the real browser, so that is refused; forgetting all deletes
+  the closed browser's folder and starts nothing. `GET /api/browse/signins` has `locked` too.
 - **Limits, said plainly**: it covers orch's own browser, not other web tools a helper may have. A helper that leaves orch's commands
   for its own shell can change the file or read the profile, as it can the site list (R5.3). Moving the browser into a container
   (concept ORCH-4531, option C) would close that.

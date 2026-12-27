@@ -89,3 +89,6 @@ picture; the product gets the real pictures from the browser add-on's stream.
 - `?lock=closing`: the switch waits while the shared browser closes ("Closing the shared browser…"). `?lock=error`: what went wrong, under it.
 - One click each way, no question before it: the logins stay and the switch says that open pages close.
 - With locked mode off the page never asks "Which sites may helpers open?": every site opens for them.
+- "All sites" shows with locked mode on (and where there is no shared browser); with locked mode off only while it is on. While it
+  is on, the locked mode line says "only reads", without "the sites on this list".
+- Signed-in sites with locked mode on: the list and "Forget all", no "Forget sign-in" per site and no "Every ticket can use these".
