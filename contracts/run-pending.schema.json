@@ -52,10 +52,11 @@
       "required": ["kind"],
       "properties": {
         "kind": {
-          "enum": ["queued", "phone_text", "phone_ticket", "peer_text", "peer_task", "relay_answer", "webhook", "webhook_released"],
-          "description": "The line of the start rule that is asked for it. A person's own words need no wake (queued)."
+          "type": "string",
+          "pattern": "^[a-z][a-z_]{1,31}$",
+          "description": "The line of the start rule (orch.startrule.RULES) that is asked for it. A person's own words need no wake (queued)."
         },
-        "msg": {"type": "string", "pattern": "^m_[a-z0-9]+$", "description": "The relay message it came with."},
+        "msg": {"type": "string", "pattern": "^m_[a-z0-9]+$", "description": "The message it came with."},
         "n": {"type": "integer", "minimum": 0, "description": "Starts that did not work; at 3 it is left for a person."},
         "began": {"$ref": "#/$defs/time", "description": "A start was tried now: written before it, so a stop in between is seen."},
         "run": {"type": "string", "maxLength": 40, "description": "The run that has it: it waits no more."},
