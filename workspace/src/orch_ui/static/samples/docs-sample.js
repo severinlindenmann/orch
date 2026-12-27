@@ -2027,8 +2027,8 @@ window.DOCS_SAMPLE = {
   {
    "id": "browse",
    "icon": "eye",
-   "title": "Browser on macOS and Windows",
-   "one": "On macOS and Windows a helper reads web pages in its own private browser; only sites you allow open.",
+   "title": "Browser on Windows",
+   "one": "On Windows a helper reads web pages in its own private browser; only sites you allow open.",
    "steps": [
     {
      "who": "you",
@@ -2082,7 +2082,7 @@ window.DOCS_SAMPLE = {
    "good": [
     "One browser per ticket, deleted at the end: no sign-in, cookie or history stays behind.",
     "No AI call in the filter: a program decides each connection and writes it to the ticket's network log.",
-    "On Linux helpers use the shared browser instead: see the next page."
+    "On Linux and macOS helpers use the shared browser instead: see the next page."
    ],
    "related": [
     "helper-run",
@@ -2144,7 +2144,7 @@ window.DOCS_SAMPLE = {
    "id": "browse-shared",
    "icon": "eye",
    "title": "Shared browser: watch or control",
-   "one": "On Linux a workspace keeps one browser that stays signed in; helpers use it, you watch or take control.",
+   "one": "On Linux and macOS a workspace keeps one browser that stays signed in; on Linux you watch or take control.",
    "steps": [
     {
      "who": "helper",
@@ -2184,7 +2184,7 @@ window.DOCS_SAMPLE = {
     }
    ],
    "good": [
-    "On a Mac the browser is a window on that computer; watch and control in the dashboard work on Linux.",
+    "On a Mac the browser is a minimised window on that computer, and you use it there; a page that opens a tab by itself brings it to the front.",
     "Files of the computer and the browser's settings pages do not open in it, for you or a helper.",
     "No AI call in any of this: a program decides who has the browser."
    ],

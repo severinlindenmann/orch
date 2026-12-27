@@ -277,6 +277,7 @@ class Server:
             uploadable=lambda name: may_upload(root, folder, name),
             downloads=folder / "incoming",
             downloaded=lambda t, got, name, url: keep_download(root, folder, t, got, name, url),
+            own_window=realbrowser.mac(),
         )
         self.blocked = False  # files and settings pages were tried in the browser that runs, and do not open
         self.hold = hold.Hold(self.door, lambda t, text: hold.ticket_line(root, t, text), self.state)
@@ -290,6 +291,8 @@ class Server:
         """The screen to show, or why there is none."""
         if self.stopping.is_set() or not self.browser.running() or not self.gone or self.gone.done():
             raise screen.NoView("No browser is open.")
+        if realbrowser.mac():
+            raise screen.NoView("On a Mac the browser is a window on that computer: click it in the Dock.")
         if not self.browser.display:
             raise screen.NoView("The browser has no screen here (Xvfb is missing). A person installs xvfb.")
         if not self.blocked:
@@ -449,7 +452,8 @@ class Server:
                 if not self.browser.running():
                     await self._after_end()
                     self.state(why="the browser stopped by itself; it starts again on the next use")
-        elif self.browser.proc is not None and quiet > self.idle:
+        elif self.browser.proc is not None and quiet > self.idle and not realbrowser.mac():
+            # on a Mac a person uses the window itself, which orch does not see: it never closes under their hands
             await self.close_browser("nobody used it for a while")
         elif not self.service and self.browser.proc is None and not self.keys and quiet > self.idle:
             self.stopping.set()  # a process of its own does not stay for nothing
@@ -501,7 +505,7 @@ BUSY = 3
 
 def serve(root: Path, service: bool = False) -> int:
     if not realbrowser.supported():
-        print("The real browser works on Linux for now.")
+        print("The real browser works on Linux and macOS.")
         return 2
     os.umask(0o077)  # every file here is the person's alone
     folder = home(root)
@@ -606,7 +610,7 @@ def _spawn(root: Path, folder: Path) -> None:
 def ensure(root: Path) -> int:
     """The door's port; starts the process that looks after the browser when it does not run."""
     if not realbrowser.supported():
-        raise Refused("The real browser works on Linux for now. Use orch browse open here.")
+        raise Refused("The real browser works on Linux and macOS. Use orch browse open here.")
     folder = home(root)
     port = health(folder)
     if port:
@@ -662,8 +666,7 @@ def stop(root: Path) -> bool:
     if not (_is_service(root) and _services(root, "stop", SERVICE, "--json") is not None):
         pid = paths.read_state(folder).get("pid")
         try:  # only a process that is still ours: a pid can belong to another program by now
-            words = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
-            if not isinstance(pid, int) or not {b"real", b"serve"} <= set(words):
+            if not isinstance(pid, int) or not {"real", "serve"} <= realbrowser.command_words(pid):
                 raise Refused("The browser's process could not be found. Restart the computer to end it.")
             os.kill(pid, signal.SIGTERM)
         except (FileNotFoundError, ProcessLookupError):

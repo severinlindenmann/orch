@@ -41,6 +41,9 @@ OPENING_SECONDS = 3  # and a tab it was opening gets this to appear
 # a helper that connects meanwhile waits this long, then hears why (Playwright gives up at 30)
 WAIT_SECONDS = 25
 
+# A Mac's window that never takes the front from the person (spike ORCH-4533)
+BEHIND = {"newWindow": True, "background": True, "windowState": "minimized"}
+
 # Page areas a client may use on its own tab. Target, Browser and Storage have rules of their own below.
 PAGE_DOMAINS = frozenset(
     [
@@ -364,6 +367,8 @@ class Client:
             if what == "answer":
                 return {}
             if what == "pass":
+                if method == "Page.bringToFront" and self.door.own_window:
+                    return {}  # it would raise the window over what the person is doing
                 if method == "Target.setAutoAttach":
                     params = {**params, "flatten": True}  # the old way wraps messages the door could not read
                 if method == "Page.captureScreenshot" and sid in self.tab_of:
@@ -466,6 +471,8 @@ class Client:
             if params.get("flatten") is not True:
                 raise Refuse("Attach with flatten: true.")
             return {"sessionId": await self._attach(tid, sid)}
+        if name == "activateTarget" and door.own_window:
+            return {}  # as Page.bringToFront
         return await self.link.call(f"Target.{name}", {"targetId": tid})  # closeTarget, activateTarget
 
     async def _attach(self, tid: str, parent: str | None) -> str:
@@ -509,6 +516,7 @@ class Door:
         uploadable: Callable[[str], object] = lambda name: name,
         downloads: Path | None = None,
         downloaded: Callable[[str, Path, str, str], None] = lambda _t, _f, _n, _u: None,
+        own_window: bool = False,
     ):
         self.key_ticket, self.browser, self.opened, self.used = key_ticket, browser, opened, used
         self.health = health or {}
@@ -516,6 +524,8 @@ class Door:
         # puts a download; downloaded(ticket or "", file, suggested name, address) files it (ORCH-4535).
         self.room, self.downloads, self.downloaded = room, downloads, downloaded
         self.uploadable = uploadable  # raises for a file that never goes to a site
+        # the browser is a window on the person's screen (a Mac): it stays minimised, and no helper raises it
+        self.own_window = own_window
         self.port = 0
         self.server = None
         self.numbers = itertools.count(1)
@@ -567,7 +577,10 @@ class Door:
             for t in (await self.link.call("Target.getTargets"))["targetInfos"]
             if t["type"] == "page"
         ]
-        keep = (await self.link.call("Target.createTarget", {"url": "about:blank"}))["targetId"]
+        first = {"url": "about:blank"}
+        if self.own_window:  # started with no window: this one opens minimised, behind the person's programs
+            first |= BEHIND
+        keep = (await self.link.call("Target.createTarget", first))["targetId"]
         self.context = (await self.link.call("Target.getTargetInfo", {"targetId": keep}))["targetInfo"].get(
             "browserContextId", ""
         )
@@ -722,9 +735,12 @@ class Door:
         # Always a tab behind the others, never a window: a normal new tab brings a Mac's browser to the front
         # (spike ORCH-4533).
         asked = {k: v for k, v in params.items() if k in ("url", "width", "height")}
+        asked["background"] = True
+        if self.own_window and not self.infos:  # the person closed the window: the next one is minimised too
+            asked |= BEHIND
         self.opening += 1
         try:
-            made = await self.link.call("Target.createTarget", {**asked, "background": True})
+            made = await self.link.call("Target.createTarget", asked)
             tid = made["targetId"]
             if tid not in self.infos:
                 info = (await self.link.call("Target.getTargetInfo", {"targetId": tid}))["targetInfo"]

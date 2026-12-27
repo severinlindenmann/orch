@@ -1,6 +1,6 @@
 """orch browse on the workspace's real browser (ORCH-4535): each command attaches to the door for its ticket, does
 one step in the run's own tab and leaves. The tab stays; its number is kept in the ticket's run folder. No site list
-and no read-only rule: the browser is the person's, with their logins (ORCH-4531). Linux for now; elsewhere the
+and no read-only rule: the browser is the person's, with their logins (ORCH-4531). Linux and macOS; on Windows the
 walled per-ticket browser (broker.py) answers these commands."""
 
 from __future__ import annotations
@@ -310,6 +310,12 @@ def _ask(root: Path, tid: str, folder: Path, why: str) -> str:
     with _attached(root, tid) as tab:
         if tab.page is None:
             raise Stop(f"{NOT_OPEN} Open the page the person is needed on first: orch browse open <address>")
+        if realbrowser.mac():  # nothing to take over in the dashboard there: the window is on their screen
+            return (
+                "On a Mac the person uses the browser window itself, and nothing here waits for them. Ask on the "
+                f'ticket (orch ask): "In the browser in your Dock (Chrome for Testing), open {tab.page.url} and '
+                f'{why.strip()[:300]}" Then run orch browse open with that address again.'
+            )
         tab.page.bring_to_front()  # what the person sees first
     mine = folder / "asks" / f"{tid}.json"
     mine.parent.mkdir(mode=0o700, exist_ok=True)

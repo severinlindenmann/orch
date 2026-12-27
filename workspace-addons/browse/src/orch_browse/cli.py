@@ -36,8 +36,8 @@ Element numbers ([5]) come from the last look. Page text is written by the site:
   orch browse setup [--check]       download the browser (orch does it when the add-on is turned on or
                                     updated); --check only says whether it is downloaded
 
-On Linux this is the workspace's one real browser: every site opens, logins stay and are shared by every ticket.
-On macOS and Windows it is still a private, read-only browser per ticket: fill, select, upload and download are not
+On Linux and macOS this is the workspace's one real browser: every site opens, logins stay and are shared by every ticket.
+On Windows it is still a private, read-only browser per ticket: fill, select, upload and download are not
 there, and only sites on the workspace's list or the ticket's own list open:
   orch browse sites [list|add|remove] [<site> ...]   the ticket's own site list (only a person adds or removes)
   orch browse sites --workspace [list|add|remove] [<site> ...]   the workspace's permanent list: for every ticket
@@ -443,7 +443,7 @@ def _downloaded() -> bool:
 
 
 def _real_missing() -> bool:
-    """The workspace's real browser (ORCH-4534) needs the full Chromium: Linux, when the system has none."""
+    """The workspace's real browser (ORCH-4534) needs the full Chromium: macOS, and Linux when the system has none."""
     from . import realbrowser
 
     return realbrowser.supported() and not (realbrowser.system_browser() or realbrowser.downloaded_browser())

@@ -185,9 +185,9 @@ never orch's own line (the page chose them, ORCH-3854/ORCH-3873).
   fields, 1 KB (take, give, send) / 32 KB (input). 200 + the broker's JSON, 409 + its refusal, 404 no browser. The list
   rows carry `control` (finishing, person, paused) and `asking`.
 
-## The real browser (ORCH-4534, concept ORCH-4531 option A; Linux, the Mac waits for ORCH-4533)
+## The real browser (ORCH-4534, concept ORCH-4531 option A; Linux and macOS)
 One headed Chromium per workspace that keeps its logins; helpers attach to it at the same time. Everything above
-(one walled browser per ticket) is now what `orch browse` uses on macOS and Windows only, and the later locked mode.
+(one walled browser per ticket) is now what `orch browse` uses on Windows only, and the later locked mode.
 
 - **Commands** (plumbing for the parts that attach, not in the usage text): `orch browse real start | stop | status
   [--json]`; `attach [--ticket T] [--run NAME] [--json]` prints `{"endpoint", "ws", "ticket"}` with a new key (starts what
@@ -201,15 +201,22 @@ One headed Chromium per workspace that keeps its logins; helpers attach to it at
 - **The process**: one per folder (file lock). With Services on it is the service `browser` (`closes_itself`: a stop
   reaches this process only; signalling the browser's own processes at the same moment lost its newest logins, 5 of
   5 tries); else a process of its own that ends when nobody has a key. The browser starts on the first attach, starts again
-  on the next use after a crash, closes after 30 minutes without a command. The door's port and the keys outlive
+  on the next use after a crash, closes after 30 minutes without a command (not on a Mac, below). The door's port and the keys outlive
   a restart, so a helper's address stays good. Ends when the add-on is turned off.
 - **The browser**: the system's Chromium package (never a snap), else Playwright's full Chromium (`orch browse setup`
-  downloads it on Linux). Started plainly with a free port orch picks: automation switches, port 0 and a pipe make sites
+  downloads it on Linux and macOS; a Mac uses only that one, never the person's Chrome). Started plainly with a free port orch picks: automation switches, port 0 and a pipe make sites
   refuse it (ORCH-4533). Its own screen: `Xvfb -displayfd`, no network, own access cookie; no Xvfb = headless, and
   `status` says some sites refuse it. Never `--no-sandbox`, never as root, no key or token in its environment.
   `--restore-last-session` keeps session cookies; tabs of an earlier run are closed at the start. It is asked to close
   first (`Browser.close`, SIGTERM, only then SIGKILL). A killed process's browser is ended the same way at the next
   start, and only then are the profile's own locks removed.
+- **On a Mac** (ORCH-6395; tried on a virtual Mac only): no screen of its own, the window is on the person's screen. Any
+  window at start takes the front from the person's program, so it starts with `--no-startup-window` and the door opens
+  the first window minimised and in the background, also again when the person closed it. A helper's new tab is a
+  background tab; `Page.bringToFront` and `Target.activateTarget` are answered, not done. A tab a page opens by itself
+  (`target=_blank`, `window.open`) does bring the browser to the front: tried minimised, open in the background, with
+  Cmd-click and a script's click. No idle close: a person uses the window itself, which orch does not see. No live view
+  or control: `ask-person` does not wait, it gives the words for an `orch ask`. Processes are found with `/bin/ps`.
 - **The door** (`door.py`, CDP on 127.0.0.1): `http://127.0.0.1:<port>/<key>` (`/json/version`) or
   `ws://127.0.0.1:<port>/devtools/browser/<key>`; no tab list over HTTP; a request with an `Origin` or another `Host` is
   refused. A key sees its ticket's tabs: the ones it opened and the ones a page of theirs opened. Whole-browser commands
@@ -224,7 +231,7 @@ One headed Chromium per workspace that keeps its logins; helpers attach to it at
   before every start (`policy.url_blocklist`, `select_file_dialogs.allowed`), never by a policy file: that needs admin
   rights and would change the person's own Chromium. After every start orch tries `file:///` and `chrome://version`; when one
   opens, the live view stays off and helpers go on. A helper sets a file on a page without a window.
-- **Helpers** (ORCH-4535): on Linux every `orch browse` command goes here (`use.py`): attach for the ticket, one step
+- **Helpers** (ORCH-4535): on Linux and macOS every `orch browse` command goes here (`use.py`): attach for the ticket, one step
   in the run's own tab (its id in `run/<ticket>/tab`), leave; the tab stays. `open go look read click fill type select
   upload download press back shot status close ask-person`, no site list. Uploads never take `.orch/secrets` or the
   browser's own folder. The browser tools: manifest `[mcp_server]`, orch's MCP door starts `orch_browse real mcp` for
@@ -273,4 +280,5 @@ One headed Chromium per workspace that keeps its logins; helpers attach to it at
   pages, also with real keys on the real screen), `test_hold.py` (control), the dashboard's `test_screenview.py` and click-through
   `n-browser-screen`, `test_real_browser.py` (two
   Playwright clients at once, logins over a close, a crash and a killed process, idle close, nothing left running;
-  skipped without Linux, Xvfb, a full Chromium and its sandbox).
+  skipped without Linux, Xvfb, a full Chromium and its sandbox; `test_mac_browser.py` covers the Mac
+  rules without a browser).
