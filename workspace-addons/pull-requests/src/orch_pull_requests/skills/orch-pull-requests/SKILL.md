@@ -50,9 +50,9 @@ minute. A new push needs a new ok. A pull request built on another open one that
 finding waits with it ("contains commits of #n"): get #n through, or take its commits out.
 
 Your pull request changes CI (`.github/`) or the merge queue itself: add it the same way. It runs alone in its own
-queue group and counts only once that run is green. A change to a CI workflow file (`.github/workflows/`) is only
-checked by the queue: on green the queue makes the owner's Merge card on your ticket and the owner merges it. Do
-not make that card yourself first. When the owner wrote the pull request, GitHub does not take their own review:
+queue group and counts only once that run is green. A change to a CI workflow file (`.github/workflows/`) or
+an action the workflows run (`.github/actions/`) is only checked by the queue: on green the queue makes the owner's
+Merge card on your ticket and the owner merges it. Do not make that card yourself first. When the owner wrote the pull request, GitHub does not take their own review:
 their Merge on the card stands, and you add the pull request to the queue again (without `--first`): it goes next in
 line by itself. The queue approves that very commit with its own login and merges it, without a second round when
 develop changed none of its files since its green round.

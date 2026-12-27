@@ -4,6 +4,7 @@ person merges is only checked (proof run), then marked for the person's Merge ca
 from __future__ import annotations
 
 import threading
+from pathlib import Path
 
 import pytest
 from test_queue import FakeGit, FakeGitHub, make, states, url
@@ -24,7 +25,7 @@ def members(gh, calls):
 
 def test_a_ci_change_runs_in_a_group_of_its_own_and_the_others_go_on(ws):
     add(ws, 1, 2, 3)
-    gh = FakeGitHub({1: {}, 2: {"files": [".github/actions/setup/action.yml"]}, 3: {}})
+    gh = FakeGitHub({1: {}, 2: {"files": [".github/pytest/orch_aside.py"]}, 3: {}})
     r, calls = make(ws, gh, FakeGit())
     r.run()  # a lone one is due at the start (ORCH-5215: also past #1, ahead of it in line)
     assert members(gh, calls) == [[2], [1, 3]] and set(states(ws).values()) == {"merged"}
@@ -32,7 +33,7 @@ def test_a_ci_change_runs_in_a_group_of_its_own_and_the_others_go_on(ws):
 
 def test_a_ci_change_whose_turn_has_not_come_waits_and_the_others_go_on(ws):
     add(ws, 1, 2, 3)
-    gh = FakeGitHub({1: {}, 2: {"files": [".github/actions/setup/action.yml"]}, 3: {}})
+    gh = FakeGitHub({1: {}, 2: {"files": [".github/pytest/orch_aside.py"]}, 3: {}})
     r, calls = make(ws, gh, FakeGit())
     r._since_lone = 0  # one ran just now
     r.run()
@@ -73,10 +74,11 @@ def test_the_alone_paths_can_be_set(ws):
     assert settings.alone_paths(ws) == ["infra/"]
 
 
-def test_a_workflow_change_is_proved_alone_never_merged_and_gets_the_owners_card(ws):
+@pytest.mark.parametrize("ci", [".github/workflows/ci.yml", ".github/actions/setup/action.yml"])
+def test_a_workflow_change_is_proved_alone_never_merged_and_gets_the_owners_card(ws, ci):
     add(ws, 1, 2, ticket="t_abc123")
     asked = []
-    gh = FakeGitHub({1: {"files": [".github/workflows/ci.yml"]}, 2: {}})
+    gh = FakeGitHub({1: {"files": [ci]}, 2: {}})
     r, calls = make(ws, gh, FakeGit(), ask=lambda root, tid, u: asked.append((tid, u)) or "ORCH-9")
     r.run()
     assert members(gh, calls) == [[1], [2]] and states(ws) == {1: "out", 2: "merged"}
@@ -122,8 +124,20 @@ def test_owner_change_reads_workflows_and_code_owners():
     assert runner.owner_change({"files": [{"path": ".github/CODEOWNERS"}]})
     assert runner.owner_change({"files": [{"path": "docs/CODEOWNERS"}]})
     assert runner.owner_change({"files": [{"path": ".github/workflows/README.md"}]})
-    assert not runner.owner_change({"files": [{"path": ".github/actions/a.yml"}]})
+    # ORCH-5187: the actions the workflows run are the code owner's too, every file in their folder
+    assert runner.owner_change({"files": [{"path": ".github/actions/setup-uv/action.yml"}]})
+    assert runner.owner_change({"files": [{"path": ".github/actions/setup-uv/run.sh"}]})
+    assert not runner.owner_change({"files": [{"path": ".github/pytest/orch_aside.py"}]})
     assert runner.owner_change({})  # GitHub listed no files: a person merges it (fails closed)
+
+
+def test_the_queue_leaves_every_code_owned_path_of_this_repo_to_the_owner():
+    """ORCH-5187: a folder only .github/CODEOWNERS knows would fail in the queue on GitHub's refusal."""
+    text = (Path(__file__).parents[3] / ".github" / "CODEOWNERS").read_text(encoding="utf-8")
+    owned = [x.split()[0].lstrip("/") for x in text.splitlines() if x.strip() and not x.startswith("#")]
+    assert ".github/actions/" in owned and ".github/workflows/" in owned
+    for path in owned:
+        assert runner.owner_change({"files": [{"path": path + "x" if path.endswith("/") else path}]}), path
 
 
 def test_moving_a_workflow_or_queue_file_away_counts_its_old_path():
