@@ -44,9 +44,10 @@ final class PhoneAnswerFilesTests: XCTestCase {
     private func give(_ m: AppModel, _ c: RequestCard, _ target: SendTarget, typed: String = "The blue one") async throws {
         try await m.answerRequest(c, words: AnswerFiles.words(typed, names: ["pot.jpg"]), typed: typed, files: [try picture()], in: target)
     }
-    /// An older question of the sample data that is open, and its chat.
+    /// An older question of the sample data that is open, in another chat than the feed question, and its chat.
     private func older(_ m: AppModel) throws -> (Question, SendTarget) {
-        let q = try XCTUnwrap(m.questions.first { !$0.isReview && $0.message.ticket != nil && m.answers[$0.id] == nil })
+        let taken = V2Message(MockV2.ticketQuestion())?.ticketId
+        let q = try XCTUnwrap(m.questions.first { !$0.isReview && $0.message.ticket != nil && $0.message.ticket != taken && m.answers[$0.id] == nil })
         return (q, .topic(workspace: q.message.from, ticket: q.message.ticket!))
     }
     private func until(_ what: String, _ done: () async -> Bool) async {
@@ -108,8 +109,8 @@ final class PhoneAnswerFilesTests: XCTestCase {
 
     func testClosedBetweenFilesAndAnswerSendsTheAnswerOnly() async throws {
         let box = Outbox(directory: out, phone: "ph_a"), relay = MockRelay(today: true)
-        let item = try XCTUnwrap(try box.enqueueAnswer(to: "m_q", feed: .object(["id": .string("m_x")]), answer: "a", typed: "a", files: [try picture()],
-                                                       in: .general(workspace: MockRelay.pilatus)))
+        let item = try box.enqueueAnswer(to: "m_q", feed: .object(["id": .string("m_x")]), answer: "a", typed: "a", files: [try picture()],
+                                                       in: .general(workspace: MockRelay.pilatus))
         let first = await box.flush(using: relay, route: .init(sendFeed: { _ in throw URLError(.networkConnectionLost) }))
         XCTAssertTrue(first.contains(.offline))
         box.flushWrites()
@@ -165,7 +166,8 @@ final class PhoneAnswerFilesTests: XCTestCase {
     func testOneAnswerPerQuestion() async throws {
         let (m, mock) = try await paired(); let (c, target) = try card(m)
         await mock.holdUploads(true)
-        try await give(m, c, target); try await give(m, c, target, typed: "The red one")
+        try await give(m, c, target)
+        do { try await give(m, c, target, typed: "The red one"); XCTFail("one answer per question") } catch { XCTAssertTrue(error is Outbox.AnswerOnItsWay) }
         m.chooseRequest(c, option: try XCTUnwrap(c.options.first)); XCTAssertNil(m.v2Chosen[c.id], "one is on its way")
         XCTAssertEqual(m.outbox.items.count, 2)
         await mock.holdUploads(false)
@@ -197,21 +199,46 @@ final class PhoneAnswerFilesTests: XCTestCase {
         XCTAssertTrue(m.outbox.items.isEmpty); XCTAssertEqual(m.drafts[.init(target: target)], "The blue one")
     }
 
+    func testWordsComeBackBelowWhatIsTypedAndAreOnTheDisk() async throws {
+        let (m, mock) = try await paired(); let (c, target) = try card(m)
+        await mock.queueSendFailures([403])
+        try await give(m, c, target)
+        await until("refused") { m.keptAnswer(to: c.id)?.failure != nil }
+        m.drafts[.init(target: target)] = "Something new"
+        m.chooseRequest(c, option: try XCTUnwrap(c.options.first)); await m.sendChosenRequest(c.id)   // an option instead
+        XCTAssertTrue(m.outbox.items.isEmpty)
+        XCTAssertEqual(DraftStore(besideOutbox: out)[.init(target: target)], "Something new\nThe blue one")
+        let said = await answers(mock)
+        XCTAssertEqual(said.count, 1); XCTAssertNil(said.first?["answer"]?["text"])
+    }
+
+    func testARefusedAnswerWhoseQuestionClosedDoesNotStay() async throws {
+        let (m, mock) = try await paired(feed: false); let (q, target) = try older(m)
+        await mock.queueAnswerFailures([422])
+        try await m.answerWithFiles([try picture()], to: q.id, question: q, answer: "Blue", typed: "Blue", in: target)
+        await until("refused") { m.outbox.items.contains { $0.kind == .answer && $0.failure != nil } }
+        _ = try await mock.answer(AnswerRequest(questionMessageId: q.id, answer: "DATE", clientId: "another-phone"))
+        let id = try XCTUnwrap(m.outbox.items.first { $0.kind == .answer }).clientId
+        await m.retryAnswer(id)
+        XCTAssertNil(m.outbox.item(clientId: id)); XCTAssertEqual(m.answers[q.id], "DATE"); XCTAssertEqual(m.drafts[.init(target: target)], "Blue")
+    }
+
     func testAQuestionThatClosedMeanwhileGetsNoLonelyFiles() async throws {
         let box = Outbox(directory: out, phone: "ph_a"), relay = MockRelay(today: true)
         let target = SendTarget.topic(workspace: MockRelay.pilatus, ticket: "t_7k3f9q")
         _ = try box.enqueueAnswer(to: "m_q", feed: .object([:]), answer: "a\nSee pot.jpg", typed: "a", files: [try picture()], in: target)
-        var asked = 0                                                     // open when the upload starts, closed when it ends
-        let events = await box.flush(using: relay, route: .init(sendFeed: { _ in XCTFail("closed") }, isClosed: { _ in asked += 1; return asked > 1 }))
+        var asked = 0, back: [String?] = []                                                     // open when the upload starts, closed when it ends
+        let events = await box.flush(using: relay, route: .init(sendFeed: { _ in XCTFail("closed") }, isClosed: { _ in asked += 1; return asked > 1 }, closed: { back.append($0.typedWords); XCTAssertEqual($0.answerChat, target) }))
         let sent = await relay.requests
-        XCTAssertEqual(events, [.wordsBack(target: target, words: "a")]); XCTAssertTrue(sent.isEmpty); XCTAssertTrue(box.items.isEmpty)
+        XCTAssertEqual(back, ["a"]); XCTAssertEqual(events.count, 1); XCTAssertTrue(sent.isEmpty); XCTAssertTrue(box.items.isEmpty)
     }
 
     func testAnsweredElsewhereFirstGivesTheWordsBack() async throws {
         let box = Outbox(directory: out, phone: "ph_a"), relay = MockRelay(today: true), target = SendTarget.general(workspace: MockRelay.pilatus)
+        var back: [String?] = []
         _ = try box.enqueueAnswer(to: "m_q", feed: .object([:]), answer: "a", typed: "a", files: [try picture()], in: target)
-        let events = await box.flush(using: relay, route: .init(sendFeed: { _ in throw RelayError.api(status: 409, code: "already_answered", message: "x") }))
-        XCTAssertEqual(events.last, .wordsBack(target: target, words: "a")); XCTAssertFalse(box.items.contains { $0.kind == .answer })
+        let events = await box.flush(using: relay, route: .init(sendFeed: { _ in throw RelayError.api(status: 409, code: "already_answered", message: "x") }, closed: { back.append($0.typedWords); XCTAssertTrue(box.items.contains { $0.kind == .answer }, "words first, then the item goes") }))
+        XCTAssertEqual(back, ["a"]); XCTAssertEqual(events.count, 2); XCTAssertFalse(box.items.contains { $0.kind == .answer })
     }
 
     func testAnUploadThatHardlyMovesEndsAsNotSent() async throws {
@@ -219,7 +246,7 @@ final class PhoneAnswerFilesTests: XCTestCase {
         XCTAssertEqual(box.uploadLimit(400), .seconds(120)); XCTAssertEqual(box.uploadLimit(25_000_000), .seconds(1000))
         box.uploadLimit = { _ in .milliseconds(50) }
         await relay.holdUploads(true)
-        let item = try XCTUnwrap(try box.enqueueAnswer(to: "m_q", feed: .object([:]), answer: "a", typed: "a", files: [try picture()], in: .general(workspace: MockRelay.pilatus)))
+        let item = try box.enqueueAnswer(to: "m_q", feed: .object([:]), answer: "a", typed: "a", files: [try picture()], in: .general(workspace: MockRelay.pilatus))
         let events = await box.flush(using: relay, route: .init(sendFeed: { _ in XCTFail("no files, no answer") }))
         XCTAssertEqual(events, [.failed(clientId: item.clientId, status: 0, message: "Could not send this.")])
         XCTAssertNotNil(box.item(clientId: item.clientId)?.failure)

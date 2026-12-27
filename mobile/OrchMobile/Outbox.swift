@@ -209,6 +209,8 @@ struct OutboxItem: Codable, Sendable, Equatable, Identifiable {
         guard let r = retryAfter, let t = ISO8601DateFormatter().date(from: r) else { return true }
         return t <= now
     }
+    /// The chat an answer with files belongs to.
+    var answerChat: SendTarget { ticket.map { .topic(workspace: workspace, ticket: $0) } ?? .general(workspace: workspace) }
     /// All local files of the item (attachments, voice memo, pin recordings).
     var allFiles: [PendingFile] { files + (voice.map { [$0.file] } ?? []) + (feedback?.pins.compactMap(\.voice) ?? []) }
 }
@@ -282,8 +284,8 @@ final class Outbox {
         case unauthorized
         /// The relay took an answer to a feed question (ORCH-6312).
         case feedAnswered(cardId: String)
-        /// The question closed before this answer got there: the typed words go back to the message box of its chat.
-        case wordsBack(target: SendTarget, words: String)
+        /// The question closed before this answer with files got there (its words are back, `AnswerRoute.closed`).
+        case answerClosed(clientId: String)
         /// 408 / 429 / 503: kept queued with a backoff (30 s, doubling, at most 5 min). Show "Try again later".
         case throttled(clientId: String, status: Int)
         /// No network (or a 5xx): everything stays queued, in order.
@@ -296,6 +298,11 @@ final class Outbox {
         var sendFeed: @MainActor (JSONValue) async throws -> Void = { _ in throw RelayError.network("Not connected.") }
         /// The phone knows that this answer's question is closed.
         var isClosed: @MainActor (OutboxItem) -> Bool = { _ in false }
+        /// Both are called before the item leaves the outbox, not at the end of the pass (a big file in another chat can
+        /// hold that back for minutes): the question closed first, so the typed words need another place; the relay has
+        /// the answer, so the card says so.
+        var closed: @MainActor (OutboxItem) -> Void = { _ in }
+        var answered: @MainActor (OutboxItem) -> Void = { _ in }
     }
 
     private(set) var items: [OutboxItem] = []
@@ -303,6 +310,8 @@ final class Outbox {
     private(set) var phone: String
     /// Lanes being sent right now (ORCH-3540): a second flush leaves them to the pass that runs them.
     @ObservationIgnored private var busyLanes: Set<String> = []
+    /// Items being delivered right now.
+    @ObservationIgnored private var inFlight: Set<String> = []
     /// Busy lanes a newer flush wanted: the pass that runs one goes on with it even when that pass itself stopped (the
     /// network may be back), so nothing waits for an unrelated trigger.
     @ObservationIgnored private var wantedLanes: Set<String> = []
@@ -459,10 +468,10 @@ final class Outbox {
     /// An answer in own words with its files (ORCH-6312): a message with the files in the question's chat, and the answer
     /// that names them. Both are queued in one write, so after a restart both are there or neither is; the answer leaves
     /// once the relay has the files. `typed`: the words as the person wrote them. `feed`: the message to a feed question,
-    /// else `question` is the older kind. Nil: an answer to this question is already on its way.
+    /// else `question` is the older kind. Throws when an answer to this question is already on its way.
     func enqueueAnswer(to questionId: String, question: Question? = nil, feed: JSONValue? = nil, answer: String, typed: String,
-                       files: [DraftFile], in target: SendTarget, now: Date = Date()) throws -> OutboxItem? {
-        guard liveAnswer(to: questionId) == nil else { return nil }
+                       files: [DraftFile], in target: SendTarget, now: Date = Date()) throws -> OutboxItem {
+        guard liveAnswer(to: questionId) == nil else { throw AnswerOnItsWay() }
         let first = try made(MessageDraft(files: files), to: target, now: now)
         var item = OutboxItem(clientId: feed?["answer"]?["client_id"]?.string ?? UUID().uuidString.lowercased(), phone: phone, kind: .answer,
                               workspace: question?.message.from ?? target.workspace, createdAt: first.createdAt, ticket: target.ticket,
@@ -472,12 +481,13 @@ final class Outbox {
         items += [first, item]; save()
         return item
     }
+    struct AnswerOnItsWay: LocalizedError { var errorDescription: String? { "Your chosen answer is being sent." } }
     /// The answer that waits for the files of this message.
     private func answer(after clientId: String) -> OutboxItem? { items.first { $0.after == clientId } }
     /// The write of a just-queued answer with files failed: both go and the composer keeps everything. False when they may
     /// stay: they reached the disk, or the files are already on their way.
     func dropUnsaved(answer clientId: String) -> Bool {
-        guard let item = item(clientId: clientId), !onDisk.contains(clientId), item.after != nil, !busyLanes.contains(Self.lane(of: item)) else { return false }
+        guard let files = item(clientId: clientId)?.after, !onDisk.contains(clientId), !inFlight.contains(files) else { return false }
         discard(clientId)
         return true
     }
@@ -822,6 +832,7 @@ final class Outbox {
             let id = item.clientId
             tried.insert(id)
             if !item.isDue(now: now) { pass.stop(nil); return }      // backing off: the relay is busy, everything waits
+            inFlight.insert(id); defer { inFlight.remove(id) }
             do { pass.events.append(try await deliver(item, client, pass.route)) }
             catch let error where self.item(clientId: id) == nil {
                 _ = error; continue   // discarded while it was sending (a tap on the upload ring, ORCH-3434): nothing to report
@@ -838,9 +849,9 @@ final class Outbox {
                         pass.events.append(.throttled(clientId: id, status: status)); pass.stop(nil); return
                     }
                     if status >= 500 { pass.stop(.offline); return }
-                    if item.kind == .answer && status == 409, let back = wordsBack(id) { pass.events.append(back) }
+                    if status == 409, item.typedWords != nil, let kept = self.item(clientId: id) { pass.route.closed(kept) }
                     if item.feedAnswer != nil && status == 409 {
-                        discard(id)   // settled somewhere else: the card shows where
+                        discard(id); pass.events.append(.answerClosed(clientId: id))   // settled somewhere else: the card shows where
                     } else if item.kind == .answer && status == 409 && code == "already_answered" {
                         pass.events.append(.answerTaken(clientId: id, questionMessageId: item.questionMessageId ?? "", message: message)); discard(id)
                     } else if item.kind == .answer && status == 409 && code == "taken_back" {
@@ -918,18 +929,12 @@ final class Outbox {
         change(&items[i]); save()
     }
 
-    /// The typed words of an answer with files, for the message box of its chat; nil when there are none.
-    private func wordsBack(_ id: String) -> Event? {
-        guard let item = item(clientId: id), let words = item.typedWords, !words.isEmpty else { return nil }
-        let target: SendTarget = item.ticket.map { .topic(workspace: item.workspace, ticket: $0) } ?? .general(workspace: item.workspace)
-        return .wordsBack(target: target, words: words)
-    }
     /// The files of an answer whose question closed meanwhile do not leave alone: both go.
     private func droppedAsClosed(_ filesId: String, _ route: AnswerRoute) -> Event? {
         guard let answer = answer(after: filesId), route.isClosed(answer) else { return nil }
-        let back = wordsBack(answer.clientId) ?? .wordsBack(target: .general(workspace: answer.workspace), words: "")
+        route.closed(answer)
         discard(filesId)
-        return back
+        return .answerClosed(clientId: answer.clientId)
     }
 
     private func deliver(_ item: OutboxItem, _ client: any RelayAPI, _ route: AnswerRoute) async throws -> Event {
@@ -957,7 +962,10 @@ final class Outbox {
                 throw error
             }
             if item.verdict != nil { mark(item.clientId) { $0.sentMessageId = messageId; $0.retryAfter = nil; $0.throttleCount = nil } }   // stays until the result
-            else { discard(item.clientId) }
+            else {
+                if item.typedWords != nil { route.answered(item) }
+                discard(item.clientId)
+            }
             if item.feedAnswer != nil { return .feedAnswered(cardId: item.questionMessageId ?? messageId) }
             return .answered(clientId: item.clientId, questionMessageId: item.questionMessageId ?? messageId, answer: item.answer ?? "")
         }

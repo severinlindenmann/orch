@@ -82,10 +82,8 @@ extension AppModel {
 
     /// Not sent: drop it; the card shows the options again. Words typed with files go back to the message box (ORCH-6312).
     func discardAnswer(_ clientId: String) {
-        let item = outbox.item(clientId: clientId)
+        if let item = outbox.item(clientId: clientId) { putBack(item) }
         outbox.discard(clientId)
-        guard let item, let words = item.typedWords else { return }
-        putBack(words, in: item.ticket.map { .topic(workspace: item.workspace, ticket: $0) } ?? .general(workspace: item.workspace))
     }
 
     /// The answer with files to a feed question that is kept on this phone: on its way, or not sent.

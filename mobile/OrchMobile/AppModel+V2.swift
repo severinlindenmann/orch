@@ -437,10 +437,8 @@ extension AppModel {
     /// `coldStart`: iOS woke the app for a tap on a notification, and the first pull may not have said yet which relay this is.
     func answerRequest(_ card: RequestCard, option: RequestCard.Option, coldStart: Bool = false) async {
         guard v2Pending[card.id] == nil, card.isOpen else { return }
-        if let kept = keptAnswer(to: card.id) {   // one answer per question; a refused one makes room (ORCH-6312)
-            guard kept.failure != nil else { return }
-            outbox.discard(kept.clientId)
-        }
+        dropRefusedAnswer(to: card.id)   // one answer per question; a refused one with files makes room (ORCH-6312)
+        guard keptAnswer(to: card.id) == nil else { return }
         guard let phone = phoneId, signsWrites || (coldStart && feedOn == nil && PhoneKey.current() != nil) else { showProblem("Pair this phone again to answer here."); return }
         setV2Answer(card.id, accepted: .some(nil), failed: .some(nil))
         if option.kind == .own { v2OwnWords[card.id] = option.label }

@@ -170,8 +170,7 @@ struct Composer: View {
             // an answer with files that did not get there: its words are back (ORCH-6312)
             .onChange(of: model.wordsBackTick) { _, _ in
                 guard let target, let words = model.drafts[draftKey(target)] else { return }
-                if !isAnswering, savedDraft == nil { if text.isEmpty { text = words } }
-                else if savedDraft?.isEmpty == true { savedDraft = words }
+                if !isAnswering, savedDraft == nil { text = words } else { savedDraft = words }
             }
             .onChange(of: target) { _, new in
                 let draft = new.flatMap { model.drafts[draftKey($0)] } ?? ""

@@ -675,6 +675,7 @@ final class AppModel {
     /// again drops the refused copy first.
     func chooseAnswer(_ q: Question, _ option: String, discard: Bool = false) {
         guard answers[q.id] == nil, pendingAnswers[q.id] == nil, !sendingAnswers.contains(q.id) else { return }
+        dropRefusedAnswer(to: q.id)
         if let refused = outbox.items.first(where: { $0.kind == .answer && $0.questionMessageId == q.id && $0.failure != nil }) {
             outbox.discard(refused.clientId)
         }
@@ -1391,6 +1392,7 @@ final class AppModel {
         if discard && !QuestionCardRules.showsDiscard(q) { return }
         if q.isAllow && !q.message.body.options.contains(option) { return }
         let me = credentials?.phoneId
+        dropRefusedAnswer(to: q.id)
         outbox.enqueueAnswer(question: q, answer: option, discard: discard)
         markAnswered(q)
         let events = await outbox.flush(using: client, route: answerRoute)
@@ -1492,12 +1494,12 @@ final class AppModel {
                     announcement = NotSentNote.spoken(NotSentNote.text(status: status))
                 }
                 errorTick += 1
-            case .feedAnswered(let id):
-                setV2Answer(id, accepted: .some(RequestCard.Option.ownId), failed: .some(nil)); announcement = "Answer sent"
+            case .feedAnswered:
+                announcement = "Answer sent"
                 Task { [weak self] in await self?.pullItemsNow() }
-            case .wordsBack(let target, let words):
-                putBack(words, in: target)
-                message = "This question is already answered."; errorTick += 1; announcement = message
+            case .answerClosed:
+                sayAlreadyAnswered()
+                Task { [weak self] in await self?.pullItemsNow() }
             case .unauthorized: handle(RelayError.unauthorized)
             case .throttled: announcement = "Try again later"
             case .offline: break
@@ -1582,7 +1584,8 @@ final class AppModel {
     /// after a restart. Throws when nothing was kept (the composer still has everything).
     func answerWithFiles(_ files: [DraftFile], to questionId: String, question: Question? = nil, feed: JSONValue? = nil,
                          answer: String, typed: String, in target: SendTarget) async throws {
-        guard let item = try outbox.enqueueAnswer(to: questionId, question: question, feed: feed, answer: answer, typed: typed, files: files, in: target) else { return }
+        dropRefusedAnswer(to: questionId)
+        let item = try outbox.enqueueAnswer(to: questionId, question: question, feed: feed, answer: answer, typed: typed, files: files, in: target)
         if await !outbox.waitUntilSaved(item.clientId), outbox.dropUnsaved(answer: item.clientId) { throw Outbox.SaveProblem.notSaved }
         if let question { markAnswered(question) }
         sendingAnswers.insert(questionId)
@@ -1594,19 +1597,40 @@ final class AppModel {
                   guard let self, let q = item.questionMessageId else { return false }
                   if item.feedAnswer != nil { return self.v2.requests[q].map { !$0.isOpen } ?? false }
                   return self.answers[q] != nil || self.takenBackRefused.contains(q)
+              },
+              closed: { [weak self] in self?.putBack($0) },
+              answered: { [weak self] item in
+                  guard let self, let q = item.questionMessageId else { return }
+                  if item.feedAnswer != nil { self.setV2Answer(q, accepted: .some(RequestCard.Option.ownId), failed: .some(nil)) }
+                  else { self.answerSentAt[q] = Date(); self.answers[q] = item.answer ?? "" }
               })
     }
-    /// Words of an answer that did not get there: they wait in the message box of their chat (never over a newer text).
+    /// A refused answer with files whose question closed has no card left with Try again: its words come back, it goes.
+    private func dropRefusedOfClosed() {
+        let route = answerRoute
+        for item in outbox.items where item.typedWords != nil && item.failure != nil && route.isClosed(item) {
+            discardAnswer(item.clientId); sayAlreadyAnswered()
+        }
+    }
+    /// Another answer takes the place of a refused one with files: what was typed comes back.
+    func dropRefusedAnswer(to questionId: String) {
+        for item in outbox.items where item.typedWords != nil && item.failure != nil && item.mayBeStored != true && item.questionMessageId == questionId { discardAnswer(item.clientId) }
+    }
+    private func sayAlreadyAnswered() { message = "This question is already answered."; errorTick += 1; announcement = message }
+    /// Words of an answer that did not get there: they wait in the message box of their chat, below what is typed there.
+    /// On the disk before the answer leaves the outbox, so they are never in neither place.
     private(set) var wordsBackTick = 0
-    func putBack(_ words: String, in target: SendTarget) {
-        let key = DraftStore.Key(target: target)
-        guard !words.isEmpty, (drafts[key] ?? "").isEmpty else { return }
-        drafts[key] = words; wordsBackTick += 1
+    func putBack(_ item: OutboxItem) {
+        guard let words = item.typedWords, !words.isEmpty else { return }
+        let key = DraftStore.Key(target: item.answerChat), typed = drafts[key] ?? ""
+        drafts[key] = typed.isEmpty ? words : typed + "\n" + words
+        drafts.saveNow(); DraftStore.flush(); wordsBackTick += 1
     }
 
     func flushOutbox() async {
         await restored()
         let me = credentials?.phoneId
+        dropRefusedOfClosed()
         guard !outbox.items.isEmpty, credentials != nil || useMock else { return }
         if outbox.items.contains(where: { $0.isWritingDown && !writingDown.contains($0.clientId) }) {
             Task { [weak self] in await self?.writeDownWaitingVoices() }   // left from before a relaunch
