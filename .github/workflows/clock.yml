@@ -77,13 +77,13 @@ jobs:
         run: |
           ws=
           case "$PART" in
-            workspace-1) ws=1/2; dirs="workspace-addons/insights/ workspace-addons/files/" ;;
+            workspace-1) ws=1/2; dirs="workspace-addons/files/" ;;
             workspace-2) ws=2/2; dirs="workspace-addons/usage/" ;;
             dashboard) dirs="workspace-addons/dashboard/ workspace-addons/monitor/ workspace-addons/skills/" ;;
             factory) dirs="workspace-addons/factory/ workspace-addons/browse/" ;;
             sync) dirs="workspace-addons/sync/ workspace-addons/automation/ workspace-addons/fleet/ workspace-addons/focus/" ;;
             # everything else, a new add-on too
-            rest) dirs=$(ls -d workspace-addons/*/ | grep -vE '/(insights|files|usage|dashboard|monitor|skills|factory|browse|sync|automation|fleet|focus)/$') ;;
+            rest) dirs=$(ls -d workspace-addons/*/ | grep -vE '/(files|usage|dashboard|monitor|skills|factory|browse|sync|automation|fleet|focus)/$') ;;
           esac
           echo "DIRS=$(echo $dirs)" >> "$GITHUB_ENV"
           echo "WS_PART=$ws" >> "$GITHUB_ENV"
