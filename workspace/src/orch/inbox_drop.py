@@ -607,12 +607,14 @@ def put(
     to_closed: bool = False,
     why: str = "",
     made: bool = False,
+    starts: bool = False,
 ) -> dict:
     """Put Inbox items (ids or group ids) on ticket `ref` as ONE note with all their files. Items on this
     ticket already are skipped; an item on another ticket is refused (move it with orch chat move). Returns
     {ticket, key, put: [ids], skipped: [ids], files: [names], failed: [names], started, why_not}.
     to_closed (ORCH-4281, the drop place on a ticket page): a person may add to a closed ticket too; it stays
-    closed and nothing starts or wakes for it. `made`: the ticket was made for these items just now."""
+    closed and nothing starts or wakes for it. `made`: the ticket was made for these items just now. `starts`
+    (how "space"): the space may start its helper; this only notes it, inbox_start asks and starts."""
     from orch import inbox_keeper, inbox_place, inbox_space, inbox_suggest
 
     if how not in HOW:
@@ -650,6 +652,9 @@ def put(
                 raise Refused(f"The sender of {e['id']} may not reach {key}.")
         if how == "space" and not inbox_space.may_put(root, e, tid):
             raise Refused(f"{e['id']} may not go on {key} by itself: a person puts it there.")
+        if how == "agent" and inbox_space.with_lead(e):
+            inbox_space.refuse_elsewhere(root, e, tid, key)
+            why = why or "its lead helper decided"
         todo.append(e)
     have = set(((t.get("ext") or {}).get("relay") or {}).get("messages") or [])
     todo = [e for e in todo if e["id"] not in have]
@@ -700,6 +705,8 @@ def put(
     note = _note(root, todo, res["files"], res["failed"], how, reason)
     # ORCH-6223: what came in by a space keeps it, so the space's "Came in" list shows where it went
     done = {"state": "done", **({"why": why} if why else {}), "new": made or reason == "new"}
+    if starts and how == "space":
+        done["start"] = "waits"
     todo = [{**e, "space": {**e["space"], **done}} if e.get("space") else e for e in todo]
     wrote: list[str] = []
 
@@ -728,8 +735,10 @@ def put(
         return res
     first = todo[0]
     outside = any(e.get("source") not in OWN for e in todo)
-    if closed or outside or how == "space":  # closed (ORCH-4281): a note only; the ticket stays closed
-        ok, why_not = False, startrule.ask("outside" if outside else "space", t, closed=closed).why
+    if how == "space":  # ORCH-6224: inbox_start asks the rule for these
+        ok, why_not = False, "its space says whether one starts"
+    elif closed or outside:  # closed (ORCH-4281): a note only; the ticket stays closed
+        ok, why_not = False, startrule.ask("outside", t, closed=closed).why
     else:
         ok, why_not = inbox_place.may_start(root, first, _message(root, first["id"]), t, how, by)
     if ok:
@@ -1216,6 +1225,7 @@ def listing(root: Path, view: str = "waiting", *, clean: bool = True) -> dict:
                 it["space_proposed"] = fit
     return {
         "gatekeeper": cfg["gatekeeper"],
+        "starts": config.dispatcher_on(root),  # off: a space set to Sort and start starts nothing
         "spaces": [
             {
                 "id": s["id"],
@@ -1326,6 +1336,8 @@ def text_list(d: dict) -> str:
                 ln += "  (a secret is hidden)"
             if sp := it.get("space"):
                 ln += f"\n      {sp['name']}: {sp['state']}" + (f" ({sp['why']})" if sp.get("why") else "")
+                if sp.get("start_why"):
+                    ln += f"\n      no helper started: {sp['start_why']}"
             if to := it.get("forwarded"):
                 sent = [t["name"] for t in to if t["state"] == "sent"]
                 other = [f"{t['name']} ({t['state']})" for t in to if t["state"] != "sent"]

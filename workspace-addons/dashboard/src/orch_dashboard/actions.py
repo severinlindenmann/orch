@@ -1713,8 +1713,8 @@ def _inbox_gatekeeper(a):
 
 def _inbox_level(a):
     _only(a, ("space", "level"))
-    if a.get("level") not in ("suggest", "sort"):
-        raise BadRequest("Pick Suggest or Sort.")
+    if a.get("level") not in ("suggest", "sort", "start"):
+        raise BadRequest("Pick Suggest, Sort or Sort and start.")
     return ["inbox", "level"], [], [_inbox_sid(a.get("space")), a["level"]]
 
 

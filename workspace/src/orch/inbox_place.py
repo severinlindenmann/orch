@@ -178,8 +178,12 @@ def _sender_may(root: Path, item: dict, msg: dict, ticket: dict, how: str, by: s
 
 def _held_back(root: Path, ticket: dict) -> str | None:
     """What holds a start orch makes by itself on this ticket right now, or None."""
-    if why := dispatcher.why_not(root, ticket):
-        return why
+    return dispatcher.why_not(root, ticket) or room_holds(root, ticket)
+
+
+def room_holds(root: Path, ticket: dict) -> str | None:
+    """What holds every start like this one now and passes by itself (a pause, the budget, no free place, a
+    long merge queue), or None."""
     may, why = worklimits.may_build(root, ticket)
     if not may:
         return why
@@ -257,6 +261,10 @@ def put(root: Path, mid: str, ref: str, *, how: str, by: str) -> dict:
         raise ValueError("a person's put needs a person")
     if how in ("guess", "agent") and item.get("secret"):  # as inbox_drop.put (ORCH-4172)
         raise Refused(f"{mid} holds a secret: a person puts it on a ticket.")
+    from orch import inbox_space
+
+    if how == "agent" and inbox_space.with_lead(item):  # ORCH-6224: as inbox_drop.put
+        inbox_space.refuse_elsewhere(root, item, tid, key)
     msg = _message(root, mid)
     words = _words(item, msg)
     saved = _saved_files(root, mid)

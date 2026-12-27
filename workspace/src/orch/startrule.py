@@ -34,6 +34,8 @@ SWITCH = "switch"  # the ticket's automation is not switched off here
 TAKES = "takes"  # a helper on it gets this as input: yes at once, no new start
 IDLE = "idle"  # certainly no helper on it (not known: no)
 FREE = "free"  # no helper known to be on it (not known: yes)
+CLEAN = "clean"  # the Gatekeeper found all of it clean, or it is the person's own
+DAY = "day"  # today's limit of the space is not used up
 LINE = "line"  # nothing holds the ticket back and there is room (dispatcher.why_not and its target)
 
 ONLY_NOTE = "a guess or a helper only adds the note"
@@ -57,7 +59,9 @@ RULES: dict[str, Rule] = {
         "a mail, a website form, a tool's or a workspace's file from the Inbox",
         never="from outside: a helper starts only when you press Start",
     ),
-    "space": Rule("an item a space sorted", never="a space starts no helper"),
+    # a space set to Sort and start (inbox_start)
+    "space": Rule("an item a space put on a ticket", (SENDER, CLEAN, AUTO, TAKES, LINE, DAY)),
+    "lead": Rule("an item a space is not sure about, for its lead", (SENDER, CLEAN, AUTO, TAKES, LINE, DAY)),
     # the phone
     "phone_ticket": Rule("a ticket a phone text made", (STATUS, SENDER)),
     "phone_text": Rule("a text from the phone on a ticket or in Chat", (IDLE,)),
@@ -119,6 +123,8 @@ WHY = {
     IDLE: "a helper is on it, or that could not be found out",
     FREE: "a helper is on it",
     LINE: "something holds it",
+    CLEAN: "the Gatekeeper did not find it clean",
+    DAY: "today's limit of the space is used up",
 }
 
 
@@ -143,10 +149,13 @@ def ask(
     switch: Any = None,
     running: bool | None | Callable[[], bool | None] = None,
     line: str | None | Callable[[], str | None] = "not looked at",
+    clean: Any = None,
+    day: Any = None,
     closed: bool = False,
 ) -> Answer:
     """May a helper start on `ticket` for something of this kind that came in? See RULES.
-    sender, auto, status, switch: a bool, (bool, reason) or a function giving one. No status: it is OPEN.
+    sender, auto, status, switch, clean, day: a bool, (bool, reason) or a function giving one. No status:
+    it is OPEN.
     running: a helper is on the ticket (None: not known). line: the reason that holds it, None for none.
     closed: what arrived was only noted on a closed ticket."""
     rule = RULES[kind]
@@ -164,6 +173,10 @@ def ask(
             ok, why = ((ticket or {}).get("status") in OPEN, "") if status is None else _said(_value(status))
         elif look == SWITCH:
             ok, why = _said(_value(switch))
+        elif look == CLEAN:
+            ok, why = _said(_value(clean))
+        elif look == DAY:
+            ok, why = _said(_value(day))
         elif look == TAKES:
             if _value(running) is True:
                 return Answer(True, TAKES)

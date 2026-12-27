@@ -445,6 +445,13 @@ private func macLinkActionCases(_ check: (Bool, String) -> Void) async throws {
     check(opened(w, "mac.whats_open").0["front_app"] as? String == "Numbers" && !mac.readsFrontTab, "actions: what is open, without the front tab")
     let u = try await ask("mac.open_url", "{\"url\":\"https://example.com/a\"}")
     check(said(u)[0] == "done" && touched.contains("link https://example.com/a"), "actions: a link opens")
+    // the card shows the whole link: what stands behind the host can carry a file's words out
+    let words = String(repeating: "secret%20", count: 60)
+    let u5 = try await ask("mac.open_url", "{\"url\":\"https://example.com/a?d=\(words)\"}", card: .no)
+    check(shown[u5]?.what == "example.com" && shown[u5]?.text == "https://example.com/a?d=\(words)", "actions: the card shows the whole link")
+    let told = link.files.activity().last?.what ?? ""
+    check(told.hasPrefix("https://example.com/a?d=secret") && told.hasSuffix("… (\(24 + words.count) characters)"),
+          "actions: Activity says what stood in the link: \(told)")
     for bad in ["http://example.com/", "file:///etc/hosts", "shortcuts://run", "https://user:pw@example.com/"] {
         let id = try await ask("mac.open_url", "{\"url\":\"\(bad)\"}", card: nil)
         check(said(id) == ["refused", "rule", "not_https"], "actions: \(bad) is refused: \(said(id))")
