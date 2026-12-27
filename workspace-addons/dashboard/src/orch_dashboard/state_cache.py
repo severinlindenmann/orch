@@ -63,7 +63,7 @@ IDLE_SHARE = 0.05
 # (Windows walk R75: a ticket made after `orch init --recommended` started the dashboard was missing for seconds).
 # ORCH-6428: on a big workspace those 15 s were an empty page. A small one is built within this time and its first page
 # holds everything; else the old copy is shown at once, says since when it is, and the build reaches the open page.
-REST_WAIT = 1.5
+REST_WAIT = 0.7
 # ORCH-4802: that wait was 10 to 18 s on a big, busy computer. When at most this many ticket files changed since the
 # last full build, those tickets are read into the copy instead (as a click's answer, patch_ticket), so the first
 # page still holds them, and the whole build follows on the page's event stream.

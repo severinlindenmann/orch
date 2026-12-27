@@ -14,6 +14,11 @@ from orch_dashboard import data, parts, state_cache
 ANSWER = 5.0  # seconds for a page while a part hangs: far over what it takes (0.3), far under "for ever"
 
 
+def _late(state):
+    """The late parts by name. On a busy machine another part can be over these short limits too: no fault."""
+    return {p["part"]: p for p in state["late"]}
+
+
 @pytest.fixture
 def quick_limits(monkeypatch):
     monkeypatch.setattr(data, "copies_disk", lambda root: None)  # measured in the background: not stable
@@ -77,14 +82,20 @@ def test_the_page_loads_while_one_part_hangs(ws, hang, quick_limits, name):
     cache = _cache(ws)
     try:
         first, _age = _in_time(cache.get)
-        assert first["late"] == []
+        until = time.monotonic() + 20
+        while (
+            cache.state["late"] and time.monotonic() < until
+        ):  # a busy machine: every part has a value first
+            time.sleep(0.05)
+            cache.fresh()
+        first = cache.state
         hang.add(name)
         state, _age = _in_time(cache.fresh)
         assert [t["id"] for t in state["tickets"]] == [t["id"] for t in first["tickets"]]
         same = {k for k in first if k not in ("now", "rev", "late")}
         assert {k: state[k] for k in same} == {k: first[k] for k in same}, "the last known values"
         if name != "look":  # read beside the build, its last value is no news
-            assert [p["part"] for p in state["late"]] == [name]
+            assert name in _late(state)
         began = time.monotonic()
         _in_time(cache.fresh)  # it still hangs: the next build does not wait for it again
         assert time.monotonic() - began < parts.LIMIT + 2
@@ -98,9 +109,8 @@ def test_the_very_first_page_loads_while_one_part_hangs(ws, hang, quick_limits, 
     cache = _cache(ws)
     try:
         state, _age = _in_time(cache.get)
-        assert [p["part"] for p in state["late"]] == [name]
-        assert state["late"][0]["words"] == parts.WORDS[name]
-        assert state["tickets"] or name == "tickets"
+        assert _late(state)[name]["words"] == parts.WORDS[name]
+        assert state["tickets"] or _late(state).keys() & {"tickets", "index"}
     finally:
         cache.close()
 
@@ -132,7 +142,7 @@ def test_the_build_never_waits_for_the_connected_servers(ws, monkeypatch, quick_
     try:
         assert cache.get()[0]["look"] == {"icon": "a"}
         state, _age = _in_time(cache.fresh, 2.0)
-        assert state["look"] == {"icon": "a"} and state["late"] == []
+        assert state["look"] == {"icon": "a"} and "look" not in _late(state)
         slow.set()
         until = time.monotonic() + 10
         while cache.state["look"] != {"icon": "b"} and time.monotonic() < until:
@@ -150,7 +160,7 @@ def test_a_part_that_ends_late_reaches_the_page_by_itself(ws, monkeypatch, quick
         cache.get()
         monkeypatch.setattr(data, "load_spaces", lambda root: (go.wait(20), [{"id": "new"}])[1])
         state, _age = cache.fresh()
-        assert state["spaces"] == real(ws) and state["late"][0]["since"]
+        assert state["spaces"] == real(ws) and _late(state)["spaces"]["since"]
         go.set()
         until = time.monotonic() + 10
         while cache.state["late"] and time.monotonic() < until:

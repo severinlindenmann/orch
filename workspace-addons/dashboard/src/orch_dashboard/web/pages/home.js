@@ -903,7 +903,7 @@ function lateNote(late) {
   return {word:'Still loading: ' + names[0] + (names.length > 1 ? ' and ' + (names.length - 1) + ' more' : ''),
     title:(since ? 'What you see there is from ' + at(since) + '. ' : '') + 'The rest of the page is up to date.'};
 }
-window.addEventListener?.('orch:state', e => slowNote('late', snapshot ? null : lateNote(e.detail?.late)));
+globalThis.window?.addEventListener?.('orch:state', e => slowNote('late', snapshot ? null : lateNote(e.detail?.late)));
 function paintSlowBox(box, note) {
   if (!box) return;
   const sig = note ? note.word + '|' + note.title + '|' + !!note.again : '';

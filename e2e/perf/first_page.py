@@ -91,7 +91,7 @@ def _serve(root: Path, case: str) -> dict:
 
 def _start(root: Path, case: str) -> dict:
     r = subprocess.run(
-        [sys.executable, __file__, str(root), "--case", case], capture_output=True, text=True, timeout=400
+        [sys.executable, __file__, str(root), "--case", case], capture_output=True, text=True, timeout=400, check=False
     )
     if r.returncode:
         raise SystemExit(f"{case}: {r.stderr[-1500:]}")
@@ -103,7 +103,7 @@ def _deaf_server(root: Path):
     s = socket.create_server(("127.0.0.1", 0), backlog=50)
     f = root / ".orch" / "secrets" / "relay.json"
     f.parent.mkdir(mode=0o700, exist_ok=True)
-    f.write_text(json.dumps({"url": f"http://127.0.0.1:{s.getsockname()[1]}", "token": "t" * 40, "id": "ws_test"}))
+    f.write_text(json.dumps({"url": f"http://127.0.0.1:{s.getsockname()[1]}", "token": "t" * 40, "workspace": "ws_test"}))
     f.chmod(0o600)
     return s, f
 
