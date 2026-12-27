@@ -2639,7 +2639,9 @@ def run(args: argparse.Namespace) -> None:
                     root, args.id, f, args.title, args.role, args.summary if i == 0 else None, by=by()
                 )
                 shorthand.append(json.dumps(attached))
-        t, c = tickets.check_done(root, args.id, args.check, args.evidence + shorthand, by(), args.proves)
+        t, c = tickets.check_done(
+            root, args.id, args.check, args.evidence + shorthand, by(), args.proves, args.summary
+        )
         kept = c["evidence"][-len(args.file) :] if args.file else []  # the files of this call, in order
         shown = kept or c["evidence"][-1:]
         copied = [e for e in kept if tickets.proof_present(root, e)]
