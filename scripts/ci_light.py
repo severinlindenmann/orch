@@ -30,7 +30,7 @@ goes to the file named by ORCH_CHECK_FAILED when that is set.
 Usage: python3 scripts/ci_light.py --base origin/develop --plan   prints the steps as JSON, runs nothing
        python3 scripts/ci_light.py --base origin/develop          runs the steps in order, stops at the first red
        python3 scripts/ci_light.py --base origin/develop --parts  the jobs CI splits the steps over: ["all"], or
-                                                                  ["core", "add-ons"] (ORCH-4872; --part <name> runs one)
+                                                                  ["core", "dashboard"] and "add-ons" (ORCH-4872; --part runs one)
        python3 scripts/ci_light.py --rules                        only the whole-tree rule checks (seconds; the
                                                                   merge queue's precheck on a group's tree)
        node scripts/spare_mac.cjs light --base origin/develop     the same steps on a spare Mac (--steps: the plan it
@@ -465,26 +465,32 @@ def plan(
     return steps
 
 
-# A broad core change that also touches the dashboard took about 12 minutes in one job (rule tests 1.4, sample 4-5,
-# dashboard 4, brand and set-up; ORCH-4872): only then CI runs the steps as two jobs side by side. Everything else
-# keeps its one machine.
+# A broad core change that also touches the dashboard took about 12 minutes in one job (rule tests 1.4-1.9, sample
+# 5-6, dashboard 4.5, brand and set-up; ORCH-4872): only then CI runs the steps as jobs side by side. Everything else
+# keeps its one machine. Three jobs, not two: with a few other add-ons touched, two still left one at 13 minutes.
 SAMPLE = "workspace: test sample"
+PARTS = ("core", "dashboard", "add-ons")
 
 
-def in_addons_part(step: dict) -> bool:
-    """An add-on's suite, or a click-through with the browser it needs. All other steps are the core part."""
-    return step["cwd"].startswith("workspace-addons/") or step["name"].startswith(("dashboard: ", "headless Chromium"))
+def part_name(step: dict) -> str:
+    """The job of one step when they are split. dashboard: its suite, its click-throughs with the browser they need,
+    and the rule tests (they keep core under 10 minutes). add-ons: the other add-ons' suites. core: all the rest."""
+    if step["cwd"] == "workspace-addons/dashboard":
+        return "dashboard"
+    if step["name"].startswith(("dashboard: ", "headless Chromium", "rule tests")):
+        return "dashboard"
+    return "add-ons" if step["cwd"].startswith("workspace-addons/") else "core"
 
 
 def parts(steps: list[dict]) -> list[str]:
     """The light jobs these steps run in."""
     split = any(s["name"].startswith(SAMPLE) for s in steps) and any(s["name"] == "add-on dashboard" for s in steps)
-    return ["core", "add-ons"] if split else ["all"]
+    return [p for p in PARTS if any(part_name(s) == p for s in steps)] if split else ["all"]
 
 
 def part_of(steps: list[dict], part: str) -> list[dict]:
-    """The steps of one light job. core and add-ons together are always every step."""
-    return steps if part == "all" else [s for s in steps if in_addons_part(s) == (part == "add-ons")]
+    """The steps of one light job. The parts together are always every step."""
+    return steps if part == "all" else [s for s in steps if part_name(s) == part]
 
 
 def rules_plan(texts: dict[str, str]) -> list[dict]:
@@ -867,7 +873,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("--steps", type=json.loads, help="run these steps (the JSON of --plan) instead of working them out")
     ap.add_argument("--parts", action="store_true", help="print the names of the jobs the steps run in, run nothing")
-    ap.add_argument("--part", choices=("all", "core", "add-ons"), default="all", help="only the steps of this job")
+    ap.add_argument("--part", choices=("all", *PARTS), default="all", help="only the steps of this job")
     a = ap.parse_args(argv)
     if a.group and not a.plan and (code := hand_to_github(a.base)) is not None:
         return code  # before the test slot: such a group waited up to 6.7 minutes for one to run nothing

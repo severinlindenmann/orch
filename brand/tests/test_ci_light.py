@@ -546,11 +546,13 @@ def test_the_light_job_runs_only_on_light_pull_requests_and_the_final_check_wait
 BROAD_AND_DASHBOARD = ["workspace/uv.lock", "workspace-addons/dashboard/src/orch_dashboard/server.py"]
 
 
-def test_only_a_broad_change_that_touches_the_dashboard_takes_two_light_jobs():
+def test_only_a_broad_change_that_touches_the_dashboard_takes_several_light_jobs():
     """ORCH-4872: about 12 minutes in one job; any other pull request keeps its one machine."""
     page_library = ["workspace/uv.lock", "workspace/src/orch_ui/static/x.js"]
-    for two in (BROAD_AND_DASHBOARD, page_library):
-        assert light.parts(light.plan(two, TEXTS, ADDONS)) == ["core", "add-ons"], two
+    for split in (BROAD_AND_DASHBOARD, page_library):
+        assert light.parts(light.plan(split, TEXTS, ADDONS)) == ["core", "dashboard"], split
+    more = [*BROAD_AND_DASHBOARD, "workspace-addons/sync/src/orch_sync/x.py"]
+    assert light.parts(light.plan(more, TEXTS, ADDONS)) == ["core", "dashboard", "add-ons"]
     for one in (
         BROAD_AND_DASHBOARD[:1],
         BROAD_AND_DASHBOARD[1:],
@@ -561,24 +563,31 @@ def test_only_a_broad_change_that_touches_the_dashboard_takes_two_light_jobs():
         assert light.parts(light.plan(one, TEXTS, ADDONS)) == ["all"], one
 
 
-def test_the_two_light_jobs_together_run_every_step_once():
+def test_the_light_jobs_together_run_every_step_once():
     click = sorted((ROOT / "workspace-addons/dashboard/clickthrough/features").glob("*.cjs"))[0]
     files = [*BROAD_AND_DASHBOARD, "workspace-addons/sync/src/orch_sync/x.py", click.relative_to(ROOT).as_posix()]
     steps = light.plan([*files, "workspace/tests/test_store.py"], TEXTS, ADDONS)
-    core, addons = light.part_of(steps, "core"), light.part_of(steps, "add-ons")
-    assert sorted(names(core) + names(addons)) == sorted(names(steps)) and light.part_of(steps, "all") == steps
-    assert {"add-on sync", "add-on dashboard"} <= set(names(addons)) and len(addons) == 4  # and browser, click-through
+    core, dashboard, addons = (light.part_of(steps, p) for p in light.PARTS)
+    assert sorted(names(core) + names(dashboard) + names(addons)) == sorted(names(steps))
+    assert light.part_of(steps, "all") == steps
+    assert names(addons) == ["add-on sync"]
+    assert "add-on dashboard" in names(dashboard) and "rule tests over the whole tree" in names(dashboard)
+    assert len(dashboard) == 4  # and the browser and the click-through
     assert "style rules" in names(core) and any(n.startswith(light.SAMPLE) for n in names(core))
 
 
-def test_every_part_the_script_names_can_be_run(monkeypatch, capsys):
+def test_ci_runs_the_parts_the_script_names(monkeypatch, capsys):
     monkeypatch.setattr(light, "changed", lambda base: BROAD_AND_DASHBOARD)
     monkeypatch.setattr(light, "docs_only", lambda files, base: frozenset())
     assert light.main(["--parts"]) == 0
-    assert json.loads(capsys.readouterr().out) == ["core", "add-ons"]
-    for part in ("core", "add-ons"):  # the names in the matrix are names --part takes
+    assert json.loads(capsys.readouterr().out) == ["core", "dashboard"]
+    for part in ("core", "dashboard"):  # the names in the matrix are names --part takes
         assert light.main(["--part", part, "--plan"]) == 0
         assert json.loads(capsys.readouterr().out)
+    job = CI[CI.index("\n  light:\n") : CI.index("\n  contracts:\n")]
+    assert "part: ${{ fromJSON(needs.changes.outputs.light_parts) }}" in job and "fail-fast: false" in job
+    assert '--part "${{ matrix.part }}"' in job
+    assert "steps.parts.outputs.parts || '[\"all\"]'" in CI  # never an empty matrix
 
 
 def test_steps_use_uv_s_own_python_not_the_shared_tool_folder_one():
