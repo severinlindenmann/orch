@@ -2010,6 +2010,7 @@ from orch.runs_prompt import (  # noqa: E402, F401
     found_text,
     fresh_prompt,
     pick_card_text,
+    picked_text,
     prepare_prompt,
     prepare_text,
     resume_prompt,
