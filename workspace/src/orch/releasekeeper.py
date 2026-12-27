@@ -135,6 +135,10 @@ REQUIRED_FALLBACK = ["gate"]
 # opens one "later" ticket (quarantine_red).
 QUARANTINE_WORKFLOW = "quarantine"
 QUARANTINE_FILE = ghmerge.QUARANTINE_FILE  # the Merge click tells its checks by this file as well
+# The held package versions against the OSV database (ORCH-6325, known-flaws.yml, started by the ci nightly):
+# never required either; a red nightly run opens one ticket with a helper (flaws_red).
+FLAWS_WORKFLOW = ghmerge.FLAWS_NAME
+FLAWS_WORDS = "A held package version has a known flaw with a fix"
 # in the name of the manual run an orch repeat starts at a nightly's time (devexpert.NIGHTLY, ORCH-3132)
 NIGHTLY_TITLE = "(nightly)"
 
@@ -474,9 +478,10 @@ def known_name(name: str, names) -> str | None:
 
 
 def _ignored(c: dict, ignore) -> bool:
-    """A check that does not count: named in `ignore` (known red, roll-ups) or of the quarantine workflow."""
+    """A check that does not count: named in `ignore` (known red, roll-ups) or of a never required workflow
+    (quarantine, known-flaws)."""
     return (
-        c.get("workflowName") == QUARANTINE_WORKFLOW
+        c.get("workflowName") in (QUARANTINE_WORKFLOW, FLAWS_WORKFLOW)
         or known_name(c.get("name") or c.get("context") or "", ignore) is not None
     )
 
@@ -3420,6 +3425,41 @@ def quarantine_red(w: World, st: dict, role: str) -> list[str]:
     return [f"quarantine run red on develop {sha}: opened later ticket {tid}"]
 
 
+def flaws_red(w: World, st: dict, role: str) -> list[str]:
+    """The known-flaw check (ORCH-6325): a red newest finished nightly run opens one ticket and starts its
+    helper; while that ticket is open each further red run adds a note to it. Once per run."""
+    try:  # a repository without the workflow has nothing to say here
+        rows = [r for r in w.runs(ghmerge.FLAWS_FILE, "schedule") if r.get("status") == "completed"]
+    except Refused:
+        return []
+    if not rows:
+        return []
+    r = max(rows, key=lambda x: str(x.get("createdAt")))
+    if r.get("conclusion") in ("success", "skipped", "cancelled"):
+        return []
+    rid = str(r.get("databaseId") or r.get("url") or r.get("createdAt"))
+    if st.get("flaws_red_run") == rid:
+        return []
+    sha = str(r.get("headSha") or "")[:8]
+    note = (
+        f"The known-flaws check on develop {sha} is red: {r.get('url')}. Its log names each held package "
+        "version with a fixed version (or says the OSV database did not answer: then run it again). Raise "
+        "those in the uv.lock files (uv lock --upgrade-package <name>), remake "
+        "workspace/tested-versions.txt with scripts/tested_versions.py, and open a normal pull request."
+    )
+    cur = open_red_ticket(w.tickets(), FLAWS_WORDS)
+    if cur:
+        key = str(cur.get("key") or cur["id"])
+        w.note(key, f"Release keeper: still red. {note}")
+        st["flaws_red_run"] = rid
+        return [f"known-flaws run red on develop {sha}: noted on {key}"]
+    tid = w.new_ticket(role, FLAWS_WORDS, note, "The known-flaws run on develop is green", small=True)
+    if not tid or str(tid).startswith("not opened"):
+        return [f"known-flaws run red on develop {sha}: the ticket was {tid or 'not opened'}"]  # next pass
+    st["flaws_red_run"] = rid
+    return [f"known-flaws run red on develop {sha}: opened ticket {tid}"]
+
+
 def pass_once(w: World, st: dict, role: str, hold: str | None) -> list[str]:
     """One pass (see the module text). Test branches whose deletion failed are tried again first and kept in
     the state while they still fail (ORCH-1475)."""
@@ -3454,6 +3494,10 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
         out += quarantine_red(w, st, role)
     except (Refused, subprocess.TimeoutExpired, OSError, KeyError, ValueError, TypeError) as e:
         out.append(f"the quarantine check could not run: {e}")
+    try:
+        out += flaws_red(w, st, role)
+    except (Refused, subprocess.TimeoutExpired, OSError, KeyError, ValueError, TypeError) as e:
+        out.append(f"the known-flaws check could not run: {e}")
     try:  # every pass, so a review starts while a pull request is still open
         sec_lines, sec_holds = secreview.tend(w, st, role)
     except (Refused, subprocess.TimeoutExpired, OSError, KeyError, ValueError, TypeError) as e:
