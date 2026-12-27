@@ -47,6 +47,7 @@ from orch import (
     runhooks,
     services,
     sessionmode,  # noqa: F401
+    startrule,
     tickets,
     tickettext,  # noqa: F401
 )
@@ -625,6 +626,12 @@ def _human_author(by, via, kind, phone=None) -> bool:
     return via == "phone" and isinstance(phone, str) and PHONE_ID_RE.fullmatch(phone) is not None
 
 
+def _writer_may(root: Path, i: dict) -> bool:
+    if i.get("phone") and not people.phone_may_start(root, str(i["phone"]), i.get("at")):
+        return False
+    return people.person_may(root, str(i.get("by", "")), "start")
+
+
 def human_waiting(root: Path, tid: str) -> list[dict]:
     """Undelivered input a person wrote (owner, phone, a page), never an agent's (agent:*, or written from
     inside an agent) and never a run's own start prompt or slot request. Only this may start a run. The
@@ -635,10 +642,10 @@ def human_waiting(root: Path, tid: str) -> list[dict]:
         if i.get("via") in ("start", "slots"):
             continue
         rule = _human_author(i.get("by", ""), i.get("via"), i.get("kind"), i.get("phone"))
-        if rule and i.get("phone") and not people.phone_may_start(root, str(i["phone"]), i.get("at")):
-            continue  # people list on: this phone's person may not start work (now); the text stays queued
-        if rule and not people.person_may(root, str(i.get("by", "")), "start"):
-            continue  # an answer or message of a person of the list who may not start work: kept, no start
+        # people list on: this phone's person, or the person who wrote it, may not start work (now): it stays
+        # queued, no start
+        if rule and not startrule.ask("waiting_text", None, sender=lambda i=i: _writer_may(root, i)):
+            continue
         if rule and i.get("human") in (True, None):
             out.append(i)
     return out
