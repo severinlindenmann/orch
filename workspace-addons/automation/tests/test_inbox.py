@@ -1,4 +1,6 @@
 import json
+import threading
+import time
 
 from conftest import T, add_ticket, calls, runs_started
 
@@ -463,6 +465,41 @@ def test_workspace_text_core_passed_on_starts_one_helper_and_records_its_run(ws)
     assert sorted(runs_started(ws)) == ["t_genr0001", "t_move0001"]
     assert {k: v.get("run") for k, v in _picked(ws).items()} == {"m_1": "r_1", "m_2": "r_1", "m_3": "r_1"}
     assert Scheduler(ws).tick(T(9)) == [] and len(runs_started(ws)) == 2
+
+
+def test_do_it_starts_the_helper_at_once_not_at_the_next_pass(ws, monkeypatch):
+    """ORCH-6311: core touched the wake file as the person pressed Do it. The running loop, whose next pass is a
+    minute away and whose relay was looked at a moment ago, makes a pass now (measured before: 53 s)."""
+    monkeypatch.setattr(loop, "OFF_RECHECK", 0.01)
+    relay_on(ws, [])
+    s = Scheduler(ws)
+    thread = threading.Thread(target=s.run_forever, daemon=True)
+    thread.start()
+    try:
+        assert _soon(lambda: any(c["args"] == ["relay", "pickups"] for c in calls(ws)), 30), "no first pass"
+        time.sleep(1)  # that pass is over, the loop waits
+        add_ticket(ws, "t_doit0001", title="From Management")
+        (ws / "ended-t_doit0001").write_text("")
+        _pickups(ws, [{"id": "m_1", "from": "ws_a", "ticket": "t_doit0001", "general": False}])
+        time.sleep(1)
+        assert runs_started(ws) == [], "nothing asked for a pass yet"
+        (ws / ".orch" / "run").mkdir(parents=True, exist_ok=True)
+        (ws / ".orch" / "run" / "wake").touch()
+        assert _soon(lambda: runs_started(ws) == ["t_doit0001"], 20)
+        assert not (ws / ".orch" / "run" / "wake").exists()
+    finally:
+        (ws / "inactive").write_text("1")
+        s.wake.set()
+        thread.join(30)
+
+
+def _soon(done, seconds):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if done():
+            return True
+        time.sleep(0.05)
+    return False
 
 
 def test_an_answer_starts_the_stopped_tickets_helper_before_it_is_continued_empty(ws):

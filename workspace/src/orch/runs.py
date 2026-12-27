@@ -111,6 +111,13 @@ def chat_poke_path(root: Path) -> Path:
     return run_dir(root) / "chat.poke"
 
 
+def wake_path(root: Path) -> Path:
+    """Touched when a person's answer lets a helper start that only the automation's pass starts (Do it on
+    another workspace's request, ORCH-6311): the loop makes that pass now, not up to a minute later. Only a
+    nudge, as above: the pass decides everything as always, and finds the answer without it too."""
+    return run_dir(root) / "wake"
+
+
 def record_path(root: Path, tid: str) -> Path:
     tickets.ticket_path(root, tid)  # id shape check
     return run_dir(root) / "tickets" / f"{tid}.json"
@@ -894,6 +901,12 @@ def notify_working(root: Path) -> None:
         if (relay._v3_path(root)).is_file():
             relay.send_working(root)
     except Exception:  # noqa: BLE001 - nothing here may break a run
+        pass
+    try:  # ORCH-6311: a workspace whose request a helper here just read hears Working
+        from orch import relayask
+
+        relayask.tell_working_soon(root)
+    except Exception:  # noqa: BLE001 - as above
         return
 
 
@@ -1958,6 +1971,20 @@ def footer(root: Path, argv_by: str | None, tid_hint: str | None = None) -> str 
     if not rec or rec["run"] != run:
         return None
     ticket = tickets.load(root, tid)
+    said = (_news_line(root, tid, rec, ticket, argv_by), _input_waits_line(root, tid, rec, ticket))
+    return "\n".join(line for line in said if line) or None
+
+
+def _input_waits_line(root: Path, tid: str, rec: dict, ticket: dict) -> str | None:
+    """ORCH-6369: said after every command while input waits that would refuse the finish, so the helper reads
+    it before that. After the news line, which marks what it showed whole as read."""
+    if rec.get("stop_requested") or not unread_for_finish(root, tid):
+        return None
+    return f"New input waits for you: orch run input {ticket.get('key') or tid}"
+
+
+def _news_line(root: Path, tid: str, rec: dict, ticket: dict, argv_by: str | None) -> str | None:
+    run = rec["run"]
     if tickets.revision(ticket) <= rec.get("seen_revision", 0):
         renew(root, tid, run)
         return None

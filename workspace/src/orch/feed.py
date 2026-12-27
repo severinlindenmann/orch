@@ -486,7 +486,7 @@ def _pr_words(text: str, say: str) -> tuple[str, dict] | None:
     return None
 
 
-# what a helper's Done writes when it goes to Review (tickets._finish_target); a draft's reason may follow
+# what a helper's Done writes when it goes to Review (tickets_status.py); a draft's reason may follow
 _SENT_TO_REVIEW = re.compile(r"agent:.+? finished the work and sent it to Review(?:: .+)?")
 _PATCHED_TO_REVIEW = re.compile(r"Patched [a-z_, ]+? \(status \w+ -> review\)")
 

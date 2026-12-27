@@ -148,11 +148,12 @@ with `body.update.kind = "ack"` and `reply_to` = the id of the message it is abo
 
 No new route: an optional `body.request_state` on ordinary `text` messages from the workspace that received a request,
 each with `reply_to` = the asking message. Values: `waiting` (on the `Passed on to` receipt: their person has not
-said yes), `working` (on that receipt when it started by a standing allow, else one more receipt, `Working on it`,
-`body.general: true`), `answered` (on the answer their person released), `done` (on the result), `declined` (on the
+said yes), `accepted` (ORCH-6311: said yes, by the person or by a standing allow, and no helper has read it yet; on that
+receipt when a standing allow said it, else one more receipt with the text `Delivered`, `body.general: true`),
+`working` (a helper has read it: one more receipt, `Working on it`, `body.general: true`), `answered` (on the answer their person released), `done` (on the result), `declined` (on the
 text `Not taken on`, optionally followed by `Reason: <line>`; a plain text, so an older workspace reads it as their
 answer). The receiver of a state takes it only from the workspace it sent that message to, only these words, and
-never goes back from answered, done or declined to working. It is data (R3.2): it changes what the asking ticket
+never goes back from answered, done or declined to working or accepted, nor from working to accepted. It is data (R3.2): it changes what the asking ticket
 says, nothing else. Unknown to an older orch: ignored.
 
 `body.request_card` on a `question` to the phones (ORCH-6261; since ORCH-6254 also a handed-over task, options `Do it`, `Decline`, and the question where a talk waits, `Go on`, `Stop here`): `{title, said?, more?, first?, whole?, cut?, notes: {option: what it does}}`, for

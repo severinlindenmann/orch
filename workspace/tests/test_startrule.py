@@ -195,7 +195,7 @@ ASKS |= {
 ALSO = {
     ("workspace/src/orch/inbox_drop.py", "put"): ("outside",),
     ("workspace/src/orch/runs.py", "human_waiting"): ("waiting_text",),
-    ("workspace/src/orch/relay.py", "_request_ticket"): ("peer_request",),
+    ("workspace/src/orch/relay_peers.py", "_request_ticket"): ("peer_request",),
     ("workspace/src/orch/inbox_chat.py", "_answer_for_a_wait"): ("peer_moved",),
 }
 # not something that came in: a person pressed it, orch goes on with its own work, or it is the way to the
