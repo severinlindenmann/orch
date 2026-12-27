@@ -178,8 +178,12 @@ def _sender_may(root: Path, item: dict, msg: dict, ticket: dict, how: str, by: s
 
 def _held_back(root: Path, ticket: dict) -> str | None:
     """What holds a start orch makes by itself on this ticket right now, or None."""
-    if why := dispatcher.why_not(root, ticket):
-        return why
+    return dispatcher.why_not(root, ticket) or room_holds(root, ticket)
+
+
+def room_holds(root: Path, ticket: dict) -> str | None:
+    """What holds every start like this one now and passes by itself (a pause, the budget, no free place, a
+    long merge queue), or None."""
     may, why = worklimits.may_build(root, ticket)
     if not may:
         return why

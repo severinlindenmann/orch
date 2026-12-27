@@ -11,7 +11,8 @@ Report-back: when a ticket of the space asks a question or moves to Review or Do
 tickets.set_status call tickets.space_report after their own write), `report` appends ONE report line to the
 lead's history through the locked writer (tickets.apply_op -> add_history, field `report`) and queues the
 same words as input for the lead's session (runs_live.send): delivered now when the lead runs, kept in its
-input and given at its next start while it is stopped. A report never starts the lead.
+input and given at its next start while it is stopped. A report never starts the lead. The one thing that does
+is an item its space is not sure about (hand_over, ORCH-6224), when the start rule says yes.
 
 Questions stay on their own ticket (R2.5): a report card carries the ticket and the question id, and its
 answer buttons answer that question with the normal answer of the ticket (`orch answer <ticket> <q>`, the
@@ -27,7 +28,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from orch import history, runs, runs_live, spaces, tickets
+from orch import dispatcher, history, runs, runs_live, spaces, startrule, tickets
 from orch.errors import Refused
 
 BY = "orch"
@@ -133,6 +134,37 @@ def start(root: Path, ref, by: str, *, model: str | None = None, agent: str | No
         r = runs.start(root, tid, by, mode="live", agent=agent)
         started, notes = True, list(r.get("notes") or [])
     return {"space": sp["id"], "lead": state(root, sp), "started": started, "notes": notes}
+
+
+def hand_over(root: Path, sid: str, text: str, pid: str, *, line, count, **facts) -> startrule.Answer:
+    """ORCH-6224: give the lead an item its space is not sure about: as input when it runs, else it starts for
+    it. `line` gets the lead's ticket (None: not made yet), `count` is called before a start, `facts` are the
+    other facts of the start rule. No start: nothing stays queued."""
+    tid = lead_id(root, sid)
+    lead = tickets.load(root, tid) if tid else None
+    said = startrule.ask(
+        "lead",
+        lead,
+        running=lambda: bool(tid and runs.snapshot(root, tid).held),
+        line=lambda: line(lead),
+        **facts,
+    )
+    if not said:
+        return said
+    if said.code == startrule.TAKES:
+        runs_live.send(root, tid, BY, text, pid=pid)
+        return said
+    count()
+    tid = ensure(root, sid, BY)
+    runs.pending_add(root, tid, BY, "message", text, "inbox", pid)
+    try:
+        runs.start(root, tid, dispatcher.BY, mode="live")
+    except Exception as e:  # noqa: BLE001 - the reason is kept on the item
+        if any(i.get("via") == "slots" for i in runs.undelivered(root, tid)):
+            return said  # it waits in line and starts by itself
+        runs.pending_discard(root, tid, pid)
+        return startrule.Answer(False, startrule.SENDER, str(e))
+    return said
 
 
 def stop(root: Path, ref, by: str) -> dict:

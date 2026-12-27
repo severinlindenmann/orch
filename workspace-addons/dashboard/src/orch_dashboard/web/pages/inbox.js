@@ -316,7 +316,7 @@ function inboxPlan(g, items, k, busy) {
   }
   if (sp && sp.state === 'unsure') {
     const maybe = inboxArr(sp.maybe).map(named);
-    return {line:[eyebrow('In'), inboxSpaceName(sp), chip('Not sure', 'warning')], why:clean(sp.name) + ' is not sure' + (sp.why ? ': ' + clean(sp.why).replace(/[.]$/, '') : '') + '.',
+    return {line:[eyebrow('In'), inboxSpaceName(sp), chip('Not sure', 'warning')], why:clean(sp.name) + ' is not sure' + (sp.why ? ': ' + clean(sp.why).replace(/[.]$/, '') : '') + '.' + (sp.lead === 'has' ? ' Its lead helper looks at it. You can decide too.' : ''),
       acts:[...maybe.map((t, i) => put(i ? 'outline' : 'primary', t, inboxTicketWords(t))), other]};
   }
   if (sp && sp.state === 'error') return {line:[eyebrow('In'), inboxSpaceName(sp), chip('Not sorted', 'warning')], why:inboxSay(sp.why || 'Sorting did not work'), acts:[btn('primary', 'space', 'Try again', {'data-space':sp.id}), other]};
@@ -393,12 +393,22 @@ function inboxGate(rows) {
     rows.map(inboxRow));
 }
 const INBOX_CAME_MAX = 8;
+// ORCH-6224: what became of the helper a space set to Sort and start may start
+const inboxStarted = sp => ({started:'Its helper started.', woke:'Its helper got it.', line:'Its helper waits for a free place.', waits:'Its helper starts when there is room.',
+  no:'No helper started' + (sp.start_why ? ': ' + clean(sp.start_why).replace(/[.]$/, '') : '') + '.'})[sp.start] || '';
+function inboxLevelSay(s) {
+  const name = clean(s.name), d = inboxUi.data.get('waiting') || {};
+  if (s.level === 'suggest') return name + ' shows where it would go. You click.';
+  if (s.level !== 'start') return name + ' puts it on a ticket or makes a new ticket in Backlog. It starts no helper.';
+  if (d.starts === false) return name + ' puts it on a ticket. No helper starts while Start tickets by themselves is off.';
+  return name + ' puts it on a ticket and starts its helper, at most 10 a day. When it is not sure, its lead helper decides.' + (d.gatekeeper === true ? '' : ' From outside only with the Gatekeeper on.');
+}
 function inboxCameRow(g) {
   const it = g.items[0], t = it.ticket?.id ? it.ticket : null, tk = t && ticketOf(t.id), busy = inboxUi.busy.has(g.drop || g.batch);
   return h('article', {className:'came-row', 'data-key':'came-' + g.batch, 'data-came':g.batch, 'aria-label':inboxRowTitle(g)}, inboxWhat(g, 'came'),
     h('div', {className:'ib-where'}, h('span', {className:'ib-line'}, t ? [it.space.new ? h('span', {className:'chip info'}, 'New ticket') : null,
       h('a', {className:'came-to', href:'#ticket/' + encodeURIComponent(t.id)}, h('span', {className:'mono'}, clean(t.key || tk?.key || '')), clean(tk?.title || ''))] : h('span', {className:'chip'}, 'Nothing to do')),
-      it.space.why ? h('span', {className:'meta'}, inboxSay(it.space.why)) : null),
+      it.space.why || it.space.start ? h('span', {className:'meta'}, [inboxSay(it.space.why), t ? inboxStarted(it.space) : ''].filter(Boolean).join(' ')) : null),
     h('div', {className:'ib-acts'}, h('button', {type:'button', className:'btn ghost sm', 'data-inbox-act':t ? 'back' : 'space', 'data-items':g.items.map(x => x.id).join(' '), disabled:busy, 'aria-label':'Undo ' + inboxRowTitle(g), 'data-key':'came-undo-' + g.batch}, iconEl('undo'), 'Undo')),
     inboxOffer(g));
 }
@@ -407,8 +417,8 @@ function inboxCame() {
   const spaces = inboxSpaces(), q = inboxUi.q.trim(), of = s => rows.filter(g => g.items[0].space.id === s.id), may = inboxMay('inbox.level');
   if (!spaces.length) return null;
   const head = (s, n, cls) => h('div', {className:cls, 'data-key':'came-h-' + s.id}, inboxSpaceName(s),
-    h('span', {className:'meta grow'}, s.level === 'sort' ? clean(s.name) + ' puts it on a ticket or makes a new ticket in Backlog. It starts no helper.' : clean(s.name) + ' shows where it would go. You click.'),
-    h('span', {className:'segmented', role:'radiogroup', 'aria-label':'What ' + clean(s.name) + ' does'}, [['suggest', 'Suggest'], ['sort', 'Sort']].map(([v, label]) =>
+    h('span', {className:'meta grow'}, inboxLevelSay(s)),
+    h('span', {className:'segmented', role:'radiogroup', 'aria-label':'What ' + clean(s.name) + ' does'}, [['suggest', 'Suggest'], ['sort', 'Sort'], ['start', 'Sort and start']].map(([v, label]) =>
       h('button', {type:'button', className:'btn', role:'radio', 'aria-checked':String(s.level === v), disabled:!may || inboxUi.busy.has('level-' + s.id), title:may ? null : 'Only the owner changes this.', 'data-inbox-act':'level', 'data-space':s.id, 'data-level':v, 'data-key':'level-' + s.id + '-' + v}, label))));
   const full = spaces.filter(s => of(s).length), empty = q ? [] : spaces.filter(s => !of(s).length);
   if (!full.length && !empty.length) return null;
