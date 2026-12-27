@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from orch import cardkinds, runs, tickets
+from orch import cardkinds, review, runs, tickets
 
 
 def _start_text(proj, tid):
@@ -39,6 +39,67 @@ def test_a_ticket_of_another_kind_gets_no_pick_card_lines(proj):
     t = tickets.create(proj, "Fix a crash on save", "human:t")
     tickets.set_kind(proj, t["id"], "bug", "human:t")
     assert "This ticket is of kind draft" not in _start_text(proj, t["id"])
+
+
+def _choice_card(proj, run, model):
+    t = tickets.create(proj, "New look for the Home list", "human:t")
+    tid = t["id"]
+    tickets.set_kind(proj, tid, "draft", "human:t")
+    tickets.set_model(proj, tid, model, "human:t")
+    (proj / "a.md").write_text("A\n")
+    (proj / "b.md").write_text("B\n")
+    code = run("ask", tid, "Which Home list?", "--choose", "Home list", "--option", "A=Cards:a.md",
+               "--option", "B=List:b.md", "--suggest", "A", "--then", "I build it.",
+               "--by", "agent:claude")[0]  # fmt: skip
+    assert code == 0
+    return tid
+
+
+def _decide(proj, tid, verdict, picked=None, note=None):
+    row = next(r for r in review.stack(proj) if r["ticket"] == tid and r["key"].startswith("q"))
+    review.decide(proj, tid, row["key"], verdict, picked, note, by="human:t", via="dashboard",
+                  digest=row.get("digest"), person=True)  # fmt: skip
+
+
+@pytest.mark.parametrize("model", ["opus", "fable"])
+def test_after_the_pick_the_start_text_says_build_it_and_asks_for_no_new_card(proj, run, model):
+    """ORCH-5511: the start after the person's pick still told the helper to put the drafts on a card."""
+    tid = _choice_card(proj, run, model)
+    assert "ONE card" in _start_text(proj, tid)  # the card is open: nothing picked yet
+    _decide(proj, tid, "ok", "B")
+    text = _start_text(proj, tid)
+    assert "the person picked on the card (q1)" in text and "Build what they picked" in text
+    assert "Put no new card" in text and "Answered q1: Use B" in text
+    for old in ("ONE card", "--choose", "Build after the pick", "runs on Fable", "Build at least"):
+        assert old not in text, old
+
+
+def test_a_no_to_all_options_still_asks_for_a_new_card(proj, run):
+    tid = _choice_card(proj, run, "opus")
+    _decide(proj, tid, "no")
+    text = _start_text(proj, tid)
+    assert "ONE card" in text and "Build what they picked" not in text
+
+
+def test_picked_card_reads_the_newest_card_that_counts():
+    card = {"kind": "choice", "title": "Home list"}
+    use = {"action": "use", "picked": "B", "replaced_by": None}
+    t = {"questions": [{"id": "q1", "card": card, "answer": "Use B", "decision": use}]}
+    assert tickets.picked_card(t)["id"] == "q1"
+    t["questions"].append({"id": "q2", "text": "Which colour?", "answer": "Blue"})  # a plain question
+    assert tickets.picked_card(t)["id"] == "q1"
+    t["questions"].append({"id": "q3", "card": card, "answer": None})  # a newer card, still open
+    assert tickets.picked_card(t) is None
+    t["questions"][-1]["taken_back"] = {"at": "now", "by": "agent:claude", "reason": "not needed"}
+    assert tickets.picked_card(t)["id"] == "q1"
+    # the person changed their answer to "none of these": the first pick no longer applies
+    t["questions"][0]["decision"] = {**use, "replaced_by": "q4"}
+    none = {"action": "none_of_these", "picked": None, "replaces": "q1", "replaced_by": None}
+    t["questions"].append({"id": "q4", "card": card, "answer": "None of these", "decision": none})
+    assert tickets.picked_card(t) is None
+    plan = {"id": "q1", "card": {"kind": "plan"}, "answer": "ok", "decision": {"action": "approve"}}
+    assert tickets.picked_card({"questions": [plan]}) is None  # a plan is no pick of a draft
+    assert tickets.picked_card({}) is None
 
 
 def _draft_ticket(proj):

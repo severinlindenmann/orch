@@ -783,7 +783,8 @@ def new(root: Path, refs: list[str], *, title: str = "", by: str) -> dict:
         if (e.get("ticket") or {}).get("id"):
             raise Refused(f"{e['id']} is on {(e.get('ticket') or {}).get('key')} already: orch chat move")
     name = " ".join(clean_untrusted(title, 400).split())[:120]
-    named_by = None  # the outside item whose words become the title
+    # the outside item whose words become the title; a space's suggestion taken as it is still holds them
+    named_by = next((e for e in items if name and not is_own(e) and _suggested(e) == name), None)
     if not name:
         first = next((e for e in items if not e.get("files") and e.get("summary")), None)
         words = first["summary"] if first else ""
@@ -801,6 +802,12 @@ def new(root: Path, refs: list[str], *, title: str = "", by: str) -> dict:
     res = put(root, [e["id"] for e in items], t["id"], how="person", by=by, reason="new")
     _ask_back(root, t["id"], [e for e in items if e["id"] in res["put"]])
     return {**res, "new": True, "title": t.get("title")}
+
+
+def _suggested(e: dict) -> str:
+    """The title the item's space suggested for a new ticket, cleaned as `new` cleans a title."""
+    said = str((e.get("space") or {}).get("title") or "")
+    return " ".join(clean_untrusted(said, 400).split())[:120]
 
 
 def _ask_back(root: Path, tid: str, items: list[dict]) -> None:
@@ -829,6 +836,8 @@ def new_for_space(root: Path, items: list[dict], space: str, title: str) -> dict
     name = " ".join(clean_untrusted(title, 400).split())[:120] or "From the Inbox"
     ext = tickets.outside_ext()
     ext["relay"]["inbox_batch"] = str(items[0].get("batch") or items[0]["id"])  # a retry finds this ticket
+    if any(not is_own(e) for e in items):  # ORCH-6306: the sorter wrote it from the sender's words
+        ext["relay"]["their_title"] = name
     t = tickets.create(root, name, BY, ext=ext, space=space)
     _ask_back(root, t["id"], items)
     return t
