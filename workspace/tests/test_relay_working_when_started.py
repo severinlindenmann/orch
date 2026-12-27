@@ -10,7 +10,7 @@ import pytest
 from test_relay_client import connect, msg
 from test_relay_start_rule import _old_allow
 
-from orch import relay, relayask, runs, runs_live, tickets
+from orch import relay, relayask, runs, runs_live, tickets, toread
 
 MID = "m_start00000000001"
 ME = "human:me"
@@ -56,16 +56,33 @@ def test_working_is_said_when_a_helper_read_the_request_not_at_the_yes(proj, run
     assert _states(rel) == ["waiting", "accepted"]
     _helper_reads(proj, t["id"])
     assert _states(rel) == ["waiting", "accepted", "working"]
-    relay.pickup_started(proj, MID, "r_abc12345")
+    toread.pickup_started(proj, MID, "r_abc12345")
     relay.apply_request_answers(proj)
     assert _states(rel) == ["waiting", "accepted", "working"], "once"
+
+
+def test_working_is_said_when_the_one_pass_notes_the_run(proj, run, rel, monkeypatch):
+    """ORCH-6255: the pass says it with `to-read --mark`, also when the helper could not tell it itself."""
+    t, q = _ask_us(proj, run, rel)
+    assert toread.rows(proj, relay=True) == [], "it waits for the person's Do it"
+    tickets.answer(proj, t["id"], q["id"], "Do it", ME, "dashboard")
+    relay.apply_request_answers(proj)
+    (row,) = toread.rows(proj, relay=True)
+    ids = [i["id"] for i in row["items"]]
+    monkeypatch.setattr(relayask, "tell_working_soon", lambda root: None)
+    toread.mark(proj, t["id"], ids, "began")
+    rid = _starts(proj, t["id"])
+    _reads(proj, t["id"])
+    assert _states(rel) == ["waiting", "accepted"]
+    toread.mark(proj, t["id"], ids, "taken", run=rid)
+    assert _states(rel) == ["waiting", "accepted", "working"]
 
 
 def test_a_start_that_only_stands_in_line_is_not_working(proj, run, rel):
     t, q = _ask_us(proj, run, rel)
     tickets.answer(proj, t["id"], q["id"], "Do it", ME, "dashboard")
     relay.apply_request_answers(proj)
-    relay.pickup_started(proj, MID, "already running")  # what the loop notes for a start in line
+    toread.pickup_started(proj, MID, "already running")  # what the loop notes for a start in line
     assert _states(rel) == ["waiting", "accepted"]
     _helper_reads(proj, t["id"])
     assert _states(rel)[-1] == "working"

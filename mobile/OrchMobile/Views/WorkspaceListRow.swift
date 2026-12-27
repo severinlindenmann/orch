@@ -8,9 +8,16 @@ struct WorkspaceListRow: View, Equatable {
     let name: String
     let time: String
     let unreachable: Bool
+    /// Its computer is known to be away, also for less than the time `unreachable` waits (ORCH-6374).
+    let away: Bool
     /// The bell next to the name, and what the long-press menu offers.
     let muted: Bool
     let menuMuted: Bool
+    /// The questions here not marked as read (ORCH-6352): "Needs your OK". `canRead`: Read all has something to do.
+    let asking: Int
+    let canRead: Bool
+    /// The newest chat that waits, without those marked as read.
+    let waiting: WorkspacesListRules.Preview?
     /// Read all and Hide on this phone (ORCH-6215): behind a swipe to the left, and in the long-press menu.
     let readAll: () -> Void
     let hide: () -> Void
@@ -18,14 +25,14 @@ struct WorkspaceListRow: View, Equatable {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     nonisolated static func == (a: WorkspaceListRow, b: WorkspaceListRow) -> Bool {
-        a.slim == b.slim && a.name == b.name && a.time == b.time && a.unreachable == b.unreachable
-            && a.muted == b.muted && a.menuMuted == b.menuMuted && a.summary == b.summary
+        a.slim == b.slim && a.name == b.name && a.time == b.time && a.unreachable == b.unreachable && a.away == b.away
+            && a.muted == b.muted && a.menuMuted == b.menuMuted && a.asking == b.asking && a.canRead == b.canRead && a.waiting == b.waiting && a.summary == b.summary
     }
 
     var body: some View {
         let _ = PerfCount.add(.listRow)
-        let asks = slim && summary.openQuestions > 0
-        let line = (asks ? WorkspacesListRules.waiting(summary) : nil) ?? WorkspacesListRules.preview(summary)
+        let asks = slim && asking > 0
+        let line = (asks ? waiting : nil) ?? WorkspacesListRules.preview(summary, away: away, told: unreachable)
         return NavigationLink(value: ChatRoute.workspace(summary.id)) {
             HStack(alignment: .top, spacing: 14) {
                 LiveWorkspaceBadge(name: name, workspace: summary.workspace, size: slim ? 40 : 52)
@@ -58,13 +65,13 @@ struct WorkspaceListRow: View, Equatable {
                     Task { await model.setMute(summary.id, mute) }
                 }
             }
-            .accessibilityValue(slim && summary.openQuestions > 0 ? (ChatsRowRules.needsYouSpoken(summary.openQuestions) ?? "") : "")
+            .accessibilityValue(slim && asking > 0 ? (ChatsRowRules.needsYouSpoken(asking) ?? "") : "")
     }
 
-    /// Read all only while something is unread: no button that does nothing.
+    /// Read all only while something is unread or on Needs you: no button that does nothing.
     private var actions: [SwipeRowAction] {
         let hideIt = SwipeRowAction(title: WorkspaceSwipeRules.hide, symbol: "eye.slash", spoken: WorkspaceSwipeRules.hideHere, quiet: true, run: hide)
-        return summary.unread > 0 ? [SwipeRowAction(title: WorkspaceSwipeRules.readAll, symbol: "checkmark.message", run: readAll), hideIt] : [hideIt]
+        return canRead ? [SwipeRowAction(title: WorkspaceSwipeRules.readAll, symbol: "checkmark.message", run: readAll), hideIt] : [hideIt]
     }
 
     /// "Mini GPS: App Store release: working…": the chat title bright, the line muted, "working…" in the brand colour.

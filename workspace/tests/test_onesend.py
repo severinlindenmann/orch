@@ -994,6 +994,21 @@ def test_a_decision_first_card_carries_its_lines_to_the_phone_as_details(proj, r
     ]
 
 
+def test_the_reason_for_a_suggestion_goes_with_the_feed_request(proj, run, conn, new_ticket):  # noqa: F811
+    """ORCH-6361: `orch ask --recommend --because` reaches the phone's request card as body.because, and
+    nothing more: `details` stays as it was, or the notification would lose its answer buttons."""
+    _serve(proj, conn, run, "fanout")
+    run("config", "set", "workflow.decision_first", "off", "--by", "agent:x")
+    tid = new_ticket("Export")
+    n = len(conn.sent)
+    ask = ["Which column type?", "--option", "TIMESTAMP", "--option", "DATE", "--recommend", "TIMESTAMP"]
+    assert run("ask", tid, *ask, "--because", "DATE would lose the time.")[0] == 0
+    assert run("ask", tid, "Ship it?", *ask[1:])[0] == 0
+    why, plain = [m for m in conn.sent[n:] if m.get("kind") == "request"]
+    assert why["body"] == {"question_id": "q1", "because": "DATE would lose the time."}
+    assert "details" not in why and "because" not in plain["body"]
+
+
 def test_a_question_without_decision_first_has_no_extra_details(proj, run, conn, new_ticket):  # noqa: F811
     _serve(proj, conn, run, "fanout")
     run("config", "set", "workflow.decision_first", "off")  # on by default since ORCH-2408

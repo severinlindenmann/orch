@@ -1799,9 +1799,10 @@ def _allowed_or_made(root: Path, msg: dict) -> str | None:
     return mode
 
 
-def done(root: Path, mid: str) -> dict:
+def done(root: Path, mid: str, first=None) -> dict:
     """Under the lock: an allowed delegate/start gets its ticket (the one for this message if it exists),
     then the id is written to seen LAST. Running it twice gives the same ticket (inbox rule 2).
+    first(ticket id or None): called before that (the automation: its helper still has to read it, toread).
     A message that was set aside is handled already: only its note goes (ORCH-4802)."""
     if mid in set_aside(root):
         _edit_set_aside(root, lambda data: data.pop(mid, None))
@@ -1834,6 +1835,8 @@ def done(root: Path, mid: str) -> dict:
             if v2 and commands.is_open_chat(root, msg):
                 commands.open_chat_done(root, msg, tid)  # orch adds the members itself (ORCH-2678)
             res["ticket"] = tid
+        if first:
+            first(res["ticket"])
         relay._mark_seen(root, mid)
     return res
 

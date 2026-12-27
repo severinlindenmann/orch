@@ -15,7 +15,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from orch import msgsummary, net, people, runs, secretscan, tickets
+from orch import msgsummary, net, people, runs, secretscan, tickets, toread
 from orch.errors import LockBusy, Refused
 from orch.text import clean_untrusted
 
@@ -579,6 +579,7 @@ def _phone_text_checked(root: Path, msg: dict, final: bool = False) -> tuple[str
             lambda t: tickets.add_history(t, by, text, "phone", chat=True, mid=relay._line_mid({"id": mid})),
             by=by,
         )
+        toread.phone_ticket(root, tid, mid)
         _mark_described(root, mid)
         _working_add(root, mid, frm, tid, False, "run")
     _ack_once(root, mid, frm, tid, False, f"Got it: {tickets.load(root, tid)['title']}"[:300])
@@ -837,6 +838,7 @@ def topic(root: Path, mid: str, title: str, by: str) -> dict:
     tickets.ext_set(root, tid, "relay", json.dumps({"origin": "phone", "from": frm, "message": mid}), by)
     text = relay._describe(root, tid, mid, who, body, True)
     tickets.apply_op(root, tid, lambda t: tickets.add_history(t, by, text, "phone"), by=by)
+    toread.phone_ticket(root, tid, mid)
     _mark_described(root, mid)
     st = _v3_state(root)
     st["acked"].append(mid)  # this ack names the ticket; the General "Got it" is not sent again

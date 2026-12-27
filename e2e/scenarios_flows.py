@@ -212,3 +212,49 @@ def closed_without_a_result(e):
     row = [m for m in n.thread(M, F) if m["id"] == mid]
     check(row and "Waiting" not in _state(row[0]), f"the conversation still says it waits: {row}")
     return "closed there: said once, on Management's ticket, and its helper went on"
+
+
+@scenario("MSG-IN7", local_only=True)
+def one_list(e):
+    """ORCH-6255: a webhook's calls, a phone's text and a phone's new ticket wait in one list: one pass starts one
+    helper per ticket with all of it, and the next pass starts nobody again."""
+    from scenarios_fanout import device
+    from scenarios_phone_v3 import send
+
+    n = net(e)
+    dev = device(e, M, n.ids[M], "IN7 iPhone")
+    t = e.orchj(M, "ticket", "new", "IN7: the shop's build")["id"]
+    e.orch(M, "check", "add", t, "Look at the build", by="agent:e2e")
+    e.orch(M, "ticket", "status", t, "ready", by="agent:e2e")
+    hooks = [e.orchj(M, "relay", "webhook", "new", "--permanent", "--ticket", t) for _ in range(2)]
+    url, other = (w["url"].replace("https://relay.severin.io", e.rel.url) for w in hooks)
+
+    def started(word: str) -> list[str]:
+        return [ln for ln in n.log(M, "prompt") if word in ln]
+
+    try:
+        for word in (b'{"text": "IN7 build red"}', b'{"text": "IN7 build green"}'):
+            r = http("POST", url, {"Content-Type": "application/json"}, word)
+            check(r.status in (200, 201, 202), f"the call: {r}")
+        check(send(e, (dev.id, dev.token), n.ids[M], text="IN7 look at the colour", ticket=t).status == 201, "phone text")
+        n.tick(M)
+        check(len(started(t)) == 1, f"one helper for all of it expected, not {len(started(t))}")
+        said = "\n".join(_hist(n.ticket(M, t)))
+        check("IN7 build red" in said and "IN7 build green" in said, f"a webhook call is not on the ticket: {said[-600:]}")
+        check(any("IN7 look at the colour" in ln for ln in n.log(M)), "the phone's words did not reach the helper")
+        n.tick(M)
+        check(len(started(t)) == 1, "a second helper was started for what the first one had")
+        # another webhook: a second call of the same one waits ten minutes, so that a burst starts one helper
+        r = http("POST", other, {"Content-Type": "application/json"}, b'{"text": "IN7 build blue"}')
+        check(r.status in (200, 201, 202), f"the later call: {r}")
+        n.tick(M)
+        check(len(started(t)) == 2, "nobody was started for the call that came later")
+    finally:
+        for w in hooks:
+            e.orch(M, "relay", "webhook", "delete", w["id"])
+    check(send(e, (dev.id, dev.token), n.ids[M], text="IN7 order new pots").status == 201, "new ticket")
+    n.tick(M)
+    n.tick(M)
+    made = [x for x in n.tickets(M) if "IN7 order new pots" in x["title"]]
+    check(len(made) == 1 and len(started(made[0]["id"])) == 1, f"one ticket and one helper expected: {len(made)}")
+    return "two calls and a phone text: one helper with all; a later call: one more; a phone's new ticket: one helper"

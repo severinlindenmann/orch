@@ -11,12 +11,12 @@ final class MuteUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES"]
         app.launch()
-        XCTAssertTrue(app.buttons["settings-button"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["settings-button"].waitToTap(timeout: 15))
         app.buttons["settings-button"].tap()
         let toggle = app.switches["mute-all"]
-        XCTAssertTrue(toggle.waitForExistence(timeout: slow))
+        XCTAssertTrue(toggle.waitToTap(timeout: slow))
         toggle.tap()
-        XCTAssertTrue(app.buttons["1 hour"].waitForExistence(timeout: slow))
+        XCTAssertTrue(app.buttons["1 hour"].waitToTap(timeout: slow))
         app.buttons["1 hour"].tap()
         let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: toggle)
         XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: slow), .completed)
@@ -33,10 +33,10 @@ final class MuteUITests: XCTestCase {
         app.launchArguments = ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-openChat", "ws_pilatus001"]
         app.launch()
         let mute = app.buttons["chat-mute"]
-        XCTAssertTrue(mute.waitForExistence(timeout: 15))
+        XCTAssertTrue(mute.waitToTap(timeout: 15))
         mute.tap()
         let forever = app.buttons["Until I unmute"]
-        XCTAssertTrue(forever.waitForExistence(timeout: slow))
+        XCTAssertTrue(forever.waitToTap(timeout: slow))
         forever.tap()
         let unmuting = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'Unmute'"), object: mute)
         XCTAssertEqual(XCTWaiter.wait(for: [unmuting], timeout: slow), .completed)
@@ -62,7 +62,7 @@ final class MuteUITests: XCTestCase {
         waitForLabel("Mute", on: mute)
         mute.tap()
         let forever = app.buttons["Until I unmute"]
-        XCTAssertTrue(forever.waitForExistence(timeout: slow))
+        XCTAssertTrue(forever.waitToTap(timeout: slow))
         forever.tap()
         waitForLabel("Unmute", on: mute)
 
@@ -92,10 +92,10 @@ final class MuteUITests: XCTestCase {
         let mute = app.buttons["chat-mute"]
         waitForLabel("Mute", on: mute)
         mute.tap()
-        XCTAssertTrue(app.buttons["1 hour"].waitForExistence(timeout: slow))
+        XCTAssertTrue(app.buttons["1 hour"].waitToTap(timeout: slow))
         app.buttons["1 hour"].tap()
         waitForLabel("Unmute", on: mute)
-        XCTAssertTrue(app.buttons["group-back"].waitForExistence(timeout: slow))
+        XCTAssertTrue(app.buttons["group-back"].waitToTap(timeout: slow))
         app.buttons["group-back"].tap()
 
         openGroup(app, host: "ws_home000001")
@@ -110,12 +110,12 @@ final class MuteUITests: XCTestCase {
         let arguments = ["-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-mockPersistMuteAll", "YES"]
         app.launchArguments = ["-resetState", "YES"] + arguments
         app.launch()
-        XCTAssertTrue(app.buttons["settings-button"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["settings-button"].waitToTap(timeout: 15))
         app.buttons["settings-button"].tap()
         let toggle = app.switches["mute-all"]
-        XCTAssertTrue(toggle.waitForExistence(timeout: slow))
+        XCTAssertTrue(toggle.waitToTap(timeout: slow))
         toggle.tap()
-        XCTAssertTrue(app.buttons["1 hour"].waitForExistence(timeout: slow))
+        XCTAssertTrue(app.buttons["1 hour"].waitToTap(timeout: slow))
         app.buttons["1 hour"].tap()
         let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: toggle)
         XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: slow), .completed)
@@ -123,7 +123,7 @@ final class MuteUITests: XCTestCase {
         let banner = app.descendants(matching: .any)["mute-all-banner"].firstMatch
         XCTAssertTrue(banner.waitForExistence(timeout: slow))
         let room = app.buttons["room-ws_pilatus001"]
-        XCTAssertTrue(room.waitForExistence(timeout: slow))
+        XCTAssertTrue(room.waitToTap(timeout: slow))
         room.tap()
         XCTAssertTrue(app.buttons["chat-mute"].waitForExistence(timeout: slow))
         returnToChats(app, workspace: "ws_pilatus001")
@@ -134,7 +134,7 @@ final class MuteUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(room.waitForExistence(timeout: 15))
         XCTAssertTrue(banner.waitForExistence(timeout: slow))
-        XCTAssertTrue(app.buttons["mute-all-off"].waitForExistence(timeout: slow))
+        XCTAssertTrue(app.buttons["mute-all-off"].waitToTap(timeout: slow))
         app.buttons["mute-all-off"].tap()
         let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: banner)
         XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: slow), .completed)
@@ -180,7 +180,7 @@ final class MuteUITests: XCTestCase {
         }
         XCTAssertTrue(search.waitForExistence(timeout: slow))
         let room = app.buttons["room-" + host]
-        if room.waitForExistence(timeout: 5) { room.tap() }   // a group whose workspace is not listed stays on the first screen
+        if room.waitToTap(timeout: 5) { room.tap() }   // a group whose workspace is not listed stays on the first screen
         for _ in 0..<6 where !(row.exists && row.isHittable) { app.swipeUp() }
         // Returning from a room preserves the list offset; the other host may be above it.
         for _ in 0..<6 where !(row.exists && row.isHittable) { app.swipeDown() }

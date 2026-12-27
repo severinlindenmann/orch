@@ -26,8 +26,8 @@ final class ConversationShotsUITests: XCTestCase {
         for (suffix, size) in [("", nil), ("-xxl", "UICTContentSizeCategoryXXL")] as [(String, String?)] {
             // General with a started chip and a voice note
             var app = launch(["-openChat", "ws_pilatus001"], size: size)
-            let general = app.buttons["general-ws_pilatus001"]; if general.waitForExistence(timeout: 15) { general.tap() }
-            let field = el(app, "composer-field"); XCTAssertTrue(field.waitForExistence(timeout: 15))
+            let general = app.buttons["general-ws_pilatus001"]; if general.waitToTap(timeout: 15) { general.tap() }
+            let field = el(app, "composer-field"); XCTAssertTrue(field.waitToTap(timeout: 15))
             field.tap(); field.typeText("Start the board summary"); el(app, "composer-send").tap()
             _ = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'started-chip-'")).firstMatch.waitForExistence(timeout: 10)
             try shot(app, "general\(suffix)"); app.terminate()

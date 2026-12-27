@@ -164,6 +164,30 @@ struct Eyebrow: View {
     }
 }
 
+/// The large title of a first screen when it is one long word: with the largest letters it gets smaller instead of
+/// breaking in the middle ("Worksp / aces", ORCH-6358).
+struct ScreenTitle: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View { Text(text).themeFont(34, .bold).lineLimit(1).minimumScaleFactor(0.4) }
+}
+
+/// A name that never breaks inside a word (ORCH-6358): it is at least as wide as its longest word, so a row it stands
+/// in can tell that it does not fit (`ViewThatFits`). Up to `lines` lines, broken between words only.
+struct WholeWords: View {
+    let text: String
+    let size: CGFloat
+    var lines = 2
+    var body: some View {
+        ZStack {
+            VStack(spacing: 0) {
+                ForEach(Array(Set(text.split(whereSeparator: \.isWhitespace))), id: \.self) { Text($0).themeFont(size, .semibold).fixedSize().frame(height: 0) }
+            }.hidden()
+            Text(text).themeFont(size, .semibold).lineLimit(lines).multilineTextAlignment(.center).frame(idealWidth: 1)
+        }.accessibilityElement(children: .ignore).accessibilityLabel(text)
+    }
+}
+
 struct ScreenHeading: View {
     let title: String
     let subtitle: String

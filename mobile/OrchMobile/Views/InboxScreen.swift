@@ -72,7 +72,7 @@ struct InboxScreen: View {
     private var header: some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Inbox").themeFont(34, .bold).accessibilityAddTraits(.isHeader)
+                ScreenTitle("Inbox").accessibilityAddTraits(.isHeader)
                 if model.inboxWorkspaces.count > 1, let ws = workspace {
                     Menu {
                         ForEach(model.inboxWorkspaces, id: \.id) { w in
@@ -235,7 +235,8 @@ struct InboxScreen: View {
                 }
                 .accessibilityElement(children: .contain).accessibilityIdentifier("inbox-refusal")
             }
-            actions(g, ws: ws, items: sel.isEmpty ? waiting.map(\.id) : waiting.map(\.id).filter(sel.contains))
+            // items picked: only the bar at the bottom has buttons (ORCH-6362)
+            if pickedNow == nil { actions(g, ws: ws, items: waiting.map(\.id)) }
         }
         .padding(16).themeCard(Theme.Radius.l)
         .accessibilityElement(children: .contain).accessibilityIdentifier("inbox-drop-\(g.batch)")
@@ -326,8 +327,7 @@ struct InboxScreen: View {
     }
 
     private func actions(_ g: InboxSnapshot.Group, ws: String, items: [String]) -> some View {
-        let sel = picked[g.batch].flatMap { $0.isEmpty ? nil : $0 }
-        let main = InboxRules.main(g, selected: sel)
+        let main = InboxRules.main(g)
         let suggestion = Self.suggestedTitle(g)
         return VStack(spacing: 10) {
             if let main, let t = g.proposal?.ticket {
@@ -349,19 +349,22 @@ struct InboxScreen: View {
                     Button("New ticket") { choosing = Choice(kind: .new, items: items, suggestion: suggestion) }
                         .buttonStyle(SecondaryButtonStyle()).accessibilityIdentifier("inbox-new-\(g.batch)")
                 }
-                Menu {
-                    Button(role: .destructive) {
-                        model.chooseInbox(InboxAction(do: .delete, items: items), workspace: ws, words: items.count == 1 ? "Deleted" : "Deleted \(items.count)")
-                        picked[g.batch] = nil
-                    } label: { Label(items.count == 1 ? "Delete" : "Delete \(items.count)", systemImage: "trash") }
-                } label: {
-                    Image(systemName: "ellipsis").font(.system(size: 18, weight: .semibold)).foregroundStyle(Theme.text)
-                        .frame(width: 46, height: 46)
-                        .overlay(Circle().stroke(Theme.borderStrong))
-                }
+                Menu { deleteButton(items, ws: ws, batch: g.batch) } label: { moreIcon }
                 .accessibilityLabel("More").accessibilityIdentifier("inbox-more-\(g.batch)")
             }
         }
+    }
+
+    private var moreIcon: some View {
+        Image(systemName: "ellipsis").font(.system(size: 18, weight: .semibold)).foregroundStyle(Theme.text)
+            .frame(width: 46, height: 46).overlay(Circle().stroke(Theme.borderStrong))
+    }
+
+    private func deleteButton(_ items: [String], ws: String, batch: String) -> some View {
+        Button(role: .destructive) {
+            model.chooseInbox(InboxAction(do: .delete, items: items), workspace: ws, words: items.count == 1 ? "Deleted" : "Deleted \(items.count)")
+            picked[batch] = nil
+        } label: { Label(items.count == 1 ? "Delete" : "Delete \(items.count)", systemImage: "trash") }
     }
 
     private func put(_ items: [String], on t: InboxSnapshot.TicketRef, ws: String, batch: String?) {
@@ -387,23 +390,54 @@ struct InboxScreen: View {
 
     // MARK: Bars above the tab bar
 
+    /// The picked items that still wait; nil as well when the computer put them away meanwhile (ORCH-6362).
+    private var pickedNow: (String, InboxSnapshot.Group, [String])? {
+        guard let ws = workspace, let first = picked.first, let g = model.inboxView(ws)?.groups.first(where: { $0.batch == first.key }) else { return nil }
+        let items = g.items.filter { $0.waiting && first.value.contains($0.id) }.map(\.id)
+        return items.isEmpty ? nil : (ws, g, items)
+    }
+
     @ViewBuilder private var bottomBar: some View {
-        if let ws = workspace, let first = picked.first, !first.value.isEmpty,
-           let g = model.inboxView(ws)?.groups.first(where: { $0.batch == first.key }) {
-            let batch = first.key, sel = first.value
-            let items = g.items.filter { $0.waiting && sel.contains($0.id) }.map(\.id)
-            HStack(spacing: 10) {
-                if let t = g.proposal?.ticket {
-                    Button(InboxRules.barWords(count: items.count, target: t)) { put(items, on: t, ws: ws, batch: batch) }
-                        .buttonStyle(PrimaryButtonStyle()).accessibilityIdentifier("inbox-bar-put")
+        if let (ws, g, items) = pickedNow {
+            let batch = g.batch
+            let suggestion = Self.suggestedTitle(g)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 10) {
+                    Text(InboxRules.pickedWords(items.count, for: g.proposal?.ticket)).themeFont(13).foregroundStyle(Theme.muted)
+                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 1).accessibilityIdentifier("inbox-bar-words")
+                    Spacer(minLength: 0)
+                    // what the card offers for a whole drop stays possible for a part of it
+                    Menu {
+                        if InboxRules.barMain(g) != .new {
+                            Button { choosing = Choice(kind: .new, items: items, suggestion: suggestion) } label: { Label("New ticket", systemImage: "plus") }
+                        }
+                        deleteButton(items, ws: ws, batch: batch)
+                    } label: {
+                        Image(systemName: "ellipsis").themeFont(16, .semibold).foregroundStyle(Theme.text).frame(width: 46, height: 44).contentShape(Rectangle())
+                    }.accessibilityLabel("More").accessibilityIdentifier("inbox-bar-more")
                 }
-                Button("Other ticket") { choosing = Choice(kind: .other, items: items, suggestion: Self.suggestedTitle(g)) }
-                    .buttonStyle(SecondaryButtonStyle()).accessibilityIdentifier("inbox-bar-other")
-                Button { picked = [:] } label: {
-                    Image(systemName: "xmark").font(.system(size: 17, weight: .semibold)).frame(width: 46, height: 46)
-                        .overlay(Circle().stroke(Theme.borderStrong))
+                HStack(spacing: 10) {
+                    switch InboxRules.barMain(g) {
+                    case .put(let t):
+                        Button(InboxRules.barWords(count: items.count, target: t)) { put(items, on: t, ws: ws, batch: batch) }
+                            .buttonStyle(PrimaryButtonStyle()).accessibilityIdentifier("inbox-bar-put")
+                    case .new:
+                        Button("New ticket") { choosing = Choice(kind: .new, items: items, suggestion: suggestion) }
+                            .buttonStyle(PrimaryButtonStyle()).accessibilityIdentifier("inbox-bar-new")
+                    case .choose:
+                        Button(InboxRules.barWords(count: items.count, target: nil)) { choosing = Choice(kind: .other, items: items, suggestion: suggestion) }
+                            .buttonStyle(PrimaryButtonStyle()).accessibilityIdentifier("inbox-bar-put")
+                    }
+                    if InboxRules.barMain(g) != .choose {
+                        Button("Other ticket") { choosing = Choice(kind: .other, items: items, suggestion: suggestion) }
+                            .buttonStyle(SecondaryButtonStyle()).accessibilityIdentifier("inbox-bar-other")
+                    }
+                    Button { picked = [:] } label: {
+                        Image(systemName: "xmark").font(.system(size: 17, weight: .semibold)).frame(width: 46, height: 46)
+                            .overlay(Circle().stroke(Theme.borderStrong))
+                    }
+                    .buttonStyle(PressStyle()).accessibilityLabel("Clear the selection").accessibilityIdentifier("inbox-bar-clear")
                 }
-                .buttonStyle(PressStyle()).accessibilityLabel("Clear the selection").accessibilityIdentifier("inbox-bar-clear")
             }
             .padding(12).background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.l, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Theme.Radius.l, style: .continuous).stroke(Theme.border))
@@ -561,9 +595,8 @@ struct InboxTicketPicker: View {
     let onPick: (InboxSnapshot.TicketRef) -> Void
     @State private var query = ""
     private var shown: [InboxSnapshot.TicketRef] {
-        let q = query.trimmingCharacters(in: .whitespaces).folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-        guard !q.isEmpty else { return Array(tickets.prefix(30)) }
-        return tickets.filter { $0.label.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).contains(q) }
+        let words = SearchWords(query)
+        return words.isEmpty ? Array(tickets.prefix(30)) : tickets.filter { words.match($0.label) }
     }
     var body: some View {
         NavigationStack {

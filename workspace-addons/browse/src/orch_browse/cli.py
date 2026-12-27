@@ -7,6 +7,7 @@ import contextlib
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 import time
@@ -47,7 +48,11 @@ sites on. This computer, the local network and cloud metadata addresses never op
                                     add "*" (in quotes) turns All sites on: any site opens and the list rests;
                                     remove "*" turns it off and the list counts again
 While a person has taken over, your commands wait and then say "look again": run orch browse look.
-Add --ticket <id> outside a helper run."""
+Add --ticket <id> outside a helper run.
+
+On Linux, the sites the browser is signed in to (only a person forgets one):
+  orch browse signins [list]
+  orch browse signins forget <site> | --all"""
 
 TICKET_RE = re.compile(r"^(t_[a-z0-9]{4,}|[A-Za-z][A-Za-z0-9]*-[0-9]+)$")
 BROWSER_CMDS = {
@@ -586,6 +591,37 @@ def _real(root: Path, ref: str | None, run: str | None, rest: list[str], as_json
         return 2, str(e)
 
 
+def _signins(root: Path, rest: list[str], as_json: bool) -> tuple[int, str]:
+    """`orch browse signins [list | forget <site> | forget --all]` (ORCH-4537). Only a person forgets."""
+    from . import realbrowser, shared, signins
+
+    if not realbrowser.supported():
+        return 2, "Only the shared browser keeps a sign-in, and it works on Linux for now."
+    what, names = (rest[0], rest[1:]) if rest else ("list", [])
+    if what not in ("list", "forget") or len(names) != (1 if what == "forget" else 0):
+        return 2, "orch browse signins [list | forget <site> | forget --all]"
+    if what == "forget" and _in_helper():
+        return 2, "Only a person forgets a sign-in: on the Browser page, or in their own terminal."
+    try:
+        if what == "list":
+            sites = shared.signed_in(root)
+        elif names[0] == "--all":
+            shared.forget_all(root)
+            sites = []
+        else:
+            sites = shared.forget(root, names[0])
+    except (shared.Refused, realbrowser.NoBrowser) as e:
+        return 2, str(e)
+    except (OSError, sqlite3.Error):
+        return 2, "The signed-in sites could not be read. Try again."
+    if as_json:
+        return 0, json.dumps({"sites": sites})
+    if what == "forget":
+        done = "Forgot every sign-in." if names[0] == "--all" else f"Forgot {signins.site_of(names[0])}."
+        return 0, done
+    return 0, "\n".join(sites) if sites else "No sign-in kept."
+
+
 def _setup(rest: list[str]) -> tuple[int, str]:
     if rest[:1] == ["--check"]:  # read-only: what orch checks after an update
         return (0, "The browser is downloaded.") if _downloaded() else (2, NOT_DOWNLOADED)
@@ -650,6 +686,8 @@ def main(argv: list[str] | None = None) -> int:
                 code, out = _sites(root, _ticket(root, ref), rest, known.json, known.by)
             elif cmd == "ask-site":
                 code, out = _ask_site(root, _ticket(root, known.ticket), rest)
+            elif cmd == "signins":
+                code, out = _signins(root, rest, known.json)
             elif cmd == "real":
                 code, out = _real(root, known.ticket, known.run, rest, known.json)
             elif cmd in BROWSER_CMDS | SHARED_ONLY:

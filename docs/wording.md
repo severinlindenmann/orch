@@ -24,7 +24,15 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | a ticket whose new lines and finished result ring on the phone, because the person wrote in it or started it there (owner, ORCH-5921) | News on / News off (one button in the ticket) | `ticket_news`, `news` | Follow, Subscribe |
 | a person takes a workspace out of the lists of one phone or one browser, and only there (owner, ORCH-6215) | Hide on this phone / Hide in this browser; "2 hidden on this phone" (the line that opens them); Show | (this phone or browser keeps it) | Archive (for a workspace), Snooze (for a workspace) |
 | every chat of a workspace is marked read at once (owner, ORCH-6215) | Read all | read marks, `ticket_news` seen | Mark as read (for a workspace) |
+| a ticket is taken off Needs you on this phone or in this browser without an answer (owner, ORCH-6352) | Mark as read (button); "2 read, still open" (the line that shows them again) | (this phone or browser keeps it) | Dismiss, Snooze (for a question) |
+| what the Tickets list of the phone and the web app shows (owner, ORCH-6353) | All / Active / Needs you, and the workspaces; "Show all tickets" | (this phone or browser keeps it) | - |
 | a ticket the person follows, on Home and in Tickets › Pinned, also after it is closed (owner, ORCH-6227) | Pin (button) / Pinned (button, card, tab); "Pin this ticket"; "Got it" (off Home only) | `pinned`, `orch ticket list --pinned` | Star (for a pin), Favourite (for a pin), Watch (for a pin), Bookmark (for a pin) |
+| a working ticket in the lists of the phone and the web app (owner, ORCH-6362) | Working · step 2 of 4: Read the export file | - | - |
+| the workspace's computer has not called for 5 minutes (phone and web app; owner, ORCH-6362) | Computer not reachable; "Not reachable since 05:57. It reads your text when it is back." | - | Computer is off (in the phone and the web app) |
+| the button in a ticket of the phone that opens everything shared in it (owner, ORCH-6362) | Files and links · 7 (it opens the screen Media, links and files) | - | - |
+| what the ticket chat of the phone and the web app keeps after Accept (owner, ORCH-6358) | "You accepted this" with the time | (this phone or browser keeps it) | - |
+| the top of a ticket on the phone and in the web app after Accept, until the workspace answers (owner, ORCH-6383) | Accepted | (this phone or browser keeps it) | - |
+| the walk through Needs you on the phone and in the web app (owner, ORCH-6361) | "2 more need you", Next (the bar after an answer); Working now / Finished today (an empty list); "Suggested: <answer>. <reason>" | `because` (the reason) | - |
 | question with options | Question / Your answer | `question`, `q1` | Approval, Sign-off |
 | a click that decides for the person (a sync address, which version to keep) | Confirm / Needs your OK / Confirmed | `sign` (the click), `seen` | Sign, Signed, Signature, signed, signature ("Sign in" for the page login stays) |
 | a question the helper withdrew | Taken back: <reason> | `--take-back`, `taken_back` | Cancelled, Deleted, Withdrawn |

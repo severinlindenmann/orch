@@ -79,7 +79,7 @@ final class FeedQuestionUITests: XCTestCase {
         accept.tap()
         XCTAssertTrue(accept.waitForNonExistence(timeout: 10))
         let general = app.buttons["general-\(ws)"]
-        XCTAssertTrue(general.waitForExistence(timeout: 10)); general.tap()
+        XCTAssertTrue(general.waitToTap(timeout: 10)); general.tap()
         XCTAssertTrue(el(app, "request-m_mockrequest00001").waitForExistence(timeout: 15), "shown after Accept")
         shot(app, "feed-shown-after-accept")
     }

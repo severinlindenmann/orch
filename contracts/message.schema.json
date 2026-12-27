@@ -766,6 +766,7 @@
         "text": { "type": "string", "minLength": 1 },
         "options": { "type": "array", "items": { "type": "string" } },
         "recommended": { "type": ["string", "null"] },
+        "because": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^[^\\n\\r]*$", "description": "Optional (ORCH-6361), only next to a recommended option: why the helper suggests it (orch ask --recommend --because), one line, at most 200 characters, hidden and cut like the title. The phone shows \"Suggested: <option>. <reason>\" under the question. Without it, or without recommended, the phone shows no such line; an older phone ignores it." },
         "previews": {
           "type": "object", "maxProperties": 10,
           "additionalProperties": { "$ref": "#/$defs/artifact_id" },

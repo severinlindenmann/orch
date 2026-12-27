@@ -1527,6 +1527,7 @@ def _hand_back_declined(root: Path, m: dict, e: dict) -> None:
         "person what to do instead.",
         "relay",
         "p_" + m["id"][2:],
+        wake={"kind": "peer_text", "msg": m["id"]},
     )
     rec = {"from": m["from"], "ticket": tid, "general": False, "at": tickets.now(), "rule": "reply"}
     _pickups_edit(root, lambda data: data.setdefault(m["id"], {**rec, "receipt": True}))
@@ -2030,7 +2031,6 @@ from orch.relay_peers import (  # noqa: E402, F401
     open_asks,
     passed_on_recently,
     peer_line_text,
-    pickup_started,
     pickups,
     run_ticket,
     send_ticket,
@@ -2132,6 +2132,7 @@ from orch.relay_questions import (  # noqa: E402, F401
     _phone_name,
     _proposal_asked,
     _proposal_result_text,
+    _question_because,
     _question_decision,
     _question_request_card,
     _question_space,

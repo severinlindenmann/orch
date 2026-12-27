@@ -1309,6 +1309,9 @@ def send_start(root: Path, target: str, key: str, text: str, ticket: str | None)
     tok = relay._received_token(root, to, "start", key)
     if tok:
         body["allow_token"] = tok
+    if to.startswith("ws_") and tickets.acting_actor().startswith("agent:"):
+        if n := relay_space.next_hops(root, to, ticket, None):
+            body["hops"] = n
     return relay._message(root, to, "start", body, ticket)
 
 

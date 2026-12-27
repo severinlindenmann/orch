@@ -49,8 +49,8 @@ final class PushWordsUITests: XCTestCase {
             app.launchEnvironment["ORCH_SHOW_PUSH"] = try payload(c.kind, c.summary, title: c.title, signed: c.signed)
             app.launch()
             let allow = app.buttons["Allow notifications"]
-            if allow.waitForExistence(timeout: 15) { allow.tap() }
-            if springboard.buttons["Allow"].waitForExistence(timeout: 3) { springboard.buttons["Allow"].tap() }
+            if allow.waitToTap(timeout: 15) { allow.tap() }
+            if springboard.buttons["Allow"].waitToTap(timeout: 3) { springboard.buttons["Allow"].tap() }
             XCUIDevice.shared.press(.home)
             let banner = springboard.descendants(matching: .any)
                 .matching(NSPredicate(format: "label CONTAINS %@", c.expected)).firstMatch
