@@ -26,8 +26,20 @@ MAX_VISITED = 2000
 MAX_LISTED = 500
 # endings under which every name is a site of its own, beyond the two-part country ones (co.uk, com.au, ...)
 SHARED_ENDINGS = frozenset(
-    "github.io gitlab.io pages.dev workers.dev web.app firebaseapp.com herokuapp.com netlify.app vercel.app "
-    "azurewebsites.net cloudfront.net appspot.com".split()  # noqa: SIM905 - reads better as words
+    (
+        "github.io",
+        "gitlab.io",
+        "pages.dev",
+        "workers.dev",
+        "web.app",
+        "firebaseapp.com",
+        "herokuapp.com",
+        "netlify.app",
+        "vercel.app",
+        "azurewebsites.net",
+        "cloudfront.net",
+        "appspot.com",
+    )
 )
 COUNTRY_SECOND = frozenset(("co", "com", "net", "org", "ac", "gov", "edu"))
 
