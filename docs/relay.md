@@ -295,6 +295,8 @@ to Chat.
 A task another workspace hands over (`delegate`, `start`) asks the same way (ORCH-6254): "<workspace> asks this
 workspace to do something", with **Do it** and **Decline**. "Always" is not on it: that is the rule in Settings
 below. A group's task and a phone command keep their own card.
+What they write on that ticket before Do it stands on the same waiting task (ORCH-6417): no second card, no second
+ticket, and it starts nothing. After Do it the helper gets the task and the lines; after Decline they read Declined.
 
 
 Three choices, each a tile that says what happens, nothing preselected. Only a person's answer counts.
