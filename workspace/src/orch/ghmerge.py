@@ -402,37 +402,39 @@ def failed_names(rollup) -> list[tuple[str, str]] | None:
 # workflow can carry.
 QUARANTINE_FILE = "quarantine.yml"
 QUARANTINE_NAME = "quarantine"  # its display name: only the reason to ask GitHub, never the proof
+# The known-flaw check of the held package versions (ORCH-6325) is never required either; it runs on develop.
+FLAWS_FILE = "known-flaws.yml"
+FLAWS_NAME = "known-flaws"
+NEVER_REQUIRED = {QUARANTINE_NAME: QUARANTINE_FILE, FLAWS_NAME: FLAWS_FILE}
 RUN_OF = re.compile(r"/actions/runs/([0-9]{1,20})(?:/|$)")
 
 
 def without_quarantine(rollup, repo: str, head: str, read):
-    """`rollup` without the checks of the quarantine workflow's runs on the commit `head`. `read(args,
-    timeout)` runs gh. GitHub is asked (one read) only while a check that is not green carries the
-    quarantine workflow's name and belongs to an Actions run, so an ordinary pull request costs nothing
-    more; the answer, the runs of the workflow FILE, decides. On any doubt (no answer, an odd answer) the
-    rollup comes back whole: nothing is excused by mistake."""
+    """`rollup` without the checks of the never required workflows' runs (quarantine, known-flaws) on the
+    commit `head`. `read(args, timeout)` runs gh. GitHub is asked (one read per such workflow) only while a
+    check that is not green carries that workflow's name and belongs to an Actions run, so an ordinary pull
+    request costs nothing more; the answer, the runs of the workflow FILE, decides. On any doubt (no answer,
+    an odd answer) its checks stay: nothing is excused by mistake."""
     if not isinstance(rollup, list) or not all(isinstance(c, dict) for c in rollup) or passed(rollup):
         return rollup
     if not SHA.fullmatch(str(head or "")):
         return rollup
-    runs = {
-        i: (m[1] if (m := RUN_OF.search(str(c.get("detailsUrl") or ""))) else "")
-        for i, c in enumerate(rollup)
-    }
-    if not any(
-        run and c.get("workflowName") == QUARANTINE_NAME and not passed([c])
-        for run, c in zip(runs.values(), rollup, strict=True)
-    ):
-        return rollup
-    got = read(
-        ["api", f"repos/{repo}/actions/workflows/{QUARANTINE_FILE}/runs?head_sha={head}&per_page=100",
-         "--jq", ".workflow_runs[].id"],
-        15,
-    )  # fmt: skip
-    if got.returncode != 0:  # also a repository without that workflow (404)
-        return rollup
-    ids = {x.strip() for x in got.stdout.split() if x.strip().isdigit()}
-    return [c for i, c in enumerate(rollup) if runs[i] not in ids] if ids else rollup
+    runs = [m[1] if (m := RUN_OF.search(str(c.get("detailsUrl") or ""))) else "" for c in rollup]
+    ids: set[str] = set()
+    for name, file in NEVER_REQUIRED.items():
+        if not any(
+            run and c.get("workflowName") == name and not passed([c])
+            for run, c in zip(runs, rollup, strict=True)
+        ):
+            continue
+        got = read(
+            ["api", f"repos/{repo}/actions/workflows/{file}/runs?head_sha={head}&per_page=100",
+             "--jq", ".workflow_runs[].id"],
+            15,
+        )  # fmt: skip
+        if got.returncode == 0:  # else: also a repository without that workflow (404)
+            ids |= {x.strip() for x in got.stdout.split() if x.strip().isdigit()}
+    return [c for c, run in zip(rollup, runs, strict=True) if run not in ids] if ids else rollup
 
 
 def checks(url: str) -> dict | None:

@@ -751,7 +751,10 @@ def put(
         ok, why_not = False, startrule.ask("outside", t, closed=closed).why
     else:
         ok, why_not = inbox_place.may_start(root, first, _message(root, first["id"]), t, how, by)
-    if ok:
+    if ok and how == "named" and first.get("source") == "phone":
+        inbox_place.queue_share(root, first, t, note, by)
+        res["started"] = "queued"
+    elif ok:
         got = inbox_place._wake(root, first, t, note)
         if got in ("started", "woke"):
             res["started"] = got
@@ -908,6 +911,8 @@ def _unqueue(root: Path, tid: str, gone: list[dict]) -> None:
         if e.get("batch") in batches:
             with contextlib.suppress(Refused, OSError, ValueError):
                 runs.pending_discard(root, tid, inbox_place.wake_id(mid, tid))
+                if e.get("source") == "phone":  # ORCH-6254: a share is queued as the person's words
+                    runs.pending_discard(root, tid, inbox_place.share_id(mid))
 
 
 def back_to_inbox(root: Path, refs: list[str], *, by: str) -> dict:

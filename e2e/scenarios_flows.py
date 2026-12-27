@@ -197,7 +197,7 @@ def closed_without_a_result(e):
     mid = e.orchj(M, "relay", "delegate", n.ids[F], "IN6 count the pots", "--check", "Count", "--ticket", t,
                   by="agent:e2e")["id"]
     n.tick(F)
-    _allow(n, "Allow this task")
+    _allow(n, "Do it")
     e.orch(F, "relay", "inbox")
     e.orch(F, "relay", "done", mid)  # the task is a ticket here, no helper worked it yet
     ft = _copy(n, mid)

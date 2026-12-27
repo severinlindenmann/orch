@@ -322,3 +322,27 @@ def test_a_crafted_src_cannot_write_outside_the_report_folder(proj, hid, tmp_pat
     w = diag_report._Writer(proj, f, lambda t: t)
     with pytest.raises(Exception, match="outside"):
         w.put("../x.txt", "no")
+
+
+@pytest.mark.parametrize(
+    "record,origin,commit,release,line",
+    [
+        ({"sha": "a" * 40, "release": 33}, None, "a" * 40, 33, f"release 33, commit {'a' * 40}"),
+        (None, "b" * 40, "b" * 40, None, f"commit {'b' * 40}"),
+        (None, None, None, None, "commit not recorded"),
+    ],
+)
+def test_report_names_the_installed_code(proj, hid, monkeypatch, record, origin, commit, release, line):
+    """A report without the commit leaves the reader guessing the release from line numbers (ORCH-6370)."""
+    from orch import addons, updateinfo
+
+    addons.home().mkdir(parents=True, exist_ok=True)
+    path = addons.home() / "installed.json"
+    path.unlink(missing_ok=True)
+    if record:
+        path.write_text(json.dumps(record))
+    monkeypatch.setattr(updateinfo, "origin_sha", lambda: origin)
+    f = Path(diag_report.make(proj)["path"])
+    man = json.loads((f / "manifest.json").read_text())
+    assert (man["commit"], man["release"]) == (commit, release)
+    assert f"- orch code: {line}" in (f / "SUMMARY.md").read_text()
