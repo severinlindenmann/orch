@@ -1044,6 +1044,10 @@ def _route_peer_text(
     from orch import relayask
 
     loop_q = None
+    # ORCH-6417: a yes given before this line came does not cover a talk that went on too often: it is not
+    # held behind that task, it asks Go on like any other
+    if loop and hold and not general and _task_said_yes(root, tid, hold):
+        hold = None
     if loop and not general and not hold and (force or all(r["id"] != mid for r in relay.pickups(root))):
         loop_q = relay_space.ask_to_go_on(root, tid, them, said, by)
 
@@ -1306,9 +1310,28 @@ def _waiting_task(root: Path, t: dict) -> str | None:
     if q is None:
         return None
     r = (t.get("ext") or {}).get("relay") or {}
+    mid, given = _task_allow(root, t, q)
+    return None if given and r.get("message") == mid else q["id"]
+
+
+def _task_allow(root: Path, t: dict, q: dict) -> tuple[str | None, bool]:
+    """The message of a relay:allow question and whether this computer has a person's yes for it."""
+    r = (t.get("ext") or {}).get("relay") or {}
     mid = (orch_home.relay_allow_get(root, t["id"], q["id"]) or {}).get("message") or r.get("allow_message")
     given = any(isinstance(g, dict) and g.get("message_id") == mid for g in relay.allows(root)["given"])
-    return None if given and mid and r.get("message") == mid else q["id"]
+    return mid, bool(mid) and given
+
+
+def _task_said_yes(root: Path, tid: str, qid: str) -> bool:
+    """`qid` is a handed-over task's question that a person already answered with Do it."""
+    t = tickets.load(root, tid)
+    q = next((q for q in t.get("questions") or [] if q.get("id") == qid), None)
+    if not q or q.get("kind") != "relay:allow":
+        return False
+    # the saved answer counts before it is applied: this only ever leads to one more question, never a start
+    said = str(q.get("answered_by") or "").startswith("human:")
+    said = said and relay.allow_choice(q.get("answer")) in ("once", "always")
+    return said or _task_allow(root, t, q)[1]
 
 
 def apply_request_answers(root: Path) -> list[str]:

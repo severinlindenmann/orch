@@ -174,3 +174,21 @@ def test_the_sender_reads_done_for_the_line_when_the_task_is_finished(
         relayask.tell_working(proj)
     assert _states(rel)[-1] == "done" and _states(rel).count("done") == 1
     assert "accepted" not in _row(proj)
+
+
+@pytest.mark.parametrize("applied", [True, False])
+def test_a_line_too_often_after_do_it_still_asks_to_go_on(proj, run, rel, monkeypatch, applied):
+    connect(run, rel)
+    _handed(run, rel)
+    run("relay", "inbox")
+    (t,) = [x for x in tickets.list_all(proj) if not x.get("general")]
+    tickets.answer(proj, t["id"], t["questions"][0]["id"], relay.REQUEST_YES, ME, "dashboard")
+    if applied:
+        relay.apply_allow_answers(proj)
+    else:  # the line is routed while the answer is saved and not applied yet
+        monkeypatch.setattr(relay, "apply_allow_answers", lambda root: [])
+    rel.inbox.append(msg(LINE, "text", {"text": "And which one?", "via": "helper", "hops": 3}, **THEIRS))
+    run("relay", "inbox")
+    kinds = [q["kind"] for q in tickets.load(proj, t["id"])["questions"]]
+    assert kinds == ["relay:allow", "relay:loop"], "the stop is asked, not skipped by the earlier yes"
+    assert LINE not in [r["id"] for r in relay.pickups(proj, waiting=True)]
