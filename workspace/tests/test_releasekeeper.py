@@ -3197,6 +3197,31 @@ def test_a_red_orch_quarantine_nightly_opens_the_later_ticket(tmp_path, capsys):
     assert f"ticket:{rk.QUARANTINE_WORDS}" in out["did"] and out["state"]["quarantine_red_run"] == "93"
 
 
+# ---- ORCH-6325: the nightly known-flaws run (held package versions) opens a ticket with a helper
+def test_a_red_known_flaws_nightly_opens_one_ticket(tmp_path, capsys):
+    runs = {"known-flaws.yml": [nightly(DEV, "known-flaws (nightly)", "failure", rid=95)]}
+    out = go(tmp_path, capsys, runs=runs)
+    assert f"ticket:{rk.FLAWS_WORDS}" in out["did"] and out["state"]["flaws_red_run"] == "95"
+    again = go(tmp_path, capsys, state=out["state"], runs=runs)
+    assert not any(rk.FLAWS_WORDS in d or d.startswith("note:") for d in again["did"])
+
+
+def test_a_new_red_known_flaws_run_notes_the_open_ticket(tmp_path, capsys):
+    runs = {"known-flaws.yml": [nightly(DEV, "known-flaws (nightly)", "failure", rid=96)]}
+    open_t = [{"id": "t_f", "key": "ORCH-902", "status": "active", "title": rk.FLAWS_WORDS}]
+    out = go(tmp_path, capsys, runs=runs, tickets=open_t, state={"flaws_red_run": "95"})
+    assert not any(d.startswith(f"ticket:{rk.FLAWS_WORDS}") for d in out["did"])
+    assert any(d.startswith("note:Release keeper: still red. The known-flaws check") for d in out["did"])
+
+
+def test_a_green_known_flaws_run_opens_nothing_and_its_checks_never_count(tmp_path, capsys):
+    out = go(tmp_path, capsys, runs={"known-flaws.yml": [nightly(DEV, "known-flaws (nightly)", rid=97)]})
+    assert not any(rk.FLAWS_WORDS in d for d in out["did"])
+    red = {"workflowName": "known-flaws", "name": "check", "status": "COMPLETED", "conclusion": "FAILURE"}
+    ok = {"workflowName": "ci", "name": "gate", "status": "COMPLETED", "conclusion": "SUCCESS"}
+    assert rk.checks_green([ok, red]) == "green" and rk.failed_checks([ok, red]) == []
+
+
 def test_world_runs_reads_an_orch_nightly_as_schedule_and_never_as_manual(tmp_path, monkeypatch):
     rows = {
         "schedule": [run(OLD, "schedule")],
