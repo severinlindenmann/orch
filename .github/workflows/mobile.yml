@@ -165,7 +165,10 @@ jobs:
           # about ten minutes (health, mail, Siri, search index); on GitHub's Mac (3 cores, 7 GB) that used up the
           # memory, the machine stood still for up to 90 seconds and UI queries timed out ("Timed out while
           # evaluating UI query"). The test step waits until most of that is over.
-          xcrun simctl boot "$NAME" || true
+          # ORCH-4972: without its log service. It copies every log line of every service of the simulator and, with the
+          # Mac's own copy of it, took half a processor of three for the whole run (27 Dec, load.txt of four runs). No
+          # test reads those logs; what the app and the tests print and the result bundle do not go through it.
+          xcrun simctl boot "$NAME" --disabledJob=com.apple.diagnosticd || xcrun simctl boot "$NAME" || true
           # the machine's load every few seconds, kept with a red run (at most 100 minutes; the job's end stops it).
           # When the test log says the app's main thread is busy, also what the app is doing right then (a sample,
           # at most 8 a run): the second cause of the red ticket chat test is a hang in the app itself after a photo
