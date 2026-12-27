@@ -5,12 +5,15 @@
 import json
 import os
 import sys
+import threading
 import types
 
 import pytest
-from test_real_browser import A, B, folder, real, site, up  # noqa: F401 - fixtures
+from test_hold import control, until
+from test_real_browser import A, B, _Site, folder, real, site, up  # noqa: F401 - fixtures
+from test_screen import seen
 
-from orch_browse import cli, shared, use
+from orch_browse import cli, screen, shared, use
 
 
 def test_one_key_per_run_and_way_in(folder):
@@ -92,6 +95,9 @@ def test_uploads_never_take_orchs_keys_or_files_from_elsewhere(ws, folder, tmp_p
     elsewhere.write_text("x")
     with pytest.raises(use.Stop, match="outside the workspace"):
         use._upload_files(ws, [str(elsewhere)])
+    for whole in (ws / ".orch", ws):  # a folder would take the keys in it along
+        with pytest.raises(shared.Refused, match="not a file"):
+            shared.may_upload(ws, folder, str(whole))
     (ws / "ok.txt").write_text("x")
     assert use._upload_files(ws, ["ok.txt"]) == [str((ws / "ok.txt").resolve())]
 
@@ -126,3 +132,32 @@ def test_a_helper_fills_chooses_uploads_and_downloads_in_its_own_tab(ws, up, sit
     assert run("shot")[0] == 0
     assert run("close")[0] == 0
     assert "No browser is open" in run("look")[1]
+
+
+@real
+@seen
+def test_a_helper_asks_a_person_who_gets_that_page_and_gives_back(ws, up, site, monkeypatch):
+    monkeypatch.delenv("ORCH_BROWSE_WALLED")
+    asked = []
+    do_get = _Site.do_GET
+    monkeypatch.setattr(_Site, "do_GET", lambda self: (asked.append(self.path), do_get(self))[1])
+    assert use.command(ws, B, "open", [site + "/other"])[0] == 0
+    assert use.command(ws, A, "open", [site + "/needs-you"])[0] == 0
+    came = []
+    waits = threading.Thread(target=lambda: came.append(use.command(ws, A, "ask-person", ["Please help"])))
+    waits.start()
+    until(lambda: shared.asks(up.folder).get(A, {}).get("why") == "Please help", 20)
+    before = asked.count("/needs-you")
+    you = control(up.ws)
+    until(lambda: asked.count("/needs-you") > before)  # their window opened at the page the helper is on
+    epoch = screen.ask(up.ws, "state", "p1")["epoch"]
+    until(lambda: use._control(up.folder) == "person")
+    waits.join(3)
+    assert not came  # the helper waits until Give back
+    screen.ask(up.ws, "give", "p1", epoch)
+    waits.join(20)
+    you.close()
+    assert came and came[0][0] == 0 and "A person used the browser" in came[0][1]
+    assert shared.asks(up.folder) == {}
+    code, out = use.command(ws, A, "look", [])
+    assert code == 0 and "/needs-you" in out

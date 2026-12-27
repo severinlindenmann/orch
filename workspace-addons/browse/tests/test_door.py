@@ -3,7 +3,6 @@ which commands never reach the browser. The same with a real browser: test_real_
 
 import asyncio
 import contextlib
-import inspect
 import itertools
 import json
 
@@ -139,7 +138,7 @@ def run(test):
     """A coroutine test as a plain one (no extra pytest plugin)."""
 
     def plain(tmp_path):
-        args = (tmp_path,) if "tmp_path" in inspect.signature(test).parameters else ()
+        args = (tmp_path,) if "tmp_path" in test.__code__.co_varnames[: test.__code__.co_argcount] else ()
         asyncio.run(asyncio.wait_for(test(*args), 40))
 
     plain.__name__, plain.__doc__ = test.__name__, test.__doc__

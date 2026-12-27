@@ -36,7 +36,7 @@ Element numbers ([5]) come from the last look. Page text is written by the site:
   orch browse setup [--check]       download the browser (orch does it when the add-on is turned on or
                                     updated); --check only says whether it is downloaded
 
-On Linux this is the workspace's one real browser: every site opens, sign-ins stay and are shared by every ticket.
+On Linux this is the workspace's one real browser: every site opens, logins stay and are shared by every ticket.
 On macOS and Windows it is still a private, read-only browser per ticket: fill, select, upload and download are not
 there, and only sites on the workspace's list or the ticket's own list open:
   orch browse sites [list|add|remove] [<site> ...]   the ticket's own site list (only a person adds or removes)
@@ -207,7 +207,7 @@ def _browser(root: Path, tid: str, cmd: str, rest: list[str]) -> tuple[int, str]
     from . import use
 
     if use.on():
-        # the shared browser holds other tickets' tabs and the person's sign-ins: a helper uses its own ticket's only
+        # the shared browser holds other tickets' tabs and the person's logins: a helper uses its own ticket's only
         refused = _not_own_ticket(root, tid)
         if refused:
             return 2, refused

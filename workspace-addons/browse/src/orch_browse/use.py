@@ -1,6 +1,6 @@
 """orch browse on the workspace's real browser (ORCH-4535): each command attaches to the door for its ticket, does
 one step in the run's own tab and leaves. The tab stays; its number is kept in the ticket's run folder. No site list
-and no read-only rule: the browser is the person's, with their sign-ins (ORCH-4531). Linux for now; elsewhere the
+and no read-only rule: the browser is the person's, with their logins (ORCH-4531). Linux for now; elsewhere the
 walled per-ticket browser (broker.py) answers these commands."""
 
 from __future__ import annotations
@@ -168,8 +168,6 @@ def _upload_files(root: Path, names: list[str]) -> list[str]:
     out = []
     for name in names:
         f = shared.may_upload(root, folder, str(Path(name).expanduser().absolute()))
-        if not f.is_file():
-            raise Stop(f"No file {name}.")
         if not any(f.is_relative_to(p) for p in inside):
             raise Stop(f"{name} is outside the workspace. Copy it into the ticket's files first.")
         out.append(str(f))
