@@ -437,3 +437,15 @@ ticket's rows with one state each. Look: the kit's answer tiles, `.answer-more` 
   accept the result without you."
 - 26 Dec 2026 (ORCH-6262): `ticket-request.html`: no Always button; the sender's first line with `Their whole message`
   under it (plain text), and the quiet line to Settings after Do it and on a ticket the rule started.
+
+### ticket-setup.html (ORCH-6421, draft R of ORCH-6356, 27 Dec)
+
+- The ticket right after Create ticket. orch writes title and tasks and chooses what fits; the person only takes out (×,
+  then Undo) or adds (Also possible, More options). `?step=writing|ready|wait|none|unclear`.
+- The bar: Setting it up…, "All set. Starts in 10 seconds.", Waiting, or why it has not started. Start now, Wait (also
+  Escape), Delete ticket; Full page once it does not start by itself. On a phone it stands on the tab bar.
+- What goes to other people says "Shared only after your yes." and stays chosen: only that step waits.
+- "What you get" is an example made of labels only, never facts; no picture for a bug or a question.
+- On the normal ticket page: what was chosen with Skip this, and what the text only speaks of ("no survey", a quoted
+  mail) as a dashed row, "Your helper leaves this out until you add it.", with Add.
+- The countdown rests while something is open or typed, a reload waits, a closed tab starts nothing.

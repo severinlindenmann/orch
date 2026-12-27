@@ -23,13 +23,14 @@ module.exports = {
     await page.getByRole('button', { name: 'New ticket' }).first().click();
     const form = page.locator('form').filter({ has: page.getByPlaceholder(/What should the helper do/) });
     await form.getByPlaceholder(/What should the helper do/).fill('Pin walk: plan the summer party');
+    await form.locator('.new-ticket-fold > summary').click();  // ORCH-6421: under More
     const pin = form.locator('input[name=pinned]'), review = form.locator('input[name=human_review]');
     must(!await pin.isChecked(), 'Pin this ticket is on before anyone chose it');
     const was = await review.isChecked();
     await pin.check();
     await shot?.('new');
     must(await review.isChecked() === was, 'the pin changed who reviews the result');
-    await act('ticket.new', () => form.getByRole('button', { name: /Save ticket|Save without starting/ }).click());
+    await act('ticket.new', () => form.getByRole('button', { name: 'Create ticket' }).click());
     let party;
     await until(s => { const t = (s.tickets || []).find(x => x.title.startsWith('Pin walk: plan')); party = t?.id; return t?.pinned === true; }, 'the new ticket is pinned');
 
@@ -80,7 +81,10 @@ module.exports = {
     await reload();
 
     // closed: Home leads with it until Got it; the tab keeps it with what changed and why
+    await open('#tickets');  // elsewhere: what a helper finishes while the person looks at the ticket is seen, not new
     await page.waitForTimeout(1100);
+    orch('check', 'add', party, 'Pick the date');
+    orch('check', 'done', party, 'c2', '--note', 'Friday 12 June', '--summary', 'The date is set');  // the news: the person's own close is none
     orch('ticket', 'outcome', party, '--changed', 'The party has a date and a guest list.', '--why', 'Nobody knew who comes.');
     orch('ticket', 'summary', party, 'All planned');
     orchAsPerson('ticket', 'status', party, 'active');
