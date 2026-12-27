@@ -9,12 +9,14 @@
   and answers one of: a ticket of this list, a new ticket with a title, nothing to do, not sure. A program
   carries the answer out (inbox_drop), so words in a mail can never make it do anything else.
 - **Level per space:** "sort" (default) puts items on tickets and makes new tickets in Backlog; "suggest"
-  shows where they would go. Neither starts a helper.
+  shows where they would go. Neither starts a helper. "start" sorts and may start one; its lead helper gets
+  what the sorting is not sure about (inbox_start, ORCH-6224).
 - **Nothing is lost:** a limit, an error or a finished space leaves the item in the Inbox with the reason.
 - **One file only a person changes:** `.orch/inbox/spaces.json` {gatekeeper, levels: {space: level}, rules:
   [{source, from, space}]}.
 
-A item's space lives on its line in the list: {id, via person|rule, state, why, to?, title?, day?}.
+A item's space lives on its line in the list: {id, via person|rule, by?, state, why, to?, title?, day?,
+start?, lead?}.
 """
 
 from __future__ import annotations
@@ -23,13 +25,26 @@ import contextlib
 import json
 import re
 import subprocess
+from collections import Counter
 from pathlib import Path
 
-from orch import inbox_codes, inbox_drop, inbox_keeper, inbox_sorted, net, procs, spacefit, spaces, tickets
+from orch import (
+    inbox_codes,
+    inbox_drop,
+    inbox_keeper,
+    inbox_sorted,
+    net,
+    people,
+    procs,
+    spacefit,
+    spaces,
+    tickets,
+)
 from orch.errors import Refused
 
-LEVELS = ("sort", "suggest")
+LEVELS = ("sort", "suggest", "start")
 NEW_PER_DAY = 10  # new tickets a space makes by itself a day
+START_PER_DAY = 10  # helpers a space starts by itself a day, its lead too
 SORT_PER_DAY = 50  # model sorts a space gets a day
 USD_PER_DAY = 1.0  # all spaces together
 PASS_MAX = 10
@@ -117,8 +132,10 @@ def level(root: Path, sid: str, cfg: dict | None = None) -> str:
 
 def set_level(root: Path, ref: str, value: str, *, by: str) -> dict:
     if value not in LEVELS:
-        raise Refused("Choose sort or suggest.")
+        raise Refused("Choose suggest, sort or start.")
     sp = spaces.resolve(root, ref)
+    if value == "start" and not people.person_may(root, by, "start"):
+        raise Refused("You may not start work here, so a space cannot do it for you. Choose sort or suggest.")
     _edit(root, by, lambda d: d["levels"].__setitem__(sp["id"], value))
     return {"space": sp["id"], "name": sp["name"], "level": value}
 
@@ -137,7 +154,7 @@ def set_rule(root: Path, source: str, frm: str, ref: str | None, *, by: str) -> 
     def fn(d):
         d["rules"] = [r for r in d["rules"] if (r["source"], r["from"]) != (source, frm)]
         if sp:
-            d["rules"].append({"source": source, "from": frm, "space": sp["id"]})
+            d["rules"].append({"source": source, "from": frm, "space": sp["id"], "by": by})
 
     _edit(root, by, fn)
     return {"source": source, "from": frm, "space": (sp or {}).get("id")}
@@ -156,6 +173,8 @@ def rule_from(root: Path, mid: str, ref: str | None, *, by: str) -> dict:
 
 def _state(row: dict, state: str, why: str = "", **more) -> dict:
     space = {"id": row["space"]["id"], "via": row["space"].get("via", "person"), "state": state}
+    if by := row["space"].get("by"):  # the person who gave it to the space
+        space["by"] = by
     if why:
         space["why"] = inbox_sorted._line(why, 160)
     space["day"] = tickets.local_day()
@@ -191,7 +210,9 @@ def assign(root: Path, refs: list[str], ref: str | None, *, by: str, always: boo
     done = []
     for e in items:
         new = (
-            {"id": sp["id"], "via": "person", "state": "waiting", "day": tickets.local_day()} if sp else None
+            {"id": sp["id"], "via": "person", "by": by, "state": "waiting", "day": tickets.local_day()}
+            if sp
+            else None
         )
         if _set(root, e, new, by):
             done.append(e["id"])
@@ -237,7 +258,7 @@ def _spent(root: Path) -> dict:
         return {"day": today, "usd": 0.0, "spaces": {}}
     d = net.read_json(p, None)
     if not isinstance(d, dict):
-        return {"day": today, "usd": USD_PER_DAY, "spaces": {}}  # a damaged count: the day is used
+        return {"day": today, "usd": USD_PER_DAY, "spaces": {}, "broken": True}  # damaged: the day is used
     if d.get("day") != today or not isinstance(d.get("spaces"), dict):
         return {"day": today, "usd": 0.0, "spaces": {}}
     return d
@@ -255,6 +276,42 @@ def _count(root: Path, sid: str, kind: str, usd: float | None = None) -> None:
 
 def _used(root: Path, sid: str, kind: str) -> int:
     return int(((_spent(root)["spaces"].get(sid)) or {}).get(kind) or 0)
+
+
+def starts_left(root: Path, sid: str) -> int:
+    return 0 if _spent(root).get("broken") else max(0, START_PER_DAY - _used(root, sid, "start"))
+
+
+def count_start(root: Path, sid: str) -> None:
+    _count(root, sid, "start")
+
+
+def new_left(root: Path, sid: str) -> int:
+    return 0 if _spent(root).get("broken") else max(0, NEW_PER_DAY - _used(root, sid, "new"))
+
+
+def count_new(root: Path, sid: str) -> None:
+    _count(root, sid, "new")
+
+
+def uncount_start(root: Path, sid: str) -> None:
+    """The start counted a moment ago certainly did not happen."""
+    d = _spent(root)
+    if (n := int((d["spaces"].get(sid) or {}).get("start") or 0)) > 0:
+        d["spaces"][sid]["start"] = n - 1
+        net.write_atomic(_spend_file(root), json.dumps(d).encode("utf-8"))
+
+
+def refuse_elsewhere(root: Path, item: dict, tid: str, key: str) -> None:
+    """What the lead helper decides on reaches what its space may reach, no more."""
+    if not may_put(root, item, tid):
+        raise Refused(f"{item['id']} goes only on a ticket of its space it may reach, not on {key}.")
+
+
+def with_lead(item: dict) -> bool:
+    """The space's lead helper has this item to decide on (inbox_start), and it still waits in the Inbox."""
+    sp = item.get("space") or {}
+    return item.get("reason") == "drop" and sp.get("state") == "unsure" and sp.get("lead") == "has"
 
 
 def candidates(root: Path, sid: str, group: list[dict]) -> list[dict]:
@@ -275,16 +332,21 @@ def candidates(root: Path, sid: str, group: list[dict]) -> list[dict]:
     return out
 
 
+def may_take(root: Path, item: dict) -> bool:
+    """A space may take the item without a click: given by a person or their rule, clean, no secret."""
+    if (item.get("space") or {}).get("via") not in ("person", "rule") or item.get("secret"):
+        return False
+    return not inbox_keeper.applies(item) or (settings(root)["gatekeeper"] and inbox_keeper.cleared(item))
+
+
 def may_put(root: Path, item: dict, tid: str) -> bool:
     """The lock where a space puts an item on a ticket (inbox_drop.put, how "space"; owner 26 Dec,
     ORCH-6222): a person or a person's rule put it in the space, the Gatekeeper found it clean (or it is
     the person's own), and the ticket is in that space. What another workspace sent keeps its limit to
     linked tickets, plus the new ones the space made from it."""
-    sp = item.get("space") or {}
-    if sp.get("via") not in ("person", "rule") or item.get("secret"):
+    if not may_take(root, item):
         return False
-    if inbox_keeper.applies(item) and not (settings(root)["gatekeeper"] and inbox_keeper.cleared(item)):
-        return False
+    sp = item["space"]
     t = tickets.load(root, tid)
     if t.get("space") != sp.get("id") or tickets.is_hidden(t):
         return False
@@ -409,6 +471,7 @@ def _sort_group(root: Path, sid: str, group: list[dict], cfg: dict) -> str:
         return end("unsure", "it holds a secret: put it on a ticket yourself")
     outside = any(inbox_keeper.applies(e) for e in group)
     suggest = level(root, sid, cfg) == "suggest" or (outside and not cfg["gatekeeper"])
+    starts = not suggest and level(root, sid, cfg) == "start"
     if _used(root, sid, "sort") >= SORT_PER_DAY or _spent(root)["usd"] >= USD_PER_DAY:
         return end("limit", "today's limit for sorting is used up")
     try:
@@ -426,10 +489,15 @@ def _sort_group(root: Path, sid: str, group: list[dict], cfg: dict) -> str:
         return end("nothing", got["why"])
     if got["do"] == "unsure":
         maybe = [{"id": x["id"], "key": x.get("key")} for x in got.get("maybe") or []]
-        return end("unsure", got["why"], **({"maybe": maybe} if maybe else {}))
+        lead = {"lead": "waits"} if starts else {}
+        return end("unsure", got["why"], **({"maybe": maybe} if maybe else {}), **lead)
     more = {"to": to} if to else {"title": got["title"]}
     if suggest:
         return end("suggested", got["why"], **more)
+    from orch import inbox_start
+
+    if starts and (why := inbox_start.over_today(root, sid, group, t)):
+        return end("limit", why, **more)
     ids = [e["id"] for e in group]
     batch = str(group[0].get("batch") or group[0]["id"])
     made = got["do"] == "new"
@@ -440,7 +508,17 @@ def _sort_group(root: Path, sid: str, group: list[dict], cfg: dict) -> str:
                     return end("limit", "this space made its new tickets for today", **more)
                 t = inbox_drop.new_for_space(root, group, sid, got["title"])
                 _count(root, sid, "new")
-        inbox_drop.put(root, ids, t["id"], how="space", by="orch", reason="space", why=got["why"], made=made)
+        inbox_drop.put(
+            root,
+            ids,
+            t["id"],
+            how="space",
+            by="orch",
+            reason="space",
+            why=got["why"],
+            made=made,
+            starts=starts,
+        )
     except (Refused, OSError, ValueError) as err:
         return end("error", str(err).splitlines()[0], **more)
     return "done"
@@ -467,13 +545,24 @@ def waiting(root: Path, rows: list[dict], cfg: dict) -> dict[tuple[str, str], li
     return {k: v for k, v in groups.items() if k[1] not in held}
 
 
+@contextlib.contextmanager
+def locked(root: Path):
+    """The lock of a pass, for the one other writer (a new ticket by the lead helper)."""
+    with procs.file_lock(root / ".orch" / "inbox" / ".space.lock", wait=20.0) as got:
+        if not got:
+            raise Refused("The Inbox is being sorted. Try again in a minute.")
+        yield
+
+
 def run(root: Path, limit: int = PASS_MAX) -> dict:
     """One pass: rules, then the Gatekeeper, then the sorting; one item at a time, so two mails about the same
-    thing do not make two tickets. Returns {ruled, checked, blocked, sorted: {state: n}}."""
-    from orch import service_guard
+    thing do not make two tickets. Last, the starts that wait (inbox_start). Returns {ruled, checked, blocked,
+    sorted: {state: n}, starts: {state: n}}."""
+    from orch import inbox_start, service_guard
 
     service_guard.work(root)  # it uses this workspace's AI: never for a helper run of another one
-    res: dict = {"ruled": 0, "checked": 0, "blocked": [], "sorted": {}}
+    res: dict = {"ruled": 0, "checked": 0, "blocked": [], "sorted": {}, "starts": {}}
+    begun: Counter = Counter()
     with procs.file_lock(root / ".orch" / "inbox" / ".space.lock", wait=0) as got:
         if not got:
             return res
@@ -482,7 +571,7 @@ def run(root: Path, limit: int = PASS_MAX) -> dict:
             res["ruled"] = apply_rules(root, inbox_sorted.items(root), cfg)
         if cfg["gatekeeper"]:
             res.update(inbox_keeper.run(root, limit))
-        for n, ((sid, _batch), group) in enumerate(waiting(root, inbox_sorted.items(root), cfg).items()):
+        for n, ((sid, batch), group) in enumerate(waiting(root, inbox_sorted.items(root), cfg).items()):
             if n >= limit:
                 break
             try:
@@ -492,6 +581,10 @@ def run(root: Path, limit: int = PASS_MAX) -> dict:
                     _set(root, e, _state(e, "error", f"{type(err).__name__}: {err}"), "orch")
                 state = "error"
             res["sorted"][state] = res["sorted"].get(state, 0) + 1
+            begun.update(inbox_start.run(root, batch))
+        begun.pop("waits", None)  # those are asked, and counted, once more now
+        begun.update(inbox_start.run(root))
+        res["starts"] = dict(begun)
     return res
 
 
@@ -502,4 +595,8 @@ def text(res: dict) -> str:
         out.append(f"Gatekeeper checked {res['checked']}, blocked {len(res['blocked'])}.")
     if res["sorted"]:
         out.append("Spaces: " + ", ".join(f"{n} {s}" for s, n in sorted(res["sorted"].items())) + ".")
+    if n := res["starts"].get("started", 0):
+        out.append(f"Helpers started: {n}.")
+    if n := res["starts"].get("lead", 0):
+        out.append(f"Given to a lead helper: {n}.")
     return " ".join(out)

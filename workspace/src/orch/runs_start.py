@@ -336,7 +336,9 @@ def _addon_waits(root: Path, tid: str, by: str, w, notes: list[str], over_limit,
     from orch import runs_live, startask
 
     if addons_win:  # ORCH-4226: Usage and Monitor win over a send from a space; nothing is held
-        raise runs.Refused(f"No helper sent: {w.why}") from None
+        refused = runs.Refused(f"No helper sent: {w.why}")
+        refused.held = w.why  # it passes by itself: who asked may ask again (inbox_start)
+        raise refused from None
     if brake.is_person(by) or over_limit:
         notes.append(f"Started anyway: {w.why}")
         return

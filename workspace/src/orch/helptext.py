@@ -389,7 +389,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "inbox space": ('orch inbox space m_ab12 "Marketing" --always',),
     "inbox through": ("orch inbox through m_ab12",),
     "inbox gatekeeper": ("orch inbox gatekeeper on",),
-    "inbox level": ('orch inbox level "Marketing" suggest',),
+    "inbox level": ('orch inbox level "Marketing" suggest', 'orch inbox level "Marketing" start'),
     "inbox rules": ("orch inbox rules",),
     "inbox delete": ("orch inbox delete m_ab12",),
     "inbox restore": ("orch inbox restore m_ab12",),
