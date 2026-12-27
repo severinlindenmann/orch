@@ -2052,15 +2052,22 @@ final class AppModel {
     }
 
     /// Push tap on a question: the right chat, scrolled to the question.
-    func openQuestion(messageId: String) {
+    /// `workspace` is the one the push names. When the phone does not show the question (the workspace is not accepted
+    /// yet, ORCH-6332), its page opens: the Accept card there says why.
+    func openQuestion(messageId: String, workspace: String? = nil) {
         focusedQuestion = messageId; tab = .chats
-        if let q = questionLog[messageId] { route(to: q) } else { routeFeedItem(messageId) }
+        routeQuestion(messageId, orWorkspace: workspace)
         let opened = path
         Task {
             await refresh()
             guard path == opened else { return }   // the person moved on meanwhile
-            if let q = questionLog[messageId] { route(to: q) } else { routeFeedItem(messageId) }
+            routeQuestion(messageId, orWorkspace: workspace)
         }
+    }
+
+    private func routeQuestion(_ id: String, orWorkspace workspace: String?) {
+        if let q = questionLog[id] { return route(to: q) }
+        if !routeFeedItem(id), let workspace, workspaces.contains(where: { $0.id == workspace }) { path = [.workspace(workspace)] }
     }
 
     /// ORCH-3183: a push about an item of the one feed (a request or a message to the person) opens the chat that shows
