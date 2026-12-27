@@ -721,7 +721,7 @@ const CHAT_STALL_MS = 60000;
 function chatThinking(who, plain = false) {
   const label = plain || / helper$/.test(who) ? who : who + ' helper';
   return h('div', {className:'thread-line chat-message', 'data-key':'thinking-' + who}, chatAvatar(who, true),
-    h('div', {className:'thread-line-body'}, h('p', {className:'msg-state'}, h('span', {className:'chat-dots', 'aria-hidden':'true'}, h('i'), h('i'), h('i')), clean(label) + ' is thinking…')));
+    h('div', {className:'thread-line-body'}, h('p', {className:'msg-state'}, h('span', {className:'chat-dots', 'aria-hidden':'true'}, h('i'), h('i'), h('i')), clean(label) + ' is working…')));
 }
 function chatSharedTicket(g) {
   const ticket = g.shared_ticket;

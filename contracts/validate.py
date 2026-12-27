@@ -2598,7 +2598,7 @@ def ms_fold_relay(events):
     label = words.get(v, "Open" if v == "open" else "Read")
     if v in ("answered", "allowed", "refused") and w:
         label = f"{label} {MS_WHERE_WORDS[w]}"
-    cur["label"] = label + (" · from the relay" if cur["from_relay"] else "")
+    cur["label"] = label + (" · sent" if cur["from_relay"] else "")
     return cur
 
 

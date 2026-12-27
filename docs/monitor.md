@@ -18,7 +18,7 @@ more `computers` (section "Other computers").
 | Target kind | Found how | Numbers (`when.metric`) | Actions allowed |
 |---|---|---|---|
 | `computer` | this one, and every computer added with `orch monitor computer add` | `cpu_pct` processor busy, `memory_pct` memory pressure, `load_per_core`, `helpers`, `swap_gb`, `down` (other computers: 1 when it does not answer) | tell, suggest, hold_starts (this one only) |
-| `disk` | every mounted volume (`df -kP`, Windows drives); `orch` = the one the workspace is on | `free_gb`, `free_pct`, `days_to_full` (only when it shrinks steadily over 6 h) | tell, suggest, hold_starts |
+| `disk` | every mounted volume (`df -kP`, Windows drives); `orch` = the one the workspace is on | `free_gb`, `free_pct`, `days_to_full` (only when it shrinks steadily over 6 h; a "full in N days" warning ends once the disk is roomy again or stops filling) | tell, suggest, hold_starts |
 | `folders` | a catalogue entry (below) | `size_gb`, `count` (that can go), `can_go_gb` | tell, suggest, clean |
 | `programs` | a pattern; `started_by: orch` = only programs with a launch record of a helper run | `count`, `memory_gb`, `cpu_pct`, `oldest_min`, `leftover` (a finished run left them, or they run from a deleted helper copy or test folder as a child of launchd; 10 min) | tell, suggest, stop |
 | `service` | `[monitor] services` in `.orch/config.toml`: a port or a process pattern | `down` | tell, suggest |

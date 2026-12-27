@@ -213,3 +213,37 @@ def test_a_question_still_in_the_outbox_is_not_answered(proj, run, conn, monkeyp
     assert _question(proj, tid)["answer"] is None
     _say(run, conn, tid, WORDS, mid="m_say0000000000002")
     assert _question(proj, tid)["answer"] == WORDS
+
+
+def test_a_file_that_goes_with_the_answer_is_there_first(proj, run, conn, monkeypatch):  # noqa: F811
+    """ORCH-6291: with a question open the phone sends the picked files as a message without words, then the
+    answer that names them. The files answer nothing by themselves, and they are on the ticket when the answer
+    goes to the helper."""
+    from orch import runs_live
+
+    tid = _ticket(run)
+    _ask(run, tid)
+    conn.blobs["b_ph0nef1le0000006"] = b"JPEG"
+    pot = {
+        "blob_id": "b_ph0nef1le0000006",
+        "kind": "image",
+        "name": "pot.jpg",
+        "size": 4,
+        "mime": "image/jpeg",
+    }
+    _say(run, conn, tid, {"attachments": [pot]})
+    file, told = proj / ".orch" / "tickets" / tid / "files" / "pot.jpg", []
+    monkeypatch.setattr(
+        runs_live,
+        "pass_answer",
+        lambda root, t, q, by, **kw: told.append((t, q["answer"], file.read_bytes())),
+    )
+    assert _question(proj, tid)["answer"] is None and _closed(conn) == []
+    answer = {"question_id": "q1", "answer": "The blue one\nSee pot.jpg", "answered_by": "human:iPhone"}
+    conn.inbox.append(msg("m_ans0000000000006", "answer", answer, frm=PHONE, reply_to=_sent_question(conn)))
+    code, out, err = run("relay", "inbox")
+    assert code == 0, out + err
+    ((where, words, seen),) = told
+    assert where == tid and "The blue one" in words and "pot.jpg" in words and seen == b"JPEG"
+    (item,) = runs.undelivered(proj, tid)
+    assert "files/pot.jpg" in item["text"]  # and a helper that runs already heard of the file before

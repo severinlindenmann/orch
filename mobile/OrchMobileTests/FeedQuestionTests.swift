@@ -70,7 +70,7 @@ final class FeedQuestionTests: XCTestCase {
         await m.answerRequest(c, option: .own("Call it ordered_on."))
         XCTAssertEqual(m.v2Accepted[c.id], RequestCard.Option.ownId)
         XCTAssertEqual(m.requestOption(c, id: RequestCard.Option.ownId)?.text, "Call it ordered_on.", "the card shows the words")
-        XCTAssertEqual(V2Words.label(try XCTUnwrap(m.v2.requests[c.id])), "Answered on the phone · from the relay")
+        XCTAssertEqual(V2Words.label(try XCTUnwrap(m.v2.requests[c.id])), "Answered on the phone · sent")
         let sent = await mock.feedSent
         XCTAssertEqual(sent.first?["answer"]?["text"]?.string, "Call it ordered_on.")
         let items = m.conversationItems(.topic(workspace: MockRelay.pilatus, ticket: "t_7k3f9q"))

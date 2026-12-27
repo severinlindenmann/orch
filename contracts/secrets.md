@@ -249,7 +249,8 @@ an argument), `orch secret remove <name>`, `orch secret profile <name> …`. The
   random-looking value and every token pattern are still refused.
 - **The name of a page's element (ORCH-5094).** Every scan reads the attribute `data-key`, and only it, by its value:
   a name of small plain words with at most two short numbers (`data-key="ideas-shown-q1"`, `[data-key=device-link]`),
-  also with a variable put in or joined on (`'data-key':'card-go-' + q.id`, `'data-key':key`), is no secret. Only as
+  also with a variable put in or joined on (`'data-key':'card-go-' + q.id`, `'data-key':key`), also a joined-on part
+  in brackets that picks one of two variables or names (`+ (w.id || w.name)`, `+ (on ? 'start-' : 'ask-')`, ORCH-6314), is no secret. Only as
   a page or a script writes it (`data-key=` with no blank, the quoted `'data-key':`); a line of settings
   (`data-key: x`, `data-key = "x"`) keeps the full rule. Accepted: a lower-case phrase there
   (`data-key="blue-river"`) passes too. A random-looking value (also letters only: over 15 in a run, six consonants

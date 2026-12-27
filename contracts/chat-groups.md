@@ -16,7 +16,7 @@ below is an existing type (`text`, `question`, `answer`, `delegate`, `allow`, `f
 Legend: **NEW** = new field or rule from this contract. **existing** = already in message.schema.json / relay-api.md.
 
 Words (same on dashboard and phone, PHONE-NOTES.md): **Chat**, **Group**, **"<Workspace> helper"**, **Task for Home**,
-**Allow once / Always / No**, **"Finance helper is thinking…"**, **History**. The relay's admin **workspace groups**
+**Allow once / Always / No**, **"Finance helper is working…"**, **History**. The relay's admin **workspace groups**
 (`grp_<name id>`, `talk`, relay-api.md "Groups") are a different thing; chat groups use ids `grp_t_…` and live only in
 `body.group`.
 
@@ -26,7 +26,7 @@ Words (same on dashboard and phone, PHONE-NOTES.md): **Chat**, **Group**, **"<Wo
 |---|---|---|
 | `body.general: true`, no `ticket` | existing | The workspace's Chat. Stored on the workspace's hidden General ticket (tickets.py `general: true`). |
 | `reply_to` | existing | The phone text a helper answers. `ack` / `working` updates in Chat need it (schema). |
-| `body.update.kind` `ack` / `working` | existing | **Thinking indicator**: `working` with `reply_to` = the person's text shows "Finance helper is thinking…" until the next helper text that is not `ack`/`working`, or **10 min** without one (same timeout on phone and dashboard, Chat and groups). Quiet: never pushed. |
+| `body.update.kind` `ack` / `working` | existing | **Thinking indicator**: `working` with `reply_to` = the person's text shows "Finance helper is working…" until the next helper text that is not `ack`/`working`, or **10 min** without one (same timeout on phone and dashboard, Chat and groups). Quiet: never pushed. |
 | `body.by` | **NEW** | `"you"` (the person) or a `ws_` id (that workspace's helper). Places bubbles: `you` right, others left. |
 | `body.via` | **NEW** | `phone` \| `dashboard` (with `by: you`), `helper` \| `dashboard` (with `by: ws_…`). |
 | `body.phone` | **NEW** | `ph_…` when `via: phone` (which phone wrote it). |

@@ -72,7 +72,7 @@
   function stateLabel(st) {
     const place = st.by && DEV && st.by === 'human:' + DEV.id ? 'from this browser' : PLACE[st.where] || '';
     const w = { answered: 'Answered ' + place, allowed: 'Allowed ' + place, refused: 'Not allowed ' + place, expired: 'No longer needed', taken_back: 'No longer needed', started: 'Started', finished: 'Finished', failed: 'Failed' }[st.value] || '';
-    return w.trim() + (st.relay ? ' · from the relay' : ''); // "from the relay" until the owner confirms (§12.4)
+    return w.trim() + (st.relay ? ' · sent' : ''); // "sent" until the owner confirms (§12.4)
   }
   const isStop = (m) => m.kind === 'command' && m.subtype === 'stop_ticket';
   const isCard = (m) => m.kind === 'request' || m.kind === 'command';

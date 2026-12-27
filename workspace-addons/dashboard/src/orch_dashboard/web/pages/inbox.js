@@ -312,7 +312,7 @@ function inboxPlan(g, items, k, busy) {
   if (sp && sp.state === 'suggested') {
     const t = sp.to?.id ? named(sp.to) : null;
     return {line:[eyebrow(clean(sp.name) + ' suggests'), t ? target(t) : h('span', {className:'drop-target'}, 'New ticket: ' + clean(sp.title || ''))], why:inboxSay(sp.why),
-      acts:[t ? put('primary', t, 'Put ' + count + 'on ' + (t.key || t.title)) : btn('primary', 'new', 'Make this ticket', {'data-title':clean(sp.title || '')}), other]};
+      acts:[t ? put('primary', t, 'Put ' + count + 'on ' + (t.key || t.title)) : btn('primary', 'new', 'Make this ticket', {'data-title':sp.title || ''}), other]};
   }
   if (sp && sp.state === 'unsure') {
     const maybe = inboxArr(sp.maybe).map(named);
