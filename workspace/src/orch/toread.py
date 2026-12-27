@@ -327,6 +327,10 @@ def mark(
     _edit(root, tid, fn)
     if msgs and state not in ("began", "queued"):
         _shadow(root, tid, msgs, "taken" if state == "reading" else state, run, why)
+        if state in ("taken", "held", "reading"):
+            from orch import relayask
+
+            relayask.tell_working_quietly(root)  # ORCH-6311: who sent it hears Working
     return {"ids": changed, "spent": spent}
 
 
@@ -396,6 +400,9 @@ def pickup_started(root: Path, mid: str, run: str | None, note: str | None = Non
             raise Refused(
                 f"orch could not read the pickup list just now ({e.strerror or e}). Try again in a moment."
             ) from None
+    from orch import relayask
+
+    relayask.tell_working_quietly(root)
     return out
 
 

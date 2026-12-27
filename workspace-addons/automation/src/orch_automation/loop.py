@@ -885,11 +885,22 @@ class Scheduler:
         self.now = now = datetime.now(UTC)
         return bool(readpass.run(self, now, [], chat_only=True))
 
-    def watch_chat(self, stop: threading.Event) -> None:
-        """In its own thread, on a Scheduler of its own: it shares only files (and their locks) with the pass."""
+    def nudged(self) -> bool:
+        """ORCH-6311: core touched the wake file: a person's answer waits for the pass that starts its helper."""
+        try:
+            (self.root / ".orch" / "run" / "wake").unlink()
+        except OSError:
+            return False
+        return True
+
+    def watch_chat(self, stop: threading.Event, wake: threading.Event | None = None) -> None:
+        """In its own thread, on a Scheduler of its own: it shares only files (and their locks) with the pass.
+        wake: the event of the loop beside it, set when a nudge asks for a pass now."""
         looked = 0.0
         while not stop.wait(CHAT_POKE_EVERY):
             try:
+                if wake is not None and self.nudged():
+                    wake.set()
                 self.quick_chat()
                 if self.watch and time.monotonic() - looked >= 5:  # as the loop watches its own starts
                     looked = time.monotonic()
@@ -1581,7 +1592,9 @@ class Scheduler:
             from .listen import Listener  # LS-09: a long poll wakes the loop when something arrives
 
             threading.Thread(target=Listener(self.root, self.wake).run, args=(stop,), daemon=True).start()
-            threading.Thread(target=Scheduler(self.root).watch_chat, args=(stop,), daemon=True).start()
+            threading.Thread(
+                target=Scheduler(self.root).watch_chat, args=(stop, self.wake), daemon=True
+            ).start()
         off = 0
         whole: float | None = None  # when the last whole pass began
         try:

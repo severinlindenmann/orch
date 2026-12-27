@@ -89,10 +89,11 @@ def post_v2(root: Path, msg: dict):
     message (ORCH-2743): a relay with signed messages only refuses one without its envelope. The message is
     scanned as written; the envelope then only repeats it in base64 (its random signature bytes are no
     secret to scan)."""
-    from orch import msgtrust
+    from orch import msgtrust, signkey
 
     scan_outgoing(root, msg, "request")
-    return _call(root, "POST", "/v1/messages", msgtrust.seal_v2(root, msg), 60)
+    sealed = msgtrust.seal_v2(root, msg)
+    return signkey.with_own_key(root, 30, lambda: _call(root, "POST", "/v1/messages", sealed, 60))
 
 
 def local_port(root: Path) -> int | None:
@@ -1307,11 +1308,13 @@ def _post_message(root: Path, raw: bytes) -> None:
     raw = _with_push_copy(root, raw)
     cfg = _cfg(root)
     headers = {**net.auth_headers(cfg), "Content-Type": "application/json"}
+    wait = _post_timeout.get() or POST_TIMEOUT
+    from orch import signkey
+
     try:
         with net.server_time() as clock:
-            net.call_json(
-                "POST", cfg["url"] + "/v1/messages", headers, raw, _post_timeout.get() or POST_TIMEOUT
-            )
+            url = cfg["url"] + "/v1/messages"
+            signkey.with_own_key(root, wait, lambda: net.call_json("POST", url, headers, raw, wait))
     except Refused as e:
         if not (why := key_refusal(e)):
             raise
@@ -6405,7 +6408,9 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
                     rec = next((p for p in pickups(root) if p["id"] == m["id"]), None)
                     if rec is not None:
                         general = bool(rec.get("general"))
-                        state = None if general else _request_state(root, applied, rec)
+                        from orch import relayask
+
+                        state = None if general else relayask.request_state(root, applied, rec)
                         _give_receipt(root, m, applied, general, passed=True, state=state)
                 elif auto and applied == "":  # ORCH-4711: a file that waits in the Inbox here
                     _give_receipt(root, m, None, False, passed=False, words=IN_INBOX)
@@ -6996,20 +7001,6 @@ def tell_read(root: Path, ws: str, mid: str) -> None:
         pass  # not connected, or a one-way pair: nothing to tell, nothing wrong
     except (OSError, ValueError, KeyError, TypeError) as e:
         log_send_failure(root, "the note that a message was read", e)
-
-
-def _request_state(root: Path, tid: str, rec: dict) -> str | None:
-    """ "waiting" or "working" for a message that reached a request's ticket, else None."""
-    from orch import relayask
-
-    with contextlib.suppress(Refused, OSError, ValueError, KeyError):
-        if rec.get("hold"):
-            return "waiting"
-        t = tickets.load(root, tid)
-        r = (t.get("ext") or {}).get("relay") or {}
-        if r.get("request_message") and (rec.get("new") or relayask.request_question(t)):
-            return "working"
-    return None
 
 
 def _request_failed(root: Path, e: dict) -> None:
@@ -8126,6 +8117,8 @@ def _route_peer_text(
         wake = {"kind": "peer_text", "msg": mid}  # starts nothing before its row below is there
         runs.pending_add(root, tid, by, "message", text, "relay", pid, wake=wake)
 
+    from orch import relayask
+
     loop_q = None
     if loop and not general and not hold and all(r["id"] != mid for r in pickups(root)):
         loop_q = relay_space.ask_to_go_on(root, tid, them, said, by)
@@ -8143,6 +8136,8 @@ def _route_peer_text(
                 data[mid]["hold"] = loop_q  # apply_request_answers lets it go on a person's Go on
             elif loop and not hold:
                 data[mid]["not_started"] = LOOP_WHY
+            if not general and relayask.request_state(root, tid, data[mid]) == "accepted":
+                data[mid]["accepted"] = True  # until a helper has read it (relayask.tell_working)
 
     _pickups_edit(root, add)
     if not is_file and (kind := _update_kind(body)) in ("result", "failure"):
