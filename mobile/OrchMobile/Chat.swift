@@ -14,6 +14,7 @@ enum ChatRoute: Hashable {
     case newChat
     case newTopic(String)
     case info(workspace: String, ticket: String?)
+    case files(workspace: String, ticket: String)   // everything a ticket shared, newest first (ORCH-6362)
     case space(workspace: String, id: String)   // ORCH-4413: the open questions of one Space
 }
 

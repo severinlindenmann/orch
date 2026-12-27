@@ -135,7 +135,6 @@ struct TicketsView: View {
     }
 
     private func row(_ workspace: String, _ ticketId: String, title: String, key: String?, ticket: Ticket?, time: String = "", section: String, forgotten: PinnedTicket? = nil) -> some View {
-        let status = ticket.map { TopicStatus($0) }
         let pinned = model.isPinned(workspace, ticketId), chat = ConversationID.topic(workspace: workspace, ticket: ticketId)
         let place = model.isHiddenHere(workspace) ? WorkspaceSwipeRules.hit(model.senderName(workspace)) : model.senderName(workspace)
         return Button {
@@ -151,15 +150,7 @@ struct TicketsView: View {
                     if !large && !time.isEmpty { Text(time).themeFont(13).monospacedDigit().foregroundStyle(Theme.muted).fixedSize() }
                 }
                 Text(TicketTabRules.line(key: key, workspace: place, time: large ? time : "")).themeFont(13).foregroundStyle(Theme.muted)
-                if let ticket, let status {
-                    // a working ticket says its step, or that its computer is not reachable (ORCH-6362)
-                    let line = TicketStepWords.line(status, view: ticket.view, reachable: model.away(workspace, now: MinuteClock.shared.now) == nil)
-                    let tone = line?.tone == .notReachable ? Theme.warn : status.tone
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Circle().fill(tone).frame(width: 8, height: 8).alignmentGuide(.firstTextBaseline) { $0[.bottom] }.accessibilityHidden(true)
-                        Text(line?.words ?? status.label).themeFont(13, .semibold).foregroundStyle(tone).lineLimit(large ? nil : 2)
-                    }
-                }
+                if let ticket { TicketStatusLine(ticket: ticket) }
             }.multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).orchCard().contentShape(Rectangle())
         }
         .buttonStyle(PressStyle()).foregroundStyle(Theme.text)

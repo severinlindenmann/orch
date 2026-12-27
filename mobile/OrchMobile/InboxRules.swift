@@ -188,6 +188,16 @@ enum InboxRules {
     static func barWords(count: Int, target: InboxSnapshot.TicketRef?) -> String {
         "Put \(count) on" + (target.map { " " + $0.short } ?? "…")
     }
+    /// The green button of the bar for picked items: the proposed ticket, a new one, or the list to choose from.
+    enum BarMain: Equatable { case put(InboxSnapshot.TicketRef), new, choose }
+    static func barMain(_ g: InboxSnapshot.Group) -> BarMain {
+        guard let p = g.proposal else { return .choose }
+        return p.ticket.map(BarMain.put) ?? .new
+    }
+    /// Above the buttons of the bar: "2 picked, for PIL-412 Kitchen offer Meier".
+    static func pickedWords(_ n: Int, for target: InboxSnapshot.TicketRef?) -> String {
+        "\(n) picked" + (target.map { ", for " + $0.label } ?? "")
+    }
     /// "3 of 4 selected".
     static func selectedWords(_ n: Int, of all: Int) -> String { "\(n) of \(all) selected" }
 

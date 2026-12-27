@@ -119,9 +119,14 @@
     return { g, members, candidates: R.teamCandidates(D.ws, members, t.ws) };
   }
   function teamStrip(t, w) {
+    // only when a second workspace takes part; the first one is added from the button in the head (ORCH-6362)
     const { members, candidates } = teamOf(t, w);
-    if (members.length < 2 && !candidates.length) return '';
+    if (members.length < 2) return '';
     return `<div class="x-team" data-team><span class="x-team-ic" aria-hidden="true">${ic('users', 16)}</span><span class="grow truncate"><span class="meta">In this chat:</span> ${esc(R.stripText(members.map((m) => m.name)))}</span><button type="button" class="btn outline sm" data-team-open="${esc(t.id)}">${candidates.length ? ic('plus', 14) + 'Add' : 'Who is here'}</button></div>`;
+  }
+  function teamAddButton(t, w) {
+    const { members, candidates } = teamOf(t, w);
+    return members.length < 2 && candidates.length ? `<button type="button" class="btn ghost icon" data-team-open="${esc(t.id)}" aria-label="Add to this chat">${ic('users', 18)}</button>` : '';
   }
   function teamDialog() {
     const t = tById(V.teamFor), w = t && wsById(t.ws);

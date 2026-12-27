@@ -2203,6 +2203,229 @@
      "open": 0
     }
    ]
+  },
+  {
+   "why": "the first open step with its name",
+   "fn": "stepWords",
+   "args": [
+    {
+     "checklist": [
+      {
+       "text": "Open it",
+       "done": true
+      },
+      {
+       "text": "Read the export file",
+       "done": false
+      },
+      {
+       "text": "Write",
+       "done": false
+      },
+      {
+       "text": "Send",
+       "done": false
+      }
+     ],
+     "total": 4
+    }
+   ],
+   "want": "step 2 of 4: Read the export file"
+  },
+  {
+   "why": "a later step done first: the first open one counts",
+   "fn": "stepWords",
+   "args": [
+    {
+     "checklist": [
+      {
+       "text": "A",
+       "done": true
+      },
+      {
+       "text": "B",
+       "done": false
+      },
+      {
+       "text": "C",
+       "done": true
+      }
+     ]
+    }
+   ],
+   "want": "step 2 of 3: B"
+  },
+  {
+   "why": "a declined step does not count",
+   "fn": "stepWords",
+   "args": [
+    {
+     "checklist": [
+      {
+       "text": "A",
+       "done": false,
+       "wont_do": true
+      },
+      {
+       "text": "B",
+       "done": true
+      },
+      {
+       "text": "C",
+       "done": false
+      }
+     ]
+    }
+   ],
+   "want": "step 2 of 2: C"
+  },
+  {
+   "why": "line breaks and double spaces become one space",
+   "fn": "stepWords",
+   "args": [
+    {
+     "checklist": [
+      {
+       "text": "Read the\n export  file",
+       "done": false
+      }
+     ]
+    }
+   ],
+   "want": "step 1 of 1: Read the export file"
+  },
+  {
+   "why": "all done",
+   "fn": "stepWords",
+   "args": [
+    {
+     "checklist": [
+      {
+       "text": "A",
+       "done": true
+      }
+     ]
+    }
+   ],
+   "want": ""
+  },
+  {
+   "why": "no steps",
+   "fn": "stepWords",
+   "args": [
+    {}
+   ],
+   "want": ""
+  },
+  {
+   "why": "the page does not carry every step: no guess",
+   "fn": "stepWords",
+   "args": [
+    {
+     "checklist": [
+      {
+       "text": "A",
+       "done": true
+      },
+      {
+       "text": "B",
+       "done": false
+      }
+     ],
+     "total": 60
+    }
+   ],
+   "want": ""
+  },
+  {
+   "why": "the list names the step",
+   "fn": "ticketFact",
+   "args": [
+    {
+     "status": "working",
+     "view": {
+      "checklist": [
+       {
+        "text": "Open it",
+        "done": true
+       },
+       {
+        "text": "Read the export file",
+        "done": false
+       },
+       {
+        "text": "Write",
+        "done": false
+       },
+       {
+        "text": "Send",
+        "done": false
+       }
+      ],
+      "total": 4
+     }
+    }
+   ],
+   "want": "step 2 of 4: Read the export file"
+  },
+  {
+   "why": "the computer is not reachable: that instead of the step",
+   "fn": "ticketFact",
+   "args": [
+    {
+     "status": "working",
+     "view": {
+      "checklist": [
+       {
+        "text": "Open it",
+        "done": true
+       },
+       {
+        "text": "Read the export file",
+        "done": false
+       },
+       {
+        "text": "Write",
+        "done": false
+       },
+       {
+        "text": "Send",
+        "done": false
+       }
+      ],
+      "total": 4
+     }
+    },
+    true
+   ],
+   "want": "Computer not reachable"
+  },
+  {
+   "why": "other tickets stay as they are while it is not reachable",
+   "fn": "ticketFact",
+   "args": [
+    {
+     "status": "review"
+    },
+    true
+   ],
+   "want": "ready for your look"
+  },
+  {
+   "why": "since when, and when the text is read",
+   "fn": "awayWords",
+   "args": [
+    "05:57"
+   ],
+   "want": "Not reachable since 05:57. It reads your text when it is back."
+  },
+  {
+   "why": "never seen",
+   "fn": "awayWords",
+   "args": [
+    ""
+   ],
+   "want": "Not reachable. It reads your text when it is back."
   }
  ]
 }
