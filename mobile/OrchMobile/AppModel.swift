@@ -1393,7 +1393,7 @@ final class AppModel {
         let me = credentials?.phoneId
         outbox.enqueueAnswer(question: q, answer: option, discard: discard)
         markAnswered(q)
-        let events = await outbox.flush(using: client)
+        let events = await outbox.flush(using: client, route: answerRoute)
         guard credentials?.phoneId == me, me != nil || useMock else { return }   // signed out meanwhile: drop the late result
         if events.contains(.offline) { transportDown = true; announcement = "No connection. Your answer waits on this phone." }
         await handle(events)
@@ -1443,7 +1443,7 @@ final class AppModel {
 
     func flushAnswers() async {
         let me = credentials?.phoneId
-        let events = await outbox.flush(using: client)
+        let events = await outbox.flush(using: client, route: answerRoute)
         guard credentials?.phoneId == me, me != nil || useMock else { return }
         if events.contains(.offline) { transportDown = true; announcement = "No connection. Your answer waits on this phone." }
         await handle(events)
@@ -1492,6 +1492,12 @@ final class AppModel {
                     announcement = NotSentNote.spoken(NotSentNote.text(status: status))
                 }
                 errorTick += 1
+            case .feedAnswered(let id):
+                setV2Answer(id, accepted: .some(RequestCard.Option.ownId), failed: .some(nil)); announcement = "Answer sent"
+                Task { [weak self] in await self?.pullItemsNow() }
+            case .wordsBack(let target, let words):
+                putBack(words, in: target)
+                message = "This question is already answered."; errorTick += 1; announcement = message
             case .unauthorized: handle(RelayError.unauthorized)
             case .throttled: announcement = "Try again later"
             case .offline: break
@@ -1563,19 +1569,40 @@ final class AppModel {
         var done = item; done.sentMessageId = messages.first { ($0.clientId ?? $0.message.body.clientId) == item.clientId }?.id
         return done
     }
-    /// Whether the relay has this message: a refused one is tried again, one on its way is waited for. nil = dropped by the
-    /// person. An answer in own words goes only after the files that belong to it (ORCH-6291).
-    func arrived(_ clientId: String) async -> Bool? {
-        if let item = outbox.item(clientId: clientId), item.sentMessageId == nil {
-            if item.failure != nil { await retrySend(clientId) } else { await flushOutbox() }
-            while outbox.isSending(clientId), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
-        }
-        if let item = outbox.item(clientId: clientId) { return item.sentMessageId != nil }
-        return messages.contains { ($0.clientId ?? $0.message.body.clientId) == clientId } ? true : nil
-    }
     /// Try a refused message again / drop it.
     func retrySend(_ clientId: String) async { outbox.retry(clientId); await flushOutbox() }
-    func discardSend(_ clientId: String) { outbox.discard(clientId) }
+    func discardSend(_ clientId: String) {
+        // the files of an answer dropped in the chat: the answer goes too, its words come back (ORCH-6312)
+        if let answer = outbox.items.first(where: { $0.after == clientId }) { discardAnswer(answer.clientId) } else { outbox.discard(clientId) }
+    }
+
+    // MARK: An answer in own words with files (ORCH-6312)
+
+    /// Hands an answer with its files over: both are saved on this phone in one write, then they leave in the back, also
+    /// after a restart. Throws when nothing was kept (the composer still has everything).
+    func answerWithFiles(_ files: [DraftFile], to questionId: String, question: Question? = nil, feed: JSONValue? = nil,
+                         answer: String, typed: String, in target: SendTarget) async throws {
+        guard let item = try outbox.enqueueAnswer(to: questionId, question: question, feed: feed, answer: answer, typed: typed, files: files, in: target) else { return }
+        if await !outbox.waitUntilSaved(item.clientId), outbox.dropUnsaved(answer: item.clientId) { throw Outbox.SaveProblem.notSaved }
+        if let question { markAnswered(question) }
+        sendingAnswers.insert(questionId)
+        Task { [weak self] in await self?.flushOutbox(); self?.sendingAnswers.remove(questionId) }
+    }
+    private var answerRoute: Outbox.AnswerRoute {
+        .init(sendFeed: { [weak self] in try await self?.sendDevice($0) },
+              isClosed: { [weak self] item in
+                  guard let self, let q = item.questionMessageId else { return false }
+                  if item.feedAnswer != nil { return self.v2.requests[q].map { !$0.isOpen } ?? false }
+                  return self.answers[q] != nil || self.takenBackRefused.contains(q)
+              })
+    }
+    /// Words of an answer that did not get there: they wait in the message box of their chat (never over a newer text).
+    private(set) var wordsBackTick = 0
+    func putBack(_ words: String, in target: SendTarget) {
+        let key = DraftStore.Key(target: target)
+        guard !words.isEmpty, (drafts[key] ?? "").isEmpty else { return }
+        drafts[key] = words; wordsBackTick += 1
+    }
 
     func flushOutbox() async {
         await restored()
@@ -1584,7 +1611,7 @@ final class AppModel {
         if outbox.items.contains(where: { $0.isWritingDown && !writingDown.contains($0.clientId) }) {
             Task { [weak self] in await self?.writeDownWaitingVoices() }   // left from before a relaunch
         }
-        let events = await outbox.flush(using: client)
+        let events = await outbox.flush(using: client, route: answerRoute)
         guard credentials?.phoneId == me else { return }
         if events.contains(.offline) {
             transportDown = true
