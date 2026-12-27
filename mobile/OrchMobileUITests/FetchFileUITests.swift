@@ -47,7 +47,7 @@ final class FetchFileUITests: XCTestCase {
     func testEveryKindOfFileOpensOrIsHandedOn() {
         let app = openMedia()
         let files = app.buttons["info-tab-files"]
-        XCTAssertTrue(files.waitForExistence(timeout: 10)); files.tap()
+        XCTAssertTrue(files.waitToTap(timeout: 10)); files.tap()
         XCTAssertTrue(app.buttons["info-away-offer-spring-fair.pdf"].waitForExistence(timeout: 10))
         snap(app, "files-4-list")
         for (name, marker) in [("offer-spring-fair.pdf", "artifact-page-count"), ("price-table-walk.wav", "artifact-share"),

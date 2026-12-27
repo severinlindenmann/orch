@@ -9,7 +9,7 @@ final class ConversationUITests: XCTestCase {
         app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-fakeVoice", "YES"] + extra
         app.launch()
         // -openChat lands on the workspace page (General row + topics): open General when that is what we asked for.
-        if !extra.contains("-openTicket"), let g = Optional(app.buttons["general-ws_pilatus001"]), g.waitForExistence(timeout: 15) { g.tap() }
+        if !extra.contains("-openTicket"), let g = Optional(app.buttons["general-ws_pilatus001"]), g.waitToTap(timeout: 15) { g.tap() }
         return app
     }
     /// Waits for an element; on failure the message carries the screen's accessibility tree (CI logs are quiet).
@@ -44,7 +44,7 @@ final class ConversationUITests: XCTestCase {
         again.launchArguments += ["-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-fakeVoice", "YES", "-openChat", "ws_pilatus001"]
         again.launch()
         let general = again.buttons["general-ws_pilatus001"]
-        if general.waitForExistence(timeout: 15) { general.tap() }
+        if general.waitToTap(timeout: 15) { general.tap() }
         let kept = el(again, "composer-field")
         must(again, kept, "composer-field after the restart")
         let there = expectation(for: NSPredicate(format: "value CONTAINS 'Half a thought about the totals'"), evaluatedWith: kept)
@@ -72,14 +72,14 @@ final class ConversationUITests: XCTestCase {
     func testQuestionUndoThenAnswered() {
         let app = launch(["-openChat", "ws_pilatus001", "-openTicket", "t_7k3f9q", "-undoSeconds", "12"])   // 12 s: a busy CI Mac was slower than 6 s to tap Undo
         let timestamp = el(app, "request-option-timestamp")
-        XCTAssertTrue(timestamp.waitForExistence(timeout: 20))
+        XCTAssertTrue(timestamp.waitToTap(timeout: 20))
         timestamp.tap()
         let undo = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'undo-'")).firstMatch
         XCTAssertTrue(undo.waitForExistence(timeout: 5), "the undo window shows")
         XCTAssertEqual(el(app, "request-chosen").label, "TIMESTAMP", "the tapped answer shows at once, Undo under it")
         XCTAssertFalse(el(app, "request-option-date").exists, "the other options leave with the tap")
         undo.tap()
-        XCTAssertTrue(el(app, "request-option-date").waitForExistence(timeout: 5), "back to the open question")
+        XCTAssertTrue(el(app, "request-option-date").waitToTap(timeout: 5), "back to the open question")
         el(app, "request-option-date").tap()
         let state = app.staticTexts["request-state"]
         XCTAssertTrue(state.waitForExistence(timeout: 30), "the card says it is answered")

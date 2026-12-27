@@ -60,11 +60,11 @@ import XCTest
         let days = el(app, "auto-archive-days")
         XCTAssertTrue(days.waitForExistence(timeout: 5)); app.revealWhole(days, margin: 100); days.tap()
         let three = el(app, "auto-archive-3")
-        XCTAssertTrue(three.waitForExistence(timeout: 5)); three.tap()
+        XCTAssertTrue(three.waitToTap(timeout: 5)); three.tap()
         app.terminate()   // the setting stays; the next start keeps what is on the phone
         app = launch(["-openChat", "ws_pilatus001"], reset: false)
         let general = app.buttons[row]
-        XCTAssertTrue(general.waitForExistence(timeout: 20), "the chat itself stays"); general.tap()
+        XCTAssertTrue(general.waitToTap(timeout: 20), "the chat itself stays"); general.tap()
         let list = el(app, "conversation-view")
         XCTAssertTrue(list.waitForExistence(timeout: 10))
         let archive = el(app, "older-archive")
