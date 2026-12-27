@@ -80,10 +80,60 @@ def test_the_third_pass_by_itself_waits_for_the_person(proj, run, rel, monkeypat
     code, _, err = run("relay", "send", PEER, "Bern?", "--ticket", tid)
     if said == "Go on":
         assert "m_loop000000000003" in waiting and code == 0, err
-        assert not rel.sent[-1]["body"].get("hops")  # the person said so: it counts from 0
+        assert rel.sent[-1]["body"]["hops"] == 0  # the person said so: it counts from 0, there too
+        (proj / "list.txt").write_text("Bern")
+        code, _, err = run("relay", "send", PEER, "--file", "list.txt", "--ticket", tid)
+        assert code == 0 and rel.sent[-1]["type"] == "file" and rel.sent[-1]["body"]["hops"] == 0, err
     else:
         assert "m_loop000000000003" not in waiting and code == 2 and "waits for your person" in err
         assert tickets.load(proj, tid)["status"] not in ("done", "dropped")
+
+
+@pytest.mark.parametrize("said, waits", [(0, False), (None, True), (False, True), (3, True)])
+def test_go_on_in_the_other_workspace_starts_the_count_here_too(proj, run, rel, monkeypatch, said, waits):
+    """ORCH-6416, the receiving side: their helper answers our second pass after their person's Go on."""
+    tid, asked = _our_ticket(proj, run, rel)
+    _, ours = _exchange(proj, run, rel, monkeypatch, "m_goon000000000001", asked)
+    assert ours["body"]["hops"] == 2
+    body = {"text": "Bern?", "via": "helper", **({} if said is None else {"hops": said})}
+    rel.inbox.append(msg("m_goon000000000002", "text", body, reply_to=ours["id"]))
+    run("relay", "inbox")
+    cards = [q for q in tickets.load(proj, tid)["questions"] if q["kind"] == relay_space.LOOP_KIND]
+    assert bool(cards) is waits
+    if waits:
+        return
+    assert "m_goon000000000002" in [r["id"] for r in relay.pickups(proj, waiting=True)]
+    # and the stop comes back: ours says 1, theirs 2, ours 3, so what they send past that waits here
+    monkeypatch.setenv("CLAUDECODE", "1")
+    code, _, err = run("relay", "send", PEER, "Yes", "--ticket", tid, "--reply-to", "m_goon000000000002")
+    assert code == 0 and rel.sent[-1]["body"]["hops"] == 1, err
+    monkeypatch.delenv("CLAUDECODE")
+    _, ours = _exchange(proj, run, rel, monkeypatch, "m_goon000000000003", rel.sent[-1]["id"], hops=2)
+    assert ours["body"]["hops"] == 3
+    last = {"text": "More?", "via": "helper", "hops": 4}
+    rel.inbox.append(msg("m_goon000000000004", "text", last, reply_to=ours["id"]))
+    run("relay", "inbox")
+    (q,) = [q for q in tickets.load(proj, tid)["questions"] if q["kind"] == relay_space.LOOP_KIND]
+    assert q["answer"] is None
+
+
+def test_a_said_0_frees_no_talk_that_waits_here(proj, run, rel):
+    tid, qid, asked = _waiting_talk(proj, run, rel)
+    said = {"text": "Go on?", "via": "helper", "hops": 0}
+    rel.inbox.append(msg("m_wait000000000003", "text", said, reply_to=asked))
+    run("relay", "inbox")
+    assert relay.pickups(proj, waiting=True) == [] and relay_space.waits(proj, tid, PEER) == 3
+    (q,) = tickets.load(proj, tid)["questions"]  # still the one card, still open; the new message is held too
+    assert q["id"] == qid and q["answer"] is None
+    assert next(r for r in relay.pickups(proj) if r["id"] == "m_wait000000000003")["hold"] == qid
+
+
+def test_a_first_message_says_no_count(proj, run, rel, monkeypatch):
+    connect(run, rel)
+    tid = tickets.create(proj, "Backups", ME)["id"]
+    monkeypatch.setenv("CLAUDECODE", "1")
+    code, _, err = run("relay", "send", PEER, "Which disks?", "--ticket", tid)
+    assert code == 0 and "hops" not in rel.sent[-1]["body"], err
 
 
 def test_their_persons_reply_starts_the_count_again(proj, run, rel, monkeypatch):
@@ -253,7 +303,7 @@ def test_a_persons_move_lets_a_waiting_message_go(proj, run, rel):
     other = tickets.create(proj, "Disks", ME)["id"]
     relay.move_peer(proj, "m_wait000000000001", other, ME)
     assert [r["id"] for r in relay.pickups(proj, waiting=True)] == ["m_wait000000000001"]
-    assert relay_space.next_hops(proj, PEER, other, None) == 0
+    assert relay_space.next_hops(proj, PEER, other, None) is None  # no talk with them on this ticket yet
 
 
 def test_a_helpers_move_after_go_on_asks_nothing_again(proj, run, rel):
