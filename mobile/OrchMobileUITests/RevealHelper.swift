@@ -13,7 +13,7 @@ extension XCUIApplication {
     /// Draft A: the chats of a workspace sit one tap under the Workspaces list.
     func openWorkspace(_ workspace: String, timeout: TimeInterval = 20, file: StaticString = #filePath, line: UInt = #line) {
         let room = buttons["room-" + workspace]
-        XCTAssertTrue(room.waitForExistence(timeout: timeout), "\(workspace) is on the Workspaces list", file: file, line: line)
+        XCTAssertTrue(room.waitToTap(timeout: timeout), "\(workspace) is on the Workspaces list", file: file, line: line)
         room.tap()
     }
 
