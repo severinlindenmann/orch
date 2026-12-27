@@ -16,7 +16,7 @@ final class TicketFindUITests: XCTestCase {
         app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-mockFind", "YES"]
         app.launch()
         let search = app.textFields["chat-search"]
-        XCTAssertTrue(search.waitForExistence(timeout: 20))
+        XCTAssertTrue(search.waitToTap(timeout: 20))
         search.tap(); search.typeText("flower")
         let hit = app.buttons["found-ws_pilatus001|t_flower8"]
         XCTAssertTrue(hit.waitForExistence(timeout: 15), "found on the computer")
@@ -38,9 +38,9 @@ final class TicketFindUITests: XCTestCase {
         snap(app, "06-tickets-by-day")
         new.tap()
         let type = app.buttons["nt-type"]
-        XCTAssertTrue(type.waitForExistence(timeout: 10)); type.tap()
+        XCTAssertTrue(type.waitToTap(timeout: 10)); type.tap()
         let field = app.descendants(matching: .any)["topic-field"].firstMatch   // the New ticket screen's own field, not a chat's
-        XCTAssertTrue(field.waitForExistence(timeout: 10)); field.tap(); expectKeyboardFocus(field)
+        XCTAssertTrue(field.waitToTap(timeout: 10)); field.tap(); expectKeyboardFocus(field)
         field.typeText("Compare three quotes for the flyer")
         app.buttons["topic-start"].tap()
         let back = app.buttons["chat-back"]
@@ -67,16 +67,16 @@ final class TicketFindUITests: XCTestCase {
         snap(app, "04-tickets-search")
         hit.tap()
         let info = app.buttons["chat-info"]
-        XCTAssertTrue(info.waitForExistence(timeout: 10), "the ticket opens")
+        XCTAssertTrue(info.waitToTap(timeout: 10), "the ticket opens")
         info.tap()
         let pin = app.buttons["info-pin"]
-        XCTAssertTrue(pin.waitForExistence(timeout: 10))
+        XCTAssertTrue(pin.waitToTap(timeout: 10))
         pin.tap()
         app.navigationBars.buttons.firstMatch.tap()
         XCTAssertTrue(info.waitForExistence(timeout: 10))
         app.navigationBars.buttons.firstMatch.tap()
         let clear = app.buttons["Clear search"]
-        XCTAssertTrue(clear.waitForExistence(timeout: 10), "Back returns to the Tickets tab")
+        XCTAssertTrue(clear.waitToTap(timeout: 10), "Back returns to the Tickets tab")
         clear.tap()
         XCTAssertTrue(app.buttons["tickets-pinned-ws_pilatus001|t_flower8"].waitForExistence(timeout: 10), "pinned on top")
         snap(app, "05-tickets-pinned")

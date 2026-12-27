@@ -96,7 +96,7 @@ final class PhoneWalkUITests: XCTestCase {
 
         let again = launch(["-startTab", "tickets"])
         let search = again.textFields["ticket-search"]
-        XCTAssertTrue(search.waitForExistence(timeout: 20))
+        XCTAssertTrue(search.waitToTap(timeout: 20))
         search.tap(); snap(again, "search-keyboard")
         let hit = again.buttons["tickets-here-\(old)"]
         timed("search_old_ticket", hit) { search.typeText("sal-148") }
@@ -131,7 +131,7 @@ final class PhoneWalkUITests: XCTestCase {
         snap(app, "long-chat-up")
         if app.buttons["jump-latest"].exists { app.buttons["jump-latest"].tap(); Thread.sleep(forTimeInterval: 1) }
         let field = any(app, "composer-field")
-        if field.waitForExistence(timeout: 5) {
+        if field.waitToTap(timeout: 5) {
             field.tap(); field.typeText("See https://example.com/new-offer please"); snap(app, "typing")
             timed("send_text", app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'new-offer'")).firstMatch) { app.buttons["composer-send"].tap() }
             Thread.sleep(forTimeInterval: 2); snap(app, "sent")
@@ -146,7 +146,7 @@ final class PhoneWalkUITests: XCTestCase {
         timed("open_picture_from_computer", any(app, "artifact-share")) { app.buttons["info-away-stand.png"].tap() }
         snap(app, "file-picture"); app.buttons["artifact-close"].tap()
         let files = app.buttons["info-tab-files"]
-        XCTAssertTrue(files.waitForExistence(timeout: 10)); files.tap()
+        XCTAssertTrue(files.waitToTap(timeout: 10)); files.tap()
         for (name, step) in [("offer-spring-fair.pdf", "open_pdf"), ("walk-through.wav", "open_sound"), ("notes.txt", "open_text")] {
             let row = app.buttons["info-away-\(name)"]
             app.revealWhole(row)

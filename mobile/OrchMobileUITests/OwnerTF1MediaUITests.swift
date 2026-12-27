@@ -12,10 +12,10 @@ final class OwnerTF1MediaUITests: XCTestCase {
         ] + (extra.isEmpty ? ["-fakeLocation", "NO"] : extra)
         app.launch()
         let general = app.buttons["general-ws_pilatus001"]
-        XCTAssertTrue(general.waitForExistence(timeout: 20))
+        XCTAssertTrue(general.waitToTap(timeout: 20))
         general.tap()
         let attach = app.buttons["composer-attach"]
-        XCTAssertTrue(attach.waitForExistence(timeout: 10))
+        XCTAssertTrue(attach.waitToTap(timeout: 10))
         attach.tap()
         XCTAssertTrue(app.buttons["media-location"].waitForExistence(timeout: 5))
         return app
