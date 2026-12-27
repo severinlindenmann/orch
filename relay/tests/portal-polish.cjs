@@ -411,6 +411,13 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  click([...toasts.at(-1).querySelectorAll('button')].find(b=>b.textContent==='Undo'));await wait();await wait();
  check('ORCH-3440 Undo puts back only its own switch',()=>assert.deepEqual([w.portalDemo.rules[0].text,w.portalDemo.rules[0].delegate,w.portalDemo.rules[0].start],[true,false,false]));
  w.portalDemo.rules=[];
+ {const [g,other]=w.portalDemo.groups,was=w.portalDemo.workspaces.map(x=>x.group),talk=[g.talk,other.talk];
+  w.portalDemo.workspaces.forEach(x=>{x.group=g.id});g.talk=true;await go('groups');await go('rules');
+  check('ORCH-6430 no single link but a group that talks: it says so and links to the group',()=>{const e=d.querySelector('#app .empty');assert.equal(e.querySelector('strong').textContent,'No single links yet');
+   assert.equal(e.querySelector('p').textContent,'Members of a group can already write to each other: '+g.name+' ('+was.length+' workspaces). A link adds tasks and Start work.');assert.equal(e.querySelector('p a').getAttribute('href'),'#groups?open='+g.id)});
+  g.talk=false;other.talk=false;await go('groups');await go('rules');
+  check('ORCH-6430 no group that talks: No links yet, as before',()=>assert.equal(d.querySelector('#app .empty strong').textContent,'No links yet'));
+  w.portalDemo.workspaces.forEach((x,i)=>{x.group=was[i]});[g.talk,other.talk]=talk;await go('groups');await go('rules')}
  check('ORCH-5655 the page the server sends has no link to another admin page and no code for one',()=>{assert.equal(d.querySelector('#other-portal'),null);assert.doesNotMatch(html,/other-portal|admin-url/)});
  // ORCH-5655: a read that failed shows an error line with Try again, never the text of an empty list.
  {const failing=new Set(['/problems','/messages/busiest']),real=w.fetch,cell=()=>d.querySelector('tr[data-list-row='+w.portalDemo.groups[0].id+'] td[data-label="Messages inside the group"]').textContent;
