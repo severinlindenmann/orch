@@ -60,7 +60,7 @@ final class InboxUITests: XCTestCase {
         app.swipeDown(velocity: .fast)
 
         let plus = app.buttons["inbox-add"]
-        XCTAssertTrue(plus.waitToTap(timeout: 5))
+        XCTAssertTrue(plus.waitForExistence(timeout: 5))
         plus.tap()
         XCTAssertTrue(app.buttons["Voice note"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Photo, camera or file"].exists)

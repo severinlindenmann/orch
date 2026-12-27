@@ -168,7 +168,7 @@ final class OnboardingFlowUITests: XCTestCase {
         field.tap(); expectKeyboardFocus(field)
         field.typeText("https://example.com/nope")
         let cont = app.buttons["invite-continue"]
-        XCTAssertTrue(cont.waitToTap(timeout: 10))
+        XCTAssertTrue(cont.waitForExistence(timeout: 10))
         cont.tap()
         XCTAssertTrue(app.staticTexts["invite-error"].waitForExistence(timeout: 10))
         XCTAssertTrue((app.staticTexts["invite-error"].label).contains("person who invited you"))
@@ -186,7 +186,7 @@ final class OnboardingFlowUITests: XCTestCase {
         field.tap(); expectKeyboardFocus(field)
         field.typeText("orch://pair?relay=https%3A%2F%2Frelay.severin.io&code=pc_expired0000000000000000\n")
         let connect = app.buttons["Connect this phone"]
-        XCTAssertTrue(connect.waitToTap(timeout: 5))
+        XCTAssertTrue(connect.waitForExistence(timeout: 5))
         connect.tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'expired or was already used'")).firstMatch.waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["invite-new"].exists, "an expired invitation offers a new one")

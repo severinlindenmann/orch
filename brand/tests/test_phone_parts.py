@@ -92,7 +92,9 @@ def test_the_unit_tests_count_by_the_clock_until_the_ui_tests_start():
 
 
 def test_only_a_wait_before_a_tap_of_the_same_element_skips_the_first_second():
-    """waitToTap looks at once. Before a read that would weaken the test: what must not show gets less time to show."""
+    """waitToTap looks at once. Before a read that would weaken the test: what must not show gets less time to show.
+    Not after typing or swiping either: the app is still taking that in (run 52103395412: a tap 0.15 s after typing left
+    no error message, as a late text change clears it)."""
     seen = 0
     for f in sorted((MOBILE / "OrchMobileUITests").glob("*.swift")):
         if f.name == "WaitHelper.swift":
@@ -103,5 +105,10 @@ def test_only_a_wait_before_a_tap_of_the_same_element_skips_the_first_second():
             rest = text[m.end() :].split(".tap()", 1)[0]
             assert not re.search(r"\.exists|\.label|\.value|waitFor|isHittable|swipe|shot|snap", rest), (
                 f"{f.name}: {text[m.start() - 60 : m.end() + 60]!r}"
+            )
+            before = text[: m.start()].rsplit("func ", 1)[1]
+            did = re.findall(r"\.(typeText|swipe\w+|tap|press|launch)\(", before)
+            assert not did or not re.match("typeText|swipe", did[-1]), (
+                f"{f.name}: waitToTap right after {did[-1]}: {text[m.start() - 60 : m.end()]!r}"
             )
     assert seen > 100
