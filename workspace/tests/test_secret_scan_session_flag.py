@@ -17,6 +17,9 @@ S = "--" + "session"  # written in parts: the scan reads this file too
         f"the --resume-{S[2:]} flag.",
         f"{S}s list",
         f"{S} name",
+        f"use {S}-id then",
+        f"with {S}\tflag",
+        f"the {S}   flag\nand more",
     ],
 )
 def test_a_plain_word_after_a_session_flag_passes(line):
@@ -36,6 +39,8 @@ def test_a_plain_word_after_a_session_flag_passes(line):
         f"run {S}=flag now",
         f"run {S}-token flag now",
         f"run {S}-secret flag now",
+        f"run {S}-id a1B2c3D4e5 now",
+        f"run {S} abcdefghijklmnopqrs",
         "run --token flag now",
         "run --password flag now",
     ],
