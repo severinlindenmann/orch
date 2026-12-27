@@ -59,6 +59,7 @@ final class PhoneFiveFaultsUITests: XCTestCase {
         let title = app.staticTexts["Workspaces"].firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 20))
         snap(app, "five-3-workspaces")
+        XCTAssertLessThan(title.frame.height, 100, "one line: two lines of the largest letters are about 140 high")
         app.terminate()
         app = launch(["-homeTab", "chats", "-openNewChat", "YES"], largest: true)
         XCTAssertTrue(words(app, "Pilatus").firstMatch.waitForExistence(timeout: 20))

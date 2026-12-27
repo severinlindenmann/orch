@@ -23,7 +23,7 @@ struct TicketsView: View {
         NavigationStack(path: $path) {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12) {
-                    Text(TicketTabRules.title).themeFont(34, .bold).accessibilityAddTraits(.isHeader).padding(.top, 8)
+                    ScreenTitle(TicketTabRules.title).accessibilityAddTraits(.isHeader).padding(.top, 8)
                     ModelMessage()
                     searchField
                     if !WorkspacesListRules.isBlank(query), !WorkspacesListRules.isBlank(searched) { results } else { lists }

@@ -282,6 +282,7 @@
     if (k && k.dev === DEV.id && k.answers) reviewed = { ...k.answers, ...reviewed };
   }
   function reviewedPut(q, body) {
+    reviewedLoad(); // another tab of this browser may have answered meanwhile
     const m = q.message, said = R.reviewSaid(qbOf(q), body);
     if (!m.ticket || said === undefined) return;
     const now = Date.now(), asked = Date.parse(m.created_at) || 0; // never above the result it answers
@@ -290,10 +291,12 @@
     for (const id of old) delete reviewed[id];
     if (outKept()) lsSet(REVIEWED, JSON.stringify({ dev: DEV.id, answers: reviewed }));
   }
-  // The lines of one ticket's chat; the same words that stand there already are not said twice.
+  // The lines of one ticket's chat: these, and the answers to results of the feed (`told`, cards-v2.js reviewTold). The same
+  // words that stand there already, within ten minutes, are not said twice.
   function reviewedLines(t, chat) {
-    return Object.entries(reviewed).filter(([, a]) => a.ws === t.ws && a.ticket === t.ticket)
-      .filter(([, a]) => a.text == null || !chat.some((c) => c.k === 'me' && c.text === a.text && Date.parse(c.at) >= Date.parse(a.at)))
+    const own = Object.entries(reviewed).filter(([, a]) => a.ws === t.ws && a.ticket === t.ticket);
+    return own.concat(chat.filter((c) => c.told).map((c) => [c.told.id, c.told]))
+      .filter(([, a]) => a.text == null || !chat.some((c) => c.k === 'me' && c.text === a.text && Math.abs(Date.parse(c.at) - Date.parse(a.at)) < 600000))
       .map(([id, a]) => (a.text == null ? { k: 'sys', id: 'r_' + id, at: a.at, text: 'You accepted this · ' + clockOf(a.at) } : { k: 'me', id: 'r_' + id, at: a.at, text: a.text }));
   }
   const clockOf = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });

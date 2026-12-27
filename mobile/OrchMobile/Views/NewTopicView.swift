@@ -315,7 +315,7 @@ private struct ShellWorkspacePicker: View {
     var body: some View {
         NavigationStack {
             List {
-                ForEach(model.workspaceSummaries.filter { query.isEmpty || WorkspaceAlias.name(for: $0.workspace).localizedCaseInsensitiveContains(query) }) { summary in
+                ForEach(model.workspaceSummaries.filter { SearchWords(query).isEmpty || SearchWords(query).match(WorkspaceAlias.name(for: $0.workspace)) }) { summary in
                     Button {
                         select(summary.id); dismiss()
                     } label: {

@@ -17,6 +17,7 @@ import SwiftUI
         PhoneMessage(message: TextMessage(id: "m_own", from: "ph_1", to: ws, type: "text", createdAt: at, ticket: t, body: TextBody(text: text)), workspaceName: "A")
     }
     private func date(_ s: String) -> Date { ISO8601DateFormatter().date(from: s)! }
+    private func own(_ words: String) -> OwnReview { OwnReview(words: words, at: date("2026-12-27T08:05:00Z")) }
     private func queued(_ answer: String) -> OutboxItem {
         OutboxItem(clientId: "c1", phone: "ph_1", kind: .answer, workspace: ws, createdAt: "2026-12-27T08:05:00Z", questionMessageId: "m_r1", answer: answer)
     }
@@ -24,7 +25,7 @@ import SwiftUI
     // MARK: 1 · Accept and a change request leave a trace
 
     func testAcceptIsOneQuietLineWithItsTime() throws {
-        let d = ConversationInputs(questions: [review()], answers: ["m_r1": "accept"], reviewedAt: ["m_r1": date("2026-12-27T08:05:00Z")])
+        let d = ConversationInputs(questions: [review()], ownReviews: ["m_r1": own("accept")])
         let items = ConversationBuilder.items(chat, d)
         XCTAssertEqual(items.map(\.text), ["You accepted this"])
         let line = try XCTUnwrap(items.first)
@@ -36,7 +37,7 @@ import SwiftUI
     }
 
     func testAChangeRequestIsMyMessageAndStandsThereOnce() {
-        var d = ConversationInputs(questions: [review()], answers: ["m_r1": "Make the heading blue"], reviewedAt: ["m_r1": date("2026-12-27T08:05:00Z")])
+        var d = ConversationInputs(questions: [review()], ownReviews: ["m_r1": own("Make the heading blue")])
         let own = ConversationBuilder.items(chat, d)
         XCTAssertEqual(own.map(\.text), ["Make the heading blue"])
         XCTAssertEqual(own.first?.side, .me); XCTAssertEqual(own.first?.kind, .message)
@@ -61,18 +62,55 @@ import SwiftUI
 
     func testTheTraceNeverStandsAboveItsReview() {
         // the computer's clock is ahead of the phone's
-        let d = ConversationInputs(questions: [review(at: "2026-12-27T08:10:00Z")], answers: ["m_r1": "accept"], reviewedAt: ["m_r1": date("2026-12-27T08:05:00Z")])
+        let d = ConversationInputs(questions: [review(at: "2026-12-27T08:10:00Z")], ownReviews: ["m_r1": own("accept")])
         XCTAssertEqual(ConversationBuilder.items(chat, d).first.flatMap { ShellTime.date($0.at) }, date("2026-12-27T08:10:00Z"))
     }
 
-    func testTheTimeOfAnAnswerIsKeptAndAnOlderFileStillOpens() throws {
+    func testTicksOfAChangeRequestNeverGoBack() {
+        // answered, and the ticket is in Review again for the next round: the first one has arrived long ago
+        let second = review("m_r2", at: "2026-12-27T09:00:00Z")
+        var d = ConversationInputs(questions: [review(), second], ownReviews: ["m_r1": own("Make it blue")])
+        d.tickets = [Ticket(id: "ws_a|t_fish", workspace: ws, workspaceName: "A", ticket: t, title: "Fish", text: "", status: .review, kind: "result", at: "2026-12-27T09:00:00Z", question: nil)]
+        XCTAssertEqual(ConversationBuilder.items(chat, d).first?.receipt, .delivered)
+        d.questions = [review()]
+        XCTAssertEqual(ConversationBuilder.items(chat, d).first?.receipt, .sent, "still in this round: only the relay has it")
+    }
+
+    /// A result as today's relay brings it: a request of the feed.
+    private func feedReview(state: V2ItemState? = nil) throws -> RequestCard {
+        let raw: JSONValue = .object(["schema": .string(V2.schema), "id": .string("m_f1"), "from": .string(ws), "to": .string("person"),
+            "chat": .string(V2.chatId(workspace: ws, ticket: t)), "created_at": .string("2026-12-27T08:00:00Z"), "kind": .string("request"), "subtype": .string("review"),
+            "ticket": .object(["id": .string(t), "owner": .string(ws)]), "summary": .string("Is this done? Fish"),
+            "request": .object(["respondents": .array([.string("human:owner")]),
+                "options": .array(["accept", "changes"].map { .object(["id": .string($0), "label": .string($0)]) })])])
+        var card = RequestCard(message: try JSONDecoder().decode(V2Message.self, from: JSONEncoder().encode(raw))); card.state = state
+        XCTAssertTrue(card.isReview)
+        return card
+    }
+    func testAResultOfTheFeedLeavesTheSameTrace() throws {
+        func shown(_ words: String?, _ state: V2ItemState?) throws -> [ConvItem] {
+            var d = ConversationInputs(); d.requests = [try feedReview(state: state)]
+            if let words { d.ownReviews = ["m_f1": own(words)] }
+            return ConversationBuilder.items(chat, d).filter { $0.kind != .request }
+        }
+        let relay = V2ItemState(value: "answered", rev: 1, fromRelay: true), theirs = V2ItemState(value: "answered", rev: 2)
+        XCTAssertEqual(try shown("accept", relay).map(\.text), ["You accepted this"])
+        XCTAssertEqual(try shown("Make it blue", relay).map(\.text), ["Make it blue"])
+        XCTAssertEqual(try shown("Make it blue", relay).first?.receipt, .sent)
+        XCTAssertEqual(try shown("Make it blue", theirs).first?.receipt, .delivered)
+        XCTAssertEqual(try shown("accept", V2ItemState(value: "taken_back", rev: 3, reason: "Review finished in orch")).count, 1, "closed after the answer: it still counts")
+        XCTAssertTrue(try shown(nil, theirs).isEmpty, "answered on another device")
+        XCTAssertTrue(try shown("accept", V2ItemState(value: "answered", rev: 2, reason: "Another answer came first")).isEmpty)
+    }
+
+    func testAnAnswerIsKeptAndAnOlderFileStillOpens() throws {
         var s = LocalSnapshot(phoneId: "ph_1", savedAt: date("2026-12-27T08:06:00Z"), workspaces: [], questions: [], questionLog: ["m_r1": review()],
                               messages: [], updates: [], answers: ["m_r1": "accept"])
-        s.reviewedAt = ["m_r1": date("2026-12-27T08:05:00Z")]
+        s.ownReviews = ["m_r1": own("accept")]
         let data = try JSONEncoder().encode(s)
-        XCTAssertEqual(try JSONDecoder().decode(LocalSnapshot.self, from: data).reviewedAt, s.reviewedAt)
-        var old = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any]); old["reviewedAt"] = nil
-        XCTAssertNil(try JSONDecoder().decode(LocalSnapshot.self, from: JSONSerialization.data(withJSONObject: old)).reviewedAt)
+        XCTAssertEqual(try JSONDecoder().decode(LocalSnapshot.self, from: data).ownReviews, s.ownReviews)
+        var old = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any]); old["ownReviews"] = nil
+        XCTAssertNil(try JSONDecoder().decode(LocalSnapshot.self, from: JSONSerialization.data(withJSONObject: old)).ownReviews)
     }
 
     /// The whole way on the demo relay: Accept, close the app, open it again without a network.
@@ -116,6 +154,8 @@ import SwiftUI
         XCTAssertEqual(found("customer basel"), 0, "every word must be there")
         XCTAssertEqual(found("uberblick", title: "Überblick für Bern"), 1); XCTAssertEqual(found("ÜBERBLICK bern", title: "Bern: Uberblick"), 1)
         XCTAssertEqual(found("  "), 0)
+        let moves = SortedRules.moveTargets(SortedLine(where: SortedPlace(kind: "general")), topics: [(ticket: t, key: "A-1", title: "Reply to the customer in Bern")], query: "bern customer")
+        XCTAssertEqual(moves.map(\.ticket), [t], "moving a text to a ticket")
         XCTAssertTrue(ChatDay.matches("Reply to the customer in Bern", "bern customer"))
         XCTAssertTrue(ChatDay.matches("anything", " "), "Older messages: nothing typed shows all")
     }

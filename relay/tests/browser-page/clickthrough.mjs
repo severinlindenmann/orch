@@ -375,7 +375,9 @@ async function oneFilledPerPage(browser, stage) {
   must(true, 'Open ticket opens the ticket');
   await pv.setViewportSize({ width: 1280, height: 800 });
   await card3.getByRole('button', { name: 'Accept', exact: true }).click();
-  await card3.locator('[data-chosen]', { hasText: 'Accept' }).waitFor();
+  const said3 = pv.locator('#b-thread .sys-line', { hasText: 'You accepted this' });
+  await said3.waitFor();
+  must(await said3.count() === 1 && await card3.locator('[data-chosen], [data-settled]').count() === 0, 'Accept is one line of the chat, and the card does not repeat it (ORCH-6358)');
   must((await inboxOf(ws3)).some((m) => m.subtype === 'answer' && m.reply_to === rv.id && m.answer.option === 'accept'), 'the workspace still gets the wire word accept');
   // ORCH-5666: Ask for changes asks for the words first, then sends them beside the choice
   const rv2 = await wsV2(ws3, { to: 'person', chat: chatB, ticket: tB, seq: ++seqB, kind: 'request', subtype: 'review', summary: 'Is this done? Third server test', request: { options: [{ id: 'accept', label: 'accept' }, { id: 'changes', label: 'changes' }], respondents: ['human:owner'] }, body: { question_id: 'review-2', review: true } });
@@ -385,7 +387,9 @@ async function oneFilledPerPage(browser, stage) {
   must(!(await inboxOf(ws3)).some((m) => m.reply_to === rv2.id), 'Ask for changes without words sends nothing');
   await card4.locator('textarea').fill('Use the new price.');
   await card4.getByRole('button', { name: 'Ask for changes' }).click();
-  await card4.locator('[data-chosen]', { hasText: 'Ask for changes' }).waitFor();
+  const said4 = pv.locator('#b-thread .msg-row.mine', { hasText: 'Use the new price.' });
+  await said4.waitFor();
+  must(await said4.count() === 1 && await card4.locator('[data-chosen], [data-settled]').count() === 0, 'the changes asked for are my message, once (ORCH-6358)');
   must((await inboxOf(ws3)).some((m) => m.subtype === 'answer' && m.reply_to === rv2.id && m.answer.option === 'changes' && m.answer.text === 'Use the new price.'), 'the workspace gets the words with the choice');
   // read marks: the browser sent its own (seen in the phone's feed); the dashboard's mark shows here
   let bm = [];
