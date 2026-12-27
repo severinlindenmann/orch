@@ -2251,7 +2251,9 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 try:
                     doc = spareops.status(self.root, check="check=1" in self.path.partition("?")[2])
                 except Exception as e:  # noqa: BLE001  never "none yet" for a list that was not read
-                    print(f"dashboard: spare computers could not be read ({type(e).__name__})", file=sys.stderr)
+                    print(
+                        f"dashboard: spare computers could not be read ({type(e).__name__})", file=sys.stderr
+                    )
                     return self._send(503, b"The list could not be read.", "text/plain; charset=utf-8")
             return self._send(
                 200, json.dumps(doc).encode(), "application/json", {"Cache-Control": "no-store"}

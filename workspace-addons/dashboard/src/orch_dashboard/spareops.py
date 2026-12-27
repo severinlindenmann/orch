@@ -76,9 +76,7 @@ def words(op: str, args: dict, bad: type[Exception]) -> list[str]:
     if op == "spare.use":
         key = text("key", "Choose a sign-in.")
         account = text("account", "Choose an account.")
-        more = [
-            f"--{k}={v}" for k in ("project", "base") if (v := text(k, f"Check the {k}.", needed=False))
-        ]
+        more = [f"--{k}={v}" for k in ("project", "base") if (v := text(k, f"Check the {k}.", needed=False))]
         return ["use", *more, "--", key, account]
     return ["use", "--on" if op == "spare.on" else "--off"]
 

@@ -34,7 +34,9 @@ def root(ws, tmp_path, monkeypatch):
         "acct = pathlib.Path(sys.argv.pop(1)); addons.real_home = lambda: acct; "  # as patched above
         "from orch.spare import main; sys.exit(main())"
     )
-    monkeypatch.setattr(spareops, "argv", lambda tail: [sys.executable, "-I", "-c", code, src, str(acct), *tail])
+    monkeypatch.setattr(
+        spareops, "argv", lambda tail: [sys.executable, "-I", "-c", code, src, str(acct), *tail]
+    )
     root = Path(shutil.copytree(ws, acct / ".orch-test" / ws.name))
     keystore.add(root, "spare-key", "token", "made-up-sign-in-0123456789")
     keystore.add(root, "a-password", "password", "pw-0123456789abcdef")
