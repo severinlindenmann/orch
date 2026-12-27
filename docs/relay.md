@@ -290,7 +290,8 @@ to Chat.
 
 Three choices, each a tile that says what happens, nothing preselected. Only a person's answer counts.
 
-- **Do it**: a helper here does the work; the other workspace gets the summary and files at Review. Their new
+- **Do it**: a helper here does the work, started at once while the automation runs (pause, daily cap and helper limit
+  hold it back as always); the other workspace gets the summary and files at Review. Their new
   messages on this ticket go to the helper too. After it one quiet line on the ticket links to the rule below.
 - **Answer only**: a helper starts on the ticket, takes on no work and hands its answer in with
   `orch relay draft <ticket> "<answer>"` (at most 1800 characters). That makes a second card (`relay:answer`) with
@@ -321,9 +322,10 @@ Cards asked before this keep their words: Work on it = Do it; No, just answer th
 only, so that answer also waits for Send. A phone's Discard from an older app still closes the question and tells
 nobody.
 
-**The asking ticket shows one state**: Waiting for an OK in <workspace>, Working, Answered, Done, Declined or Could
-not be delivered (history, `orch ticket show` and the conversation). It comes from `body.request_state`
-(contracts/relay-api.md, "Where a request stands"). An older workspace on either side sends and shows no state: the
+**The asking ticket shows one state**: Waiting for an OK in <workspace>, Accepted, not started yet, Working, Answered,
+Done, Declined or Could not be delivered (history, `orch ticket show` and the conversation). Working comes only once a
+helper there has read the request (ORCH-6311): until then a yes, by the person or by their rule, reads Accepted. It
+comes from `body.request_state` (contracts/relay-api.md, "Where a request stands"). An older workspace on either side sends and shows no state: the
 texts still arrive and the lines stay as before (On their ticket, Delivered).
 
 Answers land on the asking ticket (ORCH-3932): `orch relay send` to another workspace from a ticket's helper run

@@ -348,14 +348,57 @@ def answer_only_input(root: Path, t: dict, mid: str, q: dict) -> str:
     return text + msgsummary.reply_hint()
 
 
-def mark_working(root: Path, mid: str, tid: str) -> None:
-    """Tell them once that it is being worked on (a newer orch shows Working, an older one Delivered)."""
+def _tell_state(root: Path, mid: str, tid: str, state: str, words: str) -> None:
+    """Tell them once where their request stands (an older orch shows Delivered)."""
     with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
         msg = relay.load_message(root, mid)
         if relay.is_peer_message(root, msg):
-            relay._give_receipt(
-                root, msg, tid, False, passed=False, words="Working on it", step="/working", state="working"
-            )
+            relay._give_receipt(root, msg, tid, False, passed=False, words=words, step=f"/{state}", state=state)
+
+
+def _message_here(root: Path, mid: str) -> bool:
+    try:
+        return relay.is_peer_message(root, relay.load_message(root, mid))
+    except (Refused, OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def mark_accepted(root: Path, mid: str, tid: str) -> None:
+    """ORCH-6311: the person said yes, no helper has started yet. tell_working says the rest."""
+    _tell_state(root, mid, tid, "accepted", "Delivered")
+
+
+def tell_working(root: Path) -> None:
+    """ORCH-6311: Working goes out once a helper here has read the request, not when the person says yes to it:
+    the start can wait for the next pass, a place in the line or the end of a pause. Asked when a helper takes
+    its input, when the automation names a run and on every pass; without such a request it is one file read."""
+    waiting = [r for r in relay.pickups(root) if r.get("accepted") and not r.get("hold")]
+    over: dict[str, str] = {}
+    for r in waiting:
+        mid, tid = r["id"], r["ticket"]
+        try:
+            closed = tickets.load(root, tid).get("status") in tickets.CLOSED
+        except (Refused, OSError, ValueError, KeyError):
+            closed = True  # its ticket is gone
+        read = runs.read_state(root, tid, ["p_" + mid[2:]]).get("p_" + mid[2:])
+        # no such input there (the message was moved and got a new one): the run that took it counts
+        if read or (read is None and r.get("run") and runs.snapshot(root, tid).held):
+            _tell_state(root, mid, tid, "working", "Working on it")
+            if f"{mid}/working" not in relay.receipts(root)["given"] and _message_here(root, mid):
+                continue  # a file was busy: asked again on the next pass
+        elif not closed:
+            continue
+        over[mid] = tid
+    if not over:
+        return
+
+    def fn(data):
+        for mid in over:
+            if isinstance(data.get(mid), dict):
+                data[mid].pop("accepted", None)
+
+    with relay.locked(root):
+        relay._pickups_edit(root, fn)
 
 
 def decline(root: Path, t: dict, reason: str) -> str:
@@ -422,8 +465,9 @@ def send_reason(root: Path, ref: str, reason: str) -> str:
 
 # ------------------------------------------------------------------ the asking side: one state
 
-STATES = ("waiting", "working", "answered", "done", "declined")  # what may come from them; "failed" is ours
-_RANK = {"waiting": 0, "working": 1, "answered": 2, "done": 2, "declined": 3, "failed": 0}
+# what may come from them; "failed" is ours
+STATES = ("waiting", "accepted", "working", "answered", "done", "declined")
+_RANK = {"waiting": 0, "accepted": 1, "working": 2, "answered": 3, "done": 3, "declined": 4, "failed": 0}
 NOT_DELIVERED = "Could not be delivered"
 
 
@@ -437,7 +481,11 @@ def note_state(root: Path, m: dict) -> None:
         return
     if state is None and isinstance(body, dict) and not body.get("update"):
         # their helper wrote back while it works, with no state: that is an answer to what we asked
-        if (relay.receipts(root)["request"].get(reply) or {}).get("state") in ("waiting", "working"):
+        if (relay.receipts(root)["request"].get(reply) or {}).get("state") in (
+            "waiting",
+            "accepted",
+            "working",
+        ):
             state = "answered"
     if state not in STATES:
         return
@@ -483,6 +531,7 @@ def state_label(rec, name: str) -> tuple[str, str] | None:
     state = rec.get("state") if isinstance(rec, dict) else None
     return {
         "waiting": (f"Waiting for an OK in {name}", "warn"),
+        "accepted": ("Accepted, not started yet", "good"),
         "working": ("Working", "good"),
         "answered": ("Answered", "good"),
         "done": ("Done", "good"),

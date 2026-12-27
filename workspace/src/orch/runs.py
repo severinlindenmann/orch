@@ -111,6 +111,13 @@ def chat_poke_path(root: Path) -> Path:
     return run_dir(root) / "chat.poke"
 
 
+def wake_path(root: Path) -> Path:
+    """Touched when a person's answer lets a helper start that only the automation's pass starts (Do it on another
+    workspace's request, ORCH-6311): the loop makes that pass now, not up to a minute later. Only a nudge, as
+    above: the pass decides everything as always, and finds the answer without it too."""
+    return run_dir(root) / "wake"
+
+
 def record_path(root: Path, tid: str) -> Path:
     tickets.ticket_path(root, tid)  # id shape check
     return run_dir(root) / "tickets" / f"{tid}.json"
@@ -880,6 +887,12 @@ def notify_working(root: Path) -> None:
         if (relay._v3_path(root)).is_file():
             relay.send_working(root)
     except Exception:  # noqa: BLE001 - nothing here may break a run
+        pass
+    try:  # ORCH-6311: a workspace whose request a helper here just read hears Working
+        from orch import relayask
+
+        relayask.tell_working(root)
+    except Exception:  # noqa: BLE001 - as above
         return
 
 

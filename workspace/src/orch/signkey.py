@@ -255,7 +255,16 @@ def _note_registered(root: Path, url: str, workspace: str, kid: str, state: str)
         )
 
 
-def register(root: Path) -> dict:
+def _own_public_part(root: Path, raw: bytes) -> str:
+    """The wire form of this workspace's own public key, only when `raw` is exactly that key as the guarded key
+    file gives it. It is random text that looks like an API key about once in 36,000 workspaces, and such a
+    workspace could never register (ORCH-6316). So this one value skips the secret scan, and nothing else does."""
+    if public_key(root) != raw:
+        raise Refused("That is not this workspace's own public key, so nothing was sent.")
+    return b64url(raw)
+
+
+def register(root: Path, timeout: float = 30) -> dict:
     """Make the pair if needed and register its public half with the connected relay. Returns
     {state, made, alg, public_key, key_id, fingerprint}; state is stored, unchanged, other_key (the relay
     holds a different key for this workspace) or not_supported (an older relay)."""
@@ -263,12 +272,12 @@ def register(root: Path) -> dict:
 
     cfg = net.load_service(root, "relay")
     raw, made = ensure(root)
-    body = {"alg": ALG, "public_key": b64url(raw)}
     out = {**info(raw), "made": made}
-    from orch import relay  # the one way out: its body is scanned like every relay call (R5.2)
+    from orch import relay
 
+    body = {"alg": ALG, "public_key": _own_public_part(root, raw)}  # all of the body: not scanned (R5.2)
     try:
-        status, resp = relay._api(root, "PUT", "/v1/me/signing-key", body, timeout=30)
+        status, resp = relay._call(root, "PUT", "/v1/me/signing-key", body, timeout)
     except Refused as e:
         code = getattr(e, "status", None)
         if code == 404:
