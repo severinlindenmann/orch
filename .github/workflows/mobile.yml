@@ -145,8 +145,8 @@ jobs:
           # ORCH-4972: without the log services. The Mac's diagnosticd and the simulator's copy every log line of every
           # service in the simulator and took more than half a processor of three for the whole run (27 Dec, load.txt).
           # No test reads those logs; what the app and the tests print and the result bundle do not go through them.
-          # The Mac's copy first, it starts the other one again. Only on GitHub's machine, which is thrown away after the
-          # job. (support.circleci.com/hc/en-us/articles/46737392770203; simctl boot --disabledJob had no effect.)
+          # The Mac's copy first; without it the simulator's comes back but has little to do: 60 % of a processor became
+          # 9 % (run 52088676742). Only on GitHub's machine, which is thrown away after the job. (support.circleci.com/hc/en-us/articles/46737392770203; simctl boot --disabledJob had no effect.)
           if [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then
             sudo launchctl unload -w /System/Library/LaunchDaemons/com.apple.diagnosticd.plist || true
           fi
@@ -237,7 +237,6 @@ jobs:
           # this Mac's runner: one xcodebuild at a time with the helpers (scripts/mac-runner/lock.sh, ORCH-1125)
           LOCK=""; [ -n "${ORCH_MAC_RUNNER:-}" ] && LOCK="bash ../scripts/mac-runner/lock.sh run xcode ci-$GITHUB_RUN_ID --"
           red() { grep -E ":[0-9]+:[0-9]+: error:|error: " xcb.log | sort -u | head -60; tail -60 xcb.log; exit 1; }
-          echo "log services still running: $(pgrep -x diagnosticd | wc -l | tr -d ' ')"
           # each finished test shows in the job log as it ends (ORCH-2599): a run stopped at the time limit used to say nothing
           $LOCK xcodebuild test-without-building -xctestrun "$RUN" -destination "platform=iOS Simulator,name=$SIM_NAME" $ONLY $REPEAT -resultBundlePath xcb.xcresult 2>&1 \
             | tee -a xcb.log | { grep --line-buffered -E "^Test Case .* (passed|failed) \\(" || true; } || red
