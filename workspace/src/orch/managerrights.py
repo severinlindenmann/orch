@@ -49,6 +49,7 @@ from orch import (
     people,
     runs,
     runs_live,
+    startrule,
     tickets,
     worklimits,
 )
@@ -297,9 +298,13 @@ def _ready_do(root: Path, t: dict, wish: dict) -> str:
 
 
 def _start_no(root: Path, t: dict, wish: dict) -> str | None:
-    if from_outside(root, t):
-        return "someone outside asked for it: a person starts it"
-    return dispatcher.why_not(root, t)
+    may = startrule.ask(
+        "manager",
+        t,
+        sender=lambda: (not from_outside(root, t), "someone outside asked for it: a person starts it"),
+        line=lambda: dispatcher.why_not(root, t),
+    )
+    return None if may else may.why
 
 
 def _start_do(root: Path, t: dict, wish: dict) -> str:

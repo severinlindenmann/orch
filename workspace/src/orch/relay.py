@@ -36,6 +36,7 @@ from orch import (
     secretscan,
     skillrender,
     skills,
+    startrule,
     tickets,
 )
 from orch import (
@@ -7688,7 +7689,7 @@ def landed_why(rule: str | None) -> str:
     return LANDED.get(str(rule or ""), "")
 
 
-THANKS_WHY = "a thank-you needs no helper"
+THANKS_WHY = startrule.RULES["peer_thanks"].never
 FILE_FIRST_S = 120  # ORCH-4720: a file this soon before a text of the same workspace belongs to it
 
 
@@ -7783,7 +7784,7 @@ def _note_thanks(root: Path, msg: dict, who: str, words: str) -> tuple[str, str 
     return note, tid
 
 
-CLOSING_WHY = "it asks for nothing and the ticket is finished"
+CLOSING_WHY = startrule.RULES["peer_closing"].never
 
 
 def _closes(root: Path, msg: dict, tid: str, rule: str, words: str) -> bool:
@@ -8370,7 +8371,8 @@ def _request_ticket(root: Path, msg: dict, who: str, words: str, by: str) -> tup
         r = (t.get("ext") or {}).get("relay") or {}
         if r.get("request_message") == mid:
             asked = any(x.get("kind") == "relay:request" for x in t.get("questions") or [])
-            if not asked and not may_give_tasks(root, frm):  # a crash before its card: ask now, never skip it
+            # a crash before its card: ask now, never skip it
+            if not asked and not startrule.ask("peer_request", None, sender=may_give_tasks(root, frm)):
                 return t["id"], _ask_request(root, t["id"], who, msg, by)
             return t["id"], _waiting_request(root, t["id"])
     line = " ".join(words.split())
@@ -8387,7 +8389,7 @@ def _request_ticket(root: Path, msg: dict, who: str, words: str, by: str) -> tup
         ext["from_name"] = named  # shown as who asked; a label only, never checked
     if pt := _peer_ticket(msg):
         ext["peer_ticket"], ext["peer_key"] = pt  # their next message about it finds this ticket
-    if starts := may_give_tasks(root, frm):
+    if starts := startrule.ask("peer_request", None, sender=may_give_tasks(root, frm)):
         ext["started_by_rule"] = True  # the ticket page says so and links to the setting (ORCH-6262)
     tid = tickets.create(root, title, by, ext={"relay": ext})["id"]
     if starts:

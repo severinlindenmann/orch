@@ -1138,17 +1138,18 @@ def test_no_agent_callable_op_writes_as_system():
         "ask_for_changes",
         "set_prepare",  # where a prepare run stands: written by orch's run code only (ORCH-738), no CLI
     }
-    tree = ast.parse(Path(tickets.__file__).read_text(encoding="utf-8"))
+    here = Path(tickets.__file__)  # with the files its topics moved to (ORCH-4927)
+    trees = [ast.parse(p.read_text(encoding="utf-8")) for p in [here, *here.parent.glob("tickets_*.py")]]
     bad = []
-    for fn in ast.walk(tree):
+    for fn in (n for tree in trees for n in ast.walk(tree)):
         if not isinstance(fn, ast.FunctionDef) or fn.name in bookkeeping:
             continue
         if "by" not in {a.arg for a in fn.args.args + fn.args.kwonlyargs}:
             continue
         for n in ast.walk(fn):
-            if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "apply_op":
+            if isinstance(n, ast.Call) and ast.unparse(n.func) in ("apply_op", "tickets.apply_op"):
                 for k in n.keywords:
-                    if k.arg == "by" and isinstance(k.value, ast.Name) and k.value.id == "SYSTEM":
+                    if k.arg == "by" and ast.unparse(k.value) in ("SYSTEM", "tickets.SYSTEM"):
                         bad.append(f"{fn.name}:{n.lineno}")
     assert not bad, f"ops with a `by` that write as SYSTEM: {bad}"
 

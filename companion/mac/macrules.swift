@@ -48,6 +48,9 @@ func macFeature(for action: String) -> MacFeature? { macFeatures.first { $0.acti
 /// (proposal, challenge point 5; design note §3.2).
 let macReadingActions: Set<String> = ["mac.files_read", "mac.files_get", "mac.clipboard_get", "mac.whats_open", "mac.screenshot", "mac.files_list", "mac.files_find"]
 
+/// Never "Always": the person sees each picture, file name and text itself.
+let macNoAlways: Set<String> = ["mac.screenshot", "mac.files_put", "mac.clipboard_set"]
+
 /// "Always for this ticket": bound to the workspace's sign key, the ticket, the action and the exact folder and
 /// path or web host; 7 days.
 struct MacGrant: Codable, Equatable {
@@ -100,7 +103,7 @@ func macDecide(action: String, settings: MacSettings, grants: [MacGrant], ws: St
     // a run that read something from this Mac asks again, even under Allowed or a grant (status and tell tell it nothing)
     if runRead, action != "mac.status", action != "mac.tell" { return .ask }
     if rule == .allowed { return .allow(decided: "rule") }
-    if grants.contains(where: { $0.ws == ws && $0.wsKey == wsKey && $0.ticket == ticket && $0.action == action && $0.target == target && $0.valid(at: now) }) {
+    if !macNoAlways.contains(action), grants.contains(where: { $0.ws == ws && $0.wsKey == wsKey && $0.ticket == ticket && $0.action == action && $0.target == target && $0.valid(at: now) }) {
         return .allow(decided: "always")
     }
     return .ask
@@ -204,7 +207,13 @@ func macOutcomeWords(_ a: MacActivity) -> String {
     case ("done", "rule"): return "Allowed by your rule"
     case ("done", "once"): return "Allowed once"
     case ("done", "always"): return "Allowed: always for this ticket"
-    case ("failed", _): return a.reason == "upload_failed" ? "Allowed, but the file did not reach the relay" : "Allowed, but it did not work"
+    case ("failed", _):
+        switch a.reason {
+        case "upload_failed": return "Allowed, but the file did not reach the relay"
+        case "no_screen_permission": return "Not done: Companion may not record the screen"
+        case "no_card", "not_available": return "Not done: this Companion cannot do that yet"
+        default: return "Allowed, but it did not work"
+        }
     case ("refused", "off"): return "Refused: turned off"
     case ("refused", "person"): return "You said No"
     case ("refused", _):
@@ -221,6 +230,12 @@ func macOutcomeWords(_ a: MacActivity) -> String {
         case "app_not_allowed": return "Refused: app or site outside the session"
         case "unknown_browser": return "Refused: a browser orch cannot check"
         case "no_ticket": return "Refused: no ticket"
+        case "app_not_in_list": return "Refused: helpers cannot open apps yet"
+        case "unknown_folder": return "Refused: not a folder you picked"
+        case "blocked_path", "alias": return "Refused: outside your folders or private"
+        case "not_a_plain_document", "not_readable_kind": return "Refused: that kind of file"
+        case "concealed": return "Refused: a password was on the clipboard"
+        case "not_https": return "Refused: not a web address (https)"
         case "no_sign": return "Refused: this Companion cannot show the sign yet"
         default: return a.reason.hasPrefix("stopped_") ? "Refused: the session had ended" : "Refused"
         }
@@ -380,6 +395,10 @@ func macLogicSelftest() -> Int {
     check(d("mac.files_read", grants: [g], target: "f_1/Offer.pdf") == .allow(decided: "always"), "grant")
     check(d("mac.files_read", grants: [g], target: "f_1/Other.pdf") == .ask, "grant other path")
     check(d("mac.files_get", grants: [g], target: "f_1/Offer.pdf") == .ask, "grant other action")
+    for a in macNoAlways {
+        var any = g; any.action = a; any.target = ""
+        check(d(a, grants: [any]) == .ask, "\(a) asks each time, whatever was allowed before")
+    }
     var old = g; old.made = now - 8 * 86400
     check(d("mac.files_read", grants: [old], target: "f_1/Offer.pdf") == .ask, "grant after 7 days")
     var other = g; other.wsKey = "ZZZZ"

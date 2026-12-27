@@ -16,6 +16,8 @@ import unicodedata
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from orch import startrule
+
 from . import fixcheck, orchcli, roles, scripts, service, startwaits, syncapproval
 from .cron import fmt, is_due, last_due, next_after, parse, valid
 from .ownpasses import by_repeats
@@ -23,7 +25,7 @@ from .plain import daily_or_slower, workspace_tz, zone
 from .runner import file_lock, history, load_config, load_state, sdir, update_state
 
 SORT_PER_PASS = 3  # ORCH-3059: guesses per inbox pass (each one is a short model call)
-OPEN = ("open", "ready", "active", "waiting", "review")
+OPEN = startrule.OPEN
 WATCH_AGAIN = 5  # seconds between two looks at the runs going on (watch_pass)
 WATCH_FULL = 30  # seconds between two whole passes while a run goes on, also when nothing asks for one sooner
 LINE_AGAIN = 31  # seconds to the next pass while the line moves: just over core's pace between two starts
@@ -45,6 +47,11 @@ FAST_FAIL_SECONDS = 10
 OFF_READS = 3  # the loop stops by itself only when the add-on reads off this many times in a row (ORCH-2740)
 OFF_RECHECK = 30  # seconds between those reads
 TIME_LIMITS = (30, 45, 60, 75, 90, 120, 180)  # minutes a repeat's run may take (ext.automation.time_limit)
+
+
+def switched_on(t: dict | None) -> bool:
+    """A person has not switched the automation of this ticket off here."""
+    return (((t or {}).get("ext") or {}).get("automation") or {}).get("paused") is not True
 
 
 def workspace_paused(root: Path) -> bool:
@@ -583,12 +590,15 @@ class Scheduler:
             until = parse(w.get("until")) if w.get("kind") == "time" else None
             over = until is not None and until <= now  # its wake failed: the wait stands until a start works
             same = w.get("kind") == "external" and bool(w.get("ref")) and w.get("ref") == plan.get("wait")
-            if (
-                t.get("status") not in ("open", "ready", "active", "waiting")
-                or (t.get("status") == "waiting" and not over and not same)
-                or not self.may_start(t)
-                or len(_runs(t)) > (plan.get("runs") or 0)
-                or orchcli.run_running(self.root, tid) is True
+            here = t.get("status") in ("open", "ready", "active") or (
+                t.get("status") == "waiting" and (over or same)
+            )
+            if not startrule.ask(
+                "retry",
+                t,
+                status=here and len(_runs(t)) <= (plan.get("runs") or 0),
+                switch=switched_on(t),
+                running=lambda tid=tid: orchcli.run_running(self.root, tid),
             ):
                 update_state(self.root, tid, **{RETRY: None})
                 continue
@@ -658,11 +668,12 @@ class Scheduler:
             if t is None or start_held(t):
                 continue  # still held (the add-on lifts it), or not readable now: look again next pass
             update_state(self.root, tid, **{HELD: None})  # first: never started twice for one hold
-            if (
-                t.get("status") not in OPEN
-                or t.get("status") == "waiting"
-                or not self.may_start(t)
-                or orchcli.run_running(self.root, tid) is True
+            if not startrule.ask(
+                "hold_over",
+                t,
+                status=t.get("status") in OPEN and t.get("status") != "waiting",
+                switch=switched_on(t),
+                running=lambda tid=tid: orchcli.run_running(self.root, tid),
             ):
                 continue
             if self.start_due(tid, "new helpers may start again", now) == "started":
@@ -692,7 +703,7 @@ class Scheduler:
             for q in self.own_questions(t, answered=False, words=paused_cause):
                 if orchcli.take_back(self.root, t, q, PAUSE_OVER) is None:
                     continue  # not closed: look again next pass
-                may = t["status"] in OPEN and t["id"] not in started and self.may_start(t)
+                may = t["id"] not in started and startrule.ask("pause_over", t, switch=switched_on(t))
                 if may and self.start_due(t["id"], "automation runs again", now) == "started":
                     started.append(t["id"])
         return started
@@ -766,7 +777,8 @@ class Scheduler:
                 if not orchcli.set_ext(self.root, t, acted=acted):
                     break  # the ticket changed: look again next pass
                 t["revision"] = (t.get("revision") or 0) + 1
-                if q["answer"] == fixcheck.FIX_NOW and t["status"] in OPEN:
+                may = startrule.ask("try_again", t)
+                if q["answer"] == fixcheck.FIX_NOW and may:
                     # ORCH-4566: orch applies the proposed change itself, then the script runs once
                     res = fixcheck.fix_now(
                         self.root, t, q, lambda tid=t["id"]: self.start_due(tid, "you chose Fix now", now)
@@ -783,7 +795,7 @@ class Scheduler:
                     continue
                 if (
                     q["answer"] == TRY_AGAIN
-                    and t["status"] in OPEN
+                    and may
                     and (res := self.start_due(t["id"], "you chose Try again", now)) != "failed"
                 ):
                     started.append(t["id"])
@@ -865,30 +877,35 @@ class Scheduler:
             if (
                 relay.get("origin") != "phone"
                 or mine.get("phone_started")
-                or t["status"] not in OPEN
                 or made is None
                 or now - made > timedelta(days=1)
             ):
                 continue
+            if not startrule.ask("phone_ticket", t, sender=True):
+                continue  # not open
             if not orchcli.set_ext(self.root, t, phone_started=True):
                 continue  # the ticket changed: look again next pass
-            if (Path(self.root) / ".orch" / "local" / "people.json").exists():
-                # ORCH-1161: with a people list, the phone's person must be allowed to start work (core
-                # decides; no answer = no start, fail closed)
-                ok = orchcli.call(self.root, "people", "may-start", t["id"])
-                if not (isinstance(ok, dict) and ok.get("ok") is True):
-                    why = ok.get("why") if isinstance(ok, dict) else None
-                    orchcli.log(
-                        self.root,
-                        t["id"],
-                        "No helper started: "
-                        + (why or "the people check said no")
-                        + ". Someone who may start work can start it.",
-                    )
-                    continue
+            # the person only after the mark: a crash while core is asked never starts it later
+            may = startrule.ask("phone_ticket", t, sender=lambda tid=t["id"]: self._phone_person_may(tid))
+            if not may:
+                orchcli.log(
+                    self.root,
+                    t["id"],
+                    f"No helper started: {may.why}. Someone who may start work can start it.",
+                )
+                continue
             if self.start_run(t["id"], "a text from your phone", now, phone=True) == "started":
                 started.append(t["id"])
         return started
+
+    def _phone_person_may(self, tid: str) -> tuple[bool, str]:
+        """ORCH-1161: with a people list, the phone's person must be allowed to start work (core decides; no
+        answer = no start, fail closed)."""
+        if not (Path(self.root) / ".orch" / "local" / "people.json").exists():
+            return True, ""
+        ok = orchcli.call(self.root, "people", "may-start", tid)
+        ok = ok if isinstance(ok, dict) else {}
+        return ok.get("ok") is True, ok.get("why") or "the people check said no"
 
     def queued_input(self, now: datetime, skip: list[str] | None = None) -> list[str]:
         """INVARIANT 1: only the automation host starts runs for queued input; the run wrapper never does.
@@ -916,17 +933,14 @@ class Scheduler:
         ticket's state as the pass read it once for all; with it, a ticket that had no input and whose files are
         the same is not asked for again (ORCH-5741). The quick start gives none: it always looks."""
         tid = t["id"]
-        if (
-            tid in skip
-            or not self.may_start(t)
-            or not (
-                t.get("status") == "ready"
-                # a person answered one of several open questions: the ticket keeps waiting (on the next one),
-                # but the answer still resumes the agent (it is queued and no run exists to read it)
-                or (t.get("status") == "waiting" and (t.get("waiting_on") or {}).get("kind") == "question")
-                or phone_inputs(t)
-            )
-        ):
+        reads = (
+            t.get("status") == "ready"
+            # a person answered one of several open questions: the ticket keeps waiting (on the next one),
+            # but the answer still resumes the agent (it is queued and no run exists to read it)
+            or (t.get("status") == "waiting" and (t.get("waiting_on") or {}).get("kind") == "question")
+            or bool(phone_inputs(t))
+        )
+        if tid in skip or not startrule.ask("queued", t, status=reads, switch=switched_on(t)):
             self._give_back_locked(tid, state)
             return False
         if (
@@ -1096,10 +1110,6 @@ class Scheduler:
         if res["result"] == "failed":
             ask_failure(self.root, tid, f"A script did not run: {res['reason']}")
         return res["result"] == "started"
-
-    def may_start(self, t: dict) -> bool:
-        """The gates every start from this loop respects: a ticket switched off here is left alone."""
-        return ((t.get("ext") or {}).get("automation") or {}).get("paused") is not True
 
     # -- pass ---------------------------------------------------------------
     def begin_lined(self) -> None:
@@ -1319,7 +1329,10 @@ class Scheduler:
                     self.root, tid, last_wake=w.get("until"), wake_at=fmt(now), wake_tries=WAKE_RETRIES
                 )
             return
-        if until and until <= now and (fresh or again):
+        over = until is not None and until <= now and (fresh or again)
+        if over:
+            if not startrule.ask("wait_over", t, status=scheduled(t)):
+                return  # nor may the repeat below start it instead
             res = self.start_due(tid, "wait time reached", now)
             update_state(
                 self.root,
@@ -1341,12 +1354,15 @@ class Scheduler:
         cron = sched.get("cron")
         if (sched.get("script") or "group" in sched) and fixcheck.holds_repeat(self.root, t):
             return  # ORCH-4566: a failed script's repeat waits while its card is open (switch on)
-        if sched.get("recurring") is True and sched.get("paused") is not True and "group" in sched:
+        repeats = sched.get("recurring") is True and startrule.ask(
+            "repeat", t, status=scheduled(t), switch=switched_on(t)
+        )
+        if repeats and "group" in sched:
             # a group repeat never starts an agent, even when none of its entries can be read
             if self.group_due(t, now):
                 started.append(tid)
             return
-        if sched.get("recurring") is True and sched.get("paused") is not True and isinstance(cron, str):
+        if repeats and isinstance(cron, str):
             tz = self.tz_of(sched)
             since = (
                 max(
@@ -1429,7 +1445,7 @@ class Scheduler:
             if tid in (skip or []):
                 continue
             t = orchcli.ticket(self.root, tid)
-            if t is None or t.get("status") not in OPEN or not self.may_start(t):
+            if not startrule.ask("report", t, switch=switched_on(t)):
                 update_state(self.root, tid, report_start="skipped")
                 continue
             update_state(self.root, tid, report_start="tried")  # first: never twice
@@ -1579,7 +1595,7 @@ class Scheduler:
                 self._picked(mid, run=runs_by_ticket[tid])
                 continue
             t = orchcli.ticket(self.root, tid) or {"id": tid}
-            if not self.may_start(t):
+            if not startrule.ask("peer_text", t, switch=switched_on(t)):
                 if not was_off:
                     self._picked(mid, why=SWITCHED_OFF)
                 continue
@@ -1622,7 +1638,10 @@ class Scheduler:
             mid, tid = r.get("message"), r.get("ticket")
             if not (isinstance(mid, str) and isinstance(tid, str) and orchcli.ID_RE.match(tid)):
                 continue
-            if tid in (skip or []) or tid in started or orchcli.run_running(self.root, tid) is not False:
+            if tid in (skip or []) or tid in started:
+                continue
+            running = orchcli.run_running(self.root, tid)
+            if not startrule.ask("webhook_released", None, running=running):
                 continue
             note = outside_prompt("webhook", str(r.get("text") or "")) + "\n" + str(r.get("line") or "")
             res = self.start_run(tid, "a webhook call you released", now, note)
@@ -1648,7 +1667,9 @@ class Scheduler:
 
     def _handle(self, m: dict, now: datetime) -> str | None:
         kind, mid, body = m.get("type"), m["id"], m.get("body") or {}
-        if kind in ("start", "delegate") and m.get("allowed") is True:
+        if kind in ("start", "delegate"):
+            if not startrule.ask("peer_task", None, sender=m.get("allowed") is True):
+                return None
             done = orchcli.call(self.root, "relay", "done", mid, by=False)
             tid = done.get("ticket") if isinstance(done, dict) else None
             if not tid:
@@ -1658,11 +1679,16 @@ class Scheduler:
             return (
                 tid if self.start_run(tid, "a task from another workspace", now, note) == "started" else None
             )
-        if kind == "answer" and m.get("applied") is True:
+        if kind == "answer":
             # `orch relay inbox` already applied the answer, and core resumed the agent (orch answer does);
             # a run is started here only when none runs (an answer core could not pass on).
             tid = m.get("ticket")
-            if not isinstance(tid, str) or orchcli.run_running(self.root, tid) is not False:
+            if not isinstance(tid, str) or not startrule.ask(
+                "relay_answer",
+                None,
+                sender=m.get("applied") is True,
+                running=lambda: orchcli.run_running(self.root, tid),
+            ):
                 return None
             asked = orchcli.ticket(self.root, tid)
             if any(
@@ -1678,9 +1704,8 @@ class Scheduler:
             # a follow-up text (or one in General): the relay queued it for the agent; only an idle ticket needs a run
             tid, note = m["ticket"], str(m.get("note", ""))
             general = note == GENERAL_NOTE
-            if (
-                not (note.startswith("added to") or general)
-                or orchcli.run_running(self.root, tid) is not False
+            if not (note.startswith("added to") or general) or not startrule.ask(
+                "phone_text", None, running=lambda: orchcli.run_running(self.root, tid)
             ):
                 return None
             # Relay already queued the reply instructions as agent input. Logging a second
@@ -1703,7 +1728,7 @@ class Scheduler:
             # by that one id, so a body naming another webhook can never pick an unchecked ticket
             checked_id = frm.split(":", 1)[1] if frm.startswith("webhook:") else str(body.get("webhook_id"))
             t = self._webhook_ticket(m, checked_id)
-            if t is None or t.get("status") not in OPEN or not self.may_start(t):
+            if not startrule.ask("webhook", t, switch=switched_on(t)):
                 continue  # a finished or switched-off ticket: the call stays in the inbox
             groups.setdefault(t["id"], []).append((m, checked_id))
         started = []
