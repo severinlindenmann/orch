@@ -17,7 +17,7 @@ extension TopicStatus {
         case .working: Theme.brand
         case .waitingOnYou, .review: Theme.warn
         case .didntWork, .stopped: Theme.danger
-        case .done, .dropped, .paused, .backlog: Theme.muted
+        case .done, .dropped, .waiting, .paused, .backlog: Theme.muted
         }
     }
 }
@@ -27,11 +27,11 @@ struct StatusPill: View {
     let kind: String
     var text: String {
         // The snapshot status decides Done; only a failure or stop keeps its own sign (a done ticket may arrive as note/ack).
-        switch status { case .needsYou: "Needs your OK"; case .review: "Ready for review"; case .paused: "Paused"; case .backlog: "Not started"; case .working: "Working"; case .done: kind == "failure" ? "Did not work" : (kind == "stopped" ? "Stopped" : "Done") }
+        switch status { case .needsYou: "Needs your OK"; case .review: "Ready for review"; case .waiting: "Waiting"; case .paused: "Paused"; case .backlog: "Not started"; case .working: "Working"; case .done: kind == "failure" ? "Did not work" : (kind == "stopped" ? "Stopped" : "Done") }
     }
     var color: Color {
         switch status {
-        case .needsYou: TopicStatus.waitingOnYou.tone; case .review: TopicStatus.review.tone; case .paused: TopicStatus.paused.tone; case .backlog: TopicStatus.backlog.tone
+        case .needsYou: TopicStatus.waitingOnYou.tone; case .review: TopicStatus.review.tone; case .waiting: TopicStatus.waiting.tone; case .paused: TopicStatus.paused.tone; case .backlog: TopicStatus.backlog.tone
         case .working: TopicStatus.working.tone
         case .done: (kind == "failure" ? TopicStatus.didntWork : kind == "stopped" ? .stopped : .done).tone
         }

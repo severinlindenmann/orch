@@ -83,7 +83,7 @@ enum ConversationRules {
     /// The General "<ws> is working…" line ends this long after the last working, even with no new message.
     static let generalWorkingTimeout: TimeInterval = 600   // 10 min, the group-chat contract (#294 §1)
 
-    /// General shows "<ws> is thinking…" while the last item is this phone's text and a helper has it ("working"; the
+    /// General shows "<ws> is working…" while the last item is this phone's text and a helper has it ("working"; the
     /// computer's own "Got it" comes before any helper runs and does not count, ORCH-6216), for at most `timeout` after that. A later workspace text ends it (it becomes the last item). General carries no result, failure or
     /// stopped update and no ticket_view (contracts/relay-api.md: only ack and working), so no run-end signal can reach it; the
     /// timeout is what ends a run that stopped without answering.
@@ -145,7 +145,7 @@ enum ConversationRules {
     /// The header shows the topic status unless a card below already says it (an open question, the review bar), or the
     /// person has just answered and the workspace has not sent the ticket's next page yet (`answered`).
     static func headerStatus(_ status: TopicStatus, openQuestions: Int, reviewBar: Bool, answered: Bool = false) -> TopicStatus? {
-        if status == .waitingOnYou && (openQuestions > 0 || answered) { return nil }
+        if (status == .waitingOnYou && openQuestions > 0) || ([.waitingOnYou, .waiting].contains(status) && answered) { return nil }
         if status == .review && reviewBar { return nil }
         return status
     }
@@ -407,7 +407,7 @@ struct ConversationView: View {
                             else { self.historyDay = nil }
                         }.buttonStyle(WideButtonStyle(color: Theme.brand))
                     } else if spacePart == .chat {
-                    if working(items, now: now) { StatusLine(space != nil ? "Lead helper is working…" : isGeneral ? "\(workspaceName) is thinking…" : "\(workspaceName) is working…") }
+                    if working(items, now: now) { StatusLine(space != nil ? "Lead helper is working…" : "\(workspaceName) is working…") }
                     TapProblemLine().padding(.horizontal, 16)
                     let reviewQuestion = resolved.ticket.flatMap { ticketId in
                         ReviewRules.reviewQuestion(ticket: ticket, workspaceId: resolved.workspace, ticketId: ticketId, questions: model.questions, answers: model.answers)
@@ -729,6 +729,7 @@ struct ConversationView: View {
                     }
                     if items.isEmpty { emptyState }
                     ForEach(Array(rows.enumerated()), id: \.element.id) { n, row in
+                        let _ = PerfCount.add(.chatRow)
                         // One view per row, always (ORCH-6217): with the day line beside it a row was one view or two, and the
                         // lazy list built every row of a long chat only to count them (0.6 s before 400 messages showed).
                         VStack(spacing: 8) {
@@ -741,7 +742,7 @@ struct ConversationView: View {
                                 case .chip(let chip): chipView(chip)
                                 }
                             }.slideIn(row.id, arrivals)
-                        }.id(row.id)
+                        }   // no .id here, ForEach has it: with a second one every redraw of a long chat built all its rows (ORCH-6289)
                     }
                     // Only the place to scroll to. It does not say whether the list is at its end: a lazy row comes and
                     // goes with the layout, and the jump row below changes the layout (ORCH-2672).

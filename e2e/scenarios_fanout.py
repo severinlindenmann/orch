@@ -14,7 +14,7 @@ passes a message on by hand: a workspace step is `orch automation run --once` (n
 that does not run that pass.
 
 MSG-I  one item from a workspace to person shows on the phone, in the browser, at the subscriber and on the dashboard
-MSG-J  accept a command in the browser -> accepted everywhere; the owner confirms ("· from the relay" goes)
+MSG-J  accept a command in the browser -> accepted everywhere; the owner confirms ("· sent" goes)
 MSG-K  the owner is offline when the phone answers: settled and fanned out at once, re-checked on reconnect; and an
        override (the person said No in the workspace meanwhile -> the owner refuses with a higher rev)
 MSG-L  no legacy after the cut-over (S10, ORCH-2836): runs only once the relay says `v2_only`
@@ -541,7 +541,7 @@ def msg_j(e, f: Fan):
     """J. In Personal's group chat with Management, the person's phone asks Personal to start a ticket (a signed
     command). The browser app shows the card; the person clicks Allow once there (signed by the browser's own
     WebCrypto key). The relay settles it at once: Allowed on the phone's feed, in Management's inbox (the other
-    workspace of the chat) and in the browser "· from the relay". The browser is new: nobody accepted its key
+    workspace of the chat) and in the browser "· sent". The browser is new: nobody accepted its key
     at Personal (ORCH-2949). Personal's next pass learns its key from the pairing and checks the browser's
     signature, confirms with a higher rev and runs the command: the label goes in every view, the subscriber gets
     the owner's state and the dashboard shows the ticket.
@@ -572,7 +572,7 @@ def msg_j(e, f: Fan):
     check(r.status == 201, f"the phone's command: {r}")
     b.go("click")
     clicked = b.step("clicked", 90)
-    check(clicked.get("label") == "Allowed from this browser · from the relay", f"browser after the click: {clicked}")
+    check(clicked.get("label") == "Allowed from this browser · sent", f"browser after the click: {clicked}")
 
     # settled at once, before Personal ran a pass: phone, Management (the other workspace of the chat)
     def relay_allowed(items):
@@ -605,7 +605,7 @@ def msg_j(e, f: Fan):
           f"subscriber after the owner's check: {[m for m in sub.messages() if (m.get('state') or {}).get('of') == cmd['id']]}")
     b.go("confirm")
     done = b.step("confirmed", 90)
-    check("from the relay" not in done.get("label", "") and done.get("label", "").startswith(("Allowed", "Started", "Finished")),
+    check("· sent" not in done.get("label", "") and done.get("label", "").startswith(("Allowed", "Started", "Finished")),
           f"browser after the owner's check: {done}")
     b.step("done", 60)
     b.stop()
@@ -686,7 +686,7 @@ def msg_k(e, f: Fan):
           f"K1 after reconnect: P {f.diag()[:200]}; phone {[(m['state'].get('value'), m['state'].get('rev'), bool(m.get('relay'))) for m in states(ph.items, i1['id'])]}")
     check(f.question(tid, q1["id"]).get("answer") == "Twice a week", f"K1 not applied: {f.question(tid, q1['id'])}")
     dq1 = dash.question(tid, q1["id"])
-    check(dq1.get("answer") == "Twice a week" and "from the relay" not in str(dq1.get("settled_label", "")),
+    check(dq1.get("answer") == "Twice a week" and "· sent" not in str(dq1.get("settled_label", "")),
           f"dashboard K1: {dq1}")
     check(wait_for(lambda: every(i2["id"], "answered", "workspace"), 30, 1),
           f"K2 override: phone {states(ph.items, i2['id'])}")
@@ -694,7 +694,7 @@ def msg_k(e, f: Fan):
     check(revs == sorted(revs) and len(set(revs)) == len(revs), f"K2 revs not rising: {revs}")
     check(f.question(tid, q2["id"]).get("answer") == "Leave it", f"K2: the workspace's answer must stand: {f.question(tid, q2['id'])}")
     dq2 = dash.question(tid, q2["id"])
-    check(dq2.get("answer") == "Leave it" and "from the relay" not in str(dq2.get("settled_label", "")), f"dashboard K2: {dq2}")
+    check(dq2.get("answer") == "Leave it" and "· sent" not in str(dq2.get("settled_label", "")), f"dashboard K2: {dq2}")
     return f"offline owner: relay settled K1 at once on 2 devices + subscriber, owner confirmed on reconnect; K2 answered here meanwhile -> owner override rev {revs[-1]} everywhere"
 
 

@@ -189,8 +189,8 @@ def test_relay_state_is_kept_labelled_and_the_owner_goes_above_its_rev(proj, run
     of = "m_aaaaaaaaaaaaaaaa"
     note = chatstate.apply(proj, _relay_state(of, "answered", 4))
     assert "settled by the relay" in note
-    assert onesend.label(proj, of) == "Answered on the phone · from the relay"
-    assert onesend.from_relay(proj) == {of: "Answered on the phone · from the relay"}
+    assert onesend.label(proj, of) == "Answered on the phone · sent"
+    assert onesend.from_relay(proj) == {of: "Answered on the phone · sent"}
     out = onesend.owner_state(proj, of, "answered", "phone")
     assert out["to"] == "person" and out["state"]["rev"] == 5  # above the relay's 4
     assert onesend.label(proj, of) == "Answered on the phone" and onesend.from_relay(proj) == {}
@@ -538,13 +538,13 @@ def test_an_old_mobile_mode_control_from_a_phone_never_crashes_the_inbox(proj, r
 
 
 def test_a_question_the_relay_settled_shows_from_the_relay_until_checked(proj, run, conn, new_ticket):  # noqa: F811
-    """§12.4: views say "· from the relay" for a question a device answered before this workspace checked."""
+    """§12.4: views say "· sent" for a question a device answered before this workspace checked."""
     _serve(proj, conn, run, "fanout")
     key = _phone_key(proj, conn, run)
     tid, req = _asked(proj, run, conn, new_ticket)
     qid = _qstate(proj, tid)["id"]
     chatstate.apply(proj, _relay_state(req["id"], "answered", 1))
-    assert onesend.question_labels(proj) == {(tid, qid): "Answered on the phone · from the relay"}
+    assert onesend.question_labels(proj) == {(tid, qid): "Answered on the phone · sent"}
     chatstate.apply(proj, _sign(key, _answer(req)))
     assert onesend.question_labels(proj) == {}
 

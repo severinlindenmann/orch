@@ -433,7 +433,7 @@ extension AppModel {
     }
 
     /// Answer a request from the feed (§12.3): signed with this phone's key, settled by the relay at once ("Answered on
-    /// the phone · from the relay" until the workspace checks it), first answer wins.
+    /// the phone · sent" until the workspace checks it), first answer wins.
     /// `coldStart`: iOS woke the app for a tap on a notification, and the first pull may not have said yet which relay this is.
     func answerRequest(_ card: RequestCard, option: RequestCard.Option, coldStart: Bool = false) async {
         guard v2Pending[card.id] == nil, card.isOpen else { return }

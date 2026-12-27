@@ -26,7 +26,7 @@ def test_groups_render_only_when_data_exists():
         "'Show earlier messages'",
         "Your helper starts each day without yesterday’s conversation.",
         "'Needs your OK'",
-        "is thinking…",
+        "is working…",
         "Your helper is writing…",
         "Not sent. Check the connection.",
         "Saved. Your helper reads it when it starts.",
