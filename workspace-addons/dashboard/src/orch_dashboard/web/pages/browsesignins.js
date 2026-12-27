@@ -61,7 +61,7 @@ function browseSigninsCard() {
     error);
   const all = st.forgetting === '*';
   return card(title(doc.sites.length),
-    h('p', {className:'meta'}, 'Every ticket can use these. A site you never signed in to can show up too.'),
+    h('p', {className:'meta'}, 'Every ticket can use these. A site that only remembers your visit can show up too.'),
     h('div', {className:'stack-sm', role:'list', 'aria-label':'Signed-in sites', 'data-key':'browse-signins-list'}, doc.sites.map(site =>
       h('div', {className:'list-row', role:'listitem', 'data-key':'browse-signin-' + site},
         h('span', {className:'grow', title:site}, clean(site)),
