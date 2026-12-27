@@ -637,11 +637,21 @@ def test_plain_words_next_to_the_new_shapes_stay_clean():
 
 
 def test_many_hits_in_a_big_text_take_linear_time():
-    """ORCH-3724: line_of counted newlines from the start for every match (945 KB took 7.6 s)."""
+    """ORCH-3724: line_of counted newlines from the start for every match (945 KB took 7.6 s). Two sizes on
+    the same machine, not seconds: a slow Windows runner needed 1.57 s where 1.5 s were allowed (queue group
+    #6864)."""
     import time
 
-    text = ("token ghp_" + "A1b2C3d4" * 4 + "\n") * 20000  # ~ 900 KB, one hit per line
-    t0 = time.perf_counter()
-    found = secretscan.find(text)
-    assert time.perf_counter() - t0 < 1.5  # about 0.2 s here; the old count took 2.8 s
-    assert found[-1]["line"] == 20000
+    def best(lines):
+        """The fastest of three looks: a pause of a busy machine makes one look slower, never faster."""
+        text = ("token ghp_" + "A1b2C3d4" * 4 + "\n") * lines  # 20000 lines: ~ 900 KB, one hit per line
+        took = []
+        for _ in range(3):
+            t0 = time.perf_counter()
+            found = secretscan.find(text)
+            took.append(time.perf_counter() - t0)
+            assert found[-1]["line"] == lines
+        return min(took)
+
+    small, big = best(2500), best(20000)
+    assert big < small * 20, (small, big)  # 8 times the text: about 8 times as long; the old count: over 40

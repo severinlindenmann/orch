@@ -1,10 +1,11 @@
 """orch usage list|needs|seen|history|limit|period|order|on|off|end|left|spent|for|model|together|add|remove|restore|ask|
-share|pick|switching|pace|act|run|start|stop|status|before-start|gateway|gateway-policy|check
+share|pick|switching|pace|manager|act|run|start|stop|status|before-start|gateway|gateway-policy|check
 (store: store.py; readers: readers/; early switching: switching.py; background process: service.py)."""
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import math
 import os
@@ -787,6 +788,8 @@ def run(args) -> int:
 
     if cmd in ("run", "start", "stop", "status", "switching"):
         return _loop_cmd(args, root)
+    if cmd == "week":
+        return _week(args, root)
     if cmd == "needs":
         rows = switching.needs_rows(root) + routing.needs_rows(root)
         said = [f"{r['title']}: {r['text']}" for r in rows] or ["Nothing needs you here."]
@@ -884,6 +887,8 @@ def run(args) -> int:
         return _only_keys_cmd(args, root, who)
     if cmd == "route":
         return _route_cmd(args, root, who)
+    if cmd == "manager":
+        return _manager_cmd(args, root, who)
     if cmd == "pace":
         return _pace_cmd(args, root, who)
     if cmd == "gateway-policy":
@@ -1172,6 +1177,15 @@ def _route_cmd(args, root: Path, who: str) -> int:
     return _emit(args, {"route": value, "per_start": value == "start" and works}, f"{text}\n{nxt}")
 
 
+def _setting_line(root: Path, who: str, what: str, before: str, after: str) -> None:
+    """One history line for a setting of how helpers start that really changed: Usage's history and, through it,
+    the workspace's rules log (ORCH-4334)."""
+    if before == after:
+        return
+    row = {"at": store.now(), "who": who, "what": what, "account": None, "label": "Usage"}
+    store._append_history(root, [{**row, "before": before, "after": after}])
+
+
 def _only_keys_cmd(args, root: Path, who: str) -> int:
     """`orch usage only-keys [on|off]` (ORCH-4314): helpers here never start on a subscription login; when no API
     credit has room their starts wait. A person's choice; without on or off it only says how it is set."""
@@ -1179,7 +1193,9 @@ def _only_keys_cmd(args, root: Path, who: str) -> int:
         _person_only(who)
         from orch import config
 
+        before = "on" if routing.only_keys(root) else "off"
         config.set_key(root, "usage", "only_keys", True if args.state == "on" else None)
+        _setting_line(root, who, f"start only on API keys: {args.state}", before, args.state)
     on = routing.only_keys(root)
     keyed = [a for a in store.load(root)["accounts"] if a.get("keyname") or a.get("gateway")]
     if on:
@@ -1208,7 +1224,9 @@ def _gateway_policy_cmd(args, root: Path, who: str) -> int:
         _person_only(who)
         from orch import config
 
+        before = routing.gateway_policy(root) or "off"
         config.set_key(root, "usage", "gateway_policy", None if args.state == "off" else args.state)
+        _setting_line(root, who, f"gateway policy: {args.state}", before, args.state)
     policy = routing.gateway_policy(root)
     return _emit(args, {"gateway_policy": policy}, POLICY_WORDS[policy])
 
@@ -1320,7 +1338,8 @@ def _check_cmd(args, root: Path) -> int:
 
 def _pace_cmd(args, root: Path, who: str) -> int:
     """`orch usage pace [on|off]` (ORCH-4653): the subscription that loses more at its weekly reset is used first. A
-    person's choice, on until they turn it off; without a value it only says how it is set."""
+    person's choice, on until they turn it off; without a value it says how it is set and the pace of each
+    subscription, with the pull requests that wait to merge beside it (ORCH-5930). No AI call."""
     from . import evenpace
 
     changed = False
@@ -1338,7 +1357,87 @@ def _pace_cmd(args, root: Path, who: str) -> int:
     text += " This setting counts for every workspace on this computer."
     nxt = "Next: orch usage list" if on else "Next: orch usage order <account> <place>"
     said = "" if args.state is None else SAVED + " " if changed else "Already like that. "
-    return _emit(args, {"pace_order": on, "changed": changed, "next": nxt}, f"{said}{text}\n{nxt}")
+    data = {"pace_order": on, "changed": changed}
+    if args.state is None:
+        data |= _pace_lines(root)
+        text = "\n".join([*_pace_text(data, root), text])
+    return _emit(args, {**data, "next": nxt}, f"{said}{text}\n{nxt}")
+
+
+def _pace_lines(root: Path) -> dict:
+    from . import evenpace
+
+    at = _now()
+    found = switching.last_found(root, at)
+    if found is None:
+        with contextlib.suppress(cswap.ReaderError):
+            found = cswap.read()
+    memory = switching._read(switching.memory_path(root))
+    return {
+        "subscriptions": evenpace.lines(store.load(root)["accounts"], found or [], memory, at),
+        "waiting_to_merge": evenpace.queue_waiting(root),
+    }
+
+
+def _pace_text(data: dict, root: Path) -> list[str]:
+    from . import forecast
+
+    at, tz = _now(), when.zone(root)
+    out = []
+    for r in data["subscriptions"]:
+        lapse = f"about {r['will_lapse']:.0f}% will lapse" if r["will_lapse"] >= 1 else "nothing will lapse"
+        out.append(
+            f"{r['account']}: {r['used']:.0f}% of the week used, starts again in "
+            f"{forecast.span_words(r['hours_left'])} ({forecast.short_when(r['resets_at'], at, tz)}); needs "
+            f"{r['needed_per_hour']:.1f}% per hour, uses {r['real_per_hour']:.1f}% per hour"
+            f"{'' if r['measured'] else ' (average of this week)'}; {lapse}."
+        )
+    if not out:
+        out.append("The pace of the subscriptions cannot be told now: their numbers are missing or old.")
+    n = data["waiting_to_merge"]
+    if n is not None:
+        out.append(f"Waiting to merge: {n} pull request{'' if n == 1 else 's'}.")
+    return out
+
+
+def _manager_cmd(args, root: Path, who: str) -> int:
+    """`orch usage manager look | first <account>` (ORCH-4698): what the Manager's task "Account order" finds,
+    and the move once a person said yes to it."""
+    from . import evenpace
+
+    try:
+        found = cswap.read()
+    except cswap.ReaderError as e:
+        if args.what == "first":
+            raise Refused(f"The accounts cannot be read now: {e}") from None
+        found = None  # no switcher here, or no answer: nothing is known, so nothing is found
+    if args.what == "look":
+        row = evenpace.next_first(root, found, _now()) if found is not None else None
+        line = f"Use {row['label']} first: {row['why']}" if row else ""
+        print(
+            json.dumps({"found": [{"key": row["account"], "line": line}] if row else []}, ensure_ascii=False)
+        )
+        return 0
+    if who.startswith("agent:") or _helper_run():
+        raise Refused("Only a person says yes to this. The Manager asks them.")
+    if not args.account:
+        raise Refused("Name the account: orch usage manager first <account>")
+    row = evenpace.move(root, who, found, _now(), args.account)
+    if row is None:
+        raise Refused("The order is right already.")
+    return _emit(args, {"first": row["label"]}, f"{row['label']} is used first now")
+
+
+def _week(args, root: Path) -> int:
+    """`orch usage week`: the last 7 days from ticket history; --json is the answer the Work part reads."""
+    from . import weekly
+
+    try:
+        answer = weekly.collect(root)
+    except Exception:  # noqa: BLE001 - a broken record is said in one line, never a traceback
+        raise Refused(weekly.ERROR + " Run `orch doctor`.") from None
+    print(json.dumps(answer, ensure_ascii=False) if args.json else weekly.text(weekly.view(answer)))
+    return 0
 
 
 def _loop_cmd(args, root: Path) -> int:
@@ -1593,6 +1692,7 @@ def main(argv=None) -> int:
     END = "make the rule temporary: it ends then (YYYY-MM-DD or YYYY-MM-DDTHH:MM) and the old rule returns"
 
     p("list", "The accounts, how far each is used, and where each one stops")
+    p("week", "The last 7 days: tickets done, how long they took, and what is blocked now")
     p("needs", "What needs a person now: a warning, an account at its stop, a kind of work with no room")
     p("before-start", "The core's question before a helper starts (JSON on stdin): tool, model or wait")
     p("start-began", "The core says a start it asked about has begun (JSON on stdin)")
@@ -1831,6 +1931,12 @@ def main(argv=None) -> int:
     s.add_argument("--by", help=BY)
     s = p("pace", "Use the subscription that loses more at its weekly reset first, by itself (a person only)")
     s.add_argument("state", nargs="?", choices=("on", "off"), help="leave out to see how it is set")
+    s.add_argument("--by", help=BY)
+    s = p("manager", "What the Manager's task about the account order finds, and its move after a yes")
+    s.add_argument(
+        "what", choices=("look", "first"), help="look: what it finds; first: use this account first"
+    )
+    s.add_argument("account", nargs="?", help="the account's id, as look names it")
     s.add_argument("--by", help=BY)
     s = p("switching", "Turn switching accounts by itself on or off")
     s.add_argument("state", nargs="?", help="on or off (leave it out to see how it is set)")

@@ -213,8 +213,6 @@ function activityInfo(t) {
   return {run, live, agent, busy, text};
 }
 const needsList = () => window.DashHelpers.uniqueNeeds(state?.needs);
-// one line of the question a waiting ticket asks, under its title
-const questionLine = t => { const q = snapshot || window.DashHelpers.inNeeds(needsList(), t.id) ? '' : window.DashHelpers.questionPreview(t); return q ? h('p', {className:'meta question-line'}, clean(q)) : null; };
 // "why · just now" under a ticket row's title; board and tree rows keep it under the chip
 function activityNote(t) {
   const {live, agent, helper, text} = activityInfo(t);
@@ -238,11 +236,6 @@ function activity(t, where = '') {
 const reviewActions = t => !snapshot && t.status === 'review' ? h('div', {className:'row'}, [['done', 'Close it'], ['active', 'Keep working']].map(([status, label]) => h('button', {type:'button', className:'btn outline xs', 'data-action':'status-set', 'data-ticket':t.id, 'data-status':status}, label))) : null;
 const statusSel = (t, value) => value === 'blocked' || value === 'superseded' || (t.status === 'dropped' && value === 'dropped') ? laneHere(t) === value : t.status !== 'dropped' && (moveHome(t.status) === value || t.status === value);
 const statusItems = (t, scope, choices = MOVE_CHOICES) => choices.map(([value, label]) => h('button', {type:'button', className:'menu-item' + (statusSel(t, value) ? ' sel' : ''), role:'menuitemradio', 'aria-checked':statusSel(t, value), 'data-action':'status-set', 'data-ticket':t.id, 'data-status':value, 'data-key':'status-' + scope + '-' + t.id + '-' + value}, label));
-// The visible "Move to" control: a labelled button (Apple HIG: a control says what it does; WCAG 2.5.3 label in name).
-const statusControl = (t, scope) => {
-  if (snapshot) return statusChip(t);
-  return h('details', {className:'menu status-menu', 'data-key':'status-menu-' + scope + '-' + t.id}, h('summary', {className:'btn outline xs status-sum', 'aria-label':'Move to… ' + clean(t.title) + ' (now ' + statusWord(shown(t)) + ')'}, 'Move to', iconEl('down')), h('div', {className:'menu-pop', role:'menu', 'aria-label':'Move to'}, statusItems(t, scope)));
-};
 // Page header: one top for every page (owner D1, ORCH-2282), the master UI.pageTop. Title + one muted line, Settings
 // first on the right and the page's one filled button last; a page inside another page gets `back` ({label, href}),
 // '← Tickets' above its name. The plain frame below only when the kit is not loaded (a test without the master).
@@ -280,7 +273,8 @@ const inboxWaitingWords = () => { const n = state?.inbox?.waiting || 0; return n
 function navEntry(here, url, text, glyph, tail = null) {
   // The spoken name starts with the words on screen and then says the count ("Review, 1 needs you"; label in name, #2243)
   const said = tail ? (tail.getAttribute?.('aria-label') || tail.textContent || '').trim() : '';
-  return h('a', {className:'nav-item', href:url, 'aria-label':said ? text + ', ' + said : text, 'aria-current':here === url ? 'page' : null}, NAV_ICON[glyph] ? navIcon(glyph) : iconEl(glyph), h('span', {className:'nav-label'}, text), tail);
+  const twin = ['#home', '#tickets', '#inbox', '#review'].includes(url) ? url.slice(1) : null;  // ORCH-4802: a phone tab too
+  return h('a', {className:'nav-item', 'data-tab-twin':twin, href:url, 'aria-label':said ? text + ', ' + said : text, 'aria-current':here === url ? 'page' : null}, NAV_ICON[glyph] ? navIcon(glyph) : iconEl(glyph), h('span', {className:'nav-label'}, text), tail);
 }
 // The menu before the state is there (report r-1118-2330, ORCH-692): on a busy machine the first state can take
 // seconds after 'orch start', and the menu stayed empty until then. Home, Tickets and Review never depend on the
@@ -354,7 +348,6 @@ function navIcon(name) {
   return node;
 }
 const VIEWS_OPEN = 'orch.nav.views';
-const viewsOpen = () => { try { return localStorage.getItem(VIEWS_OPEN) === 'open'; } catch (_) { return false; } };
 // The menu's add-ons (ORCH-1184, tidied by owner D2 A, ORCH-2283): the person keeps the ones they use in the menu, in
 // their own order; the rest wait under More. Kept in this browser; a browser that refuses storage still shows the menu
 // with the first add-ons in the list.
@@ -437,7 +430,6 @@ const card = (key, title, suffix, body, chevron = false) => h('section', {classN
 const stateNote = (title, text = '', kind = 'empty', action = null) => window.UI?.state ? window.UI.state({kind, title, text, ...(action ? {action} : {})}) : h('p', {className:'meta'}, title + (text ? ' ' + text : ''));
 const emptyRow = text => h('div', {className:'card-row muted'}, text);
 const newButton = () => snapshot ? null : h('button', {type:'button', className:'btn primary sm', 'data-action':'new'}, 'New ticket');
-const firstTicket = () => h('div', {className:'card-row'}, h('p', {className:'grow muted'}, 'Your first ticket starts here.'), newButton());
 // Reconcile matching DOM nodes so polling cannot replace a focused control or a draft.
 const locks = new Set();
 const busyNow = new Set();  // the pressed buttons whose click is not answered yet (busyOn)
@@ -463,7 +455,8 @@ function sync(target, source) {
     else target.setAttribute(attr.name, attr.value);
   }
   reconcile(target, source);
-  if (target.matches('[data-settings-agent],[data-settings-permissions],[data-sync-where],[data-copy-place],[data-show-opt],[data-sp-tick]')) target.checked = source.checked;
+  if (target.matches('[data-settings-agent],[data-sync-where],[data-copy-place],[data-show-opt],[data-sp-tick],[data-mgr-always]')) target.checked = source.checked;
+  if (target.matches('[data-mgr-limit]') && target.value !== source.value) { target.value = source.value; window.UI?.select?.sync?.(); }
   if (target.matches('[data-pick]')) { target.checked = source.checked; target.indeterminate = source.dataset.mixed === 'true'; }
   if (target.matches('[data-settings-field]')) {
     if (target.type === 'checkbox') target.checked = source.checked;
@@ -560,13 +553,13 @@ function pageRoute() {
   // `orch review link` prints .../#/review: the same page
   if (hash === '#/review') { history.replaceState(null, '', '#review'); return {kind:'review', hash:'#review'}; }
   // ORCH-1804: #review?ticket=<id> is Review with that ticket beside the deck; opening or closing it is no page change,
-  // nor is a switch of its tab (tab=, term=; ORCH-2185)
+  // nor is a switch of its tab (tab=, term=; ORCH-2185) or of its card group (group=; ORCH-4802)
   if (hash === '#review') {
     // ORCH-4412: a link to a card of a ticket in a Space (from a message, the phone, a bookmark) opens it in that Space's Review
     const card = /(?:^|&)card=core%3A(?:q|review)%3A(t_[a-z0-9]{6,16})(?:%3A|&|$)/.exec(query < 0 ? '' : full.slice(query + 1));
     const sid = card && !snapshot && typeof needSpaceOf === 'function' ? needSpaceOf(card[1]) : '';
     if (sid) { history.replaceState(null, '', '#space/' + sid + '/review' + full.slice(query)); return pageRoute(); }
-    const rest = (query < 0 ? '' : full.slice(query + 1)).split('&').filter(p => p && !/^(ticket|tab|term)=/.test(p)).join('&');
+    const rest = (query < 0 ? '' : full.slice(query + 1)).split('&').filter(p => p && !/^(ticket|tab|term|group)=/.test(p)).join('&');
     return {kind:'review', hash:'#review' + (rest ? '?' + rest : '')};
   }
   // the Inbox (ORCH-4002, pages/inbox.js): drops wait here until a person puts them on a ticket
@@ -581,9 +574,12 @@ function pageRoute() {
   if (hash === '#spaces' && !snapshot && typeof spacesPage === 'function') return {kind:'spaces', hash:'#spaces'};
   // Rules (ORCH-4334, pages/rules.js): one timeline of who changed what helpers may do
   if (hash === '#rules' && !snapshot && typeof rulesPage === 'function') return {kind:'rules', hash:'#rules'};
+  // Manager (ORCH-4697, pages/manager.js): what it looks after, what needs you, what it used
+  const managerAt = /^#manager(?:\/(did|cost))?$/.exec(hash);  // each tab has its own address, as the Inbox's views
+  if (managerAt && typeof managerPage === 'function' && mgOffered()) return {kind:'manager', hash:'#manager', tab:managerAt[1] || 'tasks'};
   const spaceAt = /^#space\/(s_[a-z0-9]{6,16})(?:\/(files|links|review|chat))?$/.exec(hash);  // Chat: ORCH-4227, pages/spacechat.js
   if (spaceAt && !snapshot && typeof spacePage === 'function') {
-    const rest = spaceAt[2] === 'review' ? (query < 0 ? '' : full.slice(query + 1)).split('&').filter(p => p && !/^(ticket|tab|term)=/.test(p)).join('&') : '';
+    const rest = spaceAt[2] === 'review' ? (query < 0 ? '' : full.slice(query + 1)).split('&').filter(p => p && !/^(ticket|tab|term|group)=/.test(p)).join('&') : '';
     return {kind:'space', id:spaceAt[1], tab:spaceAt[2] || 'work', hash:'#space/' + spaceAt[1] + (spaceAt[2] === 'review' ? '/review' + (rest ? '?' + rest : '') : '')};
   }
   // All add-ons (ORCH-3903, pages/addons.js): every add-on, on ones with a live line, off ones with Turn on
@@ -612,6 +608,11 @@ function pageRoute() {
     // proposal): it goes to the frame as the page's own hash.
     const own = /^#addon\/([a-z][a-z0-9-]{1,31})(?:\/([A-Za-z0-9_./-]*))?(?:#([A-Za-z0-9_/-]*))?$/.exec(hash);
     if (own && !(own[2] || '').startsWith('/') && !(own[2] || '').includes('..') && addons().some(a => a.name === own[1] && a.page)) return {kind:'page', id:own[1], path:own[2] || '', ...(own[3] ? {inner:own[3]} : {}), hash};
+    // ORCH-4795: Insights is the Work part of Usage now. An old link opens it; with Usage off, its place in Settings.
+    if (/^#addon\/insights(?:[/#]|$)/.test(hash) && !addons().some(a => a.name === 'insights')) {
+      if (addons().some(a => a.name === 'usage' && a.page)) return {kind:'page', id:'usage', path:'', inner:'work', hash:'#addon/usage#work'};
+      if (!snapshot && state?.settings) return {kind:'settings', hash:'#settings', tab:'addons', addon:'usage'};
+    }
     if (hash.startsWith('#addon/')) {
       const id = decodeURIComponent(hash.slice(7));
       if (addons().some(a => a.name === id && a.dashboard)) return {kind:'addon', id, hash};
@@ -673,7 +674,9 @@ function pulseNav(navLink) {
 }
 function liveNav(navLink) {
   const live = menuPages().find(a => a.page?.live_session === true);
-  return live ? navLink('#addon/' + encodeURIComponent(live.name), addonLabel(live), live.dashboard?.icon || live.icon || 'target', liveWorkingTail()) : null;
+  const link = live ? navLink('#addon/' + encodeURIComponent(live.name), addonLabel(live), live.dashboard?.icon || live.icon || 'target', liveWorkingTail()) : null;
+  link?.setAttribute?.('data-tab-twin', 'live');  // ORCH-4802: on a phone More leaves it out while Live is a tab
+  return link;
 }
 // Add-ons in the menu (ORCH-1184, D2 A; O-34): the ones the person keeps, in their order, then More (n) that unfolds
 // the rest in place. No row edits the list: each row can be dragged and has its own '…' (a snapshot shows plain rows).
@@ -727,19 +730,39 @@ function rulesNavRow(navLink) {
   if (snapshot || typeof RULES_PAGE_NAME !== 'string' || typeof rulesPage !== 'function') return null;
   return h('div', {className:'nav-row', 'data-key':'nav-row-rules'}, navLink('#rules', RULES_PAGE_NAME, 'shield'));
 }
-// Spaces in the menu under Home (ORCH-4224, D2): Spaces, then each open space by its icon and name, the shown one marked.
-// Shown with a core that knows spaces (state.spaces), never in a shared copy.
+// Spaces in the menu under Home (ORCH-4224, D2): Spaces, then the open spaces used last by icon and name, the shown one
+// marked. Shown with a core that knows spaces (state.spaces), never in a shared copy.
 // ORCH-4412: each Space shows its own number (its questions are not in the Review badge); a finished Space is not listed.
+// ORCH-6221: at most SPACES_IN_MENU rows; the Spaces page has all of them. What the other ones wait for stands on the
+// Spaces row, so no question goes unseen. Which were used last is kept in this browser; never opened: newest first.
+const NAV_SPACES = 'orch.nav.spaces', SPACES_IN_MENU = 3;
+function menuSpaces(open, here) {
+  let used = navList(NAV_SPACES) || [];
+  const shown = here.startsWith('#space/') ? here.slice('#space/'.length) : '';
+  if (used[0] !== shown && open.some(sp => sp.id === shown)) {
+    used = [shown, ...used.filter(id => id !== shown && open.some(sp => sp.id === id))];
+    navWrite(NAV_SPACES, JSON.stringify(used));
+  }
+  const rank = sp => { const at = used.indexOf(sp.id); return at < 0 ? used.length : at; };
+  return open.slice().reverse().sort((a, b) => rank(a) - rank(b)).slice(0, SPACES_IN_MENU);  // state.spaces is oldest first
+}
 function spacesNav(here, navLink) {
   if (snapshot || !Array.isArray(state?.spaces)) return null;
-  const list = state.spaces.filter(sp => sp && /^s_[a-z0-9]{6,16}$/.test(sp.id) && !sp.finished);
-  const item = sp => {
-    const n = typeof needsToday === 'function' ? needsToday(sp.id).count : 0, words = window.DashHelpers.needsYou(n);
-    return h('a', {className:'nav-item nav-sub-item', href:'#space/' + sp.id, 'aria-current':here === '#space/' + sp.id ? 'page' : null, 'aria-label':clean(sp.name) + (n ? ', ' + words : ''), 'data-key':'nav-space-' + sp.id},
-      h('span', {className:'nav-sub-ic', 'aria-hidden':'true'}, sp.icon || '•'), h('span', {className:'nav-label'}, clean(sp.name)),
-      n ? h('span', {className:'count', title:words, 'data-key':'nav-space-n-' + sp.id}, String(n)) : null);
+  const open = state.spaces.filter(sp => sp && /^s_[a-z0-9]{6,16}$/.test(sp.id) && !sp.finished);
+  const list = menuSpaces(open, here);
+  const waits = sp => typeof needsToday === 'function' ? needsToday(sp.id).count : 0;
+  const badge = (n, key) => {
+    const words = window.DashHelpers.needsYou(n);
+    return n ? h('span', {className:'count', title:words, 'aria-label':words, 'data-key':key}, String(n)) : null;
   };
-  return fragment(navLink('#spaces', 'Spaces', 'space'), list.length ? h('div', {className:'nav-sub', 'data-key':'nav-spaces'}, list.map(item)) : null);
+  const item = sp => {
+    const n = waits(sp), name = clean(sp.name);
+    return h('a', {className:'nav-item nav-sub-item', href:'#space/' + sp.id, title:name, 'aria-current':here === '#space/' + sp.id ? 'page' : null, 'aria-label':name + (n ? ', ' + window.DashHelpers.needsYou(n) : ''), 'data-key':'nav-space-' + sp.id},
+      h('span', {className:'nav-sub-ic', 'aria-hidden':'true'}, sp.icon || '•'), h('span', {className:'nav-label'}, name),
+      badge(n, 'nav-space-n-' + sp.id));
+  };
+  const hidden = open.filter(sp => !list.includes(sp)).reduce((sum, sp) => sum + waits(sp), 0);
+  return fragment(navLink('#spaces', 'Spaces', 'space', badge(hidden, 'nav-spaces-n')), list.length ? h('div', {className:'nav-sub', 'data-key':'nav-spaces'}, list.map(item)) : null);
 }
 let busyKey = '';  // the button that lost the keyboard while it saves (render gives it back)
 function render(arrived = new Set()) {
@@ -753,7 +776,7 @@ function render(arrived = new Set()) {
   const scroll = [window.scrollX, window.scrollY];
   const active = document.activeElement;
   const activeKey = nodeKey(active);
-  const pageName = r.kind === 'settings' ? 'Settings' : (r.kind === 'addon' || r.kind === 'page' || r.kind === 'live') ? addonLabel(addons().find(a => a.name === r.id)) : r.kind === 'ticket' ? 'Ticket' : r.kind === 'browser' ? 'Browser' : r.kind === 'chat' ? 'Chat' : r.kind === 'tickets' ? 'Tickets' : r.kind === 'review' ? 'Review' : r.kind === 'inbox' ? 'Inbox' : r.kind === 'webhooks' ? 'Webhooks' : r.kind === 'pulse' ? PULSE_NAME : r.kind === 'spaces' || r.kind === 'space' ? 'Spaces' : r.kind === 'rules' ? RULES_PAGE_NAME : r.kind === 'new' ? 'New ticket' : r.kind === 'docs' ? 'Documentation' : r.kind === 'addons' ? 'Add-ons' : r.kind === 'notfound' ? (offAddonName(r.hash) ? offAddonLabel(r.hash) : 'Page not found') : 'Home';
+  const pageName = r.kind === 'settings' ? 'Settings' : (r.kind === 'addon' || r.kind === 'page' || r.kind === 'live') ? addonLabel(addons().find(a => a.name === r.id)) : r.kind === 'ticket' ? 'Ticket' : r.kind === 'browser' ? 'Browser' : r.kind === 'chat' ? 'Chat' : r.kind === 'tickets' ? 'Tickets' : r.kind === 'review' ? 'Review' : r.kind === 'inbox' ? 'Inbox' : r.kind === 'webhooks' ? 'Webhooks' : r.kind === 'pulse' ? PULSE_NAME : r.kind === 'spaces' || r.kind === 'space' ? 'Spaces' : r.kind === 'rules' ? RULES_PAGE_NAME : r.kind === 'manager' ? MG_NAME : r.kind === 'new' ? 'New ticket' : r.kind === 'docs' ? 'Documentation' : r.kind === 'addons' ? 'Add-ons' : r.kind === 'notfound' ? (offAddonName(r.hash) ? offAddonLabel(r.hash) : 'Page not found') : 'Home';
   // ORCH-2176 (messenger draft, option A): the top bar's Chat button is not on the Chat page, which is the chat already
   document.getElementById('open-agent').hidden = snapshot || r.kind === 'chat';
   // on a phone the button stands in the slim top bar only where the page has a chat of its own (ORCH-4701, draft C)
@@ -819,6 +842,7 @@ function render(arrived = new Set()) {
     pulseNav(navLink),
     state.chat || state.general ? navLink('#chat', 'Chat', 'chat', chatBadge()) : null,
     // ORCH-4002: the Inbox under Chat, with the number of drops that wait
+    typeof managerPage === 'function' && mgOffered() ? navLink('#manager', MG_NAME, 'user') : null,
     !snapshot && state.inbox ? navLink('#inbox', 'Inbox', 'inbox', state.inbox.waiting ? h('span', {className:'count', title:inboxWaitingWords(), 'aria-label':inboxWaitingWords()}, String(state.inbox.waiting)) : null) : null,
     // Relay (the phone and workspaces add-on) is a top-level entry, not inside the Add-ons fold-out
     contactsAddon ? navLink('#addon/' + encodeURIComponent(contactsAddon.name), addonLabel(contactsAddon), contactsAddon.dashboard.icon || contactsAddon.icon) : null,
@@ -833,7 +857,11 @@ function render(arrived = new Set()) {
   // icons in the one-row person block (ORCH-1880), their words on hover
   reconcile(document.getElementById('side-settings'), fragment(!snapshot && state.settings ? h('a', {className:'nav-item nav-icon-only', href:'#settings', 'aria-label':'Settings', title:'Settings', 'aria-current':here === '#settings' ? 'page' : null}, navIcon('settings')) : null,
     snapshot ? null : h('a', {className:'nav-item nav-icon-only', href:'#docs', 'aria-label':'Documentation', title:'Documentation', 'aria-current':here === '#docs' ? 'page' : null}, navIcon('book'))));
-  if (changed) {
+  // ORCH-4506: another tab of the same Space keeps the head and the tabs; only the page under them changes, and glides
+  const tabSwitch = r.kind === 'space' && typeof spaceTabFrom === 'function' ? spaceTabFrom(main, r) : null;
+  const moving = !changed && !tabSwitch && r.kind === 'space' && typeof spaceRowsFrom === 'function' ? spaceRowsFrom(main) : null;
+  if ((changed || tabSwitch) && main.style.minHeight) main.style.minHeight = '';
+  if (changed && !tabSwitch) {
     for (const [host, mounted] of mounts) { if (main.contains(host)) leaveMount(host, mounted); }
     main.replaceChildren();
   }
@@ -841,7 +869,7 @@ function render(arrived = new Set()) {
   const tileRects = r.kind === 'tickets' && !changed && typeof boardTileRects === 'function' ? boardTileRects(main) : null;
   // a page that cannot be drawn softly loads once the normal way (pages/soft.js)
   try {
-  const content = r.kind === 'settings' ? settingsPage() : r.kind === 'home' ? home() : r.kind === 'tickets' ? list() : r.kind === 'review' ? reviewPage() : r.kind === 'inbox' ? inboxPage(r.view) : r.kind === 'webhooks' ? webhooksPage() : r.kind === 'pulse' ? pulsePage() : r.kind === 'spaces' ? spacesPage() : r.kind === 'rules' ? rulesPage() : r.kind === 'space' ? spacePage(r) : r.kind === 'docs' ? docsPage() : r.kind === 'chat' ? chatPage() : r.kind === 'new' ? newTicketPage() : r.kind === 'ticket' ? detail(ticketOf(r.id)) : r.kind === 'page' ? pageFrame(r) : r.kind === 'live' ? liveNextPage(r) : r.kind === 'browser' ? liveBrowsePage(r.id) : r.kind === 'notfound' ? notFoundPage() : r.kind === 'addons' ? window.DashAddons.page() : addonTab(r.id);
+  const content = r.kind === 'settings' ? settingsPage() : r.kind === 'home' ? home() : r.kind === 'tickets' ? list() : r.kind === 'review' ? reviewPage() : r.kind === 'inbox' ? inboxPage(r.view) : r.kind === 'webhooks' ? webhooksPage() : r.kind === 'pulse' ? pulsePage() : r.kind === 'spaces' ? spacesPage() : r.kind === 'rules' ? rulesPage() : r.kind === 'manager' ? managerPage() : r.kind === 'space' ? spacePage(r) : r.kind === 'docs' ? docsPage() : r.kind === 'chat' ? chatPage() : r.kind === 'new' ? newTicketPage() : r.kind === 'ticket' ? detail(ticketOf(r.id)) : r.kind === 'page' ? pageFrame(r) : r.kind === 'live' ? liveNextPage(r) : r.kind === 'browser' ? liveBrowsePage(r.id) : r.kind === 'notfound' ? notFoundPage() : r.kind === 'addons' ? window.DashAddons.page() : addonTab(r.id);
   window.FileViewer?.linkify?.(content);
   reconcile(main, content);
   } catch (err) {
@@ -849,6 +877,7 @@ function render(arrived = new Set()) {
     throw err;
   }
   if (tileRects) boardGlide(main, tileRects);
+  if (moving) spaceRowsGlide(main, moving);
   for (const [host, mounted] of mounts) if (!host.isConnected) leaveMount(host, mounted);
   if (typeof armLoadMore === 'function') armLoadMore(main);  // lists draw more rows as their end scrolls into view (ORCH-523)
   if (typeof liveDockSync === 'function') liveDockSync();  // the layer of the live page, outside main
@@ -869,11 +898,15 @@ function render(arrived = new Set()) {
       // ORCH-2140 W3: on the ticket page the question already stands above its card, so the card is the plain one
       // ORCH-3902: Home's Needs you row is the compact card (its choices at the row's end, 5 s Undo, never at once)
       const compact = host.dataset.compact === '1';
-      if (q) mountQuestion(host, {ticket:t.id, key:typeof t.key === 'string' ? t.key : undefined, id:q.id, digest:q.digest, title:q.text, text:'', oneTap:!compact, kind:q.kind, because:q.because, options:array(q.options).map(o => ({text:o, suggested:o === q.recommended}))},
+      if (q) mountQuestion(host, {ticket:t.id, key:typeof t.key === 'string' ? t.key : undefined, id:q.id, digest:q.digest, title:q.text, text:'', oneTap:!compact, kind:q.kind, because:q.because, options:array(q.options).map(o => ({text:o, suggested:o === q.recommended})), ...requestCard(q)},
         {plain:!!host.closest('.ticket-page .next-question, .ticket-page .ticket-question'), compact, fill:host.dataset.fill === '1', row:compact ? host.closest('[data-need-row]') : undefined});
     }
   });
-  if (typeof mountHomeResult === 'function') main.querySelectorAll('[data-result]').forEach(host => { if (!mounts.has(host)) mountHomeResult(host); });
+  if (typeof mountHomeResult === 'function') main.querySelectorAll('[data-result]').forEach(host => {
+    const old = mounts.get(host);
+    if (old?.stale?.(reviewCardOf(host.dataset.result))) { old.destroy(); mounts.delete(host); }
+    if (!mounts.has(host)) mountHomeResult(host);
+  });
   const shown = shownAddon();
   if (shown) {
     if (activeAddon !== shown) startAddon(shown);
@@ -884,7 +917,7 @@ function render(arrived = new Set()) {
   if (!changed && renderedRoute === r.hash && r.kind === 'home') {
     main.querySelectorAll('[data-need-row]').forEach(row => { if (arrived.has(row.dataset.needRow)) window.orch.needsIn(row); });
   }
-  if (changed) window.orch.enter(main);
+  if (changed && !tabSwitch) window.orch.enter(main);
   window.paintLiveBar?.();  // the live bar under every page (pages/livebar.js)
   renderedRoute = r.hash;
   if (!active?.isConnected && activeKey && !document.querySelector('dialog[open]')) {
@@ -904,7 +937,8 @@ function render(arrived = new Set()) {
   const lost = !document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected;
   if (soft && changed && !document.querySelector('dialog[open]') && (r.kind !== renderedKind || lost)) soft.arrive(main, title);
   renderedKind = r.kind;
-  window.scrollTo(...(changed ? (soft ? soft.scrollAfterChange() : [0, 0]) : scroll));
+  const to = changed || tabSwitch ? (soft ? soft.scrollAfterChange() : [0, 0]) : scroll;
+  if (tabSwitch) spaceTabGlide(main, tabSwitch, scroll, to); else window.scrollTo(...to);
   if (soft) { soft.hold(false); if (changed || first) soft.said(first ? '' : was, r.hash, r.kind); }
 }
 // Pointing at an add-on in the menu starts fetching its view, so the click finds it ready.
@@ -1229,10 +1263,12 @@ async function refresh() {
     const base = state?.rev && !wantFull ? served || state : null;
     const have = base?.rev ? '?have=' + encodeURIComponent(base.rev) : '';
     wantFull = false;
+    // ORCH-5935: the first read after the person came back says so, and the server treats it like a reload
+    const back = window.orchCameBack; window.orchCameBack = false;
     // ORCH-3569: the page's first read was started by session.js while the scripts loaded; taken once
     const early = !state && !have ? window.orchFirstState : null;
     window.orchFirstState = null;
-    const res = (early && await early.catch(() => null)) || await fetch('/api/state' + have, {cache:'no-store', headers:{'X-Orch-Poll':'1'}});
+    const res = (early && await early.catch(() => null)) || await fetch('/api/state' + have, {cache:'no-store', headers:{'X-Orch-Poll':'1', ...(back ? {'X-Orch-Back':'1'} : {})}});
     if (res.status === 401) { if (!signedOut) toSignIn(); return; }  // no sign-in: no shapes that never fill
     if (signedOut) return;  // the late check found no sign-in meanwhile: the sign-in covers the page
     // ORCH-3967: orch was updated and this server restarts; the page reloads into its "restarting" page
@@ -1283,7 +1319,7 @@ function dialog(title, cls = 'dialog', lock = '') {
   d.addEventListener('close', () => {
     const resolving = d.dataset.resolving === 'true';
     if (lock && !resolving) locks.delete(lock);
-    for (const [host, mounted] of mounts) if (d.contains(host)) { mounted.destroy(); mounts.delete(host); }
+    for (const [host, mounted] of mounts) if (d.contains(host)) leaveMount(host, mounted);  // an answer in its Undo window goes out first
     d.remove();
     if (!resolving) render();
     // The trigger is already focused (kit/overlay.js, ORCH-2060); only a trigger the render above replaced is found again
@@ -1463,6 +1499,8 @@ main.addEventListener('change', async event => {
   if (num) { await settingNumber(num); return; }
   const pick = event.target.closest('[data-setting-pick]');
   if (pick) { await settingChoice(pick); return; }
+  const queueSize = event.target.closest('[data-queue-size]');  // ORCH-5019: Merge queue card (pages/settings.js)
+  if (queueSize) { await mergeQueueSize(queueSize); return; }
   const quiet = event.target.closest('[data-quiet]');  // ORCH-4150: Notifications > Quiet hours
   if (quiet) { await settingQuiet(quiet); return; }
   const most = event.target.closest('[data-key="settings-live-max"]');
@@ -1470,20 +1508,7 @@ main.addEventListener('change', async event => {
     if (snapshot) return;
     const v = most.value === 'none' ? null : Number(most.value);
     const result = await settingsChoose('live', v, () => settingsSend('live.set', {max:v}, 'live'));
-    if (result?.ok) window.orch.toast(v ? 'Up to ' + v + ' helpers at once.' : 'No limit: any number of helpers at once.', 'ok');
-    return;
-  }
-  const perm = event.target.closest('[data-settings-permissions]');
-  if (perm) {
-    if (snapshot) return;
-    const mode = perm.dataset.settingsPermissions;
-    const send = async () => {
-      const result = await settingsChoose('permissions', mode, () => settingsSend('config.permissions', mode === 'full' ? {mode, confirm:true} : {mode}, 'permissions'));
-      if (result?.ok) window.orch.toast('Saved. New helper runs use ' + capitalise(mode) + '.', 'ok');
-    };
-    if (mode !== 'full') { await send(); return; }
-    perm.checked = false;  // stays on the old choice until the person says Yes
-    settingsConfirm('Let the helper do everything?', FULL_WARNING, '', 'Yes, use Full', send);
+    if (result?.ok) window.orch.toast(v ? 'Never more than ' + v + ' helpers at once.' : 'No helper limit: as many helpers as needed may work at once.', 'ok');
     return;
   }
   const control = event.target.closest('[data-settings-agent]');
@@ -1574,12 +1599,12 @@ main.addEventListener('click', async event => {
   if (action === 'settings-rule') { await ruleSet(control.dataset.rule, control.dataset.val); return; }
   if (action === 'settings-preset') { rulePresetShow(Number(control.dataset.preset)); return; }
   if (action === 'settings-preset-apply') { await rulePresetApply(); return; }
-  // Share, the copies switch, Clean up now and "Helpers may mark tickets Done" first show a review (settings.js).
+  // Share, the copies switch and Clean up now first show a review (settings.js).
   if (action === 'settings-share') { settingsReviewOpen('share', control); return; }
-  if (action === 'workflow-set') { settingsReviewOpen('workflow', control); return; }
   if (action === 'reviewer-set') { await reviewerSwitch(); return; }
   if (action === 'reviewer-kind') { await reviewerKindToggle(control); return; }
   if (action === 'release-merge-set') { await releaseMergeSwitch(); return; }
+  if (action === 'queue-check') { await mergeQueueCheck(control); return; }
   if (action === 'prepare-set') { await prepareSwitch(); return; }
   if (action.startsWith('people-')) { await peopleAction(action, control); return; }
   if (action === 'auto-reviewer-set') { await reviewSwitch('auto'); return; }
@@ -1650,6 +1675,7 @@ main.addEventListener('click', async event => {
   if (action === 'relay-reconnect') { await relayReconnect(control); return; }
   if (action === 'relay-connect') { await relayConnect(); return; }
   if (action === 'relay-web-app') { await relayWebApp(control); return; }
+  if (action === 'relay-rule') { await relayRule(control); return; }
   if (action === 'relay-note') { await relayNote(); return; }
   if (action === 'addon-shared') { if (!settingsBusy.has('shared')) await settingsSend('look.shared', {on:control.dataset.on === 'true'}, 'shared'); return; }
   if (action === 'settings-addon') {
@@ -1754,6 +1780,7 @@ main.addEventListener('click', async event => {
     render();
   }
   if (action === 'addon-more') { const n = control.dataset.name; if (addonOpen.has(n)) addonOpen.delete(n); else addonOpen.add(n); render(); }
+  if (action === 'switch-here') turnOnHere(String(control.dataset.keys || '').split(' ').filter(Boolean), control);
   if (action === 'need') openNeed(array(state.needs).find(n => n.id === control.dataset.need), control);
   if (action === 'retry-addon') loadAddon(shownAddon(), true);
   if (action === 'start') {
@@ -1907,7 +1934,10 @@ else {
     const whenShown = fn => () => { if (document.visibilityState !== 'hidden') fn(); };
     let poll = setInterval(whenShown(refresh), 3000), pending;
     const cadence = up => { clearInterval(poll); poll = setInterval(whenShown(refresh), up ? 20000 : 3000); };
-    document.addEventListener('visibilitychange', whenShown(refresh));
+    const comeBack = whenShown(() => { window.orchCameBack = true; refresh(); });
+    document.addEventListener('visibilitychange', comeBack);
+    // its window picked again without having been hidden (a second screen): the same, not twice in a row
+    window.addEventListener?.('focus', () => { if (Date.now() - lastFetch > 2000) comeBack(); });
     if (typeof EventSource !== 'undefined') {
       const onRev = () => { clearTimeout(pending); pending = setTimeout(whenShown(refresh), 50); };
       sharedEvents(window, onRev, cadence);

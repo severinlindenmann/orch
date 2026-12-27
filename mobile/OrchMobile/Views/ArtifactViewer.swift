@@ -9,7 +9,10 @@ struct ArtifactApproval {
 
 @MainActor
 struct ArtifactViewer: View {
-    let item: ArtifactItem
+    /// What was tapped. A file still on the computer becomes `fetched` once it is here.
+    private let given: ArtifactItem
+    @State private var fetched: ArtifactItem?
+    private var item: ArtifactItem { fetched ?? given }
     var approval: ArtifactApproval? = nil
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -34,7 +37,7 @@ struct ArtifactViewer: View {
     }
 
     init(item: ArtifactItem, approval: ArtifactApproval? = nil) {
-        self.item = item
+        given = item
         self.approval = approval
     }
 
@@ -111,7 +114,7 @@ struct ArtifactViewer: View {
                         .themeFont(13).foregroundStyle(Theme.muted)
                 }
             }
-            if item.canGiveFeedback {
+            if item.canGiveFeedback && offersFeedback {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 10) { bottomButtons }
                     VStack(spacing: 10) { bottomButtons }
@@ -172,7 +175,12 @@ struct ArtifactViewer: View {
     /// "Looks good" only once the content is on screen: never approve something that was not seen.
     private var canApprove: Bool {
         guard case .ready(let content) = loadState else { return false }
-        switch content { case .quickLook, .shareOnly, .link: return false; default: return true }
+        return content.canApprove
+    }
+    /// No button that can never be pressed: while it loads the button waits, after that it works or is not there.
+    private var offersFeedback: Bool {
+        if case .loading = loadState { return true }
+        return canApprove
     }
 
     private var canComment: Bool {
@@ -181,7 +189,7 @@ struct ArtifactViewer: View {
         case .publish(.page), .publish(.bundle): return true
         case .data(_, _, let mime): return mime == "application/pdf" || mime.hasPrefix("image/")
         case .publish(.file(let file)): return file.type == "application/pdf" || file.type.hasPrefix("image/")
-        case .quickLook, .shareOnly, .link, .text: return false
+        case .quickLook, .webVideo, .shareOnly, .link, .text: return false
         }
     }
 
@@ -190,15 +198,20 @@ struct ArtifactViewer: View {
         case .loading:
             VStack(spacing: 12) {
                 ProgressView().tint(Theme.brand)
+                if item.away != nil {
+                    Text("Fetching it from the computer…").themeFont(15).foregroundStyle(Theme.muted)
+                        .accessibilityIdentifier("artifact-fetching")
+                }
                 // a file from the relay shows how far it is (ORCH-3434)
                 if let id = item.blobId, let f = TransferProgress.shared.fraction(id) {
                     ProgressView(value: f).tint(Theme.brand).frame(maxWidth: 220)
                     Text(TransferMath.percent(f)).themeFont(13).foregroundStyle(Theme.muted).monospacedDigit()
                 }
-            }.accessibilityElement(children: .ignore).accessibilityLabel("Loading preview")
+            }.accessibilityElement(children: .ignore).accessibilityLabel(item.away != nil ? "Fetching it from the computer" : "Loading preview")
+                .accessibilityIdentifier("artifact-loading")
         case .failed(let message):
             VStack(spacing: 16) {
-                Text(message).themeFont(16).multilineTextAlignment(.center)
+                Text(message).themeFont(16).multilineTextAlignment(.center).accessibilityIdentifier("artifact-problem")
                 Button("Try again") { retry += 1 }.buttonStyle(ArtifactTextButtonStyle())
             }.padding(20)
         case .ready(let content): surface(content)
@@ -216,23 +229,30 @@ struct ArtifactViewer: View {
             if file.type == "application/pdf" { PDFSurface(data: file.bytes, commentMode: commentMode, store: store) }
             else if file.type.hasPrefix("image/") { ImageSurface(data: file.bytes, commentMode: commentMode, store: store) }
         case .quickLook(let url): QuickLookPreview(url: url)
+        case .webVideo(let url): WebVideoPlayer(url: url).accessibilityIdentifier("artifact-video")
         case .text(let text, _): TextFileSurface(text: text)
         case .shareOnly(let url, let name, let size):
             VStack(spacing: 14) {
                 Image(systemName: "doc").themeFont(40).foregroundStyle(Theme.muted)
                 Text(name).themeFont(17, .semibold).multilineTextAlignment(.center)
                 Text(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)).themeFont(14).foregroundStyle(Theme.muted)
-                ShareLink(item: url) { Label("Open in Files", systemImage: "square.and.arrow.up") }
+                ShareLink(item: url) { Label("Open in another app", systemImage: "square.and.arrow.up") }
                     .buttonStyle(ArtifactTextButtonStyle()).accessibilityIdentifier("artifact-share-file")
             }.padding(20)
         case .link(let url):
-            Button("Open in Safari") { if let safe = SafeLink.url(url.absoluteString) { openURL(safe) } }.buttonStyle(ArtifactTextButtonStyle())
+            Button("Open page") { if let safe = SafeLink.url(url.absoluteString) { openURL(safe) } }.buttonStyle(ArtifactTextButtonStyle())
         }
     }
 
     private func load() async {
         loadState = .loading
         do {
+            if let away = item.away {
+                guard case .topic(let workspace, let ticket)? = item.conversation else { throw PublishError.broken }
+                let file = try await model.fetchFile(away, workspace: workspace, ticket: ticket)
+                fetched = ArtifactItem(file, in: item.conversation)   // the new id loads it (`.task(id:)`)
+                return
+            }
             let content: ArtifactSurfaceContent
             switch item.kind {
             case .html:
@@ -245,7 +265,7 @@ struct ArtifactViewer: View {
                 } else if PublishLink.isPublishedFile(url) {
                     throw PublishError.broken   // a shared file whose key did not come with it opens nowhere (ORCH-2540)
                 } else if ["http", "https"].contains(url.scheme?.lowercased()) {
-                    content = .link(url)   // an app or any other page: the external browser, never in-app (no pins there in v3)
+                    content = .link(url)   // an app or any other page: the page over the app (`InAppLink`), no pins there
                 } else { throw PublishError.broken }
             case .pdf, .image, .file:
                 let loaded: Data?
@@ -270,14 +290,10 @@ struct ArtifactViewer: View {
 
     private func fileContent(_ bytes: Data, name: String, mime: String) throws -> ArtifactSurfaceContent {
         if mime.hasPrefix("text/html"), let html = String(data: bytes, encoding: .utf8) { return .publish(.page(html: html, name: name)) }
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("orch-preview-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let safe = ArtifactItem.previewName(name).safe
-        let url = folder.appendingPathComponent(safe)
-        do { try bytes.write(to: url, options: .atomic) }
-        catch { try? FileManager.default.removeItem(at: folder); throw error }
+        let url = try OpenedFiles.write(bytes, name: safe)
         if let temporaryDirectory { try? FileManager.default.removeItem(at: temporaryDirectory) }
-        temporaryDirectory = folder
+        temporaryDirectory = url.deletingLastPathComponent()
         shareURL = url   // the share icon in the top bar, also for PDFs and pictures
         if mime == "application/pdf" {
             pageCount = PDFDocument(data: bytes)?.pageCount
@@ -285,6 +301,7 @@ struct ArtifactViewer: View {
         }
         if mime.hasPrefix("image/") { return .data(bytes, name: name, mime: mime) }
         if FileFace.opensAsText(name: safe, mime: mime), let text = FileFace.text(of: bytes) { return .text(text, name: name) }
+        if FileFace.isWebVideo(safe) { return .webVideo(url) }
         return ArtifactItem.canPreview(fileName: url.lastPathComponent) ? .quickLook(url) : .shareOnly(url, name: name, size: bytes.count)
     }
 
@@ -298,7 +315,7 @@ struct ArtifactViewer: View {
                 switch problem {
                 case .attachmentTooBig: sendError = "A voice comment is too large to send. Record a shorter comment."
                 case .nothingToSend, .badFeedback: sendError = "Add text or a voice recording to each comment before sending."
-                case .badTarget, .feedbackNeedsTicket, .generalWithTicket: sendError = "These comments need a topic to send to."
+                case .badTarget, .feedbackNeedsTicket, .generalWithTicket: sendError = "These comments need a ticket to send to."
                 default: sendError = "Could not send this feedback. Please try again."
                 }
             } catch { sendError = "Could not send this feedback. Please try again." }

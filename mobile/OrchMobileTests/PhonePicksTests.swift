@@ -91,8 +91,11 @@ final class PhonePicksTests: XCTestCase {
 
         before = counts()
         model.archiveChat(.general(workspace: ws))
+        XCTAssertEqual(counts(), before, "General chat is always there: no Archive, no haptic (ORCH-6216)")
+        let ticket = try XCTUnwrap(model.allWorkspaceSummaries.flatMap(\.topics).first).id
+        model.archiveChat(ticket)
         XCTAssertEqual(model.hapticCount(.firm), before[.firm]! + 1, "Archive: firm")
-        model.moveBack(.general(workspace: ws))
+        model.moveBack(ticket)
 
         XCTAssertEqual(Haptic.allCases.count, 5, "five fixed haptics")
     }
@@ -225,20 +228,9 @@ final class PhonePicksTests: XCTestCase {
                          topics: [], openQuestions: open)
     }
 
-    func testFiltersAndSlimRowsFromSixWorkspaces() {
+    func testSlimRowsFromSixWorkspaces() {
         XCTAssertFalse(WorkspacesListRules.isMany(5), "five or fewer: the list looks as before")
         XCTAssertTrue(WorkspacesListRules.isMany(6))
-        let all = [summary("ws_a", unread: 2, at: "2026-12-08T10:00:00Z"), summary("ws_b", open: 1, at: "2026-12-08T11:00:00Z"),
-                   summary("ws_c", unread: 1, open: 2, at: "2026-12-08T09:00:00Z"), summary("ws_d", at: "2026-12-08T12:00:00Z")]
-        XCTAssertEqual(WorkspacesListRules.filtered(all, .all).count, 4)
-        XCTAssertEqual(WorkspacesListRules.ordered(WorkspacesListRules.filtered(all, .needsYou)).map(\.id), ["ws_b", "ws_c"],
-                       "one list by time, only those that wait for an OK")
-        XCTAssertEqual(WorkspacesListRules.ordered(WorkspacesListRules.filtered(all, .unread)).map(\.id), ["ws_a", "ws_c"])
-        XCTAssertEqual(WorkspacesListRules.filterLabel(.all, count: 20), "All 20")
-        XCTAssertEqual(WorkspacesListRules.filterLabel(.needsYou, count: 2), "Needs your OK 2")
-        XCTAssertEqual(WorkspacesListRules.filterLabel(.unread, count: 3), "Unread 3")
-        XCTAssertEqual(WorkspaceFilter.allCases, [.all, .needsYou, .unread])
-        XCTAssertFalse(WorkspacesListRules.emptyText(.needsYou).isEmpty)
     }
 
     func testSearchFindsWorkspacesByTheNameTheListShows() {

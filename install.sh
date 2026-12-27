@@ -9,7 +9,14 @@ set -eu
 ORIG_PATH="$PATH"
 if ! command -v uv >/dev/null 2>&1; then
   echo "Installing uv ..."
-  curl -LsSf https://astral.sh/uv/install.sh | sh
+  # uv-begin: not `curl | sh`: there a failed download is an empty script that "succeeds" (ORCH-6239).
+  { UV_SETUP="$(curl -LsSf --retry 5 --retry-max-time 120 https://astral.sh/uv/install.sh)" &&
+    printf '%s\n' "$UV_SETUP" | sh; } || {
+    rc=$?
+    echo "orch install stopped while setting up uv, the tool that installs orch (exit code $rc; its details are above). Next: install uv yourself from https://docs.astral.sh/uv/getting-started/installation/, then run the install line again." >&2
+    exit 1
+  }
+  # uv-end
   PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
   export PATH
 fi
@@ -79,7 +86,43 @@ if ! find_prog tmux >/dev/null; then
   fi
 fi
 # tmux-end
-uv tool install --reinstall --refresh "$SPEC"
+# tested-begin (workspace/tests/test_tested_versions.py runs this part alone)
+# orch's packages come at the versions orch was tested with, not the newest on PyPI (ORCH-5187). An older orch has no
+# such list, and an older uv can not read it: then uv picks the versions, and one line says so.
+TESTED=""
+TESTED_TMP=""
+if [ -d "$REPO" ]; then
+  if [ -f "$REPO/workspace/tested-versions.txt" ]; then TESTED="$REPO/workspace/tested-versions.txt"; fi
+else
+  case "$R" in
+    https://github.com/*)
+      TESTED_TMP="$(mktemp)"
+      CODE="$(curl -sSL --retry 5 --retry-max-time 120 -o "$TESTED_TMP" -w '%{http_code}' \
+        "https://raw.githubusercontent.com/${R#https://github.com/}/$REF/workspace/tested-versions.txt")" || CODE=000
+      # a sign-in page of a network answers 200 too: only a real list counts
+      if [ "$CODE" = 200 ] && grep -qvE '^(#.*|[a-z0-9._-]+==[A-Za-z0-9.+!]+)?$' "$TESTED_TMP"; then CODE="200, not the list"; fi
+      case "$CODE" in
+        200) TESTED="$TESTED_TMP" ;;
+        404) ;;
+        *)
+          rm -f "$TESTED_TMP"
+          echo "orch install stopped: the list of tested package versions could not be downloaded from raw.githubusercontent.com (answer $CODE). Next: check the internet connection, then run the install line again." >&2
+          exit 1 ;;
+      esac ;;
+  esac
+fi
+if [ -n "$TESTED" ] && ! uv tool install --help 2>/dev/null | grep -q -e --build-constraints; then TESTED=""; fi
+if [ -n "$TESTED" ]; then
+  RC=0
+  uv tool install --reinstall --refresh --constraints "$TESTED" --build-constraints "$TESTED" "$SPEC" || RC=$?
+else
+  echo "Note: no list of tested package versions could be used, so uv picks the newest ones."
+  RC=0
+  uv tool install --reinstall --refresh "$SPEC" || RC=$?
+fi
+if [ -n "$TESTED_TMP" ]; then rm -f "$TESTED_TMP"; fi
+if [ "$RC" != 0 ]; then exit "$RC"; fi
+# tested-end
 # The install record (orch-install.json) is written here, by this installer, into orch's own tool environment.
 # No orch command writes it: an agent cannot make its own workspace a test or dev install.
 TOOL_DIR="$(uv tool dir)/orch-workspace"

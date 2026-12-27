@@ -14,7 +14,7 @@ function context(items, extra = {}) {
     needsList:() => [], state:{}, starting:new Set(), sorted:v => v, STATUS_CHOICES:helpers.STATUS_CHOICES,
     heading:(...text) => h('h1', {}, text), now:() => new Date(), parse:() => null, capitalise:v => v, iconEl:n => h('i', {}, n),
     emptyRow:text => h('p', {}, text), card:(key,title,count,body) => h('section', {}, title,count,body),
-    activeTicket:() => true, ticketAttentionChip:() => null, titleTag:() => null, ...extra});
+    activeTicket:() => true, titleTag:() => null, ...extra});
   for (const file of ['home', 'tickets']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/' + file + '.js'), 'utf8'), c);
   return c;
 }
@@ -46,9 +46,9 @@ test('list groups have owner order and every ticket belongs to exactly one group
   items.push({id:'question',status:'active',questions:[{text:'Choose?'}]});
   const groups = context(items).ticketGroups(items);
   // ORCH-62: a waiting ticket without an open question is in its own group, not Needs you
-  assert.deepEqual(Array.from(groups, g => g.title), ['Needs you','Working','Waiting','To do','Backlog','Review','Done']);
+  assert.deepEqual(Array.from(groups, g => g.title), ['Needs you','Review','Being built','Pull request needs work','Built, waits for the merge','To do','Waiting','Backlog','Done']);
   // ORCH-152: To do (ready) and Backlog (open, where new tickets land) are two groups
-  assert.deepEqual(Array.from(groups, g => Array.from(g.tickets, t => t.id)), [['question'],['active'],['waiting'],['ready'],['open'],['review'],['done']]);
+  assert.deepEqual(Array.from(groups, g => Array.from(g.tickets, t => t.id)), [['question'],['review'],['active'],[],[],['ready'],['waiting'],['open'],['done']]);
 });
 // Home A (ORCH-3902): the questions are Needs you rows; what does not fit is one link to Review.
 test('home: the questions are Needs you rows (a read-only copy opens the ticket); the rest is one link to Review', () => {
@@ -174,7 +174,7 @@ test('private settings card: move button, allow button, hidden when clear, no sn
   assert.equal(nodes(c.privateCard({git_private:{count:0, lines:[], pending:[unsafe(1), unsafe(2), unsafe(3)]}}), n => n.attrs?.className === 'card').length, 1);
 });
 
-test('Helpers at once (Settings > Limits): No limit by default, then 2 to 20, a select saved on change', () => {
+test('Never more than (Settings > Limits): No limit by default, then 2 to 20, a select saved on change', () => {
   const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings.js'), 'utf8');
   const start = src.indexOf('const LIVE_MAX_CHOICES'), end = src.indexOf('function shareCard');
   const h = (tag, attrs, ...children) => ({tag, attrs, children:children.flat(Infinity).filter(c => c != null)});
@@ -182,18 +182,19 @@ test('Helpers at once (Settings > Limits): No limit by default, then 2 to 20, a 
   vm.runInContext(src.slice(start, end), c);
   const all = (n, f) => !n || typeof n !== 'object' ? [] : [...(f(n) ? [n] : []), ...(n.children || []).flatMap(x => all(x, f))];
   const text = n => typeof n === 'string' ? n : (n.children || []).map(text).join(' ');
-  const card = vm.runInContext('helpersAtOnceCard', c)({});
+  const card = vm.runInContext('neverMoreRow', c)({});
   const pick = all(card, n => n.attrs?.['data-key'] === 'settings-live-max')[0];
   assert.equal(pick.tag, 'select'); assert.equal(pick.value, 'none');
   assert.deepEqual(all(pick, n => n.tag === 'option').map(o => o.children[0]), ['No limit', ...Array.from({length:19}, (_, i) => String(i + 2))]);
-  assert.match(text(card), /Helpers at once/); assert.match(text(card), /Any number of helpers/);
-  const four = vm.runInContext('helpersAtOnceCard', c)({live_max:4});
+  assert.match(text(card), /Never more than/); assert.doesNotMatch(text(card), /Helpers at once/); assert.match(text(card), /A hard stop for your own Start too/);
+  assert.equal(pick.attrs['aria-label'], 'Never more than');
+  const four = vm.runInContext('neverMoreRow', c)({live_max:4});
   assert.equal(all(four, n => n.attrs?.['data-key'] === 'settings-live-max')[0].value, '4');
   assert.match(text(four), /When 4 helpers are working, the next one waits in line/);
-  assert.equal(all(vm.runInContext('helpersAtOnceCard', c)({live_max:99}), n => n.tag === 'select')[0].value, 'none');
+  assert.equal(all(vm.runInContext('neverMoreRow', c)({live_max:99}), n => n.tag === 'select')[0].value, 'none');
   const limits = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings-limits.js'), 'utf8');
-  assert.ok(limits.includes('? helpersAtOnceCard(settings) : null'), 'on Limits only while a hard limit is set (ORCH-4530)');
-  assert.ok(src.includes("h('a', {href:'#settings/limits'}, 'Limits')"), 'Your helper points to Limits');
+  assert.ok(limits.includes("slLimitRow(settings, 'workspace.auto_max', [line, hint]), neverMoreRow(settings)"), 'always on Limits, in the Helpers card (ORCH-5017)');
+  assert.ok(src.includes("h('a', {href:'#settings/limits'}, 'Limits'))"), 'Your helper points to Limits');
 });
 
 test('ORCH-4891: Model for each kind of work is a list only for a helper that takes a model', () => {
@@ -221,39 +222,36 @@ test('ORCH-227: a Settings choice shows at once with Saving…, a second click w
   let renders = 0;
   const c = vm.createContext({h, snapshot:false, render:() => { renders++; }});
   vm.runInContext(src.slice(src.indexOf('const settingsBusy'), src.indexOf('const addonOpen')), c);
-  vm.runInContext(src.slice(src.indexOf('const FULL_WARNING'), src.indexOf('// What helpers need')), c);
   vm.runInContext(src.slice(src.indexOf('const LIVE_MAX_CHOICES'), src.indexOf('function shareCard')), c);
   const all = (n, f) => !n || typeof n !== 'object' ? [] : [...(f(n) ? [n] : []), ...(n.children || []).flatMap(x => all(x, f))];
-  const checked = card => all(card, n => n.tag === 'input' && n.checked)[0]?.attrs.value;
-  const saving = (card, key) => all(card, n => n.attrs?.['data-key'] === 'settings-saving-' + key).length;
+  const pending = vm.runInContext('settingsPending', c), savingNote = vm.runInContext('settingsSaving', c);
+  const shown = saved => pending.has('permissions') ? pending.get('permissions') : saved;  // as every card reads it
+  const saving = key => all(savingNote(key), n => n.attrs?.['data-key'] === 'settings-saving-' + key).length;
   const choose = vm.runInContext('settingsChoose', c), busy = vm.runInContext('settingsBusy', c);
   // the server answers slowly: the clicked choice is drawn at once, with Saving…, never the old one
   const sent = [];
   let finish;
   const send = mode => () => { busy.add('permissions'); sent.push(mode); return new Promise(done => { finish = () => { busy.delete('permissions'); done({ok:true}); }; }); };
   const first = choose('permissions', 'ask', send('ask'));
-  const card = vm.runInContext('permissionsCard', c)({permissions:'auto'});
-  assert.equal(checked(card), 'ask', 'the click shows at once');
-  assert.equal(saving(card, 'permissions'), 1, 'with Saving…');
-  assert.equal(all(card, n => n.tag === 'input' && n.attrs.disabled).length, 0, 'a second click is possible');
+  assert.equal(shown('auto'), 'ask', 'the click shows at once');
+  assert.equal(saving('permissions'), 1, 'with Saving…');
   // a second click while the first saves is kept and sent after it; the last click wins
   assert.equal(await choose('permissions', 'full', send('full')), null);
-  assert.equal(checked(vm.runInContext('permissionsCard', c)({permissions:'auto'})), 'full');
+  assert.equal(shown('auto'), 'full');
   finish();
   await new Promise(r => setTimeout(r, 0));
   assert.deepEqual(sent, ['ask', 'full']);
   finish();
   await first;
-  const after = vm.runInContext('permissionsCard', c)({permissions:'full'});
-  assert.equal(checked(after), 'full'); assert.equal(saving(after, 'permissions'), 0, 'no Saving… once saved');
+  assert.equal(pending.has('permissions'), false); assert.equal(saving('permissions'), 0, 'no Saving… once saved');
   // a failed save falls back to what the server says
   const failed = choose('live', 4, () => Promise.resolve({ok:false}));
   await failed;
-  assert.equal(all(vm.runInContext('helpersAtOnceCard', c)({live_max:null}), n => n.tag === 'select')[0].value, 'none');
-  // Helpers at once shows the picked number at once too
+  assert.equal(all(vm.runInContext('neverMoreRow', c)({live_max:null}), n => n.tag === 'select')[0].value, 'none');
+  // Never more than shows the picked number at once too
   choose('live', 6, () => new Promise(() => {}));
-  const live = vm.runInContext('helpersAtOnceCard', c)({live_max:null});
-  assert.equal(all(live, n => n.tag === 'select')[0].value, '6'); assert.equal(saving(live, 'live'), 1);
+  const live = vm.runInContext('neverMoreRow', c)({live_max:null});
+  assert.equal(all(live, n => n.tag === 'select')[0].value, '6'); assert.equal(all(live, n => n.attrs?.['data-key'] === 'settings-saving-live').length, 1);
   assert.ok(renders > 0);
 });
 
@@ -358,7 +356,7 @@ test('Settings helper cards (fb10): title, one sentence and an example each; cop
   const all = (n, f) => !n || typeof n !== 'object' ? [] : [...(f(n) ? [n] : []), ...(n.children || []).flatMap(x => all(x, f))];
   const text = n => typeof n === 'string' ? n : (n.children || []).map(text).join(' ');
   const get = name => vm.runInContext(name, c);
-  for (const [fn, title, key] of [['shareCard', 'Tell teammates about orch', 'settings-share'], ['workflowCard', 'Let helpers finish tickets', 'settings-workflow'], ['copiesCard', 'Several helpers at once', 'settings-copies']]) {
+  for (const [fn, title, key] of [['shareCard', 'Tell teammates about orch', 'settings-share'], ['copiesCard', 'Several helpers at once', 'settings-copies']]) {
     for (const settings of [{share:false, agents_may_finish:false, copies:'off'}, {share:true, agents_may_finish:true, copies:'together'}]) {
       const card = get(fn)(settings), t = text(card);
       assert.ok(t.includes(title), fn + ' title');
@@ -370,10 +368,9 @@ test('Settings helper cards (fb10): title, one sentence and an example each; cop
   const off = get('copiesCard')({copies:'off'}), on = get('copiesCard')({copies:'together'});
   assert.equal(all(off, n => n.attrs?.['data-key'] === 'settings-copies-details').length, 0, 'no copy details while off');
   assert.equal(all(on, n => n.attrs?.['data-key'] === 'settings-copies-details').length, 1, 'copy details while on');
-  assert.doesNotMatch(text(get('workflowCard')({})), /Review/);
 });
 
-test('Settings review step: Share, the copies switch, Clean up now and "Helpers may mark tickets Done" show a plain review, then one click', async () => {
+test('Settings review step: Share, the copies switch and Clean up now show a plain review, then one click', async () => {
   const calls = [], focused = [];
   const c = context([], {snapshot:false, addons:() => [], render:() => {}, document:{querySelector:sel => ({focus:() => focused.push(sel)})},
     act:async (op, args) => { calls.push(JSON.stringify([op, args])); return {ok:true}; }});
@@ -385,7 +382,6 @@ test('Settings review step: Share, the copies switch, Clean up now and "Helpers 
   assert.equal(panels(c.settingsPage()).length, 0, 'no review until a control is clicked');
   const cases = [
     ['share', 'shareCard', 'settings-switch-share', 'Share', /^Your team will see that this workspace uses orch\./, /AGENTS\.md/, ['share.set', {on:true}]],
-    ['workflow', 'workflowCard', 'settings-switch-workflow', 'Turn on', /^Helpers will mark their finished work Done themselves\./, /waiting for your check stay there/, ['workflow.set', {on:true}]],
     ['copies-switch', 'copiesCard', 'settings-switch-copies', 'Turn off', /^Helpers will all work in your own folder/, /Your own files are not touched/, ['copies.set', {mode:'off'}]],
     ['copies-clean', 'copiesCard', 'settings-copies-clean', 'Clean up', /no helper needs any more will be removed/, /^Up to 3 copies will be removed.*Your own files are not touched\.$/, ['copies.clean', {}]],
   ];
@@ -419,7 +415,7 @@ test('Settings review step: Share, the copies switch, Clean up now and "Helpers 
   assert.equal(panels(c.shareCard(settings)).length, 0);
   // the review words follow the current state: turning things off says what stays
   Object.assign(settings, {share:true, agents_may_finish:true, copies:'off', copies_disk:{copies:0, bytes:0}});
-  for (const [id, cardFn, verb, re] of [['share', 'shareCard', 'Stop sharing', /taken out of AGENTS\.md/], ['workflow', 'workflowCard', 'Turn off', /already Done stay Done/],
+  for (const [id, cardFn, verb, re] of [['share', 'shareCard', 'Stop sharing', /taken out of AGENTS\.md/],
     ['copies-switch', 'copiesCard', 'Turn on', /At most 4 copies/], ['copies-clean', 'copiesCard', 'Clean up', /no copies right now, so nothing will be removed/]]) {
     settings.copies = id === 'copies-clean' ? 'together' : 'off';  // the copy details (Clean up now) show only while it is on
     c.settingsReviewOpen(id, {disabled:false, dataset:{key:'x'}});
@@ -442,9 +438,9 @@ test('Settings review step: Share, the copies switch, Clean up now and "Helpers 
   assert.equal(panels(c.shareCard(settings)).length, 0);
 });
 
-test('app.js: the four Settings controls open the review; only the review buttons send; Escape cancels', () => {
+test('app.js: the three Settings controls open the review; only the review buttons send; Escape cancels', () => {
   const app = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/app.js'), 'utf8');
-  for (const [action, id] of [['settings-share', 'share'], ['workflow-set', 'workflow'], ['copies-switch', 'copies-switch'], ['copies-clean', 'copies-clean']]) {
+  for (const [action, id] of [['settings-share', 'share'], ['copies-switch', 'copies-switch'], ['copies-clean', 'copies-clean']]) {
     assert.ok(app.includes(`if (action === '${action}') { settingsReviewOpen('${id}', control); return; }`), action);
   }
   assert.doesNotMatch(app, /settingsSend\('(share\.set|workflow\.set|copies\.clean)'/, 'these actions are sent from the review only');
@@ -474,7 +470,7 @@ test('settings: the folder is shown by its name with Copy path, no raw path and 
     const name = nodes(ws, n => n.attrs?.['data-key'] === 'settings-folder-name')[0];
     assert.equal(name.textContent, folder.split('/').pop());
     assert.equal(name.attrs.title, folder, 'the full path only on hover');
-    assert.equal(nodes(ws, n => n.attrs?.['data-key'] === 'settings-copy-path')[0].attrs['data-copy'], folder);
+    assert.equal(nodes(ws, n => n.attrs?.['data-key'] === 'settings-copy-path')[0].attrs['data-copy-text'], folder);
     assert.equal(nodes(ws, n => String(n.textContent ?? '').includes('/Users/')).length, 0, 'no raw path on the page');
     assert.equal(nodes(page, n => n.tag === 'details' || n.tag === 'summary').length, 0, 'Settings has no fold (no More toggle)');
   }
@@ -634,7 +630,7 @@ test('Watch live and Stop exist only while a helper is at work (not on a ticket 
   // ORCH-70: a running helper has its Focus button in the header (ORCH-816: never a link to an old Focus page). ORCH-2155
   // (draft A): Stop takes Continue's place in the bar; the helper bar (with its own pair) shows only when the header does not
   assert.equal((ticket.match(/ticketButton\((idle \? 'Stop idle helper' : )?'Stop'/g) || []).length, 1);
-  assert.match(ticket, /function ticketWorkingStrip[\s\S]*?ticketButton\(\[iconEl\('stop'\), idle \? 'Stop idle helper' : 'Stop'\], 'outline sm'[\s\S]*?ticketBar\(t, run, \[stop\], menu, false\)/);
+  assert.match(ticket, /function ticketWorkingStrip[\s\S]*?ticketButton\(\[iconEl\('stop'\), idle \? 'Stop idle helper' : 'Stop'\], 'outline sm'[\s\S]*?ticketBar\(t, run, \[stop\], menu\)/);
   assert.match(ticket, /function ticketBar[\s\S]*?if \(live\) \{\s*first = typeof liveFocusButton === 'function' \? liveFocusButton\(t, true\)/);
   assert.match(ticket, /working && !helperLive( && [^?\n]+)? \? agentBar\(t\)/);
   assert.doesNotMatch(ticket, /Watch live ↗/);
@@ -693,7 +689,7 @@ test('Settings: the kinds accepted for me are checkboxes under the switch; Draft
   assert.deepEqual(calls, [JSON.stringify(['reviewer.kinds', {kinds:['bug', 'small_bug', 'small_feature']}])]);
 });
 
-test('Settings: "Prepare tickets when I save" is on by default and saves at once through prepare.set (ORCH-741)', async () => {
+test('Settings: "Prepare new tickets when I save" is on by default and saves at once through prepare.set (ORCH-741)', async () => {
   const calls = [];
   const c = context([], {snapshot:false, addons:() => [], render:() => {}, document:{querySelector:() => null},
     act:async (op, args) => { calls.push(JSON.stringify([op, args])); return {ok:true}; }});
@@ -701,59 +697,59 @@ test('Settings: "Prepare tickets when I save" is on by default and saves at once
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings.js'), 'utf8'), c);
   c.state.settings = {prepare_daily_limit:30};  // no value yet = on (the default)
   const text = n => typeof n === 'string' ? n : n.textContent != null ? String(n.textContent) : (n.children || []).map(text).join(' ');
-  const card = c.prepareCard(c.state.settings), sw = nodes(card, n => n.attrs?.role === 'switch')[0];
-  assert.equal(sw.attrs['aria-label'], 'Prepare tickets when I save'); assert.equal(sw.attrs['aria-checked'], true);
+  const card = c.prepareRow(c.state.settings), sw = nodes(card, n => n.attrs?.role === 'switch')[0];
+  assert.equal(sw.attrs['aria-label'], 'Prepare new tickets when I save'); assert.equal(sw.attrs['aria-checked'], true);
   assert.equal(sw.attrs['data-action'], 'prepare-set');
-  assert.match(text(card), /It does no work until you press Start\. At most 30 tickets a day\./);
+  assert.match(text(card), /It does no work until you press Start\./); assert.doesNotMatch(text(card), /At most/, 'the daily cap is the row under it (ORCH-5017)');
   assert.doesNotMatch(text(card), /costs/, 'an older core without a cost: no cost line');
-  assert.match(text(c.prepareCard({prepare_daily_limit:30, prepare_cost:'about $0.50'})), /At most 30 tickets a day\. Each one costs about \$0\.50\./, 'ORCH-3411: the cost next to the switch');
+  assert.match(text(c.prepareRow({prepare_daily_limit:30, prepare_cost:'about $0.50'})), /until you press Start\. Each one costs about \$0\.50\./, 'ORCH-3411: the cost next to the switch');
   await c.prepareSwitch();
   assert.deepEqual(calls, [JSON.stringify(['prepare.set', {on:false}])]);
   c.state.settings.prepare_on_save = false;
-  assert.equal(nodes(c.prepareCard(c.state.settings), n => n.attrs?.role === 'switch')[0].attrs['aria-checked'], false);
+  assert.equal(nodes(c.prepareRow(c.state.settings), n => n.attrs?.role === 'switch')[0].attrs['aria-checked'], false);
   await c.prepareSwitch();
   assert.equal(calls[1], JSON.stringify(['prepare.set', {on:true}]));
 });
 
-// ORCH-58: the number goes before every title in the list and on the board; a search opens a folded group that holds a hit.
-test('Settings: "Put new versions live without my click" is one switch that saves at once through release_merge.set (ORCH-79)', async () => {
+// ORCH-5019: the two merge queue settings that needed the file get a card on the add-on's own Settings page.
+test('Pull requests add-on page: the Merge queue card shows the two settings and each click runs the add-on\'s own act (ORCH-5019)', async () => {
   const calls = [];
-  const c = context([], {snapshot:false, addons:() => [], render:() => {}, document:{querySelector:() => null},
+  let renders = 0;
+  const c = context([], {snapshot:false, addons:() => [], render:() => { renders++; }, document:{querySelector:() => null},
     act:async (op, args) => { calls.push(JSON.stringify([op, args])); return {ok:true}; }});
   c.window.orch = {toast() {}};
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings.js'), 'utf8'), c);
-  c.state.settings = {release_merge_on:false};
   const text = n => typeof n === 'string' ? n : n.textContent != null ? String(n.textContent) : (n.children || []).map(text).join(' ');
-  const card = c.releaseMergeCard(c.state.settings), sw = nodes(card, n => n.attrs?.role === 'switch')[0];
-  assert.equal(sw.attrs['aria-label'], 'Put new versions live without my click'); assert.equal(sw.attrs['aria-checked'], false);
-  assert.equal(sw.attrs['data-action'], 'release-merge-set');
-  assert.match(text(card), /A release where all tests passed goes live by itself with your GitHub login\. You get the short highlights afterwards\. Off: you decide on the card\./);
-  assert.doesNotMatch(text(card), /green|Merge/);
-  await c.releaseMergeSwitch();
-  assert.deepEqual(calls, [JSON.stringify(['release_merge.set', {on:true}])]);
-  c.state.settings.release_merge_on = true;
-  assert.equal(nodes(c.releaseMergeCard(c.state.settings), n => n.attrs?.role === 'switch')[0].attrs['aria-checked'], true);
-  await c.releaseMergeSwitch();
-  assert.equal(calls[1], JSON.stringify(['release_merge.set', {on:false}]));
+  const addon = {name:'pull-requests', label:'Pull requests', description:'Pull requests on GitHub', active:true, removable:true};
+  c.state.settings = {pull_requests:true, addons:[addon], merge_queue_choices:{max_group:8, group_check:'github', bases:['develop']}};
+  const page = c.addonDetailPage(addon);
+  const card = nodes(page, n => n.attrs?.['data-key'] === 'settings-card-merge-queue')[0];
+  assert.ok(card, 'the card is on the add-on page');
+  assert.match(text(page), /Merge queue/);
+  assert.deepEqual(nodes(card, n => n.attrs?.className === 'card-row set-item').map(n => n.attrs['data-key']), ['queue-size-row', 'queue-check-row', 'queue-bases-row']);
+  const size = nodes(card, n => n.attrs?.['data-key'] === 'queue-size')[0];
+  assert.equal(size.attrs['aria-label'], 'Pull requests in one group');
+  assert.equal(size.value, '8'); assert.equal(size.children.length, 20);
+  const pressed = () => nodes(c.mergeQueueSection(c.state.settings.merge_queue_choices), n => n.attrs?.['data-action'] === 'queue-check').map(n => [n.attrs['data-value'], n.attrs['aria-pressed']]);
+  assert.deepEqual(pressed(), [['github', 'true'], ['shadow', 'false'], ['local', 'false']]);
+  assert.match(text(nodes(card, n => n.attrs?.['data-key'] === 'queue-bases-row')[0]), /Merges into.*main and master are never merged by the queue\..*develop/s);
+  assert.doesNotMatch(text(card), /max_group|group_check|shadow|config\.toml/, 'plain words, no key names');
+  await c.mergeQueueSize({value:'12'});
+  await c.mergeQueueCheck({dataset:{value:'local'}});
+  assert.deepEqual(calls, [JSON.stringify(['addon.act', {addon:'pull-requests', verb:'group-size', target:'12'}]), JSON.stringify(['addon.act', {addon:'pull-requests', verb:'group-check', target:'local'}])]);
+  // the value already in force, or one outside the choices, sends nothing
+  await c.mergeQueueSize({value:'8'}); await c.mergeQueueSize({value:'21'}); await c.mergeQueueSize({value:'x'});
+  await c.mergeQueueCheck({dataset:{value:'github'}}); await c.mergeQueueCheck({dataset:{value:'cloud'}});
+  assert.equal(calls.length, 2);
+  // not on another add-on's page, not while it is off, not for an older dashboard answer without the values
+  const none = p => nodes(p, n => n.attrs?.['data-key'] === 'settings-card-merge-queue').length;
+  assert.equal(none(c.addonDetailPage({name:'publish', label:'Publish', active:true})), 0);
+  assert.equal(none(c.addonDetailPage({...addon, active:false})), 0);
+  c.state.settings.merge_queue_choices = null;
+  assert.equal(none(c.addonDetailPage(addon)), 0);
 });
 
-// ORCH-971: a plain folder (no GitHub remote, no pull-requests add-on) does not see the two pull-request switches.
-test('Settings: the pull-request switches show only where the workspace has pull requests, or when one is on (ORCH-971)', () => {
-  const c = context([], {snapshot:false, addons:() => [], render:() => {}, document:{querySelector:() => null}});
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/settings.js'), 'utf8'), c);
-  const keys = s => [...c.prSwitchCards(s)].filter(Boolean).map(n => n.attrs['data-key']);
-  assert.deepEqual(keys({}), []);
-  assert.deepEqual(keys({pull_requests:false, reviewer_on:false, release_merge_on:false}), []);
-  assert.deepEqual(keys({pull_requests:true}), ['settings-reviewer', 'settings-release-merge']);
-  assert.deepEqual(keys({reviewer_on:true}), ['settings-reviewer']);
-  assert.deepEqual(keys({release_merge_on:true}), ['settings-release-merge']);
-  // #1228: with the pull-requests add-on on, the release switch is on its page, not in General; off, it stays here
-  const pr = [{name:'pull-requests', label:'Pull requests', active:true}];
-  assert.deepEqual(keys({pull_requests:true, addons:pr}), ['settings-reviewer']);
-  assert.deepEqual(keys({release_merge_on:true, addons:pr}), []);
-  assert.deepEqual(keys({pull_requests:true, addons:[{...pr[0], active:false}]}), ['settings-reviewer', 'settings-release-merge']);
-});
-
+// ORCH-58: the number goes before every title in the list and on the board; a search opens a folded group that holds a hit.
 test('Pull requests add-on page: the release switch, same words and the same release_merge.set (#1228)', async () => {
   const calls = [];
   const c = context([], {snapshot:false, addons:() => [], render:() => {}, document:{querySelector:() => null},
@@ -865,8 +861,8 @@ test('ORCH-4319: the add-on list groups every add-on by where it comes from, wit
   assert.match(text(key(p, 'settings-tier-orch')), /Factory/);
   assert.match(text(key(p, 'settings-tier-orch')), /Backup/);
   // every row says where it comes from in words
-  assert.match(text(key(p, 'settings-src-focus')), /Built in/);
-  assert.match(text(key(p, 'settings-src-sync')), /From orch/);
+  assert.ok(!key(p, 'settings-src-focus'), 'the heading says Built in; the row does not repeat it (ORCH-4802)');
+  assert.ok(!key(p, 'settings-src-sync'), 'nor From orch');
   assert.match(text(key(p, 'settings-src-mine')), /From a folder, not checked by orch/);
   // not here yet: Add (the add list with it ticked); here: the switch; Suggested only while it is not added
   assert.equal(key(p, 'settings-add-sync').attrs['data-action'], 'addon-catalog');
@@ -1040,7 +1036,7 @@ test('home: a result the merge queue holds is no row and no count, only one line
   assert.deepEqual(n.queued, ['a']);
   assert.equal(n.count, 2);
   const text = JSON.stringify(c.home());
-  assert.match(text, /1 in the merge queue, nothing to do/);
+  assert.match(text, /1 waits to be merged/);
   assert.doesNotMatch(text, /Queued fix/);
   assert.equal(c.queueLine([]), null, 'nothing held: no line');
 });

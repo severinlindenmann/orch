@@ -252,11 +252,6 @@ def parse_connect_text(text: str, service: str = "publish") -> tuple[str, str, s
     )
 
 
-def connect_text(root: Path, text: str) -> dict:
-    """`orch publish connect --paste` and the Publish page: the same connect, from the admin's whole text."""
-    return connect(root, *parse_connect_text(text))
-
-
 def _cfg(root: Path) -> dict:
     try:
         return net.load_service(root, "publish")
@@ -299,6 +294,8 @@ def _api(root: Path, method: str, path: str, body=None, timeout: float = 120, re
                 "back. Try again in a few minutes."
             )
             err.status = None
+            err.timed_out = getattr(e, "timed_out", False)
+            err.cut_off = getattr(e, "cut_off", False)
             raise err from None
         raise
 
@@ -482,6 +479,12 @@ def pins(root: Path, to_change: bool = False) -> list[dict]:
         ) not in seen:
             seen.add((p["kind"], p["id"]))
             out.append({"kind": p["kind"], "id": p["id"], "at": p.get("at")})
+    from orch import service_guard
+
+    if not to_change and service_guard.visiting(root):
+        # a plain file's id is part of its address (ORCH-6296): only files known to be encrypted
+        files = _ledger(root)["files"]
+        out = [p for p in out if p["kind"] != "file" or (p["id"] in files and not files[p["id"]].get("raw"))]
     return out
 
 
@@ -593,10 +596,19 @@ def _is_past(iso) -> bool:
     return (t if t.tzinfo else t.replace(tzinfo=dt.UTC)) <= dt.datetime.now(dt.UTC)
 
 
+def _link_secrets(root: Path, path: Path) -> dict:
+    """The saved file keys or view tokens, for the links a list shows. None for a helper run of another
+    workspace: it may see what is shared there, not open it (ORCH-5873)."""
+    from orch import service_guard
+
+    return {} if service_guard.visiting(root) else net.read_json(path, {})
+
+
 def local_files(root: Path) -> list:
     """The shared files this computer knows of, without asking the server: the record, plus files only the key
     file knows (shared before the record existed). Ended links are left out."""
-    led, keys = _ledger(root), net.read_json(_keys_path(root), {})
+    led, keys = _ledger(root), net.read_json(_keys_path(root), {})  # which files there are
+    shown = _link_secrets(root, _keys_path(root))
     names = net.read_json(_names_path(root), {})
     out = []
     for ident in [*led["files"], *[k for k in keys if k not in led["files"]]]:
@@ -610,8 +622,8 @@ def local_files(root: Path) -> list:
         for k in ("note", "ticket", "shared_at", "raw"):
             if row.get(k):
                 f[k] = row[k]
-        if ident in keys:
-            f["key"] = keys[ident]
+        if ident in shown:
+            f["key"] = shown[ident]
         out.append(f)
     return out
 
@@ -627,9 +639,9 @@ SECRET_NAMES = re.compile(
 
 # folders whose files never go into a share, beside SKIP_DIRS and every folder whose name starts with "."
 SECRET_DIRS = {"secrets"}
-# the two places under .orch where orch itself keeps files a person shares: a ticket's files and the
-# dashboard's upload folder (.orch/tickets/<id>/files/..., .orch/run/share/...)
-_ORCH_SHARE_ROOTS = (("tickets", None, "files"), ("run", "share"))
+# the places under .orch that hold files made to be shared: what a person sent to a ticket, what helpers
+# made for it (ORCH-6244) and the dashboard's upload folder
+_ORCH_SHARE_ROOTS = (("tickets", None, "files"), ("tickets", None, "artifacts"), ("run", "share"))
 LEFT_OUT = (
     "Nothing was shared: this file looks like a key or a secrets file (a name such as .env or id_rsa, or a "
     "folder such as .orch, .ssh or secrets), and orch never shares those. Put what you want to share in a "
@@ -654,10 +666,6 @@ def _orch_share_rest(parts: tuple[str, ...]) -> tuple[str, ...] | None:
     return None
 
 
-def _left_out_file(root: Path | None, path: Path) -> bool:
-    return _left_out_why(root, path) is not None
-
-
 def left_out_words(why: str) -> str:
     """ORCH-4159 (e2e r12 #12): the sentence for a refused single file. A plain .md inside a hidden folder
     was told it "looks like a key or a secrets file"; now the folder is named. A key name keeps LEFT_OUT."""
@@ -678,17 +686,24 @@ def left_out_words(why: str) -> str:
 def _left_out_why(root: Path | None, path: Path) -> str | None:
     """ORCH-4024: a single file follows the folder rule. Its own name, the name it links to and every folder
     on the way (inside the workspace from the workspace folder, else the whole path) must be ones a folder
-    share would keep. Inside .orch only a ticket's files and the dashboard's upload folder are shared.
+    share would keep. Inside .orch only a ticket's files and artifacts and the dashboard's upload folder are
+    shared.
     None: it may be shared; "name": its own (or its link's) name is left out; else the folder that is."""
     real = path.resolve()
     if _left_out_name(path.name) or _left_out_name(real.name):
         return "name"
-    for p in {path.absolute(), real}:
-        dirs: tuple[str, ...] = p.parent.parts[1:]
+    return _left_out_place(root, (path.absolute().parent, real.parent))
+
+
+def _left_out_place(root: Path | None, folders: tuple[Path, ...]) -> str | None:
+    """The first folder on the way that is never shared, else None: the rule of _left_out_why for folders.
+    `folders`: where a thing sits as written and where its links lead."""
+    for folder in folders:
+        dirs: tuple[str, ...] = Path(os.path.normpath(folder)).parts[1:]
         if root is not None:
             for top in {root.absolute(), root.resolve()}:
                 try:
-                    dirs = p.parent.relative_to(top).parts
+                    dirs = Path(os.path.normpath(folder)).relative_to(top).parts
                 except ValueError:
                     continue
                 if dirs[:1] == (".orch",):
@@ -758,6 +773,9 @@ def bundle(folder: Path, report: dict | None = None, root: Path | None = None) -
     `report` gets "files" (bundled paths) and "skipped" (secret-looking files left out)."""
     if (folder / ".orch").exists():
         raise Refused("This folder is the workspace root. Share a folder inside it.")
+    # ORCH-6258: where the folder itself sits follows the single file's rule
+    if why := _left_out_place(root, (folder.absolute(), folder.resolve())):
+        raise Refused(left_out_words(why))
     files, skipped = [], []
     for dirpath, dirs, names in os.walk(folder):
         dirs[:] = sorted(d for d in dirs if not _left_out_dir(d))
@@ -1154,7 +1172,7 @@ def list_all(root: Path, timeout: float = 120, quick: bool = False) -> dict:
         return _mark_pinned(
             root,
             {
-                "files": local_files(root),
+                "files": _file_links(root, local_files(root)),
                 "apps": _app_links(
                     root, [{**a, "status": None} for a in led["apps"] if not _is_past(a.get("expires_at"))]
                 ),
@@ -1162,7 +1180,7 @@ def list_all(root: Path, timeout: float = 120, quick: bool = False) -> dict:
                 "as_of": led["synced_at"] or max(seen, default=None),
             },
         )
-    keys = net.read_json(_keys_path(root), {})
+    keys = _link_secrets(root, _keys_path(root))
     names = net.read_json(_names_path(root), {})
     _sync_ledger(root, files, apps)
     mine = _ledger(root)["files"]
@@ -1174,14 +1192,37 @@ def list_all(root: Path, timeout: float = 120, quick: bool = False) -> dict:
         for k in ("note", "ticket", "shared_at"):
             if mine.get(f["id"], {}).get(k):
                 f[k] = mine[f["id"]][k]
-    return _mark_pinned(root, {"files": files, "apps": _app_links(root, apps)})
+    return _mark_pinned(root, {"files": _file_links(root, files), "apps": _app_links(root, apps)})
+
+
+def _file_links(root: Path, files: list) -> list:
+    """A file whose key is on this computer gets its whole link ("link"), so it can be given again
+    (ORCH-6244). A plain link (no key) gets its address, which alone opens the file. A helper run of another
+    workspace gets neither that, nor the one the server's list sends, nor the plain file's id: the server,
+    the id and the name make the address (ORCH-6296)."""
+    from orch import service_guard
+
+    if service_guard.visiting(root):
+        for n, f in enumerate(files):
+            f.pop("url", None)  # every row, whether or not it says it is plain
+            if f.get("raw"):
+                f["id"] = f"f_hidden{n}"  # still an id for the list and the page, of no file
+        return files
+    cfg = net.read_json(net.secrets_dir(root) / "publish.json", {})
+    base = str(cfg.get("url") or "").rstrip("/")
+    for f in files:
+        if base and f.get("raw") and f.get("name"):
+            f["link"] = plain_url(base, f["id"], f["name"])
+        elif base and f.get("key"):
+            f["link"] = f"{base}/f/{f['id']}#k={f['key']}"
+    return files
 
 
 def _app_links(root: Path, apps: list) -> list:
     """An app that needs its private link gets it ("link", with the view token saved on this computer). An
     open private-network app gets its stable address (ORCH-2638): phones and scripts reach it there, the
     plain one only redirects a page visit."""
-    tokens = net.read_json(_tokens_path(root), {})
+    tokens = _link_secrets(root, _tokens_path(root))
     for a in apps:
         if a.get("stable_url"):
             a["link"] = a["stable_url"]
@@ -1198,17 +1239,6 @@ def _plain(text: str, limit: int = 200) -> str:
     """Text for a view block: no < or >, 1-200 characters."""
     t = " ".join(str(text).replace("<", "").replace(">", "").split())[:limit]
     return t or "(unnamed)"
-
-
-def _expires(iso) -> str:
-    """'Expires 13 Dec 2026, 12:47' in local time (the expiry is shown once, never repeated)."""
-    import datetime as dt
-
-    try:
-        t = dt.datetime.fromisoformat(str(iso).replace("Z", "+00:00")).astimezone()
-    except ValueError:
-        return "Expires later"
-    return f"Expires {t.day} {t:%b %Y, %H:%M}"
 
 
 def ends(iso) -> tuple[str, bool]:
@@ -1884,7 +1914,7 @@ def env_values(names: list[str], from_file: str | None, stdin, ask, root: Path |
             raise Refused(f"{from_file} is not a file.")
         raw = p.read_bytes()
         macheld.refuse_if_held(root, raw, p.name)  # mac.md §2.1: checked before its values are taken out
-        vals = parse_dotenv(raw.decode("utf-8"))
+        vals = parse_dotenv(raw.decode("utf-8-sig"))  # Windows PowerShell 5 writes a byte order mark first
         if names:
             missing = [n for n in names if n not in vals]
             if missing:
@@ -1966,6 +1996,8 @@ def pack(
     `report` gets "skipped": the secret-looking files left out, as bundle() reports them (ORCH-5479)."""
     if (folder / ".orch").exists():
         raise Refused("This folder is the workspace root. Publish an app folder inside it.")
+    if why := _left_out_place(root, (folder.absolute(), folder.resolve())):  # ORCH-6258: as bundle()
+        raise Refused(left_out_words(why))
     buf = io.BytesIO()
     scanned: list[str] = []
     skipped: list[str] = []
@@ -2059,6 +2091,50 @@ def describe(a: dict) -> str:
     return f"{'private network' if private else 'public'}, {'needs link' if auth else 'open'}"
 
 
+# An app deploy is answered when the app is up. The server may build for 300 s, test for 120 s and wait 20 s
+# for the health check (publish/src/config.rs), after the upload (ORCH-6137).
+APP_WAIT = 900
+# The server takes one app deploy of a workspace at a time, so the helpers of this computer take turns too. A
+# name no app can have (`deploy:<app>` stays the lock of one app, which a helper may hold over several steps).
+APPS_TURN = "publish:apps"
+
+
+class _Bundle(bytes):
+    """The app archive. Its `size` has orch.net send it like a big file: an answer that comes before all of it
+    is sent ("another deploy is still running") is read, or over TLS at least noticed (ORCH-6137)."""
+
+    @property
+    def size(self) -> int:
+        return len(self)
+
+
+def _send_app(root: Path, path: str, bundle: bytes) -> dict:
+    busy = "Another app deploy of this workspace is still running. Try again when it is done."
+    with locks.during(root, APPS_TURN, say=lambda line: print(line, file=sys.stderr, flush=True), busy=busy):
+        try:
+            return _api(root, "PUT", path, _Bundle(bundle), timeout=APP_WAIT)
+        except Refused as e:
+            if getattr(e, "timed_out", False):
+                said = (
+                    "The app was sent, but publish did not answer in time. It may still be setting it up: "
+                    "look at the list of apps (orch publish list) in a few minutes, before you publish it "
+                    "again."
+                )
+            elif getattr(e, "cut_off", False):
+                # the server's words were lost. A small request brings out a refusal that stands (a token that
+                # was taken back) or that publish is down; only then is a running deploy the likely reason
+                _api(root, "GET", "/v1/whoami", timeout=30)
+                said = (
+                    "Publish stopped taking the app before all of it was sent. It may still be busy with "
+                    "another app deploy of this workspace: try again in a few minutes."
+                )
+            else:
+                raise
+            err = Refused(said)
+            err.status = None
+            raise err from None
+
+
 def deploy(
     root: Path,
     folder: Path,
@@ -2080,9 +2156,8 @@ def deploy(
                 f"The app's name changed from {name} to {m['name']} while waiting. Deploy it again."
             )
         _must_be_free(root, _tokens_path)  # before the server makes a link that could not be saved
-        res = _api(
+        res = _send_app(
             root,
-            "PUT",
             f"/v1/apps/{m['name']}" + (f"?{'&'.join(q)}" if q else ""),
             pack(folder, reach, auth, root, m["name"], shown),
         )

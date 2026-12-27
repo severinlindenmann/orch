@@ -93,13 +93,17 @@ Home: the question is body text; answering moves the card out, the next one in, 
 
 ## Why no helper starts (17 Nov 2026, ORCH-266)
 
+- `home.html?addon-record`: one amber banner at the top when this computer's record of the add-ons that are on was
+  damaged (ORCH-5696): "The record of your add-ons was damaged. These are off now: Relay, Publish." and `Turn on again`
+  (Settings, Add-ons). It goes by itself once they are on again or removed here. With nothing off here it says "All
+  add-ons of this workspace are still on. Turning one on again repairs it." and `Open add-ons`.
 - `home.html?line`: one amber banner at the top while tickets wait in line and orch names a reason, as one short
   line and never the list of waiting tickets (ORCH-1100, owner picked design B on 20 Nov 2026): "Helper limit
   reached." with `Allow more helpers` (Settings › Helper), "Computer too busy to start more work.", "Usage limit
   reached." or "Disk almost full."; any other reason is shown as orch words it. Nothing shows for the short pause
   between two starts, when nothing waits, or in a shared copy.
 
-- ORCH-1741 (owner 23 Nov, "39 things wait on you"): a ticket in Review whose pull request waits in the merge queue (or that a helper is repairing for the queue) is no result row and no count: one quiet line "N in the merge queue, nothing to do" under the list. It comes back as a result to check when the queue gives up on the pull request. A ticket never shows two rows: an open question or "passed its checks but was not merged" takes the place of its result row; the Check card also says why the Reviewer left it and what to do (ORCH-3457: "Look at the pictures: Close it if it looks right, or press Keep working."). Merged work with nothing open and a security review with an ok close by themselves.
+- ORCH-1741 (owner 23 Nov, "39 things wait on you"): a ticket in Review whose pull request waits in the merge queue (or that a helper is repairing for the queue) is no result row and no count: one quiet line "N wait to be merged, nothing to do" under the list (ORCH-5734: the same words as on Review, true with no merge queue too). It comes back as a result to check when the queue gives up on the pull request. A ticket never shows two rows: an open question or "passed its checks but was not merged" takes the place of its result row; the Check card also says why the Reviewer left it and what to do (ORCH-3457: "Look at the pictures: Close it if it looks right, or press Keep working."). Merged work with nothing open and a security review with an ok close by themselves.
 
 ## Polish pass (25 Nov 2026, ORCH-2086)
 
@@ -115,7 +119,7 @@ Home: the question is body text; answering moves the card out, the next one in, 
 - Home needs area: one quiet notice line "New contact: Marketing, connected by your admin. Their messages are on the
   Relay page." with source "Relay" and a quiet "OK" button (same row pattern as `need-notice`). Added because RP8 B
   lets a contact the admin connected show up without a click. Relay task questions use the RP4 words
-  ("Allow this task", "Always allow tasks from <name>", "Decline"); see `relay/relay.html`.
+  ("Allow this task", "Always allow tasks from <name>", "Decline"; since ORCH-6254 "Do it", "Decline"); see `relay/relay.html`.
 
 ## 28 Nov 2026 (ORCH-2431, parked tickets)
 
@@ -140,6 +144,25 @@ Home: the question is body text; answering moves the card out, the next one in, 
   "Update now" that opens Settings > About & updates. Same banner as the note after an update; it has no "Got it" and
   goes away when the update ran.
 
+## ORCH-4802
+
+- Needs you: an open question stands before finished results, so the three rows never hide what holds up work (uxcore-1).
+- A result row is headed by its ticket; the second line says what waits ("Result ready" and its first sentence, or the card's own need) (uxcore-5).
+- Comment opens the result's card on Review with the comment box open and focused (uxcore-9).
+- Monitor's hold row says why new helpers wait and what happens next, with Open Monitor (uxcore-12).
+- Phone: More leaves out the pages that are tabs at the bottom (uxcore-13, open home.html at 390 and tap More).
+
+## 22 Dec 2026 (ORCH-4920, owner picked A): what stands still
+
+- `home.html?stands`: Blocked now gets one row each, only while it lasts: "No helper has started for 1 h 40 min." (tickets
+  wait, a place is free, no start for 15 minutes; `Start the next one`) and "The merge queue has merged nothing for
+  3 h 10 min." (pull requests wait, no merge for 90 minutes; `Open Pull requests`). The row takes the place of the line
+  banner.
+- The heading counts them: "31 things need you · 8 blocked", the number of the Blocked now card on every day.
+- Health carries the numbers on every day ("Helpers: 4 working, 2 in line", "Merge queue: 6 waiting, last merge 12 min
+  ago"), red while the row shows.
+- The foot line and Review say the same: "57 wait to be merged · longest 19 h", no longer "nothing to do".
+
 ## Up to three short answers in a Needs you row (22 Dec, ORCH-4890, owner pick A)
 
 - The first Needs you row is a plain question with three short answers: one click answers it (5 s Undo), the suggested one
@@ -157,3 +180,6 @@ Home: the question is body text; answering moves the card out, the next one in, 
 - `?broken` (here and on `board/list.html`): one banner above the page names the broken ticket file and how to fix it, in
   the CLI's own sentence; it goes away when the file is whole again or deleted. Up to three files, then "And 2 more".
 - `ticket/*.html?missing=broken`: the ticket's own page says it can't be read and why, instead of "This ticket is not here".
+- 26 Dec 2026 (ORCH-6227, owner picked draft D4): the Pinned card after Needs you: only what is new on pinned tickets, the
+  closed ones first with `Got it`; the quiet ones in one line. No card while nothing is pinned; a ticket with a row in
+  Needs you is not repeated (it has the pin mark there) and a pinned one is left out of Working now.

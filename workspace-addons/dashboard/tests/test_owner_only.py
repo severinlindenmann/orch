@@ -79,7 +79,7 @@ def test_the_rule_covers_what_the_owner_named():
     assert named <= set(OWNERS)
     # nothing in the list that does not exist (a typo would silently be the owner's)
     assert actions.EVERYONE_OPS <= set(actions.OPS) | {
-        *("inbox.drop", "session.pin", "session.name", "person.set", "person.add"),
+        *("inbox.drop", "ticket.seen", "session.pin", "session.name", "person.set", "person.add"),
     }
 
 
@@ -259,7 +259,6 @@ def test_another_person_still_works_on_tickets(live, monkeypatch):  # noqa: F811
         ("addon.act", {"addon": "automation", "verb": "allow-script", "target": "x"}, False),
         ("addon.act", {"addon": "factory", "verb": "start", "target": "x"}, False),
         ("addon.act", {"addon": "services", "verb": "list", "target": "services"}, True),
-        ("addon.act", {"addon": "context", "verb": "link", "target": "x", "value": "A-1"}, True),
         ("addon.act", {"addon": ["services"], "verb": "list"}, False),
         ("addon.act", None, False),
         ("something.new", {}, False),

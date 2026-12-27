@@ -105,6 +105,8 @@ class Loop:
 
     def ended(self):
         """Why the loop ends now (one plain line for loop.log), or None."""
+        if not repo.is_there(self.root):
+            return "the workspace folder was moved or removed"
         if self.stop_asked():
             return "stopped on request"
         raw = service.read(self.root, FILE)
@@ -182,7 +184,7 @@ class Loop:
         now = time.monotonic()
         end, check = now + secs, now + RECHECK
         while not self.stop_asked() and (left := end - time.monotonic()) > 0:
-            if self.wake.wait(min(left, POLL)) or self.woken():
+            if self.wake.wait(min(left, POLL)) or self.woken() or not repo.is_there(self.root):
                 return
             if time.monotonic() >= check:
                 check = time.monotonic() + RECHECK

@@ -6,7 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const src = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/ticket.js'), 'utf8');
 const slice = (from, to) => src.slice(src.indexOf(from), src.indexOf(to));
-const code = [slice('const oneLine =', 'const linkType'), slice('const REF_ICONS', 'function refMark'), slice('function refModel', 'function refRow')].join('\n');
+const code = [slice('const oneLine =', '// add-ons that are on, have a refresh act'), slice('const REF_ICONS', 'function refMark'), slice('function refModel', 'function refRow')].join('\n');
 const h = (tag, attrs, ...children) => ({tag, attrs, children: children.flat(Infinity).filter(c => c != null)});
 const c = vm.createContext({array: v => Array.isArray(v) ? v : [], clean: v => v ?? '', statusWord: t => ({done: 'Done', active: 'Working'})[t.status] || 'To do',
   ticketOf: id => ({t_30: {key: 'ORD-30', title: 'Relay retries too fast', status: 'done'}})[id], URL, h});
@@ -52,7 +52,7 @@ test('the full text (tool, key, title, state) is one string for the tooltip and 
 });
 
 test('the page builds rows with textContent-safe nodes only (no innerHTML of link text)', () => {
-  const block = slice('// ---- References as the master', 'function referenceRow');
+  const block = slice('// ---- References as the master', 'async function startLinkAdd');
   assert.doesNotMatch(block, /innerHTML|insertAdjacentHTML/);
   assert.match(block, /className:'ref-list'/);
   assert.match(block, /data-action':'link-add'/);

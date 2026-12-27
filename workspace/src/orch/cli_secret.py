@@ -368,7 +368,13 @@ def _scan(args, root: Path) -> None:
     if path is None:
         data = sys.stdin.buffer.read(secretscan.MAX_BYTES + 1)
     else:
-        if path.is_dir():  # before open: Windows answers a folder with PermissionError, not IsADirectoryError
+        try:
+            folder = path.is_dir()
+        except OSError:  # ORCH-5048: the text itself given as the file (too long for a name): never shown
+            raise Refused(
+                "That is not a file orch can read. Give a file, or pipe the text in: orch secret scan < file"
+            ) from None
+        if folder:  # before open: Windows answers a folder with PermissionError, not IsADirectoryError
             raise Refused(f"{path} is a folder. Give a file, or pipe the text in.")
         try:
             with path.open("rb") as f:

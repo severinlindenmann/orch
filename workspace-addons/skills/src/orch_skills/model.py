@@ -564,12 +564,27 @@ def _first_line(text: str) -> str:
 WHERE_OF_SOURCE = {"workspace": "workspace", "admin": "admin", "harness": "mine"}
 
 
+def _refreshed(root: Path, conns: list[dict]) -> list[dict]:
+    """The relay admin's servers of the last refresh the inventory does not know: helpers get them, and a program
+    among them waits for the person's OK (ORCH-5831)."""
+    from orch import inventory, mcplist
+
+    have = {c["name"] for c in conns if c.get("source") == "admin"}
+    new = [inventory._entry(n, s, "admin") for n, s in mcplist.admin_servers(root).items() if n not in have]
+    names = {c["name"] for c in new if c}
+    for c in conns:  # the admin's server of the same name is the one helpers get
+        if c["name"] in names and c.get("source") == "workspace":
+            c["shadowed"] = True
+    return [c for c in new if c]
+
+
 def services(root: Path, account_home: Path | None = None) -> list[dict]:
     try:
         from orch import inventory
 
         conns, _ = inventory.connections(root, account_home=account_home)
         managed = inventory.harness_manage_in(root, account_home)
+        conns = [*conns, *_refreshed(root, conns)]
     except Exception:  # noqa: BLE001  no inventory: nothing listed (the page says so)
         conns, managed = [], {}
     tl = _tools(root)
@@ -761,7 +776,9 @@ def _orch_signin(root: Path, it: dict, e: dict, reach: dict, on: bool) -> None:
         off = f"Blocked tools: {blocked}. " if blocked else ""
         look = _look(
             "Waits for a person's OK",
-            "Helpers get it after a person's OK.",
+            "Your relay admin shared this program. It runs here after a person's OK."
+            if e.get("source") == "admin"
+            else "Helpers get it after a person's OK.",
             f"{off}In your terminal: orch mcp ok {name}.",
         )
         it["problems"].append(look["detail"])

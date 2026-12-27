@@ -41,12 +41,26 @@ the person that line (on a Mac: `brew install tmux`). Then start again.
 - A message to a running helper goes in after the current step; to a stopped helper it is saved for the next run.
 - Continue an earlier conversation, or start fresh; answer a waiting question in the session's pane.
 
-**The Manager** (one per workspace): an always-on helper session with the full rights of a normal helper. Nothing
-ends it by itself.
+**The Manager** (one per workspace): a helper session to talk to, with the full rights of a normal helper. It closes
+when it is quiet.
 
     orch manager start [--fresh]    # made the first time, then started live; already on: nothing happens
     orch manager status             # on or off, and the terminal command to join it (orch run attach <id>)
-    orch manager stop               # its conversation is kept for the next start
+    orch manager stop               # each start is a new conversation with its memory page
+
+The Manager also looks after its tasks by itself, without AI, once it is on. Only a person turns it on; ask with
+`orch ask <ticket> "Turn on the Manager?" --run "orch manager on"`.
+
+    orch manager tasks              # what it looks after, and when
+    orch manager check questions    # look at one task now (its name as tasks shows it); a person only
+    orch manager record             # what it saw and did, and when nothing was looked at
+    orch manager may <task> off|tell|ask|alone    # what a task may do by itself; the owner only
+    orch manager always <line> on|off             # what it always asks first; the owner only
+    orch manager limit <dollars>    # the most it may use a day, 0 = no AI; the owner only sets it
+    orch manager cost               # what it used today
+    orch manager memory --add "<line>"           # its memory page; without --add: read it
+    orch manager undo <id>          # take back something it did; a person only
+    orch manager off                # its tasks stop and its session ends; only when the person asks
 
 **Sessions without a ticket**: the bar's New menu starts an empty helper, the chat helper, a plain terminal or the
 Manager; one of each, a second New goes to the open one. Only when the person asks:

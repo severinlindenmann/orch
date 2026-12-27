@@ -573,6 +573,22 @@ def test_talk_answer_with_text_only_note_is_recorded(srv, ws, card):
     assert q["answer"] is not None and "Move the title up." in q["answer"]
 
 
+def test_a_refusal_with_umlauts_reaches_the_page_as_written_on_windows(tmp_path, monkeypatch):
+    """The core writes UTF-8. Windows reads a child's output in the computer's code page (cp1252) unless told
+    otherwise: "Zürich" came back garbled, and "Á" (a byte cp1252 does not have) stopped the read. The
+    stand-in decodes the way Windows does when no encoding is named."""
+    said = json.dumps({"error": "Zürich Ánna: not found", "code": "not_found"}, ensure_ascii=False)
+
+    def windows_run(argv, **kw):
+        text = said.encode("utf-8").decode(kw.get("encoding") or "cp1252", kw.get("errors") or "strict")
+        return subprocess.CompletedProcess(argv, 2, text, "")
+
+    monkeypatch.setattr(subprocess, "run", windows_run)
+    monkeypatch.setattr(review_server, "_person_grant", lambda root, env: ())
+    code, out = review_server.run_answer(tmp_path, ["review", "answer", "ORCH-1", "--json"])
+    assert code == 1 and out["error"] == {"code": "not_found", "message": "Zürich Ánna: not found"}
+
+
 def test_a_refused_post_reads_its_body_first(srv, ws):
     # Windows resets a socket closed with unread bytes: the caller then saw an aborted connection, not the 403
     # or 400 (WinError 10053 on CI, 21 Nov, a body over the limit). ReadsWholeBody reads the rest after the
@@ -582,6 +598,19 @@ def test_a_refused_post_reads_its_body_first(srv, ws):
     for _ in range(20):
         assert req(port, "POST", "/api/answer", "x" * 20000)[0] in (400, 403)
         assert req(port, "POST", "/api/nope", "x" * 2000)[0] == 405
+
+
+def test_run_file_write_leaves_no_temp_file_when_the_replace_fails(ws, monkeypatch):
+    """ORCH-5596: Windows refuses the replace while another program holds the run file."""
+    from orch import procs
+
+    def busy(*a, **k):
+        raise PermissionError(5, "Access is denied")
+
+    monkeypatch.setattr(procs, "replace", busy)
+    with pytest.raises(PermissionError):
+        review_server.write_run_file(ws, 8999, "23:59", time.time() + 600)
+    assert [p.name for p in review_server.run_path(ws).parent.glob(".review-page-*")] == []
 
 
 # ------------------------------------------------------------------ long options (ORCH-4882)

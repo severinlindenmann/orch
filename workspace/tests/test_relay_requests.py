@@ -44,7 +44,7 @@ def test_a_workspace_that_may_give_tasks_gets_a_started_ticket(proj, run, rel):
     assert t["questions"] == [] and not t.get("general")
     assert t["title"].endswith("Please check our invoice")
     assert t["ext"]["relay"]["from"] == PEER and t["ext"]["relay"]["request_message"] == "m_reqs000000000001"
-    assert any("may give tasks here" in h["text"] for h in t["history"])
+    assert any("start by themselves here" in h["text"] for h in t["history"])
     (told,) = runs.undelivered(proj, t["id"])
     assert "> Please check our invoice" in told["text"] and "ask list still applies" in told["text"]
     assert f"--ticket {t['id']}" in told["text"], "the answer goes back about this ticket"
@@ -60,7 +60,7 @@ def test_a_new_request_waits_for_the_person_and_yes_starts_it(proj, run, rel):
     (q,) = t["questions"]
     assert q["kind"] == "relay:request" and q["options"] == [
         relay.REQUEST_YES,
-        relay.REQUEST_ALWAYS,
+        relay.REQUEST_ANSWER,
         relay.REQUEST_NO,
     ]
     assert '"Please check our invoice"' in q["text"]
@@ -89,26 +89,6 @@ def test_the_persons_yes_lets_the_helper_start(proj, run, rel):
     rows = run("relay", "pickups", "--waiting", "--json")[1]
     assert row["id"] in rows, "the automation's next look settles the answer and starts it"
     assert tickets.load(proj, row["ticket"])["status"] != "dropped"
-
-
-def test_the_persons_no_closes_the_ticket_and_chat_answers_them(proj, run, rel):
-    connect(run, rel)
-    _request(rel, "m_reqs000000000004")
-    run("relay", "inbox")
-    (row,) = relay.pickups(proj)
-    q = tickets.load(proj, row["ticket"])["questions"][0]
-    tickets.answer(proj, row["ticket"], q["id"], relay.REQUEST_NO, "human:me", "dashboard")
-    relay.apply_request_answers(proj)
-    gid = tickets.general_id(proj)
-    (waiting,) = relay.pickups(proj, waiting=True)
-    assert waiting["ticket"] == gid and waiting["general"] is True, "the Chat helper answers them"
-    told = [i["text"] for i in runs.undelivered(proj, gid)]
-    assert len(told) == 1 and "decided not to work on it" in told[0]
-    assert "> Please check our invoice" in told[0]
-    assert "--ticket" not in told[0], "the Chat helper sends a plain text only"
-    assert tickets.load(proj, row["ticket"])["status"] == "dropped"
-    relay.apply_request_answers(proj)
-    assert len(runs.undelivered(proj, gid)) == 1, "settled once"
 
 
 def test_a_helper_cannot_answer_the_card(proj, run, rel, monkeypatch):

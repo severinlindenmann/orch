@@ -104,6 +104,19 @@ test('a browser that blocks the page gets a button for it', async () => {
   assert.match(s.dialogs[0].text, /Waiting for you to sign in/);
 });
 
+test('the window names the host of the sign-in page, with and without a press (ORCH-5830)', async () => {
+  for (const more of [{}, {direct:true}]) for (const popup of [true, false]) {
+    const s = setup(() => ({state:'link', link:LINK, host:'login.example', ...more}), {popup});
+    s.c.serverSignin({name:'docs', label:'Docs'});
+    await flush();
+    assert.match(s.dialogs[0].text, /You sign in at login\.example\./);
+  }
+  const old = setup(() => ({state:'link', link:LINK}));  // an older core does not say it
+  old.c.serverSignin({name:'docs', label:'Docs'});
+  await flush();
+  assert.doesNotMatch(old.dialogs[0].text, /You sign in at/);
+});
+
 test('Cancel ends it, Use another account starts again, a failure says why', async () => {
   let now = {state:'link', link:LINK};
   let s = setup(() => now);

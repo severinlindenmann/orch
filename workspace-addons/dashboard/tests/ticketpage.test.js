@@ -193,8 +193,8 @@ test('the review buttons show whenever the status is Review, an open question fi
     card:(key, title, suffix, children) => h('section', {'data-key':key}, title, suffix, children), emptyRow:text => h('p', {}, text),
     questions:t => (t.questions || []).filter(q => q.answer == null), capitalise:v => v, date:() => '', dueText:() => '', time:() => '', ticketTabs:new Map(), addons:() => [], tickets:() => [], ticketOf:() => null,
     statusChip:() => h('span', {}, 'Ready for review'), chip:text => h('span', {}, text), href:id => '#ticket/' + id, MOVE_CHOICES:[], moveTicket(){}, button:label => h('button', {}, label), locksX:0, loadArtifacts(){}, ticketArtifactPreview:() => null, agentBar:() => null,
-    surface:v => v, inlineField:() => null, ticketHistoryPanel:() => null, artifactsPanel:() => null, ticketParts:() => null, taskRows:() => null, addTaskRow:() => null, artifactCount:() => 0,
-    linksCard:() => null, fieldSections:() => null, selectTicketTab(){}, ticketLinks:() => null, addonRows:() => null, ticketDoneLine:() => null, mountQuestion(){}, state:{runs:{}}, snapshot:false,
+    surface:v => v, inlineField:() => null, ticketHistoryPanel:() => null, artifactsPanel:() => null, ticketParts:() => null, taskRows:() => null, addTaskRow:() => null, 
+    linksCard:() => null, fieldSections:() => null, selectTicketTab(){}, ticketLinks:() => null, addonRows:() => null, mountQuestion(){}, state:{runs:{}}, snapshot:false,
     repeatsAddon:() => null, fetch:() => new Promise(() => {})};
   vm.createContext(ctx); vm.runInContext(source, ctx); vm.runInContext(startSource, ctx);
   const text = JSON.stringify(ctx.detail({id:'t_test', title:'Test', status:'review', questions:[{id:'q1', text:'Which colour?', options:[]}]}));
@@ -228,8 +228,8 @@ test('Repeat (not Copy ticket) shows in the ticket menu only when the repeats ad
     card:(key, title, suffix, children) => h('section', {'data-key':key}, title, suffix, children), emptyRow:text => h('p', {}, text),
     questions:t => (t.questions || []).filter(q => q.answer == null), capitalise:v => v, date:() => '', dueText:() => '', time:() => '', ticketTabs:new Map(), addons:() => [], tickets:() => [], ticketOf:() => null,
     statusChip:() => h('span', {}, 'Ready for review'), chip:text => h('span', {}, text), href:id => '#ticket/' + id, MOVE_CHOICES:[], moveTicket(){}, button:label => h('button', {}, label), locksX:0, loadArtifacts(){}, ticketArtifactPreview:() => null, agentBar:() => null,
-    surface:v => v, inlineField:() => null, ticketHistoryPanel:() => null, artifactsPanel:() => null, ticketParts:() => null, taskRows:() => null, addTaskRow:() => null, artifactCount:() => 0,
-    linksCard:() => null, fieldSections:() => null, selectTicketTab(){}, ticketLinks:() => null, addonRows:() => null, ticketDoneLine:() => null, mountQuestion(){}, state:{runs:{}}, snapshot:false,
+    surface:v => v, inlineField:() => null, ticketHistoryPanel:() => null, artifactsPanel:() => null, ticketParts:() => null, taskRows:() => null, addTaskRow:() => null, 
+    linksCard:() => null, fieldSections:() => null, selectTicketTab(){}, ticketLinks:() => null, addonRows:() => null, mountQuestion(){}, state:{runs:{}}, snapshot:false,
     repeatsAddon:() => null, fetch:() => new Promise(() => {})};
   vm.createContext(ctx); vm.runInContext(source, ctx); vm.runInContext(startSource, ctx);
   const t = {id:'t_test', title:'Test', status:'open', questions:[]};
@@ -257,16 +257,10 @@ test('agent label uses adapter settings for missing and old claims', () => {
   assert.equal(helpers.agentLabel({}, {}), 'Helper');
   assert.equal(helpers.agentLabel(settings, {agent:'codex'}), 'Codex');
 });
-test('task outcomes and result cards use plain text without sizes', () => {
+test('task outcomes use plain text without sizes', () => {
   const ev = {type:'file',ref:'seating-plan.md',text:'seating-plan.md · 109 B',by:'agent:claude'};
   assert.equal(helpers.outcome({done:true,evidence:[]}), 'Completed.');
   assert.equal(helpers.outcome({done:true,evidence:[ev]}), 'Seating plan');
-  const c = context({clean:String, ticketActor:() => 'Claude', ticketPreviewTile:() => 'preview', ticketButton:l => l, previewFile(){}, snapshot:false, state:{}});
-  vm.runInContext(source.slice(source.indexOf('const KIND_WORD'), source.indexOf('function artifactsPanel')), c);
-  const card = c.ticketResultCard({id:'t_test'}, ev);
-  const text = JSON.stringify(card);
-  assert.match(text, /ticket-result/);
-  assert.doesNotMatch(text, /109|Helper says|Completed/);
 });
 
 test('next question stays above every tab and is shown once, with no second Answer in the header (ORCH-2140 W3)', () => {
@@ -299,7 +293,7 @@ test('result preview tiles keep HTML static and bound text excerpts', async () =
   const ctx = {h, window:{UI:{...kitState}, DashHelpers:helpers}, snapshot:false, route:() => ({kind:'home'}), render(){}, URL, TextDecoder, fetch:async () => new Response('line\n'.repeat(1000),{headers:{'Content-Type':'text/plain'}})};
   vm.createContext(ctx);
   vm.runInContext(source.slice(source.indexOf('const PREVIEW_EXT'),source.indexOf('function loadArtifacts')),ctx);
-  vm.runInContext(source.slice(source.indexOf('const ticketPreviewText'),source.indexOf('function ticketResultCard')),ctx);
+  vm.runInContext(source.slice(source.indexOf('const ticketPreviewText'),source.indexOf('// "Share with group"')),ctx);
   const html = ctx.ticketPreviewTile({id:'t_test'},{name:'plan.html'});
   assert.doesNotMatch(JSON.stringify(html), /iframe|<html|src/);
   const text = ctx.ticketPreviewTile({id:'t_test'},{name:'plan.txt'});
@@ -315,7 +309,7 @@ test('a listed file the server cannot find says it is missing in its preview til
   const ctx = {h, window:{UI:{...kitState}, DashHelpers:helpers}, snapshot:false, route:() => ({kind:'home'}), render(){}, URL, TextDecoder, fetch:async () => new Response('not found',{status:404})};
   vm.createContext(ctx);
   vm.runInContext(source.slice(source.indexOf('const PREVIEW_EXT'),source.indexOf('function loadArtifacts')),ctx);
-  vm.runInContext(source.slice(source.indexOf('const ticketPreviewText'),source.indexOf('function ticketResultCard')),ctx);
+  vm.runInContext(source.slice(source.indexOf('const ticketPreviewText'),source.indexOf('// "Share with group"')),ctx);
   const tile = ctx.ticketPreviewTile({id:'t_test'},{name:'orders-5000.csv'},'evidence');
   await new Promise(resolve => setTimeout(resolve,20));
   assert.match(JSON.stringify(tile), /This file is missing/);
@@ -326,7 +320,7 @@ test('task proof chips: only plain evidence files and http(s) links get a chip, 
   const opened = [];
   const button = (text, cls, click) => ({tag:'button', text, cls, click});
   const c = context({h, button, snapshot:false, safeHref:u => u, array:v => Array.isArray(v) ? v : [], clean:String, previewFile:(...a) => opened.push(a), proofLabel:ev => ev.ref});
-  vm.runInContext(source.slice(source.indexOf('const KIND_WORD'), source.indexOf('function ticketResultCard')), c);
+  vm.runInContext(source.slice(source.indexOf('const KIND_WORD'), source.indexOf('// "Share with group"')), c);
   vm.runInContext(source.slice(source.indexOf('// A small chip per proof'), source.indexOf('function taskRows')), c);
   vm.runInContext('globalThis.evidenceFile = evidenceFile', c);
   const t = {id:'t_a'}, base = '.orch/tickets/t_a/evidence/';
@@ -684,12 +678,12 @@ test('a file that is both an artifact and a proof shows once in the Files tab an
   const h = (tag, attrs = {}, ...kids) => ({tag, attrs, children:kids.flat(Infinity).filter(x => x != null && x !== false), append(...more){this.children.push(...more);}});
   const shot = {type:'file', ref:'.orch/tickets/t_both/evidence/shot.pdf', title:'Shot', at:'2026-11-01T10:00:00Z'};
   const t = {id:'t_both', title:'Both', status:'doing', checklist:[{id:'a', text:'One', done:true, evidence:[shot]}]};
-  const ctx = {repeatsAddon:() => null, window:{UI:{...kitState}, DashHelpers:helpers, orch:{toast(){}}}, document:{addEventListener(){}}, addEventListener(){}, h, array:v => Array.isArray(v) ? v : []};
+  const ctx = {repeatsAddon:() => null, window:{UI:{...kitState}, DashHelpers:helpers, orch:{toast(){}}}, document:{addEventListener(){}}, addEventListener(){}, h, array:v => Array.isArray(v) ? v : [], clean:v => String(v ?? ''), tickets:() => [t]};
   vm.createContext(ctx); vm.runInContext(source, ctx); vm.runInContext(startSource, ctx);
   ctx.snapshot = false;
   vm.runInContext("artifactData.set('t_both', {at:Date.now(), data:{files:[{name:'shot.pdf', size:10}]}});", ctx);
   ctx.tt = t;
-  assert.deepEqual(Array.from(vm.runInContext('[artifactEntries(tt).length, artifactCount(tt)]', ctx)), [1, 1]);
+  assert.deepEqual(Array.from(vm.runInContext('[ticketFileCount(tt), ticketFileEntries(tt).length]', ctx)), [1, 1]);
 });
 test('Results of a Done ticket shows the completion note, newest first, and nothing for other states', () => {
   const c = context({clean:v => String(v ?? ''), time:v => String(v).slice(11, 16), resultFiles:() => [], headerProof:() => null});
@@ -759,7 +753,7 @@ test('the ticket keeps saying that the plan was asked for first (ORCH-248)', () 
   assert.equal(c.ticketPlanFirstLine({id:'t_1', status:'active', plan_first:true}, true), null, 'the plan card already says it');
   assert.equal(c.ticketPlanFirstLine({id:'t_1', status:'done', plan_first:true}, false), null);
   assert.match(say(c.ticketPlanFirstLine({id:'t_1', status:'active', plan_first:true, questions:[]}, false)), /asked to see the plan first.*waits for your OK/);
-  assert.match(say(c.ticketPlanFirstLine({id:'t_1', status:'active', plan_first:true, questions:[{text:'Plan ready: steps', answer:'Yes'}]}, false)), /You have approved it/);
+  assert.match(say(c.ticketPlanFirstLine({id:'t_1', status:'active', plan_first:true, questions:[{text:'Plan ready: steps', answer:'Yes'}]}, false)), /You said yes to it/);
 });
 test('a sent-back ticket says it was sent back, not "Not started" (ORCH-460)', () => {
   const start = source.indexOf('function ticketPaused'), end = source.indexOf('\nconst taskTitle', start);
@@ -768,6 +762,11 @@ test('a sent-back ticket says it was sent back, not "Not started" (ORCH-460)', (
   const asked = {status:'ready', checklist:[{id:'c1', text:'Add shipping', origin:'change_request', done:false}], history:[]};
   assert.match(ctx.ticketStripModel(asked, null, true).sentence, /^Sent back\./);
   assert.match(ctx.ticketStripModel({...asked, checklist:[]}, null, true).sentence, /^Not started\./);
+});
+
+test('ORCH-4802: the warnings are handed out of the pinned bar, and the bar has an edge', () => {
+  assert.match(source, /ticketChangesEditor\(t, notes\)/);
+  assert.match(fs.readFileSync(require('node:path').join(__dirname, '../../../workspace/src/orch_ui/static/components.css'), 'utf8'), /\.card-pinned-actions\{[^}]*box-shadow:0 -1px 0/);
 });
 
 test("ORCH-5663: a task with a link keeps its strike-through (won't do) and its spinner (helper on it); the Edit task button has neither", () => {
@@ -800,4 +799,17 @@ test("ORCH-5663: a task with a link keeps its strike-through (won't do) and its 
   assert.equal(row('c3').btn.attrs.className, 'task-title task-title-btn task-wont');
   assert.equal(text(row('c4').btn), 'Plain and running');
   assert.equal(spins(row('c4').btn), 1);
+});
+test('a started ticket that waits on another one says it waits in line, not when the other is in Review (ORCH-5430)', () => {
+  const start = source.indexOf('function ticketStripModel'), end = source.indexOf('\nconst taskTitle', start);
+  const ctx = {questions:() => [], tickets:() => [], ticketsAndDropped:() => [], time:x => x, localStamp:x => x, clean:x => x, array:v => Array.isArray(v) ? v : [], state:{start_line:null},
+    window:{UI:{ticketState:() => ({pill:'waiting', word:'Waiting'})}, DashHelpers:helpers}};
+  vm.createContext(ctx); vm.runInContext(source.slice(start, end), ctx);
+  const t = {id:'t_b', status:'waiting', waiting_on:{kind:'ticket', ref:'ORCH-3', on:'review'}}, say = x => ctx.ticketStripModel(x, null, false).sentence;
+  assert.equal(say(t), 'Starts when ORCH-3 is in Review.');
+  ctx.state.start_line = {waiting:['t_other'], why:null};
+  assert.equal(say(t), 'Starts when ORCH-3 is in Review.');
+  ctx.state.start_line = {waiting:['t_other', 't_b'], why:null};
+  assert.equal(say(t), 'Waits in line for a free helper place.');
+  assert.doesNotMatch(say({...t, waiting_on:{kind:'external', ref:'sign-in', start:true}}), /Waits in line/, 'a start held for its own reason keeps that reason');
 });

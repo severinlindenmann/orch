@@ -2,7 +2,7 @@ import SwiftUI
 
 /// A request to the person from the feed (message standard §4, §6.2, §12; ORCH-2834): the summary, the details, then
 /// one button per option (the recommended one filled). After the answer the buttons go and the state shows where it was
-/// answered: "Answered on the phone · from the relay" until the workspace checks it, "Answered in the browser",
+/// answered: "Answered on the phone · sent" until the workspace checks it, "Answered in the browser",
 /// "Answered in the workspace", "No longer needed".
 struct RequestCardView: View {
     let card: RequestCard
@@ -13,20 +13,25 @@ struct RequestCardView: View {
     /// Files and links of the card's ticket: a file named in the question opens, a pull request number finds its address.
     var attachments: [TicketSnapshot.Attachment] = []
     @Environment(AppModel.self) private var model
+    @Environment(\.insideCard) private var insideCard
 
-    private var pending: String? { model.v2Pending[card.id] }
+    /// An answer with files waits in the outbox, also after a restart (ORCH-6312).
+    private var kept: OutboxItem? { card.isOpen ? model.keptAnswer(to: card.id) : nil }
+    private var pending: String? { model.v2Pending[card.id] ?? (kept?.isWaiting == true ? RequestCard.Option.ownId : nil) }
+    private var failed: String? { model.v2Failed[card.id] ?? (kept?.failure != nil ? RequestCard.Option.ownId : nil) }
     private var label: String? { V2Words.label(card) }
     private var words: String { card.title + "\n" + card.details }
+    private var request: WorkspaceRequestCard? { card.workspaceRequest }
 
     /// The option this phone chose (on its way, taken, or not sent); nil when it was answered elsewhere or not yet.
     private var chosen: RequestCard.Option? {
         guard let id = RequestAnswerRules.chosen(pending: pending, accepted: model.v2Accepted[card.id],
-                                                 failed: model.v2Failed[card.id], isOpen: card.isOpen) else { return nil }
+                                                 failed: failed, isOpen: card.isOpen) else { return nil }
         return model.requestOption(card, id: id)
     }
     private var receipt: Receipt? {
         RequestAnswerRules.receipt(pending: pending != nil, accepted: model.v2Accepted[card.id] != nil,
-                                  failed: card.isOpen && model.v2Failed[card.id] != nil, state: card.state)
+                                  failed: card.isOpen && failed != nil, state: card.state)
     }
 
     var body: some View {
@@ -35,13 +40,19 @@ struct RequestCardView: View {
                 Text(ConversationRules.needsYouText(position: position.n, of: position.of)).themeFont(13, .semibold)
                     .foregroundStyle(Theme.warn).accessibilityIdentifier("request-needs-ok")
             }
-            Text(MarkdownBlocks.inline(card.title, attachments: attachments)).themeFont(17, .semibold).fixedSize(horizontal: false, vertical: true)
+            // the title names another workspace: its name is plain text, never a link
+            (request.map { Text(verbatim: $0.title) } ?? Text(MarkdownBlocks.inline(card.title, attachments: attachments))).themeFont(17, .semibold).fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("request-title")
-            if !card.details.isEmpty {
+            if let theirs = request?.theirWords, !theirs.isEmpty {
+                Text(verbatim: theirs).themeFont(15).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("request-said")
+            }
+            if !card.details.isEmpty, request?.isAnswer != false {
                 MarkdownView(text: card.details, size: 15, attachments: attachments).foregroundStyle(Theme.text)
                     .accessibilityElement(children: .contain).accessibilityIdentifier("request-details")
             }
-            if !MessageChips.find(words).isEmpty { MessageChipRow(text: words, workspace: card.owner, attachments: attachments) }
+            // ORCH-6262: another workspace's words stay text, their links too
+            if request?.isAnswer != false, !MessageChips.find(words).isEmpty { MessageChipRow(text: words, workspace: card.owner, attachments: attachments) }
             if let chosen, let receipt {
                 answerLine(chosen, receipt)
             }
@@ -56,18 +67,18 @@ struct RequestCardView: View {
                 undoWindow(waiting)
             } else if card.isOpen && chosen == nil {
                 buttons
-                ownWaysOut
+                if insideCard {
+                    CardFootRow { ownWaysOut } end: { Text(ChatBuilder.timeText(card.message.createdAt)).themeFont(13).foregroundStyle(Theme.muted) }
+                } else { ownWaysOut }
             }
-        }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+        }
             // ORCH-5778: an address, a shared page or a file named in a question opens from the card, as in a message
             .environment(\.openURL, OpenURLAction { url in
-                guard let id = MessageLinks.viewerId(url) else { return .systemAction }
+                guard let id = MessageLinks.viewerId(url) else { return InAppLink.follow(url) }
                 onOpenArtifact(id)
                 return .handled
             })
-            .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous)
-                .stroke(card.isOpen && chosen == nil ? Theme.warn.opacity(0.35) : Theme.border))
+            .cardFrame(waits: card.isOpen && chosen == nil)
             .accessibilityElement(children: .contain).accessibilityIdentifier("request-\(card.id)")
     }
 
@@ -78,8 +89,8 @@ struct RequestCardView: View {
             Text(verbatim: option.text).themeFont(15, .semibold).foregroundStyle(Theme.text)
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 .background(Theme.mineFill, in: RoundedRectangle(cornerRadius: Theme.Radius.l, style: .continuous))
-            ReceiptView(receipt: receipt, time: "", onRetry: { Task { await model.answerRequest(card, option: option) } },
-                        onDiscard: { model.setV2Answer(card.id, failed: .some(nil)) })
+            ReceiptView(receipt: receipt, time: "", onRetry: { Task { if let kept { await model.retryAnswer(kept.clientId) } else { await model.answerRequest(card, option: option) } } },
+                        onDiscard: { if let kept { model.discardAnswer(kept.clientId) } else { model.setV2Answer(card.id, failed: .some(nil)) } })
         }.frame(maxWidth: .infinity, alignment: .trailing)
             .accessibilityElement(children: .contain).accessibilityIdentifier("request-sent")
     }
@@ -92,18 +103,25 @@ struct RequestCardView: View {
                 .background(Theme.surface3, in: RoundedRectangle(cornerRadius: Theme.Radius.s, style: .continuous))
                 .accessibilityElement(children: .ignore).accessibilityLabel(waiting.option.text).accessibilityValue("Selected")
                 .accessibilityIdentifier("request-chosen")
-            UndoCountdown(answer: waiting.option.text, seconds: model.undoSeconds, start: waiting.at,
+            UndoCountdown(answer: waiting.option.text, seconds: waiting.hold ?? model.undoSeconds, start: waiting.at,
                           undoId: "undo-\(card.id)") { model.undoRequest(card.id) }
         }
     }
 
     private func optionButton(_ option: RequestCard.Option, title: String? = nil) -> some View {
-        Button(title ?? option.text) { model.chooseRequest(card, option: option) }
+        Button(title ?? option.text) {
+            // Ask for changes asks for the words first, in the message box (ORCH-5666)
+            if option.id == card.changesOption?.id { onWriteOwn(card) } else { model.chooseRequest(card, option: option) }
+        }
             .buttonStyle(ChoiceButtonStyle(primary: option.recommended)).accessibilityIdentifier("request-option-\(option.id)")
     }
 
     @ViewBuilder private var buttons: some View {
-        if card.options.contains(where: { card.previewId(for: $0) != nil }) {
+        if let request {
+            WorkspaceRequestTiles(options: card.options.map { ($0.id, $0.text) }, card: request) { id in
+                if let option = card.options.first(where: { $0.id == id }) { model.chooseRequest(card, option: option) }
+            }
+        } else if card.options.contains(where: { card.previewId(for: $0) != nil }) {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 8, alignment: .topLeading), GridItem(.flexible(), alignment: .topLeading)], alignment: .leading, spacing: 12) {
                 ForEach(card.options, id: \.id) { option in
                     VStack(alignment: .leading, spacing: 8) {
@@ -123,12 +141,12 @@ struct RequestCardView: View {
 
     /// "Write your own" and "Discard", with the older card's words, only where the workspace takes them.
     @ViewBuilder private var ownWaysOut: some View {
-        if card.showsWriteOwn {
+        if card.showsWriteOwn, request?.isAnswer != false {
             Button { onWriteOwn(card) } label: {
-                Text("Write your own").themeFont(15).foregroundStyle(Theme.brand).frame(minHeight: 44).contentShape(Rectangle())
+                Text(request == nil ? "Write your own" : "Change").themeFont(15).foregroundStyle(Theme.brand).frame(minHeight: 44).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityIdentifier("request-write-own")
         }
-        if card.showsDiscard {
+        if card.showsDiscard, request == nil {
             Button { model.chooseRequest(card, option: .discard) } label: {
                 Text("Discard").themeFont(15).foregroundStyle(Theme.muted).frame(minHeight: 44).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityIdentifier("request-discard")

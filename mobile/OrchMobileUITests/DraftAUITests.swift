@@ -7,7 +7,7 @@ final class DraftAUITests: XCTestCase {
 
     private func launch(_ extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-undoSeconds", "1"] + extra
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-undoSeconds", "1"] + extra
         app.launch()
         return app
     }
@@ -97,7 +97,7 @@ final class DraftAUITests: XCTestCase {
         app.buttons["answer-more"].tap(); sleep(1); try snap(app, "08-more-always")
         app.terminate()
         app = launch(["-openChat", "ws_pilatus001", "-openTicket", "t_7k3f9q"])
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'answer-'")).firstMatch.waitForExistence(timeout: 15)); try snap(app, "09-question-buttons")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'request-option-'")).firstMatch.waitForExistence(timeout: 15)); try snap(app, "09-question-buttons")
         app.terminate()
         app = launch(["-mockTeamChat", "YES", "-openChat", "ws_pilatus001", "-openTicket", "t_7k3f9q"])
         let field = app.textViews["composer-field"].exists ? app.textViews["composer-field"] : app.textFields["composer-field"]
@@ -116,10 +116,9 @@ final class DraftAUITests: XCTestCase {
         if app.buttons["nt-type"].waitForExistence(timeout: 10) { app.buttons["nt-type"].tap() }
         sleep(1); try snap(app, "14-new-chat-type-keyboard")
         app.terminate()
-        // ORCH-3999: Start lists only workspaces with a dashboard or pins; a tapped request answer shows with its ticks
-        app = launch()
-        let startTab = app.tabBars.buttons["Start"]
-        XCTAssertTrue(startTab.waitForExistence(timeout: 15)); startTab.tap(); sleep(5); try snap(app, "15-start")
+        // ORCH-5922: the pinned pages and the dashboard sit on their workspace's screen
+        app = launch(["-open", "workspace:ws_reports001"])
+        XCTAssertTrue(app.buttons["start-dashboard-ws_reports001"].waitForExistence(timeout: 15)); sleep(5); try snap(app, "15-pinned-pages")
         app.terminate()
         app = launch(["-mockFeed", "YES", "-open", "general:ws_pilatus001"])
         let start = app.buttons["request-option-start"]

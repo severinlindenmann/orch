@@ -425,3 +425,264 @@ def test_orch_3706_the_forwarded_address_counts_only_from_a_proxy_on_this_machin
     assert (
         pwlogin._addr(H("192.0.2.7", ["5.6.7.8"])) == "192.0.2.7"
     )  # a peer on the network never picks its key
+
+
+@pytest.mark.parametrize("path", ["/api/term/stream", "/api/browse/stream"])
+def test_a_sign_out_ends_only_the_open_streams_of_that_sign_in(live, monkeypatch, path):
+    """ORCH-6113: an open terminal or browser view kept the first answer about its sign-in and went on after it
+    was signed out. Ended: the streams of the sign-in that ended; the person's other device and another person
+    keep theirs."""
+    from orch_dashboard import browseview, termbridge
+
+    class Watch(termbridge.Watch):
+        def screen(self):
+            return {"cols": 80, "rows": 24}, self.seq
+
+    class Channel:
+        @staticmethod
+        def watch(d, stop_after=None, person=False):
+            while True:
+                yield {"type": "beat"}
+                time.sleep(0.05)
+
+    monkeypatch.setattr(termbridge, "join", lambda *a: Watch("sock", "t_abcdef"))
+    monkeypatch.setattr(browseview, "_channel", lambda: Channel)
+    monkeypatch.setattr(browseview, "run_dir", lambda root, ref: root)
+
+    root, port = live
+    phone, key, _ = set_up(port, signin.setup_link(root))
+    laptop, _ = sign_in(port, key=key)
+    inv = phone.json("POST", "/signin/invite", {"name": "Ben"})[1]
+    ben, _, _ = set_up(port, inv["fragment"][len("#setup=") :], name="Ben", pw="green door by the old mill")
+
+    open_now, conns = {}, []
+
+    def watch(name, b):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+        conns.append(c)
+        c.request("GET", f"{path}?ticket=t_abcdef", headers={"Host": HOST, "Cookie": b.cookie})
+        r = c.getresponse()
+        assert r.status == 200 and r.readline().startswith(b"event:")
+        open_now[name] = True
+
+        def read():
+            try:
+                while r.readline():
+                    pass
+            except (OSError, ValueError, AttributeError):
+                pass  # this test closed it
+            open_now[name] = False
+
+        threading.Thread(target=read, daemon=True).start()
+
+    try:
+        for name, b in (("phone", phone), ("laptop", laptop), ("ben", ben)):
+            watch(name, b)
+        assert phone.req("POST", "/session/logout", {})[0] == 200
+        end = time.monotonic() + 5
+        while open_now["phone"] and time.monotonic() < end:
+            time.sleep(0.05)
+        assert open_now == {"phone": False, "laptop": True, "ben": True}
+        time.sleep(1.5)  # they were asked again meanwhile
+        assert open_now == {"phone": False, "laptop": True, "ben": True}
+    finally:
+        for c in conns:
+            if c.sock is not None:
+                c.sock.close()
+            c.close()
+
+
+@pytest.fixture
+def shared_screen(monkeypatch):
+    """The shared browser's private socket (ORCH-4536), a stand-in: .views = the browser's ends, .slow = control is
+    still on its way, .left = a page that went away meanwhile."""
+    import socket
+    import types
+
+    from orch_dashboard import browseview
+
+    class Refused(Exception):
+        pass
+
+    fake = types.SimpleNamespace(views=[], asked=[], slow=False, waiting=threading.Event(), left=False)
+
+    def connect(_root, control=None, gone=lambda: False):
+        if fake.slow:
+            fake.waiting.set()
+            end = time.monotonic() + 10
+            while time.monotonic() < end and not (left := gone()):
+                time.sleep(0.05)
+            fake.left = left
+            raise Refused("No browser is open.")
+        mine, far = socket.socketpair()
+        fake.views.append(far)
+        return mine
+
+    def ask(_root, do, page="", epoch=0):
+        fake.asked.append(do)
+        return {"state": "helper", "epoch": 1, "mine": False}
+
+    parts = {
+        "screen": types.SimpleNamespace(connect=connect, ask=ask),
+        "shared": types.SimpleNamespace(Refused=Refused),
+    }
+    monkeypatch.setattr(browseview, "_part", parts.get)
+    yield fake
+    for far in fake.views:
+        far.close()
+
+
+class ScreenView:
+    """A signed-in browser's open view of the shared browser."""
+
+    def __init__(self, port, b, mode="watch", given=None):
+        if given is None:
+            st, got = b.json("POST", "/api/browse/screen/pass", {"mode": mode, "ticket": "", "move": False})
+            assert st == 200, got
+            given = got["pass"]
+        self.c = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
+        h = {"Host": HOST, "Cookie": b.cookie or "", "X-Orch-Page": b.page or "", "X-Orch-Pass": given}
+        self.c.request("GET", "/api/browse/screen/stream", headers=h)
+        self.r = self.c.getresponse()
+        self.status, self.said, self.over = self.r.status, [], threading.Event()
+        if self.status == 200:
+            threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        import struct
+
+        try:
+            while head := self.r.read(5):
+                kind, n = struct.unpack(">BI", head)
+                got = self.r.read(n)
+                self.said.append(json.loads(got) if kind else got)
+        except (OSError, ValueError, AttributeError, struct.error):
+            pass  # this test closed it
+        self.over.set()
+
+    def until(self, kind):
+        end = time.monotonic() + 5
+        while time.monotonic() < end:
+            for d in list(self.said):
+                if isinstance(d, dict) and d["type"] == kind:
+                    return d
+            time.sleep(0.02)
+        raise AssertionError(f"no {kind}: {self.said}")
+
+    def close(self):
+        if self.c.sock is not None:
+            self.c.sock.close()
+        self.c.close()
+
+
+def test_a_sign_out_ends_the_shared_browsers_view_of_that_sign_in_only(live, shared_screen):
+    """ORCH-4536 with ORCH-6113: watching and controlling end within seconds of the sign-out, what the old sign-in
+    still sends is refused, and the owner's other device goes on."""
+    root, port = live
+    phone, key, _ = set_up(port, signin.setup_link(root))
+    laptop, _ = sign_in(port, key=key)
+    st, left_over = phone.json(
+        "POST", "/api/browse/screen/pass", {"mode": "control", "ticket": "", "move": True}
+    )
+    assert st == 200
+    old = Browser(port)
+    old.cookie, old.page = phone.cookie, phone.page
+    views = [ScreenView(port, phone), ScreenView(port, phone, "control"), ScreenView(port, laptop)]
+    try:
+        streams = [v.until("hello")["stream"] for v in views]
+        assert phone.req("POST", "/session/logout", {})[0] == 200
+        for v in views[:2]:
+            assert v.over.wait(4) and v.until("end")["why"] == "You are signed out."
+        for far in shared_screen.views[:2]:
+            far.settimeout(2)
+            assert far.recv(1) == b""  # the browser's side is closed too
+        for s in streams:  # its own views, and the other device's
+            st, _ = old.req("POST", "/api/browse/screen/input", {"stream": s, "n": 0, "data": "AAAA"})
+            assert st in (401, 403)
+            st, _ = old.req("POST", "/api/browse/screen/act", {"stream": s, "action": "stop", "epoch": 1})
+            assert st in (401, 403)
+        assert "stop" not in shared_screen.asked
+        late = ScreenView(port, old, given=left_over["pass"])  # a pass from before the sign-out
+        views.append(late)
+        assert late.status in (401, 403) and len(shared_screen.views) == 3
+        time.sleep(1.5)  # it was asked again meanwhile
+        assert not views[2].over.is_set()
+        shared_screen.views[2].sendall(b"picture")
+        end = time.monotonic() + 3
+        while b"picture" not in views[2].said and time.monotonic() < end:
+            time.sleep(0.02)
+        assert b"picture" in views[2].said
+    finally:
+        for v in views:
+            v.close()
+
+
+def test_a_sign_out_while_control_is_on_its_way_never_gives_control(live, shared_screen):
+    """Taking control waits up to 40 s for the helpers: the sign-out counts in that time too."""
+    root, port = live
+    shared_screen.slow = True
+    phone, _, _ = set_up(port, signin.setup_link(root))
+    v = ScreenView(port, phone, "control")
+    try:
+        assert shared_screen.waiting.wait(5)
+        assert phone.req("POST", "/session/logout", {})[0] == 200
+        assert v.over.wait(5) and shared_screen.left is True
+        assert [d["type"] for d in v.said] == ["end"] and v.said[0]["why"] == "You are signed out."
+    finally:
+        v.close()
+
+
+def test_another_person_neither_watches_nor_controls_the_shared_browser(live, shared_screen):
+    """It shows the owner's signed-in sites: not for Ben, also with a pass or a view of the owner's."""
+    root, port = live
+    anna, _, _ = set_up(port, signin.setup_link(root))
+    inv = anna.json("POST", "/signin/invite", {"name": "Ben"})[1]
+    ben, _, _ = set_up(port, inv["fragment"][len("#setup=") :], name="Ben", pw="green door by the old mill")
+    mine = ScreenView(port, anna)
+    try:
+        stream = mine.until("hello")["stream"]
+        ask = {"mode": "watch", "ticket": "", "move": False}
+        assert ben.req("POST", "/api/browse/screen/pass", ask)[0] == 403
+        given = anna.json("POST", "/api/browse/screen/pass", ask)[1]["pass"]
+        assert ScreenView(port, ben, given=given).status == 403
+        assert ben.req("POST", "/api/browse/screen/input", {"stream": stream, "n": 0, "data": ""})[0] == 403
+        act = {"stream": stream, "action": "stop", "epoch": 1}
+        assert ben.req("POST", "/api/browse/screen/act", act)[0] == 403
+        assert "screen" not in ben.json("GET", "/api/browse/list")[1]
+        assert "stop" not in shared_screen.asked and len(shared_screen.views) == 1
+    finally:
+        mine.close()
+
+
+def test_another_workspace_or_a_helper_without_a_sign_in_never_sees_the_shared_browser(live, shared_screen):
+    """The owner's sign-in counts in its own workspace only, and a helper on this computer has none."""
+    root, port = live
+    other = root.parent / "other"
+    (other / ".orch" / "tickets").mkdir(parents=True)
+    srv = make_server(other, 0, orch_bin=None)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    ask = {"mode": "control", "ticket": "", "move": True}
+    anna, _, _ = set_up(port, signin.setup_link(root))
+    mine = ScreenView(port, anna)
+    try:
+        stream = mine.until("hello")["stream"]
+        given = anna.json("POST", "/api/browse/screen/pass", ask)[1]["pass"]
+        owner_there, _, _ = set_up(srv.server_address[1], signin.setup_link(other))
+        for who in (owner_there, Browser(port), Browser(port, f"127.0.0.1:{port}", "http")):
+            b = Browser(port, who.host, who.scheme)
+            b.cookie, b.page = who.cookie, who.page
+            assert b.req("GET", "/api/browse/list")[0] in (401, 403)
+            assert b.req("POST", "/api/browse/screen/pass", ask)[0] in (401, 403)
+            body = {"stream": stream, "n": 0, "data": "AAAA"}
+            assert b.req("POST", "/api/browse/screen/input", body)[0] in (401, 403)
+            act = {"stream": stream, "action": "stop", "epoch": 1}
+            assert b.req("POST", "/api/browse/screen/act", act)[0] in (401, 403)
+            assert ScreenView(port, b, given=given).status in (401, 403)
+        # the pass names nothing there either: it was given for this workspace's sign-in
+        assert ScreenView(srv.server_address[1], owner_there, given=given).status == 403
+        assert "stop" not in shared_screen.asked and len(shared_screen.views) == 1
+        assert not mine.over.is_set()
+    finally:
+        mine.close()
+        srv.shutdown()
+        srv.server_close()

@@ -131,18 +131,19 @@ Save ticket (then "Save without starting") shows "Saving…" on the button at on
 - 22 Dec (ORCH-4959): the menu is a kit `menu-layer`, so on a phone it stays inside the screen.
 - `queue.html` (ORCH-4959): a ticket others wait for that is not in line shows by its title, once, with all that wait for it under it.
 - `queue.html` (ORCH-4982, owner picked A on ORCH-4962, 22 Dec): every open ticket has one place. The sentence counts them all; Built, waits for the merge is folded; Next in line shows 8 rows and At a set time 3, then Show N more; one Waiting card has a line and a number per reason, and a chain that cannot start stands open with its reason and Move to To do.
+- `list.html` (ORCH-4985, owner picked A on ORCH-4961, 22 Dec): what is built, not started and waiting. The view chips follow the work and carry the number of tickets a click shows; Built, waits for the merge is folded (its number is the Queue tab's); Pull request needs work stands apart; To do holds only what is not started; Waiting is one folded line per reason, and a wait that cannot end stands open and says so in the warning colour. This week and Blocked are no chips any more: Home's link to the blocked tickets still opens them.
 
 
 ## Manager view (ORCH-189, owner approved 17 Nov)
 
 - `list.html`: Due column (red when past, amber today) and Time · cost column (helper time and money at list price);
   quick views This week and Blocked; the Blocked pill also for an old question, no news for a day or past due.
-- `../insights/insights.html`: Helper time, Cost, Tickets finished, Blocked now and a By person table on top.
+- `../usage/usage.html#work`: Helper time, Cost, Tickets finished, Blocked now and a By person table on top.
 - `../ticket/ticket-change.html`, `ticket-question.html`: Time · cost in Properties (the helper's first-run estimate
   beside what it took so far).
 - ORCH-297: a ticket nobody started shows "Before Start: about 20-40 min · $2.00-$4.00" in the same Time · cost
   line (the middle half of this workspace's finished tickets; none until 3 are finished). Insights gets one bar,
-  "This week against the budget" (`insights.html`, `#week`), read from the weekly limit set in Usage; no bar when
+  "This week against the budget" (now a line on the subscription in `../usage/usage.html`), read from the weekly limit set in Usage; no bar when
   Usage has no weekly limit or reading.
 ## ORCH-240 (17 Nov, owner's words)
 
@@ -257,5 +258,13 @@ so the CLI, the page and the phone say the same thing.
   first, "ORCH-12 · title · status"), When it (is in Review / is Done), Remove, one line what happens; Save ticket
   becomes Save and wait ("Nothing starts now. When it starts it may cost money.") and Start now steps aside. The other
   ticket already in Review: the line warns and Save reads Save and start. Looks: kit `.start-when`.
+
+## ORCH-4802
+- Triage menu: says a start uses paid helper time; with a signed-out helper it says why and Start triage is off (uxcore-17).
+- List: Due and Time · cost show only when some loaded ticket has one (`list.html?columns=plain`, uxcore-19).
+- Phone list: no second heading line, Triage beside the title, search plus one Filter menu (view, Person, Part of, Show), the view chips on one scrolling row (uxcore-10).
 - 24 Dec 2026 (ORCH-5705): a ticket with two waits names both in the list; on a phone the line wraps (kit short row
   `factWrap`) and is never cut.
+- 26 Dec 2026 (ORCH-6227, owner picked draft D4): the tab Pinned (`pinned.html`, `?state=empty`): every pinned ticket as one thin
+  line, Open and Closed; a click opens its story. New ticket has `Pin this ticket` (off) with `I review the result` under
+  it, indented while the pin is ticked; the pin never changes that choice.

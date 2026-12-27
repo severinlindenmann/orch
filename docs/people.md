@@ -10,8 +10,8 @@ The dashboard does the same under **Settings > People**.
 You become the owner of the list. Run these in your own terminal on the computer orch runs on.
 
 ```sh
-$ orch people on --name "Sam"
-$ orch people add "Lea" --rights write,decide
+$ orch people on --name "Sam"  # skip
+$ orch people add "Lea" --rights write,decide  # skip
 $ orch people list
 ```
 
@@ -19,7 +19,7 @@ $ orch people list
 relay admin page. Then say whose phone it is:
 
 ```sh
-$ orch people tie <phone id> Lea
+$ orch people tie <phone id> Lea  # skip
 ```
 
 Lea can now write from her phone and answer questions. She cannot start helpers.

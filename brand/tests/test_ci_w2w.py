@@ -17,8 +17,8 @@ CI = (WF / "ci.yml").read_text(encoding="utf-8")
 W2W = (WF / "e2e-w2w.yml").read_text(encoding="utf-8")
 FLOWS = ["MSG-A", "MSG-B", "MSG-C", "MSG-D", "MSG-E", "MSG-F", "MSG-G", "MSG-H"]  # H: the new format to phones
 CHAT = ["MSG-CHAT"]  # ORCH-5124: a chat between two workspaces stays a chat (no browser; the two with one run nightly)
-# ORCH-2835: relay fan-out flows with no browser (e2e/scenarios_fanout.py); MSG-N: ORCH-2872
-FANOUT = ["MSG-K", "MSG-L", "MSG-N"]
+# ORCH-2835: relay fan-out flows with no browser (e2e/scenarios_fanout.py); MSG-N: ORCH-2872; MSG-O: ORCH-5607
+FANOUT = ["MSG-K", "MSG-L", "MSG-N", "MSG-O"]
 HARD = ["MSG-CLOCK", "MSG-NIGHT"]  # real-life trouble on the phone side (e2e/scenarios_hard.py), no browser
 
 
@@ -57,7 +57,7 @@ def test_ci_runs_the_flows_by_path_on_pull_requests_queue_groups_and_the_develop
     assert re.search(r"^    if: needs\.changes\.outputs\.w2w == 'true'$", job, re.MULTILINE)
     assert re.search(r"^    uses: \./\.github/workflows/e2e-w2w\.yml$", job, re.MULTILINE)
     assert "secrets" not in job
-    assert "      w2w: ${{ steps.f.outputs.w2w }}\n" in CI
+    assert "      w2w: ${{ !contains(steps.tested.outputs.tested, ',w2w,') && steps.f.outputs.w2w || '' }}\n" in CI
     last = CI[CI.rindex("\n    needs: [") :].split("\n", 2)[1]  # the roll-up job GitHub requires is the last one
     assert "e2e-w2w" in [n.strip() for n in last.split("[", 1)[1].rstrip("]").split(",")]  # a red flow: red check
 

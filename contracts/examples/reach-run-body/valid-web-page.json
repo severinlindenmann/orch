@@ -1,0 +1,24 @@
+{
+  "v": 1,
+  "ticket": {
+    "id": "t_81ckf5",
+    "title": "Check the stock export"
+  },
+  "run": "r_4f8a2c",
+  "allow": {
+    "by": "Anna Muster",
+    "at_ms": 1798192000000,
+    "ends_ms": 1798796800000
+  },
+  "ok": {
+    "until": "2027-12-01",
+    "sha256": "abababababababababababababababababababababababababababababababab"
+  },
+  "args": {
+    "command": "curl -s http://[fd00::12]:8080/health",
+    "addresses": [
+      "[fd00::12]:8080"
+    ],
+    "timeout_s": 30
+  }
+}

@@ -42,6 +42,8 @@ the red-develop fix ticket, whose pull request goes first in the merge queue; wh
 pull request of that ticket is in the queue REVERT_AFTER_H (2) hours after it opened, the pull request that
 broke develop is undone by a revert pull request through the queue (never a push), only when one suspect is
 clear (the only merge since the last green commit, or the only one that touched what the failed tests name).
+A red test run of the candidate: its failed jobs run once more; red again drops the candidate and opens the
+ticket (ORCH-6233). The Merge card names what was green only on the second try.
 A release is cut only from a develop commit where every after-merge workflow finished green.
 Every pass also runs the security check (secreview.py, ORCH-317): pull requests touching the servers, sign-in,
 secrets or what leaves this computer get a security review helper by themselves, and the idle phase cuts
@@ -78,9 +80,23 @@ import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from time import monotonic, sleep
+from types import SimpleNamespace
 
-from orch import brake, cihang, config, ghmerge, mergequeue, modelpick, runs, secdelta, secreview, tickets
+from orch import (
+    brake,
+    cihang,
+    config,
+    ghmerge,
+    mergequeue,
+    modelpick,
+    redrun,
+    runs,
+    secdelta,
+    secreview,
+    tickets,
+)
 from orch.errors import Refused
+from orch.nightlyred import flaws_red, quarantine_red
 
 BY = "agent:release-keeper"
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
@@ -109,6 +125,7 @@ def fix_target(labels) -> int | None:
     return None
 
 
+PHASE_CHECKS = "gate"  # the stored phase of a release whose pull request waits for checks and its card
 ROLLUP_JOBS = {"gate"}  # a roll-up of the other jobs: the jobs themselves are judged
 # The checks a release pull request must REPORT before it is judged: the required checks of the branch it goes
 # INTO (main). main has none of its own today, so the roll-up. Never develop's: develop's banned-words is
@@ -119,6 +136,10 @@ REQUIRED_FALLBACK = ["gate"]
 # opens one "later" ticket (quarantine_red).
 QUARANTINE_WORKFLOW = "quarantine"
 QUARANTINE_FILE = ghmerge.QUARANTINE_FILE  # the Merge click tells its checks by this file as well
+# The held package versions against the OSV database (ORCH-6325, known-flaws.yml, started by the ci nightly):
+# never required either; a red nightly run opens one ticket with a helper (flaws_red).
+FLAWS_WORKFLOW = ghmerge.FLAWS_NAME
+FLAWS_WORDS = "A held package version has a known flaw with a fix"
 # in the name of the manual run an orch repeat starts at a nightly's time (devexpert.NIGHTLY, ORCH-3132)
 NIGHTLY_TITLE = "(nightly)"
 
@@ -134,7 +155,11 @@ TEST_TIMEOUT_H = 4  # dispatched runs that have not finished after this: say it 
 # The full-signal runs are dispatched on a branch of their own that points at the picked commit (ORCH-1475,
 # #1508): `gh workflow run --ref develop` runs on develop's HEAD, which is often newer than the green commit a
 # release is cut from, so the keeper waited for runs that were never started. Removed when testing ends.
-TEST_BRANCH = "release-test/"
+TEST_BRANCH = redrun.TEST_BRANCH
+# Builds the server programs of the commit on the test branch, with no cache and no tests (ORCH-5297): the
+# only hand-started workflow whose program a release may deploy.
+PROGRAMS = "release-programs.yml"
+OWN_RUNS_KEPT = 60  # ids of the keeper's own test runs kept in the state: far past the days GitHub lists
 KEEP_STAGED = 2  # newest prepared programs kept per server (rollback)
 PASSED = ("SUCCESS", "SKIPPED", "NEUTRAL")
 NOT_YET = ("PENDING", "EXPECTED")  # a commit status that has not reported: waited for, never a failed check
@@ -142,6 +167,7 @@ DONE = {"done", "dropped", "wontdo", "archived"}
 STATE_MAX = 4 * 1024 * 1024  # a larger state is not read
 STATE_ROOM = 512 * 1024  # written at most (ORCH-6068: always less than what is read)
 NOTE_MAX = 1900
+TICKET_FIELDS = ("id", "key", "title", "status", "refs", "note", "summary")  # of every ticket, per pass
 TITLE_MAX = 90
 MERGE_LINE = re.compile(r"^Merge pull request #(\d+) from \S")  # GitHub's own merge commit subject
 RELEASE_MERGE = re.compile(r"Release \d+: merge main")
@@ -453,9 +479,10 @@ def known_name(name: str, names) -> str | None:
 
 
 def _ignored(c: dict, ignore) -> bool:
-    """A check that does not count: named in `ignore` (known red, roll-ups) or of the quarantine workflow."""
+    """A check that does not count: named in `ignore` (known red, roll-ups) or of a never required workflow
+    (quarantine, known-flaws)."""
     return (
-        c.get("workflowName") == QUARANTINE_WORKFLOW
+        c.get("workflowName") in (QUARANTINE_WORKFLOW, FLAWS_WORKFLOW)
         or known_name(c.get("name") or c.get("context") or "", ignore) is not None
     )
 
@@ -648,6 +675,9 @@ class World:
         self.root, self.cfg, self.sim, self.dry, self.did = root, cfg, sim, dry, []
         self.dispatched: list[tuple[str, str]] = []  # (workflow, ref) of every dispatch this pass
         self.left_branches: list[str] = []  # test branches whose deletion failed this pass (ORCH-1475)
+        # ids of the runs this keeper started itself, as GitHub named them at the start (ORCH-5297); kept in
+        # the state between passes. Only these count as "the keeper's own run", never a branch name alone.
+        self.own_runs: list[int] = []
         self.known_table = dict(known or {})
         self._bot_checked = False
         self.gh = shutil.which("gh") or "gh"
@@ -973,9 +1003,8 @@ class World:
 
     # ---- ORCH-1591: what a new head changed since its reviewed head (secdelta.py), in the keeper's clone
     def _secgit(self, *args) -> tuple[int, str]:
-        r = self._run(
-            ["env", "GIT_NO_REPLACE_OBJECTS=1", "git", "-C", str(self.cfg.clone), *args], timeout=120
-        )
+        # git's own option for GIT_NO_REPLACE_OBJECTS=1; through `env` Windows lost the braces of ^{commit}
+        r = self._run(["git", "--no-replace-objects", "-C", str(self.cfg.clone), *args], timeout=120)
         return r.returncode, r.stdout
 
     def _dev_tips(self) -> set[str] | None:
@@ -998,6 +1027,14 @@ class World:
         if not self.cfg.clone or not self._fetch_head(n, head) or not self._fetch_head(n, reviewed):
             return {"kind": "full", "why": "git could not get both commits"}
         return secdelta.keep_check(self._secgit, reviewed, head, pats, self._dev_tips())
+
+    def builds_on(self, n: int, head: str, sha: str) -> bool:
+        """Pull request #n's `head` has the commit `sha` in its history. Every doubt is a no."""
+        if self.sim is not None:
+            return [head, sha] in (self.sim.get("builds_on") or [])
+        if not self.cfg.clone or not self._fetch_head(n, head) or not secdelta.SHA.fullmatch(sha):
+            return False
+        return self._secgit("merge-base", "--is-ancestor", sha, head)[0] == 0
 
     def group_steps(self, n: int, head: str, pats: tuple[str, ...]) -> list | None:
         if self.sim is not None:
@@ -1485,8 +1522,7 @@ class World:
     def tickets(self) -> list[dict]:
         if self.sim is not None:
             return self.sim.get("tickets", [])
-        keep = ("id", "key", "title", "status", "refs")
-        return [{k: t.get(k) for k in keep} for t in tickets.list_all(self.root)]
+        return [{k: t.get(k) for k in TICKET_FIELDS} for t in tickets.list_all(self.root)]
 
     def ticket(self, ref: str) -> dict:
         if self.sim is not None:
@@ -1498,7 +1534,7 @@ class World:
 
     def changed(self, old: str, new: str, paths: list[str]) -> list[str]:
         if self.sim is not None:
-            return self.sim.get("changed", [])
+            return [f for f in self.sim.get("changed", []) if f.startswith(tuple(paths))]
         if not paths:
             return []
         r = self._git("diff", "--name-only", old, new, "--", *paths)
@@ -1535,39 +1571,47 @@ class World:
         return data if isinstance(data, dict) else {}
 
     def running(self, part: str, release_sha: str) -> dict | None:
-        """The deploy record of `part` when production already runs the same `part/` tree as the release."""
+        """The deploy record of `part` when production already runs the release's program: every file it is
+        built from is the same (`built_from`), not only its own folder (ORCH-5182)."""
         rec = self.deployed().get(part)
         if not isinstance(rec, dict) or not rec.get("sha"):
             return None
         if self.sim is not None:
             same = rec["sha"] in self.sim.get("same_tree", {}).get(part, [])
         else:
-            same = self._git("diff", "--quiet", rec["sha"], release_sha, "--", f"{part}/").returncode == 0
+            d = self._git("diff", "--quiet", rec["sha"], release_sha, "--", *built_from(part))
+            same = d.returncode == 0
         return rec if same else None
 
     def built_run(self, part: str, sha: str) -> dict | None:
-        """The newest ci run that built the program of this release (no local build): a push to develop or
-        main, or the keeper's own run on the release's test branch; on the release commit or one before it;
-        with every file the program is built from (`built_from`) equal to the release's; a green "<part> /
-        test" job; its artifact still kept. A run somebody started by hand on another branch never counts,
-        whatever its files say (ORCH-5166). The run as a whole may be cancelled or red in another part."""
+        """The newest run that built the program of this release (no local build): a ci push run on develop or
+        main (green "<part> / test" job), or the build-only run (PROGRAMS, green "<part>" job) the keeper
+        started itself (`own_runs`) on the release's test branch; on the release commit or one before it; with
+        every file the program is built from (`built_from`) equal to the release's; its artifact still kept.
+        A run somebody started by hand never counts, whatever its files or its branch's name say (ORCH-5166,
+        ORCH-5297). Nor does the keeper's own ci test run: its jobs restore caches kept per branch name, which
+        whoever may push can fill first. A develop or main run restores only what develop and main saved. The
+        run as a whole may be cancelled or red in another part."""
         if self.sim is not None:
             return self.sim.get("built", {}).get(part)
-        rows: list[dict] = []
-        for flt in (
-            ["--event", "push", "--branch", "develop"],
-            ["--event", "push", "--branch", "main"],
-            ["--event", "workflow_dispatch"],
-        ):
-            rows += (
-                self._gh_json(
+        rows: list[tuple[dict, str]] = []  # (run, the job that built the program)
+        lists = [
+            ("ci.yml", f"{part} / test", ["--event", "push", "--branch", "develop"]),
+            ("ci.yml", f"{part} / test", ["--event", "push", "--branch", "main"]),
+        ]
+        if self.own_runs:
+            lists.append((PROGRAMS, part, ["--event", "workflow_dispatch"]))
+        for wf, job, flt in lists:
+            rows += [
+                (r, job)
+                for r in self._gh_json(
                     [
                         "run",
                         "list",
                         "--repo",
                         self.cfg.repo,
                         "--workflow",
-                        "ci.yml",
+                        wf,
                         "--status",
                         "completed",
                         *flt,
@@ -1578,10 +1622,10 @@ class World:
                     ]
                 )
                 or []
-            )
+            ]
         tried = 0
-        for r in sorted(rows, key=lambda x: str(x.get("createdAt") or ""), reverse=True):
-            if not release_build_run(r, sha):
+        for r, job in sorted(rows, key=lambda x: str(x[0].get("createdAt") or ""), reverse=True):
+            if not release_build_run(r, sha, self.own_runs):
                 continue
             if self._git("merge-base", "--is-ancestor", r["headSha"], sha).returncode != 0:
                 continue  # 1 = not the release commit or one before it, 128 = commit not here
@@ -1592,7 +1636,7 @@ class World:
             if tried > 10:
                 break
             if not any(
-                j.get("name") == f"{part} / test" and j.get("conclusion") == "success"
+                j.get("name") == job and j.get("conclusion") == "success"
                 for j in self.jobs(r["databaseId"]) or []
             ):
                 continue
@@ -1732,9 +1776,11 @@ class World:
         d0 = self.cfg.stage_dir
         if self.sim is not None or self.dry or not d0.is_dir():
             return
+        # a fix release is numbered 33.1: its folder counts too, newer than release 33's
+        name = re.compile(rf"{re.escape(part)}-r(\d+)(?:\.(\d+))?")
         mine = sorted(
-            (d for d in d0.iterdir() if d.is_dir() and re.fullmatch(rf"{re.escape(part)}-r(\d+)", d.name)),
-            key=lambda d: int(d.name.rsplit("-r", 1)[1]),
+            (d for d in d0.iterdir() if d.is_dir() and name.fullmatch(d.name)),
+            key=lambda d: tuple(int(x or 0) for x in name.fullmatch(d.name).groups()),
             reverse=True,
         )
         for d in mine[KEEP_STAGED:]:
@@ -1782,9 +1828,12 @@ class World:
         except (Refused, subprocess.TimeoutExpired, OSError):
             self.left_branches.append(br)
 
-    def dispatch(self, workflow: str, extra: list[str], ref: str = "develop") -> None:
+    def dispatch(self, workflow: str, extra: list[str], ref: str = "develop") -> int | None:
         """Starts one full-signal workflow on `ref`: the release's test branch, so the run is on the very
-        commit the keeper then waits for (ORCH-1475)."""
+        commit the keeper then waits for (ORCH-1475). Returns the id of the run GitHub made for this very
+        start (gh prints its address) and keeps it in `own_runs`: the only proof later that a run on the
+        test branch is the keeper's own (ORCH-5297). None when gh did not name it: that run then never
+        counts as the keeper's."""
         self.dispatched.append((workflow, ref))
 
         def go():
@@ -1794,8 +1843,31 @@ class World:
             )
             if r.returncode != 0:
                 raise Refused(f"dispatch {workflow}: {(r.stderr or r.stdout).strip()[:200]}")
+            return started_run(r.stdout or "", self.cfg.repo)
 
-        self.act(f"dispatch:{workflow}", go)
+        rid = self.act(f"dispatch:{workflow}", go)
+        if isinstance(rid, int) and not isinstance(rid, bool):
+            self.own_runs.append(rid)
+            return rid
+        return None
+
+    def start_programs(self, sha: str, ref: str) -> str | None:
+        """Starts the build-only run (PROGRAMS) of the server programs on the release's test branch, when this
+        workspace deploys servers and the commit has that workflow. A line when it could not be started: the
+        tests go on, and only a develop or main run can then give the program."""
+        if not self.cfg.servers:
+            return None
+        if self.sim is not None:
+            there = bool(self.sim.get("programs"))
+        else:
+            there = self._git("cat-file", "-e", f"{sha}:.github/workflows/{PROGRAMS}").returncode == 0
+        if not there:
+            return None
+        try:
+            self.dispatch(PROGRAMS, [], ref)
+        except (Refused, subprocess.TimeoutExpired, OSError) as e:
+            return f"the build of the server programs did not start: {str(e)[:160]}"
+        return None
 
     def new_ticket(
         self,
@@ -1830,6 +1902,24 @@ class World:
             self.did[-1] += " failed"  # act lists a step before it runs: no "opened" for a refusal
         return got or (None if self.sim is None else "t_sim")
 
+    def ticket_of_run(self, run_: dict, role: str) -> dict | None:
+        """The open ticket about this red run, whoever made it (redrun, ORCH-6343)."""
+        gh = self._gh_read if self.sim is None else self.sim.get("gh")
+        if gh is None or not self.cfg.repo:
+            return None
+        from orch import devexpert
+
+        late = devexpert.missed_tickets(devexpert.read_state(self.root))
+        skip = {role, *redrun.role_tickets(self.root), *late}
+        return redrun.open_ticket(self.tickets(), run_.get("databaseId"), self.cfg.repo, gh, skip=skip)
+
+    def link_run(self, ticket: dict, run_: dict) -> None:
+        def go():
+            with contextlib.suppress(Refused, OSError, ValueError):
+                redrun.add_run(self.root, ticket, run_.get("databaseId"), str(run_["url"]), BY)
+
+        self.act(f"link:{run_['url']}", go)
+
     def record_deployed(self, parts: list[str], sha: str, by: str) -> None:
         def go():
             data = self.deployed()
@@ -1849,6 +1939,8 @@ class World:
 
     def ask(self, args: list[str]):
         """A question on the role ticket through `orch ask` (the same card a helper makes)."""
+        if self.sim is not None and "ask" in self.sim:
+            return SimpleNamespace(**self.sim["ask"])
         return self.orch(["ask", *args, "--by", BY])
 
     def itself(self, ref: str, line: str, taken: str, back: str, facts: list[str]) -> str | None:
@@ -2361,17 +2453,38 @@ BUILD_STEPS = (".github/workflows/ci.yml", ".github/actions/")
 def built_from(part: str) -> list[str]:
     """Every path that decides what the program of `part` is: two commits equal in all of them give the
     same program."""
-    return [f"{part}/", f".github/workflows/{part}.yml", *BUILT_FROM.get(part, ()), *BUILD_STEPS]
+    return [*holds(part), f".github/workflows/{part}.yml", *BUILD_STEPS]
 
 
-def release_build_run(run: dict, sha: str) -> bool:
-    """A ci run whose program may be a release's: a push to develop or main, or the keeper's own run on the
-    test branch of this very commit (release-test/<n>-<sha8>, pushed at `sha`)."""
+def holds(part: str) -> list[str]:
+    """The paths whose files are in the program of `part`: its own folder and what it takes from others."""
+    return [f"{part}/", *BUILT_FROM.get(part, ())]
+
+
+def started_run(out: str, repo: str) -> int | None:
+    """The id of the run `gh workflow run` says it made: the number in the run address it prints, of this
+    repository only."""
+    m = re.search(rf"(?<![\w.-]){re.escape(repo)}/actions/runs/(\d+)(?!\d)", out)
+    return int(m[1]) if m else None
+
+
+def own_run(run: dict, own) -> bool:
+    """The run is one the keeper started itself: its id is among those GitHub named at the keeper's starts."""
+    rid = run.get("databaseId")
+    return isinstance(rid, int) and not isinstance(rid, bool) and rid in set(own or ())
+
+
+def release_build_run(run: dict, sha: str, own=()) -> bool:
+    """A run whose program may be a release's: a push to develop or main, or a run the keeper started
+    itself (`own`: the ids of its starts) on the test branch of this very commit (release-test/<n>-<sha8>,
+    pushed at `sha`). The branch's name is no proof: anyone who may push can make a branch of that name and
+    start a run on it by hand (ORCH-5297)."""
     branch, event = str(run.get("headBranch") or ""), run.get("event")
     if event == "push":
         return branch in ("develop", "main")
     return (
         event == "workflow_dispatch"
+        and own_run(run, own)
         and run.get("headSha") == sha
         and re.fullmatch(rf"{re.escape(TEST_BRANCH)}\d+-{re.escape(sha[:8])}", branch) is not None
     )
@@ -2551,17 +2664,21 @@ def run_state(
     known: dict[str, str],
     branch: str = "develop",
     strict: bool = False,
+    own=None,
 ) -> tuple[str, dict | None, list[str]]:
     """(green / red / pending / none, the run, known-red jobs that failed) for the newest run on `sha` of the
     given events (created after `since`). Judged job by job: a known-red job and the roll-up job do not count,
     so the run's own conclusion (red through them) is not the signal. `strict`: a failed read of the jobs is
-    Refused, never judged (see World.jobs)."""
+    Refused, never judged (see World.jobs). `own` (the ids of the runs the keeper started for this release):
+    only those runs are looked at, so a run somebody else started on the same branch decides nothing
+    (ORCH-5297)."""
     mine = [
         r
         for e in events
         for r in w.runs(workflow, e, branch)
         if r.get("headSha") == sha
         and r.get("event") in events
+        and (own is None or own_run(r, own))
         and (since is None or (ts(r.get("createdAt")) or since) >= since)
     ]
     if not mine:
@@ -2603,6 +2720,16 @@ def red_jobs(w: World, r: dict | None, known: dict[str, str]) -> list[tuple[str,
     return out
 
 
+def second_try(rel: dict, names) -> None:
+    """Remember the jobs this release ran once more: the Merge card and the release note name them."""
+    rel["second_try"] = sorted(set(rel.get("second_try") or []) | set(names))
+
+
+def second_try_words(rel: dict) -> str:
+    names = rel.get("second_try") or []
+    return f"Green only on the second try: {', '.join(names)}." if names else ""
+
+
 def retry_time_limit(w: World, rel: dict, red: list[tuple[str, str, str]]) -> list[str] | None:
     """A release red ONLY through jobs that hit their time limit with every test passed: run those jobs again,
     once per run and release (ORCH-1050). None when the red is anything else or already had its retry."""
@@ -2622,7 +2749,32 @@ def retry_time_limit(w: World, rel: dict, red: list[tuple[str, str, str]]) -> li
     for r in runs_:
         w.rerun(r)
     rel["retried"] = sorted(done | set(runs_))
+    second_try(rel, {n for _, _, n in red})
     return [f"release {rel['n']}: {names} only hit the time limit with every test passed: started once more"]
+
+
+def retry_red(w: World, rel: dict, red: list[tuple[str, str, str]]) -> list[str] | None:
+    """A red test run of the release candidate: its failed jobs run once more, once per run and release,
+    before the candidate is dropped (ORCH-6233), as a red release pull request (ORCH-1023) and a red develop
+    push get one more try. None when there is nothing to try again: then the red counts."""
+    if not red or any(not r or not j for r, j, _ in red):
+        return None
+    runs_ = sorted({r for r, _, _ in red})
+    done = set(rel.get("retried") or [])
+    if done & set(runs_):
+        return None  # the second time it is a real red
+    names = sorted({n for _, _, n in red})
+    said = ", ".join(names)
+    if not all(w.run_done(r) for r in runs_):  # GitHub runs failed jobs again only in a finished run
+        since = ts(rel.get("dispatched_at"))
+        if since and (now() - since).total_seconds() > TEST_TIMEOUT_H * 3600:
+            return None
+        return [f"release {rel['n']}: {said} red; runs once more when the whole run finished"]
+    if not [r for r in runs_ if w.rerun_once(r)]:
+        return None  # GitHub refused
+    rel["retried"] = sorted(done | set(runs_))
+    second_try(rel, names)
+    return [f"release {rel['n']}: {said} red: ran the failed jobs once more"]
 
 
 def _wf_name(f: str) -> str:
@@ -3005,10 +3157,23 @@ def proof_gaps(w: World, rel: dict, p: dict) -> list[str]:
     return gaps
 
 
-def red(w: World, st: dict, role: str, title: str, words: str, note: str, done_when: str) -> list[str]:
-    """One top ticket per red thing: never a second while one with the same words is open."""
-    cur = open_red_ticket(w.tickets(), words)
+def red(
+    w: World,
+    st: dict,
+    role: str,
+    title: str,
+    words: str,
+    note: str,
+    done_when: str,
+    run_: dict | None = None,
+) -> list[str]:
+    """One top ticket per red thing: never a second while one about the same red run `run_` (whoever made it,
+    ORCH-6343) or one with the same words is open."""
+    same = w.ticket_of_run(run_, role) if run_ else None
+    cur = same or open_red_ticket(w.tickets(), words)
     if cur:
+        if same and run_ and run_.get("url"):
+            w.link_run(cur, run_)
         st["red_ticket"] = str(cur.get("key") or cur["id"])
         if st.get("red_logged") != title:
             w.note(cur.get("key") or cur["id"], f"Release keeper: still red. {note[:600]}")
@@ -3092,6 +3257,7 @@ def _red_after_merge(
             f"request of this ticket in the queue {_hours(w.cfg.revert_hours)} after it opened, the release "
             "keeper opens a revert pull request for the pull request that broke it.",
             f"The next {name} run on develop is green",
+            run_=run_,
         )
         if not (rec.get("ticket") or st.get("red_ticket")):
             return lines  # the ticket was not opened: no record, so the next pass tries again
@@ -3219,55 +3385,17 @@ def winvm_red(w: World, st: dict, role: str) -> list[str]:
     return []
 
 
-def quarantine_red(w: World, st: dict, role: str) -> list[str]:
-    """The quarantined checks (ORCH-2363, quarantine.yml) are never required: the newest finished nightly run
-    that is red opens one Backlog ticket with "later" in its title (not started, no revert, no rerun); while
-    that ticket is open each further red run adds a note to it. Once per run."""
-    try:  # a repository without the quarantine workflow has nothing to say here
-        rows = [r for r in w.runs(QUARANTINE_FILE, "schedule") if r.get("status") == "completed"]
-    except Refused:
-        return []
-    if not rows:
-        return []
-    r = max(rows, key=lambda x: str(x.get("createdAt")))
-    if r.get("conclusion") in ("success", "skipped", "cancelled"):
-        return []
-    rid = str(r.get("databaseId") or r.get("url") or r.get("createdAt"))
-    if st.get("quarantine_red_run") == rid:
-        return []
-    st["quarantine_red_run"] = rid
-    sha = str(r.get("headSha") or "")[:8]
-    note = (
-        f"The nightly quarantine run on develop {sha} is red: {r.get('url')}. These checks are out of the "
-        "merge queue because they are flaky (docs/ci-checks.md, Quarantine). Fix one, see it green in the "
-        "quarantine run, then move it back into ci.yml / addons.yml in the same pull request."
-    )
-    cur = open_red_ticket(w.tickets(), QUARANTINE_WORDS)
-    if cur:
-        key = str(cur.get("key") or cur["id"])
-        w.note(key, f"Release keeper: still red. {note}")
-        return [f"quarantine run red on develop {sha}: noted on {key}"]
-    tid = w.new_ticket(
-        role,
-        QUARANTINE_WORDS,
-        note,
-        "Every quarantined check is green and back in the merge queue",
-        start=False,
-    )
-    if not tid or str(tid).startswith("not opened"):
-        st.pop("quarantine_red_run", None)  # tried again next pass
-        return [f"quarantine run red on develop {sha}: the later ticket was {tid or 'not opened'}"]
-    return [f"quarantine run red on develop {sha}: opened later ticket {tid}"]
-
-
 def pass_once(w: World, st: dict, role: str, hold: str | None) -> list[str]:
     """One pass (see the module text). Test branches whose deletion failed are tried again first and kept in
     the state while they still fail (ORCH-1475)."""
     for br in st.pop("test_branches_left", None) or []:
         w.drop_test_branch(br)
+    w.own_runs = [x for x in st.get("own_runs") or [] if isinstance(x, int) and not isinstance(x, bool)]
     try:
         return _pass(w, st, role, hold)
     finally:
+        if w.own_runs:
+            st["own_runs"] = w.own_runs[-OWN_RUNS_KEPT:]
         if w.left_branches:
             st["test_branches_left"] = sorted(set(w.left_branches))[-20:]
 
@@ -3291,6 +3419,10 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
         out += quarantine_red(w, st, role)
     except (Refused, subprocess.TimeoutExpired, OSError, KeyError, ValueError, TypeError) as e:
         out.append(f"the quarantine check could not run: {e}")
+    try:
+        out += flaws_red(w, st, role)
+    except (Refused, subprocess.TimeoutExpired, OSError, KeyError, ValueError, TypeError) as e:
+        out.append(f"the known-flaws check could not run: {e}")
     try:  # every pass, so a review starts while a pull request is still open
         sec_lines, sec_holds = secreview.tend(w, st, role)
     except (Refused, subprocess.TimeoutExpired, OSError, KeyError, ValueError, TypeError) as e:
@@ -3333,6 +3465,9 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
                 ]
             ignore = frozenset(w.known_red()) | ROLLUP_JOBS
             g = checks_green(p.get("statusCheckRollup"), ignore)
+            if g != "green":  # no card is owed now: a refusal from before is no longer the news
+                rel.pop("card_error", None)
+                rel.pop("card_at", None)
             if g == "pending":
                 return out + [f"release {rel['n']}: release checks still running"]
             if g == "red":
@@ -3428,8 +3563,11 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
                 if wv.get("relies")
                 else f" Walks passed: {', '.join(wv['passed'])}."
             )
-            proof = (f" Red by a named exception: {', '.join(excused)}." if excused else "") + (
-                walked if wv["passed"] else ""
+            second = second_try_words(rel)
+            proof = (
+                (f" Red by a named exception: {', '.join(excused)}." if excused else "")
+                + (f" {second}" if second else "")
+                + (walked if wv["passed"] else "")
             )
             ask = [
                 role,
@@ -3444,13 +3582,13 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
                 f"Release {rel['n']} goes to main; then this workspace updates to it and you get the "
                 "highlights.",
             ]
-            r = w.ask(ask) if not (w.dry or w.sim is not None) else None
+            r = None if w.dry or (w.sim is not None and "ask" not in w.sim) else w.ask(ask)
             w.did.append(f"card:release {rel['n']}")
             w.asked.append(ask)
             if r is not None and r.returncode != 0:
-                return out + [
-                    f"release {rel['n']}: the Merge card was refused: {(r.stderr or r.stdout).strip()[:200]}"
-                ]
+                return out + card_refused(w, rel, role, refusal(r))
+            rel.pop("card_error", None)
+            rel.pop("card_at", None)
             rel["phase"] = "card"
             out.append(f"release {rel['n']}: checks green, Merge card on the role ticket")
         if rel["phase"] == "card":
@@ -3479,7 +3617,15 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
         for wf, _ in w.cfg.workflows:
             try:
                 s_, r_, n_ = run_state(
-                    w, wf, rel["sha"], since, ("workflow_dispatch",), known, tbr, strict=True
+                    w,
+                    wf,
+                    rel["sha"],
+                    since,
+                    ("workflow_dispatch",),
+                    known,
+                    tbr,
+                    strict=True,
+                    own=rel.get("runs"),
                 )
             except (Refused, subprocess.TimeoutExpired) as e:
                 # GitHub did not answer: say that, never "pending"; the test branch stays (ORCH-3381)
@@ -3496,7 +3642,7 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
         per_run = [red_jobs(w, r_, known) for _, s_, r_ in states if s_ == "red"]
         # a red run without a job list (red as a whole) is never retried, nor are the others with it
         reds = [x for jobs_ in per_run for x in jobs_] if per_run and all(per_run) else []
-        again = retry_time_limit(w, rel, reds) if reds else None
+        again = (retry_time_limit(w, rel, reds) or retry_red(w, rel, reds)) if reds else None
         if again:
             return out + again
         for name, s_, r_ in states:
@@ -3515,6 +3661,7 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
                     "head by "
                     "itself.",
                     f"The next {name} run on develop is green",
+                    run_=r_,
                 )
         if all(s_ == "green" for _, s_, _ in states):
             rel["phase"] = "cut"
@@ -3548,6 +3695,7 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
     if sec_holds:
         return out + ["waits for every security OK: " + ", ".join(sec_holds)]
     nums = {int(m[1]) for u in un if (m := re.search(r"#(\d+)", u["subject"]))}
+    nums |= set(queue_member_numbers(un))  # a queue group's merge names the group; the label is on a member
     urgent = sorted(nums & w.urgent())
     last = w.last_release_at()  # only a merged release moves the pace; a blocked or red try does not
     gap_h = (now() - last).total_seconds() / 3600 if last else 999
@@ -3576,12 +3724,16 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
     except (Refused, subprocess.TimeoutExpired, OSError) as e:
         return out + [f"release {n}: could not make the test branch for {sha[:8]}: {e}; again next pass"]
     try:
-        for wf, extra in w.cfg.workflows:
-            w.dispatch(wf, extra, rel["test_branch"])
+        started = [w.dispatch(wf, extra, rel["test_branch"]) for wf, extra in w.cfg.workflows]
     except (Refused, subprocess.TimeoutExpired, OSError):
         w.drop_test_branch(rel["test_branch"])  # not tracked by any release: never left behind
         raise
+    if started and all(started):  # gh named every run: only these are judged (else, as before: the newest)
+        rel["runs"] = started
     st["release"] = rel
+    failed = w.start_programs(sha, rel["test_branch"])  # not judged with the tests: it only builds
+    if failed:
+        out.append(f"release {n}: {failed}")
     names = " and ".join(_wf_name(wf) for wf, _ in w.cfg.workflows)
     return out + [f"release {n}: {len(un)} pull requests waiting; started {names} on {sha[:8]}"]
 
@@ -3692,6 +3844,8 @@ def fix_lane(w: World, st: dict, hold: str | None, sec_holds: list[str] | None =
             f"Fix release {label} is out, or the fix ships with the next release",
         )
     if not got:
+        if w.dry:  # ORCH-5447: a dry run cuts nothing, so an empty answer is no failure
+            return out + [f"fix release {label}: would be cut from main with only #{fix['number']}"]
         return out + [f"fix release {label}: cut failed (see the log); tried again next pass"]
     st["fixes_shipped"] = sorted(set(st["fixes_shipped"]) | {fix["number"]})[-100:]
     st["release"] = {
@@ -3743,6 +3897,8 @@ def cut_now(w: World, st: dict, h: dict, role: str | None = None) -> list[str]:
             out += _cut_failed_again(w, st, rel, role, str(e))
         return out
     if not got:
+        if w.dry:
+            return [f"release {rel['n']}: would be cut from {rel['sha'][:8]}"]
         return [f"release {rel['n']}: cut failed (see the log)"]
     rel.pop("cut_failed", None)
     rel.update(phase="gate", pr=got["number"], url=got["url"], wt=got["wt"], main_before=h["main"])
@@ -3792,6 +3948,24 @@ def secret_card(w: World, rel: dict, role: str, hit: dict) -> str:
     return f"release {rel['n']}: card on the role ticket names line {hit['line']} of the release text"
 
 
+def card_refused(w: World, rel: dict, role: str, why: str) -> list[str]:
+    """ORCH-5447: orch ask refused the Merge card of a green release. Kept in the state (orch needs shows it,
+    needs.merge_rows) and written on the role ticket once per reason; the next pass tries again."""
+    n, why = rel["n"], why or "no reason given"
+    url = rel.get("url") or w.pr(rel["pr"]).get("url")
+    if url:
+        rel["url"] = url
+    if rel.get("card_error") != why:
+        w.note(
+            role,
+            f"Release {n} is green, but its Merge card was not saved: {why} The release keeper tries again "
+            "every pass" + (f"; or merge it yourself: {url}" if url else "."),
+        )
+    rel["card_error"] = why
+    rel.setdefault("card_at", now().isoformat())
+    return [f"release {n}: the Merge card was refused: {why}"]
+
+
 def installed(w: World, st: dict, role: str, rel: dict, h: dict) -> list[str]:
     """Merged: update here, prepare the deploy, note the highlights, remove the worktree."""
     n = rel["n"]
@@ -3803,8 +3977,8 @@ def installed(w: World, st: dict, role: str, rel: dict, h: dict) -> list[str]:
     )
     servers = w.cfg.servers
     base = rel.get("main_before") or h["main"]
-    deploy = w.changed(base, rel["sha"], [f"{x}/" for x in servers])
-    changed = sorted({x.split("/")[0] for x in deploy} & set(servers))
+    # ORCH-5182: also a file the program holds from outside its folder; not a change of the build alone
+    changed = sorted(x for x in set(servers) if w.changed(base, rel["sha"], holds(x)))
     running = {x: w.running(x, rel["sha"]) for x in changed}
     parts = [x for x in changed if not running[x]]
     prep = {x: prepare(w, x, n, rel["sha"], base) for x in parts}
@@ -3837,11 +4011,13 @@ def installed(w: World, st: dict, role: str, rel: dict, h: dict) -> list[str]:
     comp = companion_offer(w, role, n, rel["sha"])
     kr = rel.get("known_red") or []
     gaps = rel.get("unproven") or []
+    second = second_try_words(rel)
     head = f"Release {n} is on main and installed here ({upd})." + (
         f" It reached main without its proof: {'; '.join(gaps)}." if gaps else ""
     )
     tail = (
         (f"\nRed by a named exception: {', '.join(kr)}." if kr else "")
+        + (f"\n{second}" if second else "")
         + "".join(
             f"\nThe {x} server already runs this release (deployed {_when(running[x])}): nothing to deploy."
             for x in done
@@ -4190,7 +4366,8 @@ def helper_steps(prep: dict, script: str | None = None) -> str:
             )
         else:
             lines.append(
-                f"\n{part}: not prepared ({p.get('why') or 'unknown'}): fetch the CI artifact yourself."
+                f"\n{part}: not prepared ({p.get('why') or 'unknown'}): fetch the CI artifact yourself, "
+                "only from a ci run of a push to develop or main."
             )
         if p.get("needs"):
             lines.append(f" Look at: {'; '.join(p['needs'])}.")

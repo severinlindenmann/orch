@@ -176,12 +176,14 @@ def test_a_good_view_is_kept_and_renewed_in_the_background(ws, fake_orch, monkey
     assert p.pull("scheduler")["state"] == "ok" and len(runs) == 1
     assert p.pull("scheduler")["state"] == "ok" and len(runs) == 1  # young: no new pull
     p.last["scheduler"]["fetched"] -= views.VIEW_FRESH + 1
-    assert p.pull("scheduler")["state"] == "ok"  # older: served at once ...
+    got = p.pull("scheduler")
+    assert got["state"] == "ok" and got["old"] is True  # older: served at once, and says so ...
     for _ in range(100):  # ... and renewed in the background
         if len(runs) == 2 and not p.inflight:
             break
         time.sleep(0.02)
     assert len(runs) == 2 and time.time() - p.last["scheduler"]["fetched"] < 5
+    assert "old" not in p.pull("scheduler")  # renewed: not old any more
     p.forget()
     assert p.pull("scheduler")["state"] == "ok" and len(runs) == 3  # after an action: pulled before answering
 
@@ -479,6 +481,8 @@ def test_page_has_no_inline_code_and_loads_the_kit():
 
 def test_page_code_names_no_addon_and_has_no_blinking_needs():
     js = (webjs.all_js() + (WEBDIR / "style.css").read_text()).replace(".focus(", ".(").replace(":focus", ":")
+    # ORCH-5935: the browser's own event for "this window was picked again", not the add-on
+    js = js.replace("window.addEventListener?.('focus',", "window.addEventListener?.('',")
     # the one named exception: shared-link controls are for the built-in publish add-on only (security review)
     js = re.sub(r"const isPublish = .*\n", "", js)
     # W-043 (owner, 28 Nov): the core's brake (`orch pause`, AGENTS R8.6 "stops all automation") is shown in those plain
@@ -566,6 +570,20 @@ def test_a_switch_may_say_what_it_turns_on():
     v = _acc_view()
     v["blocks"][0]["items"][0]["toggle"]["text"] = "Repeats"
     assert check_view(v) is not None
+
+
+def test_a_copy_value_too_long_to_show_is_not_offered_as_copy():
+    """ORCH-5665: a detail value over 200 characters is cut for display; Copy would copy the cut text."""
+    v = _acc_view()
+    v["blocks"][0]["items"][0]["detail"][0].update(value="k" * 300)
+    row = check_view(v)["blocks"][0]["items"][0]["detail"][0]
+    assert row["value"] == "k" * 199 + "…" and "copy" not in row
+    v["blocks"][0]["items"][0]["detail"][0].update(value="k" * 200)
+    assert check_view(v)["blocks"][0]["items"][0]["detail"][0] == {
+        "label": "Repeats",
+        "value": "k" * 200,
+        "copy": True,
+    }
 
 
 @pytest.mark.parametrize(
@@ -704,9 +722,10 @@ def test_board_moves_use_ticket_patch_with_the_revision_and_keyboard_menu():
     move = move[: move.index("function list()")]
     assert (
         # `extra` (Accept's shown review tip, B13g) goes first: it never overrides ticket, status or revision
-        "actRetry('ticket.patch', () => ({...extra, ticket:id, data:{status, ...more}, if_revision:(ticketOf(id) || t).revision || revision})"
+        "patch = data => actRetry('ticket.patch', () => ({...extra, ticket:id, data, if_revision:(ticketOf(id) || t).revision || revision})"
         in move
     )
+    assert "if (!waits) result = await patch({status, ...more});" in move  # a move is that one call
     assert "extra = {...extra, review_tip:'none'}" in move  # a Done from a view that showed no tip says so
     assert "if (!t || same ||" in move  # dropping on the same column does nothing
     card = js[js.index("function boardCard") : js.index("function board()")]
@@ -736,8 +755,6 @@ def test_ticket_details_hide_raw_id_and_home_badge_is_named():
 def test_settings_wording_and_one_toast_at_a_time():
     js = webjs.all_js()
     for text in (
-        "A helper may mark its own ticket Done. When this is off it asks you to review first.",
-        "Example: the helper fixes a typo and closes the ticket; you find it under Done.",
         "'What helpers may do'",
         "Shared. Your team can now see this workspace.",
         "The helper is not signed in yet.",
@@ -1014,6 +1031,38 @@ def test_a_pull_that_ends_after_an_action_is_only_the_fallback(tmp_path):
     assert p.last["publish"]["fetched"] > 0
 
 
+def _workspaces_view(tags, own_tags=None):
+    card = {
+        "id": "ws_bbbbbbbbbb",
+        "name": "Bank",
+        "online": True,
+        "tags": tags,
+        "messages": "both",
+        "you": {"tasks": "ask", "work": "no"},
+        "they": {"tasks": "ask", "work": "no"},
+    }
+    block = {"type": "workspaces", "items": [card]}
+    if own_tags is not None:
+        block["own"] = {"name": "Me", "tags": own_tags}
+    return {**example(), "blocks": [block]}
+
+
+@pytest.mark.parametrize("tag", ["sales", "month-end", "team2", "a-tag-of-24-characters-x"])
+def test_a_workspace_tag_the_contract_allows_passes_both_checks(tag):
+    """addon-view.schema.json and relay-api.md: a workspace tag is [a-z0-9-], 1 to 24 characters. A second
+    pattern of the same name (list item tags, letters only, 12 long) used to replace it, so one peer with the
+    tag "month-end" made the whole workspaces view fail."""
+    v = _workspaces_view([tag], own_tags=[tag])
+    assert not list(VALIDATOR.iter_errors(v))
+    assert check_view(v) is not None
+
+
+@pytest.mark.parametrize("tag", ["Sales", "a_b", "", "x" * 25])
+def test_a_workspace_tag_outside_the_contract_fails_both_checks(tag):
+    v = _workspaces_view([tag])
+    assert list(VALIDATOR.iter_errors(v)) and check_view(v) is None
+
+
 @pytest.mark.parametrize(
     "sample", sorted((CONTRACTS / "addon-view").glob("*kit*.json")), ids=lambda p: p.stem
 )
@@ -1046,3 +1095,17 @@ def test_an_unknown_look_is_the_default_and_bad_data_leaves_the_blocks():
 def test_at_most_four_own_pieces():
     own = [{"type": "own", "file": f"p{i}.html"} for i in range(5)]
     assert check_view({**example(), "blocks": own[:4]}) and check_view({**example(), "blocks": own}) is None
+
+
+def test_a_workspace_card_with_an_always_passes_the_view_check():  # ORCH-4462
+    from orch_dashboard import views
+
+    right = {"tasks": "always", "work": "ask"}
+    card = {"id": "ws_abcdefghij", "name": "Finance", "online": True, "tags": [], "messages": "both"}
+    card |= {"you": right, "they": right, "always": {"tasks": ["g_0123456789abcdef"]}}
+    view = {"schema": "orch.addon-view/1", "generated_at": "2026-12-25T10:00:00Z"}
+    ok = views.check_view(view | {"blocks": [{"type": "workspaces", "items": [card]}]})
+    assert ok and ok["blocks"][0]["items"][0]["always"] == {"tasks": ["g_0123456789abcdef"]}
+    for bad in ({"tasks": ["--all"]}, {"other": []}, ["g_0123456789abcdef"]):
+        out = views.check_view(view | {"blocks": [{"type": "workspaces", "items": [card | {"always": bad}]}]})
+        assert not (out or {}).get("blocks"), bad

@@ -403,7 +403,7 @@ def stops(root: Path, adapter: str | None, chosen: bool = False) -> list[dict]:
     for rec in runs_live.records(root):
         tid = rec.get("ticket")
         try:
-            if runs.state(rec) != "alive" or tickets.is_general(root, tid):
+            if not runs.snapshot(root, rec=rec).alive or tickets.is_general(root, tid):
                 continue
             if adapters.load(str(rec.get("agent") or ""), root)["adapter"] != adapter:
                 continue
@@ -995,7 +995,7 @@ def refuse_signed_out(root: Path, agent: str, again: str) -> None:
     how = sign_in_command(out["helper"])
     first = f"run {how}" if how else f"sign in to {out['label']}"
     e = Refused(f"{out['line']}. No helper started. Next: {first}, then {again}")
-    e.extra = {"signin": True}
+    e.extra = {"signin": True, "line": out["line"]}
     raise e
 
 

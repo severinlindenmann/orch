@@ -539,6 +539,17 @@ def _usable(
     return usable, policy, only
 
 
+def _turns(root: Path, usable: list[dict], subs: _Subs, at: datetime) -> list[dict]:
+    """ORCH-5933: while behind pace, helper starts take turns on the subscriptions (evenpace.split)."""
+    if sum(a["type"] == "subscription" for a in usable) < 2:
+        return usable
+    from . import evenpace
+
+    if subs.found is None:
+        subs.found = subs._read()
+    return evenpace.split(root, usable, subs.found, route.last_starts(root), at)
+
+
 def next_start(root: Path, found: list | None, at: datetime | None = None) -> dict | None:
     """ORCH-4911: with one account per helper, where the next helper (an ordinary ticket) would start: the same
     accounts, order and judgement as decide(), but nothing is written, switched or asked over the network.
@@ -557,6 +568,7 @@ def next_start(root: Path, found: list | None, at: datetime | None = None) -> di
     subs = _Subs(root, at)
     subs.found = list(found or [])
     subs.starts = route.recent(root, at)
+    usable = _turns(root, usable, subs, at)
     checks = gateway.last_checks(root)
     first, rooms, wakes = None, 0, []
     for a in usable:
@@ -623,7 +635,9 @@ def decide(
     # a look asks what is used up now, not what was when the start was held (ORCH-4784)
     subs.empty = empty_now(root, at)[0] if probe else _empties(req, at)
     subs.providers = req["providers"] if isinstance(req.get("providers"), dict) else {}
-    per = any(a["type"] == "subscription" for a in usable) and route.per_start(root, at)
+    per = any(a["type"] == "subscription" for a in usable) and route.per_start(
+        root, at, seconds=clock.give(route.PROBE_SECONDS)
+    )
     reasons: list[str] = []
     wakes: list[str] = []
     spare: tuple[dict, switching.Candidate] | None = (
@@ -633,6 +647,7 @@ def decide(
     with _choosing(root, per) as locked:
         if locked:
             subs.starts = route.recent(root, at)
+            usable = _turns(root, usable, subs, at)
         for i, a in enumerate(usable):
             said = subs.said_empty(a) if a["type"] != "subscription" else None
             if said:
@@ -971,6 +986,15 @@ def _shown(routes: dict, since: str) -> dict:
     }
 
 
+def _starts_anyway(req: dict) -> bool:
+    """A person's own start: the core goes on with the note "Started anyway" and holds nothing (the core's one
+    person check, runs._ask_addons), so the ticket is not one that waits. An automatic start is held."""
+    from orch import brake  # the core, imported when used (Usage starts fast)
+
+    by = req.get("by")
+    return isinstance(by, str) and brake.is_person(by)
+
+
 def _hold(
     root: Path,
     kind: str,
@@ -995,7 +1019,9 @@ def _hold(
         mine = routes.get(route) or {}
         tickets = list(mine.get("tickets", []))
         tid = req.get("ticket")
-        if isinstance(tid, str) and tid not in tickets:
+        if isinstance(tid, str) and _starts_anyway(req):
+            tickets = [t for t in tickets if t != tid]  # ORCH-5370: its helper works, so it does not wait
+        elif isinstance(tid, str) and tid not in tickets:
             tickets.append(tid)
         routes[route] = {**entry, "tickets": tickets[-50:]}
         data[kind] = _shown(routes, cur.get("since") if cur else switching._iso(at))

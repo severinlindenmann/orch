@@ -575,6 +575,8 @@ def test_update_result_is_shown_to_a_session_once(live):
 
 TID = "t_abcdef"
 ACT_ARGS = {
+    "addon.dismiss": {"name": "insights"},
+    "record.delete": {"ticket": "t_abcdef"},
     "copies.ask-update": {"ticket": "t_abcdef"},
     "link.extend": {"id": "f_abc", "days": 3},
     "link.stop": {"id": "f_abc"},
@@ -594,6 +596,7 @@ ACT_ARGS = {
     "app.domain.remove": {"name": "rust-test"},
     "answer": {"ticket": TID, "question": "q1", "digest": "a" * 64, "answer": "x"},
     "question.discard": {"ticket": TID, "question": "q1", "digest": "a" * 64},
+    "request.reason": {"ticket": TID, "text": "Not this month"},
     "review.answer": {"ticket": TID, "key": "q1", "verdict": "ok", "digest": "a" * 64},
     "ticket.changes": {"ticket": TID, "text": "more"},
     "chat.say": {"text": "hi"},
@@ -627,10 +630,16 @@ ACT_ARGS = {
     "space.reopen": {"space": "s_abc123"},
     "space.lead": {"space": "s_abc123", "cmd": "start"},
     "inbox.new": {"items": ["b_0123456789abcdef"]},
+    "inbox.forward": {"items": ["m_0123456789abcdef"], "to": ["ws_0123456789"]},  # ORCH-6211
     "inbox.delete": {"items": ["m_0123456789abcdef"]},
     "inbox.restore": {"items": ["m_0123456789abcdef"]},
     "inbox.back": {"items": ["m_0123456789abcdef"]},  # ORCH-4002: the Inbox page and Settings > Inbox
     "inbox.sort": {"sources": ["phone"], "on": True, "sure": 80},
+    "inbox.space": {"items": ["m_0123456789abcdef"], "space": "s_abc123"},  # ORCH-6223
+    "inbox.through": {"items": ["m_0123456789abcdef"]},
+    "inbox.gatekeeper": {"on": True},
+    "inbox.level": {"space": "s_abc123", "level": "suggest"},
+    "inbox.rule": {"item": "m_0123456789abcdef", "space": "s_abc123"},
     "check.set": {"ticket": TID, "check": "c1", "done": True},
     "check.wont_do": {"ticket": TID, "check": "c1"},
     "ticket.model": {"ticket": TID, "model": "opus"},
@@ -691,6 +700,21 @@ ACT_ARGS = {
     "people.cut": {"phone": "ph_lea00000001", "revision": 1},
     "auto_reviewer.set": {"on": False},
     "away.set": {"on": False},
+    "manager.on": {"on": False},  # ORCH-4697
+    "manager.may": {"task": "low", "level": "ask"},
+    "manager.always": {"line": "del", "on": True},
+    "manager.limit": {"dollars": 5},
+    "manager.add": {
+        "what": "Tell me what is due",
+        "when": "day:08:00",
+        "may": "tell",
+        "model": "auto",
+    },  # ORCH-4700
+    "manager.remove": {"task": "own-1a2b3c"},
+    "manager.setup": {"kind": "quiet", "picks": [{"n": 1, "may": "tell"}]},
+    "manager.alone": {"task": "low", "action": "ready", "on": True},
+    "manager.undo": {"id": "m_1a2b3c4d"},
+    "manager.check": {"task": "low"},
     "review.undo": {"ticket": TID},
     "pause.resume": {},
     "live.set": {"max": 3},
@@ -749,6 +773,7 @@ ACT_ARGS = {
     "contact.accept": {"peer": "ws_abcdefghij", "fingerprint": " ".join(["ABCD"] * 8), "name": "Home"},
     "contact.withdraw": {"peer": "ws_abcdefghij"},
     "contact.take_back": {"grant": "g_0123456789abcdef"},
+    "contact.give_always": {"peer": "ws_abcdefghij", "action": "make_ticket"},
     "webhook.off": {"id": "wh_abcdefghij"},  # ORCH-4577: Turn off on the Webhooks page
     "ticket.key": {"ticket": TID, "name": "shop-hook"},  # ORCH-3022: the Keys row's Remove
     # ORCH-4978: these ran with the cookie alone, as the computer's own person

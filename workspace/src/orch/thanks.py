@@ -67,6 +67,18 @@ _ORDER = re.compile(
 )
 
 
+_NO_REPLY = re.compile(
+    r"(?:there is |it needs )?no (?:further |more )?(?:action|reply|answer|response)"
+    r" (?:is )?(?:needed|required|necessary)|keine antwort nötig"
+)
+
+
+def no_reply(text) -> bool:
+    """Does the text say, as a sentence of its own, that no reply is needed (ORCH-5846)?"""
+    raw = unicodedata.normalize("NFC", str(text or "")).lower()
+    return any(_NO_REPLY.fullmatch(" ".join(p.split())) for p in _PARTS.split(raw))
+
+
 def asks(text) -> bool:
     """Does a text of ours ask for something? Then "OK, thanks" may be the answer, and a helper reads it."""
     said = str(text or "")

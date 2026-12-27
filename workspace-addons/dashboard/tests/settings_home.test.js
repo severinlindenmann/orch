@@ -63,6 +63,25 @@ test('every tab of Settings is a page of the router with a name, and no line off
   for (const r of H.RULES.filter(r => r.id && r.ch.length > 1)) assert.deepEqual([...r.ch], exist[r.id], r.id);
 });
 
+test('Settings sorts its pages under four headings: every page once, the helper pages together (ORCH-5016)', () => {
+  assert.deepEqual([...H.SH_GROUPS].map(g => g[0]), ['Add-ons', 'Helpers', 'This workspace', 'Help']);
+  const all = [...H.SH_GROUPS].flatMap(g => [...g[1]]);
+  assert.deepEqual([...H.SH_TABS], all, 'the tabs are the groups in order');
+  assert.equal(new Set(all).size, all.length, 'no page under two headings');
+  assert.deepEqual([...all].sort(), ['about', 'agent', 'copies', 'general', 'home', 'inbox', 'limits', 'notify', 'people', 'problems', 'rules', 'signin'], 'no page was lost or added');
+  const helpers = [...H.SH_GROUPS[1][1]];
+  for (const id of ['agent', 'rules', 'limits']) assert.ok(helpers.includes(id), id + ' is a helper page');
+  assert.equal(H.SH_TAB_NAMES.home, 'All add-ons');
+  assert.equal(H.SH_TAB_NAMES.general, 'Name and look', 'the page is not called like its heading');
+  for (const g of H.SH_GROUPS) for (const id of g[1]) assert.notEqual(H.SH_TAB_NAMES[id] || H.SH_PAGES[id === 'home' ? 'addons' : id][0], g[0], id);
+  // the line under each page on a phone: how it is set now where orch knows it
+  ctx.rowLabel = a => a.name; ctx.capitalise = v => v;  // app.js helpers the add-on count reads
+  const s = {addons:[{name:'relay', active:true, tier:'built-in'}, {name:'publish', active:false, tier:'built-in'}], available:[{name:'backup', tier:'orch'}], agents:[{label:'Codex', chosen:true}]};
+  assert.equal(H.shPageLine('home', s), '3 add-ons, 1 on');
+  assert.equal(H.shPageLine('agent', s), 'Codex');
+  for (const id of all) if (id !== 'rules') assert.ok(H.shPageLine(id === 'home' ? 'home' : id, s), id + ' has a line');
+});
+
 test('no copies in a folder without saved earlier versions: the home does not claim them', () => {
   assert.equal(H.shPageLine('copies', {copies_possible:false}), 'Not here: this folder has no saved earlier versions, so each helper works in the folder itself.');
   assert.equal(H.shPageLine('copies', {copies_possible:true}), 'Several helpers at once, each in its own copy of your folder.');
@@ -79,4 +98,50 @@ test('an add-on made here sits in Made here: ready to turn on, changed, or on (O
   assert.equal(by.gone.state, 'new', 'turned off here: Turn on again shows its card');
   assert.match(H.ownMadeLine(own('x', 'on', true).own.made), /Last changed by Ben in commit abc123/);
   assert.match(H.ownMadeLine({git:true, commit:''}), /not saved in git yet/);
+});
+
+test('ORCH-5239: a click on the row of a new own add-on reads its card, as its button does', async () => {
+  const sent = [], waits = [];
+  const own = name => ({name, active:false, own:{state:'new'}});
+  const c = vm.createContext({module:{exports:{}}, snapshot:false, array:v => Array.isArray(v) ? v : [], render() {},
+    state:{settings:{addons:[own('mine'), own('other'), {name:'usage', active:true}]}},
+    act:(op, args) => { sent.push([op, args.do, args.name].join(' ')); return new Promise(done => waits.push(() => done({ok:true, state:{addon_link:{card:{name:args.name, hash:'h'}}}}))); }});
+  vm.runInContext(src, c);
+  const rest = () => new Promise(done => setImmediate(done));
+  c.settingsAddonOpen('mine');
+  c.settingsAddonOpen('other');  // opened while the first is still read: its turn comes
+  assert.deepEqual(sent, ['addon.link own_read mine']);
+  waits.shift()(); await rest();
+  assert.deepEqual(sent, ['addon.link own_read mine', 'addon.link own_read other']);
+  waits.shift()(); await rest();
+  c.settingsAddonOpen('other');  // closed
+  c.settingsAddonOpen('other');  // open again: its card is here
+  c.settingsAddonOpen('usage');  // not one made here
+  await rest();
+  assert.equal(sent.length, 2);
+});
+
+test('both example sentences of the add-on search box find their add-on', () => {
+  // the add-ons' own shipped words: the page code names no add-on, so their own line has to say it
+  const own = f => /^description = "([^"]+)"/m.exec(fs.readFileSync(path.join(__dirname, '../../..', f), 'utf8'))[1];
+  const rows = [
+    {name:'sync', label:'Backup', line:own('workspace-addons/sync/src/orch_sync/orch-addon.toml'), tier:'orch'},
+    {name:'relay', label:'Relay', line:own('workspace/src/orch/builtin/relay/orch-addon.toml'), tier:'built-in'},
+    {name:'files', label:'Files', line:'Find a file of this workspace.', tier:'built-in'},
+  ];
+  const find = q => rows.filter(r => H.shHit(r, q)).map(r => r.name);
+  const examples = /SH_FIND = 'For example: ([^']+)'/.exec(src)[1].split(', ');
+  assert.deepEqual(examples, ['back up my tickets', 'answer from my phone']);
+  assert.deepEqual(find(examples[0]), ['sync']);
+  assert.deepEqual(find(examples[1]), ['relay']);
+  assert.deepEqual(find(''), ['sync', 'relay', 'files']);
+  assert.deepEqual(find('zebra'), []);
+});
+
+test('Limits and Notifications say once who may change them; only a row with another rule says it again', () => {
+  const limits = fs.readFileSync(path.join(web, 'pages/settings-limits.js'), 'utf8');
+  assert.match(limits, /if \(r && r\.rule === slSaid\) return null;/);
+  assert.match(limits, /slLimitRow = \(settings, key, extra = null\) => slRow\(settings, key, extra, false\)/);  // Limits: ORCH-5017
+  assert.match(limits, /slUnder\('person'/);
+  assert.match(limits, /'Only you change these\.'/);
 });

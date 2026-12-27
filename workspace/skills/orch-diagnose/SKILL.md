@@ -26,7 +26,7 @@ A person pressed "Report a problem" (or `orch diag report` ran). The report is a
 
 **Check out the code the report ran on**
 
-`manifest.json` has `orch_version` and the commit. Before you read the source, check out that commit (`git log`, then `git switch --detach <commit>` in a separate worktree, never in the person's folder), so the line numbers in `code` fields (`module:function:line`) match.
+`manifest.json` has `commit` and `release` of the installed orch (`SUMMARY.md` names them too; `orch_version` does not tell releases apart). When `commit` is null, a release's commit is its merge on `main`; with neither, say that the code version is unknown. Before you read the source, check out that commit (`git log`, then `git switch --detach <commit>` in a separate worktree, never in the person's folder), so the line numbers in `code` fields (`module:function:line`) match.
 
 **Follow up live**
 

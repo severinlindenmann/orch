@@ -57,6 +57,8 @@ enum WorkspaceAlias {
         UserDefaults.standard.set(aliases, forKey: "workspaceAlias")
         UserDefaults.standard.set(UserDefaults.standard.integer(forKey: "workspaceAliasRevision") &+ 1, forKey: "workspaceAliasRevision")
     }
+    /// The names the person gave belong to the pairing: gone with it (ORCH-5267).
+    static func clear() { UserDefaults.standard.removeObject(forKey: "workspaceAlias") }
 }
 
 struct SettingsView: View {
@@ -147,7 +149,7 @@ struct SettingsView: View {
                                 }.buttonStyle(PressStyle()).accessibilityIdentifier("auto-archive-days")
                                     .accessibilityLabel("Archive after").accessibilityValue("\(model.archive.autoDays) days")
                             }
-                            Text("Finished chats move to Archived after a while. A new message brings them back.")
+                            Text("Finished chats move to Archived after a while. A new message brings them back. General chat stays: only its old messages move to Older messages.")
                                 .themeFont(13).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                                 .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 16)
                         }
@@ -210,7 +212,7 @@ struct SettingsView: View {
             }.onChange(of: confirmSignOut) { _, shown in
                 guard shown else { return }
                 if reduceMotion { proxy.scrollTo("signout-card", anchor: .bottom) }
-                else { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("signout-card", anchor: .bottom) } }
+                else { withAnimation(Motion.smooth) { proxy.scrollTo("signout-card", anchor: .bottom) } }
             }
         }.background(Theme.bg.ignoresSafeArea()).foregroundStyle(Theme.text)
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline).toolbar(.visible, for: .navigationBar)
@@ -326,7 +328,7 @@ struct VoiceSettingsView: View {
                             Toggle("Start recording right away", isOn: $autoMic).themeFont(17).tint(Theme.brand)
                                 .onChange(of: autoMic) { _, _ in model.haptic(.tick) }
                                 .accessibilityIdentifier("auto-mic")
-                            Text("New topic opens with the microphone on").themeFont(13).foregroundStyle(Theme.muted)
+                            Text("New ticket opens with the microphone on").themeFont(13).foregroundStyle(Theme.muted)
                         }.padding(16).frame(minHeight: 52)
                     }.background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
                     Text("Defaults for all chats").themeFont(13).foregroundStyle(Theme.muted).padding(.horizontal, 16)

@@ -12,7 +12,7 @@ final class R8V2ShotsUITests: XCTestCase {
     }
     private func launch(_ extra: [String]) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-fakeVoice", "YES", "-undoSeconds", "60"] + extra
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-fakeVoice", "YES", "-undoSeconds", "60"] + extra
         app.launch()
         return app
     }
@@ -24,7 +24,7 @@ final class R8V2ShotsUITests: XCTestCase {
 
     func testTicketChatAndInfo() throws {
         var app = launch(["-openChat", "ws_pilatus001", "-openTicket", "t_7k3f9q"])
-        XCTAssertTrue(el(app, "answer-TIMESTAMP").waitForExistence(timeout: 15))
+        XCTAssertTrue(el(app, "request-option-timestamp").waitForExistence(timeout: 15))
         try shot(app, "ticket-questions")
         el(app, "composer-attach").tap()
         XCTAssertTrue(app.buttons["media-close"].waitForExistence(timeout: 10))

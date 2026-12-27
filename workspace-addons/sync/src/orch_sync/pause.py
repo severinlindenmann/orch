@@ -6,7 +6,7 @@ from pathlib import Path
 
 from orch import macheld, syncgate, tickets
 
-from . import cli, hiding, incoming, paths, records, repo, scan
+from . import cli, hiding, incoming, paths, records, removals, repo, scan
 
 EMPTY_REMOTE = "The other copy is empty or was made again"  # a HISTORY pause; the way out is send-mine
 HISTORY = "history"  # the pause kind of two histories git cannot combine (no file to choose)
@@ -478,6 +478,7 @@ def delete_them(root, path, args=None, *, now=None):
                     root, "delete-file", f"{p}:{blob}", {"path": p, "blob": blob, "at": now}
                 )
         step.write(root, "run/sync/delete-files.json", step.encoded(store))
+        removals.forget(root)  # the person has looked at what went: the day's count starts again
         state["paused"] = None
         step.write(root, "run/sync/state.json", step.encoded(state))
         return step._run(root, "resolved", now, cli.remote_allowed())
@@ -578,7 +579,7 @@ def take_remote(root, args, *, now=None):
         if not checked or checked.commit != remote or blocking(checked):
             raise repo.Refused("Incoming files could not be checked")
         scratch = repo.safe(root, "run/tmp-sync")
-        scratch.mkdir(parents=True, exist_ok=True)
+        repo.make_folder(root, scratch)
         with tempfile.TemporaryDirectory(dir=scratch) as folder:
             index = Path(folder) / "index"
             with syncgate.hold(root):

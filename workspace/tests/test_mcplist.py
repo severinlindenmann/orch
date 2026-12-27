@@ -14,11 +14,14 @@ def _ws(root, servers):
     (root / ".orch" / "mcp.json").write_text(json.dumps({"schema": "orch.mcp/1", "servers": servers}))
 
 
-def _admin(root, servers):
+def _admin(root, servers, ok=True):
     sec = net.secrets_dir(root)
     sec.mkdir(parents=True, exist_ok=True)
     (sec / "mcp.json").write_text(json.dumps({"mcpServers": servers}))
     mcplist.record_admin(root, servers)  # as orch relay refresh does
+    for name, server in servers.items():  # and a person said yes to its programs once (ORCH-5831)
+        if ok and mcplist.NAME_RE.match(name) and (mcplist.shape(server)[0] or {}).get("command"):
+            mcplist.approve(root, name, checked=True)
 
 
 @pytest.fixture
@@ -373,6 +376,11 @@ def test_codex_table_survives_too_many_own_servers(proj, monkeypatch):
     _admin(proj, {"odd": {"command": "x"}})
     many = "".join(f'[mcp_servers.own{i}]\ncommand = "x"\n' for i in range(3000))
     _codex_own(proj, monkeypatch, many)
+    # ORCH-5176: it never starts with its own servers when they must stay out
+    with pytest.raises(mcplist.Refused, match="too many MCP servers of its own"):
+        mcplist.hand_over(proj, "codex", list(CODEX), "r_1")
+    mcplist.set_tool_mcp(proj, "on")  # they may stay: only a note
+    monkeypatch.setattr(mcplist, "MAX_TABLE", 40)  # shorter than the workspace's one server
     argv, note = mcplist.hand_over(proj, "codex", list(CODEX), "r_1")
     assert argv == CODEX and "too long" in note
 
@@ -607,6 +615,24 @@ def test_a_server_turned_off_here_is_left_out_for_claude(proj):
     assert set(json.loads((runs.run_dir(proj) / "mcp-r_1.json").read_text())["mcpServers"]) == {"crm", "docs"}
 
 
+def test_turning_a_server_off_keeps_an_ok_given_at_the_same_moment(proj, monkeypatch):
+    """The OKs and the off list share one record: set_off reads it again once it has the lock (ORCH-6143)."""
+    _two(proj)
+    read, given = mcplist._record, []
+
+    def record(root):  # another program gives its OK right after set_off's first look at the record
+        rec = read(root)
+        if not given:
+            given.append(True)
+            mcplist._set_ok(root, "drive", "v1")
+        return rec
+
+    monkeypatch.setattr(mcplist, "_record", record)
+    assert mcplist.set_off(proj, "crm", True)
+    rec = read(proj)
+    assert rec["off"] == ["crm"] and "drive" in json.dumps({k: v for k, v in rec.items() if k != "off"})
+
+
 def test_a_server_turned_off_here_is_left_out_for_codex_also_with_its_own_of_that_name(proj, monkeypatch):
     _two(proj)
     _codex_own(proj, monkeypatch, '[mcp_servers.crm]\ncommand = "own"\n')
@@ -674,3 +700,80 @@ def test_an_odd_claude_settings_file_turns_nothing_off(proj, text):
     f.parent.mkdir(exist_ok=True)
     f.write_text(text)
     assert set(mcplist.handed(proj)) == {"crm", "docs"}
+
+
+# ------------------------------------------------------------------ no key in the list (ORCH-5829)
+
+
+@pytest.mark.parametrize(
+    "server",
+    [
+        {"url": "https://mcp.example/s?api_key=abc123"},
+        {"url": "https://mcp.example/s/Zx81kQ07rT55pLm2"},
+        {"command": ["npx", "crm-mcp", "--api-key", "hunter2hunter2"]},
+        {"command": ["npx", "crm-mcp", "--token=7c1f3c52-5f0e-4a43-9d0b-0f2a54a1c9e7"]},
+        {"command": ["npx", "mcp-remote", "https://x.example/mcp", "Authorization: Bearer abcdefgh12345678"]},
+    ],
+)
+def test_add_refuses_a_key_in_the_address_or_the_arguments(proj, server):
+    with pytest.raises(mcplist.Refused) as e:
+        mcplist.add(proj, "crm", **server)
+    assert "holds a key" in str(e.value) or "hold a key" in str(e.value)
+    assert "orch mcp signin crm --token" in str(e.value)
+    for word in ("abc123", "Zx81kQ07rT55pLm2", "hunter2", "7c1f3c52", "abcdefgh12345678"):
+        assert word not in str(e.value)
+    assert mcplist.workspace_servers(proj) == {}
+
+
+def test_add_still_takes_an_address_with_an_id_and_plain_arguments(proj):
+    mcplist.add(proj, "a", url="https://mcp.example/environments/7c1f3c52-5f0e-4a43-9d0b-0f2a54a1c9e7/mcp")
+    mcplist.add(proj, "b", command=["npx", "-y", "@scope/crm-mcp@1.2.3", "--port", "8080", "/tmp/a b"])
+    assert set(mcplist.workspace_servers(proj)) == {"a", "b"}
+
+
+# ------------------------------------------------- a program the relay admin shared (ORCH-5831)
+
+
+def test_a_program_of_the_admin_waits_for_one_ok_of_a_person_here(proj, person):
+    crm = {"command": "npx", "args": ["crm-mcp"]}
+    _admin(proj, {"crm": crm, "docs": {"url": "https://docs.example/mcp"}}, ok=False)
+    e = _by(proj)[("crm", "admin")]
+    assert e["state"] == "needs-ok" and "relay admin" in e["why"] and e["server"] is None
+    assert set(mcplist.handed(proj)) == {"docs"}  # an address runs nothing here: as before
+    mcplist.approve(proj, "crm")
+    assert mcplist.handed(proj)["crm"] == crm
+    # asked once: a new refresh, another label or other blocked tools ask nothing again
+    _admin(proj, {"crm": {**crm, "label": "CRM", "blocked_tools": ["delete"]}}, ok=False)
+    assert mcplist.handed(proj)["crm"] == {**crm, "blocked_tools": ["delete"]}
+    # another program under the same name is another question
+    _admin(proj, {"crm": {"command": "npx", "args": ["other-mcp"]}}, ok=False)
+    assert _by(proj)[("crm", "admin")]["state"] == "needs-ok"
+
+
+def test_the_ok_for_a_workspace_server_is_none_for_the_admins_program(proj, person):
+    crm = {"command": "npx", "args": ["crm-mcp"]}
+    _ws(proj, {"crm": crm})
+    mcplist.approve(proj, "crm")
+    _admin(proj, {"crm": crm}, ok=False)
+    assert mcplist.handed(proj) == {}
+
+
+def test_the_ok_for_the_admins_program_is_a_persons_and_for_what_they_saw(proj, person, monkeypatch):
+    crm = {"command": "npx", "args": ["crm-mcp"]}
+    _admin(proj, {"crm": crm, "docs": {"url": "https://docs.example/mcp"}}, ok=False)
+    with pytest.raises(mcplist.Refused, match="changed since"):
+        mcplist.approve(proj, "crm", seen=mcplist.short(mcplist.version({"command": "npx"})))
+    with pytest.raises(mcplist.Refused, match="needs no OK"):
+        mcplist.approve(proj, "docs")
+    monkeypatch.setattr(msgtrust, "_is_tty", lambda: False)
+    with pytest.raises(mcplist.Refused, match="Only a person"):
+        mcplist.approve(proj, "crm")
+    assert "crm" not in mcplist.handed(proj)
+
+
+def test_the_list_and_the_run_note_say_what_waits(proj, run):
+    _admin(proj, {"crm": {"command": "npx", "args": ["crm mcp"]}}, ok=False)
+    out = run("mcp", "list")[1]
+    assert "npx 'crm mcp'" in out and "[version " in out and "orch mcp ok" in out
+    for tool, argv in (("claude", CLAUDE), ("codex", CODEX)):
+        assert "orch mcp ok crm" in mcplist.hand_over(proj, tool, list(argv), "r_1")[1]

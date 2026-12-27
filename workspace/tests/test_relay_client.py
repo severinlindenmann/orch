@@ -10,6 +10,15 @@ from fakes import WS
 PEER = "ws_reports001"
 
 
+@pytest.fixture(autouse=True)
+def no_retry_pauses(monkeypatch):
+    """A stopped fake relay costs 1+2+4 s of real retry pauses per request: about a minute in this file, in a
+    clock check that runs close to its time limit (ORCH-6364). Same number of tries, no pause."""
+    from orch import net
+
+    monkeypatch.setattr(net, "RETRY_DELAYS", (0,) * len(net.RETRY_DELAYS))
+
+
 @pytest.fixture
 def ghome(proj, monkeypatch):
     """A usable guarded orch home for the proj workspace (the real pairing rules are tested in
@@ -1803,7 +1812,7 @@ def test_a_busy_ticket_keeps_the_peer_text_for_the_next_pull(proj, run, rel, new
     connect(run, rel)
     tid = new_ticket("Move the server")
     _link(run, tid)
-    monkeypatch.setattr(tickets._locked.__wrapped__, "__defaults__", (0.2,))  # no 5 s wait in a test
+    monkeypatch.setattr(tickets.locked.__wrapped__, "__defaults__", (0.2,))  # no 5 s wait in a test
     lock = tickets.tickets_dir(proj) / f".lock-{tid}"
     lock.write_text(procs.own_token(), encoding="utf-8")  # a live holder: this very process
     m = msg("m_text000000000031", "text", {"text": "DNS is switched"}, ticket=tid)
@@ -1851,20 +1860,28 @@ def test_workspace_reply_continues_the_ticket_we_wrote_from(proj, run, rel, new_
 
 
 def _flood_sent_log_with_phone_notes(proj, n=450):
+    """n phone notes in the sent log. One goes through record_sent; the others are copies of its line with
+    their own id, written at once. Each record_sent is a guarded private write (about 1,100 file lookups):
+    450 of them took nearly all of this test's time, up to 180 s on a slow Windows runner."""
     from orch import relay_view
 
-    for i in range(n):
-        relay_view.record_sent(
-            proj,
-            {
-                "id": f"m_note{i:012d}",
-                "to": PHONE,
-                "type": "text",
-                "created_at": "2026-11-26T10:00:00Z",
-                "ticket": "t_other1",
-                "body": {"text": "Tasks: 1 of 2", "update": {"kind": "note"}},
-            },
-        )
+    relay_view.record_sent(
+        proj,
+        {
+            "id": "m_note000000000000",
+            "to": PHONE,
+            "type": "text",
+            "created_at": "2026-11-26T10:00:00Z",
+            "ticket": "t_other1",
+            "body": {"text": "Tasks: 1 of 2", "update": {"kind": "note"}},
+        },
+    )
+    path = relay_view._sent_path(proj)
+    lines = path.read_text(encoding="utf-8").splitlines()
+    note = json.loads(lines[-1])
+    assert note["to"] == PHONE and note["update"] == "note"
+    lines += [json.dumps({**note, "id": f"m_note{i:012d}"}) for i in range(1, n)]
+    path.write_text("\n".join(relay_view._kept(lines)) + "\n", encoding="utf-8")
 
 
 @pytest.mark.parametrize("kind", ["result", "question", "failure", "stopped"])
@@ -1937,7 +1954,13 @@ def test_sent_log_keeps_messages_to_workspaces_for_30_days(proj):
     old = [line("m_ws_old", PEER, 40), line("m_ws_new", PEER, 10), line("m_ph_new", PHONE, 1), "not json"]
     recent = [line(f"m_r{i}", PHONE, 0) for i in range(relay_view.SENT_MAX)]
     kept = relay_view._kept(old + recent)
-    assert kept == [old[1], *recent]
+    # ORCH-5409: past the 30 days only a short line stays (for the relay's note after 90 days)
+    short = json.dumps({**{k: v for k, v in json.loads(old[0]).items() if k != "preview"}, "short": True})
+    assert kept == [short, old[1], *recent]
+    assert relay_view._kept([line("m_ws_gone", PEER, relay_view.SENT_ID_DAYS + 1), short, *recent]) == [
+        short,
+        *recent,
+    ]
 
 
 def _peer_file(mid, text=None, **kw):
@@ -2137,19 +2160,16 @@ def test_allow_question_once_applied_once(proj, run, rel):
     t = _allow_ticket_of(run)
     assert len(_tickets(run)) == 1 and t["status"] == "waiting"
     q = t["questions"][0]
+    assert q["kind"] == "relay:allow" and q["options"] == ["Do it", "Decline"]
     assert (
-        q["kind"] == "relay:allow" and q["options"][0] == "Allow this task" and q["options"][2] == "Decline"
-    )
-    assert q["options"][1].startswith("Always allow tasks from ")
-    assert (
-        q["text"].startswith("Task from ")
+        q["text"].startswith("New request from ")
         and "Add rate limit" in q["text"]
-        and "If you allow it" in q["text"]
+        and "Do it: A helper here does the work" in q["text"]
     )
     assert q["action"]["message"] == mid and q["action"]["peer"] == PEER
     assert relay.allowed(proj, msg(mid, "delegate", {"title": "Add rate limit"})) is None
     # answered on the dashboard; the next relay command applies it once
-    run("answer", t["id"], q["id"], "Allow this task", "--via", "dashboard", "--by", "human:Marco")
+    run("answer", t["id"], q["id"], "Do it", "--via", "dashboard", "--by", "human:Marco")
     run("relay", "inbox")
     run("relay", "inbox")
     run("relay", "outbox")
@@ -2564,7 +2584,7 @@ def test_delegate_allowed_by_cli_is_one_ticket(proj, run, rel):
     assert a["ticket"] == b["ticket"] == q_ticket and len(_tickets(run)) == 1
     t = json.loads(run("ticket", "show", q_ticket, "--json")[1])
     assert t["title"] == f"From {PEER}: Add rate limit" and t["status"] == "active"
-    assert t["questions"][0]["answer"] == "Allow this task"
+    assert t["questions"][0]["answer"] == "Do it"
     assert [c["text"] for c in t["checklist"]] == [f"From {PEER}: Code"]
     assert t["ext"]["relay"]["message"] == mid and t["ext"]["relay"]["from"] == PEER
 
@@ -2838,11 +2858,15 @@ def test_cards_show_look_messages_and_what_each_side_may_do(proj, run, rel):
         lambda a: (
             a["received"].append({"token": "ora_" + "B" * 22, "peer": PEER, "kind": "delegate", "key": None}),
             a["received"].append({"peer": other, "kind": "start", "mode": "once"}),
-            a["given"].append({"peer": PEER, "kind": "delegate", "mode": "permanent"}),
+            a["given"].append(
+                {"peer": PEER, "kind": "delegate", "mode": "permanent", "token": "ora_" + "C" * 22}
+            ),
         ),
     )
     cards = relay_view._cards(proj, [], [])
     assert cards["type"] == "workspaces" and cards["title"] == "Workspaces you can talk to"
+    [tasks_id] = {c["id"]: c for c in cards["items"]}[PEER]["always"]["tasks"]  # the card's Take back
+    assert tasks_id.startswith("g_")
     first, second = {c["id"]: c for c in cards["items"]}[PEER], {c["id"]: c for c in cards["items"]}[other]
     assert first["icon"] == look.ICON_IDS[0] and first["color"] == look.COLOR_IDS[0]
     assert first["tags"] == ["finance"] and first["online"] is True
@@ -3648,8 +3672,9 @@ def test_allow_words_rp4(proj, run, rel):
     run("relay", "inbox")
     by_msg = {t["ext"]["relay"]["allow_message"]: t for t in _tickets(run) if t.get("ext", {}).get("relay")}
     q = by_msg[mid]["questions"][0]
-    assert '"PDF, valid from 1 Jan."' in q["text"]
-    run("answer", by_msg[mid]["id"], "q1", q["options"][1], "--via", "dashboard", "--by", "human:Marco")
+    assert '"Price list: PDF, valid from 1 Jan."' in q["text"] and q["options"] == ["Do it", "Decline"]
+    always = "Always allow tasks from Marketing"  # not on the card any more (Settings > Relay); still counts
+    run("answer", by_msg[mid]["id"], "q1", always, "--via", "dashboard", "--by", "human:Marco")
     run("answer", by_msg[deny]["id"], "q1", "Decline", "--via", "dashboard", "--by", "human:Marco")
     run("relay", "inbox")
     run("relay", "outbox")
@@ -3821,6 +3846,38 @@ def test_a_text_from_another_workspace_says_who_wrote_it(proj, run, rel):
     run("relay", "send", PEER, "plain")
     assert rel.sent[-1]["body"] == {"text": "plain", "via": "dashboard"}
     assert "written by: a person" in run("relay", "send", PEER, "plain", "--dry-run")[1]
+
+
+def test_a_text_typed_in_the_dashboard_says_a_person_wrote_it(proj, run, rel, monkeypatch):
+    """ORCH-5614: the dashboard runs orch with no terminal and --by human:<name>. Its text to another
+    workspace is the person's (via dashboard), from the Relay tab (orch relay send) and from Chat (orch chat
+    send); a helper stays a helper, also when it passes --by human:<name>."""
+    from orch import tickets
+
+    rel.snapshot["workspaces"]["workspaces"] = [
+        {"id": PEER, "name": "Reports", "can_send": {"text": True, "files": True}}
+    ]
+    connect(run, rel)
+    monkeypatch.setattr(tickets, "attended", lambda: False)  # as the dashboard runs it: stdin is no terminal
+    monkeypatch.setattr(tickets, "agent_tool", lambda: None)
+    assert run("relay", "send", PEER, "typed in the Relay tab", "--by", "human:lume")[0] == 0
+    assert rel.sent[-1]["body"] == {"text": "typed in the Relay tab", "via": "dashboard"}
+    out = run("relay", "send", PEER, "typed in the Relay tab", "--by", "human:lume", "--dry-run")[1]
+    assert "written by: a person" in out
+    assert run("chat", "send", PEER, "typed in Chat", "--by", "human:lume")[0] == 0
+    assert rel.sent[-1]["body"] == {"text": "typed in Chat", "via": "dashboard"}
+    # nobody named and no terminal: a helper, as before
+    assert run("relay", "send", PEER, "no name")[0] == 0
+    assert rel.sent[-1]["body"] == {"text": "no name", "via": "helper"}
+    # a helper (an agent tool in the environment) that names a person is still a helper
+    monkeypatch.setattr(tickets, "agent_tool", lambda: "claude")
+    assert run("relay", "send", PEER, "from a helper", "--by", "human:lume")[0] == 0
+    assert rel.sent[-1]["body"] == {"text": "from a helper", "via": "helper"}
+    out = run("relay", "send", PEER, "from a helper", "--by", "human:lume", "--dry-run")[1]
+    assert "written by: a helper" in out
+    sent = len(rel.sent)
+    assert run("chat", "send", PEER, "a helper in Chat", "--by", "human:lume")[0] != 0  # Chat is a person's
+    assert len(rel.sent) == sent
 
 
 @pytest.mark.parametrize("state, expected", [("changed", True), ("accepted", False), ("withdrawn", False)])
@@ -4075,6 +4132,29 @@ def test_two_refreshes_at_once_never_take_each_others_files(proj, run, rel, monk
     assert not errors and len(calls) == 2
     assert (proj / ".agents/skills/orch-relay/workspaces.json").is_file()
     assert not (proj / ".orch/tmp-refresh").exists() and not (proj / ".orch/refresh.lock").exists()
+
+
+@pytest.mark.parametrize("name", ["workspaces.json", "mcp.json", "shared.json"])
+def test_a_refresh_waits_out_a_file_another_one_reads(proj, run, rel, monkeypatch, name):
+    """Windows refuses to replace a file that is open. Two refreshes at once, or one beside any command that
+    reads the list, ended with "being used by another process" and the new list was not taken."""
+    from orch import procs, relay
+
+    connect(run, rel)
+    rel.snapshot.update(version=6)
+    real, left = os.replace, [2]
+
+    def busy(src, dst, **kw):
+        # the file in its place, not the copy prepared in .orch/tmp-refresh
+        if os.path.basename(str(dst)) == name and "tmp-refresh" not in str(dst) and left[0]:
+            left[0] -= 1
+            raise PermissionError(13, "The process cannot access the file", str(dst))
+        return real(src, dst, **kw)
+
+    monkeypatch.setattr(procs, "_FILE_BUSY", True)
+    monkeypatch.setattr(os, "replace", busy)
+    relay.refresh(proj)
+    assert left == [0] and relay._applied_version(proj) == 6
 
 
 def test_an_older_answer_never_replaces_a_newer_refresh(proj, run, rel, monkeypatch):

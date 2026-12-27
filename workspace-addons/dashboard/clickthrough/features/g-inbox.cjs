@@ -9,6 +9,21 @@ module.exports = {
   name: 'Inbox: put a drop on its proposed ticket, Undo, new ticket, bin and back, drop a file, Settings › Inbox',
   covers: ['page:inbox', 'page:settings/inbox', 'inbox.put', 'inbox.back', 'inbox.new', 'run.start', 'inbox.delete', 'inbox.restore', 'inbox.drop', 'inbox.sort'],
   async run({ page, open, reload, act, must, python, shot, orchAsPerson }) {
+    // ORCH-4802: an Inbox with nothing in it is one empty state; Choose files makes a drop. Only while this shared
+    // server's Inbox holds nothing (it does when this runs alone)
+    await open('#inbox');
+    const choose = page.locator('[data-key="inbox-choose"]');
+    if (await choose.waitFor({ timeout: 5000 }).then(() => true, () => false)) {
+      must(await page.locator('[data-key="inbox-views"], [data-key="inbox-search"]').count() === 0, 'the empty Inbox still shows its tabs or search');
+      const [picker] = await Promise.all([page.waitForEvent('filechooser'), choose.click()]);
+      await act('inbox.drop', () => picker.setFiles({ name: 'first.txt', mimeType: 'text/plain', buffer: Buffer.from('First drop') }));
+      await page.getByText('first.txt').first().waitFor();
+      await act('inbox.delete', async () => {
+        const card = page.locator('article[data-drop]').filter({ hasText: 'first.txt' });
+        await card.locator('details.menu > summary').click();
+        await card.locator('[data-inbox-act="delete"]').click();
+      });
+    }
     const seeded = JSON.parse(python([
       'import json',
       'from pathlib import Path',
@@ -77,9 +92,9 @@ module.exports = {
     await reload();
     must(await go.count() === 0, 'the drop still waits after Make ticket and start');
 
-    // New ticket (… menu) from the note: made, not started
-    await page.locator(`article[data-drop="${seeded.note}"] details.menu summary`).click();
-    await act('inbox.new', () => page.locator(`article[data-drop="${seeded.note}"]`).getByRole('menuitem', { name: 'New ticket' }).click());
+    // New ticket (Somewhere else) from the note: made, not started
+    await page.locator(`article[data-drop="${seeded.note}"]`).getByText('Somewhere else', { exact: true }).click();
+    await act('inbox.new', () => page.locator(`article[data-drop="${seeded.note}"]`).getByRole('button', { name: 'New ticket', exact: true }).click());
     await reload();
     must(await page.locator(`article[data-drop="${seeded.note}"]`).count() === 0, 'the note still waits after New ticket');
 
@@ -94,10 +109,10 @@ module.exports = {
     await shot('inbox-put-on-tickets');
     await page.locator('[data-key=inbox-views]').getByRole('link', { name: /^Waiting/ }).click();
 
-    // Delete (… menu) moves the drop to the bin; Put back in the Inbox from the Bin
+    // Delete (Somewhere else) moves the drop to the bin; Put back in the Inbox from the Bin
     const old = page.locator(`article[data-drop="${seeded.bin}"]`);
-    await old.locator('details.menu summary').click();
-    await act('inbox.delete', () => old.getByRole('menuitem', { name: 'Delete' }).click());
+    await old.getByText('Somewhere else', { exact: true }).click();
+    await act('inbox.delete', () => old.getByRole('button', { name: 'Delete', exact: true }).click());
     await reload();
     must(await page.locator(`article[data-drop="${seeded.bin}"]`).count() === 0, 'a deleted drop still waits');
     await page.locator('[data-key=inbox-views]').getByRole('link', { name: /^Bin/ }).click();
@@ -108,15 +123,26 @@ module.exports = {
     await page.locator(`article[data-drop="${seeded.bin}"]`).waitFor();
 
     // a file dropped onto the page becomes a drop of its own
-    await act('inbox.drop', () => page.evaluate(() => {
+    const dropPrices = () => act('inbox.drop', () => page.evaluate(() => {
       const dt = new DataTransfer();
       dt.items.add(new File(['Prices: oak 214, walnut 260'], 'prices.txt', { type: 'text/plain' }));
       const target = document.querySelector('[data-inbox-page]');
       target.dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true }));
       target.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
     }));
+    await dropPrices();
     await reload();
-    await page.getByText('prices.txt').first().waitFor();
+    const prices = page.locator('article.ib-row', { hasText: 'prices.txt' });
+    await prices.first().waitFor();
+    // ORCH-5465: dropped again after Delete it waits again, once
+    await prices.getByText('Somewhere else', { exact: true }).click();
+    await act('inbox.delete', () => prices.getByRole('button', { name: 'Delete', exact: true }).click());
+    await reload();
+    must(await prices.count() === 0, 'the deleted file still waits');
+    await dropPrices();
+    await reload();
+    await prices.first().waitFor();
+    must(await prices.count() === 1, 'a file dropped again after Delete does not wait exactly once');
     await shot('inbox-after');
 
     // ORCH-4692: a zip another workspace sent goes on a ticket too (before: "That kind of file cannot be attached")
@@ -129,8 +155,8 @@ module.exports = {
     ].join('\n')).trim().split('\n').pop());
     await reload();
     const zipCard = page.locator(`article[data-drop="${zip.group}"]`);
-    await zipCard.locator('details.menu summary').click();  // ORCH-4702: New ticket is in the … menu
-    await act('inbox.new', () => zipCard.getByRole('menuitem', { name: 'New ticket' }).click());
+    await zipCard.getByText('Somewhere else', { exact: true }).click();
+    await act('inbox.new', () => zipCard.getByRole('button', { name: 'New ticket', exact: true }).click());
     await zipCard.waitFor({ state: 'detached' });
     const kept = python(['from pathlib import Path', 'print([p.name for p in Path(".orch/tickets").glob("*/artifacts/handover.zip")])'].join('\n'));
     must(/handover\.zip/.test(kept), 'the zip is not on the new ticket: ' + kept);
@@ -155,6 +181,12 @@ module.exports = {
     await reload();
     await page.locator('[data-key="source-phone"]').waitFor();
     must(await page.locator('[data-key="source-phone"]').getByRole('radio', { name: '70%' }).getAttribute('aria-checked') === 'true', 'the level 70% is not kept');
+    // ORCH-5418: the row Other apps is two sources, and shows the level that was saved
+    const apps = page.locator('[data-key="source-apps"]');
+    await act('inbox.sort', () => apps.getByRole('radio', { name: '70%' }).click());
+    await reload();
+    await apps.waitFor();
+    must(await apps.getByRole('radio', { name: '70%' }).getAttribute('aria-checked') === 'true', 'the level 70% of Other apps does not show after a reload');
     const mail = page.locator('[data-key="source-mail"]');
     must(!/can be faked/.test(await mail.innerText()), 'the safety note shows before Mail is on');
     await act('inbox.sort', () => mail.getByRole('switch').click());

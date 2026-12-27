@@ -142,7 +142,7 @@ def test_secrets_are_hidden_everywhere(proj, run, new_ticket, conn, plant_raw):
             "text": "used key sk-proj-" + "Z" * 30 + " and Bearer abcdefghijklmnopqrstuvwxyz",
         }
     )
-    tickets._write(proj, t)
+    tickets.write(proj, t)
     run("relay", "send", "phones", "x", "--ticket", tid, "--update", "stopped")
     raw = json.dumps(views(conn)[0]["body"]["ticket_view"])
     for leak in ("ghp_aaaa", "hunter2", "sk-proj-ZZZ", "abcdefghijklmnopqrstuvwxyz"):

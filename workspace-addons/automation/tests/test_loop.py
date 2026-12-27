@@ -1,13 +1,15 @@
 import contextlib
 import json
 import os
+import threading
 import time
 from datetime import UTC, datetime
 
+import pytest
 from conftest import T, add_ticket, calls, runs_started
 
 from orch_automation.loop import Scheduler
-from orch_automation.runner import load_state
+from orch_automation.runner import load_config, load_state
 
 
 def tk(ws, tid):
@@ -269,6 +271,65 @@ def test_leave_it_runs_nothing_but_is_recorded(ws):
     add_ticket(ws, "t_leave001", questions=[q])
     assert Scheduler(ws).tick(T(8)) == [] and runs_started(ws) == []
     assert tk(ws, "t_leave001")["ext"]["automation"]["acted"] == ["q1"]
+
+
+def _lines(ws, tid):
+    return [h["text"] for h in tk(ws, tid)["history"] if h["text"].startswith("Nothing was started")]
+
+
+def _card(qid="q1", answer="what is the issue", **kw):
+    options = ["Try again", "Leave it"]
+    return {
+        "id": qid,
+        "text": "x",
+        "options": options,
+        "kind": "automation:failure",
+        "answer": answer,
+        "answered_by": "human:s",
+        **kw,
+    }
+
+
+def test_an_answer_in_own_words_starts_nothing_and_says_so_once(ws):
+    """ORCH-5046: before, such an answer was marked as handled without a word."""
+    add_ticket(
+        ws,
+        "t_words001",
+        questions=[_card()],
+        ext={"automation": {"recurring": True, "cron": "0 3 1 1 *", "script": "boom"}},
+    )
+    add_ticket(ws, "t_words002", questions=[_card()])
+    for m in (0, 1):  # the second pass (a restart) adds nothing
+        assert Scheduler(ws).tick(T(8, m)) == [] and runs_started(ws) == []
+    (line,) = _lines(ws, "t_words001")
+    assert "q1" in line and "Try again" in line and "Start now" in line
+    assert line.endswith("orch automation fix-failed on")
+    (line,) = _lines(ws, "t_words002")  # no script: Helper check would not help
+    assert "orch run start t_words002" in line and "fix-failed" not in line
+
+
+def test_no_line_for_a_choice_a_card_taken_back_or_a_closed_ticket(ws):
+    add_ticket(ws, "t_words003", questions=[_card(answer="Leave it")])
+    add_ticket(ws, "t_words004", questions=[_card(answer="Taken back: x", taken_back={"reason": "x"})])
+    add_ticket(ws, "t_words005", status="done", questions=[_card()])
+    Scheduler(ws).tick(T(8))
+    for tid in ("t_words003", "t_words004", "t_words005"):
+        assert _lines(ws, tid) == [], tid
+
+
+def test_an_old_card_is_never_acted_on_again_however_many_there_are(ws):
+    """Only 50 handled cards were remembered: with one more, the oldest was handled again on every pass."""
+    ids = [f"q{n}" for n in range(1, 52)]
+    add_ticket(
+        ws,
+        "t_words006",
+        questions=[_card(q) for q in ids],
+        ext={"automation": {"acted": ids[:-1]}},
+    )
+    for m in (0, 1, 2):
+        Scheduler(ws).tick(T(8, m))
+    (line,) = _lines(ws, "t_words006")
+    assert "q51" in line and tk(ws, "t_words006")["ext"]["automation"]["acted"] == ids
 
 
 def test_one_answer_leads_to_exactly_one_run(ws):
@@ -719,8 +780,9 @@ def test_a_text_in_chat_starts_the_helper_once(ws):
     (ws / "pending-t_chat0001").write_text(json.dumps(["p_phone00001"]))
     (ws / "ended-t_chat0001").write_text("")
     assert Scheduler(ws).tick(T(8)) == ["t_chat0001"]
+    (ws / "pending-t_chat0001").write_text(json.dumps([]))  # the helper read it
     assert Scheduler(ws).tick(T(8, 1)) == []  # same item: never again
-    (ws / "pending-t_chat0001").write_text(json.dumps(["p_phone00001", "p_phone00002"]))
+    (ws / "pending-t_chat0001").write_text(json.dumps(["p_phone00002"]))
     assert Scheduler(ws).tick(T(8, 2)) == ["t_chat0001"]  # a new text: one more run
     (ws / "pending-t_chat0001").write_text(json.dumps(["p_phone00001", "p_phone00002", "p_phone00003"]))
     (ws / "ended-t_chat0001").unlink()  # the helper is running: it reads the text itself
@@ -728,6 +790,81 @@ def test_a_text_in_chat_starts_the_helper_once(ws):
     (ws / "pending-t_chat0001").write_text(json.dumps([]))  # only agent input (core lists none): nothing
     (ws / "ended-t_chat0001").write_text("")
     assert Scheduler(ws).tick(T(8, 4)) == []
+
+
+def test_a_chat_text_its_helper_never_read_gets_another_start_and_then_an_end(ws):
+    """ORCH-6216: the helper started for a text ended before it read it (the computer restarted, the start hung).
+    The text stayed marked as started, so Chat was silent for hours. It is tried again, 3 starts in all; one a
+    person stopped is left alone; other tickets keep their one start per item."""
+    (ws / "chat-ticket").write_text("t_chat0001")
+    (ws / "pending-t_chat0001").write_text(json.dumps(["p_phone00001"]))
+    (ws / "ended-t_chat0001").write_text("")
+    assert [Scheduler(ws).tick(T(8, m)) for m in range(6)] == [["t_chat0001"]] * 3 + [[]] * 3
+    (ws / "pending-t_chat0001").write_text(json.dumps(["p_phone00001", "p_phone00002"]))
+    assert Scheduler(ws).tick(T(9)) == ["t_chat0001"]  # the next text is answered (its helper reads both)
+    (ws / "stop-held-t_chat0001").write_text(json.dumps(["p_phone00001", "p_phone00002"]))
+    assert Scheduler(ws).tick(T(9, 1)) == []
+
+
+def poke(ws):
+    (ws / ".orch" / "run").mkdir(parents=True, exist_ok=True)
+    (ws / ".orch" / "run" / "chat.poke").touch()
+
+
+def test_a_new_chat_text_starts_the_helper_without_waiting_for_a_pass(ws):
+    """ORCH-6110: core touches the poke file; the quick start takes the text, and no pass takes it again."""
+    (ws / "chat-ticket").write_text("t_chat0001")
+    (ws / "pending-t_chat0001").write_text(json.dumps(["p_dash000001"]))
+    (ws / "ended-t_chat0001").write_text("")
+    s = Scheduler(ws)
+    assert s.quick_chat() is False and runs_started(ws) == []  # nothing poked
+    poke(ws)
+    assert s.quick_chat() is True
+    assert len(runs_started(ws)) == 1
+    assert s.quick_chat() is False  # the poke is used up
+    (ws / "pending-t_chat0001").write_text(json.dumps([]))  # the helper read it
+    assert Scheduler(ws).tick(T(8)) == [] and len(runs_started(ws)) == 1
+
+
+def test_the_running_loop_starts_a_poked_chat(ws):
+    (ws / "chat-ticket").write_text("t_chat0001")
+    (ws / "pending-t_chat0001").write_text(json.dumps(["p_dash000001"]))
+    (ws / "ended-t_chat0001").write_text("")
+    poke(ws)
+    stop = threading.Event()
+    thread = threading.Thread(target=Scheduler(ws).watch_chat, args=(stop,))
+    thread.start()
+    try:
+        end = time.monotonic() + 30
+        while not runs_started(ws) and time.monotonic() < end:
+            time.sleep(0.05)
+    finally:
+        stop.set()
+        thread.join(30)
+    assert len(runs_started(ws)) == 1
+
+
+def test_a_poke_starts_nothing_in_a_paused_chat_or_next_to_a_running_helper(ws):
+    (ws / "chat-ticket").write_text("t_chat0002")
+    (ws / "pending-t_chat0002").write_text(json.dumps(["p_dash000001"]))
+    poke(ws)
+    assert Scheduler(ws).quick_chat() is False  # a run holds it: it reads the text itself
+    (ws / "ended-t_chat0002").write_text("")
+    (ws / "chat-paused").write_text("")
+    poke(ws)
+    assert Scheduler(ws).quick_chat() is False and runs_started(ws) == []
+
+
+def test_a_phone_text_in_a_space_chat_starts_its_lead_once(ws):
+    """ORCH-4228: the lead's hidden ticket is in no list; core names it while a text from a phone waits. Also
+    when the workspace has no Chat yet, and when sync was ever on."""
+    (ws / ".orch" / "run" / "sync").mkdir(parents=True)
+    (ws / "space-leads").write_text(json.dumps(["t_lead0001"]))
+    (ws / "pending-t_lead0001").write_text(json.dumps(["p_phone00001"]))
+    (ws / "ended-t_lead0001").write_text("")
+    assert Scheduler(ws).tick(T(8)) == ["t_lead0001"]
+    (ws / "pending-t_lead0001").write_text(json.dumps([]))  # the lead read it
+    assert Scheduler(ws).tick(T(8, 1)) == []
 
 
 def test_a_paused_chat_starts_no_helper(ws):
@@ -744,6 +881,26 @@ def test_queued_input_on_a_running_or_not_ready_ticket_starts_nothing(ws):
     add_ticket(ws, "t_queue003", status="waiting")
     (ws / "ended-t_queue003").write_text("")
     (ws / "pending-t_queue003").write_text(json.dumps(["p_x00000002"]))
+    assert Scheduler(ws).tick(T(8)) == [] and runs_started(ws) == []
+
+
+@pytest.mark.parametrize("status", ["review", "active", "open"])
+def test_a_phone_text_another_reader_took_still_gets_its_helper(ws, status):
+    """ORCH-6226: a helper's own `orch relay inbox` took the text first, so the inbox pass never saw it."""
+    ext = {"relay": {"phone": True, "messages": ["m_ph0ne00001"]}}
+    add_ticket(ws, "t_queue006", status=status, ext=ext)
+    (ws / "ended-t_queue006").write_text("")
+    (ws / "pending-t_queue006").write_text(json.dumps(["p_ph0ne00001"]))
+    assert Scheduler(ws).tick(T(8)) == ["t_queue006"]
+    assert Scheduler(ws).tick(T(8, 1)) == [] and len(runs_started(ws)) == 1
+
+
+def test_other_queued_input_on_a_ticket_in_review_starts_nothing(ws):
+    add_ticket(
+        ws, "t_queue007", status="review", ext={"relay": {"phone": True, "messages": ["m_ph0ne00001"]}}
+    )
+    (ws / "ended-t_queue007").write_text("")
+    (ws / "pending-t_queue007").write_text(json.dumps(["p_other00001"]))
     assert Scheduler(ws).tick(T(8)) == [] and runs_started(ws) == []
 
 
@@ -769,7 +926,7 @@ def test_a_failed_start_gives_the_input_back_at_most_three_times(ws):
         Scheduler(ws).tick(T(8, m))
     assert runs_started(ws).count("t_queue005") == 3
     t = json.loads((ws / ".orch/tickets/t_queue005.json").read_text())
-    assert sum("could not start an agent after 3 tries" in str(h.get("text")) for h in t["history"]) == 1
+    assert sum("could not start a helper after 3 tries" in str(h.get("text")) for h in t["history"]) == 1
     (ws / "noagent").unlink()
     (ws / "pending-t_queue005").write_text(json.dumps(["p_answer0005", "p_answer0006"]))
     assert Scheduler(ws).tick(T(9)) == ["t_queue005"]  # a new item still starts
@@ -931,6 +1088,60 @@ def test_with_sync_on_an_unknown_ticket_is_refused_but_the_chat_ticket_is_not(ws
     res = orchcli.run_start(ws, "t_other001", "hi")
     assert res["result"] == "failed" and "local approval" in res["reason"]
     assert orchcli.run_start(ws, "t_chat0001", "hi")["result"] == "started"
+
+
+# -- the watchdog (core setting workflow.watchdog, ORCH-4655) ------------------------------------------------------
+
+
+def watchdog_calls(ws):
+    return [c["args"] for c in calls(ws) if c["args"][:2] == ["doctor", "watchdog"]]
+
+
+def watchdog_on(ws):
+    (ws / ".orch" / "config.toml").write_text("[workflow]\nwatchdog = true\n")
+
+
+def test_the_watchdog_runs_only_with_the_setting_and_on_its_own_clock(ws):
+    s = Scheduler(ws)
+    s.cfg = load_config(ws)
+    s.watchdog(T(8))
+    assert watchdog_calls(ws) == []
+    watchdog_on(ws)
+    s.cfg = load_config(ws)
+    s.watchdog(T(8))
+    s.watchdog(T(8, 9))
+    assert len(watchdog_calls(ws)) == 1
+    s.watchdog(T(8, 10))
+    assert len(watchdog_calls(ws)) == 2
+
+
+def test_a_pass_that_crashes_is_told_to_the_watchdog(ws, monkeypatch):
+    watchdog_on(ws)
+    s = Scheduler(ws)
+
+    def boom(now):
+        s.cfg = load_config(ws)
+        raise ValueError("bad  state")
+
+    monkeypatch.setattr(s, "tick", boom)
+    s.run_forever(once=True)
+    assert watchdog_calls(ws)[0][2] == "--crashed=the automation round: ValueError: bad state"
+
+
+def test_a_crash_is_kept_until_core_took_it(ws, monkeypatch):
+    from orch_automation import orchcli
+
+    watchdog_on(ws)
+    s = Scheduler(ws)
+    s.cfg = load_config(ws)
+    answers = [None, {"skipped": "busy"}, {"problems": []}]
+    monkeypatch.setattr(orchcli, "call", lambda *a, **k: answers.pop(0))
+    s.note_crash("start-after waits", ValueError("x"))
+    s.watchdog(T(8))
+    s.watchdog(T(8, 10))
+    assert s.crashed
+    s.watchdog(T(8, 20))
+    assert s.crashed == {}
 
 
 # -- problem reports become tickets (core setting diag.report_tickets, ORCH-103) --------------------------------
@@ -1192,6 +1403,16 @@ def test_a_pass_that_cannot_have_its_turn_starts_nothing_and_says_so(ws, capsys,
     assert runs_started(ws) == ["t_wake2722"]
 
 
+def test_an_answer_on_a_closed_ticket_writes_nothing(ws):
+    """ORCH-4703: core refuses every write on a closed ticket, so the mark failed and was tried on every pass."""
+    q = {"id": "q1", "text": "x", "options": [], "kind": "automation:failure", "answer": "Leave it"}
+    add_ticket(ws, "t_closed01", status="done", questions=[q])
+    add_ticket(ws, "t_closed02", status="dropped", questions=[{**q, "answer": "Try again"}])
+    add_ticket(ws, "t_block001", status="blocked", questions=[q])
+    assert Scheduler(ws).tick(T(8)) == [] and runs_started(ws) == []
+    assert [c["args"][2] for c in calls(ws) if c["args"][:2] == ["ext", "set"]] == ["t_block001"]
+
+
 def test_every_pass_drops_kept_passwords_whose_time_is_over(ws, tmp_path, monkeypatch):
     """ORCH-4845: with no wait due and also while paused, nobody opening the chat."""
     from orch import chatkeys
@@ -1210,6 +1431,15 @@ def test_every_pass_drops_kept_passwords_whose_time_is_over(ws, tmp_path, monkey
     s.tick(datetime(2099, 1, 2, tzinfo=UTC))
     assert pw not in (store / f"{ref}.json").read_text()
     assert pw in (store / f"{kept}.json").read_text()
+
+
+def test_a_damaged_add_on_list_is_not_read_as_turned_off(tmp_path, monkeypatch):
+    from orch_automation import orchcli
+
+    (tmp_path / ".orch").mkdir()
+    (tmp_path / ".orch" / "addons.json").write_text('{"active": {"automa')
+    monkeypatch.setattr(orchcli, "addon_on", lambda root, name: False)  # what the listing answers then
+    assert orchcli.is_active(tmp_path) is None
 
 
 def test_a_full_disk_never_ends_the_loop(ws, monkeypatch):

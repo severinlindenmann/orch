@@ -79,7 +79,7 @@
   const ticketGroup = (ws, ticket) => groupList().find((g) => g.host === ws && g.id === 'grp_' + ticket);
   function groupMuted(g) { const s = V.settings; const m = s && Array.isArray(s.group_mutes) && s.group_mutes.find((x) => x.host === g.host && x.id === g.id); return m ? m.until || m.muted_until || 'forever' : null; }
   function groupsListHtml() {
-    const open = groupList().filter((g) => !g.closed), done = groupList().filter((g) => g.closed);
+    const all = groupList().filter((g) => !isHiddenHere(g.host)), open = all.filter((g) => !g.closed), done = all.filter((g) => g.closed);
     if (!open.length && !done.length) return '';
     const row = (g) => `<button type="button" class="b-row x-chat" role="listitem" data-open-group="${esc(g.key)}" aria-current="${V.kind === 'group' && V.id === g.key}"><span class="wsb s32 x-grp" aria-hidden="true">${ic('users', 16)}</span>
       <span class="grow"><span class="x-line"><strong class="truncate">${esc(g.title)}</strong>${g.at ? `<time class="meta">${esc(when(g.at))}</time>` : ''}</span>
@@ -103,8 +103,8 @@
     }
     // own texts the host has not echoed yet: its copy names the text it came from (the words may differ, ORCH-5399)
     for (const it of D.messages) { const m = it.message; if (isDev(m.from) && m.to === g.host && m.ticket === g.ticket && !g.lines.some((l) => (l.origin ? l.origin === m.id : l.sender === 'you' && l.text === (m.body && m.body.text)))) items.push(bubble({ k: 'me', at: m.created_at, text: (m.body && m.body.text) || '', delivered: it.delivered_at, id: m.id })); }
-    // texts written here without a connection (ORCH-5462), shown until they went out as in every other chat
-    for (const o of P.out) if (o.to === g.host && o.ticket === g.ticket) items.push(bubble({ k: 'me', at: new Date(o.at).toISOString(), text: o.text, queued: true }));
+    // texts on their way from here (ORCH-5839, ORCH-5462), shown as in every other chat until the relay's list or the host's copy has them
+    for (const o of outLines(g.host, g.ticket)) if (!D.messages.some((it) => it.message.id === o.id) && !g.lines.some((l) => (l.origin ? l.origin === o.id : l.sender === 'you' && l.text === o.text))) items.push(bubble(o));
     const mute = groupMuted(g), reply = R.groupReplyTo(g);
     return `<header class="b-thread-h"><button type="button" class="btn ghost icon b-back" data-back aria-label="Back to chats">${ic('chevron-right', 18)}</button><span class="wsb s32 x-grp" aria-hidden="true">${ic('users', 16)}</span>
       <div class="grow"><h1 class="truncate">${esc(g.title)}</h1><span class="meta truncate" data-group-members>${esc(R.stripText(g.members.map((m) => m.name)))}</span></div>
@@ -139,8 +139,8 @@
     if (!t || !c) return;
     $('#team').close();
     try {
-      const how = await sendText(t.ws, { text: R.addText(c.name), ticket: t.ticket, team: { add: wsId } }, [], cid());
-      toast(how === 'queued' ? QUEUED_WORDS : 'Asked ' + ((wsById(t.ws) || {}).name || 'the workspace') + ' to add ' + c.name + '. It shows here once it is in.');
+      const how = await sendText(t.ws, { text: R.addText(c.name), ticket: t.ticket, team: { add: wsId } }, []).then(outcome);
+      if (how !== 'refused') toast(how === 'queued' ? QUEUED_WORDS : 'Asked ' + ((wsById(t.ws) || {}).name || 'the workspace') + ' to add ' + c.name + '. It shows here once it is in.');
       await refresh();
     } catch (x) { sendError(x); }
   }
@@ -166,6 +166,7 @@
     if (!m || !inp) return;
     inp.value = R.mentionInsert(m.name, inp.value);
     if (!V.mentions.includes(wsId)) V.mentions.push(wsId);
+    draftKeep();
     mentionList(); inp.focus();
   }
   // What a ticket text carries for the team: the picked members still named in it.
@@ -183,7 +184,7 @@
   // ORCH-4249 "Your workspaces" (the relay page /login): every workspace the person has a right on, as even tiles:
   // what needs them there, Open dashboard, its pins; Offline and Address not set say why it does not open.
   function placesHtml() {
-    const { rows, summary } = R.placeRows(D.places, (id) => (wsById(id) ? wsNeeds(id) : null));
+    const { rows, summary } = R.placeRows(D.places, (id) => (wsById(id) && !isHiddenHere(id) ? wsNeeds(id) : null));
     if (!rows.length) return `<div class="empty-state"><span class="ico">${ic('pinned', 20)}</span><strong>No workspace yet</strong><p>Your relay admin gives you the workspaces you may open.</p></div>`;
     const at = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '');
     const badge = (r) => {
@@ -224,6 +225,7 @@
     const el = e.target;
     if (!el.dataset || !el.isConnected) return;
     if (el.dataset.placesHidden !== undefined) V.hiddenOpen = el.open;
+    else if (el.dataset.hiddenHere !== undefined) V.hereOpen = el.open;
     else if (el.dataset.placeMenu) { if (el.open) V.placeMenu = el.dataset.placeMenu; else if (V.placeMenu === el.dataset.placeMenu) V.placeMenu = null; }
   }, true);
   const placeMenus = (keep) => $$('[data-place-menu][open]').forEach((x) => { if (x !== keep) x.open = false; });
@@ -232,6 +234,153 @@
     const m = e.key === 'Escape' && $('[data-place-menu][open]');
     if (m) { m.open = false; m.querySelector('summary').focus(); }
   });
+
+  // ---- Read all and Hide in this browser (ORCH-6215): the ⋯ of a chat row, the same two as the phone's swipe ----
+  // Hiding is this browser's own choice, kept here: nothing is deleted, no computer and no other device hears of it, and
+  // only the person brings a workspace back, never a new message. The relay keeps a mute per browser: hiding uses it to
+  // keep the notifications away, and Show puts back the mute from before. A shared computer keeps the choice only while
+  // the page is open and gets no notifications, so nothing is muted there. Not `hidden` of the Start tab (ORCH-4525),
+  // which is the person's on every device.
+  const HERE = 'orch.app.here';
+  const H = { dev: null, hidden: {}, restoring: {} }; // workspace -> its mute from before ('' = none)
+  function hereLoad() {
+    if (!DEV || H.dev === DEV.id) return H;
+    let k = null; try { k = JSON.parse(lsGet(HERE) || 'null'); } catch (_) { /* not ours */ }
+    if (!k || k.dev !== DEV.id) k = {};
+    const map = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+    Object.assign(H, { dev: DEV.id, hidden: map(k.hidden), restoring: map(k.restoring) });
+    F.readAll = { marks: map(k.marks), news: map(k.news) };
+    return H;
+  }
+  function hereSave() {
+    const all = { dev: H.dev, hidden: H.hidden, restoring: H.restoring, marks: F.readAll.marks, news: F.readAll.news };
+    const empty = !['hidden', 'restoring', 'marks', 'news'].some((k) => Object.keys(all[k]).length);
+    lsSet(HERE, SHARED || empty || !H.dev ? null : JSON.stringify(all));
+  }
+  // signed out: nothing of it stays
+  function hereForget() { clearTimeout(V.readTimer); V.readTimer = null; V.readUndo = null; toast.undo = null; Object.assign(H, { dev: null, hidden: {}, restoring: {} }); F.readAll = { marks: {}, news: {} }; lsSet(HERE, null); }
+  const isHiddenHere = (ws) => hereLoad().hidden[ws] !== undefined;
+  const shownWs = () => D.ws.filter((w) => !isHiddenHere(w.id));
+  function hideHere(ws) {
+    const w = wsById(ws); if (!w || isHiddenHere(ws)) return;
+    // hidden again before the old mute was back: that one still counts, not the silence of the hiding
+    H.hidden[ws] = H.restoring[ws] !== undefined ? H.restoring[ws] : w.muted_until || '';
+    delete H.restoring[ws]; hereSave();
+    V.placeMenu = null;
+    if ((V.kind === 'chat' && V.id === ws) || (['ticket', 'group'].includes(V.kind) && String(V.id).startsWith(ws + '/')) || (V.kind === 'group' && (groupByKey(V.id) || {}).host === ws)) { V.kind = null; V.id = null; V.picked0 = true; } // no other chat opens by itself: that would read it
+    render();
+    const line = $('[data-hidden-here] > summary'); if (line) line.focus({ preventScroll: true }); // the pressed button is gone
+    toast(w.name + ' is hidden in this browser only. No notifications here, nothing deleted.', false, () => showHere(ws, true));
+    hereSync();
+  }
+  function showHere(ws, quiet) {
+    if (!isHiddenHere(ws)) return;
+    H.restoring[ws] = H.hidden[ws]; delete H.hidden[ws]; hereSave();
+    render();
+    const row = $(`[data-open-chat="${CSS.escape(ws)}"]`); if (row) row.focus({ preventScroll: true });
+    if (!quiet) toast(((wsById(ws) || {}).name || 'The workspace') + ' is shown again.');
+    hereSync();
+  }
+  // the ⋯ of a chat row
+  const chatMenu = (w, unread) => `<details class="dropdown x-row-more" data-place-menu="${esc(w.id)}"${V.placeMenu === w.id ? ' open' : ''}><summary class="btn ghost icon sm" aria-label="More for ${esc(w.name)}">⋯</summary><div class="menu-pop">${unread ? `<button type="button" class="menu-item" data-read-all="${esc(w.id)}">Read all</button>` : ''}<button type="button" class="menu-item" data-hide-here="${esc(w.id)}">Hide in this browser</button></div></details>`;
+  // the quiet line at the end of Chats; open by itself when nothing else is left to show
+  function hiddenHereHtml() {
+    const away = D.ws.filter((w) => isHiddenHere(w.id)).sort((a, b) => a.name.localeCompare(b.name));
+    if (!away.length) return '';
+    const open = V.hereOpen || away.length === D.ws.length;
+    return `<details class="x-fold x-away"${open ? ' open' : ''} data-hidden-here><summary class="btn ghost sm"><span class="chev" aria-hidden="true"></span>${away.length} hidden in this browser</summary>
+      <p class="meta x-list-note">Hidden only in this browser: the chats, tickets and questions, with no notifications. Nothing is deleted, and your phone and computer still show them.</p>
+      <div class="card" role="list">${away.map((w) => `<div class="x-away-row" role="listitem">${wsb(w)}<strong class="grow truncate">${esc(w.name)}</strong><button type="button" class="btn outline sm" data-show-here="${esc(w.id)}" aria-label="Show ${esc(w.name)}">Show</button></div>`).join('')}</div></details>`;
+  }
+
+  // Read all: every chat of the workspace is read here at once. The read marks and the seen news, which the
+  // person's phone and other browsers take over, go out when the Undo is over: a mark never moves back there.
+  function readAll(ws) {
+    const w = wsById(ws); if (!w) return;
+    readUndoEnd();
+    const top = {}, R0 = F.readAll, marks = {}, news = {};
+    for (const m of F.rows) if (wsOfItem(m) === ws && !isDev(m.from) && !isStop(m) && m.chat && Number.isInteger(m.seq)) top[m.chat] = Math.max(top[m.chat] || 0, m.seq);
+    for (const [chat, upto] of Object.entries(top)) if (upto > readUpTo(chat)) marks[chat] = { ws, upto };
+    for (const n of (V.settings && V.settings.ticket_news) || []) if (n.workspace === ws && newsLeft(ws, n.ticket)) news[ws + '/' + n.ticket] = { ws, ticket: n.ticket, unseen: n.unseen };
+    V.placeMenu = null;
+    if (Object.keys(marks).length + Object.keys(news).length) {
+      V.readUndo = { ws, marks: Object.keys(marks).map((k) => [k, R0.marks[k]]), news: Object.keys(news).map((k) => [k, R0.news[k]]) };
+      Object.assign(R0.marks, marks); Object.assign(R0.news, news); hereSave();
+      V.readTimer = setTimeout(() => { readUndoEnd(); hereSync(); }, UNDO_MS);
+    }
+    render();
+    const more = $(`[data-place-menu="${CSS.escape(ws)}"] > summary`); if (more) more.focus({ preventScroll: true });
+    toast('Everything in ' + w.name + ' is read.', false, V.readUndo ? readAllUndo : null);
+  }
+  function readAllUndo() {
+    const u = V.readUndo; if (!u) return;
+    clearTimeout(V.readTimer); V.readTimer = null; V.readUndo = null;
+    for (const part of ['marks', 'news']) for (const [k, was] of u[part]) { if (was) F.readAll[part][k] = was; else delete F.readAll[part][k]; }
+    hereSave(); render();
+    const more = $(`[data-place-menu="${CSS.escape(u.ws)}"] > summary`); if (more) more.focus({ preventScroll: true }); // the pressed button is gone
+  }
+  function readUndoEnd() {
+    const u = V.readUndo; clearTimeout(V.readTimer); V.readTimer = null; V.readUndo = null;
+    if (u) noticesClear(u.ws);
+  }
+  // the notifications of a workspace that are already shown go too
+  async function noticesClear(ws) {
+    try { for (const n of await P.reg.getNotifications()) { const id = String(((n.data || {}).open || {}).id || ''); if (id === ws || id.startsWith(ws + '/')) n.close(); } } catch (_) { /* no notifications here */ }
+  }
+
+  // Tells the relay what this browser decided: the mutes of hidden and shown workspaces, and the marks of Read all.
+  // Quiet: what does not get through stays and goes with the next read of the page.
+  function hereSync() {
+    if (!DEV || P.offline) return Promise.resolve();
+    hereLoad();
+    if (hereSync.now) { hereSync.again = true; return hereSync.now; }
+    const run = hereSync.now = (async () => { do { hereSync.again = false; await hereTell(DEV); } while (hereSync.again && DEV); })()
+      .catch((x) => { if (x instanceof Cut) cut(); }).finally(() => { hereSync.now = null; });
+    return run;
+  }
+  const passes = (x) => !x.status || x.status >= 500 || x.status === 429; // try again later
+  async function hereTell(dev) {
+    const mute = async (ws, until) => {
+      await api('PATCH', '/v1/phone/workspaces/' + encodeURIComponent(ws), { muted_until: until });
+      const w = DEV === dev && wsById(ws); if (w) w.muted_until = until;
+    };
+    const before = (v) => (v === 'forever' || Date.parse(v) > Date.now() ? v : null);
+    for (const ws of Object.keys(H.hidden)) {
+      const w = wsById(ws); if (!w) continue;
+      noticesClear(ws);
+      const want = SHARED ? before(H.hidden[ws]) : 'forever';
+      if ((w.muted_until === 'forever') === (want === 'forever')) continue;
+      try { await mute(ws, want); } catch (x) { if (x instanceof Cut) throw x; if (passes(x)) break; }
+      if (DEV !== dev) return;
+    }
+    for (const [ws, was] of Object.entries(H.restoring)) {
+      if (!wsById(ws)) continue;
+      try { await mute(ws, before(was)); } catch (x) { if (x instanceof Cut) throw x; if (passes(x)) break; }
+      if (DEV !== dev) return;
+      if (H.restoring[ws] === was) { delete H.restoring[ws]; hereSave(); }
+    }
+    const held = new Set(V.readUndo ? [...V.readUndo.marks, ...V.readUndo.news].map(([k]) => k) : []);
+    let told = 0;
+    for (const [chat, r] of Object.entries(F.readAll.marks)) {
+      if (held.has(chat) || r.told || F.filling) continue;
+      let done = personMark(chat) >= r.upto;
+      if (!done && DKEY) try { await sendMark(r.ws, chat, r.upto); done = true; } catch (x) { if (x instanceof Cut) throw x; if (passes(x)) break; r.told = true; } // refused: it stays read here
+      if (DEV !== dev) return;
+      if (done && F.readAll.marks[chat] === r) delete F.readAll.marks[chat];
+      told++;
+    }
+    for (const [k, r] of Object.entries(F.readAll.news)) {
+      if (held.has(k) || !V.settings) continue;
+      const n = newsOf(r.ws, r.ticket);
+      if (n && n.unseen && n.unseen <= r.unseen) try { await newsPatch(r, { seen: true }); } catch (x) { if (x instanceof Cut) throw x; if (passes(x)) break; }
+      if (DEV !== dev) return;
+      if (F.readAll.news[k] === r) delete F.readAll.news[k];
+      told++;
+    }
+    if (told) { hereSave(); redraw(); }
+  }
+  // a shared computer keeps nothing for the next start: the marks go now
+  window.addEventListener('pagehide', () => { if (SHARED && V.readUndo) { readUndoEnd(); hereSync(); } });
   function startHtml() {
     if (Array.isArray(D.places)) return placesHtml();
     const rows = R.startRows(D.ws);
@@ -249,7 +398,7 @@
     if (V.view && V.view.src) URL.revokeObjectURL(V.view.src);
     V.view = v; V.pins = []; V.pinMode = false; V.pinEdit = null; V.backTo = V.kind === 'view' ? V.backTo : { kind: V.kind, id: V.id };
     go('view', v.blob || v.url || v.title);
-    if (v.kind === 'image' || v.kind === 'html') loadViewBlob(v);
+    if (v.blob) loadViewBlob(v);
   }
   async function loadViewBlob(v) {
     try {
@@ -260,6 +409,7 @@
       if (!r.ok) throw new Error();
       if (V.view !== v) return;
       if (v.kind === 'image') { v.src = URL.createObjectURL(await r.blob()); render(); }
+      else if (v.mime) { v.src = URL.createObjectURL(new Blob([await r.arrayBuffer()], { type: v.mime })); render(); }
       else { v.html = await r.text(); frameSend(); }
     } catch (x) { if (x instanceof Cut) return cut(); if (V.view === v) { v.failed = true; render(); } }
   }
@@ -270,12 +420,13 @@
     let body;
     if (v.failed) body = `<div class="empty-state"><span class="ico">${ic('x', 20)}</span><strong>This could not be opened</strong><p>The link may be wrong or the file gone. Open it on the computer.</p></div>`;
     else if (v.kind === 'image') body = v.src ? `<div class="x-view-img${V.pinMode ? ' x-pinning' : ''}" data-pin-surface><img src="${esc(v.src)}" alt="${esc(v.title)}" class="x-view-pic">${V.pins.map((p) => `<button type="button" class="x-pinmark" data-pin-edit="${p.n}" data-x="${p.place.x}" data-y="${p.place.y}" aria-label="Comment ${p.n}">${p.n}</button>`).join('')}</div>` : '<span class="skeleton x-view-wait" aria-busy="true" aria-label="Loading"></span>';
+    else if (v.mime) body = v.src ? `<div class="x-view-img"><${v.kind} class="x-view-pic" src="${esc(v.src)}" controls playsinline aria-label="${esc(v.title)}"></${v.kind}></div>` : '<span class="skeleton x-view-wait" aria-busy="true" aria-label="Loading"></span>';
     else body = `<iframe class="x-view-frame" src="/app/frame" title="${esc(v.title)}" sandbox="allow-scripts" referrerpolicy="no-referrer" data-frame></iframe>`;
     const pins = V.pins.length ? `<ol class="x-pins">${V.pins.map((p) => `<li class="card-row"><span class="x-pinmark static" aria-hidden="true">${p.n}</span><span class="grow">${V.pinEdit === p.n ? `<textarea class="input x-comment" data-pin-text="${p.n}" rows="2" maxlength="2000" aria-label="Comment ${p.n}" placeholder="What should change here?">${esc(p.text)}</textarea>` : esc(p.text || '(no words yet)')}</span>${V.pinEdit === p.n ? `<button type="button" class="btn outline sm" data-pin-save="${p.n}">Done</button>` : `<button type="button" class="btn ghost sm" data-pin-edit="${p.n}">Change</button>`}<button type="button" class="btn ghost icon" data-pin-del="${p.n}" aria-label="Delete comment ${p.n}">${ic('x', 16)}</button></li>`).join('')}</ol>` : '';
     const n = V.pins.filter((p) => String(p.text || '').trim()).length;
     const foot = canComment(v) && !v.failed ? `<div class="x-view-foot">${pins}<div class="actions"><button type="button" class="btn ${V.pinMode ? 'primary' : 'outline'}" data-pin-mode aria-pressed="${V.pinMode}">${ic('comment', 16)}${V.pinMode ? 'Click where it should change' : 'Add a comment'}</button><span class="grow"></span>${n ? `<button type="button" class="btn primary" data-feedback="changes">Send comments (${n})</button>` : `<button type="button" class="btn outline" data-feedback="approve"${(v.kind === 'image' && !v.src) ? ' disabled' : ''}>${ic('check', 16)}Looks good</button>`}</div></div>` : '';
     return `<header class="b-thread-h"><button type="button" class="btn ghost icon b-back" data-view-close aria-label="Close">${ic('chevron-right', 18)}</button>
-      <div class="grow"><h1 class="truncate">${esc(v.title)}</h1><span class="meta truncate">${esc(v.kind === 'image' ? 'Picture' : v.kind === 'pub' ? 'Published page' : 'Page')}${canComment(v) ? ' · comments go to the ticket' : ''}</span></div>${v.url ? `<a class="btn ghost sm" href="${esc(v.url)}" target="_blank" rel="noopener noreferrer">${ic('external', 14)}<span class="x-send-word">New tab</span></a>` : ''}</header>
+      <div class="grow"><h1 class="truncate">${esc(v.title)}</h1><span class="meta truncate">${esc(v.kind === 'image' ? 'Picture' : v.kind === 'video' ? 'Video' : v.kind === 'audio' ? 'Sound' : v.kind === 'pub' ? 'Published page' : 'Page')}${canComment(v) ? ' · comments go to the ticket' : ''}</span></div>${v.url ? `<a class="btn ghost sm" href="${esc(v.url)}" target="_blank" rel="noopener noreferrer">${ic('external', 14)}<span class="x-send-word">New tab</span></a>` : ''}</header>
       <div class="b-scroll x-view"><div class="x-view-box">${body}</div></div>${foot ? `<div class="b-compose">${foot}</div>` : ''}`;
   }
   // Drawn again without the frame: the page inside stays where it is, only the header and the comments change.
@@ -346,11 +497,11 @@
     if (!fb) return;
     V.sending = true;
     try {
-      const how = await sendText(t.ws, { text: R.feedbackText(v.title, fb), ticket: t.ticket, feedback: fb }, [], cid());
+      const how = await sendText(t.ws, { text: R.feedbackText(v.title, fb), ticket: t.ticket, feedback: fb }, []).then(outcome);
       V.sending = false;
+      if (how === 'refused') return; // said already; the comments stay on the page
       toast(how === 'queued' ? QUEUED_WORDS : fb.verdict === 'approve' ? 'Sent: looks good.' : 'Your comments went to the ticket.');
-      V.pins = []; V.pinEdit = null;
-      closeView();
+      if (V.view === v) { V.pins = []; V.pinEdit = null; closeView(); } // the person may be in another chat by now
       await refresh();
     } catch (x) { sendError(x); }
   }
@@ -365,16 +516,77 @@
     const base = { title: a.title || a.name || 'Result', artifact: a.id || null, rev: a.rev || null, ticket: t ? t.id : null };
     if (a.kind === 'image' && a.blob_id) return { ...base, kind: 'image', blob: a.blob_id };
     if (a.kind === 'file' && a.blob_id && /\.html?$/i.test(a.name || '')) return { ...base, kind: 'html', blob: a.blob_id };
+    const media = a.kind === 'file' && a.blob_id ? R.mediaOf(a.name) : null;
+    if (media) return { ...base, artifact: null, kind: media[0], mime: media[1], blob: a.blob_id }; // played, no comment pins
     const pub = (a.kind === 'html' || a.kind === 'file' || a.kind === 'link') && a.url ? R.publishLink(a.url) : null;
     if (pub) return { ...base, kind: 'pub', pub, url: a.url };
     return null;
+  }
+
+  // ---- the files of a ticket (ORCH-5924, ORCH-5925): opening a ticket asks its computer for the whole page, a click on
+  // the name of a file that is still there asks for that one file; the page that answers brings it (relay-api.md Load on open)
+  const pageOf = (t) => { const f = (F.tview.get(t.id) || {}).full; return f && f.view.files_total !== undefined ? f : null; };
+  function withFiles(t) {
+    const v = t.view || {}, p = pageOf(t);
+    return p ? { ...v, attachments: p.view.attachments || [], away: p.view.away || [], files_total: p.view.files_total } : v;
+  }
+  const PAGE_ASKED = new Map(), FILE_ASKED = new Map(); // ticket -> when; ticket + row -> 'wait' or why not
+  const rowKey = (t, f) => t.id + '|' + f.name + '|' + (f.at || '');
+  async function askPage(t, file) {
+    const req = { to: t.ws, client_id: cid(), ticket: t.ticket, load: true };
+    if (file) req.load_file = { name: file.name, ...(file.at ? { at: file.at } : {}) };
+    await api('POST', '/v1/phone/send', DKEY ? await signedText(req, []) : req);
+  }
+  function loadPage(t) {
+    if (!t || Date.now() - (PAGE_ASKED.get(t.id) || 0) < 60000) return;
+    PAGE_ASKED.set(t.id, Date.now());
+    askPage(t).catch((x) => { PAGE_ASKED.delete(t.id); if (x instanceof Cut) cut(); }); // what is here stays
+  }
+  function awayHtml(v, t) {
+    const rows = Array.isArray(v.away) ? v.away : [], rest = (v.files_total || 0) - (v.attachments || []).filter((a) => a.blob_id).length - rows.length;
+    if (!rows.length) return '';
+    const row = (f, i) => {
+      const s = FILE_ASKED.get(rowKey(t, f)), huge = f.size > 25 * 1024 * 1024, never = f.why === 'secret' || f.why === 'unreadable' || huge;
+      const words = s === 'wait' ? 'Fetching it from the computer…' : R.FILE_WHY[s || (huge ? 'size' : never ? f.why : '')] || 'On the computer · tap to open';
+      return `<button type="button" class="file-chip msg-file" data-fetch="${i}" data-fetch-ticket="${esc(t.id)}"${never || s === 'wait' ? ' disabled' : ''}${s === 'wait' ? ' aria-busy="true"' : ''}><span class="file-type">${esc((String(f.name).split('.').pop() || 'file').slice(0, 4).toUpperCase())}</span><span class="x-file-words"><strong class="truncate">${esc(f.name)}</strong><span class="meta">${esc(words)}</span></span></button>`;
+    };
+    return `<section class="x-sec" aria-labelledby="aw-h"><h2 id="aw-h" class="x-h2">On the computer</h2><div class="msg-files">${rows.map(row).join('')}</div>${rest > 0 ? `<p class="meta">${rest} older ${rest === 1 ? 'file is' : 'files are'} only on the computer.</p>` : ''}</section>`;
+  }
+  async function fetchFile(t, f) {
+    const k = rowKey(t, f), gen = V.gen;
+    if (FILE_ASKED.get(k) === 'wait') return;
+    // the page as it stands: from the feed (by revision), or from the list of an older workspace (by its newest update)
+    const look = () => { const n = tById(t.id) || t, p = pageOf(n); return { view: withFiles(n), mark: p ? 'r' + p.rev : 'a' + n.at, full: !!p || (n.view || {}).files_total !== undefined }; };
+    const was = look(), had = (was.view.attachments || []).map((a) => a.id);
+    const say = (s) => { if (s) FILE_ASKED.set(k, s); else FILE_ASKED.delete(k); render(); };
+    say('wait');
+    try {
+      await askPage(t, f);
+      for (const end = Date.now() + 90000, seen = { at: 0 }; Date.now() < end;) {
+        await new Promise((r) => setTimeout(r, 250));
+        if (F.conn !== 'live' && !F.filling) await feedCatchUp();
+        const p = look();
+        if (p.mark === was.mark || !p.full) continue;
+        const got = R.askedFile(p.view, f, had);
+        if (got && got.why) return say(got.why);
+        if (got) {
+          say('');
+          if (V.gen !== gen) return; // the person went on: the file waits on the ticket
+          const v = viewOf(got.file, t); if (v) openView(v); else { toast(got.file.name + ' is here. Tap it to open it.'); }
+          return;
+        }
+        seen.at = seen.at || Date.now();
+        if (Date.now() - seen.at > 8000) return say(R.askedLast(p.view, f));
+      }
+      say('silent');
+    } catch (x) { say(x && x.status === 422 ? 'relay' : 'silent'); if (x instanceof Cut) cut(); }
   }
 
   // ---- location: asked only after a click, sent once ----
   const geoOk = () => !!(navigator.geolocation && window.isSecureContext);
   const geoButton = () => (geoOk() ? `<button type="button" class="btn ghost icon" data-locate aria-label="Share my location"${V.locating ? ' aria-busy="true" disabled' : ''}>${ic('target', 18)}</button>` : '');
   function locate() {
-    if (V.locating || V.sending) return;
+    if (V.locating) return;
     const t = V.kind === 'ticket' ? tById(V.id) : null, g = V.kind === 'group' ? groupByKey(V.id) : null;
     const to = g ? g.host : t ? t.ws : V.id;
     if (!to) return;
@@ -383,13 +595,13 @@
       V.locating = false;
       const loc = R.locationOf(p.coords.latitude, p.coords.longitude);
       if (!loc) { render(); return toast('The location could not be read. Try again.', true); }
-      V.sending = true;
       try {
-        const fields = { location: loc, ...(g ? { ticket: g.ticket, reply_to: R.groupReplyTo(g) } : t ? { ticket: t.ticket } : {}) };
-        const how = await sendText(to, fields, [], cid());
-        V.sending = false; toast(how === 'queued' ? QUEUED_WORDS : 'Your location was sent once. It is not followed.');
+        const fields = { location: loc, ...(g ? { ticket: g.ticket, reply_to: R.groupReplyTo(g) } : t ? { ticket: t.ticket } : { general: true }) }; // General chat, like a text there (ORCH-6216)
+        const how = await sendText(to, fields, []).then(outcome);
+        if (how !== 'refused') toast(how === 'queued' ? QUEUED_WORDS : 'Your location was sent once. It is not followed.');
         await refresh();
       } catch (x) { sendError(x); }
+      render();
     }, (err) => {
       V.locating = false; render();
       toast(err && err.code === 1 ? 'This browser may not share the location. Allow it in the browser to send it.' : 'The location could not be read. Try again.', true);
@@ -405,10 +617,15 @@
     if (d.teamOpen) { V.teamFor = d.teamOpen; teamDialog(); return true; }
     if (d.placeHide) { placeHide(d.placeHide, true); return true; }
     if (d.placeShow) { placeHide(d.placeShow, false); return true; }
+    if (d.readAll) { readAll(d.readAll); return true; }
+    if (d.hideHere) { hideHere(d.hideHere); return true; }
+    if (d.showHere) { showHere(d.showHere); return true; }
+    if (d.toastUndo !== undefined) { const undo = toast.undo; toast.undo = null; $('.toasts').innerHTML = ''; if (undo) undo(); return true; }
     if (d.teamAdd) { teamAdd(d.teamAdd); return true; }
     if (d.mention) { mentionPick(d.mention); return true; }
     if (d.viewPub) { const pub = R.publishLink(d.viewPub); if (pub) openView({ title: d.title || 'Page', kind: 'pub', pub, url: d.viewPub }); return true; }
-    if (d.view) { const t = tById(d.viewTicket), a = t && t.view && (t.view.attachments || [])[Number(d.view)]; const v = a && viewOf(a, t); if (v) openView(v); return true; }
+    if (d.view) { const t = tById(d.viewTicket), a = t && (withFiles(t).attachments || [])[Number(d.view)]; const v = a && viewOf(a, t); if (v) openView(v); return true; }
+    if (d.fetch) { const t = tById(d.fetchTicket), f = t && (withFiles(t).away || [])[Number(d.fetch)]; if (f) fetchFile(t, f); return true; }
     if (d.viewClose !== undefined) { closeView(); return true; }
     if (d.pinMode !== undefined) { if (V.pinEdit) pinTextSave(V.pinEdit); V.pinMode = !V.pinMode; render(); return true; }
     if (d.pinEdit) {

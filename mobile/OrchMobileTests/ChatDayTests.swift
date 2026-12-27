@@ -119,7 +119,7 @@ final class ChatDayTests: XCTestCase {
         XCTAssertEqual(days(""), ["2026-11-06", "2026-11-07"])
         XCTAssertEqual(days("  \n"), ["2026-11-06", "2026-11-07"], "whitespace is no query")
         XCTAssertEqual(miss("  car tax "), "car tax", "a term only in a group title is no match, trimmed")
-        XCTAssertEqual(ChatDay.noMatchText("car tax"), "No earlier messages in this chat match “car tax”.")
+        XCTAssertEqual(ChatDay.noMatchText("car tax"), "No older messages in this chat match “car tax”.")
         for q in ["", "car tax"] {
             guard case .noHistory = ChatDay.find([], q) else { return XCTFail("no history stays its own state for \"\(q)\"") }
         }

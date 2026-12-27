@@ -838,6 +838,50 @@ def test_14_retention_skips_only_bad_run(store):
     assert runfile(ws).read_bytes() == before
 
 
+def test_details_only_keeps_every_run_file_and_folds_nothing(store):
+    ws, writer = store
+    line = writer.append(event(), detail=DETAIL)
+    ended(writer)
+    detail = ws / ".orch" / "record" / line["detail"]
+    before = runfile(ws).read_bytes()
+    assert detail.exists()
+    folds = []
+    args = (ws, "2030-01-01T00:00:00Z", 1, 1, lambda run, events: folds.append(run))
+    result = record.apply_retention(*args, details_only=True)
+    assert result["delete_detail"] == [line["run"]] and result["delete_run"] == [] and result["freed_mb"] > 0
+    assert not detail.exists() and runfile(ws).read_bytes() == before
+    again = record.apply_retention(*args, details_only=True)
+    assert again["delete_detail"] == [] and again["freed_mb"] == 0  # nothing left: not done again every day
+
+
+def test_a_quiet_run_without_an_end_loses_its_details_unless_a_ticket_claims_it(store):
+    """No writer records that a run is done: its last line counts, once it is a day old (ORCH-5937)."""
+    ws, writer = store
+    line = writer.append(event(), detail=DETAIL)  # no end
+    detail = ws / ".orch" / "record" / line["detail"]
+
+    def prune(now, live=frozenset()):
+        args = (ws, now, 30, 2048, lambda run, events: None)
+        return record.apply_retention(*args, details_only=True, live=live)
+
+    assert record.apply_retention(ws, "2030-01-01T00:00:00Z", 30, 2048, lambda r, e: None)["delete_run"] == []
+    claimed = prune("2030-01-01T00:00:00Z", live=frozenset({line["run"]}))
+    assert claimed["delete_detail"] == [] and claimed["status"] == "ok" and detail.exists()
+    assert prune(line["at"])["delete_detail"] == [] and detail.exists()  # it may still be running
+    assert prune("2030-01-01T00:00:00Z")["delete_detail"] == [line["run"]] and not detail.exists()
+
+
+def test_details_only_never_counts_the_run_files_it_keeps(store, monkeypatch):
+    """Run files over max_mb on their own must not take the details of every run with them, every day."""
+    ws, writer = store
+    line = writer.append(event(), detail=DETAIL)
+    ended(writer)
+    monkeypatch.setattr(record, "_counted_mb", lambda *a: dict(detail_mb=1, file_mb=5000))
+    args = (ws, "2020-01-02T00:00:00Z", 90, 2048, lambda run, events: None)
+    assert record.apply_retention(*args, details_only=True)["delete_detail"] == []
+    assert (ws / ".orch" / "record" / line["detail"]).exists()
+
+
 @pytest.mark.parametrize("how", ["fifo", "link", "hardlink"])
 def test_retention_is_not_vetoed_by_a_planted_detail_file(store, how):
     """R1: a planted FIFO, link or hardlink in an ended run's detail folder does not make retention refuse

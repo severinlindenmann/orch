@@ -1164,9 +1164,9 @@ async function staysOpen(page, dash, width) {
   const nums = await page.evaluate(() => {
     const badge = document.querySelector('.sidebar a[href="#review"] .count, #tabbar [data-tab="review"] .count, .tabbar a[href="#review"] .count');
     const head = document.querySelector('main [data-key="heading"]');
-    // ORCH-5059: "3 answers get work moving again. The other 2 can wait." (or "One other can wait."): the two add up
-    const moving = head ? /(\d+) answers? gets? work moving again\.(?: (One) other can wait\.| The other (\d+) can wait\.)?/.exec(head.innerText || '') : null;
-    const line = moving ? [null, Number(moving[1]) + (moving[2] ? 1 : Number(moving[3] || 0))]
+    // ORCH-5059: "3 answers get work moving again. The other 2 can wait." (or "One other can wait."), with "1 result to look at." between: they add up
+    const moving = head ? /(\d+) answers? gets? work moving again\.(?: (\d+) results? to look at\.)?(?: (One) other can wait\.| The other (\d+) can wait\.)?/.exec(head.innerText || '') : null;
+    const line = moving ? [null, Number(moving[1]) + Number(moving[2] || 0) + (moving[3] ? 1 : Number(moving[4] || 0))]
       : head ? /(\d+) things? (?:needs?|waits?)/.exec(head.innerText || '')  // ORCH-2316 (R2 A): "N things need you."
       // ORCH-4905: on a phone the number stands in the row above the card ("2 of 4 need you", "1 needs you", "2 of 4" beside Undo)
       : /(\d+)(?: needs? you)?$/.exec((document.querySelector('.review-bar-list .meta')?.textContent || '').trim());
@@ -2052,7 +2052,7 @@ async function noTicket(page, dash, width) {
   const first = await menu();
   const words = first.map(x => x[1]).join(' | ');
   for (const [kind, title] of NO_TICKET) if (!first.some(x => x[0] === kind && x[1].startsWith(title))) throw new Error(`the New menu has no ${title}: ${words}`);
-  if (!/A helper with no ticket and no task yet/.test(words) || !/Looks after all helpers/.test(words)) throw new Error(`the New menu does not say what each one does: ${words}`);
+  if (!/A helper with no ticket and no task yet/.test(words) || !/Talk to it about your tickets and helpers/.test(words)) throw new Error(`the New menu does not say what each one does: ${words}`);
   await page.keyboard.press('Escape');
   await page.waitForSelector('#live-bar [data-key="lbar-new-menu"]', { state: 'detached', timeout: 5000 });
   // start each one from the menu: it opens in the layer and is pinned by itself
@@ -2234,6 +2234,10 @@ async function focusButton(page, dash, width) {
   const start = `${head} [data-key="ticket-open-layer"]`;
   await page.waitForSelector(start, { timeout: 5000 });
   if ((await page.textContent(start)).trim() !== 'Open in Focus') throw new Error('the ⋯ menu of a ticket with no helper has no Open in Focus');
+  // Open in Focus is in the bar, not in the menu: on a phone Pin (ORCH-6227) puts Actions on a second row and its open
+  // menu lies over the bar, so the menu is closed first, as a person does
+  await page.keyboard.press('Escape');
+  await page.waitForSelector(`${head} [data-key="ticket-menu-${id('ORCH-192')}"]:not([open])`, { timeout: 5000 });
   await page.click(start);
   await page.waitForSelector(`#live-dock .live-pane[data-session="${id('ORCH-192')}"]`, { timeout: 5000 });
   // the picture: the working ticket's page with its session open, as in draft D

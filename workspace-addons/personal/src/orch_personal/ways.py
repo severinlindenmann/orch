@@ -32,6 +32,7 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import threading
 import time
 import tomllib
@@ -127,7 +128,7 @@ def found(root: Path) -> dict[str, dict]:
         if not w.is_dir() or w.is_symlink() or not SLUG.fullmatch(w.name):
             continue
         try:
-            cfg = tomllib.loads((w / "way.toml").read_text(encoding="utf-8"))
+            cfg = tomllib.loads((w / "way.toml").read_text(encoding="utf-8-sig"))
         except (OSError, ValueError):
             continue
         acts = cfg.get("actions") if isinstance(cfg.get("actions"), dict) else {}
@@ -324,10 +325,17 @@ def turn(root: Path, slug: str, on: bool) -> dict:
 
 
 # --- running -------------------------------------------------------------------------------------------------
+_WINDOWS = os.name == "nt"
+
+
 def _resolve(argv: list[str], where: Path) -> list[str]:
     """A relative program (./x or x/y) must stay inside the way's folder; a bare word is a program on PATH; a full
-    path is the person's own choice in way.toml."""
+    path is the person's own choice in way.toml. Windows has no `python3` (the name is only the Store's
+    placeholder, which runs nothing), so there the bare word means the Python orch itself runs on: the shipped
+    ways in and the example in this file's header all start with it."""
     first = argv[0]
+    if _WINDOWS and first.lower() in ("python3", "python3.exe"):
+        return [sys.executable, *argv[1:]]
     if Path(first).is_absolute():
         return list(argv)
     if "/" in first or "\\" in first:
@@ -360,7 +368,15 @@ def _env(where: Path) -> dict:
     )  # Windows
     keep = {k: os.environ[k] for k in names if k in os.environ}
     keep.setdefault("PATH", "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin")
-    return {**keep, "ORCH_PERSONAL_WAY": str(where), "ORCH_PERSONAL_WAY_DATA": str(_data_dir(where))}
+    # A way in answers in UTF-8 (_text reads it so). A Python program on Windows writes to a pipe in the computer's
+    # own code page unless told otherwise: "Zürich" then came back as "not text", and a letter outside that code
+    # page stopped the program. PYTHONUTF8 makes every Python way in read and write UTF-8; other programs ignore it.
+    return {
+        **keep,
+        "PYTHONUTF8": "1",
+        "ORCH_PERSONAL_WAY": str(where),
+        "ORCH_PERSONAL_WAY_DATA": str(_data_dir(where)),
+    }
 
 
 def _group_kw() -> dict:

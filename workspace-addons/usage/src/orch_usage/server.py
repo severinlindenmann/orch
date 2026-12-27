@@ -2,7 +2,8 @@
 UI origin checks. It only reads. Every change on the page is a click the dashboard runs as the person
 (`orch usage act <verb> --by <person> -- <target>`, see acts.py), so this server holds no session and no secret
 besides the start nonce it proves itself with (GET /ready). /api/ answers only when the dashboard vouches for a
-signed-in person (ORCH-4975); the page shell and its program files open without it."""
+signed-in person or reader (ORCH-4975), so also what the helpers did (/api/work/..., from private ticket files,
+ORCH-4795); the page shell and its program files open without it."""
 
 from __future__ import annotations
 
@@ -19,6 +20,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
 
+from .work import Work
+
 DEFAULT_PORT = 8432
 NONCE_ENV = "ORCH_USAGE_NONCE"
 KIT_FILES = (
@@ -34,7 +37,7 @@ KIT_FILES = (
     "widgets.js",
     "icons.js",
 )
-WEB_FILES = ("index.html", "usage.js")
+WEB_FILES = ("index.html", "usage.js", "work.js")
 TYPES = {"html": "text/html; charset=utf-8", "css": "text/css; charset=utf-8", "js": "text/javascript"}
 PLAIN = "text/plain; charset=utf-8"
 NOT_READ = "Usage could not read its data. Try again in a moment."
@@ -83,8 +86,8 @@ class PageData:
 class Handler(BaseHTTPRequestHandler):
     timeout = 10
 
-    def __init__(self, *args, data: PageData, nonce: str, **kwargs):
-        self.data, self.nonce = data, nonce
+    def __init__(self, *args, data: PageData, work: Work, nonce: str, **kwargs):
+        self.data, self.work, self.nonce = data, work, nonce
         super().__init__(*args, **kwargs)
 
     def log_message(self, *args):
@@ -134,6 +137,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(404, b"not found")
             mac = hmac.new(self.nonce.encode(), challenge.encode(), hashlib.sha256).hexdigest()
             return self._send(200, json.dumps({"pid": os.getpid(), "mac": mac}).encode(), "application/json")
+        if path.startswith("/api/work/"):
+            return self._work(path[len("/api/work/") :])
         if path == "/api/page":
             from .store import Refused
 
@@ -174,17 +179,25 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, _web(path[5:]), TYPES[path.rsplit(".", 1)[1]])
         return self._send(404, b"not found")
 
+    def _work(self, card: str) -> None:
+        if card not in Work.CARDS:
+            return self._send(404, b"not found")
+        body = json.dumps(self.work.card(card), ensure_ascii=False)
+        return self._send(200, body.encode(), "application/json")
+
     def _refuse(self):
         return self._send(405, b"not allowed")
 
     do_POST = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = do_TRACE = do_CONNECT = _refuse
 
 
-def make_server(root: Path, port: int = DEFAULT_PORT, gather=None, nonce: str | None = None):
-    """Bind 127.0.0.1:<port>; with port 0 any free port. Callers own its lifetime; tests pass a fake gather."""
+def make_server(root: Path, port: int = DEFAULT_PORT, gather=None, nonce: str | None = None, read=None):
+    """Bind 127.0.0.1:<port>; with port 0 any free port. Callers own its lifetime; tests pass a fake gather and `read`
+    (what runs the Work part's commands)."""
     data = PageData(root.resolve(), gather)
+    work = Work(root.resolve(), read) if read else Work(root.resolve())
     nonce = os.environ.get(NONCE_ENV, "") if nonce is None else nonce
-    return ThreadingHTTPServer(("127.0.0.1", port), partial(Handler, data=data, nonce=nonce))
+    return ThreadingHTTPServer(("127.0.0.1", port), partial(Handler, data=data, work=work, nonce=nonce))
 
 
 def serve_in_background(root: Path, port: int | None = None) -> ThreadingHTTPServer | None:

@@ -114,7 +114,7 @@ def finish_hint(root: Path, ticket: dict) -> str | None:
 def _helper(root: Path, ticket: dict) -> tuple[str, dict | None]:
     """(none | idle | busy, run record): busy = a helper works or waits on something; idle = at its prompt."""
     rec = runs.read(root, ticket["id"])
-    if not rec or runs.state(rec) != "alive":
+    if not runs.snapshot(root, rec=rec).alive:
         return "none", rec
     sig = runwatch.signal(rec, runwatch.waiting_on(root, rec, ticket))
     return ("idle" if sig == "idle" else "busy"), rec
@@ -154,7 +154,9 @@ def look(root: Path, tickets_: list[dict], now: float | None = None) -> int:
     pulls = data.get("pulls") or {}
     cards = mergecards.open_cards(tickets_)
     wanted = {url for _, _, url in _left_open(root, tickets_)} | {url for _, _, url in cards}
-    stale = [u for u in sorted(wanted) if now - float((pulls.get(u) or {}).get("at") or 0) >= CHECK_EVERY]
+    # read longest ago first: with more than fit in CHECK_EVERY the last ones were never read (ORCH-6208)
+    last = {u: float((pulls.get(u) or {}).get("at") or 0) for u in wanted}
+    stale = [u for u in sorted(wanted, key=lambda u: (last[u], u)) if now - last[u] >= CHECK_EVERY]
     n = 0
     for url in stale[:MAX_PULLS]:
         old = pulls.get(url) or {}
@@ -334,7 +336,7 @@ def gone(root: Path, t: dict, now: float, limited=None) -> str | None:
         return None
     tid = t["id"]
     rec = runs.read(root, tid)
-    if rec and runs.state(rec) != "dead":
+    if runs.snapshot(root, rec=rec).held:
         return None
     if t["status"] == "active" and not rec:
         return None  # no helper ever held it or a start is on its way: `orch run status` settles that
@@ -410,7 +412,7 @@ def _permission_rows(root: Path, tickets_: list[dict], now: float) -> list[dict]
         live = (rec or {}).get("live") or {}
         if not rec or rec.get("mode") != "live" or live.get("state") != "attention":
             continue
-        if runs.state(rec) != "alive":
+        if not runs.snapshot(root, rec=rec).alive:
             continue
         secs = runwatch._age(live.get("since"), now)
         if secs is None or secs < PERMISSION_MINUTES * 60:

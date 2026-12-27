@@ -295,9 +295,40 @@ def _sites(
         return 2, f"Not {'added' if action == 'add' else 'removed'}: {e}."
     _rule_log(root, tid, action, names, current, new, by)
     verb = "Added" if action == "add" else "Removed"
+    kept = []  # asked to remove, but not on this list: nothing changed for them, so never "Removed" (ORCH-5664)
+    if action == "remove":
+        kept, names = [s for s in names if s not in current], [s for s in names if s in current]
+    left = [f"Not removed: {_listed_where(root, tid, s)}" for s in kept[:8]]
+    if len(kept) > 8:
+        left.append(f"Not removed: {len(kept) - 8} more that are not on this list.")
+    if not names:
+        return 2, "\n".join(left)
     shown = ", ".join(names[:8]) + (f" and {len(names) - 8} more" if len(names) > 8 else "")
     scope = "" if tid else " for every ticket"
-    return 0, f"{verb}{scope}: {shown}. The browser uses the list from its next request."
+    return 0, "\n".join([f"{verb}{scope}: {shown}. The browser uses the list from its next request.", *left])
+
+
+def _listed_where(root: Path, tid: str | None, site: str) -> str:
+    """Why a remove left `site` alone: it is on the other list (with the line that removes it there), or on none.
+    The browser opens the workspace's list plus the ticket's own, so the site may still open."""
+    try:
+        if tid:
+            if site in paths.load_workspace_sites(root):
+                return f"{site} is on the list for every ticket: orch browse sites --workspace remove {site}"
+            return f"{site} is not on the list."
+        on = []
+        for f in sorted(paths.sites_file(root, "t_").parent.glob("t_*.json")):
+            try:
+                if site in paths.load_ticket_sites(root, f.stem):
+                    on.append(f.stem)
+            except ValueError:
+                pass  # a damaged ticket list opens nothing
+    except (ValueError, OSError):
+        on = []
+    if not on:
+        return f"{site} is not on the list."
+    more = f" (and {len(on) - 1} more)" if len(on) > 1 else ""
+    return f"{site} is on the list of ticket {on[0]}{more}: orch browse sites remove {on[0]} {site}"
 
 
 def _rule_log(

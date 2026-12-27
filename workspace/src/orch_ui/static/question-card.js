@@ -65,9 +65,22 @@
         controls.append(row);
         return;
       }
-      const options = make('div', plain ? 'answer-options' : 'qoptions');
+      /* question.tiles (ORCH-6261, a request from another workspace): every choice is a tile that says what it
+         does, nothing suggested; no "Write your own" and no Discard (Decline is the way to say no).
+         change.text opens the answer for editing (Change, a small button under the tiles). */
+      const tiles = question.tiles === true;
+      const options = make('div', plain || tiles ? 'answer-options' : 'qoptions');
       [...(question.options || [])].sort((a, b) => Number(!!b.suggested) - Number(!!a.suggested)).forEach(option => {
         const pick = () => choose(option.text, {immediate: question.oneTap === true && question.kind == null});
+        if (tiles) {
+          const tile = button('', 'answer-option' + (option.primary ? ' suggested' : ''), pick);
+          const words = make('span', '');
+          words.append(make('strong', '', option.text));
+          tile.append(words);
+          if (option.note) tile.append(make('small', '', option.note));
+          options.append(tile);
+          return;
+        }
         if (plain) {
           const tile = button('', 'answer-option' + (option.suggested ? ' suggested' : ''), pick);
           const words = make('span', '');
@@ -107,20 +120,42 @@
       const footer = make('div', 'row');
       footer.append(counter, send);
       editor.append(label, input, footer);
-      editor.addEventListener('submit', event => { event.preventDefault(); choose(input.value); });
+      const change = tiles && question.change ? question.change : null;
+      if (change) {
+        label.textContent = 'The answer';
+        input.rows = 10;
+        input.maxLength = 1800;
+        input.value = draft || change.text;
+        counter.textContent = input.value.length + ' / 1800';
+        input.addEventListener('input', () => { counter.textContent = draft.length + ' / 1800'; });
+      }
+      editor.addEventListener('submit', event => {
+        event.preventDefault();
+        choose(change ? change.prefix + input.value : input.value);
+      });
       const other = button(plain ? 'Write your own…' : 'Something else...', plain ? 'btn ghost sm answer-own' : 'btn quiet', () => {
         editor.hidden = !editor.hidden;
         other.setAttribute('aria-expanded', String(!editor.hidden));
+        if (change) {  // while the answer is edited its old Send is not there to be pressed by mistake
+          options.hidden = !editor.hidden;
+          other.textContent = editor.hidden ? 'Change' : 'Cancel';
+        }
         if (!editor.hidden) input.focus();
       });
       editor.id = input.id + '-editor';
       other.setAttribute('aria-controls', editor.id);
       other.setAttribute('aria-expanded', 'false');
+      if (tiles) {
+        const row = make('div', 'row answer-more');
+        if (change) { other.textContent = 'Change'; other.className = 'btn outline'; row.append(other); }
+        controls.append(options, ...(row.childNodes.length ? [row] : []), editor, err);
+        return;
+      }
       if (plain) controls.append(options, other, editor, err);  // under the tiles, as on Home
       else { options.append(other); controls.append(options, editor, err); }
       /* opts.discard (ORCH-3069): a question that no longer matters (answered another way, done elsewhere) is
          settled in one click without an answer; the helper is told. The host removes the card on success. */
-      if (typeof opts.discard === 'function') {
+      if (typeof opts.discard === 'function' && !tiles) {
         const drop = button('Discard', 'btn ghost sm qdiscard', async () => {
           if (drop.disabled) return;
           drop.disabled = true;

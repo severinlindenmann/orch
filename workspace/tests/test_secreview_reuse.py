@@ -70,6 +70,17 @@ def dev_change(r, files, msg="dev"):
     return sha
 
 
+def test_a_newer_commit_builds_on_the_older_one_only_when_git_says_so(repo, tmp_path):
+    cfg = rk.Cfg(None, keeper="ORCH-79", repo="x/y", clone=str(repo.path), run_dir=tmp_path)
+    w = rk.World(None, cfg)
+    bad = repo.commit({"relay/a.rs": "bad\n"})
+    fixed = repo.commit({"relay/a.rs": "good\n"})
+    repo.git("checkout", "-q", "-b", "again", "develop")
+    rewritten = repo.commit({"relay/a.rs": "other\n"})
+    assert w.builds_on(6, fixed, bad)
+    assert not w.builds_on(6, rewritten, bad) and not w.builds_on(6, fixed, "--all")
+
+
 def test_a_head_that_only_merges_develop_in_keeps_its_ok(repo):
     reviewed = repo.commit({"relay/a.rs": "1\n2\n"}, "own relay change")
     dev_change(repo, {"relay/b.rs": "dev\n", "workspace/src/orch/auth_x.py": "x\n"})
@@ -318,6 +329,91 @@ def test_a_finding_under_another_number_in_the_same_commit_holds_the_release(tmp
     world["state"]["security"]["prs"]["10"]["owner_ok"] = M1
     out = go(tmp_path, security_verdicts={"11": ok(M1), "10": bad}, **world)
     assert not any("waits for every security OK" in x for x in out["lines"]), out["lines"]
+
+
+def _moved_on(**kw):
+    """#10 was found bad in M1 and has an OK for its next commit M2; #11 ended in M1 with an OK of its own."""
+    found = [{"sha": M1, "verdict": "problems", "line": "Medium: x", **kw}]
+    return {"11": ok(M1), "10": {**ok(M2), "found": found}}
+
+
+def _group_of(*members):
+    merge = "9" * 40
+    entries = {"11": {"sha": M1, "tid": "t_sec11"}, "10": {"sha": M2, "tid": "t_sec10"}}
+    return dict(
+        changes=[
+            {"sha": merge, "files": ["relay/src/a.rs"], "pr": 40, "head": G, "title": "Merge", "url": "u"}
+        ],
+        pr_for_commit={merge: {"pr": 40, "head": G, "url": "u"}},
+        groups={"40": [[n, sha, ["relay/src/a.rs"]] for n, sha in members]},
+        state={"security": {"prs": entries}},
+    )
+
+
+def test_a_finding_holds_the_release_after_its_pull_request_moved_on(tmp_path):
+    """ORCH-5890: #11 is in the release with the commit #10 was found bad in; #10 has moved on."""
+    out = go(tmp_path, security_verdicts=_moved_on(), **_group_of((11, M1)))
+    assert any("waits for every security OK" in x and "#11" in x for x in out["lines"]), out["lines"]
+    assert not any(d.startswith("security-review") for d in out["did"])  # the commit was reviewed already
+    assert out["state"]["security"]["prs"]["10"]["sha"] == M2  # its own review stays with its new commit
+    line = out["state"]["security"]["prs"]["11"]
+    assert line["card_sha"] == M1  # one line on Review, with Release anyway
+
+
+def test_a_finding_holds_the_release_while_the_next_commit_is_under_review(tmp_path):
+    verdicts = {"11": ok(M1), "10": {**ok(M1), "verdict": "problems", "line": "Medium: x"}}
+    out = go(tmp_path, security_verdicts=verdicts, **_group_of((11, M1)))
+    assert any("waits for every security OK" in x and "#11" in x for x in out["lines"]), out["lines"]
+    assert out["state"]["security"]["prs"]["10"]["sha"] == M2
+
+
+def test_a_groups_own_finding_holds_though_its_members_findings_are_fixed(tmp_path):
+    """The group #40 has a review running; its member #11 is fixed by #12. #10 was found bad in G itself."""
+    world = _group_of((11, M1))
+    fix = {"sha": "8" * 40, "files": ["relay/src/a.rs"], "pr": 12, "head": M2, "title": "Merge", "url": "u"}
+    world["changes"].append(fix)
+    world["pr_for_commit"][fix["sha"]] = {"pr": 12, "head": M2, "url": "u"}
+    world["state"]["security"]["prs"].update(
+        {"40": {"sha": G, "tid": "t_sec40"}, "12": {"sha": M2, "tid": "t_sec12"}}
+    )
+    bad = {**ok(M1), "verdict": "problems", "line": "Medium: y", "fixed_by": 12}
+    verdicts = {"11": bad, "12": ok(M2)}
+
+    def held(vs):
+        out = go(tmp_path, security_verdicts=vs, open_reviews=["t_sec40"], **world)
+        return [x for x in out["lines"] if "waits for every security OK" in x and "#40" in x]
+
+    assert not held(verdicts)
+    found = [{"sha": G, "verdict": "problems", "line": "Medium: x"}]
+    assert held({**verdicts, "10": {**ok(M2), "found": found}})
+
+
+def test_the_hold_of_an_older_finding_ends_with_the_merged_fix_or_the_owners_ok(tmp_path):
+    def holds(verdicts, world):
+        lines = go(tmp_path, security_verdicts=verdicts, **world)["lines"]
+        return any("waits for every security OK" in x for x in lines)
+
+    assert holds(_moved_on(), _group_of((11, M1)))
+    both = _group_of((11, M1), (10, M2))  # #10's next commit, with its OK, is in too
+    assert not holds(_moved_on(), {**both, "builds_on": [[M2, M1]]})
+    assert holds(_moved_on(), both)  # a rewritten branch, not on top of the commit found bad: no fix
+    owner = _group_of((11, M1))
+    owner["state"]["security"]["prs"]["11"]["owner_ok"] = M1
+    assert not holds(_moved_on(), owner)
+    owner = _group_of((11, M1))
+    owner["state"]["security"]["prs"]["10"]["owner_ok"] = M1  # said while #10 was at that commit
+    assert not holds(_moved_on(), owner)
+
+
+def test_an_ok_is_not_carried_on_from_a_commit_found_bad_under_another_number(tmp_path):
+    out = go(
+        tmp_path,
+        open_prs=[opr(11, ["relay/src/a.rs"], H)],
+        keep={f"11:{M1}:{H}": {"kind": "same"}},
+        state={"security": {"prs": {"11": {"sha": M1, "tid": "t_sec11"}, "10": {"sha": M2}}}},
+        security_verdicts=_moved_on(),
+    )
+    assert "security-review:#11" in out["did"] and "security-keep:#11" not in out["did"]
 
 
 def test_a_group_waits_for_a_member_that_is_still_open(tmp_path):

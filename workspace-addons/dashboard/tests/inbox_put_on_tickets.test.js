@@ -91,6 +91,17 @@ test('the safety note shows only in the row just turned on, and a lower level on
   assert.doesNotMatch(text(row('webhook')), /can be faked/);
 });
 
+// ORCH-5418: the row Other apps is two sources (tool, workspace) and the level is kept for workspace only
+test('a level saved for Other apps shows as chosen, and is what a lower level is offered from', () => {
+  const chosen = row => all(row, n => n.attrs.role === 'radio' && n.attrs['aria-checked'] === 'true').map(text);
+  const lots = {workspace:{decided:30, accepted:30}};
+  const at = by_source => settings({decisions:lots, sure:{default:80, by_source}}).row('apps');
+  assert.deepEqual(chosen(at({workspace:70})), ['70%']);
+  assert.match(text(at({workspace:70})), /Set 60%/);
+  assert.doesNotMatch(text(at({workspace:60})), /lower the level/);
+  assert.deepEqual(chosen(at({})), ['80%']);
+});
+
 test('the page and the command say the same safety note', () => {
   const py = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch/inbox_drop.py'), 'utf8');
   const said = /OUTSIDE_NOTE = \(([\s\S]*?)\n\)/.exec(py)[1].match(/"[^"]*"/g).map(s => s.slice(1, -1)).join('');
@@ -105,4 +116,19 @@ test('each note has its own name for a screen reader: its first words, not only 
   assert.deepEqual(labels(0), ['Select Note: Counter three metres twenty', 'Open Note: Counter three metres twenty']);
   assert.match(labels(1)[0], /^Select Note: Print the price list .{10,50}…$/, 'a long note is cut');
   assert.deepEqual(labels(2), ['Select counter.txt', 'Open counter.txt'], 'a file keeps its name');
+});
+
+test('a drop of which one file was refused says so, never "3 files in the Inbox" (ORCH-6226)', async () => {
+  const said = [];
+  const c = ctx();
+  c.window.orch = {toast:(words, kind) => said.push([words, kind])};
+  c.FileReader = class { readAsDataURL() { this.result = 'data:;base64,YQ=='; this.onload(); } };
+  c.act = async () => ({ok:true, state:{drop_result:{failed:['c.txt is over 25 MB. Choose a smaller file.']}}});
+  vm.runInContext('inboxShow = () => {}; inboxReload = () => {};', c);
+  const f = name => ({name, size:1});
+  await c.inboxDropFiles([f('a.txt'), f('b.txt'), f('c.txt')], '');
+  assert.deepEqual(said, [['1 of 3 not added: c.txt is over 25 MB. Choose a smaller file.', 'error']]);
+  c.act = async () => ({ok:true, state:{drop_result:{failed:[]}}});
+  await c.inboxDropFiles([f('a.txt'), f('b.txt'), f('c.txt')], '');
+  assert.deepEqual(said[1], ['3 files in the Inbox', 'ok']);
 });

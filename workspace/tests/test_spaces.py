@@ -7,8 +7,9 @@ from pathlib import Path
 
 import jsonschema
 import pytest
+from fakes import helper_on
 
-from orch import runs, spaces, tickets
+from orch import spaces, tickets
 from orch.errors import Refused
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts"
@@ -234,9 +235,9 @@ def test_notes_edit_finish_and_reopen(proj, run, new_ticket, monkeypatch):
     assert doc["goal"] == "See Japan" and "icon" not in doc
     t = new_ticket("Flights")
     ok(run, "space", "add", sp["id"], t)
-    monkeypatch.setattr(runs, "running", lambda root, tid: tid == t)
+    helper_on(monkeypatch, lambda root, tid: tid == t)
     assert "A helper works on" in refused(run, "space", "finish", sp["id"])
-    monkeypatch.setattr(runs, "running", lambda root, tid: False)
+    helper_on(monkeypatch, lambda root, tid: False)
     ok(run, "space", "finish", sp["id"])
     assert ticket(proj, t)["space"] == sp["id"]  # open tickets keep their space
     assert ok(run, "space", "list")["spaces"] == []
@@ -300,7 +301,7 @@ def test_writers_at_once_lose_no_to_do(proj, run):
 def test_hidden_tickets_never_join_a_space(proj, run):
     sp = new_space(run)
     t = tickets.create(proj, "Session", "human:tester")
-    tickets._write(proj, {**tickets.load(proj, t["id"]), "session": "empty"})
+    tickets.write(proj, {**tickets.load(proj, t["id"]), "session": "empty"})
     assert "not a ticket that can be in a space" in refused(run, "space", "add", sp["id"], t["id"])
 
 
@@ -382,7 +383,7 @@ def test_finish_looks_again_under_the_lock(proj, run, new_ticket, monkeypatch):
         looks.append(tid)
         return len(looks) > 1
 
-    monkeypatch.setattr(runs, "running", running)
+    helper_on(monkeypatch, running)
     assert "A helper works on" in refused(run, "space", "finish", sp["id"])
     assert "finished_at" not in space_file(proj, sp["id"])
 
@@ -512,3 +513,23 @@ def test_a_full_todo_can_swap_one_file_for_another(proj):
     assert "f0.txt" not in d["files"] and f"f{spaces.MAX_TODO_FILES}.txt" in d["files"]
     with pytest.raises(Refused, match="at most"):  # one more than it may hold is still refused
         spaces.todo(proj, sp["id"], "human:tester", item=d["id"], files=[str(proj / "f0.txt")])
+
+
+def test_before_a_to_do_that_is_not_there_is_refused(proj, run, new_ticket):
+    """ORCH-5014: `--before d99` was saved: the order kept the id of nothing."""
+    sp = new_space(run)
+    ok(run, "space", "todo", sp["id"], "Ask about the visa")
+    before = space_file(proj, sp["id"])
+    assert "no to-do d99" in refused(run, "space", "move", sp["id"], "d1", "--before", "d99")
+    assert space_file(proj, sp["id"]) == before
+
+
+def test_adding_a_ticket_again_keeps_its_stage(proj, run, new_ticket):
+    """ORCH-5014: added again without --stage it went back to Next; with --stage it still moves."""
+    sp = new_space(run)
+    t = new_ticket("Flights")
+    ok(run, "space", "add", sp["id"], t, "--stage", "now")
+    ok(run, "space", "add", sp["id"], t)
+    assert space_file(proj, sp["id"])["stage"] == {t: "now"}
+    ok(run, "space", "add", sp["id"], t, "--stage", "later")
+    assert space_file(proj, sp["id"])["stage"] == {t: "later"}

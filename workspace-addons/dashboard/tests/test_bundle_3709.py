@@ -100,7 +100,7 @@ def test_8_view_values_with_a_trailing_newline_are_refused():
 
     assert views._LINK.fullmatch("t_abcdef") and not views._LINK.fullmatch("t_abcdef\n")
     assert views._LINK.fullmatch("https://x.y/") and not views._LINK.fullmatch("https://x.y/\n")
-    for rx in (views._KEY, views._TIME, views._DATE, views._TAG, views._ICON):
+    for rx in (views._KEY, views._TIME, views._DATE, views._WS_TAG, views._FIND_TAG, views._ICON):
         assert not any(rx.fullmatch(s + "\n") for s in ("a", "2026-12-10", "2026-12-10T10:00:00Z"))
 
 
@@ -174,9 +174,9 @@ def test_14_other_workspaces_are_asked_side_by_side_and_capped(monkeypatch, tmp_
 def test_17_a_reader_holding_the_file_on_windows_is_waited_out(monkeypatch, tmp_path):
     import os
 
-    from orch import procs
+    from orch import procs, runfiles
 
-    from orch_dashboard import runfiles, sessionprefs
+    from orch_dashboard import sessionprefs
 
     real, fails = os.replace, [2]
 

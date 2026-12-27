@@ -11,7 +11,7 @@ final class ConversationShotsUITests: XCTestCase {
     }
     private func launch(_ extra: [String], size: String?) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-seedPaired", "YES", "-fakeVoice", "YES", "-undoSeconds", "60"] + extra
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats", "-seedPaired", "YES", "-fakeVoice", "YES", "-undoSeconds", "60"] + extra
         if let size { app.launchArguments += ["-UIPreferredContentSizeCategoryName", size] }
         app.launch()
         return app
@@ -34,9 +34,9 @@ final class ConversationShotsUITests: XCTestCase {
 
             // Topic chat with questions
             app = launch(["-openChat", "ws_pilatus001", "-openTicket", "t_7k3f9q"], size: size)
-            XCTAssertTrue(el(app, "answer-TIMESTAMP").waitForExistence(timeout: 15))
+            XCTAssertTrue(el(app, "request-option-timestamp").waitForExistence(timeout: 15))
             try shot(app, "topic-questions\(suffix)")
-            el(app, "answer-TIMESTAMP").tap()
+            el(app, "request-option-timestamp").tap()
             _ = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'undo-'")).firstMatch.waitForExistence(timeout: 5)
             try shot(app, "question-undo\(suffix)")
 

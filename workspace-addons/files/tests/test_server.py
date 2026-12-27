@@ -433,3 +433,19 @@ def test_a_star_that_cannot_be_saved_answers(srv, built, monkeypatch):
     monkeypatch.setattr(state, "_save", full)
     code, text = post(srv, {"op": "star", "args": {"path": "notes.md"}})
     assert code == 500 and "could not be saved" in text
+
+
+def test_stop_of_a_crashed_page_says_it_was_not_running(tmp_path):
+    """ORCH-5249: the recorded process is gone (crash, restart of the computer); stop said 'not verified'."""
+    import subprocess
+    import sys
+
+    from orch_files import service
+
+    (tmp_path / ".orch").mkdir()
+    p = subprocess.Popen([sys.executable, "-c", "pass"])
+    p.wait()
+    rec = {"pid": p.pid, "port": 8430, "nonce": "a" * 32, "started": "gone"}
+    service.runfiles.write_json(service._dir(tmp_path) / "server.json", rec)
+    assert service.stop(tmp_path) == "not running"
+    assert not (service._dir(tmp_path) / "server.json").exists()

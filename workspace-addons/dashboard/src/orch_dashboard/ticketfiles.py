@@ -166,6 +166,15 @@ PAGE_CSP = (
 # viewer that Esc was pressed (it can only ask the viewer to leave full screen or close; the frame stays sandboxed).
 PAGE_ESC = b'<script>addEventListener("keydown",function(e){if(e.key==="Escape")parent.postMessage("orch-viewer-escape","*")})</script>'
 
+# A link to another site cannot load inside the frame (the app's frame-src), and the frame may open no tab itself (a
+# tab that leaves the sandbox could open the dashboard). So a click on such a link only tells the app the address; the
+# app opens it (fileviewer.js, ORCH-4923). Heard on window, after the page's own handlers.
+PAGE_LINKS = (
+    b'<script>addEventListener("click",function(e){var a=e.target&&e.target.closest&&e.target.closest("a[href],area[href]"),'
+    b'u=a&&a.getAttribute("href");if(u&&parent!==window&&!e.defaultPrevented&&/^\\s*(?:https?:|\\/\\/)/i.test(u))'
+    b'{e.preventDefault();parent.postMessage({orchOpenLink:u},"*")}})</script>'
+)
+
 
 def phone_files(root: Path, tid: str) -> list[dict]:
     """[{name, size}] of what a phone sent to the ticket (.orch/tickets/<tid>/files/, the files themselves, never a
@@ -265,14 +274,29 @@ def read_reviewed(root: Path, tid: str, name) -> tuple[int, bytes, str, dict]:
     return 200, data, ctype, {}
 
 
-def download_disposition(name: str) -> str:
+def real_name(name: str, limit: int = 100) -> str:
+    """A file name as a person reads it: letters of every script stay (Frühling, 東京; NFC, so a decomposed macOS
+    name keeps one ü), only the characters no file system takes become `_`. The one name rule of the dashboard
+    (ORCH-5609): what orch keeps is decided by orch (tickets.attach_name)."""
+    real = unicodedata.normalize("NFC", re.sub(r'[\x00-\x1f\x7f<>:"/\\|?*]', "_", name)).strip(" .")
+    if len(real) > limit:  # a long name loses letters of its stem, never its type (no .exe.pdf cut to .exe)
+        stem, dot, ext = real.rpartition(".")
+        if dot and len(ext) <= 16:
+            real = stem[: limit - len(ext) - 1].rstrip(" .") + "." + ext
+        else:  # no type worth keeping: the cut must not show an inner one either
+            real = real[:limit].replace(".", "_")
+    return real or "file"
+
+
+def download_disposition(name: str, inline: bool = False) -> str:
     """The Content-Disposition of a download. The browser saves under this name (it wins over the page's
     `download` attribute), so the real name with its spaces and umlauts goes in `filename*` (RFC 6266/5987);
-    `filename` is a plain ASCII stand-in for old clients. Characters no file system takes become `_`."""
-    real = unicodedata.normalize("NFC", re.sub(r'[\x00-\x1f\x7f<>:"/\\|?*]', "_", name)).strip(" .")[:100]
-    real = real or "file"
+    `filename` is a plain ASCII stand-in for old clients. Characters no file system takes become `_`.
+    `inline`: a picture shown on the page, saved under the same name."""
+    real = real_name(name)
     plain = re.sub(r"[^A-Za-z0-9._ -]", "_", real) or "file"
-    return f"attachment; filename=\"{plain}\"; filename*=UTF-8''{quote(real, safe='')}"
+    kind = "inline" if inline else "attachment"
+    return f"{kind}; filename=\"{plain}\"; filename*=UTF-8''{quote(real, safe='')}"
 
 
 def read_file(root: Path, tid: str, kind: str, name, download: bool = False) -> tuple[int, bytes, str, dict]:
@@ -340,7 +364,8 @@ def read_page(root: Path, tid: str, kind: str, name) -> tuple[int, bytes, str, d
     if ext in ("html", "htm"):
         low = data.lower()
         at = low.rfind(b"</body>")
-        data = data + PAGE_ESC if at < 0 else data[:at] + PAGE_ESC + data[at:]
+        added = PAGE_ESC + PAGE_LINKS
+        data = data + added if at < 0 else data[:at] + added + data[at:]
     # A page is only for this app's own frame. What it loads next to itself comes from the frame's opaque origin,
     # which can only be allowed by "cross-origin"; those files are inert (style, script, picture, font, media).
     return (

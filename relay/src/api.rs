@@ -66,6 +66,7 @@ pub fn router(app: AppState) -> Router {
             axum::routing::put(crate::signkeys::put),
         )
         .route("/v1/me/pins", axum::routing::put(crate::pins::put))
+        .route("/v1/me/spaces", axum::routing::put(crate::phonespaces::put))
         .route("/v1/me/web-app", axum::routing::put(put_web_app_veto))
         .route("/v1/me/signing-key/change", post(crate::signgate::change))
         .route(
@@ -138,7 +139,7 @@ pub fn parse_body(b: &Bytes) -> Res<Value> {
     serde_json::from_slice(b).map_err(|e| invalid(format!("Body is not valid JSON: {e}")))
 }
 
-fn whoami_body(c: &rusqlite::Connection, id: &str) -> Res<Value> {
+fn whoami_body(app: &AppState, c: &rusqlite::Connection, id: &str) -> Res<Value> {
     let mut card = c.query_row(
         &format!("SELECT {} FROM workspaces WHERE id=?1", store::WS_CARD_COLS),
         [id],
@@ -160,10 +161,13 @@ fn whoami_body(c: &rusqlite::Connection, id: &str) -> Res<Value> {
     o.insert("pending".into(), store::pending(c, id));
     o.insert("phones".into(), n.into());
     o.insert("msg".into(), crate::msgv2::caps_or_v1(c, id));
+    o.insert("phone_asks".into(), store::phone_asks(c, id).into());
     o.insert("serves".into(), crate::feed::serves(c)?);
     o.insert("signing_key".into(), crate::signkeys::info(c, id));
     // ORCH-4140: whether the relay admin turned the web app on for it, and its own veto
-    o.insert("web_app".into(), crate::webapp::switch_json(c, id));
+    let mut web_app = crate::webapp::switch_json(c, id);
+    web_app["url"] = crate::admin::web_app_url(app).into();
+    o.insert("web_app".into(), web_app);
     o.insert(
         "signing_key_state".into(),
         crate::signgate::state_info(c, id),
@@ -175,7 +179,7 @@ fn whoami_body(c: &rusqlite::Connection, id: &str) -> Res<Value> {
 async fn whoami(State(app): State<AppState>, h: HeaderMap) -> Res<Json<Value>> {
     let c = app.db.lock().unwrap();
     let id = auth::workspace(&c, &h)?;
-    Ok(Json(whoami_body(&c, &id)?))
+    Ok(Json(whoami_body(&app, &c, &id)?))
 }
 
 /// `PATCH /v1/me`: a workspace proposes a new description and/or tags. Nothing changes until the owner approves
@@ -191,11 +195,12 @@ async fn put_web_app_veto(
     let Some(off) = v["off"].as_bool() else {
         return Err(invalid("`off` is true or false."));
     };
-    let r = {
+    let mut r = {
         let c = app.db.lock().unwrap();
         let ws = auth::workspace(&c, &h)?;
         crate::webapp::set_veto(&c, &app.key, &ws, off)?
     };
+    r["url"] = crate::admin::web_app_url(&app).into();
     app.notify.notify_waiters();
     Ok(Json(r))
 }
@@ -215,9 +220,31 @@ async fn patch_me(
         }
         let caps = crate::msgv2::parse_caps(caps)?;
         crate::msgv2::set_caps(&c, &me, &caps)?;
-        let mut out = whoami_body(&c, &me)?;
+        let mut out = whoami_body(&app, &c, &me)?;
         out["msg"] = caps;
         return Ok((StatusCode::OK, Json(out)));
+    }
+    // what this workspace answers when a phone asks (ORCH-5923): applied at once, on its own
+    if let Some(asks) = v.get("phone_asks") {
+        if v.as_object().is_some_and(|o| o.len() != 1) {
+            return Err(invalid(
+                "Send `phone_asks` on its own, not with other fields.",
+            ));
+        }
+        let asks: Vec<&str> = asks
+            .as_array()
+            .and_then(|a| a.iter().map(Value::as_str).collect::<Option<Vec<_>>>())
+            .ok_or_else(|| invalid("`phone_asks` must be a list of words, like [\"find\"]."))?;
+        // a word this relay does not know is left out: a newer orch may answer more
+        let asks: Vec<&str> = store::PHONE_ASKS
+            .into_iter()
+            .filter(|a| asks.contains(a))
+            .collect();
+        c.execute(
+            "UPDATE workspaces SET phone_asks=?2 WHERE id=?1",
+            params![me, json!(asks).to_string()],
+        )?;
+        return Ok((StatusCode::OK, Json(whoami_body(&app, &c, &me)?)));
     }
     if crate::look::is_look_body(&v) {
         // Icon and colour: applied at once, not pending (contracts/look.md).
@@ -244,7 +271,7 @@ async fn patch_me(
         if !peers.is_empty() {
             app.notify.notify_waiters();
         }
-        return Ok((StatusCode::OK, Json(whoami_body(&c, &me)?)));
+        return Ok((StatusCode::OK, Json(whoami_body(&app, &c, &me)?)));
     }
     let desc = match v.get("description") {
         None => None,
@@ -276,7 +303,7 @@ async fn patch_me(
         .as_ref()
         .is_none_or(|t| *t == store::parse_list(&cur_tags));
     if same_desc && same_tags {
-        let mut out = whoami_body(&c, &me)?;
+        let mut out = whoami_body(&app, &c, &me)?;
         out["status"] = "unchanged".into();
         return Ok((StatusCode::OK, Json(out)));
     }
@@ -296,7 +323,7 @@ async fn patch_me(
     if n == 0 {
         return Err(unauthorized());
     }
-    let mut out = whoami_body(&c, &me)?;
+    let mut out = whoami_body(&app, &c, &me)?;
     out["status"] = "pending".into();
     Ok((StatusCode::ACCEPTED, Json(out)))
 }
@@ -719,6 +746,8 @@ async fn post_message_v2(
         if msg["from"].as_str() != Some(&me) {
             return Err(forbidden("`from` must be the authenticated workspace."));
         }
+        // ORCH-5809: the workspace's own copy of the push's words rides beside the message, never part of it
+        let copy = msg.as_object_mut().and_then(|o| o.remove("push_envelope"));
         // with an envelope: checked like v1 and handed on (ORCH-2743, msgsig.md); with "envelopes only" on,
         // a message without one is refused as for v1
         let chk = crate::signgate::check_v2(&c, &me, &mut msg)?;
@@ -753,7 +782,10 @@ async fn post_message_v2(
             // (fanout::reach) and is in no feed until the host sends it on.
             let news = crate::news::kept(crate::news::note(&c, &m));
             match crate::msgv2::push_form(&m).filter(|_| crate::feed::on_devices_of(&c, &id, &me)) {
-                Some(q) => (q, true, news),
+                Some(mut q) => {
+                    crate::msgv2::add_push_copy(&mut q, &m, copy.as_ref());
+                    (q, true, news)
+                }
                 None => (m, false, news),
             }
         } else {
@@ -773,7 +805,10 @@ async fn post_message_v2(
                     // to phones that read v2: pushed with its summary only (§4.6); state is never pushed (§6.1)
                     let news = crate::news::kept(crate::news::note(&c, &m));
                     match crate::msgv2::push_form(&m) {
-                        Some(q) => (q, true, news),
+                        Some(mut q) => {
+                            crate::msgv2::add_push_copy(&mut q, &m, copy.as_ref());
+                            (q, true, news)
+                        }
                         None => (m, false, news),
                     }
                 }
@@ -1143,6 +1178,10 @@ async fn get_blob(
         .map_err(|_| not_found("No such file."))?;
     let plain = crypto::open_in_place(&app.key, &id, raw)
         .ok_or_else(|| internal("blob does not decrypt"))?;
+    // an Inbox file gives its room back; a mark that cannot be written never stops the download
+    if let Err(e) = crate::webhooks::mark_fetched(&app.db.lock().unwrap(), &id, now()) {
+        tracing::warn!("Inbox file {id} not marked as fetched: {e}");
+    }
     let size = plain.len().to_string();
     Ok((
         [

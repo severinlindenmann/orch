@@ -190,7 +190,8 @@
   }
   function linkify(root) {
     // Never nest links in controls, or change editable/source text. Safe to repeat after a render.
-    if (/^(A|BUTTON|INPUT|TEXTAREA|SELECT|PRE|CODE|SCRIPT|STYLE)$/.test(root.nodeName) || root.isContentEditable) return root;
+    // data-plain: another workspace's words stay plain text, no link in them is live (ORCH-6262).
+    if (/^(A|BUTTON|INPUT|TEXTAREA|SELECT|PRE|CODE|SCRIPT|STYLE)$/.test(root.nodeName) || root.isContentEditable || root.hasAttribute?.('data-plain')) return root;
     for (const child of [...root.childNodes]) {
       if (child.nodeType === 3 && /https?:\/\//i.test(child.textContent)) child.replaceWith(linkText(child.textContent));
       else if (child.nodeType === 1) linkify(child);
@@ -587,5 +588,16 @@
     if (!render) { fail(body, f, f.size > 25 * 1048576, true); ready(); return; }
     Promise.resolve().then(() => render(f, body, ctx)).then(ready).catch(e => { if (host._fvToken !== mine) return; const b = el('div', 'fv-body'); fail(b, f, e && e.large); host.replaceChildren(b); });
   }
+  // ORCH-4923: an outside link clicked in a ticket's web page. The frame may open no tab itself (it would have to leave
+  // its sandbox, and could then open the dashboard), so it sends the address here. Opened only for one of our own page
+  // frames, right after a click, only a web address on another origin, with no handle back.
+  window.addEventListener?.('message', e => {
+    const to = e.data && e.data.orchOpenLink;
+    if (typeof to !== 'string' || !navigator.userActivation?.isActive) return;
+    if (![...document.querySelectorAll('iframe')].some(f => f.contentWindow === e.source && String(f.getAttribute('src')).startsWith('/view/'))) return;
+    let u;
+    try { u = new URL(to, location.href); } catch (_) { return; }
+    if ((u.protocol === 'http:' || u.protocol === 'https:') && u.origin !== location.origin) window.open(u.href, '_blank', 'noopener,noreferrer');
+  });
   window.FileViewer = {open: show, inline, thumb, kindOf, word: k => WORD[k], urlOf, stampOf, extOf, parseDelimited, renderMd, renderNotebook, linkText, linkify, webUrl};
 })();

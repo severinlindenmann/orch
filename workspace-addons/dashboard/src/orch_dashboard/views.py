@@ -101,7 +101,7 @@ def _link(v):
 
 
 def _chip(c):
-    return isinstance(c, dict) and _display(c, "label", 40) and _opt(c, "tone", _tone)
+    return isinstance(c, dict) and _display(c, "label", 60) and _opt(c, "tone", _tone)
 
 
 _OP = re.compile(r"^[a-z][a-z.]{0,31}$")
@@ -172,6 +172,9 @@ def _detail_ok(d):
     # Copy copies `value`: a row that shows `lines` instead must not carry a hidden value to copy.
     if isinstance(d, dict) and d.get("copy") and ("lines" in d or "value" not in d):
         return False
+    # ORCH-5665: a value too long to show is cut below; Copy would then copy the cut text, so it is not offered
+    if isinstance(d, dict) and d.get("copy") and isinstance(d.get("value"), str) and len(d["value"]) > 200:
+        d.pop("copy")
     return (
         _keys_only(d, ("label", "value", "lines", "tone", "copy"))
         and _display(d, "label", 30)
@@ -863,14 +866,15 @@ def _conversations_ok(b):
 
 
 # Workspace contact cards (ORCH-4229; contracts/addon-view.schema.json $defs/workspaces)
-_TAG = re.compile(r"^[a-z0-9-]{1,24}$")
+# a workspace tag (relay-api.md); `_FIND_TAG` further down is a list item tag: two rules, two names
+_WS_TAG = re.compile(r"^[a-z0-9-]{1,24}$")
 _LOOK_ICON = re.compile(r"^[a-z0-9-]{1,40}$")
 _LOOK_COLOR = re.compile(r"^[a-z]{1,20}$")
 _RIGHT = ("yes", "always", "ask", "no")
 
 
 def _tags_ok(v):
-    return isinstance(v, list) and len(v) <= 8 and all(isinstance(t, str) and _TAG.fullmatch(t) for t in v)
+    return isinstance(v, list) and len(v) <= 8 and all(isinstance(t, str) and _WS_TAG.fullmatch(t) for t in v)
 
 
 def _look_ok(d):
@@ -882,6 +886,19 @@ def _look_ok(d):
 
 def _rights_ok(r):
     return _keys_only(r, ("tasks", "work")) and r.get("tasks") in _RIGHT and r.get("work") in _RIGHT
+
+
+_GRANT = re.compile(r"g_[a-z0-9]{16}")
+
+
+def _always_ok(a):
+    """The card's live Always by right (ORCH-4462): grant ids only, what Take back sends."""
+    return _keys_only(a, ("tasks", "work")) and all(
+        isinstance(ids, list)
+        and len(ids) <= 8
+        and all(isinstance(i, str) and _GRANT.fullmatch(i) for i in ids)
+        for ids in a.values()
+    )
 
 
 def _ws_card_ok(w):
@@ -903,6 +920,7 @@ def _ws_card_ok(w):
                 "they",
                 "link",
                 "last",
+                "always",
             ),
         )
         and isinstance(w.get("id"), str)
@@ -919,6 +937,7 @@ def _ws_card_ok(w):
         and _rights_ok(w.get("they"))
         and _opt(w, "link", _link)
         and _opt_text(w, "last", 40)
+        and _opt(w, "always", _always_ok)
     )
 
 
@@ -995,7 +1014,7 @@ def _zones(z):
     )
 
 
-_FIND_TAG = re.compile(r"^[a-z]{1,12}$")  # what a list row is found by; a workspace's own tags: _TAG
+_FIND_TAG = re.compile(r"^[a-z]{1,12}$")  # what a list row is found by; a workspace's own tags: _WS_TAG
 _ICON = re.compile(r"^[a-z][a-z-]{0,23}$")
 
 
@@ -1242,7 +1261,9 @@ class ViewPuller:
     def pull(self, name: str, page: int = 1) -> dict:
         """The view for a page. A good view younger than VIEW_FRESH is served as it is; one younger than VIEW_KEEP
         is served at once while one pull renews it in the background (ORCH-3584: every open started `orch <name>
-        view`, 1.5 s for Automation even on a second open). An action forgets them all (forget)."""
+        view`, 1.5 s for Automation even on a second open). An action forgets them all (forget).
+        `old`: served older than VIEW_FRESH while it is renewed, so the page asks again soon instead of showing it
+        until its next look 15 s later."""
         name = _paged(name, page)
         with self.lock:
             old = self.last.get(name)
@@ -1251,7 +1272,9 @@ class ViewPuller:
             if age >= VIEW_FRESH:
                 self._renew(name)
             now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-            return {"state": "ok", "view": old["view"], "as_of": old["view"]["generated_at"], "checked": now}
+            out = {"state": "ok", "view": old["view"], "as_of": old["view"]["generated_at"], "checked": now}
+            # a newer one is on its way
+            return {**out, "renewing": True, "old": True} if age >= VIEW_FRESH else out
         return self._pull_shared(name)
 
     def pull_place(self, key: str, name: str, argv: list[str]) -> dict:

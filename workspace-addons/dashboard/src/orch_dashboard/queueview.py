@@ -7,7 +7,7 @@ Two parts, so the page's numbers can be tested without a workspace:
 - `build(facts)` is a pure function of those facts: the groups the page shows and one schedule for every start.
 
 The schedule (`schedule`) is the one honest estimate: each helper that gets free takes one ticket, never more
-helpers than the limits allow (the helper limit for every start, Helpers at once and the budget start's target
+helpers than the limits allow (the helper limit for every start, Helpers working at once and the budget start's target
 for the starts orch makes by itself). A running ticket's time left comes from its own estimate minus the time it
 has run; a ticket without one, or past it, has no time, and nothing after it gets one either ("time not known
 yet" shows nothing). A ticket that starts after another one joins when that one is in Review; one that waits for
@@ -89,7 +89,7 @@ def _elsewhere(root: Path, t: dict) -> str | None:
     that does not count, works on it), 'person' (a person does), None (nobody: its helper is gone)."""
     from orch import holders, runs
 
-    if runs.held(root, t["id"]) or holders.working(root, t["id"]):
+    if runs.snapshot(root, t["id"]).held or holders.working(root, t["id"]):
         return "own"
     owner = t.get("owner")
     return "person" if isinstance(owner, str) and owner.strip() and not owner.startswith("agent:") else None
@@ -129,7 +129,7 @@ def _put_back(t: dict) -> list[dict] | None:
 def gather(root: Path, now: float | None = None) -> dict | None:
     """Every fact the Queue tab needs, read once from core. None with an older core."""
     try:
-        from orch import config, dispatcher, history, mergequeue, runs, runs_live, standing
+        from orch import config, dispatcher, mergequeue, runs_live, standing
         from orch import tickets as core
     except ImportError:
         return None
@@ -153,11 +153,7 @@ def gather(root: Path, now: float | None = None) -> dict | None:
         )
     line = []
     for tid, prio in runs_live.waiting_line(root):
-        by = ""
-        with contextlib.suppress(Exception):
-            items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
-            by = str(items[0].get("by") or "") if items else ""
-        line.append({"id": tid, "priority": prio, "by_hand": history.is_person_line(by)})
+        line.append({"id": tid, "priority": prio, "by_hand": runs_live.by_hand(root, tid)})
     picks = []
     with contextlib.suppress(Exception):
         picks = [{"id": c["ticket"], "rank": c.get("rank")} for c in dispatcher.candidates(root)]
@@ -222,6 +218,11 @@ def gather(root: Path, now: float | None = None) -> dict | None:
         from orch import ownpasses
 
         runs_here = ownpasses.runs_here(root)
+    came = (
+        False  # ORCH-5821: the switch came with the files: it starts nothing until a person turns it on here
+    )
+    with contextlib.suppress(Exception):
+        came = "workflow.dispatcher" in ownpasses.not_here(root)
     merges = False
     with contextlib.suppress(Exception):  # two queues at once: no word about who merges
         merges = mergequeue.Queue(root).provider is not None
@@ -246,6 +247,7 @@ def gather(root: Path, now: float | None = None) -> dict | None:
             "budget_cap": config.budget_cap_percent(root),
             "prepare_on_save": config.prepare_on_save_on(root),
             "runs": runs_here,
+            **({"not_here": ["workflow.dispatcher"]} if came else {}),
         },
         "target": target,
         "budget": budget,
@@ -271,7 +273,7 @@ def schedule(running: list[dict], pend: list[dict], all_max: float, auto_max: fl
     running: [{"id", "left": minutes or None, "auto": counts for the starts orch makes by itself}]
     pend: in the order they start, [{"id", "ready": minutes it may start from, "auto": started by orch itself,
     "cap": the budget start's own target or None}]. A helper that gets free takes the first pending start
-    that may go; nothing ever goes above the helper limit (all_max) or, for orch's own starts, Helpers at once
+    that may go; nothing ever goes above the helper limit (all_max) or, for orch's own starts, Helpers working at once
     (auto_max) and its target. A start whose helper's time is not known frees nobody later."""
     ends = sorted((r["left"], bool(r.get("auto", True))) for r in running if r.get("left") is not None)
     all_n = len(running)
@@ -295,7 +297,9 @@ def schedule(running: list[dict], pend: list[dict], all_max: float, auto_max: fl
                     if auto_n >= most:
                         continue
                 all_n += 1
-                auto_n += 1  # Helpers at once counts every helper at work, a person's own too (ORCH-4530)
+                auto_n += (
+                    1  # Helpers working at once counts every helper at work, a person's own too (ORCH-4530)
+                )
                 out[p["id"]] = int(t)
                 went = True
                 break
@@ -349,7 +353,8 @@ def build(f: dict) -> dict:
     # ---- the waiting line (starts that wait for a place), then the dispatcher's picks
     st_on = bool(s.get("dispatcher"))
     held = tg.get("held")
-    idle = st_on and s.get("runs") is False  # on, but nothing here looks for the next ticket (ORCH-5761)
+    # on, but nothing here looks for the next ticket (ORCH-5761), or no person turned it on here (ORCH-5821)
+    idle = ("idle" if s.get("runs") is False else "here" if s.get("not_here") else "") if st_on else ""
     aim = tg.get("target") if st_on and not held and not idle else 0
     line_rows = []
     for x in f.get("line") or []:
@@ -390,7 +395,9 @@ def build(f: dict) -> dict:
         tid, w = t["id"], t.get("waiting_on") or {}
         if tid in running_ids or tid in in_line:
             continue
-        if t.get("question") is not None and t.get("status") != "review":
+        # a question in Backlog asks nothing now (ORCH-5633): the ticket counts under Backlog, as the list says
+        asks = t.get("status") not in ("open", "review") or (t.get("status") == "review" and t.get("built"))
+        if t.get("question") is not None and asks:
             need_rows.append({**ref(t), "why": "question", "question": t.get("question")})
             continue
         if t.get("built"):
@@ -469,7 +476,7 @@ def build(f: dict) -> dict:
     pend, first_auto_normal = [], None
     for i, x in enumerate(line_rows):
         if x["source"] == "pick" and not aim:
-            x["off"] = "auto_off" if not st_on else "idle" if idle else "held"
+            x["off"] = "auto_off" if not st_on else idle or "held"
             continue
         if first_auto_normal is None and not x["by_hand"] and _rank(x.get("priority")) >= 1:
             first_auto_normal = i

@@ -281,6 +281,19 @@ def test_a_memory_hold_with_download_in_its_words_stays_memory():
     assert "memory" in page.build(page.from_api(status))["views"]["this"]["sentence"]["say"]
 
 
+def test_a_processor_hold_marks_its_tile_and_offers_no_folder_cleaning(busy):
+    busy["hold"] = {"on": True, "why": "processor", "waiting": 2}
+    busy["computers"][0]["cpu"]["busy"] = 11
+    busy["computers"][0]["memory"]["pressure"] = "low"
+    busy["computers"][0]["disks"][0].update(free_gb=200, full_in_days=None)
+    v = page.build(busy)["views"]["this"]
+    cpu, mem = v["numbers"][:2]
+    assert (cpu["state"], cpu["tone"]) == ("Helpers wait", "full")
+    assert mem["state"] == "Fine"
+    assert v["sentence"]["actions"] == []
+    assert v["sentence"]["more"] == "They start by themselves when it calms down."
+
+
 def _rules_page(*computers: str) -> dict:
     """The built-in rules as M1 hands them over, on a workspace with these computers beside its own."""
     from orch_monitor import rules
@@ -329,7 +342,7 @@ def test_rules_for_another_computer_show_only_when_one_is_connected():
     alone = _rules_page()
     assert not [r for r in alone["rows"] if r["id"].startswith("b-others-")]
     assert alone["more"] == "5 more rules are for another computer. They show here once one is connected."
-    assert alone["count"] == len(alone["rows"]) and alone["meta"] == "12 on, 3 trying"
+    assert alone["count"] == len(alone["rows"]) and alone["meta"] == "12 on, 5 trying"
     connected = _rules_page("relay")
     assert len([r for r in connected["rows"] if r["id"].startswith("b-others-")]) == 5
     assert "more" not in connected
@@ -408,3 +421,12 @@ def test_a_warning_still_shows_when_another_number_is_unknown(busy):
     card = next(c for c in m["overview"] if c["id"] == "vm")
     assert card["tone"] == "full" and card["pill"] != "Numbers missing"
     assert m["views"]["vm"]["sentence"]["say"] == "Memory is under pressure."
+
+
+def test_a_hold_for_another_computers_disk_marks_that_disk_only():
+    status = json.loads((FIX / "m1-status.json").read_text(encoding="utf-8"))
+    status["computers"].append({**copy.deepcopy(status["computers"][0]), "id": "relay", "name": "relay"})
+    disk = status["computers"][0]["disks"][0]["id"]
+    status["holding"] = [{"rule": "r_x", "target": f"disk:relay/{disk}", "why": "Disk low on relay", "since": None}]
+    this, relay = page.from_api(status)["computers"]
+    assert not this["disks"][0]["held"] and relay["disks"][0]["held"]

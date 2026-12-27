@@ -142,6 +142,7 @@ function hcMenu(cid, row) {
       real ? item('pin', row.pinned ? 'Unpin' : 'Pin', 'pin') : null,
       real ? item('link', 'Copy link', 'link') : null,
       item('keyboard', 'Keyboard', 'keys'),
+      hcNext.never || chatConversation().some(m => hcNextRow(m)) ? item('spark', hcNext.never ? 'Show next steps again' : 'Never show next steps', 'next-never') : null,
       real ? item('x', 'Delete chat', 'delete', {danger:true}) : null));
 }
 const hcHeaderWithoutChats = chatHeader;
@@ -198,6 +199,34 @@ chatAnswerTools = (m, ctx) => {
       h('button', {type:'button', className:'chip outline', 'data-hc':'ask', 'data-text':q, 'data-key':'hc-follow-' + i}, clean(q)))) : null);
 };
 
+// ---------------------------------------------------------------- what is next (ORCH-6356, the owner's pick: draft E): under
+// the newest ticket card, once the ticket is Done, at most two quiet next steps. A click only writes the ask into the
+// box. x hides them for this ticket, "Never show next steps" in the chat's menu for good (this browser only).
+const HC_NEXT = 'orch.chat.next';
+const hcNext = Object.assign({never:false, hidden:[]}, hcRead(HC_NEXT, {}));
+function hcNextSteps() {
+  const on = name => array(state?.addons).some(a => a?.name === name && a.active !== false);  // R1.1: nothing about a part that is off
+  const page = ['Make it a page', key => 'Turn the result of ' + key + ' into one page with pictures.'];
+  if (!on('publish')) return [page, ['Make it a table', key => 'Show the result of ' + key + ' as a table with the options side by side.']];
+  return [['Share by link', key => 'Give me a private link to the result of ' + key + ' that I can send. Only people with the link should see it.'],
+    on('relay') ? ['Collect answers', key => 'Make a page about the result of ' + key + ' where people can answer. Give me a private link for it and bring the answers back to the ticket.'] : page];
+}
+// The tickets of an answer: its ticket cards, and a proposal that was made into a ticket.
+const hcTicketRefs = m => chatObjects(m.refs).map(r => r.kind === 'proposal' ? r.made : r.kind === 'ticket' ? r : null).filter(r => r?.id);
+function hcNextRow(m) {
+  if (hcNext.never || !m?.id) return null;
+  const ref = hcTicketRefs(m).at(-1), ticket = ref && ticketOf(ref.id);
+  if (ticket?.status !== 'done' || array(hcNext.hidden).includes(ticket.id)) return null;
+  const newest = chatConversation().filter(x => x.by !== 'you' && hcTicketRefs(x).length).at(-1);
+  if (newest?.id !== m.id) return null;
+  const key = clean(ref.key || ticket.key);
+  return h('div', {className:'chat-next', role:'group', 'aria-label':'What you could do next', 'data-key':'hc-next-' + m.id},
+    chatText('span', 'meta', 'Next:'),
+    hcNextSteps().map(([label, ask], i) => h('button', {type:'button', className:'btn ghost sm', 'data-hc':'next', 'data-id':m.id, 'data-text':ask(key), 'data-key':'hc-next-' + i}, label)),
+    h('button', {type:'button', className:'btn ghost icon sm', 'data-hc':'next-hide', 'data-id':ticket.id, 'data-key':'hc-next-hide', 'aria-label':'Hide next steps for this ticket', title:'Hide for this ticket'}, iconEl('x')),
+    h('span', {className:'meta chat-next-said', role:'status', 'data-key':'hc-next-said'}, hcUi.nextSaid?.id === m.id && hcUi.box?.composer?.field?.value.includes(hcUi.nextSaid.text) ? 'Added to your message. Nothing happens until you press Send.' : ''));
+}
+
 // ---------------------------------------------------------------- a message (draft E): yours a bubble on the right,
 // the helper's answer plain text in the reading column with its tools under it. The parts are chat.js's own.
 const hcMessageWithoutChats = chatMessage;
@@ -214,7 +243,7 @@ chatMessage = function (m, previous, g, index, readOnly, lastMine, after = null)
     m.text ? chatBody(m.text, {helper:true, summary:m.summary, who:CHAT_HELPER, when:chatWhen(m.at, true), key}) : null,
     chatRefs(m.refs, key, m.id, readOnly), chatFileCards(m.files, key),
     m.sorted ? chatSorted(m, snapshot) : null, m.share ? chatText('span', 'chat-file-chip', m.share.title || m.share.kind) : null,
-    readOnly ? null : chatAnswerTools(m, {key, index}), after);
+    readOnly || snapshot ? null : hcNextRow(m), readOnly ? null : chatAnswerTools(m, {key, index}), after);
 };
 // Your last message and no answer, nobody working on it: one line with Try again (the helper is asked again).
 chatStalled = last => !hcOn() || !last?.id ? null : h('div', {className:'chat-stalled', role:'status', 'data-key':'hc-stalled'},
@@ -320,6 +349,7 @@ chatBoxMounted = (id, composer, host) => {
   field.addEventListener('input', () => {
     if (field.value === '/') { field.value = ''; hcOpenPlus(); }
     hcDrafts[hcDraftKey()] = field.value; hcSaveDrafts();
+    if (hcUi.nextSaid && !field.value.includes(hcUi.nextSaid.text)) { hcUi.nextSaid = null; render(); }  // taken out again
   });
   field.addEventListener('keydown', event => {
     if (event.key === 'ArrowUp' && !field.value) {
@@ -392,8 +422,10 @@ chatSend = async function () {
     return {ok:true, text:''};
   }
   const key = hcDraftKey();  // the chat it is sent in: the person may open another one while it goes out
+  const failed = chatUi.failed.length;
   const r = await hcSendWithoutChats();
-  if (r?.ok !== false) { hcDrafts[key] = ''; hcSaveDrafts(); hcAfterNew(); }
+  const unsent = chatUi.failed.length > failed;  // it stands in the chat with Try again: no new chat to open
+  if (r?.ok !== false) { hcDrafts[key] = ''; hcSaveDrafts(); if (unsent) hcUi.lastNew = false; else hcAfterNew(); }
   return r;
 };
 // A new chat gets its place in the list from its first message: open it there.
@@ -404,9 +436,10 @@ function hcAfterNew() {
   hcUi.conv = 'pending';
   setTimeout(() => { if (hcUi.conv === 'pending') { hcUi.conv = null; render(); } }, 15000);
 }
+const HC_RETRY_MS = 15000;  // a message the server could not take now: the next try (ORCH-5239)
 async function hcFlush() {
   const q = hcQueue.find(x => !x.refused);
-  if (hcBusy() || !q || hcUi.flushing) return;
+  if (hcBusy() || !q || hcUi.flushing || Date.now() < (hcUi.retryAt || 0)) return;
   hcUi.flushing = true;
   try {
     const picks = array(q.mentions).map(m => ({kind:m.kind, id:m.id}));
@@ -414,6 +447,7 @@ async function hcFlush() {
     const i = hcQueue.indexOf(q);  // it may have been removed meanwhile
     if (r?.ok) { if (i >= 0) hcQueue.splice(i, 1); }
     else if ([400, 403, 422].includes(r?.status)) q.refused = String(r.text || 'orch did not take it').slice(0, 300);  // for good: it stays with its reason, the next one goes
+    else { hcUi.retryAt = Date.now() + HC_RETRY_MS; setTimeout(render, HC_RETRY_MS); }  // every drawing asks: without a pause it is sent without end
     hcSaveQueue();
   } finally { hcUi.flushing = false; render(); }
 }
@@ -541,6 +575,24 @@ async function hcClick(event) {
     if (!text) return;
     if (hcBusy()) { hcWait(cid, text); render(); return; }
     await chatOperation('chat.say', chatSayArgs({text}), 'Not sent. Try again.');
+    return;
+  }
+  if (a === 'next') {
+    const f = hcUi.box?.composer?.field, text = b.dataset.text || '';
+    // "Run a command" uses the same box: back to the chat first, a sentence never lands on the command line
+    document.querySelector('.chat-page [data-clw="cmd-off"]')?.click();
+    if (!f || !text || document.querySelector('.chat-page .composer-command')) return;
+    if (!f.value.includes(text)) f.value = f.value.trim() ? f.value.trimEnd() + '\n\n' + text : text;
+    hcUi.nextSaid = {id, text};
+    f.dispatchEvent(new Event('input', {bubbles:true})); f.focus(); render();
+    return;
+  }
+  if (a === 'next-hide') { hcNext.hidden = [...array(hcNext.hidden).filter(x => x !== id), id].slice(-200); hcWrite(HC_NEXT, hcNext); render(); document.querySelector('.chat-page [data-key="chat-title"]')?.focus?.(); return; }
+  if (a === 'next-never') {
+    hcNext.never = !hcNext.never;
+    if (!hcNext.never) hcNext.hidden = [];
+    hcWrite(HC_NEXT, hcNext); render();
+    window.orch.toast(hcNext.never ? 'Next steps are off. The chat’s menu turns them on again.' : 'Next steps show again when a ticket is done.', 'ok');
     return;
   }
   if (a === 'card-close') { hcUi.card = null; render(); return; }

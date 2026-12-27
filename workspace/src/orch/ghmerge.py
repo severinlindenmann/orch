@@ -402,37 +402,39 @@ def failed_names(rollup) -> list[tuple[str, str]] | None:
 # workflow can carry.
 QUARANTINE_FILE = "quarantine.yml"
 QUARANTINE_NAME = "quarantine"  # its display name: only the reason to ask GitHub, never the proof
+# The known-flaw check of the held package versions (ORCH-6325) is never required either; it runs on develop.
+FLAWS_FILE = "known-flaws.yml"
+FLAWS_NAME = "known-flaws"
+NEVER_REQUIRED = {QUARANTINE_NAME: QUARANTINE_FILE, FLAWS_NAME: FLAWS_FILE}
 RUN_OF = re.compile(r"/actions/runs/([0-9]{1,20})(?:/|$)")
 
 
 def without_quarantine(rollup, repo: str, head: str, read):
-    """`rollup` without the checks of the quarantine workflow's runs on the commit `head`. `read(args,
-    timeout)` runs gh. GitHub is asked (one read) only while a check that is not green carries the
-    quarantine workflow's name and belongs to an Actions run, so an ordinary pull request costs nothing
-    more; the answer, the runs of the workflow FILE, decides. On any doubt (no answer, an odd answer) the
-    rollup comes back whole: nothing is excused by mistake."""
+    """`rollup` without the checks of the never required workflows' runs (quarantine, known-flaws) on the
+    commit `head`. `read(args, timeout)` runs gh. GitHub is asked (one read per such workflow) only while a
+    check that is not green carries that workflow's name and belongs to an Actions run, so an ordinary pull
+    request costs nothing more; the answer, the runs of the workflow FILE, decides. On any doubt (no answer,
+    an odd answer) its checks stay: nothing is excused by mistake."""
     if not isinstance(rollup, list) or not all(isinstance(c, dict) for c in rollup) or passed(rollup):
         return rollup
     if not SHA.fullmatch(str(head or "")):
         return rollup
-    runs = {
-        i: (m[1] if (m := RUN_OF.search(str(c.get("detailsUrl") or ""))) else "")
-        for i, c in enumerate(rollup)
-    }
-    if not any(
-        run and c.get("workflowName") == QUARANTINE_NAME and not passed([c])
-        for run, c in zip(runs.values(), rollup, strict=True)
-    ):
-        return rollup
-    got = read(
-        ["api", f"repos/{repo}/actions/workflows/{QUARANTINE_FILE}/runs?head_sha={head}&per_page=100",
-         "--jq", ".workflow_runs[].id"],
-        15,
-    )  # fmt: skip
-    if got.returncode != 0:  # also a repository without that workflow (404)
-        return rollup
-    ids = {x.strip() for x in got.stdout.split() if x.strip().isdigit()}
-    return [c for i, c in enumerate(rollup) if runs[i] not in ids] if ids else rollup
+    runs = [m[1] if (m := RUN_OF.search(str(c.get("detailsUrl") or ""))) else "" for c in rollup]
+    ids: set[str] = set()
+    for name, file in NEVER_REQUIRED.items():
+        if not any(
+            run and c.get("workflowName") == name and not passed([c])
+            for run, c in zip(runs, rollup, strict=True)
+        ):
+            continue
+        got = read(
+            ["api", f"repos/{repo}/actions/workflows/{file}/runs?head_sha={head}&per_page=100",
+             "--jq", ".workflow_runs[].id"],
+            15,
+        )  # fmt: skip
+        if got.returncode == 0:  # else: also a repository without that workflow (404)
+            ids |= {x.strip() for x in got.stdout.split() if x.strip().isdigit()}
+    return [c for c, run in zip(rollup, runs, strict=True) if run not in ids] if ids else rollup
 
 
 def checks(url: str) -> dict | None:
@@ -773,13 +775,47 @@ COMPARE_MAX = (
     300  # GitHub's compare lists no more files than this: a workflow file may be missing from a full list
 )
 
+FILES_MOST = 3000  # GitHub's list of a pull request's files ends here: with this many, some may be left out
+UNSEEN_FILES = "GitHub did not list every changed file, so a CI workflow could be among them"
+
+
+def _all_files(read, gh: str, url: str, head: str, base: str, listed: list) -> list | None:
+    """Every file the pull request changes at `head` against `base`, as GitHub lists them (compare ends at
+    COMPARE_MAX with `listed`); None when the list could not be read whole for that commit and base, misses a
+    listed file, or leaves out a renamed file's old name."""
+    repo, num = _parts(url)
+    jq = ".[] | {filename, previous_filename, status, additions, deletions, patch} | @json"
+    try:
+        r = read(gh, ["api", "--paginate", f"repos/{repo}/pulls/{num}/files?per_page=100", "--jq", jq], 60)
+        rows = r.stdout.split("\n") if r.returncode == 0 else []  # a patch may hold other line breaks
+        files = [json.loads(line) for line in rows if line.strip()]
+        if not files or len(files) >= FILES_MOST:
+            return None
+        if any(f.get("status") == "renamed" and not f.get("previous_filename") for f in files):
+            return None
+        v = read(gh, ["pr", "view", url, "--json", "headRefOid,baseRefName,changedFiles"], 15)
+        now = json.loads(v.stdout) if v.returncode == 0 else {}
+        names = {f["filename"] for f in files}
+        same = (now.get("headRefOid"), now.get("baseRefName"), now.get("changedFiles")) == (
+            head,
+            base,
+            len(names),
+        )
+        return files if same and all(f["filename"] in names for f in listed) else None
+    except GitHubUnreachable:
+        raise
+    except (Refused, ValueError, AttributeError, KeyError, TypeError):  # no answer in time, or not a list
+        return None
+
 
 def workflow_check(url: str, head: str, own: bool = False, must_read: bool = False) -> dict | None:
     """check_workflows() for exactly the commit `head` of the pull request at `url` (GitHub's compare of its
     base branch with that commit, and each changed workflow read whole at that commit), read-only with
     whatever login this process has (own: the person's own gh login, with no helper token, as on a Merge
-    click). None when it changes no CI workflow or GitHub cannot be read; must_read (ORCH-4722, a card nobody
-    looks at while it is made): GitHubUnreachable when it cannot be read, so None only says "no workflow"."""
+    click). More files than compare lists: the pull request's own whole list counts (ORCH-6186), and one that
+    cannot be read whole counts as a workflow change. None when it changes no CI workflow or GitHub cannot be
+    read; must_read (ORCH-4722, a card nobody looks at while it is made): GitHubUnreachable when it cannot be
+    read, so None only says "no workflow"."""
 
     def unread() -> None:
         if must_read:
@@ -797,8 +833,17 @@ def workflow_check(url: str, head: str, own: bool = False, must_read: bool = Fal
             return unread()
         c = read(gh, ["api", f"repos/{repo}/compare/{base}...{head}", "--jq", ".files"], 30)
         files = json.loads(c.stdout) if c.returncode == 0 else None
-        if not isinstance(files, list) or (must_read and len(files) >= COMPARE_MAX):
+        if not isinstance(files, list):
             return unread()
+        if len(files) >= COMPARE_MAX:
+            whole_list = _all_files(read, gh, url, head, base, files)
+            if whole_list is None and must_read:
+                return unread()
+            if whole_list is None:
+                seen = check_workflows(files) or {"files": [], "more": 0, "lines": [], "lines_more": 0}
+                found = [UNSEEN_FILES, *(seen.get("findings") or [])][:MAX_FINDINGS]
+                return {**seen, "findings": found, "safe": False}
+            files = whole_list
         if not any(
             isinstance(f, dict) and (_is_ci(f.get("filename")) or _is_ci(f.get("previous_filename")))
             for f in files

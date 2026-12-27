@@ -15,8 +15,9 @@ import time
 import urllib.request
 from pathlib import Path
 
-from . import runfiles
-from .runfiles import alive, valid_pid
+from orch import runfiles
+from orch.runfiles import alive, valid_pid
+
 from .server import DEFAULT_PORT
 
 NONCE_RE = re.compile(r"^[0-9a-f]{32}$")
@@ -265,6 +266,9 @@ def _stop(root: Path) -> str:
 
     rec = _record(root)
     if not rec:
+        return "not running"
+    if not alive(rec["pid"]):  # it crashed or the computer restarted: nothing runs (ORCH-5249)
+        runfiles.remove(_dir(root) / "server.json")
         return "not running"
 
     def verified() -> bool:

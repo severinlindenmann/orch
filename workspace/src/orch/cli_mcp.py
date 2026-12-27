@@ -63,7 +63,11 @@ def add_parsers(sub, common) -> None:
     )
     r = s.add_parser("remove", parents=[common], help="remove a workspace server")
     r.add_argument("name")
-    o = s.add_parser("ok", parents=[common], help="a person's OK for a new or changed workspace server")
+    o = s.add_parser(
+        "ok",
+        parents=[common],
+        help="a person's OK for a new or changed server, or a program the relay admin shared",
+    )
     o.add_argument("name")
     o.add_argument(
         "--seen", help="the short version orch mcp list showed: refused when the server changed since"
@@ -112,12 +116,13 @@ def _out(args, data, text: str) -> None:
 def _where(server: dict | None) -> str:
     s = server or {}
     if s.get("url"):
-        return s["url"]
+        return mcplist.plain_url(str(s["url"]))
     cmd = s.get("command")
-    parts = cmd if isinstance(cmd, list) else [cmd or "", *(s.get("args") or [])]
-    # quoted as a shell would read it, control characters shown escaped: the person sees exactly what runs
-    shown = mcplist.CONTROL.sub(lambda m: f"\\x{ord(m.group()):02x}", shlex.join(str(p) for p in parts if p))
-    return shown.encode("utf-8", "backslashreplace").decode()  # half a character (mcplist.UNREADABLE) too
+    args = s.get("args")  # an entry written by hand may hold anything: the list still shows it
+    parts = cmd if isinstance(cmd, list) else [cmd or "", *(args if isinstance(args, list) else [])]
+    # quoted as a shell would read it, hidden and look-alike letters and half a character shown escaped: the
+    # person sees what runs
+    return mcplist.plain(shlex.join(str(p) for p in parts if p))
 
 
 SIGNIN_WORDS = {
@@ -140,12 +145,13 @@ def _signin(root: Path, e: dict) -> str | None:
 
 
 def _line(e: dict, raw: dict | None) -> str:
-    head = f"{e['name']}  ({'admin' if e['source'] == 'admin' else 'workspace'}): {STATE_WORDS[e['state']]}"
+    source = "admin" if e["source"] == "admin" else "workspace"
+    head = f"{mcplist.plain(e['name'])}  ({source}): {STATE_WORDS[e['state']]}"
     if e.get("signin"):
         head += f", {SIGNIN_WORDS[e['signin']]}"
     elif e.get("own_signin"):
         head += f", {OWN_SIGNIN}"
-    tail = f" - {e['why']}" if e["why"] else ""
+    tail = f" - {mcplist.plain(e['why'])}" if e["why"] else ""
     where = _where(e["server"] or raw)
     ver = f"  [version {mcplist.short(e['version'])}]" if e["state"] == "needs-ok" else ""
     off = _blocked_text(e.get("blocked_tools"))
@@ -170,8 +176,16 @@ def dispatch(args, root: Path) -> bool:
             if mode == "off"
             else "Helpers get these servers and the tools' own servers too (workspace.tool_mcp on)."
         )
-        raw = mcplist.workspace_servers(root)
-        text = "\n".join(_line(e, raw.get(e["name"]) if e["source"] == "workspace" else None) for e in found)
+        raw = {"workspace": mcplist.workspace_servers(root), "admin": mcplist.admin_servers(root)}
+        text = "\n".join(
+            _line(
+                e,
+                raw[e["source"]].get(e["name"])
+                if e["source"] == "workspace" or e["state"] == "needs-ok"
+                else None,
+            )
+            for e in found
+        )
         text = text or "No MCP servers in this workspace yet."
         if any(e["state"] == "needs-ok" for e in items):
             text += "\nA person gives a new server its OK with: orch mcp ok <name> --seen <version>"
@@ -421,7 +435,7 @@ def _signin_cmd(args, root: Path) -> None:
         _out(
             args,
             got,
-            f"Open this address in a browser and allow orch:\n  {got['url']}\n"
+            f"You sign in at {got['host']}\nOpen this address in a browser and allow orch:\n  {got['url']}\n"
             f"The browser then shows an address that does not load. Copy it and paste it here:\n"
             f"  orch mcp signin {name} --finish",
         )
@@ -431,6 +445,7 @@ def _signin_cmd(args, root: Path) -> None:
     got = mcpoauth.start(root, name, port=None, client_key=args.client, bind=True)
     sock = got.pop("sock")
     try:
+        print(f"You sign in at {got['host']}", file=sys.stderr)
         print(f"Sign in to {name} in your browser:\n  {got['url']}", file=sys.stderr)
         if not args.no_browser:
             import webbrowser

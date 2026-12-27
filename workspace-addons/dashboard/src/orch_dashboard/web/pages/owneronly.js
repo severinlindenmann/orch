@@ -15,7 +15,7 @@ function ownerMay(may, op, args = {}) {
 // Controls outside Settings that do an owner's action: [selector, op]. An add-on's own buttons name their verb instead.
 const OWNER_CONTROLS = [
   ['[data-action="start"]', 'addon.start'],
-  ['[data-action="queue-switch"], [data-action="queue-step"]', 'setting.set'],
+  ['[data-action="queue-switch"], [data-action="queue-step"], [data-action="switch-here"]', 'setting.set'],
   ['[data-key="review-paused-on"]', 'pause.resume'],
   ['[data-key^="key-remove-"]', 'ticket.key'],
   ['[data-key="bring-back"] button', 'copies.approve'],
@@ -29,13 +29,14 @@ const OWNER_CONTROLS = [
   ['[data-live-here-run], [data-live-run], [data-live-job-allow]', 'chat.term'],
   ['[data-key^="review-switch-"]', 'reviewer.set'],
   ['[data-key^="addons-on-"], [data-action="addon-catalog"]', 'addon.set'],
+  ['[data-key^="need-core:moved:"] button', 'addon.dismiss'],
   ['[data-chat-key="show"], [data-chat-key="copy"], [data-chat-key^="delete"], [data-chat-key="undo"]', 'chat.key.show'],
   ['[data-key^="role-setting-"] button, [data-key^="role-setting-"] select, [data-key^="role-setting-"] input', 'schedule'],
   ['[data-browse-act="open"], [data-browse-act="add"], [data-browse-act="confirm"], [data-browse-act="remove"]', 'browse.take'],
   ['[data-native]:not([data-native$="-copy"], [data-native$="-open"], [data-native="link-text"])', 'link.share'],
 ];
 // What stays open in Settings: finding, opening and closing, copying, this person's own sign-in, reporting a problem.
-const OWNER_SETTINGS_OPEN = 'input[type="search"], [aria-expanded], [data-action="settings-filter"], [data-copy], [data-native], #settings-panel-signin *, [data-action^="report"], [data-key^="report"]';
+const OWNER_SETTINGS_OPEN = 'input[type="search"], [aria-expanded], [data-action="settings-filter"], [data-copy], [data-copy-text], [data-native], #settings-panel-signin *, [data-action^="report"], [data-key^="report"]';
 const OWNER_SETTINGS = '.settings-content';
 const OWNER_FIELDS = 'button, input, select, textarea';
 
@@ -46,7 +47,7 @@ function ownerGrey(el) {
 }
 function ownerPaint() {
   if (!ownerOnly.may) return;
-  const shown = typeof shownAddon === 'function' ? shownAddon() : null;
+  const shown = typeof shownAddon === 'function' && typeof route === 'function' ? shownAddon() : null;  // route(): app.js, the last script (ORCH-5653)
   for (const [sel, op] of OWNER_CONTROLS) if (!ownerMay(ownerOnly.may, op)) document.querySelectorAll(sel).forEach(ownerGrey);
   document.querySelectorAll('[data-addon-act], [data-addon-prompt]').forEach(el => {
     if (!ownerMay(ownerOnly.may, 'addon.act', {addon:shown, verb:el.dataset.verb})) ownerGrey(el);

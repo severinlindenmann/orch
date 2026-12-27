@@ -237,6 +237,26 @@ pub const MESSAGES_SQL: &str = "SELECT seq,id,from_addr,to_addr,type,created_at,
           WHERE m.type='text' AND m.from_addr=d.value AND m.to_addr=j.value AND m.seq<?2
      ) ORDER BY seq DESC LIMIT ?5";
 
+/// One ticket's texts (ORCH-6290), newest first, seen by the same rules as `MESSAGES_SQL` (?1 JSON list of device ids,
+/// ?2 seq cursor, ?3 the workspace, ?4 paired-at, ?5 batch size, ?6 ticket). `starts` are the texts the workspace
+/// answered on this ticket: the phone's own text that began it carries no ticket, nor does an extra take sent after it.
+pub const TICKET_MESSAGES_SQL: &str = "WITH
+    own(id) AS (SELECT value FROM json_each(?1)),
+    starts(id) AS (SELECT m.reply_to FROM messages m
+        WHERE m.ticket=?6 AND m.type='text' AND m.from_addr=?3 AND m.reply_to IS NOT NULL)
+    SELECT seq,id,from_addr,to_addr,type,created_at,ticket,reply_to,payload,acked_at FROM messages WHERE seq IN (
+        SELECT m.seq FROM messages m WHERE m.ticket=?6 AND m.type='text' AND m.seq<?2
+          AND ((m.from_addr=?3 AND ((m.to_addr='phones' AND m.stored_at>=?4) OR m.to_addr IN own))
+            OR (m.to_addr=?3 AND m.from_addr IN own))
+        UNION
+        SELECT m.seq FROM starts s CROSS JOIN messages m ON m.id=s.id
+          WHERE m.ticket IS NULL AND m.type='text' AND m.seq<?2 AND m.to_addr=?3 AND m.from_addr IN own
+        UNION
+        SELECT m.seq FROM starts s CROSS JOIN messages f ON f.id=s.id CROSS JOIN messages m ON m.reply_to=f.id
+          WHERE f.ticket IS NULL AND f.to_addr=?3 AND f.from_addr IN own
+            AND m.ticket IS NULL AND m.type='text' AND m.seq<?2 AND m.to_addr=?3 AND m.from_addr IN own
+     ) ORDER BY seq DESC LIMIT ?5";
+
 /// The person a phone belongs to.
 fn phone_person(c: &rusqlite::Connection, pid: &str) -> rusqlite::Result<Option<String>> {
     Ok(
@@ -280,8 +300,12 @@ async fn workspaces(State(app): State<AppState>, h: HeaderMap) -> Res<Packed> {
             crate::phonekeys::add_workspace_key(&c, &mut card);
             // ORCH-3183: too old for the one feed: the phone names it instead of showing stale chats
             card["outdated"] = store::phone_outdated(&c, w).into();
+            // ORCH-5923: does its orch answer a search from the phone
+            card["ticket_search"] = store::answers(&c, w, "find").into();
             // ORCH-3542: the Start tab: its dashboard address and what it pinned in Publish
             crate::pins::add_to_phone_card(&c, &app.key, &mut card);
+            // ORCH-4228: its open Spaces (name, goal, counts, chat)
+            crate::phonespaces::add_to_phone_card(&c, &app.key, &mut card);
             card["hidden"] = hidden.contains(w).into();
             items.push(card);
         }
@@ -335,7 +359,8 @@ fn after_cursor(q: &HashMap<String, String>) -> Res<i64> {
 }
 
 /// `GET /v1/phone/messages`: text messages between this phone and the workspaces on its list, newest first:
-/// what workspaces sent to this phone or to `phones`, and what this phone sent.
+/// what workspaces sent to this phone or to `phones`, and what this phone sent. With `workspace` + `ticket`, only
+/// that ticket's (ORCH-6290), and the answer names the ticket so a phone can tell an older relay ignored it.
 async fn messages(
     State(app): State<AppState>,
     h: HeaderMap,
@@ -347,25 +372,46 @@ async fn messages(
         .unwrap_or(50)
         .clamp(1, 100);
     let after = after_cursor(&q)?;
+    let workspace = q.get("workspace").filter(|w| !w.is_empty());
+    let ticket = q.get("ticket").filter(|t| !t.is_empty());
+    if ticket.is_some() && workspace.is_none() {
+        return Err(invalid("`ticket` needs `workspace`."));
+    }
     let c = app.db.lock().unwrap();
     let (pid, _, ws) = auth::phone(&c, &h)?;
     // Filter by sender/peer and time in SQL (indexed); broadcasts only from after this phone paired (L3).
     let reads = crate::webapp::reads(&c, &pid)?;
     let since = reads.since;
-    let list = serde_json::to_string(&ws).unwrap_or("[]".into());
-    let mut st = c.prepare(MESSAGES_SQL)?;
-    let mut rows: Vec<crate::store::Msg> = st
-        .query_map(
-            params![reads.ids_json(), after, list, since, limit as i64 + 1],
-            msg_from_row,
-        )?
-        .collect::<Result<_, _>>()?;
+    let mut rows: Vec<crate::store::Msg> = match (ticket, workspace) {
+        // A workspace that is not on the list answers like an unknown one: an empty list.
+        (Some(_), Some(w)) if !ws.contains(w) => vec![],
+        (Some(t), Some(w)) => c
+            .prepare_cached(TICKET_MESSAGES_SQL)?
+            .query_map(
+                params![reads.ids_json(), after, w, since, limit as i64 + 1, t],
+                msg_from_row,
+            )?
+            .collect::<Result<_, _>>()?,
+        _ => {
+            let list = serde_json::to_string(&ws).unwrap_or("[]".into());
+            c.prepare_cached(MESSAGES_SQL)?
+                .query_map(
+                    params![reads.ids_json(), after, list, since, limit as i64 + 1],
+                    msg_from_row,
+                )?
+                .collect::<Result<_, _>>()?
+        }
+    };
     let more = rows.len() > limit;
     rows.truncate(limit);
     let items: Vec<Value> = rows
         .iter()
         .filter_map(|m| {
             let msg = store::deliverable_json(&app.key, m)?; // ORCH-3731: held back when it cannot be opened
+                                                             // a General text the ticket answered stays in General: alone on a ticket page it would stand in that chat with a gap
+            if ticket.is_some() && m.ticket.is_none() && msg["body"]["general"] == true {
+                return None;
+            }
             let own = reads.ids.contains(&m.from);
             let peer = if own { &m.to } else { &m.from };
             // Receipts exist on the phone's own texts only.
@@ -389,7 +435,11 @@ async fn messages(
     } else {
         None
     };
-    Ok(packed(&h, json!({"items": items, "next": next})))
+    let mut out = json!({"items": items, "next": next});
+    if let Some(t) = ticket {
+        out["ticket"] = json!(t);
+    }
+    Ok(packed(&h, out))
 }
 
 /// The v2 items of a phone, oldest first (?1 JSON list of device ids (`webapp::reads`), ?2 seq cursor, ?3 JSON workspace list, ?4 paired-at,
@@ -654,6 +704,8 @@ async fn updates(
 
 /// `GET /v1/phone/blobs/<id>`: a proof file named in a `body.ticket_view` of a text that a workspace on this phone's
 /// list sent to it or to `phones` (same filter as `/v1/phone/messages`), uploaded by that workspace. Else 404.
+/// A file of a ticket's page (`person`) stays readable when a newer page without it hides that one (ORCH-5924): the
+/// app keeps the file on the ticket.
 async fn blob(
     State(app): State<AppState>,
     h: HeaderMap,
@@ -676,7 +728,8 @@ async fn blob(
                  AND ((m.to_addr='phones' AND m.stored_at>=?3) OR m.to_addr IN (SELECT value FROM json_each(?4))))
              OR EXISTS(SELECT 1 FROM view_blobs v JOIN messages m ON m.id=v.msg_id JOIN blobs b ON b.id=v.blob_id
                WHERE v.blob_id=?1 AND m.type LIKE 'm2:%' AND b.uploader=m.from_addr AND m.stored_at>=?3
-                 AND m.seq IN (SELECT f.seq FROM fan_rows f JOIN json_each(?2) j ON f.ws=j.value WHERE f.dev=1))",
+                 AND m.seq IN (SELECT f.seq FROM fan_rows f JOIN json_each(?2) j ON f.ws=j.value
+                   WHERE f.dev=1 OR EXISTS(SELECT 1 FROM ticket_snaps t WHERE t.seq=f.seq AND t.to_addr='person')))",
             params![id, serde_json::to_string(&ws).unwrap_or("[]".into()), reads.since, reads.ids_json()],
             |r| r.get(0),
         )?;
@@ -1102,6 +1155,13 @@ async fn send(
         if !store::phone_may_send(&c, &ws, to) {
             return Err(not_allowed("This phone may not send to that workspace."));
         }
+        // ORCH-5923: an older orch would take a search for a chat text, so it only goes to one that answers it.
+        if !v["find"].is_null() && !store::answers(&c, to, "find") {
+            return Err(needs_update(format!(
+                "{} needs an orch update before its tickets can be searched from the phone.",
+                store::ws_name(&c, to).unwrap_or_else(|| "That workspace".into())
+            )));
+        }
         let ticket = v["ticket"].as_str();
         let reply_to = v["reply_to"].as_str();
         if let Some(r) = reply_to {
@@ -1135,7 +1195,7 @@ async fn send(
                 let own = first.is_some_and(|m| {
                     let body = store::open_payload(&app.key, &m).0;
                     body["general"] != true
-                        && ["move", "load", "join", "inbox"]
+                        && ["move", "load", "join", "inbox", "find"]
                             .iter()
                             .all(|k| body.get(*k).is_none())
                 });
@@ -1196,9 +1256,11 @@ async fn send(
             "feedback",
             "move",
             "load",
+            "load_file",
             "join",
             "drop",
             "inbox",
+            "find",
         ] {
             if !v[k].is_null() {
                 b.insert(k.into(), v[k].clone());
@@ -1659,6 +1721,7 @@ async fn patch_workspace(
         .into();
     card["muted_until"] = store::muted_until(&c, &pid, &wsid);
     card["can"] = store::phone_can(&c, &pid, &wsid);
+    card["ticket_search"] = store::answers(&c, &wsid, "find").into();
     card["hidden"] = match phone_person(&c, &pid)? {
         Some(p) => crate::places::hidden_of(&c, &p)?.contains(&wsid),
         None => false,
@@ -2121,6 +2184,7 @@ pub fn push_words(text: &str) -> String {
 
 /// Does `s` name an app view token or a file key in any spelling: any (ASCII) case, any `%XX` escape decoded
 /// again and again (`%2523k%253D`, `%61pv_`)? Still changing after 8 rounds of decoding counts as a mark (fail closed).
+/// The one check for the push and for the text read aloud (`speech::spoken_text`, ORCH-5472).
 pub(crate) fn holds_secret_mark(s: &str) -> bool {
     let mut t = s.as_bytes().to_vec();
     for round in 0..=8 {

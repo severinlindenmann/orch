@@ -128,6 +128,14 @@ def ask(root: Path, rule: dict, rs: dict, now: float) -> dict | None:
     return card
 
 
+def withdraw(root: Path, rs: dict | None) -> None:
+    """The rule is gone: its open card is taken back, a yes on it could turn nothing on."""
+    card = (rs or {}).get("card") or {}
+    if card.get("state") == "asked":
+        why = "The rule was removed, so there is nothing to turn on."
+        act.orch_call(root, ["ask", card["ticket"], why, "--take-back", card["q"], "--by", act.BY, "--json"])
+
+
 def _answer(root: Path, card: dict) -> tuple[str, str, bool] | None:
     """(answer, who, a proven person) of the card's question, or None while it is open."""
     try:

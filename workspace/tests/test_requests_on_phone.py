@@ -44,7 +44,14 @@ def test_a_new_request_reaches_the_phone_once_and_its_yes_starts_the_helper(proj
     run("relay", "inbox")
     (q,) = _asked(phone)  # with the pull that brought the request, not the next one
     assert q["to"] == "phones" and "Please check our invoice" in q["body"]["text"]
-    assert q["body"]["options"] == [relay.REQUEST_YES, relay.REQUEST_ALWAYS, relay.REQUEST_NO]
+    card = q["body"]["request_card"]  # ORCH-6261: the phone draws its tiles from this
+    assert card["title"].endswith("asks this workspace to do something")
+    assert card["said"] == "Please check our invoice" and set(card["notes"]) == set(q["body"]["options"])
+    assert q["body"]["options"] == [
+        relay.REQUEST_YES,
+        relay.REQUEST_ANSWER,
+        relay.REQUEST_NO,
+    ]
     run("relay", "inbox")
     assert len(_asked(phone)) == 1, "once"
     assert relay.pickups(proj, waiting=True) == []
@@ -62,8 +69,9 @@ def test_a_task_that_needs_allow_reaches_the_phone_once(proj, run, phone):
     run("relay", "inbox")
     run("relay", "inbox")
     (q,) = _asked(phone)
-    assert "Add rate limit" in q["body"]["text"] and q["body"]["options"][0] == "Allow this task"
-    _from_phone(phone, "m_answ000000005816", q, "Allow this task")
+    assert "Add rate limit" in q["body"]["text"] and q["body"]["options"] == ["Do it", "Decline"]
+    assert q["body"]["request_card"]["notes"].keys() == {"Do it", "Decline"}  # the same tiles as a request
+    _from_phone(phone, "m_answ000000005816", q, "Do it")
     run("relay", "inbox")
     run("relay", "inbox")
     run("relay", "outbox")

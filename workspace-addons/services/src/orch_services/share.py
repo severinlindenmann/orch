@@ -284,6 +284,8 @@ def cmd_share(args, root: Path) -> int:
                 f"Start it (orch services start {old['id']}) or remove it (orch services remove {old['id']})."
             )
         # ORCH-5305: another program took its port, so starting it can never work: move it to a free port
+        if not cli._own(root, old):  # ORCH-6228: moving stops it and hands it to --ticket
+            cli._may_end(root, f"the share {old['id']} of this folder is not one of them")
         moved = {"port": old["port"], "holder": watch.port_holder(old["port"])}
         try:
             drv.stop(spec)
@@ -340,6 +342,11 @@ def cmd_share(args, root: Path) -> int:
             drv, spec
         )  # as add and start: launchd cannot use Documents, Desktop, iCloud Drive
         store.save(root, rec)
+        try:  # a re-used id starts with an empty log, as `add` does (ORCH-1131)
+            store.set_aside_old_log(root, sid, wid)
+        except Refused:
+            store.delete(root, sid)
+            raise
         store.logs_dir(root).mkdir(parents=True, exist_ok=True)
         try:
             drv.install(spec)

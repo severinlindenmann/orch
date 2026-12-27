@@ -1,6 +1,6 @@
 // ORCH-4520 (owner approved draft B3 on ORCH-4507): the Tickets page's Queue tab. A ticket in To do shows under Next in
 // line with the ticket that starts after it as a tree under it ("when in Review"); a click on the chain lights it; the
-// person raises Helpers at once and turns Prepare new tickets right away off under More settings (both stay after a
+// person raises Helpers working at once and turns Prepare new tickets when I save off under More settings (both stay after a
 // reload, both are put back); sets a priority and takes the wait off from the row menus (Don't wait: the ticket joins
 // the line on its own). Pictures at 1280, 1920 and 390 with --out.
 module.exports = {
@@ -39,28 +39,28 @@ module.exports = {
     must(/is-on/.test(await chain.getAttribute('class')), 'a click on the chain did not light it');
     await shot('queue', chain);
 
-    // Helpers at once: one click up, stays after a reload, back down
+    // Helpers working at once: one click up, stays after a reload, back down
     const auto = async () => Number(await k('queue-v-auto').innerText());
     const was = await auto();
     await act('setting.set', () => k('queue-step-auto1').click());
     await page.getByText(/orch now starts no more helpers by itself while/).first().waitFor({ timeout: 10000 });
     await reload();
     await k('queue-v-auto').waitFor({ timeout: 15000 });
-    must(await auto() === was + 1, 'Helpers at once did not stay one higher after a reload');
+    must(await auto() === was + 1, 'Helpers working at once did not stay one higher after a reload');
     await act('setting.set', () => k('queue-step-auto-1').click());
     await reload();
     await k('queue-v-auto').waitFor({ timeout: 15000 });
-    must(await auto() === was, 'Helpers at once did not go back');
+    must(await auto() === was, 'Helpers working at once did not go back');
 
-    // More settings: Prepare new tickets right away off, stays off, back on
+    // More settings: Prepare new tickets when I save off, stays off, back on
     await k('queue-more-btn').click();
     const prep = k('queue-switch-prepare');
-    must((await prep.getAttribute('aria-checked')) === 'true', 'Prepare new tickets right away is not on at first');
+    must((await prep.getAttribute('aria-checked')) === 'true', 'Prepare new tickets when I save is not on at first');
     await act('prepare.set', () => prep.click());
     await reload();
     await k('queue-more-btn').click();
     await prep.waitFor({ timeout: 15000 });
-    must((await prep.getAttribute('aria-checked')) === 'false', 'Prepare new tickets right away did not stay off');
+    must((await prep.getAttribute('aria-checked')) === 'false', 'Prepare new tickets when I save did not stay off');
     await shot('queue-more', k('queue-more'));
     await act('prepare.set', () => prep.click());
     await page.keyboard.press('Escape');

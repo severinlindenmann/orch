@@ -212,6 +212,8 @@ Saved from the real ticket page (draft ORCH-730 section 6, draft folder draft-74
   facts and the sources with Open ↗. The sources it could not open stay in sight in the same box, each with Attach it
   (moves to Add to this ticket).
 - `ticket-not-prepared.html`: "Not prepared yet. Start still works." In line: "In line to be prepared. Start still works."
+  While Start is greyed (the helper is not signed in, its reason and Sign in stand under it) no line says to press it
+  (ORCH-4992): "Not prepared yet.", "In line to be prepared.", and for a ticket never started "No helper has worked on it yet."
   Helper signed out (ORCH-3774): Save starts nothing and the line is the core's "Waits for the sign-in: Codex is not
   signed in yet." (state word Backlog); an answer starts nothing either and the ticket is Waiting with the same line
   on its page, in the list and in the CLI.
@@ -389,6 +391,8 @@ in Review.", the card "Claude starts by itself when ORCH-12 of Marketing is in R
 status." and "That ticket is in Marketing, not in this one. Marketing tells this workspace only when its person allowed
 it.": no link, no status of a ticket here with the same key, no "not found", no summary promised. A board tile says
 "Waits for: ORCH-12 of Marketing". Product: `pages/ticket.js` ticketStartWhenAwayCard, `helpers.js` waitOf.
+`?s=waiting&line=1` (ORCH-5430): a person started it all the same and every helper place is taken. Status line "Waits in
+line for a free helper place."; the card stays. Product: `pages/ticket.js` ticketStripModel.
 
 ORCH-5105 (23 Dec): `?s=byhand` and `?s=ready` are the same card while no add-on here starts waiting tickets: it says
 that the ticket waits and to press Start now, then "This ticket can start now." New ticket: `new.html?after=ORCH-12&auto=off`.
@@ -398,7 +402,7 @@ that the ticket waits and to press Start now, then "This ticket can start now." 
 - ticket-working.html, ticket-idle.html, ticket-keys.html: the drop strip under the ticket's buttons (`.drop-strip`
   around a `layout:'box'` composer, kit composer.css). At rest one row (words, Choose files, Record); a paste or a
   file opens it in place with Add to ticket. After Add one line: "Added to <title>. Not sent to the helper." (or
-  "The helper reads it." / "The ticket stays closed.") with Undo. The three drafts are in `draft-4281/`.
+  "The helper reads it." / "The ticket stays closed.") with Undo. The three drafts are in git history (ORCH-4281).
 
 - 17 Dec 2026 (ORCH-4312): `ticket-keys.html?edit`: a ticket's text (title, note, done-when) refused on edit for one
   password or token keeps its box under the same offer as New ticket: "Keep it as a key and save", "Remove it myself"
@@ -421,3 +425,15 @@ that the ticket waits and to press Start now, then "This ticket can start now." 
   to Fernscout"); what that workspace sent back is its message, with its name and a Workspace tag (master
   `.history-msg`, `.tag`). A file it sent is a file row inside that message and a row on the Files tab. Product:
   `pages/ticket.js` (`convPeer`); core puts the file on the ticket (`relay._route_peer_text`).
+- 25 Dec 2026 (ORCH-5860): on the Files tab that file is in its own group, "From another workspace", with the
+  workspace's name under Added by; it is no result of the helper here.
+
+## 26 Dec 2026: a request from another workspace (ORCH-6261, draft A of ORCH-6257)
+
+`ticket-request.html`: the card with Do it, Answer only and Decline, each tile says what happens, nothing preselected;
+under it the answer that waits for Send (Change opens it for editing), Declined with Add a reason, and the asking
+ticket's rows with one state each. Look: the kit's answer tiles, `.answer-more` for the small buttons under them.
+- 26 Dec 2026 (ORCH-6227): `Pin` / `Pinned` beside Actions. `I review the result` switched off says under it "Off: orch may
+  accept the result without you."
+- 26 Dec 2026 (ORCH-6262): `ticket-request.html`: no Always button; the sender's first line with `Their whole message`
+  under it (plain text), and the quiet line to Settings after Do it and on a ticket the rule started.

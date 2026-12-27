@@ -66,6 +66,17 @@ Write to a workspace from the phone app. If your text names a ticket, that ticke
 carries on in the same conversation (with automation on, it starts by itself; see [agents.md](agents.md)). If it names
 none, a new ticket is made from your text. Voice notes become text first.
 
+The search on the phone also asks your workspaces whose computer is on, so it finds old tickets the phone no longer holds.
+Only the key, title, state and time of a hit leave the computer; Chat and other hidden tickets are never searched. The page
+of a found ticket comes when you open it. This needs a current orch on the computer and a current relay; the phone says
+which one is too old.
+
+## Spaces on your phone
+
+The phone app lists the open [Spaces](spaces.md) of each workspace with their name, goal and how much is open and done.
+Open one to read the chat with its lead helper, write to it, and answer what waits for you. To-dos, notes and files of
+a Space stay on your computer. Nothing is sent while the relay is off.
+
 ## Updates on your phone
 
 While an agent works, it can send short updates for a ticket: `orch relay send ph_... "Report is ready" --update result --ticket <id>`.
@@ -97,7 +108,9 @@ Details and the event format: `contracts/relay-api.md` (Subscribers), `contracts
 `orch relay delegate <workspace> "<title>"` makes a ticket in the other workspace. It starts only after a person there allows it:
 `orch relay allow <message id> --once` or `--permanent`. An agent never allows by itself: orch refuses the command to a helper, with any `--by`. One handover makes one ticket.
 `orch relay always` lists every Always given here (who may open a chat, open new requests or start tickets without
-asking, phones included); `orch relay always take-back <id>` takes one back, so the next one asks again. Only a person
+asking, phones included); `orch relay always add "<workspace name>" make_ticket` gives one (the name or id, and the
+action or its words), the dashboard does the same in Settings > Relay (**Start by themselves**) and on the Relay page
+(Always allow), and `orch relay always take-back <id>` takes one back, so the next one asks again. Only a person
 gives or takes back.
 The Allow card of a waiting task, start request or command counts only with a person's answer (terminal, dashboard or
 phone): `orch answer` refuses a helper there, and an answer on the card that is not a person's is never applied.
@@ -111,7 +124,7 @@ ticket: those work as before.
 | | What it is | On the other side | Who decides about a ticket |
 |---|---|---|---|
 | **Chat line** | Words a person types in the Chat conversation with a workspace (or `orch chat send`), for no ticket | A line in their Chat conversation with you, unread until they open it. No ticket, no card, no helper | The person there: **Move** under the line makes a ticket of it, or puts it on one |
-| **Request** | A text a helper sends, a file with words, a task you hand over, or anything sent for a ticket | A ticket "From <workspace>: ..." with one card: Work on it / Always start theirs / No, just answer them | The person there, on the card (or their Always) |
+| **Request** | A text a helper sends, a file with words, a task you hand over, or anything sent for a ticket | A ticket "From <workspace>: ..." with one card: Do it / Answer only / Decline | The person there, on the card (or their rule in Settings > Relay) |
 | **Answer** | A text that carries a reply link (a helper's `--reply-to`), or a typed line while one ticket waits for it | Where the question came from: the ticket that asked, or Chat when the question was sent for no ticket | Nobody: an answer never makes a ticket |
 
 In more words:
@@ -146,7 +159,7 @@ add-on on and running (see [addons.md](addons.md#automation)).
 ```sh
 $ orch addon add automation --yes
 $ orch start
-$ orch relay webhook new --permanent --ticket <id>
+$ orch relay webhook new --permanent --ticket <id>  # skip
 ```
 
 orch prints the address once. Paste it into the service's settings. The address holds its own secret, so do not put
@@ -196,8 +209,8 @@ workspaces, yours included. It starts from an open ticket, not from Chat.
 **How to ask another team about a ticket.** You add them, then write and name whom you ask:
 
 ```sh
-$ orch relay group add <id> Finance
-$ orch relay group say <id> "Is the offer price still right?" --to Finance
+$ orch relay group add <id> Finance  # skip
+$ orch relay group say <id> "Is the offer price still right?" --to Finance  # skip
 ```
 
 Only the helper you name with `--to` is asked. Without `--to`, no helper answers. A helper that wants to bring in a
@@ -263,11 +276,9 @@ the one open ticket whose newest text to that workspace asks for something and h
 Any other message that reaches no ticket here, with or without a file, is a new request (ORCH-2575, files ORCH-4702): core makes a ticket of its own for it ("From
 <workspace>: <first words>"), never the Chat ticket. When the person lets that workspace give tasks here (an Always
 answer on one of its tasks) the helper starts by itself; else the ticket carries one card (kind `relay:request`,
-Work on it / Always start theirs / No, just answer them; Always start theirs also puts "may open new requests" on
-the Always list) and the pickup is held until a person answers it (`orch relay pickups` shows
-"waits for your OK"; a helper's answer is refused and never counts). No closes the ticket and passes the message to
-the Chat helper, which answers the sender in plain words. Later messages about the same request land on this ticket
-and wait for the same answer. Both a standing "may open new requests" (Always list, whole workspace)
+see "The request card" below) and the pickup is held until a person answers it (`orch relay pickups` shows
+"waits for your OK"; a helper's answer is refused and never counts). Later messages about the same request land on
+this ticket and follow the same answer. Both a standing "may open new requests" (Always list, whole workspace)
 and the workspace's Always allow for tasks count. A request's file is put on its ticket when it is text, a picture, a
 recording, a PDF or Office document, a zip, or a table in another encoding, and its first bytes fit its name; any other
 kind (a program, a shortcut, an Office file with macros, a web page; ORCH-4967), and one that is over 25 MB or gone, is
@@ -275,6 +286,61 @@ named there with how to fetch it. A file from outside or from a phone whose fina
 (CLAUDE.md, AGENTS.md ...) is saved as `received-<name>`, on a ticket, in the Inbox and in `received/`. A file sent within 2 minutes of the first message of that workspace's request (or
 task) lands on the same ticket (rule `together`). A file with no words that belongs to no request waits in the Inbox. Otherwise only a message that names the Chat ticket goes
 to Chat.
+### The request card (ORCH-6261)
+
+A task another workspace hands over (`delegate`, `start`) asks the same way (ORCH-6254): "<workspace> asks this
+workspace to do something", with **Do it** and **Decline**. "Always" is not on it: that is the rule in Settings
+below. A group's task and a phone command keep their own card.
+
+
+Three choices, each a tile that says what happens, nothing preselected. Only a person's answer counts.
+
+- **Do it**: a helper here does the work; the other workspace gets the summary and files at Review. Their new
+  messages on this ticket go to the helper too. After it one quiet line on the ticket links to the rule below.
+- **Answer only**: a helper starts on the ticket, takes on no work and hands its answer in with
+  `orch relay draft <ticket> "<answer>"` (at most 1800 characters). That makes a second card (`relay:answer`) with
+  the answer as it will go out: **Send** sends exactly that, **Change** sends the person's edited words, **Decline**
+  declines. Words typed as a comment are a change request: the helper writes a new one. **orch refuses the send
+  itself**, not only the helper's instructions: while a request waits, was declined or is Answer only, a helper's
+  send, file, task or group post for that ticket, any reply to their message, and anything from that ticket's run
+  is refused. With Backup to another computer on, an answer given on another computer releases nothing here.
+- **Decline**: no helper. They get the text "Not taken on" and the ticket is closed. A reason can follow
+  (`orch relay reason <ticket> "<one line>"`, a person's command).
+
+The card shows the sender's first line; **Their whole message** opens in place (dashboard, Review, phone) as plain text:
+no picture is loaded, no link is live, passwords and saved keys read [hidden]. It holds up to 19,000 characters (8,000
+on a phone) and says so when the message is longer.
+
+**The rule per workspace (ORCH-6262)**: Settings > Relay, Workspaces, has one row per workspace: **Ask me first** or
+**Start by themselves**. It is the "may open new requests" of the Always list (`make_ticket`, whole workspace), set and
+taken back by a signed-in person's click only; every older standing allow for tasks counts and shows as Start by
+themselves, and Ask me first ends all of them. A ticket the rule started says so, with a link to the setting. It covers
+tasks that workspace hands over too. What a ticket started this way may do is not limited further: this workspace's
+own rules apply. A card from before that still answers "Always start theirs" counts as Do it for this request only.
+
+**Two workspaces never answer each other for long (ORCH-6254).** A helper's message to another workspace says how
+often the talk went on by itself (`body.hops`: one more than what it answers; 0 again once a person wrote or
+answered on the ticket). A reply to a message of ours counts on also when the sender says nothing, and a text their
+person wrote starts at 0. More than twice: no helper starts. The ticket shows their words with **Go on** and
+**Stop here**; only a person answers. Until then the message is held as a request is, and orch refuses what a helper
+that already runs there sends that workspace for the ticket. Go on starts the helper and the count again. After Stop
+here nobody is told and helpers stay refused until a person writes on the ticket. In Chat there is no card: their
+line shows, no helper starts, and the person's next message there goes on. A standing allow does not start a handed-over task that is past that count:
+it asks. A new request past it waits in the Inbox when that workspace may give tasks here.
+
+Nobody answered yet? The request stays on the receiving side's Home and in Review until a person answers it. On the
+asking side, when the message was sent for a ticket that is still open, orch asks its person once after 3 days
+("No answer from ... What now?").
+
+Cards asked before this keep their words: Work on it = Do it; No, just answer them (and any typed words) = Answer
+only, so that answer also waits for Send. A phone's Discard from an older app still closes the question and tells
+nobody.
+
+**The asking ticket shows one state**: Waiting for an OK in <workspace>, Working, Answered, Done, Declined or Could
+not be delivered (history, `orch ticket show` and the conversation). It comes from `body.request_state`
+(contracts/relay-api.md, "Where a request stands"). An older workspace on either side sends and shows no state: the
+texts still arrive and the lines stay as before (On their ticket, Delivered).
+
 Answers land on the asking ticket (ORCH-3932): `orch relay send` to another workspace from a ticket's helper run
 (ORCH_RUN + ORCH_TICKET naming its live claim) goes out for that ticket by itself; `--no-ticket` sends it for none.
 The Chat helper's new text to another workspace needs `--ticket <id>` or `--no-ticket` (refused otherwise, with the
@@ -282,7 +348,8 @@ open tickets that fit; a reply with `--reply-to` needs neither). `orch relay lin
 gives a message already sent its ticket (the sent log's `ticket`, plus `linked_at`). `orch relay move <received
 message> --ticket <id>` puts a workspace's message on a ticket as the router would (input, pickup with rule `put`,
 the Sorted list's `put` line), links the question it answers when that had no ticket, and keeps the sender (and
-their ticket) in the ticket's `ext.relay.peers`, so their next message lands there by itself. Each pickup keeps the
+their ticket) in the ticket's `ext.relay.peers`, so their next message lands there by itself; the ticket it leaves
+forgets that link, and gives back a question it only had through a move (ORCH-5541). Each pickup keeps the
 rule that placed it (`rule`: named, reply, their_ticket, waiting, together, new, chat, put); the inbox line, the ticket's
 history line and `orch relay pickups` say it in words.
 A message too long for the ticket's line or its question (ORCH-5278) ends there with "…" and "(shortened, the whole
@@ -303,6 +370,10 @@ back to that workspace when it reaches Review, as a handed-over task does; the p
 Once a message of another workspace is on that ticket too, however it got there (Inbox put, `orch chat put`, Move in
 Chat, `orch relay move`, or landing there by itself), nothing goes back by itself any more and the ticket says so
 (ORCH-5543): what one workspace sent is never told to another.
+The same holds for a task another workspace handed over (ORCH-5594): send them the result yourself with `orch relay send`.
+A message that only closes a finished piece of work ("no reply needed", or the result of a task you gave) is noted on
+its ticket and does not open it again (ORCH-5846). When this computer's clock is more than 5 minutes ahead, a message
+to a workspace is not sent and orch says to set the clock (ORCH-5859).
 Read and Answered (ORCH-3017): when the person there opens the conversation in Chat (or writes in it), their orch
 sends one more fixed line, "Read", about the newest message of ours they have now read; our messages up to that one
 show "Read". A reply that names one of our messages (`reply_to`) makes it "Answered", with "See the answer" linking
@@ -510,6 +581,16 @@ Each workspace is in one group (Private, Work, ...). A group's defaults say whic
 (skills, secrets, MCP), and `talk` lets members message each other. Turning a default on grants all items of that kind to
 every member, including items you took away from one of them before; turning it off takes nothing away. A new version of
 an item you took away from a workspace does not give it back. Details: `contracts/relay-api.md` (Groups).
+
+To stop two workspaces of one group from writing to each other directly, limit that pair
+(`orch-relay admin workspaces list` shows the ids):
+
+```sh
+$ orch-relay admin groups limit ws_aaaaaaaaaa ws_bbbbbbbbbb  # skip
+```
+
+`groups unlimit` lifts it. A pair rule you gave these two still counts. The limit is for direct messages and files: a third
+workspace that may talk with both can still host a chat with both in it.
 
 ## Message feeds (reference)
 The code and the interface call a message feed a subscriber.

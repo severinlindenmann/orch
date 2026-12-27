@@ -105,8 +105,15 @@ elif args[:2] == ["people", "may-start"]:  # ORCH-1161: may-start.json says no w
     p = root / "may-start.json"
     print(p.read_text() if p.exists() else json.dumps({{"ok": True, "why": None}}))
 elif args[:2] == ["ticket", "attach"]:
-    (root / "attached.txt").write_text(args[args.index("--name") + 1] + chr(10) + sys.stdin.read())
-    print("{{}}")
+    want, d = args[args.index("--name") + 1], tdir / args[2] / "artifacts"
+    d.mkdir(parents=True, exist_ok=True)
+    (stem, dot, end), n, name = want.rpartition("."), 1, want
+    while (d / name).exists():  # like core: a taken name gets a number
+        n += 1; name = "%s (%d).%s" % (stem, n, end)
+    data = sys.stdin.read()
+    (d / name).write_text(data)
+    (root / "attached.txt").write_text(name + chr(10) + data)
+    print(json.dumps({{"name": name}}))
 elif args[:2] == ["ticket", "status"]:
     t = load(args[2]); t["status"] = args[3]; note(t, "Status"); save(t); print(json.dumps(t))
 elif args[:1] == ["ext"] and load(args[2]).get("status") in ("done", "dropped") and (root / "closed-refuses").exists():
@@ -157,12 +164,14 @@ elif args[:2] == ["run", "tend"]:  # ORCH-4298: the wakes pass; tend-wakes.json 
     p = root / "tend-wakes.json"
     print(p.read_text() if p.exists() else json.dumps({{"paused": False, "actions": [], "queue": []}}))
 elif args[:2] == ["chat", "id"]:
-    cf = root / "chat-ticket"
-    print(json.dumps({{"ticket": cf.read_text().strip(), "paused": (root / "chat-paused").exists()}} if cf.exists() else {{"ticket": None}}))
+    cf, lf = root / "chat-ticket", root / "space-leads"
+    out = {{"ticket": cf.read_text().strip(), "paused": (root / "chat-paused").exists()}} if cf.exists() else {{"ticket": None}}
+    print(json.dumps({{**out, "leads": json.loads(lf.read_text()) if lf.exists() else []}}))
 elif args[:2] == ["run", "status"]:
     d = {{"ticket": args[2], "running": not (root / ("ended-" + args[2])).exists()}}
     pq = root / ("pending-" + args[2])
     if pq.exists(): d["human_pending_ids"] = json.loads(pq.read_text())
+    if (root / ("prepares-" + args[2])).exists(): d["claim"] = {{"run": "r_prep", "prepare": True}}
     sh = root / ("stop-held-" + args[2])
     if sh.exists(): d["stop_held_ids"] = json.loads(sh.read_text())
     print(json.dumps(d))

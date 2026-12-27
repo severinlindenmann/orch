@@ -11,7 +11,19 @@ import shlex
 import sys
 from pathlib import Path
 
-from orch import cardtext, msgsummary, net, publish, relay, templates, term, tickets, webhookcheck, webhooklog
+from orch import (
+    cardtext,
+    msgsummary,
+    net,
+    publish,
+    relay,
+    service_guard,
+    templates,
+    term,
+    tickets,
+    webhookcheck,
+    webhooklog,
+)
 from orch.errors import Refused
 from orch.text import clean_untrusted
 
@@ -320,6 +332,14 @@ def add_parsers(sub, common) -> None:
     )
     x.add_argument("id")
     x = rel.add_parser(
+        "draft", parents=[common], help="Answer only: hand in the answer; your person presses Send"
+    )
+    x.add_argument("ticket")
+    x.add_argument("text", nargs="?", help="the answer (left out: read from standard input)")
+    x = rel.add_parser("reason", parents=[common], help="a person adds a reason to a declined request")
+    x.add_argument("ticket")
+    x.add_argument("text")
+    x = rel.add_parser(
         "pickups", parents=[common], help="texts from other workspaces passed on to a ticket, and their runs"
     )
     x.add_argument("--waiting", action="store_true", help="only those no helper run has taken yet")
@@ -588,21 +608,6 @@ def _file_sha(root: Path, path: str) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _group_title(root: Path, group: str, host: str | None = None) -> str:
-    """The group's name for a card (never its raw id); an unknown group is "a group chat". A joined group
-    matches on host AND id (an id is only unique per host)."""
-    from orch import chat_groups as cg
-
-    try:
-        v = cg.view(root)
-        for g in v["joined"] if host else v["hosted"]:
-            if g.get("id") == group and (not host or g.get("host") == host) and g.get("title"):
-                return str(g["title"])
-    except (Refused, OSError, KeyError):
-        pass
-    return "a group chat"
-
-
 def _said_line(r: dict) -> str:
     if r.get("asked"):
         return "Written into the group. Asked: " + ", ".join(f"{n} helper" for n in r["asked"]) + "."
@@ -653,7 +658,7 @@ def run_group(args, root: Path, out) -> None:
     elif sub == "ask":
         m = cg.ask(root, tid, ws, args.question, by)
         line = "Question sent to {}."
-        if tickets._helper_tool():  # ORCH-5171: the person did not choose this workspace for their question
+        if tickets.helper_tool():  # ORCH-5171: the person did not choose this workspace for their question
             line += " Its answer is kept as a note on the ticket; the question stays open for the person."
         out(args, m, _sent_line(root, m, line))
     elif sub == "share":
@@ -888,6 +893,8 @@ def _run_publish(args, root: Path, out) -> None:
             where = "  in S3" if f.get("stored") == "s3" else ""
             where += "  plain link, not encrypted" if f.get("raw") else ""
             lines.append(f"file  {nm}  {_size(f['size'])}  {_exp(f['expires_at'])}  [{f['id']}]{where}{pin}")
+            if f.get("link"):
+                lines.append(f"      {f['link']}")
         for a in r["apps"]:
             vis = publish.describe(a)
             link = a.get("link") or a["url"]
@@ -936,7 +943,15 @@ def _run_publish(args, root: Path, out) -> None:
         out(args, r, publish.domain_text(r))
     elif sub in ("restart", "stop"):
         r = publish.app_action(root, args.name, sub)
-        out(args, r, f"{r['name']} is now {r['status']}.")
+        text = f"{r['name']} is now {r['status']}."
+        if sub == "restart" and r.get("status") == "failed":  # it did not pass its health check (ORCH-5665)
+            text = (
+                f"{r['name']} did not start and is down now. Check the variables it needs"
+                f" (orch publish env list {r['name']}), then start it again:"
+                f" orch publish restart {r['name']}."
+                " Its log shows when you deploy it again: orch publish app <folder>."
+            )
+        out(args, r, text)
     elif sub in ("pin", "unpin"):
         r = publish.pin(root, args.id, sub == "pin")
         what = f"the {r['kind']} {args.id}"
@@ -1255,8 +1270,23 @@ def _run_signin(args, root: Path, out) -> None:
     out(args, st, text)
 
 
+def _proven(args, root: Path) -> str:
+    """Who sends (ORCH-6261): the person only at a terminal outside a run, or with the one-time grant of
+    the page's signed-in session; a name in --by alone is no proof, so such a call counts as a helper's."""
+    from orch import ownerpick, renew
+
+    who, granted = tickets.acting_by(args), False
+    if args.sub in ("send", "reason", "group"):  # the page's own sends; other commands take their own grant
+        granted = ownerpick.person_granted(root, who)  # always used up, so no child inherits it
+    at_terminal = tickets.attended() and not any(os.environ.get(k) for k in renew.RUN_MARKS)
+    return who if who.startswith("agent:") or granted or at_terminal else "agent:unknown"
+
+
 def run_relay(args, root: Path, out) -> None:
-    with net.one_wait_per_host():  # a server that gave no answer is not waited for again (R1.1)
+    from orch import relayask
+
+    # a server that gave no answer is not waited for again (R1.1)
+    with net.one_wait_per_host(), relayask.asked_by(_proven(args, root)):
         return _run_relay(args, root, out)
 
 
@@ -1271,6 +1301,7 @@ def _run_relay(args, root: Path, out) -> None:
         sub not in ("connect", "invite", "status", "outbox", "view", "needs", "key", "signin", "link", "move")
         and not dry
         and not (sub == "webhook" and getattr(args, "wsub", None) in ("check", "released", "view"))
+        and not service_guard.visiting(root)  # ORCH-5361: a look from elsewhere sends nothing
     ):  # a preview sends nothing, not even the outbox; the webhook check is local only
         _resend_waiting(root)
         _key_once(root)
@@ -1443,6 +1474,10 @@ def _run_relay(args, root: Path, out) -> None:
         out(args, r, "\n".join(lines) or "Nothing new since then.")
     elif sub == "inbox":
         items = relay.inbox(root, args.wait)
+        if not tickets.acting_by(args).startswith("human:"):  # ORCH-6223: as `inbox list`, any tool
+            from orch import inbox_keeper
+
+            items = inbox_keeper.relay_for_helper(root, items)
         data = [
             {
                 **i["message"],
@@ -1494,6 +1529,16 @@ def _run_relay(args, root: Path, out) -> None:
         if r["ticket"]:
             txt += f" Ticket: {r['ticket']}"
         out(args, r, txt)
+    elif sub == "draft":
+        from orch import relayask
+
+        text = args.text if args.text is not None else sys.stdin.read()
+        q = relayask.draft(root, args.ticket, text, tickets.current_actor())
+        out(args, q, "The answer waits for your person's Send. Stop here.")
+    elif sub == "reason":
+        from orch import relayask
+
+        out(args, {"sent": True}, relayask.send_reason(root, args.ticket, args.text))
     elif sub == "pickups" and args.started:
         if not args.run and not args.not_started:
             raise Refused("Say which run took it (--run <id>) or why none could (--not-started <why>).")
@@ -1643,9 +1688,11 @@ def _run_relay(args, root: Path, out) -> None:
                 text += f", {len(v['held'])} waiting for you"
             if v["relay"] == "offline":
                 text += " (relay not reached: last known lists)"
+            elif v["relay"] == "not-connected":
+                text += " (relay not connected)"
             out(args, v, text + ".")
         elif args.wsub in ("check", "released") and (
-            tickets._helper_tool() or (getattr(args, "by", None) or "").startswith("agent:")
+            tickets.helper_tool() or (getattr(args, "by", None) or "").startswith("agent:")
         ):
             raise Refused(
                 "Only the automation checks webhook calls and starts released ones; a helper does not."
@@ -1757,7 +1804,17 @@ def _build_send(root: Path, args, sub: str, t: str | None) -> dict:
         {"kind": k, {"ticket": "key", "reference": "url", "proposal": "title"}.get(k, "path"): v}
         for k, _, v in (r.partition(":") for r in args.ref)
     ]
-    m = relay.send_text(root, args.workspace, text, t, args.update, args.reply_to, speak=speak, refs=refs)
+    m = relay.send_text(
+        root,
+        args.workspace,
+        text,
+        t,
+        args.update,
+        args.reply_to,
+        speak=speak,
+        refs=refs,
+        by=getattr(args, "by", None),
+    )
     if summary and m.get("id") and not m.get("dry_run"):
         from orch import chat
 
@@ -1956,7 +2013,9 @@ def _inbox_line(i: dict, root: Path) -> str:
         return f"{head}: {clean_untrusted(str(b.get('text') or ''), 300)} - {i['note']}{tail}"
     if i["note"]:
         return f"{head}: {i['note']}{tail}"
-    reply = f' - reply: orch relay send {m["from"]} "<text>"' if m["from"].startswith("ph_") else ""
+    reply = ""
+    if m["from"].startswith("ph_"):  # ORCH-6243: the limit comes with the command, on the same line
+        reply = f' - reply: orch relay send {m["from"]} "<text>" {msgsummary.reply_hint().strip()}'
 
     def c(v, n=2000):
         return clean_untrusted(str(v or ""), n)
@@ -2008,8 +2067,18 @@ def _always(args, root, out) -> None:
         out(args, {"items": items}, "\n".join(grants.line(root, g) for g in items) or "No Always given here.")
     elif args.asub == "add":
         if len(args.args) != 2:
-            raise Refused("orch relay always add <sender> <action> [--scope workspace|chat:c_…|ticket:t_…]")
-        g = grants.give(root, args.args[0], args.args[1], args.scope, by)
+            raise Refused(
+                "orch relay always add <workspace name or id> <action> "
+                "[--scope workspace|chat:c_…|ticket:t_…], "
+                'for example: orch relay always add "Finance" make_ticket'
+            )
+        from orch import msgtrust
+
+        # the dashboard's "Always allow" on the Relay page (ORCH-4462): the signed-in page session's one-time
+        # grant is the same proof as a terminal; a helper is refused either way
+        person = msgtrust.require_person_via("giving an Always", root, by)
+        with msgtrust.as_person(True) if person else contextlib.nullcontext():
+            g = grants.give(root, args.args[0], args.args[1], args.scope, by)
         out(args, g, "Always given: " + grants.line(root, g).split("  ", 1)[1])
     else:
         if len(args.args) != 1:

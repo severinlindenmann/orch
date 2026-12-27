@@ -11,7 +11,7 @@ final class R8V3ShotsUITests: XCTestCase {
     }
     private func launch(_ extra: [String], paired: Bool = true) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock"] + (paired ? ["-seedPaired", "YES"] : []) + ["-undoSeconds", "60"] + extra
+        app.launchArguments += ["-resetState", "YES", "-relayMode", "mock", "-homeTab", "chats"] + (paired ? ["-seedPaired", "YES"] : []) + ["-undoSeconds", "60"] + extra
         app.launch()
         return app
     }

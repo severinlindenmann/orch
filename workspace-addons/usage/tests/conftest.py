@@ -12,7 +12,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from _orch_test_guard import check_real_home, isolated_orch_home  # noqa: F401
 
 HERE = Path(__file__).parent
-sys.path.insert(0, str(HERE.parents[2] / "workspace" / "src"))
+CORE_SRC = str(HERE.parents[2] / "workspace" / "src")
+sys.path.insert(0, CORE_SRC)
+# a started `python -m orch_usage` finds it the same way (orch.runfiles, ORCH-4756)
+os.environ["PYTHONPATH"] = os.pathsep.join(p for p in (CORE_SRC, os.environ.get("PYTHONPATH")) if p)
 # imported now, so isolated_orch_home fakes its real home: Usage keeps its files in the test's tool home (ORCH-943)
 import orch.addons  # noqa: F401
 
@@ -109,7 +112,8 @@ def ws(tmp_path, monkeypatch):
     root = tmp_path / "ws"
     (root / ".orch" / "tickets").mkdir(parents=True)
     monkeypatch.setenv("ORCH_ROOT", str(root))
-    for k in ("ORCH_RUN", "ORCH_AGENT"):
+    # a helper's own session (CLAUDECODE ...) must not make the test's person an agent (ORCH-5038)
+    for k in ("ORCH_RUN", "ORCH_AGENT", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"):
         monkeypatch.delenv(k, raising=False)
     return root
 
@@ -198,8 +202,8 @@ def switcher(tmp_path, monkeypatch):
             return calls.read_text().splitlines() if calls.exists() else []
 
         @staticmethod
-        def changes():
-            return [c for c in Fake.calls() if not c.startswith("list")]
+        def changes():  # a read and the question what `run` can do (route.probe) change nothing
+            return [c for c in Fake.calls() if not c.startswith("list") and c != "run --help"]
 
         @staticmethod
         def failing(on=True):

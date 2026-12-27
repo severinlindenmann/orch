@@ -46,7 +46,7 @@ def went(proj, monkeypatch):
     monkeypatch.setattr(runs, "claim_routed", claim)
     monkeypatch.setattr(runs_live, "available", lambda a: False)
     monkeypatch.setattr(runs_live, "_pressure", lambda root: None)
-    monkeypatch.setattr(procs, "_load5_per_core", lambda: 0.1)
+    monkeypatch.setattr(runs_live, "_load", lambda: (0.1, 8))  # ORCH-4929: the one rule for a busy computer
     return out
 
 

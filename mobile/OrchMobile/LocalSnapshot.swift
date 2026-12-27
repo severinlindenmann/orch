@@ -7,6 +7,22 @@ struct LocalSnapshot: Codable, Equatable {
     static let currentVersion = 1
     /// Newest messages kept; older ones come back by scrolling up.
     static let messageLimit = 500
+    /// General opens from what the phone kept, also offline (ORCH-6216): this many of its newest messages stay per
+    /// workspace, however much the tickets wrote since, and at most `generalTotal` over all workspaces.
+    static let generalLimit = 500, generalTotal = 2_000
+
+    /// What is kept of `messages` (newest first). `wholeTo`: below that time messages are missing, so nothing older is
+    /// kept (the next start would show the hole as if nothing had been said).
+    static func kept(_ messages: [PhoneMessage], wholeTo: String? = nil) -> [PhoneMessage] {
+        var perWorkspace: [String: Int] = [:], general = 0, out: [PhoneMessage] = []
+        for (i, m) in messages.enumerated() {
+            if let wholeTo, m.message.createdAt < wholeTo { break }
+            let chat = m.message.ticket == nil && m.message.body.general == true
+            if chat { perWorkspace[m.workspaceId, default: 0] += 1; general += 1 }
+            if i < messageLimit || (chat && perWorkspace[m.workspaceId]! <= generalLimit && general <= generalTotal) { out.append(m) }
+        }
+        return out
+    }
 
     var version = LocalSnapshot.currentVersion
     var phoneId: String
@@ -14,11 +30,11 @@ struct LocalSnapshot: Codable, Equatable {
     var workspaces: [Workspace]
     var questions: [Question]
     var questionLog: [String: Question]
-    /// Newest first, at most `messageLimit`.
+    /// Newest first, what `kept` leaves.
     var messages: [PhoneMessage]
     var updates: [TicketUpdate]
     var answers: [String: String]
-    /// Cursor for older messages; nil when the list was cut at `messageLimit` (the next refresh sets it again).
+    /// Cursor for older messages; nil when the list was cut (the next refresh sets it again).
     var messagesNext: String?
     /// The device feed read so far (ORCH-3535, issue 4459): nil in a file from before, then the feed is read from the start.
     var feed: KeptFeed? = nil
@@ -111,6 +127,74 @@ enum BackupExclusion {
         var u = url, values = URLResourceValues()
         values.isExcludedFromBackup = true
         try? u.setResourceValues(values)
+    }
+}
+
+/// Commands that did not reach the relay yet (their text included), beside the outbox: protected and kept out of
+/// backups, which UserDefaults cannot be (ORCH-5174).
+enum KeptCommands {
+    /// Where they were before; moved to the file on the first read.
+    static let oldDefaultsKey = "v2KeptCommands"
+
+    static func url(besideOutbox directory: URL) -> URL {
+        directory.deletingLastPathComponent().appendingPathComponent(directory.lastPathComponent + "-commands.json")
+    }
+
+    /// nil: there is a file, but it cannot be read now (before the first unlock); ask again later.
+    static func load(_ url: URL, moving defaults: UserDefaults = .standard) -> [JSONValue]? {
+        if let old = defaults.data(forKey: oldDefaultsKey) {
+            let list = (try? JSONDecoder().decode([JSONValue].self, from: old)) ?? []
+            if list.isEmpty || save(list, to: url) { defaults.removeObject(forKey: oldDefaultsKey) }
+            return list
+        }
+        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return (try? JSONDecoder().decode([JSONValue].self, from: data)) ?? []
+    }
+
+    /// The pairing is gone: nothing waiting is ever sent under the next one.
+    static func wipe(besideOutbox directory: URL, defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: oldDefaultsKey)
+        try? FileManager.default.removeItem(at: url(besideOutbox: directory))
+    }
+
+    @discardableResult
+    static func save(_ list: [JSONValue], to url: URL) -> Bool {
+        if list.isEmpty { try? FileManager.default.removeItem(at: url); return true }
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(list).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        } catch { return false }
+        BackupExclusion.exclude(url)   // an atomic write makes a new file: mark it every time
+        return true
+    }
+}
+
+/// Files of a message or ticket written to disk only to show or share them: one folder each under tmp, readable while
+/// the phone is unlocked, removed when the view goes and all together at sign-out (ORCH-5174).
+enum OpenedFiles {
+    static let previewPrefix = "orch-preview-", videoPrefix = "orch-video-"
+
+    static func folder(_ prefix: String, in root: URL = FileManager.default.temporaryDirectory) -> URL {
+        root.appendingPathComponent(prefix + UUID().uuidString, isDirectory: true)
+    }
+
+    /// The file `name` (already a safe name) in a new folder of its own; nothing stays behind when the write fails.
+    static func write(_ data: Data, name: String, prefix: String = previewPrefix, in root: URL = FileManager.default.temporaryDirectory) throws -> URL {
+        let folder = folder(prefix, in: root)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let url = folder.appendingPathComponent(name)
+            try data.write(to: url, options: [.atomic, .completeFileProtection])
+            return url
+        } catch { try? FileManager.default.removeItem(at: folder); throw error }
+    }
+
+    static func removeAll(in root: URL = FileManager.default.temporaryDirectory) {
+        let fm = FileManager.default
+        for name in (try? fm.contentsOfDirectory(atPath: root.path)) ?? [] where name.hasPrefix(previewPrefix) || name.hasPrefix(videoPrefix) {
+            try? fm.removeItem(at: root.appendingPathComponent(name))
+        }
     }
 }
 

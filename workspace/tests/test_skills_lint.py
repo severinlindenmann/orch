@@ -18,6 +18,9 @@ BUILTIN = ROOT / "workspace/src/orch/builtin"
 
 # Commands a person types (or the installer runs); no skill needs to teach them to an agent.
 HUMAN_ONLY = {
+    "relay reason",  # ORCH-6261: a person adds a reason to a declined request (helpers are refused)
+    # ORCH-4700: the owner's own tasks of the Manager and what it earned (its page; helpers are refused)
+    *(f"manager {x}" for x in ("read", "add", "remove", "propose", "set-up", "earned", "alone")),
     "relay act",  # ORCH-4802: the OK button of a Home line; `relay done` is the command for helpers
     "review run",  # ORCH-848: the signed-in person's Run it now click on a run card
     "review signin",  # ORCH-865: only the terminal window a sign-in card's Run it now opened runs it
@@ -28,6 +31,9 @@ HUMAN_ONLY = {
     "review answer",  # a person decides a card (agents are refused: needs_person)
     "review challenge",  # a person replays the evidence challenger (spends their credit; agents refused)
     *(f"relay contacts {x}" for x in ("accept", "withdraw", "unsigned")),  # a person's Contacts page clicks
+    *(
+        f"inbox {x}" for x in ("through", "gatekeeper", "level")
+    ),  # ORCH-6223: a person's clicks (agents are refused)
     "relay signin",  # a person pins the relay door (ORCH-3033; helpers are refused)
     "relay group add",  # a person adds a workspace to a chat (helpers are refused: they use ask-add)
     "ticket changes",  # a person sends a Review ticket back (agents are refused)

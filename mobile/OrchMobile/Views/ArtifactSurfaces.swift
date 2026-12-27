@@ -8,10 +8,18 @@ enum ArtifactSurfaceContent {
     case publish(PublishContent)
     case data(Data, name: String, mime: String)
     case quickLook(URL)
+    /// A .webm video: Quick Look cannot play it, WebKit can.
+    case webVideo(URL)
     case shareOnly(URL, name: String, size: Int)
     case link(URL)
     /// A code or text file, shown as text in the app (ORCH-3434): nothing in it runs.
     case text(String, name: String)
+
+    /// "Looks good" can be said about what is on screen here, a video or a sound too (ORCH-6277); a file only another app
+    /// shows, or a page behind a button, was not seen.
+    var canApprove: Bool {
+        switch self { case .shareOnly, .link: false; default: true }
+    }
 }
 
 /// A code or text file as plain monospaced lines: scrolls both ways, selectable; very long files show their start.

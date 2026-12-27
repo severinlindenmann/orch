@@ -1,7 +1,7 @@
 // Pulse (ORCH-4232, the owner picked C2 on ORCH-3984): every ticket's trace, live, from the workspace stream
 // (/api/activity, ORCH-4231). Seeded with this checkout's orch: a ticket a helper works on (steps and files in the
 // activity record), one that moved to Review, one with a plain question. The person: finds Pulse right under Live,
-// reads the since-you-left line and the question in Needs you, sees one trace per ticket with All helpers first,
+// reads the since-you-left line (a link to Review), sees one trace per ticket with All helpers first,
 // filters to Files, switches to Last 15 min, pauses (a new line waits, "Go on · 1 new"), goes on, opens a ticket's
 // lines and closes them with Esc, and unfolds the quiet tickets. Reload: the page is still there and live.
 const SEED = String.raw`
@@ -70,16 +70,14 @@ async function pulseWalk({ page, open, reload, orch, python, must, shot, until }
     await page.locator('[data-key="pulse-since"]', { hasText: /(question waits|questions wait) for you/ }).waitFor({ timeout: 20000 }).catch(() => {});
     const since = await page.locator('[data-key="pulse-since"]').innerText();
     must(/^(In the last hour|Since you left)/.test(since) && /(question waits|questions wait) for you/.test(since), 'the since-you-left line does not lead with the open question: ' + since);
-    // two rows show first: questions of other click-throughs on this server can stand before ours
-    const rest = page.locator('[data-pulse="needs-all"]');
-    if (await rest.count()) await rest.click();
-    must(/Which login button should stay/.test(await page.locator('[data-key="pulse-needs"]').innerText()), 'the question is not in Needs you');
+    must(await page.locator('[data-key="pulse-since-review"]').getAttribute('href') === '#review', 'the since-you-left line does not lead to Review');
+    must(await page.locator('[data-key="pulse-needs"]').count() === 0, 'Pulse still draws its own Needs you card');
     const all = page.locator('[data-key="pulse-all"]');
     must(/All helpers/.test(await all.innerText()) && /\b9\b steps/.test(await all.innerText()), 'All helpers does not count the 9 steps: ' + await all.innerText());
     const row = page.locator(`[data-key="pulse-row-${seeded.work}"]`);
     await row.waitFor();
     must(await row.locator('.pulse-svg path').count() === 1 && await row.locator('.pulse-file').count() === 3, 'the working ticket has no trace with 3 file dots');
-    must(await page.locator(`[data-key="pulse-row-${seeded.ask}"] .pulse-go`).count() === 1, 'the ticket with the question does not point to Needs you');
+    must(/Needs you/.test(await page.locator(`[data-key="pulse-row-${seeded.ask}"] .pill`).innerText()), 'the ticket with the question has no Needs you pill');
     await shot('pulse-1280');
 
     // ORCH-4755: on a phone every row and its "Needs you" link are 44 px to tap

@@ -102,6 +102,16 @@ def test_the_spoken_summary_is_the_summary(proj, monkeypatch, helper):
     assert sent[-1]["speak"]["summary"] == "Two things need you."
 
 
+def test_the_lines_that_give_a_send_command_name_the_summary(proj, monkeypatch):
+    """ORCH-6243: the phone message line and the pass-a-message-on line, so a long text is not refused."""
+    monkeypatch.setattr(chat, "_contacts_list", lambda root: [{"can": {"chat": True}}])
+    phone = {"id": "m_abcdefghijklmnop", "from": "ph_abcdefghij", "type": "text", "body": {"text": "Hi"}}
+    inbox = cli_clients._inbox_line({"message": phone, "note": ""}, proj)
+    for line in (inbox, chat._pass_on_lines(proj)[0]):
+        assert "orch relay send" in line and msgsummary.reply_hint().strip() in line
+    assert "\n" not in inbox and inbox.endswith("[m_abcdefghijklmnop]")
+
+
 def _row(key, why, **kw):
     return {"ticket": "t_" + key, "key": key, "title": "T " + key, "why": why, "sent_back": False, **kw}
 

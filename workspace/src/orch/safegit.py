@@ -1044,6 +1044,37 @@ def run_bytes(
     return _raw_bytes(argv, cwd, timeout, None, root, extra or None, max_bytes)
 
 
+# ---------------------------------------------------------------- a copy's own origin (ORCH-5363)
+
+_BRANCH = re.compile(r"(?!.*(\.\.|//|@\{|\.lock$))[A-Za-z0-9_][A-Za-z0-9._/+-]{0,199}")
+
+
+def origin(what: str, branch: str, cwd: Path, timeout: float = 300) -> tuple[int, str]:
+    """`fetch` the newest `branch` of origin into origin/<branch>, or `push` the branch of that name: (exit
+    code, error text). With the person's own login for that remote, and without hooks or a file watcher: a
+    pre-push hook could run code that just came back from another computer. Never forced, never a prompt."""
+    if what not in ("fetch", "push") or not _BRANCH.fullmatch(branch):
+        return REFUSED, f"{branch} is not a branch name orch can {what}"
+    ref = f"refs/heads/{branch}"
+    words = {
+        "fetch": ["fetch", "-q", "--no-tags", "--no-recurse-submodules", "origin"],
+        "push": ["push", "-q", "--no-verify", "--recurse-submodules=no", "-u", "origin"],
+    }[what]
+    spec = f"+{ref}:refs/remotes/origin/{branch}" if what == "fetch" else f"{ref}:{ref}"
+    quiet = ["-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false"]
+    try:
+        r = subprocess.run(
+            ["git", *quiet, *words, spec], cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True,
+            encoding="utf-8", errors="replace", timeout=timeout,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+        )  # fmt: skip
+    except subprocess.TimeoutExpired:
+        return 124, f"git {what} took longer than {int(timeout)} s"
+    except OSError as e:
+        return CANNOT_START, str(e)
+    return r.returncode, r.stderr.strip()
+
+
 # ---------------------------------------------------------------- outside add-ons (ORCH-4320)
 # `orch addon add <git link>` fetches ONE commit of a repository the person names into a folder orch made
 # itself (never a workspace, never a copy). The calls below build their own fixed argv: the repository is

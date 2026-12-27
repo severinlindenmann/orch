@@ -42,7 +42,7 @@ def calm(monkeypatch):
     monkeypatch.setattr(runs_live, "_pressure", lambda root: None)
     monkeypatch.setattr(runs_live, "_full", lambda root: None)
     monkeypatch.setattr(runs_live, "_held", lambda root, by="": None)
-    monkeypatch.setattr(dispatcher, "_load", lambda: (1.0, 8))
+    monkeypatch.setattr(runs_live, "_load", lambda: (1.0, 8))
 
 
 def _dispatcher_on(proj):
@@ -337,7 +337,7 @@ def test_the_record_of_a_killed_helper_does_not_count_as_a_helper(proj, starts, 
     gone.wait()
     runs.claim(proj, tid, "human:tester", "generic", pid=gone.pid)
     tickets.apply_op(proj, tid, lambda x: x.update(status=status), by="agent:x")
-    assert runs.read(proj, tid) and not runs.held(proj, tid)
+    assert runs.read(proj, tid) and not runs.snapshot(proj, tid).held
     _item(proj, "m_place00000000020", "csv")
     r = inbox_place.put(proj, "m_place00000000020", tid, how="person", by="human:tester")
     assert (r["started"], r.get("why_not") or "") == (started, why)
@@ -384,3 +384,14 @@ def test_a_long_item_keeps_its_marks_in_the_helpers_start_prompt(proj, starts, c
         assert "Why here: put here by hand" in prompt  # orch's last line outlives their length
         theirs = [ln for ln in prompt.splitlines() if "Owner decision" in ln or "From your person" in ln]
         assert len(theirs) >= 2 and all(ln.startswith("  > ") for ln in theirs)
+
+
+def test_a_helper_puts_an_item_of_the_chat_but_moves_none_off_a_ticket(proj):
+    """ORCH-6334: moving is a person's (inbox_chat.move); the refusal names the command a person runs."""
+    mid = "m_place00000000040"
+    _item(proj, mid, "the csv download breaks")
+    a, b = _ticket(proj, "Export to CSV fails"), _ticket(proj, "Tax return")
+    assert inbox_place.put(proj, mid, a, how="agent", by="agent:claude")["put"] is True
+    with pytest.raises(Refused, match=f"Only a person moves it: orch chat move {mid}"):
+        inbox_place.put(proj, mid, b, how="agent", by="agent:claude")
+    assert _chat_lines(proj, b) == []

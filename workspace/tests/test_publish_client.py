@@ -394,7 +394,7 @@ def test_encoded_link_keys_and_app_view_tokens_never_land_in_a_ticket(proj, run,
     # a write that never passed the scan (a ticket from another workspace, a hand-made file) is stripped too
     t = tickets.load(proj, tid)
     t["summary"] = f"app at {app}, theirs at /a/crm/?token={foreign}, key {key}"
-    tickets._write(proj, t)
+    tickets.write(proj, t)
     text = (proj / ".orch/tickets" / f"{tid}.json").read_text("utf-8")
     assert not any(v in text for v in (key, token, foreign))
     assert (
@@ -539,6 +539,16 @@ def test_days_and_permanent_conflict(proj, run, pub):
     assert run("publish", "file", "a.txt", "--days", "3", "--permanent")[0] == 2
 
 
+def test_list_shows_the_whole_link_of_a_shared_file_again(proj, run, pub):
+    """ORCH-6244: sharing prints the link once; the list gives it again, the page view never does."""
+    connect(run, pub)
+    (proj / "a.txt").write_text("x")
+    link = json.loads(run("publish", "file", "a.txt", "--json")[1])["link"]
+    assert "#k=" in link and link in run("publish", "list")[1]
+    assert [f["link"] for f in publish.list_all(proj, quick=True)["files"]] == [link]
+    assert "#k=" not in run("publish", "view", "--json")[1]
+
+
 def test_list_and_delete_file(proj, run, pub):
     connect(run, pub)
     (proj / "a.txt").write_text("x")
@@ -622,7 +632,7 @@ def test_deploy_auth_precedence(tmp_path):
     (f / "app.toml").write_text('name = "my-app"\nstack = "static"\nauth = true\n')
     sent = {}
 
-    def fake_api(root, method, path, body=None):
+    def fake_api(root, method, path, body=None, **kw):
         sent["body"] = body
         return {"name": "x", "url": "https://h/a/x", "status": "running", "expires_at": None}
 
@@ -774,6 +784,23 @@ def test_app_restart_stop_delete(proj, run, pub):
     assert "weekly-report" in run("publish", "list")[1]
     assert run("publish", "delete", "weekly-report")[0] == 0
     assert "weekly-report" not in pub.apps
+
+
+def test_a_restart_that_did_not_start_the_app_says_so_with_the_next_step(proj, run, pub, monkeypatch):
+    """ORCH-5665: the server answers a restart with status "failed" when the app does not pass its health
+    check. The line says it did not start and what to do (R8.4), never only 'is now failed'."""
+    connect(run, pub)
+    make_app(proj)
+    run("publish", "app", "myapp")
+    monkeypatch.setattr(
+        publish, "app_action", lambda root, name, verb: {"name": "weekly-report", "status": "failed"}
+    )
+    code, out, _ = run("publish", "restart", "weekly-report")
+    assert code == 0
+    assert "weekly-report did not start and is down now" in out and "is now failed" not in out
+    assert "orch publish env list weekly-report" in out and "orch publish restart weekly-report" in out
+    assert "Its log shows when you deploy it again" in out
+    assert "did not start" not in run("publish", "stop", "weekly-report")[1]
 
 
 def test_file_too_big_is_refused_locally(proj, run, pub, monkeypatch):
@@ -1598,6 +1625,16 @@ def test_env_from_a_dotenv_file(proj, run, pub):
     pub.env.clear()
     assert run("publish", "env", "set", "weekly-report", "RAW", "--from", "app.env")[0] == 0
     assert pub.env["weekly-report"] == {"RAW": "x$Y #z"}
+
+
+def test_env_from_a_dotenv_file_with_a_byte_order_mark(proj, run, pub):
+    """ORCH-5665: Windows PowerShell 5 writes UTF-8 with a byte order mark; line 1 was refused as not
+    NAME=value."""
+    _deployed(proj, run, pub)
+    (proj / "app.env").write_bytes(b"\xef\xbb\xbfAPI_KEY=abc\r\nSECOND=x\r\n")
+    code, _, err = run("publish", "env", "set", "weekly-report", "--from", "app.env")
+    assert code == 0, err
+    assert pub.env["weekly-report"] == {"API_KEY": "abc", "SECOND": "x"}
 
 
 def test_dotenv_quoted_values_with_comments_and_broken_quotes():

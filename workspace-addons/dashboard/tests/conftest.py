@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -147,7 +148,10 @@ else:
 
 
 # orch_ui lives in the workspace package; in this add-on's own test env it is found by path.
-sys.path.insert(0, str(HERE.parents[2] / "workspace" / "src"))
+CORE_SRC = str(HERE.parents[2] / "workspace" / "src")
+sys.path.insert(0, CORE_SRC)
+# a started `python -m orch_dashboard` finds it the same way (orch.runfiles, ORCH-4756)
+os.environ["PYTHONPATH"] = os.pathsep.join(p for p in (CORE_SRC, os.environ.get("PYTHONPATH")) if p)
 
 
 @pytest.fixture
@@ -183,6 +187,11 @@ if mode == "held":  # ORCH-3412: another session holds the ticket (core runs.ref
 if mode == "ended" and a[:2] == ["run", "start"]:
     print(json.dumps({{"ok": True, "run": "r_abc12345", "holder_ended": "The earlier session of agent:claude on this ticket has ended (last write 19:46, 85 min ago)."}}))
     sys.exit(0)
+if mode == "startfail" and a[:1] == ["start"]:  # ORCH-5109: one add-on did not start
+    print(json.dumps({{"workspace": "/w", "addons": [{{"addon": "monitor", "running": False, "error": "See .orch/run/monitor/monitor.log"}},
+                       {{"addon": "hello", "running": True, "pid": 5}}], "error": "monitor did not start."}}))
+    sys.stderr.write("Refused: monitor did not start.\\n")
+    sys.exit(2)
 if mode == "refuse":
     print(json.dumps({{"error": "Nope, not allowed."}}))
     sys.stderr.write("Refused: Nope, not allowed.\\n")

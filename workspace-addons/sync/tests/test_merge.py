@@ -619,7 +619,7 @@ def test_core_and_merge_trim_runs_identically(monkeypatch):
     many = [run("r", f"2026-11-09T11:00:{i:02d}Z", exit=i) for i in range(9)]
     notes = [{"type": "note", "ref": f"n{i}"} for i in range(75)]
     odd = {"type": "note", "ref": "Grüße 日本語 \u2603", "z": [1, {"b": 2, "a": 3}]}
-    assert merge._canon(odd) == tickets._canon(odd)
+    assert merge._canon(odd) == tickets.canon(odd)
     for case in (hostile + many, ties, ties + hostile + many, notes + many + ties, many[:3]):
         assert tickets.trim_runs(list(case)) == merge.trim_runs(list(case))
 

@@ -60,7 +60,7 @@ test('the live page is the wall under the add-on\'s own name, with no Preview ta
   assert.equal(all(page).filter(x => x.tag === 'iframe').length, 0);
   ctx.snapshot = true;  // a shared copy: the name and one plain line, no wall
   const copy = ctx.liveNextPage({kind:'live', id:'focus', path:''});
-  assert.match(text(copy), /^Focus Live sessions show only on the computer the helpers work on\.$/);
+  assert.match(text(copy), /^Focus Live sessions are not in a shared copy\. Open the dashboard of this workspace to see them\.$/);
   assert.equal(all(copy).some(x => x.attrs?.['data-key'] === 'live-wall'), false);
 });
 test('an add-on without a page keeps its own tab; path tricks fall back', () => {
@@ -275,4 +275,14 @@ test('the layer puts the keyboard back into the pane after a repaint, until the 
   ctx.api.want({id:'t_a', until:Date.now() - 1}); ctx.api.take(); assert.equal(pane.focused, 2); assert.equal(ctx.api.w, null, 'expired');
   assert.match(layerSrc, /tabindex:'-1', 'aria-label'/, 'the pane can take the keyboard');
   assert.match(layerSrc, /liveLayerPad\(\);\n  liveLayerTake\(\);/, 'every paint');
+});
+// ORCH-4795: Insights is the Work part of Usage. A saved link opens that; with Usage off, its place in Settings.
+test('an old Insights link opens the Work part of Usage, or its place in Settings', () => {
+  const USAGE = {name:'usage', page:{path:'/'}, dashboard:{label:'Usage'}};
+  for (const old of ['#addon/insights', '#addon/insights/settings', '#addon/insights#x']) {
+    assert.deepEqual({...route(old, [USAGE])}, {kind:'page', id:'usage', path:'', inner:'work', hash:'#addon/usage#work'}, old);
+    assert.deepEqual({...route(old, [OTHER])}, {kind:'settings', hash:'#settings', tab:'addons', addon:'usage'}, old);
+  }
+  assert.equal(route('#addon/insights', [{name:'insights', page:{path:'/'}, dashboard:{label:'Mine'}}]).id, 'insights', 'an own add-on of that name keeps its address');
+  assert.deepEqual({...route('#addon/usage#work', [USAGE])}, {kind:'page', id:'usage', path:'', inner:'work', hash:'#addon/usage#work'});
 });

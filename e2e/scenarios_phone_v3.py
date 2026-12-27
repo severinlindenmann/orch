@@ -472,3 +472,36 @@ def p10(e):
     got = listed()
     check(got[ans]["seen"] is True and got[peer]["seen"] is True, f"still unseen: {got.get(ans)} {got.get(peer)}")
     return "listing survives the proposal answer; ticket made; the later text became a request and started the helper"
+
+
+@scenario("V3-P11", local_only=True)
+def p11(e):
+    """The Inbox tab (ORCH-4005, ORCH-5946): what this phone shared into the Inbox comes back in the workspace's Inbox
+    view, in the list the tab reads (`GET /v1/phone/messages`), through a relay that serves the feed. No other phone
+    gets this phone's view, and no device gets it as a chat item."""
+    ids, ph = pair2(e, ["Pilatus"], "V3-P11 phone")
+    _, other = pair2(e, ["Pilatus"], "V3-P11 other phone")
+    ws = ids["Pilatus"]
+    words = "Counter is 3.20 m " + uid()[:6]
+    r = send(e, ph, ws, text=words, drop=True)
+    check(r.status == 201, f"share into the Inbox: {r}")
+    inbox(e)
+    serves = json.loads((e.ws("Pilatus") / ".orch/run/relay/serves.json").read_text())["serves"]
+    check("fanout" in serves, f"this relay does not serve the feed: {serves}")
+    r = send(e, ph, ws, general=True, inbox={"do": "load"})
+    check(r.status == 201, f"load: {r}")
+    inbox(e)
+
+    def views(p):
+        return [m for m in from_ws(e, p, ws) if "inbox_view" in m["body"]]
+
+    got = views(ph)
+    items = [it for m in got for g in m["body"]["inbox_view"]["groups"] for it in g["items"]]
+    check(any(it.get("words") == words and it["where"] == "waiting" for it in items),
+          f"the shared words are not in the Inbox tab's list: {from_ws(e, ph, ws)}")
+    mine = {m["id"] for m in got}
+    check(not any(m["id"] in mine for m in views(other)), "the other phone got this phone's view")
+    for p in (ph, other):
+        chat = [m for m in feed_from(e, p, ws) if m["id"] in mine or str(m.get("summary")).startswith("Inbox:")]
+        check(not chat, f"an Inbox view went out as a chat item: {chat}")
+    return "shared words reach the Inbox tab's list; no other phone and no chat gets the view"

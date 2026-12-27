@@ -4,14 +4,14 @@ workspaces, every person step a click in the real dashboard page, once on a comp
 
     sh e2e/run.sh MSG-STORY          pictures and report.md in e2e/out/story (or $E2E_SHOTS/story)
 
-It needs Playwright with Chromium (PW_DIR=<folder with node_modules/playwright>; skipped without it) and builds
-the relay and publish servers first. About 5 minutes once they are built. On a spare computer (skill extra-power;
-clickthrough/spare.cjs puts the pinned Playwright there and says its folder):
+It needs Playwright with Chromium (PW_DIR=<folder with node_modules/playwright>; skipped without it, in CI red)
+and builds the relay and publish servers first. About 5 minutes once they are built.
+On a spare computer (skill extra-power; clickthrough/spare.cjs puts the pinned Playwright there and says its folder):
 `extra-power run --name story -- sh -c 'PW_DIR=$(node workspace-addons/dashboard/clickthrough/spare.cjs) sh e2e/run.sh MSG-STORY'`,
 then `extra-power fetch story e2e/out/story`.
 
 Where it runs by itself (docs/ci-checks.md): on every pull request that touches the relay path or the dashboard
-(e2e-story.yml, shown) and in the nightly full e2e (part `rest`).
+(e2e-story.yml, shown) and in the nightly full e2e (part `long`).
 
 Management (A) and Fernscout (B) are the workspaces of scenarios_w2w.net: real orch, the real local relay, the
 automation add-on, one pass = `orch automation run --once`. Both serve their dashboard. A's helper is the scripted
@@ -27,6 +27,9 @@ The story, per width (story_walk.cjs does the clicks):
   5. A, page: Review, Close it. The ticket is Done on the page, after a reload and in its file; both Chats show
      the question and the answer.
 
+B's ticket stays open, waiting on A, when the second width starts: A's next question must still be a new request
+with its own card, and B's helper starts only after Work on it (ORCH-5735).
+
 Every step is tried even when an earlier one failed (the harness then does that step as the person would with
 the CLI and says so), so one run lists every fault. The scenario is red when any fault was met."""
 
@@ -34,12 +37,13 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import time
 from pathlib import Path
 
 import lib
-from lib import Skip, check, free_port, scenario, wait_for
+from lib import Fail, Skip, check, free_port, scenario, wait_for
 from scenarios_w2w import F, M, net
 
 HERE = Path(__file__).parent
@@ -48,7 +52,7 @@ REPO = "https://github.com/standin/story/pull/"
 WIDTHS = {"desk": 1280, "phone": 390}
 # Breaks this run met that have their own ticket: (words of the fault, ticket). Said, never red. Delete a line when
 # its ticket is fixed: the step then has to pass.
-KNOWN = (("the Check card is not on Review right after the merge", "ORCH-5734"),)
+KNOWN: tuple[tuple[str, str], ...] = ()
 
 # GitHub is never reached. The stand-in answers the few questions orch asks about a pull request of standin/story
 # (open, green, one head commit per number) and "merges" by writing a line; a merged one then says MERGED.
@@ -94,7 +98,9 @@ def story(e):
 
     pw, node = find_pw_dir(), find_node(e.path)
     if not pw or not node:
-        raise Skip("no Playwright (PW_DIR) or no node on this machine")
+        why = "no Playwright (PW_DIR) or no node on this machine"
+        # in CI a story that did not run is never a green check
+        raise Fail(why) if os.environ.get("CI") else Skip(why)
     out = Path(os.environ["E2E_SHOTS"]) / "story" if os.environ.get("E2E_SHOTS") else HERE / "out" / "story"
     out.mkdir(parents=True, exist_ok=True)
     for old in out.glob("*"):
@@ -314,17 +320,19 @@ def story(e):
             fault(tag, f"close: after Close it the ticket file says {a_ticket(tid)['status']}, not done")
         stage(tag, "after", title=title, ticket=tid, question=question)
         say(f"[{tag}] story ended: ticket {tid} is {a_ticket(tid)['status']}")
-        # B's person is done with the request too. Left open, B's ticket waits on Management and takes A's next
-        # question as its answer, with no card for B's person (ORCH-5735): each width starts from a clean B.
-        for x in n.tickets(F):
-            if x["status"] not in ("done", "dropped") and not x.get("general"):
-                e.person(F, "ticket", "status", x["id"], "done", ok=False)
 
     for tag in WIDTHS:
         try:
             run(tag)
         except lib.Fail as x:
             fault(tag, f"the story stopped: {str(x)[:400]}")
+    if faults:  # the run's folder goes with the run: keep what says why beside the report
+        for f in (e.tmp / "relay.log", alog, *n.logs.values()):
+            if f.is_file():
+                shutil.copy(f, out)
+        for name in (M, F):
+            rc, o, err = e.orch(name, "relay", "key", ok=False)
+            say(f"{name}: orch relay key exit {rc}: {' '.join((err or o).split())[:300]}")
     say(f"{len(faults)} fault(s), {len(known)} known break(s)")
     check(not faults, f"{len(faults)} fault(s), all in {report}: " + " || ".join(faults))
     marks = (

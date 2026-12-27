@@ -38,6 +38,7 @@ KEY_NAME = re.compile(
     r"bearer|credentials?|sig[a-z]*)\Z"
 )
 ADDRESS = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://\S+")  # also inside an argument
+UUID = re.compile(r"(?i)(?<![0-9a-z])[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![0-9a-z])")
 RANDOM = re.compile(r"[A-Za-z0-9_+=~-]{16,}\Z")
 
 
@@ -286,15 +287,18 @@ def _address_holds_key(url: str) -> bool:
     )
 
 
-def holds_key(root: Path, shape: dict) -> bool:
-    """Whether the arguments or the address carry a key. Rather once too often: the person can still add
-    such a server by hand (orch mcp add)."""
+def holds_key(root: Path, shape: dict, *, ids_ok: bool = False) -> bool:
+    """Whether the arguments or the address carry a key. Rather once too often. ids_ok (orch mcp add): a plain
+    UUID, as in the address of one company's tenant, is no key unless its name says so; a server a move
+    refuses only for that can still be added by hand."""
     from orch import secretscan
 
     url = shape.get("url")
     words = [url] if url else [shape["command"], *shape["args"]]
     if secretscan.find("\n".join([*words, " ".join(words)]), root, strict=False):
         return True
+    if ids_ok:
+        words = [UUID.sub("id", w) for w in words]
     if any(_address_holds_key(u) for w in words for u in ADDRESS.findall(w)):
         return True
     if url:
@@ -432,8 +436,11 @@ def move(
         if row["own_signin"]:
             row["entry"]["signin"] = "computer"
         key = row["key"]
-        # orch's own sign-in is never replaced by the tool's older key
-        row["kept"] = mcpsignin.state(root, new, "workspace", _shape(row["entry"])) == "signed-in"
+        # orch's own sign-in is never replaced by the tool's older key; one left of a removed server does
+        # not count: a server new on the list starts signed out (mcplist.put forgets it, ORCH-4847)
+        row["kept"] = (
+            old is not None and mcpsignin.state(root, new, "workspace", _shape(row["entry"])) == "signed-in"
+        )
         if key and not row["kept"]:
             why = key_problem(root, new, key)
             var = key.get("env")

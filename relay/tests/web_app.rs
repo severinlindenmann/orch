@@ -421,11 +421,17 @@ async fn sign_in_makes_a_web_device_and_reach_is_rights_and_switch_and_no_veto()
         .await;
     assert_eq!(s, 200, "{v}");
     assert_eq!(v["workspace_off"], true);
+    // ORCH-5464: the names relay-api.md gives the workspace; `on` stays the admin's switch
+    assert_eq!(v["off_here"], true);
+    assert_eq!(v["on"], true);
+    assert_eq!(v["url"], "https://relay.test/app");
     assert_eq!(phone_ws(&t, &ck).await.1, vec![a.id.clone()]);
     // whoami tells the workspace about the switch and its own off
     let (_, me) = t.call(&b, "GET", "/v1/whoami", None).await;
     assert_eq!(me["web_app"]["on"], true);
     assert_eq!(me["web_app"]["workspace_off"], true);
+    assert_eq!(me["web_app"]["off_here"], true);
+    assert_eq!(me["web_app"]["url"], "https://relay.test/app");
     // the admin takes Anna's right on Alpha away: gone at once
     let (s, _) = t
         .admin_json(
@@ -437,8 +443,13 @@ async fn sign_in_makes_a_web_device_and_reach_is_rights_and_switch_and_no_veto()
     assert_eq!(s, 200);
     assert_eq!(phone_ws(&t, &ck).await, (200, vec![]));
     // Beta back on: there again; the stored list follows (the devices' fan-out reads it)
-    t.call(&b, "PUT", "/v1/me/web-app", Some(json!({"off": false})))
+    let (_, v) = t
+        .call(&b, "PUT", "/v1/me/web-app", Some(json!({"off": false})))
         .await;
+    assert_eq!(
+        (&v["off_here"], &v["workspace_off"]),
+        (&json!(false), &json!(false))
+    );
     assert_eq!(phone_ws(&t, &ck).await.1, vec![b.id.clone()]);
     let dev = device_of(&t, &p.id);
     let stored: String = t
@@ -973,6 +984,43 @@ async fn an_always_answer_from_the_web_app_needs_a_fresh_code() {
         assert!(check(&perm, "Always"));
     }
     let _ = ck;
+}
+
+/// ORCH-5154: a right code at "Type a fresh code" starts the count of wrong codes again, as a right code at the
+/// sign-in does. Before, typos spread over a quarter hour locked the person out with right codes in between.
+#[tokio::test]
+async fn a_right_fresh_code_starts_the_count_of_wrong_codes_again() {
+    let t = start().await;
+    let a = t.add_ws("Alpha").await;
+    let p = person(&t, "Rosa", rights(&[(&a, "owner")])).await;
+    let ck = sign_in(&t, &p).await;
+    let step_up = |code: String| {
+        let r = app_req(&t, reqwest::Method::POST, "/app/stepup", Some(&ck));
+        async move {
+            r.json(&json!({"code": code}))
+                .send()
+                .await
+                .unwrap()
+                .status()
+                .as_u16()
+        }
+    };
+    for _ in 0..4 {
+        assert_eq!(step_up("000000".into()).await, 403);
+    }
+    assert_eq!(step_up(fresh_code(&t, &p)).await, 200);
+    // one more typo is the first of a new count, not the fifth of the old one
+    assert_eq!(step_up("000000".into()).await, 403);
+    assert_eq!(
+        step_up(fresh_code(&t, &p)).await,
+        200,
+        "a right code after one typo is taken"
+    );
+    // five wrong codes in a row still mean a wait, also for the right code
+    for _ in 0..5 {
+        assert_eq!(step_up("000000".into()).await, 403);
+    }
+    assert_eq!(step_up(fresh_code(&t, &p)).await, 429);
 }
 
 // ---------- sign-out, Reset ----------

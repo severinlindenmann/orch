@@ -19,7 +19,7 @@ function context(items, hash = '#tickets', runs = {}) {
     heading:(...text) => h('h1', {}, text), now:() => new Date(), parse:() => null, capitalise:v => v,
     overdue:t => helpers.dueLate(t.due, t.status, new Date()), dueText:t => t.due ? 'Due ' + t.due : '',
     emptyRow:text => h('p', {}, text), card:(key, title, count, body) => h('section', {}, title, count, body),
-    activeTicket:() => true, ticketAttentionChip:() => null, titleTag:() => null});
+    activeTicket:() => true, titleTag:() => null});
   for (const file of ['home', 'tickets']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/' + file + '.js'), 'utf8'), c);
   return c;
 }
@@ -47,6 +47,14 @@ test('helpers: time and money words, totals, stuck lines, this week', () => {
   assert.equal(helpers.inThisWeek({}, 'open', wed), false);
   assert.equal(helpers.inThisWeek({done_at:new Date(2026, 10, 17).toISOString()}, 'done', wed), true);
   assert.equal(helpers.inThisWeek({done_at:new Date(2026, 10, 14).toISOString()}, 'done', wed), false);
+});
+
+test('ORCH-4802: with no due day and no time or cost loaded, those two columns are left out', () => {
+  const c = context([{id:'a', key:'D-1', title:'Plain', status:'open'}], '#tickets', {});
+  const table = c.ticketTable(c.filteredTickets());
+  assert.deepEqual(nodes(table, n => n.tag === 'th' && n.attrs?.scope === 'col').map(text).slice(1), ['Tasks', 'Last change', 'State', 'Actions']);
+  assert.equal(nodes(table, n => /due-cell|spend-cell/.test(n.attrs?.className || '')).length, 0);
+  assert.equal(nodes(table, n => n.attrs?.['data-key'] === 'group-open')[0].children[0].attrs.colSpan, 5);
 });
 
 test('tickets list: Due and Time · cost columns, stuck chip and line, This week and Stuck views with a total', t => {
@@ -77,10 +85,11 @@ test('tickets list: Due and Time · cost columns, stuck chip and line, This week
   assert.match(text(row('a')), /Past its due date/);
   assert.doesNotMatch(text(row('c')), /Blocked/);
   const chips = nodes(c.viewChips(), n => n.attrs?.['data-key']?.startsWith('view-chip-')).map(text);
-  assert.ok(chips.includes('This week'));
+  assert.ok(!chips.some(c => /This week|Blocked/.test(c)), 'ORCH-4985: a chip only while its link is open');
   const stuckIds = c.filterTickets(items, '', false, '', '', 'stuck').map(t => t.id);
   assert.ok(stuckIds.includes('a') && !stuckIds.includes('f') && !stuckIds.includes('c'));
   c = context(items, '#tickets?view=this-week', {});
+  assert.ok(nodes(c.viewChips(), n => n.attrs?.['data-key'] === 'view-chip-this-week')[0].attrs['aria-current'], 'the open view has its chip');
   const week = c.filteredTickets().map(t => t.id);
   assert.deepEqual(week.sort(), ['a', 'b', 'e']);
   const total = nodes(c.ticketTable(c.filteredTickets()), n => n.attrs?.['data-key'] === 'week-total')[0];

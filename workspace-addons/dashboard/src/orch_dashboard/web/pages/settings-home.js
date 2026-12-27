@@ -1,20 +1,30 @@
 'use strict';
 // Settings layout M (ORCH-4149, the owner's pick on ORCH-4146 q2, words approved on q3; tabs like draft C and no
-// Can do now / Cannot do, owner on ORCH-4149 q4): every page of Settings is a tab on the left (SH_TABS). The first
+// Can do now / Cannot do, owner on ORCH-4149 q4): every page of Settings is a tab on the left (SH_TABS, under four headings: SH_GROUPS, ORCH-5016). The first
 // tab, Add-ons, is the Marketplace (ORCH-4319, the owner's pick B on ORCH-3575): ONE list of every add-on, grouped by
 // where it comes from (Built in, From orch; orch's marketplace index gives each add-on's tier), a find box and
 // All / On / Not added. Every row says where it comes from in words (no colour), opens in place for why and Remove,
 // and ends in its switch, or Add when it is not here yet. "What helpers may do" (#settings/rules) is draft C's table.
 // Mockup: workspace-addons/dashboard/mockup/settings/settings.html. Looks: master widgets.css "Add-on list" (gallery: Settings home).
 
-// The tabs of Settings, in order (draft C's left column): home is the Add-ons tab. The add-on with the phone panel
-// gets its own tab after People (settings.js adds it); Sign-in and Inbox are left out of a saved snapshot.
-const SH_TABS = ['home', 'rules', 'limits', 'safety', 'notify', 'agent', 'copies', 'people', 'inbox', 'signin', 'problems', 'general', 'about'];
+// The pages of Settings under four headings (ORCH-5016, option A: same pages and addresses, sorted): [heading, pages].
+// home is the add-on list. The add-on with the phone panel gets its own entry after it (settings.js adds it); Sign-in
+// and Inbox are left out of a saved snapshot. Safety rules is the last card of
+// "What helpers may do" (ORCH-4802), no page of its own.
+const SH_GROUPS = [
+  ['Add-ons', ['home', 'inbox']],
+  ['Helpers', ['agent', 'rules', 'limits']],
+  ['This workspace', ['general', 'people', 'signin', 'notify', 'copies']],
+  ['Help', ['problems', 'about']],
+];
+const SH_TABS = SH_GROUPS.flatMap(g => g[1]);
+// What a page is called in the list where its page name would repeat its heading.
+const SH_TAB_NAMES = {home:'All add-ons', general:'Name and look'};
 // The pages of Settings: [address, name, line]
 const SH_PAGES = {
   agent:['Your helper', 'Which program does the work and what it needs.'],
   rules:['What helpers may do', 'What a helper does without asking, and when it asks you first.'],
-  limits:['Limits', 'Every cap in one place: money, helpers at once, tickets per day.'],
+  limits:['Limits', 'Every cap in one place: helpers, money, this computer.'],
   safety:['Safety rules', 'What no helper may ever touch, whatever else you allow.'],
   notify:['Notifications', 'What your phone is told about, and quiet hours.'],
   copies:['Working copies', 'Several helpers at once, each in its own copy of your folder.'],
@@ -65,7 +75,14 @@ function shAddons(settings) {
   return out.sort((x, y) => x.label.localeCompare(y.label));
 }
 const shWords = r => [r.label, r.name, r.line, SH_TIERS.find(t => t[0] === r.tier)?.[3] || ''].join(' ').toLowerCase();
-const shHit = (r, q) => !String(q || '').trim() || String(q).trim().toLowerCase().split(/\s+/).every(w => shWords(r).includes(w));
+// The search words of what was typed: punctuation and filler words do not have to be in an add-on's text.
+const SH_FILLER = new Set(['a', 'an', 'the', 'my', 'from', 'to', 'i', 'me', 'for']);
+function shTerms(q) {
+  const all = String(q || '').toLowerCase().split(/[\s,;:]+/).map(w => w.replace(/^[.!?]+|[.!?]+$/g, '')).filter(Boolean);
+  const some = all.filter(w => !SH_FILLER.has(w));
+  return some.length ? some : all;
+}
+const shHit = (r, q) => shTerms(q).every(w => shWords(r).includes(w));
 const SH_SHOW = {all:() => true, on:r => r.state === 'on', none:r => r.state === 'none'};
 // The control at the end of a row: Add when it is not here yet (the add list opens with it ticked: its consent, one
 // run), else its switch.
@@ -98,13 +115,15 @@ function shRow(r) {
   const head = h('button', {type:'button', className:'mkt-row-a', 'aria-expanded':open, 'aria-controls':open ? 'settings-row-body-' + r.name : null, 'data-action':'settings-addon-open', 'data-name':r.name, 'data-key':'settings-row-open-' + r.name},
     h('span', {className:'chev', 'aria-hidden':'true'}),
     h('span', {className:'grow'}, h('span', {className:'mkt-row-n'}, settingsText('strong', {}, r.label), tags),
-      settingsText('span', {className:'meta'}, r.line), settingsText('span', {className:'mkt-src', 'data-key':'settings-src-' + r.name}, r.tier === 'link' ? lkFrom(r.addon.link) : t[3])));
+      settingsText('span', {className:'meta'}, r.line),
+      // ORCH-4802: a built-in or orch add-on stands under a heading that says so; a row names its source only otherwise
+      r.tier === 'built-in' || r.tier === 'orch' ? null : settingsText('span', {className:'mkt-src', 'data-key':'settings-src-' + r.name}, r.tier === 'link' ? lkFrom(r.addon.link) : t[3])));
   return h('div', {className:'mkt-row' + (open ? ' is-open' : ''), 'data-key':'settings-row-' + r.name, 'data-find':shWords(r), hidden:!shHit(r, shQuery)},
     h('div', {className:'mkt-row-h'}, head, shControl(r)), open ? shRowBody(r) : null);
 }
 // the find box hides rows in place (no redraw while typing); a group with nothing left hides, and the page says so
 function shFilterRows(root) {
-  const q = String(shQuery || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const q = shTerms(shQuery);
   for (const row of root.querySelectorAll('[data-find]')) row.hidden = !q.every(w => row.dataset.find.includes(w));
   for (const g of root.querySelectorAll('[data-tier-group]')) g.hidden = !g.querySelector('[data-find]:not([hidden])');
   const none = root.querySelector('[data-key="settings-none"]');
@@ -305,6 +324,13 @@ async function ownSend(args, key, name) {
   if (!res.ok) ownError[name] = res.text || 'That did not work. Nothing was changed.';
   return res.ok ? res.state?.addon_link?.card || null : null;
 }
+// The open row's card, read once. One read at a time: a row opened meanwhile is read right after.
+async function ownRead(name) {
+  const c = await ownSend({do:'own_read', name}, 'read:' + name, name);
+  if (c) ownCards[name] = c;
+  if (shOpen !== name && ownUnread(shOpen)) await ownRead(shOpen);
+}
+const ownUnread = name => !!name && !ownCards[name] && !ownError[name] && ['new', 'changed'].includes(array(state?.settings?.addons).find(a => a.name === name)?.own?.state);
 async function ownClick(el) {
   const what = el.dataset.ownAct, name = el.dataset.name;
   if (ownBusy) return;
@@ -312,8 +338,7 @@ async function ownClick(el) {
   if (what === 'open') {
     shOpen = name; render();
     document.querySelector('[data-key="settings-row-' + name + '"]')?.scrollIntoView?.({block:'start'});
-    const c = await ownSend({do:'own_read', name}, 'read:' + name, name);
-    if (c) ownCards[name] = c;
+    await ownRead(name);
   } else if (what === 'on' && ownCards[name]) {
     const c = ownCards[name], done = await ownSend({do:'own_on', name, expect:c.hash}, 'on:' + name, name);
     if (done) { delete ownCards[name]; window.orch.toast(c.title + ' is on. Its card is on Home.', 'ok'); }
@@ -329,7 +354,10 @@ async function ownOpenCard(name) {
 if (typeof document === 'object' && document?.addEventListener) {
   document.addEventListener('click', e => { const el = e.target?.closest?.('[data-own-act]'); if (el && !el.disabled) { e.preventDefault(); ownClick(el); } });
 }
-function settingsAddonOpen(name) { shOpen = shOpen === name ? null : name; render(); }
+function settingsAddonOpen(name) {
+  shOpen = shOpen === name ? null : name; render();
+  if (shOpen && !ownBusy && !snapshot && ownUnread(shOpen)) ownRead(shOpen).then(render);  // as its Turn on button (ORCH-5239)
+}
 if (typeof document === 'object' && document?.addEventListener) document.addEventListener('input', e => {
   if (!e.target?.matches?.('[data-settings-find]')) return;
   shQuery = String(e.target.value || '');
@@ -337,6 +365,7 @@ if (typeof document === 'object' && document?.addEventListener) document.addEven
 });
 const shPermission = settings => ['ask', 'auto', 'full'].includes(settings?.permissions) ? settings.permissions : 'auto';
 function shPageLine(id, settings) {
+  if (id === 'home') { const list = shAddons(settings); return list.length + ' add-ons, ' + list.filter(r => r.state === 'on').length + ' on'; }
   if (id === 'rules') return PERMISSION_CHOICES.find(([v]) => v === shPermission(settings))?.[1] || '';
   if (id === 'copies' && settings?.copies_possible === false) return 'Not here: this folder has no saved earlier versions, so each helper works in the folder itself.';
   if (id === 'people') return settings?.people_list?.state && settings.people_list.state !== 'off' ? SH_PAGES.people[1] : 'Only you work here';
@@ -487,7 +516,8 @@ function settingsRulesPage(settings) {
   return [...rulesTable(settings), allowedCard(),
     pr ? namedSection('rules-more', 'More about finished work', reviewerCard(settings)) : null,
     typeof askWhenCard === 'function' ? askWhenCard(settings) : null,
-    typeof finishingReviewCard === 'function' ? finishingReviewCard(settings) : null];
+    typeof finishingReviewCard === 'function' ? finishingReviewCard(settings) : null,
+    typeof settingsSafetyPage === 'function' ? namedSection('safety', SH_PAGES.safety[0], ...settingsSafetyPage(settings)) : null];
 }
 
-if (typeof module === 'object' && module.exports) module.exports = {RULES, RULE_PRESETS, rulePermission, ruleSteps, presetSteps, ruleChanges, SH_TIERS, SH_PAGES, SH_TABS, shPageLine, shHit, shTier, shAddons, ownMadeLine};
+if (typeof module === 'object' && module.exports) module.exports = {RULES, RULE_PRESETS, rulePermission, ruleSteps, presetSteps, ruleChanges, SH_TIERS, SH_PAGES, SH_TABS, SH_GROUPS, SH_TAB_NAMES, shPageLine, shHit, shTier, shAddons, ownMadeLine};

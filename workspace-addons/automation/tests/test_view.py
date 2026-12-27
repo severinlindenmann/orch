@@ -6,6 +6,7 @@ import jsonschema
 import pytest
 from conftest import T, add_ticket
 
+from orch_automation import runner
 from orch_automation.cli import main
 from orch_automation.loop import Scheduler
 from orch_automation.view import build
@@ -185,6 +186,7 @@ def test_no_notice_row_when_running_with_nothing_planned(ws, monkeypatch):
         ("0 9 1 * *", "Every month on day 1 at 09:00"),
         ("0 9 31 * *", "Every month on day 31 (the last day in shorter months) at 09:00"),
         ("0 9 1 1 *", "On a custom plan (0 9 1 1 *)"),
+        ("*/1 * * * *", "Every minute"),
     ],
 )
 def test_cron_in_plain_words(cron, words):
@@ -948,3 +950,53 @@ def test_recent_starts_say_how_the_helper_run_went(ws):
     _helper_repeat(ws, [{**run, "minutes": 12}])
     (recent,) = [b for b in blocks(build(ws, T(9)), "table") if b.get("title") == "Recent starts"]
     assert [r["cells"]["result"] for r in recent["rows"]] == ["Done in 12 min"]  # ORCH-3745: not "Started"
+
+
+def test_a_repeats_linked_tickets_show_the_status_words_of_the_word_list():
+    from orch_automation import view
+
+    t = {"id": "t_a", "title": "Weekly report", "status": "ready"}
+    kids = [{"id": "t_b", "title": "One run", "status": "dropped", "parent": "t_a"}]
+    assert [x["status"]["label"] for x in view._linked(t, [t, *kids])] == ["To do", "Won't do"]
+
+
+def _finished_helper_repeat(ws, code):
+    """A repeat whose helper run ended: core's run record (no outcome in it) and automation's own finished line,
+    written with the time of the start, a few seconds before the helper began."""
+    add_ticket(
+        ws,
+        "t_rec00009",
+        title="Daily helper",
+        runs=[
+            {
+                "id": "r_aaaaaaaa",
+                "agent": "claude",
+                "started": "2026-11-02T08:00:05Z",
+                "ended": "2026-11-02T08:30:00Z",
+                "minutes": 30,
+            }
+        ],
+        ext={
+            "automation": {
+                "recurring": True,
+                "cron": "0 8 * * *",
+                "agent": "claude",
+                "last_run": "2026-11-02T08:00:00Z",
+            }
+        },
+    )
+    runner.history(ws, "t_rec00009", "2026-11-02T08:00:00Z", 1800, code)
+    v = build(ws, T(9))
+    check(v)
+    (row,) = blocks(v, "table")[0]["rows"]
+    (recent,) = [b for b in blocks(v, "table") if b.get("title") == "Recent starts"]
+    return row["cells"]["last"], [r["cells"]["result"] for r in recent["rows"]]
+
+
+def test_last_time_says_stopped_when_the_helper_run_was_stopped(ws):
+    # stopped by its time limit, or ended at once: Recent starts said "Stopped", Last time said "Done"
+    assert _finished_helper_repeat(ws, 1) == ("Stopped \u00b7 Mon 08:30", ["Stopped"])
+
+
+def test_last_time_says_done_when_the_helper_run_ended_well(ws):
+    assert _finished_helper_repeat(ws, 0) == ("Done \u00b7 Mon 08:30", ["Done in 30 min"])

@@ -93,7 +93,9 @@ test('re-check: a result waiting for review fits one screen, the big preview sta
   assert.match(/function convLine[\s\S]*?\n}\n/.exec(source)[0], /cutLine\(e\.text, 140\)/);
   // the extra result rows end on half a row (more to scroll), never on a sliver; a short wide window keeps one whole row
   assert.match(css, /\.ticket-page \.result-rows\{max-height:132px;/);
-  assert.match(css, /@media\(min-width:1100px\) and \(max-height:940px\)\{[^@]*\.ticket-page \.result-rows\{max-height:53px\}/);
+  assert.match(css, /@media\(min-width:1100px\) and \(max-height:940px\)\{[^@]*\.ticket-page \.result-rows:has\(>\.file-row\+\.file-row\)\{max-height:53px\}/);
+  // ORCH-6132: a row that also names its file has three lines: one of them whole; a lone row keeps the 132 px above
+  assert.match(css, /\.result-rows:has\(>\.file-row\+\.file-row\):has\(\.file-real-name\)\{max-height:69px\}/);
   // Big preview: list and picked file scroll inside the window, measured from the pair's own top
   assert.match(source, /setProperty\('--files-pair-top'/);
   assert.match(css, /\.files-pair>\.files-preview\{max-height:max\(360px,calc\(100dvh - var\(--files-pair-top,384px\) - var\(--live-pad,0px\) - 28px\)\);overflow:auto/);

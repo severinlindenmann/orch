@@ -163,6 +163,24 @@ def test_run_within_returns_like_subprocess_run(tmp_path):
     assert (p.returncode, p.stdout.strip(), p.stderr.strip()) == (3, "out", "err")
 
 
+def test_run_within_hands_input_to_the_program(tmp_path):
+    """As `subprocess.run(input=...)`. The automation add-on runs the core through run_within on Windows and
+    hands a ticket's texts over this way (`orch ticket new --texts-stdin`): Popen takes no `input`, so that
+    was a TypeError there and a ticket could not be copied."""
+    import sys
+
+    p = procs.run_within(
+        [sys.executable, "-X", "utf8", "-c", "import sys; sys.stdout.write(sys.stdin.read().upper())"],
+        timeout=30,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        input="grüezi",
+        cwd=tmp_path,
+    )
+    assert (p.returncode, p.stdout) == (0, "GRÜEZI")
+
+
 def test_run_within_ends_on_timeout_even_when_a_child_keeps_the_output_open(tmp_path, monkeypatch):
     """ORCH-3072: on Windows the venv launcher's real Python keeps the output open after the launcher is
     killed; plain subprocess.run then waits for it without a limit. The call must end soon after its limit."""
@@ -278,3 +296,26 @@ def test_win_terminate_ends_a_real_process_and_a_gone_pid_counts_as_ended(monkey
     finally:
         if p.poll() is None:
             p.kill()
+
+
+def test_a_lock_never_brings_back_a_workspace_folder_that_was_moved_away(tmp_path):
+    # ORCH-5507: the dashboard of the old place claims a background slot after the folder was moved
+    old, new = tmp_path / "Shop", tmp_path / "Shop moved"
+    (old / ".orch" / "run").mkdir(parents=True)
+    with procs.file_lock(old / ".orch" / "run" / "bg" / "lock", wait=0) as got:
+        assert got  # a workspace that is there: the lock's folder is made as before
+    old.rename(new)
+    with procs.file_lock(old / ".orch" / "run" / "bg" / "lock", wait=0) as got:
+        assert not got
+    assert procs.bg_claim(old) is None
+    assert not old.exists()
+
+
+def test_a_lock_outside_a_workspace_still_makes_its_folder(tmp_path):
+    with procs.file_lock(tmp_path / "home" / "state" / "x.lock", wait=0) as got:
+        assert got
+    with procs.file_lock(tmp_path / "ws" / ".orch" / "run" / "x.lock", wait=0) as got:
+        assert not got  # no workspace folder: nothing is made
+    (tmp_path / "ws").mkdir()
+    with procs.file_lock(tmp_path / "ws" / ".orch" / "run" / "x.lock", wait=0) as got:
+        assert got  # the folder is there and `.orch` is new (orch init): made as before

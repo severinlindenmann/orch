@@ -73,7 +73,8 @@ function renewLogin(item) {
     body.dataset.link = link;
     const open = h('a', {className:'btn primary', href:link, target:'_blank', rel:'noopener noreferrer'}, 'Open the sign-in page');
     open.addEventListener('click', () => { opened = true; showCode(link); });
-    const copy = button('Copy link', 'ghost', () => window.UI?.copy ? window.UI.copy(link) : null);
+    // a copied link is opened somewhere else (another browser or device): the code it shows is pasted here too
+    const copy = button('Copy link', 'ghost', () => { if (window.UI?.copy) window.UI.copy(link); opened = true; showCode(link); });
     body.replaceChildren(
       h('p', {className:'muted'}, `orch started the ${item.label} sign-in. Open the link and sign in with your account. orch never sees or keeps your password.`),
     );

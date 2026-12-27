@@ -140,6 +140,43 @@ def _hook(run, *args, stdin=None, monkeypatch=None):
 
 
 @needs_tmux
+def test_a_start_after_tmux_was_updated_runs_in_a_fresh_server(proj, run, lab, tmp_path):
+    """ORCH-5231: the server's own program is deleted under it (a Homebrew update). The next helper starts by
+    itself, the one in the old server is not touched."""
+    from orch import termserver
+
+    exe = tmp_path / "old-tmux"
+    shutil.copy(os.path.realpath(shutil.which("tmux")), exe)
+    base = runs_live.socket_name(proj)
+    env = {k: v for k, v in os.environ.items() if k != "TMUX"}
+    old = [str(exe), "-L", base, "new-session", "-d", "-s", "t_old001", "--", "sleep", "300"]
+    subprocess.run(old, env=env, check=True)
+    exe.unlink()
+    try:
+        _generic_live(proj)
+        tid = _ticket(run)
+        code, out, _ = run("run", "start", tid, "--json")
+        assert code == 0 and json.loads(out)["tmux"] == {"socket": termserver._name(proj, 2), "session": tid}
+        _until(lambda: _lines(lab, "input"), what="first prompt")  # the wrapper finds its own server too
+        rec = runs.read(proj, tid)
+        assert rec["tmux"]["socket"] == termserver._name(proj, 2)
+        schema = json.loads((CONTRACTS / "run.schema.json").read_text(encoding="utf-8"))
+        jsonschema.Draft202012Validator(schema).validate(
+            rec
+        )  # the dashboard's terminal takes only this shape
+        # the helper is up: its terminal closes with it, as always
+        opt = runs_live.tmux(proj, "show-options", "-w", "-t", runs_live.target(tid), "remain-on-exit")
+        assert opt.stdout.strip() == ""
+        assert runs_live.session_exists(proj, "t_old001")
+        assert runs_live.stop(proj, tid)
+        _until(lambda: not runs_live.session_exists(proj, tid), what="stopped")
+        assert runs_live.session_exists(proj, "t_old001")
+    finally:
+        for sock in termserver.servers(proj):
+            runs_live.tmux(proj, "kill-server", server=sock)
+
+
+@needs_tmux
 def test_live_start_pastes_the_prompt_and_input_only_when_idle(proj, run, lab):
     _generic_live(proj)
     tid = _ticket(run)
@@ -372,18 +409,44 @@ def test_stop_ends_the_session_and_the_agent_but_keeps_the_work(proj, run, lab):
 def test_a_set_limit_of_four_and_the_fifth_starts_when_one_closes(proj, run, lab, tmp_path, monkeypatch):
     _fake_claude(tmp_path, monkeypatch)
     _claude_live(proj)
-    config.set_live_max(proj, "4")  # Settings > Helper > Helpers at once
+    config.set_live_max(proj, "4")  # Settings > Limits > Never more than
     ids = [_ticket(run, f"T{i}") for i in range(5)]
     for tid in ids[:4]:
         assert run("run", "start", tid)[0] == 0
     code, out, err = run("run", "start", ids[4], "--json")
     assert code == 2 and json.loads(out)["pending"] is True and "4 helpers are working at once" in err
-    assert "Settings > Limits > Helpers at once" in err and "orch run stop" not in err
+    assert "Settings > Limits > Never more than" in err and "orch run stop" not in err
     assert runs.read(proj, ids[4]) is None
     assert [i["via"] for i in runs.undelivered(proj, ids[4])] == ["slots"]
     assert run("run", "stop", ids[0])[0] == 0  # a slot opens: the waiting ticket starts
     rec = _until(lambda: runs.read(proj, ids[4]), what="fifth started")
     assert rec["mode"] == "live" and len(runs_live.live_alive(proj)) == 4
+
+
+@needs_tmux
+def test_a_persons_start_of_a_ticket_that_waits_on_another_begins_when_a_place_is_free(
+    proj, run, lab, tmp_path, monkeypatch
+):
+    """ORCH-5430, end to end: every place taken, the start is kept, the ticket says so, and it begins."""
+    _fake_claude(tmp_path, monkeypatch)
+    _claude_live(proj)
+    config.set_live_max(proj, "2")
+    a, c, first, b = (_ticket(run, n) for n in ("A", "C", "First", "After the first"))
+    who = ("--by", "human:t")
+    assert run("run", "start", a, *who)[0] == 0 and run("run", "start", c, *who)[0] == 0
+    assert run("wait", b, "--on", f"ticket:{first}", *who)[0] == 0
+    code, out, err = run("run", "start", b, "--json", *who)
+    assert code == 2 and json.loads(out)["pending"] is True and "waits in line" in err
+    assert "waits in line for a free helper place (number 1 of 1)" in run("run", "status", b)[1]
+    assert runs_live.line_status(proj)["waiting"] == [b]  # Home and Tickets > Queue
+    shown = run("ticket", "show", b)[1]
+    assert "waits in line for a free helper place (number 1 of 1): 2 helpers are working at once" in shown
+    assert run("run", "start", b, *who)[0] == 2  # pressed again: one place, said once
+    assert [h["text"] for h in tickets.load(proj, b)["history"]].count(runs_live.START_KEPT) == 1
+    assert run("run", "stop", a, *who)[0] == 0
+    rec = _until(lambda: runs.read(proj, b), what="the waiting ticket's start began")
+    assert rec["mode"] == "live" and runs_live.waiting_line(proj) == []
+    assert "for a free helper place (number" not in run("ticket", "show", b)[1]
 
 
 @needs_tmux
@@ -584,10 +647,10 @@ def test_ticket_lock_is_not_broken_from_a_live_holder_even_when_old(proj, new_ti
     lock.write_text(procs.own_token())
     old = lock.stat().st_mtime - 120
     os.utime(lock, (old, old))
-    assert tickets._break_stale(lock) is False and lock.exists()
+    assert tickets.break_stale(lock) is False and lock.exists()
     lock.write_text("999999 -")  # named, and gone
     os.utime(lock, (old, old))
-    assert tickets._break_stale(lock) is True
+    assert tickets.break_stale(lock) is True
 
 
 @needs_tmux

@@ -17,6 +17,11 @@ from orch import procs, syncgate, tickets
 from orch.errors import Refused
 
 
+@pytest.fixture(autouse=True)
+def _workspace_folder(proj):
+    (proj / ".orch").mkdir(exist_ok=True)  # orch never makes it here: a moved workspace must not come back
+
+
 def _start_other():
     """Start a live process that looks like orch and return it once it runs its own program.
 
@@ -373,7 +378,7 @@ def test_sync_step_waits_for_a_writer_inside_the_lock(proj):
     inside, release, order = threading.Event(), threading.Event(), []
 
     def writer():
-        with tickets._locked(proj, tid):
+        with tickets.locked(proj, tid):
             inside.set()
             release.wait(10)
             order.append("writer done")
@@ -384,7 +389,7 @@ def test_sync_step_waits_for_a_writer_inside_the_lock(proj):
 
     def step():
         with syncgate.hold(proj, "step"):
-            with tickets._locked(proj, tid):
+            with tickets.locked(proj, tid):
                 order.append("step wrote")
 
     st = threading.Thread(target=step)

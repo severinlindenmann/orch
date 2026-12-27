@@ -158,12 +158,36 @@ def chosen(root: Path) -> str:
 
 
 def split_command(cmd: str) -> list[str]:
-    if os.name == "nt":
-        return [
-            t[1:-1] if len(t) > 1 and t[0] == t[-1] and t[0] in "\"'" else t
-            for t in shlex.split(cmd, posix=False)
-        ]
-    return shlex.split(cmd)
+    """The words of a command a person typed into a setting. POSIX: the shell's rules. Windows: a backslash
+    is part of a path, never an escape; double quotes keep spaces together anywhere in a word
+    (`--system="be brief"`, `"C:\\Program Files\\tool.exe"`) and are taken away; a single quote does the same
+    only at the start of a word (`C:\\Users\\O'Brien\\tool.exe` stays one plain word). ValueError when a quote
+    does not close."""
+    if os.name != "nt":
+        return shlex.split(cmd)
+    words: list[str] = []
+    word: list[str] = []
+    started, quote = False, ""
+    for ch in cmd:
+        if quote:
+            if ch == quote:
+                quote = ""
+            else:
+                word.append(ch)
+        elif ch == '"' or (ch == "'" and not started):
+            quote, started = ch, True
+        elif ch.isspace():
+            if started:
+                words.append("".join(word))
+            word, started = [], False
+        else:
+            word.append(ch)
+            started = True
+    if quote:
+        raise ValueError("No closing quotation")
+    if started:
+        words.append("".join(word))
+    return words
 
 
 def allow_patterns(patterns) -> list[str]:
@@ -246,14 +270,17 @@ def render(name: str, kind: str, mode: str, v: Mapping, root: Path | None = None
     return out
 
 
-def answer_argv(name: str, prompt: str, root: Path | None = None) -> tuple[list[str], str] | None:
-    """(argv, result format) for one tool-free answer on the tool's small model (adapter `answer`), or None
+def answer_argv(
+    name: str, prompt: str, root: Path | None = None, model: str | None = None
+) -> tuple[list[str], str] | None:
+    """(argv, result format) for one tool-free answer on the tool's small model (adapter `answer`; `model`:
+    another one of orch's names, ORCH-4696), or None
     when this tool gives no such answer. The program is found like a helper's (find_binary)."""
     a = load(name, root)
     sect = a.get("answer")
     if not sect:
         return None
-    model = tool_model(a, sect["model"]) or sect["model"]
+    model = tool_model(a, model or sect["model"]) or model or sect["model"]
     argv = [prompt if i == "{prompt}" else i.replace("{model}", model) for i in sect["fresh"]]
     exe = find_binary(argv[0])
     if exe is None:
@@ -303,6 +330,23 @@ def find_binary(binary: str | None) -> str | None:
         if cand.is_file() and os.access(cand, os.X_OK):
             return str(cand)
     return None
+
+
+def missing_program(a: dict, mode: str, root: Path) -> str | None:
+    """The program of the person's own command when it is nowhere on this computer, else None (ORCH-5111).
+    `a`: a loaded adapter. A built-in tool says itself that it is missing (health, toolhold)."""
+    tpl = (a.get(mode) or {}).get("fresh")
+    if not isinstance(tpl, str):
+        return None
+    try:
+        words = split_command((a["command"] if tpl == "{command}" else a["interactive"]) or "")
+    except ValueError:  # an open quote: the start says so
+        return None
+    if not words or "{prompt}" in words[0]:
+        return None
+    # a helper starts in the workspace folder, so a path like ./agent.sh counts from there
+    here = root / words[0] if os.path.basename(words[0]) != words[0] else words[0]
+    return None if find_binary(str(here)) else words[0]
 
 
 def direct_program(binary: str) -> str:
@@ -597,18 +641,25 @@ def reminder_doc(name: str, root: Path | None = None) -> dict | None:
     return {"hooks": hooks}
 
 
+# The output formats orch reads itself (ORCH-4795: what a helper did is recorded with every add-on off). An
+# add-on that is on and names the same format in its `event_formats` goes first.
+COLLECTORS = {
+    "claude-stream-json/1": "orch.collect_streamjson",
+    "claude-transcript/1": "orch.collect_streamjson",
+}
+
+
 def _collector_module(adapter: dict, mode: str, root: Path | None) -> str | None:
     fmt = (adapter.get(mode) or {}).get("events")
     if root is None or not fmt:
         return None
     from orch import addons
 
-    if not addons.activation_path(root).is_file():
-        return None
-    for _, manifest in sorted(addons.active_manifests(root).items()):
-        if fmt in manifest.get("event_formats", ()):
-            return f"{manifest['run']}.collector"
-    return None
+    if addons.activation_path(root).is_file():
+        for _, manifest in sorted(addons.active_manifests(root).items()):
+            if fmt in manifest.get("event_formats", ()):
+                return f"{manifest['run']}.collector"
+    return COLLECTORS.get(fmt)
 
 
 def collector(name: str, root: Path | None = None):

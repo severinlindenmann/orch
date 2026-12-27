@@ -231,8 +231,11 @@ def _zip_part(z: zipfile.ZipFile, name: str) -> bytes | None:
         return None
     if info.file_size > ZIP_MEMBER:
         return None
-    with z.open(info) as f:
-        return f.read(ZIP_MEMBER + 1)[:ZIP_MEMBER]
+    try:
+        with z.open(info) as f:
+            return f.read(ZIP_MEMBER + 1)[:ZIP_MEMBER]
+    except Exception:  # noqa: BLE001 - damaged, locked with a password, a packing we do not open: no text
+        return None
 
 
 def _parse(data: bytes):
@@ -371,7 +374,12 @@ def xlsx_rows(data: bytes, max_rows: int = 500, sheet: int = 1) -> tuple[list[li
                     row.append("")
                 v = next((x for x in c if x.tag.endswith("}v")), None)
                 isv = next((x for x in c if x.tag.endswith("}is")), None)
-                if c.get("t") == "s" and v is not None and (v.text or "").isdigit():
+                if (
+                    c.get("t") == "s"
+                    and v is not None
+                    and (v.text or "").isascii()
+                    and (v.text or "").isdigit()
+                ):
                     i = int(v.text)
                     row.append(shared[i] if i < len(shared) else "")
                 elif isv is not None:

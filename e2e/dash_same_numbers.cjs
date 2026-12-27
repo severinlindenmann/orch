@@ -13,7 +13,7 @@
 //   - Helpers (Home): the summary equals the rows, a ticket marked Working with no process has no row, and the
 //     step of a helper equals the core's step (a won't-do task counts) and the ticket page's tasks;
 //   - the ticket page: its progress line equals its task rows, and a task that will not be done says "Won't do";
-//   - Insights (its own server, the core's Stuck count): never "All good" beside "Blocked now" above 0.
+//   - the Work part of Usage (its own server, the core's Stuck count): "Blocked now" lists as many as it says.
 // The state is the shared fake workspace of the dashboard tests (state-chat-settings.json) with Review cards added.
 // Real dashboard web files in Chromium (own browser, mock keychain), every request answered in memory.
 // usage: [PW_DIR=..] [SHOTS_DIR=..] node --test e2e/dash_same_numbers.cjs
@@ -68,7 +68,7 @@ function makeState() {
   const failed = s.tickets.find(t => t.key === 'PIL-81');
   Object.assign(failed, {status: 'waiting', waiting_on: {kind: 'external', ref: 'Not logged in', start: true}, questions: []});
   // #2385: a step whose check failed twice in a row (stuck.py helper:failing): a row of Home's Needs you, so the core's
-  // number counts it too (Focus, Insights and `orch counts` said less than Home while something was stuck)
+  // number counts it too (Focus, Usage and `orch counts` said less than Home while something was stuck)
   const failing = s.tickets.find(t => t.key === 'PIL-55');
   const run = at => ({type: 'command', ref: 'make check', exit: 1, at});
   failing.checklist = [{id: 'c1', text: 'Check the backups', evidence: [run('2026-11-13T08:00:00Z'), run('2026-11-13T08:05:00Z')]}];
@@ -224,27 +224,22 @@ test('same numbers: every page shows the same count, date and state for the same
 
     // ---- Tickets
     await visit('#tickets');
+    // ORCH-4985: Waiting shows one folded line per reason; opened, as a person does, every row is read
+    for (let i = 0; i < 12 && await page.locator('main .part-toggle[aria-expanded=false]').count(); i++) await page.locator('main .part-toggle[aria-expanded=false]').first().click();
     const tickets = await page.evaluate(() => {
       const main = document.querySelector('main'), t = main.innerText;
+      // a group's head reads "⌄ ◉ Being built 2 · a few words": its name and its number (ORCH-4985; a chip of the row of
+      // views above the table has a number too, so the heads are read, never the page's lines)
       const lanes = {};
-      for (const g of main.querySelectorAll('table tbody, [data-lane], .lane')) {
-        const label = (g.innerText || '').split('\n').map(x => x.trim()).filter(Boolean).slice(0, 4).join(' | ');
-        void label;
-      }
-      // a lane header reads "<icon> Name" then its number on the next line
-      const lines = t.split('\n').map(x => x.trim()).filter(Boolean);
-      for (let i = 0; i < lines.length - 1; i++) {
-        const m = /^[^\w]*\s*(Needs you|Review|Working|Waiting|Backlog|Done|Stuck)$/.exec(lines[i]);
-        if (m && /^\d+$/.test(lines[i + 1]) && !(m[1] in lanes)) lanes[m[1]] = Number(lines[i + 1]);
-      }
+      const headOf = r => { const b = r.querySelector('.group-toggle'); return b && /^\W*(.+?)\s+(\d+)(?:\s*·|\s*$)/.exec((b.innerText || '').replace(/\s+/g, ' ').trim()); };
       const rows = {};                                  // key -> {lane, due}: the lane a row sits in and its Due cell
       let lane = '';
       for (const r of main.querySelectorAll('tr')) {
         // the pick checkbox cell (ORCH-2034) holds no text: read the cells after it
         const cells = [...r.children].filter(c => !c.classList.contains('pick-cell')).map(c => (c.innerText || '').trim());
         const key = /(?:^|\n)\s*([A-Z]+-\d+)\b/.exec(cells[0] || '');
-        const head = /^[^\w]*\s*(Needs you|Review|Working|Waiting|Backlog|Done|Stuck)\b/.exec((r.innerText || '').trim());
-        if (head && !key) { lane = head[1]; continue; }
+        const head = headOf(r);
+        if (head) { lane = head[1]; lanes[lane] = Number(head[2]); continue; }
         if (key) rows[key[1]] = {lane, due: cells[1] || ''};
       }
       return {
@@ -256,7 +251,7 @@ test('same numbers: every page shows the same count, date and state for the same
     const ticketsChrome = await page.evaluate(chrome);
     await page.screenshot({path: path.join(OUT, 'tickets.png')});
     noise('Tickets header', tickets.pill);
-    // #2385: work that stopped stays in its own lane (Working): it is counted beside the lanes, like Review's extra rows
+    // #2385: work that stopped stays in its own lane (Being built): it is counted beside the lanes, like Review's extra rows
     const stoppedRows = state.needs.filter(n => n.source === 'core' && /^(helper|reviewer):/.test(n.kind || '')).length;
     note('needs you', 'Tickets lanes (Needs you + Review) + work that stopped', (tickets.lanes['Needs you'] || 0) + (tickets.lanes.Review || 0) + stoppedRows);
     noise('top bar (on Tickets)', ticketsChrome.topBar);
@@ -311,22 +306,21 @@ test('same numbers: every page shows the same count, date and state for the same
     noise('phone menu button', /\d/.test(phoneChrome.menuButton) ? phoneChrome.menuButton : '');
     await phone.close();
 
-    // ---- ORCH-476: Insights on its own fixture server; "Blocked now" is the core's Stuck count (one stuck ticket)
+    // ---- ORCH-476: Usage on its own fixture server; "Blocked now" is the core's Stuck count (one stuck ticket)
     const {start: startFixture} = require('./focus_insights_shots.cjs');
-    const ins = await startFixture('workspace-addons/insights', 'e2e/focus_insights/insights_server.py', 'insights-same');
-    let insights;
+    const ins = await startFixture('workspace-addons/usage', 'e2e/focus_insights/usage_server.py', 'usage-same');
+    let work;
     try {
       const ic = await browser.newContext({viewport: {width: 1280, height: 900}});
       const ip = await ic.newPage();
-      ip.on('pageerror', e => errors.push('insights: ' + String(e).slice(0, 160)));
-      await ip.goto(ins.base + '/');
-      await ip.waitForFunction(() => /Blocked now/.test(document.getElementById('team-stats')?.innerText || '') && !document.getElementById('health')?.hidden, null, {timeout: 30_000});
-      insights = await ip.evaluate(() => {
-        const tile = [...document.querySelectorAll('#team-stats > *')].find(e => /Blocked now/.test(e.innerText));
-        return {stuck: tile ? Number((/(\d+)/.exec(tile.innerText.replace('Blocked now', '')) || [])[1]) : null,
-          health: document.getElementById('health').innerText.trim(), cards: document.querySelectorAll('#needs > *').length};
+      ip.on('pageerror', e => errors.push('usage: ' + String(e).slice(0, 160)));
+      await ip.goto(ins.base + '/#work');
+      await ip.waitForFunction(() => /Blocked now/.test(document.getElementById('week')?.innerText || ''), null, {timeout: 30_000});
+      work = await ip.evaluate(() => {
+        const head = [...document.querySelectorAll('#week .list-row.is-head')].find(e => /Blocked now/.test(e.innerText));
+        return {stuck: Number((/(\d+)/.exec(head.innerText.replace('Blocked now', '')) || [])[1] || 0), rows: document.querySelectorAll('#week .badge.attn').length};
       });
-      await ip.screenshot({path: path.join(OUT, 'insights.png')});
+      await ip.screenshot({path: path.join(OUT, 'usage-work.png')});
       await ic.close();
     } finally { ins.stop(); }
 
@@ -350,8 +344,8 @@ test('same numbers: every page shows the same count, date and state for the same
     if (state.counts.needs_you.stopped !== halted) problems.push(`needs you: the core counts ${state.counts.needs_you.stopped} stopped, Home lists ${halted}`);
 
     // the same ticket: Tickets lane = ticket page state word; Tickets Due = ticket page Due
-    // Working lane: the ticket page says 'Working' while a helper runs, 'In progress' when none does (ORCH-415, owner approved)
-    const LANE_WORD = {'Needs you': ['Needs you'], Review: ['Review'], Working: ['Working', 'In progress']};
+    // Being built lane: the ticket page says 'Working' while a helper runs, 'In progress' when none does (ORCH-415, owner approved)
+    const LANE_WORD = {'Needs you': ['Needs you'], Review: ['Review'], 'Being built': ['Working', 'In progress']};
     for (const [key, row] of Object.entries(tickets.rows)) {
       const tp = ticketPage[key];
       if (!tp) continue;
@@ -381,9 +375,8 @@ test('same numbers: every page shows the same count, date and state for the same
     if (byWord('Done') !== prog.done || byWord("Won't do") !== prog.wont_do || byWord('Working') !== prog.doing) problems.push(`ticket page PIL-2: task rows ${JSON.stringify(tasksPage.words)} do not match its progress "${tasksPage.line}"`);
     if (tasksPage.skipped) problems.push('ticket page PIL-2: says "skipped"; the word is "Won\'t do"');
     if (pil80.status !== 'active' || state.counts.tickets[pil80.id].helper !== null) problems.push('PIL-80: the core gives a ticket with no process a helper');
-    if (insights.stuck !== 1) problems.push(`Insights: "Blocked now" says ${insights.stuck}, the core counts 1 stuck ticket`);
-    if (insights.stuck && /All good/.test(insights.health)) problems.push(`Insights: "${insights.health}" beside "Blocked now ${insights.stuck}"`);
-    else if (insights.stuck && int(insights.health) < insights.stuck) problems.push(`Insights: "${insights.health}" counts fewer than the ${insights.stuck} stuck`);
+    if (work.stuck !== 1) problems.push(`Usage: "Blocked now" says ${work.stuck}, the core counts 1 stuck ticket`);
+    if (work.rows !== work.stuck) problems.push(`Usage: "Blocked now ${work.stuck}" lists ${work.rows}`);
     assert.deepEqual(errors, [], 'page errors');
     assert.deepEqual(problems, [], 'screenshots in ' + OUT);
     return;

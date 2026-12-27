@@ -108,7 +108,11 @@ def test_reruns_stale_overlap_merge():
         ghrun("ci", "pull_request", "success", "2026-11-17T08:00:00Z", 1, branch="feat/a", attempt=2),
         ghrun("ci", "pull_request", "success", "2026-11-15T08:00:00Z", 2, branch="feat/a", attempt=3),
     ]
-    assert [(f["run"], f["attempt"]) for f in de.reruns(runs_, T)] == [(1, 2)]
+
+    def failed(run, n):
+        return "failure"
+
+    assert [(f["run"], f["attempt"]) for f in de.reruns(runs_, T, failed)] == [(1, 2)]
     prs = [
         {"number": 1, "createdAt": "2026-11-15T09:00:00Z", "isDraft": True, "title": "old"},
         {"number": 2, "createdAt": "2026-11-17T08:00:00Z", "title": "new"},
@@ -155,6 +159,53 @@ def test_duplicates_skip_titles_that_name_different_ids():
     ]
     # only the two tickets naming the same pull request stay a pair
     assert de.duplicates(tk) == [{"tickets": ["S-1", "S-5"], "similarity": 1.0}]
+
+
+def test_duplicates_skip_titles_that_share_only_some_numbers():
+    # two rounds of one campaign, and two problem reports of one day: different work
+    rows = [
+        {"key": "R-1", "title": "Files and Spaces: 8 bugs found by reading (round 2)", "status": "open"},
+        {"key": "R-2", "title": "Files and Spaces: 8 bugs found by reading (round 3)", "status": "open"},
+        {"key": "R-3", "title": "Investigate orch report r-1225-1211-ws (shared)", "status": "open"},
+        {"key": "R-4", "title": "Investigate orch report r-1225-1234-ws (shared)", "status": "open"},
+    ]
+    assert de.duplicates(rows) == []
+
+
+def test_a_cancelled_attempt_is_not_a_flaky_run():
+    """ORCH-6121: only an earlier attempt that failed makes a passing re-run flaky."""
+    gh = FakeGH()
+    gh.runs_ = [
+        ghrun("ci", "pull_request", "success", "2026-11-17T08:00:00Z", 1, branch="feat/a", attempt=2),
+        ghrun("ci", "pull_request", "success", "2026-11-17T08:00:00Z", 2, branch="feat/b", attempt=3),
+        ghrun("ci", "pull_request", "success", "2026-11-17T08:00:00Z", 3, branch="feat/c", attempt=2),
+    ]
+    gh.attempts = {(1, 1): "cancelled", (2, 1): "failure", (2, 2): "cancelled", (3, 1): Refused("offline")}
+    s = de.survey(gh, [], 0, T)
+    # run 3 could not be read: it stays named, and the pass says why
+    assert [f["run"] for f in s["reruns"]] == [2, 3]
+    assert s["errors"] == ["an earlier attempt of run 3 could not be read: offline"]
+
+
+def test_an_earlier_attempt_is_read_from_github(monkeypatch):
+    gh = de.GitHub("acme/app")
+    asked = []
+    monkeypatch.setattr(gh, "_json", lambda args, repo_flag=True: asked.append((args, repo_flag)) or
+                        {"conclusion": "cancelled"})  # fmt: skip
+    assert gh.attempt_conclusion(7, 1) == "cancelled"
+    assert asked == [(["api", "repos/acme/app/actions/runs/7/attempts/1"], False)]
+
+
+def test_each_rerun_is_its_own_finding(proj):
+    """A rerun already written on the review ticket is not written again when another one joins it."""
+    one = {"workflow": "perf", "branch": "develop", "run": 1, "attempt": 2}
+    two = {"workflow": "ci", "branch": "develop", "run": 2, "attempt": 2}
+    s = {"stale_prs": [], "overlaps": [], "conflicting": [], "duplicates": [], "waiting": [],
+         "cancel_streaks": [], "merge": None, "branch": "develop", "reruns": [one]}  # fmt: skip
+    first = de.judgement(s)
+    both = de.judgement({**s, "reruns": [one, two]})
+    assert first == ["passed only on a later attempt, flaky? perf on develop (attempt 2, run 1)"]
+    assert first[0] in both and len(both) == 2
 
 
 def test_waiting_cycle_uses_the_wait_ref_by_id_or_key():
@@ -204,6 +255,13 @@ class FakeGH:
     def __init__(self):
         self.runs_, self.jobs, self.prs_, self.files, self.merged_ = [], {}, [], {}, []
         self.broken = False
+        self.attempts = {}  # (run, attempt) -> how it ended; not named: failure
+
+    def attempt_conclusion(self, run_id, n):
+        got = self.attempts.get((run_id, n), "failure")
+        if isinstance(got, Exception):
+            raise got
+        return got
 
     def branch(self):
         return B

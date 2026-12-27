@@ -10,8 +10,8 @@ way (inbox_place.put, a person's put): no second format, no new kind of card. Th
 list, so it is raised once per item and goes away as soon as a person decided.
 
 Move tells the helper that had the item: not read yet = taken back from its queue (it never sees it); read
-already = one short message "the person moved it, ignore it here". Only a person moves (R2: a helper uses
-`orch chat put`).
+already = one short message "the person moved it, ignore it here". Only a person moves (R2: a helper
+puts what is on no ticket yet: `orch chat put`).
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ import json
 import re
 from pathlib import Path
 
-from orch import history, inbox_place, inbox_sorted, inbox_suggest, runs, tickets
+from orch import history, inbox_place, inbox_sorted, inbox_suggest, runs, startrule, tickets
 from orch.errors import Refused
 
 OPTIONS_MAX = 3  # tickets on the card
@@ -378,7 +378,7 @@ def _answer_for_a_wait(root: Path, item: dict, t: dict, by: str) -> bool:
         and t.get("status") == "waiting"
         and bool(t.get("waiting_on"))
         and not dispatcher._open_question(t)
-        and people.person_may(root, by, "start")
+        and bool(startrule.ask("peer_moved", t, sender=people.person_may(root, by, "start")))
     )
 
 
@@ -418,11 +418,75 @@ def _pickup_moved(
     return False
 
 
+OFF = "An inbox item moved to "
+UNDONE = "Undo: the item it was made for is back"
+
+
+def _own_line(e: dict) -> bool:
+    """A line a New ticket and its Undo write themselves; any other but orch's own is work on it."""
+    text = str(e.get("text") or "")
+    return (
+        e.get("by") == tickets.SYSTEM
+        or text in ("Created", tickets.HUMAN_REVIEW_OFF)
+        or text.startswith((OFF, f"Dropped: {MOVED_OFF}", UNDONE))
+    )
+
+
+def _untouched(root: Path, t: dict, mid: str) -> bool:
+    """Nobody worked on the ticket New ticket made for item `mid`: not started, no step, no other item, and no
+    line of a person or a helper (every write of theirs leaves one). A line whose writer is not sure counts
+    as work on it: the ticket stays."""
+    return (
+        t.get("status") == "open"
+        and not t.get("checklist")
+        and set(((t.get("ext") or {}).get("relay") or {}).get("messages") or []) <= {mid}
+        and all(_own_line(e) for e in history.lines(root, t))
+    )
+
+
+def _drop_made(root: Path, old: dict, mid: str, to_words: str, by: str) -> bool:
+    """ORCH-5528: Undo of New ticket. The ticket this move made for the item (`made_for`) is dropped when the
+    item leaves it, unless somebody worked on it. True when it was dropped."""
+    if ((old.get("ext") or {}).get("relay") or {}).get("made_for") != mid:
+        return False  # a ticket the person made, or one it was only put on
+    if runs.snapshot(root, old["id"]).held or tickets.open_children(root, old["id"]):
+        return False
+
+    def drop(tk):  # looked at again under the ticket's lock
+        if not _untouched(root, tk, mid):
+            return tickets.NO_WRITE
+        tk["status"], tk["waiting_on"] = "dropped", None
+        tk["ext"]["relay"]["made_off"] = True
+        line = f"Dropped: {MOVED_OFF}{to_words}. Undo brings it back."
+        tickets.add_history(tk, by, line, moved=("open", "dropped"))
+        return True
+
+    return tickets.apply_op(root, old["id"], drop, by=by)[1] is True
+
+
+def _reopen_made(root: Path, t: dict, by: str) -> bool:
+    """ORCH-5528: the item is back on the ticket _drop_made dropped: it is open again."""
+
+    def reopen(tk):
+        r = (tk.get("ext") or {}).get("relay") or {}
+        if not r.pop("made_off", None) or tk.get("status") != "dropped":
+            return tickets.NO_WRITE
+        tk["status"] = "open"
+        tickets.add_history(tk, by, UNDONE, moved=("dropped", "open"))
+        return True
+
+    return tickets.apply_op(root, t["id"], reopen, by=by)[1] is True
+
+
 def move(root: Path, mid: str, to: str, *, by: str, title: str = "", held: bool = False) -> dict:
     """A person moves item `mid` to a ticket (key or id), to "chat" (Keep in Chat) or to "new" (a new ticket
-    named `title`, else the item's summary). Returns {id, from, to, changed, old_helper, started, why_not}."""
+    named `title`, else the item's summary). Returns {id, from, to, changed, old_helper, started, why_not} and
+    `made` ("dropped" or "open again") when the ticket New ticket made went with it."""
     if not str(by).startswith("human:"):
-        raise Refused("Only a person moves an item. A helper uses: orch chat put <id> <ticket>")
+        raise Refused(
+            "Only a person moves an item. A helper puts one that is on no ticket yet: "
+            "orch chat put <id> <ticket>"
+        )
     item = inbox_place._item(root, mid)
     cache: dict = {}
     gid = tickets.general_id(root)
@@ -433,7 +497,8 @@ def move(root: Path, mid: str, to: str, *, by: str, title: str = "", held: bool 
         name = " ".join(str(title or item.get("summary") or "From the inbox").split())[:200]
         from orch import inbox_drop
 
-        ext = None if inbox_drop.is_own(item) else tickets.outside_ext()
+        ext = {} if inbox_drop.is_own(item) else {"relay": inbox_drop.mark_outside({})}
+        ext.setdefault("relay", {})["made_for"] = mid  # ORCH-5528: Undo finds the ticket it made
         to = tickets.create(root, name, by, ext=ext)["id"]
     if to == "chat":
         target = None
@@ -469,6 +534,9 @@ def move(root: Path, mid: str, to: str, *, by: str, title: str = "", held: bool 
             with contextlib.suppress(Refused, OSError, ValueError):
                 if _reopen_request(root, target, mid, by, held):
                     res["request"] = "open again"
+            with contextlib.suppress(Refused, OSError, ValueError):
+                if _reopen_made(root, target, by):
+                    res["made"] = "open again"
             moves = len(item.get("earlier") or [])
             if any(runs.read_state(root, target["id"], _pids(mid, target["id"], moves)).values()):
                 what = inbox_sorted._line(item.get("summary"), 120)
@@ -502,7 +570,7 @@ def move(root: Path, mid: str, to: str, *, by: str, title: str = "", held: bool 
             res["old_helper"] = _let_go(root, before, item, _words_for(target))
         if old is not None:
             with contextlib.suppress(Refused, OSError, ValueError):
-                tickets.log(root, old["id"], f"An inbox item moved to {_words_for(target)} ({mid}).", by)
+                tickets.log(root, old["id"], f"{OFF}{_words_for(target)} ({mid}).", by)
             with contextlib.suppress(Refused, OSError, ValueError):
                 done = _close_request(root, tickets.load(root, old["id"]), mid, _words_for(target), by, held)
                 if done:
@@ -510,6 +578,9 @@ def move(root: Path, mid: str, to: str, *, by: str, title: str = "", held: bool 
                     res["request_ticket"] = old.get("key") or old["id"]
                 if done.get("kept"):
                     res["request_waiting"] = done["kept"]
+            with contextlib.suppress(Refused, OSError, ValueError):
+                if _drop_made(root, old, mid, _words_for(target), by):
+                    res["made"] = "dropped"
     if item.get("source") == "workspace" and (wake is not None or not same):
         # last: after the request ticket it left let go of its own pickup
         listed = _pickup_moved(
@@ -540,6 +611,10 @@ def text(res: dict) -> str:
         out += f" {res['request_ticket']} stays open: {more} there for your answer."
     elif res.get("request") == "open again":
         out += " Its Work on it question is open again."
+    if res.get("made") == "dropped":
+        out += f" {res['from']['key'] or res['from']['id']} was made only for it: it is dropped."
+    elif res.get("made") == "open again":
+        out += " That ticket is open again."
     if res.get("started") == "next":
         out += f" {to['key'] or to['id']} was waiting: its helper gets this next."
     elif res.get("why_not"):

@@ -177,6 +177,30 @@ def _contact_take_back(a):
     return ["relay", "always", "take-back"], [], [gid]
 
 
+def _request_reason(a):
+    """ORCH-6261: "Add a reason" under a request declined here: `orch relay reason <ticket> "<line>"` (the owner)."""
+    acts = _actions()
+    acts._only(a, ("ticket", "text"))
+    text = acts._text(a.get("text"), "reason")
+    if len(text) > 200:
+        raise _bad("A reason is one line of up to 200 characters.")
+    return ["relay", "reason", acts._tid(a.get("ticket"))], [], [text]
+
+
+# the two rights of a workspace card on the Relay page, as actions of the Always list
+ALWAYS_ACTIONS = ("make_ticket", "start_ticket")
+
+
+def _contact_give_always(a):
+    """Relay page, what a workspace may do here (ORCH-4462): `orch relay always add <ws> <action>` for one
+    workspace and one of the card's two rights. A signed-in person's click only (PERSON_GRANT_OPS)."""
+    _actions()._only(a, ("peer", "action"))
+    action = a.get("action")
+    if not (isinstance(action, str) and action in ALWAYS_ACTIONS):
+        raise _bad("Choose what to allow.")
+    return ["relay", "always", "add"], [], [_contact_peer(a.get("peer")), action]
+
+
 def _contact_withdraw(a):
     """Contacts (ORCH-1203): Stop trusting a contact at once; its messages wait again."""
     _actions()._only(a, ("peer",))
@@ -200,6 +224,40 @@ def workspace_name(root: Path, ws_id: str) -> str:
     except Exception:  # noqa: BLE001 - an older orch core or an unreadable list: no name
         return ""
     return "" if name == ws_id else name
+
+
+def relay_refused(root: Path, name: str) -> str:
+    """Settings > Relay (ORCH-5547): why the relay does not accept this workspace here any more (it moved to another
+    computer, or was unlinked), as the last call heard it (no network). "" while it is accepted."""
+    if name != "relay":
+        return ""
+    try:
+        from orch import relay
+
+        return (relay.key_refused(root) or "")[:300]
+    except Exception:  # noqa: BLE001 - an older orch core: it cannot say
+        return ""
+
+
+def start_rule(root: Path, name: str, w: dict) -> dict:
+    """Settings > Relay, one workspace's row (ORCH-6262): its id, whether it may ask this workspace at all, whether
+    its requests start by themselves, and the ids Take back ends. {} when that cannot be read: a row with no choice."""
+    ws = w.get("id")
+    if name != "relay" or not (isinstance(ws, str) and PEER.fullmatch(ws)):
+        return {}
+    try:
+        from orch import grants
+
+        rule = grants.start_rule(root, ws)
+    except Exception:  # noqa: BLE001 - an older orch core or an unreadable list
+        return {}
+    may = w.get("accepts_from") if isinstance(w.get("accepts_from"), dict) else {}
+    return {
+        "id": ws,
+        "may_ask": any(may.get(k) for k in ("text", "files", "delegate")),
+        "starts": rule["starts"] is True,
+        "grants": [g for g in rule["grants"] if GRANT_ID.fullmatch(g)],
+    }
 
 
 def peer_file(root: Path, mid: str) -> tuple[str, bytes] | None:
@@ -329,6 +387,7 @@ EVERYONE_MOBILE_OPS = frozenset(
 )
 
 
+MOBILE_REPLY_OPS = ("relay.reply",)  # an answer to one of their messages, written by the person
 MOBILE_OPS = {
     "group.say": _group_say,
     "group.share": _group_share,
@@ -340,7 +399,9 @@ MOBILE_OPS = {
     "message.send": _relay_send,
     "contact.accept": _contact_accept,  # the Contacts block (ORCH-1203)
     "contact.withdraw": _contact_withdraw,
+    "request.reason": _request_reason,
     "contact.take_back": _contact_take_back,  # chat info: Take back an Always (ORCH-2538)
+    "contact.give_always": _contact_give_always,  # the Relay page's Always allow (ORCH-4462)
 }
 
 
@@ -534,7 +595,7 @@ def mark_chat_history(t: dict) -> None:
 
 def settled_labels(root: Path | None, tid: str) -> dict[str, str]:
     """{question id: label} for a ticket's questions a device answered and the relay settled, before this
-    workspace checked the answer itself (message-standard.md §12.4: "Answered on the phone · from the relay").
+    workspace checked the answer itself (message-standard.md §12.4: "Answered on the phone · sent").
     Empty with an older core or no relay add-on."""
     if root is None:
         return {}

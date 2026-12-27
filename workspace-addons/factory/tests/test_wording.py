@@ -7,11 +7,14 @@ words must keep the old set in render.EARLIER_START_LABELS."""
 
 import hashlib
 import json
-import subprocess
+import re
+import time
 
-from conftest import CONTRACTS, orch_argv
+import pytest
+from conftest import CONTRACTS
+from test_flow import ask_stop, core, edit, finish_crew, run_proposal, started, waiting_stop
 
-from orch_factory import render
+from orch_factory import authority, render
 from orch_factory.store import Store
 
 # The Start card exactly as release 32 wrote its labels (render.py before commit d3041f4c).
@@ -25,11 +28,17 @@ RELEASE_32 = {
 }
 
 
-def core(ws, *args):
-    result = subprocess.run(
-        [*orch_argv(), *args, "--json"], cwd=ws, capture_output=True, text=True, check=True
-    )
-    return json.loads(result.stdout)
+def old_marks(text):
+    """The Start card's punctuation until ORCH-5114, for the example proposal."""
+    for new, old in {
+        "free time; A": "free time.; A",
+        "confirmation; The": "confirmation.; The",
+        "develop (undo: A revert task)": "develop. (undo: A revert task.)",
+        "No payments; No": "No payments.; No",
+    }.items():
+        assert new in text, new
+        text = text.replace(new, old)
+    return text
 
 
 def edit_question(ws, order, fn):
@@ -43,6 +52,7 @@ def as_release_32(q):
     for new, old in RELEASE_32.items():
         assert new in q["text"], new
         q["text"] = q["text"].replace(new, old)
+    q["text"] = old_marks(q["text"])
 
 
 def propose(run, proposal, title="Booking page"):
@@ -84,12 +94,13 @@ def test_one_broken_order_does_not_hide_the_others(ws, run, proposal):
 
 # Today's words of every card, as a hash of the rendered text from the contract examples. When this fails you
 # changed what a card says: questions already asked show the old words, so add the old labels to
-# render.EARLIER_START_LABELS (or an EARLIER set for that card) before you update the hash here.
+# render.EARLIER_START_LABELS (or that card's old words to render.earlier_renders) before you update the hash here.
+SHIP = {"does": "Merges the reviewed page into develop.", "undo": "A revert task."}
 PINNED = {
-    "factory:start": "9eecdb6b439bd7d1",
+    "factory:start": "0973b622214be06a",
     "factory:autopilot": "69d8e3b493c86e3f",
-    "factory:change": "471baa7e5747fd32",
-    "factory:stop": "190c04dc7b10fc9c",
+    "factory:change": "8484a2c2cb8a602c",
+    "factory:stop": "5d5d8d73178b7f8b",
 }
 EXAMPLES = {
     "factory:start": "valid-run.json",
@@ -103,7 +114,7 @@ def test_card_words_are_pinned():
     seen = {}
     for kind, name in EXAMPLES.items():
         data = json.loads((CONTRACTS / "examples/factory-proposal" / name).read_text())
-        text, options = render.render(kind, data, 1)
+        text, options = render.render(kind, data, 1, SHIP if kind == "factory:stop" else None)
         seen[kind] = hashlib.sha256(json.dumps([text, options]).encode()).hexdigest()[:16]
     assert seen == PINNED, (
         "A Factory card's words changed. Keep the old words in render.py (EARLIER_START_LABELS) so questions "
@@ -114,6 +125,103 @@ def test_card_words_are_pinned():
 def test_every_earlier_wording_differs_from_today():
     data = json.loads((CONTRACTS / "examples/factory-proposal/valid-run.json").read_text())
     today = render.start_text(data, 1)
-    olds = [render.start_text(data, 1, labels) for labels in render.EARLIER_START_LABELS]
+    olds = [text for text, _ in render.earlier_renders("factory:start", data, 1)]
     assert today not in olds and len(set(olds)) == len(olds)
     assert all(set(labels) == set(render.START_LABELS) for labels in render.EARLIER_START_LABELS)
+
+
+# ORCH-5114: what Ship it does, a plain local time, no doubled marks
+
+# Every card exactly as asked before ORCH-5114 (the hashes PINNED had then).
+PINNED_BEFORE_5114 = {
+    "factory:start": "9eecdb6b439bd7d1",
+    "factory:autopilot": "69d8e3b493c86e3f",
+    "factory:change": "471baa7e5747fd32",
+    "factory:stop": "190c04dc7b10fc9c",
+}
+
+
+def example(kind):
+    return json.loads((CONTRACTS / "examples/factory-proposal" / EXAMPLES[kind]).read_text())
+
+
+@pytest.mark.parametrize("kind", EXAMPLES)
+def test_every_card_asked_before_5114_still_counts(kind):
+    data = example(kind)
+    old = [
+        (text, options)
+        for text, options in render.earlier_renders(kind, data, 1)
+        if hashlib.sha256(json.dumps([text, options]).encode()).hexdigest()[:16] == PINNED_BEFORE_5114[kind]
+    ]
+    assert len(old) == 1
+    q = {"text": old[0][0], "options": old[0][1]}
+    today = render.render(kind, data, 1, SHIP if kind == "factory:stop" else None)
+    if kind != "factory:autopilot":  # its example has no end marks or time, so its words stayed
+        assert today != old[0]
+    assert authority.asked_as_frozen(q, kind, data, 1, *today)
+
+
+@pytest.mark.parametrize("kind", EXAMPLES)
+def test_no_doubled_marks_and_no_raw_time(kind):
+    data = example(kind)
+    if kind == "factory:change":
+        data["adds_tasks"] = [{"slug": "a", "title": "A list.", "role": "builder", "stage": "build"}]
+        data["adds_done_means"] = ["One.", "Two."]
+    if kind == "factory:stop":
+        data["items"][0]["title"] = "Final page."
+        data["checked"] = ["Keyboard.", "Phone."]
+    text = render.render(kind, data, 1, SHIP)[0]
+    assert not re.search(r"\.;|[?!]\.|\.\)|\.\.", text), text
+    assert not re.search(r"\d{4}-\d\d-\d\dT", text), text
+
+
+def test_the_ship_card_says_what_ship_it_does_and_how_to_undo_it(ws, run):
+    order, q = waiting_stop(ws, run)
+    core(ws, "answer", order, q, "Continue", "--by", "human:anna")
+    run("next", order)
+    finish_crew(ws, run, order, "release")
+    q = ask_stop(ws, run, order, "ship", {"title": "Booking page", "tag": "cant-undo"})
+    asked = next(x for x in core(ws, "ticket", "show", order)["questions"] if x["id"] == q)
+    says = "Ship it: Merges the reviewed page into develop. Undo: A revert task"
+    assert says in asked["text"]
+    assert run("next", order)["step"] == "wait"
+
+    def before_5114(t):
+        t["questions"][-1]["text"] = "Stop at ship. Decide: Booking page (can't be undone) (Stop 2)"
+
+    def other_promise(t):
+        t["questions"][-1]["text"] = asked["text"].replace("A revert task", "Nothing to do")
+
+    edit(ws, order, other_promise)  # only the started proposal's own words count
+    assert run("next", order, code=2)["code"] == "tampered"
+    edit(ws, order, before_5114)  # a question asked by the release before
+    core(ws, "answer", order, q, "Ship it", "--by", "human:anna")
+    assert run("next", order)["step"] == "ship"
+
+
+def test_the_stop_of_another_stage_does_not_talk_about_ship_it(ws, run):
+    order, _ = waiting_stop(ws, run)
+    assert "Ship it" not in core(ws, "ticket", "show", order)["questions"][-1]["text"]
+
+
+def change_file(eta):
+    return json.dumps({**example("factory:change"), "new_eta": eta}).encode()
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="Windows does not take its time zone from TZ")
+def test_the_change_card_says_the_time_of_this_computer_and_keeps_it(ws, run, monkeypatch):
+    monkeypatch.setenv("TZ", "Europe/Zurich")
+    order, _ = started(ws, run, data=run_proposal())
+    asked = run("change", order, "--file", "-", data=change_file("2026-12-23T07:33:28Z"))
+    text = core(ws, "ticket", "show", order)["questions"][-1]["text"]
+    assert "new ETA 23 Dec 08:33 · lands in build" in text
+    # the same change again is the same question; read in another time zone the question still counts
+    assert run("change", order, "--file", "-", data=change_file("2026-12-23T07:33:28Z")) == asked
+    monkeypatch.setenv("TZ", "America/New_York")
+    assert run("next", order)["step"] == "wait"
+
+
+def test_a_new_eta_no_clock_can_show_is_refused(ws, run):
+    order, _ = started(ws, run, data=run_proposal())
+    refused = run("change", order, "--file", "-", data=change_file("0001-01-01T00:00:00+14:00"), code=2)
+    assert "must be a date and time" in refused["error"]

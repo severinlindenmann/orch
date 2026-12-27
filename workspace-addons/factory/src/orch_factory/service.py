@@ -15,8 +15,8 @@ import sys
 import time
 from pathlib import Path
 
-from . import runfiles
-from .runfiles import alive, valid_pid
+from orch import runfiles
+from orch.runfiles import alive, valid_pid
 
 NONCE_ENV = "ORCH_FACTORY_NONCE"
 RECORD = "factory.json"

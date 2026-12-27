@@ -34,8 +34,11 @@ enum FileFace {
     static let textExtensions: Set<String> = ["txt", "md", "markdown", "log", "json", "jsonl", "ndjson", "csv", "tsv"]
     static let archiveExtensions: Set<String> = ["zip", "gz", "tgz", "tar", "bz2", "xz", "7z", "rar"]
     static let audioExtensions: Set<String> = ["m4a", "mp3", "aac", "wav", "caf", "aiff", "opus", "ogg"]
-    /// Videos the phone plays in the chat (AVFoundation reads these).
-    static let videoExtensions: Set<String> = ["mp4", "mov", "m4v"]
+    /// Videos the phone plays in the app: AVFoundation reads these, except the web ones (`webVideoExtensions`).
+    static let videoExtensions: Set<String> = ["mp4", "mov", "m4v", "webm"]
+    /// What helpers record in a browser: only WebKit plays it (`WebVideoPlayer`), not AVFoundation or Quick Look.
+    static let webVideoExtensions: Set<String> = ["webm"]
+    static func isWebVideo(_ name: String) -> Bool { webVideoExtensions.contains(ext(name)) }
     static let pictureExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "gif", "webp"]
 
     static func ext(_ name: String) -> String {
@@ -92,6 +95,23 @@ enum FileFace {
         var parts = [word(k), size(bytes)]
         if opensAsText(name: name, mime: mime) { parts.append("opens in the app") }
         return parts.joined(separator: " · ")
+    }
+
+    /// What a tap on a file that is here does: play it, open it in the app, or hand it to another app.
+    static func action(name: String, mime: String? = nil) -> String {
+        switch kind(name: name, mime: mime) {
+        case .video, .audio: return opensInApp(name: name, mime: mime) ? "Play" : "Share"
+        default: return opensInApp(name: name, mime: mime) ? "Open" : "Share"
+        }
+    }
+    static func opensInApp(name: String, mime: String? = nil) -> Bool {
+        let file = ArtifactItem.previewName(name)
+        return opensAsText(name: name, mime: mime) || file.previewable || isWebVideo(file.safe)
+    }
+    /// "18 KB · opens in another app".
+    static func detail(name: String, mime: String? = nil, size bytes: Int?) -> String {
+        [bytes.map(size), opensInApp(name: name, mime: mime) ? word(kind(name: name, mime: mime)) : "opens in another app"]
+            .compactMap { $0 }.joined(separator: " · ")
     }
 
     /// A message attachment the chat plays itself (voice note, audio file, video) instead of a file card.

@@ -31,7 +31,7 @@ module.exports = {
     const hook = JSON.parse(orchAsPerson('relay', 'webhook', 'new', '--permanent', '--ticket', tid, '--json'));
     python(['import sys', 'from pathlib import Path', 'from orch import webhooklog',
       'webhooklog.note(Path(sys.argv[1]), {"id": "m_mid000000000", "type": "webhook", "from": "webhook:" + sys.argv[2], "body": {"payload": "Name: Customer"}})'].join('\n'), workspace, hook.id);
-    await addonOn('insights');  // an add-on with a page has a tile that is a link
+    await addonOn('usage');  // an add-on with a page has a tile that is a link
     await open('#home');
     await until(s => (s.spaces || []).some(x => x.id === sid), 'the Space');
     await open('#webhooks');
@@ -49,10 +49,10 @@ module.exports = {
     await look(768, '#webhooks', '.wh-item', [['.wh-tog-t', 120], ['.wh-goes', 200], ['.wh-list .rlog-what', 80]], 'webhooks');
     await look(768, '#tickets?layout=calendar', '.cal-grid', [['.cal-row>.cal-cell', 60]], 'calendar');
     await look(768, '#space/' + sid, '.space-head', [['.space-head-main', 240]], 'space');
-    await look(768, '#space/' + sid + '/review', '.space-fold', [['.space-fold .space-tabs', 200]], 'space-review');
+    await look(768, '#space/' + sid + '/review', '.space-head', [['.space-head-main', 200], ['.space-tabs', 200]], 'space-review');
     await look(768, '#settings/inbox', '.source-row', [['.source-name', 200]], 'settings-inbox');
     await look(768, '#settings/rules', '.may-row', [['.may-name', 160]], 'settings-rules');
-    await look(390, '#space/' + sid + '/review', '.space-fold', [['.space-fold .space-tabs', 200]], 'space-review');
+    await look(390, '#space/' + sid + '/review', '.space-head', [['.space-head-main', 200], ['.space-tabs', 200]], 'space-review');
     await look(390, '#settings/notify', '[data-quiet=from]', [['.ui-select:has([data-quiet=from]) .ui-select-text', 14]], 'quiet-hours');
 
     await page.setViewportSize({ width: 768, height: 1024 });

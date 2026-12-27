@@ -535,6 +535,17 @@ def test_refusal_comes_back_as_plain_text(act_server, act_orch):
     assert code == 422 and text == "Nope, not allowed."
 
 
+def test_a_background_start_that_fails_names_the_addon_and_a_step_on_the_page(act_server, act_orch):
+    """ORCH-5109: the toast said "monitor did not start (see above)."; nothing is above on a page."""
+    (act_orch.parent / "mode.txt").write_text("startfail")
+    code, text, _ = post(act_server, {"op": "addon.start", "args": {}})
+    assert code == 422 and text.startswith("Monitor could not start."), text
+    assert "Report a problem" in text and "Settings > Add-ons" in text
+    assert "see above" not in text and "orch " not in text and "Hello" not in text
+    (act_orch.parent / "mode.txt").write_text("refuse")  # nothing was tried: the core's own sentence
+    assert post(act_server, {"op": "addon.start", "args": {}})[1] == "Nope, not allowed."
+
+
 def test_a_start_held_by_another_session_hands_the_page_take_over_facts(act_server, act_orch):
     """ORCH-3412: the 422 keeps its plain words and adds X-Orch-Held, so the page offers Take over; Take over
     is the same op with take_over, which becomes --take-over."""
@@ -758,11 +769,11 @@ def test_addon_act_edit_takes_one_line_of_plain_text(act_orch, ws):
         assert post(base, {"op": "addon.act", "args": {**args, "verb": "rm", "value": "x"}})[0] == 400
         assert len(acts(act_orch)) == n
         assert post(base, {"op": "addon.act", "args": {**args, "value": "x" * 200}})[0] == 200
-        # Context's Add to ticket…: the same one plain line (the ticket keys), on a cx_ item
-        link = {"addon": "alpha", "verb": "link", "target": "cx_7k3f9q2m4a", "value": " ALTY-12, ALTY-14 "}
+        # link: the same one plain line (the ticket keys), on an item id with two letters
+        link = {"addon": "alpha", "verb": "link", "target": "ab_7k3f9q2m4a", "value": " ALTY-12, ALTY-14 "}
         assert post(base, {"op": "addon.act", "args": link})[0] == 200
         assert acts(act_orch)[-1][:4] == ["alpha", "act", "link", "--value=ALTY-12, ALTY-14"]
-        assert acts(act_orch)[-1][-2:] == ["--", "cx_7k3f9q2m4a"]
+        assert acts(act_orch)[-1][-2:] == ["--", "ab_7k3f9q2m4a"]
         assert post(base, {"op": "addon.act", "args": {**link, "value": "two\nlines"}})[0] == 400
     finally:
         srv.shutdown()
@@ -1176,13 +1187,18 @@ def test_permissions_setting_is_read_and_logged(ws, act_orch):
 def test_full_is_only_sent_after_the_yes_dialog():
     """The page asks (Yes/No) before it sends Full, and the op itself refuses Full without confirm."""
     js = webjs.all_js()
-    sender = js[js.index("const mode = perm.dataset.settingsPermissions;") :]
-    sender = sender[: sender.index("return;\n    }")]
-    assert "settingsConfirm(" in sender and "confirm:true" in sender
-    assert (
-        sender.index("settingsConfirm(") < sender.rindex("send")
-        and "if (mode !== 'full') { await send(); return; }" in sender
-    )
+    ask = js[js.index("function ruleConfirm(steps, run)") :]
+    ask = ask[: ask.index("\n}")]
+    full = next(line for line in ask.splitlines() if "mode === 'full'" in line)
+    # the question comes first and gets `run`; the caller is told not to send by itself
+    assert "settingsConfirm('Let the helper do everything?'" in full
+    assert full.rstrip().endswith("'Yes, use Full', run); return true; }")
+    assert "mode === 'full' ? {mode, confirm:true} : {mode}" in js  # only Full carries the confirm
+    # every way to send steps goes through the question
+    calls = [
+        line for line in js.splitlines() if "ruleConfirm(" in line and "function ruleConfirm" not in line
+    ]
+    assert calls and all("if (!ruleConfirm(" in line for line in calls), calls
     assert actions.build_argv("config.permissions", {"mode": "ask"})[:3] == [
         "config",
         "set",
@@ -1230,7 +1246,7 @@ def test_release_merge_switch_is_one_config_set_by_a_human():
 
 
 def test_prepare_switch_is_one_config_set_by_a_human():
-    """Settings > Prepare tickets when I save (ORCH-741)."""
+    """Settings > Limits > Prepare new tickets when I save (ORCH-741)."""
     from orch_dashboard.actions import build_argv
 
     for on in (True, False):
@@ -1834,8 +1850,38 @@ def test_copies_set_builds_one_config_set_argv_and_refuses_odd_values():
             build_argv("copies.set", bad)
 
 
+def test_what_helpers_did_and_the_moved_row_build_their_one_command():
+    """ORCH-4795: the Insights settings, a ticket's details and Home's Not now go through the dashboard now."""
+    from orch_dashboard.actions import BadRequest, build_argv
+
+    for key, ok, bad in (
+        ("insights.keep_days", ("30", "90", "365"), ("7", 30, "")),
+        ("insights.max_mb", ("512", "1024", "2048", "4096"), ("1", "9999")),
+        ("insights.share_counts", ("on", "off"), ("true", True)),
+        ("insights.share_names", ("on", "off"), ("--by", None)),
+    ):
+        for v in ok:
+            argv = build_argv("setting.set", {"key": key, "value": v})
+            assert argv[:3] == ["config", "set", key] and argv[-1] == v
+        for v in bad:
+            with pytest.raises(BadRequest):
+                build_argv("setting.set", {"key": key, "value": v})
+    argv = build_argv("record.delete", {"ticket": "t_abc123"})
+    assert argv[:3] == ["record", "delete-detail", "t_abc123"]
+    assert build_argv("addon.dismiss", {"name": "insights"})[:3] == ["addon", "dismiss", "insights"]
+    for op, bad in (
+        ("record.delete", {"ticket": "--all"}),
+        ("record.delete", {}),
+        ("record.delete", {"ticket": "t_abc123", "by": "x"}),
+        ("addon.dismiss", {"name": "../x"}),
+        ("addon.dismiss", {"name": "--json"}),
+    ):
+        with pytest.raises(BadRequest):
+            build_argv(op, bad)
+
+
 def test_live_set_builds_the_helpers_at_once_argv_and_refuses_odd_values():
-    """ORCH-16: Settings > Helper > Helpers at once: null = no limit, 2 to 20 a number."""
+    """ORCH-16: Settings > Limits > Never more than: null = no limit, 2 to 20 a number."""
     from orch_dashboard.actions import BadRequest, build_argv
 
     assert build_argv("live.set", {"max": None})[:4] == ["config", "set", "workspace.live_max", "none"]
@@ -2853,6 +2899,22 @@ def test_session_numbers_and_bind_argv_and_refusals():
             b(op, bad)
 
 
+def test_inbox_forward_op():
+    """ORCH-6211: items and workspace ids only; the added text goes on stdin, never in the argv."""
+    items = ["b_0123456789abcdef"]
+    a = {"items": items, "to": ["ws_kitchen001"], "note": "-why", "context": "the whole mail", "delete": True}
+    assert actions.OPS["inbox.forward"](a) == (
+        ["inbox", "forward"],
+        ["--to=ws_kitchen001", "--note=-why", "--context-stdin", "--delete"],
+        items,
+    )
+    assert actions.new_ticket_input("inbox.forward", a) == "the whole mail"
+    assert "the whole mail" not in " ".join(actions.build_argv("inbox.forward", a))
+    for bad in ({"to": []}, {"to": ["--all"]}, {"to": "ws_kitchen001"}, {"file": "/etc/passwd"}):
+        with pytest.raises(actions.BadRequest):
+            actions.OPS["inbox.forward"]({"items": items, "to": ["ws_kitchen001"], **bad})
+
+
 def test_inbox_ops_validation():
     """ORCH-4001: the Inbox page's ops: items are item ids (m_ + 16) or group ids (b_...), the ticket an id;
     nothing else reaches the command."""
@@ -2883,6 +2945,52 @@ def test_inbox_ops_validation():
     ]:
         with pytest.raises(actions.BadRequest):
             actions.OPS[op](args)
+
+
+def test_gatekeeper_and_space_actions():
+    """ORCH-6223: ids and fixed words only reach the command; anything else is refused."""
+    m, sid = "m_0123456789abcdef", "s_abc123"
+    ops = actions.OPS
+    assert ops["inbox.space"]({"items": [m], "space": sid}) == (["inbox", "space"], [], [m, sid])
+    assert ops["inbox.space"]({"items": [m], "space": None}) == (["inbox", "space"], ["--out"], [m])
+    assert ops["inbox.rule"]({"item": m, "space": None}) == (["inbox", "rules"], ["--not-always", m], [])
+    forget = {"forget": ["mail", "anna@example.com"]}
+    assert ops["inbox.rule"](forget)[1] == ["--forget", "mail", "anna@example.com"]
+    for level in ("suggest", "sort", "start"):
+        assert ops["inbox.level"]({"space": sid, "level": level})[2] == [sid, level]
+    assert ops["inbox.gatekeeper"]({"on": False})[2] == ["off"]
+    for op, args in [
+        ("inbox.space", {"items": [m], "space": "--out"}),
+        ("inbox.rule", {"item": "b_abcdef", "space": sid}),
+        ("inbox.rule", {"forget": ["mail", "--by"]}),
+        ("inbox.rule", {"forget": ["computer", "you"]}),
+        ("inbox.level", {"space": sid, "level": "always"}),
+        ("inbox.gatekeeper", {"on": "off"}),
+        ("inbox.through", {"items": []}),
+    ]:
+        with pytest.raises(actions.BadRequest):
+            ops[op](args)
+
+
+def test_a_give_during_a_sort_pass_is_sorted_by_the_next_one(tmp_path, monkeypatch):
+    from orch import inbox_space
+
+    assert actions.INBOX_RULE_SOURCES == inbox_space.RULE_SOURCES
+    started, go, calls = threading.Event(), threading.Event(), []
+
+    def run(argv, **kw):
+        calls.append(argv[-4:])
+        started.set()
+        go.wait(10)
+
+    monkeypatch.setattr(actions, "_run", run)
+    first = actions.sort_now(tmp_path, "orch")
+    assert started.wait(10)
+    second = actions.sort_now(tmp_path, "orch")  # given while the first pass runs: waits, then runs
+    assert actions.sort_now(tmp_path, "orch") is None  # the waiting one takes this too
+    go.set()
+    first.join(10), second.join(10)
+    assert calls == [["chat", "sort", "--spaces", "--json"]] * 2
 
 
 def test_inbox_back_and_sort_validation():
