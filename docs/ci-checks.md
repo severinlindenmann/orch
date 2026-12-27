@@ -286,7 +286,7 @@ database about every held version (`scripts/known_flaws.py`, no AI; only package
 job `nightlies` of `ci (nightly)` starts it as `known-flaws (nightly)`. It is red when a held version has a known flaw
 with a fixed version, or when the database did not answer; a flaw with no fixed version is only listed in the run's
 summary. The release keeper reads the run, opens one ticket with a helper and adds a note to it while it stays red
-(`releasekeeper.flaws_red`). The workflow is never required: its checks count for no pull request, release or Merge
+(`nightlyred.flaws_red`). The workflow is never required: its checks count for no pull request, release or Merge
 click. Rust crates and npm packages are not asked about.
 
 ## Quarantine (ORCH-2363)
