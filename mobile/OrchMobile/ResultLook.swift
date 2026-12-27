@@ -15,10 +15,10 @@ struct ResultLook: Equatable, Sendable {
     static let shownAtOnce = 3
 
     /// Is the ticket's whole file list as new as the result? An earlier one may still show the file of the round before.
-    /// Both times are the computer's own; it may ask a moment after it made the list.
+    /// Both times are the computer's own, so the list must have been made after it asked.
     static func isCurrent(list: String?, asked: String) -> Bool {
         guard let list = ShellTime.date(list), let asked = ShellTime.date(asked) else { return false }
-        return list >= asked.addingTimeInterval(-60)
+        return list >= asked
     }
 
     /// nil = no file, several, or one the card cannot show: "Open the result" stays. `current`: `isCurrent`. A list that does

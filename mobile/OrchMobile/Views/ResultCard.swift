@@ -214,7 +214,10 @@ private struct ResultPreview: View {
         look(at: view)
         watch.size = view.scrollView.observe(\.contentSize, options: [.old, .new]) { [weak view] _, change in
             guard change.oldValue != change.newValue else { return }
-            MainActor.assumeIsolated { if let view { look(at: view) } }
+            MainActor.assumeIsolated {
+                onShown(.loading)   // at once: no Accept for a page that is just changing
+                if let view { look(at: view) }
+            }
         }
     }
     private func look(at view: WKWebView) {

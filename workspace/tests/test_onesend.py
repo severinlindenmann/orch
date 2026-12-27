@@ -995,8 +995,8 @@ def test_a_decision_first_card_carries_its_lines_to_the_phone_as_details(proj, r
 
 
 def test_the_reason_for_a_suggestion_goes_with_the_feed_request(proj, run, conn, new_ticket):  # noqa: F811
-    """ORCH-6361: `orch ask --recommend --because` reaches the phone's request card as body.because, and nothing
-    more: `details` stays as it was, or the notification would lose its answer buttons."""
+    """ORCH-6361: `orch ask --recommend --because` reaches the phone's request card as body.because, and
+    nothing more: `details` stays as it was, or the notification would lose its answer buttons."""
     _serve(proj, conn, run, "fanout")
     run("config", "set", "workflow.decision_first", "off", "--by", "agent:x")
     tid = new_ticket("Export")

@@ -137,8 +137,8 @@ import XCTest
         XCTAssertNil(one(view([.init(kind: "image", blobId: "b_1", name: "a.png", size: 50_000_000, artifactId: "a_1")])), "too large")
         var silent = view([picture]); silent.filesTotal = nil
         XCTAssertNil(one(silent), "nobody said there is only one")
-        XCTAssertTrue(ResultLook.isCurrent(list: "2026-12-27T09:00:00Z", asked: "2026-12-27T09:00:20Z"))
-        XCTAssertFalse(ResultLook.isCurrent(list: "2026-12-27T08:00:00Z", asked: "2026-12-27T09:00:00Z")); XCTAssertFalse(ResultLook.isCurrent(list: nil, asked: "2026-12-27T09:00:00Z"))
+        XCTAssertTrue(ResultLook.isCurrent(list: "2026-12-27T09:00:20Z", asked: "2026-12-27T09:00:20Z"))
+        XCTAssertFalse(ResultLook.isCurrent(list: "2026-12-27T08:59:50Z", asked: "2026-12-27T09:00:00Z")); XCTAssertFalse(ResultLook.isCurrent(list: nil, asked: "2026-12-27T09:00:00Z"))
         var changed = picture; changed.rev = "2"
         XCTAssertNotEqual(ResultLook.single(view([picture]), current: true, in: chat)?.stamp, ResultLook.single(view([changed]), current: true, in: chat)?.stamp)
     }
