@@ -42,6 +42,8 @@ enum ReviewRules {
     // MARK: What the chat keeps of an answer (ORCH-6358)
 
     static let acceptedWords = "You accepted this"
+    /// The top of the ticket until the workspace has answered (ORCH-6383).
+    static let acceptedTop = "Accepted"
     private static let tracePrefix = "review-answer-"
 
     /// This phone's own answer to a result, as the ticket chat shows it: one quiet line for Accept, the words of a change

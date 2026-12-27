@@ -2874,6 +2874,52 @@
     ""
    ],
    "want": "Not reachable. It reads your text when it is back."
+  },
+  {
+   "why": "accepted after the page that says Review: Accepted (ORCH-6383)",
+   "fn": "topWord",
+   "args": [
+    "review",
+    "2026-12-27T08:00:00Z",
+    [
+     "2026-12-27T08:05:00Z"
+    ]
+   ],
+   "want": "accepted"
+  },
+  {
+   "why": "the next result came after the Accept: Review",
+   "fn": "topWord",
+   "args": [
+    "review",
+    "2026-12-27T08:06:00Z",
+    [
+     "2026-12-27T08:05:00Z"
+    ]
+   ],
+   "want": "review"
+  },
+  {
+   "why": "nothing accepted here: Review",
+   "fn": "topWord",
+   "args": [
+    "review",
+    "2026-12-27T08:00:00Z",
+    []
+   ],
+   "want": "review"
+  },
+  {
+   "why": "the workspace says Done: its own word",
+   "fn": "topWord",
+   "args": [
+    "done",
+    "2026-12-27T08:00:00Z",
+    [
+     "2026-12-27T08:05:00Z"
+    ]
+   ],
+   "want": "done"
   }
  ]
 }

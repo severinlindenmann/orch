@@ -3,7 +3,7 @@
    Tickets / Needs you / Settings, and an open chat, ticket or new ticket takes the whole screen. */
   const wsb = (w) => `<span class="presence"><span class="wsb s32" data-c="${esc(w.c)}" aria-hidden="true"><b>${esc(R.initials(w.name))}</b></span><span class="presence-dot${reachable(w) ? ' ready' : ''}"></span></span>`;
   const presenceWord = (w) => { const p = P.offline && w.last_seen ? { word: 'Last seen', at: w.last_seen } : R.presence(w.last_seen, relayNow()); return p.at ? p.word + ' ' + when(p.at) : p.word; };
-  const badge = (st) => `<span class="badge ${st === 'review' ? 'review' : st}">${esc(STATUS[st])}</span>`;
+  const badge = (st) => st === 'accepted' ? `<span class="badge done">${ic('check', 12)}${esc(STATUS[st])}</span>` : `<span class="badge ${st}">${esc(STATUS[st])}</span>`;
   const fileChip = (f) => `<span class="file-chip"><span class="file-type">${esc(((f.name || '').split('.').pop() || 'file').slice(0, 4).toUpperCase())}</span><span><strong>${esc(f.name)}</strong><br><span class="meta">${esc(size(f.size))}</span></span></span>`;
   const size = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round((n || 0) / 1024)) + ' KB');
   // A file I sent, in my bubble: a picture with a preview that opens large, any other file a row that opens it.
@@ -348,7 +348,7 @@
     const stop = stopRow(t, w, chat);
     h = stop + h;
     h += `<section class="x-sec" aria-labelledby="tc-h"><h2 id="tc-h" class="x-h2">Ticket chat</h2><div class="x-log">${olderRow()}${chat.length ? linesHtml(chat) : Older.next ? '' : '<p class="meta">Nothing written here yet.</p>'}</div></section>`;
-    const word = reviews.some((q) => !V.answered[q.message.id]) ? 'review' : st, away = st !== 'done' && awayNow(w);
+    const word = reviews.some((q) => !V.answered[q.message.id]) ? 'review' : R.topWord(st, t.at, chat.filter((c) => c.accepted).map((c) => c.at)), away = st !== 'done' && awayNow(w);
     return `<header class="b-thread-h"><button type="button" class="btn ghost icon b-back" data-back aria-label="Back to tickets">${ic('chevron-right', 18)}</button>
       <div class="grow"><h1 class="x-title-2">${esc(t.title)}</h1><span class="meta truncate">${away ? `<span class="warn">${R.NOT_REACHABLE}</span> · ` : ''}${t.key ? esc(t.key) + ' · ' : ''}${esc(w.name)}</span></div>${word === 'working' && (away || stop.includes('data-stop-row="stopped"')) ? '' : badge(word)}${teamAddButton(t, w)}</header>
       ${newsRow(t)}${teamStrip(t, w)}<div class="b-scroll" tabindex="0" aria-label="Ticket ${esc(t.title)}"><div class="x-col">${h}</div></div><div class="b-compose">${composerHtml(w, t)}</div>`;

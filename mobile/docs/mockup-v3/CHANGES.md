@@ -275,6 +275,7 @@ also in a workspace hidden on this phone, and says so on the row ("hidden on thi
 
 - **Accept** leaves one quiet line in the ticket's chat: "✓ You accepted this · 09:35". **Ask for changes** leaves your
   words as your own message. Both are there after a restart, and never twice. Only what this phone answered is shown.
+- **The top of the ticket** says "✓ Accepted" right after Accept, until the computer answers (ORCH-6383). The web app too.
 - **Search** goes by words: "customer bern" finds "Reply to the customer in Bern". Every word must be there, in any order;
   capitals and accents do not matter. It is the computers' rule.
 - **Largest letters:** "Workspaces" gets smaller instead of breaking; the workspaces on New ticket stand one under the other

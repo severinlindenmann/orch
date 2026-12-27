@@ -516,6 +516,15 @@ struct ConversationView: View {
                 .accessibilityLabel(mark == .preparing ? "Preparing, \(workspaceName)" : "Prepared: described by the helper, not checked, \(workspaceName)")
                 .accessibilityIdentifier("chat-prepare")
         }
+        else if headerStatus == .review, let ticket, ConversationRules.isAcceptedSince(ticket.at, in: items) {
+            HStack(spacing: 4) {
+                Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Theme.brand)
+                Text(ReviewRules.acceptedTop).fontWeight(.semibold).foregroundStyle(Theme.brand).lineLimit(1).layoutPriority(1)
+                Text("· \(workspaceName)").lineLimit(1).truncationMode(.tail)
+            }.themeFont(13).foregroundStyle(Theme.muted)
+                .accessibilityElement(children: .combine).accessibilityLabel("Status: \(ReviewRules.acceptedTop), \(workspaceName)")
+                .accessibilityIdentifier("chat-status")
+        }
         else if let status = headerStatus {
             HStack(spacing: 4) {
                 Circle().fill(status.tone).frame(width: 7, height: 7)

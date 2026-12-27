@@ -107,7 +107,7 @@
   }
 
   // The words on a ticket's status badge (one word set for list and page).
-  const STATUS_WORD = { needs: 'Needs you', review: 'Review', working: 'Working', done: 'Done' };
+  const STATUS_WORD = { needs: 'Needs you', review: 'Review', working: 'Working', done: 'Done', accepted: 'Accepted' };
 
   // The install row: 'button' = an Install button (the browser offered its install prompt: Chrome, Edge, Android),
   // 'share' = the one line for iPhone and iPad Safari (Share, then Add to Home Screen), 'none' = nothing (already
@@ -233,6 +233,12 @@
     if (v ? v.verdict === 'ok' : word.toLowerCase() === 'accept') return null;
     const text = v ? (((v.note || {}).words || {}).text || '').trim() : word.toLowerCase() === 'changes' ? '' : word;
     return text || undefined;
+  }
+
+  // The word at the top of a ticket after an Accept here (ORCH-6383, the phone's isAcceptedSince): the page that says Review is
+  // from before it, so the top says Accepted until the workspace sends the next one. accepts = the times of the Accepts.
+  function topWord(word, pageAt, accepts) {
+    return word === 'review' && accepts.some((at) => Date.parse(at) >= Date.parse(pageAt)) ? 'accepted' : word;
   }
 
   // A group's receive rules, the parts a browser can check (the phone app's GroupStore.accept): the sender is a
@@ -521,7 +527,7 @@
   // General chat (ORCH-6216): "Got it", "working" and where a text was put are marks on my own text, never lines of the chat.
   const isMark = (b) => !!b && !!((b.update && ['ack', 'working'].includes(b.update.kind)) || b.sorted);
 
-  const api = { suggestion, oneFile, nextNeed, idleLists, stepWords, awayWords, NOT_REACHABLE, reviewSaid, isMark, keepFiles, askedFile, askedLast, FILE_WHY, mediaOf, linkParts, ticketStatus, ticketGroups, TICKET_SHOW, ticketPicked, ticketFilter, namesLine, filterHides, stampOf, ticketFact, STATUS_WORD, installMode, tabOf, ticketView, stopView, liveWord, reviewButtons, presence, initials, FRESH_MS,
+  const api = { suggestion, oneFile, nextNeed, idleLists, stepWords, awayWords, NOT_REACHABLE, reviewSaid, topWord, isMark, keepFiles, askedFile, askedLast, FILE_WHY, mediaOf, linkParts, ticketStatus, ticketGroups, TICKET_SHOW, ticketPicked, ticketFilter, namesLine, filterHides, stampOf, ticketFact, STATUS_WORD, installMode, tabOf, ticketView, stopView, liveWord, reviewButtons, presence, initials, FRESH_MS,
     groupDrop, cleanName, groupsOf, groupEventText, taskLabel, groupReplyTo, teamMembers, stripText, teamCandidates, addText, addedLine,
     mentionQuery, mentionMatches, mentionInsert, mentionsKept, dashboardUrl, publishLink, startRows, placeRows, imageAnchor, htmlAnchor, feedbackOf,
     feedbackText, locationOf, mapLink, canSpeak };

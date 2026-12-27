@@ -553,7 +553,9 @@ function scrChat(id, q) {
   c.unread = 0;
   state.lastChat = c.id;
   const last = lastMsg(c);
-  const sub = multi(c) ? c.members.map(x => x === 'me' ? 'You' : who(x).person ? who(x).name.split(' ')[0] : who(x).name).join(', ')
+  // ORCH-6383: a result accepted here, until the computer answers
+  const q0 = last && last.k === 'q' && QS[last.q].type === 'done' && state.ans[last.q], took = q0 && q0.text === QS[last.q].opts[0].l;
+  const sub = took ? `<span class="w-typing">${ic('check', 'w-pi')} Accepted</span> · ${w.name}` : multi(c) ? c.members.map(x => x === 'me' ? 'You' : who(x).person ? who(x).name.split(' ')[0] : who(x).name).join(', ')
     : w.offline ? `<span class="w-warn">Computer not reachable</span> · ${w.name}` : last && last.k === 'working' && !helperOf(c) ? `${w.name} · <span class="w-typing">working…</span>` : `${w.name} · ${c.key}`;
   const others = WS.reduce((s, x) => s + unreadOf(x.id), 0);
   const rq = state.reply && state.reply.chat === id && state.reply.q;

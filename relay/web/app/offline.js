@@ -297,7 +297,7 @@
     const own = Object.entries(reviewed).filter(([, a]) => a.ws === t.ws && a.ticket === t.ticket);
     return own.concat(chat.filter((c) => c.told).map((c) => [c.told.id, c.told]))
       .filter(([, a]) => a.text == null || !chat.some((c) => c.k === 'me' && c.text === a.text && Math.abs(Date.parse(c.at) - Date.parse(a.at)) < 600000))
-      .map(([id, a]) => (a.text == null ? { k: 'sys', id: 'r_' + id, at: a.at, text: 'You accepted this · ' + clockOf(a.at) } : { k: 'me', id: 'r_' + id, at: a.at, text: a.text }));
+      .map(([id, a]) => (a.text == null ? { k: 'sys', accepted: true, id: 'r_' + id, at: a.at, text: 'You accepted this · ' + clockOf(a.at) } : { k: 'me', id: 'r_' + id, at: a.at, text: a.text }));
   }
   const clockOf = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 

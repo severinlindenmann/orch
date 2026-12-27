@@ -58,9 +58,12 @@ async function admin(method, path, body) {
   await accept.waitFor({ timeout: 20000 }); await accept.click();
   await line.waitFor({ timeout: 20000 });
   must(await thread.locator('.x-review').count() === 0, 'the answered result is no card on top');
+  const top = thread.locator('.b-thread-h .badge'); // ORCH-6383: before the workspace has answered
+  must((await top.innerText()).trim() === 'Accepted', 'the top of the ticket says Accepted: ' + await top.innerText());
   await page.waitForTimeout(1500); await page.reload(); await open(); await line.waitFor({ timeout: 20000 });
   must(await line.count() === 1 && /You accepted this · \d/.test(await line.innerText()), 'after a reload one line with its time: ' + await line.innerText());
   must(await mine.count() === 1, 'and the change request, still once');
+  must((await top.innerText()).trim() === 'Accepted', 'after a reload the top still says Accepted: ' + await top.innerText());
   await shot('reviewed-2-accepted');
   must(!errors.length, 'no page error ' + errors.join(' | '));
   await browser.close();

@@ -36,6 +36,17 @@ import SwiftUI
         XCTAssertTrue(ConversationBuilder.items(.topic(workspace: ws, ticket: "t_other"), d).isEmpty)
     }
 
+    /// ORCH-6383: the top says Accepted from the Accept until the workspace sends the ticket's next page.
+    func testTheTopSaysAcceptedUntilTheNextPage() {
+        let accepted = ConversationBuilder.items(chat, ConversationInputs(questions: [review()], ownReviews: ["m_r1": own("accept")]))
+        XCTAssertTrue(ConversationRules.isAcceptedSince("2026-12-27T08:00:00Z", in: accepted), "the page from before")
+        XCTAssertFalse(ConversationRules.isAcceptedSince("2026-12-27T08:06:00Z", in: accepted), "the next result is not accepted yet")
+        let changes = ConversationBuilder.items(chat, ConversationInputs(questions: [review()], ownReviews: ["m_r1": own("Make it blue")]))
+        XCTAssertFalse(ConversationRules.isAcceptedSince("2026-12-27T08:00:00Z", in: changes))
+        XCTAssertFalse(ConversationRules.isAcceptedSince("2026-12-27T08:00:00Z", in: []))
+        XCTAssertEqual(ReviewRules.acceptedTop, "Accepted")
+    }
+
     func testAChangeRequestIsMyMessageAndStandsThereOnce() {
         var d = ConversationInputs(questions: [review()], ownReviews: ["m_r1": own("Make the heading blue")])
         let own = ConversationBuilder.items(chat, d)

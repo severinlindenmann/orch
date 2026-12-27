@@ -39,6 +39,8 @@ final class PhoneFiveFaultsUITests: XCTestCase {
         app.buttons["review-accept"].tap()
         let line = app.descendants(matching: .any)["accepted-line"].firstMatch
         XCTAssertTrue(line.waitForExistence(timeout: 15)); XCTAssertTrue(line.label.contains("You accepted this"), line.label)
+        let top = app.descendants(matching: .any)["chat-status"].firstMatch   // ORCH-6383
+        XCTAssertTrue(top.waitForExistence(timeout: 5)); XCTAssertTrue(top.label.hasPrefix("Status: Accepted, "), top.label)
         snap(app, "five-1-accepted")
         app.terminate()
 
