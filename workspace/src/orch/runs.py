@@ -740,6 +740,7 @@ def _pending_add_locked(
     *,
     phone: str | None = None,
     starts: bool = True,
+    wake: dict | None = None,
 ) -> dict:
     if kind not in PENDING_KINDS:
         raise Refused(f"Input kind must be one of: {', '.join(PENDING_KINDS)}.")
@@ -771,6 +772,8 @@ def _pending_add_locked(
     item["human"] = starts and not tool and _human_author(by, via, kind, item.get("phone"))
     if via:
         item["via"] = via
+    if wake:
+        item["wake"] = wake
     if via == "slots":
         # ORCH-4023: "at" has whole seconds and a file's mtime can be equal too (coarse clock), so two starts
         # queued in the same moment stood in line by their random ticket ids; seq keeps the order they came in
@@ -801,12 +804,14 @@ def pending_add(
     *,
     phone: str | None = None,
     starts: bool = True,
+    wake: dict | None = None,
 ) -> dict:
     """Queue input for a ticket (under the ticket's run lock) and flag a running claim. phone: the sender's
     phone id, passed only by the relay's phone-text path. starts=False: a line for the helper's next run that
-    never starts one itself, also when a person's click made it (a discarded question, ORCH-3443)."""
+    never starts one itself, also when a person's click made it (a discarded question, ORCH-3443). wake: a
+    helper must be started for it (ORCH-6255: orch.toread, which asks who may)."""
     with locked(root, tid):
-        item = _pending_add_locked(root, tid, by, kind, text, via, pid, phone=phone, starts=starts)
+        item = _pending_add_locked(root, tid, by, kind, text, via, pid, phone=phone, starts=starts, wake=wake)
         rec = read(root, tid)
         if rec and not rec.get("pending"):
             rec["pending"] = True

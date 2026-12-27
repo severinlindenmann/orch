@@ -21,6 +21,7 @@ from orch import (
     templates,
     term,
     tickets,
+    toread,
     webhookcheck,
     webhooklog,
 )
@@ -1542,7 +1543,7 @@ def _run_relay(args, root: Path, out) -> None:
     elif sub == "pickups" and args.started:
         if not args.run and not args.not_started:
             raise Refused("Say which run took it (--run <id>) or why none could (--not-started <why>).")
-        r = relay.pickup_started(root, args.started, args.run, args.not_started)
+        r = toread.pickup_started(root, args.started, args.run, args.not_started)
         out(args, r, f"Recorded for {args.started}.")
     elif sub == "pickups":
         with contextlib.suppress(Refused, OSError):

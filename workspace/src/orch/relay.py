@@ -38,6 +38,7 @@ from orch import (
     skills,
     startrule,
     tickets,
+    toread,
 )
 from orch import (
     home as orch_home,
@@ -5044,6 +5045,7 @@ def _phone_text_checked(root: Path, msg: dict, final: bool = False) -> tuple[str
             lambda t: tickets.add_history(t, by, text, "phone", chat=True, mid=_line_mid({"id": mid})),
             by=by,
         )
+        toread.phone_ticket(root, tid, mid)
         _mark_described(root, mid)
         _working_add(root, mid, frm, tid, False, "run")
     _ack_once(root, mid, frm, tid, False, f"Got it: {tickets.load(root, tid)['title']}"[:300])
@@ -5302,6 +5304,7 @@ def topic(root: Path, mid: str, title: str, by: str) -> dict:
     tickets.ext_set(root, tid, "relay", json.dumps({"origin": "phone", "from": frm, "message": mid}), by)
     text = _describe(root, tid, mid, who, body, True)
     tickets.apply_op(root, tid, lambda t: tickets.add_history(t, by, text, "phone"), by=by)
+    toread.phone_ticket(root, tid, mid)
     _mark_described(root, mid)
     st = _v3_state(root)
     st["acked"].append(mid)  # this ack names the ticket; the General "Got it" is not sent again
@@ -6896,6 +6899,7 @@ def _hand_back_declined(root: Path, m: dict, e: dict) -> None:
         "person what to do instead.",
         "relay",
         "p_" + m["id"][2:],
+        wake={"kind": "peer_text", "msg": m["id"]},
     )
     rec = {"from": m["from"], "ticket": tid, "general": False, "at": tickets.now(), "rule": "reply"}
     _pickups_edit(root, lambda data: data.setdefault(m["id"], {**rec, "receipt": True}))
@@ -7630,7 +7634,7 @@ def pickups(root: Path, waiting: bool = False) -> list[dict]:
     rows = [
         {"id": k, **v}
         for k, v in (data.items() if isinstance(data, dict) else [])
-        if isinstance(v, dict) and isinstance(v.get("ticket"), str)
+        if isinstance(v, dict) and isinstance(v.get("ticket"), str) and not v.get("shadow")
     ]
     return [
         r for r in rows if not waiting or not r.get("run") and not r.get("not_started") and not r.get("hold")
@@ -7674,33 +7678,6 @@ def _pickups_edit(root: Path, fn) -> None:
     data = {k: v for k, v in data.items() if k not in drop}
     p.parent.mkdir(parents=True, exist_ok=True)
     net.write_atomic(p, json.dumps(data, indent=1).encode("utf-8"), True)
-
-
-def pickup_started(root: Path, mid: str, run: str | None, note: str | None = None) -> dict:
-    """The automation host says which run took a passed-on text (run), or why none could (note)."""
-    _check_id(mid)
-    out: dict = {}
-
-    def fn(data):
-        rec = data.get(mid)
-        if not isinstance(rec, dict):
-            raise Refused(f"Message {mid} was not passed on to a ticket here.")
-        if run:
-            rec["run"] = clean_untrusted(run, 40)
-            rec["started_at"] = tickets.now()
-            rec.pop("not_started", None)
-        else:
-            rec["not_started"] = clean_untrusted(note or "no helper could be started", 200)
-        out.update({"id": mid, **rec})
-
-    with locked(root):
-        try:
-            _pickups_edit(root, fn)
-        except OSError as e:
-            raise Refused(
-                f"orch could not read the pickup list just now ({e.strerror or e}). Try again in a moment."
-            ) from None
-    return out
 
 
 # ORCH-3932: where a workspace's message landed and why, in the words the ticket, Chat and the inbox show
@@ -8146,7 +8123,8 @@ def _route_peer_text(
             from orch import inbox_chat
 
             pid = inbox_chat._pid(mid, tid, "back", str(moves))
-        runs.pending_add(root, tid, by, "message", text, "relay", pid)
+        wake = {"kind": "peer_text", "msg": mid}  # starts nothing before its row below is there
+        runs.pending_add(root, tid, by, "message", text, "relay", pid, wake=wake)
 
     loop_q = None
     if loop and not general and not hold and all(r["id"] != mid for r in pickups(root)):
@@ -8831,9 +8809,10 @@ def _allowed_or_made(root: Path, msg: dict) -> str | None:
     return mode
 
 
-def done(root: Path, mid: str) -> dict:
+def done(root: Path, mid: str, first=None) -> dict:
     """Under the lock: an allowed delegate/start gets its ticket (the one for this message if it exists),
     then the id is written to seen LAST. Running it twice gives the same ticket (inbox rule 2).
+    first(ticket id or None): called before that (the automation: its helper still has to read it, toread).
     A message that was set aside is handled already: only its note goes (ORCH-4802)."""
     if mid in set_aside(root):
         _edit_set_aside(root, lambda data: data.pop(mid, None))
@@ -8866,6 +8845,8 @@ def done(root: Path, mid: str) -> dict:
             if v2 and commands.is_open_chat(root, msg):
                 commands.open_chat_done(root, msg, tid)  # orch adds the members itself (ORCH-2678)
             res["ticket"] = tid
+        if first:
+            first(res["ticket"])
         _mark_seen(root, mid)
     return res
 
