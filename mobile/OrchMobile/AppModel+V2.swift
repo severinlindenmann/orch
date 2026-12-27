@@ -55,13 +55,14 @@ extension AppModel {
 
     private func loadItemsPass() async {
         let generation = dataGeneration
+        feedWhole = false
         if feedState != false {
             if await loadFeed(generation) { return }
         }
         guard !v2Missing, generation == dataGeneration else { return }
         let reread = feedReread && feedState == false
         if reread { feedReread = false }
-        var pulled: [V2Message] = [], cursor = reread ? nil : v2Cursor, pages = 0
+        var pulled: [V2Message] = [], cursor = reread ? nil : v2Cursor, pages = 0, whole = false
         while pages < 10 {
             let page: PhoneItemsPage
             do { page = try await relayClient.items(after: cursor, limit: 200) }
@@ -70,7 +71,7 @@ extension AppModel {
             pulled += page.items.compactMap { V2Message($0) }
             if let n = page.next { cursor = n }
             pages += 1
-            if page.more != true { break }
+            if page.more != true { whole = true; break }
         }
         let verdicts = await feedVerdicts(pulled)
         guard generation == dataGeneration else { return }   // signed out or paired again meanwhile
@@ -78,7 +79,7 @@ extension AppModel {
         var fold = v2   // what changed during the pull stays: the pages go on top of the fold as it is now
         if reread { fold.startReread() }
         for (m, v) in zip(pulled, verdicts) { fold.take(m, v) }
-        settle(fold)
+        settle(fold); feedWhole = whole
     }
 
     /// One pull of `/v1/feed` from the cursor (§12.2). false = this relay has no feed (404): use the older list.
@@ -96,7 +97,7 @@ extension AppModel {
         // fold on screen stays until the last page is here; a lost connection leaves the wish for the next pull.
         let reread = feedReread
         feedReread = false
-        var items: [V2Message] = [], restart = false, cursor = reread ? nil : feedCursor, pages = 0
+        var items: [V2Message] = [], restart = false, cursor = reread ? nil : feedCursor, pages = 0, whole = false
         while pages < (reread ? 50 : 10) {
             let page: PhoneItemsPage
             do { page = try await relayClient.feed(after: cursor, limit: 200) }
@@ -118,7 +119,7 @@ extension AppModel {
             }
             if let n = page.next { cursor = n }
             pages += 1
-            if page.more != true { break }
+            if page.more != true { whole = true; break }
         }
         guard generation == dataGeneration else { return true }
         let verdicts = await feedVerdicts(items)
@@ -128,7 +129,7 @@ extension AppModel {
         if reread { base.startReread() }   // first: lines of old tickets never checked go too, also when the relay lost the cursor
         var fold = restart ? V2Fold(keepingOldOf: base) : base
         for (m, v) in zip(items, verdicts) { fold.take(m, v) }
-        settle(fold)
+        settle(fold); feedWhole = whole
         return true
     }
 
@@ -578,6 +579,7 @@ extension AppModel {
             if let id = m["reply_to"]?.string, m["answer"] != nil, acceptIsStale(id) {
                 dropKept(m); HeldAccept.all[id] = nil; showProblem(HeldAccept.changed); continue
             }
+            if m["answer"] != nil, !feedWhole { continue }   // what is open now is not known: with the next refresh
             do {
                 try await sendDevice(m); dropKept(m)
                 // an Accept that waited for a connection (ORCH-6361)

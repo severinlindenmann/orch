@@ -287,6 +287,8 @@ final class AppModel {
     let outboxDirectory: URL
     /// Commands waiting to be sent again, read from their file once (AppModel+V2 `kept`).
     @ObservationIgnored var keptCommands: [JSONValue]?
+    /// The last pull of the feed got to its end: only then an Accept that waited goes out (ORCH-6361).
+    @ObservationIgnored var feedWhole = false
     /// Forgets the logins and pages of the in-app browser (Safari view); tests put their own in.
     static var clearBrowser: () -> Void = { SFSafariViewController.DataStore.default.clearWebsiteData(completionHandler: nil) }
     private let defaults: UserDefaults
