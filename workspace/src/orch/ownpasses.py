@@ -22,8 +22,11 @@ Now the background service that keeps time in a workspace asks once a minute (`o
 - Never two at once: a pass holds its lock while it works and one that cannot have it does nothing. A
   pass ends after PASS_LIMIT, so one that hangs never keeps the next ones away.
 
-The state is `.orch/run/own-passes.json`: when the service last asked and who it is (runs() reads that,
-for the words next to the switches), and per pass when it last started."""
+The two roles are also tasks on the Manager page (managerroles.py, ORCH-4699). That is the same switch, not
+a second runner: these passes stay the only place that runs them, whether the Manager is on or off.
+
+The state is `.orch/run/own-passes.json`: when the service last asked, who it is and which passes a repeat
+runs (runs() reads that, for the words next to the switches), and per pass when it last started and ran."""
 
 from __future__ import annotations
 
@@ -150,6 +153,33 @@ def asked_at(root: Path) -> float | None:
     return _at(_read(Path(root)).get("asked"))
 
 
+def by_repeats(root: Path) -> list[str]:
+    """The passes a script repeat of this workspace runs, as the service said when it asked last."""
+    asked = _read(Path(root)).get("asked")
+    names = asked.get("repeats") if isinstance(asked, dict) else None
+    return [n for n in names if n in PASSES] if isinstance(names, list) else []
+
+
+def ran_at(root: Path, name: str) -> float | None:
+    """When a whole pass was last made here, whoever made it: orch itself, a repeat or a person."""
+    ran = _read(Path(root)).get("ran")
+    at = ran.get(name) if isinstance(ran, dict) else None
+    return _at({"at": at})
+
+
+def note_ran(root: Path, name: str) -> None:
+    """A whole pass is over. Only for the Manager page; never stops the pass."""
+    with contextlib.suppress(OSError):
+        runs.run_dir(Path(root)).mkdir(parents=True, exist_ok=True)
+        with one(root, "passes", 5.0) as got:
+            if not got:
+                return
+            state = _read(root)
+            ran = state.get("ran")
+            state["ran"] = {**(ran if isinstance(ran, dict) else {}), name: time.time()}
+            runs._atomic(_path(root), json.dumps(state, indent=1) + "\n")
+
+
 def _startable(root: Path, now: float) -> list[str]:
     """The tickets a watcher pass would start this moment; [] while a limit holds or no place is free."""
     from orch import dispatcher
@@ -196,7 +226,7 @@ def ask(root: Path, source: str, repeats: tuple[str, ...] = (), now: float | Non
         state = _read(root)
         with contextlib.suppress(OSError):  # the Manager's record of a gap; never stops the other passes
             _manager().beat(root, _at(state.get("asked")), now)
-        state["asked"] = {"at": now, "from": source}
+        state["asked"] = {"at": now, "from": source, "repeats": list(repeats)}
         for name in PASSES:
             if not wanted(root, name):
                 state.pop(name, None)  # turned on again: due at once

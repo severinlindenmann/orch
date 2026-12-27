@@ -124,7 +124,11 @@ def _lately(root: Path) -> list[str]:
 
 
 def prompt(root: Path, task, found: list[tuple[str, str]], facts: list[str], page: str) -> str:
-    can = "\n".join(f"- {a.id}: {a.what}" for a in managerrights.ACTIONS.values() if not a.own)
+    can = "\n".join(
+        f"- {a.id}: {a.what}"
+        for a in managerrights.ACTIONS.values()
+        if not a.own and (a.id != "tell" or task.tells)
+    )
     level = managerrights.LEVELS[managerrights.level(root, task.id)]
     data = "\n".join(["Found:", *(line for _, line in found), "Facts:", *facts, "Lately:", *_lately(root)])
     return "\n\n".join(
@@ -203,8 +207,11 @@ def judge(root: Path, task, found: list[tuple[str, str]], outside: bool) -> dict
     text = prompt(root, task, found, facts, page["text"])
     out: dict = {"wishes": [], "outside": outside, "models": []}
     answer = None
-    for model in (SMALL, BIG):
-        if model == BIG and managercost.today(root)["state"] != "ok":
+    models = {"small": (SMALL,), "big": (BIG,)}.get(task.model, (SMALL, BIG))
+    if models == (BIG,) and managercost.today(root)["state"] != "ok":
+        models = (SMALL,)  # 80 % is used: no big model, whatever the task says
+    for n, model in enumerate(models):
+        if n and model == BIG and managercost.today(root)["state"] != "ok":
             break  # 80 % is used: the small model's answer has to do
         got = _call(root, task.id, model, text)
         if got is None:
