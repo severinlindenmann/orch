@@ -51,7 +51,7 @@ function browseSigninsCard() {
   browseSigninsFresh();
   const card = (...body) => h('section', {className:'card pad stack', 'data-key':'browse-signins', 'aria-labelledby':'browse-signins-title'}, ...body);
   const title = n => h('h2', {id:'browse-signins-title'}, 'Signed-in sites', n ? h('span', {className:'muted'}, ' · ' + n) : null);
-  if (!doc) return st.failed && browseList.doc?.screen ? card(title(0), stateNote('The sign-ins did not load', 'The dashboard could not read them just now.', 'error',
+  if (!doc) return st.failed && browseList.doc?.screen ? card(title(0), stateNote('The signed-in sites did not load', 'The dashboard could not read them just now.', 'error',
     {label:'Try again', onClick:() => { browseSignins.failed = false; browseSigninsLoad(); }})) : null;
   if (!doc.shared) return null;
   const error = st.error ? h('p', {className:'meta bad', role:'alert', 'data-key':'browse-signins-error'}, clean(st.error)) : null;

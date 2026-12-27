@@ -3,7 +3,7 @@
 // (test_browseview.py) and the real browser (the add-on's test_signins.py) are proven in tests.
 module.exports = {
   name: 'Browser page: the signed-in sites, forget one, then all',
-  covers: ['page:addon'],
+  covers: [],  // an add-on's page is no feature of the catalogue
   async run({ page, open, must, addonOn, addonOff, until, shot }) {
     await open('#home');
     await addonOn('browse');

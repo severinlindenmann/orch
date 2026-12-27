@@ -1,7 +1,7 @@
 """The sites the workspace's browser is signed in to (ORCH-4537).
 
 Nothing says "signed in", so a site counts when a page of it was opened here (the door writes those down, never a
-tracker inside another page) and the browser keeps a cookie of it that pages cannot read (HttpOnly), as sign-ins do.
+tracker inside another page) and the browser keeps a cookie of it that pages cannot read (HttpOnly), as a sign-in does.
 A site means a whole site: forgetting example.com forgets www.example.com and login.example.com too.
 
 While the browser runs its cookies are asked over the door; while it is closed they are read from its cookie file.

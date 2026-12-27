@@ -245,7 +245,7 @@ def asks(folder: Path) -> dict[str, dict]:
     return out
 
 
-# ------------------------------------------------------------------ sign-ins
+# ------------------------------------------------------------------ signed-in sites
 
 
 def delete_profile(browser: realbrowser.Browser) -> None:
@@ -327,7 +327,7 @@ class Server:
         self.hold = hold.Hold(self.door, lambda t, text: hold.ticket_line(root, t, text), self.state)
         self.hold.asked = lambda t: asks(folder).get(t, {}).get("tab", "")
         self.views = screen.Views(
-            folder, self.shown, hold=self.hold, stop=self._stopped_by_person, signins=self.sign_ins
+            folder, self.shown, hold=self.hold, stop=self._stopped_by_person, signins=self.about_signins
         )
         self.said: tuple = ()
 
@@ -402,7 +402,7 @@ class Server:
             with contextlib.suppress(OSError):
                 signins.write_visited(self.folder, list(self.origins))
 
-    async def sign_ins(self, asked: dict) -> dict:
+    async def about_signins(self, asked: dict) -> dict:
         """The Browser page's list, and Forget: the running browser does it itself."""
         try:
             if asked["do"] == "forget-all":
@@ -413,8 +413,10 @@ class Server:
         except (Refused, Refuse, realbrowser.NoBrowser) as e:
             return {"ok": False, "why": str(e)[:300]}
         except Exception as e:  # noqa: BLE001 - the person hears that it did not work, never a half answer
-            print(f"{time.strftime('%FT%T')} sign-ins: {type(e).__name__}: {e}", flush=True)
-            what = "That did not work." if asked["do"] != "signins" else "The sign-ins could not be read."
+            print(f"{time.strftime('%FT%T')} signed-in sites: {type(e).__name__}: {e}", flush=True)
+            what = (
+                "That did not work." if asked["do"] != "signins" else "The signed-in sites could not be read."
+            )
             return {"ok": False, "why": f"{what} Try again."}
 
     async def signed_in(self) -> list[str]:

@@ -193,7 +193,7 @@ One headed Chromium per workspace that keeps its logins; helpers attach to it at
   [--json]`; `attach [--ticket T] [--run NAME] [--json]` prints `{"endpoint", "ws", "ticket"}` with a new key (starts what
   is needed; inside a helper only for its own ticket); `detach [--ticket T] [--run NAME]` ends the keys; `serve` is the
   process itself.
-- **Sign-ins** (`signins.py`, ORCH-4537): `orch browse signins [list | forget <site> | forget --all] [--json]`
+- **Each kept sign-in** (`signins.py`, ORCH-4537): `orch browse signins [list | forget <site> | forget --all] [--json]`
   (`{"sites": [...]}`; forget is refused inside a helper run). A site (a whole site: subdomains included) is listed when
   a page of it was opened here (`visited.json`: origins, never paths) and the browser keeps an HttpOnly cookie of it.
   Running: cookies over the door; closed: read from a copy of the cookie file, values never read. Forget closes the

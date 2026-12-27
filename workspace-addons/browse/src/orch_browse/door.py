@@ -855,7 +855,7 @@ class Door:
                 with contextlib.suppress(Refuse, TimeoutError, ConnectionClosed):
                     await self.link.call("Target.closeTarget", {"targetId": tid})
 
-    # ------------------------------------------------------------------ sign-ins (ORCH-4537)
+    # ------------------------------------------------------------------ signed-in sites (ORCH-4537)
 
     async def cookies(self) -> list[dict]:
         return (await self.link.call("Storage.getCookies"))["cookies"]
@@ -887,7 +887,7 @@ class Door:
                 which = {k: c[k] for k in ("name", "domain", "path", "partitionKey") if k in c}
                 await self.link.call("Network.deleteCookies", which, sid)
             if await self._cookies_of(site):
-                raise Refuse(f"{site} is still signed in: a page of it keeps signing in again. Try again.")
+                raise Refuse(f"{site} is still signed in: a page of it wrote its sign-in back. Try again.")
         finally:
             await self._close(tid)
 

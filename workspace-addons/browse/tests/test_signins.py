@@ -45,7 +45,7 @@ def test_the_closed_browsers_list_is_read_from_its_files(tmp_path):
     assert [p.name for p in tmp_path.iterdir() if p.name.startswith("tmp")] == []  # the copy is gone
 
 
-def test_the_socket_takes_exactly_these_questions_about_sign_ins():
+def test_the_socket_takes_exactly_these_questions_about_signins():
     for ok in ({"do": "signins"}, {"do": "forget-all"}, {"do": "forget", "site": "example.com"}):
         assert screen._asked(json.dumps(ok).encode()) == ok
     for odd in (
@@ -57,7 +57,7 @@ def test_the_socket_takes_exactly_these_questions_about_sign_ins():
         assert screen._asked(json.dumps(odd).encode()) is None
 
 
-def test_a_helper_lists_sign_ins_but_never_forgets_one(ws, capsys, monkeypatch):
+def test_a_helper_lists_signins_but_never_forgets_one(ws, capsys, monkeypatch):
     monkeypatch.setattr(realbrowser, "supported", lambda: True)
     monkeypatch.setattr(shared, "forget", lambda *_a: pytest.fail("never reached"))
     monkeypatch.setattr(shared, "forget_all", lambda *_a: pytest.fail("never reached"))

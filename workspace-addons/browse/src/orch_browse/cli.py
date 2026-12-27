@@ -477,7 +477,7 @@ def _signins(root: Path, rest: list[str], as_json: bool) -> tuple[int, str]:
     from . import realbrowser, shared, signins
 
     if not realbrowser.supported():
-        return 2, "Kept sign-ins belong to the shared browser, which works on Linux for now."
+        return 2, "Only the shared browser keeps a sign-in, and it works on Linux for now."
     what, names = (rest[0], rest[1:]) if rest else ("list", [])
     if what not in ("list", "forget") or len(names) != (1 if what == "forget" else 0):
         return 2, "orch browse signins [list | forget <site> | forget --all]"
@@ -494,13 +494,13 @@ def _signins(root: Path, rest: list[str], as_json: bool) -> tuple[int, str]:
     except (shared.Refused, realbrowser.NoBrowser) as e:
         return 2, str(e)
     except (OSError, sqlite3.Error):
-        return 2, "The sign-ins could not be read. Try again."
+        return 2, "The signed-in sites could not be read. Try again."
     if as_json:
         return 0, json.dumps({"sites": sites})
     if what == "forget":
         done = "Forgot every sign-in." if names[0] == "--all" else f"Forgot {signins.site_of(names[0])}."
         return 0, done
-    return 0, "\n".join(sites) if sites else "No sign-ins yet."
+    return 0, "\n".join(sites) if sites else "No sign-in kept."
 
 
 def _setup(rest: list[str]) -> tuple[int, str]:
