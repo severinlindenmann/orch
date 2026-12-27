@@ -3059,9 +3059,9 @@ details.found-fold[open]+.found-closed-list{border-top:1px solid var(--border)}
 .device-app .x-needs-v2>.btn{justify-self:start;color:var(--text-muted)}
 .device-app .x-ticket-filter{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);min-width:0}
 .device-app .x-ticket-filter .segmented{flex-wrap:nowrap}
-.device-app .x-ticket-filter .segmented .btn{white-space:nowrap}
+.device-app .x-ticket-filter .segmented .btn{white-space:nowrap;padding-inline:var(--s2)}
 .device-app .x-ticket-filter>.dropdown{margin-left:auto;min-width:0;max-width:100%}
-.device-app .x-ticket-filter>.dropdown>summary{max-width:12rem}
+.device-app .x-ticket-filter>.dropdown>summary{max-width:12rem;padding-inline:var(--s2)}
 .device-app .x-ticket-filter .menu-pop{max-width:min(20rem,calc(100vw - 32px));max-height:60dvh;overflow-y:auto}
 .device-app .x-start-body{display:grid;gap:var(--s2);padding:var(--s3) var(--s4)}
 .device-app .x-start-body>.meta{margin:0}

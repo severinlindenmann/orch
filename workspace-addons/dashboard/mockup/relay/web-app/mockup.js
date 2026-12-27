@@ -3,11 +3,15 @@
    notifications row, and offline, a text that waits for the connection; ORCH-4144). Only the way between the screens is wired here: tabs, rows and the top bar open the matching snapshot. */
 (function () {
   'use strict';
-  const page = { chats: 'index.html', tickets: 'ticket.html', needs: 'needs.html', settings: 'settings.html', new: 'new.html', start: 'start.html' };
+  const page = { chats: 'index.html', tickets: 'tickets.html', needs: 'needs.html', settings: 'settings.html', new: 'new.html', start: 'start.html' };
   document.addEventListener('click', (e) => {
     // ORCH-6215: Hide in this browser, and Show, lead to the list with the quiet line and back
     const h = e.target.closest('[data-hide-here], [data-show-here]');
     if (h) { location.href = h.dataset.hideHere !== undefined ? 'hidden.html' : 'index.html'; return; }
+    // ORCH-6352, ORCH-6353: Mark as read and Read all lead to the list with the quiet line; the filter to the empty list and back
+    const r = e.target.closest('[data-mark-read], [data-read-all]'), f = e.target.closest('[data-ticket-show], [data-ticket-ws], [data-ticket-show-all]');
+    if (r) { location.href = 'needs-read.html'; return; }
+    if (f) { location.href = f.dataset.ticketShow === 'all' || f.dataset.ticketWs === '' || f.hasAttribute('data-ticket-show-all') ? 'tickets.html' : 'tickets-filtered.html'; return; }
     const t = e.target.closest('[data-tab], [data-go], [data-open-ticket], [data-open-chat], [data-signin], [data-open-group], [data-view], [data-team-open]');
     if (!t) return;
     e.preventDefault();
