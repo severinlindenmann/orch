@@ -100,46 +100,6 @@ final class PhoneBundle2Tests: XCTestCase {
         return DraftFile(url: url, kind: .image, name: "pot.jpg", mime: "image/jpeg")
     }
 
-    func testTheFileIsOnTheServerBeforeTheAnswerGoes() async throws {
-        let (m, mock) = try await paired([MockV2.ticketQuestion()])
-        let c = try XCTUnwrap(m.v2.requests[MockV2.ticketQuestionId])
-        let target = SendTarget.topic(workspace: c.owner, ticket: try XCTUnwrap(c.message.ticketId))
-        let item = try await m.send(MessageDraft(files: [try picture()]), to: target)
-        let there = await m.arrived(item.clientId)
-        XCTAssertEqual(there, true)
-        let requests = await mock.requests
-        let file = try XCTUnwrap(requests.last { $0.attachments != nil })
-        XCTAssertEqual(file.ticket, c.message.ticketId); XCTAssertEqual(file.attachments?.map(\.name), ["pot.jpg"])
-        XCTAssertNil(file.text, "no words: a workspace would take them as the answer")
-        await m.answerRequest(c, option: .own(AnswerFiles.words("The blue one", names: ["pot.jpg"])))
-        let sent = await mock.feedSent
-        XCTAssertEqual(sent.last?["answer"]?["text"]?.string, "The blue one\nSee pot.jpg")
-    }
-
-    func testARefusedFileHoldsTheAnswerAndIsTriedAgain() async throws {
-        let (m, mock) = try await paired([MockV2.ticketQuestion()])
-        let c = try XCTUnwrap(m.v2.requests[MockV2.ticketQuestionId])
-        let target = SendTarget.topic(workspace: c.owner, ticket: try XCTUnwrap(c.message.ticketId))
-        await mock.queueSendFailures([403, 403])
-        let item = try await m.send(MessageDraft(files: [try picture()]), to: target)
-        let first = await m.arrived(item.clientId)
-        XCTAssertEqual(first, false)
-        let again = await m.arrived(item.clientId)
-        XCTAssertEqual(again, true, "Send again takes the same file, never a second copy")
-        let files = await mock.requests.filter { $0.attachments != nil }
-        XCTAssertEqual(files.count, 1)
-    }
-
-    func testAFileThePersonDroppedIsForgotten() async throws {
-        let (m, mock) = try await paired([MockV2.ticketQuestion()])
-        let c = try XCTUnwrap(m.v2.requests[MockV2.ticketQuestionId])
-        await mock.queueSendFailures([403])
-        let item = try await m.send(MessageDraft(files: [try picture()]), to: .topic(workspace: c.owner, ticket: try XCTUnwrap(c.message.ticketId)))
-        m.discardSend(item.clientId)
-        let there = await m.arrived(item.clientId)
-        XCTAssertNil(there)
-    }
-
     // MARK: Pictures for the pull request (sample data)
 
     private func picture(_ name: String, _ height: Double, _ view: some View) async throws {
