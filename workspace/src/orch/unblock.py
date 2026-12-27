@@ -16,17 +16,18 @@ helpers' login may not merge. Each pass
      merge queue has it, or its head commit is inside another open pull request into the same base (a bundle:
      merging it alone would make the bundle clash). When GitHub does not say, nothing is merged or reported,
      and at most one such question a day goes to the owner;
-  4. for a stuck one, in this order: a workflow file in it (or GitHub refused the merge for one) = one
-     question to the owner on its ticket; no room in the merge limit = one line on its ticket with when the
-     next place frees; into a base branch a merge queue merges into = one line on its ticket to put it in
-     that queue, never merged here (#1809: merges went past the queue); otherwise it is merged on the
+  4. for a stuck one, in this order: into a base branch a merge queue merges into = one line on its ticket to
+     put it in that queue, never merged here (#1809: merges went past the queue) and never a question
+     (ORCH-6343: the queue checks a workflow file too and shows its own Merge card); a workflow file in it
+     (or GitHub refused the merge for one) = one question to the owner on its ticket; no room in the merge
+     limit = one line on its ticket with when the next place frees; otherwise it is merged on the
      checked commit as `orch ref wait --merge` merges (with
      the merge switch `github.unblock_merge` off, the default, it is only reported). Each is said once per
      commit;
   5. a pass that did or said something writes one note on the role ticket.
 
-Each pass first takes back its own open question when its pull request is merged, closed, a draft or inside
-another open one; it asks again when that no longer holds.
+Each pass first takes back its own open question when its pull request is merged, closed, a draft, inside
+another open one or goes through the merge queue; it asks again when that no longer holds.
 
 Off until the owner names the role ticket (`orch config set github.unblock <ticket>`). Nothing happens while
 automation is paused.
@@ -355,24 +356,31 @@ def _numbers(pulls: list[int]) -> str:
     return ", ".join(f"#{n}" for n in pulls[:5])
 
 
-def _over(v: dict, url: str, gh) -> str | None:
+def _queued(v: dict, url: str, queue: mergequeue.Queue) -> bool:
+    """The merge queue has it, or is the way into its base branch."""
+    return url.lower() in queue.waiting or str(v.get("baseRefName") or "") in queue.snapshot["bases"]
+
+
+def _over(v: dict, url: str, gh, queue: mergequeue.Queue) -> str | None:
     """Why a question about merging this pull request no longer applies, else None (also when in doubt)."""
     if v.get("state") != "OPEN":
         return f"{_num(url)} is {str(v.get('state') or 'closed').lower()}."
     if v.get("isDraft") is True:
         return f"{_num(url)} is a draft now."
+    if _queued(v, url, queue):
+        return f"{_num(url)} goes through the merge queue, which shows its own Merge card when one is needed."
     others = gh.inside(url, v["headRefOid"], str(v.get("baseRefName") or ""))
     if others:
         return f"{_num(url)} is inside {_numbers(others)}: it lands with that one."
     return None
 
 
-def _close_cards(root: Path, pulls: dict, res: dict, dry: bool, gh) -> set[str]:
+def _close_cards(root: Path, pulls: dict, res: dict, dry: bool, gh, queue: mergequeue.Queue) -> set[str]:
     """Take back the questions that no longer apply; the addresses of those that stay open."""
     still: set[str] = set()
     for tid, qid, url in open_cards(root):
         v = gh.view(url)
-        why = None if v is None else _over(v, url, gh)
+        why = None if v is None else _over(v, url, gh, queue)
         if why is None:
             still.add(url)
             continue
@@ -468,7 +476,7 @@ def _pass(root: Path, role_id: str, role_key: str, dry: bool, now: float, gh) ->
                  "read": len(items), "unread": len(later), "new": False, "errors": []}  # fmt: skip
     # a link not read in this pass keeps its record: its green clock runs on
     keep: dict = {i["url"]: pulls[i["url"]] for i in later if i["url"] in pulls}
-    carded = _close_cards(root, pulls, res, dry, gh)
+    carded = _close_cards(root, pulls, res, dry, gh, queue)
     full, limit_row = _limit_room()
     merges = 0
     for item in items:
@@ -507,7 +515,8 @@ def _pass(root: Path, role_id: str, role_key: str, dry: bool, now: float, gh) ->
             res["errors"].append(f"GitHub did not say whether {_num(url)} is inside another pull request")
             if now - float(st.get("doubt_asked") or 0) < DOUBT_EVERY:
                 continue
-        files = gh.files(url)
+        into_queue = _queued(v, url, queue)
+        files = [] if into_queue else gh.files(url)
         if files is None:
             res["errors"].append(f"GitHub did not list the files of {_num(url)}")
             continue
@@ -520,7 +529,7 @@ def _pass(root: Path, role_id: str, role_key: str, dry: bool, now: float, gh) ->
             continue
         if others is None:
             continue  # in doubt nothing is merged or reported
-        if full:
+        if full and not into_queue:
             if not told.get("limit"):
                 nxt = _mins(float(limit_row.get("next_in_secs") or 60))
                 line = (
@@ -533,7 +542,6 @@ def _pass(root: Path, role_id: str, role_key: str, dry: bool, now: float, gh) ->
                     told["limit"] = now
             _put(res, "limit", told, where)
             continue
-        into_queue = str(v.get("baseRefName") or "") in queue.snapshot["bases"]
         if not merging or into_queue:
             if not told.get("reported"):
                 line = (

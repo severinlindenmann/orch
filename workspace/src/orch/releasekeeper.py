@@ -82,7 +82,19 @@ from pathlib import Path
 from time import monotonic, sleep
 from types import SimpleNamespace
 
-from orch import brake, cihang, config, ghmerge, mergequeue, modelpick, runs, secdelta, secreview, tickets
+from orch import (
+    brake,
+    cihang,
+    config,
+    ghmerge,
+    mergequeue,
+    modelpick,
+    redrun,
+    runs,
+    secdelta,
+    secreview,
+    tickets,
+)
 from orch.errors import Refused
 
 BY = "agent:release-keeper"
@@ -138,7 +150,7 @@ TEST_TIMEOUT_H = 4  # dispatched runs that have not finished after this: say it 
 # The full-signal runs are dispatched on a branch of their own that points at the picked commit (ORCH-1475,
 # #1508): `gh workflow run --ref develop` runs on develop's HEAD, which is often newer than the green commit a
 # release is cut from, so the keeper waited for runs that were never started. Removed when testing ends.
-TEST_BRANCH = "release-test/"
+TEST_BRANCH = redrun.TEST_BRANCH
 # Builds the server programs of the commit on the test branch, with no cache and no tests (ORCH-5297): the
 # only hand-started workflow whose program a release may deploy.
 PROGRAMS = "release-programs.yml"
@@ -150,6 +162,7 @@ DONE = {"done", "dropped", "wontdo", "archived"}
 STATE_MAX = 4 * 1024 * 1024  # a larger state is not read
 STATE_ROOM = 512 * 1024  # written at most (ORCH-6068: always less than what is read)
 NOTE_MAX = 1900
+TICKET_FIELDS = ("id", "key", "title", "status", "refs", "note", "summary")  # of every ticket, per pass
 TITLE_MAX = 90
 MERGE_LINE = re.compile(r"^Merge pull request #(\d+) from \S")  # GitHub's own merge commit subject
 RELEASE_MERGE = re.compile(r"Release \d+: merge main")
@@ -1503,8 +1516,7 @@ class World:
     def tickets(self) -> list[dict]:
         if self.sim is not None:
             return self.sim.get("tickets", [])
-        keep = ("id", "key", "title", "status", "refs")
-        return [{k: t.get(k) for k in keep} for t in tickets.list_all(self.root)]
+        return [{k: t.get(k) for k in TICKET_FIELDS} for t in tickets.list_all(self.root)]
 
     def ticket(self, ref: str) -> dict:
         if self.sim is not None:
@@ -1883,6 +1895,24 @@ class World:
         if isinstance(got, str) and got.startswith("not opened"):
             self.did[-1] += " failed"  # act lists a step before it runs: no "opened" for a refusal
         return got or (None if self.sim is None else "t_sim")
+
+    def ticket_of_run(self, run_: dict, role: str) -> dict | None:
+        """The open ticket about this red run, whoever made it (redrun, ORCH-6343)."""
+        gh = self._gh_read if self.sim is None else self.sim.get("gh")
+        if gh is None or not self.cfg.repo:
+            return None
+        from orch import devexpert
+
+        late = devexpert.missed_tickets(devexpert.read_state(self.root))
+        skip = {role, *redrun.role_tickets(self.root), *late}
+        return redrun.open_ticket(self.tickets(), run_.get("databaseId"), self.cfg.repo, gh, skip=skip)
+
+    def link_run(self, ticket: dict, run_: dict) -> None:
+        def go():
+            with contextlib.suppress(Refused, OSError, ValueError):
+                redrun.add_run(self.root, ticket, run_.get("databaseId"), str(run_["url"]), BY)
+
+        self.act(f"link:{run_['url']}", go)
 
     def record_deployed(self, parts: list[str], sha: str, by: str) -> None:
         def go():
@@ -3121,10 +3151,23 @@ def proof_gaps(w: World, rel: dict, p: dict) -> list[str]:
     return gaps
 
 
-def red(w: World, st: dict, role: str, title: str, words: str, note: str, done_when: str) -> list[str]:
-    """One top ticket per red thing: never a second while one with the same words is open."""
-    cur = open_red_ticket(w.tickets(), words)
+def red(
+    w: World,
+    st: dict,
+    role: str,
+    title: str,
+    words: str,
+    note: str,
+    done_when: str,
+    run_: dict | None = None,
+) -> list[str]:
+    """One top ticket per red thing: never a second while one about the same red run `run_` (whoever made it,
+    ORCH-6343) or one with the same words is open."""
+    same = w.ticket_of_run(run_, role) if run_ else None
+    cur = same or open_red_ticket(w.tickets(), words)
     if cur:
+        if same and run_ and run_.get("url"):
+            w.link_run(cur, run_)
         st["red_ticket"] = str(cur.get("key") or cur["id"])
         if st.get("red_logged") != title:
             w.note(cur.get("key") or cur["id"], f"Release keeper: still red. {note[:600]}")
@@ -3208,6 +3251,7 @@ def _red_after_merge(
             f"request of this ticket in the queue {_hours(w.cfg.revert_hours)} after it opened, the release "
             "keeper opens a revert pull request for the pull request that broke it.",
             f"The next {name} run on develop is green",
+            run_=run_,
         )
         if not (rec.get("ticket") or st.get("red_ticket")):
             return lines  # the ticket was not opened: no record, so the next pass tries again
@@ -3648,6 +3692,7 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
                     "head by "
                     "itself.",
                     f"The next {name} run on develop is green",
+                    run_=r_,
                 )
         if all(s_ == "green" for _, s_, _ in states):
             rel["phase"] = "cut"

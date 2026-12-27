@@ -20,10 +20,15 @@ files and check again. A pass checks local files only; it does not test a deploy
 {{^connected}}
 ## Connect
 
-The user gets a connect line from the publish admin. Run exactly that line:
+The user gets a short text from the publish admin. Ask them to run this in their terminal (macOS, Linux or
+PowerShell); orch asks for the token with hidden typing:
 
-    orch publish connect <url> --workspace <ws_id> --token <token>
+    orch publish connect <url> --workspace <ws_id>
     orch publish profile --description "<one sentence: what this workspace is for>" --tags a,b
+
+For an unattended connection, pass the admin text directly as standard input to `orch publish connect --paste`
+using a tool's separate input stream. Never put the text or token in a shell command, heredoc, here-string,
+command log or project file. If no separate input stream is available, leave connection to the person.
 
 The profile change waits for the owner's approval. Then this skill is rewritten with what you may share.
 {{/connected}}
