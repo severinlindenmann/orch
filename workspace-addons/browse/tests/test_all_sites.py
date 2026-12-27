@@ -234,6 +234,7 @@ def test_a_script_that_does_not_say_who_it_is_cannot_turn_it_on(core, ws, capsys
 def test_a_list_pasted_with_bullets_is_no_switch(ws, capsys, monkeypatch):
     read = netcheck.norm_many("* example.com\n  * sbb.ch")
     assert read["sites"] == ["example.com", "sbb.ch"] and read["all"] is False
+    assert not netcheck.norm_many("*\u00a0example.com\r\n*\tsbb.ch\u2028* post.ch")["all"]
     assert netcheck.norm_many("*, post.ch")["all"] and netcheck.norm_many("post.ch\n*\nsbb.ch")["all"]
     monkeypatch.setattr(sys, "stdin", io.StringIO("* example.com\n* sbb.ch\n"))
     assert run(capsys, "sites", "--workspace", "add", "-", *ANNA)[0] == 0

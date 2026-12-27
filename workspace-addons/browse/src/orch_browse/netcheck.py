@@ -214,9 +214,7 @@ def norm_site(site: str) -> str:
 
 ALL = "*"  # alone in a list it is the switch "All sites" (ORCH-6376), never a site: norm_site refuses it
 _SPLIT = re.compile(r"[\s,;]+")
-_BULLET = re.compile(
-    r"^[ \t]*\*[ \t]+(?=[^\s,;])", re.MULTILINE
-)  # "* sbb.ch": a list copied with its bullets
+_BULLET = re.compile(r"^\s*\*\s+(?=[^\s,;])")  # "* sbb.ch" on a line: a list copied with its bullets
 PASTE_MAX = 20000  # entries looked at in one pasted list
 
 
@@ -228,7 +226,7 @@ def norm_many(entries) -> dict:
     an entry is "*" alone, the switch "All sites" ("*.example.com" is that one site, and a "*" in front of a name on
     its line is a bullet)}."""
     if isinstance(entries, str):
-        entries = _SPLIT.split(_BULLET.sub("", entries))
+        entries = _SPLIT.split("\n".join(_BULLET.sub("", line) for line in entries.splitlines()))
     out: dict = {"sites": [], "changed": [], "refused": [], "repeats": 0, "all": False}
     seen: set[str] = set()
     for raw in list(entries)[:PASTE_MAX]:
