@@ -56,6 +56,7 @@ def renew(root: Path, tid: str, q: dict, url: str, seen: dict) -> bool:
         wf = ghmerge.workflow_check(url, head, must_read=True)  # not readable: no card without its warning
         new = {**q["card"], "preview": cli_review.merge_preview(root, url, head, info, wf)}
         new["why"] = cli_review.MERGE_WHY[bool(wf)]  # orch's own reason, never the helper's old one
+        cli_review.say_approval(new, url, head, wf)
         card, shown = review.prepare_card(root, tid, new)
         links = [x for x in q.get("links") or [] if x.get("label") != cli_review.WORKFLOW_LINK]
         kept = {k: q[k] for k in ("group", "if_wait") if q.get(k)}

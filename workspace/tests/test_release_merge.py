@@ -460,3 +460,19 @@ def test_the_merge_card_words_leave_quarantine_out(gh):  # noqa: F811
     gh.summary = {"title": "Release 52", "baseRefName": "main", "headRefOid": HEAD, "commits": [],
                   "statusCheckRollup": gh.rollup}  # fmt: skip
     assert ghmerge.summary(PR, HEAD)["checks"] == ("done", "The check passed")
+
+
+@pytest.mark.parametrize("decision", ["", "REVIEW_REQUIRED"])
+def test_a_release_merges_itself_with_an_approval_only_when_its_card_said_so(tk, run, decision):
+    """ORCH-6405: the release keeper's merge follows the card's words, as the person's click does."""
+    root, tid = tk
+    FakeGh.current.decision = decision
+    assert _ask(run, tid, "--release")[0] == 0
+    _on(run)
+    seen = []
+    review.tend_releases(
+        root,
+        checks_of=lambda url: GREEN,
+        merge_with=lambda url, head, **kw: seen.append(kw) or {"login": "p", "already": False},
+    )
+    assert seen == [{"add_review": True} if decision else {}]

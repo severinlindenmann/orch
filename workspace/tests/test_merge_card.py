@@ -41,6 +41,8 @@ class FakeGh:
         self.listed = None  # the pull request's own whole file list (ORCH-6186; None: refused)
         self.base_now = "develop"  # its base branch once that list was read
         self.count = None  # how many files GitHub says it changes (None: as many as listed)
+        self.decision = ""  # reviewDecision when the card is made
+        self.codeowners = None  # .github/CODEOWNERS of the base branch (None: there is none)
         self.quarantine_runs = None  # run ids of the quarantine workflow on the head (None: no such workflow)
 
     def __call__(self, argv, env=None, **kw):
@@ -74,6 +76,14 @@ class FakeGh:
             n = len(self.listed or []) if self.count is None else self.count
             facts = json.dumps({"headRefOid": self.head, "baseRefName": self.base_now, "changedFiles": n})
             return subprocess.CompletedProcess(argv, 0, facts, "")
+        if args[:2] == ["pr", "view"] and args[3:] == ["--json", "reviewDecision,baseRefName"]:
+            facts = {"reviewDecision": self.decision, "baseRefName": "develop"}
+            return subprocess.CompletedProcess(argv, 0, json.dumps(facts), "")
+        if args[0] == "api" and args[1].endswith("CODEOWNERS?ref=develop"):
+            path = args[1].removeprefix("repos/acme/app/contents/").partition("?")[0]
+            if path == ".github/CODEOWNERS" and self.codeowners is not None:
+                return subprocess.CompletedProcess(argv, 0, self.codeowners, "")
+            return subprocess.CompletedProcess(argv, 1, "", "gh: Not Found (HTTP 404)")
         if args[0] == "api" and args[1].startswith("repos/acme/app/contents/"):
             name, _, ref = args[1].removeprefix("repos/acme/app/contents/").partition("?ref=")
             if ref == self.head and name in self.whole:
@@ -258,6 +268,7 @@ def test_not_now_merges_nothing(tk, run, gh):
 
 def test_refused_merge_is_sent_back_to_the_helper_with_the_reason(tk, run, gh):
     root, tid = tk
+    gh.decision = "REVIEW_REQUIRED"  # GitHub says so when the card is made: the card says it (ORCH-6405)
     assert _ask(run, tid)[0] == 0
     gh.merge_rc, gh.merge_err = (
         1,
@@ -373,6 +384,7 @@ def test_change_after_not_now_merges_and_a_merge_cannot_be_taken_back(tk, run, g
 
 def test_a_required_review_is_the_persons_own_before_the_merge(tk, run, gh):
     root, tid = tk
+    gh.decision = "REVIEW_REQUIRED"  # GitHub says so when the card is made: the card says it (ORCH-6405)
     assert _ask(run, tid)[0] == 0
     gh.review = "REVIEW_REQUIRED"
     assert run("review", "answer", tid, "q1", "--verdict", "ok", "--by", ME)[0] == 0
@@ -386,6 +398,7 @@ def test_a_required_review_is_the_persons_own_before_the_merge(tk, run, gh):
 def test_a_refused_review_is_said_not_only_the_branch_policy(tk, run, gh):
     """#1764: the review call failed silently; the person only saw 'base branch policy prohibits the merge'"""
     root, tid = tk
+    gh.decision = "REVIEW_REQUIRED"  # GitHub says so when the card is made: the card says it (ORCH-6405)
     assert _ask(run, tid)[0] == 0
     gh.review = "REVIEW_REQUIRED"
     gh.review_err = "Can not approve your own pull request (HTTP 422)"
@@ -405,6 +418,7 @@ def test_own_pull_request_needing_a_review_goes_to_the_merge_queue(tk, run, gh, 
     # the queue's own reader is a child process (ORCH-2122); here only its answer matters
     monkeypatch.setattr(mergequeue.Queue, "snapshot", {"bases": ["develop"], "entries": []})
     root, tid = tk
+    gh.decision = "REVIEW_REQUIRED"  # GitHub says so when the card is made: the card says it (ORCH-6405)
     assert _ask(run, tid)[0] == 0
     gh.review, gh.author = "REVIEW_REQUIRED", "PAT-GH"  # GitHub logins ignore case
     code, out, err = run("review", "answer", tid, "q1", "--verdict", "ok", "--by", ME)
@@ -729,6 +743,7 @@ def test_a_change_of_only_the_code_owners_file_is_approved_by_the_click(tk, run,
     """ORCH-5187: no workflow in it, so no review was added and GitHub refused the owner's click on #6947."""
     root, tid = tk
     gh.files = [{"filename": ".github/CODEOWNERS", "additions": 1, "deletions": 0, "patch": "+x"}]
+    gh.codeowners, gh.listed = "/.github/CODEOWNERS @pat\n", gh.files
     posts = _wants_owner(gh, monkeypatch)
     _ask(run, tid)
     code, _, err = run("review", "answer", tid, "q1", "--verdict", "ok", "--by", ME)
@@ -740,7 +755,7 @@ def test_a_change_of_only_the_code_owners_file_is_approved_by_the_click(tk, run,
 def test_a_policy_refusal_the_review_does_not_lift_is_tried_once_more_only(gh, monkeypatch):
     posts = _wants_owner(gh, monkeypatch, forever=True)
     with pytest.raises(ghmerge.MergeFailed, match="base branch policy prohibits"):
-        ghmerge.merge(PR, HEAD)
+        ghmerge.merge(PR, HEAD, add_review=True)
     assert len(posts()) == 1 and len(gh.merges) == 2
 
 
@@ -755,7 +770,7 @@ def test_the_persons_own_pull_request_refused_for_a_review_goes_the_queue_way(gh
     gh.author = "pat-gh"
     posts = _wants_owner(gh, monkeypatch)
     with pytest.raises(ghmerge.OwnPullRequest):
-        ghmerge.merge(PR, HEAD)
+        ghmerge.merge(PR, HEAD, add_review=True)
     assert not posts()
 
 
@@ -1167,7 +1182,7 @@ def test_a_phone_answer_tries_only_a_short_while(monkeypatch):
     monkeypatch.setattr(review.tickets, "note_history", lambda *a, **k: None)
     q = {"action": {"merge": PR, "head": HEAD}, "card": {"kind": "link", "open": PR, "ok_label": "Merge"}}
     review._merge_first(None, "t1", q, {"action": "approve"}, "human:pat", "phone")
-    assert seen == [{"retry_for": ghmerge.RETRY_PHONE}]
+    assert seen == [{"add_review": False, "retry_for": ghmerge.RETRY_PHONE}]  # the card said nothing
 
 
 # -- ORCH-3982: a checks list GitHub did not give (or gave in a shape nobody can judge) ---------------------
@@ -1422,3 +1437,79 @@ def test_a_removed_step_never_blocks_the_new_card(tk, run, gh):
     _moved(gh, GREEN)
     (q,) = _open(_look(root))
     assert q["id"] == "q2" and tickets.checks_of(q) == []
+
+
+# ORCH-6405: the person's approval is added only when the card said that the click gives it
+
+
+def _says(root, tid, qid="q1"):
+    return ghmerge.APPROVE_WORDS in (_q(root, tid, qid)["card"]["preview"].get("paras") or [])
+
+
+def _posts(gh):
+    return [c for c in gh.calls if c[:3] == ["api", "-X", "POST"]]
+
+
+@pytest.mark.parametrize(
+    ("decision", "owners", "files", "said"),
+    [
+        ("", "/.github/CODEOWNERS @pat\n", [".github/CODEOWNERS"], True),
+        ("", "/docs/ @pat\n", ["src/a.py"], False),
+        ("REVIEW_REQUIRED", None, ["src/a.py"], True),
+        ("", None, ["src/a.py"], False),
+    ],
+)
+def test_the_card_says_when_the_click_also_approves(tk, run, gh, decision, owners, files, said):
+    root, tid = tk
+    gh.decision, gh.codeowners, gh.listed = decision, owners, [{"filename": f} for f in files]
+    assert _ask(run, tid)[0] == 0
+    assert _says(root, tid) is said
+
+
+def test_a_helpers_own_reason_does_not_hide_the_approval(tk, run, gh):
+    root, tid = tk
+    gh.files = [_wf_file("    timeout-minutes: 10")]
+    assert _ask(run, tid, "--why", "Please merge.")[0] == 0
+    assert _says(root, tid)
+
+
+def test_a_card_that_said_nothing_adds_no_approval(tk, run, gh):
+    root, tid = tk
+    gh.codeowners = None
+    assert _ask(run, tid)[0] == 0
+    gh.merge_rc, gh.merge_err = 1, "the base branch policy prohibits the merge"
+    assert run("review", "answer", tid, "q1", "--verdict", "ok", "--by", ME)[0] == 0
+    assert not _posts(gh) and len(gh.merges) == 1
+    assert _q(root, tid)["decision"]["action"] == "send_back"
+
+
+def test_merge_adds_no_approval_unless_told_to(gh):
+    gh.review = "REVIEW_REQUIRED"
+    ghmerge.merge(PR, HEAD)
+    assert not _posts(gh)
+
+
+@pytest.mark.parametrize(
+    ("pattern", "path", "owned"),
+    [
+        ("*", "a/b.py", True),
+        ("*.js", "web/x/app.js", True),
+        ("/build/", "build/a/b", True),
+        ("/build/", "src/build/a", False),
+        ("apps/", "x/apps/a", True),
+        ("docs/*", "docs/a.md", True),
+        ("**/logs", "a/b/logs/x", True),
+        ("/a.py", "b/a.py", False),
+    ],
+)
+def test_codeowners_patterns(pattern, path, owned):
+    assert ghmerge.owned_by_someone(f"# note\n{pattern} @pat\n", [path]) is owned
+
+
+def test_only_orchs_own_words_in_orchs_own_place_count():
+    words, why = ghmerge.APPROVE_WORDS, ghmerge.CI_WHY
+    says = ghmerge.card_says_approval
+    assert says({"preview": {"paras": [words, "x"]}}) and says({"why": why})
+    assert says({"why": why + ghmerge.RELEASE_WHY})
+    assert not says({"preview": {"paras": ["a commit", words]}})
+    assert not says({"why": why + " (only a docs fix)"}) and not says({})
