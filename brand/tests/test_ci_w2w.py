@@ -138,6 +138,8 @@ def _parts() -> list[list[str]]:
 def test_every_flow_runs_in_exactly_one_part():
     ran = [f for part in _parts() for f in part]
     assert sorted(ran) == sorted(FLOWS + CHAT + FANOUT + HARD)  # none missing, none twice, none new
+    first = _parts()[0]
+    assert first.index("MSG-C") < first.index("MSG-F")  # F needs the standing allow C gives
     # a new flow cannot be forgotten: every MSG scenario is in a part, or named here with why not
     elsewhere = {"MSG-I", "MSG-J", "MSG-M", "MSG-CTX", "MSG-CHAT-UI", "MSG-MOVE", "MSG-WEB-APP", "MSG-STORY",
                  "MSG-SIM", "MSG-IN1", "MSG-IN2", "MSG-IN3", "MSG-IN4", "MSG-IN5", "MSG-IN6"}  # nightly or by hand
