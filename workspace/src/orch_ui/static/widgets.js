@@ -740,6 +740,9 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
    if(it.ifWait){const w=el('p','swipe-wait');w.append(el('span','swipe-lead-word','If you wait: '),it.ifWait);h.append(w)}}
   else if(!cut){const t3=el('h3','',it.title);t3.title=it.title;h.append(t3,m);if(it.text&&it.text!==it.title)h.append(el('p','swipe-text',it.text))}
   else{const [tl,tr]=leadSplit(it.text);h.append(el('p','swipe-text swipe-lead',tl),m);if(tr)h.append(el('p','swipe-text',tr))}
+  /* ORCH-6262: another workspace's whole message opens under its first line, as plain text (textContent: nothing is drawn or loaded) */
+  if(it.raw&&it.raw.new_request)h.setAttribute('data-plain','');
+  if(it.whole){const w=el('details','disclosure');w.append(el('summary','','Their whole message'),el('p','plain-message',it.whole));w.addEventListener('pointerdown',e=>e.stopPropagation());/* the card would capture the click that opens it */h.append(w)}
   /* a one-tap question answers without opening the ticket: say which ticket, as Home does (ORCH-1847); a result card
      whose title is what changed or the Reviewer's words keeps the ticket's name in this quiet line (R6 A, ORCH-3597) */
   if(ends){if(it.ticketTitle&&it.title&&it.ticketTitle!==it.title)h.append(el('p','swipe-ticket',it.title))}

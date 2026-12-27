@@ -9,7 +9,14 @@ set -eu
 ORIG_PATH="$PATH"
 if ! command -v uv >/dev/null 2>&1; then
   echo "Installing uv ..."
-  curl -LsSf https://astral.sh/uv/install.sh | sh
+  # uv-begin: not `curl | sh`: there a failed download is an empty script that "succeeds" (ORCH-6239).
+  { UV_SETUP="$(curl -LsSf --retry 5 --retry-max-time 120 https://astral.sh/uv/install.sh)" &&
+    printf '%s\n' "$UV_SETUP" | sh; } || {
+    rc=$?
+    echo "orch install stopped while setting up uv, the tool that installs orch (exit code $rc; its details are above). Next: install uv yourself from https://docs.astral.sh/uv/getting-started/installation/, then run the install line again." >&2
+    exit 1
+  }
+  # uv-end
   PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
   export PATH
 fi
