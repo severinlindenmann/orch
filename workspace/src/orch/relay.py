@@ -2015,6 +2015,7 @@ from orch.relay_peers import (  # noqa: E402, F401
     _update_kind,
     _waiting_on,
     _waiting_request,
+    _waiting_task,
     _whole_message,
     apply_request_answers,
     chat_send_refusal,
