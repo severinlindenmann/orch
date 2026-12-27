@@ -22,6 +22,7 @@ final class MacLinkActions: MacActionHandler {
 
     func refusal(_ r: MacRequest) async -> MacActionResult? {
         let no: MacResult?
+        guard Self.fits(r.action, r.args) else { return Self.result(.refused("bad_args")) }
         switch r.action {
         case "mac.screenshot": no = mac.mayTakePicture() ? nil : .failed("no_screen_permission")
         case "mac.tell": no = mac.tell == nil ? .failed("no_card") : nil
@@ -34,14 +35,46 @@ final class MacLinkActions: MacActionHandler {
             switch macOpens(r.args) {
             case "app": no = mac.apps().contains(r.args["app"]?.string ?? "") ? nil : .refused("app_not_in_list")
             case "reveal": no = known(r.args["reveal"]?.object?["folder"])
-            case "file": no = nil
-            default: no = .failed("bad_args")
+            default: no = nil
             }
         case "mac.files_list": no = r.args["folder"] == nil ? nil : known(r.args["folder"])
         case "mac.files_find", "mac.files_read", "mac.files_get": no = known(r.args["folder"])
         default: no = nil
         }
         return no.map(Self.result)
+    }
+
+    /// Only what the action uses, in the right form: a request with more could show one thing on the card and do another.
+    static func fits(_ action: String, _ args: [String: MS.JSON]) -> Bool {
+        let keys = Set(args.keys)
+        let texts = { (must: Set<String>, may: Set<String>) in
+            must.isSubset(of: keys) && keys.isSubset(of: must.union(may)) && args.values.allSatisfy { $0.string != nil }
+        }
+        switch action {
+        case "mac.status", "mac.whats_open", "mac.clipboard_get": return keys.isEmpty
+        case "mac.screenshot":
+            switch args["target"] {
+            case nil: return keys.isEmpty
+            case .string("window"): return keys == ["target"]
+            case .string("app"): return texts(["target", "app"], [])
+            case .string("display"): return keys == ["target"] || (keys == ["target", "display"] && args["display"]?.int != nil)
+            default: return false
+            }
+        case "mac.open_url": return texts(["url"], [])
+        case "mac.open_file":
+            guard keys == ["reveal"] else { return texts(["put_id"], []) || texts(["app"], []) }
+            let r = args["reveal"]?.object ?? [:]
+            return Set(r.keys) == ["folder", "path"] && r.values.allSatisfy { $0.string != nil }
+        case "mac.files_list": return keys.isEmpty || texts(["folder"], ["path"])
+        case "mac.files_find": return texts(["folder", "words"], [])
+        case "mac.files_read", "mac.files_get": return texts(["folder", "path"], [])
+        case "mac.files_put": return texts(["name"], [])
+        case "mac.clipboard_set": return texts(["text"], [])
+        case "mac.tell":
+            return keys.isSubset(of: ["text", "options"]) && args["text"]?.string != nil
+                && (args["options"] == nil || args["options"]?.array?.allSatisfy { $0.string != nil } == true)
+        default: return false
+        }
     }
 
     private func known(_ folder: MS.JSON?) -> MacResult? {

@@ -48,6 +48,9 @@ func macFeature(for action: String) -> MacFeature? { macFeatures.first { $0.acti
 /// (proposal, challenge point 5; design note §3.2).
 let macReadingActions: Set<String> = ["mac.files_read", "mac.files_get", "mac.clipboard_get", "mac.whats_open", "mac.screenshot", "mac.files_list", "mac.files_find"]
 
+/// Never "Always": the person sees each picture, file name and text itself.
+let macNoAlways: Set<String> = ["mac.screenshot", "mac.files_put", "mac.clipboard_set"]
+
 /// "Always for this ticket": bound to the workspace's sign key, the ticket, the action and the exact folder and
 /// path or web host; 7 days.
 struct MacGrant: Codable, Equatable {
@@ -100,7 +103,7 @@ func macDecide(action: String, settings: MacSettings, grants: [MacGrant], ws: St
     // a run that read something from this Mac asks again, even under Allowed or a grant (status and tell tell it nothing)
     if runRead, action != "mac.status", action != "mac.tell" { return .ask }
     if rule == .allowed { return .allow(decided: "rule") }
-    if grants.contains(where: { $0.ws == ws && $0.wsKey == wsKey && $0.ticket == ticket && $0.action == action && $0.target == target && $0.valid(at: now) }) {
+    if !macNoAlways.contains(action), grants.contains(where: { $0.ws == ws && $0.wsKey == wsKey && $0.ticket == ticket && $0.action == action && $0.target == target && $0.valid(at: now) }) {
         return .allow(decided: "always")
     }
     return .ask
@@ -392,6 +395,10 @@ func macLogicSelftest() -> Int {
     check(d("mac.files_read", grants: [g], target: "f_1/Offer.pdf") == .allow(decided: "always"), "grant")
     check(d("mac.files_read", grants: [g], target: "f_1/Other.pdf") == .ask, "grant other path")
     check(d("mac.files_get", grants: [g], target: "f_1/Offer.pdf") == .ask, "grant other action")
+    for a in macNoAlways {
+        var any = g; any.action = a; any.target = ""
+        check(d(a, grants: [any]) == .ask, "\(a) asks each time, whatever was allowed before")
+    }
     var old = g; old.made = now - 8 * 86400
     check(d("mac.files_read", grants: [old], target: "f_1/Offer.pdf") == .ask, "grant after 7 days")
     var other = g; other.wsKey = "ZZZZ"

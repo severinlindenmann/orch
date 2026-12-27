@@ -130,7 +130,7 @@ func macTarget(action: String, args: [String: MS.JSON], folders: [MacFolder],
         return ("", "the folders you picked", nil)
     case "mac.files_list", "mac.files_find", "mac.files_read", "mac.files_get":
         let f = args["folder"]?.string ?? ""
-        let p = args["path"]?.string ?? (args["words"]?.string.map { "“\($0)”" } ?? "")
+        let p = action == "mac.files_find" ? "“\(args["words"]?.string ?? "")”" : args["path"]?.string ?? ""
         return (f + "/" + p, inFolder(f, p), nil)
     case "mac.files_put":
         return ("", "Downloads › From orch › " + (args["name"]?.string ?? ""), nil)
@@ -725,7 +725,7 @@ final class MacLink {
             let preview = taken?.status == "done" ? taken?.file : nil
             let ask = MacAsk(request: r.id, ws: r.ws, wsName: c.name, wsShort: c.short, nameChanged: !c.nameNow.isEmpty, ticket: r.ticket,
                              ticketTitle: r.ticketTitle, action: r.action, what: t.what,
-                             canAlways: !r.ticket.isEmpty && r.action != "mac.clipboard_set" && r.action != "mac.screenshot" && !(r.action == "mac.open_file" && t.target.isEmpty),
+                             canAlways: !r.ticket.isEmpty && !macNoAlways.contains(r.action) && !(r.action == "mac.open_file" && t.target.isEmpty),
                              preview: preview, text: r.action == "mac.clipboard_set" ? (r.args["text"]?.string ?? "") : "",
                              opens: r.action == "mac.open_file" ? macOpens(r.args) : "")
             let a = await askCard(ask, ws: r.ws)

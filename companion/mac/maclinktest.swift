@@ -466,7 +466,19 @@ private func macLinkActionCases(_ check: (Bool, String) -> Void) async throws {
     let g3 = try await ask("mac.files_get", "{\"folder\":\"f_other\",\"path\":\"offer.txt\"}", card: nil)
     check(said(g3) == ["refused", "rule", "unknown_folder"], "actions: a folder nobody picked: \(said(g3))")
 
+    // a card names what runs: a request with something else beside it is refused, and Always is never for a new file
+    for (action, args) in [("mac.files_find", "{\"folder\":\"f_test\",\"words\":\"offer\",\"path\":\"holiday\"}"),
+                           ("mac.files_find", "{\"folder\":\"f_test\"}"), ("mac.files_get", "{\"folder\":\"f_test\",\"path\":7}"),
+                           ("mac.open_file", "{\"put_id\":\"p_1\",\"app\":\"com.apple.TextEdit\"}"), ("mac.open_file", "{}"),
+                           ("mac.screenshot", "{\"target\":\"window\",\"app\":\"Mail\"}"), ("mac.screenshot", "{\"app\":\"Mail\"}"),
+                           ("mac.screenshot", "{\"target\":\"app\"}"), ("mac.clipboard_get", "{\"text\":\"x\"}")] {
+        let id = try await ask(action, args, card: nil)
+        check(said(id) == ["refused", "rule", "bad_args"], "actions: \(action) \(args): \(said(id))")
+    }
+    check(shown[l2]?.what.hasSuffix(" › “OFFER”") == true, "actions: the card names the words: \(shown[l2]?.what ?? "")")
+
     let p1 = try await ask("mac.files_put", "{\"name\":\"Report.txt\"}", file: Array("report".utf8))
+    check(shown[p1]?.canAlways == false, "actions: no Always for putting a file")
     let id = opened(p1, "mac.files_put").0["put_id"] as? String ?? ""
     check(said(p1)[0] == "done" && (try? Data(contentsOf: put.appendingPathComponent("Report.txt"))) == Data("report".utf8), "actions: put")
     let o1 = try await ask("mac.open_file", "{\"put_id\":\"\(id)\"}")
