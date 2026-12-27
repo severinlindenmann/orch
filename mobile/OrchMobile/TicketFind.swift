@@ -65,6 +65,8 @@ struct TicketFind: Equatable, Sendable {
     var more = 0
     /// The relay is older than the search: nothing is asked.
     var relayOld = false
+    /// Hidden workspaces were asked too (the Tickets page, ORCH-6353).
+    var everywhere = false
 
     var asking: [String] { of(.asking) }
     func of(_ p: Place) -> [String] { places.filter { $0.value == p }.keys.sorted() }

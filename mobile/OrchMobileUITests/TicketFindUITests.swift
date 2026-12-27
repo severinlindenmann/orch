@@ -51,6 +51,40 @@ final class TicketFindUITests: XCTestCase {
         XCTAssertTrue(new.waitForExistence(timeout: 10), "Back returns to Tickets")
     }
 
+    /// ORCH-6353: the chosen filter is there after a restart; a hidden workspace's tickets are off the list and the
+    /// search still finds them, saying they are hidden.
+    func testTheFilterStaysAndHiddenTicketsAreOnlyFoundBySearch() {
+        let app = XCUIApplication()
+        let args = ["-relayMode", "mock", "-seedPaired", "YES"]
+        app.launchArguments = ["-resetState", "YES", "-homeTab", "chats"] + args
+        app.launch()
+        let room = app.buttons["room-ws_pilatus001"]
+        XCTAssertTrue(room.waitForExistence(timeout: 20))
+        room.press(forDuration: 1.2)
+        let hide = app.buttons["Hide on this phone"].firstMatch
+        XCTAssertTrue(hide.waitForExistence(timeout: 10)); hide.tap()
+        app.tabBars.buttons["Tickets"].tap()
+        let open = app.buttons["tickets-filter-open"]
+        XCTAssertTrue(open.waitForExistence(timeout: 10))
+        open.tap()
+        XCTAssertTrue(open.isSelected)
+        let hiddenRows = app.buttons.matching(NSPredicate(format: "identifier CONTAINS 'ws_pilatus001|'"))
+        XCTAssertEqual(hiddenRows.count, 0, "not on the Tickets page")
+        snap(app, "08-tickets-filter-open")
+
+        XCUIDevice.shared.press(.home)   // as a person leaves the app: what was chosen is written down
+        app.terminate()
+        app.launchArguments = ["-resetState", "NO", "-startTab", "tickets"] + args
+        app.launch()
+        XCTAssertTrue(open.waitForExistence(timeout: 20))
+        XCTAssertTrue(open.isSelected, "there after a restart")
+        let search = app.textFields["ticket-search"]
+        search.tap(); search.typeText("PIL")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tickets-hidden-ws_pilatus001|'")).firstMatch.waitForExistence(timeout: 15), "search finds it")
+        XCTAssertTrue(app.staticTexts["Hidden on this phone"].firstMatch.exists, "and says so")
+        snap(app, "09-tickets-search-hidden")
+    }
+
     /// The Tickets tab: recent tickets before typing, a found old ticket opens in the tab's own stack, and pinning it
     /// puts it on top.
     func testTheTicketsTabFindsOpensAndPins() {

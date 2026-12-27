@@ -17,6 +17,16 @@ final class TicketPinsTests: XCTestCase {
         XCTAssertEqual(TicketTabRules.recentTickets(all, pins: pins, erased: erased).map(\.ticket), ["t_new", "t_old"])
     }
 
+    func testTheFilterKeepsItsStatusesAndIsKept() throws {
+        let all: [Ticket.Status] = [.needsYou, .review, .working, .waiting, .paused, .backlog, .done]
+        XCTAssertEqual(all.filter(TicketFilter.all.keeps), all)
+        XCTAssertEqual(all.filter(TicketFilter.open.keeps), Array(all.dropLast()))
+        XCTAssertEqual(all.filter(TicketFilter.needsYou.keeps), [.needsYou])
+        XCTAssertEqual(all.filter(TicketFilter.done.keeps), [.done])
+        XCTAssertEqual(TicketFilter.allCases.map(\.title), ["All", "Open", "Needs your OK", "Ready for review", "Working", "Done"])
+        XCTAssertEqual(TicketFilter(rawValue: "review"), .review, "the stored word")
+    }
+
     func testRecentStartsWithOneStep() {
         let all = (10..<50).map { ticket("t_\($0)", at: "2026-12-01T00:00:\($0)Z") }
         let recent = TicketTabRules.recentTickets(all, pins: [], erased: [:])

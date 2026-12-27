@@ -59,6 +59,7 @@ enum WorkspaceSwipeRules {
     static let hide = "Hide"
     static let hideHere = "Hide on this phone"
     static let show = "Show"
+    static let hiddenMark = "Hidden on this phone"
     static let explain = "Hidden only on this phone, with no notifications. Nothing is deleted, and your computer and other phones still show it."
     static let allHidden = "All workspaces are hidden on this phone."
     static func readDone(_ name: String) -> String { "Everything in \(name) is read." }
@@ -83,6 +84,14 @@ extension AppModel {
         d.workspaces = shownWorkspaces
         d.messages.removeAll { isHiddenHere($0.workspaceId) }
         return d   // tickets come from `chatRooms`, forgotten ones only of `workspaces`
+    }
+    /// Tickets of hidden workspaces that match: only the search of the Tickets page shows them, and says so (ORCH-6353).
+    func hiddenTicketHits(_ query: String) -> [TicketRow] {
+        guard !hiddenHere.hidden.isEmpty else { return [] }
+        var d = chatData
+        d.workspaces = hiddenWorkspaces
+        d.messages = []   // tickets only: their messages stay out of every search
+        return ChatBuilder.search(query, d, rows: ChatBuilder.rooms(d, read: readState)).chats.filter { $0.ticket.ticket != nil }
     }
     var shownPins: [PinnedTicket] { hiddenHere.hidden.isEmpty ? ticketPins : ticketPins.filter { !isHiddenHere($0.workspace) } }
 

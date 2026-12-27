@@ -2212,6 +2212,7 @@ final class AppModel {
         UserDefaults.standard.removeObject(forKey: "v2ReadSent"); UserDefaults.standard.removeObject(forKey: "v2ClientIds")
         keptCommands = []; KeptCommands.wipe(besideOutbox: outboxDirectory); HeldAnswer.all = [:]
         UserDefaults.standard.removeObject(forKey: "chatOutbox")
+        UserDefaults.standard.removeObject(forKey: TicketFilter.defaultsKey)
         ticketPins = []; hiddenHere = HiddenWorkspaces(); readAllTimer?.cancel(); readAllTimer = nil; readAllUndo = nil; readAllWaiting = [:]
         reads.clear(); blobCache.empty(); BlobDiskCache.delete(blobDirectory); verifiedCardFiles = [:]
         archive = ArchiveStore(); UserDefaults.standard.removeObject(forKey: ArchiveStore.defaultsKey)

@@ -73,6 +73,21 @@ final class WorkspaceSwipeTests: XCTestCase {
         m.togglePin(pilatus, t)
     }
 
+    /// ORCH-6353: the Tickets page leaves them out, its search finds them on their own.
+    func testTheTicketsSearchStillFindsAHiddenWorkspacesTickets() async throws {
+        let m = await ready()
+        let t = try XCTUnwrap(m.recentTickets().first { $0.workspace == pilatus && $0.key != nil })
+        let key = try XCTUnwrap(t.key)
+        XCTAssertTrue(m.hiddenTicketHits(key).isEmpty, "nothing hidden")
+        m.hideHere(pilatus)
+        XCTAssertFalse(m.recentTickets(500).contains { $0.workspace == pilatus })
+        XCTAssertFalse(ChatBuilder.search(key, m.searchData, rows: m.chatRooms).chats.contains { $0.ticket.workspace == pilatus })
+        XCTAssertTrue(m.hiddenTicketHits(key).contains { $0.ticket.ticket == t.ticket })
+        XCTAssertTrue(m.hiddenTicketHits(key).allSatisfy { $0.ticket.workspace == pilatus }, "only the hidden ones")
+        m.showHere(pilatus)
+        await until { m.hiddenHere.isEmpty }
+    }
+
     func testHideSurvivesARestartAndAnUpdateAndANewMessage() async throws {
         let m = await ready()
         m.hideHere(pilatus)

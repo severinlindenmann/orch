@@ -11,6 +11,7 @@ struct TicketsView: View {
     /// `query` once typing paused, as the Workspaces search does (ORCH-4236).
     @State private var searched = ""
     @State private var limit = TicketTabRules.recentStep
+    @AppStorage(TicketFilter.defaultsKey) private var filter = TicketFilter.all
     @State private var newTicket = false
     @FocusState private var typing: Bool
     /// Moves at midnight, so Today and Yesterday stay true while the app is open.
@@ -25,7 +26,7 @@ struct TicketsView: View {
                     Text(TicketTabRules.title).themeFont(34, .bold).accessibilityAddTraits(.isHeader).padding(.top, 8)
                     ModelMessage()
                     searchField
-                    if !WorkspacesListRules.isBlank(query), !WorkspacesListRules.isBlank(searched) { results } else { lists }
+                    if !WorkspacesListRules.isBlank(query), !WorkspacesListRules.isBlank(searched) { results } else { filterBar; lists }
                 }.padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 88)   // the last row stays free of the button
             }
             .overlay(alignment: .bottomTrailing) { if !typing && query.isEmpty { newTicketButton } }
@@ -67,10 +68,33 @@ struct TicketsView: View {
         }.padding(.horizontal, 14).frame(minHeight: 44).background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.m, style: .continuous))
     }
 
+    private var filterBar: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(TicketFilter.allCases) { f in
+                        let on = filter == f
+                        Button { filter = f; limit = TicketTabRules.recentStep } label: {
+                            Text(f.title).themeFont(13, .semibold).foregroundStyle(on ? Theme.brand : Theme.muted).lineLimit(1)
+                                .padding(.horizontal, 12).padding(.vertical, 6)
+                                .overlay(Capsule().stroke(on ? Theme.brand : Theme.border, lineWidth: 1))
+                                .frame(minHeight: 44).contentShape(Rectangle())
+                        }.buttonStyle(PressStyle()).id(f)
+                            .accessibilityAddTraits(on ? .isSelected : [])
+                            .accessibilityIdentifier("tickets-filter-\(f.rawValue)")
+                    }
+                }.padding(.horizontal, 1)
+            }
+            .onAppear { proxy.scrollTo(filter) }   // a chosen one at the far end is on the screen at the next start
+        }
+    }
+
     @ViewBuilder private var lists: some View {
         let pins = model.shownPins
-        let recent = model.recentTickets(limit)
-        if pins.isEmpty && recent.isEmpty {
+        let recent = model.recentTickets(limit, filter: filter)
+        // a filter that matches nothing says so below the pinned ones
+        let noMatch = recent.isEmpty && filter != .all && !model.showsLoadingPlaceholder
+        if pins.isEmpty && recent.isEmpty && !noMatch {
             if model.showsLoadingPlaceholder {   // nothing is known yet: with a message above there is nothing more to say
                 if model.message == nil { ProgressView().frame(maxWidth: .infinity).padding(.vertical, 40) }
             } else {
@@ -86,6 +110,10 @@ struct TicketsView: View {
                 row(pin.workspace, pin.ticket, title: t?.displayTitle ?? pin.title, key: t?.key ?? pin.key, status: t.map { TopicStatus($0) }, time: ShellTime.short(t?.at), section: "pinned",
                     forgotten: t == nil ? pin : nil)
             }
+        }
+        if noMatch {
+            Text(TicketFilter.empty).themeFont(17).foregroundStyle(Theme.muted)
+                .frame(maxWidth: .infinity).padding(.vertical, 40).accessibilityIdentifier("tickets-filter-empty")
         }
         if !recent.isEmpty {
             let days = TicketTabRules.days(recent, now: max(today, Date()))
@@ -103,18 +131,25 @@ struct TicketsView: View {
     @ViewBuilder private var results: some View {
         let result = ChatBuilder.search(searched, model.searchData, rows: model.chatRooms)
         let here = result.chats.filter { $0.ticket.ticket != nil }
-        let elsewhere = model.foundElsewhere(searched, shown: result)
-        if here.isEmpty && elsewhere.isEmpty { Text(model.nothingFound(searched)).themeFont(14).foregroundStyle(Theme.muted).padding(.top, 20) }
+        let hidden = model.hiddenTicketHits(searched)
+        let elsewhere = model.foundElsewhere(searched, shown: result, hidden: hidden, everywhere: true)
+        if here.isEmpty && hidden.isEmpty && elsewhere.isEmpty { Text(model.nothingFound(searched)).themeFont(14).foregroundStyle(Theme.muted).padding(.top, 20) }
         if !here.isEmpty {
             Eyebrow(text: TicketTabRules.onThisPhone)
             ForEach(here) { r in
                 row(r.ticket.workspace, r.ticket.ticket ?? "", title: r.ticket.displayTitle, key: r.ticket.key, status: TopicStatus(r.ticket), time: ShellTime.short(r.ticket.at), section: "here")
             }
         }
-        OlderTicketsSection(query: searched, hits: elsewhere) { hit in
+        if !hidden.isEmpty {
+            Eyebrow(text: WorkspaceSwipeRules.hiddenMark)
+            ForEach(hidden) { r in
+                row(r.ticket.workspace, r.ticket.ticket ?? "", title: r.ticket.displayTitle, key: r.ticket.key, status: TopicStatus(r.ticket), time: ShellTime.short(r.ticket.at), section: "hidden")
+            }
+        }
+        OlderTicketsSection(query: searched, hits: elsewhere, open: { hit in
             model.learnFound(hit)
             path.append(.ticket(workspace: hit.workspace, ticket: hit.ticket))
-        }
+        }, everywhere: true)
     }
 
     private func row(_ workspace: String, _ ticket: String, title: String, key: String?, status: TopicStatus?, time: String = "", section: String, forgotten: PinnedTicket? = nil) -> some View {

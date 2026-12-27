@@ -7,6 +7,8 @@ struct OlderTicketsSection: View {
     let hits: [FoundTicket]
     /// The screen that shows the search opens a hit in its own stack; nil = in the Workspaces stack.
     var open: ((FoundTicket) -> Void)? = nil
+    /// Hidden workspaces are asked too, and their hits say so (the Tickets page, ORCH-6353).
+    var everywhere = false
     @Environment(AppModel.self) private var model
     @State private var asked = 0
 
@@ -23,7 +25,7 @@ struct OlderTicketsSection: View {
             .accessibilityElement(children: .contain).accessibilityIdentifier("older-tickets")
             .task(id: Ask(words: TicketFindRules.words(query), times: asked)) { [asked] in
                 if asked == 0 { try? await Task.sleep(for: TicketFind.typing) }
-                if !Task.isCancelled { await model.findOnComputers(query, again: asked > 0) }
+                if !Task.isCancelled { await model.findOnComputers(query, again: asked > 0, everywhere: everywhere) }
             }
             .onChange(of: query) { _, _ in asked = 0 }
     }
@@ -33,7 +35,8 @@ struct OlderTicketsSection: View {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(TitleTags.clean(h.title)).themeFont(16, .semibold).lineLimit(3)
-                    Text(TicketFindRules.line(h, workspace: model.senderName(h.workspace))).themeFont(13).foregroundStyle(Theme.muted)
+                    let hidden = model.isHiddenHere(h.workspace) ? " · " + WorkspaceSwipeRules.hiddenMark : ""
+                    Text(TicketFindRules.line(h, workspace: model.senderName(h.workspace)) + hidden).themeFont(13).foregroundStyle(Theme.muted)
                 }.multilineTextAlignment(.leading)
                 Spacer(); ShellChevron()
             }.orchCard().contentShape(Rectangle())

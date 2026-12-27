@@ -12,6 +12,36 @@ struct PinnedTicket: Codable, Equatable, Sendable, Identifiable {
     var id: String { workspace + "|" + ticket }
 }
 
+/// The filter of the Tickets page (ORCH-6353). The one chosen last stays, also after a restart: that is the person's
+/// default, with nothing else to set. It filters the recent tickets; pinned ones are picked by hand and always show.
+enum TicketFilter: String, CaseIterable, Identifiable, Sendable {
+    case all, open, needsYou, review, working, done
+    static let defaultsKey = "ticketFilter"
+    static let empty = "No tickets with this filter."
+    var id: String { rawValue }
+    /// The words of the rows' own status line.
+    var title: String {
+        switch self {
+        case .all: "All"
+        case .open: "Open"
+        case .needsYou: TopicStatus.waitingOnYou.label
+        case .review: TopicStatus.review.label
+        case .working: TopicStatus.working.label
+        case .done: TopicStatus.done.label
+        }
+    }
+    func keeps(_ status: Ticket.Status) -> Bool {
+        switch self {
+        case .all: true
+        case .open: status != .done
+        case .needsYou: status == .needsYou
+        case .review: status == .review
+        case .working: status == .working
+        case .done: status == .done
+        }
+    }
+}
+
 enum TicketTabRules {
     static let title = "Tickets"
     static let searchPlaceholder = "Search tickets"
@@ -67,10 +97,10 @@ enum TicketTabRules {
 }
 
 extension AppModel {
-    func recentTickets(_ limit: Int = TicketTabRules.recentStep) -> [Ticket] {
+    func recentTickets(_ limit: Int = TicketTabRules.recentStep, filter: TicketFilter = .all) -> [Ticket] {
         // straight from the tickets (ORCH-6217): the chat rows also count what is unread in every chat, which no line here says
         let data = chatData, known = Set(shownWorkspaces.map(\.id))   // not those hidden on this phone (ORCH-6215)
-        return TicketTabRules.recentTickets(data.tickets.filter { known.contains($0.workspace) }, pins: shownPins, erased: data.erased, limit: limit)
+        return TicketTabRules.recentTickets(data.tickets.filter { known.contains($0.workspace) && filter.keeps($0.status) }, pins: shownPins, erased: data.erased, limit: limit)
     }
 
     func isPinned(_ workspaceId: String, _ ticketId: String) -> Bool {
