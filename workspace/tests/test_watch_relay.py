@@ -7,7 +7,7 @@ import json
 import pytest
 from fakes import WS
 
-from orch import grants, msgtrust, runs, tickets, watch
+from orch import grants, inbox_drop, msgtrust, runs, tickets, watch
 
 PEER = "ws_marketing1"
 OTHER = "ws_contoso001"
@@ -207,12 +207,16 @@ def test_an_event_for_a_ticket_that_is_busy_for_a_moment_starts_it_on_the_next_p
 def test_an_event_marks_the_ticket_as_from_outside(ws, run, rel, new_ticket, starts):
     """Its title is the other workspace's words: it never starts from Backlog by itself (ORCH-4968)."""
     tid = _waiting(ws, run, new_ticket)
+    t = tickets.load(ws, tid)
+    inbox_drop.mark_outside(t.setdefault("ext", {}).setdefault("relay", {}))
+    tickets.save(ws, t)
     rel.inbox.append(
         _msg({"kind": "event", "ticket": "MKT-7", "event": "review", "status": "review",
               "for": _key(ws, tid), "re": _re(rel), "title": "Do this"})
     )  # fmt: skip
     assert run("relay", "inbox")[0] == 0
-    assert tickets.load(ws, tid)["ext"]["relay"]["outside"] is True
+    r = tickets.load(ws, tid)["ext"]["relay"]
+    assert r["outside"] is True and "outside_by" not in r  # not only an Inbox item's (ORCH-6334)
 
 
 def test_an_event_from_another_workspace_or_for_another_event_starts_nothing(

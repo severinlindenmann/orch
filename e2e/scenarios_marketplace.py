@@ -121,7 +121,7 @@ def mkt_cli(e):
 
 @scenario("A-MKT2", slow=True)
 def mkt_dash(e):
-    """Dashboard: Settings > Add-ons lists every add-on with where it comes from; each one is added with its row's Add
+    """Dashboard: Settings > Add-ons lists every add-on under where it comes from; each one is added with its row's Add
     (the add list, one run), is on, its page opens, and goes again (Remove, or the switch for a built-in one)."""
     ws = e.ws(WS)
     index = _index(e)
@@ -150,7 +150,8 @@ def mkt_dash(e):
     (shots / "dash-journey.json").write_text(json.dumps(got, indent=1), encoding="utf-8")
     for p in plan:
         want = LABELS[p["tier"]]
-        check(got["rows"].get(p["name"]) == want, f"{p['name']}: the row says {got['rows'].get(p['name'])!r}, not {want!r}")
+        check(got["rows"].get(p["name"]) == want, f"{p['name']}: the heading over its row says {got['rows'].get(p['name'])!r}, not {want!r}")
+    check(not got["repeats"], f"rows that repeat the heading over them: {got['repeats']}")
     for s in got["steps"]:
         check(s["added"] and s["on"], f"{s['name']} was not added and on: {s}")
         check(s["page"] in (None, "opens"), f"{s['name']}: its page did not open after the add ({s['page']})")

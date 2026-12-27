@@ -115,7 +115,7 @@ Texts, files, mail and calls that reach the workspace are listed here with the t
 | `orch chat sorted [words] [--from X] [--ticket T] [--source S] [--since DAY] [--limit N]` | search the list. Sources: phone, workspace, webhook, call, computer, tool, mail, other. Default limit 20; 0 shows all | Both | yes |
 | `orch chat sort [--max N]` | guess the ticket for items orch could not place (10 per run if not said) | Both | no |
 | `orch chat guess <id> right\|wrong` | check a guess | You | no |
-| `orch chat put <id> <ticket>` | put an item on an open ticket. Your put may start its helper; a helper's put only adds a note | Both | no |
+| `orch chat put <id> <ticket>` | put an item on an open ticket. Your put may start its helper; a helper's put only adds a note, and only for an item on no ticket yet | Both | no |
 | `orch chat move <id> <ticket\|chat\|new> [--title T]` | move an item (`--title` only with `new`) | You | no |
 | `orch chat points <file.json>` | split a call transcript into points, one per topic, each with a suggested ticket | Both | no |
 | `orch chat daily [--day DAY]` | the daily card: what came in and where it went | Both | yes |

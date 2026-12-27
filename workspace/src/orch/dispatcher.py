@@ -353,6 +353,7 @@ def _held_by_person(root: Path, tid: str) -> bool:
 
 NOT_HERE = "it was not put there on this computer (start it here, or set its status here again)"
 IN_BACKLOG = "it is in Backlog"
+IN_LINE = "it already waits in line for a helper"
 
 
 def why_not(root: Path, t: dict, queued: set[str] | None = None) -> str | None:
@@ -364,7 +365,7 @@ def why_not(root: Path, t: dict, queued: set[str] | None = None) -> str | None:
     if t.get("status") not in PICKABLE:
         return "it is not in To do"
     if tid in (queued if queued is not None else {x for x, _ in runs_live.waiting_line(root)}):
-        return "it already waits in line for a helper"
+        return IN_LINE
     if t.get("waiting_on") or _open_question(t):
         return "it waits for an answer"
     if _scheduled(t):
@@ -420,13 +421,18 @@ def _from_outside(t: dict, own: set[str]) -> bool:
     r = (t.get("ext") or {}).get("relay")
     if not isinstance(r, dict):
         return False
+    # outside: written with the ticket or the item; stays when the item is taken back
+    return bool(r.get("outside")) or outside_words(r, own)
+
+
+def outside_words(r: dict, fine: set[str]) -> bool:
+    """What a ticket's ext.relay itself names from outside, but for the received items `fine`."""
     frm = str(r.get("from") or "")
     return bool(
-        r.get("outside")  # written with the ticket or the item; stays when the item is taken back
-        or r.get("origin") == "workspace"
+        r.get("origin") == "workspace"
         or (frm and not frm.startswith("ph_"))
         or r.get("group")  # other workspaces write in its chat
-        or any(m not in own for m in r.get("messages") or [])
+        or any(m not in fine for m in r.get("messages") or [])
     )
 
 

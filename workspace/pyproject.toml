@@ -24,7 +24,7 @@ packages = ["src/orch", "src/orch_ui"]
 "src/orch_entry.py" = "orch_entry.py"
 
 [dependency-groups]
-dev = ["pytest>=8", "pytest-xdist>=3", "pytest-timeout>=2.3", "ruff>=0.6", "jsonschema>=4", "rfc3339-validator"]
+dev = ["pytest>=8", "pytest-xdist>=3", "pytest-timeout>=2.3", "ruff>=0.6", "jsonschema>=4", "rfc3339-validator", "hatchling"]  # hatchling: the build tool, locked so installs get the tested one
 
 [tool.ruff]
 extend-exclude = ["src/orch/templates"]

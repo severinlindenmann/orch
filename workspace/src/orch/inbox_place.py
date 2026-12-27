@@ -180,8 +180,12 @@ def _sender_may(root: Path, item: dict, msg: dict, ticket: dict, how: str, by: s
 
 def _held_back(root: Path, ticket: dict) -> str | None:
     """What holds a start orch makes by itself on this ticket right now, or None."""
-    if why := dispatcher.why_not(root, ticket):
-        return why
+    return dispatcher.why_not(root, ticket) or room_holds(root, ticket)
+
+
+def room_holds(root: Path, ticket: dict) -> str | None:
+    """What holds every start like this one now and passes by itself (a pause, the budget, no free place, a
+    long merge queue), or None."""
     may, why = worklimits.may_build(root, ticket)
     if not may:
         return why
@@ -279,6 +283,10 @@ def put(root: Path, mid: str, ref: str, *, how: str, by: str) -> dict:
         raise ValueError("a person's put needs a person")
     if how in ("guess", "agent") and item.get("secret"):  # as inbox_drop.put (ORCH-4172)
         raise Refused(f"{mid} holds a secret: a person puts it on a ticket.")
+    if how == "agent":
+        from orch import inbox_space
+
+        inbox_space.refuse_for_helper(root, item, tid, key)
     msg = _message(root, mid)
     words = _words(item, msg)
     saved = _saved_files(root, mid)
@@ -295,7 +303,7 @@ def put(root: Path, mid: str, ref: str, *, how: str, by: str) -> dict:
             return tickets.NO_WRITE  # on this ticket already: once (also an item the router put here)
         r["messages"] = [*r.get("messages", []), mid][-50:]
         if not inbox_drop.is_own(item):
-            r["outside"] = True  # never started by itself from Backlog (dispatcher.refill)
+            inbox_drop.mark_outside(r)
         tickets.add_history(tk, BY, note, VIA, chat=True)
         if item.get("source") == "workspace":  # ORCH-5543: as inbox_drop.put
             inbox_drop.several(tk, r, {item.get("from")})
@@ -392,7 +400,7 @@ def put_points(root: Path, mids: list[str], ref: str, *, by: str) -> dict:
         note += "\n".join([*rows_, "> " + _point_line({**first, "at": "", "who": ""})])
         note += f"\nWhy here: {inbox_sorted.REASONS['guess']}."
         r["messages"] = [*r.get("messages", []), *(p["id"] for p in new)][-50:]
-        r["outside"] = True  # what people said in a call: never started by itself (dispatcher.refill)
+        tickets.set_outside(r)  # what people said in a call: never started by itself (dispatcher.refill)
         tickets.add_history(tk, BY, note, VIA, chat=True)
         wrote.extend(p["id"] for p in new)
 

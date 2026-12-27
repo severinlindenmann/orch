@@ -6,7 +6,8 @@ sign-in with the person's password and authenticator code, signed calls, the liv
 
 MAC1  a person signs in a Mac, ticks Pilatus and checks the keys with the two codes; a helper on a ticket asks the
       Mac for a screenshot and a file (one bigger than 64 KB, so it goes as a sealed file); both land on the ticket,
-      marked from This Mac, and orch refuses to send them through the relay again.
+      marked from This Mac, and orch refuses to send them through the relay again. A made-up run asks nothing: only
+      the run orch recorded for the ticket may (ORCH-5174).
 """
 
 from __future__ import annotations
@@ -222,9 +223,23 @@ def mac1(e):
     r = m.call("PUT", "/v1/computer/workspaces", {"items": [ws_id]})
     check(r.status == 200, f"the Mac ticks Pilatus: {r}")
 
-    # a helper on a ticket asks for a screenshot and a file
+    # a run id of the caller's own making, on a ticket nobody works on: refused, the Mac is not asked (the first
+    # request on its stream below is the real one)
     tid = e.orchj(ws, "ticket", "new", "Look at the offer on my Mac", by="agent:e2e")["id"]
-    helper = {"ORCH_TICKET": tid, "ORCH_RUN": "r_e2emac01", "ORCH_AGENT": "claude"}
+    rc, out, err = e.sh(["orch", "personal", "mac", "screenshot", "--wait", "0", "--json"], cwd=ws,
+                        env={"ORCH_TICKET": tid, "ORCH_RUN": "r_e2emac01", "ORCH_AGENT": "claude"})
+    check(rc != 0 and "not the ticket this helper works on" in out + err, f"a made-up run asks the Mac: {(err or out)[-300:]}")
+
+    # a helper on a ticket (this process claims it, as a session does) asks for a screenshot and a file
+    run = e.orchj(ws, "run", "claim", tid, "--agent", "claude", by="agent:e2e")["run"]
+    try:
+        _ask_twice(e, ws, m, tid, run)
+    finally:  # the next scenario finds nobody on a ticket of this workspace
+        e.orch(ws, "run", "release", tid, "--run", run, ok=False)
+
+
+def _ask_twice(e, ws, m, tid: str, run: str) -> None:
+    helper = {"ORCH_TICKET": tid, "ORCH_RUN": run, "ORCH_AGENT": "claude"}
     big = b"%PDF-1.7\n" + secrets.token_bytes(90 * 1024)
     m.mac.folders["f_clients"]["files"]["offer.pdf"] = big
     got = {}
@@ -235,7 +250,7 @@ def mac1(e):
         ev = m.events(1)
         check(ev and ev[0]["id"] == req["id"], f"the request comes on the Mac's stream: {ev}")
         outer, obj, f = m.take(ev[0])
-        check(obj["ticket"]["id"] == tid and obj["run"] == "r_e2emac01", f"ticket and run from the helper's run: {obj}")
+        check(obj["ticket"]["id"] == tid and obj["run"] == run, f"ticket and run from the helper's run: {obj}")
         m.answer(outer, obj, f)
         rc, out, err = e.sh(["orch", "personal", "mac", "results", req["id"], "--json"], cwd=ws, env=helper)
         res = json.loads(out)

@@ -89,7 +89,7 @@ def add_parsers(sub, common) -> None:
     x.add_argument("state", choices=["on", "off"])
     x = s.add_parser("level", parents=[common], help="what a space may do by itself (a person only)")
     x.add_argument("space", help="a space's name or id")
-    x.add_argument("value", choices=["sort", "suggest"])
+    x.add_argument("value", choices=["suggest", "sort", "start"])
     x = s.add_parser("rules", parents=[common], help="the senders that always go to a space")
     x.add_argument(
         "--always", nargs=2, metavar=("ITEM", "SPACE"), help="always for the sender of this item (a person)"
@@ -191,7 +191,13 @@ def dispatch(args, root: Path) -> bool:
         r = inbox_drop.put(root, items, tid, how=how, by=who, to_closed=args.to_closed)
         _out(args, r, inbox_drop.text_put(r))
     elif args.sub == "new":
-        r = inbox_drop.new(root, args.items, title=args.title, by=who)
+        from orch import inbox_start
+
+        sid = None if who.startswith("human:") else inbox_start.for_lead(root, args.items)
+        if sid:  # ORCH-6224: only what its space handed to this lead helper
+            r = inbox_start.new_by_lead(root, sid, args.items, args.title)
+        else:
+            r = inbox_drop.new(root, args.items, title=args.title, by=who)
         _out(args, r, inbox_drop.text_put(r))
     elif args.sub == "forward":
         from orch import inbox_forward
@@ -264,7 +270,7 @@ def dispatch(args, root: Path) -> bool:
 
 def _spaces(args, root: Path, who: str) -> None:
     """ORCH-6223: the Gatekeeper and spaces as a target."""
-    from orch import inbox_keeper, inbox_space, spaces
+    from orch import config, inbox_keeper, inbox_space, spaces
 
     if args.sub == "space":
         items = list(args.items)
@@ -288,6 +294,13 @@ def _spaces(args, root: Path, who: str) -> None:
     elif args.sub == "level":
         r = inbox_space.set_level(root, args.space, args.value, by=who)
         text = f"{r['name']}: {r['level']}."
+        if r["level"] == "start":
+            if not inbox_space.settings(root)["gatekeeper"]:
+                text += (
+                    " While the Gatekeeper is off nothing from outside starts one: orch inbox gatekeeper on"
+                )
+            if not config.dispatcher_on(root):
+                text += " No helper starts while Start tickets by themselves is off."
     else:
         if args.always:
             inbox_space.rule_from(root, args.always[0], args.always[1], by=who)

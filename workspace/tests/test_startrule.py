@@ -24,11 +24,34 @@ from orch import (
     startwhen,
     tickets,
 )
-from orch.startrule import AUTO, CLOSED, FREE, IDLE, LINE, NEVER, SENDER, STATUS, SWITCH, TAKES, Rule, ask
+from orch.startrule import (
+    AUTO,
+    CLEAN,
+    CLOSED,
+    DAY,
+    FREE,
+    IDLE,
+    LINE,
+    NEVER,
+    SENDER,
+    STATUS,
+    SWITCH,
+    TAKES,
+    Rule,
+    ask,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 ME = "human:tester"
-GOOD = {"sender": True, "auto": True, "switch": True, "running": False, "line": None}
+GOOD = {
+    "sender": True,
+    "auto": True,
+    "switch": True,
+    "running": False,
+    "line": None,
+    "clean": True,
+    "day": True,
+}
 
 # ---------------------------------------------------------------- the table
 
@@ -37,6 +60,8 @@ TODAY = {
     "put": (SENDER, AUTO, TAKES, LINE),
     "share": (SENDER, AUTO, TAKES, LINE),
     "phone_share": (SENDER,),
+    "space": (SENDER, CLEAN, AUTO, TAKES, LINE, DAY),
+    "lead": (SENDER, CLEAN, AUTO, TAKES, LINE, DAY),
     "phone_ticket": (STATUS, SENDER),
     "phone_text": (IDLE,),
     "waiting_text": (SENDER,),
@@ -62,7 +87,7 @@ TODAY = {
     "manager": (SENDER, LINE),
     "start": (SENDER,),
 }
-NOTHING = ("guess", "agent", "point", "outside", "space", "peer_thanks", "peer_closing", "peer_looped")
+NOTHING = ("guess", "agent", "point", "outside", "peer_thanks", "peer_closing", "peer_looped")
 SAYS_NO = {
     SENDER: {"sender": (False, "not you")},
     AUTO: {"auto": False},
@@ -71,6 +96,8 @@ SAYS_NO = {
     IDLE: {"running": True},
     FREE: {"running": True},
     LINE: {"line": "it is in Backlog"},
+    CLEAN: {"clean": False},
+    DAY: {"day": False},
 }
 
 
@@ -133,10 +160,11 @@ def test_facts_are_asked_in_order_and_only_until_the_first_no():
 # (file, function) -> (who asks for it, the kinds). What came in goes through one of these.
 ASKS = {
     ("workspace/src/orch/runs_start.py", "start"): ("start", ("start",)),
-    ("workspace/src/orch/inbox_place.py", "_wake"): (
+    ("workspace/src/orch/inbox_place.py", "put"): (
         "may_start",
         ("point", "share", "phone_share", "put", "guess", "agent"),
     ),
+    ("workspace/src/orch/inbox_start.py", "_begin"): ("ask", ("space", "lead")),
     ("workspace/src/orch/runs_live.py", "_start_for_answer"): ("pass_answer", ("answer",)),
     ("workspace/src/orch/runs_live.py", "start_waiting"): ("start_waiting", ("in_line",)),
     ("workspace/src/orch/startwhen.py", "after_answer"): ("after_answer", ("answer",)),
@@ -165,7 +193,7 @@ ASKS |= {
 }
 # kinds asked where it is decided that nothing starts, or before the start is queued
 ALSO = {
-    ("workspace/src/orch/inbox_drop.py", "put"): ("outside", "space"),
+    ("workspace/src/orch/inbox_drop.py", "put"): ("outside",),
     ("workspace/src/orch/runs.py", "human_waiting"): ("waiting_text",),
     ("workspace/src/orch/relay.py", "_request_ticket"): ("peer_request",),
     ("workspace/src/orch/inbox_chat.py", "_answer_for_a_wait"): ("peer_moved",),
@@ -176,6 +204,7 @@ PRESSED, OWN, WAY = "a person started it", "orch's own work goes on", "the way t
 REST = {
     "workspace/src/orch/autoreview.py": {"act": OWN},
     "workspace/src/orch/cli_run.py": {"dispatch": PRESSED},
+    "workspace/src/orch/cli_space.py": {"_lead": PRESSED},
     "workspace/src/orch/devexpert.py": {"_start_top": OWN, "handle_review": OWN},
     "workspace/src/orch/lookreview.py": {"tend": OWN},
     "workspace/src/orch/manager.py": {"start": PRESSED},
@@ -184,6 +213,8 @@ REST = {
     "workspace/src/orch/reviewer.py": {"_send_back": OWN},
     "workspace/src/orch/runcontinue.py": {"run": PRESSED, "start_later": PRESSED},
     "workspace/src/orch/runs_live.py": {"restart_after_give_up": OWN},
+    "workspace/src/orch/inbox_place.py": {"_wake": WAY},  # its callers are starts of their own (WAKES)
+    "workspace/src/orch/inbox_drop.py": {"put": "asks inbox_place.may_start, in the other file"},
     "workspace/src/orch/runs_start.py": {"start_prepare": WAY},
     "workspace/src/orch/secreview.py": {"start_helper": OWN},
     "workspace/src/orch/sessions.py": {"new": PRESSED},
@@ -212,6 +243,8 @@ REST = {
     "workspace-addons/factory/src/orch_factory/flow.py": {"crew_start": OWN},
     "workspace-addons/factory/src/orch_factory/watch.py": {"once": OWN},
 }
+# inbox_place._wake and spacelead.start start a helper for whoever calls them, so a call of one is a start too
+WAKES = {("inbox_place", "_wake"), ("spacelead", "start")}
 STARTS = {"start_run", "start_due", "run_start", "start_prepare", "start_live"}
 
 
@@ -227,9 +260,11 @@ def _is_start(node: ast.AST) -> bool:
         return False
     f = node.func
     if isinstance(f, ast.Name):
-        return f.id in STARTS
+        return f.id in STARTS or f.id == "_wake" and len(node.args) == 4  # inbox_place's own, not tend's
     if not isinstance(f, ast.Attribute):
         return False
+    if isinstance(f.value, ast.Name) and (f.value.id, f.attr) in WAKES:
+        return True
     return f.attr in STARTS or f.attr == "start" and isinstance(f.value, ast.Name) and f.value.id == "runs"
 
 
