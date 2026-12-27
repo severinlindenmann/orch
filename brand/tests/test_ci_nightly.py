@@ -52,9 +52,9 @@ def test_the_ci_nightly_starts_the_other_nightlies_without_a_cron():
     job = CI[start : start + re.search(r"\n  [a-z-]+:\n", CI[start:]).start()]  # up to the next job
     assert "if: inputs.nightly && github.ref == 'refs/heads/develop'" in job
     assert "actions: write" in job
-    assert "for w in quarantine.yml perf.yml w2w-phone.yml; do" in job
+    assert "for w in quarantine.yml perf.yml w2w-phone.yml known-flaws.yml; do" in job
     assert "-f nightly=true" in job
-    for name in ("quarantine", "perf", "w2w-phone"):
+    for name in ("quarantine", "perf", "w2w-phone", "known-flaws"):
         wf = (ROOT / ".github" / "workflows" / f"{name}.yml").read_text()
         on = wf[wf.index("\non:\n") :]
         assert "cron:" not in on.split("\njobs:")[0]
