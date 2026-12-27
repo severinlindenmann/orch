@@ -750,7 +750,9 @@ actor MockRelay: RelayAPI {
                       tags: ["client", "data", "ingestion"], online: true, lastSeen: Self.now(), openQuestions: open(Self.pilatus),
                       icon: "wallet", color: "amber"),
             Workspace(id: Self.reports, name: "Reports", description: "Weekly and monthly reporting",
-                      tags: ["reports", "scheduler"], online: true, lastSeen: Self.now(), openQuestions: open(Self.reports),
+                      tags: ["reports", "scheduler"], online: true,
+                      // the demo of the search on the computers names one that is off
+                      lastSeen: UserDefaults.standard.bool(forKey: "mockFind") ? "2026-11-04T10:50:00Z" : Self.now(), openQuestions: open(Self.reports),
                       can: WorkspaceCan(chat: true, tasks: false, files: false)),
         ]
         // ORCH-2846: the admin lets Pilatus and Reports talk with each other; Home (when listed) with nobody.

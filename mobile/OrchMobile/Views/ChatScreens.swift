@@ -221,6 +221,7 @@ struct ConversationView: View {
     var space: WorkspaceSpace? = nil
     @State private var spacePart = SpacePart.chat
     @AppStorage("workspaceAliasRevision") private var aliasRevision = 0
+    @State private var titleWraps = false
     @State private var historyShown = false
     @State private var dayDetails = false
     @Environment(AppModel.self) private var model
@@ -360,14 +361,19 @@ struct ConversationView: View {
                 ToolbarItem(placement: .principal) {
                     HStack(spacing: 10) {
                     if let space { SpaceIcon(space: space, size: 34) }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(title).themeFont(16, .semibold).lineLimit(ConversationRules.titleLines(ticket: resolved.ticket != nil && space == nil, typeSize.isAccessibilitySize)).truncationMode(.tail)
+                    let isTicket = resolved.ticket != nil && space == nil
+                    VStack(alignment: .leading, spacing: titleWraps ? 0 : 2) {
+                        Text(title).themeFont(16, .semibold).lineLimit(ConversationRules.titleLines(ticket: isTicket, typeSize.isAccessibilitySize)).truncationMode(.tail)
                             .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("chat-title")
+                            .onGeometryChange(for: Bool.self) { $0.size.height > 30 } action: { titleWraps = isTicket && $0 }
                         if ChatsRowRules.showsHeaderSubtitle(typeSize.isAccessibilitySize) { presence }
                     }
+                    // the bar centres it a little high: two lines and the one under them would be cut at the top (ORCH-6362)
+                    .offset(y: titleWraps && !typeSize.isAccessibilitySize ? 6 : 0)
+                    .dynamicTypeSize(...(isTicket && !typeSize.isAccessibilitySize ? DynamicTypeSize.large : .accessibility5))
                     }
-                    // The toolbar slot has a fixed height: two title lines fit up to AX2 (without the line under them) and up
-                    // to xxLarge with it; larger sizes would clip.
+                    // The toolbar slot has a fixed height: two title lines fit up to AX2 (without the line under them) and at
+                    // the usual size with it, so a ticket's head stays at that; one line fits up to xxLarge. Larger would clip.
                     .dynamicTypeSize(...(typeSize.isAccessibilitySize ? DynamicTypeSize.accessibility2 : .xxLarge))
                 }
                 // ORCH-3434 pick A (8 Dec): Earlier, bell and info in one tight group, 44 pt apart (one toolbar item, no gaps).

@@ -58,6 +58,7 @@ final class PhoneTicketsSettingsUITests: XCTestCase {
         let bar = app.navigationBars.firstMatch.frame
         XCTAssertGreaterThanOrEqual(title.frame.minY, bar.minY - 1, "under the clock, not over it")
         XCTAssertLessThanOrEqual(title.frame.maxY, bar.maxY + 1)
+        XCTAssertLessThanOrEqual(el(app, "chat-status").frame.maxY, el(app, "tasks-toggle").frame.midY - 6, "the line under it is clear of the steps")
         app.terminate()
 
         app = launch(["-startTab", "inbox"], big: false)

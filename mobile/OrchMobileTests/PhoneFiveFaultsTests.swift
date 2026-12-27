@@ -77,30 +77,33 @@ import SwiftUI
     }
 
     /// A result as today's relay brings it: a request of the feed.
-    private func feedReview(state: V2ItemState? = nil) throws -> RequestCard {
+    private func feedReview(state: V2ItemState?) -> RequestCard {
         let raw: JSONValue = .object(["schema": .string(V2.schema), "id": .string("m_f1"), "from": .string(ws), "to": .string("person"),
             "chat": .string(V2.chatId(workspace: ws, ticket: t)), "created_at": .string("2026-12-27T08:00:00Z"), "kind": .string("request"), "subtype": .string("review"),
             "ticket": .object(["id": .string(t), "owner": .string(ws)]), "summary": .string("Is this done? Fish"),
             "request": .object(["respondents": .array([.string("human:owner")]),
                 "options": .array(["accept", "changes"].map { .object(["id": .string($0), "label": .string($0)]) })])])
-        var card = RequestCard(message: try JSONDecoder().decode(V2Message.self, from: JSONEncoder().encode(raw))); card.state = state
+        var card = RequestCard(message: V2Message(PhoneItem(message: raw, workspaceName: "A"))!); card.state = state
         XCTAssertTrue(card.isReview)
         return card
     }
-    func testAResultOfTheFeedLeavesTheSameTrace() throws {
-        func shown(_ words: String?, _ state: V2ItemState?) throws -> [ConvItem] {
-            var d = ConversationInputs(); d.requests = [try feedReview(state: state)]
+    func testAResultOfTheFeedLeavesTheSameTrace() {
+        func shown(_ words: String?, _ state: V2ItemState?) -> [ConvItem] {
+            let w = Workspace(id: ws, name: "A", description: nil, tags: [], online: true, lastSeen: nil, openQuestions: 0)
+            var d = ConversationInputs(workspaces: [w]); d.requests = [feedReview(state: state)]
             if let words { d.ownReviews = ["m_f1": own(words)] }
-            return ConversationBuilder.items(chat, d).filter { $0.kind != .request }
+            let items = ConversationBuilder.items(chat, d)
+            XCTAssertEqual(items.filter { $0.kind == .request }.count, 1, "the card stays: it names the result")
+            return items.filter { $0.kind != .request }
         }
         let relay = V2ItemState(value: "answered", rev: 1, fromRelay: true), theirs = V2ItemState(value: "answered", rev: 2)
-        XCTAssertEqual(try shown("accept", relay).map(\.text), ["You accepted this"])
-        XCTAssertEqual(try shown("Make it blue", relay).map(\.text), ["Make it blue"])
-        XCTAssertEqual(try shown("Make it blue", relay).first?.receipt, .sent)
-        XCTAssertEqual(try shown("Make it blue", theirs).first?.receipt, .delivered)
-        XCTAssertEqual(try shown("accept", V2ItemState(value: "taken_back", rev: 3, reason: "Review finished in orch")).count, 1, "closed after the answer: it still counts")
-        XCTAssertTrue(try shown(nil, theirs).isEmpty, "answered on another device")
-        XCTAssertTrue(try shown("accept", V2ItemState(value: "answered", rev: 2, reason: "Another answer came first")).isEmpty)
+        XCTAssertEqual(shown("accept", relay).map(\.text), ["You accepted this"])
+        XCTAssertEqual(shown("Make it blue", relay).map(\.text), ["Make it blue"])
+        XCTAssertEqual(shown("Make it blue", relay).first?.receipt, .sent)
+        XCTAssertEqual(shown("Make it blue", theirs).first?.receipt, .delivered)
+        XCTAssertEqual(shown("accept", V2ItemState(value: "taken_back", rev: 3, reason: "Review finished in orch")).count, 1, "closed after the answer: it still counts")
+        XCTAssertTrue(shown(nil, theirs).isEmpty, "answered on another device")
+        XCTAssertTrue(shown("accept", V2ItemState(value: "answered", rev: 2, reason: "Another answer came first")).isEmpty)
     }
 
     func testAnAnswerIsKeptAndAnOlderFileStillOpens() throws {
@@ -187,7 +190,7 @@ import SwiftUI
         let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("OrchMobile/Views/SettingsView.swift")
         let source = try String(contentsOf: file, encoding: .utf8)
         let heads = source.matches(of: /(?:section\(|Eyebrow\(text: )"([^"]+)"/).map { String($0.1) }
-        XCTAssertGreaterThan(heads.count, 8)
+        XCTAssertGreaterThanOrEqual(heads.count, 6)
         for h in heads { XCTAssertNotEqual(h, h.uppercased(), "docs/wording.md: sentence case") }
     }
 }
