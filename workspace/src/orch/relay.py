@@ -6009,8 +6009,7 @@ def sync_peer_results(root: Path) -> list[str]:
             continue
         if r.get("several"):
             continue  # ORCH-5594: it holds another workspace's words too: a person or helper answers by hand
-        # a group task's result leaves only once this workspace's person accepted it (chat-groups.md 3.4:
-        # at Review the host hears "Ready for review" and nothing of the result)
+        # a group task's result leaves only once this workspace's person accepted it (chat-groups.md 3.4)
         finished = t.get("status") in (("done",) if r.get("group_task") else ("review", "done"))
         if finished and r.get("result_sent"):
             continue  # told already (the usual case: no file is read for it)
