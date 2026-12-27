@@ -723,7 +723,7 @@ VALUE_WORDS = {
 def note_relay_state(root: Path, m: dict) -> str:
     """A `state` `item` the relay wrote itself after a device answered or decided (D1). Only what the relay
     delivered into this inbox counts as the relay's, and only for an item this workspace owns (`from` is the
-    owner). Its rev is kept so the owner's state goes above it; the view says "· from the relay" until
+    owner). Its rev is kept so the owner's state goes above it; the view says "· sent" until
     then."""
     own = _own(root)
     st = m.get("state") if isinstance(m.get("state"), dict) else {}
@@ -767,7 +767,7 @@ def _owner_settled(root: Path, of: str, value: str, where: str | None, rev: int)
 
 
 def label(root: Path, of: str) -> str | None:
-    """The item's label as views show it (§12.4), e.g. "Answered on the phone · from the relay"; None:
+    """The item's label as views show it (§12.4), e.g. "Answered on the phone · sent"; None:
     unknown."""
     cur = _items(root).get(of)
     if not isinstance(cur, dict):
@@ -775,7 +775,7 @@ def label(root: Path, of: str) -> str | None:
     words = VALUE_WORDS.get(str(cur.get("value")), "Updated")
     where = WHERE_WORDS.get(str(cur.get("where") or ""))
     out = f"{words} {where}" if where and cur.get("value") in ("answered", "allowed", "refused") else words
-    return out + (" · from the relay" if cur.get("from_relay") else "")
+    return out + (" · sent" if cur.get("from_relay") else "")
 
 
 def from_relay(root: Path) -> dict[str, str]:
@@ -791,7 +791,7 @@ def from_relay(root: Path) -> dict[str, str]:
 def question_labels(root: Path) -> dict[tuple[str, str], str]:
     """{(ticket id, question id): label} of the questions this workspace sent whose state so far is only the
     relay's (§12.4): a device answered, the relay settled it, and this workspace has not checked it yet. Views
-    show the label ("Answered on the phone · from the relay") until the owner's own state replaces it."""
+    show the label ("Answered on the phone · sent") until the owner's own state replaces it."""
     pending = from_relay(root)
     if not pending:
         return {}

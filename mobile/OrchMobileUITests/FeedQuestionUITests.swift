@@ -36,7 +36,7 @@ final class FeedQuestionUITests: XCTestCase {
         app.buttons["composer-send"].tap()
         let state = app.staticTexts["request-state"]
         XCTAssertTrue(state.waitForExistence(timeout: 10))
-        XCTAssertEqual(state.label, "Answered on the phone · from the relay")
+        XCTAssertEqual(state.label, "Answered on the phone · sent")
         XCTAssertTrue(text(app, "Call it ordered_on").exists, "the words stay in sight on the card")
         XCTAssertFalse(own.exists)
         XCTAssertFalse(app.buttons["questions-banner"].exists, "one question is left")

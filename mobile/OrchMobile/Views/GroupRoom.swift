@@ -261,7 +261,7 @@ struct GroupRoomView: View {
                     if !thinking.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
                             ForEach(thinking, id: \.self) { ws in
-                                group.memberText(ws, suffix: " is thinking…").themeFont(13).foregroundStyle(Theme.muted)
+                                group.memberText(ws, suffix: " is working…").themeFont(13).foregroundStyle(Theme.muted)
                             }
                         }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.bottom, 12)
                     }

@@ -114,7 +114,7 @@ struct ArtifactViewer: View {
                         .themeFont(13).foregroundStyle(Theme.muted)
                 }
             }
-            if item.canGiveFeedback {
+            if item.canGiveFeedback && offersFeedback {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 10) { bottomButtons }
                     VStack(spacing: 10) { bottomButtons }
@@ -175,7 +175,12 @@ struct ArtifactViewer: View {
     /// "Looks good" only once the content is on screen: never approve something that was not seen.
     private var canApprove: Bool {
         guard case .ready(let content) = loadState else { return false }
-        switch content { case .quickLook, .webVideo, .shareOnly, .link: return false; default: return true }
+        return content.canApprove
+    }
+    /// No button that can never be pressed: while it loads the button waits, after that it works or is not there.
+    private var offersFeedback: Bool {
+        if case .loading = loadState { return true }
+        return canApprove
     }
 
     private var canComment: Bool {

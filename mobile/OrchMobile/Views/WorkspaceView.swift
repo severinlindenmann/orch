@@ -12,7 +12,7 @@ struct WorkspaceView: View {
     private var summary: WorkspaceSummary? { model.allWorkspaceSummaries.first { $0.id == workspaceId } }
     private var name: String { summary.map { WorkspaceAlias.name(for: $0.workspace) } ?? "Workspace" }
 
-    static let activeOrder: [TopicStatus] = [.waitingOnYou, .review, .working, .paused, .backlog]
+    static let activeOrder: [TopicStatus] = [.waitingOnYou, .review, .working, .waiting, .paused, .backlog]
 
     /// The line under General chat: its last message; nothing yet invites a first one. (A helper at work on a ticket
     /// says so on that ticket's row, not here.)
@@ -93,7 +93,7 @@ struct WorkspaceView: View {
         }.listStyle(.plain).scrollContentBackground(.hidden)
         .bannerMotion(workspaceId: workspaceId)
         .background(Theme.bg.ignoresSafeArea())
-        .navigationTitle(name).navigationBarTitleDisplayMode(.large)
+        .navigationTitle(name).navigationBarTitleDisplayMode(.inline)   // a large one is never drawn under our own bar on iOS 26 (ORCH-6289)
         .toolbar(.visible, for: .navigationBar)
         .toolbar {
             // Mute and info of the workspace stay one tap away (every feature stays, FEATURES.md); the mockup's + sits last.
