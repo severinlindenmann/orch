@@ -163,11 +163,11 @@ PERSON_OK = {
     ): "v['person'] is the adapter's template value, not a ticket's",
     ("workspace/src/orch/relay.py", "_answer_by"): "a relay message's body (its own rule), not a ticket",
     (
-        "workspace/src/orch/relay.py",
+        "workspace/src/orch/relay_peers.py",
         "_go_counts",
     ): "q is of the ticket _waiting_request / apply_request_answers took from history.shown_ticket",
     (
-        "workspace/src/orch/relay.py",
+        "workspace/src/orch/relay_peers.py",
         "_say_not_applied",
     ): "q is of the ticket apply_request_answers took from history.shown_ticket",
     (
@@ -265,11 +265,11 @@ SHOWN = {
         "apply_allow_answers",
     ): "t = history.shown_ticket(...); `raw` only for the proof (history.answer_proven)",
     (
-        "workspace/src/orch/relay.py",
+        "workspace/src/orch/relay_peers.py",
         "_waiting_request",
     ): "t = history.shown_ticket(root, tickets.load(...)) before answered_by is read (ORCH-2575)",
     (
-        "workspace/src/orch/relay.py",
+        "workspace/src/orch/relay_peers.py",
         "apply_request_answers",
     ): "t = history.shown_ticket(root, tickets.load(...)) before answered_by is read (ORCH-2575)",
     (
