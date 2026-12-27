@@ -233,6 +233,7 @@ class Client:
         self.sessions: dict[
             str, str | None
         ] = {}  # open session -> the session it was opened from (None: the top)
+        self.tab_of: dict[str, str] = {}  # session of a whole tab -> the tab
         self.nested: set[str] = set()  # sessions a page opened by itself: its frames and workers
         self.pages: dict[str, asyncio.Future] = {}  # tab the client is attached to by itself -> its session
         self.browser_sessions: set[str] = set()  # answered here; the browser never hears of them
@@ -283,6 +284,7 @@ class Client:
                 return
             parent = self.sessions.pop(sid)
             self.nested.discard(sid)
+            self.tab_of.pop(sid, None)
             for tid, s in list(self.pages.items()):
                 if s.done() and not s.cancelled() and s.exception() is None and s.result() == sid:
                     del self.pages[tid]
@@ -329,6 +331,24 @@ class Client:
 
         await self.link.send(method, params, sid, answer)
 
+    async def _picture(self, back: dict, params: dict, sid: str) -> None:
+        """A tab in the background stops drawing after a few pictures, and the next one hangs. It keeps drawing while
+        it is filmed: so film it, tiny, for as long as the picture takes, in a session the client never hears of."""
+        film = ""
+
+        async def answer(m: dict) -> None:
+            await self.tell({**back, **{k: m[k] for k in ("result", "error") if k in m}})
+            if film:
+                await self.link.send("Target.detachFromTarget", {"sessionId": film}, None, lambda _m: None)
+
+        with contextlib.suppress(Refuse, TimeoutError):  # without it the picture is asked for all the same
+            to = {"targetId": self.tab_of[sid], "flatten": True}
+            film = (await self.link.call("Target.attachToTarget", to))["sessionId"]
+            self.infos.pop(film, None)
+            tiny = {"format": "jpeg", "quality": 1, "maxWidth": 16, "maxHeight": 16}
+            await self.link.call("Page.startScreencast", tiny, film)
+        await self.link.send("Page.captureScreenshot", params, sid, answer)
+
     async def _command(self, back: dict, method: str, params: dict, sid: str | None) -> dict | None:
         """The answer, or None when the browser's own answer goes back."""
         if sid and sid not in self.browser_sessions:
@@ -346,6 +366,9 @@ class Client:
             if what == "pass":
                 if method == "Target.setAutoAttach":
                     params = {**params, "flatten": True}  # the old way wraps messages the door could not read
+                if method == "Page.captureScreenshot" and sid in self.tab_of:
+                    await self._picture(back, params, sid)
+                    return None
                 await self._pass(back, method, params, sid)
                 return None
         if method in WIPES:
@@ -450,6 +473,7 @@ class Client:
         sid = (await self.link.call("Target.attachToTarget", {"targetId": tid, "flatten": True}))["sessionId"]
         info = self.infos.pop(sid, None) or self.door.infos.get(tid) or {"targetId": tid, "type": "page"}
         self.sessions[sid] = parent
+        self.tab_of[sid] = tid
         await self.event(
             "Target.attachedToTarget",
             {"sessionId": sid, "targetInfo": info, "waitingForDebugger": False},

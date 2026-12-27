@@ -693,17 +693,19 @@ def mcp(root: Path, ticket: str) -> int:
     # holds instead: only files in the folder it starts in and in its output folder (links resolved), so it starts
     # in the ticket's files. Its tool that runs any code would get past that: blocked in the manifest.
     files = root / ".orch" / "tickets" / ticket / "artifacts"
-    files.mkdir(parents=True, exist_ok=True)
-    if not files.resolve().is_relative_to(root.resolve()):
-        print("The ticket's files are not in this workspace, so there are no browser tools.", file=sys.stderr)
-        return 2
+    pictures = paths.shots_dir(root, ticket)
+    for d in (files, pictures):
+        d.mkdir(parents=True, exist_ok=True)
+        if d.resolve() != root.resolve() / d.relative_to(root):  # a link would open another folder to uploads
+            print(f"{d} is a link, so there are no browser tools.", file=sys.stderr)
+            return 2
     doc = attach(root, ticket, run, via="mcp", of_run=True)
     env = {
         k: v for k, v in os.environ.items() if not k.upper().startswith("PLAYWRIGHT_")
     }  # none widens the rule
     env |= {
         "PLAYWRIGHT_MCP_CDP_ENDPOINT": doc["endpoint"],
-        "PLAYWRIGHT_MCP_OUTPUT_DIR": str(paths.shots_dir(root, ticket).resolve()),
+        "PLAYWRIGHT_MCP_OUTPUT_DIR": str(pictures.resolve()),
         "PLAYWRIGHT_MCP_IGNORE_ROOTS": "true",
         "PLAYWRIGHT_MCP_FILE_PATHS": "absolute",  # the helper stands in another folder
     }

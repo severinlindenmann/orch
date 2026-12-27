@@ -230,7 +230,8 @@ One headed Chromium per workspace that keeps its logins; helpers attach to it at
   browser's own folder. The browser tools: manifest `[mcp_server]`, orch's MCP door starts `orch_browse real mcp` for
   each helper run, which runs the pinned `@playwright/mcp` with the run's door address in its environment. It reads files to
   upload itself (the door sees bytes, no path), so it starts in the ticket's files folder: it uploads only from
-  there and from its own pictures. Its tool that runs any code is blocked.
+  there and from its own pictures. Its tool that runs any code is blocked. A tab in the background
+  stops drawing after a few pictures, so the door films it (tiny, its own session) while one is taken.
 - **Tabs**: a helper's new tab is always a background tab, never a window. Keys made for an orch run end when that run
   is over and no program of the ticket is connected, so its tabs close; at the 12-tab limit those close first.
 - **Downloads**: the door has the browser save them to `incoming/`; a helper's go to its ticket's files (one line on

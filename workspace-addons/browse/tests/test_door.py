@@ -414,3 +414,25 @@ async def test_a_file_that_never_goes_to_a_site_is_refused_at_the_door():
         drag = {"type": "drop", "x": 1, "y": 1, "data": {"files": ["/x/.orch/secrets/k"], "items": []}}
         assert (await a("Input.dispatchDragEvent", drag, sid))["message"] == "never uploaded"
         assert not {(sid, "DOM.setFileInputFiles"), (sid, "Input.dispatchDragEvent")} & set(door.fake.heard)
+
+
+@run
+async def test_a_tab_is_filmed_while_its_picture_is_taken_and_the_helper_never_hears_of_it():
+    async with world() as (door, helper):
+        a = await helper("ka")
+        tab = (await a("Target.createTarget", {"url": "about:blank"}))["targetId"]
+        sid = (await a("Target.attachToTarget", {"targetId": tab, "flatten": True}))["sessionId"]
+        door.fake.heard.clear()
+        a.events.clear()
+        await a("Page.captureScreenshot", {}, sid)
+        await a("Runtime.evaluate", {"expression": "1"}, sid)  # by now the film is over
+        heard = [h for h in door.fake.heard if h[1] != "Runtime.evaluate"]
+        film = heard[1][0]
+        assert film not in (None, sid)
+        assert heard == [
+            (None, "Target.attachToTarget"),
+            (film, "Page.startScreencast"),
+            (sid, "Page.captureScreenshot"),
+            (None, "Target.detachFromTarget"),
+        ]
+        assert a.events == []

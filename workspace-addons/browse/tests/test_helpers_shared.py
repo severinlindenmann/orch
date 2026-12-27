@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 from test_hold import control, until
-from test_real_browser import A, B, _Site, folder, real, site, up  # noqa: F401 - fixtures
+from test_real_browser import A, B, _pw, _Site, folder, real, site, up  # noqa: F401 - fixtures
 from test_screen import seen
 
 from orch_browse import cli, screen, shared, use
@@ -106,12 +106,14 @@ def test_the_browser_tools_read_files_only_from_the_tickets_files(ws, folder, mo
     }
     manifest = tomllib.loads((Path(shared.__file__).parent / "orch-addon.toml").read_text(encoding="utf-8"))
     assert "browser_run_code_unsafe" in manifest["mcp_server"]["blocked_tools"]
-    elsewhere = folder / "elsewhere"
-    elsewhere.mkdir()
-    ran["cwd"].rmdir()
-    ran["cwd"].symlink_to(elsewhere)
-    ran.clear()
-    assert shared.mcp(ws, A) == 2 and not ran
+    secrets = ws / ".orch" / "secrets"  # inside the workspace, and still not the folder it must be
+    secrets.mkdir(exist_ok=True)
+    for d in (ran["cwd"], Path(ran["env"]["PLAYWRIGHT_MCP_OUTPUT_DIR"])):
+        d.rmdir()
+        d.symlink_to(secrets)
+        ran.clear()
+        assert shared.mcp(ws, A) == 2 and not ran
+        d.unlink()
 
 
 def test_a_question_counts_only_while_its_command_runs(folder):
@@ -220,3 +222,13 @@ def test_a_helper_asks_a_person_who_gets_that_page_and_gives_back(ws, up, site, 
     assert shared.asks(up.folder) == {}
     code, out = use.command(ws, A, "look", [])
     assert code == 0 and "/needs-you" in out
+
+
+@real
+def test_a_tab_in_the_background_gives_picture_after_picture(up, site):
+    with _pw() as p:
+        pages = p.chromium.connect_over_cdp(up.attach(A)).contexts[0]
+        page = pages.new_page()
+        page.goto(site + "/")
+        for _ in range(12):  # without the film (door.py, _picture) the 6th to 8th one hangs
+            assert page.screenshot(timeout=5_000)
