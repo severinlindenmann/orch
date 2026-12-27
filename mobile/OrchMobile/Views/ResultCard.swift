@@ -20,7 +20,7 @@ struct ResultCard: View {
     private struct Seen: Equatable { var stamp = ""; var how = ResultLook.Shown.loading }
 
     private var name: String { model.workspace(result.workspace).map { WorkspaceAlias.name(for: $0) } ?? "Workspace" }
-    private var look: ResultLook? { shows ? model.resultLook(workspace: result.workspace, ticket: result.ticket) : nil }
+    private var look: ResultLook? { shows ? model.resultLook(workspace: result.workspace, ticket: result.ticket, asked: result.at) : nil }
     private var request: RequestCard? { model.v2.requests[result.id] }
     private var question: Question? { model.questions.first { $0.id == result.id } }
     /// Accepted here: since when, while it can be undone.
@@ -50,10 +50,14 @@ struct ResultCard: View {
         .fullScreenCover(item: $viewing) { item in
             ArtifactViewer(item: item) { seen in if seen == look?.item { opened = look?.stamp } }
         }
-        // the light row of a ticket names no files: its computer is asked for the page, as when the ticket is opened
+        // only the whole file list says that there is one file: its computer is asked for it, as when the ticket is opened
         .task(id: "\(result.id)|\(shows)") {
-            guard shows, !model.hasFullPage(workspace: result.workspace, ticket: result.ticket) else { return }
-            await model.loadTicket(workspace: result.workspace, ticket: result.ticket, opened: false)
+            for _ in 0..<2 where shows && !model.hasResultFiles(workspace: result.workspace, ticket: result.ticket, asked: result.at) {
+                await model.loadTicket(workspace: result.workspace, ticket: result.ticket, opened: false)
+                if model.hasResultFiles(workspace: result.workspace, ticket: result.ticket, asked: result.at) { return }
+                // it was asked less than a minute ago: once more when it may be
+                do { try await Task.sleep(for: .seconds(TicketLoad.again)) } catch { return }
+            }
         }
     }
 
@@ -135,11 +139,14 @@ private struct ResultPreview: View {
     @State private var ratio = 0.6
     /// The page's store of comments: none are made on a card.
     @State private var store = PinStore()
+    @State private var watch = Watch()
+    private final class Watch { var size: NSKeyValueObservation?; var check: Task<Void, Never>? }
 
     private enum Content { case loading, failed, picture(UIImage), page(ArtifactSurfaceContent) }
 
     var body: some View {
-        if case .failed = content { EmptyView() } else {
+        // a page that is not there any more is not measured either
+        if case .failed = content { EmptyView().onDisappear { watch.size = nil } } else {
             Color.clear.aspectRatio(1 / ratio, contentMode: .fit)
                 .overlay(alignment: .top) { surface }
                 .background(Theme.surface3)
@@ -151,6 +158,7 @@ private struct ResultPreview: View {
                         .accessibilityIdentifier("needs-preview-\(look.item.id)")
                 }
                 .task(id: model.connection == .unreachable) { await load() }
+                .onDisappear { watch.size = nil; watch.check?.cancel() }
         }
     }
 
@@ -200,12 +208,25 @@ private struct ResultPreview: View {
         } else { fail() }
     }
 
-    /// Fonts and pictures of the page settle a moment after it is there.
+    /// Fonts and pictures settle a moment after the page is there, and its own script may add to it at any time: every
+    /// change of its size takes the word back until it is measured again.
     private func measure(_ view: WKWebView) {
-        Task { @MainActor in
+        look(at: view)
+        watch.size = view.scrollView.observe(\.contentSize, options: [.old, .new]) { [weak view] _, change in
+            guard change.oldValue != change.newValue else { return }
+            MainActor.assumeIsolated { if let view { look(at: view) } }
+        }
+    }
+    private func look(at view: WKWebView) {
+        watch.check?.cancel()
+        watch.check = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
             let value = try? await view.evaluateJavaScript(ResultLook.measure, contentWorld: AnchorScript.world)
-            fits(ResultLook.measured(value))
+            guard !Task.isCancelled else { return }
+            var fit = ResultLook.measured(value)
+            if case .page(.publish(let published)) = content, ResultLook.hasMore(published) { fit.whole = false }
+            fits(fit)
         }
     }
 }

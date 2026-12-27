@@ -28,7 +28,7 @@ import XCTest
         return (m, try XCTUnwrap(m.mock))
     }
     private func result(_ m: AppModel) throws -> NeedsYouRules.Result { try XCTUnwrap(m.needsYou.results.first { $0.ticket == t }) }
-    private func stamp(_ m: AppModel) throws -> String { try XCTUnwrap(m.resultLook(workspace: ws, ticket: t)?.stamp) }
+    private func stamp(_ m: AppModel) throws -> String { try XCTUnwrap(m.resultLook(workspace: ws, ticket: t, asked: try result(m).at)?.stamp) }
     private func accepts(_ mock: MockRelay) async -> [AnswerRequest] { await mock.answerRequests.filter { $0.questionMessageId == qid } }
     private func until(_ what: String, _ done: () async -> Bool) async {
         for _ in 0..<100 { if await done() { return }; try? await Task.sleep(for: .milliseconds(50)) }
@@ -117,26 +117,30 @@ import XCTest
     }
 
     private func view(_ a: [TicketSnapshot.Attachment], total: Int? = nil) -> TicketSnapshot {
-        var v = TicketSnapshot(title: "R", status: "review", attachments: a); v.filesTotal = total; return v
+        var v = TicketSnapshot(title: "R", status: "review", attachments: a); v.filesTotal = total ?? a.filter(\.isBlob).count; return v
     }
     func testOnlyOnePictureOrPageIsShown() {
         let chat = ConversationID.topic(workspace: ws, ticket: t)
         let picture = TicketSnapshot.Attachment(kind: "image", blobId: "b_1", name: "a.png", artifactId: "a_1", rev: "1")
         var page = TicketSnapshot.Attachment(kind: "file", blobId: "b_2", name: "a.html", artifactId: "a_2", rev: "1")
         let pr = TicketSnapshot.Attachment(kind: "pr", url: "https://example.com/pull/1")
-        func one(_ v: TicketSnapshot?, whole: Bool = true) -> String? { ResultLook.single(v, whole: whole, in: chat)?.item.id }
+        func one(_ v: TicketSnapshot?, current: Bool = true) -> String? { ResultLook.single(v, current: current, in: chat)?.item.id }
         XCTAssertEqual(one(view([picture, pr])), "a_1"); XCTAssertEqual(one(view([page])), "a_2")
         XCTAssertNil(one(view([picture, page])), "two files")
         page.preview = "a_1"
         XCTAssertEqual(one(view([page, picture])), "a_2", "a page and its own picture are one result")
-        XCTAssertNil(one(view([]))); XCTAssertNil(one(nil)); XCTAssertNil(one(view([picture]), whole: false), "only the light row")
+        XCTAssertNil(one(view([]))); XCTAssertNil(one(nil)); XCTAssertNil(one(view([picture]), current: false), "the list of the round before")
         XCTAssertNil(one(view([picture], total: 3)), "the list was cut")
         XCTAssertNil(one(view([picture, .init(kind: "link", url: "https://example.com")])))
         XCTAssertNil(one(view([.init(kind: "html", url: "https://en.wikipedia.org/wiki/Fish", artifactId: "a_3")])), "a page of the web opens in the browser")
         XCTAssertNil(one(view([.init(kind: "file", blobId: "b_3", name: "a.pdf", artifactId: "a_3")])))
         XCTAssertNil(one(view([.init(kind: "image", blobId: "b_1", name: "a.png", size: 50_000_000, artifactId: "a_1")])), "too large")
+        var silent = view([picture]); silent.filesTotal = nil
+        XCTAssertNil(one(silent), "nobody said there is only one")
+        XCTAssertTrue(ResultLook.isCurrent(list: "2026-12-27T09:00:00Z", asked: "2026-12-27T09:00:20Z"))
+        XCTAssertFalse(ResultLook.isCurrent(list: "2026-12-27T08:00:00Z", asked: "2026-12-27T09:00:00Z")); XCTAssertFalse(ResultLook.isCurrent(list: nil, asked: "2026-12-27T09:00:00Z"))
         var changed = picture; changed.rev = "2"
-        XCTAssertNotEqual(ResultLook.single(view([picture]), whole: true, in: chat)?.stamp, ResultLook.single(view([changed]), whole: true, in: chat)?.stamp)
+        XCTAssertNotEqual(ResultLook.single(view([picture]), current: true, in: chat)?.stamp, ResultLook.single(view([changed]), current: true, in: chat)?.stamp)
     }
 
     func testAcceptOnlyForWhatWasSeen() {
@@ -151,6 +155,9 @@ import XCTest
         XCTAssertFalse(ResultLook.measured(["h": 300, "w": 370, "wide": 900, "more": false]).whole, "wider than the card")
         XCTAssertFalse(ResultLook.measured(["h": 300, "w": 370, "wide": 370, "more": true]).whole, "a list that scrolls inside")
         XCTAssertFalse(ResultLook.measured(nil).whole)
+        XCTAssertFalse(ResultLook.fit(height: 10, width: 400).whole, "so wide that the card cuts its sides")
+        func app(_ paths: [String]) -> PublishContent { .bundle(PublishBundle(entry: "index.html", files: paths.map { .init(path: $0, type: $0.hasSuffix("html") ? "text/html" : "image/png", data: Data()) }), name: "a") }
+        XCTAssertTrue(ResultLook.hasMore(app(["index.html", "two.html"]))); XCTAssertFalse(ResultLook.hasMore(app(["index.html", "a.png"])))
     }
 
     // MARK: 2 · on to the next

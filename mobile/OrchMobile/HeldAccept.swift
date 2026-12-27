@@ -42,11 +42,12 @@ struct HeldAccept: Codable, Equatable, Sendable, Identifiable {
 
 extension AppModel {
     /// The result of this ticket that is open now, by the list's own rule (also one of a hidden workspace: it was accepted).
-    private func openResult(_ workspace: String, _ ticket: String) -> String? {
+    private func openResult(_ workspace: String, _ ticket: String) -> NeedsYouRules.Result? {
         NeedsYouRules.results(questions: questions.filter { $0.message.from == workspace && $0.message.ticket == ticket }, answers: answers,
                               requests: v2.requests.values.filter { $0.owner == workspace && $0.message.ticketId == ticket },
-                              answered: Set(v2Accepted.keys), known: [workspace]) { _, _ in nil }.first?.id
+                              answered: Set(v2Accepted.keys), known: [workspace]) { _, _ in nil }.first
     }
+    private func lookStamp(_ r: NeedsYouRules.Result) -> String? { resultLook(workspace: r.workspace, ticket: r.ticket, asked: r.at)?.stamp }
     /// This phone answers the result already (it waits in the outbox, is on its way, or the relay has it).
     private func answersAlready(_ id: String) -> Bool {
         answers[id] != nil || queuedAnswers[id] != nil || sendingAnswers.contains(id) || v2Pending[id] != nil || v2Accepted[id] != nil
@@ -56,8 +57,7 @@ extension AppModel {
     /// Accept on the card. `seen`: the stamp of the file the person had in front of them.
     func acceptResult(_ result: NeedsYouRules.Result, seen: String) {
         guard HeldAccept.all[result.id] == nil, pendingAnswers[result.id] == nil, v2Chosen[result.id] == nil, !answersAlready(result.id) else { return }
-        guard openResult(result.workspace, result.ticket) == result.id,
-              resultLook(workspace: result.workspace, ticket: result.ticket)?.stamp == seen else { showProblem(HeldAccept.changed); return }
+        guard let open = openResult(result.workspace, result.ticket), open.id == result.id, lookStamp(open) == seen else { showProblem(HeldAccept.changed); return }
         var held = HeldAccept(id: result.id, workspace: result.workspace, ticket: result.ticket, seen: seen)
         held.question = questions.first { $0.id == result.id }
         if held.question == nil { held.request = v2.requests[result.id] }
@@ -103,8 +103,8 @@ extension AppModel {
     func sendAccept(_ id: String) async {
         guard let held = HeldAccept.all[id] else { return }
         acceptTimers[id] = nil
-        let check = HeldAccept.check(held, answering: answersAlready(id), open: openResult(held.workspace, held.ticket),
-                                     stamp: resultLook(workspace: held.workspace, ticket: held.ticket)?.stamp)
+        let open = openResult(held.workspace, held.ticket)
+        let check = HeldAccept.check(held, answering: answersAlready(id), open: open?.id, stamp: open.flatMap(lookStamp))
         guard check == .send else {
             HeldAccept.all[id] = nil; holdPending(id, nil); setV2Chosen(id, nil)
             if check == .changed { showProblem(HeldAccept.changed) } else if check == .closed { showProblem(HeldAccept.closed) }

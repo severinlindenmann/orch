@@ -1398,9 +1398,11 @@ enum WalkMock {
     static let because = "The old files carry a time of day; DATE would lose it."
 
     static func view(blob: String = picture, rev: String = "r1") -> TicketSnapshot {
-        TicketSnapshot(title: "Test HTML page about fish", status: "review", summary: "Your fish test page is ready.",
+        var view = TicketSnapshot(title: "Test HTML page about fish", status: "review", summary: "Your fish test page is ready.",
                        checklist: ["Create page", "Add fish facts", "Review page"].map { .init(text: $0, done: true) }, running: false,
                        attachments: [.init(kind: "image", title: "Fish facts", blobId: blob, name: "fish.png", size: 40_000, artifactId: "a_f15f15f15f16", rev: rev)])
+        view.filesTotal = 1
+        return view
     }
     static func updates(at: String) -> [TicketUpdate] {
         let steps: [TicketSnapshot.Task] = [.init(text: "Find the files", done: true), .init(text: "Read the export file"), .init(text: "Compare the totals"), .init(text: "Write the summary")]

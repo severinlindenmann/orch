@@ -14,11 +14,17 @@ struct ResultLook: Equatable, Sendable {
     /// So many results show their file at once; the next ones move up.
     static let shownAtOnce = 3
 
-    /// nil = no file, several, or one the card cannot show: "Open the result" stays. `whole`: the phone has the ticket's full page.
-    static func single(_ view: TicketSnapshot?, whole: Bool, in chat: ConversationID) -> ResultLook? {
-        guard let view, whole, view.away.isEmpty else { return nil }
-        let blobs = view.attachments.filter(\.isBlob)
-        if let total = view.filesTotal, total > blobs.count { return nil }   // the list was cut: there is more to check
+    /// Is the ticket's whole file list as new as the result? An earlier one may still show the file of the round before.
+    /// Both times are the computer's own; it may ask a moment after it made the list.
+    static func isCurrent(list: String?, asked: String) -> Bool {
+        guard let list = ShellTime.date(list), let asked = ShellTime.date(asked) else { return false }
+        return list >= asked.addingTimeInterval(-60)
+    }
+
+    /// nil = no file, several, or one the card cannot show: "Open the result" stays. `current`: `isCurrent`. A list that does
+    /// not say how many files there are may leave some out.
+    static func single(_ view: TicketSnapshot?, current: Bool, in chat: ConversationID) -> ResultLook? {
+        guard let view, current, view.away.isEmpty, let total = view.filesTotal, total <= view.attachments.filter(\.isBlob).count else { return nil }
         // a page comes with its own picture right behind it: one result, the page is the one to look at
         let pictures = Set(view.attachments.compactMap(\.preview))
         let things = view.attachments.filter { ["image", "file", "html", "link"].contains($0.kind) && !pictures.contains($0.artifactId ?? "") }
@@ -36,7 +42,13 @@ struct ResultLook: Equatable, Sendable {
     static func fit(height: Double, width: Double) -> (ratio: Double, whole: Bool) {
         guard width > 0, height > 0, height.isFinite, width.isFinite else { return (maxHeight, false) }
         let ratio = height / width
-        return (min(max(ratio, 0.2), maxHeight), ratio <= maxHeight * 1.01)
+        return (min(max(ratio, 0.2), maxHeight), ratio >= 0.2 && ratio <= maxHeight * 1.01)
+    }
+
+    /// An app of several pages shows only its first one on the card.
+    static func hasMore(_ content: PublishContent) -> Bool {
+        guard case .bundle(let bundle, _) = content else { return false }
+        return bundle.files.contains { $0.path != bundle.entry && ($0.type.hasPrefix("text/html") || $0.path.lowercased().hasSuffix(".html") || $0.path.lowercased().hasSuffix(".htm")) }
     }
 
     enum Button: Equatable { case open, look, accept }
@@ -71,8 +83,14 @@ struct ResultLook: Equatable, Sendable {
 }
 
 extension AppModel {
-    func resultLook(workspace: String, ticket: String) -> ResultLook? {
-        ResultLook.single(self.ticket(workspace, ticket)?.view, whole: hasFullPage(workspace: workspace, ticket: ticket),
+    func resultLook(workspace: String, ticket: String, asked: String) -> ResultLook? {
+        ResultLook.single(self.ticket(workspace, ticket)?.view, current: hasResultFiles(workspace: workspace, ticket: ticket, asked: asked),
                           in: .topic(workspace: workspace, ticket: ticket))
+    }
+    /// The phone has the whole file list of the ticket, made for the result asked about at `asked`.
+    func hasResultFiles(workspace: String, ticket: String, asked: String) -> Bool {
+        let feed = v2.listAt(Self.loadKey(workspace: workspace, ticket: ticket))
+        if ResultLook.isCurrent(list: feed, asked: asked) { return true }
+        return updates.contains { $0.workspace == workspace && $0.ticket == ticket && $0.ticketView?.filesTotal != nil && ResultLook.isCurrent(list: $0.at, asked: asked) }
     }
 }

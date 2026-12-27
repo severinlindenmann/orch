@@ -500,6 +500,9 @@ struct V2Fold: Codable, Equatable, Sendable {
     /// Optional: folds kept by an older app have none.
     private var listRevs: [String: Int]? = nil
     func listRev(_ key: String) -> Int? { listRevs?[key] }
+    /// When its computer made that list (ORCH-6361: a result is accepted only with a list as new as the result).
+    private var listAts: [String: String]? = nil
+    func listAt(_ key: String) -> String? { listAts?[key] }
     /// The newest full page's revision of "<workspace>|<ticket>" (ORCH-3541: Load on open ends when a newer one came).
     func fullRev(_ key: String) -> Int? { fullRevs[key] }
     /// Forget the ticket pages of some workspaces, with their revisions, so a later read of the feed brings them back.
@@ -509,6 +512,7 @@ struct V2Fold: Codable, Equatable, Sendable {
         fullRevs = fullRevs.filter { keep($0.key) }
         anyRevs = anyRevs.filter { keep($0.key) }
         listRevs = listRevs?.filter { keep($0.key) }
+        listAts = listAts?.filter { keep($0.key) }
         old = old?.filter { keep($0.key) }   // their one-line rest too (ORCH-5789): its title was never checked either
     }
 
@@ -622,7 +626,10 @@ struct V2Fold: Codable, Equatable, Sendable {
             let key = "\(m.from)|\(t)", light = m.state?["ticket_view"]?["light"] == .bool(true)
             if rev < (light ? anyRevs[key] : fullRevs[key]) ?? Int.min { return }
             if !light { fullRevs[key] = max(rev, fullRevs[key] ?? rev) }
-            if snap.filesTotal != nil { listRevs = (listRevs ?? [:]).merging([key: rev], uniquingKeysWith: max) }
+            if snap.filesTotal != nil {
+                listRevs = (listRevs ?? [:]).merging([key: rev], uniquingKeysWith: max)
+                listAts = (listAts ?? [:]).merging([key: m.state?["at"]?.string ?? m.createdAt], uniquingKeysWith: max)
+            }
             anyRevs[key] = max(rev, anyRevs[key] ?? rev)
         }
         // ORCH-3550: the newest full page says whether this workspace keeps a key sent from here; one without it
@@ -770,7 +777,7 @@ extension V2Fold {
             let title = [t.ticketView?.title, t.title, t.text].compactMap { $0 }.first { !$0.isEmpty } ?? ""
             lines[key] = OldTicket(title: String(title.prefix(200)), key: t.key, status: t.ticketView?.status, kind: t.kind, at: t.at,
                                    workspaceName: t.workspaceName, rev: anyRevs[key])
-            fullRevs[key] = nil; anyRevs[key] = nil; listRevs?[key] = nil
+            fullRevs[key] = nil; anyRevs[key] = nil; listRevs?[key] = nil; listAts?[key] = nil
         }
         if lines.count > FeedKeep.oldMax {
             lines = Dictionary(uniqueKeysWithValues: lines.sorted { ($0.value.at, $0.key) > ($1.value.at, $1.key) }.prefix(FeedKeep.oldMax).map { ($0.key, $0.value) })
