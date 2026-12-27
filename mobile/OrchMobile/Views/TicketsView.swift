@@ -88,7 +88,7 @@ struct TicketsView: View {
             ForEach(pins) { pin in
                 // the live ticket where the phone still has it, else the title kept with the pin
                 let t = model.ticket(pin.workspace, pin.ticket)
-                row(pin.workspace, pin.ticket, title: t?.displayTitle ?? pin.title, key: t?.key ?? pin.key, status: t.map { TopicStatus($0) }, time: ShellTime.short(t?.at), section: "pinned",
+                row(pin.workspace, pin.ticket, title: t?.displayTitle ?? pin.title, key: t?.key ?? pin.key, ticket: t, time: ShellTime.short(t?.at), section: "pinned",
                     forgotten: t == nil ? pin : nil)
             }
         }
@@ -97,7 +97,7 @@ struct TicketsView: View {
             ForEach(days) { day in
                 Eyebrow(text: day.heading).accessibilityAddTraits(.isHeader).padding(.top, pins.isEmpty && day.id == days.first?.id ? 0 : 8)
                 ForEach(day.tickets, id: \.id) { t in
-                    row(t.workspace, t.ticket ?? "", title: t.displayTitle, key: t.key, status: TopicStatus(t), time: ShellTime.clock(t.at), section: "recent")
+                    row(t.workspace, t.ticket ?? "", title: t.displayTitle, key: t.key, ticket: t, time: ShellTime.clock(t.at), section: "recent")
                         // the end of the list came on screen: the next ones follow, down to the oldest (ORCH-6217)
                         .onAppear { if t.id == recent.last?.id, recent.count == limit { limit += TicketTabRules.recentStep } }
                 }
@@ -125,7 +125,7 @@ struct TicketsView: View {
         if !here.isEmpty {
             Eyebrow(text: TicketTabRules.onThisPhone)
             ForEach(here) { r in
-                row(r.ticket.workspace, r.ticket.ticket ?? "", title: r.ticket.displayTitle, key: r.ticket.key, status: TopicStatus(r.ticket), time: ShellTime.short(r.ticket.at), section: "here")
+                row(r.ticket.workspace, r.ticket.ticket ?? "", title: r.ticket.displayTitle, key: r.ticket.key, ticket: r.ticket, time: ShellTime.short(r.ticket.at), section: "here")
             }
         }
         OlderTicketsSection(query: searched, hits: elsewhere, withHidden: true) { hit in
@@ -134,13 +134,14 @@ struct TicketsView: View {
         }
     }
 
-    private func row(_ workspace: String, _ ticket: String, title: String, key: String?, status: TopicStatus?, time: String = "", section: String, forgotten: PinnedTicket? = nil) -> some View {
-        let pinned = model.isPinned(workspace, ticket), chat = ConversationID.topic(workspace: workspace, ticket: ticket)
+    private func row(_ workspace: String, _ ticketId: String, title: String, key: String?, ticket: Ticket?, time: String = "", section: String, forgotten: PinnedTicket? = nil) -> some View {
+        let status = ticket.map { TopicStatus($0) }
+        let pinned = model.isPinned(workspace, ticketId), chat = ConversationID.topic(workspace: workspace, ticket: ticketId)
         let place = model.isHiddenHere(workspace) ? WorkspaceSwipeRules.hit(model.senderName(workspace)) : model.senderName(workspace)
         return Button {
             // a pinned ticket the phone let go of gets its short line back first, as a found one does
             if let forgotten { model.learnPin(forgotten) }
-            path.append(.ticket(workspace: workspace, ticket: ticket))
+            path.append(.ticket(workspace: workspace, ticket: ticketId))
         } label: {
             let large = typeSize.isAccessibilitySize   // no room beside the title: the time joins the line under it
             VStack(alignment: .leading, spacing: 4) {
@@ -150,10 +151,13 @@ struct TicketsView: View {
                     if !large && !time.isEmpty { Text(time).themeFont(13).monospacedDigit().foregroundStyle(Theme.muted).fixedSize() }
                 }
                 Text(TicketTabRules.line(key: key, workspace: place, time: large ? time : "")).themeFont(13).foregroundStyle(Theme.muted)
-                if let status {
-                    HStack(spacing: 6) {
-                        Circle().fill(status.tone).frame(width: 8, height: 8).accessibilityHidden(true)
-                        Text(status.label).themeFont(13, .semibold).foregroundStyle(status.tone)
+                if let ticket, let status {
+                    // a working ticket says its step, or that its computer is not reachable (ORCH-6362)
+                    let line = TicketStepWords.line(status, view: ticket.view, reachable: model.away(workspace, now: MinuteClock.shared.now) == nil)
+                    let tone = line?.tone == .notReachable ? Theme.warn : status.tone
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Circle().fill(tone).frame(width: 8, height: 8).alignmentGuide(.firstTextBaseline) { $0[.bottom] }.accessibilityHidden(true)
+                        Text(line?.words ?? status.label).themeFont(13, .semibold).foregroundStyle(tone).lineLimit(large ? nil : 2)
                     }
                 }
             }.multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).orchCard().contentShape(Rectangle())
@@ -165,10 +169,10 @@ struct TicketsView: View {
                 toast = ArchiveToast(text: NeedsYouRules.readDone(title), undo: { model.undoReadAll() }, kind: "read")
                 model.showAnnouncement(NeedsYouRules.readDone(title))
             }
-            Button(pinned ? TicketTabRules.unpin : TicketTabRules.pin, systemImage: pinned ? "pin.slash" : "pin") { model.togglePin(workspace, ticket) }
+            Button(pinned ? TicketTabRules.unpin : TicketTabRules.pin, systemImage: pinned ? "pin.slash" : "pin") { model.togglePin(workspace, ticketId) }
         }
-        .accessibilityIdentifier("tickets-\(section)-\(workspace)|\(ticket)")
+        .accessibilityIdentifier("tickets-\(section)-\(workspace)|\(ticketId)")
         // a row is another one in each section: without this it kept the search result's identifier once listed again
-        .id("\(section)-\(workspace)|\(ticket)")
+        .id("\(section)-\(workspace)|\(ticketId)")
     }
 }
