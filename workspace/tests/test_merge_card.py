@@ -270,7 +270,7 @@ def test_refused_merge_is_sent_back_to_the_helper_with_the_reason(tk, run, gh):
     change = q["decision"]["changes"][0]
     assert "Merge failed on GitHub, please fix it:" in change and "base branch policy prohibits" in change
     assert "Open the pull request and merge it there." not in change
-    assert len(gh.merges) == 1
+    assert len(gh.merges) == 2  # once more with the review, in case that was missing (ORCH-5187)
 
 
 def test_only_a_person_merge_refusal_still_refuses(tk, run, gh):
@@ -708,6 +708,55 @@ def test_a_rule_set_asks_for_the_review_without_saying_so_and_the_click_still_ap
     assert code == 0, err
     posts = [c for c in gh.calls if c[:3] == ["api", "-X", "POST"]]
     assert posts and f"commit_id={HEAD}" in posts[0] and gh.merges
+
+
+def _wants_owner(gh, monkeypatch, forever=False):
+    """GitHub refuses the merge until the code owner's review is there, and never says it wants one."""
+    plain = gh.__call__
+
+    def answer(argv, **kw):
+        if argv[1:3] == ["pr", "merge"] and (forever or gh.review != "APPROVED"):
+            gh.calls.append(argv[1:])
+            said = "Pull request acme/app#12 is not mergeable: the base branch policy prohibits the merge.\n"
+            return subprocess.CompletedProcess(argv, 1, "", said)
+        return plain(argv, **kw)
+
+    monkeypatch.setattr(ghmerge.subprocess, "run", answer)
+    return lambda: [c for c in gh.calls if c[:3] == ["api", "-X", "POST"]]
+
+
+def test_a_change_of_only_the_code_owners_file_is_approved_by_the_click(tk, run, gh, monkeypatch):
+    """ORCH-5187: no workflow in it, so no review was added and GitHub refused the owner's click on #6947."""
+    root, tid = tk
+    gh.files = [{"filename": ".github/CODEOWNERS", "additions": 1, "deletions": 0, "patch": "+x"}]
+    posts = _wants_owner(gh, monkeypatch)
+    _ask(run, tid)
+    code, _, err = run("review", "answer", tid, "q1", "--verdict", "ok", "--by", ME)
+    assert code == 0, err
+    assert len(posts()) == 1 and f"commit_id={HEAD}" in posts()[0]
+    assert gh.state == "MERGED" and all(HEAD in c for c in gh.merges)
+
+
+def test_a_policy_refusal_the_review_does_not_lift_is_tried_once_more_only(gh, monkeypatch):
+    posts = _wants_owner(gh, monkeypatch, forever=True)
+    with pytest.raises(ghmerge.MergeFailed, match="base branch policy prohibits"):
+        ghmerge.merge(PR, HEAD)
+    assert len(posts()) == 1 and len(gh.merges) == 2
+
+
+def test_a_merge_that_never_adds_a_review_adds_none_after_a_refusal(gh, monkeypatch):
+    posts = _wants_owner(gh, monkeypatch)
+    with pytest.raises(ghmerge.MergeFailed, match="base branch policy prohibits"):
+        ghmerge.merge(PR, HEAD, add_review=False)
+    assert not posts() and len(gh.merges) == 1
+
+
+def test_the_persons_own_pull_request_refused_for_a_review_goes_the_queue_way(gh, monkeypatch):
+    gh.author = "pat-gh"
+    posts = _wants_owner(gh, monkeypatch)
+    with pytest.raises(ghmerge.OwnPullRequest):
+        ghmerge.merge(PR, HEAD)
+    assert not posts()
 
 
 def test_no_review_is_added_when_nothing_asks_for_one(tk, run, gh):

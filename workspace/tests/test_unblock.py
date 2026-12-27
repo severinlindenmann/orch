@@ -211,9 +211,10 @@ def test_merge_limit_full_reports_with_next_place(proj, role, linked, room):
     assert [h for h in history(proj, role) if "waiting for the merge limit" in h] == notes  # no repeat
 
 
-def test_workflow_file_asks_the_owner_once(proj, role, linked):
+@pytest.mark.parametrize("ci", [".github/workflows/ci.yml", ".github/actions/setup-uv/action.yml"])
+def test_workflow_file_asks_the_owner_once(proj, role, linked, ci):
     ub.set_merge(proj, "on")
-    gh = FakeGH({PR: view()}, files={PR: [".github/workflows/ci.yml", "README.md"]})
+    gh = FakeGH({PR: view()}, files={PR: [ci, "README.md"]})
     _, res = two_passes(proj, gh)
     assert gh.merged == [] and res["asked"]
     qs = tickets.load(proj, linked)["questions"]
