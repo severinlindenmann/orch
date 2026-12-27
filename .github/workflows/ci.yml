@@ -319,12 +319,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}"
   # The light set of a pull request into develop on its own: words, style, ruff, the workspace tests that read the
-  # changed code and the suites of the changed add-ons, one job (scripts/ci_light.py, ORCH-556); several side by side
-  # when a broad core change also touches the dashboard (12 minutes in one, ORCH-4872). The rest runs once
+  # changed code and the suites of the changed add-ons, one job (scripts/ci_light.py, ORCH-556). The rest runs once
   # in its merge queue group; the Focus and Insights page smoke too (addons.yml page-smoke, ORCH-1118 q6).
   light:
     needs: changes
     if: needs.changes.outputs.light == 'true'
+    # several jobs side by side only when a broad core change also touches the dashboard (ORCH-4872)
     strategy:
       fail-fast: false
       matrix:
