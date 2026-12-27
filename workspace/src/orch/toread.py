@@ -266,9 +266,10 @@ def mark(
 ) -> dict:
     """What the pass did with these entries. Returns {"ids": the ones it changed, "spent": the ones that had
     their last try now}.
-    began: a start is tried now (written before it, so a stop is seen). taken: this run has it. reading: as
-    taken, but only while that run is still there (else it waits on). held: a run holds the ticket, look again after it. queued: words from the phone now wait as any other words. off: the
-    ticket is switched off, it goes on waiting. failed: it did not start. no: given up, `why` says it."""
+    began: a start is tried now (written before it, so a stop is seen). taken: this run has it.
+    reading: as taken, but only while that run is still there (else it waits on). held: a run holds the
+    ticket, look again after it. queued: words from the phone now wait as any other words. off: the ticket is
+    switched off, it goes on waiting. failed: it did not start. no: given up, `why` says it."""
     if state not in STATES:
         raise Refused(f"Say what became of it: {', '.join(STATES)}.")
     want, changed, spent, msgs = set(ids), [], [], []
