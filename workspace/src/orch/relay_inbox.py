@@ -1537,6 +1537,11 @@ def inbox(root: Path, wait: int = 0) -> list[dict]:
         from orch import commands
 
         commands.run_allowed(root)  # an open_chat an Always let in with this pull: orch does it now
+    if out:
+        # ORCH-6422: a message of this pull that the person's answer already covers is let go now. A pass
+        # later, the helper started in between had read it and a second one was started for it
+        with contextlib.suppress(Refused, OSError):
+            relay.apply_request_answers(root)
     with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError, TimeoutError):
         from orch import phone_find, phone_view
 
