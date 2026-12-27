@@ -378,19 +378,21 @@ The macOS workspace part, the dashboard click-throughs, the page smoke, the dash
 checks can run on a GitHub runner on the development Mac instead of GitHub's machines.
 ci.yml's `route` job (`scripts/mac_route.py`) decides once per run:
 
-- **The full phone suite is one build and three test jobs** (ORCH-4972): `mobile / build` builds the app and its tests
-  once; `mobile / test (1/3)` to `(3/3)` test that build, each on a Mac of its own. `mobile/scripts/ci_parts.py` cuts
-  the parts by how long each UI test class took: in the newest green full run on develop (kept in GitHub's cache), else
-  in `mobile/scripts/ui-times.json`. Nobody moves classes by hand. Part 1 runs everything the others do not name (the
-  unit tests and any class the script does not know), so no test is left out. A red run keeps `mobile-red-run-1` to
-  `-3`, a red build `mobile-red-build`. The pull request smoke set, a hunt and the w2w walk are one build and one test
-  job (`mobile / test (1/1)`).
+- **The full phone suite is one build and three test jobs** (ORCH-4972): `mobile / plan` (seconds, on Linux) cuts the
+  parts, then `mobile / build` and `mobile / test (1/3)` to `(3/3)` line up for a Mac together. While the build job
+  builds, the parts start their simulators; when a simulator is calm its part takes the finished build, and one that
+  finds none builds for itself (`mobile/scripts/ci-build.sh`). So no part waits in the line for a Mac twice.
+  `mobile/scripts/ci_parts.py` cuts by how long each UI test class took: in the newest green full run on develop (kept
+  in GitHub's cache), else in `mobile/scripts/ui-times.json`. Nobody moves classes by hand. Part 1 runs everything the
+  others do not name (the unit tests and any class the script does not know), so no test is left out. A red run keeps
+  `mobile-red-run-1` to `-3`. The pull request smoke set, a hunt and the w2w walk stay one job, which builds for
+  itself (`mobile / test (1/1)`).
 - **The phone suite stays on GitHub's Mac** (owner 23 Nov, after the trial): on this Mac's runner the phone build
   and UI tests did not finish in 75 minutes (GitHub: 45-48) and held the one runner and the xcodebuild lock that
   helpers' phone builds need, so the `mobile` job never follows the route.
   GitHub's Mac has 3 cores and 7 GB: a simulator's first start fills that for about ten minutes, and UI queries
   timed out in that time (ORCH-2572). So a test job starts the simulator first and starts the tests when the load is
-  falling (looked at from 3 minutes after the start on, at most 8 minutes of waiting). A red run keeps `mobile-red-run`: the full log, the machine's
+  falling (`mobile/scripts/ci-calm.sh`: from 3 minutes after the start on, at most 8 minutes of waiting). A red run keeps `mobile-red-run`: the full log, the machine's
   load (`load.txt`), the result bundle and, when the app's main thread was busy, what the app was doing (`app-busy-*.txt`).
   **Known flaky (ORCH-3112):** now and then xcodebuild does not find the iPhone that `simctl` just listed and started
   ("Unable to find a device matching the provided destination specifier", 4 Dec, run 47427490741; green on the

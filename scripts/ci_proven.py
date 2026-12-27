@@ -131,7 +131,13 @@ SUITES = {
     "transcription": ("transcription / test",),
     "w2w": ("e2e-w2w / MSG-A to MSG-G",),
     # 1/1 is a smoke or a single hunted test
-    "mobile": ("mobile / build", "mobile / test (1/3)", "mobile / test (2/3)", "mobile / test (3/3)"),
+    "mobile": (
+        "mobile / plan",
+        "mobile / build",
+        "mobile / test (1/3)",
+        "mobile / test (2/3)",
+        "mobile / test (3/3)",
+    ),
     "brand": ("brand",),
     "clock": tuple(
         f"clock / at {at} UTC ({part})"

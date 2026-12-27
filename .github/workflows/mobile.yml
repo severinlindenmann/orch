@@ -27,19 +27,17 @@ on:
         type: string
         default: ""
 jobs:
-  build:
-    # ORCH-4972: the app and its tests are built once and handed to the test jobs. Before, each of the two test jobs built
-    # them itself beside its simulator's first start: 10 to 17 minutes on two Macs before the first test (27 Dec 2026).
-    runs-on: ${{ fromJSON(inputs.runs_on) }}
-    timeout-minutes: 30
+  # ORCH-4972: which jobs run and which test classes each takes. One answer for all of them, given before any Mac starts:
+  # if each part worked it out itself, two could use different times and a class could fall between them.
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
+      # the full suite runs as three parts on three Macs; the smoke set, a hunt and the w2w walk stay one job, "1/1"
+      parts: ${{ (inputs.w2w || (github.event_name == 'pull_request' && github.base_ref != 'main') || (github.event_name == 'workflow_dispatch' && inputs.only)) && '["1/1"]' || '["1/3", "2/3", "3/3"]' }}
       plan: ${{ steps.plan.outputs.plan }}
-    defaults:
-      run:
-        working-directory: mobile
     steps:
       - uses: actions/checkout@v4
-      - uses: ./.github/actions/mac-job-home
       # how long each test class took in the newest green full run on develop, one file per part (saved below). With no
       # file there the plan uses mobile/scripts/ui-times.json: the cut is then less even, nothing else changes.
       - uses: actions/cache/restore@v4
@@ -50,38 +48,29 @@ jobs:
         with: { path: mobile/times-3.json, key: "phone-times-3-${{ github.run_id }}", restore-keys: phone-times-3- }
       - name: Cut the full suite into three parts of about the same time
         id: plan
+        working-directory: mobile
         run: |
           plan="$(python3 scripts/ci_parts.py plan 3 times-1.json times-2.json times-3.json)"
           echo "plan=$plan" >> "$GITHUB_OUTPUT"
-      - name: Install XcodeGen
-        # this Mac's runner has it already (its user cannot run brew)
-        run: command -v xcodegen >/dev/null || brew install xcodegen
-      - name: Generate project
-        run: xcodegen generate
-      # Ad hoc signing (not CODE_SIGNING_ALLOWED=NO): an unsigned app has no Keychain in the Simulator.
+  # The app and its tests, built once for the three parts. They line up for a Mac together with this job, not after it:
+  # on a busy day a second wait in the line took 46 minutes (run 52088676742). While this builds (3 to 4 minutes) their
+  # simulators start; a part that finds no build when its simulator is calm builds for itself.
+  build:
+    needs: plan
+    if: needs.plan.outputs.parts != '["1/1"]'
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mac-job-home
       - name: Build the app and its tests
         run: |
-          SIM_NAME=$(xcrun simctl list devices available | grep -oE 'iPhone [0-9A-Za-z ]+ \(' | head -1 | sed 's/ ($//')
-          # this Mac's runner: one xcodebuild at a time with the helpers (scripts/mac-runner/lock.sh, ORCH-1125)
-          LOCK=""; [ -n "${ORCH_MAC_RUNNER:-}" ] && LOCK="bash ../scripts/mac-runner/lock.sh run xcode ci-$GITHUB_RUN_ID --"
-          XB=(-scheme OrchMobile -destination "platform=iOS Simulator,name=$SIM_NAME" -derivedDataPath build/dd CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= CODE_SIGN_STYLE=Manual)
-          red() { grep -E ":[0-9]+:[0-9]+: error:|error: " xcb.log | sort -u | head -60; tail -60 xcb.log; exit 1; }
-          build() { $LOCK xcodebuild build-for-testing "${XB[@]}" > xcb.log 2>&1; }
-          # ORCH-3112: on GitHub's Mac xcodebuild sometimes does not find the iPhone that simctl just listed and
-          # started ("Unable to find a device matching the provided destination specifier" after 4 minutes, 4 Dec,
-          # run 47427490741; the whole job was green on its second try): the simulator service was not ready yet.
-          # One more try, only for that answer; every other red build is red at once.
-          if ! build; then
-            grep -q "Unable to find a device matching the provided destination specifier" xcb.log || red
-            echo "xcodebuild did not find \"$SIM_NAME\" (the simulator service was not ready): one more try"
-            cp xcb.log xcb-first.log
-            xcrun simctl list devices available | grep -F "$SIM_NAME" || true
-            xcrun simctl boot "$SIM_NAME" 2>/dev/null || true
-            sleep 20
-            build || red
-          fi
-          tail -3 xcb.log
-          tar -C build/dd/Build -czf phone-build.tgz Products
+          NAME=$(xcrun simctl list devices available | grep -oE 'iPhone [0-9A-Za-z ]+ \(' | head -1 | sed 's/ ($//')
+          scripts/ci-build.sh "$NAME"
+          tar -C build -czf phone-build.tgz Products
           ls -lh phone-build.tgz
       - name: Hand the build to the test jobs
         uses: actions/upload-artifact@v4
@@ -91,24 +80,12 @@ jobs:
           compression-level: 0  # packed already
           retention-days: 3  # a red part can be run again without a new build
           overwrite: true  # the whole run again builds again
-      - name: Keep the log of a red build
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: mobile-red-build
-          path: |
-            mobile/xcb.log
-            mobile/xcb-first.log
-          retention-days: 7
-          if-no-files-found: ignore
   test:
-    needs: build
-    # ORCH-4972: the full suite runs as three jobs, "test (1/3)" to "test (3/3)", on three of GitHub's five Macs, so two
-    # stay free for everything else. The smoke set, a hunt and the w2w walk stay one job.
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
-        part: ${{ fromJSON((inputs.w2w || (github.event_name == 'pull_request' && github.base_ref != 'main') || (github.event_name == 'workflow_dispatch' && inputs.only)) && '["1/1"]' || '["1/3", "2/3", "3/3"]') }}
+        part: ${{ fromJSON(needs.plan.outputs.parts) }}
     runs-on: ${{ fromJSON(inputs.runs_on) }}
     # The full suite with UI tests took 30-55 min in the green runs of 16-17 Nov (macOS runner speed varies up to 2x,
     # ORCH-260); 50 min stopped a healthy run (ORCH-353). The PR smoke subset takes a few minutes.
@@ -191,17 +168,38 @@ jobs:
               fi
               sleep 5
             done ) > /dev/null 2>&1 &
+      # the build job's build, when it is there by now; twice, as a simulator can be calm before a build is done
+      - name: Wait for a calm simulator
+        if: matrix.part != '1/1'
+        run: scripts/ci-calm.sh "$SIM_STARTED"
       - name: Get the build
+        id: first
+        if: matrix.part != '1/1'
+        continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
-        with:
-          name: phone-build
-          path: mobile
+        with: { name: phone-build, path: mobile }
+      - name: Give the build a little longer
+        if: steps.first.outcome == 'failure'
+        run: while [ $(($(date +%s) - SIM_STARTED)) -lt 420 ]; do sleep 5; done
+      - name: Get the build now
+        if: steps.first.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with: { name: phone-build, path: mobile }
+      - name: Unpack the build, or build here
+        run: |
+          if [ -f phone-build.tgz ]; then
+            rm -rf build; mkdir build; tar -C build -xzf phone-build.tgz; rm phone-build.tgz
+          else
+            scripts/ci-build.sh "$SIM_NAME"
+            scripts/ci-calm.sh "$SIM_STARTED"  # building made the machine busy again
+          fi
       # Pull requests into develop: build + unit tests + a UI smoke subset (the classes below: onboarding/chats, conversation,
       # shell + settings, accessibility ids; a few minutes instead of the full ~18 min), so a UI break shows on the PR, not after the merge.
       # develop/main pushes, the nightly run, PRs into main (releases) and manual runs keep the full suite with all UI tests.
       - name: Test
         env:
-          PLAN: ${{ needs.build.outputs.plan }}
+          PLAN: ${{ needs.plan.outputs.plan }}
           SMOKE: ${{ github.event_name == 'pull_request' && github.base_ref != 'main' && 'yes' || '' }}
           W2W: ${{ inputs.w2w && 'yes' || '' }}
           HUNT: ${{ github.event_name == 'workflow_dispatch' && inputs.only || '' }}
@@ -233,23 +231,12 @@ jobs:
           if [ -z "$W2W" ] && [ -z "$SMOKE" ] && [ -z "$HUNT" ]; then
             mkdir -p "$RUNNER_TEMP/phone-shots"; export TEST_RUNNER_ORCH_DRAFT_SHOTS="$RUNNER_TEMP/phone-shots"
           fi
-          rm -rf xcb.xcresult build
-          mkdir build && tar -C build -xzf phone-build.tgz && rm phone-build.tgz
+          rm -rf xcb.xcresult
           RUN=$(find build/Products -maxdepth 1 -name '*.xctestrun')
           [ -f "$RUN" ] || { echo "the build holds not exactly one test run file: $RUN"; exit 1; }
           # this Mac's runner: one xcodebuild at a time with the helpers (scripts/mac-runner/lock.sh, ORCH-1125)
           LOCK=""; [ -n "${ORCH_MAC_RUNNER:-}" ] && LOCK="bash ../scripts/mac-runner/lock.sh run xcode ci-$GITHUB_RUN_ID --"
           red() { grep -E ":[0-9]+:[0-9]+: error:|error: " xcb.log | sort -u | head -60; tail -60 xcb.log; exit 1; }
-          # ORCH-4972: the load only rises in the first minutes of a simulator: a low number then means "not yet"
-          while [ $(($(date +%s) - SIM_STARTED)) -lt 180 ]; do sleep 5; done
-          # ORCH-2572: the tests start when the simulator's first start is over: the load of the last minute is low, or
-          # clearly under the last five minutes' (it is falling). At most 8 minutes, then the tests run anyway.
-          for n in $(seq 0 48); do
-            read -r _ L1 L5 _ <<< "$(sysctl -n vm.loadavg)"
-            if awk -v a="$L1" -v b="$L5" 'BEGIN { exit !(a < 50 || a < 0.6 * b) }'; then break; fi
-            sleep 10
-          done
-          echo "simulator calm after $((n * 10)) s of waiting (load $L1, five minutes $L5)"
           echo "log services still running: $(pgrep -x diagnosticd | wc -l | tr -d ' ')"
           # each finished test shows in the job log as it ends (ORCH-2599): a run stopped at the time limit used to say nothing
           $LOCK xcodebuild test-without-building -xctestrun "$RUN" -destination "platform=iOS Simulator,name=$SIM_NAME" $ONLY $REPEAT -resultBundlePath xcb.xcresult 2>&1 \
@@ -293,6 +280,7 @@ jobs:
           name: mobile-red-run${{ env.PART_NAME }}
           path: |
             mobile/xcb.log
+            mobile/xcb-first.log
             mobile/load.txt
             mobile/app-busy-*.txt
             mobile/xcb.xcresult
