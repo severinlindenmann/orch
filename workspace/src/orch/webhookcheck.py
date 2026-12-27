@@ -289,27 +289,33 @@ def model_reasons(root: Path, shown: str) -> list[str]:
     d = _day(root)
     if int(d.get("calls") or 0) >= MODEL_MAX_DAY or float(d.get("usd") or 0) >= USD_MAX_DAY:
         return ["check_cap"]
+    reasons, usd = judge(root, MODEL_PROMPT, shown)
+    _count(root, usd)
+    return reasons
+
+
+def judge(root: Path, template: str, shown: str) -> tuple[list[str], float | None]:
+    """(reasons, dollars) for one model check of `shown` with a `{tag}`/`{text}` prompt; no cap here: the
+    caller counts. [] only for a clean safe (ORCH-6223: the Inbox Gatekeeper uses it too)."""
     import secrets as _s
 
     tag = _s.token_hex(4)
     try:
-        text, usd = _answer(root, MODEL_PROMPT.format(tag=tag, text=shown))
+        text, usd = _answer(root, template.format(tag=tag, text=shown))
     except Exception:  # noqa: BLE001 - any failure holds the call (fail closed)
-        _count(root, None)
-        return ["check_failed"]
-    _count(root, usd)
+        return ["check_failed"], None
     m = re.search(r"\{.*\}", text or "", re.S)
     try:
         got = json.loads(m.group(0)) if m else None
     except ValueError:
         got = None
     if not isinstance(got, dict) or got.get("verdict") not in ("safe", "suspicious"):
-        return ["check_failed"]
+        return ["check_failed"], usd
     reasons = got.get("reasons") if isinstance(got.get("reasons"), list) else []
     if got["verdict"] == "safe" and not reasons:
-        return []
+        return [], usd
     picked = [k for k in MODEL_REASONS if k in {str(r) for r in reasons}]
-    return picked or ["model_flagged"]
+    return picked or ["model_flagged"], usd
 
 
 def rate(root: Path, raw: str) -> dict:

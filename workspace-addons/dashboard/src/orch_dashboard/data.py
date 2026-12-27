@@ -1854,11 +1854,14 @@ def _inbox_waiting(root: Path) -> int:
 
 
 def load_inbox(root: Path, orch_bin: str | None, view: str = "waiting") -> dict | None:
-    """ORCH-4001: the Inbox (`orch inbox list --json`), one view: waiting, put, bin or all."""
-    flag = {"waiting": [], "put": ["--put"], "bin": ["--bin"], "all": ["--all"]}.get(view)
+    """ORCH-4001: the Inbox (`orch inbox list --json`), one view: waiting, put, bin, came or all. Read as the
+    person (ORCH-6223): a helper's list leaves out what the Gatekeeper holds, and the person decides on that."""
+    flag = {"waiting": [], "put": ["--put"], "bin": ["--bin"], "came": ["--came"], "all": ["--all"]}.get(view)
     if flag is None:
         return None
-    d = run_orch(orch_bin, ["inbox", "list", *flag, "--json"], root)
+    from .actions import actor
+
+    d = run_orch(orch_bin, ["inbox", "list", *flag, "--by", actor(root), "--json"], root)
     return d if isinstance(d, dict) else None
 
 
@@ -2237,7 +2240,8 @@ def _addon_detail(root: Path, name: str) -> dict | None:
         d.get("workspaces") if url and isinstance(d, dict) and isinstance(d.get("workspaces"), list) else []
     )[:50]:
         if isinstance(w, dict) and isinstance(w.get("name"), str):
-            out["workspaces"].append({"name": w["name"][:60], "online": w.get("online") is True})
+            row = {"name": w["name"][:60], "online": w.get("online") is True}
+            out["workspaces"].append(row | mobile.start_rule(root, name, w))
     refused = mobile.relay_refused(root, name) if url else ""
     if refused:  # ORCH-5547: saved, but the server takes it no more: every page reads "not connected"
         out["connected"], out["refused"] = False, refused
@@ -2514,6 +2518,7 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
         focus_session_typing,
         focus_terminal_typing,
         live_max,
+        manager_on,
         prepare_daily_limit,
         prepare_on_save_on,
         release_merge_on,
@@ -2547,6 +2552,7 @@ def load_settings(root: Path, orch_bin: str | None) -> dict:
         "auto_reviewer_on": auto_reviewer_on(root),  # ORCH-424: new tickets start without human review
         "reviewer_kinds": reviewer_kinds(root),  # ORCH-645: the kinds it accepts by itself
         "away_on": away_on(root),  # ORCH-425: Away mode, the Review page's second switch
+        "manager_on": manager_on(root),  # ORCH-4697: the Manager looks after its tasks here
         "reviewer_propose_on": reviewer_mode(root) == "propose",  # owner 25 Nov: nothing closes by itself
         "decision_first_on": decision_first_on(root),  # ORCH-2182: Review cards lead with the decision
         "reviewer_on": reviewer_on(root),  # Settings: "Accept small finished work for me" (workflow.reviewer)

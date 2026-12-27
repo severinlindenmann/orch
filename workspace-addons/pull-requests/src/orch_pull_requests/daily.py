@@ -179,9 +179,28 @@ def _card(root: Path, github, now: float, day: str) -> tuple[dict, bool]:
     return mine, True
 
 
+def _day(root: Path, now: float) -> str | None:
+    """Today where the workspace is, once it is FROM_HOUR; None before that."""
+    from orch import chat
+
+    local = datetime.fromtimestamp(now, UTC).astimezone(chat.tz_of(root))
+    return local.date().isoformat() if local.hour >= FROM_HOUR else None
+
+
+def today(root: Path, github, now: float | None = None) -> list[tuple[str, str]]:
+    """For the Manager's task on Tells me (ORCH-4698): [(key, line)], what the day's card would say."""
+    from orch import tickets
+
+    now = time.time() if now is None else now
+    day = _day(root, now)
+    if day is None:
+        return []
+    return [(f"{day}:{n}", x) for n, x in enumerate(summary(root, github, now, tickets.list_all(root))[0])]
+
+
 def tend(root: Path, github, now: float | None = None) -> str | None:
     """One round: see the last card's answer, then make today's card when it is due. Returns the new ticket."""
-    from orch import chat, tickets
+    from orch import managerparts, tickets
 
     data = _read(root)
     try:
@@ -191,13 +210,14 @@ def tend(root: Path, github, now: float | None = None) -> str | None:
     if not is_on(root):
         return None
     now = time.time() if now is None else now
-    local = datetime.fromtimestamp(now, UTC).astimezone(chat.tz_of(root))
-    day = local.date().isoformat()
-    if local.hour < FROM_HOUR or data.get("day") == day:
+    day = _day(root, now)
+    if day is None or data.get("day") == day:
         return None
     card, made = _card(root, github, now, day)
     old = data.get("open")
     _write(root, {"day": day, "open": card["id"] if _own(card) else None})
     if old and old != card["id"]:
         tickets.set_status(root, old, "dropped", BY, superseded_by=card["id"])
+    if made:
+        managerparts.did(root, "pull-requests-daily", "Put the daily summary on Review", card["id"])
     return card["id"] if made else None

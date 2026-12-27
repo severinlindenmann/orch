@@ -66,14 +66,13 @@
         return;
       }
       /* question.tiles (ORCH-6261, a request from another workspace): every choice is a tile that says what it
-         does, nothing suggested; no "Write your own" and no Discard (Decline is the way to say no). A choice
-         marked quiet is a small button under the tiles; change.text opens the answer for editing. */
+         does, nothing suggested; no "Write your own" and no Discard (Decline is the way to say no).
+         change.text opens the answer for editing (Change, a small button under the tiles). */
       const tiles = question.tiles === true;
       const options = make('div', plain || tiles ? 'answer-options' : 'qoptions');
       [...(question.options || [])].sort((a, b) => Number(!!b.suggested) - Number(!!a.suggested)).forEach(option => {
         const pick = () => choose(option.text, {immediate: question.oneTap === true && question.kind == null});
         if (tiles) {
-          if (option.quiet) return;
           const tile = button('', 'answer-option' + (option.primary ? ' suggested' : ''), pick);
           const words = make('span', '');
           words.append(make('strong', '', option.text));
@@ -149,11 +148,6 @@
       if (tiles) {
         const row = make('div', 'row answer-more');
         if (change) { other.textContent = 'Change'; other.className = 'btn outline'; row.append(other); }
-        (question.options || []).filter(o => o.quiet).forEach(o => {
-          const quiet = button(o.text, 'btn ghost sm answer-own', () => choose(o.text));
-          if (o.note) quiet.title = o.note;
-          row.append(quiet);
-        });
         controls.append(options, ...(row.childNodes.length ? [row] : []), editor, err);
         return;
       }

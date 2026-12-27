@@ -44,7 +44,7 @@ def test_a_workspace_that_may_give_tasks_gets_a_started_ticket(proj, run, rel):
     assert t["questions"] == [] and not t.get("general")
     assert t["title"].endswith("Please check our invoice")
     assert t["ext"]["relay"]["from"] == PEER and t["ext"]["relay"]["request_message"] == "m_reqs000000000001"
-    assert any("may give tasks here" in h["text"] for h in t["history"])
+    assert any("start by themselves here" in h["text"] for h in t["history"])
     (told,) = runs.undelivered(proj, t["id"])
     assert "> Please check our invoice" in told["text"] and "ask list still applies" in told["text"]
     assert f"--ticket {t['id']}" in told["text"], "the answer goes back about this ticket"
@@ -62,7 +62,6 @@ def test_a_new_request_waits_for_the_person_and_yes_starts_it(proj, run, rel):
         relay.REQUEST_YES,
         relay.REQUEST_ANSWER,
         relay.REQUEST_NO,
-        relay.REQUEST_ALWAYS,
     ]
     assert '"Please check our invoice"' in q["text"]
     # E2E r12 #21: Review lists it, marked as a new request (it holds up no work until the person says

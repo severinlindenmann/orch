@@ -7,7 +7,22 @@ from types import SimpleNamespace
 
 import pytest
 
-from orch import addons, cli, home, inbox_forward, pagelaunch, procs, runs, service_guard, services, worktrees
+from orch import (
+    addons,
+    cli,
+    home,
+    inbox_forward,
+    inbox_keeper,
+    inbox_points,
+    inbox_space,
+    inbox_suggest,
+    pagelaunch,
+    procs,
+    runs,
+    service_guard,
+    services,
+    worktrees,
+)
 
 COMMANDS = [
     ["start", "--no-open"],
@@ -323,6 +338,27 @@ OTHER = [
     # ORCH-6211: forward sends items and files with that workspace's own keys too
     lambda w: ["inbox", "forward", "m_abc", "--to", "Demo"],
     lambda w: ["inbox", "forward", "m_abc", "--to", "Demo", "--dry-run"],  # shows what the items hold
+    # ORCH-6223: they sort with that workspace's AI, make tickets there and are a person's settings
+    lambda w: ["inbox", "space", "m_abc", "S"],
+    lambda w: ["inbox", "space", "m_abc", "S", "--always"],
+    lambda w: ["inbox", "through", "m_abc"],
+    lambda w: ["inbox", "gatekeeper", "off"],
+    lambda w: ["inbox", "level", "S", "sort"],
+    lambda w: ["inbox", "rules", "--always", "m_abc", "S"],
+    lambda w: ["inbox", "rules", "--not-always", "m_abc"],
+    lambda w: ["inbox", "rules", "--forget", "mail", "anna@example.com"],
+    lambda w: ["chat", "sort"],
+    lambda w: ["chat", "sort", "--spaces"],
+    # ORCH-6294: its AI again, and what the person there finds in their Inbox
+    lambda w: ["chat", "points", "call.json"],
+    lambda w: ["chat", "put", "m_abc", w.ticket_b],
+    lambda w: ["chat", "move", "m_abc", w.ticket_b],
+    lambda w: ["inbox", "put", "m_abc", w.ticket_b],
+    lambda w: ["inbox", "new", "m_abc"],
+    lambda w: ["inbox", "delete", "m_abc"],
+    lambda w: ["inbox", "restore", "m_abc"],
+    lambda w: ["inbox", "back", "m_abc"],
+    lambda w: ["inbox", "sort", "workspace", "on", "--sure", "80"],
 ]
 
 
@@ -354,6 +390,28 @@ def test_run_of_another_workspace_may_still_read(two, monkeypatch, capsys):
     assert "ticket of B" in capsys.readouterr().out
 
 
+def test_run_of_another_workspace_may_still_drop_into_the_inbox(two, monkeypatch, capsys):
+    """ORCH-6294: open on purpose, as making a ticket is: it waits there for the person and starts nothing."""
+    from orch import config, inbox_drop, inbox_place
+
+    config.set_dispatcher(two.b, True, "human:t")  # on, so only the way it was put holds a start back
+    why, put = [], inbox_place.may_start
+
+    def may_start(*args, **kw):
+        why.append(put(*args, **kw))
+        return why[-1]
+
+    monkeypatch.setattr(inbox_place, "may_start", may_start)
+    monkeypatch.setenv("ORCH_ROOT", str(two.b))
+    onto = ["--ticket", two.ticket_b]
+    for more in (["--from", "A"], ["--from", "A", *onto], onto):  # as a tool, and as this computer's own
+        words = f"from a run of A {len(more)}"
+        assert cli.main(["inbox", "drop", "--text", words, *more]) == 0, capsys.readouterr()
+    assert inbox_drop.listing(two.b)["counts"]["waiting"] >= 1
+    assert why == [(False, "a guess or a helper only adds the note")]  # only the last one asks
+    assert not list(runs.run_dir(two.b).glob("tickets/*.json"))
+
+
 def test_run_of_another_workspace_may_still_read_what_the_other_parsers_show(two, monkeypatch, capsys):
     """ORCH-5296: the lists refuse by subcommand; the read ones of the same commands stay open."""
     monkeypatch.setenv("ORCH_ROOT", str(two.b))
@@ -370,6 +428,8 @@ def test_run_of_another_workspace_may_still_read_what_the_other_parsers_show(two
         ["share", "status"],
         ["private"],
         ["private", "status"],
+        ["inbox", "list"],
+        ["inbox", "rules"],  # ORCH-6223: without a switch it only shows
     ):
         assert cli.main(command) == 0, command
     assert not list(runs.run_dir(two.b).glob("tickets/*.json"))
@@ -452,6 +512,48 @@ def test_a_list_from_elsewhere_carries_no_file_key_and_no_view_token(two, monkey
     assert "KEY" in seen and "TOK" in seen
 
 
+def test_a_list_from_elsewhere_carries_no_address_of_a_plain_file(two, monkeypatch):
+    """ORCH-6296: a plain link needs no key, so its address alone opens the file: not for a visitor, neither
+    the one built here nor the one the server's list sends, online and offline."""
+    from orch import net, publish
+    from orch.errors import Refused
+
+    monkeypatch.setattr(addons, "_registered_workspaces", lambda root: {two.a.resolve(), two.b.resolve()})
+    cfg = net.secrets_dir(two.b) / "publish.json"
+    cfg.parent.mkdir(parents=True, exist_ok=True)
+    cfg.write_text(json.dumps({"url": "https://pub.example", "workspace": "b", "token": "t"}))
+    publish._remember(two.b, "f_abc", name="book.pdf", size=3, raw=True)
+    pins = publish._pins_path(two.b)
+    pins.parent.mkdir(parents=True, exist_ok=True)
+    pins.write_text(json.dumps({"pins": [{"kind": "file", "id": "f_abc"}]}))
+    there = True
+
+    def api(root, method, path, body=None, **kw):
+        if not there:
+            raise Refused("No answer.")
+        if path.startswith("/v1/files"):
+            row = {"id": "f_abc", "name": "book.pdf", "size": 3, "expires_at": None, "raw": True}
+            return {"items": [{**row, "url": "https://pub.example/d/f_abc/book.pdf"}]}
+        return {"items": []}
+
+    monkeypatch.setattr(publish, "_api", api)
+    monkeypatch.setattr(publish, "unreachable", lambda e: True)
+    for there in (True, False):
+        listed = publish.list_all(two.b, quick=True)
+        assert ("unreachable" in listed) is not there
+        assert [f["name"] for f in listed["files"]] == ["book.pdf"]  # it still sees what is shared
+        # the address is made of the server, the id and the name: without the id it can't be put together
+        view = publish.view(two.b)
+        seen = json.dumps([listed, view, publish.pins(two.b)])
+        assert "pub.example" not in seen and "f_abc" not in seen
+        assert "book.pdf" in json.dumps(view)
+    monkeypatch.delenv("ORCH_RUN")  # the person there gets the address, both ways
+    for there in (True, False):  # noqa: B007 - api() reads it
+        files = publish.list_all(two.b, quick=True)["files"]
+        assert [f["link"] for f in files] == ["https://pub.example/d/f_abc/book.pdf"]
+        assert [p["id"] for p in publish.pins(two.b)] == ["f_abc"]
+
+
 @pytest.mark.parametrize("how", ["ORCH_ROOT", "cd"])
 def test_no_claim_and_no_start_reaches_another_workspace_below_the_commands(two, how, monkeypatch):
     """ORCH-5296: the claim and the start themselves refuse, so a command no list names (the next
@@ -476,6 +578,22 @@ def test_no_claim_and_no_start_reaches_another_workspace_below_the_commands(two,
     with pytest.raises(Refused, match="belongs to another workspace"):
         inbox_forward.forward(two.b, ["m_abc"], ["Demo"], by="agent:claude")
     assert read == []
+    # ORCH-6223: nor a space or the Gatekeeper there, whatever name the caller gives itself
+    me = "human:tester"
+    for act in (
+        lambda: inbox_space.run(two.b),
+        lambda: inbox_keeper.run(two.b),
+        lambda: inbox_suggest.run(two.b),
+        lambda: inbox_points.take(two.b, {}),
+        lambda: inbox_space.assign(two.b, ["m_abc"], "S", by=me),
+        lambda: inbox_space.set_gatekeeper(two.b, False, by=me),
+        lambda: inbox_space.set_level(two.b, "S", "sort", by=me),
+        lambda: inbox_space.set_rule(two.b, "mail", "anna@example.com", None, by=me),
+        lambda: inbox_keeper.let_through(two.b, ["m_abc"], by=me),
+    ):
+        with pytest.raises(Refused, match="belongs to another workspace"):
+            act()
+    assert not (two.b / ".orch" / "inbox" / "spaces.json").exists()
     assert not list(runs.run_dir(two.b).glob("tickets/*.json"))
 
 

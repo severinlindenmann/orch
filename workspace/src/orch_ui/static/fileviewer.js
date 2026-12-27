@@ -190,7 +190,8 @@
   }
   function linkify(root) {
     // Never nest links in controls, or change editable/source text. Safe to repeat after a render.
-    if (/^(A|BUTTON|INPUT|TEXTAREA|SELECT|PRE|CODE|SCRIPT|STYLE)$/.test(root.nodeName) || root.isContentEditable) return root;
+    // data-plain: another workspace's words stay plain text, no link in them is live (ORCH-6262).
+    if (/^(A|BUTTON|INPUT|TEXTAREA|SELECT|PRE|CODE|SCRIPT|STYLE)$/.test(root.nodeName) || root.isContentEditable || root.hasAttribute?.('data-plain')) return root;
     for (const child of [...root.childNodes]) {
       if (child.nodeType === 3 && /https?:\/\//i.test(child.textContent)) child.replaceWith(linkText(child.textContent));
       else if (child.nodeType === 1) linkify(child);

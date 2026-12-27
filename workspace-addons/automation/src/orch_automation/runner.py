@@ -50,6 +50,10 @@ def load_config(root: Path) -> dict:
     # core's [workflow] watchdog: a failure opens one ticket with a helper on it (orch doctor watchdog)
     flow = whole.get("workflow")
     cfg["watchdog"] = isinstance(flow, dict) and flow.get("watchdog") is True
+    # or the Manager's task wants to know what it sees; core decides again whether a ticket opens
+    mgr = whole.get("manager")
+    if isinstance(mgr, dict) and mgr.get("on") is True and mgr.get("task_watchdog", "tell") != "off":
+        cfg["watchdog"] = True
     for k, d in (("interval", 60), ("inbox_every", 60), ("reports_every", 120)):
         try:
             cfg[k] = max(1, int(cfg.get(k, d)))

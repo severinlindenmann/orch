@@ -884,6 +884,15 @@ def _request_words(q: dict) -> str | None:
     return "\n\n".join(w for w in words if w) if words else None
 
 
+def _request_whole(q: dict) -> str:
+    """ORCH-6262: another workspace's whole message, opened under the first line; plain text, never drawn."""
+    if q.get("kind") != "relay:request":
+        return ""
+    from orch import relayask
+
+    return relayask.whole_message(q)
+
+
 def _card_of(q: dict) -> dict:
     """The card of a question; a plain question gets a plain options card."""
     if isinstance(q.get("card"), dict):
@@ -897,7 +906,8 @@ def _card_of(q: dict) -> dict:
         if words := relayask.card_words(q):  # ORCH-6261: tiles that each say what they do
             notes = q["request"].get("notes") or {}
             options = [
-                {"id": o, "title": o, **({"text": notes[o]} if o in notes else {})} for o in q["options"]
+                {"id": o, "title": o, **({"text": notes[o]} if o in notes else {})}
+                for o in relayask.options(q)
             ]
             return {
                 "kind": "choice",
@@ -2511,6 +2521,7 @@ def stack(root: Path, only: str | None = None) -> list[dict]:
     (jointcards.py). `only`: the cards of that ticket alone, without reading the others (see restack)."""
     from orch import (
         needs,  # needs imports tickets; no cycle back
+        relayask,
         reviewer,  # reviewer reads review's facts; imported here, no cycle at load
     )
 
@@ -2573,7 +2584,7 @@ def stack(root: Path, only: str | None = None) -> list[dict]:
                         "card": card,
                         "digest": tickets.question_digest(q),
                         "since": needs._asked_at(root, t, q["id"]),
-                        "options": list(q.get("options") or []),
+                        "options": relayask.options(q),
                         "recommended": None if again else q.get("recommended"),
                         # ORCH-3400: the helper's reason for its suggested answer, shown under that option
                         **({"because": q["because"]} if not again and _because(q) else {}),
@@ -2590,6 +2601,7 @@ def stack(root: Path, only: str | None = None) -> list[dict]:
                         # E2E r12 #21: a new request from another workspace starts no work until the person
                         # says Work on it, so Review does not count it as holding up work now
                         **({"new_request": True} if q.get("kind") == "relay:request" else {}),
+                        **({"whole": whole} if (whole := _request_whole(q)) else {}),
                         # ORCH-2182: the decision-first card's "If you wait" and "What matters" lines
                         **({"if_wait": q["if_wait"]} if isinstance(q.get("if_wait"), str) else {}),
                         **(
@@ -2721,7 +2733,7 @@ def _option_title(card: dict, picked: str | None) -> str:
 
 
 def _lets_answer_them(q: dict) -> bool:
-    """A person said yes on the card of another workspace's request (Work on it, Always start theirs) or task
+    """A person said yes on the card of another workspace's request (Do it) or task
     (Allow this task, Always allow): that card says the helper may answer them or send the result back."""
     from orch import relay
 

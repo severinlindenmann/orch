@@ -42,6 +42,8 @@ the red-develop fix ticket, whose pull request goes first in the merge queue; wh
 pull request of that ticket is in the queue REVERT_AFTER_H (2) hours after it opened, the pull request that
 broke develop is undone by a revert pull request through the queue (never a push), only when one suspect is
 clear (the only merge since the last green commit, or the only one that touched what the failed tests name).
+A red test run of the candidate: its failed jobs run once more; red again drops the candidate and opens the
+ticket (ORCH-6233). The Merge card names what was green only on the second try.
 A release is cut only from a develop commit where every after-merge workflow finished green.
 Every pass also runs the security check (secreview.py, ORCH-317): pull requests touching the servers, sign-in,
 secrets or what leaves this computer get a security review helper by themselves, and the idle phase cuts
@@ -2682,6 +2684,16 @@ def red_jobs(w: World, r: dict | None, known: dict[str, str]) -> list[tuple[str,
     return out
 
 
+def second_try(rel: dict, names) -> None:
+    """Remember the jobs this release ran once more: the Merge card and the release note name them."""
+    rel["second_try"] = sorted(set(rel.get("second_try") or []) | set(names))
+
+
+def second_try_words(rel: dict) -> str:
+    names = rel.get("second_try") or []
+    return f"Green only on the second try: {', '.join(names)}." if names else ""
+
+
 def retry_time_limit(w: World, rel: dict, red: list[tuple[str, str, str]]) -> list[str] | None:
     """A release red ONLY through jobs that hit their time limit with every test passed: run those jobs again,
     once per run and release (ORCH-1050). None when the red is anything else or already had its retry."""
@@ -2701,7 +2713,32 @@ def retry_time_limit(w: World, rel: dict, red: list[tuple[str, str, str]]) -> li
     for r in runs_:
         w.rerun(r)
     rel["retried"] = sorted(done | set(runs_))
+    second_try(rel, {n for _, _, n in red})
     return [f"release {rel['n']}: {names} only hit the time limit with every test passed: started once more"]
+
+
+def retry_red(w: World, rel: dict, red: list[tuple[str, str, str]]) -> list[str] | None:
+    """A red test run of the release candidate: its failed jobs run once more, once per run and release,
+    before the candidate is dropped (ORCH-6233), as a red release pull request (ORCH-1023) and a red develop
+    push get one more try. None when there is nothing to try again: then the red counts."""
+    if not red or any(not r or not j for r, j, _ in red):
+        return None
+    runs_ = sorted({r for r, _, _ in red})
+    done = set(rel.get("retried") or [])
+    if done & set(runs_):
+        return None  # the second time it is a real red
+    names = sorted({n for _, _, n in red})
+    said = ", ".join(names)
+    if not all(w.run_done(r) for r in runs_):  # GitHub runs failed jobs again only in a finished run
+        since = ts(rel.get("dispatched_at"))
+        if since and (now() - since).total_seconds() > TEST_TIMEOUT_H * 3600:
+            return None
+        return [f"release {rel['n']}: {said} red; runs once more when the whole run finished"]
+    if not [r for r in runs_ if w.rerun_once(r)]:
+        return None  # GitHub refused
+    rel["retried"] = sorted(done | set(runs_))
+    second_try(rel, names)
+    return [f"release {rel['n']}: {said} red: ran the failed jobs once more"]
 
 
 def _wf_name(f: str) -> str:
@@ -3513,8 +3550,11 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
                 if wv.get("relies")
                 else f" Walks passed: {', '.join(wv['passed'])}."
             )
-            proof = (f" Red by a named exception: {', '.join(excused)}." if excused else "") + (
-                walked if wv["passed"] else ""
+            second = second_try_words(rel)
+            proof = (
+                (f" Red by a named exception: {', '.join(excused)}." if excused else "")
+                + (f" {second}" if second else "")
+                + (walked if wv["passed"] else "")
             )
             ask = [
                 role,
@@ -3589,7 +3629,7 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
         per_run = [red_jobs(w, r_, known) for _, s_, r_ in states if s_ == "red"]
         # a red run without a job list (red as a whole) is never retried, nor are the others with it
         reds = [x for jobs_ in per_run for x in jobs_] if per_run and all(per_run) else []
-        again = retry_time_limit(w, rel, reds) if reds else None
+        again = (retry_time_limit(w, rel, reds) or retry_red(w, rel, reds)) if reds else None
         if again:
             return out + again
         for name, s_, r_ in states:
@@ -3957,11 +3997,13 @@ def installed(w: World, st: dict, role: str, rel: dict, h: dict) -> list[str]:
     comp = companion_offer(w, role, n, rel["sha"])
     kr = rel.get("known_red") or []
     gaps = rel.get("unproven") or []
+    second = second_try_words(rel)
     head = f"Release {n} is on main and installed here ({upd})." + (
         f" It reached main without its proof: {'; '.join(gaps)}." if gaps else ""
     )
     tail = (
         (f"\nRed by a named exception: {', '.join(kr)}." if kr else "")
+        + (f"\n{second}" if second else "")
         + "".join(
             f"\nThe {x} server already runs this release (deployed {_when(running[x])}): nothing to deploy."
             for x in done

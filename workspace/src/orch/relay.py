@@ -30,11 +30,13 @@ from orch import (
     net,
     people,
     personid,
+    relay_space,
     review,
     runs,
     secretscan,
     skillrender,
     skills,
+    startrule,
     tickets,
 )
 from orch import (
@@ -2061,9 +2063,11 @@ def send_text(
     wire: str | None = None,
     request_state: str | None = None,
     by: str | None = None,
+    hops: int = 0,
 ) -> dict:
     """wire: the words that leave this computer when not `text` (chat_wire); the History keeps `text`.
     by: the caller's --by, for who wrote a text to another workspace (the dashboard names its person so).
+    hops: how often it was passed on by itself (body.hops, ORCH-6223).
     view: add the ticket snapshot for the phone (body.ticket_view); default for result, failure,
     stopped and question updates to a phone. A snapshot the relay refuses never blocks the text:
     it goes again without one. general (or a General ticket): the text goes to the General conversation
@@ -2113,6 +2117,8 @@ def send_text(
         body["via"] = via or ("helper" if helper else tickets.PERSON_VIA)
     if speak:
         body["speak"] = speak
+    if hops:
+        body["hops"] = hops
     if update:
         if update not in UPDATE_KINDS:
             raise Refused(f"--update is one of: {', '.join(UPDATE_KINDS)}.")
@@ -2631,7 +2637,9 @@ def _question_request_card(q: dict) -> dict:
     info = q.get("request")
     if q.get("kind") not in ("relay:request", "relay:answer") or not isinstance(info, dict):
         return {}
-    card = {k: info[k] for k in ("title", "said", "more", "notes") if info.get(k)}
+    from orch import relayask
+
+    card = relayask.wire_card(info)
     return {"request_card": card} if card.get("title") and card.get("notes") else {}
 
 
@@ -5807,7 +5815,8 @@ def _send_peer_result(root: Path, t: dict, r: dict, n: int, asked: bool = False)
     mid = _result_id(tid, hand_over, n)
     try:
         state = "done" if asked and (t.get("ext") or {}).get("relay", {}).get("request_message") else None
-        send_text(root, to, text, tid, "result", reply_to=hand_over, view=False, mid=mid, request_state=state)
+        more = {"request_state": state, "hops": relay_space.hops(r) + 1}  # it is passed on by itself
+        send_text(root, to, text, tid, "result", reply_to=hand_over, view=False, mid=mid, **more)
     except Refused as e:
         if getattr(e, "status", None) != 409:  # 409: the relay has it already, that is a send
             raise
@@ -7678,7 +7687,7 @@ def landed_why(rule: str | None) -> str:
     return LANDED.get(str(rule or ""), "")
 
 
-THANKS_WHY = "a thank-you needs no helper"
+THANKS_WHY = startrule.RULES["peer_thanks"].never
 FILE_FIRST_S = 120  # ORCH-4720: a file this soon before a text of the same workspace belongs to it
 
 
@@ -7773,7 +7782,7 @@ def _note_thanks(root: Path, msg: dict, who: str, words: str) -> tuple[str, str 
     return note, tid
 
 
-CLOSING_WHY = "it asks for nothing and the ticket is finished"
+CLOSING_WHY = startrule.RULES["peer_closing"].never
 
 
 def _closes(root: Path, msg: dict, tid: str, rule: str, words: str) -> bool:
@@ -7953,6 +7962,8 @@ def _route_peer_text(
     if hit is not None:
         tid, general, rule = hit
         hold = None if general else _waiting_request(root, tid)  # still waits for the person's OK
+    elif not force and (spaced := relay_space.drop(root, msg, who, words)):
+        return spaced
     else:  # ORCH-2575: a new request gets a ticket of its own, never the Chat ticket
         try:
             tid, hold = _request_ticket(root, msg, who, words, by)
@@ -8139,7 +8150,7 @@ def _sorted(
 
 
 REQUEST_YES, REQUEST_ANSWER, REQUEST_NO = "Do it", "Answer only", "Decline"  # ORCH-6261 (orch/relayask.py)
-REQUEST_ALWAYS = "Always start theirs"
+REQUEST_ALWAYS = "Always start theirs"  # only on a card from before ORCH-6262: it counts as Do it, no more
 REQUEST_NO_OLD = "No, just answer them"  # an open card from before: now as Answer only, sent after Send
 REQUEST_GO = (REQUEST_YES, "Work on it", REQUEST_ALWAYS)  # "Work on it": the same on an open old card
 TOGETHER_S = 120  # ORCH-4702: files sent this soon after a request's first message belong to it
@@ -8282,7 +8293,8 @@ def _attach_request_file(
 def may_give_tasks(root: Path, frm: str) -> bool:
     """ORCH-2575: the person lets this workspace give tasks here without asking: an Always answer on one of
     its tasks (a standing delegate allow, shown as "They may give you tasks: Yes (always)"), or "may open new
-    requests here" for the whole workspace on the Always list ("Always start theirs", ORCH-4702)."""
+    requests here" for the whole workspace on the Always list (Settings > Relay, "Start by themselves",
+    ORCH-6262)."""
     from orch import grants
 
     return grants.may_open_requests(root, frm) or any(
@@ -8350,12 +8362,15 @@ def _request_ticket(root: Path, msg: dict, who: str, words: str, by: str) -> tup
     re-run after a crash finds it). A workspace the person lets give tasks gets it started; any other waits
     for the person's OK on one card (kind relay:request). The words are data: one cleaned line in the title,
     quoted in the question."""
+    from orch import relayask
+
     mid, frm = msg["id"], msg["from"]
     for t in tickets.list_all(root, ext="relay"):
         r = (t.get("ext") or {}).get("relay") or {}
         if r.get("request_message") == mid:
             asked = any(x.get("kind") == "relay:request" for x in t.get("questions") or [])
-            if not asked and not may_give_tasks(root, frm):  # a crash before its card: ask now, never skip it
+            # a crash before its card: ask now, never skip it
+            if not asked and not startrule.ask("peer_request", None, sender=may_give_tasks(root, frm)):
                 return t["id"], _ask_request(root, t["id"], who, msg, by)
             return t["id"], _waiting_request(root, t["id"])
     line = " ".join(words.split())
@@ -8366,16 +8381,20 @@ def _request_ticket(root: Path, msg: dict, who: str, words: str, by: str) -> tup
     title = title if len(title) <= 120 else title[:119].rstrip() + "…"
     ext: dict = {"origin": "workspace", "from": frm, "request_message": mid}
     add_ask(ext, frm, mid)
+    if hops := relay_space.hops(msg["body"]):
+        ext["hops"] = hops
     if named := _shown_name(root, frm, ""):
         ext["from_name"] = named  # shown as who asked; a label only, never checked
     if pt := _peer_ticket(msg):
         ext["peer_ticket"], ext["peer_key"] = pt  # their next message about it finds this ticket
+    if starts := startrule.ask("peer_request", None, sender=may_give_tasks(root, frm)):
+        ext["started_by_rule"] = True  # the ticket page says so and links to the setting (ORCH-6262)
     tid = tickets.create(root, title, by, ext={"relay": ext})["id"]
-    if may_give_tasks(root, frm):
+    if starts:
         tickets.apply_op(
             root,
             tid,
-            lambda tk: tickets.add_history(tk, by, f"Started by itself: {who} may give tasks here", "relay"),
+            lambda tk: tickets.add_history(tk, by, relayask.by_rule(who), "relay"),
             by=tickets.SYSTEM,
         )
         return tid, None
@@ -8424,18 +8443,9 @@ def shortened(path: str) -> str:
     return f"shortened, the whole message is in {name}"
 
 
-def _request_notes(who: str) -> dict:
-    """What each choice does, shown on its tile."""
-    return {
-        REQUEST_YES: f"A helper here does the work. {who} gets the result. New messages from them on this "
-        "ticket go to the helper too.",
-        REQUEST_ANSWER: "A helper writes an answer. You read it and press Send.",
-        REQUEST_NO: f'{who} is told "Not taken on". No helper starts.',
-        REQUEST_ALWAYS: f"{REQUEST_YES}, and later requests of {who} start without asking.",
-    }
-
-
 def _ask_request(root: Path, tid: str, who: str, msg: dict, by: str) -> str:
+    from orch import relayask
+
     said, whole = short_words(root, tid, msg["id"], msg["body"].get("text"), 300)
     text = (
         f"New request from {who}"
@@ -8444,12 +8454,11 @@ def _ask_request(root: Path, tid: str, who: str, msg: dict, by: str) -> str:
         + f"\n\n{REQUEST_YES}: a helper here does the work with this workspace's files and tools and {who} "
         "gets the result; their new messages on this ticket go to the helper too. "
         f"{REQUEST_ANSWER}: a helper writes an answer "
-        f'and you press Send. {REQUEST_NO}: {who} is told "Not taken on"; no helper starts. '
-        f"{REQUEST_ALWAYS}: {REQUEST_YES}, also for every later request of {who}, without asking you."
+        f'and you press Send. {REQUEST_NO}: {who} is told "Not taken on"; no helper starts.'
     )
-    options = [REQUEST_YES, REQUEST_ANSWER, REQUEST_NO, REQUEST_ALWAYS]
-    card = {"who": who, "title": f"{who} asks this workspace to do something", "said": said,
-            "notes": _request_notes(who)}  # fmt: skip
+    options = [REQUEST_YES, REQUEST_ANSWER, REQUEST_NO]
+    card = {"who": who, "title": f"{who} asks this workspace to do something", "said": said}
+    card |= {"notes": relayask.request_notes(who), **relayask.first_and_whole(root, msg["body"].get("text"))}
     if whole:
         card["more"] = f"({shortened(whole)})"  # the person sees that this is not all of it
     _, q = tickets.ask(root, tid, text, options, None, by, kind="relay:request", request=card)
@@ -8457,8 +8466,8 @@ def _ask_request(root: Path, tid: str, who: str, msg: dict, by: str) -> str:
 
 
 def _go_counts(root: Path, tid: str, q: dict) -> bool:
-    """A Work on it / Always start theirs counts: a person gave it who may decide and start work here now
-    (as for relay:allow, ORCH-1161)."""
+    """A Do it (on an old card also Work on it, Always start theirs) counts: a person gave it who may decide
+    and start work here now (as for relay:allow, ORCH-1161)."""
     by = str(q.get("answered_by") or "")
     return by.startswith("human:") and people.answer_still_ok(
         root, tid, q["id"], by, "decide", "start", via=q.get("via") or "cli"
@@ -8507,6 +8516,7 @@ def apply_request_answers(root: Path) -> list[str]:
         return notes
     decided: dict[str, tuple[str, str | None]] = {}
     cards: dict[str, tuple[dict, dict]] = {}
+    old_always: set[str] = set()
     for r in held:
         try:
             t = history.shown_ticket(root, tickets.load(root, r["ticket"]))
@@ -8529,15 +8539,8 @@ def apply_request_answers(root: Path) -> list[str]:
             if what == "waiting":
                 _say_not_applied(root, t["id"], q)  # said once; it stays held
                 continue
-            if q["answer"] == REQUEST_ALWAYS:  # ORCH-4702: a person's answer (checked above) is the Always
-                from orch import grants
-
-                # ORCH-5002: only for the workspace the card names: the sender of the very message this ticket
-                # was made for (orch's own pickup record, which must agree with the ticket), never the sender
-                # of another message that waits on the same card (moved or linked there)
-                asked = (t.get("ext") or {}).get("relay") or {}
-                if r["id"] == asked.get("request_message") and r["from"] == asked.get("from"):
-                    grants.record(root, r["from"], "make_ticket", {"of": "workspace"}, str(q["answered_by"]))
+            if q["answer"] == REQUEST_ALWAYS:  # a card from before ORCH-6262: this one only, and say so
+                old_always.add(t["id"])
             decided[r["id"]] = (what, None)
             cards[r["id"]] = (t, q)
     if not decided:
@@ -8571,6 +8574,15 @@ def apply_request_answers(root: Path) -> list[str]:
 
     with locked(root):
         _pickups_edit(root, fn)
+    for tid in old_always:
+        line = "Only this request starts. To start every later one by itself: Settings > Relay"
+        with contextlib.suppress(Refused, OSError, ValueError):
+            tickets.apply_op(
+                root,
+                tid,
+                lambda tk, line=line: tickets.add_history(tk, "agent:relay", line, "relay"),
+                by=tickets.SYSTEM,
+            )
     declined: set[str] = set()
     for mid, (what, _) in decided.items():
         if what in ("go", "answer"):

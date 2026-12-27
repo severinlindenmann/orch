@@ -3,6 +3,11 @@
 One line per decision, newest first. Agents never reopen a decision without the owner (AGENTS.md R9.5).
 Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 
+- 2026-12-26 (ORCH-6223, owner approved questions 1 and 3 on ORCH-6222, look B on q1): **a space is a second target of
+  the Inbox, and the Gatekeeper checks what comes from outside.** An item goes to a space by hand or by "Always for this
+  sender"; the space puts it on one of its tickets or makes one in Backlog (at most 10 new tickets and 50 sorts per space
+  and day, $1 for all), and starts no helper. With the Gatekeeper on, what it finds suspicious or cannot read waits as
+  Blocked by Gatekeeper until a person lets it through. With it off, a space only suggests for outside items.
 - 2026-12-25 (ORCH-4506, owner picked draft A "Glide" of three): **every tab of a Space has the same head, and the tabs
   glide.** The one-line head on a Space's Review tab (ORCH-4410 draft D, 17 Dec) is gone, on a phone too. The line slides
   to the picked tab and the page moves along the tab order; rows glide only after a person's action, never on a refresh.
@@ -633,6 +638,18 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   types in Chat to another workspace for no ticket is a chat line there (no ticket, no card, no helper; Move makes
   a ticket), or the answer to the one ticket that waits for it; an answer never makes a ticket. A helper's text, a
   file and a handed-over task stay requests with their card. No switch (`docs/relay.md`).
+- 2026-12-25 (ORCH-4698, concept ORCH-4685): **the seven parts of the owner's script are tasks of the Manager, and
+  none is built or run twice.** Account question, hung git, To do runs low, the watchdog, and from add-ons
+  (`[[manager_task]]`) the Health card, the daily summary and the account order. Each has its own level. A job that had
+  a switch keeps it: that switch on is Alone, wherever it is set. The account question and the hung git had none and
+  start on Alone, as today. On Off, Tells me and Asks first the part leaves the job. With the Manager off nothing
+  changes. These jobs use no AI, and an AI run cannot hand them in. While the Manager is on, the watchdog's helper
+  starts by itself only with room under its limit a day (0: only the ticket opens); a person's yes starts it.
+- 2026-12-26 (ORCH-4695, manager, technical, after an outside security review): **the Manager never has more than a
+  person gave it by command.** On, its limit, the levels, the always-asks list and `workflow.watchdog` are kept a
+  second time in the orch home (as the permission mode is); the settings file can only make them stricter. An older
+  switch gives Alone for its own job only. A start holds its room under the day's limit in one step, a yes too; with
+  no limit set a yes is enough. Off, pause or a lower level takes its starts out of the line.
 - 2026-12-25 (ORCH-4829, owner pick A; ORCH-5930 to ORCH-5933): **orch paces its own work.** Four limits, each
   changeable and only a person widens them: 8 findings per job in a day, no new finding while more than 50 are
   unstarted, 30 cards on Review, and with more than 30 pull requests in the merge queue no build starts by itself
@@ -674,6 +691,10 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   request. Decline sends "Not taken on" and replaces Discard on this card. The sender cannot mark, preselect or
   change anything on the card. The asking ticket shows where the request stands (`docs/relay.md`, "The request
   card").
+- 2026-12-26 (ORCH-6262, owner picked draft A on ORCH-6257; replaces "Always start theirs" on the card of ORCH-4702):
+  **whether a workspace's requests start by themselves is set in Settings > Relay, never on a card.** One row per
+  workspace: Ask me first or Start by themselves, by a signed-in person's click; older standing allows for tasks count
+  and show there. A ticket the rule started says so. The card opens the sender's whole message as plain text.
 - 2026-12-26 (ORCH-6227, owner picked draft D4): **a ticket can be pinned** when it is made or opened, to follow it. Home
   shows only what is new on pinned tickets; the tab Pinned of Tickets keeps all of them, also closed ones with what came
   out, until they are unpinned. A pin never changes how a ticket runs or "I review the result".

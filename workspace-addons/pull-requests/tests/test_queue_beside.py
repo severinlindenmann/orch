@@ -170,3 +170,16 @@ def test_a_group_beside_a_part_is_not_merged_when_the_base_branch_moved(ws, worl
         if g["state"] == "MERGED":
             assert pushed[0] in out(world.bare, "rev-list", g["head"]).split(), world.groups
     nothing_left_behind(ws, world)
+
+
+def test_a_round_that_starts_no_group_says_why_once(ws, world):
+    logs: list[str] = []
+    add(ws, 1, 2)
+    r = make(ws, world, logs=logs)
+    r.sign_in()
+    for row in r.mine():
+        store.set_state(ws, row["url"], "waiting", f"{row['url']} waits for its security review (ORCH-5).",
+                        not_before=r.clock() + 600)  # fmt: skip
+    assert r.next_batch() == [] and r.next_batch() == []
+    said = [x for x in logs if x.startswith("No group")]
+    assert said == ["No group starts: 2 in line: 2 x waits for its security review."], logs

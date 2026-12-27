@@ -17,8 +17,13 @@ already on it is not repeated; one that went away is said once. A problem still 
 Done opens a new one only after AGAIN_AFTER (its cause may take a while to go away); after Won't do only
 once it went away and came back.
 
+While the Manager is on this is one of its tasks (managerparts): on Alone it works as above, and its helper
+starts only with room under the Manager's limit a day; on Tells me or Asks first a pass only looks, and what
+would have opened a ticket waits in `pending` (open_pending, on a yes).
+
 State: .orch/run/watchdog.json {"at", "ticket", "started", "down": [keys], "problems": {key: {"title",
-"ticket", "at"}}}. What a check prints is data: one capped line, quoted as such in the ticket.
+"ticket", "at"}}, "pending": {key: {"title", "at"}}, "yes": the person said yes
+to the ticket}. What a check prints is data: one capped line, quoted as such in the ticket.
 """
 
 from __future__ import annotations
@@ -54,6 +59,7 @@ CHECKS_BUDGET = (
     60  # no new check starts after this: with a helper's start a pass stays under the loop's 300 s
 )
 CLOSED = ("done", "dropped")
+NO_ROOM = "The Manager's limit for today has no room for a helper."
 FINE, PROBLEM, NOT_KNOWN = 0, 1, 3
 SERVERS = {"relay": "The relay", "publish": "The publish server"}
 DONE_WHEN = "Every problem on this ticket is fixed or has its own ticket, and the watchdog no longer sees it"
@@ -63,6 +69,15 @@ def enabled(root: Path) -> bool:
     return config.watchdog_on(root)
 
 
+def only_looks(root: Path) -> bool:
+    """The setting is off, and the Manager's task wants to know (Tells me or Asks first)."""
+    from orch import managerrights, managerservice
+
+    if enabled(root) or not managerservice.is_on(root):
+        return False
+    return managerrights.level(root, "watchdog") in ("tell", "ask")
+
+
 def _path(root: Path) -> Path:
     return runs.run_dir(Path(root)) / "watchdog.json"
 
@@ -70,10 +85,9 @@ def _path(root: Path) -> Path:
 def load_state(root: Path) -> dict:
     d = net.read_json(_path(root), {})
     d = d if isinstance(d, dict) else {}
-    probs = d.get("problems")
-    d["problems"] = {
-        k: v for k, v in (probs if isinstance(probs, dict) else {}).items() if isinstance(v, dict)
-    }
+    for part in ("problems", "pending"):
+        rows = d.get(part)
+        d[part] = {k: v for k, v in (rows if isinstance(rows, dict) else {}).items() if isinstance(v, dict)}
     d["down"] = [k for k in d["down"] if isinstance(k, str)] if isinstance(d.get("down"), list) else []
     return d
 
@@ -230,12 +244,24 @@ def _note(problems: list[dict]) -> str:
     )[:4000]
 
 
-def _start(root: Path, tid: str) -> str | None:
+def _start(root: Path, tid: str, yes: bool) -> str | None:
     """Start the helper; None when it went, else why not (tried again on the next pass). Also when every
-    helper place is taken: a failure must not wait behind the work it holds up (like a red develop)."""
+    helper place is taken: a failure must not wait behind the work it holds up (like a red develop).
+    While the Manager is on, what the helper costs counts under its limit a day and needs room there; with no
+    limit set only a start the person said `yes` to goes."""
+    from orch import managercost, managerservice
+
+    counted = managerservice.turned_on(root)
+    held = None
     try:
+        if counted:
+            held = (managercost.follow(root, tid, "watchdog", alone=not yes, room=True),)
         runs.start(root, tid, BY, priority="high", over_limit=True)
+    except managercost.NoRoom:
+        return NO_ROOM
     except Exception as e:  # noqa: BLE001 - no agent, the daily cap, a busy ticket: never ends the pass
+        if held is not None:
+            managercost.release(root, tid, held[0])
         return plain(e) or type(e).__name__
     return None
 
@@ -276,7 +302,7 @@ def run_pass(
     root = Path(root)
     now = time.time() if now is None else now
     if not dry_run:
-        if not enabled(root):
+        if not enabled(root) and not only_looks(root):
             return {"skipped": "off"}
         if brake.paused(root) is not None:
             return {"skipped": "paused"}
@@ -340,6 +366,47 @@ def _pass(root: Path, crashed: list[str], dry_run: bool, now: float, run: selfch
     for k in [k for k in known if k.startswith("crashed:") and k not in found_keys]:
         if now - float(known[k].get("at") or 0) >= AGAIN_AFTER:
             known.pop(k)
+    pending = {
+        k: v
+        for k, v in st["pending"].items()
+        if k in found_keys
+        or not_known(k)
+        or (k.startswith("crashed:") and now - float(v.get("at") or 0) < AGAIN_AFTER)
+    }
+    if not enabled(root):  # the Manager says or asks (only_looks): nothing is opened
+        st["pending"] = pending | {p["key"]: {"title": p["title"], "at": now} for p in new}
+        still = any(v.get("ticket") == tid for v in known.values())
+        if st.get("yes") is True and still:  # the helper the person said yes to may still have to start
+            _hand_over(root, st, [], now, is_open, res)
+        else:
+            net.write_json(_path(root), st)
+        return res
+    st["pending"], st["yes"] = {}, False
+    _hand_over(root, st, new, now, is_open, res)
+    return res
+
+
+def open_pending(root: Path, keys: list[str], *, yes: bool, now: float | None = None) -> dict:
+    """These of the problems that wait go on the open ticket, or on a new one with a helper. `yes`: the person
+    said so; else (Alone) the helper needs room under the Manager's limit."""
+    root = Path(root)
+    res: dict = {"ticket": None, "opened": False, "started": False, "why": None}
+    with relay.locked(root, wait=2.0, name=LOCK):
+        st = load_state(root)
+        new = [{"key": k, "title": plain(v.get("title"))} for k, v in st["pending"].items() if k in keys]
+        if new:
+            status = _status(root, st.get("ticket"))
+            st["pending"] = {k: v for k, v in st["pending"].items() if k not in keys}
+            st["yes"] = yes
+            is_open = status is not None and status not in CLOSED
+            _hand_over(root, st, new, time.time() if now is None else now, is_open, res)
+    return res
+
+
+def _hand_over(root: Path, st: dict, new: list[dict], now: float, is_open: bool, res: dict) -> None:
+    """New problems on the open ticket or on a new one, a helper on it, the state saved (under the lock)."""
+    known, tid = st["problems"], st.get("ticket")
+    status = _status(root, tid)
     if new:
         if is_open:
             _add(root, tid, new)  # refused (a busy ticket): nothing is saved, the next pass adds it
@@ -356,15 +423,26 @@ def _pass(root: Path, crashed: list[str], dry_run: bool, now: float, run: selfch
             _open(root, tid, new)
         res["ticket"] = tid
         status = _status(root, tid)
+        from orch import managerparts
+
+        if enabled(root):  # after a yes the Manager's own record says it
+            text = "Opened a ticket" if res["opened"] else "Added a new problem"
+            managerparts.did(root, "watchdog", text, tid, plain(new[0]["title"]))
     if tid and st.get("started") is False and status in ("ready", "active"):
         from orch import counts
 
         helper = counts.live_runs(root).get(tid, {}).get("state", "dead") != "dead"
-        why = None if helper else _start(root, tid)
+        why = None if helper else _start(root, tid, st.get("yes") is True)
         st["started"] = res["started"] = why is None
+        if (
+            why == NO_ROOM and st.get("no_room") != tid
+        ):  # said once: the person starts it, or changes the limit
+            tickets.log(
+                root, tid, f"No helper started yet. {why} Start one yourself, or change the limit.", BY
+            )
+            st["no_room"] = tid
         res["why"] = why
     net.write_json(_path(root), st)
-    return res
 
 
 def doctor_row(root: Path, now: float | None = None) -> dict | None:

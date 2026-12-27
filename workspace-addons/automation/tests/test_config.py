@@ -43,3 +43,15 @@ def test_missing_broken_or_odd_values_give_the_defaults(ws):
     assert load_config(ws) == DEFAULTS
     _cfg(ws, b'[automation]\ninterval = 0\ninbox_every = "soon"\nreports_every = -5\n')
     assert load_config(ws) == {**DEFAULTS, "interval": 1, "reports_every": 1}
+
+
+def test_the_watchdog_is_asked_too_while_the_manager_wants_to_know(ws):
+    """ORCH-4698: a task of the Manager that is not Off; core decides whether a ticket opens."""
+    for text, want in (
+        ("[manager]\non = true\n", True),
+        ('[manager]\non = true\ntask_watchdog = "off"\n', False),
+        ("[manager]\non = false\n", False),
+        ('[manager]\non = true\ntask_watchdog = "off"\n[workflow]\nwatchdog = true\n', True),
+    ):
+        _cfg(ws, text.encode())
+        assert load_config(ws)["watchdog"] is want

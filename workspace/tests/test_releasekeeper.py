@@ -170,6 +170,65 @@ def test_runs_that_do_not_finish_in_4_hours_are_given_up(tmp_path, capsys, monke
     assert "did not finish in 4 h" in out["lines"][0] and out["state"]["release"] is None
 
 
+def red_twice(tmp_path, capsys, state, **kw):
+    """The pass after the one more try (ORCH-6233): the candidate's red run is red again."""
+    first = go(tmp_path, capsys, state=state, **kw)
+    assert [d.split(":")[0] for d in first["did"]] == ["rerun"] * len(first["did"]) and first["did"]
+    assert first["state"]["release"]["phase"] == "testing"
+    return go(tmp_path, capsys, state=first["state"], **kw)
+
+
+def test_a_red_test_run_runs_its_failed_jobs_once_more_before_a_ticket(tmp_path, capsys):
+    runs = {
+        "ci.yml": [run(DEV, "workflow_dispatch")],
+        "e2e.yml": [run(DEV, "workflow_dispatch", "failure", rid=9)],
+    }
+    jobs = {"9": [{**job("e2e (2/2)", "failure"), "databaseId": 90}]}
+    out = go(tmp_path, capsys, state={"release": in_testing()}, runs=runs, jobs=jobs)
+    assert out["did"] == ["rerun:9"] and out["state"]["release"]["second_try"] == ["e2e (2/2)"]
+    assert "once more" in out["lines"][-1]
+    green = {**runs, "e2e.yml": [run(DEV, "workflow_dispatch", rid=9)]}
+    after = go(tmp_path, capsys, state=out["state"], runs=green)
+    assert [d.split(":")[0] for d in after["did"]] == ["cut"]
+
+
+def test_a_red_test_run_that_still_runs_is_waited_for_then_run_again(tmp_path, capsys, monkeypatch):
+    at(monkeypatch, "2026-11-17T01:00:00+00:00")
+    runs = {
+        "ci.yml": [run(DEV, "workflow_dispatch", None, "in_progress", rid=5)],
+        "e2e.yml": [run(DEV, "workflow_dispatch")],
+    }
+    jobs = {"5": [{**job("mobile / test", "failure"), "databaseId": 50}]}
+    out = go(tmp_path, capsys, state={"release": in_testing()}, runs=runs, jobs=jobs, running_runs=[5])
+    assert out["did"] == [] and "when the whole run finished" in out["lines"][-1]
+    done = go(tmp_path, capsys, state=out["state"], runs=runs, jobs=jobs)
+    assert done["did"] == ["rerun:5"]
+
+
+def test_a_red_test_run_that_is_red_again_opens_the_ticket(tmp_path, capsys):
+    runs = {
+        "ci.yml": [run(DEV, "workflow_dispatch")],
+        "e2e.yml": [run(DEV, "workflow_dispatch", "failure", rid=9)],
+    }
+    jobs = {"9": [{**job("e2e (2/2)", "failure"), "databaseId": 90}]}
+    out = red_twice(tmp_path, capsys, state={"release": in_testing()}, runs=runs, jobs=jobs)
+    assert out["did"] == ["ticket:e2e run is red on develop (release 31 blocked)"]
+    assert out["state"]["release"] is None and out["state"]["skip_sha"] == DEV
+
+
+def test_a_refused_rerun_of_a_test_run_opens_the_ticket_at_once(tmp_path, capsys):
+    runs = {
+        "ci.yml": [run(DEV, "workflow_dispatch")],
+        "e2e.yml": [run(DEV, "workflow_dispatch", "failure", rid=9)],
+    }
+    jobs = {"9": [{**job("e2e (2/2)", "failure"), "databaseId": 90}]}
+    out = go(
+        tmp_path, capsys, state={"release": in_testing()}, runs=runs, jobs=jobs, results={"rerun": False}
+    )
+    assert out["did"] == ["rerun:9", "ticket:e2e run is red on develop (release 31 blocked)"]
+    assert out["state"]["release"] is None
+
+
 def test_red_run_opens_one_top_ticket_and_skips_the_commit(tmp_path, capsys):
     runs = {"ci.yml": [run(DEV, "workflow_dispatch")], "e2e.yml": [run(DEV, "workflow_dispatch", "failure")]}
     out = go(tmp_path, capsys, state={"release": in_testing()}, runs=runs)
@@ -2938,6 +2997,7 @@ def test_a_run_red_only_by_a_time_limit_runs_again_once(tmp_path, capsys):
     assert out["did"] == ["rerun:77"]
     assert out["state"]["release"]["phase"] == "testing" and out["state"]["release"]["retried"] == ["77"]
     assert "time limit" in out["lines"][-1]
+    assert out["state"]["release"]["second_try"] == [WIN12]
     again = go(
         tmp_path,
         capsys,
@@ -2950,8 +3010,8 @@ def test_a_run_red_only_by_a_time_limit_runs_again_once(tmp_path, capsys):
     assert again["did"] == ["ticket:ci run is red on develop (release 31 blocked)"]  # the second time is real
 
 
-def test_a_time_limit_with_a_failed_test_is_not_run_again(tmp_path, capsys):
-    out = go(
+def test_a_time_limit_with_a_failed_test_is_a_red_with_one_more_try(tmp_path, capsys):
+    out = red_twice(
         tmp_path,
         capsys,
         state={"release": in_testing()},
@@ -2963,7 +3023,7 @@ def test_a_time_limit_with_a_failed_test_is_not_run_again(tmp_path, capsys):
     assert out["did"] == ["ticket:ci run is red on develop (release 31 blocked)"]
 
 
-def test_a_time_limit_next_to_a_real_red_is_not_run_again(tmp_path, capsys):
+def test_a_time_limit_next_to_a_real_red_is_a_red_with_one_more_try(tmp_path, capsys):
     jobs = {
         "77": [
             {**job(WIN12, "cancelled"), "databaseId": 501},
@@ -2979,7 +3039,7 @@ def test_a_time_limit_next_to_a_real_red_is_not_run_again(tmp_path, capsys):
         time_limit=[501],
         passed_log=[501],
     )
-    assert not any(d.startswith("rerun:") for d in out["did"])
+    assert out["did"] == ["rerun:77"] and "time limit" not in out["lines"][-1]
 
 
 @pytest.mark.parametrize(
@@ -3725,3 +3785,16 @@ def test_a_status_github_still_expects_is_not_a_failed_check():
     ]
     assert rk.failed_checks(rollup) == []
     assert rk.failed_runs(rollup) == []
+
+
+def test_the_release_note_names_what_needed_a_second_try(tmp_path, capsys, monkeypatch):
+    notes = []
+    monkeypatch.setattr(rk.World, "note", lambda self, ref, text: notes.append(text))
+    go(
+        tmp_path,
+        capsys,
+        state={"release": gate(phase="card", second_try=["e2e (2/2)", "mobile / test"])},
+        open_release=None,
+        prs=pr("MERGED"),
+    )
+    assert "\nGreen only on the second try: e2e (2/2), mobile / test." in notes[-1]

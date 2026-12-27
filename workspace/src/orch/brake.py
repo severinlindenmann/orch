@@ -77,6 +77,10 @@ def pause(root: Path, by: str, reason: str | None = None) -> dict:
     elif by.startswith("human:") and not str(rec.get("by") or "").startswith("human:"):
         rec = {**rec, **stamp}
         _write(_paused_path(root), rec)
+    with contextlib.suppress(Exception):  # the pause holds without it: each start asks when it begins
+        from orch import managerservice
+
+        managerservice.drop_waiting(root)
     return rec
 
 

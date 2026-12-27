@@ -53,7 +53,8 @@ test('a helper whose login changed counts as hung even while it says working', (
 });
 
 test('the one question before End, in plain words; the terminal keeps nothing', () => {
-  assert.deepEqual(liveEndWords('Manager', 'manager'), {ask:'End Manager?', why:'It stops now. Its conversation is kept: continue it later, or reopen it from History.', done:'Manager ended. Its conversation is in History.'});
+  assert.deepEqual(liveEndWords('Chat helper', 'chat'), {ask:'End Chat helper?', why:'It stops now. Its conversation is kept: continue it later, or reopen it from History.', done:'Chat helper ended. Its conversation is in History.'});
+  assert.match(liveEndWords('Manager', 'manager').why, /the next one starts new/);  // ORCH-4696
   assert.deepEqual(liveEndWords('', 'terminal'), {ask:'End the plain terminal?', why:'The terminal closes. Its output is not kept.', done:'Plain terminal closed.'});
   assert.equal(liveEndWords('', '').ask, 'End this session?');
 });

@@ -435,3 +435,5 @@ under it the answer that waits for Send (Change opens it for editing), Declined 
 ticket's rows with one state each. Look: the kit's answer tiles, `.answer-more` for the small buttons under them.
 - 26 Dec 2026 (ORCH-6227): `Pin` / `Pinned` beside Actions. `I review the result` switched off says under it "Off: orch may
   accept the result without you."
+- 26 Dec 2026 (ORCH-6262): `ticket-request.html`: no Always button; the sender's first line with `Their whole message`
+  under it (plain text), and the quiet line to Settings after Do it and on a ticket the rule started.

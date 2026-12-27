@@ -633,6 +633,11 @@ ACT_ARGS = {
     "inbox.restore": {"items": ["m_0123456789abcdef"]},
     "inbox.back": {"items": ["m_0123456789abcdef"]},  # ORCH-4002: the Inbox page and Settings > Inbox
     "inbox.sort": {"sources": ["phone"], "on": True, "sure": 80},
+    "inbox.space": {"items": ["m_0123456789abcdef"], "space": "s_abc123"},  # ORCH-6223
+    "inbox.through": {"items": ["m_0123456789abcdef"]},
+    "inbox.gatekeeper": {"on": True},
+    "inbox.level": {"space": "s_abc123", "level": "suggest"},
+    "inbox.rule": {"item": "m_0123456789abcdef", "space": "s_abc123"},
     "check.set": {"ticket": TID, "check": "c1", "done": True},
     "check.wont_do": {"ticket": TID, "check": "c1"},
     "ticket.model": {"ticket": TID, "model": "opus"},
@@ -693,6 +698,12 @@ ACT_ARGS = {
     "people.cut": {"phone": "ph_lea00000001", "revision": 1},
     "auto_reviewer.set": {"on": False},
     "away.set": {"on": False},
+    "manager.on": {"on": False},  # ORCH-4697
+    "manager.may": {"task": "low", "level": "ask"},
+    "manager.always": {"line": "del", "on": True},
+    "manager.limit": {"dollars": 5},
+    "manager.undo": {"id": "m_1a2b3c4d"},
+    "manager.check": {"task": "low"},
     "review.undo": {"ticket": TID},
     "pause.resume": {},
     "live.set": {"max": 3},

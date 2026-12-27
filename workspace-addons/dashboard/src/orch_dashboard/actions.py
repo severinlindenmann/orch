@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -788,6 +789,54 @@ def _away_set(a):
     return ["config", "set", "workflow.away", "on" if a["on"] else "off"], [], []
 
 
+# ---- the Manager (ORCH-4697): each click is one `orch manager ...`; the core says who may (the owner, a person)
+
+
+def _manager_word(v) -> str:
+    if not isinstance(v, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", v):
+        raise BadRequest("Pick one of the choices shown.")
+    return v
+
+
+def _manager_on(a):
+    _only(a, ("on",))
+    if type(a.get("on")) is not bool:
+        raise BadRequest("Say on or off.")
+    return ["manager", "on" if a["on"] else "off"], [], []
+
+
+def _manager_may(a):
+    _only(a, ("task", "level"))
+    return ["manager", "may", _manager_word(a.get("task")), _manager_word(a.get("level"))], [], []
+
+
+def _manager_always(a):
+    _only(a, ("line", "on"))
+    if type(a.get("on")) is not bool:
+        raise BadRequest("Say on or off.")
+    return ["manager", "always", _manager_word(a.get("line")), "on" if a["on"] else "off"], [], []
+
+
+def _manager_limit(a):
+    _only(a, ("dollars",))
+    n = a.get("dollars")
+    if type(n) is not int or not 0 <= n <= 500:
+        raise BadRequest("Pick whole dollars from 0 to 500.")
+    return ["manager", "limit", str(n)], [], []
+
+
+def _manager_undo(a):
+    _only(a, ("id",))
+    if not isinstance(a.get("id"), str) or not re.fullmatch(r"m_[0-9a-f]{8}", a["id"]):
+        raise BadRequest("There is nothing to undo there.")
+    return ["manager", "undo", a["id"]], [], []
+
+
+def _manager_check(a):
+    _only(a, ("task",))
+    return ["manager", "check", _manager_word(a.get("task"))], [], []
+
+
 def _reviewer_mode_set(a):
     """Review > Nothing closes by itself (owner, 25 Nov 2026): `orch config set workflow.reviewer_mode propose|accept`;
     only a person turns accept back on (the CLI refuses an agent)."""
@@ -1500,6 +1549,7 @@ def _chat_move(a):
 # ORCH-4001: the Inbox. Items and groups are put, made into a ticket, deleted (bin, 7 days) and restored.
 INBOX_REF = re.compile(r"(m_[a-z0-9]{16}|b_[a-z0-9]{6,32})")
 INBOX_ITEMS_MAX = 100
+INBOX_RULE_SOURCES = ("webhook", "workspace", "mail", "tool", "phone")  # inbox_space.RULE_SOURCES
 
 
 def _inbox_items(a, groups: bool = True) -> list[str]:
@@ -1539,6 +1589,98 @@ def _inbox_back(a):
     """ORCH-4002: Undo of a put (the strip's Undo, the toast after Put on): back to waiting in the Inbox."""
     _only(a, ("items",))
     return ["inbox", "back"], [], _inbox_items(a)
+
+
+def _inbox_sid(v) -> str:
+    if not isinstance(v, str) or not SID.fullmatch(v):
+        raise BadRequest("Pick a space.")
+    return v
+
+
+def _inbox_space(a):
+    """ORCH-6223: give items to a space; `space` null takes them out of it."""
+    _only(a, ("items", "space"))
+    if a.get("space") is None:
+        return ["inbox", "space"], ["--out"], _inbox_items(a)
+    return ["inbox", "space"], [], [*_inbox_items(a), _inbox_sid(a["space"])]
+
+
+_SORT_ONE = threading.Lock()  # core runs one pass at a time and a second one returns at once: here it waits
+_SORT_NEXT = threading.Lock()  # held by the one that waits; it takes what every later click gave too
+
+
+def sort_now(root: Path, orch_bin: str) -> threading.Thread | None:
+    """ORCH-6223: the space looks at once at what a person just gave it (`orch chat sort --spaces`), also when no
+    loop runs. In the background: the click's answer does not wait. Core keeps the limits."""
+    from .relaypull import env_for
+
+    if not _SORT_NEXT.acquire(blocking=False):
+        return None
+    try:
+        env = env_for(root, orch_bin)
+    except Exception:
+        _SORT_NEXT.release()
+        raise
+
+    def work():
+        with _SORT_ONE:
+            _SORT_NEXT.release()
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                _run(
+                    [*argv0(orch_bin), "chat", "sort", "--spaces", "--json"],
+                    cwd=root,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=300,
+                    check=False,
+                )
+
+    t = threading.Thread(target=work, daemon=True, name="inbox-sort")
+    t.start()
+    return t
+
+
+def _inbox_through(a):
+    """ORCH-6223: Let it through."""
+    _only(a, ("items",))
+    return ["inbox", "through"], [], _inbox_items(a)
+
+
+def _inbox_gatekeeper(a):
+    _only(a, ("on",))
+    if not isinstance(a.get("on"), bool):
+        raise BadRequest("Say on or off.")
+    return ["inbox", "gatekeeper"], [], ["on" if a["on"] else "off"]
+
+
+def _inbox_level(a):
+    _only(a, ("space", "level"))
+    if a.get("level") not in ("suggest", "sort"):
+        raise BadRequest("Pick Suggest or Sort.")
+    return ["inbox", "level"], [], [_inbox_sid(a.get("space")), a["level"]]
+
+
+def _sender(v) -> str:
+    if _text(v, "sender", limit=300).startswith("-"):  # it goes to orch as an option's value
+        raise BadRequest("Pick the sender.")
+    return v
+
+
+def _inbox_rule(a):
+    """ORCH-6223: Always for this sender (the sender of `item`); `space` null takes it back. `forget`
+    [source, sender] drops a rule from the list in Settings, where its item may be long gone."""
+    _only(a, ("item", "space", "forget"))
+    if a.get("forget") is not None:
+        f = a["forget"]
+        if set(a) != {"forget"} or not isinstance(f, list) or len(f) != 2 or f[0] not in INBOX_RULE_SOURCES:
+            raise BadRequest("Pick the sender.")
+        return ["inbox", "rules"], ["--forget", f[0], _sender(f[1])], []
+    item = _inbox_items({"items": [a.get("item")]}, groups=False)[0]
+    if a.get("space") is None:
+        return ["inbox", "rules"], ["--not-always", item], []
+    return ["inbox", "rules"], ["--always", item, _inbox_sid(a["space"])], []
 
 
 INBOX_WS = re.compile(r"ws_[a-z0-9]{10}")
@@ -2936,6 +3078,11 @@ OPS = {
     "inbox.restore": _inbox_restore,
     "inbox.back": _inbox_back,
     "inbox.sort": _inbox_sort,
+    "inbox.space": _inbox_space,
+    "inbox.through": _inbox_through,
+    "inbox.gatekeeper": _inbox_gatekeeper,
+    "inbox.level": _inbox_level,
+    "inbox.rule": _inbox_rule,
     "inbox.forward": _inbox_forward,
     "space.new": _space_new,
     "space.edit": _space_edit,
@@ -3009,6 +3156,12 @@ OPS = {
     "auto_reviewer.set": _auto_reviewer_set,
     "reviewer_mode.set": _reviewer_mode_set,
     "away.set": _away_set,
+    "manager.on": _manager_on,
+    "manager.may": _manager_may,
+    "manager.always": _manager_always,
+    "manager.limit": _manager_limit,
+    "manager.undo": _manager_undo,
+    "manager.check": _manager_check,
     "pause.resume": _pause_resume,
     "review.undo": _review_undo,
     "live.set": _live_set,
@@ -3120,6 +3273,7 @@ EVERYONE_OPS = frozenset(
         *EVERYONE_MOBILE_OPS,
         # the Inbox and spaces
         *("inbox.drop", "inbox.put", "inbox.new", "inbox.delete", "inbox.restore", "inbox.back"),
+        "inbox.space",  # the Gatekeeper, its Let it through, the levels and the rules stay the owner's
         *("space.new", "space.edit", "space.todo", "space.done", "space.move", "space.run", "space.unrun"),
         *("space.remove", "space.notes", "space.lead", "space.finish", "space.reopen"),
         # who this browser is: the server answers these for a person with their own sign-in
@@ -3645,6 +3799,8 @@ def _op_timeout(op, args) -> int:
         return 300
     if op == "card.run":  # the command may run 2 minutes (runcard.TIMEOUT) before it is stopped
         return 150
+    if op == "manager.check":  # a look may hold one or two short AI answers (ORCH-4697)
+        return 240
     if op == "checks.approve":  # the approved check runs once at once (checkfiles.TIMEOUT_MAX: 2 minutes)
         return 150
     if op in ("run.start", "space.run"):
@@ -3999,6 +4155,8 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
         )  # `orch agents test` exits 1 when the agent does not work; the JSON is the answer either way
     forget_static()  # a poll during a slow change (an add-on install) may have cached the old answer meanwhile
     if r.returncode == 0:
+        if op == "inbox.through" or (op == "inbox.space" and args.get("space")):
+            sort_now(root, orch_bin)
         if op.startswith("look."):
             look_forget(root)
         if op == "webhook.off":
@@ -4025,6 +4183,11 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
             "prepare.set",
             "auto_reviewer.set",
             "away.set",
+            "manager.on",
+            "manager.may",
+            "manager.always",
+            "manager.limit",
+            "manager.undo",
             "reviewer_mode.set",
             "review.undo",
             "live.set",

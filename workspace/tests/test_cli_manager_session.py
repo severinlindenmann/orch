@@ -35,7 +35,7 @@ def test_manager_start_status_stop_text_and_json(proj, run, fake_manager):
     code, out, _ = run("manager", "start", "--fresh")
     assert code == 0 and "fresh" in out
     code, out, _ = run("manager", "stop")
-    assert code == 0 and "Its conversation is kept" in out
+    assert code == 0 and "What was said is kept to read. The next one starts new." in out
     assert json.loads(run("manager", "stop", "--json")[1])["stopped"] is False
     assert "Its chat session is not open. Start it: orch manager start" in run("manager", "status")[1]
 
