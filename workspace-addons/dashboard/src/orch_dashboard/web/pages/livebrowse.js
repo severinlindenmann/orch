@@ -343,7 +343,7 @@ async function browseLockSet(on) {
   render(); browseListLoad();
   await browseSitesLoad();
 }
-function browseLockRow(on) {
+function browseLockRow(on, empty) {
   const st = browseSites;
   return h('div', {className:'stack-sm', 'data-key':'browse-lock'},
     h('div', {className:'list-row'},
@@ -351,7 +351,7 @@ function browseLockRow(on) {
         h('p', {className:'meta', id:'browse-lock-hint', 'data-key':'browse-lock-hint', role:st.locking ? 'status' : null},
           st.locking ? (on ? 'Turning off…' : 'Closing the shared browser…')
           : on ? 'Each ticket gets a fresh browser that only reads the sites on this list. The shared browser is off; its sign-ins are kept.'
-            : 'Off: helpers use the shared browser and open any site. Turn on to give each ticket a fresh browser that only reads the sites on this list. Pages that are open in the shared browser then close.')),
+            : 'Off: helpers use the shared browser and open any site. Turn on to give each ticket a fresh browser that only reads the sites on this list. Pages that are open in the shared browser then close.' + (empty ? ' The list is empty, so in locked mode no page opens until you add one.' : ''))),
       h('button', {type:'button', className:'switch', role:'switch', 'aria-checked':String(on), 'aria-labelledby':'browse-lock-name', 'aria-describedby':'browse-lock-hint',
         'data-browse-act':'lock', 'data-on':on ? '' : 'yes', 'data-key':'browse-lock-switch', disabled:st.locking})),
     st.lockError ? h('p', {className:'meta bad', role:'alert', 'data-key':'browse-lock-error'}, clean(st.lockError)) : null);
@@ -393,7 +393,7 @@ function browseSitesCard() {
         h('button', {type:'button', className:'btn ghost sm', 'data-browse-act':'remove', 'data-site':r.site, 'data-scope':r.scope, 'data-ticket':r.ticket || '',
           'aria-label':'Remove ' + r.site, disabled:st.saving}, 'Remove'))));
   return card(none ? h('h2', {id:'browse-sites-title'}, 'Which sites may helpers open?') : title(all.length),
-    typeof doc.locked === 'boolean' ? browseLockRow(doc.locked) : null,
+    typeof doc.locked === 'boolean' ? browseLockRow(doc.locked, empty) : null,
     h('p', {className:'meta', 'data-key':'browse-sites-what'}, !counts ? 'This list counts for your own browser, and for helpers in locked mode. A site covers every part of it. Only a person changes the list.'
       : none ? 'Nothing else opens. Only a person changes the list.' : 'Sites on this list may open for every ticket; a ticket can have extra sites of its own. A site covers every part of it. Only a person changes the list.'),
     doc.error ? h('p', {className:'meta bad', role:'alert', 'data-key':'browse-sites-damaged'}, clean(doc.error)) : null,

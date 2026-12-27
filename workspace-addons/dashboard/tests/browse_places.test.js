@@ -412,7 +412,7 @@ test('ORCH-4538: locked mode is one switch where there is a shared browser, and 
   reset({...sitesDoc([]), locked: false});
   assert.equal(sw().props['aria-checked'], 'false'); assert.equal(sw().props['data-on'], 'yes');
   const off = words(lb.browseSitesCard());
-  assert.match(off, /helpers use the shared browser and open any site/); assert.match(off, /counts for your own browser, and for helpers in locked mode/);
+  assert.match(off, /helpers use the shared browser and open any site/); assert.match(off, /The list is empty, so in locked mode no page opens until you add one/); assert.match(off, /counts for your own browser, and for helpers in locked mode/);
   assert.doesNotMatch(off, /Which sites may helpers open|Nothing else opens/, 'every site opens for helpers: the page does not say otherwise');
   reset({...sitesDoc([]), locked: true});
   assert.equal(sw().props['aria-checked'], 'true'); assert.match(words(lb.browseSitesCard()), /^Which sites may helpers open\?.*Nothing else opens/);
