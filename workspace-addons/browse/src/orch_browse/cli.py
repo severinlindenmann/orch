@@ -197,6 +197,10 @@ def _browser(root: Path, tid: str, cmd: str, rest: list[str]) -> tuple[int, str]
     from . import use
 
     if use.on():
+        # the shared browser holds other tickets' tabs and the person's sign-ins: a helper uses its own ticket's only
+        own = os.environ.get("ORCH_TICKET")
+        if own and _in_helper() and tid != _ticket(root, own):
+            return 2, "A helper uses the browser for its own ticket only."
         return use.command(root, tid, cmd, rest)
     if cmd in SHARED_ONLY:
         return 2, "This computer's browser only reads: fill, select, upload and download are not there yet."

@@ -68,6 +68,16 @@ def test_the_walled_browser_has_no_fill_or_download(ws, capsys):
     assert "only reads" in capsys.readouterr().out
 
 
+def test_a_helper_uses_the_shared_browser_for_its_own_ticket_only(ws, folder, capsys, monkeypatch):
+    monkeypatch.setattr(use, "on", lambda: True)
+    monkeypatch.setattr(use, "command", lambda *_a: pytest.fail("never reached"))
+    (ws / ".orch" / "tickets" / f"{A}.json").write_text(json.dumps({"id": A}))
+    monkeypatch.setenv("ORCH_TICKET", B)
+    monkeypatch.setenv("ORCH_RUN", "r1")
+    assert cli.main(["look", "--ticket", A]) == 2
+    assert "own ticket only" in capsys.readouterr().out
+
+
 def test_uploads_never_take_orchs_keys(ws, folder):
     secret = ws / ".orch" / "secrets" / "k"
     secret.parent.mkdir(parents=True)
