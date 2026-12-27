@@ -1653,8 +1653,8 @@ def outside_ext() -> dict[str, dict]:
 
 
 def set_outside(r: dict) -> None:
-    """The mark inside a ticket write (r: its ext.relay), for all but an item of the Inbox: that one says so in
-    `outside_by` (inbox_drop.mark_outside), and here it is no longer only such items."""
+    """The mark inside a ticket write (r: its ext.relay), for all but an item of the Inbox: that one says so
+    in `outside_by` (inbox_drop.mark_outside), and here it is no longer only such items."""
     r["outside"] = True
     r.pop("outside_by", None)
 
