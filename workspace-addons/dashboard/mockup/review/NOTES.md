@@ -321,6 +321,8 @@ progress row and card (FX-06), Compare in the kit's own phone list (O-06).
 - 25 Dec (ORCH-5833): a card with a click that acts (a merge, a command, a workspace to add) that came with files from
   another computer has a quiet line under its question: "This card came from another computer. It was not asked on this one."
   The same line is on the ticket page. Demo card: the change to the checks (ORCH-429).
+- 27 Dec (ORCH-6431): the marked row is always the card on screen, so the folded row that holds it stands open. A page
+  that misses changes for more than 30 seconds says since when, in one quiet line (`?old=1`).
 
 ## One chat (ORCH-4701)
 

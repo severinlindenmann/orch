@@ -1179,3 +1179,13 @@ test('ORCH-4902: every finished result\'s row names its ticket, and the list of 
   const m = c.reviewListModel({items:[list, {id:'a', kind:'choice', title:'Which?'}], answers:{}, index:0});
   assert.equal(m.total, 4, 'the same number as the menu badge'); assert.equal(m.rows.length, 2);
 });
+test('ORCH-6431: a page that misses changes for more than 30 seconds says since when, and the words stay still', () => {
+  const src = read('app.js'), c = vm.createContext({Date, Math, Number});
+  vm.runInContext(src.slice(src.indexOf('const STATE_OLD_MS'), src.indexOf('let wantFull')).replace('let stateOldAt', 'var stateOldAt'), c);
+  const res = ms => ({headers:{get:k => k === 'X-State-Behind-Ms' ? String(ms) : null}});
+  assert.equal(c.noteOld(res(5000)), false, 'a normal build is no news');
+  assert.equal(c.noteOld(res(40000)), true);
+  assert.ok(Math.abs(Date.now() - 40000 - c.stateOldAt) < 1000);
+  assert.equal(c.noteOld(res(40300)), false, 'the same moment, asked again');
+  assert.equal(c.noteOld(res(0)), true); assert.equal(c.stateOldAt, 0);
+});
