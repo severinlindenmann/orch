@@ -354,11 +354,21 @@ def _held_by_person(root: Path, tid: str) -> bool:
 NOT_HERE = "it was not put there on this computer (start it here, or set its status here again)"
 IN_BACKLOG = "it is in Backlog"
 IN_LINE = "it already waits in line for a helper"
+KEPT_OPEN = "it is kept open and has no open task"
 
 
-def why_not(root: Path, t: dict, queued: set[str] | None = None) -> str | None:
+def _nothing_left(t: dict) -> bool:
+    """A standing ticket (tickets.kept_open) with no task left: it stays in To do for good, so being there
+    is no work by itself (#5826)."""
+    return tickets.kept_open(t) and not any(
+        isinstance(c, dict) and not c.get("done") and not c.get("wont_do") for c in t.get("checklist") or []
+    )
+
+
+def why_not(root: Path, t: dict, queued: set[str] | None = None, *, came: bool = False) -> str | None:
     """Why orch may not start this ticket by itself (plain words), or None when it may. The one rule for every
-    start orch makes on its own: the dispatcher's picks and an inbox item (ORCH-3061, inbox_place)."""
+    start orch makes on its own: the dispatcher's picks and an inbox item (ORCH-3061, inbox_place).
+    came: something came in for the ticket, which is work on a standing one too."""
     tid = t.get("id")
     if not isinstance(tid, str):
         return "it is not a ticket"
@@ -370,6 +380,8 @@ def why_not(root: Path, t: dict, queued: set[str] | None = None) -> str | None:
         return "it waits for an answer"
     if _scheduled(t):
         return "it runs on its own schedule"
+    if not came and _nothing_left(t):
+        return KEPT_OPEN
     if _person_owner(t):
         return "a person holds it"
     if _held_by_person(root, tid):

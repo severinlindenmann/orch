@@ -281,6 +281,19 @@ def test_picks_wait_while_nothing_here_starts_them():
     assert row["off"] == "here" and row.get("at") is None
 
 
+def test_a_kept_open_ticket_with_no_task_left_is_not_in_the_queue(ws):
+    """#5826: the dispatcher does not start it, and it is no work that waits for anything either."""
+    from orch import tickets as core
+
+    kept, plain = (core.create(ws, x, by="human:Test") for x in ("Usage rules", "Write the text"))
+    for t in (kept, plain):
+        core.set_status(ws, t["id"], "ready", "human:Test")
+    core.set_kept_open(ws, kept["id"], True, "human:Test")
+    q = queueview.build(queueview.gather(ws))
+    shown = json.dumps(q)
+    assert kept["id"] not in shown and plain["id"] in shown
+
+
 def test_gather_says_whether_something_here_starts_tickets(ws):
     from orch import ownpasses
 

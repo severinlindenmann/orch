@@ -180,7 +180,7 @@ def _sender_may(root: Path, item: dict, msg: dict, ticket: dict, how: str, by: s
 
 def _held_back(root: Path, ticket: dict) -> str | None:
     """What holds a start orch makes by itself on this ticket right now, or None."""
-    return dispatcher.why_not(root, ticket) or room_holds(root, ticket)
+    return dispatcher.why_not(root, ticket, came=True) or room_holds(root, ticket)
 
 
 def room_holds(root: Path, ticket: dict) -> str | None:
