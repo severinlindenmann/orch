@@ -21,6 +21,11 @@ jobs:
     name: MSG flows (${{ matrix.part }}/2)
     runs-on: ubuntu-latest
     timeout-minutes: 30  # about 7 min with the build from the cache; room for a cold cargo build of both servers
+    # ORCH-6504: test servers only, no link-time optimisation (release builds keep it): with the dependencies cached the
+    # build of the two crates went from 118 to 50 s. On the job, so run.sh's own cargo build finds them built.
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "64"
     strategy:
       fail-fast: false
       matrix:
@@ -45,7 +50,7 @@ jobs:
             relay
           shared-key: e2e-w2w
           save-if: ${{ github.ref == 'refs/heads/develop' && matrix.part == 1 }}  # one writer
-      # the two release links are the long part (about 140 s one after the other): at once, run.sh then finds them built
+      # both servers at once; run.sh then finds them built
       - name: Build the two servers at once
         timeout-minutes: 25
         run: |

@@ -125,6 +125,11 @@ def test_the_workflow_is_one_read_only_matrix_with_no_secrets_and_no_phone_walk(
     # the servers' build comes from the cache; only a run on develop writes it
     assert re.search(r"uses: Swatinem/rust-cache@[0-9a-f]{40}\s+#", job)
     assert "shared-key: e2e-w2w" in job
+    # ORCH-6504: no link-time optimisation for these test servers, set on the whole job (the build step and run.sh)
+    env = '\n    env:\n      CARGO_PROFILE_RELEASE_LTO: "off"\n      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "64"\n'
+    assert env in job
+    # the story run reads this cache: the settings are part of its key
+    assert env in _job((WF / "e2e-story.yml").read_text(encoding="utf-8"), "story")
     # two parts read the cache, only the first writes it
     assert "save-if: ${{ github.ref == 'refs/heads/develop' && matrix.part == 1 }}" in job
 
