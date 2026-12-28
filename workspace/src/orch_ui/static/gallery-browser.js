@@ -16,6 +16,8 @@
     return c.toDataURL('image/jpeg', 0.6).split(',')[1];
   }
   const now = () => Date.now() / 1000;
+  // a browser under the person's control takes the focus: not while the samples are built, or Safari opens the page down here
+  const samples = document.getElementById('browser-live'); if (samples) samples.inert = true;
   const put = (id, setup) => { const host = document.getElementById(id); if (!host) return; const v = UI.browserView({label: 'The helper’s browser', onStop: async () => ({ok: true})}); host.append(v.el); setup(v); };
   const tabs = [{title: 'Opening hours · Café Linde', url: 'https://cafe-linde.example/hours', current: true}, {title: 'Menu', url: 'https://cafe-linde.example/menu'}];
   put('bview-live', v => { v.hello({generation: '0123456789abcdef'}); v.tabs(tabs); v.frame({jpeg: samplePicture('Opening hours'), w: 1280, h: 800, at: now()}); });
@@ -84,4 +86,5 @@
   screen('sview-paused', {state: 'paused'});
   screen('sview-connecting', 'connecting');
   screen('sview-ended', 'ended');
+  if (samples) samples.inert = false;
 })();
