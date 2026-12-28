@@ -51,7 +51,7 @@ window.SkillsHealth = ({ask, say, h, P, embedded, onUsage}) => {
 
   function weekly() {
     const off = view.weekly === 'unavailable';
-    const box = h('input', {className: 'switch', type: 'checkbox', role: 'switch', 'aria-label': 'Every Monday 07:00', disabled: off || !!busy || document.documentElement.hasAttribute('data-not-owner')});
+    const box = h('input', {className: 'switch', type: 'checkbox', role: 'switch', 'aria-label': 'Every Monday 07:00', disabled: off || !!busy || document.documentElement.dataset.notOwner !== undefined});
     box.checked = view.weekly === 'on';
     box.addEventListener('change', () => click('Saving…', 'health-weekly', box.checked ? 'on' : 'off', box.checked ? 'It runs every Monday at 07:00.' : 'It no longer runs by itself.'));
     const row = h('label', {className: 'row check-row'}, box, h('span', {text: 'Every Monday 07:00'}), off ? h('span', {className: 'meta', text: 'Needs Automation'}) : null);

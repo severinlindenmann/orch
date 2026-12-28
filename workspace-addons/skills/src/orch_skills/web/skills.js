@@ -26,7 +26,7 @@
   let filter = FILTERS.includes(params.get('show')) ? params.get('show') : 'all', query = '';
 
   // ORCH-6586: a person who may only look: a switch shows on or off and cannot be pressed (the kit hides [data-owner-act])
-  const looksOnly = () => document.documentElement.hasAttribute('data-not-owner');
+  const looksOnly = () => document.documentElement.dataset.notOwner !== undefined;
 
   function h(tag, props, ...kids) {
     const n = document.createElement(tag);

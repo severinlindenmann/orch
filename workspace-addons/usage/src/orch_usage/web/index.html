@@ -31,13 +31,13 @@
 <label id="auto-row" class="row"><input id="auto" class="switch" type="checkbox" disabled aria-label="Switch accounts by itself" aria-describedby="auto-note"><span>Switch by itself</span></label>
 </div>
 </header>
+<div class="banner slim owner-note" role="status"><p>Only the owner can change accounts and rules. Ask the owner for a change.</p></div>
 <!-- ORCH-4795: two tabs. Accounts opens first; Work (what the helpers did) is read only when it is opened -->
 <div class="tabs" role="tablist" aria-label="Usage">
 <button type="button" role="tab" id="t-accounts" data-tab="accounts" aria-controls="p-accounts" aria-selected="true">Accounts</button>
 <button type="button" role="tab" id="t-work" data-tab="work" aria-controls="p-work" aria-selected="false" tabindex="-1">Work</button>
 </div>
 <div id="p-accounts" role="tabpanel" aria-labelledby="t-accounts">
-<div class="banner slim owner-note" role="status"><p>Only the owner can change accounts and rules. Ask the owner for a change.</p></div>
 <p id="auto-note" class="meta" hidden></p>
 <div id="view-region" aria-busy="true">
 <div id="loading" class="area-body stack loading-mask" inert aria-hidden="true">
