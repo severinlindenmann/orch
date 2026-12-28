@@ -460,6 +460,8 @@ def gather(root: Path, recent: bool = False) -> dict:
             f = by_key.get(src.get("key"))
             if f:
                 row["active"] = f.active
+                if f.full and a["label"] == f.label:
+                    row["full"] = f.full  # the whole name of a shortened one, for the hover
                 if f.disabled:
                     row["held_out"] = True  # turned off in the account switcher: it takes no work (ORCH-4918)
                 use = {name: asdict(w) for name, w in f.windows.items()}
