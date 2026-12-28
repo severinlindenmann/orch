@@ -3,10 +3,11 @@ reasons in the history, leaves a visual change for the owner, sends missing work
 accepted."""
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
-from orch import brake, reviewer, runs, tickets
+from orch import brake, ghmerge, reviewer, runs, tickets
 
 PR = "https://github.com/acme/app/pull/12"
 
@@ -295,10 +296,6 @@ def test_walk_of_reads_the_keepers_open_release_first(proj):
 
 
 def test_pr_facts_marks_a_release_into_main(monkeypatch):
-    from types import SimpleNamespace
-
-    from orch import ghmerge
-
     seen = []
 
     def gh(_gh, args, _t):
@@ -333,6 +330,74 @@ def test_red_checks_on_the_merge_go_back(proj, run, new_ticket, facts, on):
     tid = _finished(proj, run, new_ticket)
     reviewer.run(proj)
     assert "were not green when it was merged (2 of 17 failed)" in _lines(proj, tid)[-1]
+
+
+BIG = "https://github.com/acme/app/pull/20"
+
+
+def _row(url, base="develop", at="2026-12-26T18:01:41Z"):
+    return {"html_url": url, "merged_at": at, "base": {"ref": base}}
+
+
+@pytest.mark.parametrize("red", [{"failed": 1, "checks": 9}, {"failed": 2, "checks": 17}])  # draft; cancelled
+def test_red_checks_of_one_merged_inside_a_linked_green_one_do_not_go_back(
+    proj, run, new_ticket, facts, on, monkeypatch, red
+):
+    """#6866: the draft's gate stays red on purpose, the other one's only job was cancelled; both reached
+    develop inside #20, whose checks count."""
+    big = {**facts["facts"], "url": BIG, "number": 20, "files": facts["facts"]["files"][:1]}
+    facts["facts"].update(green=False, inside=[BIG], **red)
+    monkeypatch.setattr(reviewer, "pr_facts", lambda url: {PR: facts["facts"], BIG: big}.get(url))
+    tid = _finished(proj, run, new_ticket)
+    assert run("ref", "add", tid, BIG, "--by", "human:tester")[0] == 0
+    assert [a["verdict"] for a in reviewer.run(proj)["actions"]] == ["accept"]
+
+    # red too, and GitHub names each for the other (the same last commit): neither excuses the other
+    big.update(green=False, failed=3, inside=[PR])
+    tid = _finished(proj, run, new_ticket, title="Another")
+    assert run("ref", "add", tid, BIG, "--by", "human:tester")[0] == 0
+    assert [a["verdict"] for a in reviewer.run(proj)["actions"]] == ["back"]
+    line = _lines(proj, tid)[-1]
+    assert "checks of pull request #12 were not green" in line and "pull request #20 were not green" in line
+
+
+def test_red_checks_of_one_merged_inside_another_that_is_not_linked_are_left(
+    proj, run, new_ticket, facts, on
+):
+    facts["facts"].update(green=False, failed=1, inside=[BIG])
+    tid = _finished(proj, run, new_ticket)
+    assert [a["verdict"] for a in reviewer.run(proj)["actions"]] == ["leave"]
+    line = _lines(proj, tid)[-1]
+    assert "#12 was merged inside pull request #20, which is not linked here" in line
+
+
+@pytest.mark.parametrize(
+    ("rows", "want"),
+    [
+        ([_row(BIG)], [BIG]),
+        ([_row(PR), _row(BIG)], []),  # merged by itself: its own checks count
+        ([_row(BIG, base="main")], []),  # merged somewhere else
+        ([_row(BIG, at=None)], []),  # still open
+        (None, None),  # GitHub could not be read: looked at again
+    ],
+)
+def test_pr_facts_names_the_pull_request_a_red_one_was_merged_inside(monkeypatch, rows, want):
+    monkeypatch.setattr(reviewer.shutil, "which", lambda n: "gh")
+    data = {
+        "number": 12, "state": "MERGED", "mergedAt": "2026-12-26T18:01:43Z", "files": [],
+        "baseRefName": "develop", "headRefName": "copilot/x", "headRefOid": "a" * 40,
+        "statusCheckRollup": [{"name": "gate", "status": "COMPLETED", "conclusion": "FAILURE"}],
+    }  # fmt: skip
+
+    def gh(_gh, args, timeout):
+        if args[0] == "api":
+            assert args[1] == f"repos/acme/app/commits/{'a' * 40}/pulls"
+            return SimpleNamespace(returncode=int(rows is None), stdout=json.dumps(rows), stderr="")
+        return SimpleNamespace(returncode=0, stdout=json.dumps(data), stderr="")
+
+    monkeypatch.setattr(ghmerge, "_gh_plain", gh)
+    f = reviewer.pr_facts(PR)
+    assert f is None if want is None else f["inside"] == want
 
 
 def test_no_pull_request_is_left_for_the_owner(proj, run, new_ticket, facts, on):

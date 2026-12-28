@@ -128,6 +128,28 @@ def test_an_unmerged_pull_request_is_missing_work_not_unsure(proj, run, new_tick
     assert row["verdict"] == "back" and "pull request #12 is not merged yet" in row["why"]
 
 
+def test_red_checks_of_one_merged_inside_another_never_send_it_back(
+    proj, run, new_ticket, facts, monkeypatch
+):
+    """#6866: a draft's gate is red on purpose; the one it was merged inside counts, when it is linked."""
+    big = "https://github.com/acme/app/pull/20"
+    facts.update(green=False, inside=[big])
+    tid = _ticket(proj, run, new_ticket)
+    _built(proj, run, tid)
+    row = _row(proj, tid)
+    assert row["verdict"] == "leave" and not row.get("ready")
+    assert "#12 was merged inside pull request #20, which is not linked here" in row["why"]
+    linked = {PR: facts, big: {**facts, "url": big, "number": 20, "green": True, "inside": []}}
+    monkeypatch.setattr(reviewer, "pr_facts", linked.get)
+    assert run("ref", "add", tid, big, "--by", "human:tester")[0] == 0
+    row = _row(proj, tid)
+    assert row.get("ready"), row
+    linked[big]["release"] = True  # a release excuses nothing
+    tickets.set_status(proj, tid, "active", "human:tester")
+    tickets.set_status(proj, tid, "review", "human:tester")
+    assert _row(proj, tid)["verdict"] == "back"
+
+
 def test_the_card_then_line_written_before_the_pick_is_no_promise(proj, run, new_ticket, facts):
     tid = _ticket(proj, run, new_ticket)
     _built(proj, run, tid)
