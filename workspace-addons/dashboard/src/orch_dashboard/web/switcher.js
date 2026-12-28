@@ -366,7 +366,7 @@
       p ? act('Remove', () => removePlace(p)) : null,
     ].filter(Boolean);
     const pop = n('div', {className: 'menu-pop sw-row-menu' + (phone ? ' line' : ''), role: 'menu', 'aria-label': 'More for ' + (r || p).name}, acts);
-    pop.onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); S.rowMenu = null; draw(); btn.focus(); } };
+    pop.onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); S.rowMenu = null; draw(); land(btn.getAttribute('data-more')); } };
     document.body.append(pop);
     const line = btn.closest('.sw-row').getBoundingClientRect(), side = menu.getBoundingClientRect();
     const pw = pop.offsetWidth, ph = pop.offsetHeight;
@@ -375,10 +375,16 @@
     acts[0]?.focus({preventScroll: true});
   }
 
+  // draw() replaces every row: the keyboard goes on at the "…" of this place, or at the first row when it is gone
+  function land(id) {
+    if (!menu) return;
+    ([...menu.querySelectorAll('[data-more]')].find(b => b.getAttribute('data-more') === id) || menu.querySelector('[role=menuitem]'))?.focus({preventScroll: true});
+  }
+
   function removePlace(p) {
     if (!save(P.remove(load(), p.id, now()))) { refused(); return; }
     S.rowMenu = null;
-    draw();
+    draw(); land();
     const box2 = toast('Removed ' + p.name, () => { save(P.restore(load(), p, now())); draw(); });
     if (box2) box2.querySelector('.btn.ghost')?.remove();  // Undo only; the toast hides by itself
   }
@@ -387,12 +393,12 @@
     const input = n('input', {className: 'input', value: S.renameText ?? p.name, maxlength: P.NAME_MAX, 'aria-label': 'Name of ' + p.name});
     input.oninput = () => { S.renameText = input.value; };
     const cancel = n('button', {className: 'btn ghost sm', type: 'button'}, 'Cancel');
-    cancel.onclick = () => { S.renaming = null; S.renameText = null; draw(); };
+    cancel.onclick = () => { S.renaming = null; S.renameText = null; draw(); land(p.id); };
     const form = n('form', {className: 'sw-row sw-rename'}, placeBadge(p), input, n('button', {className: 'btn primary sm', type: 'submit'}, 'Save'), cancel);
     form.onsubmit = e => {
       e.preventDefault();
       if (input.value.trim() && !save(P.rename(load(), p.id, input.value, now()))) { refused(); return; }
-      S.renaming = null; S.renameText = null; draw();
+      S.renaming = null; S.renameText = null; draw(); land(p.id);
     };
     setTimeout(() => input.focus(), 0);
     return form;
