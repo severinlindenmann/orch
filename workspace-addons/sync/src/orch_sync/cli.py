@@ -210,9 +210,11 @@ def set_again(root, r):
 
 
 def status_line(s):
+    """How Backup stands, in words, and the next step on a second line."""
+    step = said.after("", "orch sync needs" if s.get("paused") else "orch sync now")
     copy = f" {copy_line(s['copy'])}" if (s.get("copy") or {}).get("on") else ""
     if s["mode"] == "off":
-        return "Sync is off." + copy
+        return "Sync is off." + copy + step
     if not s["running"]:
         run = "not running (orch sync start)"
     elif s.get("next_run"):
@@ -233,7 +235,7 @@ def status_line(s):
             else ""
         )
         + copy
-    )
+    ) + step
 
 
 def needs_text(rows):
@@ -813,11 +815,7 @@ def main(argv=None):
         elif args.cmd == "status":
             result = status_result(root, settings)
             if not args.json:
-                print(
-                    said.after(
-                        status_line(result), "orch sync needs" if result["paused"] else "orch sync now"
-                    )
-                )
+                print(status_line(result))
                 return 0
         elif args.cmd == "resolve":
             from .pause import resolve, resolve_case
@@ -859,7 +857,7 @@ def main(argv=None):
             if args.json:
                 print(json.dumps(build(root, settings)))
             else:
-                print(said.after(status_line(status_result(root, settings)), "orch sync needs"))
+                print(status_line(status_result(root, settings)))
             return 0
         elif args.cmd == "deleted":
             result = deleted(root, args.ticket, args.keep, args)
