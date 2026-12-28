@@ -883,7 +883,7 @@ async function main() {
   const where = spareMac.place({ big, asked: o.spareMac });
   if (where === 'left') return spareMac.left();
   if (where === 'there') return spare.send(o.words, o.out, { big });
-  if (!spareMac.onSpareMac()) return browse(all, picked, o, started);
+  if (!spareMac.onSpareMac()) { spareMac.gitIfNone(); return browse(all, picked, o, started); }
   const pictures = spare.prepare();
   if (!o.out) return browse(all, picked, o, started);   // inside the light check: nobody asked for pictures
   o.out = pictures;
