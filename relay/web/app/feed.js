@@ -2,7 +2,7 @@
   // /v1/feed, then the live stream /v1/feed/live (resumed with Last-Event-ID). Request and command cards, every
   // state of them as the relay keeps it, read marks. Nothing lives only in this tab: a card's label comes from the
   // state items in the feed. It runs next to the old /v1/phone/* view until the cut-over (ORCH-2836).
-  const F = { epoch: 0, rows: [], ids: new Set(), cursor: null, states: new Map(), marks: new Map(), tview: new Map(), conn: 'off', retryAt: 0, tries: 0, ctl: null, timer: null, dog: null, gen: 0, busy: {}, pend: {}, sentMark: {}, marking: {}, moreOpen: null, reach: null, widening: false, readAll: { marks: {}, news: {} } };
+  const F = { epoch: 0, rows: [], ids: new Set(), cursor: null, states: new Map(), marks: new Map(), tview: new Map(), acted: new Set(), conn: 'off', retryAt: 0, tries: 0, ctl: null, timer: null, dog: null, gen: 0, busy: {}, pend: {}, sentMark: {}, marking: {}, moreOpen: null, reach: null, widening: false, readAll: { marks: {}, news: {} } };
   const RANK = { open: 0, read: 1, answered: 2, allowed: 2, refused: 2, expired: 2, taken_back: 2, started: 3, finished: 4, failed: 4 };
   const SETTLED = new Set(['answered', 'allowed', 'refused', 'expired', 'taken_back']);
   const isWs = (a) => /^ws_/.test(a || ''), isDev = (a) => /^ph_/.test(a || '');
@@ -24,6 +24,8 @@
     if (m.kind === 'state' && m.subtype === 'item' && s.of) {
       if (!F.states.has(s.of)) F.states.set(s.of, []);
       F.states.get(s.of).push(m);
+      // The workspace did not take what was just pressed here: the card comes back as a new one, so the reason is said (ORCH-6617)
+      if (!m.relay && F.acted.delete(s.of) && s.reason && (s.value === 'expired' || s.value === 'refused')) toast(s.reason, true);
       return;
     }
     if (m.kind === 'state' && m.subtype === 'read' && m.chat && Number.isInteger(s.read_up_to)) {
@@ -287,6 +289,7 @@
     try {
       await api('POST', '/v1/feed/messages', await signedBody(msg));
       delete F.pend[pk];
+      F.acted.add(m.id);
       walked(wsOfItem(m), tidOf(m));
     } catch (x) {
       if (x instanceof Cut) return cut();
