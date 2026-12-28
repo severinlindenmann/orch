@@ -214,6 +214,7 @@ class _Taken:
     def __init__(self, build: Build, name: str, run: _Run | None, limit: float, default, late=False):
         self.build, self.name, self.run, self.limit, self.default = build, name, run, limit, default
         self.late = late  # known already: it still hangs from an earlier build
+        build.taken.append(self)
 
     def result(self):
         b, run = self.build, self.run
@@ -237,6 +238,23 @@ class Build:
     def __init__(self, parts: Parts, held: dict | None, fresh: bool = False):
         self.parts, self.held, self.fresh = parts, held, fresh
         self.missing: dict[str, float | None] = {}  # late part -> when its shown value was read
+        self.taken: list[_Taken] = []
+
+    def settle(self) -> None:
+        """This build ends early: the tickets are late. The parts it started are still waited for, each at most its
+        limit, so one that hangs is named and gives its place back; else the next build would start it once more. One
+        that hangs from an earlier build stays named too, as its value is the old one."""
+        for taken in self.taken:
+            if taken.name not in self.missing:
+                with contextlib.suppress(Exception):  # the page keeps the copy it has
+                    taken.result()
+        with self.parts.lock:
+            left = [
+                n for n, p in self.parts.known.items() if p.run and p.run.left and not p.run.done.is_set()
+            ]
+        for name in left:
+            if name not in self.missing:
+                self.last(name, None, late=True)
 
     def knows(self, name: str) -> bool:
         part = self.parts.known.get(name)

@@ -4,6 +4,7 @@ goes gzip-compressed when the browser accepts it. The page itself and every /api
 
 import gzip
 import http.client
+import itertools
 
 import pytest
 
@@ -155,6 +156,25 @@ def _files(links: list[str]) -> list[str]:
     return out
 
 
+def _breaks(links: list[str]) -> list[str]:
+    """Why each script tag of the page is not joined to the one before it, in words (ORCH-6581): the two files and
+    the name they share, so a page over its limit says at once what to rename."""
+    out = []
+    for before, link in itertools.pairwise(links):
+        group, new = _files([before]), _files([link])[0]
+        body = srv_mod.page_asset(new)
+        funcs, lexes, _ = srv_mod._names(body)
+        why = []
+        for name in group:
+            f, lx, tested = srv_mod._names(srv_mod.page_asset(name))
+            why += [f"`{n.decode()}` is declared in {name} too" for n in sorted((funcs | lexes) & (f | lx))]
+            why += [f"{name} asks `typeof {n.decode()}`, declared here" for n in sorted(lexes & tested)]
+        if srv_mod._strict(body) != srv_mod._strict(srv_mod.page_asset(group[-1])):
+            why.append(f"only one of it and {group[-1]} starts with 'use strict'")
+        out.append(f"{new}: " + ("; ".join(why) or f"a tag of its own, or {group[-1]} is one"))
+    return out
+
+
 @pytest.mark.parametrize("page", ["index.html", "signin.html"])
 def test_the_page_links_every_own_file_with_its_content_version(page):
     links = _linked(srv_mod.versioned_page(web_file(page)))
@@ -187,7 +207,11 @@ def test_bundles_run_the_same_files_in_the_same_order_and_mode(page):
     assert _files(after_links) == before
     bundles = [x for x in after_links if srv_mod.BUNDLE_NAME.fullmatch(x)]
     if page == "index.html":
-        assert len(after_links) <= 20 < len(before)
+        assert len(after_links) <= 20 < len(before), (
+            f"{len(after_links)} script tags, allowed are 20. A new tag starts at each of these files; "
+            "give the newest shared name another name:\n"
+            + "\n".join(sorted(_breaks(after_links), key=lambda line: "`" not in line))  # the names first
+        )
         assert '<script src="update.js?v=' in srv_mod.versioned_page(raw).decode()  # defer: its own tag
     for name in bundles:
         parts = srv_mod.bundle_parts(name)
@@ -195,6 +219,30 @@ def test_bundles_run_the_same_files_in_the_same_order_and_mode(page):
         assert len(parts) > 1 and srv_mod.bundle_body(name) == b"\n;\n".join(bodies) + b"\n"
         assert len({srv_mod._strict(b) for b in bodies}) == 1, parts
         assert not [p for p, b in zip(parts, bodies) if b"currentScript" in b]
+
+
+def test_a_broken_bundle_names_the_two_files_and_the_name(monkeypatch):
+    """ORCH-6581: "21 scripts, allowed are 20" took half an hour to trace back to one `pressed` in two files."""
+    import re
+
+    files = {
+        "a.js": b"let pressed = null;\n",
+        "b.js": b"const other = typeof later;\n",
+        "c.js": b"let pressed = null;\n",  # a.js has it
+        "d.js": b"const more = typeof late;\n",
+        "e.js": b"const late = 1;\n",  # d.js tests it
+        "f.js": b"'use strict';\n",  # another mode
+        "g.js": b"'use strict';\ndocument.currentScript;\n",  # always alone
+    }
+    monkeypatch.setattr(srv_mod, "page_asset", lambda n: files[n])
+    html = "".join(f'<script src="{n}"></script>\n' for n in files).encode()
+    tags = re.findall(r'<script src="([^"]+)"', srv_mod.bundled_page(html).decode())
+    assert _breaks(tags) == [
+        "c.js: `pressed` is declared in a.js too",
+        "e.js: d.js asks `typeof late`, declared here",
+        "f.js: only one of it and e.js starts with 'use strict'",
+        "g.js: a tag of its own, or f.js is one",
+    ]
 
 
 def test_a_file_asked_for_with_its_version_is_kept_for_good_and_others_are_checked(server):

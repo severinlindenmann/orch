@@ -85,6 +85,14 @@ def test_store_error_is_one_line(capsys, monkeypatch):
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="the refusal is for a normal user")
+def test_server_setup_from_a_file_without_root_is_refused_and_writes_nothing(capsys, state_dir):
+    """ORCH-6542: with a file it ended in a Python error about /var/lib/orch-fleet; with flags it said this."""
+    code, _, err = run(capsys, "server", "setup", str(SAMPLE))
+    assert code == 2 and "run it as root (sudo)" in err
+    assert not state_dir.exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="the refusal is for a normal user")
 def test_check_on_the_server_needs_root(capsys, state_dir):
     code, _, err = run(capsys, "check", str(SAMPLE))
     assert code == 2 and "as root" in err and "--server" in err

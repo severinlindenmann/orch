@@ -122,7 +122,52 @@ def _write(root: Path, rows: list[dict]) -> None:
     done = [r for r in rows if r.get("state") in FINISHED]
     drop = {id(r) for r in done[:-KEEP_FINISHED]} if len(done) > KEEP_FINISHED else set()
     rows = [r for r in rows if id(r) not in drop]
+    for r in rows:  # a hold ends with its round, and its end is fixed when it starts
+        if r.get("state") != RUNNING or not r.get("held"):
+            r.pop("held", None)
+            r.pop("held_until", None)
+        else:
+            r.setdefault("held_until", time.time() + HELD_SECS)
     _write_file(_file(root), {"entries": rows}, ".queue-")
+    _write_held(root, rows)
+
+
+# The branches a helper's push is refused for while their group is checked. The core's before-tool guard reads
+# this file (orch.pushhold) and says `why`; it knows nothing of the queue.
+HELD_SECS = 6 * 3600  # a runner that died holds nothing for longer
+
+
+def _held_file(root: Path) -> Path:
+    return Path(root) / ".orch" / "run" / "held-branches.json"
+
+
+def _write_held(root: Path, rows: list[dict]) -> None:
+    held = [
+        {
+            "repo": r.get("repo"),
+            "branch": r["held"],
+            "until": r["held_until"],
+            "why": (
+                f"The merge queue is checking this branch right now ({r.get('url')}), so it takes no push. Wait "
+                "for the verdict on your ticket, or take it out of the queue first: "
+                f"orch pull-requests queue remove {r.get('url')}"
+            ),
+        }
+        for r in rows
+        if r.get("state") == RUNNING and r.get("held") and not r.get("leave")
+    ]
+    if held:
+        _held_file(root).parent.mkdir(parents=True, exist_ok=True)
+        _write_file(_held_file(root), {"held": held}, ".held-")
+    else:
+        _held_file(root).unlink(missing_ok=True)
+
+
+def held_branches(root: Path) -> list[dict]:
+    try:
+        return json.loads(_held_file(root).read_text(encoding="utf-8"))["held"]
+    except (OSError, ValueError, KeyError):
+        return []
 
 
 def _write_file(path: Path, data: dict, prefix: str) -> None:
@@ -264,9 +309,12 @@ def clicked(root: Path, url: str, seen: str | None, head: str | None) -> tuple[d
     return change(root, go)
 
 
-def add(root: Path, url: str, ticket: str | None, by: str, first: bool = False, **extra) -> tuple[dict, bool]:
+def add(
+    root: Path, url: str, ticket: str | None, by: str, first: bool = False, move: bool = False, **extra
+) -> tuple[dict, bool]:
     """Put a pull request at the end of the line. Already waiting or running: that entry, not a second one.
     first: it fixes the red base branch; it goes ahead of every waiting entry not marked first.
+    move: somebody named the ticket, so an entry already in line goes to it and keeps its place (#5784).
     extra: what was seen at add time (base, login)."""
     repo, number = parse_url(url)
     url = f"https://github.com/{repo}/pull/{number}"
@@ -275,7 +323,7 @@ def add(root: Path, url: str, ticket: str | None, by: str, first: bool = False, 
         old = find(rows, url)
         if old and old.get("state") not in FINISHED:
             old.pop("leave", None)  # asked out while its group ran, then wanted again: it stays
-            if ticket and not old.get("ticket"):
+            if ticket and (move or not old.get("ticket")):
                 old["ticket"] = ticket
             if first and not old.get("first"):
                 old["first"] = True
@@ -333,12 +381,13 @@ def remove(root: Path, url: str, by: str) -> bool:
     return change(root, go)
 
 
-def set_state(root: Path, url: str, state: str, why: str, **extra) -> dict | None:
-    """Change the newest entry of url that is not finished. Returns a copy of it, or None."""
+def set_state(root: Path, url: str, state: str, why: str, entry: str | None = None, **extra) -> dict | None:
+    """Change the newest entry of url that is not finished. Returns a copy of it, or None. entry: only the entry
+    with this id; one taken out and added again meanwhile is another one (#6339)."""
 
     def go(rows):
         row = find(rows, url)
-        if row is None or row.get("state") in FINISHED:
+        if row is None or row.get("state") in FINISHED or (entry and row.get("id") != entry):
             return None
         row.update(state=state, why=why, **extra)
         if state in FINISHED:

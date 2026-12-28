@@ -43,30 +43,44 @@ final class FullTestPhoneUITests: XCTestCase {
         }
     }
 
-    /// A new ticket that waits for the network: its row said "Getting started…" twice, and its info opened General chat's.
-    func testANewTicketSaysOnceThatItStarts() {
+    /// Starts a ticket in Pilatus without a network, so that it stays in "Getting started…". The workspace is set:
+    /// without it the sheet takes the one used last, which another test may have changed.
+    private func startTicketOffline() -> XCUIApplication {
+        let pilatus = ["-newTopicLastWorkspace", "ws_pilatus001"]
         let first = launch([])
         XCTAssertTrue(any(first, "room-ws_pilatus001").waitForExistence(timeout: 20))
         sleep(2)   // the snapshot is written
         first.terminate()
-        let app = launch(["-mockFail", "YES", "-openNewChat", "YES"], reset: false)
+        let app = launch(["-mockFail", "YES", "-openNewChat", "YES"] + pilatus, reset: false)
         XCTAssertTrue(app.buttons["nt-type"].waitToTap(timeout: 20)); app.buttons["nt-type"].tap()
         let field = any(app, "topic-field")
         XCTAssertTrue(field.waitForExistence(timeout: 10)); field.tap(); field.typeText("Book the team lunch")
         app.buttons["topic-start"].tap()
         XCTAssertTrue(any(app, "composer").waitForExistence(timeout: 20))
         snap(app, "starting-chat")
+        return app
+    }
+
+    /// The info button of a ticket that is still starting opened General chat's info.
+    func testAStartingTicketHasNoInfoOfAnotherChat() {
+        let app = startTicketOffline()
         let info = any(app, "chat-info")
         if info.exists {
             info.tap(); sleep(2)
             snap(app, "starting-info")
             XCTAssertFalse(app.staticTexts["Your ongoing chat with your helper"].exists, "the info of another chat")
-            app.buttons["BackButton"].firstMatch.tap()
         }
+    }
+
+    /// Its row said "Getting started…" twice. The row cannot be tapped yet, so it is not a button.
+    func testANewTicketSaysOnceThatItStarts() {
+        let app = startTicketOffline()
+        sleep(2)   // the queued ticket is written
         app.terminate()
         let again = launch(["-mockFail", "YES"], reset: false)
         again.openWorkspace("ws_pilatus001")
-        let row = again.buttons.matching(NSPredicate(format: "label CONTAINS 'Getting started'")).firstMatch
+        let mine = NSPredicate(format: "identifier BEGINSWITH 'ticket-s:' AND label BEGINSWITH 'Book the team lunch'")
+        let row = again.descendants(matching: .any).matching(mine).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 20))
         snap(again, "starting-row")
         XCTAssertEqual(row.label.components(separatedBy: "Getting started").count - 1, 1, row.label)

@@ -322,6 +322,9 @@ def add_part(root: Path, name: str) -> dict:
 
 
 def remove_part(root: Path, name: str) -> None:
+    if name not in PARTS:
+        raise Refused(f"There is no part called {name}. Parts: {', '.join(PARTS)}.")
+
     def apply(data: dict) -> None:
         if name in data["parts"]:
             data["parts"][name]["on"] = False  # rules and folder stay for when it is turned on again

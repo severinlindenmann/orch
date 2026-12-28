@@ -3,8 +3,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const KIT = path.resolve(__dirname, '../../../../workspace/src/orch_ui/static');
-const {validate, render, isSafeHttps, LIMITS} = require('../../../../workspace/src/orch_ui/static/blocks.js');
+const KIT = path.resolve(__dirname, '../../../workspace/src/orch_ui/static');
+const {validate, render, isSafeHttps, LIMITS} = require('../../../workspace/src/orch_ui/static/blocks.js');
 class Element {
   constructor(tag) { this.tagName = tag; this.className = ''; this.attributes = {}; this.style = {setProperty(k, v) { this[k] = v; }}; this.children = []; this.text = ''; }
   get childNodes() { return this.children; }
@@ -22,7 +22,7 @@ const tag = name => e => e.tagName === name;
 const cls = name => e => (e.className || e.attributes.class || '').split(' ').includes(name);
 const draw = (doc, opts = {}) => render(doc, {document, ...opts});
 const docOf = (...blocks) => ({schema: 'orch.blocks/1', from: 'job', blocks});
-const folder = path.resolve(__dirname, '../../../../contracts/vectors/blocks');
+const folder = path.resolve(__dirname, '../../../contracts/vectors/blocks');
 assert.ok(fs.existsSync(folder));
 const files = fs.readdirSync(folder).filter(n => n.endsWith('.json')).sort();
 assert.ok(files.length >= 21);
@@ -232,7 +232,7 @@ test('source guard on the master kit', () => {
 });
 test('demo data contains every valid fixture', () => {
   const vm = require('node:vm'), context = {window:{}};
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'blocks-demo-data.js'),'utf8'),context);
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'blocks/blocks-demo-data.js'),'utf8'),context);
   const expected = Object.keys(fixtures).filter(n => n.startsWith('valid-')).sort();
   assert.deepEqual(Array.from(context.window.BLOCK_FIXTURES, f => f.name), expected);
 });

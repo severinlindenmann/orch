@@ -7,18 +7,16 @@ import re
 import shutil
 from urllib.parse import quote
 
+from orch.ghmerge import FILES_SHOWN, MOVED, files_cut
+
 from .store import Refused, parse_url
 
 VIEW = (
     "state,isDraft,baseRefName,headRefOid,number,title,closingIssuesReferences,isCrossRepository,"
-    "reviewDecision,reviews,labels,files,changedFiles"
+    "reviewDecision,reviews,labels,files,changedFiles,headRefName"
 )
 # the commit status the queue sets on what it checked (a develop rule can require it)
 MARK = "orch/merge-queue"
-MOVED = (
-    "RENAMED",
-)  # gh's changeType of a file moved from another path (a copy leaves the old file as it was)
-FILES_SHOWN = 100  # gh's file list of a pull request ends here
 FILES_MOST = 3000  # and GitHub's own whole list here: with this many, some may be left out
 # GitHub also answers 404 when the token cannot see the ref: only this 422 line means the branch is really gone
 GONE = ("reference does not exist",)
@@ -32,16 +30,28 @@ ENDED = {
 LAG_READS = 30  # reads per look at most; a pull request has a few runs, so this is never reached by its own
 
 
-def files_cut(v: dict) -> bool:
-    """The pull request's file list may lack some: gh gave as many as it ever lists, and the whole list could not
-    be read (GitHub.pr sets filesWhole when it was)."""
-    files = v.get("files")
-    return isinstance(files, list) and len(files) >= FILES_SHOWN and v.get("filesWhole") is not True
-
-
 def _first_line(text: str) -> str:
     line = next((x.strip() for x in (text or "").splitlines() if x.strip()), "no reason given")
     return line.removeprefix("X ").removeprefix("! ")[:200]
+
+
+def _cut(compare: dict) -> bool:
+    """GitHub listed only some of the commits."""
+    return int(compare.get("total_commits") or 0) > len(compare.get("commits") or [])
+
+
+def _changes(compare: dict) -> dict | None:
+    """What a compare changes, without where in the file: {name: (status, old name, added and removed lines)}; a
+    file with no patch (binary, very large) by its content. None when GitHub cut the list (300 files)."""
+    files = compare.get("files")
+    if not isinstance(files, list) or len(files) >= 300:
+        return None
+    out = {}
+    for f in files:
+        patch = f.get("patch")
+        lines = f.get("sha") if patch is None else tuple(x for x in patch.split("\n") if x[:1] in ("+", "-"))
+        out[f.get("filename")] = (f.get("status"), f.get("previous_filename"), lines)
+    return out
 
 
 class GitHub:
@@ -175,7 +185,9 @@ class GitHub:
         "pending": [name], "cancelled": [{name, link}]}; None when GitHub did not answer. gh exits 8 while some still run: still read.
         Only the checks that count (prstate.current, the page's rule too): a check of an older run of a workflow
         whose newer run still goes is pending, never failed (#2411). A check GitHub gave a result but still
-        shows as in progress counts by its result (_ended, ORCH-2707)."""
+        shows as in progress counts by its result (_ended, ORCH-2707). gh itself shows only the check that started
+        last, so an old run that was run again hides the newer one: _hidden finds that one (#6504). "hidden" names
+        the red checks that count as passed because of it; the key is there only then."""
         from . import prstate
 
         got = self._run(
@@ -200,7 +212,11 @@ class GitHub:
             ]
         )  # fmt: skip
         bucket = [("pending" if x.get("replaced") else x["row"].get("bucket"), x["row"]) for x in rows]
+        newer = self._hidden(url, [r for b, r in bucket if b == "fail"])
+        bucket = [(newer.get((r.get("link"), r.get("name")), b) if b == "fail" else b, r) for b, r in bucket]
+        green = [name for (_, name), b in newer.items() if b == "pass"]
         return {
+            **({"hidden": green} if green else {}),
             "failed": [
                 {
                     "name": str(r.get("name") or ""),
@@ -217,6 +233,57 @@ class GitHub:
                 if b == "cancel"
             ],
         }
+
+    def _hidden(self, url: str, red: list[dict]) -> dict[tuple, str]:
+        """{(link, name): "pass" | "pending"} of the red checks a newer run of the same workflow already made again
+        (#6504: a check from draft time fails by design, and running it again replays the draft; gh then showed
+        that one instead of the green one of the ready pull request). Only a newer pull_request run of the same
+        workflow on the same commit counts, and in it only a check of the same name that passed: that run still
+        goes = pending. Anything else, or no answer from GitHub: the check stays red."""
+        from .checks import JOB_URL
+
+        repo = url.split("github.com/", 1)[-1].split("/pull/", 1)[0].lower()
+        at = {}
+        for r in red:
+            m = JOB_URL.fullmatch(str(r.get("link") or ""))
+            if m and m[1].lower() == repo:
+                at[(r.get("link"), r.get("name"))] = int(m[2])
+        if not at:
+            return {}
+        v = self._json("pr", "view", url, "--json", "headRefOid")
+        head = str(v.get("headRefOid") or "") if isinstance(v, dict) else ""
+        if not head:
+            return {}
+        got = self._json("api", f"repos/{repo}/actions/runs?head_sha={head}&event=pull_request&per_page=100")
+        rows = got.get("workflow_runs") if isinstance(got, dict) else None
+        runs = {
+            r["id"]: r
+            for r in (rows if isinstance(rows, list) else [])
+            if isinstance(r, dict) and isinstance(r.get("id"), int) and r.get("workflow_id")
+            and r.get("event") == "pull_request" and r.get("head_sha") == head
+        }  # fmt: skip
+        out: dict[tuple, str] = {}
+        passed: dict[int, set[str]] = {}
+        for key, old in at.items():
+            if old not in runs:
+                continue
+            last = max(i for i, r in runs.items() if r["workflow_id"] == runs[old]["workflow_id"])
+            if last == old:
+                continue
+            if runs[last].get("status") != "completed":
+                out[key] = "pending"
+                continue
+            if last not in passed:
+                got = self._json("api", f"repos/{repo}/actions/runs/{last}/jobs?per_page=100")
+                jobs = got.get("jobs") if isinstance(got, dict) else None
+                passed[last] = {
+                    str(j.get("name"))
+                    for j in (jobs if isinstance(jobs, list) else [])
+                    if isinstance(j, dict) and j.get("conclusion") == "success"
+                }
+            if key[1] in passed[last]:
+                out[key] = "pass"
+        return out
 
     def _ended(self, rows: list, repo: str) -> list:
         """rows of `gh pr checks` with every job that has ended but still reads as running put right
@@ -567,6 +634,41 @@ class GitHub:
         words."""
         got = self._run("pr", "merge", url, "--merge", "--match-head-commit", head)
         return "" if got.returncode == 0 else _first_line(got.stderr or got.stdout)
+
+    def newer(
+        self, repo: str, base: str, old: str, new: str, login: str | None
+    ) -> tuple[str, list[dict] | None] | None:
+        """What the commits a pull request got on top of `old` are, for a group that is checking `old`: (why the
+        group may go on with `old`, the files `old` changes). why: "only takes in <base>" (only merge commits, and
+        the pull request changes the same lines as before), "comes from a helper" (every new commit written and
+        committed by `login`, the helpers' account) or "" (anything else, also a rewritten branch). None when
+        GitHub did not answer."""
+        step = self._json("api", f"repos/{repo}/compare/{old}...{new}")
+        before = self._json("api", f"repos/{repo}/compare/{base}...{old}")
+        after = self._json("api", f"repos/{repo}/compare/{base}...{new}")
+        if not all(isinstance(x, dict) for x in (step, before, after)):
+            return None
+        changed = before.get("files")
+        files = None  # cut or not given: the security rule then holds it
+        if isinstance(changed, list) and len(changed) < 300:
+            files = [{"path": f.get("filename")} for f in changed]
+        if step.get("status") != "ahead" or _cut(step) or _cut(after):
+            return "", files
+        added = {c.get("sha") for c in step.get("commits") or []}
+        fresh = [c for c in after.get("commits") or [] if c.get("sha") in added]  # not those of the base
+        if not fresh:
+            return "", files
+        if all(len(c.get("parents") or []) > 1 for c in fresh):
+            was, now = _changes(before), _changes(after)
+            if was is not None and was == now:
+                return f"only takes in {base}", files
+        if login and all(
+            str((c.get(k) or {}).get("login") or "").lower() == login.lower()
+            for c in fresh
+            for k in ("author", "committer")
+        ):
+            return "comes from a helper", files
+        return "", files
 
     def open_prs(self, repo: str, base: str) -> list[dict] | None:
         """The open pull requests into base: {number, headRefOid, headRefName, isDraft}, None when GitHub did not

@@ -211,3 +211,10 @@ def test_the_page_opens_with_the_status_line_and_no_unread_pills():
     assert "Switching needs the account switcher on this computer" not in js
     assert "r.state === 'unknown' ? null" in js
     assert view.index("parts.push(startedToday(m.spread))") < view.index("group('Add an account'")
+
+
+def test_removing_an_account_offers_undo():
+    """ORCH-6585: the message after Remove brings the account back with one click, through the same `restore`."""
+    js = (Path(__file__).resolve().parents[1] / "src/orch_usage/web/usage.js").read_text(encoding="utf-8")
+    assert "say(what, null, () => act('restore', target))" in js
+    assert "window.UI.toast(text, undo || null, kind)" in js

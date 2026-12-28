@@ -13,7 +13,6 @@ const PULSE_LAST = [[15, 'Last 15 min', '15 min'], [60, 'Last 60 min', '60 min']
 const PULSE_FILTERS = [['all', 'All'], ['needs', 'Needs you'], ['files', 'Files'], ['questions', 'Questions'], ['prs', 'Pull requests']];
 const PULSE_ROWS = 8;           // tickets with steps or files drawn as traces; the rest say "N more"
 const PULSE_FOLD = 5 * PULSE_MIN;   // a helper's steps or files with less than this between them are one line
-const PULSE_WORKING = 4 * PULSE_MIN; // a helper line this young: the ticket is working
 const PULSE_KEEP = 3 * 60 * PULSE_MIN; // what the page holds (the widest time choice)
 const PULSE_SEEN = 'orch.pulse.seen';  // when the person last looked at the page (this browser)
 const pulseUi = {byId:new Map(), list:[], pending:[], paused:false, state:'idle', src:null, last:60, f:'all', open:null, sel:null,
@@ -182,23 +181,36 @@ function pulseStates(list) {
   for (const k of Object.values(by)) if (k.state === 'working' && now - k.work > PULSE_FOLD) set(k, k.work + PULSE_FOLD, 'quiet');
   return by;
 }
-// one entry per ticket with a line: its key, title, state now (needs / working / review / done / quiet)
-function pulseTickets(list, needsIds, now = Date.now()) {
+// The helper on a ticket now, as Live says it (ORCH-6585): both read the core's look at the helper, so Pulse never guesses
+// from the age of the last line. null = no helper; Blocked, Waiting and the like keep their word on an idle row.
+function pulseHelper(id, ticket) {
+  const s = window.DashHelpers.helperState(state?.runs?.[id], ticket);
+  return !s ? null : s.state === 'working' || s.state === 'starting' ? {state:'working', word:s.word} : s.state === 'you' ? {state:'needs'} : {state:'idle', word:s.word};
+}
+// The line of the All helpers row: Home's numbers, and who is idle.
+function pulseHelpersWord() {
+  const rows = window.DashHelpers.helperRows(tickets(), state?.runs), working = window.DashHelpers.helpersWorking(rows);
+  const idle = rows.filter(r => r.state === 'idle' && !r.finished).length;
+  return {working, text:working ? working + (working === 1 ? ' helper working' : ' helpers working') + (idle ? ', ' + idle + ' idle' : '')
+    : idle ? 'Nobody is working, ' + idle + (idle === 1 ? ' is idle' : ' are idle') : 'No helper is working'};
+}
+// one entry per ticket with a line: its key, title, state now (needs / working / review / done / idle / quiet)
+function pulseTickets(list, needsIds) {
   const by = {};
   for (const e of list) {
     const id = e.ticket?.id;
     if (!id) continue;
-    const t = by[id] || (by[id] = {id, key:e.ticket.key || '', title:e.ticket.title || '', status:e.ticket.state || '', last:0, lastReal:0, lastHelper:0});
+    const t = by[id] || (by[id] = {id, key:e.ticket.key || '', title:e.ticket.title || '', status:e.ticket.state || '', last:0, lastReal:0});
     t.last = e.t;
     if (pulseCls(e) !== 'upkeep') t.lastReal = e.t;
-    if (pulseWho(e) === 'helper') t.lastHelper = e.t;
     if (e.kind === 'state' && e.data?.to) t.status = e.data.to;
   }
   for (const t of Object.values(by)) {
     const known = typeof ticketOf === 'function' ? ticketOf(t.id) : null;
     if (known) { t.status = known.status || t.status; t.title = known.title || t.title; t.key = typeof known.key === 'string' ? known.key : t.key; }
-    t.state = needsIds.has(t.id) ? 'needs' : now - t.lastHelper < PULSE_WORKING && ['active', 'working', ''].includes(t.status || '') ? 'working'
-      : t.status === 'done' || t.status === 'wontdo' ? 'done' : t.status === 'review' ? 'review' : 'quiet';
+    const helper = pulseHelper(t.id, known || t), done = t.status === 'done' || t.status === 'wontdo';
+    t.state = needsIds.has(t.id) ? 'needs' : done ? 'done' : helper?.state === 'working' || helper?.state === 'needs' ? helper.state : t.status === 'review' ? 'review' : helper ? 'idle' : 'quiet';
+    if (t.state === helper?.state) t.word = helper.word;
   }
   return Object.values(by);
 }
@@ -247,9 +259,10 @@ function pulseTools(counts) {
     iconEl(pulseUi.paused ? 'play' : 'pause'), pulseUi.paused ? 'Go on' + (n ? ' · ' + n + ' new' : '') : 'Pause');
   return h('div', {className:'list-tools pulse-tools', 'data-key':'pulse-tools'}, chips, h('span', {className:'grow'}), seg, pause);
 }
-const pulsePill = s => {
+const pulsePill = (s, word) => {
+  if (s === 'idle') return h('span', {className:'pill'}, word || 'Idle');  // plain, as Live's own
   const w = {needs:['Needs you', 'needs', 'needs'], working:['Working', 'working', 'working'], review:['Review', 'check', ''], done:['Done', 'done', 'done'], quiet:['Quiet', 'todo', '']}[s] || ['Quiet', 'todo', ''];
-  return h('span', {className:'pill' + (w[2] ? ' ' + w[2] : '')}, window.UI?.statusIcon ? window.UI.statusIcon(w[1]) : null, w[0]);
+  return h('span', {className:'pill' + (w[2] ? ' ' + w[2] : '')}, window.UI?.statusIcon ? window.UI.statusIcon(w[1]) : null, word || w[0]);
 };
 const pulseNum = (n, one) => [h('b', {}, String(n)), ' ' + (n === 1 ? one : one + 's')];
 const pulseSet = (node, k, v) => { node.style.setProperty(k, v); return node; };
@@ -277,9 +290,9 @@ function pulseOrder(tickets, win) {
 }
 function pulseMonitor(win, from, now, needsIds) {
   const span = now - from, live = pulseUi.state === 'live' && !pulseUi.paused;
-  const all = pulseTickets(pulseUi.list, needsIds, now), states = pulseStates(pulseUi.list);
+  const all = pulseTickets(pulseUi.list, needsIds), states = pulseStates(pulseUi.list);
   const cnt = (id, c) => win.filter(e => e.ticket?.id === id && pulseCls(e) === c).length;
-  const busy = t => cnt(t.id, 'step') || cnt(t.id, 'file') || t.state === 'working' || t.state === 'needs';
+  const busy = t => cnt(t.id, 'step') || cnt(t.id, 'file') || ['working', 'needs', 'idle'].includes(t.state);
   const seen = all.filter(t => t.last >= from || t.state === 'working' || t.state === 'needs');
   const act = pulseOrder(seen.filter(busy), win);
   const shown = act.slice(0, PULSE_ROWS), quiet = seen.filter(t => !busy(t)).sort((a, b) => b.last - a.last);
@@ -292,9 +305,9 @@ function pulseMonitor(win, from, now, needsIds) {
   const lastWord = PULSE_LAST.find(l => l[0] === pulseUi.last)[1];
   const rows = [h('div', {className:'pulse-row is-head', 'data-key':'pulse-head'}, h('span', {className:'pulse-l meta'}, 'Ticket'), ax, h('span', {className:'pulse-r meta'}, lastWord))];
   const work = win.filter(e => pulseWho(e) === 'helper' && (pulseCls(e) === 'step' || pulseCls(e) === 'file'));
-  const working = all.filter(t => t.state === 'working').length, wsteps = work.filter(e => pulseCls(e) === 'step'), wfiles = work.filter(e => pulseCls(e) === 'file');
+  const {working, text:helpersWord} = pulseHelpersWord(), wsteps = work.filter(e => pulseCls(e) === 'step'), wfiles = work.filter(e => pulseCls(e) === 'file');
   rows.push(h('div', {className:'pulse-row is-all' + (working ? ' is-working' : ''), 'data-key':'pulse-all'},
-    h('div', {className:'pulse-l'}, h('span', {className:'pulse-k'}, h('b', {}, 'All helpers')), h('span', {className:'pulse-t'}, working ? working + (working === 1 ? ' helper working' : ' helpers working') : 'No helper is working')),
+    h('div', {className:'pulse-l'}, h('span', {className:'pulse-k'}, h('b', {}, 'All helpers')), h('span', {className:'pulse-t'}, helpersWord)),
     window.UI.pulseTrace({from, to:now, many:true, steps:wsteps.map(e => e.t), files:wfiles.map(e => ({t:e.t, label:pulseClock(e.t) + ' ' + pulsePlain(e)})), beat:working > 0 && live}),
     h('span', {className:'pulse-r'}, h('span', {className:'pulse-n'}, pulseNum(wsteps.length, 'step'), ' · ', pulseNum(wfiles.length, 'file')),
       h('span', {className:'pulse-last'}, 'on ' + new Set(work.map(e => e.ticket?.id)).size + (new Set(work.map(e => e.ticket?.id)).size === 1 ? ' ticket' : ' tickets')))));
@@ -314,13 +327,15 @@ function pulseMonitor(win, from, now, needsIds) {
     const steps = cnt(t.id, 'step'), files = cnt(t.id, 'file'), lastLine = ev.filter(e => pulseCls(e) !== 'upkeep').pop();
     const right = h('span', {className:'pulse-r'}, h('span', {className:'pulse-n'}, steps || files ? [pulseNum(steps, 'step'), ' · ', pulseNum(files, 'file')] : h('span', {className:'meta'}, 'No steps')),
         lastLine ? h('span', {className:'pulse-last', title:pulseExact(lastLine.t) + ' · ' + pulsePlain(lastLine)}, pulseRel(lastLine.t) + ': ' + pulsePlain(lastLine)) : null);
+    const k = states[t.id], segs = [...(k?.segs || [])];
+    if (t.state !== 'working' && segs.at(-1)?.[1] === 'working') segs.push([Math.max(k.work, segs.at(-1)[0]), 'quiet']);  // it stopped: the line says so too
     const tr = window.UI.pulseTrace({from, to:now, steps:ev.filter(e => pulseCls(e) === 'step').map(e => e.t),
       files:ev.filter(e => pulseCls(e) === 'file').map(e => ({t:e.t, label:pulseClock(e.t) + ' file written: ' + (e.data?.name || pulsePlain(e))})),
-      states:[[from, 'quiet'], ...(states[t.id]?.segs || [])], marks, beat:t.state === 'working' && live});
+      states:[[from, 'quiet'], ...segs], marks, beat:t.state === 'working' && live});
     tr.dataset.pulse = 'open'; tr.dataset.tk = t.id;
     const out = [h('div', {className:'pulse-row is-' + t.state + (open ? ' is-open' : ''), 'data-key':'pulse-row-' + t.id},
       h('button', {type:'button', className:'pulse-l', 'data-pulse':'open', 'data-tk':t.id, 'aria-expanded':String(open), title:label},
-        h('span', {className:'pulse-k'}, h('span', {className:'key'}, t.key || 'Ticket'), pulsePill(t.state)), h('span', {className:'pulse-t'}, t.title)),
+        h('span', {className:'pulse-k'}, h('span', {className:'key'}, t.key || 'Ticket'), pulsePill(t.state, t.word)), h('span', {className:'pulse-t'}, t.title)),
       tr, right)];
     if (open) {
       const lines = pulseFold(ev.filter(e => pulseMatch(e, pulseUi.f))).slice(-30).reverse();

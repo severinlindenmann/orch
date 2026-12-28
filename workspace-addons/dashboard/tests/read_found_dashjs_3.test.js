@@ -130,6 +130,27 @@ test('ticket: the next task typed while the first is being added stays in the bo
   done = add(); answer({ok:true}); await done;   // nothing typed meanwhile: the box is emptied as before
   assert.equal(input.value, '');
 });
+test('ticket: tasks typed quickly with Enter stay tasks of their own, in order; a refused one comes back (ORCH-6547)', async () => {
+  const sent = [], answers = [], said = [], input = h('input', {}); input.value = ''; input.focus = () => {};
+  const c = ticketCtx({act:(op, args) => { sent.push(args.text); return new Promise(r => answers.push(r)); }, el:tag => tag === 'input' ? input : h(tag, {}), button:l => h('button', {}, l)});
+  c.window.orch.toast = text => said.push(text);
+  const form = c.addTaskRow({id:'t_one'}, 'tasks');
+  const enter = async text => { input.value += text; form.listeners.submit({preventDefault() {}}); await flush(); };
+  const answer = async r => { answers.shift()?.(r); await flush(); };
+  await enter('eins'); await enter('zwei'); await enter('drei');
+  assert.equal(input.value, '', 'the box is free for the next words');
+  assert.deepEqual(sent, ['eins'], 'one at a time, so the order stays');
+  await answer({ok:true}); await answer({ok:true}); await answer({ok:true});
+  assert.deepEqual(sent, ['eins', 'zwei', 'drei']);
+  await enter('vier'); await enter('');
+  assert.ok(!said.includes('Type the task first.'), 'a double click on Add is no empty task');
+  input.value = 'fuenf';
+  await answer({ok:false, text:'The ticket is closed.'});
+  assert.equal(input.value, 'vier fuenf');
+  assert.ok(said.includes('The ticket is closed.'));
+  input.value = ''; await enter('');
+  assert.ok(said.includes('Type the task first.'));
+});
 test("ticket: a search typed on one ticket's Files tab does not filter another ticket's files", () => {
   const c = ticketCtx({ticketOf:() => null, fetch:() => new Promise(() => {})});
   const file = n => ({name:n, size:10, mtime:'2026-12-01T09:00:00Z'});

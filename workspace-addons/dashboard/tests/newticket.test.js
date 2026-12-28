@@ -1045,3 +1045,31 @@ test('ORCH-4802: the unsent text survives a reload (the tab store), and a made t
   await reloaded.form.fire('submit');
   assert.equal(m.has('orch.draft.newticket'), false);
 });
+test('ORCH-6585: after a reload the page names the files that must be added again; one that is back leaves the line', async () => {
+  const m = new Map(), sessionStorage = {getItem:k => m.has(k) ? m.get(k) : null, setItem:(k, v) => m.set(k, v), removeItem:k => m.delete(k)};
+  const open = () => setupWith(null, {}, {sessionStorage}), settle = () => new Promise(done => setTimeout(done, 5));
+  const said = s => { const n = walk(s.d).find(n => n.className === 'meta new-ticket-draft'); return n && !n.hidden ? text(n) : ''; };
+  let s = open();
+  s.input.value = 'Plan the spring window'; await s.d.fire('input');
+  await s.drop([{name:'window.png', type:'image/png', size:3}, {name:'prices.pdf', size:3}]); await settle();
+  assert.equal(said(s), '', 'nothing is lost yet');
+  s = open();
+  assert.equal(said(s), 'Your text is back. Please add these files again: window.png, prices.pdf Discard');
+  s = open();
+  assert.match(said(s), /window\.png, prices\.pdf/, 'a second reload still knows them');
+  await s.drop([{name:'window.png', type:'image/png', size:3}]); await settle();
+  assert.equal(said(s), 'Your text is back. Please add this file again: prices.pdf Discard');
+  await s.drop([{name:'prices.pdf', size:3}]); await settle();
+  assert.equal(said(s), 'Your unsent text from before is back. Discard');
+  s = open();
+  await walk(s.d).find(n => n.textContent === 'Discard').click();
+  assert.equal(m.has('orch.draft.newticket'), false);
+  // files without a text, and the files of a part
+  s = open(); await s.drop([{name:'prices.pdf', size:3}]); await settle();
+  s = open();
+  assert.equal(said(s), 'Please add this file again: prices.pdf Discard');
+  await walk(s.d).find(n => n.textContent === 'Discard').click();
+  const step = s.d.newStep(); step.input.value = 'Ask the printer';
+  await step.box.fire('drop', {dataTransfer:{files:[{name:'logo.png', type:'image/png', size:3}]}}); await settle();
+  assert.match(said(open()), /Please add this file again: logo\.png \(part 1\)/);
+});

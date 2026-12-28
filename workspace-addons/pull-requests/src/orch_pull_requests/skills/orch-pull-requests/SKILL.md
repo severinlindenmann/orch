@@ -77,7 +77,7 @@ person says to merge on green; leave it off when a person merges with a Merge ca
     orch pull-requests queue remove <pull request url>
 
 Also works while it is being checked: its group ends within about a minute and the others are checked again without it.
-A new commit on a pull request being checked ends its group the same way, so do not push to one unless you must.
+Do not push to a pull request being checked: a helper's `git push` to its branch is refused while the group runs (take it out first). A new commit that still gets there ends the group only when it brings changes of a person: one that only takes in the base branch, or comes from the helpers' account (the set login), waits its turn and the group goes on with the commit it is checking.
 
 **6. See the checks** (no waiting, no GitHub call of your own)
 
@@ -131,7 +131,8 @@ groups (goal under 6).
   card made while it waits takes it out. One whose card a person answered Merge on that very commit (their own
   pull request) is approved and merged by the queue after its green run.
 - A pull request from a fork is never put on a branch of the repository: it leaves the queue, a person merges it.
-- A pull request that is closed, made a draft, moved to another base branch, gets a new commit or gets changes
+- A pull request that is closed, made a draft, moved to another base branch, gets a new commit (except the two
+  kinds above) or gets changes
   requested while it waits or runs is never merged with its group.
 - Only the GitHub login that added a pull request merges it (or the workspace's set login). With a set login
   the runner and the watcher sign in as it by themselves, also after a restart, when gh keeps a sign-in for it;

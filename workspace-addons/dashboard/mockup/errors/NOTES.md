@@ -99,6 +99,13 @@ Round 2 validation: the shared browser sweep passed all 171 loaded/loading/empty
   (the failed step with its reason, then "Open the dashboard"), `?state=done` ("Opening the dashboard…").
 - No new components: master parts only.
 
+## restarting.html — orch is restarting (ORCH-6586, owner's yes of 28 Dec)
+
+- The few seconds after an update while the dashboard restarts itself: the orch mark and name, one title, one sentence.
+- Product: `workspace/src/orch_ui/static/restarting.html`. `orch_dashboard/selfupdate.py` sends it in one piece (look
+  and script inside), because no file can be asked for while the server is away.
+- No new components: `.door`, `.brand`.
+
 ## One look per page state (26 Nov, dashboard decisions D4-D6, owner picked A)
 - `addon-stopped.html`: an add-on page whose service stopped keeps its name; one notice under it (`.page-notice`):
   what happened, what still works, one green button (Start Factory). Home says the same sentence once.

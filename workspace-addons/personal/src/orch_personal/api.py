@@ -849,8 +849,8 @@ def _inbox_tile(root: Path, part: str, p: dict, needs: list, who: Who) -> dict:
             f"{bad[0]['name']}: {bad[0]['problem']}" if bad else "No source works.",
         )
     elif n:
-        state, status = "attn", f"{n}{'+' if got['cut'] else ''} need you"
-        line = f"{n} {noun}{'' if n == 1 else 's'} need you"
+        state, status = "attn", f"{n}{'+' if got['cut'] else ''} {'needs' if n == 1 else 'need'} you"
+        line = f"{n} {noun} needs you" if n == 1 else f"{n} {noun}s need you"
     elif bad or got["cut"]:
         state, status, line = "ok", "Partly checked", "Nothing needs you in the sources that answered."
     else:

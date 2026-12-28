@@ -6,6 +6,7 @@
 // orch by itself, or, from another computer, its last page shows an error and the person pastes that page's address.
 // Then the window says whose account it is, and only "Use this account" keeps it (workspace/src/orch/mcpweb.py).
 // The pasted address holds a one-time code: it is sent once and never kept, logged or shown again.
+'use strict';
 
 const SIGNIN_POLL_MS = 1500;
 const SIGNIN_ASLEEP = 'The sign-in did not finish. Nothing was changed.';
