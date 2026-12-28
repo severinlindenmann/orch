@@ -39,13 +39,16 @@ relay/src/macsig.rs                  # message signatures version 2 (P-256, a pe
 relay/src/mac.rs                     # a Mac's signed calls and signed results (ORCH-4450)
 relay/tests/mac.rs
 relay/tests/mac_vectors.rs
-workspace-addons/personal/src/orch_personal/maccrypto.py  # the workspace half of message signatures v2 and the Mac seal (ORCH-4452)
+workspace/src/orch/p256seal.py  # message signatures v2 and the seal for a computer with a P-256 key (ORCH-4452, ORCH-5233)
 workspace-addons/personal/src/orch_personal/mac.py        # This Mac: signed requests to a person's Mac, only signed answers count (ORCH-4452)
 workspace-addons/personal/tests/mac_testmac.py            # a test Mac that signs its answers like Companion (ORCH-4452)
 workspace-addons/personal/tests/test_mac.py
 workspace-addons/personal/tests/test_mac_crypto.py
 e2e/scenarios_mac.py                                      # e2e MAC1: signed Mac messages through the real relay (ORCH-4452)
 scripts/gen_mac_vectors.py
+workspace-addons/network-reach/src/orch_reach/trust.py            # network reach: the approved contract's message signatures (ORCH-5232, ORCH-5233)
+workspace-addons/network-reach/src/orch_reach/reach.schema.json   # the contract's own schema, copied
+workspace-addons/network-reach/tests/reachkit.py                  # a test workspace that signs its requests
 contracts/vectors/msgsig-v2-p256.json
 contracts/vectors/mac-check-v1.json
 # The phone's own key (ORCH-1204):

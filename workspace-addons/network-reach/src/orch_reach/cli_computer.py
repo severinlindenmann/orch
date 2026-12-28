@@ -1,0 +1,119 @@
+"""`orch-reach`: what the person at the computer in the customer's network decides (ORCH-5233)."""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import sys
+
+from orch.errors import Refused
+
+from . import computer
+
+
+def _parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="orch-reach",
+        description="Network reach on this computer: which addresses commands of one connected workspace may reach. "
+        "Off until you switch it on.",
+    )
+    sub = p.add_subparsers(dest="what", required=True)
+    sub.add_parser("status", help="what is set, and whether it is on")
+    a = sub.add_parser("address", help="the addresses commands may reach, like db.intern:5432")
+    a.add_argument("do", choices=["add", "remove"])
+    a.add_argument("address", nargs="+")
+    a = sub.add_parser("until", help="the last day, at most 12 months from today")
+    a.add_argument("date", help="like 2027-06-30")
+    a = sub.add_parser("login", help="a password a command uses by its name; it stays on this computer")
+    a.add_argument("do", choices=["set", "remove"])
+    a.add_argument("name", help="like PGPASSWORD")
+    a = sub.add_parser("program", help="more programs of this computer for commands, like psql")
+    a.add_argument("do", choices=["add", "remove"])
+    a.add_argument("name", nargs="+")
+    sub.add_parser("on", help="allow commands")
+    sub.add_parser("off", help="stop at once, also a running command")
+    a = sub.add_parser("log", help="every command, also the refused ones")
+    a.add_argument("--lines", type=int, default=20)
+    sub.add_parser("leave", help="remove network reach from this computer; the log stays")
+    return p
+
+
+def _changed(have: list[str], do: str, names: list[str]) -> list[str]:
+    if do == "add":
+        return [*have, *(n for n in names if n not in have)]
+    if missing := [n for n in names if n not in have]:
+        raise Refused(f"{missing[0]} is not on the list. See: orch-reach status")
+    return [n for n in have if n not in names]
+
+
+def _secret(name: str) -> str:
+    if sys.stdin.isatty():
+        return getpass.getpass(f"{name}: ")
+    return sys.stdin.readline().rstrip("\r\n")
+
+
+def _next(c: computer.Computer) -> str:
+    """The one step that is missing."""
+    s, ws = c.settings(), c._read("keys.json").get("workspace") or {}
+    if not s["addresses"]:
+        return "orch-reach address add <computer:port>"
+    if not s["until"]:
+        return "orch-reach until <date>"
+    if not ws.get("checked"):
+        return "connect this computer to the workspace"
+    return "orch-reach log" if s["on"] else "orch-reach on"
+
+
+def run(argv: list[str], c: computer.Computer) -> None:
+    from . import wire
+
+    a = _parser().parse_args(argv)
+    if a.what == "status":
+        print(computer.settings_text(c))
+        if not sys.platform.startswith("linux"):
+            print(c.no_engine())
+            return
+    elif a.what == "address":
+        names = [wire.address(x) for x in a.address]
+        print(
+            "Allowed addresses:",
+            ", ".join(c.set_addresses(_changed(c.settings()["addresses"], a.do, names))) or "none",
+        )
+    elif a.what == "until":
+        print(f"Nothing runs after {c.set_until(a.date)}.")
+    elif a.what == "login":
+        c.set_login(a.name, _secret(a.name) if a.do == "set" else None)
+        print(f"{a.name} is {'stored on this computer only' if a.do == 'set' else 'removed'}.")
+    elif a.what == "program":
+        have = c.set_programs(_changed(c.settings()["programs"], a.do, a.name))
+        print("Commands can use:", ", ".join(have))
+    elif a.what == "on":
+        c.turn_on()
+        print("On. Commands of the connected workspace may reach the addresses on your list.")
+    elif a.what == "off":
+        c.turn_off()
+        print("Off. Nothing runs, and what commands had stored here is deleted.")
+    elif a.what == "log":
+        p = c.folder / "log.txt"
+        lines = p.read_text(encoding="utf-8").splitlines() if p.exists() else []
+        print("\n".join(lines[-max(1, a.lines) :]) or "Nothing yet.")
+        print(f"The whole log: {p}")
+        return
+    elif a.what == "leave":
+        c.leave()
+        print(f"Removed. The log stays: {c.folder / 'log.txt'}")
+        return
+    print(f"Next: {_next(c)}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    try:
+        run(sys.argv[1:] if argv is None else argv, computer.Computer(computer.home()))
+    except Refused as e:
+        print(e, file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
