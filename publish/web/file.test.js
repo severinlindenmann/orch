@@ -123,7 +123,13 @@ test("csv: quotes, newlines in cells, row cap", () => {
   assert.deepStrictEqual(P.parseCsv("x\ty", "\t", 10).rows, [["x", "y"]]);
 });
 
-test("a table of a Swiss or German Excel: semicolons, tabs and Windows letters make real columns (ORCH-6583)", () => {
+test("a table of a Swiss or German Excel: semicolons, tabs and Windows letters make real columns (ORCH-6583)", (t) => {
+  // Node 20 reads windows-1252 in one go as latin1 (0x80 stays 0x80, not €); browsers do not. As a stream they are right too.
+  const Node = globalThis.TextDecoder;
+  t.after(() => { globalThis.TextDecoder = Node; });
+  globalThis.TextDecoder = class extends Node {
+    decode(bytes, how) { return super.decode(bytes, this.encoding === "windows-1252" ? { ...how, stream: true } : how); }
+  };
   assert.strictEqual(P.tableSep("Name;Betrag\r\nAnna;120,50\r\nJürg;95,00\r\n", "csv"), ";");
   assert.strictEqual(P.tableSep("Name;Betrag, CHF\nAnna;120\n", "csv"), ";");
   assert.strictEqual(P.tableSep('"Müller; Söhne",Betrag\n"a;b",3\n', "csv"), ",");

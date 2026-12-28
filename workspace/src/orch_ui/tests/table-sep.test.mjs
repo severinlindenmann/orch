@@ -16,10 +16,15 @@ class El {
   all(tag) { return [...(this.tag === tag ? [this] : []), ...this.children.flatMap(c => c?.all ? c.all(tag) : [])]; }
   get said() { return (this.words || '') + this.children.map(c => c?.said ?? String(c ?? "")).join(''); }
 }
+// Node 20 (the light check) reads windows-1252 in one go as latin1: byte 0x80 stays 0x80 instead of €. Browsers and newer Node
+// do not. Read as a stream Node 20 is right too, and for one byte per letter that is the same thing.
+class BrowserDecoder extends TextDecoder {
+  decode(bytes, how) { return super.decode(bytes, this.encoding === 'windows-1252' ? {...how, stream: true} : how); }
+}
 function load(bytes) {
   const window = {}, document = {addEventListener() {}, querySelectorAll: () => [], createElement: t => new El(t), createElementNS: (_, t) => new El(t), createTextNode: t => t};
   const fetch = async () => ({ok: true, status: 200, arrayBuffer: async () => bytes.buffer, text: async () => new TextDecoder().decode(bytes)});
-  const c = vm.createContext({window, document, TextDecoder, Uint8Array, fetch, addEventListener() {}, location: {href: 'http://x/'}});
+  const c = vm.createContext({window, document, TextDecoder: BrowserDecoder, Uint8Array, fetch, addEventListener() {}, location: {href: 'http://x/'}});
   for (const f of ['components.js', 'fileviewer.js', 'results.js']) vm.runInContext(read(f), c);
   return window;
 }
