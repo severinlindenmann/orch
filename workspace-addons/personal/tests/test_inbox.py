@@ -414,7 +414,7 @@ def test_teams_reply_is_kept_on_personal_for_the_person(cli, teams, monkeypatch,
         monkeypatch.delenv(k)
     today = jrun(cli, "today")[1]
     tile = next(t for t in today["parts"] if t["part"] == "messages")
-    assert tile["status"] == "1 need you" and tile["rows"][0]["ready"] is True
+    assert tile["status"] == "1 needs you" and tile["rows"][0]["ready"] is True
     need = next(n for n in today["needs_you"] if n["part"] == "messages")
     assert need["title"] == "Lea Brunner waits for your answer" and "not sent" in need["text"]
     from orch_personal import api

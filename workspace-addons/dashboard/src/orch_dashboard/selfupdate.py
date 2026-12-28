@@ -10,6 +10,7 @@ restarts the service instead). Own copy per add-on."""
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import hashlib
 import os
@@ -29,9 +30,23 @@ _lock = threading.Lock()
 _cache: dict = {"at": -1e9, "stamp": None}
 _state: dict = {"restarting": False, "failed": None, "thread": None}
 
+MARK = "data-orch-restarting"
+# Asks until the dashboard itself answers, then loads it. A refresh does not do that (ORCH-6527): on an address with a
+# #place Chrome only jumps inside the page, and one that comes while the server is away ends on an error page.
+SCRIPT = (
+    "const again=()=>setTimeout(async()=>{try{const r=await fetch('/',{cache:'no-store'});"
+    "if(r.ok&&!(await r.text()).includes('"
+    + MARK
+    + "'))return location.reload()}catch{}again()},1000);again()"
+).encode()
 PAGE = (
-    b'<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="2">'
-    b"<title>orch</title><p>orch was updated - restarting...</p>"
+    b'<!doctype html><html lang="en" ' + MARK.encode() + b'><meta charset="utf-8">'
+    b"<title>orch</title><p>orch was updated - restarting...</p><script>" + SCRIPT + b"</script></html>"
+)
+PAGE_CSP = (
+    "default-src 'none'; connect-src 'self'; script-src 'sha256-"
+    + base64.b64encode(hashlib.sha256(SCRIPT).digest()).decode()
+    + "'; frame-ancestors 'self'; base-uri 'none'"
 )
 
 
@@ -212,5 +227,5 @@ def answer(handler) -> bool:
     # a second request while the restart is under way (another tab, a reload) gets the same page
     if not (restart(port, getattr(handler, "root", None)) or _state["restarting"]):
         return False
-    handler._send(200, PAGE, "text/html; charset=utf-8")
+    handler._send(200, PAGE, "text/html; charset=utf-8", csp=PAGE_CSP)
     return True

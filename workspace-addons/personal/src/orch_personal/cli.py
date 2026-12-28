@@ -91,6 +91,12 @@ def _fail(args, msg: str) -> int:
 
 
 def _when(iso: str | None) -> str:
+    """In this computer's own time, as the page says it; a time that names no zone is that already."""
+    try:
+        at = datetime.datetime.fromisoformat(iso or "")
+        iso = at.astimezone().isoformat() if at.tzinfo else iso
+    except ValueError:
+        pass
     return (iso or "")[:16].replace("T", " ")
 
 
@@ -959,7 +965,7 @@ def main(argv=None) -> int:
     s = p(m, "rules", help="what helpers may do with meetings")
     s.add_argument("--read", choices=store.READ)
     s.add_argument("--write", choices=store.WRITE)
-    for part, noun in (("mail", "mail"), ("messages", "chats")):
+    for part, noun in (("mail", "mails"), ("messages", "chats")):
         x = sub.add_parser(
             part, help=f"{noun} that need you; helpers draft replies, never send"
         ).add_subparsers(dest="sub", required=True)
