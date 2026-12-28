@@ -66,6 +66,9 @@ ATTACH_REFUSED = frozenset(
         *("doc", "dot", "docm", "dotm", "xls", "xlt", "xlsm", "xltm", "xlsb", "xlam"),
         *("ppt", "pot", "pps", "pptm", "potm", "ppsm", "ppam", "xla", "xlm", "xlw", "xll", "wll", "ppa"),
         *("sldm",),
+        *("webloc", "inetloc", "fileloc", "website", "rdp", "tool", "application", "xbap"),
+        *("pyz", "pyzw", "mst"),
+        *("mobileconfig", "mdb", "accdb"),
     }
 )
 ATTACH_TYPE = re.compile(r"[a-z0-9_-]{1,16}")
@@ -321,6 +324,7 @@ def _ticket_new(a):
             "keep_key",
             "start_when",
             "space",
+            "choose",
         ),
     )
     flags = [f"--parent={_tid(a['parent'])}"] if a.get("parent") else []
@@ -339,6 +343,8 @@ def _ticket_new(a):
         flags.append(f"--human-review={'yes' if a['human_review'] else 'no'}")
     if _flag(a.get("pinned")):  # ORCH-6227: Pin this ticket on New ticket
         flags.append("--pinned")
+    if _flag(a.get("choose")):  # ORCH-6421: orch chooses what fits (choose_now does it after the answer)
+        flags.append("--choose")
     if _flag(a.get("title_auto")):  # the title is a placeholder: the agent writes the real one
         flags.append("--title-auto")
     if _flag(a.get("plan_first")):
@@ -650,6 +656,24 @@ def _ticket_model(a):
     if a.get("model") not in MODELS:
         raise BadRequest("Pick Haiku, Sonnet, Opus, Fable or let orch pick.")
     return ["ticket", "model", _tid(a.get("ticket")), a["model"]], [], []
+
+
+CHOICE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
+
+
+def _ticket_choices(a):
+    """ORCH-6421: a person takes out or adds what orch chose for a new ticket, or puts a guess right:
+    `orch ticket choices`."""
+    if "was" in a:
+        _only(a, ("ticket", "was", "to"))
+        if not all(isinstance(a.get(k), str) and 0 < len(a[k].strip()) <= 400 for k in ("was", "to")):
+            raise BadRequest("Write what is right instead.")
+        return ["ticket", "choices", _tid(a.get("ticket"))], [f"--change={a['was']}", f"--to={a['to']}"], []
+    _only(a, ("ticket", "id", "out"))
+    if not isinstance(a.get("id"), str) or not CHOICE_ID.fullmatch(a["id"]) or type(a.get("out")) is not bool:
+        raise BadRequest("Pick one from the list.")
+    flag = "--take-out" if a["out"] else "--add"
+    return ["ticket", "choices", _tid(a.get("ticket"))], [f"{flag}={a['id']}"], []
 
 
 def _check_add(a):
@@ -1665,6 +1689,36 @@ def _inbox_space(a):
     if a.get("space") is None:
         return ["inbox", "space"], ["--out"], _inbox_items(a)
     return ["inbox", "space"], [], [*_inbox_items(a), _inbox_sid(a["space"])]
+
+
+def choose_now(root: Path, orch_bin: str, tid) -> threading.Thread | None:
+    """ORCH-6421: title, tasks and choices of a new ticket (`orch ticket choices <id> --fill`), in the background:
+    the ticket is there at once and never waits for it. Core keeps the limits and always writes an answer."""
+    from .relaypull import env_for
+
+    if not isinstance(tid, str) or not TID.fullmatch(tid):
+        return None
+    try:
+        env = env_for(root, orch_bin)
+    except Exception:  # noqa: BLE001  the ticket is saved; the page says no plan came back
+        return None
+
+    def work():
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            _run(
+                [*argv0(orch_bin), "ticket", "choices", tid, "--fill", "--json"],
+                cwd=root,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=90,
+                check=False,
+            )
+
+    t = threading.Thread(target=work, daemon=True, name="ticket-choices")
+    t.start()
+    return t
 
 
 _SORT_ONE = threading.Lock()  # core runs one pass at a time and a second one returns at once: here it waits
@@ -3127,6 +3181,7 @@ OPS = {
     "ticket.order": _ticket_order,
     "ticket.model": _ticket_model,
     "ticket.kind": _ticket_kind,
+    "ticket.choices": _ticket_choices,
     "log": _log,
     "chat.say": _chat_say,
     "chat.read": _chat_read,
@@ -3329,6 +3384,7 @@ EVERYONE_OPS = frozenset(
         *("answer", "question.discard", "review.answer", "review.undo", "log"),
         *("ticket.new", "ticket.paste", "ticket.attach", "ticket.patch", "ticket.changes", "ticket.edit"),
         *("ticket.order", "ticket.model", "ticket.kind", "ticket.field", "ticket.wait", "triage.start"),
+        "ticket.choices",
         "ticket.seen",
         *(
             "check.add",
@@ -4326,6 +4382,8 @@ def run_op(root: Path, orch_bin: str | None, op, args, session: bool = False) ->
                 out.get("attached") if isinstance(out.get("attached"), dict) else {"saved": [], "failed": []}
             )
             out["attached"] = {k: [*note.get(k, []), *more[k]] for k in ("saved", "failed")}
+        if op == "ticket.new" and _flag(args.get("choose")) and isinstance(out, dict):
+            choose_now(root, orch_bin, out.get("id"))  # its files are there by now
         if op == "app.restart" and isinstance(out, dict) and out.get("status") == "failed":
             return 422, app_not_started(args["name"]), None
         return 200, "", out if isinstance(out, dict) else None

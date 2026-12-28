@@ -89,9 +89,16 @@ def _approvals_path() -> Path:
     return addons.home() / "agent-approvals.json"
 
 
-def _entry_key(root: Path, name: str, e: dict) -> str:
+def _entry_key(root: Path, name: str, e: dict, scripts: bool = True, folder: Path | None = None) -> str:
+    """What a yes is bound to: the entry's text and, when it runs a file of this folder, what that file holds
+    (agentscript; folder: in this copy of it). scripts=False: the text alone, as a yes was kept before
+    ORCH-6495."""
+    from orch import agentscript
+
     ws = str(root.resolve())
     doc = [ws, name, e.get("adapter"), e.get("command"), e.get("interactive"), e.get("prompt")]
+    if scripts and (d := agentscript.digest(root, e, folder)):
+        doc.append(d)
     return hashlib.sha256(json.dumps(doc).encode("utf-8")).hexdigest()
 
 
@@ -99,21 +106,55 @@ def _runs_command(e: dict) -> bool:
     return bool(e.get("command") or e.get("interactive"))
 
 
-def agent_approved(root: Path, name: str, e: dict) -> bool:
+def agent_approved(root: Path, name: str, e: dict, folder: Path | None = None) -> bool:
+    """A person said yes to this entry here. folder: with the scripts as they are in this copy of it."""
     if not _runs_command(e):
         return True
     try:
         data = json.loads(_approvals_path().read_text(encoding="utf-8"))
-        return isinstance(data, list) and _entry_key(root, name, e) in data
+        if not isinstance(data, list):
+            return False
+        if _entry_key(root, name, e, folder=folder) in data:
+            return True
+        if folder is not None:
+            return False
+        old = _entry_key(root, name, e, scripts=False)
+        if old not in data:
+            return False
     except Exception:  # noqa: BLE001 - fail closed on anything
         return False
+    # a yes from before the script counted: an update asks nobody again, from now on it is bound to the script
+    # as it is; cannot be written just now: no yes this time, the next look tries again
+    try:
+        approve_agent(root, name, e, instead=old)
+    except (OSError, Refused):
+        return False
+    return True
 
 
-def approve_agent(root: Path, name: str, e: dict) -> None:
+def agent_copy_refused(root: Path, name: str, folder: Path) -> str | None:
+    """Why this workspace's own agent command does not start in `folder`, a ticket's own copy of the
+    workspace: the script it runs there is not one the person allowed. None when it may."""
+    from orch import agentscript
+
+    e = _raw_entries(root).get(name)
+    if e is None or not _runs_command(e) or folder.resolve() == root.resolve():
+        return None
+    if agentscript.same(root, folder, e) or agent_approved(root, name, e, folder):  # or an earlier version
+        return None
+    return (
+        f"The script that '{name}' runs is another one in this ticket's own copy of the folder than the one "
+        "you allowed. Put the same script in both, then start it again."
+    )
+
+
+def approve_agent(root: Path, name: str, e: dict, instead: str | None = None, key: str | None = None) -> None:
     """A person's yes for exactly this command here (the hash covers workspace, name, adapter, command,
-    interactive and prompt: any change asks again)."""
+    interactive, prompt and the folder's files it runs: any change asks again). instead: the kept yes this
+    one takes the place of; gone meanwhile, nothing is written.
+    key: the one the person was shown, so a script that changes right now is not what they said yes to."""
     p = _approvals_path()
-    k = _entry_key(root, name, e)
+    k = key or _entry_key(root, name, e)
     # read, change and replace under one lock: two people's yes at once both stay (ORCH-3855, as ORCH-3719)
     # the lock keeps the file's own name, so the helpers' deny rule for that name covers it too
     with _writing(p.with_name(f".{p.stem}.lock"), p):
@@ -129,12 +170,16 @@ def approve_agent(root: Path, name: str, e: dict) -> None:
             data = []
         if not isinstance(data, list):
             data = []
-        if k in data:
+        if instead is not None:
+            if instead not in data:
+                return
+            data = [x for x in data if x != instead]
+        if k in data and instead is None:
             return
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_name(f"{p.name}.{secrets.token_hex(4)}.tmp")
         try:
-            tmp.write_text(json.dumps(data[-500:] + [k]), encoding="utf-8")
+            tmp.write_text(json.dumps([x for x in data if x != k][-500:] + [k]), encoding="utf-8")
             procs.replace(tmp, p)
         finally:
             tmp.unlink(missing_ok=True)
@@ -202,7 +247,7 @@ def allow_agent(root: Path, name: str, key: str, by: str | None = None) -> str:
         raise Refused(
             "That command cannot be shown safely (too long or odd characters), so it cannot be allowed."
         )
-    approve_agent(root, name, e)
+    approve_agent(root, name, e, key=key)
     return name
 
 
@@ -440,12 +485,12 @@ def copies_mode(root: Path | None) -> str:
 
 
 def copies_max(root: Path | None) -> int:
+    """The person's own number. Unless one is set: as many as helpers may work at once (auto_max), at least
+    DEFAULT_COPIES_MAX. ORCH-6539: 7 helpers with 3 copies refused the fourth its copy again and again."""
     v = _copies_get(root, "copies_max")
-    return (
-        v
-        if isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= MAX_COPIES_MAX
-        else DEFAULT_COPIES_MAX
-    )
+    if isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= MAX_COPIES_MAX:
+        return v
+    return min(MAX_COPIES_MAX, max(DEFAULT_COPIES_MAX, auto_max(root)))
 
 
 def copy_setup(root: Path | None) -> str | None:

@@ -112,6 +112,48 @@
   "manager_task": [],
   "name": "automation",
   "needs": true,
+  "offer": [
+   {
+    "examples": [
+     "Check our competitors' prices every Monday",
+     "Schick mir jeden Freitag eine Zusammenfassung"
+    ],
+    "holds": [
+     "repeat"
+    ],
+    "id": "repeat",
+    "name": "Repeat it",
+    "not_when": "One-time work, also when it has a date or day in it.",
+    "say": "Does it again every day, week or month.",
+    "tell": "Do the work once. Then, after the person's yes, repeat it in the rhythm they named: orch automation repeat (this ticket) and the rhythm.",
+    "when": "The person names a rhythm for the work: every Monday, daily, each month, jeden Freitag.",
+    "words": [
+     "every day",
+     "every week",
+     "every month",
+     "every morning",
+     "every monday",
+     "every tuesday",
+     "every wednesday",
+     "every thursday",
+     "every friday",
+     "weekly",
+     "monthly",
+     "jeden tag",
+     "jede woche",
+     "jeden monat",
+     "jeden morgen",
+     "jeden montag",
+     "jeden dienstag",
+     "jeden mittwoch",
+     "jeden donnerstag",
+     "jeden freitag",
+     "wöchentlich",
+     "monatlich"
+    ],
+    "yes": "It repeats only after your yes. Each run uses your helper plan."
+   }
+  ],
   "orch_api": 1,
   "read_commands": [
    "status",
@@ -441,6 +483,29 @@
   },
   "name": "browse",
   "needs": false,
+  "offer": [
+   {
+    "examples": [
+     "What does a stand at the spring fair cost?",
+     "Schau auf der Webseite der Gemeinde nach, wann die Sammelstelle offen hat"
+    ],
+    "id": "read",
+    "name": "Read web pages",
+    "not_when": "All it needs is in the text or in this workspace. Code that is only to be changed. General knowledge.",
+    "say": "Your helper looks things up on the web.",
+    "tell": "Read the web pages it needs in the workspace's browser and name each source. Only read: sending, posting, buying or creating an account needs the person's yes.",
+    "when": "Facts from the web are needed: prices, places, opening hours, news, a named website, or how a page looks.",
+    "words": [
+     "on the web",
+     "on the internet",
+     "on their website",
+     "look online",
+     "im internet",
+     "im netz",
+     "auf der webseite"
+    ]
+   }
+  ],
   "orch_api": 1,
   "read_commands": [
    "setup-check",
@@ -555,6 +620,10 @@
        "is it running, and where?"
       ],
       [
+       "orch dashboard health",
+       "which part was slow in the last minutes"
+      ],
+      [
        "orch dashboard snapshot",
        "a read-only copy as one file"
       ]
@@ -573,7 +642,18 @@
    }
   ],
   "gitignore": [],
-  "home_card": [],
+  "home_card": [
+   {
+    "args": [
+     "health",
+     "--json"
+    ],
+    "optional": true,
+    "refresh": 60,
+    "size": "wide",
+    "title": "Health"
+   }
+  ],
   "leave": false,
   "manager_task": [],
   "name": "dashboard",
@@ -582,7 +662,8 @@
   "read_commands": [
    "status",
    "setup-check",
-   "remote status"
+   "remote status",
+   "health"
   ],
   "reads_record": false,
   "recommended": true,
@@ -879,6 +960,27 @@
   "manager_task": [],
   "name": "files",
   "needs": false,
+  "offer": [
+   {
+    "examples": [
+     "Use the numbers from last year's budget for the new one",
+     "Such die Offerte vom Schreiner und fass sie zusammen"
+    ],
+    "id": "find",
+    "name": "Use files from here",
+    "not_when": "No such file is meant, or it is attached. Code, an app or a website to be changed.",
+    "say": "Looks in this workspace's files for what it needs.",
+    "tell": "Search this workspace's files first (orch files search) and say which file you used. When it is not there, ask; never guess what it says.",
+    "when": "The person speaks of a document, list, notes or earlier work that is somewhere in this workspace.",
+    "words": [
+     "in our files",
+     "from our files",
+     "find the file",
+     "in unseren dateien",
+     "such die datei"
+    ]
+   }
+  ],
   "orch_api": 1,
   "page": {
    "label": "Open Files",
@@ -1632,6 +1734,28 @@
   "manager_task": [],
   "name": "personal",
   "needs": false,
+  "offer": [
+   {
+    "examples": [
+     "What did the landlord write about the heating?",
+     "Beantworte die Mail von Frau Keller zum Termin"
+    ],
+    "id": "mail",
+    "name": "Use your mail",
+    "not_when": "The mail's text is already here, or only a new text is to be written.",
+    "say": "Looks in your mail. A reply is only a draft for you.",
+    "tell": "Look in the person's mail by their rules (orch personal mail). A reply is only a draft, you never send it. When Mail is not turned on or shows nothing, say so and ask.",
+    "when": "Something is to be looked up in the person's own mailbox, or a mail that is there is to be answered.",
+    "words": [
+     "in my mail",
+     "my inbox",
+     "my mailbox",
+     "in meinen mails",
+     "in meiner mailbox",
+     "mein postfach"
+    ]
+   }
+  ],
   "orch_api": 1,
   "page": {
    "label": "Open Personal",
@@ -1903,6 +2027,24 @@
   },
   "name": "pull-requests",
   "needs": true,
+  "offer": [
+   {
+    "examples": [
+     "The login page is blank on Safari, please fix",
+     "Füge auf der Einstellungsseite einen Dunkelmodus hinzu"
+    ],
+    "id": "open",
+    "name": "Pull request",
+    "not_when": "A text, a plan, research, a question, or a cause is only to be found. A request too vague to know that code changes.",
+    "say": "The change goes in as a pull request. You merge it.",
+    "tell": "Deliver the change as a pull request linked on this ticket. Do not merge it: the person merges.",
+    "when": "Code, an app or a website of this workspace is to be fixed, built or changed.",
+    "words": [
+     "pull request",
+     "open a pr"
+    ]
+   }
+  ],
   "orch_api": 1,
   "read_commands": [
    "status",

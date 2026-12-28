@@ -1,8 +1,10 @@
 import hashlib
 import os
+import signal
 import stat
 import subprocess
 import tarfile
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -246,11 +248,13 @@ def test_a_workspace_users_command_always_starts_in_the_root_folder(tmp_path, mo
     """ORCH-5003: whatever a caller passes, root does not change into a folder before runuser."""
     seen = {}
 
+    real = subprocess.Popen
+
     def fake(argv, **kw):
         seen.update(kw)
-        return subprocess.CompletedProcess(argv, 0, "", "")
+        return real(["true"], **kw)
 
-    monkeypatch.setattr(pinned.subprocess, "run", fake)
+    monkeypatch.setattr(pinned.subprocess, "Popen", fake)
     pinned.System().run(pinned.as_user("kunde-a", str(tmp_path), ["true"]), cwd=tmp_path)
     assert seen["cwd"] == Path("/") and seen["start_new_session"] is True
 
@@ -272,12 +276,25 @@ def test_a_command_past_its_time_limit_is_a_plain_refusal(monkeypatch):
 
 
 def test_a_workspace_users_program_never_gets_roots_terminal(monkeypatch):
-    seen = []
-    monkeypatch.setattr(
-        pinned.subprocess, "run", lambda argv, **k: seen.append(k) or SimpleNamespace(returncode=0)
-    )
-    pinned.System().run([pinned.RUNUSER, "-u", "kunde-a", "--", "true"])
-    pinned.System().run([pinned.RUNUSER, "-u", "kunde-a", "--", "tee"], stdin="x")
-    pinned.System().run(["true"])
-    assert [k["start_new_session"] for k in seen] == [True, True, False]
-    assert [k["input"] for k in seen] == ["", "x", None]
+    """Its input is empty or what the caller gives, and its session is its own."""
+    monkeypatch.setattr(pinned, "RUNUSER", "/bin/sh")
+    show = "cat; ps -o pgid= -p $$ | tr -d ' ' | grep -qx $$ && echo own"
+    assert pinned.System().run(["/bin/sh", "-c", show]).stdout == "own\n"
+    assert pinned.System().run(["/bin/sh", "-c", show], stdin="x\n").stdout == "x\nown\n"
+
+
+def test_a_child_left_behind_does_not_hold_up_the_run(monkeypatch):
+    """#5887: a workspace program that ended counts as done, also while its child keeps the output open."""
+    monkeypatch.setattr(pinned, "RUNUSER", "/bin/sh")
+    t0 = time.monotonic()
+    r = pinned.System().run(["/bin/sh", "-c", "sleep 30 & echo $!; echo no >&2; exit 3"], check=False)
+    os.kill(int(r.stdout), signal.SIGKILL)
+    assert time.monotonic() - t0 < 15
+    assert (r.returncode, r.stderr) == (3, "no\n")
+
+
+def test_a_workspace_users_program_past_its_time_limit_is_ended(monkeypatch):
+    monkeypatch.setattr(pinned, "RUNUSER", "/bin/sh")
+    monkeypatch.setattr(pinned, "RUN_LIMIT", 0)
+    with pytest.raises(Refused, match="did not finish"):
+        pinned.System().run(["/bin/sh", "-c", "exec sleep 30"])

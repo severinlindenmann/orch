@@ -34,7 +34,7 @@ function toast(t,kind='ok'){orch.toast(t,kind)}
 function toastUndo(text,undo,done){const t=orch.toast(text,'ok');if(!undo)return t;const b=el('button',{type:'button',class:'ghost',onclick:async()=>{busy(b,true,'Undoing…');try{await undo();t.querySelector('[aria-label="Dismiss notification"]')?.click();toast(done||'Undone');await route()}catch(e){busy(b,false);showError(null,e)}}},'Undo');t.querySelector('.grow')?.after(b);return t}
 function clearToast(){clearTimeout(toastTimer);$('#toast').hidden=true;document.querySelectorAll('.toast').forEach(t=>t.remove())}
 function focusSoon(n){if(n&&n.isConnected){n.setAttribute('tabindex','-1');n.focus({preventScroll:false})}}
-function focusMain(sel){focusSoon(document.querySelector(sel||'#app h1'))}
+function focusMain(sel){focusSoon(document.querySelector(sel||'#app h1')||document.querySelector('#app h2'))} // the sign-in page has only an h2
 // Named-verb confirmation instead of the browser's OK/Cancel. Resolves true only on the verb button.
 function confirmDialog(title,text,verb,keep='Cancel'){return new Promise(res=>{
  const d=el('dialog',{class:'dialog','aria-labelledby':'cf-t'},el('h2',{id:'cf-t'},title),text?el('p',{},text):null,
@@ -183,7 +183,7 @@ function renderReviews(){const box=reviewSheet&&reviewSheet.isConnected?reviewSh
  reviewSheet.querySelector('h2').textContent='Needs your OK · '+items.length;
  // A handled change keeps its place in the list, so its result line shows where the card was.
  box.replaceChildren(...workspaces.filter(w=>hasChange(w)||reviewNotes[w.id]).map(w=>hasChange(w)?reviewCard(w):note(w.id)),
- items.length?null:el('p',{class:'meta muted'},'Nothing left to review.'))}
+ ...(items.length?[]:[el('p',{class:'meta muted'},'Nothing left to review.')]))}
 // ORCH-3440 (overview A): one "Needs you" list, one line each with what it is about and one button.
 let newProblems=0,newestProblem='',problemsError=null,peopleCount=null,oldLinks={count:0};
 async function stopOldLinks(){if(!await confirmDialog('Stop all old browser links now?','Every browser that signed in with a link is signed out now. People sign in with their relay account where the workspace has the Web app on.','Stop old links'))return;const r=await api('/old-browser-links/stop','POST');oldLinks={count:0,ended:true};const n=r.stopped||0;toast(n+(n===1?' old browser link stopped':' old browser links stopped'));await route()}
@@ -208,7 +208,7 @@ function oldLinksRow(rows){if(oldLinks.count&&!oldLinks.ended)rows.push([oldLink
 function updateBanner(){const b=refreshDraft?refreshDraft.root.querySelector('#needs'):$('#needs');if(!b)return;const rows=needsRows();
  b.replaceChildren(el('div',{class:'card-h'},el('h2',{},'Needs you'),el('span',{class:'count'},String(rows.length))),...rows.map(([t,line,act])=>el('div',{class:'card-row needs-row'},el('div',{class:'grow'},el('h3',{},t),line?el('p',{class:'meta muted'},line):null),act)),
   // ORCH-5655: reports that could not be read are not "nothing": say so, with Try again.
-  problemsError?el('div',{class:'card-row needs-row','data-load-error':'problems'},el('div',{class:'grow'},el('h3',{},'Problem reports could not be loaded'),el('p',{class:'meta muted'},plainError(problemsError))),button('Try again',()=>route(),'outline sm')):rows.length?null:el('div',{class:'card-row'},el('p',{class:'meta muted'},'Nothing needs you.')))}
+  ...(problemsError?[el('div',{class:'card-row needs-row','data-load-error':'problems'},el('div',{class:'grow'},el('h3',{},'Problem reports could not be loaded'),el('p',{class:'meta muted'},plainError(problemsError))),button('Try again',()=>route(),'outline sm'))]:rows.length?[]:[el('div',{class:'card-row'},el('p',{class:'meta muted'},'Nothing needs you.'))]))}
 function hasChange(w){const p=w.pending;if(!p)return false;const dd=p.description!==null&&p.description!==undefined&&p.description!==w.description,tt=p.tags&&JSON.stringify(p.tags)!==JSON.stringify(w.tags||[]);return !!(dd||tt)}
 function feedRow(m,n){return el('div',{class:'card-row feed'},el('span',{class:'feed-icon'},uiIcon('send')),el('div',{},el('h3',{},readable(m).split('\n')[0]+(n>1?' ×'+n:'')),el('p',{},name(m.from)+' → '+name(m.to)),el('p',{},ago(m.created_at)+' · '+(typeLabel[m.type]||'Update'))))}
 let networkRules=[];
@@ -682,13 +682,19 @@ function relayCode(rc){
  const host=String(rc.origin||'').replace(/^https?:\/\//,'');
  if(rc.state==='ready')return panel("Your relay's code",el('div',{class:'form-body'},el('div',{class:'copy-wrap'},el('pre',{class:'copy-box',id:'relay-code'},rc.fingerprint),button('Copy',()=>copy(rc.fingerprint))),
   el('p',{},'Before your relay connects with another relay, you and its admin read your codes to each other on a call.'),
+  // #6101: the name partners see; its address until the admin gives one.
+  el('div',{class:'row'},el('p',{class:'grow',id:'relay-name'},'Partners see this relay as ',el('strong',{},rc.name||host)),button('Change name',()=>relayNameSheet(rc,host),'outline')),
   // ORCH-3778: one quiet line at the bottom, no raw http:// address (owner rule: no Details toggles).
-  el('p',{class:'meta muted'},'Partners reach it at '+(rc.name&&rc.name!==host?rc.name+' ('+host+')':host)+'. Back up the database and the master key together: the keys are kept in the database.')));
+  el('p',{class:'meta muted'},'Partners reach it at '+host+'. Back up the database and the master key together: the keys are kept in the database.')));
  const cmd='orch-relay admin keys new --confirm-lost';
  return panel("Your relay's code",el('div',{class:'form-body'},el('p',{class:'voice-status'},el('span',{class:'chip danger'},'Keys lost'),' This relay cannot show its code: its keys are missing or the master key cannot open them.'),
   el('p',{},'Restore the database and the master key from the same backup. If there is no backup, run this on the server. New keys give this relay a new code: every relay it was connected with must connect again.'),
   el('div',{class:'copy-wrap'},el('pre',{class:'copy-box'},cmd),button('Copy',()=>copy(cmd)))));
 }
+function relayNameSheet(rc,host){let d;
+ const f=form(async f=>{const n=f.elements.relayName.value.trim();await api('/relay-card','PUT',{name:n||null});await orch.close(d);toast('Name saved.');await route();focusMain()},
+  field('Name partners see',input('relayName',rc.name===host?'':rc.name,{maxLength:80,placeholder:'e.g. Acme AG',autocomplete:'off'}),'Leave it empty to show the address, '+host+'. Partners you are connected with see a new name within a day.'),el('div',{class:'actions'},submit('Save')));
+ d=sheet('Name of this relay',f);f.elements.relayName.focus()}
 async function signaturesPage(v){
  const [data,rc]=await Promise.all([api('/signing-keys'),api('/relay-card').catch(()=>null)]);if(v!==epoch)return;const rows=data.workspaces||[];const on=!!data.require_signed;
  const sigAct=(w,path,label,busyLabel,done,cls,key)=>button(label,async()=>{await api('/signing-keys/'+enc(w.workspace)+'/'+path,'POST',{key_id:key.key_id,kind:key.kind});toast(done);await route();focusMain()},cls,busyLabel);
@@ -968,7 +974,7 @@ function newPhoneSheet(){const result=el('div',{class:'stack'}),who=el('div',{cl
  // ORCH-4504: a phone belongs to a person and reaches what the person may; access is given on People
  const chosen=()=>{who.replaceChildren(el('div',{class:'row'},el('span',{class:'meta muted'},'Belongs to'),el('strong',{class:'grow'},person.name),button('Change',()=>{person=null;personFinder(who,x=>{person=x;chosen()})},'outline')),sub(person.devices===false?'Phones and browsers are off for '+person.name+': this phone reaches no workspace until you turn them on in People.':'It reaches the workspaces '+person.name+' has a right on: '+canOpenText(person)+'.'))};
  personFinder(who,x=>{person=x;chosen()});
- const f=form(async f=>{const nm=f.elements.name.value.trim();if(!nm)throw new FieldError('Give it a name.','name');if(!person)throw new Error('Pick the person this phone belongs to.');const r=await api('/phones','POST',{name:nm,person:person.id,kind:'phone'});f.hidden=true;result.replaceChildren(el('h3',{},'Scan with your phone'),sub('Open the orch app and scan this code. It works once, for 24 hours.'),el('pre',{class:'copy-box'},r.link),el('div',{class:'actions'},button('Copy link',()=>copy(r.link),'primary'),button('Done',()=>route())));try{result.prepend(qr(r.qr_svg))}catch(e){showError(null,e)}},
+ const f=form(async f=>{const nm=f.elements.name.value.trim();if(!nm)throw new FieldError('Give it a name.','name');if(!person)throw new Error('Pick the person this phone belongs to.');const r=await api('/phones','POST',{name:nm,person:person.id,kind:'phone'});f.hidden=true;result.replaceChildren(el('h3',{},'Scan with your phone'),sub('Open the orch app and scan this code. It works once, for 24 hours.'),el('pre',{class:'copy-box'},r.link),el('div',{class:'actions'},button('Copy link',()=>copy(r.link),'primary'),doneMaking(result)));try{result.prepend(qr(r.qr_svg))}catch(e){showError(null,e)}},
   sub('A phone belongs to a person. Give access on People. A browser needs no code: the person signs in with their relay account.'),field('Name',chk(input('name','',{maxLength:100,placeholder:'e.g. Anna phone',autocomplete:'off'}),needs('Give it a name.'))),who,submit('Show code'));
  d=sheet('New phone code',f,result);f.elements.name.focus()}
 async function phones(v){
@@ -1089,7 +1095,9 @@ function accessPicker(cur,roles,legend='Can open'){
  return {node,reset,value:()=>roles?Object.fromEntries(known()):known().map(([id])=>id)};
 }
 function canOpenText(p){const e=Object.keys(p.workspaces||{}).filter(id=>workspaces.some(w=>w.id===id));return e.length===1?wsName(e[0]):e.length?e.length+' workspaces':'No workspace yet'}
-function setupLink(box,r,line){box.replaceChildren(el('h3',{},'Send this setup link'),sub(line),el('pre',{class:'copy-box'},r.setup_url),el('div',{class:'actions'},button('Copy link',()=>copy(r.setup_url),'primary'),button('Done',()=>route())))}
+function setupLink(box,r,line){box.replaceChildren(el('h3',{},'Send this setup link'),sub(line),el('pre',{class:'copy-box'},r.setup_url),el('div',{class:'actions'},button('Copy link',()=>copy(r.setup_url),'primary'),doneMaking(box)))}
+// The code or link is there: Done and Close both end on a fresh list with the new person or phone in it.
+function doneMaking(box){const d=box.closest('dialog');d.onclosed=()=>route();return button('Done',()=>orch.close(d))}
 const SETUP_LINE=n=>'Send it to '+n+'. They open it, choose a password and set up their authenticator app. It works once, for 24 hours, and is shown only now.';
 async function resetPerson(p){if(!await confirmDialog('Make a new setup link for '+p.name+'?','Their password, authenticator app and recovery codes stop working. They set up again with the new link.','Make new link'))return;const r=await api('/people/'+enc(p.id)+'/reset','POST');const box=el('div',{class:'stack'});sheet('Setup link for '+p.name,box);setupLink(box,r,SETUP_LINE(p.name))}
 async function removePerson(p){const n=(p.phones||[]).length;if(!await confirmDialog('Remove '+p.name+'?','They can no longer sign in to any workspace with this relay'+(n?', and their '+(n===1?'phone is':n+' phones are')+' removed':'')+((p.browsers||[]).length?', and their browsers are signed out':'')+'. This cannot be undone.','Remove person'))return;await api('/people/'+enc(p.id),'DELETE');toast(p.name+' removed');await route();focusMain()}
@@ -1270,7 +1278,7 @@ for(const event of ['pointerdown','keydown','input','change'])document.addEventL
 window.addEventListener('scroll',()=>{activity++},{passive:true});
 function refreshAllowed(){
  return !!token&&!pageLoading&&!document.hidden&&lastRoute!==null&&!hashState().params.get('open')&&
-  !document.querySelector('dialog[open],.more-menu [aria-expanded=true],[aria-busy=true],[data-busy]')&&
+  !document.querySelector('#install-prompt,dialog[open],.more-menu [aria-expanded=true],[aria-busy=true],[data-busy]')&& // the connect text is shown only once: it stays until the person leaves
   ![...app.querySelectorAll('form')].some(f=>f.getClientRects().length)&&
   !app.contains(document.activeElement)&&!document.body.classList.contains('menu-open');
 }

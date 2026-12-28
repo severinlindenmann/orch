@@ -21,3 +21,28 @@ subtitle = "Manage the files you share outside this workspace."
 icon = "share"
 order = 60
 panel = "links"
+
+# What it can do for a new ticket (ORCH-6421, contracts/addon-manifest.md "Offers for a new ticket")
+[[offer]]
+id = "link"
+name = "A page others open by link"
+say = "The result becomes a page you can pass on."
+when = "Other people are to see the result: share it, a link for the team, a page for customers."
+not_when = "The person only wants to see it themselves, or people are to answer on it."
+examples = ["Make a launch plan I can share with the team by link", "Mach daraus eine Seite, die ich dem Kunden schicken kann"]
+words = ["publish it", "share a link", "by link", "public link", "als link", "link teilen", "veröffentliche"]
+tell = "Make the result a page. Publish it only after the person's yes."
+yes = "Shared only after your yes. Anyone who has the link can open it. You can turn it off."
+holds = ["file", "app", "settings", "domain", "extend", "restart"]
+
+[[offer]]
+id = "answers"
+name = "A page where people answer"
+say = "People open a link and answer; you get the result."
+when = "Several people are to answer, vote, sign up or pick a date."
+not_when = "Only the person themselves decides, or one person is to be asked."
+examples = ["Ask everyone which Friday suits them", "Umfrage an alle, was wir zu Mittag bestellen"]
+words = ["poll", "survey", "ask everyone", "let people vote", "umfrage", "frag alle", "abstimmen lassen"]
+tell = "Make a small page where people answer and the answers come back to this ticket. Publish it only after the person's yes."
+yes = "Shared only after your yes. Anyone who has the link can open it. You can turn it off."
+holds = ["file", "app", "settings", "domain", "extend", "restart"]

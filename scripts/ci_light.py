@@ -22,7 +22,8 @@ The group set (--group, ORCH-1177): the before-merge checks of a merge queue gro
 copy of the group commit (the queue's local check, ORCH-1123/1124). Every text check, brand wording, contracts,
 ruff check and format check of the workspace and of every add-on CI checks, the whole-tree rule tests and the
 workspace tests that read the changed code (or a 1/4 sample; --all-tests: every not-slow one), then the suites of the
-add-ons the group touched; at most WORKERS test workers. The rest runs after the merge (ORCH-1120). It stops at the
+add-ons the group touched; at most WORKERS test workers. The brand tests and the smokes run next to the others; a
+"step times:" line says how long the longest steps took. The rest runs after the merge (ORCH-1120). It stops at the
 first red and ends with one line: "local check: PASS (...)" or "local check: FAIL at <step> (...)"; exit 0 green,
 1 red, 2 a smoke still running past its limit (TIMEOUT line: GitHub checks the group). The failed step's name
 goes to the file named by ORCH_CHECK_FAILED when that is set.
@@ -136,7 +137,7 @@ E2E_SMOKE_STEP = {"name": "e2e smoke", "cwd": ".", "cmd": "e2e/run.sh smoke-offl
 # workspace tests. brand/tests/test_ci_group_set.py fails when server or phone code names a contract not listed.
 SERVER_CONTRACTS = (
     r"contracts/(look|relay-api|relay-signin|publish-api|crypto|msgsig|tool-alert|blocks|chat-groups|transcription"
-    r"|message-standard|relay-partners|mcp-return|common)[^/]*$"
+    r"|message-standard|relay-partners|mcp-return|mcp-shared|common)[^/]*$"
     r"|contracts/(message|message-v2|phone-api|workspaces|subscriber-event)\.schema\.json$"
     r"|contracts/(look|vectors|review|examples/message)/|contracts/examples/ticket/valid-refs\.json$"
 )
@@ -146,7 +147,7 @@ SERVER_CONTRACTS = (
 W2W = (
     r"workspace/src/orch/builtin/relay/|workspace/src/orch/(relay|chat|msg|phone_)[^/]*\.py$"
     r"|workspace/src/orch/(cli_chat|people|cli_people|ticketchats)\.py$|workspace-addons/automation/src/"
-    r"|contracts/(relay-api|message|phone-api)[^/]*$|e2e/scenarios_w2w\.py$|e2e/fixtures/w2w-agent/"
+    r"|contracts/(relay-api|message|phone-api)[^/]*$|e2e/scenarios_w2w\.py$|e2e/dash_chat_lines\.cjs$|e2e/fixtures/w2w-agent/"
     r"|\.github/workflows/e2e-w2w\.yml$"
 )
 GITHUB_ONLY = re.compile(
@@ -332,10 +333,11 @@ def left_out(ran: list[str]) -> str:
 
 
 # With xdist (ORCH-4872): one after another they took 130-168 s on GitHub, most of it waiting for a shell or a lock
-BRAND_CMD = (
-    "uv run -q --no-project --python '>=3.11' --with pytest --with pytest-xdist python -m pytest -q -n auto"
+BRAND_RUN = (
+    "uv run -q --no-project --python '>=3.11' --with pytest --with pytest-xdist python -m pytest -q -n {}"
     " -p no:cacheprovider brand/tests"
 )
+BRAND_CMD = BRAND_RUN.format("auto")
 GENERATED = {
     "name": "generated files are current (shipped_addons.json)",
     "cwd": "workspace",
@@ -508,6 +510,7 @@ def rules_plan(texts: dict[str, str]) -> list[dict]:
 
 
 # -- the group set (--group) -----------------------------------------------------------------------------------
+BRAND_WORKERS = 4  # of the brand tests in the group set, which run next to the other steps
 WORKERS = 8  # test workers at most when the host has no slots; else its worker budget (host_slot, ORCH-4863)
 ADDON_JOB = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$")
 ADDON_DIR = re.compile(r"^\s+working-directory:\s*workspace-addons/([A-Za-z0-9_-]+)\s*$")
@@ -600,9 +603,12 @@ def group_plan(
         {"name": "Windows paths", "cwd": ".", "cmd": "python3 scripts/check_windows_paths.py"},
         {"name": "contract vectors", "cwd": ".", "cmd": f"python3 scripts/check_contracts.py --base {q(base)}"},
         {
+            # next to the others with a few workers (ORCH-1124): alone and one after another it was 119-173 s of every
+            # group on this Mac, most of it waiting; few, because the rule tests run at the same time on all workers
             "name": "brand wording and tokens",
             "cwd": ".",
-            "cmd": "uv run -q --no-project --with pytest python -m pytest -q -p no:cacheprovider brand/tests",
+            "cmd": BRAND_RUN.format(min(BRAND_WORKERS, WORKERS)),
+            "background": True,
         },
         {
             "name": "contracts",
@@ -748,6 +754,13 @@ def run_group(steps: list[dict], env: dict[str, str], out=lambda line: print(lin
     order = {id(s): i for i, s in enumerate(steps, 1)}
     back: list[list] = []  # [step, process, log, started]
     running: list[subprocess.Popen] = []
+    took_s: dict[str, float] = {}  # step name -> seconds; a step next to the others: when it was first seen ended
+
+    def times() -> None:
+        """One line, longest first: a slower check says by itself which step it was (the queue logs it)."""
+        most = sorted(took_s.items(), key=lambda x: -x[1])[:8]
+        if most:
+            out("step times: " + ", ".join(f"{name} {secs:.0f} s" for name, secs in most))
 
     def spawn(s: dict, **kw) -> subprocess.Popen:
         p = subprocess.Popen(s["cmd"], shell=True, cwd=ROOT / s["cwd"], env=env, stdin=subprocess.DEVNULL,
@@ -756,6 +769,7 @@ def run_group(steps: list[dict], env: dict[str, str], out=lambda line: print(lin
         return p
 
     def red(s: dict, code: int | str) -> int:
+        times()
         for b in back:
             _kill(b[1])
         for b in back:  # what each smoke said, also when it was stopped
@@ -787,6 +801,7 @@ def run_group(steps: list[dict], env: dict[str, str], out=lambda line: print(lin
             code = "timeout"
         if code is None:
             return None
+        took_s.setdefault(b[0]["name"], time.monotonic() - b[3])
         out(f"== [{order[id(b[0])]}/{n}] {b[0]['name']} (ran next to the others, {time.monotonic() - start:.0f} s in)")
         out(_tail(b[2], 10_000))
         return code
@@ -808,7 +823,7 @@ def run_group(steps: list[dict], env: dict[str, str], out=lambda line: print(lin
             if s.get("background"):
                 continue
             out(f"== [{order[id(s)]}/{n}] {s['name']}  $ (cd {s['cwd']} && {s['cmd']})")
-            p = spawn(s)
+            p, began = spawn(s), time.monotonic()
             while p.poll() is None:  # a smoke that turns red stops this step at once, not when it ends
                 try:
                     p.wait(timeout=1)
@@ -819,21 +834,27 @@ def run_group(steps: list[dict], env: dict[str, str], out=lambda line: print(lin
                     # green waits for its turn below, however long this step takes (groups 2579, 2582 and 2628 of
                     # 22 Nov: a green e2e smoke was called red, exit 0, when a long step passed its 600 s mark)
                     done = b[1].poll()
+                    if done is not None:
+                        took_s.setdefault(b[0]["name"], time.monotonic() - b[3])
                     late = done is None and time.monotonic() - b[3] > BACKGROUND_SECS
                     if done is not None and done != 0 or late:
                         _kill(p)
                         return red(b[0], ended(b))
+            took_s[s["name"]] = time.monotonic() - began
             if p.returncode != 0:
                 return red(s, p.returncode)
-        while back:
-            code = ended(back[0])
-            if code is None:
+        while back:  # all of them, not the first in line: a red one is told at once and under its own name
+            for b in list(back):
+                code = ended(b)
+                if code is None:
+                    continue
+                if code != 0:
+                    return red(b[0], code)
+                back.remove(b)
+                b[2].close()
+            if back:
                 time.sleep(1)
-                continue
-            b = back.pop(0)
-            b[2].close()
-            if code != 0:
-                return red(b[0], code)
+        times()
         out(f"local check: PASS ({n} steps, {time.monotonic() - start:.0f} s)")
         return 0
     finally:

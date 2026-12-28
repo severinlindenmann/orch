@@ -59,6 +59,8 @@ final class PerfLog: NSObject {
         var screens: [String: ScreenStats] = [:]
         /// The worst late frames (50 ms and more), at most `keepEvents`.
         var worst: [Event] = []
+        /// The last hang (250 ms and more), also one too small to stay among the worst (ORCH-4240).
+        var lastHang: Date?
     }
     static let keepEvents = 80
 
@@ -114,6 +116,7 @@ final class PerfLog: NSObject {
             merged.screens[k] = s
         }
         let mine = stored.worst
+        merged.lastHang = [old.lastHang, stored.lastHang].compactMap { $0 }.max()
         stored = merged
         for e in mine { keep(e) }
     }
@@ -134,6 +137,7 @@ final class PerfLog: NSObject {
         var s = stored.screens[screen] ?? ScreenStats()
         s.activeSeconds += gap; s.frames += 1
         let (ms, late) = Self.classify(gap: gap, frame: frame)
+        if late == .hang { stored.lastHang = now }
         if let late {
             s.hitchMs += ms
             switch late { case .hitch: s.hitches += 1; case .freeze: s.freezes += 1; case .hang: s.hangs += 1 }
@@ -151,6 +155,15 @@ final class PerfLog: NSObject {
             stored.worst.sort { $0.ms > $1.ms }
             stored.worst.removeLast(stored.worst.count - Self.keepEvents)
         }
+    }
+
+    /// The last freeze of 250 ms or more: seen here, or in one of Apple's hang reports (ORCH-4240).
+    func lastFreeze() async -> Date? {
+        let seen = stored.lastHang
+        let apple: Date? = await withCheckedContinuation { c in
+            Self.io.async { c.resume(returning: MetricInbox.newestHang()) }
+        }
+        return [seen, apple].compactMap { $0 }.max()
     }
 
     /// The open screen's kind, from the chats tab's navigation (no ids).
@@ -296,8 +309,10 @@ final class MetricInbox: NSObject, MXMetricManagerSubscriber, @unchecked Sendabl
         let dir = PerfLog.folder
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let hex = SHA256.hash(data: data).prefix(8).map { String(format: "%02x", $0) }.joined()
-        let name = "\(prefix)-\(hex).json"   // the same report twice is one file
-        try? data.write(to: dir.appendingPathComponent(name), options: .atomic)
+        let url = dir.appendingPathComponent("\(prefix)-\(hex).json")   // the same report twice is one file
+        // Never written again: its date says when it first came, and every launch hands the past reports over again.
+        guard !FileManager.default.fileExists(atPath: url.path) else { return }
+        try? data.write(to: url, options: .atomic)
         let mine = files(prefix: prefix)
         for old in mine.dropLast(14) { try? FileManager.default.removeItem(at: old) }
     }
@@ -308,6 +323,17 @@ final class MetricInbox: NSObject, MXMetricManagerSubscriber, @unchecked Sendabl
         return all.filter { $0.lastPathComponent.hasPrefix(prefix + "-") }
             .map { ($0, (try? $0.resourceValues(forKeys: Set(keys)).contentModificationDate) ?? .distantPast) }
             .sorted { $0.1 < $1.1 }.map(\.0)
+    }
+
+    /// When the newest report with a hang in it came.
+    static func newestHang() -> Date? {
+        files(prefix: "diagnostics").reversed()
+            .first { (try? Data(contentsOf: $0)).map(namesAHang) ?? false }
+            .flatMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
+    }
+
+    static func namesAHang(_ data: Data) -> Bool {
+        ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any]).map { $0["hangDiagnostics"] != nil } ?? false
     }
 
     static func read(prefix: String) -> [Any] {

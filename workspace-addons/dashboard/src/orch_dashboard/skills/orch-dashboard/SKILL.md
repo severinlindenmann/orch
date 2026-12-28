@@ -35,6 +35,7 @@ one tab for every add-on that is turned on and has a page. It follows changes by
     orch dashboard start     # only the dashboard
     orch dashboard start --port 8501   # always this port for this workspace (auto: forget it)
     orch dashboard status    # is it running, and where?
+    orch dashboard health    # the page is slow: which part was it in the last 15 minutes?
     orch dashboard stop
 
 `orch dashboard` runs it in the foreground and prints its address (usually 127.0.0.1:8420).

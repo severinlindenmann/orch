@@ -1,0 +1,23 @@
+{
+  "jsonrpc": "2.0",
+  "id": 7,
+  "result": {
+    "resultType": "input_required",
+    "content": [
+      {
+        "type": "text",
+        "text": "1 customer found"
+      }
+    ],
+    "structuredContent": {
+      "count": 1
+    },
+    "isError": false,
+    "_meta": {
+      "io.severin.orch/mcp-shared": {
+        "call": "mc_k3v9q2m7x1c8b4n6",
+        "code": null
+      }
+    }
+  }
+}

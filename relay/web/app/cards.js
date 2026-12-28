@@ -78,14 +78,24 @@
     if (!u) { loadBlob(id); return ''; }
     return u === 'loading' ? '' : u === 'failed' ? null : u;
   }
-  async function loadBlob(id) {
-    blobUrls.set(id, 'loading');
+  // One that failed on a bad line is asked for again by itself, after 5 s, then 10, 20, 40 and every minute (ORCH-6537:
+  // it stayed a name until the page was loaded again); one the relay does not have or give is not.
+  const BLOB_AGAIN = 5000;
+  async function loadBlob(id, tries = 0) {
+    if (!tries) blobUrls.set(id, 'loading');
     try {
       const h = DEV.web ? webHeaders() : { 'X-Orch-Phone': DEV.id, Authorization: 'Bearer ' + DEV.token };
       const r = await fetch('/v1/phone/blobs/' + encodeURIComponent(id), { headers: h, credentials: DEV.web ? 'same-origin' : 'omit', cache: 'no-store' });
-      if (!r.ok) throw new Error(String(r.status));
-      blobUrls.set(id, URL.createObjectURL(await r.blob()));
-    } catch (_) { blobUrls.set(id, 'failed'); }
+      if (!r.ok) throw Object.assign(new Error(String(r.status)), { status: r.status });
+      const got = await r.blob();
+      if (!blobUrls.has(id)) return; // signed out meanwhile
+      blobUrls.set(id, URL.createObjectURL(got));
+    } catch (x) {
+      if (!blobUrls.has(id)) return;
+      blobUrls.set(id, 'failed');
+      if (![400, 401, 403, 404, 410].includes(x.status)) setTimeout(() => { if (blobUrls.get(id) === 'failed') loadBlob(id, tries + 1); }, Math.min(60000, BLOB_AGAIN * 2 ** Math.min(tries, 6)));
+      if (tries) return; // it is drawn as failed already
+    }
     redraw();
   }
   function leafHtml(leaf, files) {

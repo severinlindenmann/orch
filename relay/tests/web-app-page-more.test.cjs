@@ -14,7 +14,7 @@ const read = (f) => fs.readFileSync(path.join(WEB, f), 'utf8');
 // the order of api.rs app_js(); the last line hands the test what it looks at
 const PARTS = ['core', 'data', 'feed', 'cards-v2', 'cards', 'signin', 'screens', 'more', 'offline', 'main'];
 const SRC = `${read('app/rules.js')}\n;\n(function () {\n'use strict';\n${PARTS.map((p) => read('app/' + p + '.js')).join('\n')}
-;window.__app = { P, D, V, S, speak, cut, startWeb, startRec, stopRec, sendText, recEnd: () => finishRec(rec), draftOf: (c) => drafts[c], moreClick, openView, answerQ, ticketPane, F, H, needsItems, needsHtml, ticketsShown, ticketsHtml, unreadOf, chatsHtml, hiddenHereHtml, hereSync, readUndoEnd, render, refresh, get DEV() { return DEV; } };\n})();\n`;
+;window.__app = { P, D, V, S, speak, cut, startWeb, startRec, stopRec, sendText, recEnd: () => finishRec(rec), draftOf: (c) => drafts[c], moreClick, openView, answerQ, ticketPane, F, H, needsItems, needsHtml, ticketsShown, ticketsHtml, unreadOf, chatsHtml, hiddenHereHtml, hereSync, readUndoEnd, render, refresh, blobUrl, blobsDrop, groupPane, installRow, installDismiss, keepFocus, setShared: (v) => { SHARED = v; }, get DEV() { return DEV; } };\n})();\n`;
 
 // Anything on the page: takes every call, keeps what is set on it.
 function el() {
@@ -42,7 +42,7 @@ function idb(kept) {
 // One page load. `net(path, opts)` answers every request (a thrown error = no connection); `local` is what the
 // browser kept in localStorage, `kept` in IndexedDB; `mic()` hands out a microphone. Returns the page's own state,
 // what it asked the relay, every line it showed at the bottom (toasts), the players and the page's parts by selector.
-function load({ net, local = {}, kept = {}, mic, tab }) {
+function load({ net, local = {}, kept = {}, mic, tab, blobAgain }) {
   const calls = [], toasts = [], audios = [], byId = {};
   const one = (k) => (byId[k] = byId[k] || el());
   let shown = '';
@@ -65,8 +65,8 @@ function load({ net, local = {}, kept = {}, mic, tab }) {
     fetch: async (p, o = {}) => { calls.push({ path: p, method: o.method || 'GET', headers: o.headers || {} }); return net(p, o); },
   };
   ctx.window = ctx;
-  vm.runInNewContext(SRC, ctx);
-  return { app: ctx.__app, calls, toasts, audios, one, body: ctx.document.body };
+  vm.runInNewContext(blobAgain ? SRC.replace(/BLOB_AGAIN = \d+/, 'BLOB_AGAIN = ' + blobAgain) : SRC, ctx);
+  return { ctx, app: Object.assign(ctx.__app, { groupsOf: ctx.OrchWebRules.groupsOf }), calls, toasts, audios, one, body: ctx.document.body };
 }
 const settle = async (until, what) => {
   for (let i = 0; i < 400; i++) { if (until()) return; await tick(5); }
@@ -508,4 +508,67 @@ test('relay admin page: stopping one old browser link says "1 old browser link s
   assert.strictEqual(await said(1), '1 old browser link stopped');
   assert.strictEqual(await said(3), '3 old browser links stopped');
   assert.strictEqual(await said(0), '0 old browser links stopped');
+});
+
+// ---- the full test of 28 Dec (ORCH-6537) ----
+test('a shared computer: Not now on the install row takes it away, and nothing is kept for the next person', async () => {
+  const local = {};
+  const { app } = await signedIn({ local, net: relay() });
+  app.setShared(true); app.V.installPrompt = { prompt() {} };
+  assert.match(app.installRow(), /Install orch on this device/);
+  app.installDismiss();
+  assert.strictEqual(app.installRow(), '', 'the click does something');
+  assert.ok(!Object.keys(local).some((k) => /install/.test(k)), 'a shared computer keeps nothing');
+});
+
+test('a picture that failed on a bad line comes once the line is back; one that is gone is not asked for again', async () => {
+  let bad = true;
+  const asked = (id) => calls.filter((c) => c.path === '/v1/phone/blobs/' + id).length;
+  const { app, calls } = await signedIn({ net: relay((p) => {
+    if (p === '/v1/phone/blobs/b_gone') return json(404, {});
+    if (p.startsWith('/v1/phone/blobs/')) { if (bad) throw new TypeError('Failed to fetch'); return file(); }
+    return null;
+  }), blobAgain: 10 });
+  app.blobUrl('b_pic'); app.blobUrl('b_gone');
+  await settle(() => app.blobUrl('b_pic') === null && app.blobUrl('b_gone') === null, 'both failed');
+  bad = false;
+  await settle(() => /^blob:/.test(app.blobUrl('b_pic') || ''), 'the picture is there without a reload');
+  await tick(60);
+  assert.strictEqual(asked('b_gone'), 1, 'the relay said it is gone: asked once');
+  bad = true; app.blobUrl('b_later'); await settle(() => app.blobUrl('b_later') === null, 'failed');
+  app.blobsDrop(); await tick(5); const n = asked('b_later'); await tick(80);
+  assert.strictEqual(asked('b_later'), n, 'after the sign-out nothing is asked for any more');
+});
+
+test('a group shows the files: one I sent without words, before and after the host has it, and one the host shared', async () => {
+  const host = 'ws_aaaaaaaaaa', ticket = 't_grp001', at = '2026-12-28T10:00:00Z';
+  const members = [{ ws: host, name: 'Depot four' }, { ws: 'ws_bbbbbbbbbb', name: 'Depot five' }];
+  const g = (seq, id, body) => ({ message: { id, from: host, to: 'phones', type: 'text', ticket, created_at: at, body: { group: { id: 'grp_' + ticket, host, title: 'Launch', members, seq }, ...body } } });
+  const mine = (id, body) => ({ message: { id, from: 'ph_web1', to: host, type: 'text', ticket, created_at: at, body } });
+  const { app } = await signedIn({ net: relay((p) => (p.startsWith('/v1/phone/blobs/') ? file() : null)) });
+  const names = { [host]: 'Depot four', ws_bbbbbbbbbb: 'Depot five' };
+  const flyer = [{ blob_id: 'b_0000000000000001', name: 'flyer.pdf', size: 2048, mime: 'application/pdf' }];
+  const list = { blob_id: 'b_0000000000000002', name: 'prices.csv', size: 900, kind: 'file', title: 'Prices' };
+  const draw = (items) => { app.D.messages = items; return app.groupPane(app.groupsOf(items, names, ['ph_web1'])[0]); };
+  const first = g(1, 'm_1', { text: 'We can print it.', by: 'ws_bbbbbbbbbb' });
+  assert.match(draw([first, mine('m_f', { text: '', attachments: flyer })]), /flyer\.pdf/, 'a file without words is not an empty bubble');
+  assert.strictEqual(draw([first, mine('m_l', { load: true })]).includes('msg-row mine'), false, 'a ticket opened on one of my devices is no empty bubble');
+  const echoed = draw([first, mine('m_g', { text: 'The flyer', attachments: flyer }), g(2, 'm_2', { text: 'The flyer', by: 'you', via: 'phone', phone: 'ph_web1', echo_of: 'm_g', origin: { id: 'm_g', from: 'ph_web1', at }, update: { kind: 'note' } })]);
+  assert.strictEqual(echoed.split('The flyer').length - 1, 1, 'my text stands once');
+  assert.match(echoed, /flyer\.pdf/, 'and keeps its file once the host has it');
+  const shared = draw([first, g(2, 'm_3', { text: 'Prices', by: 'ws_bbbbbbbbbb', update: { kind: 'note' }, ticket_view: { title: 'Launch', attachments: [list, { ...list, blob_id: 'b_0000000000000003', name: 'other.csv' }] }, shared_files: [list.blob_id] })]);
+  assert.match(shared, /prices\.csv/, 'a file shared with the group stands in it');
+  assert.doesNotMatch(shared, /other\.csv/, 'only the shared one');
+});
+
+test('a redraw gives the keyboard back to the button it was on', async () => {
+  const { app, ctx } = await signedIn({ net: relay() });
+  const on = (dataset, more = {}) => ({ id: '', name: '', dataset, tagName: 'BUTTON', closest: () => null, matches: () => false, ...more });
+  const found = []; let got = 0;
+  const root = { querySelectorAll: (s) => { found.push(s); return [{ focus() { got += 1; } }]; }, querySelector: () => null };
+  ctx.document.activeElement = on({ openChat: 'ws_a' });
+  app.keepFocus(root)();
+  assert.strictEqual(got, 1); assert.strictEqual(found.pop(), 'button[data-open-chat="ws_a"]');
+  ctx.document.activeElement = on({});
+  assert.strictEqual(app.keepFocus(root), null, 'a button nothing tells apart is not guessed');
 });

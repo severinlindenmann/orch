@@ -11,7 +11,7 @@ module.exports = {
     const form = page.locator('.new-ticket-page');
     await form.getByPlaceholder(/What should the helper do/).fill(
       `Test the order hook of the lunch shop.\nSend one test order to https://shop.example.com/hook?token=${TOKEN}`);
-    await act('ticket.new', () => form.getByRole('button', { name: 'Save ticket' }).click(), { refused: true });
+    await act('ticket.new', () => form.getByRole('button', { name: 'Create ticket' }).click(), { refused: true });
     const offer = form.locator('.new-ticket-key');
     await offer.waitFor();
     must(/so nothing was saved/.test(await offer.innerText()), 'the refusal says nothing was saved');

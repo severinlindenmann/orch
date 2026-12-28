@@ -52,6 +52,13 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
   check('ORCH-5655 with 101 workspaces the second page is read: 101 in the list and in the counts',()=>{assert.deepEqual(asked,['?limit=100','?limit=100&after=ws_n099']);assert.equal(d.querySelectorAll('[data-row]').length,101);
    assert.equal(d.querySelector('#count-workspaces').textContent,'101');assert.equal(d.querySelector('#count-files').textContent,'101')});
   w.portalDemo.workspaces=keep;w.fetch=real;await w.testPortal.render();await tick()}
+ // ORCH-6528: 130 apps come in two pages; until the second is loaded the heading says so.
+ {const real=w.fetch,keep=w.portalDemo.workspaces,one=i=>({name:'app-'+i,workspace:keep[0].id,status:'running',stack:'static',expires_at:null});w.portalDemo.workspaces=keep.map((x,i)=>({...x,apps:i?0:130}));
+  w.fetch=async(url,opts={})=>{const u=new w.URL(url,w.location.href);if(u.pathname!=='/admin/api/apps')return real(url,opts);const more=u.searchParams.get('after');
+   return {status:200,ok:true,json:async()=>({items:Array.from({length:more?30:100},(_,i)=>one((more?100:0)+i)),next:more?null:'app-99'})}};
+  await go('apps');await tick();const heading=()=>d.querySelector('.page-heading p').textContent,first=heading();click(d.querySelector('#more-apps'));await tick();
+  check('ORCH-6528 Apps counts the loaded ones and names the total until all are there',()=>{assert.equal(first,'Showing 100 of 130 · 100 running · 0 stopped');assert.equal(heading(),'130 running · 0 stopped')});
+  w.portalDemo.workspaces=keep;w.fetch=real}
  const demoFetch=w.fetch;let finish;w.fetch=(...args)=>new Promise(resolve=>{finish=()=>resolve(demoFetch(...args))});const pending=w.testPortal.render();click(d.querySelector('#sign-out'));finish();await pending;
  check('PFX-04 sign out forgets key; pending response cannot restore page',()=>{assert.equal(w.sessionStorage.getItem('orch_admin'),null);assert.equal(d.querySelector('#admin-token').value,'');assert.equal(d.querySelector('#login-form label').textContent,'Access key');assert.equal(d.querySelector('[data-row]'),null)});
  check('ORCH-3049 the version is gone after sign out',()=>assert.equal(d.querySelector('#ver').textContent,''));

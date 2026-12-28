@@ -107,9 +107,25 @@ def test_port_wait_is_bounded(monkeypatch):
     now = [0.0]
     monkeypatch.setattr(procs.time, "monotonic", lambda: now[0])
     monkeypatch.setattr(procs.time, "sleep", lambda seconds: now.__setitem__(0, now[0] + seconds))
-    monkeypatch.setattr(procs.socket, "create_connection", MagicMock())
+    monkeypatch.setattr(procs, "_port_free", MagicMock(return_value=False))
     assert not procs.wait_port_free(8430)
     assert now[0] == pytest.approx(5)
+
+
+def test_a_free_port_is_known_at_once_and_a_taken_one_is_not():
+    """ORCH-6486: Windows refuses a connection to a free port only after 2 s, so the 0.1 s probe never saw a
+    free port: every start waited 5 s and a kept port always counted as taken (red on Windows without it)."""
+    import socket
+    import time
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        s.listen()
+        port = s.getsockname()[1]
+        assert not procs.wait_port_free(port, 0.2)
+    t0 = time.monotonic()
+    assert procs.wait_port_free(port)
+    assert time.monotonic() - t0 < 2
 
 
 def test_a_probe_with_a_deadline_ends_itself(tmp_path):
@@ -319,3 +335,29 @@ def test_a_lock_outside_a_workspace_still_makes_its_folder(tmp_path):
     (tmp_path / "ws").mkdir()
     with procs.file_lock(tmp_path / "ws" / ".orch" / "run" / "x.lock", wait=0) as got:
         assert got  # the folder is there and `.orch` is new (orch init): made as before
+
+
+_SIDE_STOP = """
+import signal, sys, threading, time
+from orch import procs
+procs.end_on_stop_signal(lambda: print("last words", flush=True))
+def side():
+    time.sleep(0.5)  # the main thread is asleep by now
+    signal.pthread_kill(threading.get_ident(), signal.SIGTERM)
+    time.sleep(60)
+threading.Thread(target=side, daemon=True).start()
+try:
+    time.sleep(60)
+finally:
+    time.sleep(0.6)  # its own clean-up is not cut off by a second signal
+    print("cleaned up", flush=True)
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+def test_a_server_ends_whichever_thread_the_stop_signal_lands_on():
+    """Linux hands it to a side thread now and then while that thread starts a program: the main thread
+    slept on, and the server kept its port although stop had said "stopped" (ORCH-6498)."""
+    cmd = [sys.executable, "-c", _SIDE_STOP]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=10, check=False)
+    assert (r.returncode, r.stdout) == (0, "last words\ncleaned up\n"), r.stderr

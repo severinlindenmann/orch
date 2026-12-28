@@ -1,0 +1,17 @@
+{
+  "call": "mc_k3v9q2m7x1c8b4n6",
+  "at": "2027-01-08T09:30:00Z",
+  "workspace": "ws_abc1234567",
+  "server": "crm",
+  "tool": "find_customer",
+  "result": "ok",
+  "code": null,
+  "ms": 412,
+  "sent": 301,
+  "received": 188,
+  "args": "5d1c0a9be7f34280",
+  "count": 1,
+  "arguments": {
+    "query": "Muster AG"
+  }
+}

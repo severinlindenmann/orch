@@ -170,7 +170,7 @@
       <div class="actions">${mode === 'button' ? '<button type="button" class="btn outline sm" data-install-go>Install</button>' : ''}<button type="button" class="btn ghost sm" data-install-no>Not now</button></div></div>`;
   }
   const INSTALL_NO = 'orch.app.install-no';
-  function installDismissed() { try { return localStorage.getItem(INSTALL_NO) === '1'; } catch (_) { return true; } }
+  function installDismissed() { if (V.installHidden) return true; try { return localStorage.getItem(INSTALL_NO) === '1'; } catch (_) { return true; } }
   function installDismiss() { try { if (!SHARED) localStorage.setItem(INSTALL_NO, '1'); } catch (_) { /* private window */ } V.installHidden = true; }
 
   // ---- a chat: a workspace's own conversation, with the open questions of its tickets as cards ----
@@ -526,10 +526,21 @@
     return () => { for (const [sel, v] of got) { const n = root.querySelector(sel); if (n && !n.value) n.value = v; } };
   }
   // A field the person is typing in keeps its words, place and focus across a redraw (matched by id or data key).
+  // Anything else the keyboard is on (a button, a fold, the messages) is found again by what it is for; null when nothing
+  // tells it apart (ORCH-6537: every redraw put the keyboard back at the start of the page).
+  function placeOf(el) {
+    const own = (e) => (e && Object.keys(e.dataset).length ? e.tagName.toLowerCase() + Object.keys(e.dataset).map((k) => `[data-${k.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase())}="${CSS.escape(e.dataset[k])}"]`).join('') : null);
+    const inside = (e, s) => { const o = own(e); return o && o + ' ' + s; };
+    return own(el) || (el.tagName === 'SUMMARY' ? inside(el.parentElement, '> summary') : el.type === 'submit' ? inside(el.closest('form'), '[type="submit"]') : el.matches('.b-scroll') ? '.b-scroll' : null);
+  }
   function keepFocus(root) {
     const el = document.activeElement;
     const sel = el.id ? '#' + CSS.escape(el.id) : el.name && el.closest('form') && el.closest('form').dataset.own ? `[data-own="${CSS.escape(el.closest('form').dataset.own)}"] [name="${el.name}"]` : el.dataset.comment ? `[data-comment="${CSS.escape(el.dataset.comment)}"]` : el.dataset.pinText ? `[data-pin-text="${CSS.escape(el.dataset.pinText)}"]` : el.name ? `[data-composer] [name="${el.name}"]` : null;
-    if (!sel || !('value' in el)) return null;
+    if (!sel || !('value' in el)) {
+      const place = placeOf(el); if (!place) return null;
+      const nth = Math.max(0, [...root.querySelectorAll(place)].indexOf(el));
+      return () => { const n = root.querySelectorAll(place)[nth]; if (n) n.focus({ preventScroll: true }); };
+    }
     const v = el.value, s = el.selectionStart, e = el.selectionEnd;
     return () => { const n = root.querySelector(sel); if (!n) return; n.value = v; n.focus(); try { n.setSelectionRange(s, e); } catch (_) { /* not a text field */ } };
   }

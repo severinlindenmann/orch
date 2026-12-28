@@ -615,6 +615,20 @@ def test_check_runs_in_a_clean_copy_with_a_throwaway_home(ws, check_repo):
     assert git.run("worktree", "list", "--porcelain").stdout.count("worktree ") == 1  # the copy is gone
 
 
+def test_a_green_check_logs_how_long_its_steps_took(ws, check_repo, monkeypatch):
+    git, heads = _copy(ws, check_repo)
+    code = "print('step times: rule tests 90 s, ruff 9 s'); print('local check: PASS (2 steps, 99 s)')"
+    monkeypatch.setattr(settings, "check_command", lambda root: _cmd(code))
+    r, _ = make(ws, StatusHub({1: {}}), BuiltGit())
+    lines: list[str] = []
+    monkeypatch.setattr(r, "make_git", lambda repo: git)
+    monkeypatch.setattr(r, "log", lines.append)
+    res = r.local_check(REPO, heads["1"], heads["base"])
+    assert res.verdict == localcheck.GREEN
+    assert lines[-1] == f"Local check on {heads['1'][:12]}: step times: rule tests 90 s, ruff 9 s"
+    assert localcheck.step_times("no such line") == ""
+
+
 def test_banned_words_run_on_their_own_before_the_check(ws, check_repo):
     git, heads = _copy(ws, check_repo)
     res = localcheck.run(git, heads["2"], heads["base"], _cmd("raise SystemExit(0)"))

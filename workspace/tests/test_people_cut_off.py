@@ -80,6 +80,20 @@ def test_cut_drops_only_that_phone_on_the_relay(proj, run, rel, team):
     assert _paired(rel) == [MAX, NEW]
 
 
+def test_a_paired_phone_of_nobody_can_be_removed(proj, run, rel, team):
+    """ORCH-6537: Settings, Relay shows Remove on every paired phone; one that belongs to nobody yet answered
+    "That phone is not in the list" and stayed."""
+    code, out, _ = run("people", "cut", NEW)
+    assert code == 0 and rel.dropped == [NEW] and "sees nothing more" in out
+    assert _paired(rel) == [LEA, MAX]
+    gone = next(p for p in people.view(proj)["phones"] if p["id"] == NEW)
+    assert gone["cut"] and gone["person"] is None and gone["name"] == "Pixel"
+    with pytest.raises(people.PhoneRefused):
+        people.who_sent(proj, NEW, "write")
+    with pytest.raises(Refused, match="not in the list"):
+        people.cut(proj, "ph_nobody00001")  # neither paired nor known: as before
+
+
 def test_removing_a_person_drops_all_their_phones(proj, run, rel, team):
     people.tie(proj, NEW, "Max")  # Max has two phones
     code, out, _ = run("people", "remove", "Max")

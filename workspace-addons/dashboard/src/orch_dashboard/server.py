@@ -10,11 +10,12 @@ import json
 import os
 import re
 import secrets
+import socket
 import sys
 import threading
 import time
 from collections.abc import Callable
-from functools import partial
+from functools import partial, wraps
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
@@ -51,6 +52,7 @@ from .data import (
     patch_settings,
 )
 from .events import Revisions
+from .parts import Waiting
 from .state_cache import StateCache
 from .views import ViewPuller
 
@@ -734,6 +736,20 @@ BROWSE_SCREEN = {
 }
 
 
+def _timed(answer):
+    """Health names a page answer that takes too long, or never comes (parts.Waiting, ORCH-6428)."""
+
+    @wraps(answer)
+    def timed(self):
+        waiting = getattr(getattr(self, "server", None), "waiting", None)
+        if waiting is None:
+            return answer(self)
+        with waiting.on(self.path.partition("?")[0]):
+            return answer(self)
+
+    return timed
+
+
 class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
     timeout = 10  # a short body must not hold a thread (and a connection idle this long is closed)
     # ORCH-3907: a connection carries more than one request. Over the private network every new connection to
@@ -996,10 +1012,12 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             path == "/" + APP_MANIFEST
         ):  # ORCH-4388: a browser fetches it without the sign-in cookie; no data in it
             return True
+        if local and path == "/ready" and self.nonce:
+            # orch's start/stop check: answered only with a proof of the start secret, no data. Before the
+            # sign-in: that look reads the key folders, and a starting server is asked again and again
+            return True
         if self._signed_in() or getattr(self, "_frame", None) or self._frame_static(path):
             return True
-        if local and path == "/ready" and self.nonce:
-            return True  # orch's start/stop check: answered only with a proof of the start secret, no data
         if (
             path == "/signin/door"
         ):  # ORCH-3035: only whether the password door is on (no data), for the login screen
@@ -1631,6 +1649,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         host = (self.headers.get("Host") or "").strip().lower()
         return origin.lower() in (f"http://{host}", f"https://{host}")
 
+    @_timed
     def do_GET(self):
         self._t_in = time.perf_counter()  # the speed chip's ping says how long this request was in here
         self._trace()
@@ -1980,7 +1999,12 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             t_wait = time.perf_counter()
             rev = str(state.get("rev") or "")
             # X-Orch-Boot: which run of the dashboard this is (a lost click's "unknown" from another run = forgotten)
-            hdr = {"X-State-Age-Ms": str(int(age * 1000)), "X-Orch-Boot": self.server.act_ids.boot}
+            hdr = {
+                "X-State-Age-Ms": str(int(age * 1000)),
+                # ORCH-6431: how long this copy misses a change already (0: it holds everything); Review says it
+                "X-State-Behind-Ms": str(int(self.server.state_cache.behind() * 1000)),
+                "X-Orch-Boot": self.server.act_ids.boot,
+            }
             have = parse_qs(query).get("have", [""])[0]
             if (
                 rev and not fresh and have == rev
@@ -2094,6 +2118,18 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             if d is None:
                 return self._send(404, b"not found", "text/plain")
             return self._send(200, json.dumps(d).encode(), "application/json")
+        if (
+            path == "/api/choices"
+        ):  # ORCH-6421: what this workspace can offer a ticket (More options, read only)
+            from orch import offers
+
+            try:
+                rows = offers.available(self.root)
+            except Exception as error:  # noqa: BLE001 - the page says it could not be read, with Try again
+                self._act_log(f"choices: {type(error).__name__}")
+                return self._send(503, b"The list could not be read.", "text/plain")
+            d = [{k: o[k] for k in ("id", "name", "say", "yes") if o.get(k)} for o in rows]
+            return self._send(200, json.dumps(d).encode(), "application/json", {"Cache-Control": "no-store"})
         if path == "/api/triage":  # ORCH-4983: the Triage menu's numbers before the click (read only)
             from orch import triagerules
 
@@ -2462,7 +2498,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             static = name == "kit/gallery.html" or name.startswith("kit/samples/")
             return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None, query=query)
         if re.fullmatch(
-            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|serversignin|start|ticketchat|helperchats|chatwork|chatlive|chatfiles|chatapp|chatappcard|chatat|onechat|chatfollow|inbox|webhooks|spaces|spacechat|pulse|manager|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|settings-recorded|settings-spare|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|pinned|role|results-feed|livevoice|search|addons|addon-places|addon-own|queue|owneronly|livescreen|browsesignins|livebrowse|liveterm)\.js",
+            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|serversignin|start|ticketchat|ticketsetup|helperchats|chatwork|chatlive|chatfiles|chatapp|chatappcard|chatat|onechat|chatfollow|inbox|webhooks|spaces|spacechat|pulse|manager|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|settings-recorded|settings-spare|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|pinned|role|results-feed|livevoice|search|addons|addon-places|addon-own|queue|owneronly|livescreen|browsesignins|livebrowse|liveterm)\.js",
             name,
         ):  # the page modules
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
@@ -3628,6 +3664,24 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             hdr.update({"Content-Encoding": "gzip", "Vary": "Accept-Encoding"})
         self._send(200, body, "application/json", hdr)
 
+    def _decided_already(self, body) -> bool:
+        """A refused answer to a card that is decided already (answered elsewhere, taken back, out of Review): the
+        page says so and goes on (ORCH-6431), and the copy that still showed it is put right for every page."""
+        a = body.get("args")
+        if body.get("op") not in actions.CARD_OPS or not isinstance(a, dict):
+            return False
+        tid, key = a.get("ticket"), a.get("key" if body.get("op") == "review.answer" else "question")
+        if not (isinstance(tid, str) and actions.TID.fullmatch(tid) and isinstance(key, str)):
+            return False
+        from .data import card_closed
+
+        if not card_closed(self.root, tid, key):
+            return False
+        cache = getattr(self.server, "state_cache", None)
+        if cache is not None:
+            threading.Thread(target=cache.follow_cards, args=([tid],), daemon=True).start()
+        return True
+
     def _act_run(self, body, op_name, session: bool):
         self._act_log(f"{op_name} start")
         if getattr(self.server, "state_cache", None) is not None:
@@ -3714,6 +3768,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 hdr = {"X-Orch-Keep-Key": str(extra["keep_key"])}
                 if isinstance(extra.get("keep_part"), int):  # ORCH-4312: which part of an epic holds it
                     hdr["X-Orch-Keep-Part"] = str(extra["keep_part"])
+            if self._decided_already(body):
+                hdr = {**(hdr or {}), "X-Orch-Decided": "1"}
             return self._send(code, text.encode(), "text/plain; charset=utf-8", hdr)
         tid = (body.get("args") or {}).get("ticket") if isinstance(body.get("args"), dict) else None
         if isinstance(extra, dict) and body.get("op") in ("ticket.new", "ticket.paste"):
@@ -3751,7 +3807,13 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             state = self.server.state_cache.patch_click(tid)
         if state is None:
             look = self.server.state_cache.look()  # before the read: a change during it makes the copy stale
-            state = load_state(self.root, orch_bin=self.orch_bin, fresh=True, with_settings=True)
+            state = load_state(
+                self.root,
+                orch_bin=self.orch_bin,
+                fresh=True,
+                with_settings=True,
+                parts=self.server.state_cache.parts_now(fresh=True),
+            )
             self.server.state_cache.invalidate(state, look)  # before the reply's own keys are added
         self._send_state(state, reply)
 
@@ -4034,6 +4096,15 @@ def _signin_answer(extra) -> dict:
 
 
 class _Server(BurstAccept, ThreadingHTTPServer):
+    # Windows: SO_REUSEADDR lets a second program bind a port that is in use (ORCH-6486: two dashboards on
+    # 8420, the newer one never reached); the port is taken exclusively
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if os.name == "nt":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
     def server_close(self):
         looks = getattr(self, "stop_looks", None)
         if looks is not None:  # ORCH-6267: the background looks end with their server
@@ -4156,6 +4227,7 @@ def make_server(
     srv.frame_passes = framepass.FramePasses()
     srv.revisions = Revisions(root)
     srv.state_cache = StateCache(root, orch_bin, srv.revisions)
+    srv.waiting = Waiting(srv.state_cache.note_slow)
     srv.act_ids = actids.ActIds()
     srv.root = root  # warm() reads every ticket for /api/tickets once the first state is built (ORCH-523)
     srv.puller = puller  # ... and pulls each add-on tab's view once (warm_views)
@@ -4173,7 +4245,7 @@ def make_server(
             other.page_port = srv.page_port
             other.frame_passes = srv.frame_passes
             other.revisions, other.state_cache = srv.revisions, srv.state_cache
-            other.act_ids = srv.act_ids
+            other.act_ids, other.waiting = srv.act_ids, srv.waiting
             srv.remote_servers.append(other)
     srv.remote_server = srv.remote_servers[0] if srv.remote_servers else None
     if orch_bin == actions.SELF:  # the real server: the automatic update looks once a minute (off by default)

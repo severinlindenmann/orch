@@ -907,7 +907,10 @@ def dispatch(args, root: Path) -> bool:
         )
     elif sub == "interrupt":
         if not runs_live.interrupt(root, tid):
-            raise Refused(f"No live session on {_name(root, tid)}, so there is no step to stop.")
+            name = _name(root, tid)
+            if name == tid:  # a raw id (the chat's own ticket, or one that is gone) says nothing to a person
+                raise Refused("Nothing is running right now, so there is nothing to stop.")
+            raise Refused(f"No live session on {name}, so there is no step to stop.")
         _out(
             args,
             {"interrupted": True},

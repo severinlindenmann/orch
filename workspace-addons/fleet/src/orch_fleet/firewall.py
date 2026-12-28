@@ -129,8 +129,9 @@ def udp_port(ff: FleetFile, sysm) -> int:
     iface = ff.server["private_if"]
     out = sysm.run(["wg", "show", iface, "listen-port"], check=False).stdout.strip()
     if not out.isdigit():
-        raise Refused(f"Could not read the UDP port of the private network on {iface}. Write it in the file as "
-                      "firewall.private_udp_port, then run again.")  # fmt: skip
+        where = ("Use a fleet file with firewall.private_udp_port, or --firewall off." if ff.flags else
+                 "Write it in the file as firewall.private_udp_port, then run again.")  # fmt: skip
+        raise Refused(f"Could not read the UDP port of the private network on {iface}. {where}")
     return int(out)
 
 
@@ -149,7 +150,7 @@ def safe_to_apply(ff: FleetFile, sysm, private_ip: str | None) -> None:
     iface = ff.server["private_if"]
     if not private_ip:
         raise Refused(f"The firewall would cut SSH: {iface} has no address, and public SSH is not kept. Join the "
-                      "private network first (or set firewall.keep_public_ssh: true).")  # fmt: skip
+                      "private network first, or keep public SSH (--keep-public-ssh, firewall.keep_public_ssh: true).")  # fmt: skip
     if not sshd_listens(sysm, private_ip):
         raise Refused(f"The firewall would cut SSH: sshd does not listen on the private address {private_ip}. "
                       "Let sshd listen there (ListenAddress) or keep public SSH, then run again.")  # fmt: skip
@@ -305,7 +306,9 @@ def apply(ff: FleetFile, sysm, paths, steps, private_ip: str | None, d: Path | N
           clock=time.time) -> str:  # fmt: skip
     fw = settings(ff)
     if not fw["enabled"]:
-        return steps("firewall", "skipped", "firewall.enabled is false in the file")
+        return steps(
+            "firewall", "skipped", "--firewall off" if ff.flags else "firewall.enabled is false in the file"
+        )
     d = runstate.ensure_dir(d)
     if not sysm.which("ufw"):
         sysm.run(["apt-get", "install", "-y", "ufw"])

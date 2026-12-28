@@ -105,6 +105,7 @@ def new(args: argparse.Namespace, root: Path, by) -> None:
         space=args.space,
         pinned=args.pinned,
         found_on=found_on,
+        choose=getattr(args, "choose", False) and tickets.is_person(by()),
     )
     if kept is not None:
         keepkey.store(root, args.keep_key, kept, t, by())
@@ -414,6 +415,37 @@ def model_up(args: argparse.Namespace, root: Path, by) -> None:
             else "The next start runs on Opus."
         ),
     )
+
+
+def choices(args: argparse.Namespace, root: Path, by) -> None:
+    """orch ticket choices"""
+    from orch import choices as chosen
+    from orch import offers
+
+    if args.all:
+        rows = offers.available(root)
+        cli._out(args, rows, "\n".join(f"{o['id']}: {o['name']}. {o['say']}" for o in rows))
+        return
+    if not args.id:
+        raise Refused("Name the ticket: orch ticket choices <ticket>")
+    tid = tickets.resolve_cli(root, args.id, json_output=getattr(args, "json", False))
+    if args.ask:
+        t, q = chosen.ask_yes(root, tid, args.ask[0], args.ask[1], by())
+        cli._out(args, t, f"Asked {q['id']} on {t['key']}. Go on with what does not need the yes.")
+        return
+    if (args.change is None) != (args.to is None):
+        raise Refused('Give both: orch ticket choices <ticket> --change "<the guess>" --to "<what is right>"')
+    if args.fill:
+        t = chosen.fill(root, tid)
+    elif args.change is not None:
+        t = chosen.change(root, tid, args.change, args.to, by())
+    elif args.take_out:
+        t = chosen.take_out(root, tid, args.take_out, by())
+    elif args.add:
+        t = chosen.add(root, tid, args.add, by())
+    else:
+        t = tickets.load(root, tid)
+    cli._out(args, t, chosen.text(t))
 
 
 def model(args: argparse.Namespace, root: Path, by) -> None:

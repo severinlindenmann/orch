@@ -14,6 +14,12 @@ $ orch stop
 `orch status` says whether the dashboard runs and names `orch login`, which opens it signed in. The address
 (usually `http://127.0.0.1:8420`) and the process number are in `orch status --json`.
 
+**Never stuck** (ORCH-6428): the page does not wait for its slowest part. Each part has a time limit; a part that takes
+longer shows what it said last, and the top bar says "Still loading: <part>". Right after a restart, an update or a
+change of the add-ons the page shows the copy of before at once with "Loading new changes", then the new one by itself.
+A part or an answer that took more than 10 seconds is named in Health on Home for 15 minutes; `orch dashboard health`
+says the same in the terminal.
+
 **Several workspaces on one computer:** the first one gets port 8420, every other one a port of its own that stays the
 same across restarts. To choose it yourself (for an SSH tunnel or a bookmark), run `orch dashboard start --port 8501`
 in that workspace: it is saved as `port` in the `[dashboard]` table of `.orch/config.toml` and used on every start. A
@@ -141,6 +147,9 @@ tokens file is removed once no such browser is left.
   the arrows, Undo); a tap on the row opens the tabs (Waiting, the groups, Answered), Auto Review and the list.
   **Answered > Done by itself** lists what orch decided without a card, each line with one way back (Undo, or Release
   anyway for a release that waits for a security fix).
+  An answered card leaves every open page within 2 seconds, wherever it was answered, and an older copy of the page
+  never brings it back. The marked row in the list is always the card on screen. When the page misses changes for
+  more than 30 seconds (a slow page build), one line under the heading says since when.
 - **Tickets:** every row ends in one state mark (an icon and one word); a click on the row opens the ticket at its
   question. One button at the end of the view row says how many tickets the list leaves out ("13 hidden", or "All tickets")
   and opens the **Show** menu: untick **Sub-tickets** to hide them, tick **Space tickets** to show the tickets of open
