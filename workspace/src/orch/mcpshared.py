@@ -196,6 +196,26 @@ def _named(v, name: str = ""):
         yield f"{name}: {v}"
 
 
+def _paired(v):
+    """What _named cannot see: a secret whose name stands beside it, as in a list of headers or form fields
+    ({"name": "password", "value": ...}), and a number with a fraction under such a name."""
+    from orch import secretscan
+
+    def secret(name: str) -> bool:
+        return secretscan._strong_name(name) and not PAGING.search(name)
+
+    if isinstance(v, dict):
+        for k, x in v.items():
+            if type(x) is float and secret(str(k)):
+                yield f"{k}: {x}"
+            elif k in ("name", "key") and isinstance(x, str) and secret(x):
+                yield from (f"{x}: {y}" for y in [v.get("value")] if type(y) in (str, int, float))
+            yield from _paired(x)
+    elif isinstance(v, list):
+        for x in v:
+            yield from _paired(x)
+
+
 def secrets_in(root, msg: dict, head: dict) -> str:
     """The kinds of secrets in what is about to leave, for the helper; "" when there is none. Raises when the
     check cannot run: then nothing is sent."""
@@ -204,6 +224,7 @@ def secrets_in(root, msg: dict, head: dict) -> str:
     params = {k.removeprefix("mcp-param-"): _decoded(v) for k, v in head.items() if PARAM.fullmatch(k)}
     texts = [text for _field, text in secretscan._leaves([msg, params])]
     texts += _named([msg.get("params"), params])
+    texts += _paired(msg.get("params"))
     try:
         found = secretscan.find("\n".join(texts), root, strict=False, shape=True)
     except Exception:  # noqa: BLE001 - a check that cannot run is never a pass
