@@ -2901,7 +2901,7 @@ def send_text(result: dict, tid: str) -> str:
 def attach(root: Path, tid: str, watch: bool) -> None:
     rec = runs.read(root, tid)
     if rec and rec.get("mode") != "live" and runs.snapshot(root, rec=rec).alive:
-        log = f" Or follow its output: tail -f {rec['log']}" if rec.get("log") else ""
+        log = f" Or follow its output: tail -f {rec['log']}" if runs.log_file(root, rec) else ""
         # Focus is named only where it is on: `orch focus open` is refused in every other workspace
         watch_it = (
             f"Watch it in Focus: orch focus open {tid}."

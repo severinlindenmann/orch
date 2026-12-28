@@ -40,7 +40,7 @@ def test_a_late_waiter_on_a_dead_helpers_lock_never_lets_a_third_process_in(proj
         finally:
             who["now"] = was
 
-    def owner_dead(text):
+    def owner_dead(text, age=None):
         if who["now"] == "B":
             judged.append(text)
             if len(judged) == 1:  # B has judged D's lock; A takes over before B acts on it
