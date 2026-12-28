@@ -764,6 +764,34 @@ def _kit_problem(b: dict) -> str | None:
     return None
 
 
+COLUMN_KEY = re.compile(r"[a-z_][a-z0-9_]{0,31}")  # as the page reads it (addon-view.schema.json)
+COLUMN_TYPES = ("text", "number", "duration", "date", "tone")
+
+
+def _table_problem(b: dict) -> str | None:
+    """What the page refuses in a table, in words for the helper who writes it (ORCH-6592)."""
+    cols, rows = b.get("columns"), b.get("rows")
+    if not isinstance(cols, list) or not 1 <= len(cols) <= 6:
+        return "needs 1 to 6 columns"
+    for c in cols:
+        if not (
+            isinstance(c, dict)
+            and isinstance(c.get("key"), str)
+            and COLUMN_KEY.fullmatch(c["key"])
+            and isinstance(c.get("label"), str)
+            and c.get("type") in COLUMN_TYPES
+        ):
+            return (
+                'a column is {"key": "price", "label": "Price", "type": "number"}, '
+                f"type one of {', '.join(COLUMN_TYPES)}"
+            )
+    if not isinstance(rows, list) or len(rows) > 100:
+        return "needs rows, at most 100"
+    if not all(isinstance(r, dict) and isinstance(r.get("cells"), dict) for r in rows):
+        return 'a row is {"cells": {"price": 4.5}}, one value per column key'
+    return None
+
+
 def _look_problem(v: dict, files: dict[str, bytes] | None) -> str | None:
     """layout, accent, own page, own pieces and their data."""
     for k, known in (("layout", LAYOUTS), ("accent", ACCENTS)):
@@ -850,8 +878,10 @@ def _view_check(
                     False,
                     f"block {i + 1} (chart) needs labels and 1 to 3 series with one number per label",
                 )
-        if t == "list" and not isinstance(b.get("items"), list):
-            return False, f"block {i + 1} (list) needs items"
+        if t == "table" and (problem := _table_problem(b)):
+            return False, f"block {i + 1} (table): {problem}"
+        if t in ("list", "chips") and not isinstance(b.get("items"), list):
+            return False, f"block {i + 1} ({t}) needs items"
         if t == "stat" and not isinstance(b.get("label"), str):
             return False, f"block {i + 1} (stat) needs a label"
         if t == "stat" and len(str(b.get("value", ""))) > 60:

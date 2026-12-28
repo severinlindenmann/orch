@@ -89,6 +89,17 @@ def test_the_core_knows_every_block_and_the_guide_names_those_an_own_add_on_uses
         assert word in text, f"the guide does not name {word}"
 
 
+PRICE = {"key": "price", "label": "Price", "type": "number"}
+
+
+def test_try_takes_a_table_the_page_draws():
+    # ORCH-6592: `orch addon try` called a table right that the page then refused; the right one stays right
+    ok, problem = addonown._view_check(
+        _view([{"type": "table", "columns": [PRICE], "rows": [{"cells": {"price": 4.5}}]}]), files={}
+    )
+    assert ok, problem
+
+
 @pytest.mark.parametrize(
     "blocks, more, words",
     [
@@ -100,6 +111,10 @@ def test_the_core_knows_every_block_and_the_guide_names_those_an_own_add_on_uses
         ([{"type": "stat", "label": "x", "value": "y" * 61}], {}, "over 60 characters"),
         ([{"type": "headline", "title": "x"}], {"data": {"n": float("nan")}}, "not finite"),
         ([{"type": "headline", "title": "x"}], {"data": {"n": "x" * 70000}}, "at most 64 KB"),
+        ([{"type": "table", "columns": ["Price"], "rows": []}], {}, "a column is"),
+        ([{"type": "table", "columns": [PRICE], "rows": [["4.50"]]}], {}, "a row is"),
+        ([{"type": "table", "columns": [], "rows": []}], {}, "1 to 6 columns"),
+        ([{"type": "chips"}], {}, "(chips) needs items"),
         ([], {"own_page": "page.html"}, "still needs blocks"),
         ([{"type": "headline", "title": "x"}], {"own_page": "page.html"}, "there is no page.html"),
     ],
