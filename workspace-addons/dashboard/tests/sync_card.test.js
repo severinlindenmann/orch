@@ -168,6 +168,18 @@ test('the status line, one state at a time; files not synced; Details with the l
   assert.doesNotMatch(text(c.syncCard(ON)), /\b(git|rebase|commit|branch|VPN)\b/i);
 });
 
+test('more files left out than the page lists are counted, never dropped (ORCH-6557)', () => {
+  const {c, ui} = context();
+  const kept = [{name:'Was?.txt', why:'its name has a character'}];
+  ui.card = {...BASE, not_synced:kept, not_synced_more:12};
+  const card = c.syncCard(ON);
+  assert.equal(text(byKey(card, 'sync-skipped')), '13 files not synced');
+  assert.equal(text(byKey(card, 'sync-not-synced-more')), 'And 12 more');
+  assert.match(text(c.syncPageNeeds(ui.card)), /And 12 more/);
+  ui.card = {...BASE, not_synced:kept};
+  assert.equal(byKey(c.syncCard(ON), 'sync-not-synced-more'), undefined);
+});
+
 test('the card has the draft parts: where, sync address with Check connection, Sync every chips, Sync now', async () => {
   const {c, calls, ui} = context({answers:{check:a => ({ok:a.target.startsWith('https://files')})}});
   ui.card = {...BASE};
@@ -776,6 +788,14 @@ test('ORCH-5508: a damaged key names the way on (a new copy from the folder choi
   assert.ok(sent.some(([, a]) => a.verb === 'copy-places'));
   assert.match(text(byKey(card(), 'copy-review')), /You see your new recovery code next/);
   assert.equal(text(byKey(card(), 'copy-turn-on')), 'Use this folder');
+});
+
+test('encrypted copy: the files it leaves out are named (ORCH-6557)', () => {
+  const {c, ui} = context();
+  const last = copy => { ui.card = {...BASE, copy:{...ON_COPY, ...copy}}; return text(byKey(byKey(c.syncCard(ON), 'settings-copy'), 'copy-last')); };
+  assert.match(last({left_out:1, left_out_names:['schlüssel ä.pem']}), /Left out: 1 file that may be a key or a link: schlüssel ä\.pem\./);
+  assert.match(last({left_out:7, left_out_names:['a', 'b', 'c', 'd', 'e', 'f', 'g']}), /: a, b, c, d, e and 2 more\./);
+  assert.match(last({left_out:2}), /Left out: 2 files that may be a key or a link\./);
 });
 
 // ORCH-6542: after Save the page showed the OLD choice again, beside "Saved.", until the new status was read.

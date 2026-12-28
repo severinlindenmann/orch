@@ -91,12 +91,26 @@ def copy_line(c):
     if c["last_ok"]:
         line += f" {c['files']} files."
     if c["left_out"]:
-        line += f" Left out: {c['left_out']} links or files named like a key."
+        line += f" Left out: {c['left_out']} links or files named like a key{_first(c.get('left_out_names'), c['left_out'])}."
     if c["last_error"]:
         line += f" Problem: {c['last_error']}"
     if not c["code_seen"] and not c["no_key"] and not c.get("key_damaged"):
         line += " Write down your recovery code, without it nobody can read the copy: orch sync copy code"
     return line
+
+
+def _first(names, count):
+    """ ": a, b and 3 more" of the names of `count` files; "" for none."""
+    from .act import SAID, plain
+
+    if not names:
+        return ""  # a copy made before orch kept the names
+    named = names[:SAID]
+    return (
+        ": "
+        + ", ".join(map(plain, named))
+        + (f" and {count - len(named)} more" if count > len(named) else "")
+    )
 
 
 def copy_soon(root):
@@ -135,6 +149,7 @@ def _copy(root, args):
     import getpass
 
     from . import safecopy
+    from .act import plain
 
     if args.what == "on":
         result, running = copy_on(root, args.folder)
@@ -175,9 +190,9 @@ def _copy(root, args):
         if r["kept"]:
             text += f" {len(r['kept'])} files were already here and stay as they are."
         if r["failed"]:
-            text += f" Damaged or not possible here: {', '.join(r['failed'][:5])}" + (
-                f" and {len(r['failed']) - 5} more." if len(r["failed"]) > 5 else "."
-            )
+            text += f" Damaged or not possible here{_first(r['failed'], len(r['failed']))}."
+        for old, new in r["renamed"]:
+            text += f" {plain(old)} is here as {plain(new)}: this computer reads its name as that of another file."
         if r["starter_removed"]:
             text += " The unused starter task made way for them."
         return r, f"{text}\n{set_again(root, r)}\nSee them: orch ticket list"
@@ -232,6 +247,7 @@ def status_line(s):
             if s.get("address_change")
             else ""
         )
+        + (f" {s['not_synced']}" if s.get("not_synced") else "")
         + copy
     )
 
@@ -540,7 +556,10 @@ def now_text(root, settings, result):
         return "Not synced: sync is paused and needs you.\nNext: orch needs"
     if settings["mode"] == "off":
         return "Sync is off here: nothing was synced.\nNext: orch sync set --mode local"
-    return "Synced.\nNext: orch sync status"
+    from .act import not_synced_text
+
+    kept = not_synced_text(root, result)
+    return "Synced." + (f" {kept}" if kept else "") + "\nNext: orch sync status"
 
 
 def status_result(root, settings):
@@ -807,7 +826,9 @@ def main(argv=None):
         elif args.cmd == "status":
             result = status_result(root, settings)
             if not args.json:
-                print(status_line(result))
+                from .act import not_synced_text
+
+                print(status_line({**result, "not_synced": not_synced_text(root, result["state"])}))
                 return 0
         elif args.cmd == "resolve":
             from .pause import resolve, resolve_case

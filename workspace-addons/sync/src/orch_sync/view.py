@@ -143,19 +143,19 @@ def build(root, settings, now=None):
                 ],
             }
         )
-    problems = s["not_synced"]
+    problems, more = s["not_synced"], s.get("not_synced_more", 0)
     if problems:
         blocks.append(
             {
                 "type": "list",
-                "title": f"Kept here, not synced \u00b7 {len(problems)}",
+                "title": f"Kept here, not synced \u00b7 {len(problems) + more}",
                 "items": [
                     {"title": clean(p["name"]), "subtitle": clean(p["why"]), "tone": "warn"}
                     if p["why"]
                     else {"title": clean(p["name"]), "tone": "warn"}
-                    for p in problems[:50]
+                    for p in problems
                 ],
-                "more": max(0, len(problems) - 50),
+                "more": more,
             }
         )
     view = {

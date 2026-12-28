@@ -17,7 +17,6 @@ could hide a second change of the same size), leaves no cache, so the next tick 
 
 import os
 import time
-from pathlib import Path
 
 from . import repo
 
@@ -28,6 +27,7 @@ CONTROL = (
     "run/sync/settings.json",
     "run/sync/address.json",
     "run/sync/left-out.json",
+    "run/sync/checked-files.json",
     "run/sync/allow-delete.json",
     "run/sync/renamed.json",
     "run/sync/delete-files.json",
@@ -68,12 +68,7 @@ def look(root):
     (a link in the way, an unreadable folder): the step then does its full pass, which reports the problem."""
     try:
         work = repo.safe(root, "")
-        files = {}
-        for parent, dirs, names in os.walk(repo.safe(root, "tickets"), followlinks=False):
-            dirs[:] = [d for d in dirs if not (Path(parent) / d).is_symlink()]
-            for name in names:
-                p = Path(parent) / name
-                files[p.relative_to(work).as_posix()] = _stat(p)
+        files = {path: _stat(p) for path, p in repo.files_below(root, "tickets")}
         files["ticket-counter.json"] = _stat(work / "ticket-counter.json")
         control = {name: _stat(repo.safe(root, name)) for name in CONTROL}
         gd = repo.safe(root, ".git")
