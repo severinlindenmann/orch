@@ -2349,7 +2349,15 @@ function ticketPaused(t, run) {
   return ['open', 'ready'].includes(t.status) && !run?.running && array(t.sessions).length > 0;
 }
 // The word of the one Start button on this page (pages/start.js): the sentence names the button it means (ORCH-1696).
-const ticketStartWord = t => array(t.sessions).length ? 'Continue' : 'Start helper';
+const ticketStartWord = t => array(t.sessions).length ? 'Continue' : ticketHelperStopped(t) ? 'Continue helper' : 'Start helper';
+// ORCH-6585: a helper worked on it (its run is on record), kept no session to go back to, and left tasks open: it stopped,
+// the ticket is not "Not started". A run that only prepared the ticket is no work on it.
+function ticketHelperStopped(t) {
+  if (array(t.sessions).length || !['open', 'ready'].includes(t.status)) return false;
+  const tasks = array(t.checklist), prepared = Date.parse(t.prepare?.at) || 0;
+  if (tasks.length && tasks.every(c => c.done || c.wont_do)) return false;
+  return array(t.runs).some(r => r && r.id && r.id !== t.prepare?.run && Date.parse(r.started) > prepared);
+}
 // ---- The ticket page: header (actions, title, one state line, stepper), tabs Overview / Tasks / Files / Activity, Properties.
 const openChanges = t => array(t.checklist).filter(c => !c.done && !c.wont_do && changeTask(c.text, c.origin));
 // One strip at the top of the ticket in every state: one status pill, one sentence, one main action (no stepper).
@@ -2406,6 +2414,8 @@ function ticketStripModel(t, run, fresh) {
     return m('The helper is finished. Your turn: look at the result.' + (why ? ' ' + why : ''));
   }
   if (t.bring_back?.state === 'waiting') return m('Helper has changes waiting for you.');
+  // ORCH-6585: the line under it says how to go on (ticketStartCost)
+  if (fresh && ticketHelperStopped(t) && !window.DashHelpers.changesAsked(t)) return m('The helper stopped before it was finished.');
   const prep = ticketPrepare(t);
   if (prep) {
     const said = {waiting:'In line to be prepared.' + (startOff ? '' : ' Start still works.'), preparing:'Preparing: reading the links and filling in the ticket.',
@@ -3055,14 +3065,15 @@ function ticketStatePill(t, m, icon) {
 }
 // The cost of the start, one quiet line under the sentence (ORCH-415), read with the start button.
 function ticketStartCost(t) {
-  const m = modelChoice(t);
-  return h('p', {className:'t-meta', 'data-key':'ticket-start-cost', id:'start-cost-' + t.id}, window.DashHelpers.startCostWords(t, m ? MODEL_NAMES[m.name] : ''));
+  const m = modelChoice(t), words = window.DashHelpers.startCostWords(t, m ? MODEL_NAMES[m.name] : '');
+  return h('p', {className:'t-meta', 'data-key':'ticket-start-cost', id:'start-cost-' + t.id}, ticketHelperStopped(t) ? 'Press ' + ticketStartWord(t) + ' to go on. ' + words.replace(/^A start uses/, 'This uses') : words);
 }
 // ORCH-1663 (click-through finding 18): Start helper here opens the session in the live pane, as Watch live does;
 // not asked through liveFocusButton: right after the start the ticket has no run yet, so it offered nothing (re-test).
 // One start button (owner, ORCH-1466): the cheaper model is picked in the caret's Start choice (Fresh start: Model).
 function ticketStartPick(t, next = false) {
   const opts = {started:x => { if (typeof liveFocusOn === 'function' && liveFocusOn() && window.LiveLayer?.open) window.LiveLayer.open(x.id, true); }};
+  if (ticketHelperStopped(t)) opts.label = ticketStartWord(t);
   opts.style = next ? 'primary' : 'outline';  // the start's button class: filled when it is the next step (ORCH-3735)
   const host = startHost(t, 'ticket-start', opts);
   host?.querySelector?.('[data-start="main"]')?.setAttribute('aria-describedby', 'start-cost-' + t.id);  // the cost line under the title
