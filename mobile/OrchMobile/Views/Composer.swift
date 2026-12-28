@@ -132,7 +132,7 @@ struct Composer: View {
                 let shown = MentionRules.matches(mentionables, query: query)
                 if !shown.isEmpty { mentionPicker(shown) }
             }
-            if hint { Text("Hold to record").themeFont(13).foregroundStyle(Theme.muted) }
+            if hint { Text("Too short. Tap and talk a little longer.").themeFont(13).foregroundStyle(Theme.muted) }
             ZStack(alignment: .bottomTrailing) {
                 if !isAnswering && (hasAudio || busy && !segments.isEmpty) { recordingRow } else { composeRow }
                 // Keep the gesture's view alive when the bar switches to recording.
