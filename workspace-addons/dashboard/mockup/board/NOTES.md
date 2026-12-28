@@ -274,3 +274,6 @@ so the CLI, the page and the phone say the same thing.
 - 26 Dec 2026 (ORCH-6227, owner picked draft D4): the tab Pinned (`pinned.html`, `?state=empty`): every pinned ticket as one thin
   line, Open and Closed; a click opens its story. New ticket has `Pin this ticket` (off) with `I review the result` under
   it, indented while the pin is ticked; the pin never changes that choice.
+- 28 Dec 2026 (ORCH-6585): after a reload New ticket names the files that must be added again (`new.html`: "Your text is back.
+  Please add this file again: window.txt"); a name leaves the line once the file is added. In the list a filter (Waiting too)
+  opens every group, none is folded.
