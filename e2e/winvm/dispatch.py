@@ -202,10 +202,10 @@ def run(sha: str, why: str, repo_dir: Path, out_root: Path) -> tuple[str, str]:
         rc = subprocess.run(["bash", str(HERE / "run.sh"), sha, str(out)], env=env, stdin=subprocess.DEVNULL,
                             stdout=log, stderr=subprocess.STDOUT).returncode
     mins = round((time.monotonic() - t0) / 60)
-    return outcome_of(rc, why, mins)
+    return outcome_of(rc, why, mins, (out / "short-set.txt").exists())
 
 
-def outcome_of(rc: int, why: str, mins: int) -> tuple[str, str]:
+def outcome_of(rc: int, why: str, mins: int, short: bool = False) -> tuple[str, str]:
     if rc == SLOT_BUSY_RC:
         return SLOT_BUSY, f"{why}: Windows VM busy, try later (another run or clone held it for the whole wait)"
     if rc == HOST_FULL_RC:
@@ -214,6 +214,10 @@ def outcome_of(rc: int, why: str, mins: int) -> tuple[str, str]:
         return HOST_STOPPED, f"{why}: host full, try later (the host guard paused or stopped the Windows VM)"
     if rc == HOST_SLOW_RC:
         return HOST_SLOW, f"{why}: host busy, try later (the tests were still running at the time limit)"
+    if short:  # a small clone (run.sh): never read as the full check
+        word = "passed" if rc == 0 else f"failed (exit {rc})"
+        return ("success" if rc == 0 else "failure",
+                f"{why}: SHORT SET only {word} (start, add-ons, processes, paths), small VM, {mins} min")
     if rc == 0:
         return "success", f"{why}: passed in {mins} min on a fresh Windows VM"
     return "failure", f"{why}: failed (exit {rc}) in {mins} min on a fresh Windows VM"

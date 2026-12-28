@@ -380,8 +380,32 @@ def test_a_full_size_clone_the_guard_refuses_runs_as_a_small_one(tmp_path):
     calls = (tmp_path / "calls").read_text().splitlines()
     first, second = calls.index("create o1127 4 8G"), calls.index("create o1127 2 4G")
     assert "rm o1127" in calls[first:second]
-    assert any("--detach" in c and c.endswith("tests.ps1 1/1 2") for c in calls)  # as many workers as CPUs
+    assert any("--detach" in c and c.endswith("tests.ps1 1/1 2 short") for c in calls)  # as many workers as CPUs
     assert "waiting for room" not in r.stdout
+    assert "SHORT SET only" in (out / "short-set.txt").read_text()
+    assert not any("smoke.ps1" in c or "standard-user.ps1" in c for c in calls)
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
+def test_a_full_size_clone_runs_everything(tmp_path):
+    r, out = _guard_run(tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    calls = (tmp_path / "calls").read_text()
+    assert "tests.ps1 1/1 4 full" in calls and "smoke.ps1" in calls and "standard-user.ps1" in calls
+    assert not (out / "short-set.txt").exists()
+
+
+def test_a_short_set_result_says_so():
+    outcome, text = _dispatch().outcome_of(0, "release pull request", 100, True)
+    assert outcome == "success" and "SHORT SET only passed" in text and len(text) <= 140
+    assert _dispatch().outcome_of(1, "nightly", 9, True)[0] == "failure"
+    assert "SHORT" not in _dispatch().outcome_of(0, "nightly", 9)[1]
+
+
+def test_the_short_set_names_tests_that_exist():
+    ps = (ROOT / "e2e" / "winvm" / "tests.ps1").read_text(encoding="utf-8")
+    names = re.findall(r'"(test_\w+\.py)"', ps)
+    assert len(names) == 7 and all((ROOT / "workspace" / "tests" / n).is_file() for n in names)
 
 
 @pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")

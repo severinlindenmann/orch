@@ -114,6 +114,14 @@ while ! started="$(winvm start "$NAME" 2>&1)"; do
   echo "the host is full (host guard): waiting for room"; sleep "${WINVM_SLOT_PAUSE:-60}"
 done
 echo "$started"; stamp clone-up $t
+# A small clone is far too slow for everything (ORCH-6529: 11 % in 80 min): it gets a fixed short set (tests.ps1),
+# no CLI smoke and no standard-user install, and short-set.txt makes the result say so.
+SET=full; max="${WINVM_TEST_MAX:-10800}"; rm -f "$OUT/short-set.txt"
+if [ "${MEM%G}" -le "${SMALL_MEM%G}" ]; then
+  SET=short; max="${WINVM_TEST_MAX:-1620}"
+  echo "SHORT SET only (start, add-on install, processes, paths); not run: the rest of the tests, smoke, standard user" \
+    | tee "$OUT/short-set.txt"
+fi
 
 # A busy clone misses the ssh banner exchange now and then (ORCH-6529): a step that never reached it is tried again,
 # WINVM_SSH_DROPS times; still unreachable is the host, not the commit (exit 78, counted).
@@ -147,11 +155,11 @@ stamp setup $t
 
 t=$SECONDS; set +e
 # winvm passes arguments as quoted strings ('-Part' never binds as a name): positional arguments only.
-job="$(winvm run "$NAME" --detach "$HERE/tests.ps1" "$PART" "$CPUS" | sed -n 's/.*job \([0-9A-Za-z_-]*\) started.*/\1/p' | tail -1)"
+job="$(winvm run "$NAME" --detach "$HERE/tests.ps1" "$PART" "$CPUS" "$SET" | sed -n 's/.*job \([0-9A-Za-z_-]*\) started.*/\1/p' | tail -1)"
 [ -n "$job" ] || { echo "no job id from winvm run --detach"; exit 1; }
 # A hung job must not hold the only clone: the tests get WINVM_TEST_MAX seconds (default 3 h). Then tests whose log
 # still grew in the last wait are slowed by the host (exit 78); tests whose log stood still count as failed.
-max="${WINVM_TEST_MAX:-10800}"; seen=-1; moved=1
+seen=-1; moved=1
 # Exit 255 = ssh could not reach the clone (a busy guest misses the banner exchange): the job still runs there, so
 # wait again instead of counting the tests as failed and starting the smoke beside them (ORCH-1653).
 drops=0; maxdrops="${WINVM_SSH_DROPS:-10}"
@@ -187,15 +195,19 @@ fi
 set -e; stamp tests $t
 winvm pull "$NAME" C:/ci/junit.xml "$OUT/junit.xml" || true
 
-t=$SECONDS; set +e
-winvm run "$NAME" "$HERE/smoke.ps1" > "$OUT/smoke.log" 2>&1; src=$?
-[ $src -eq 0 ] || guard_stopped smoke
-set -e; stamp smoke $t
-
-t=$SECONDS; set +e
-winvm run "$NAME" "$HERE/standard-user.ps1" "$COMMIT" > "$OUT/standard-user.log" 2>&1; urc=$?
-[ $urc -eq 0 ] || guard_stopped standard-user
-set -e; stamp standard-user $t
+src=0; urc=0
+if [ $SET = full ]; then
+  t=$SECONDS; set +e
+  winvm run "$NAME" "$HERE/smoke.ps1" > "$OUT/smoke.log" 2>&1; src=$?
+  [ $src -eq 0 ] || guard_stopped smoke
+  set -e; stamp smoke $t
+  
+  t=$SECONDS; set +e
+  winvm run "$NAME" "$HERE/standard-user.ps1" "$COMMIT" > "$OUT/standard-user.log" 2>&1; urc=$?
+  [ $urc -eq 0 ] || guard_stopped standard-user
+  set -e; stamp standard-user $t
+fi
 stamp total $t0
-echo "tests rc=$trc smoke rc=$src standard-user rc=$urc" | tee -a "$OUT/timings.txt"
+if [ $SET = full ]; then echo "tests rc=$trc smoke rc=$src standard-user rc=$urc"
+else echo "tests rc=$trc (short set; smoke and standard-user not run)"; fi | tee -a "$OUT/timings.txt"
 [ $trc -eq 0 ] && [ $src -eq 0 ] && [ $urc -eq 0 ]
