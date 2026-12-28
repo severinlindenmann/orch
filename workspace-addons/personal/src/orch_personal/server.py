@@ -22,10 +22,12 @@ import secrets
 import threading
 import time
 from functools import partial
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from importlib import resources
 from pathlib import Path
 from urllib.parse import parse_qs
+
+from orch.httpaccept import PageServer
 
 from . import api, store
 from . import calendar as cal_mod
@@ -652,8 +654,6 @@ def _open_tickets(root: Path) -> list[dict]:
     return rows[:30]
 
 
-def make_server(root: Path, port: int = DEFAULT_PORT, vouch=None, read_vouch=None) -> ThreadingHTTPServer:
+def make_server(root: Path, port: int = DEFAULT_PORT, vouch=None, read_vouch=None) -> PageServer:
     root = root.resolve()
-    return ThreadingHTTPServer(
-        ("127.0.0.1", port), partial(Handler, root=root, vouch=vouch, read_vouch=read_vouch)
-    )
+    return PageServer(("127.0.0.1", port), partial(Handler, root=root, vouch=vouch, read_vouch=read_vouch))
