@@ -3345,7 +3345,8 @@ def dispatch(root: Path, name: str, argv: list[str]) -> int:
             _people_only(name, m["acts"][verb], verb, argv)
     if "refresh" in verbs and "refresh" in m.get("acts", {}):
         return _refresh(root, name, cmd, env, argv)
-    proof = _persons_proof() if any(m.get("acts", {}).get(v, {}).get("who") == "people" for v in verbs) else {}
+    for_people = any(m.get("acts", {}).get(v, {}).get("who") == "people" for v in verbs)
+    proof = _persons_proof() if for_people else {}
     try:
         return subprocess.run(cmd, cwd=root, env=env, **proof).returncode
     finally:
@@ -3356,8 +3357,8 @@ def dispatch(root: Path, name: str, argv: list[str]) -> int:
 
 
 def _persons_proof() -> dict:
-    """The pipe with the signed-in person's one-time proof (renew.hand_over), for the add-on that runs their click:
-    a child gets no descriptor by itself, so the add-on only got its number (ORCH-6615)."""
+    """The pipe with the signed-in person's one-time proof (renew.hand_over), for the add-on that runs their
+    click: a child gets no descriptor by itself, so the add-on only got its number (ORCH-6615)."""
     from orch import renew
 
     fd = os.environ.get(renew.GRANT_ENV + "_FD", "")

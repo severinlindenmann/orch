@@ -1969,10 +1969,10 @@ def test_an_option_in_front_does_not_skip_the_start_and_people_checks(proj, monk
     assert ran == [["--dir", ".", "start"], ["orch_x", "--dir=.", "start"]]
 
 
-@pytest.mark.skipif(os.name == "nt", reason="no descriptors are handed on there: the proof is a plain variable")
+@pytest.mark.skipif(os.name == "nt", reason="the proof is a plain variable there")
 def test_the_persons_proof_reaches_the_add_on_that_runs_their_click(proj, monkeypatch):
-    """ORCH-6615: Factory's "Ask another workspace" was refused as a helper's call: the page hands orch the proof
-    through a pipe, and the add-on orch started got only the pipe's number."""
+    """ORCH-6615: Factory's "Ask another workspace" was refused as a helper's call: the page hands orch the
+    proof through a pipe, and the add-on orch started got only the pipe's number."""
     m = {"run": "orch_x", "acts": {"on": {"who": "people"}, "off": {"who": "anyone"}}}
     monkeypatch.setattr(addons, "active", lambda root: ["x"])
     monkeypatch.setattr(addons, "discover", lambda: {"x": m})

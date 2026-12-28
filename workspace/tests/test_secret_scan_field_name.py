@@ -1,5 +1,5 @@
-"""ORCH-6565: a secret that only the name of its field gives away ({"password": "hunter2xyz"}) is not sent; ordinary
-texts and counts under any field, and the relay's own message examples, still are."""
+"""ORCH-6565: a secret that only the name of its field gives away ({"password": "hunter2xyz"}) is not sent;
+ordinary texts and counts under any field, and the relay's own message examples, still are."""
 
 import json
 from pathlib import Path
@@ -30,6 +30,9 @@ EXAMPLES = Path(__file__).resolve().parents[2] / "contracts" / "examples"
         {"api_key": "see the line below\n" + PW},
         {"password for admin": PW},
         {"Password (prod)": PW},
+        {"secrets": "48213377"},
+        {"secrets": ["482133", "918273"]},
+        {"tokens": "48213377"},
     ],
 )
 def test_a_value_known_by_its_field_name_is_not_sent(body):
@@ -51,7 +54,7 @@ def test_the_refusal_names_the_field():
         {"password": ""},
         {"password": "<your password>"},
         {"password": None, "has_password": True},
-        {"tokens": 5200, "max_tokens": 4096, "usage": {"tokens": "5200"}},
+        {"tokens": 5200, "max_tokens": 4096, "usage": {"tokens": "5200"}, "total_tokens": "1,250,000"},
         {"next_page_token": "Xk29fLq8" + "Zr7Pw3NbQ", "nextSyncToken": "Xk29fLq8" + "Zr7Pw3NbQ"},
         {"api_key": "read from the vault\nand never written down"},
         {"summary": "The new key for the door is under the mat", "title": "Secret santa"},

@@ -4,10 +4,10 @@ develop into a member and the group behind it was thrown away too)."""
 
 import pytest
 import test_queue_lost_group as lg
+from orch import ghmerge, secreview
 from test_queue_lost_group import add, make, members, once, push, states, url
 from test_queue_safety import nothing_left_behind
 
-from orch import ghmerge, secreview
 from orch_pull_requests import github, runner, store
 
 lost, world = lg.lost, lg.world  # the runner's own waiter; only GitHub is a stand-in
@@ -136,7 +136,9 @@ def test_a_helpers_commits_wait_their_turn_and_a_persons_do_not():
 
 def test_the_files_of_the_checked_commit_come_back():
     got = compare([commit("h", "bot")], before=[changed("sec.py")], after=[])
-    assert got.newer("acme/app", "develop", "old", "new", "bot")[1] == [{"path": "sec.py", "changeType": "MODIFIED"}]
+    assert got.newer("acme/app", "develop", "old", "new", "bot")[1] == [
+        {"path": "sec.py", "changeType": "MODIFIED"}
+    ]
 
 
 def test_a_moved_file_keeps_its_old_name_for_the_security_rule():

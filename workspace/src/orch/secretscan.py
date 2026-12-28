@@ -2033,14 +2033,14 @@ _PAGING_NAME = re.compile(
 )
 
 
-_COUNT = re.compile(r"\d{1,3}(?:[.,' ]?\d{3}){0,4}")  # `tokens: "5200"`
+_COUNT = re.compile(r"\d{1,4}|\d{1,3}(?:[.,']\d{3}){1,4}")  # `tokens: "5200"`, "1,250,000"
 
 
 def _named(doc, path: str = "", name: str = "", top: bool = True):
-    """(field, "label: line") for every line of text under a field whose name only ever holds a secret (password,
-    client_secret), however deep: such a value is often known by its name alone (ORCH-6565). Under a password name
-    a number and a plain word count too; under any other name they say something else (`tokens: 5200`,
-    `token: missing`)."""
+    """(field, "label: line") for every line of text under a field whose name only ever holds a secret
+    (password, client_secret), however deep: such a value is often known by its name alone (ORCH-6565). Under a
+    password name a number and a plain word count too; under any other name they say something else
+    (`tokens: 5200`, `token: missing`)."""
     if isinstance(doc, dict):
         for k, v in doc.items():
             if top and k in _ALLOW_FIELDS and isinstance(v, str) and _ALLOW_TOKEN.fullmatch(v):
@@ -2055,10 +2055,11 @@ def _named(doc, path: str = "", name: str = "", top: bool = True):
         password = _password_name(name)
         if type(doc) is int and not password:
             return
-        # a label every rule knows, not the raw name (`password for admin`), and before each line: a line is judged
-        # by what stands on it
+        # a label every rule knows, not the raw name (`password for admin`), and before each line: a line is
+        # judged by what stands on it
+        counts = name.lower().endswith("tokens")
         for line in map(str.strip, str(doc).splitlines()):
-            if line and (password or not (_word_text(line) or _COUNT.fullmatch(line) and name[-1:] in "sS")):
+            if line and (password or not (_word_text(line) or counts and _COUNT.fullmatch(line))):
                 yield path, f"{'password' if password else 'token'}: {line}"
 
 
