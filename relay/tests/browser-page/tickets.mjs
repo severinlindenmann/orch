@@ -78,6 +78,8 @@ try {
   await list();
   await row(home, T.works).waitFor();
   const words = async (ws, t) => (await row(ws, t).innerText()).replace(/\s+/g, ' ');
+  // The last state sent: once it is there all the others are. A row without its state counts as working (ORCH-6517).
+  await waitFor(async () => (await words(home, T.review)).includes('ready for your look'), 'every ticket shows its state');
   await waitFor(async () => (await words(home, T.works)).includes('Computer not reachable'), 'the row of a computer that is off says so');
   must((await words(pil, T.works)).includes('step 2 of 4: Read the export file'), 'a working ticket names its step: ' + await words(pil, T.works));
   must(!/step 2/.test(await words(home, T.works)), 'the computer is off: no step');

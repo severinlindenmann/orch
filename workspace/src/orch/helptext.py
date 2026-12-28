@@ -134,6 +134,7 @@ EXAMPLES: dict[str, tuple[str, ...]] = {
     "ticket found": (f"orch ticket found {K} < found.json",),
     "ticket prepared": (f"orch ticket prepared {K}",),
     "ticket kind": (f"orch ticket kind {K} bug",),
+    "ticket choices": (f"orch ticket choices {K}", "orch ticket choices --all"),
     "ticket model": (
         f"orch ticket model {K} sonnet",
         f'orch ticket model {K} up --why "the test keeps failing"',

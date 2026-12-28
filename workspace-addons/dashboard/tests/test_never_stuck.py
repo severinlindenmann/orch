@@ -308,3 +308,71 @@ def test_a_clicks_answer_leaves_a_late_reading_running(ws, hang, quick_limits, n
         assert cache.parts.known[name].run is run
     finally:
         cache.close()
+
+
+# With Review live (ORCH-6431): a limit never hides that something is missing, and never brings a card back
+
+
+@pytest.mark.parametrize("name", ["tickets", "review"])
+def test_a_build_without_the_cards_says_it_misses_changes(ws, hang, quick_limits, name):
+    cache = _cache(ws)
+    try:
+        _in_time(cache.get)
+        until = time.monotonic() + 20
+        while cache.state["late"] and time.monotonic() < until:
+            time.sleep(0.05)
+            cache.fresh()
+        assert cache.behind() == 0
+        hang.add(name)
+        _in_time(cache.fresh)
+        assert cache.behind() > 0
+        state = _in_time(
+            lambda: data.load_state(ws, None, with_settings=True, parts=cache.parts_now(fresh=True))
+        )
+        cache.invalidate(state, "look")
+        assert cache.behind() > 0
+    finally:
+        cache.close()
+
+
+def test_a_copy_from_before_a_rest_says_how_old_it_is(ws):
+    cache = _cache(ws)
+    cache.state, cache.old_at = {"tickets": [], "rev": "r"}, time.time() - 40
+    assert cache.behind() >= 40
+
+
+def test_a_late_review_does_not_undo_a_card_that_came_live(ws, hang, quick_limits):
+    cache = _cache(ws)
+    try:
+        _in_time(cache.get)
+        hang.add("review")
+        _in_time(cache.fresh)
+        card = {"id": "core:q:t_newcard1:q1", "ticket": "t_newcard1"}
+        cache._read_in(lambda s: {**s, "review": {**s["review"], "cards": [card]}})
+        state, _age = _in_time(cache.fresh)
+        assert state["review"]["cards"] == [card]
+    finally:
+        cache.close()
+
+
+def test_the_last_copy_shows_at_once_and_without_decided_cards_when_a_ticket_reads_slowly(ws, monkeypatch):
+    path = ws / ".orch" / "tickets" / "t_7k3f9q.json"
+    t = json.loads(path.read_text())
+    t["questions"] = [{"id": "q1", "text": "Which?", "answer": "A"}]
+    path.write_text(json.dumps(t))
+    cards = [{"id": "core:q:t_7k3f9q:q1"}, {"id": "core:q:t_other001:q1"}]
+    state_cache.write_saved(ws, {"tickets": [], "rev": "old", "review": {"cards": cards}})
+    go = threading.Event()
+    monkeypatch.setattr(state_cache, "patch_tickets", lambda r, o, s, ids: (go.wait(30), (s, set()))[1])
+    monkeypatch.setattr(
+        state_cache, "load_state", lambda *a, **kw: (go.wait(30), {"tickets": [], "rev": "n"})[1]
+    )
+    cache = state_cache.StateCache(ws, "/no/such/orch")
+    cache.expect_saved()
+    threading.Thread(target=cache.warm, daemon=True).start()
+    try:
+        state, _age = _in_time(cache.get, 4.0)
+        assert state["review"]["cards"] == cards[1:]
+    finally:
+        go.set()
+        cache.close()

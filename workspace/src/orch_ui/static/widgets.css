@@ -577,8 +577,11 @@ dialog.report-dialog{width:min(520px,calc(100% - 32px))}
 .ref-row .ic{flex:none;width:16px;height:16px;color:var(--text-muted)}
 .ref-key{flex:none;color:var(--text-muted);font-variant-numeric:tabular-nums}
 .ref-text{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* the site a link goes to, when it is not the tool's own: the title gives way first */
+.ref-site{flex:none;max-width:65%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-meta);line-height:16px;color:var(--text-muted)}
 .ref-state{flex:none;min-width:64px;display:inline-flex;align-items:center;gap:6px;font-size:var(--fs-meta);line-height:16px;color:var(--text-muted);white-space:nowrap}
 .ref-state:empty{min-width:64px}
+.ref-site+.ref-state:empty{min-width:var(--s4)}  /* the title gets the room; the remove button keeps its own */
 .ref-state:not(:empty):before{content:"";flex:none;width:6px;height:6px;border-radius:50%;background:var(--text-faint)}
 .ref-state.active:before{background:var(--working)}.ref-state.done:before{background:var(--done)}.ref-state.bad:before{background:var(--failed)}
 .ref-x{position:absolute;right:0;top:50%;transform:translateY(-50%);display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:var(--r1);background:var(--surface-2);color:var(--text-muted);cursor:pointer;opacity:0}
@@ -5721,3 +5724,92 @@ p.queue-sep{padding-top:var(--s2)}
   .pin-event p{grid-column:2}
 }
 @media(max-width:720px){.pin-card-h>.meta{order:5;flex-basis:100%}}
+/* Example picture (ORCH-6421, UI.examplePicture): what the result will look like. Labels and grey bars, never a fact */
+.expic{margin:0;min-width:0;border:1px solid var(--border-strong);border-radius:var(--radius-card);background:var(--bg);overflow:hidden;font-size:var(--fs-meta)}
+.expic-top{display:flex;align-items:center;gap:var(--s2);padding:var(--s1) var(--s3);border-bottom:1px solid var(--border);background:var(--surface-2)}
+.expic-addr{flex:1;min-width:0;padding:0 var(--s3);border:1px solid var(--border);border-radius:var(--s5);background:var(--bg);color:var(--text-muted)}
+.expic-title{display:block;padding:var(--s3) var(--s4);background:var(--brand-soft);font-size:var(--fs-body);overflow-wrap:anywhere}
+.expic-parts{display:grid;gap:var(--s4);padding:var(--s4)}
+.expic-parts.two{grid-template-columns:minmax(0,3fr) minmax(0,2fr)}
+.expic-bar{display:block;height:var(--s2);border-radius:var(--s1);background:var(--surface-3)}
+.expic-bar.w72{width:72%}.expic-bar.w54{width:54%}.expic-bar.w86{width:86%}.expic-bar.w63{width:63%}.expic-bar.w78{width:78%}.expic-bar.w48{width:48%}
+.expic-list{display:grid;gap:var(--s2)}
+.expic-list>div{display:grid;grid-template-columns:var(--s5) minmax(0,auto) minmax(var(--s6),1fr);align-items:center;gap:var(--s2)}
+.expic-list b{display:grid;place-items:center;height:var(--s5);border-radius:50%;background:var(--brand-soft);color:var(--brand)}
+.expic-table{display:grid;border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;align-self:start}
+.expic-table.c1{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.expic-table.c2{grid-template-columns:repeat(3,minmax(0,1fr))}.expic-table.c3{grid-template-columns:repeat(4,minmax(0,1fr))}
+.expic-table>*{display:flex;align-items:center;min-width:0;min-height:var(--s6);padding:var(--s1) var(--s2);border-top:1px solid var(--border);overflow-wrap:anywhere}
+.expic-table>b{border-top:0;padding-inline:var(--s1);background:var(--surface-2)}
+.expic-ask{display:grid;gap:var(--s2);align-content:start}
+.expic-opt{display:flex;align-items:center;min-height:var(--s6);padding:0 var(--s3);border:1px solid var(--border);border-radius:var(--radius)}
+/* Set-up view (ORCH-6421): the ticket right after Create ticket. One bar says what happens next and starts it, the
+   plan with what orch chose under its task, and the example picture. On a phone the bar stands at the bottom. */
+.ticket-page.setup{display:grid;gap:var(--s5)}
+.setup-bar{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2) var(--s3);margin:0;min-height:calc(var(--touch) + var(--s5))}
+.setup-mark{flex:none;display:grid;place-items:center;width:var(--s6);height:var(--s6)}
+.setup-ring{width:var(--s5);height:var(--s5);border-radius:50%;background:conic-gradient(var(--brand) calc(var(--p,0) * 1%),var(--surface-3) 0);-webkit-mask:radial-gradient(closest-side,transparent 68%,var(--ink) 72%);mask:radial-gradient(closest-side,transparent 68%,var(--ink) 72%)}
+.setup-say{flex:1;display:grid;min-width:calc(var(--s9) * 3)}
+.setup-line{font-size:var(--fs-4);line-height:1.3;font-variant-numeric:tabular-nums}
+.setup-acts{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2)}
+.setup-grid{display:grid;grid-template-columns:minmax(0,6fr) minmax(0,5fr);gap:var(--s5);align-items:start}
+.setup-grid.solo{grid-template-columns:minmax(0,var(--form-width))}
+.setup-left,.setup-see{display:grid;gap:var(--s3);min-width:0}
+.setup-head{display:grid;gap:var(--s2);justify-items:start;min-width:0}
+.setup-head>*{max-width:100%}
+.setup-kicker{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2)}
+.setup :is(p,h1,h2){margin:0}
+.setup-head h1 .ed{padding-left:0;margin-left:0;border-color:transparent}
+.setup-head h1{font-size:var(--fs-5);line-height:1.2}
+.setup-words{display:grid;color:var(--text-muted)}
+.setup-guess{display:flex;flex-wrap:wrap;align-items:center;gap:0 var(--s2);color:var(--text-muted)}
+.setup-guess.all{display:grid;gap:var(--s1)}
+.setup .setup-guess-val{display:inline;height:auto;min-height:0;line-height:inherit;border:0;padding:0 var(--s1);white-space:normal;text-align:left;font-size:inherit;color:var(--text);text-decoration:underline dashed var(--brand);text-underline-offset:var(--s1)}
+.setup .setup-guess-val.blank{text-decoration-color:var(--warning)}
+.setup-guess-edit{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s1) var(--s2);width:100%}
+.setup-guess-edit .input{flex:1 1 calc(var(--s9) * 2);min-width:0}
+.setup-zoom{display:none}
+.setup-see h2{font-size:var(--fs-meta);font-weight:500;color:var(--text-muted)}
+.setup .setup-plan{display:grid;gap:var(--s3);padding:var(--s4)}
+.setup-tasks{list-style:none;margin:0;padding:0;display:grid;gap:var(--s2)}
+.setup-task{display:grid;grid-template-columns:var(--s4) minmax(0,1fr);gap:var(--s1) var(--s2);align-items:start}
+.setup-task>.st{width:var(--s4);height:var(--s4);margin-top:var(--s1)}
+.setup-task>.chosen{grid-column:2}
+.setup-task .task-title-btn{min-height:var(--s5);margin:0;padding:0 var(--s1);border:0;border-radius:var(--r1);background:none;color:var(--text);font:inherit;text-align:left;overflow-wrap:anywhere;cursor:text}
+.setup-task .task-title-btn:hover{background:var(--surface-2)}
+.setup-also .btn{text-decoration:underline dashed var(--brand);text-underline-offset:var(--s1)}
+.setup-also{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s1) var(--s2);color:var(--text-muted)}
+.setup-wait{height:var(--s3);width:80%}.setup-tasks li:nth-child(2n) .setup-wait{width:62%}
+/* A chosen thing on a ticket: what it does here, what waits for the person's yes, one press to take it out */
+.chosen-list{display:grid;gap:var(--s2)}
+.chosen{display:flex;align-items:center;gap:var(--s2);min-height:var(--s6);padding:var(--s1) var(--s1) var(--s1) var(--s3);border:1px solid transparent;border-radius:var(--r2);background:var(--brand-soft)}
+.chosen>svg{flex:none;width:var(--s4);height:var(--s4);color:var(--brand)}
+.chosen-say{flex:1;min-width:0;display:grid;overflow-wrap:anywhere}
+.chosen>.btn{flex:none}
+.chosen:is(.out,.shut){background:none;border:1px dashed var(--border)}
+.chosen.out .chosen-say{color:var(--text-muted);text-decoration:line-through}
+.chosen.out>svg{color:var(--text-faint)}
+.chosen-more{display:grid;gap:var(--s2);padding-top:var(--s2);border-top:1px solid var(--border)}
+.chosen-opts{display:grid;grid-template-columns:repeat(auto-fill,minmax(calc(var(--s9) * 3.4),1fr));gap:var(--s2);max-height:calc(var(--s9) * 6);overflow:auto;padding:var(--space-0)}
+.chosen-opt{display:grid;align-content:start;gap:var(--space-0);min-height:var(--touch);padding:var(--s2) var(--s3);border:1px solid var(--border);border-radius:var(--r2);background:var(--bg);color:var(--text);font:inherit;text-align:left;cursor:pointer}
+.chosen-opt:hover{border-color:var(--border-strong);background:var(--surface-2)}
+.chosen-opt[aria-pressed=true]{border-color:var(--brand);background:var(--brand-soft)}
+.chosen-opt strong{font-weight:500}
+@media(max-width:999px){.setup-grid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:720px){
+  .setup{padding-bottom:calc(var(--s9) * 2.5)}
+  .setup-bar{position:fixed;left:0;right:0;bottom:0;z-index:6;padding:var(--s2) var(--s3);border-radius:var(--r2) var(--r2) 0 0;box-shadow:var(--shadow)}
+  body:has(>.tabbar) .setup-bar{bottom:calc(var(--touch) + env(safe-area-inset-bottom))}
+  .setup-say{min-width:0}
+  .setup-line{font-size:var(--fs-body)}
+  .setup-acts{flex:1 1 100%;flex-wrap:nowrap}
+  .setup-acts>.primary{flex:1;justify-content:center}
+  .setup-acts>.meta{display:none}
+  .setup :is(.btn,.chosen){min-height:var(--touch)}
+  .setup .setup-guess-val{min-height:0;padding-block:calc((var(--touch) - 1lh) / 2)}
+  .setup-zoom{display:inline-flex;justify-self:start}
+  .setup-see:not(.big) .setup-pic{max-height:calc(var(--s9) * 2.6);overflow:hidden;-webkit-mask-image:linear-gradient(var(--ink) 70%,transparent);mask-image:linear-gradient(var(--ink) 70%,transparent)}
+  .setup-head h1{font-size:var(--fs-4)}
+  .chosen>.btn{min-width:var(--touch)}
+  .chosen-opts{max-height:none;grid-template-columns:minmax(0,1fr)}
+  .expic-parts.two{grid-template-columns:minmax(0,1fr)}
+}

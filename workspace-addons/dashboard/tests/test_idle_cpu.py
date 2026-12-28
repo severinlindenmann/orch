@@ -12,6 +12,7 @@ The share of a processor itself is measured on a real dashboard at 10,000 ticket
 import itertools
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -109,26 +110,23 @@ def test_without_a_state_cache_the_watcher_keeps_looking(tmp_path, monkeypatch):
 
 
 def test_the_watcher_looks_less_often_while_nothing_changes(tmp_path, monkeypatch):
-    """One look costs 20 ms here (a big workspace): after a change the watcher rests 8 times that, after a few
+    """One look costs 20 ms here (a big workspace): after a change the watcher rests 16 times that, after a few
     looks that found nothing 24 times that, so quiet looks stay a few percent of a processor.
-    Every rest is checked against what that look really cost (ORCH-3433): on a busy Mac (or under background
-    priority) the 20 ms sleep takes about 100 ms, the watcher rightly rests 24 times that, and fixed numbers
-    failed although the watcher did what it should."""
+    The watcher reads a clock only the looks and its own rests move, and the change is written by the look that
+    then finds it: with real time a loaded runner made a short rest look like a quiet one (ORCH-3433, ORCH-6522)."""
+    clock = [1000.0]
+    monkeypatch.setattr(events, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(events, "ATTENTION", float("inf"))
+    change, found_by = threading.Event(), []
 
     class Slow(Counted):
-        def __init__(self, root):
-            super().__init__(root)
-            self.took = []
-
         def fingerprint(self, ticket_files=None):
-            began = time.monotonic()
-            time.sleep(0.02)
-            try:
-                return super().fingerprint(ticket_files)
-            finally:
-                self.took.append(time.monotonic() - began)
+            if change.is_set() and not found_by:
+                found_by.append(len(self.looks))  # this look is the first to see the file
+                (self.root / ".orch" / "tickets" / "t_bbbbbb.json").write_text("{}")
+            clock[0] += 0.02
+            return super().fingerprint(ticket_files)
 
-    monkeypatch.setattr(events, "ATTENTION", 60)
     rev = Slow(_ws(tmp_path))
     rev.on_change = lambda _tid: None
     # the rests the watcher asks for, by the number of looks before each
@@ -136,28 +134,19 @@ def test_the_watcher_looks_less_often_while_nothing_changes(tmp_path, monkeypatc
 
     def noted(timeout=None):
         rests[len(rev.looks)] = timeout
-        return wait(timeout)
+        clock[0] += timeout
+        return wait(0.005)
 
     rev.condition.wait = noted
     assert rev.join()
     try:
-        # about 3 s when a 20 ms sleep takes 20 ms; the deadline only stops a watcher that never rests short
         assert _until(lambda: len(rev.looks) >= events.QUIET_LOOKS + 4, 60)
-        last = len(rev.looks) - 1
-        for i in (last - 2, last - 1):  # each quiet rest is at least 24 times what the look before it cost
-            gap = rev.looks[i + 1] - rev.looks[i]
-            assert gap >= events.QUIET_FACTOR * rev.took[i], (
-                f"quiet look {gap:.2f} s after one of {rev.took[i]:.3f} s"
-            )
-        (rev.root / ".orch" / "tickets" / "t_bbbbbb.json").write_text("{}")
-        n = len(rev.looks)
-        assert _until(lambda: len(rev.looks) >= n + 3, 60)
-        # the rest after the look that followed the one that saw the change. What the watcher asked for, not when
-        # the next look came: on a loaded runner the wait overshot by 0.2 s and the gap looked like a quiet rest
-        asked, cost = rests[n + 2], rev.took[n + 1]
-        assert asked < events.QUIET_FACTOR * cost, (
-            f"after a change the next look comes sooner ({asked:.2f} s asked after a look of {cost:.3f} s)"
-        )
+        assert rests[events.QUIET_LOOKS + 2] == pytest.approx(events.QUIET_FACTOR * 0.02)
+        change.set()
+        assert _until(lambda: found_by and len(rev.looks) >= found_by[0] + 3, 60)
+        # after the look that found the change, and after the next one: the next look comes sooner again
+        for n in (found_by[0] + 1, found_by[0] + 2):
+            assert rests[n] == pytest.approx(events.REST_FACTOR * 0.02)
     finally:
         rev.leave()
         rev.close()

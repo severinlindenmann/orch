@@ -10,7 +10,7 @@ module.exports = {
     await page.getByRole('button', { name: 'New ticket' }).first().click();
     const dlg = page.locator('.new-ticket-page');
     await dlg.getByPlaceholder(/What should the helper do/).fill(title);
-    await act('ticket.new', () => dlg.getByRole('button', { name: 'Save ticket' }).click());
+    await act('ticket.new', () => dlg.getByRole('button', { name: 'Create ticket' }).click());
     await page.waitForFunction(() => location.hash.startsWith('#ticket/'), null, { timeout: 15000 });
     await open('#tickets');
     await page.getByText(title).first().click();

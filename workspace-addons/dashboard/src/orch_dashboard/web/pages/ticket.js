@@ -125,24 +125,36 @@ function refGroup(link) {
   return refKey(link.url) ? 0 : 3;
 }
 const refTone = word => REF_DONE.includes(String(word).toLowerCase()) ? 'done' : REF_ACTIVE.includes(String(word).toLowerCase()) ? 'active' : String(word).toLowerCase() === 'not found' ? 'bad' : '';
+// #6853: what a link row says about where it goes: the host as the server read it (data.host_parts, `domain` is the
+// registrable part), and only when the browser reads the address the same way; else a plain Link with the browser's host.
+// `site` is shown on the row unless it is the tool's own site (known) or the title already starts with it.
+const browserHost = url => { try { return new URL(url).hostname.replace(/^www\./, '').replace(/^\[|\]$/g, ''); } catch (_) { return ''; } };
+function refSite(link) {
+  const v = link.view || {}, host = browserHost(link.url), domain = typeof v.domain === 'string' ? v.domain : '';
+  const same = host === (typeof v.host_head === 'string' ? v.host_head : '') + domain;
+  if (same && v.known === true) return {own:true, host, site:'', type:''};
+  const site = same ? domain : host, title = oneLine(clean(v.title), 200) || oneLine(link.url, 200);
+  return {own:false, host, site:title === site || [site + '/', site + ':'].some(x => title.startsWith(x)) ? '' : site, type:same && v.shown_type || 'Link', same};
+}
 function refMark(link, v) {
   const name = link.kind === 'ticket' ? 'ticket' : REF_ICONS.includes(v?.icon) ? v.icon : 'link';
   return iconEl(name);
 }
 function refModel(t, link) {
   const v = link.view || {}, other = link.kind === 'ticket' ? ticketOf(link.ticket) : null;
-  let tool, key = '', title, state = '';
+  let tool, key = '', title, state = '', site = '', host = '', plain = false;
   if (link.kind === 'ticket') {
     tool = 'Ticket'; key = clean(other?.key || ''); title = clean(other?.title) || 'Ticket unavailable'; state = other ? statusWord(other) : 'Unavailable';
   } else if (link.kind === 'artifact' || link.kind === 'file') {
     tool = link.kind === 'artifact' ? 'Result' : 'File'; title = link.name || (link.path + (link.line ? ':' + link.line : ''));
   } else {
     key = refKey(link.url); title = oneLine(clean(v.title), 200) || oneLine(link.url, 200); state = sentence(v.status);
-    const group = refGroup(link), site = clean(v.label || v.type || 'Link');
-    tool = group === 1 ? site + ' pull request' : group === 0 && /^(GitHub|GitLab)$/.test(site) ? site + ' issue' : site;
+    const group = refGroup(link), name = clean(v.label || v.type || 'Link'), to = refSite(link);
+    tool = !to.own ? to.type : group === 1 ? name + ' pull request' : group === 0 && /^(GitHub|GitLab)$/.test(name) ? name + ' issue' : name;
+    if (!to.own) { site = to.site; host = to.host; plain = !to.same; }
   }
-  const text = [tool, [key, title].filter(Boolean).join(' '), state].filter(Boolean).join(' · ');
-  return {tool, key, title, state, text, tone: refTone(state)};
+  const text = [tool, [key, title].filter(Boolean).join(' '), host, state].filter(Boolean).join(' · ');
+  return {tool, key, title, state, site, plain, text, tone: refTone(state)};
 }
 function refRow(t, link, sep) {
   const m = refModel(t, link), n = link.n || array(t.refs).indexOf(link) + 1;
@@ -152,7 +164,7 @@ function refRow(t, link, sep) {
   else if (link.kind === 'artifact' || link.kind === 'file') {
     if (!snapshot && !link.local) { tag = 'button'; Object.assign(attrs, {type:'button', 'data-action':link.kind === 'artifact' ? 'file-preview' : 'ref-preview', 'data-ticket':link.kind === 'artifact' ? link.ticket : t.id, 'data-kind':'artifacts', 'data-name':link.name, 'data-n':n}); }
   } else { const url = safeHref(link.url); if (url) Object.assign(attrs, {href:url, target:'_blank', rel:'noopener noreferrer'}), tag = 'a'; }
-  const row = h(tag, attrs, refMark(link, link.view), m.key ? h('span', {className:'ref-key'}, m.key) : null, h('span', {className:'ref-text'}, m.title), h('span', {className:'ref-state' + (m.tone ? ' ' + m.tone : '')}, m.state));
+  const row = h(tag, attrs, refMark(link, m.plain ? null : link.view), m.key ? h('span', {className:'ref-key'}, m.key) : null, h('span', {className:'ref-text'}, m.title), m.site ? h('span', {className:'ref-site'}, m.site) : null, h('span', {className:'ref-state' + (m.tone ? ' ' + m.tone : '')}, m.state));
   const x = snapshot ? null : h('button', {type:'button', className:'ref-x', title:'Remove this link', 'aria-label':'Remove link ' + m.title, 'data-action':'link-remove', 'data-ticket':t.id, 'data-n':n}, iconEl('x'));
   return h('li', {className:sep ? 'ref-sep' : '', 'data-key':'ref-' + n}, row, x);
 }
@@ -3420,6 +3432,7 @@ function detail(t) {
     t = ticketLastWhole.get(t.id);
   } else if (!t.slim && !snapshot) ticketLastWhole.set(t.id, t);
   ticketLookups.delete(t.id);
+  if (typeof setupShown === 'function' && setupShown(t)) return setupPage(t);  // ORCH-6421: just made, orch sets it up
   if (typeof pinnedOpened === 'function' && t.pinned === true) setTimeout(() => pinnedOpened(t), 0);  // ORCH-6227: looked at now
   const openQuestions = questions(t), selected = ticketSelectedTab(t);
   const run = state.runs?.[t.id], sessions = array(t.sessions);
@@ -3470,6 +3483,7 @@ function detail(t) {
     typeof browsePeekHost === 'function' ? browsePeekHost(t.id, 'ticket') : null,
     typeof screenHost === 'function' ? screenHost(t.id) : null,  // the workspace's one browser, watch or control (ORCH-4536)
     ticketProgressBeside(t, review || planQ ? null : overviewTasksLine(t)),
+    typeof ticketChosen === 'function' ? ticketChosen(t) : null,  // ORCH-6421
     planQ ? null : ticketParts(t, children),
     addonRows(t), typeof ticketAddonPanels === 'function' ? ticketAddonPanels(t) : null, ticketLinks(t),
     // O-07 improved: the Overview ends with the last three and "Open the conversation"

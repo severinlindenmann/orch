@@ -398,6 +398,21 @@ UI.launch=o=>{o=o||{};const box=el('div','launch');box.setAttribute('role','stat
   finish(t){rows.forEach(li=>mark_(li,'done'));box.dataset.done='true';if(t)title.textContent=t;box.classList.add('launch-out')},
   fail(){box.remove()}};
  api.step(0);return api};
+/* Example picture (ORCH-6421): "What you get" on a ticket orch is setting up. Labels only, grey bars where the real
+   content comes, so nobody takes it for a result. UI.examplePicture({title, rows, cols, ask, options}, {link}) -> figure:
+   rows alone = a list, rows + cols = a table, ask + options = a question people answer; link:true = a page with an
+   address. Text only (textContent). */
+UI.examplePicture=(s,o)=>{s=s||{};o=o||{};const arr=v=>Array.isArray(v)?v:[],W=[72,54,86,63,78,48];let w=0;
+ const bar=()=>el('i','expic-bar w'+W[w++%W.length]),f=el('figure','expic');f.setAttribute('role','img');
+ const rows=arr(s.rows).slice(0,4),cols=arr(s.cols).slice(0,3),opts=arr(s.options).slice(0,3),ask=s.ask&&opts.length>1;
+ f.setAttribute('aria-label','Example of what you get: '+[s.title,rows.length&&(cols.length?'a table with '+cols.join(', '):'a list'),ask&&'the question '+s.ask].filter(Boolean).join(', '));
+ const top=el('div','expic-top');top.append(el('span','chip','Example'));if(o.link||ask)top.append(el('span','expic-addr','Link'));
+ const body=el('div','expic-body'),parts=el('div','expic-parts'+(rows.length&&ask?' two':''));
+ if(rows.length&&cols.length){const t=el('div','expic-table c'+cols.length);t.append(el('b'),...cols.map(c=>el('b','',c)));
+  rows.forEach(r=>{t.append(el('span','',r));cols.forEach(()=>{const c=el('span');c.append(bar());t.append(c)})});parts.append(t)}
+ else if(rows.length){const l=el('div','expic-list');rows.forEach((r,i)=>{const li=el('div');li.append(el('b','',String(i+1)),el('span','',r),bar());l.append(li)});parts.append(l)}
+ if(ask){const a=el('div','expic-ask');a.append(el('strong','',s.ask),...opts.map(x=>el('span','expic-opt',x)));parts.append(a)}
+ body.append(el('strong','expic-title',s.title||''),parts);f.append(top,body);return f};
 /* Starting pane (W-047, owner 28 Nov: "a loading animation, then open"): what a pane shows between the click that starts
    a session and the session itself. The pane is already in its place and size; this fills it, and the session's own
    body replaces it (it fades in with .pane-settle, never a jump). UI.startingPane({name, state, text, onRetry}):
@@ -567,6 +582,11 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
  const stage=el('div','swipe-stage'),live=el('div','sr-only');live.setAttribute('aria-live','polite');
  /* bottom: the three answers + Later */
  const acts=el('div','swipe-actions');
+ /* ORCH-6431: the button that was pressed shows that its answer is on the way until the next card stands there, and the
+    second press of a double click, which would land on that next card, answers nothing */
+ let pressed=null;const sending=()=>{busy=true;if(pressed&&pressed.isConnected){pressed.setAttribute('aria-busy','true');const s=el('span','spinner');s.setAttribute('aria-hidden','true');pressed.append(s)}};
+ const sent=()=>{busy=false;if(pressed){pressed.removeAttribute('aria-busy');pressed.querySelector(':scope > .spinner')?.remove();pressed=null}};
+ acts.addEventListener('click',e=>{if(busy||e.detail>1&&performance.now()-shownAt<350){e.preventDefault();e.stopPropagation();return}pressed=e.target.closest?e.target.closest('button'):null;setTimeout(()=>{if(!busy)pressed=null})},true);
  const mk=(cls,icon,label,key,fn)=>{const r=el('span','ring');if(icon)r.append(ic(icon,18));const l=el('span','act-label'),w=el('span','act-word',label);l.append(w);if(key)l.append(el('kbd','',key));const b=btn('swipe-act '+cls,icon?[r,l]:[l]);b.onclick=fn;return b};
  const noBtn=mk('no','x',"Don't do",'←',()=>fly('no')),talkBtn=mk('talk',o.voice?'mic':'comment','Comment','↓',()=>fly('talk')),okBtn=mk('ok','check','Looks good','→',()=>fly('ok'));
  const laterBtn=btn('btn ghost sm swipe-later',['Later']);laterBtn.append(el('kbd','','↑'));laterBtn.onclick=()=>fly('later');
@@ -593,7 +613,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
  const isList=it=>!!(it&&it.kind==='results'&&Array.isArray(it.rows)&&it.rows.length);/* ORCH-4902: finished results in one list, closed with one click; Look (o.onLook) opens one as its own card, One by one opens them all */
  const lookAt=(it,row)=>{if(!cur||overlay||busy||typeof o.onLook!=='function')return;o.onLook(it,row||null)};
  const ownOnly=it=>!!ownAnswers(it)||!!it&&it.kind==='stuck';/* a stuck card (ORCH-1108) has no Looks good / Don't do: its own buttons, or Open alone */
- const answerOwn=a=>{if(!cur||overlay||busy)return;const c=cur;busy=true;c.classList.add('leaving');setTimeout(()=>{busy=false;commit('ok',{picked:a.picked})},120)};
+ const answerOwn=a=>{if(!cur||overlay||busy)return;const c=cur;sending();c.classList.add('leaving');setTimeout(()=>{sent();commit('ok',{picked:a.picked})},120)};
 /* R3 (draft r3-b, ORCH-2316): a release only you may make says "Put it live" on its button and "See the changes" on its
     link; the answer is the same ok (the merge card's own label stays its digest's) */
  const isLive=it=>!!it&&it.cardKind==='put_live'&&!isOpt(it)&&(!it.okLabel||/^(merge|looks good|publish)$/i.test(it.okLabel));
@@ -660,7 +680,7 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
  const oneTap=it=>!!(it&&it.oneTap===true&&plainOpts(it)&&!it.blocked&&!ans[it.id]&&!ownAnswers(it)&&!isRun(it));
  let shownAt=-1e9;/* after an answer: the second tap of a double tap that lands on the next card does not answer it */
  const answerPick=(it,id,tapAt)=>{if(!cur||overlay||busy||items[idx]!==it||!oneTap(it)||!id)return;if(tapAt!=null&&tapAt-shownAt<350)return;
-  picked[it.id]=id;pick(it,id);const c=cur;busy=true;c.classList.add('leaving');setTimeout(()=>{busy=false;if(items[idx]===it&&!ans[it.id])commit('ok',{picked:id})},120)};
+  picked[it.id]=id;pick(it,id);const c=cur;pressed=[...c.querySelectorAll('.swipe-opt')].find(b=>b.dataset.opt===id)||null;sending();c.classList.add('leaving');setTimeout(()=>{sent();if(items[idx]===it&&!ans[it.id])commit('ok',{picked:id})},120)};
  /* Options A / B / C: tap to pick (ring + Picked). On the card a drag that starts on a tile still swipes; a tap picks. */
  /* ORCH-4241: rows (any option without a picture): a tap on the row picks it (the round button on its right); a file of
     an option is its own Open row under its words and never picks; the question's own file (preview.file) and how it is
@@ -1001,8 +1021,8 @@ UI.swipeDeck=(host,items,o)=>{o=o||{};const mode=o.mode||'desk',ic=(n,z)=>{const
   if(verdict==='ok'&&isOpt(it)&&!picked[it.id])return nudge(c,oneTap(it)?'Tap the answer you want.':'Tap the option you want first.');
   if(verdict==='ok'&&it.blocked)return nudge(c,it.blocked);/* ORCH-548: Looks good is off; the card says why and what to press */
   if(verdict==='ok'&&isIdeas(it)&&!ideaSort(it).any)return nudge(c,it.ideaWords?'Answer at least one line, then save.':'Sort at least one idea, then save.');/* ORCH-2186 */
-  busy=true;c.classList.add('leaving');/* a short fade, no swipe */
-  setTimeout(()=>{busy=false;verdict==='later'?defer(it):commit(verdict,isOpt(it)&&verdict==='ok'?{picked:picked[it.id]}:isIdeas(it)&&verdict==='ok'?ideaNote(it):null)},120)};
+  sending();c.classList.add('leaving');/* a short fade, no swipe */
+  setTimeout(()=>{sent();verdict==='later'?defer(it):commit(verdict,isOpt(it)&&verdict==='ok'?{picked:picked[it.id]}:isIdeas(it)&&verdict==='ok'?ideaNote(it):null)},120)};
  /* an answer on one side of Compare: the same words and the same rules as the shared bar (ORCH-477) */
  const answerIn=(it,verdict,pick)=>{if(!it||overlay||busy)return;
   if(verdict==='later')return defer(it);

@@ -95,7 +95,7 @@ async function answer(page, name) {
 }
 
 const STAGES = {
-  // A: New ticket, the request in one sentence, Start now; the new ticket's page opens and the helper starts
+  // A: New ticket, the request in one sentence, Create ticket; the ticket opens on its set-up view, Start now starts the helper
   async create(browser) {
     const { page } = await signIn(browser, 'A');
     await go(page, '#home');
@@ -108,8 +108,10 @@ const STAGES = {
     await step('write the request', () => form.getByPlaceholder(/What should the helper do/).fill(cfg.title, { timeout: 10000 }));
     await shot(page, 'A-new-ticket');
     const started = await step('Start now', async () => {
-      await form.getByRole('button', { name: /^\s*Start now/ }).click({ timeout: 10000 });
+      await form.getByRole('button', { name: /^\s*Create ticket/ }).click({ timeout: 10000 });
       await page.waitForFunction(() => location.hash.startsWith('#ticket/'), null, { timeout: 30000 });
+      await page.locator('[data-key="setup-start"]').click({ timeout: 40000 });
+      await page.locator('[data-setup]').waitFor({ state: 'detached', timeout: 30000 });
     });
     if (started) {
       const st = await state(page).catch(() => ({}));
