@@ -51,6 +51,21 @@ test('a row gets Renew, Replace or nothing', () => {
   assert.equal(c.renewButton({name:'claude', label:'Claude Code', renew:true}), null);  // a shared copy: no clicks
 });
 
+test('ORCH-6586: who may not renew reads who can, in place of the button; the owner sees the button', () => {
+  const {c} = context(() => ({state:'none'}));
+  const login = {name:'claude', label:'Claude Code', renew:true};
+  c.window.orchLogin = {may:() => true};
+  assert.equal(c.renewButton(login).textContent, 'Renew');
+  c.window.orchLogin = {may:op => op !== 'logins.renew'};
+  const says = (item, o) => c.renewButton(item, o)?.text;
+  assert.equal(c.renewButton(login).tag, 'p');
+  assert.equal(says(login), 'Ask the owner to sign in again.');
+  assert.equal(says({name:'pay', label:'Payments key', key:'PAY'}), 'Ask the owner to replace the key.');
+  assert.equal(c.signInAction({name:'x', label:'X', state:'renew'}, 'k').text, 'Ask the owner to sign in again.', 'no link to a page that refuses');
+  assert.equal(c.renewButton(login, {quiet:true}).tag, 'button', 'a login that works says nothing');
+  assert.equal(c.renewButton({name:'gh', label:'GitHub'}), null);
+});
+
 test('Renew starts the sign-in, shows its link, passes a code and says when it is done', async () => {
   let state = 'link';
   const {c, calls, dialogs} = context(b => b.op === 'logins.code' ? (state = 'done', {state:'checking'})
@@ -212,4 +227,15 @@ test('ORCH-3732: #sign-in lands on Home with the keyboard on Sign in; it never s
   assert.deepEqual(calls, []);
   vm.runInContext('signInRoute()', c);
   assert.equal(rendered, 1, 'once per #sign-in');
+});
+
+test('ORCH-6531: a sign-in that failed still has Cancel beside Try again', async () => {
+  const {c, dialogs} = context(() => ({state:'failed'}), b => b.op === 'logins.renew' ? 400 : 200);
+  c.renewButton({name:'claude', label:'Claude Code', renew:true}).click();
+  await flush();
+  const buttons = n => n.tag === 'button' ? [n] : n.children.flatMap(k => typeof k === 'object' ? buttons(k) : []);
+  const row = buttons(dialogs[0]);
+  assert.deepEqual(row.map(b => b.textContent), ['Cancel', 'Try again']);
+  row[0].click();
+  assert.equal(dialogs[0].open, false);
 });

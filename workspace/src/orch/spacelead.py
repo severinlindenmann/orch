@@ -228,7 +228,7 @@ def _own_lines(t: dict) -> list[dict]:
 def reports(root: Path, ref, limit: int = 50) -> dict:
     """The report cards of the space's lead chat, newest last: {space, lead, cards}. Each card: {id, event,
     at, text, ticket: {id, key, title, status}, question: {id, text, options, recommended, answered,
-    answer} | None}. The question is read from its own ticket now, so a card shows the answer as soon as
+    answer, said} | None}. The question is read from its own ticket now, so a card shows the answer as soon as
     the ticket's question has one; the card's buttons answer it there (orch answer <ticket> <q>)."""
     sp = spaces.resolve(root, ref)
     lead = lead_id(root, sp["id"])
@@ -266,6 +266,8 @@ def _card(root: Path, r: dict, line: dict) -> dict:
             "recommended": q.get("recommended"),
             "answered": q.get("answer") is not None,
             "answer": q.get("answer"),
+            # the answer with the words typed with it, which can overrule the pick (ORCH-6526)
+            "said": tickets.answer_words(q) if q.get("answer") is not None else None,
         }
     return card
 

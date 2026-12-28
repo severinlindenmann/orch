@@ -85,7 +85,7 @@
       case 'archive': return (item.files || []).length > 0;
       case 'link': return !!safeHref(item.href) || !!item.plain;
       case 'file': return item.size !== 0;
-      default: return !!(item.src || item.thumb) && item.size !== 0;
+      default: return !!(item.src || item.thumb || (type === 'page' && String(item.html || '').trim())) && item.size !== 0;
     }
   };
   function stateOf(item, o, type) {
@@ -267,6 +267,13 @@
         return f;
       }
       case 'pdf': {
+        // A sandboxed page (an add-on's, e.g. Files) has an opaque origin, and browsers show no PDF inside one: a white
+        // box. There the page symbol stands with the way to the PDF's own tab, where the browser's viewer works.
+        const closed = window.origin === 'null';
+        if (xl && closed && safeHref(item.href || item.src)) {
+          const w = el('div', 'stack'), row = el('div', 'row'), pic = el('div', 'result-pic');
+          pic.append(pageGlyph(item.pages)); row.append(linkBtn('Open in new tab', item.href || item.src, 'primary', 'external')); w.append(pic, row); return w;
+        }
         if (xl && safeHref(item.src)) { const o = el('object', 'result-frame'); o.type = 'application/pdf'; o.data = safeHref(item.src); o.setAttribute('aria-label', name); o.append(el('p', 'meta', 'This browser cannot show PDFs here. Use Download.')); return o; }
         const box = el('div', 'result-pic');
         if (item.thumb) { const im = el('img'); im.src = item.thumb; im.alt = 'First page of ' + name; im.loading = 'lazy'; box.append(im); } else box.append(pageGlyph(item.pages));

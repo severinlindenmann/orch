@@ -163,3 +163,76 @@ def check_real_home(session) -> None:
             "\nREAL ~/.orch-tool CHANGED during the test session:\n  " + "\n  ".join(changed), file=sys.stderr
         )
         session.exitstatus = 1
+
+
+def page_tests(tests: Path) -> list[Path]:
+    """The page tests of an add-on (its own *.test.js files), for a parametrized test that calls `run_page_test`:
+    so they run wherever the add-on's Python tests run, a new file too (ORCH-6577)."""
+    return sorted(p for p in tests.iterdir() if p.name.endswith((".test.js", ".test.mjs", ".test.cjs")))
+
+
+def run_page_test(file: Path) -> None:
+    """One page test file with node. A computer without node skips it; a check on GitHub never does."""
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        assert not os.environ.get("CI"), "node is missing on this runner, so no page test would run"
+        pytest.skip("node is not installed")
+    out = subprocess.run(
+        [node, "--test", str(file)], check=False, capture_output=True, encoding="utf-8", timeout=120
+    )
+    assert out.returncode == 0, out.stdout + out.stderr
+
+
+# Starts a server's real command and hands the stop signal to one of its side threads, as Linux does now and
+# then while that thread starts a program (ORCH-6498). Sent once the main thread stayed at one place for 1.5 s.
+_SIDE_STOP = """
+import runpy, signal, sys, threading, time
+def side(main=threading.main_thread().ident):
+    at, since = None, time.monotonic()
+    while time.monotonic() - since < 1.5:
+        time.sleep(0.05)
+        f = sys._current_frames().get(main)
+        now = (id(f), f and f.f_lasti)
+        if now != at:
+            at, since = now, time.monotonic()
+    print("side thread got the stop signal", flush=True)
+    signal.pthread_kill(threading.get_ident(), signal.SIGTERM)
+    time.sleep(3600)
+threading.Thread(target=side, daemon=True).start()
+sys.argv = sys.argv[1:]
+runpy.run_module(sys.argv[0], run_name="__main__")
+"""
+
+
+def assert_ends_on_a_side_stop(module: str, root: Path, *args: str) -> None:
+    """`python -m <module> <args>` ends at once, and well, when the stop signal lands on a side thread."""
+    import subprocess
+
+    # a list that cannot be read counts as "still on" for a running server: no add-on has to be installed
+    (root / ".orch" / "addons.json").write_text("{", encoding="utf-8")
+    env = {**os.environ, "ORCH_ROOT": str(root), "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)}
+    with subprocess.Popen(
+        [sys.executable, "-c", _SIDE_STOP, module, *args],
+        cwd=root,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    ) as p:
+        out = []
+        try:
+            for line in p.stdout:  # ends with the server, too: then the last assert shows what it said
+                out.append(line)
+                if line.startswith("side thread got"):
+                    break
+            try:
+                code = p.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                code = "still running after 5 s"
+        finally:
+            p.kill()
+    assert (code, any(x.startswith("side thread got") for x in out)) == (0, True), "".join(out)[-2000:]

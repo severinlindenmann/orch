@@ -78,7 +78,8 @@ its queue group, so a break of workspace messaging is red before the merge. The 
 `ci.yml`: `relay/`, the relay client, Chat, messaging and phone view modules of `workspace/src/orch/`, the automation
 add-on's code, the relay contracts and the flows themselves. Each flow runs in exactly one of the two jobs
 (split by measured time, ORCH-6347; `brand/tests/test_ci_w2w.py` holds both lists). The servers' build comes from a cache that only a run
-on develop writes, so the push to develop that changes the relay path runs the job too. The phone walk in the iOS
+on develop writes, so the push to develop that changes the relay path runs the job too. These test servers are built
+without link-time optimisation (ORCH-6504; `e2e-story.yml` reads the same cache and sets the same). The phone walk in the iOS
 Simulator stays nightly and by hand (`w2w-phone.yml`). With `group_check = local` such a group is checked on GitHub
 (`W2W` in `scripts/ci_light.py`). A pull request that touches the relay path or the dashboard (filter `story`: the
 dashboard add-on's code, the master library, the story's own files) also runs the story run MSG-STORY (ORCH-5736,
@@ -110,6 +111,11 @@ lines, instead of after a 16 minute group run. The full set runs **once per merg
 files the group touches. A push to develop whose files equal a green queue group (`scripts/ci_proven.py`: a merge
 commit with the tree of its second parent, and a green `ci` run of that parent on an `orch-queue/` branch) runs no
 suite again. Contracts, publish, relay, mobile and the dashboard pictures still follow their paths on a pull request.
+The local check of a queue group runs no sample of the workspace tests (ORCH-6563). Most of them drive the command
+line, so the tests a change of workspace code can break cannot be told from its imports (28 Dec: `tickets_files.py`
+broke `test_refusals.py` and develop). A group that changes anything under `workspace/` except test files, or a
+contract, ends "GitHub only", where every test runs. The local check runs the changed test files, the test files that
+import them and those that name a changed file outside `workspace/` (an add-on: every one that reads `workspace-addons/`).
 With the queue setting `group_check = shadow` (ORCH-1124) GitHub checks and decides every group as before, and the
 local check runs next to it on the same group commit; `orch pull-requests queue local-checks [--hours N]` shows how
 often both gave the same verdict and why a group was not compared. The side-by-side check is extra work for this
@@ -123,7 +129,7 @@ group 3953 of 4 Dec was red on GitHub in three Windows parts only).
 With the queue setting `group_check = local` (ORCH-1124) the queue checks a group with the local check on this Mac
 instead: its group pull request carries `orch-group-check: local`, ci.yml and rules.yml skip it only while the repository variable `GROUP_CHECK` is `local` (set it with the queue setting; unset, a pull request body alone skips nothing, ORCH-1124), and the push to
 develop runs the full set because a skipped group run proves nothing. Pull requests only GitHub can check (servers,
-phone app, Windows parts) then run in groups of their own, so they no longer send the others to GitHub.
+phone app, workspace code, contracts, Windows parts) then run in groups of their own, so they no longer send the others to GitHub.
 
 Why: 18 Nov, nearly every pull request ran the full set: 365 `ci` runs for 62 merges (5.9 per merge), GitHub ran
 about two full runs at once, pull requests waited up to two hours and the queue merged about one an hour.
@@ -180,7 +186,7 @@ always run (a manual run has none of them). A skipped check is green for the fin
 | Windows install as a standard user | | with the Windows parts ¹ | runs | runs | required, in the release check |
 | CLI smoke, Windows + macOS | required (R3.4) | required, always | | | required |
 | e2e smoke (5 minutes) | required (R3.4) | required, always | | | required |
-| workspace-to-workspace flows MSG-A to MSG-G on a local relay (`e2e-w2w` workflow, two jobs at once, each under 7 minutes; ORCH-2552, ORCH-6347) | required when it touches the relay path (R3.4) | required when it touches the relay path | runs when it touches the relay path, also when proven (it writes the build cache) | in the full e2e | required |
+| workspace-to-workspace flows MSG-A to MSG-G, and the Chat through two dashboards, on a local relay (`e2e-w2w` workflow, two jobs at once, each under 7 minutes; ORCH-2552, ORCH-6347) | required when it touches the relay path (R3.4) | required when it touches the relay path | runs when it touches the relay path, also when proven (it writes the build cache) | in the full e2e | required |
 | story run MSG-STORY: one ticket from New ticket to Done across two workspaces, by clicks in both dashboards, at 1280 and 390 (`e2e-story` workflow, one job, about 6 minutes, 11 when the build cache is gone; ORCH-5736) | shown when it touches the relay path or the dashboard | not run | | in the full e2e (part `long`) | shown |
 | add-on suites (with `sync-windows`: the Backup add-on's Windows tests on a GitHub Windows runner, ORCH-3869) | in light (changed add-ons only) | required, always | runs unless proven | | required |
 | browser wall (the browser add-on's network wall in a closed Linux test world, `browse-wall` workflow, ORCH-4971) | | required, when it touches what the wall reads ⁴ | runs when it touches what the wall reads, unless proven | runs, always | required, always |
@@ -262,7 +268,9 @@ build, browser page click-through).
 **The clock parts (ORCH-6348).** Each hour of `clock.yml` runs in six parts of about the same length: `workspace-1` and
 `workspace-2` (half of the workspace tests that name a day each, plus a few small add-ons), `dashboard`, `factory`,
 `sync` and `rest` (every other add-on, a new one too, and the page tests). Every suite runs in exactly one part
-(`brand/tests/test_ci_clock_parts.py`). Target: every part under 7 minutes at the middle in 10 green queue groups.
+(`brand/tests/test_ci_clock_parts.py`). An add-on's page tests (`tests/*.test.js`) run inside its Python tests
+(`test_page_scripts.py`), so wherever its suite runs; `brand/tests/test_addon_page_tests_run.py` is red for one that
+nothing runs (ORCH-6577). Target: every part under 7 minutes at the middle in 10 green queue groups.
 
 ## Scheduled runs that GitHub drops or delays (#2657)
 
@@ -362,6 +370,9 @@ release pull request, the develop head once a night after 01:00 UTC, then the ne
 pushed while the clone was busy are skipped. A failed run is run once more before it counts. The result goes on
 the commit as the status `windows (winvm)`, and a failed one on develop opens the red-develop ticket
 (`releasekeeper.winvm_red`).
+When the host has no room for that size, a 2 CPU, 4 GB clone runs a fixed **short set** instead (start, add-on
+install, processes, paths; `tests.ps1`), without the CLI smoke and the standard-user install. The status text then
+says `SHORT SET only`: a green one is not the full Windows check.
 A busy VM is never a red (ORCH-6493): when another run or clone holds the one VM slot for 2 hours
 (`WINVM_SLOT_WAIT`), `run.sh` ends with exit 75 before anything ran; the commit keeps a pending status "Windows VM
 busy, try later", gets no re-run, and the dispatcher runs it again after the same pause as for a full host.
@@ -444,6 +455,9 @@ ci.yml's `route` job (`scripts/mac_route.py`) decides once per run:
   release keeper's test runs (`release-test/...` branches) always run on GitHub's machines, whatever the setting.
   Beside them the keeper starts `release-programs.yml`: it only builds the relay and publish programs, with no
   cache and no tests, and is the only hand-started run whose program a release may deploy (ORCH-5297).
+  Each of these starts carries a one-time id (input `keeper_id`, shown in the run's name): when GitHub gave no
+  answer or named no run, the keeper takes only a run with that id, never one matched on branch and commit
+  (ORCH-6497). A workflow without the input is started again instead.
 - **Offline = GitHub by itself**: the route reads the runner list with the repository secret
   `MAC_RUNNER_STATUS_TOKEN` (a fine-grained token for this repository only, "Administration: read"; it lives in
   GitHub, never on the Mac). No secret, no answer or no online runner with the label `orch-mac`: GitHub's machines.

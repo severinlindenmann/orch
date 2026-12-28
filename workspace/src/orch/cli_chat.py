@@ -282,10 +282,12 @@ def dispatch(args, root: Path) -> bool:
             data = Path(args.file).read_bytes()
             macheld.refuse_if_held(root, data, "The call")  # mac.md §2.1: its card goes to the phone
             raw = json.loads(data.decode("utf-8"))
-        except (OSError, ValueError) as e:
-            raise Refused(
-                f"orch cannot read {args.file} as JSON ({e}). Check the file and try again."
-            ) from None
+        except FileNotFoundError:
+            raise Refused(f"There is no file {args.file}. Check the name and try again.") from None
+        except OSError:
+            raise Refused(f"orch cannot open {args.file}. Check that it is a file you may read.") from None
+        except ValueError as e:  # the place in the file helps whoever wrote it
+            raise Refused(f"{args.file} is not valid JSON ({e}). Correct it and try again.") from None
         r = inbox_points.take(root, raw)
         _out(args, r, inbox_points.text(r))
     elif args.sub == "daily":
@@ -303,7 +305,8 @@ def dispatch(args, root: Path) -> bool:
         if args.day and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", args.day):
             raise Refused(f"'{args.day}' is not a day. Use e.g. --day 2026-12-05.")
         c = inbox_daily.card(root, args.day or chat.day_key(root))
-        _out(args, c, inbox_daily.text(c))
+        # the card in Chat ends with its next step; here the command line adds that line itself (ORCH-6531)
+        _out(args, c, inbox_daily.text(c).removesuffix(f"\nNext: {c['next']}"))
     elif args.sub == "keep":
         # ORCH-4590: the value on stdin only, never an argument (a list of running programs shows those)
         import sys
@@ -586,10 +589,16 @@ def _add_dm_parsers(sub, common):
     p.add_argument("--retry", help="replace a failed message")
 
 
-def _dm_line(m: dict) -> str:
-    """One message of a workspace conversation as a line: its words, or the file or task it carried."""
+def _dm_line(m: dict, root=None, me: str = "") -> str:
+    """One message of a workspace conversation as a line: its words, or the file or task it carried. A text
+    that another person of this workspace wrote starts with their name (ORCH-6586)."""
     said = m.get("text") or (m.get("file") or {}).get("name") or (m.get("task") or {}).get("title") or ""
-    return f"{m['by']}: {said}"
+    who = m["by"]
+    if who == "you" and isinstance(m.get("who"), str) and m["who"] != me:
+        from orch import people
+
+        who = people.show(root, m["who"]).removeprefix("human:")
+    return f"{who}: {said}"
 
 
 def _ws_name(root, ws):
@@ -613,7 +622,8 @@ def _dispatch_dm(args, root):
         if args.sync:
             chat.dm_sync(root, args.workspace, getattr(args, "by", None))
         data = chat.dm_conversation(root, args.workspace, getattr(args, "by", None))
-        text = "\n".join(_dm_line(m) for m in data["messages"]) or "No messages."
+        me = tickets.current_actor(getattr(args, "by", None))
+        text = "\n".join(_dm_line(m, root, me) for m in data["messages"]) or "No messages."
     elif args.sub == "sync":
         data = (
             chat.dm_sync(root, args.workspace, getattr(args, "by", None))
@@ -632,6 +642,8 @@ def _dispatch_dm(args, root):
             client_id=args.client_id,
         )
         text = {"sending": "Sending…", "delivered": "Delivered.", "failed": "Not sent."}[data["state"]]
+        if data["state"] == "failed" and data.get("error"):
+            text = f"Not sent: {data['error']}"  # ORCH-6537: why, and what to do
     else:
         return False
     _out(args, data, text)

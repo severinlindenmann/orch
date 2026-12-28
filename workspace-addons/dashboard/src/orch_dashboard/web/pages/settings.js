@@ -386,7 +386,11 @@ async function peopleAction(action, control) {
     const name = value('settings-people-name');
     if (!name) { document.querySelector('[data-key="settings-people-name"]')?.focus(); return; }
     const r = await settingsSend('people.add', {name, rights:['write'], revision}, 'people');
-    if (r.ok) { window.orch.toast('Added ' + name + '.', 'ok'); document.querySelector('[data-key="settings-people-name"]')?.focus(); }
+    if (r.ok) {
+      window.orch.toast('Added ' + name + '.', 'ok');
+      const field = document.querySelector('[data-key="settings-people-name"]');
+      if (field) { field.value = ''; field.focus(); }
+    }
   } else if (action === 'people-rename' && person) { peopleRenaming = person.id; peopleRemoving = null; render(); document.querySelector('[data-key="settings-people-rename-name"]')?.select();
   } else if (action === 'people-rename-cancel') { peopleRenaming = null; render();
   } else if (action === 'people-rename-save' && person) {
@@ -523,7 +527,7 @@ function copiesCard(settings) {
   const mode = copiesModeOf(settings), on = mode !== 'off', busy = settingsBusy.has('copies');
   const disk = settings.copies_disk, off = snapshot || busy, noCopies = settings.copies_possible === false;
   const cap = h('select', {className:'input copies-max', 'aria-label':'Most copies at the same time', 'data-key':'settings-copies-max', disabled:off},
-    [1, 2, 3, 4, 5, 6, 8, 10, 20].map(n => h('option', {value:String(n)}, String(n))));
+    [...new Set([1, 2, 3, 4, 5, 6, 8, 10, 20, settings.copies_max || 3])].sort((a, b) => a - b).map(n => h('option', {value:String(n)}, String(n))));
   cap.value = String(settings.copies_max || 3);
   const setup = copySetupEditing && !snapshot
     ? h('div', {className:'copies-setup-edit'}, h('input', {type:'text', className:'input copies-setup', maxLength:500, value:settings.copy_setup || '', placeholder:'For example: install the packages', 'aria-label':'Get each working copy ready with', 'data-key':'settings-copy-setup', disabled:busy}),
@@ -636,13 +640,31 @@ async function syncLoad() {
   }
 }
 const syncStatusText = card => card.shown === 'synced' ? 'Last synced ' + (time(card.last_ok) || '') : (SYNC_STATUS[card.shown] || SYNC_STATUS.never)[1];
+// ORCH-6542: to the row on Home that waits for the person. It is under everything else there, Home is drawn a moment
+// after the address changes, and its add-on cards come later and push the row down: so this looks for up to 3 seconds and
+// follows the row while the keyboard is still on it.
+function syncReview(event) {
+  event.preventDefault(); location.hash = '#home';
+  let found = false, top = null;
+  const look = left => {
+    const row = document.querySelector('main [data-need-row^="sync:"]');
+    if (found && !row?.contains(document.activeElement)) return;  // the person went on to something else
+    if (row) {
+      const at = row.getBoundingClientRect().top + window.scrollY;
+      if (at !== top) { top = at; row.scrollIntoView({block:'center'}); }
+      if (!found) { found = true; row.querySelector('button, a')?.focus({preventScroll:true}); }
+    }
+    if (left) setTimeout(() => look(left - 1), 50);
+  };
+  setTimeout(() => look(60), 0);
+}
 function syncStatusLine(card) {
   const shown = syncUi.nowBusy ? 'syncing' : card.shown, [dot] = SYNC_STATUS[shown] || SYNC_STATUS.never;
   const text = syncUi.nowBusy ? 'Syncing…' : syncStatusText(card);
   let label = text;
   if (shown === 'paused') {
     label = h('a', {href:'#home', 'data-key':'sync-paused-link'}, text);
-    label.addEventListener('click', event => { event.preventDefault(); location.hash = '#home'; requestAnimationFrame(() => { const n = document.getElementById('needs-you'); if (n) { n.scrollIntoView({block:'start'}); n.focus({preventScroll:true}); } }); });
+    label.addEventListener('click', syncReview);
   }
   const n = array(card.not_synced).length;
   const skipped = n ? h('button', {type:'button', className:'sync-skipped', 'aria-controls':'sync-details', 'data-key':'sync-skipped'}, n + (n === 1 ? ' file not synced' : ' files not synced')) : null;
@@ -669,7 +691,7 @@ function syncPausedHelp(card) {
   const m = /^Not synced: .+: (secret|path|cannot-check)$/.exec(String(card.last_error || ''));
   const what = m ? 'Backup stopped: ' + SYNC_STOP[m[1]] + '.' : 'Backup stopped: something needs your decision.';
   const go = h('a', {className:'btn primary sm', href:'#home', 'data-key':'sync-paused-button'}, 'Review it now');
-  go.addEventListener('click', event => { event.preventDefault(); location.hash = '#home'; requestAnimationFrame(() => { const n = document.getElementById('needs-you'); if (n) { n.scrollIntoView({block:'start'}); n.focus({preventScroll:true}); } }); });
+  go.addEventListener('click', syncReview);
   return h('div', {className:'sync-warn sync-paused', 'data-key':'sync-paused-help'}, h('p', {}, what), h('div', {className:'row'}, go));
 }
 // ---- The Sync page (fb18): where, what and when, the last 5 syncs, one plain error with one button. ----
@@ -978,18 +1000,17 @@ async function syncSave() {
   if (s.where === 'remote' && !sameAddr) {
     // choosing the sync address is the person's signed choice: the sign step shows the address the add-on returns
     await signedAct({addon:SYNC, verb:'set', target:s.addr.trim(), value:s.every}, 'Sync address chosen.', async result => {
-      if (result.ok) { syncUi.draft = null; syncUi.note = ''; }
       await syncLoad();
+      if (result.ok) { syncUi.draft = null; syncUi.note = ''; render(); }
     });
     return;
   }
   syncUi.busy = true; render();
   const result = sameAddr ? await syncAct('set', s.addr.trim(), {value:s.every}) : await syncAct('set', s.where);  // how often: unsigned
-  syncUi.busy = false;
-  if (!result.ok) { window.orch.toast(result.text || 'That did not work. Try again.', 'error'); render(); return; }
-  syncUi.draft = null; syncUi.note = '';
+  if (!result.ok) { syncUi.busy = false; window.orch.toast(result.text || 'That did not work. Try again.', 'error'); render(); return; }
+  await syncLoad();  // before the choice is let go: else the page shows the old one until the new status is here (ORCH-6542)
+  syncUi.busy = false; syncUi.draft = null; syncUi.note = ''; render();
   if (!result.answer?.public) window.orch.toast('Saved.', 'ok');
-  await syncLoad();
 }
 // Sync now never clears a pause or a public address that waits: the add-on says what still needs the person.
 async function syncNowClick() {
@@ -1647,7 +1668,7 @@ function openAgentForm(control) {
   locks.add('settings-add-slot');
   const input = (tag, attrs = {}) => Object.assign(el(tag, 'input'), attrs);
   const nameIn = input('input', {type:'text', placeholder:'Name, e.g. report-tool', maxLength:32});
-  const cmdIn = input('input', {type:'text', placeholder:'report-tool --task {task}'});
+  const cmdIn = input('input', {type:'text', placeholder:'report-tool --task {prompt}'});
   const via = input('select');
   via.append(new Option('The task goes in as an argument', 'arg'), new Option('The task goes in on stdin', 'stdin'));
   const err = el('p', 'bad'); err.setAttribute('role', 'alert');
@@ -2297,6 +2318,17 @@ function startAddon(id) {
 
 // An add-on row's switch or button: the DOM only carries verb + ticket (blocks.js checked them); the page adds
 // the add-on of the open tab, so a view can never address another add-on.
+// ORCH-6585: an act whose answer names its way back (`undo`: {verb, target}, contracts/addon-manifest.md) ends in a
+// message with Undo.
+function addonActUndo(id, answer) {
+  const undo = answer?.undo, words = typeof answer?.next === 'string' ? clean(answer.next.split(/(?<=\.)\s/)[0]).replace(/\.$/, '').slice(0, 160) : '';
+  if (typeof undo?.verb !== 'string' || typeof undo.target !== 'string' || !words) return;
+  window.orch.toast(words, 'ok', async () => {
+    const back = await act('addon.act', {addon:id, verb:undo.verb, target:undo.target});
+    window.orch.toast(back.ok ? 'Undone' : back.text || 'Could not undo it. Try again.', back.ok ? 'ok' : 'error');
+    await loadAddon(id);
+  });
+}
 // One add-on action runs at a time: a click during another one waits its turn, its button busy meanwhile (ORCH-1806).
 const addonTurn = () => new Promise(done => { const look = () => locks.has('addon-act') ? setTimeout(look, 150) : done(); look(); });
 async function addonAct(control, still) {
@@ -2313,6 +2345,7 @@ async function addonAct(control, still) {
     if (still && !still()) { window.orch.toast('This changed while the question was open. Nothing was done.', 'error'); return; }
     locks.add('addon-act'); control.disabled = true;
     const result = await act('addon.act', {addon:id, verb:control.dataset.verb, target:control.dataset.target});
+    const answer = result.ok && result.state?.act_answer?.addon === id ? result.state.act_answer.answer : null;
     locks.delete('addon-act'); if (control.isConnected) control.disabled = false;
     if (!result.ok && /^No helper is set yet/.test(result.text || '')) {   // one click to the place that fixes it
       const {d, actions} = dialog('No helper is set yet', 'dialog');
@@ -2320,8 +2353,9 @@ async function addonAct(control, still) {
       actions.append(button('Open Helper settings', 'primary', async () => { await window.orch.close(d); location.hash = '#settings/helper'; }));
       d.append(actions); window.orch.open(d);
     } else if (!result.ok) window.orch.toast(result.text || 'That did not work. Try again.', 'error');
+    else if (answer?.undo) { await loadAddon(id); addonActUndo(id, answer); return; }   // the list first: what was deleted is gone when the message says so
     else if (control.closest('.blk-split,.vb-board') || control.dataset.say) {   // list and panel: say what happened, in the add-on's own words
-      const said = result.state?.act_answer?.addon === id ? result.state.act_answer.answer?.next : null;
+      const said = answer?.next;
       if (typeof said === 'string' && said) window.orch.toast(clean(said.split(/(?<=\.)\s/)[0]).slice(0, 160), 'ok');   // the first sentence: no path, no command
     }
     await loadAddon(id);

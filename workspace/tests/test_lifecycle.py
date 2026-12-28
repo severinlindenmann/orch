@@ -9,7 +9,7 @@ import pytest
 import test_run_wrap
 from conftest import CONTRACTS
 
-from orch import phone_view, runs, runs_live, tickets
+from orch import choices, phone_view, runs, runs_live, tickets
 from orch.errors import Refused
 
 gen = test_run_wrap.gen  # the generic fake agent as the folder's agent (a fixture)
@@ -389,6 +389,25 @@ def test_answering_the_agents_question_starts_the_agent_again(proj, run, gen, on
     prompt = log.read_text(encoding="utf-8")
     assert "Answered q1: Blue" in prompt
     assert tickets.load(proj, tid)["checklist"][0]["done"] is True  # the agent went on with the work
+
+
+@pytest.mark.parametrize("said", ["Yes", "Not now"])
+def test_the_answer_to_a_helpers_yes_question_starts_it_again_at_once(
+    proj, run, gen, one_step, monkeypatch, said
+):
+    """ORCH-6426: the yes before sharing or sending is its own kind of question. Its answer started nothing,
+    so an ended helper only came back with the look for tickets left behind, about a minute later."""
+    log = gen()
+    tid = _new(run)
+    run("check", "add", tid, "Share the page", "--by", "human:t")
+    monkeypatch.setattr(choices, "_find", lambda t, oid: {"id": oid, "yes": "Shared only after your yes."})
+    _, q = choices.ask_yes(proj, tid, "publish.link", "The page is ready.", "agent:fake")
+    assert _status(proj, tid) == "waiting" and runs.read(proj, tid) is None
+    code, _, err = run("answer", tid, q["id"], said, "--by", "human:t")
+    assert code == 0, err
+    assert runs.read(proj, tid) is not None
+    _wait(proj, tid)
+    assert f"Answered q1: {said}" in log.read_text(encoding="utf-8")
 
 
 def test_the_agents_next_show_prints_the_new_answer_first_and_picks_it_up(proj, run, gen, one_step):

@@ -356,6 +356,7 @@ def ask(
     idea_words: list[list[str]] | None = None,
     triage: list[dict] | None = None,
     manager: dict | None = None,
+    offer: str | None = None,
     reuse_answer: bool = False,
     previewed: bool = False,
     instead_of: tuple[str, str, str] | None = None,
@@ -366,6 +367,8 @@ def ask(
     place of Keep, Later and No, the last one changes nothing; a caller's --action can never carry them.
     manager (ORCH-4695): only from managerrights (the Manager asks before it does something); the ticket
     stays where it is while the question waits, and a caller's --action can never carry it.
+    offer (ORCH-6421): only from choices.ask_yes, which words what happens on Yes; a caller's --action can
+    never carry it, so a yes to other words never opens what an offer holds back.
     reuse_answer (ORCH-4722, only the CLI for a helper's plain question): the same question the person
     answered a short while ago is not asked again; the answered question is returned (standing_answer).
     previewed (ORCH-4792, only the CLI for --preview and --scope): the phone shows more than the question
@@ -466,6 +469,8 @@ def ask(
             raise Refused("Only triage makes its card: orch triage.")
         if "manager" in act:
             raise Refused("Only the Manager itself makes its questions.")
+        if "offer" in act:
+            raise Refused('Ask for that yes with: orch ticket choices <ticket> --ask <id> "<what is ready>"')
         if "merge" in act and card is None:  # a merge is only ever the --merge link card's
             raise Refused(
                 "A merge goes with a link card: orch ask --link TITLE --open <pull request> --merge."
@@ -482,6 +487,8 @@ def ask(
         act = {**(act or {}), "triage": triage}
     if manager is not None:
         act = {**(act or {}), "manager": manager}
+    if offer is not None:
+        act = {**(act or {}), "offer": offer}
     cids = list(dict.fromkeys([check] if isinstance(check, str) else check or []))
     tickets._guard_question(root, text, options, recommended, cids or None)
     # ORCH-4718 (owner, 22 Dec): a question and its answer are saved with no password check
@@ -1238,6 +1245,27 @@ def answered_on(device: str | None):
         yield
     finally:
         _DEVICE.reset(token)
+
+
+def answer_words(q: dict) -> str:
+    """A question's answer as a helper reads it (ORCH-6503): with a pick or a yes the person's typed
+    words are stored apart (decision.words) and can overrule it, so they are said with it, on one line.
+    Words that already are the answer (a change, their own words) are not said twice; a key of a known make
+    typed in them is not repeated."""
+    answer, d = q.get("answer"), q.get("decision")
+    d = d if isinstance(d, dict) else {}
+    words = d.get("words")
+    text = words.get("text") if isinstance(words, dict) else None
+    said = " ".join(text.split()) if isinstance(text, str) else ""
+    # whole matches only: "no" is inside "Deploy now" and must still be said
+    shown = {" ".join(str(x).split()).rstrip(".") for x in (answer, *(d.get("changes") or []))}
+    if not said or said.rstrip(".") in shown:
+        return str(answer)
+    from orch import secretscan
+
+    for _, rx in secretscan.PATTERNS:
+        said = rx.sub(lambda m: "[key]" if secretscan._random_piece(m[0]) else m[0], said)  # noqa: SLF001
+    return f"{answer} (in their words: {said})"
 
 
 def answered_device(q: dict) -> str | None:

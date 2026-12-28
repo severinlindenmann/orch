@@ -238,7 +238,7 @@ def pr_facts(url: str) -> dict | None:
                 "view",
                 url,
                 "--json",
-                "number,state,statusCheckRollup,files,mergedAt,baseRefName,headRefName",
+                "number,state,statusCheckRollup,files,mergedAt,baseRefName,headRefName,headRefOid",
             ],
             30,
         )
@@ -273,7 +273,54 @@ def pr_facts(url: str) -> dict | None:
         if d.returncode != 0 or len(d.stdout) > DIFF_MAX:
             return None
         facts["added"] = _diff_added(d.stdout)
+    if data["state"] == "MERGED" and not facts["green"] and not facts["release"]:
+        inside = _merged_inside(gh, url, str(data.get("headRefOid") or ""), data.get("baseRefName"))
+        if inside is None:
+            return None
+        facts["inside"] = inside
     return facts
+
+
+def _merged_inside(gh: str, url: str, head: str, base: str | None) -> list[str] | None:
+    """The other merged pull requests that brought this one's last commit into the same base branch (#6866:
+    GitHub marks a pull request merged when another one contains it). [] when it was merged by itself, None
+    when GitHub could not be read."""
+    if not head:
+        return []
+    repo = url.split("github.com/", 1)[1].split("/pull/", 1)[0]
+    try:
+        got = ghmerge._gh_plain(gh, ["api", f"repos/{repo}/commits/{head}/pulls"], 30)
+        rows = json.loads(got.stdout) if got.returncode == 0 else None
+    except (Refused, ValueError):
+        return None
+    if not isinstance(rows, list):
+        return None
+    urls = [
+        str(r.get("html_url") or "")
+        for r in rows
+        if isinstance(r, dict) and r.get("merged_at") and (r.get("base") or {}).get("ref") == base
+    ]
+    if url.lower() in (u.lower() for u in urls):
+        return []
+    return [u for u in urls if ghmerge.PR_URL.fullmatch(u)]
+
+
+def _red_inside(f: dict, facts: list[dict]) -> str | None:
+    """Whose checks count for a merged pull request that is not green itself. None: its own. "": those of a
+    linked, merged and green one it was merged inside. Else why the person looks: that one is not linked."""
+    inside = f.get("inside") or []
+    names = {u.lower() for u in inside}
+    linked = [
+        g for g in facts if g is not f and not g.get("release") and str(g.get("url") or "").lower() in names
+    ]
+    if any(g["state"] == "MERGED" and g["green"] is True for g in linked):
+        return ""
+    if linked or not inside:
+        return None  # a red one excuses nothing, so two red ones never excuse each other
+    return (
+        f"pull request #{f['number']} was merged inside pull request #{inside[0].rsplit('/', 1)[1]}, "
+        "which is not linked here, so its checks were not looked at."
+    )
 
 
 # ------------------------------------------------------------------ the rule
@@ -576,6 +623,7 @@ def _decide(
         open_part = f"{uncovered[0]}{more}; send it back if that work is missing."
     if any(f is None for f in facts):
         return {"verdict": "wait", "why": "GitHub could not be read; looked at again next time."}
+    apart = None
     for f in facts:
         num = f"#{f['number']}"
         made, merged = _at(ticket.get("created_at")), _at(f.get("merged_at"))
@@ -592,11 +640,15 @@ def _decide(
             }
         if f["state"] != "MERGED":
             missing.append(f"pull request {num} is not merged yet")
+        elif not f["green"] and (inside := _red_inside(f, facts)) is not None:
+            apart = apart or inside
         elif not f["green"]:
             bad = f"{f['failed']} of {f['checks']}" if f["checks"] else "no"
             missing.append(f"checks of pull request {num} were not green when it was merged ({bad} failed)")
     if missing:
         return _back_or_leave("; ".join(missing[:2]), sent_back)
+    if apart:
+        return {"verdict": "leave", "why": apart}
     if open_part:
         return {"verdict": "leave", "why": open_part}
     blocked = kind_block(root, ticket)  # ORCH-645: which kinds this workspace lets the Reviewer accept
@@ -755,6 +807,7 @@ def draft_check(
     ]
     if any(f is None for f in facts):
         return {"verdict": "wait", "why": "GitHub could not be read; looked at again next time."}
+    apart = None
     for f in facts:
         if f.get("release"):
             continue
@@ -768,6 +821,8 @@ def draft_check(
             }
         if f["state"] != "MERGED":
             missing.append(f"pull request {num} is not merged yet")
+        elif not f["green"] and (inside := _red_inside(f, facts)) is not None:
+            apart = apart or inside
         elif not f["green"]:
             missing.append(f"checks of pull request {num} were not green when it was merged")
     pick = last_pick(ticket)
@@ -789,6 +844,8 @@ def draft_check(
     if missing:
         res = _back_or_leave("; ".join(missing[:2]), sent_back)
         return {**res, **own} if res["verdict"] == "leave" else res
+    if apart:
+        return {"verdict": "leave", "why": apart, **own}
     open_later = [t for t in later if t.get("status") not in FINISHED]
     if open_later:
         keys = ", ".join(str(t.get("key") or t["id"]) for t in open_later[:3])

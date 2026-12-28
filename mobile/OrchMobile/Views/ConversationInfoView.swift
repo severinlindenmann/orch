@@ -111,7 +111,7 @@ struct ConversationInfoView: View {
             let pinned = model.isPinned(conversation.workspace, id)
             Button { model.togglePin(conversation.workspace, id) } label: {
                 HStack(spacing: 14) {
-                    Image(systemName: pinned ? "pin.slash" : "pin").themeFont(18).frame(width: 36, height: 36)
+                    Image(systemName: pinned ? "pin.slash" : "pin").themeFont(18).dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: 36, height: 36)
                         .background(Theme.surface3, in: RoundedRectangle(cornerRadius: Theme.Radius.s, style: .continuous)).accessibilityHidden(true)
                     Text(pinned ? TicketTabRules.unpin : TicketTabRules.pin).themeFont(17)
                     Spacer(minLength: 4)
@@ -127,7 +127,7 @@ struct ConversationInfoView: View {
         NavigationLink { ConversationInfoView(conversation: conversation, mediaOnly: true) } label: {
             VStack(spacing: 0) {
                 HStack(spacing: 14) {
-                    Image(systemName: "photo.on.rectangle").themeFont(18).foregroundStyle(Theme.text).frame(width: 36, height: 36)
+                    Image(systemName: "photo.on.rectangle").themeFont(18).dynamicTypeSize(...DynamicTypeSize.xxxLarge).foregroundStyle(Theme.text).frame(width: 36, height: 36)
                         .background(Theme.surface3, in: RoundedRectangle(cornerRadius: Theme.Radius.s, style: .continuous)).accessibilityHidden(true)
                     Text(SharedFiles.screen).themeFont(17)
                     Spacer(minLength: 4)
@@ -181,7 +181,7 @@ struct ConversationInfoView: View {
                     Rectangle().fill(Theme.border).frame(height: 0.5).padding(.leading, 70)
                     Button { addShown = true } label: {
                         HStack(spacing: 14) {
-                            Image(systemName: "plus").themeFont(18).frame(width: 44, height: 44).background(Theme.surface3, in: Circle()).accessibilityHidden(true)
+                            Image(systemName: "plus").themeFont(18).dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: 44, height: 44).background(Theme.surface3, in: Circle()).accessibilityHidden(true)
                             Text("Add to this chat").themeFont(17)
                             Spacer(minLength: 4)
                         }.foregroundStyle(Theme.brand).padding(.horizontal, 14).padding(.vertical, 10).contentShape(Rectangle())

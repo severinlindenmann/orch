@@ -630,34 +630,41 @@ test('ORCH-1037: New ticket is built on its own page, not in a window', () => {
   assert.equal(s.c.document.body.children.length, 0);  // nothing opened over the page
   assert.equal(typeof s.mounted.destroy, 'function');
 });
-test('ORCH-1037: Start now shows the starting steps, starts the helper, then opens the new ticket', async () => {
-  const s = pageSetup();
+// ORCH-6421 (draft R of ORCH-6356): one button. orch sets the ticket up on its own page (pages/ticketsetup.js); this
+// page never starts or prepares it.
+test('ORCH-6421: Create ticket makes the ticket with choose, hands it to the set-up view and starts nothing itself', async () => {
+  const s = pageSetup(), begun = [];
+  s.c.setupBegin = id => begun.push(id);
   s.input.value = 'Plan the autumn newsletter'; await s.input.fire('input');
-  await pressStart(s);
-  assert.deepEqual(s.calls.map(x => x.op), ['ticket.new', 'run.start']);
-  const l = s.launches[0];
-  assert.deepEqual([...l.o.steps], ['Creating the ticket', 'Starting your helper', 'Opening it']);
-  assert.equal(l.o.sub, 'Plan the autumn newsletter');
-  assert.deepEqual([...l.steps], [1, 2]); assert.equal(l.finished, 'Started');
-  assert.equal(s.form.hidden, true);
-  assert.equal(s.c.location.hash, '#ticket/new');
-  assert.deepEqual(s.toasts, []);  // the animation says it; no extra toasts
-});
-test('ORCH-1037: Save ticket skips the helper step and only asks for it to be prepared', async () => {
-  const s = pageSetup();
-  s.input.value = 'Later'; await s.input.fire('input');
   await saveBtn(s).click(); await s.form.fire('submit');
-  assert.deepEqual(s.calls.map(x => x.op + (x.args.prepare ? ':prepare' : '')), ['ticket.new', 'run.start:prepare']);
-  assert.deepEqual([...s.launches[0].o.steps], ['Creating the ticket', 'Opening it']);
-  assert.equal(s.launches[0].finished, 'Saved');
+  assert.deepEqual(s.calls.map(x => x.op), ['ticket.new'], 'no prepare and no start from here');
+  assert.equal(s.calls[0].args.choose, true);
+  assert.deepEqual(begun, ['new']);
+  assert.equal(s.launches.length, 0, 'the ticket opens at once, no saving moment in between');
   assert.equal(s.c.location.hash, '#ticket/new');
+  assert.deepEqual(s.toasts, []);
+});
+test('ORCH-6421: a held Cmd+Enter makes one ticket', async () => {
+  const s = pageSetup(); let asked = 0; s.form.requestSubmit = () => { asked++; };
+  s.input.value = 'Plan it'; await s.input.fire('input');
+  await s.form.fire('keydown', {key:'Enter', metaKey:true});
+  await s.form.fire('keydown', {key:'Enter', metaKey:true, repeat:true});
+  assert.equal(asked, 1);
+});
+test('ORCH-6421: a ticket in parts is only made: nothing is chosen, nothing starts, and the line says so', async () => {
+  const s = pageSetup();
+  s.input.value = 'Autumn campaign'; await s.input.fire('input');
+  await walk(s.d).find(n => n.textContent === '＋ Split into parts').click();
+  const part = walk(s.d).find(n => n.name === 'step'); part.value = 'Write the mail'; await part.fire('input');
+  assert.equal(text(whatOf(s)), 'Makes the ticket and its parts. Nothing starts yet.');
+  await s.form.fire('submit');
+  assert.ok(s.calls.length && s.calls.every(x => x.op === 'ticket.new' && x.args.choose === undefined));
 });
 test('ORCH-1037: a refused ticket brings the form back with the reason, the text kept', async () => {
   const s = pageSetup({fail:true});
   s.input.value = 'Plan it'; await s.input.fire('input');
   await s.form.fire('submit');
-  assert.equal(s.launches[0].failed, true);
-  assert.equal(s.form.hidden, false);
+  assert.ok(!s.form.hidden); assert.equal(saveBtn(s).textContent, 'Create ticket');
   assert.equal(s.input.value, 'Plan it');
   assert.ok(walk(s.d).some(n => n.textContent === 'Disk full'));
   assert.equal(s.c.location.hash, '#new');
@@ -672,16 +679,6 @@ test('ORCH-1037: Cancel goes back to the page it came from; leaving keeps the un
   await s.mounted.destroy();
   assert.equal(vm.runInContext('ticketDraft', s.c).text, 'Half typed');
 });
-test('ORCH-1037: a helper that does not start ends on "Saved" with the reason, still on the new ticket', async () => {
-  const s = pageSetup();
-  const act = s.c.act; s.c.act = async (op, args) => op === 'run.start' ? (s.calls.push({op}), {ok:false, text:'No helper'}) : act(op, args);
-  s.input.value = 'Plan it'; await s.input.fire('input');
-  await pressStart(s);
-  assert.equal(s.launches[0].finished, 'Saved');
-  assert.equal(s.launches[0].warned.join('|'), '1|Helper not started. Your ticket is saved.');
-  assert.ok(s.toasts.some(x => /did not start: No helper/.test(x[0]) && x[1] === 'error'));
-  assert.equal(s.c.location.hash, '#ticket/new');
-});
 test('ORCH-1037: a form left while saving never moves the person later', async () => {
   const s = pageSetup();
   let release; const act = s.c.act;
@@ -690,6 +687,7 @@ test('ORCH-1037: a form left while saving never moves the person later', async (
   const sent = s.form.fire('submit');
   await new Promise(r => setTimeout(r, 0));
   await s.mounted.destroy();  // the person left; then came back to #new (a fresh form)
+  s.c.setupBegin = () => {};
   release(); await sent;
   assert.equal(s.c.location.hash, '#new');
   assert.ok(s.toasts.some(x => x[0] === 'Ticket created'));
@@ -730,30 +728,23 @@ test('ORCH-1852: no helper: Cmd+Enter saves one ticket and asks for no run', asy
   assert.deepEqual(s.calls.map(x => x.op), ['ticket.new']);  // saved, never prepared or started
   assert.deepEqual([...s.launches[0].o.steps], ['Creating the ticket', 'Opening it']);
 });
-test('ORCH-1852: with a helper, Start now stays explicit with its cost said; Save ticket stays the default', async () => {
+test('ORCH-6421: with a helper the page is the text, its files and one button; the rest is folded under More', async () => {
   const s = pageSetup({prepare:true});
-  const [saveCell, startCell] = requestRow(s).children;
-  assert.deepEqual([saveCell, startCell].map(cell => cell.children.map(n => n.textContent)), [
-    ['Save ticket', 'Saving uses a little paid helper time: your helper writes a short plan. The work does not start.'],
-    ['Start now', 'Your helper begins at once. This uses paid helper time.', '', '']], 'each button with its own line right under it');
-  assert.ok(walk(startCell).some(n => n.name === 'plan_first'), 'Show me the plan first sits under Start now');
-  assert.deepEqual(buttonsOf(requestRow(s)), ['Save ticket', 'Start now', 'Cancel'], 'side by side: the filled default first, the costly choice outlined beside it, Cancel last');
-  assert.doesNotMatch(startNow(s).className, /primary/);
-  assert.equal(saveBtn(s).type, 'submit');  // Enter with Cmd or Ctrl saves; it never starts the helper
-  s.input.value = 'Plan it'; await s.input.fire('input');
-  let asked = 0; s.form.requestSubmit = () => { asked++; };
-  await s.form.fire('keydown', {key:'Enter', metaKey:true});
-  assert.equal(asked, 1);
-  await s.form.fire('submit');  // what the browser does next: a submit with no Start now press
-  assert.deepEqual(s.calls.map(x => x.op + (x.args.prepare ? ':prepare' : '')), ['ticket.new', 'run.start:prepare']);
-  const off = pageSetup({prepare:false});
-  assert.match(text(whatOf(off)), /^Costs nothing\. Goes to Tickets as you wrote it; nothing starts\./);
+  assert.deepEqual(buttonsOf(requestRow(s)), ['Create ticket', 'Cancel']);
+  assert.equal(startNow(s), undefined);
+  assert.equal(text(whatOf(s)), 'orch sets it up and starts it. You can change, stop or delete it there.');
+  assert.ok(walk(s.d).some(n => n.textContent === 'Ctrl or ⌘ + Enter: Create ticket.'));
+  const fold = walk(s.d).find(n => n.tag === 'details');
+  assert.equal(fold.children[0].textContent, 'More'); assert.ok(!fold.open);
+  for (const name of ['plan_first', 'human_review', 'done_when', 'due', 'pinned']) assert.ok(walk(fold).some(n => n.name === name), name + ' is under More');
+  assert.ok(walk(fold).some(n => n.textContent === '＋ Split into parts'));
+  assert.ok(!walk(fold).some(n => n.textContent === '＋ Add files'), 'files stay on the page');
 });
-test('ORCH-3411: Save ticket says what one preparation costs while preparing is on, nothing when it is off', () => {
-  const on = pageSetup({settings:{...HELPER, prepare_on_save:true, prepare_cost:'about $0.50'}});
-  assert.equal(text(whatOf(on)), 'Saving costs about $0.50: your helper writes a short plan. The work does not start.');
-  const off = pageSetup({settings:{...HELPER, prepare_on_save:false, prepare_cost:'about $0.50'}});
-  assert.doesNotMatch(text(whatOf(off)), /\$/, 'off: nothing is prepared, so no cost');
+test('ORCH-6421: Show me the plan first goes with Create ticket', async () => {
+  const s = pageSetup(); s.c.setupBegin = () => {};
+  walk(s.d).find(n => n.name === 'plan_first').checked = true;
+  s.input.value = 'Plan it'; await s.input.fire('input'); await s.form.fire('submit');
+  assert.equal(s.calls[0].args.plan_first, true);
 });
 test('ORCH-1852: the text box has the focus on the page; restored text is saved as one ticket', async () => {
   const focused = [];
@@ -766,7 +757,7 @@ test('ORCH-1852: the text box has the focus on the page; restored text is saved 
   const d = host.children[0], input = walk(d).find(n => n.name === 'text'), form = walk(d).find(n => n.tag === 'form');
   assert.equal(focused.at(-1), input);
   assert.equal(input.value, 'Draft for the newsletter');
-  assert.deepEqual(buttonsOf(walk(d).find(n => n.className === 'new-ticket-buttons')), ['Save ticket', 'Start now', 'Cancel']);
+  assert.deepEqual(buttonsOf(walk(d).find(n => n.className === 'new-ticket-buttons')), ['Create ticket', 'Cancel']);
   s.calls.length = 0;
   await form.fire('submit');
   assert.deepEqual(s.calls.filter(x => x.op === 'ticket.new').map(x => x.args.title), ['Draft for the newsletter']);
@@ -1053,4 +1044,32 @@ test('ORCH-4802: the unsent text survives a reload (the tab store), and a made t
   assert.equal(reloaded.input.value, 'Order the cake for Friday');
   await reloaded.form.fire('submit');
   assert.equal(m.has('orch.draft.newticket'), false);
+});
+test('ORCH-6585: after a reload the page names the files that must be added again; one that is back leaves the line', async () => {
+  const m = new Map(), sessionStorage = {getItem:k => m.has(k) ? m.get(k) : null, setItem:(k, v) => m.set(k, v), removeItem:k => m.delete(k)};
+  const open = () => setupWith(null, {}, {sessionStorage}), settle = () => new Promise(done => setTimeout(done, 5));
+  const said = s => { const n = walk(s.d).find(n => n.className === 'meta new-ticket-draft'); return n && !n.hidden ? text(n) : ''; };
+  let s = open();
+  s.input.value = 'Plan the spring window'; await s.d.fire('input');
+  await s.drop([{name:'window.png', type:'image/png', size:3}, {name:'prices.pdf', size:3}]); await settle();
+  assert.equal(said(s), '', 'nothing is lost yet');
+  s = open();
+  assert.equal(said(s), 'Your text is back. Please add these files again: window.png, prices.pdf Discard');
+  s = open();
+  assert.match(said(s), /window\.png, prices\.pdf/, 'a second reload still knows them');
+  await s.drop([{name:'window.png', type:'image/png', size:3}]); await settle();
+  assert.equal(said(s), 'Your text is back. Please add this file again: prices.pdf Discard');
+  await s.drop([{name:'prices.pdf', size:3}]); await settle();
+  assert.equal(said(s), 'Your unsent text from before is back. Discard');
+  s = open();
+  await walk(s.d).find(n => n.textContent === 'Discard').click();
+  assert.equal(m.has('orch.draft.newticket'), false);
+  // files without a text, and the files of a part
+  s = open(); await s.drop([{name:'prices.pdf', size:3}]); await settle();
+  s = open();
+  assert.equal(said(s), 'Please add this file again: prices.pdf Discard');
+  await walk(s.d).find(n => n.textContent === 'Discard').click();
+  const step = s.d.newStep(); step.input.value = 'Ask the printer';
+  await step.box.fire('drop', {dataTransfer:{files:[{name:'logo.png', type:'image/png', size:3}]}}); await settle();
+  assert.match(said(open()), /Please add this file again: logo\.png \(part 1\)/);
 });

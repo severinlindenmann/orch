@@ -1852,7 +1852,7 @@ class World:
             return rid
         return None
 
-    def start_programs(self, sha: str, ref: str) -> str | None:
+    def start_programs(self, sha: str, ref: str, extra: list[str] | None = None) -> str | None:
         """Starts the build-only run (PROGRAMS) of the server programs on the release's test branch, when this
         workspace deploys servers and the commit has that workflow. A line when it could not be started: the
         tests go on, and only a develop or main run can then give the program."""
@@ -1865,7 +1865,7 @@ class World:
         if not there:
             return None
         try:
-            self.dispatch(PROGRAMS, [], ref)
+            self.dispatch(PROGRAMS, list(extra or ()), ref)
         except NoAnswer:
             raise  # releasestart tries again
         except (Refused, OSError) as e:
@@ -3657,7 +3657,7 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
                     known,
                     tbr,
                     strict=True,
-                    own=rel.get("runs"),
+                    own=releasestart.own_ids(w, wf, rel),
                 )
             except (Refused, subprocess.TimeoutExpired) as e:
                 # GitHub did not answer: say that, never "pending"; the test branch stays (ORCH-3381)

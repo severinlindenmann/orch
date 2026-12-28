@@ -7,15 +7,55 @@
 # an optional, separate download).
 set -eu
 ORIG_PATH="$PATH"
+# fetch-begin (workspace/tests/test_install_downloads.py runs this part alone)
+# One download into a file; CODE is the answer (000: no answer). A lost connection, 408, 429 and 5xx pass by
+# themselves: it asks again after 2, 4, 8 ... 64 seconds and says so (ORCH-6496; curl's own --retry is silent and gives
+# up at a dropped connection). Any other answer, such as 404, counts at once.
+fetch() {
+  FETCH_WAIT=2
+  while :; do
+    FETCH_RC=0
+    CODE="$(curl -sSL --connect-timeout 20 -o "$2" -w '%{http_code}' "$1")" || FETCH_RC=$?
+    case "$FETCH_RC" in
+      0) case "$CODE" in 408|429|5??) ;; *) return 0 ;; esac ;;
+      5|6|7|16|18|28|35|52|55|56|92) CODE=000 ;;  # no connection, or it broke off
+      *) CODE=000; return 0 ;;
+    esac
+    if [ "$FETCH_WAIT" -gt 64 ]; then return 0; fi
+    FETCH_HOST="${1#https://}"
+    echo "${FETCH_HOST%%/*} does not answer right now (answer $CODE). Trying again in $FETCH_WAIT seconds ..." >&2
+    sleep "$FETCH_WAIT"
+    FETCH_WAIT=$((FETCH_WAIT * 2))
+  done
+}
+# fetch-end
+# uv's own downloads (Python, orch, its packages): 7 tries again, about 2 minutes, not 3 in a few seconds.
+UV_HTTP_RETRIES="${UV_HTTP_RETRIES:-7}"
+export UV_HTTP_RETRIES
 if ! command -v uv >/dev/null 2>&1; then
   echo "Installing uv ..."
   # uv-begin: not `curl | sh`: there a failed download is an empty script that "succeeds" (ORCH-6239).
-  { UV_SETUP="$(curl -LsSf --retry 5 --retry-max-time 120 https://astral.sh/uv/install.sh)" &&
-    printf '%s\n' "$UV_SETUP" | sh; } || {
-    rc=$?
-    echo "orch install stopped while setting up uv, the tool that installs orch (exit code $rc; its details are above). Next: install uv yourself from https://docs.astral.sh/uv/getting-started/installation/, then run the install line again." >&2
+  UV_TMP="$(mktemp -d)"
+  fetch https://astral.sh/uv/install.sh "$UV_TMP/install.sh"
+  UV_RC=1
+  UV_WAIT=2
+  while [ "$CODE" = 200 ]; do
+    UV_RC=0
+    sh "$UV_TMP/install.sh" </dev/null 2>"$UV_TMP/log" || UV_RC=$?  # never the rest of a piped install.sh
+    cat "$UV_TMP/log" >&2
+    # uv's installer downloads uv with one try per address. Only a failed download is tried again, never a 404.
+    if [ "$UV_RC" = 0 ] || [ "$UV_WAIT" -gt 64 ] || ! grep -q "failed to download" "$UV_TMP/log" ||
+      grep -qiE "error:? 404" "$UV_TMP/log"; then break; fi
+    echo "uv could not be downloaded right now. Trying again in $UV_WAIT seconds ..." >&2
+    sleep "$UV_WAIT"
+    UV_WAIT=$((UV_WAIT * 2))
+  done
+  rm -rf "$UV_TMP"
+  if [ "$UV_RC" != 0 ]; then
+    if [ "$CODE" = 200 ]; then WHY="exit code $UV_RC"; else WHY="answer $CODE from astral.sh"; fi
+    echo "orch install stopped while setting up uv, the tool that installs orch ($WHY; its details are above). Next: install uv yourself from https://docs.astral.sh/uv/getting-started/installation/, then run the install line again." >&2
     exit 1
-  }
+  fi
   # uv-end
   PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
   export PATH
@@ -97,8 +137,7 @@ else
   case "$R" in
     https://github.com/*)
       TESTED_TMP="$(mktemp)"
-      CODE="$(curl -sSL --retry 5 --retry-max-time 120 -o "$TESTED_TMP" -w '%{http_code}' \
-        "https://raw.githubusercontent.com/${R#https://github.com/}/$REF/workspace/tested-versions.txt")" || CODE=000
+      fetch "https://raw.githubusercontent.com/${R#https://github.com/}/$REF/workspace/tested-versions.txt" "$TESTED_TMP"
       # a sign-in page of a network answers 200 too: only a real list counts
       if [ "$CODE" = 200 ] && grep -qvE '^(#.*|[a-z0-9._-]+==[A-Za-z0-9.+!]+)?$' "$TESTED_TMP"; then CODE="200, not the list"; fi
       case "$CODE" in
@@ -114,11 +153,11 @@ fi
 if [ -n "$TESTED" ] && ! uv tool install --help 2>/dev/null | grep -q -e --build-constraints; then TESTED=""; fi
 if [ -n "$TESTED" ]; then
   RC=0
-  uv tool install --reinstall --refresh --constraints "$TESTED" --build-constraints "$TESTED" "$SPEC" || RC=$?
+  uv tool install --reinstall --refresh --compile-bytecode --constraints "$TESTED" --build-constraints "$TESTED" "$SPEC" || RC=$?
 else
   echo "Note: no list of tested package versions could be used, so uv picks the newest ones."
   RC=0
-  uv tool install --reinstall --refresh "$SPEC" || RC=$?
+  uv tool install --reinstall --refresh --compile-bytecode "$SPEC" || RC=$?
 fi
 if [ -n "$TESTED_TMP" ]; then rm -f "$TESTED_TMP"; fi
 if [ "$RC" != 0 ]; then exit "$RC"; fi

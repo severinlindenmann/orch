@@ -64,7 +64,7 @@ TOP_KEYS = frozenset(
     "before_start_required before_answer ticket_text "
     "api-credits setup run_card event_formats merge_queue chat_notes about permissions min_orch "
     "home_card ticket_panel commands outside_workspace rule_area starts_waiting reads_record "
-    "read_commands watch manager_task replaces mcp_server".split()
+    "read_commands watch manager_task replaces mcp_server offer".split()
 )
 # [permissions] (ORCH-4320): what an add-on says it uses outside its own folder, shown on the add card and
 # marked when an update adds one. Declared, not enforced: an add-on runs as the person.
@@ -973,7 +973,9 @@ def run_uv(args: list[str]) -> None:
     uv = _which_uv()
     if not uv:
         raise Refused("uv is not installed. Run the orch install script first.")
-    r = subprocess.run([uv, *args], text=True, capture_output=True)
+    # compiled while installing, not at the first start (ORCH-6518); the person's setting wins
+    env = {"UV_COMPILE_BYTECODE": "1", **os.environ}
+    r = subprocess.run([uv, *args], env=env, text=True, capture_output=True)
     if r.returncode != 0:
         raise Refused(f"uv failed: {(r.stderr or r.stdout).strip()[-600:]}")
 
@@ -1239,6 +1241,8 @@ def _install_tool(entries: list[dict], why: str = "") -> list[dict]:
         raise Refused("orch is still updating. Try again in a moment.")
     first = _tool_args(entries)
     listed = _registry_bytes()
+    # which of orch and its add-ons start now: the new ones must too (ORCH-6576)
+    before = winfinish.starts_now(plan["env"], home()) if plan else None
     _warm_uv_cache(first, plan)  # the slow download, while orch still answers (ORCH-3398)
     with contextlib.ExitStack() as stack:
         try:
@@ -1258,10 +1262,13 @@ def _install_tool(entries: list[dict], why: str = "") -> list[dict]:
             try:
                 kept = winfinish.backup_tool(plan["env"], _receipt_bins(plan["env"]))
             except OSError as e:
+                if winfinish.full_disk(str(e)):
+                    raise Refused(winfinish.plain_reason(str(e), True)) from e
                 raise Refused(
                     "Could not keep a copy of orch before the update, so nothing was changed. "
                     "Try again later."
                 ) from e
+        gone, problem = set(), None
         try:
             try:
                 run_uv(first)
@@ -1271,15 +1278,25 @@ def _install_tool(entries: list[dict], why: str = "") -> list[dict]:
                     raise
                 rest = [x for x in entries if x["name"] not in gone]
                 run_uv(_tool_args(rest))  # once more without them; a second failure is a real one
-                _drop_gone(gone)
                 entries = rest
-        except Exception as e:
+            if kept:  # the old orch goes only when the new one starts
+                problem = winfinish.start_problem(before, winfinish.starts_now(plan["env"], home(), kept))
+        except BaseException as e:
             restored = winfinish.restore_tool(kept) if kept else plan is None
+            if not isinstance(e, Exception):  # stopped (Ctrl-C): the old orch is back, the stop goes on
+                raise
             detail = str(e)
             if detail:
                 print(detail, file=sys.stderr)  # uv's own words stay in the terminal / update log
             raise Refused(winfinish.plain_reason(detail, restored)) from e
+        if problem:
+            words, detail = problem
+            restored = winfinish.restore_tool(kept)
+            print(detail, file=sys.stderr)  # its own words stay in the terminal / update log
+            raise Refused(winfinish.no_start_reason(words, restored)) from winfinish.NoStart(detail)
         winfinish.discard_backup(kept)
+        if gone:
+            _drop_gone(gone)
     if plan and ((plan["env"] / "bin").exists() or (plan["env"] / "Scripts").exists()):
         orch_home.write_install_record(plan["env"], plan["kind"])
     return entries
@@ -1927,8 +1944,16 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
             raise _bad("[merge_queue] needs read and add command arguments")
     _check_setup(m)
     _check_mcp_server(m)
-    _check_run_card(m)
+    from orch import runcard  # [[run_card]] is checked beside what runs it
+
+    if bad := runcard.manifest_problem(m, _text_ok):
+        raise _bad(bad)
     _check_chat_notes(m)
+    if "offer" in m:  # ORCH-6421: what it can do for a new ticket
+        from orch import offers
+
+        if bad := offers.problem(m["offer"]):
+            raise _bad(bad)
     rc = m.get("read_commands")
     if rc is not None and not (
         isinstance(rc, list)
@@ -3000,52 +3025,6 @@ def _check_setup_check(m: dict) -> None:
     m["setup_check"] = rows
 
 
-RUN_CARD_WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,31}|--[a-z][a-z0-9-]{0,30}")
-RUN_CARD_SLOT = re.compile(
-    r"\{([a-z][a-z0-9_]{0,15})(?::([A-Za-z0-9][A-Za-z0-9_.-]{0,31}(?:\|[A-Za-z0-9][A-Za-z0-9_.-]{0,31}){0,11}))?\}"
-)
-
-
-def _check_run_card(m: dict) -> None:
-    """[[run_card]] of a manifest: the exact `orch <name> ...` commands a run card may run for the person
-    (runcard.py). `args` words are literal or a slot: {name} (one value) or {name:a|b} (one of these);
-    `changes` (the add-on's words, may name a slot) and optional `undo` (words after orch <name>)."""
-    rc = m.get("run_card", [])
-    if not isinstance(rc, list) or len(rc) > 8:
-        raise _bad("run_card has at most 8 entries")
-    bad = "a [[run_card]] entry needs args (the command after orch <name>), changes and optionally undo"
-    for row in rc:
-        if not isinstance(row, dict) or set(row) - {"args", "changes", "undo"}:
-            raise _bad(bad)
-        args, undo = row.get("args"), row.get("undo", [])
-        if (
-            not isinstance(args, list)
-            or not 1 <= len(args) <= 8
-            or not isinstance(undo, list)
-            or len(undo) > 8
-        ):
-            raise _bad(bad)
-        slots = set()
-        for a in args:
-            if not isinstance(a, str):
-                raise _bad(bad)
-            if (s := RUN_CARD_SLOT.fullmatch(a)) and s.group(1) not in slots:
-                slots.add(s.group(1))
-            elif not RUN_CARD_WORD.fullmatch(a):
-                raise _bad(bad)
-        for a in undo:
-            if not isinstance(a, str) or not (
-                RUN_CARD_WORD.fullmatch(a) or ((s := RUN_CARD_SLOT.fullmatch(a)) and s.group(1) in slots
-                                               and not s.group(2))
-            ):  # fmt: skip
-                raise _bad("a [[run_card]] undo uses plain words and the slots its args name")
-        if not _text_ok(row.get("changes"), 120) or any(
-            n not in slots for n in re.findall(r"\{([^}]*)\}", row["changes"])
-        ):
-            raise _bad("a [[run_card]] changes is one plain sentence that names only its own slots")
-    m["run_card"] = rc
-
-
 # The Chat's own note kinds (orch.session_steps); an add-on's chat_notes never take one of them.
 CORE_NOTE_KINDS = frozenset("refused handover ticket review push sent secret".split())
 NOTE_KIND_RE = re.compile(r"[a-z][a-z-]{1,23}")
@@ -3344,6 +3323,11 @@ def dispatch(root: Path, name: str, argv: list[str]) -> int:
     m = discover().get(name)
     if m is None:
         raise Refused(f"The {name} add-on is turned on here but is not installed. Run: orch addon add {name}")
+    if m.get("offer"):  # ORCH-6421: what waits for the person's yes on a new ticket
+        from orch import choices, tickets
+
+        asking = os.environ.get("ORCH_TICKET") if os.environ.get("ORCH_RUN") else None
+        choices.hold(root, name, lines, tickets.current_actor(), asking)
     env = _child_env(root, name)
     # -P: the folder we run in is never put on the import path (a planted module there cannot take over)
     cmd = command(m, *argv)

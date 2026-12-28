@@ -43,6 +43,7 @@ class FleetFile:
     path: Path
     data: dict
     lines: dict[tuple, int] = field(default_factory=dict)
+    flags: bool = False  # made from the flags of orch server setup (setupflags.py), not written by a person
 
     @property
     def install(self) -> str:

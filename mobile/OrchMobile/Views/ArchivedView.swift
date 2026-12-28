@@ -118,7 +118,7 @@ struct ArchivedView: View {
     }
 
     private func subtitle(_ chat: ArchivedChat) -> String {
-        let day = ShellTime.day(chat.lastAt)
+        let day = ShellTime.heading(chat.lastAt)
         if !chat.byHand { return [day, "Done · archived automatically"].filter { !$0.isEmpty }.joined(separator: " · ") }
         return day.isEmpty ? "Archived" : "\(day) · Archived"
     }

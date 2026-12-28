@@ -56,7 +56,9 @@ def test_workspace_users_reach_no_admin_port_metadata_or_app():
     out = _chain(_table(), "output")
     assert "tcp dport { 8410, 8411, 8412 } meta skuid != { 0, 991, 992 } reject with tcp reset" in out
     assert 'oifname "lo" tcp dport 2019 meta skuid != { 0, 993 } reject with tcp reset' in out
-    assert "ip daddr 169.254.169.254 jump metadata" in out and "ip6 daddr fd00:ec2::254 jump metadata" in out
+    assert "ip daddr { 169.254.169.254, 100.100.100.200, 169.254.42.42 } jump metadata" in out
+    v6 = "fd00:ec2::254, fd20:ce::254, fd00:c1::a9fe:a9fe, fd00:42::42, fe80::a9fe:a9fe"
+    assert f"ip6 daddr {{ {v6} }} jump metadata" in out
     assert "ip daddr 10.213.0.0/16 ct state new meta skuid != { 0, 992 } reject" in out
     meta = _chain(_table(), "metadata")
     assert meta[0] == "meta skuid 0 accept" and meta[-1] == "reject"  # root only: the first sign-in is there
@@ -143,7 +145,7 @@ def test_apply_protects_before_it_makes_a_user_whatever_the_firewall_does(
     assert _apply(srv, tmp_path, state_dir, ff) == []
     first = next(i for i, a in enumerate(srv.ran) if a[0] == "useradd")
     assert any(a[:2] == ["nft", "-f"] for a in srv.ran[:first])
-    assert "ip daddr 169.254.169.254 jump metadata" in srv.nft
+    assert "ip daddr { 169.254.169.254, " in srv.nft
 
 
 def test_apply_makes_no_user_when_the_protection_does_not_load(srv, tmp_path, state_dir):

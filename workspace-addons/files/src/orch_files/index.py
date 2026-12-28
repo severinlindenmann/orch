@@ -2,7 +2,7 @@
 
 Two parts: `files` (path, folder, name, kind, size, changed time, ticket, title, whether its text was read) and
 `fts`, a full-text table with the trigram tokenizer, so any part of a word matches ("invo" finds Invoice-2026.pdf
-and "...invoiced in March..."); accents are folded ("muller" finds Müller). A refresh walks the folder, reads only
+and "...invoiced in March..."); accents are folded ("muller" finds Müller), and "mueller" finds it too. A refresh walks the folder, reads only
 files whose size or changed time differ, and forgets files that are gone. Names are written first, text after,
 so search works while the text is still being read. The index can be deleted at any time: it builds itself again.
 """
@@ -26,7 +26,7 @@ from pathlib import Path
 from . import extract, walk
 from .state import load as person_state
 
-SCHEMA = 5  # 5: every name and text is folded here (an index made before is built again)
+SCHEMA = 6  # 6: words with ä, ö, ü are there as ae, oe, ue too (an index made before is built again)
 MAX_HITS = 200
 TEXT_BATCH = 64
 MB = 1024 * 1024
@@ -56,6 +56,24 @@ def fold(s: str) -> str:
         return s.lower()  # most text: no marks to drop
     n = unicodedata.normalize("NFKD", s)
     return "".join(c for c in n if not unicodedata.combining(c)).casefold()
+
+
+SPELLED = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "Ä": "ae", "Ö": "oe", "Ü": "ue"})
+
+
+def spelled(s: str) -> str:
+    """The words with ä, ö or ü as people type them without these keys: Zürich -> zuerich (ORCH-6586).
+    Only these words, each once; "" when there is none."""
+    if s.isascii():
+        return ""
+    n = unicodedata.normalize("NFC", s)
+    return " ".join(fold(w.translate(SPELLED)) for w in dict.fromkeys(n.split()) if w.translate(SPELLED) != w)
+
+
+def _forms(s: str) -> str:
+    """What the full-text table holds of a name or a text."""
+    more = spelled(s)
+    return fold(s) + "\n" + more if more else fold(s)
 
 
 def _trigram_options(con: sqlite3.Connection) -> str:
@@ -159,7 +177,7 @@ def _put(
         con.execute("DELETE FROM fts WHERE rowid=?", (rowid,))
     con.execute(
         "INSERT INTO fts(rowid, name, body) VALUES(?,?,?)",
-        (rowid, fold(name) if folds else name, fold(body) if folds else body),
+        (rowid, _forms(name) if folds else name, _forms(body) if folds else body),
     )
 
 
@@ -628,8 +646,12 @@ def _read_texts(con, root: Path, folds: bool, seconds, pr: Progress, on_progress
 
 
 # ---- search
+# quote marks around words ("Müller AG", „Müller“) are how people type a search, not part of what they look for
+QUOTES = dict.fromkeys(map(ord, '"“”„«»'), " ")
+
+
 def _terms(q: str) -> tuple[list[str], list[str]]:
-    words = [w for w in fold(q).split() if w]
+    words = [w for w in fold(q).translate(QUOTES).split() if w]
     return [w for w in words if len(w) >= 3], [w for w in words if len(w) < 3]
 
 
@@ -642,10 +664,12 @@ def _line(body: str, words: list[str]) -> str | None:
     if not body:
         return None
     for line in body.splitlines():
-        f = fold(line)
+        f = _forms(line)
         if any(w in f for w in words):
             t = line.strip().lstrip("#>-* \t")
-            first = min((fold(t).find(w) for w in words if w in fold(t)), default=0)
+            plain, typed = fold(t), fold(unicodedata.normalize("NFC", t).translate(SPELLED))
+            at = [plain.find(w) if w in plain else typed.find(w) for w in words]
+            first = min((i for i in at if i >= 0), default=0)
             if first > 40:
                 t = "…" + t[first - 24 :]
             return t[:240]

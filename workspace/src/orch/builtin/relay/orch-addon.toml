@@ -24,3 +24,16 @@ subtitle = "Messages and tasks between your workspaces and phones."
 icon = "users"
 order = 70
 panel = "phone"
+
+# What it can do for a new ticket (ORCH-6421, contracts/addon-manifest.md "Offers for a new ticket")
+[[offer]]
+id = "workspace"
+name = "Ask another workspace"
+say = "Another workspace helps with one part. It sees the question, not the whole ticket."
+when = "The person wants a team, a department or another workspace to do, check or answer a part (ask accounting, let marketing check)."
+not_when = "No team or workspace is named, or it only gets or is mentioned in the result; one person outside, such as a customer."
+examples = ["Ask Marketing for the final logo and put it on the flyer", "Lass Finance die Zahlen prüfen"]
+words = ["other workspace", "anderen workspace", "anderer workspace"]
+tell = "Prepare one question for the workspace the person named, with only what it needs. Send it only after the person's yes."
+yes = "Sent only after your yes. They see the question, this ticket's title and its one-line summary."
+holds = ["send", "delegate", "start", "problem share", "group say", "group ask", "group answer", "group reply", "group share", "group send-file", "group add"]

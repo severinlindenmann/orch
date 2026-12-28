@@ -10,8 +10,8 @@ private typealias WorkspaceKeyPair = Curve25519.Signing.PrivateKey
 /// load, a quiet 10 s poll, one new message, a read mark, opening a 300-message chat, a poll while that chat is open)
 /// prints one line "PERFWORK <moment> envelope_checks=.. cache_drops=.. derived_builds=.. markdown_parses=..
 /// bubble_bodies=.. disk_reads=.. disk_writes=.. ms=..". Counts, not milliseconds, so the shared CI Mac does not make
-/// them flaky. Report only: nothing here fails on a number yet (step 4 turns the steady ones into budgets); the
-/// assertions only prove the fixture is real (every message passes its envelope check) and the counters see work.
+/// them flaky. Every moment has a budget in `PerfBudgets` (step 4, ORCH-4240): a count over it fails the test. The
+/// assertions also prove the fixture is real (every message passes its envelope check) and the counters see work.
 @MainActor
 final class PerfWorkTests: XCTestCase {
     private struct Page<T: Encodable>: Encodable { let items: [T]; let next: String? }
@@ -182,6 +182,7 @@ final class PerfWorkTests: XCTestCase {
         let line = "PERFWORK \(name) \(parts) main_cpu_ms=\(Int(cpu.rounded())) ms=\(Int(ms.rounded()))"
         print(line)
         lines.append(line)
+        for over in PerfBudgets.broken(name, c) { XCTFail("PERFWORK budget broken: " + over) }
         return c
     }
 
@@ -555,6 +556,16 @@ final class PerfWorkTests: XCTestCase {
         XCTAssertFalse(bubble() == bubble(wait: "Try again later"))
         XCTAssertFalse(bubble() == bubble(readOnly: true))
         XCTAssertFalse(bubble() == bubble(day: Date(timeIntervalSince1970: 1_790_000_000)), "14:05 becomes Yesterday")
+    }
+
+    // MARK: the budgets' own rules
+
+    func testACountOverItsBudgetIsNamedAndSoIsAMomentWithoutOne() {
+        let budgets: [String: PerfBudgets.Budget] = ["poll": [.derivedBuild: 2]]
+        XCTAssertEqual(PerfBudgets.broken("poll", ["derived_builds": 2], budgets: budgets), [])
+        XCTAssertEqual(PerfBudgets.broken("poll", ["derived_builds": 3, "envelope_checks": 1], budgets: budgets),
+                       ["poll: envelope_checks is 1, the budget is 0", "poll: derived_builds is 3, the budget is 2"])
+        XCTAssertEqual(PerfBudgets.broken("new_moment", [:], budgets: budgets).count, 1)
     }
 
     // MARK: the logger's own rules (no device needed)
