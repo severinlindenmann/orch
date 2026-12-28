@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import time
 import sys
@@ -594,7 +595,31 @@ def _deny_delete(p):
 
 
 def _unlock(p):
-    subprocess.run(["find", str(p), "-exec", "chflags", "-h", "nouchg", "{}", "+", "-exec", "chmod", "-h", "-N", "{}", "+"])
+    """Two walks: at the end of one, macOS find runs the last chmod before the last chflags, and chmod -N fails on a
+    file that is still locked. Never a named pipe: chmod -N would wait for a writer."""
+    subprocess.run(["find", "-P", str(p), "-exec", "chflags", "-h", "nouchg", "{}", "+"])
+    subprocess.run(["find", "-P", str(p), "(", "-type", "f", "-o", "-type", "d", "-o", "-type", "l", ")",
+                    "-exec", "chmod", "-h", "-N", "{}", "+"])
+
+
+@pytest.fixture(autouse=True)
+def _nothing_stays_locked(tmp_path):
+    """Also after a red test: pytest cannot remove a locked or guarded file, and every later run on this computer then
+    tries again and says so in hundreds of lines (ORCH-6619)."""
+    yield
+    if sys.platform == "darwin":
+        _unlock(tmp_path)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS file flags and access rules (ACL)")
+def test_a_file_that_is_locked_and_guarded_can_be_removed_after_the_test(tmp_path):
+    f = tmp_path / "tree" / "f"
+    f.parent.mkdir()
+    f.write_text("x")
+    _deny_delete(f)
+    subprocess.run(["chflags", "uchg", str(f)], check=True)
+    _unlock(tmp_path)
+    shutil.rmtree(f.parent)
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS access rules (ACL)")
