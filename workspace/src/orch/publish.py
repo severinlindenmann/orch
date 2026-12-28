@@ -697,8 +697,8 @@ def _left_out_why(root: Path | None, path: Path) -> str | None:
 
 def _copy_rest(root: Path, folder: Path) -> tuple[str, ...] | None:
     """ORCH-6426: inside a ticket's own copy of THIS workspace (tickets.own_copy: made and listed by orch),
-    the folders below that copy, else None. The copies live in a hidden folder beside the orch home, which says
-    nothing about what is in them; every folder below the copy still follows the rule."""
+    the folders below that copy, else None. The copies live in a hidden folder beside the orch home, which
+    says nothing about what is in them; every folder below the copy still follows the rule."""
     from orch import tickets, worktrees
 
     base = worktrees.copies_dir(root)
