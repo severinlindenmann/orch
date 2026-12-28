@@ -132,7 +132,7 @@ def forget(root: Path, name: str, *, source: str | None = None) -> bool:
 
     gone = False
     # hidden behind the admin's server of that name: a running sign-in and a waiting helper are the admin's
-    hidden = source == "workspace" and name in mcplist.admin_servers(root)
+    hidden = source == "workspace" and name in mcplist.admin_names(root)
     try:
         if not hidden:
             mcpweb.forget(root, name)  # first: a sign-in that waits for a yes cannot be kept after this
@@ -210,6 +210,10 @@ def target(root: Path, name: str) -> dict:
         raise Refused(
             f"There is no MCP server named {name}. Add it first: orch mcp add {name} --url <address>"
         )
+    if any(e["source"] == "relay" for e in found):
+        raise Refused(
+            f"The relay admin signs in to {name} for everyone: there is nothing to sign in to here."
+        )
     admin = [e for e in found if e["source"] == "admin"]
     if admin:  # the admin's server owns the name: never a workspace entry of the same name
         found = admin
@@ -231,6 +235,8 @@ def where(server: dict) -> str:
     """What a sign-in is bound to: the https address, or the version of the program and its arguments."""
     from orch import mcplist
 
+    if server.get("relay"):  # its sign-in is the relay's: no record here is ever for it
+        return "relay"
     if server.get("url"):
         return server["url"].strip()
     return "program:" + mcplist.version({"command": server["command"], "args": server["args"]})
@@ -409,6 +415,8 @@ def state(root: Path, name: str, source: str, server: dict | None) -> str | None
 
     if not isinstance(name, str) or not mcplist.NAME_RE.match(name):
         return None  # a name orch never uses (an entry written by hand) has no sign-in to renew
+    if source == "relay":  # signed in on the relay, by its admin
+        return None
     try:
         rec = read(root, name)
     except Refused:

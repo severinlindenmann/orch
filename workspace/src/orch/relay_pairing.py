@@ -528,7 +528,7 @@ def _commit(
     if pairs:  # ORCH-4405: only a file that matches this hash (kept outside the folder) counts as the admin's
         from orch import mcplist
 
-        mcplist.record_admin(root, snap["mcp"])
+        mcplist.record_admin(root, snap["mcp"], snap.get("mcp_shared"))
     # before shared.json: a failure here leaves the old version, so the next refresh retries
     _admin_keys(root, snap["credentials"], skipped)
     skills.apply_agent_files(root)
