@@ -9,7 +9,7 @@
 # The host guard (vm-guard on BATTLEBOX, Management MGMT-148) refuses a start that would book more than 40 of 48 GB
 # or 36 vCPUs, runs test clones at background priority on a busy host, and pauses (15 % free memory) or stops (5 %)
 # them. None of that says anything about the tested commit: run.sh waits WINVM_HOST_WAIT seconds (default 30 min)
-# for room; a start the guard still refuses ends in exit 76, a clone found paused or stopped after a failed step in
+# for room, after it tried a small clone (2 CPU, 4G) instead; a start the guard still refuses ends in exit 76, a clone found paused or stopped after a failed step in
 # exit 77, both "host full, try later" (ORCH-4373). 77 is read from winvm ls, which a shutdown inside Windows could
 # also cause: the dispatcher counts it, and the same commit host-full too often counts as failed.
 # At background priority the suite runs 3-4 times slower (faf5d2f7, 18 Dec: 77-91 % after 3 h): tests still moving at
@@ -18,6 +18,7 @@
 set -euo pipefail
 COMMIT="${1:?commit}"; OUT="${2:-$PWD/winvm-out}"
 NAME="${WINVM_CLONE:-o1127}"; CPUS="${WINVM_CPUS:-4}"; MEM="${WINVM_MEM:-8G}"; PART="${WINVM_PART:-1/1}"
+SMALL_CPUS=2; SMALL_MEM=4G  # used when the host guard refuses to start the full size
 HERE="$(cd "$(dirname "$0")" && pwd)"; REPO="${WINVM_REPO:-$(git -C "$HERE" rev-parse --show-toplevel)}"
 export PATH="$HOME/.local/bin:$PATH"
 mkdir -p "$OUT"
@@ -90,6 +91,15 @@ th=$SECONDS
 while ! started="$(winvm start "$NAME" 2>&1)"; do
   echo "$started"
   guard_said "$started" || exit 1
+  # No room for this size: go on with a small clone rather than test nothing (ORCH-6529, 4 GB free for days).
+  if [ "${MEM%G}" -gt "${SMALL_MEM%G}" ]; then
+    CPUS="$SMALL_CPUS"; MEM="$SMALL_MEM"
+    echo "no room for the full size: a smaller clone ($CPUS CPU, $MEM)"
+    winvm rm "$NAME"
+    made="$(winvm create "$NAME" "$CPUS" "$MEM" 2>&1)" || { echo "$made"; guard_said "$made" || exit 1
+      host_full "the host guard refused the clone $NAME: $made"; }
+    echo "$made"; continue
+  fi
   [ $((SECONDS - th)) -lt "${WINVM_HOST_WAIT:-1800}" ] || host_full "the host guard refused to start $NAME: $started"
   echo "the host is full (host guard): waiting for room"; sleep "${WINVM_SLOT_PAUSE:-60}"
 done

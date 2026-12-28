@@ -364,8 +364,27 @@ def _guard_run(tmp_path, **extra):
 def test_a_start_the_host_guard_refuses_waits_for_room(tmp_path):
     r, out = _guard_run(tmp_path, GUARD_REFUSE="2")
     assert r.returncode == 0, r.stdout + r.stderr
-    assert r.stdout.count("the host is full (host guard): waiting for room") == 2
+    assert r.stdout.count("the host is full (host guard): waiting for room") == 1  # the first one: smaller clone
     assert not (out / "host-full.txt").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
+def test_a_full_size_clone_the_guard_refuses_runs_as_a_small_one(tmp_path):
+    # ORCH-6529: the host had 4 GB left for days; the 8 GB clone was refused every time and nothing was tested.
+    r, out = _guard_run(tmp_path, GUARD_REFUSE="1")
+    assert r.returncode == 0, r.stdout + r.stderr
+    calls = (tmp_path / "calls").read_text().splitlines()
+    first, second = calls.index("create o1127 4 8G"), calls.index("create o1127 2 4G")
+    assert "rm o1127" in calls[first:second]
+    assert any("--detach" in c and c.endswith("tests.ps1 1/1 2") for c in calls)  # as many workers as CPUs
+    assert "waiting for room" not in r.stdout
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
+def test_a_clone_asked_for_small_is_never_made_bigger(tmp_path):
+    r, _ = _guard_run(tmp_path, GUARD_REFUSE="1", WINVM_MEM="2G", WINVM_CPUS="1")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert [c for c in (tmp_path / "calls").read_text().splitlines() if c.startswith("create")] == ["create o1127 1 2G"]
 
 
 @pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
