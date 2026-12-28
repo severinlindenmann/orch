@@ -32,20 +32,20 @@ LIST = {
         Problem(
             OFFLINE,
             "offline",
-            "Sync can't reach the other place right now. It tries again on its own",
+            "Backup can't reach the other place right now. It tries again on its own",
             "could not reach your storage",
         ),
         Problem(
             TIMEOUT,
             "offline",
-            "Your storage took too long to answer. Sync tries again on its own",
+            "Your storage took too long to answer. Backup tries again on its own",
             "your storage took too long to answer",
         ),
         Problem(
             AUTH,
             "problem",
             "Your storage did not accept the sign-in. Sign in to it with git on this computer"
-            " (or renew the token), then sync again",
+            " (or renew the token), then back up again",
             "your storage did not accept the sign-in",
             "Backup can't send your copy: your storage did not accept the sign-in. Sign in to it with git on this"
             " computer (or renew the token), then press Look again.",

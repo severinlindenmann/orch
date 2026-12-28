@@ -121,7 +121,7 @@ async function open(browser, width, start, mutate = s => s) {
   await serve(context, state, fake);
   const page = await context.newPage();
   // A fixed clock (issue 1421, like 4deb7848): the fixture's syncs are on 11 Nov, so the page sees noon that day and
-  // "Last synced today 10:15" holds whatever day CI runs. Timers keep running.
+  // "Last backup today 10:15" holds whatever day CI runs. Timers keep running.
   await page.clock.setFixedTime(new Date('2026-11-11T12:00:00Z'));
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
@@ -148,7 +148,7 @@ test('Sync card: open Backup settings, pick On this computer only, review, Save,
       assert.equal((await review.locator('p').textContent()).trim(), 'Backup will keep a copy on this computer only.');
       await shot(page, card, 'flow-review-1440');
       await review.getByRole('button', {name: 'Save'}).click();
-      await page.locator('[data-key="sync-status"]').filter({hasText: 'Not synced yet'}).waitFor();
+      await page.locator('[data-key="sync-status"]').filter({hasText: 'No backup yet'}).waitFor();
       assert.equal(await review.count(), 0, 'the review line is gone after Save');
       assert.deepEqual(fake.calls.filter(c => c.args.verb === 'set').map(c => c.args), [{addon: 'sync', verb: 'set', target: 'local'}]);
       assert.ok(fake.calls.some(c => c.op === 'addon.read') && !fake.calls.some(c => c.op === 'addon.act' && c.args.verb === 'status'), 'the status is only ever read, never clicked');
@@ -175,9 +175,9 @@ test('Sync card: open Backup settings, pick On this computer only, review, Save,
         const {context, page, errors} = await open(browser, width, {mode: 'remote', remote: 'https://files.example.org/mia/month-end', shown: 'synced',
           last_ok: '2026-11-11T10:15:00', not_synced: [{name: 'scans-march.zip', why: 'too big, stays on this computer'}, {name: 'payroll-access.txt', why: 'may contain a password or access key'}]});
         const card = page.locator('#sync-card');
-        await page.locator('[data-key="sync-status"]').filter({hasText: 'Last synced today 10:15'}).waitFor();
-        await page.locator('[data-key="sync-skipped"]').waitFor();   // "2 files not synced"; the list under it is always shown
-        await page.locator('#sync-details').getByText('Not synced: scans-march.zip').waitFor();
+        await page.locator('[data-key="sync-status"]').filter({hasText: 'Last backup today 10:15'}).waitFor();
+        await page.locator('[data-key="sync-skipped"]').waitFor();   // "2 files not backed up"; the list under it is always shown
+        await page.locator('#sync-details').getByText('Not backed up: scans-march.zip').waitFor();
         await page.locator('[data-key="sync-check"]').click();
         await page.locator('[data-key="sync-check-res"]').filter({hasText: 'Connection works'}).waitFor();
         await shot(page, card, `A-${width}`);
