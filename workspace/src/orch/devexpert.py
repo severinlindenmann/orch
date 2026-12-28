@@ -260,7 +260,7 @@ class GitHub:
         return str(d.get("conclusion") or "") if isinstance(d, dict) else ""
 
     def prs(self) -> list[dict]:
-        f = "number,title,isDraft,createdAt,url,mergeable,headRefName"
+        f = "number,title,isDraft,createdAt,url,mergeable,headRefName,baseRefName"
         d = self._json(["pr", "list", "--state", "open", "--limit", str(MAX_PRS), "--json", f])
         return [p for p in d or [] if isinstance(p, dict) and isinstance(p.get("number"), int)]
 
@@ -689,7 +689,9 @@ def survey(gh, rows: list[dict], live: int, t: datetime, queue=None, last_branch
     s["stale_prs"] = stale_prs(prs, t)
     files: dict[int, list[str]] = {}
     lost = {c["number"] for c in s["closed_tickets"]}  # said once, as that
-    for p in [p for p in prs if p["number"] not in lost][:MAX_PR_FILES]:
+    # a release into main holds all of develop: it would overlap with everything
+    work = [p for p in prs if not branch or p.get("baseRefName") in (None, branch)]
+    for p in [p for p in work if p["number"] not in lost][:MAX_PR_FILES]:
         with contextlib.suppress(Refused):
             files[p["number"]] = [safe(f, 160, spaces=False) for f in gh.pr_files(p["number"])]
     s["overlaps"] = overlaps(files)
