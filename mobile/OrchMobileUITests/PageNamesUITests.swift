@@ -36,11 +36,7 @@ final class PageNamesUITests: XCTestCase {
             let name = CGRect(x: s.image.size.width / 2 - 55, y: 92, width: 110, height: 26)
             let light = bright(s, name), all = Int(name.width * name.height * s.image.scale * s.image.scale)
             print("WALK ui_link_name round \(round) light \(light) of \(all)")
-            func readable() { if light < all / 2 { XCTAssertGreaterThan(light, 200, "the page is dark, so its name is light") } }   // no network: a white page, black name
-            // Known fault, open in ORCH-6590: a page that loads slowly is white before it is dark. iOS turns the name black for
-            // the white and leaves it so. Only the first opening is that slow; it may fail until the app has a way round it.
-            let known = XCTExpectedFailure.Options(); known.isStrict = false
-            if round == 0 { XCTExpectFailure("ORCH-6590: black name after a white first moment", options: known) { readable() } } else { readable() }
+            if light < all / 2 { XCTAssertGreaterThan(light, 200, "the page is dark, so its name is light") }   // no network: a white page, black name
             app.terminate()
         }
     }
