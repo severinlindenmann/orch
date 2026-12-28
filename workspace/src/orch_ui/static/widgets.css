@@ -804,6 +804,9 @@ dialog.report-dialog{width:min(520px,calc(100% - 32px))}
 .lk-pv-row{display:flex;align-items:center;gap:10px}.lk-pv-row .meta{font-size:12px}
 .lk-foot{grid-column:1/-1;display:flex;gap:8px;align-items:center}
 .lk-desc-edit{display:grid;gap:8px}.lk-desc-actions{display:flex;gap:8px}
+.lk-tags{display:flex;flex-wrap:wrap;gap:6px}
+.lk-tag-x{display:inline-grid;place-items:center;width:24px;height:24px;margin:-2px -6px -2px 0;padding:0;border:0;border-radius:999px;background:none;color:var(--text-muted);font-size:14px;cursor:pointer}
+.lk-tag-x:hover{background:var(--surface-2);color:var(--text)}
 .lk-status.bad{color:var(--danger)}.lk-status.ok{color:var(--brand)}
 @media(max-width:720px){.lk-picker{grid-template-columns:1fr}.lk-tile{height:64px}.lk-chip,.lk-sw{min-height:32px}}
 /* Sidebar: the workspace box is the switcher */
