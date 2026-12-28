@@ -245,7 +245,7 @@ def c1(e):
     w.o("check", "done", tid, "c3", "--note", "checked")
     w.o("check", "done", tid, "c1", "--note", "checked")
     rc, out, err = w.person("ticket", "status", tid, "done")
-    check("sub-tickets are still open" in err and "Column order" in err, f"no close warning on stderr: {err!r}")
+    check("1 sub-ticket is still open" in err and "Column order" in err, f"no close warning on stderr: {err!r}")
     check(w.load(tid)["status"] == "done", "the parent was not closed (warning only)")
     # needs: nothing, then a question, then nothing again
     check("Nothing needs you" in w.o("needs")[1], "needs not empty")

@@ -472,14 +472,14 @@
 
   const STATUS = { running: ['green', 'Running'], stopped: ['muted', 'Stopped'], failed: ['danger', 'Not responding'] };
 
-  function showApps(items, next) {
+  function showApps(items, next, total) {
     const rank = a => (a.status === 'failed' ? 0 : a.status === 'running' ? 1 : 2);
     const order = items.map((app, i) => i).sort((x, y) => rank(items[x]) - rank(items[y]));
     const stopped = order.filter(i => items[i].status !== 'running' && items[i].status !== 'failed');
     const active = order.filter(i => !stopped.includes(i));
     const n = st => items.filter(a => a.status === st).length;
     const soon = items.filter(a => a.expires_at != null && new Date(a.expires_at).getTime() - Date.now() < 3 * 86400000).length;
-    const summary = [`${n('running')} running`, `${stopped.length} stopped`, n('failed') ? `${n('failed')} not responding` : '', soon ? `${soon} expire within 3 days` : ''].filter(Boolean).join(' · ');
+    const summary = [next ? `Showing ${items.length} of ${total}` : '', `${n('running')} running`, `${stopped.length} stopped`, n('failed') ? `${n('failed')} not responding` : '', soon ? `${soon} expire within 3 days` : ''].filter(Boolean).join(' · ');
     const card = i => { const app = items[i];
         const [, label0] = STATUS[app.status] || ['muted', app.status];
         const label = app.status === 'running' && app.awake === false ? 'Sleeping' : label0;
@@ -496,7 +496,7 @@
       const current = generation;
       const page = await api(`/admin/api/apps?limit=100&after=${encodeURIComponent(next)}`);
       if (current !== generation) return;
-      showApps(items.concat(page.items || []), page.next);
+      showApps(items.concat(page.items || []), page.next, total);
       view.querySelector('#more-apps')?.focus();
     }));
     view.querySelectorAll('[data-action]').forEach(button => button.addEventListener('click', async () => {
@@ -607,7 +607,7 @@ export ORCH_TOKEN='your-access-key'</pre></div></section><section class="card">$
         const result = await api(`/admin/api/${route}?limit=100`);
         if (current !== generation) return;
         if (route === 'files') showFiles(result.items || [], result.next, sum('files'));
-        else showApps(result.items || [], result.next);
+        else showApps(result.items || [], result.next, sum('apps'));
       }
     } catch (error) {
       if (error === unauthorized) return;

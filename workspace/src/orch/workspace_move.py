@@ -37,6 +37,7 @@ FOLDER_KEYED = (
     "spare-signin.json",
     "manager.json",
     "manager-spend.json",
+    "sandbox.json",
 )
 
 

@@ -24,6 +24,8 @@ Scripts: `testflight.sh` (archive + upload + wait + group + notes), `testflight_
    done yet and is retried, ORCH-3624) and sets "What to test". It exits non-zero with the next step if the build turns
    `FAILED`/`INVALID`/`MISSING_EXPORT_COMPLIANCE` or is not ready in time.
 4. The build appears in TestFlight for the group; testers get it after Apple's automatic processing.
+5. Run the feel check (`feel-check.txt`) on the TestFlight build. The script adds it to "What to test", so it is on the
+   phone next to the build. A step that feels wrong: share the smoothness report and put it on a ticket.
 
 Logs of the archive and export are in the work dir printed at the start (`archive.log`, `export.log`).
 

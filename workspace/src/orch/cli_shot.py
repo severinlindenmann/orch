@@ -375,7 +375,9 @@ def capture(pipe: _Pipe, url: str, width: int, height: int, wait: int, scale: fl
             {"autoAttach": True, "waitForDebuggerOnStart": False, "flatten": True},
             session=s,
         )
-        pipe.call("Page.navigate", {"url": url}, session=s)
+        failed = (pipe.call("Page.navigate", {"url": url}, session=s) or {}).get("errorText")
+        if failed and failed != "net::ERR_ABORTED":  # aborted: the page sent the browser on, or a download
+            raise RuntimeError(f"the page did not open: {failed.removeprefix('net::')}")
         # Wait for the load, then until the page has fetched nothing new for a moment (it renders
         # after its own requests), never longer than --wait in all.
         deadline = time.monotonic() + wait
