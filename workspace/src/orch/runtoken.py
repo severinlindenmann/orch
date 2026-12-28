@@ -58,10 +58,10 @@ def _homes() -> list[Path]:
 def _dirs() -> list[Path]:
     """Where records lie: always the account's own orch home (the system names it, no variable hides it from a
     helper that sets ORCH_HOME), and the one in use."""
-    from orch import home
+    from orch import addons  # not orch.home: this runs before every command
 
     env = os.environ.get("ORCH_HOME")
-    out = [home.account_home() / ".orch-tool", *([Path(env)] if env else [])]
+    out = [addons.real_home() / ".orch-tool", *([Path(env)] if env else [])]
     return [d / "sandbox-runs" for d in dict.fromkeys(out)]
 
 

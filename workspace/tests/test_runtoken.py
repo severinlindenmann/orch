@@ -237,10 +237,10 @@ def test_the_token_file_is_private_and_the_record_holds_only_its_hash(limited):
 @pytest.mark.skipif(os.name == "nt", reason="Windows cannot tell the process tree: the token alone does")
 def test_another_orch_home_hides_nothing(limited, monkeypatch, tmp_path_factory):
     """A helper sets ORCH_HOME to a folder of its own, empty or with a record it made up."""
-    from orch import home
+    from orch import addons
 
     account, own = tmp_path_factory.mktemp("account"), tmp_path_factory.mktemp("own")
-    monkeypatch.setattr(home, "account_home", lambda: account)
+    monkeypatch.setattr(addons, "real_home", lambda: account)
     d = account / ".orch-tool" / "sandbox-runs"
     d.mkdir(parents=True)
     rec = {**limited.rec, "agent_pid": os.getpid(), "agent_pid_started": runs.pid_started(os.getpid())}
