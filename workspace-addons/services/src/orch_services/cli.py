@@ -535,7 +535,7 @@ def _why_stopped(root: Path, drv, spec, since: float) -> str:
     if not lines:
         return ""
     last = lines[-1].strip()[:200]
-    out = f" Its log ends with: {last}"
+    out = f" Its log ends with: {last}{'' if last.endswith(('.', '!', '?')) else '.'}"
     if drv.name == "launchd" and any("Operation not permitted" in ln for ln in lines):
         out += (
             " macOS did not let it use its folder: move the workspace or the program out of Documents, Desktop, "
