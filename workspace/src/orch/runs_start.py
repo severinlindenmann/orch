@@ -32,10 +32,12 @@ from orch import (
     procs,
     sandbox,
     sessionmode,
-    startnote,
     startrule,
     tickets,
 )
+from orch.lazy import lazy
+
+startnote = lazy("orch.startnote")  # only a start reads it: `orch check add` loads this module too
 
 # ---------------------------------------------------------------- the plan
 
