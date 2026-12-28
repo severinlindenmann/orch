@@ -161,7 +161,7 @@ def _day(root: Path, sid: str) -> tuple[bool, str]:
 
 def _ticket_holds(root: Path, ticket: dict, fresh: bool) -> str | None:
     """dispatcher.why_not; fresh: a ticket the space made itself waits in Backlog for exactly this start."""
-    why = dispatcher.why_not(root, ticket)
+    why = dispatcher.why_not(root, ticket, came=True)
     if why == dispatcher.IN_BACKLOG and fresh:
         return None if history.status_here(root, ticket) else dispatcher.NOT_HERE
     return why

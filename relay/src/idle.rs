@@ -713,6 +713,7 @@ pub fn spawn(app: AppState) {
             sweep(&app, at).await;
             mark_look(&app.db.lock().unwrap(), at);
             crate::partners::retry_notes(&app).await; // ORCH-3728
+            crate::partners::refresh_cards(&app, now()).await; // #6101
             crate::fedlinks::retry(&app).await; // ORCH-3386
             tokio::time::sleep(std::time::Duration::from_secs(SWEEP_SECS)).await;
         }

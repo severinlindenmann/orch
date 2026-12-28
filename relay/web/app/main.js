@@ -240,6 +240,10 @@
       endSession('left');
     }
   });
+  // nothing is drawn while a button is pressed (feed.js redraw)
+  document.addEventListener('pointerdown', pressStart, true);
+  document.addEventListener('pointerup', pressEnd, true);
+  document.addEventListener('pointercancel', pressEnd, true);
   // an open More… stays open while new items redraw the page
   document.addEventListener('toggle', (e) => { const det = e.target; if (!det.matches || !det.matches('[data-more]')) return; if (det.open) F.moreOpen = det.dataset.more; else if (F.moreOpen === det.dataset.more) F.moreOpen = null; }, true);
   document.addEventListener('input', (e) => { if (e.target.matches('[data-composer] [name=text], [data-new] [name=text]')) draftKeep(); if (e.target.matches('[data-comment]')) e.target.removeAttribute('aria-invalid'); });

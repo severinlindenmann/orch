@@ -21,7 +21,7 @@ from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from orch import counts_memo, inventory, record
+from orch import counts_days, counts_memo, inventory, record
 from orch.errors import Refused
 
 SUBCOMMANDS = ("tail", "query", "counts", "settings", "delete-detail", "hook")
@@ -829,6 +829,12 @@ def settings(root: Path) -> dict:
 
 
 # --- delete-detail (a person only) ---
+DELETE_PERSON_ONLY = (
+    "Only a person deletes the stored detail of a ticket, on the dashboard or in their own terminal. "
+    "Ask the owner on your ticket with orch ask."
+)
+
+
 def delete_detail(root: Path, args) -> dict:
     """Delete the detail of one ticket: the detail files its own lines point at whose name is this ticket's
     own (I4), and its own files no line points at (orphans, found by their stored ticket/kind/id); a person's
@@ -837,20 +843,23 @@ def delete_detail(root: Path, args) -> dict:
     `unreadable` = runs that could not be read (their run file, or their detail folder a link or not a folder:
     skipped, never a veto; their detail stays), `skipped` = single files that are not safe (a link, FIFO or
     hardlink at the name: only that file stays, its run's other files go); both said plainly on stderr. Lines,
-    counts and the detail of other tickets stay. Order: an agent is refused before anything else
+    counts and the detail of other tickets stay. Order: who is no person by the proof (a
+    terminal outside a helper run, or the page's one-time grant) is refused before anything else
     (needs_person); a ticket that does not exist is not_found (a deleted ticket's detail goes with retention:
-    accepted); then the proof (needs_person); the detail folder itself not being safe refuses with nothing
-    deleted; the audit line (`deleted`: the runs that are going to lose detail) is written BEFORE anything is
-    deleted (it cannot be written: not_available, nothing deleted)."""
-    from orch import tickets
+    accepted); the detail folder itself not being safe refuses with nothing deleted; the audit line
+    (`deleted`: the runs that are going to lose detail) is written BEFORE anything is deleted (it cannot be
+    written: not_available, nothing deleted)."""
+    from orch import ownerpick, tickets
 
+    who = tickets.acting_by(args)
+    if not ownerpick.person_here(root, who):  # a name in --by alone is no proof: what goes does not come back
+        raise RecordError(DELETE_PERSON_ONLY, "needs_person")
     try:
         tid = tickets.resolve(root, args.ticket)
     except Refused:
         tid = None
     if not isinstance(tid, str) or not _TICKET.fullmatch(tid) or not tickets.ticket_path(root, tid).is_file():
         raise RecordError("That ticket does not exist.", "not_found")
-    who = tickets.acting_by(args)
     mine: dict[tuple[str, str], None] = {}
     pointed: dict[tuple[str, str], None] = {}
     unreadable: dict[str, None] = {}
@@ -934,9 +943,9 @@ def prune(root: Path, fold, now: str | None = None) -> dict:
 
 
 def prune_details(root: Path, now: str, live: frozenset[str] = frozenset(), **how) -> dict:
-    """Retention for the detail folders only, with the effective settings (ORCH-5937): the run files stay,
-    because the counts are built from them and no code folds them into counts/<day>.json yet. `how`: held,
-    dry_run and rest of record.apply_retention."""
+    """The daily retention, with the effective settings (ORCH-5937): the detail folders, and the run files
+    of old runs that nothing here reads any more, each folded into counts/<day>.json first (#6658,
+    counts_days.py), so the counts stay the same. `how`: held, dry_run and rest of record.apply_retention."""
     from orch import config
 
     if not how.get("dry_run"):
@@ -946,9 +955,10 @@ def prune_details(root: Path, now: str, live: frozenset[str] = frozenset(), **ho
         now,
         config.record_keep_days(root),
         config.record_max_mb(root),
-        lambda _run, _events: None,
+        lambda run, events: counts_days.fold(root, run_model(run, events, root=root), events[0]["at"]),
         details_only=True,
         live=live,
+        may_go=counts_days.may_go(root, lambda run, read: not _problems(run, read)),
         **how,
     )
 
@@ -1285,7 +1295,8 @@ def counts(root: Path, args) -> dict:
     models = []
     drain_spooled(root)
     seen: dict = {}  # what each agent tool's collector reports, asked once per tool
-    summaries, unavailable = _summaries(root, _known(root), args.ticket)
+    known = _known(root)
+    summaries, unavailable = _summaries(root, known, args.ticket)
     flagged = {p["run"] for p in unavailable}
     for run, summary in summaries.items():
         if not day_from <= summary["day"] <= day_to:  # outside the window: only its first line (_since)
@@ -1296,6 +1307,9 @@ def counts(root: Path, args) -> dict:
         )
         model["first"] = summary["first"]
         models.append(model)
+    folded, day_problems = counts_days.read(root, day_from, day_to, known, args.ticket)
+    models += folded
+    unavailable += [p for r in day_problems for p in _problems(None, r)]
     since, meta_problem = _since(root, models)
     unavailable += meta_problem
     runs = [m for m in models if day_from <= m["day"] <= day_to]

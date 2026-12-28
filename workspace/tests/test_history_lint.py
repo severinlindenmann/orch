@@ -92,6 +92,10 @@ PERSON_OK = {
         "standing_answer",
     ): "reads history.shown_ticket (its first line): an unproven name is no person (ORCH-4722)",
     (
+        "workspace/src/orch/tickets_status.py",
+        "_promise_hint",
+    ): "reads history.shown_ticket: an unproven name is no person; only words a refusal (ORCH-6471)",
+    (
         "workspace/src/orch/chatpick.py",
         "_phones_of",
     ): "a paired phone's person in the relay devices file (ORCH-4588 @ mention), not a ticket",

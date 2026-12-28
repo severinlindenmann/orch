@@ -116,7 +116,7 @@ def test_one_part_that_fails_never_stops_the_others(ws, monkeypatch):
     assert "Could not clean: left-over temp files" in datalimits.clean_text(doc)
 
 
-def test_the_record_loses_details_but_keeps_its_run_files(ws, monkeypatch):
+def test_the_daily_pass_asks_the_record_for_its_old_details_and_runs(ws, monkeypatch):
     seen, hows = {}, []
     for status in ("active", "waiting", "dropped"):
         t = tickets.create(ws, status, "human:owner")
@@ -126,8 +126,9 @@ def test_the_record_loses_details_but_keeps_its_run_files(ws, monkeypatch):
 
     def fake(root, now, keep, most, fold, details_only=False, live=frozenset(), **how):
         seen.update(keep=keep, most=most, details_only=details_only, live=live)
+        assert callable(how.pop("may_go"))
         hows.append(how)
-        return {"delete_detail": ["r_1"], "freed_mb": 2.0, "files": 7}
+        return {"delete_detail": ["r_1"], "freed_mb": 2.0, "files": 7, "delete_run": ["r_1"], "runs_mb": 1.0}
 
     (ws / ".orch" / "record" / "detail").mkdir(parents=True)
     monkeypatch.setattr(record, "apply_retention", fake)
@@ -137,7 +138,7 @@ def test_the_record_loses_details_but_keeps_its_run_files(ws, monkeypatch):
     claim.write_text(json.dumps({"ticket": "t_aaaaaa", "run": "r_11111111"}))
     doc = datalimits.clean(ws)
     assert seen == {"keep": 30, "most": 2048, "details_only": True, "live": {"r_11111111"}}
-    assert doc["parts"]["record"] == {"count": 1, "freed_mb": 2.0}
+    assert doc["parts"]["record"] == {"count": 1, "freed_mb": 3.0}
     assert hows == [{"held": held}] and len(held) == 2  # worked on, and waiting
     first = min(held)  # its claimed run is its newest one: no older one stays for it
     runs.record_path(ws, first).write_text(json.dumps({"ticket": first, "run": "r_22222222"}))
@@ -165,7 +166,7 @@ def test_a_dry_run_says_how_many_and_how_much_and_removes_nothing(ws, run, monke
 
     def fake(*a, dry_run=False, **how):
         asked.append(dry_run)
-        return {"delete_detail": ["r_1", "r_2"], "freed_mb": 5.5, "files": 7}
+        return {"delete_detail": ["r_1", "r_2"], "freed_mb": 5.5, "files": 7, "delete_run": [], "runs_mb": 0}
 
     (ws / ".orch" / "record" / "detail").mkdir(parents=True)
     monkeypatch.setattr(record, "apply_retention", fake)

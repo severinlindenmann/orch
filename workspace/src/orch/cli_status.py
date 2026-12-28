@@ -226,8 +226,13 @@ def _services_cmd(args, root: Path) -> None:
                 raise Refused("Only a person can print a sign-in link. Run orch start in your own terminal.")
         # ORCH-5049: a Start button that names one add-on starts that one only
         one = getattr(args, "addon", None)
+        from orch import home as orch_home
+
         if one and one not in services.background(root):
-            raise Refused(f"No add-on '{one}' that is on here runs in the background. See them: orch status")
+            moved = orch_home.moved_message(root) if one in addons.listed(root) else None  # #6608
+            raise Refused(
+                moved or f"No add-on '{one}' that is on here runs in the background. See them: orch status"
+            )
         from orch import worktrees
 
         worktrees.schedule_sweep(root)  # B12: copies nobody needs, in a detached run (never raises)
@@ -254,7 +259,9 @@ def _services_cmd(args, root: Path) -> None:
                 data["error"] = _failed_start_words(bad)
             print(json.dumps(data, indent=2))
         elif not rows:
-            print("No add-on that is on here runs in the background. Nothing to start.")
+            # #6608: in a moved folder every add-on is off; say that and the way out
+            moved = orch_home.moved_message(root)
+            print(moved or "No add-on that is on here runs in the background. Nothing to start.")
         else:
             print(f"Started in {root.name}:")
             w = addons.name_width(r["addon"] for r in rows)

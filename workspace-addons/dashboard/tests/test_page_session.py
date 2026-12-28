@@ -1356,6 +1356,7 @@ def test_the_real_server_writes_its_request_log_in_one_writer_thread(live, monke
     srv = SERVERS[port]
     assert getattr(srv, "diag_writer", None) and diag._writer["queue"] is not None
     monkeypatch.setattr(diag, "_hider", lambda root: str)  # the test home has no keys to hide
+    monkeypatch.setattr(diag, "_rate", {})  # earlier tests may have used up the minute (#6630)
     seen = []
     real = diag._append
     monkeypatch.setattr(

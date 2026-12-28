@@ -312,6 +312,25 @@ WAITING_NO_REASON = (
 )
 
 
+PROMISED = (
+    "If your person promised to send you something: "
+    'orch ask {key} "Please send what you promised here" --option "I sent it" --option "I cannot send it" '
+    '--recommend "I sent it" (it stays on their Home, and their answer starts you again; '
+    "name the thing in the question). "
+)
+
+
+def _promise_hint(root: Path, ticket: dict) -> str:
+    """#6572: the newest answer is a person's and can be a promise ("I will send you a photo"). The wait for
+    it is a question: Home and the ticket then say that it waits for the person. "" without such an answer."""
+    shown = history.shown_ticket(root, ticket)  # a person only where this computer can prove it
+    said = [q for q in shown.get("questions") or [] if isinstance(q, dict) and q.get("answered_at")]
+    last = max(said, key=lambda q: str(q["answered_at"]), default={})
+    if not str(last.get("answered_by") or "").startswith("human:"):
+        return ""
+    return PROMISED.format(key=ticket.get("key") or ticket.get("id") or "<id>")
+
+
 def _check_waits_on_something(root: Path, ticket: dict) -> None:
     """ORCH-602: an agent moves its ticket to Waiting only with a question, a time or a thing to wait on.
     A helper blocked by its tool's sandbox set Waiting with only a summary line (ORCH-548, ORCH-549, 18 Nov):
@@ -323,6 +342,7 @@ def _check_waits_on_something(root: Path, ticket: dict) -> None:
     tomorrow = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%dT09:00")
     raise Refused(
         watch.waiting_hint(root, ticket)
+        + _promise_hint(root, ticket)
         + WAITING_NO_REASON.format(key=ticket.get("key") or ticket.get("id") or "<id>", time=tomorrow)
     )
 

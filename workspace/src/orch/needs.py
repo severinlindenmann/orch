@@ -559,7 +559,22 @@ def _asked_mark(root: Path, name: str) -> Path:
     return _cache_path(root, name).with_suffix(".asked")
 
 
+def _again_mark(root: Path, name: str) -> Path:
+    """When one of the add-on's commands last ran: an answer asked before that is out of date."""
+    return _cache_path(root, name).with_suffix(".again")
+
+
+def _outdated(root: Path, name: str) -> bool:
+    """One of the add-on's commands ran and no answer asked after it has been saved yet."""
+    return _again_mark(root, name).is_file() and not _asked_mark(root, name).is_file()
+
+
 def _save_answer(root: Path, name: str, rows: list[dict], asked: float) -> None:
+    try:
+        if asked <= float(_again_mark(root, name).read_text(encoding="utf-8")):
+            return  # asked before a command of the add-on (`Got it`) and answered after it (ORCH-6475)
+    except (OSError, ValueError):
+        pass
     _write_cache(root, name, rows)
     try:
         procs.write_text_atomic(_asked_mark(root, name), repr(asked))
@@ -571,6 +586,8 @@ def ask_again(root: Path, name: str) -> None:
     """The next needs asks this add-on, however short ago it answered (one of its commands ran)."""
     try:
         _asked_mark(root, name).unlink(missing_ok=True)
+        _again_mark(root, name).parent.mkdir(parents=True, exist_ok=True)
+        procs.write_text_atomic(_again_mark(root, name), repr(time.time()))
     except OSError:
         pass
 
@@ -953,7 +970,8 @@ def _needs(root: Path) -> list[dict]:
                 right.add(name)
                 continue
             # late last time: its saved answer now, never a wait for (and a stop of) a child that comes late
-            saved = _read_cache(root, name) if _late_mark(root, name).is_file() else None
+            late = _late_mark(root, name).is_file() and not _outdated(root, name)
+            saved = _read_cache(root, name) if late else None
             if saved is not None:
                 pulls[name] = saved  # its refresh starts after the core rows, not beside them
                 continue
@@ -976,7 +994,9 @@ def _needs(root: Path) -> list[dict]:
     answered = {(r["ticket"], r["answer"]["question"]) for r in core if "answer" in r}
     rows = list(core)
     for name, p in pulls.items():
-        budget = FAST_BUDGET if _cache_path(root, name).is_file() else PULL_TIMEOUT + 1
+        # waited for in full without a saved answer, and when a command of its own has outdated it
+        usable = _cache_path(root, name).is_file() and not _outdated(root, name)
+        budget = FAST_BUDGET if usable else PULL_TIMEOUT + 1
         with diag.span("needs.addon", root=root, min_ms=diag.SLOW_MS, addon=name, saved=isinstance(p, list)):
             got = (
                 p
