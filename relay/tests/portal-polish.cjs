@@ -463,6 +463,8 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  await go('groups');click(app().querySelector('tbody tr td'));await wait();
  {const box=()=>d.querySelector('.toasts')?.parentElement;w.orch.toast('Saved');const inPanel=box()===dlg();click(byText(dlg(),'button','Close'));await wait();
   check('ORCH-6528 a message lies in the open panel, and back on the page when it closes',()=>{assert.ok(inPanel,'in the panel');assert.equal(box(),d.body)})}
+ // A held opening motion keeps the panel's own coordinates: the message inside would lie off the screen.
+ check('ORCH-6528 no panel holds its opening motion after the end',()=>{const rules=read('relay/web/style.css').match(/dialog\.(?:sheet|dialog)\[data-state=opening\]\{[^}]*\}/g);assert.equal(rules.length,2);for(const r of rules)assert.match(r,/ backwards\}$/)});
  let finish;w.fetch=(...args)=>new Promise(resolve=>{finish=()=>resolve(demoFetch(...args))});const late=api.route();api.signOut();w.fetch=demoFetch;finish();await late;
  check('PFX-04 sign out clears key and late requests cannot restore content',()=>{assert.equal(w.sessionStorage.getItem('orch_admin'),null);assert.ok(d.querySelector('[name=token]'));assert.equal(d.querySelector('[name=token]').value,'');assert.equal(d.querySelector('dialog[open]'),null)});
  click(d.querySelector('#skip-link'));check('ORCH-6528 Skip to content goes to the sign-in title',()=>assert.equal(d.activeElement.textContent,'Sign in'));
