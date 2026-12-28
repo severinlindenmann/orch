@@ -95,6 +95,9 @@ def servers() -> dict:
     if all(Path(p).is_file() for p in found.values()):
         return found
     path = "/opt/homebrew/opt/rustup/bin" + os.pathsep + os.environ.get("PATH", "")
+    if sys.platform == "darwin" and os.environ.get("FULLTEST_BUILD") != "1":
+        raise Stop("This area needs the test relay, and building it here takes the whole computer for minutes. Start the area on a "
+                   "spare Mac, or set FULLTEST_SERVERS to a folder with orch-relay and orch-publish (FULLTEST_BUILD=1 builds here).")
     if not shutil.which("cargo", path=path):
         raise Stop("This area needs the test relay, and Rust is not here to build it. Set FULLTEST_SERVERS to a folder with "
                    "orch-relay and orch-publish, or start it on a spare Mac.")

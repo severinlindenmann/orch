@@ -122,3 +122,14 @@ def test_the_kit_starts_nothing_where_it_must_not(tmp_path):
     assert r.returncode == 1 and "must be a folder inside" in r.stderr and not list(tmp_path.iterdir())
     r = subprocess.run(["sh", str(KIT / "keeper.sh"), str(tmp_path / "x")], capture_output=True, text=True)
     assert r.returncode == 2 and not (tmp_path / "x").exists()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the rule is for the Mac people work on")
+def test_a_mac_builds_the_servers_only_when_told_to(tmp_path):
+    root = Path.home() / ".orch-test" / f"fulltest-{os.getpid()}"
+    try:
+        r = kit("start", "A14", FULLTEST_ROOT=str(root), FULLTEST_SERVERS="", FULLTEST_BUILD="")
+        assert r.returncode == 1 and "spare Mac" in r.stderr
+    finally:
+        assert not root.exists() or not any(root.iterdir())
+        root.exists() and root.rmdir()

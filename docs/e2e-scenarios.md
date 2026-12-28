@@ -5,6 +5,8 @@ Setup: dev publish + relay on a test VPS (never the pilot server). Three workspa
 Run one: `e2e/run.sh <id>`. Browser steps use Playwright; phone steps use the iOS Simulator (XCUITest + `xcrun simctl push`).
 Format: steps → expected result.
 
+Every part of orch looked at once, area by area, by test agents: `e2e/fulltest/README.md` (ORCH-6513).
+
 ## Workspace (W)
 - W0 Fresh machine without uv: GitHub `install.sh` (macOS, Linux) / `install.ps1` (Windows) → `orch --version` works; `orch update` → reinstalls, project skills refreshed.
 - W1 `orch init` on an empty folder (macOS, Linux, Windows) → `.orch/`, local harness (`.orch/harness`), skill links (copies where links are refused), `CLAUDE.local.md`, `.orch/.gitignore`; no team file written; second run changes nothing.
