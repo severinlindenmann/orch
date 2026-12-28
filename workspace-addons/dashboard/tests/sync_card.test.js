@@ -244,7 +244,7 @@ test('changing the choice, address or interval shows a review line; Undo drops i
   // choosing the address is signed: the add-on's review first (the exact address), then Sign echoes its target
   assert.deepEqual(calls, [['addon.act', {addon:'sync', verb:'set', target:'https://box.example.net/orch', value:'60', review:true}]]);
   const {d, actions, title} = dialogs.at(-1);
-  assert.equal(title, 'Sync to this address?');
+  assert.equal(title, 'Backup to this address?');
   assert.equal(text(byKey(d, 'confirm-value')), 'https://box.example.net/orch');
   await click(byKey(actions, 'confirm-ok'));
   assert.deepEqual(calls.slice(-2), [['addon.act', {addon:'sync', verb:'set', target:'https://box.example.net/orch', value:'60', sign:true, seen:SET_TARGET}], ['addon.read', {addon:'sync', verb:'status'}]]);
