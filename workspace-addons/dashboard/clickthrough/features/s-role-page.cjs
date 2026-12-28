@@ -1,4 +1,4 @@
-// Role page (ORCH-827, draft A2): a ticket that repeats by itself shows "Runs by itself", Run now and Pause, and the
+// Role page (ORCH-827, draft A2): a ticket that repeats by itself shows "Runs by itself", Start now and Pause, and the
 // tabs Overview · Runs · Schedule · Chat · Files. Seeded like a real role: a harmless script repeat (echo, once a
 // month so no planned run lands in the test), one run done with Start now, its result and one finding written the
 // way a role's helper writes them. The person reads the last run, opens it on Runs (the finding links its ticket),
@@ -30,7 +30,7 @@ module.exports = {
     await open('#ticket/' + tid);
     const strip = page.locator('[data-key="ticket-strip-' + tid + '"]');
     await strip.getByText('Runs by itself').waitFor({ timeout: 30000 });
-    for (const name of ['Run now', 'Pause']) must(await strip.getByRole('button', { name }).isVisible(), 'the header has no ' + name);
+    for (const name of ['Start now', 'Pause']) must(await strip.getByRole('button', { name }).isVisible(), 'the header has no ' + name);
     const tabs = await page.getByRole('tab').allInnerTexts();
     must(['Overview', 'Runs', 'Repeats', 'Chat', 'Files'].every((w, i) => (tabs[i] || '').startsWith(w)), 'the tabs are not Overview Runs Repeats Chat Files: ' + tabs.join(' | '));
     must(!tabs.some(x => /^Tasks/.test(x)), 'a role still shows the growing Tasks tab');
