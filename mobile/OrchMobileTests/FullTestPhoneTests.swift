@@ -82,7 +82,7 @@ import XCTest
         let mock = try XCTUnwrap(model.mock)
         let question = try XCTUnwrap(model.questions.first { $0.id == "m_groupallow00001" })
         let group = try XCTUnwrap(model.groups.groups.first { $0.key.id == "grp_" + GroupMock.ticket })
-        let event = try XCTUnwrap(group.messages.compactMap(\.event).first { $0.kind == "approval_needed" })
+        let event = try XCTUnwrap(group.messages.compactMap(\.event).first { $0.delegate != nil && $0.questionMessage == question.id })
         func card() -> CGFloat { height(GroupApprovalView(event: event, group: group).environment(model), .large) }
         let before = card()
         await mock.queueAnswerFailures([422])
