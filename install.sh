@@ -114,11 +114,11 @@ fi
 if [ -n "$TESTED" ] && ! uv tool install --help 2>/dev/null | grep -q -e --build-constraints; then TESTED=""; fi
 if [ -n "$TESTED" ]; then
   RC=0
-  uv tool install --reinstall --refresh --constraints "$TESTED" --build-constraints "$TESTED" "$SPEC" || RC=$?
+  uv tool install --reinstall --refresh --compile-bytecode --constraints "$TESTED" --build-constraints "$TESTED" "$SPEC" || RC=$?
 else
   echo "Note: no list of tested package versions could be used, so uv picks the newest ones."
   RC=0
-  uv tool install --reinstall --refresh "$SPEC" || RC=$?
+  uv tool install --reinstall --refresh --compile-bytecode "$SPEC" || RC=$?
 fi
 if [ -n "$TESTED_TMP" ]; then rm -f "$TESTED_TMP"; fi
 if [ "$RC" != 0 ]; then exit "$RC"; fi

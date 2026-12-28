@@ -132,7 +132,8 @@ if ($tested -and -not ((uv tool install --help 2>&1 | Out-String) -match "--buil
 $hold = @()
 if ($tested) { $hold = @("--constraints", $tested, "--build-constraints", $tested) }
 else { Write-Host "Note: no list of tested package versions could be used, so uv picks the newest ones." }
-uv tool install --reinstall --refresh @hold --python (Join-Path $pyHome.FullName "python.exe") $spec
+# Compiled now, not at the first start: a fresh PC compiled while the new dashboard built its first view (ORCH-6518).
+uv tool install --reinstall --refresh --compile-bytecode @hold --python (Join-Path $pyHome.FullName "python.exe") $spec
 if ($testedTmp) { Remove-Item -LiteralPath $testedTmp -Force -ErrorAction SilentlyContinue }
 if ($LASTEXITCODE -ne 0) {
     throw "orch install stopped while installing orch with uv (exit code $LASTEXITCODE; its details are above). Next: read uv's lines above for the reason, then run the install line again; if they say 'untrusted mount point' (os error 448), run it once in a PowerShell window on this computer's own screen instead of over SSH."

@@ -996,10 +996,12 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             path == "/" + APP_MANIFEST
         ):  # ORCH-4388: a browser fetches it without the sign-in cookie; no data in it
             return True
-        if self._signed_in() or getattr(self, "_frame", None) or self._frame_static(path):
-            return True
+        # ORCH-6518: before the sign-in look, which reads the key folder and imports more of orch: beside the first
+        # build on a fresh Windows PC a /ready answer was caught waiting in it.
         if local and path == "/ready" and self.nonce:
             return True  # orch's start/stop check: answered only with a proof of the start secret, no data
+        if self._signed_in() or getattr(self, "_frame", None) or self._frame_static(path):
+            return True
         if (
             path == "/signin/door"
         ):  # ORCH-3035: only whether the password door is on (no data), for the login screen

@@ -220,6 +220,19 @@ def test_the_start_check_still_answers_on_this_computer(live, monkeypatch):
     )  # no start secret: closed
 
 
+def test_the_start_check_never_looks_at_the_sign_in(live, monkeypatch):
+    """ORCH-6518: that look reads the key folder and imports more of orch. On a fresh Windows PC, beside the first
+    build, a /ready answer was caught waiting in it; it needs no sign-in, so it must not wait for one."""
+    _root, port = live
+    monkeypatch.setenv("ORCH_DASHBOARD_NONCE", "n" * 32)
+    looked = []
+    monkeypatch.setattr(server.Handler, "_signed_in", lambda self: looked.append(1) or False)
+    host = {"Host": f"127.0.0.1:{port}"}
+    assert call(port, "GET", f"/ready?c={'ab' * 16}", host)[0] == 200
+    assert not looked
+    assert call(port, "GET", "/api/state", host)[0] == 401 and looked  # every data read still looks
+
+
 def test_a_ticket_page_needs_the_sign_in_or_its_key_never_forged_headers(live):
     """A sandboxed ticket page loads its own files without a cookie (opaque origin): by the unguessable key in the
     address a signed-in request was sent on to. Browser headers a local script can forge are no proof."""
