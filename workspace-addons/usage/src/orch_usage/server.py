@@ -191,13 +191,19 @@ class Handler(BaseHTTPRequestHandler):
     do_POST = do_PUT = do_DELETE = do_PATCH = do_OPTIONS = do_TRACE = do_CONNECT = _refuse
 
 
+class UsageServer(ThreadingHTTPServer):
+    # the page asks for about a dozen files at once; before Python 3.15 only 5 connections may wait and the rest are
+    # reset (seen on macOS, ORCH-6540)
+    request_queue_size = 128
+
+
 def make_server(root: Path, port: int = DEFAULT_PORT, gather=None, nonce: str | None = None, read=None):
     """Bind 127.0.0.1:<port>; with port 0 any free port. Callers own its lifetime; tests pass a fake gather and `read`
     (what runs the Work part's commands)."""
     data = PageData(root.resolve(), gather)
     work = Work(root.resolve(), read) if read else Work(root.resolve())
     nonce = os.environ.get(NONCE_ENV, "") if nonce is None else nonce
-    return ThreadingHTTPServer(("127.0.0.1", port), partial(Handler, data=data, work=work, nonce=nonce))
+    return UsageServer(("127.0.0.1", port), partial(Handler, data=data, work=work, nonce=nonce))
 
 
 def serve_in_background(root: Path, port: int | None = None) -> ThreadingHTTPServer | None:
