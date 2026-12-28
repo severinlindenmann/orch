@@ -657,6 +657,8 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   types in Chat to another workspace for no ticket is a chat line there (no ticket, no card, no helper; Move makes
   a ticket), or the answer to the one ticket that waits for it; an answer never makes a ticket. A helper's text, a
   file and a handed-over task stay requests with their card. No switch (`docs/relay.md`).
+- 2026-12-27 (ORCH-6430, owner): **only a pure hello stays in Chat.** A greeting and nothing else never lands on
+  the ticket that waits for that workspace; every other line goes as before. A program decides, no model.
 - 2026-12-25 (ORCH-4698, concept ORCH-4685): **the seven parts of the owner's script are tasks of the Manager, and
   none is built or run twice.** Account question, hung git, To do runs low, the watchdog, and from add-ons
   (`[[manager_task]]`) the Health card, the daily summary and the account order. Each has its own level. A job that had

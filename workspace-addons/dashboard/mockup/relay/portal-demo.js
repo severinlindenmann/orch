@@ -15,6 +15,8 @@
   readers:['ws_demo_a'],shared:{credentials:[],mcp:[],skills:[],assign:{}},require_signed:false,
   signatures:[{workspace:'ws_demo_a',name:'Marketing',key:{state:'active',fingerprint:'DEMO DEMO DEMO DEMO DEMO DEMO DEMO DEMO',registered_at:stamp,key_id:'demo-key'}},{workspace:'ws_demo_b',name:'Studio',key:null}]
  };
+ // ?office (ORCH-6430): no single links, one group of three whose members may write to each other.
+ if(options.has('office')){state.groups[0].name='Office';state.workspaces.push(...[['ws_demo_c','Sales'],['ws_demo_d','Support']].map(([id,name])=>({...state.workspaces[0],id,name,tags:[]})));}
  if(options.has('meeting'))Object.assign(state.shared,{credentials:['orch-transcription'],assign:{ws_demo_a:{skills:[],mcp:[],credentials:['orch-transcription']}},meeting_service:{url:'http://transcription.example:8104'}});
  // ?tools: the Shared tools page filled like draft A of ORCH-3064 (three groups of tools, both services on).
  // One transcription service (ORCH-3437): /voice/service and the shared item orch-transcription are the same thing.

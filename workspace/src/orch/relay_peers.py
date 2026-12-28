@@ -722,6 +722,7 @@ def _closes(root: Path, msg: dict, tid: str, rule: str, words: str) -> bool:
 
 
 CHAT_LINE_WHY = "a line a person typed"
+HELLO_WHY = "only a hello"
 CHAT_ANSWER_WHY = "it answers what your person wrote in Chat"
 
 
@@ -866,6 +867,11 @@ def _route_peer_text(
             if (waits := _asking_ticket(root, frm)) is None:
                 return _stays_in_chat(root, msg, who, CHAT_LINE_WHY)
             hit = (waits, False, "waiting")
+    # ORCH-6430: a hello answers nothing, so the guess "the one ticket waiting on them" never takes it
+    from orch import thanks
+
+    if not force and not is_file and hit is not None and hit[2] == "waiting" and thanks.only_hello(words):
+        return _stays_in_chat(root, msg, who, HELLO_WHY)
     if hit is None and is_file:
         if (near := relay._sent_together(root, msg)) is not None:
             hit = (near, False, "together")
