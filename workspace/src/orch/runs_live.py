@@ -576,6 +576,35 @@ def _load() -> tuple[float, int] | None:
         return None
 
 
+def _check_lock() -> Path:
+    from orch import addons
+
+    return addons.home() / "check-before-merge.lock"
+
+
+@contextlib.contextmanager
+def no_new_helpers():
+    """While this is held, orch starts no helper by itself on this computer (busy_words, own; ORCH-6597): the
+    merge queue's check runs here, and helpers started beside it made its tests red. A person's start still
+    goes. The lock ends with its process, so a dead one holds nothing. Never stops the caller: no lock, no
+    hold."""
+    with contextlib.ExitStack() as held:
+        with contextlib.suppress(Exception):
+            held.enter_context(procs.file_lock(_check_lock()))
+        yield
+
+
+def _check_runs() -> bool:
+    try:
+        path = _check_lock()
+        if not path.exists():
+            return False
+        with procs.file_lock(path, wait=0) as free:
+            return not free
+    except Exception:  # noqa: BLE001 - a lock that cannot be read holds no helper
+        return False
+
+
 def busy_words(own: bool, load=None) -> str | None:
     """The one rule for a busy computer (ORCH-4929): why it takes no new helper now, else None. own: a start
     orch makes by itself, held above LOAD_PER_CORE["own"]. Every start, a person's too, is held while the load
@@ -585,6 +614,8 @@ def busy_words(own: bool, load=None) -> str | None:
     computer does not fail a test that has nothing to do with load. load: tests."""
     if os.environ.get("ORCH_NO_LOAD_HOLD") == "1":
         return None
+    if own and _check_runs():
+        return "the computer is busy (a check before a merge runs on it)"
     got = (load or _load)()
     if got is None:
         return None
