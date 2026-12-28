@@ -782,7 +782,7 @@ def main(argv=None):
             import time
 
             from . import loop, service
-            from .step import run_once
+            from .step import BUSY, run_once
 
             if service.running_pid(root):
                 # #876: the running loop does the pass; wait for that pass to end, so what is printed (and
@@ -796,6 +796,8 @@ def main(argv=None):
                         result = read(root, "state")
                         if info.get("last_error"):  # the pass itself failed (the loop's own catch-all)
                             result["last_error"] = info["last_error"]
+                        elif info.get("busy"):  # another pass was running: this one did nothing (ORCH-6542)
+                            result["last_error"] = BUSY
                         print(json.dumps(result) if args.json else now_text(root, settings, result))
                         return 2 if result.get("last_error") else 0
                     time.sleep(NOW_POLL)
