@@ -29,9 +29,9 @@ module.exports = {
     await open('#home');
     await addonOn('browse');
     await open('#addon/browse');
-    // on Linux the list only counts in locked mode (ORCH-4538): before that there is no All sites switch
+    // on Linux and macOS the list only counts in locked mode (ORCH-4538): before that there is no All sites switch
     const lock = by('browse-lock-switch');
-    if (process.platform === 'linux') {
+    if (process.platform !== 'win32') {
       await lock.waitFor();
       must(!(await button.count()), 'All sites shows although the shared browser opens every site anyway');
       await lock.click();
@@ -91,7 +91,7 @@ module.exports = {
     await shows(true);
     await button.click();
     await shows(false);
-    if (process.platform === 'linux') {
+    if (process.platform !== 'win32') {
       await lock.click();
       await button.waitFor({ state: 'detached' });
     }

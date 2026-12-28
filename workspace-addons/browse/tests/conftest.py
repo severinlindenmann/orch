@@ -40,7 +40,7 @@ WID = "0123456789abcdef0123456789abcdef"
 
 
 def lock(root: Path, home: Path) -> None:
-    """The workspace is in locked mode (ORCH-4538): the walled per-ticket browser answers, on Linux too. The switch is
+    """The workspace is in locked mode (ORCH-4538): the walled per-ticket browser answers everywhere. The switch is
     written as a person's `orch browse locked on` leaves it; test_locked.py turns it on and off for real."""
     (root / ".orch" / ".local-id").write_text(WID + "\n", encoding="utf-8")
     folder = home / "browse" / WID
