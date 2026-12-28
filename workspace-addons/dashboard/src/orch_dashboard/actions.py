@@ -4733,6 +4733,7 @@ def login_input(
             cwd=root,
             capture_output=True,
             text=True,
+            encoding="utf-8",  # orch reads and writes UTF-8; Windows would use its code page
             input=value,
             timeout=90,
             env=env,

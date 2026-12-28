@@ -505,6 +505,8 @@ def _browse_cli(
             cwd=root,
             capture_output=True,
             text=True,
+            encoding="utf-8",  # orch reads and writes UTF-8; Windows would use its code page
+            errors="replace",
             input=stdin,
             timeout=timeout,
             env=actions.human_env(root, orch_bin),
