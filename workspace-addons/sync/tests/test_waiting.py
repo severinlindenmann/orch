@@ -157,3 +157,14 @@ def test_including_a_new_version_does_not_pause_two_computers(machines):
     state = success(a)
     assert state["waiting"] == [] and state["paused"] is None
     assert step.blob(a, step.entries(a, "HEAD")[PDF]) == b"%PDF-1.4\nsecond"
+
+
+@pytest.mark.parametrize("files", [(PDF,), (PDF, ART + "plan.zip")])
+def test_a_button_never_includes_bytes_written_after_the_question(root, files):
+    start(root, *files)
+    success(root)
+    target = waiting_rows(root)[0]["actions"][0]["target"]
+    save(root, PDF, b"%PDF-1.4\nswapped")
+    with pytest.raises(repo.Refused):
+        _act(root, "include", target)
+    assert tracked(root) == {TICKET, NOTE}

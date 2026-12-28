@@ -256,6 +256,7 @@ def unchecked(root, path):
 
 
 ASKED = 5  # one question names this many waiting files; the others are asked about next
+CHANGED_QUESTION = "The waiting files changed: look at the question again"
 
 
 def waiting(root, state):
@@ -279,21 +280,27 @@ def waiting(root, state):
     return out
 
 
-def group_key(files):
-    """Names one question's files, so its answer never covers a file it did not name."""
-    return "waiting:" + hashlib.sha256("\n".join(files).encode("utf-8", "surrogateescape")).hexdigest()[:16]
+def group_key(root, files, read=None):
+    """Names one question's files and their bytes, so its answer never covers what it did not show. `read`: the
+    bytes the answer is about to approve, so what is compared is what is approved."""
+    read = read or {path: left_bytes(root, path) for path in files}
+    lines = "\n".join(f"{path}:{hashlib.sha256(read[path]).hexdigest()}" for path in files)
+    return "waiting:" + hashlib.sha256(lines.encode("utf-8", "surrogateescape")).hexdigest()[:16]
 
 
 def waiting_files(root, target):
-    """The waiting files a button means: one by its path, or the ones its question named."""
+    """The waiting files an answer means: one by its path, or the ones a question named, as it showed them."""
     held = waiting(root, cli.read(root, "state"))
     if target in held:
         return [target]
-    named = held[:ASKED]
-    return named if named and target == group_key(named) else []
+    try:
+        named = held[:ASKED]
+        return named if named and target == group_key(root, named) else []
+    except (OSError, ValueError):
+        return []
 
 
-def answer_waiting(root, files, include, *, now=None):
+def answer_waiting(root, target, include, *, now=None):
     """A person's answer for waiting files: these bytes may go into the copy, or they stay on this computer."""
     from . import step
 
@@ -301,10 +308,15 @@ def answer_waiting(root, files, include, *, now=None):
     with step.step_lock(root):
         if verified_pause(root, cli.read(root, "state")):
             raise repo.Refused("Sync is paused: answer that first")
+        files = waiting_files(root, target)  # under the lock: what was shown must still be what is there
+        if not files:
+            raise repo.Refused(CHANGED_QUESTION)
         name = "checked-files" if include else "left-out"
         entries = cli.read(root, name)
-        for path in files:
-            data = left_bytes(root, path)
+        read = {path: left_bytes(root, path) for path in files}  # read once: compared and approved
+        if target.startswith("waiting:") and group_key(root, files, read) != target:
+            raise repo.Refused(CHANGED_QUESTION)
+        for path, data in read.items():
             hashed = hashlib.sha256(data).hexdigest()
             fields = {"path": path, "sha256": hashed}
             if include:
@@ -319,7 +331,7 @@ def answer_waiting(root, files, include, *, now=None):
                 fields["why"] = "cannot-check"
                 entries[path] = records.make(root, "left-out", f"{path}:{hashed}", fields)
         step.write(root, f"run/sync/{name}.json", step.encoded(entries))
-    return step.run_once(root, "included a file" if include else "left a file out", now=now)
+    return files, step.run_once(root, "included a file" if include else "left a file out", now=now)
 
 
 def local_decisions(doc, local):
@@ -347,7 +359,7 @@ def resolve(root, path, keep, args=None, *, now=None):
     now = now or datetime.now(UTC).isoformat().replace("+00:00", "Z")
     state = cli.read(root, "state")
     if keep == "mine" and not verified_pause(root, state) and path in waiting(root, state):
-        return answer_waiting(root, [path], True, now=now)
+        return answer_waiting(root, path, True, now=now)[1]
     with step.step_lock(root):
         state = cli.read(root, "state")
         paused = state["paused"] = verified_pause(root, state)

@@ -115,11 +115,10 @@ def _waiting_row(root, state, since):
     names = [Path(p).name if len(Path(p).name) <= 60 else Path(p).name[:59] + "\u2026" for p in named]
     listed = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
     one = len(named) == 1
-    if one:
-        path = named[0]
-        target = path if _clickable(path) else f"file:{file_key(path)}"
-    else:
-        target = pause.group_key(named)
+    try:
+        target = pause.group_key(root, named)  # the buttons mean exactly the bytes named now
+    except (OSError, ValueError):
+        return []  # a file moved just now: the next look shows it as it is
     text = f"Not synced: {listed} could not be checked for passwords or keys. Everything else is saved."
     if more > 0:
         text += (
@@ -154,7 +153,7 @@ def _waiting_row(root, state, since):
         path = named[0]
         view = {"ticket": path.split("/")[1], "name": path.split("/artifacts/", 1)[-1]}
         acts.append(action("View file", view=view))
-    quoted = shlex.quote(target)
+    quoted = shlex.quote(named[0] if one else target)
     return [
         row(
             "unchecked",
@@ -173,8 +172,7 @@ def file_of(root, target):
     """The path a button of a row means."""
     if not target.startswith("file:"):
         return target
-    state = cli.read(root, "state")
-    paused = pause.verified_pause(root, state) or {"files": pause.waiting(root, state)}
+    paused = pause.verified_pause(root, cli.read(root, "state")) or {"files": []}
     return next((p for p in paused["files"] if f"file:{file_key(p)}" == target), target)
 
 

@@ -492,17 +492,16 @@ def act(root, settings, args):
             "text": "Kept your version." if verb == "keep-mine" else "Kept the other version.",
         }
     if verb in ("include", "leave-out"):
-        from .pause import answer_waiting, verified_pause, waiting_files
+        from .pause import answer_waiting, verified_pause, waiting
 
-        files = [] if verified_pause(root, cli.read(root, "state")) else waiting_files(root, target)
-        if files:
-            result = answer_waiting(root, files, verb == "include")
+        state = cli.read(root, "state")
+        asked = target.startswith("waiting:") or target in waiting(root, state)
+        if asked and not verified_pause(root, state):
+            files, result = answer_waiting(root, target, verb == "include")
             done = "Included." if verb == "include" else "Left out. It stays on this computer."
             if verb == "leave-out" and len(files) > 1:
                 done = "Left out. They stay on this computer."
             return {"paused": bool(result.get("paused")), "text": done}
-        if target.startswith("waiting:"):
-            raise repo.Refused("The waiting files changed: look at the question again")
     if verb == "include":
         from .pause import resolve, unchecked
 
