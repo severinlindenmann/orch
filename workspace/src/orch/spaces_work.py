@@ -330,7 +330,11 @@ def _picked(agent: str | None) -> dict:
 
 
 def _entry(tid: str, by: str, model: str | None, agent: str | None) -> dict:
-    """One place in the line. `agent` only when the person picked a tool: an older orch does not know it."""
+    """One place in the line. `agent` only when the person picked a tool: an older orch does not know it.
+    The background pass starts it later with no helper tool around it, so who asked is settled here: asked for
+    from inside a helper it is the helper's, whatever name came with it, and counts toward the daily limit."""
+    if by.startswith("human:") and (tool := tickets.agent_tool()):
+        by = f"agent:{tool}"  # as runs._pending_add_locked does for the workspace's own line
     return {
         "ticket": tid,
         "by": by,

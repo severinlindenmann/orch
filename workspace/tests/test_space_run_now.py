@@ -5,10 +5,11 @@ a bad item refuses the whole call before anything changes; taking one out takes 
 
 import json
 import os
+import time
 
 import pytest
 
-from orch import runs, spaces, spaces_work, tend, tickets
+from orch import runs, runs_live, spaces, spaces_work, tend, tickets
 from orch.errors import Refused
 
 BY = "human:tester"
@@ -362,3 +363,35 @@ def test_no_picked_tool_writes_nothing_new_into_the_line(proj, sent):
         todo(proj, sp, f"T{i}")
     spaces_work.run_now(proj, sp["id"], [{"item": f"d{i}"} for i in range(1, 5)], BY)
     assert set(spaces.load(proj, sp["id"])["line"][0]) == {"ticket", "by", "model", "at"}
+
+
+# ---- three small gaps (ORCH-6495) ----------------------------------------------------------------------
+
+
+def test_an_entry_a_helper_made_counts_toward_the_daily_limit(proj, monkeypatch):
+    """The background pass has no helper tool around it: who asked is settled when the entry is made, so a
+    person's name given by a helper does not make the later start a person's."""
+    from orch import brake
+
+    def fake_start(root, tid, by, **kw):
+        brake.check_start(root, tid, by, count=False)
+        runs.claim(root, tid, by, "claude", "oneshot", pid=os.getpid())
+        brake.count_start(root, tid, by)
+        return {"run": "r", "mode": "oneshot", "notes": []}
+
+    monkeypatch.setattr(runs, "start", fake_start)
+    sp = space(proj)
+    for i in range(5):
+        todo(proj, sp, f"T{i}")
+    spaces_work.run_now(proj, sp["id"], [{"item": f"d{i}"} for i in range(1, 4)], BY)
+    monkeypatch.setenv("ORCH_AGENT", "claude")
+    by_helper = spaces_work.run_now(proj, sp["id"], [{"item": "d4"}], BY)["items"][0]
+    monkeypatch.delenv("ORCH_AGENT")
+    by_person = spaces_work.run_now(proj, sp["id"], [{"item": "d5"}], BY)["items"][0]
+    assert (by_helper["state"], by_person["state"]) == ("line", "line")
+    for r in [x["ticket"] for x in runs_live.records(proj)]:
+        finish(proj, r)
+    assert [g["done"] for g in spaces_work.start_line(proj)] == [True, True]
+    starts, _ = brake._load(time.time(), proj)
+    assert len(starts.get(by_helper["ticket"], [])) == 1  # counted as an automatic start
+    assert by_person["ticket"] not in starts  # the person's own start is not
