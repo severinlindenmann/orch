@@ -3073,9 +3073,7 @@ def test_inbox_drop_keeps_the_good_files_when_one_is_refused(tmp_path, monkeypat
     monkeypatch.setattr(actions, "_run", lambda argv, **kw: calls.append(argv) or R())
     monkeypatch.setattr(actions, "human_env", lambda root, orch_bin: {})
     good, bad = {"name": "Rechnung.txt", "data": "YQ=="}, {"name": "bad.exe", "data": "YQ=="}
-    code, _, out = actions.run_op(
-        tmp_path, "/bin/orch", "inbox.drop", {"files": [bad, good]}, session=True
-    )
+    code, _, out = actions.run_op(tmp_path, "/bin/orch", "inbox.drop", {"files": [bad, good]}, session=True)
     assert code == 200 and len(calls) == 1 and "--stdin=Rechnung.txt" in calls[0]
     assert len(out["items"]) == 1 and len(out["failed"]) == 1 and out["failed"][0].startswith("bad.exe: ")
     with pytest.raises(actions.BadRequest, match="bad.exe"):  # nothing good in it: refused as before
