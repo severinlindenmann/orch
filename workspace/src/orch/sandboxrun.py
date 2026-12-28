@@ -71,6 +71,7 @@ class Box:
     token: Path | None = None  # the token's file
     record: dict = field(default_factory=dict)  # runtoken's record
     copies: Path | None = None  # the ticket's folder for copies of single projects (worktrees.group_for)
+    key: str = ""  # the ticket's number as noted outside the helper's reach (runtoken.ticket_key)
     looks: tuple[Path, ...] = ()  # folders a person allowed this ticket to look into (sandbox_allow)
     state: dict = field(default_factory=dict)  # what a module keeps between wrap and end, under its own name
 
@@ -216,6 +217,7 @@ def box_for(root: Path, run: str, tid: str, agent: str, work: Path) -> Box | Non
     on = sandbox.engine()["limits"]
     d = addons.home()
     mine = (d / "sandbox.json", d / "sandbox-runs" / f"{run}.json", runtoken.token_path(run))
+    key = runtoken.ticket_key(root, tid)
     record = runtoken.mint(root, run, tid, agent, limits)
     box = Box(
         root=Path(root), work=Path(work), run=run, tid=tid, agent=agent, limits=limits, home=Path.home(),
@@ -223,7 +225,7 @@ def box_for(root: Path, run: str, tid: str, agent: str, work: Path) -> Box | Non
         engine=engine_module() if on else None, clean=_module("sandbox_env"),
         reads=(*own_reads(), *mine, Path(record["bound"])),
         looks=tuple(sandbox_allow.folders(root, tid)) if on else (),
-        token=runtoken.token_path(run), record=record,
+        token=runtoken.token_path(run), record=record, key=key,
     )  # fmt: skip
     _OPEN.append(box)
     if on and box.engine is None:

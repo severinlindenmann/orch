@@ -251,6 +251,10 @@ prompt = "stdin"            # optional: the task goes on stdin instead of the co
   `sandbox-runs/bound-<workspace>-<ticket>/`; its `ticket.json` `{ticket}` is the one a person bound that session to. Only
   this file gives a limited session that ticket, never `bound_to` in the ticket file. A stop ends the processes named here,
   not those in the workspace's run record.
+- **Ticket numbers for the sandbox** (ORCH-6575): `sandbox-keys.json` in the orch home, keyed like `sandbox.json`:
+  `{<workspace>: {<ticket>: "WEB-12"}}`, noted once: at the ticket's first start with the sandbox on, or when such a session
+  is bound to it. On a Mac only this number opens `~/orch-wt/<number>...` and `~/.orch-test/<number>...`, never `key` in the
+  ticket file. "" (a number that is not of this workspace) opens nothing. One that cannot be read refuses the start.
 - **Clean start** (ORCH-4380): only while a helper with the sandbox on works. `orch-box-<pid>-<random>/` (0700) in the
   system's temporary folder is its home, settings and temporary folder; deleted when its process ends, and one of a killed
   wrapper at the next start. In the orch home: `sandbox-signin-<hash>` and `.tried` beside it (a lock and the time of the last

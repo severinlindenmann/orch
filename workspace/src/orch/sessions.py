@@ -506,12 +506,17 @@ def bind(root: Path, kind: str, number: int | None, ticket: str, by: str) -> dic
     cur = bound(root, hidden)
     if cur and cur["id"] == tid:
         return {**(one(root, kind, number) or {}), "changed": False}
+    limited = False
     if kind == "empty":
         rec = runs.read(root, hidden) or {}
         if not isinstance(rec.get("pid"), int) or not runs.snapshot(root, rec=rec).alive:
             raise Refused(f"The {name} is still starting. Bind it once it runs.")
         agent = str(rec.get("agent") or adapters.chosen(root))
         sandbox.check_bind(root, rec.get("run"), tid, name)  # ORCH-4379
+        off = sandbox.effective(root, hidden)["mode"] == "off"
+        limited = not off or runtoken.limits_of(rec.get("run")) is not None
+        if limited:  # from here on it can write the ticket's file
+            runtoken.ticket_key(root, tid)
         # one atomic claim: refused (Busy) while another helper works on the ticket
         try:
             claim = runs.claim(
@@ -529,7 +534,9 @@ def bind(root: Path, kind: str, number: int | None, ticket: str, by: str) -> dic
         except BaseException:  # never a claim nobody can name as this session's
             runs.release(root, tid, claim["run"])
             raise
-        if isinstance(rec.get("session"), str):  # the ticket keeps the conversation to continue it later
+        # the ticket keeps the conversation to continue it later; a limited helper writes this record itself
+        # and could name any conversation there
+        if isinstance(rec.get("session"), str) and not limited:
             try:
                 tickets.record_session(root, tid, agent, rec["session"], runs.host())
             except Exception:  # noqa: BLE001 - an extra; the binding stands without it
@@ -537,9 +544,6 @@ def bind(root: Path, kind: str, number: int | None, ticket: str, by: str) -> dic
     if cur:
         _end_binding(root, hidden, cur["id"], by)
     # a limited session gets the right to the ticket from this note alone, never from bound_to
-    limited = kind == "empty" and (
-        sandbox.effective(root, hidden)["mode"] != "off" or runtoken.limits_of(rec.get("run")) is not None
-    )
     runtoken.note_bound(root, hidden, tid if limited else None)
     tickets.apply_op(root, hidden, lambda h: h.__setitem__("bound_to", tid), by=by)
     key = t.get("key") or tid

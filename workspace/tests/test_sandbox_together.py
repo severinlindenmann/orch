@@ -435,6 +435,28 @@ def test_a_helper_makes_no_other_ticket_its_own(proj, new_ticket, inside, mark):
     assert "wrong helper" not in text and text.rstrip().endswith("}")
 
 
+@limited
+@pytest.mark.skipif(sys.platform != "darwin", reason="Linux opens no folder by the ticket's number")
+def test_another_workspaces_folder_stays_closed_whatever_number_the_ticket_says(
+    proj, new_ticket, inside, tmp_path_factory, monkeypatch
+):
+    monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))
+    own = new_ticket("Mine")
+    number = tickets.load(proj, own)["key"].lower()
+    mine, tests = Path.home() / "orch-wt" / f"{number}-fix", Path.home() / ".orch-test" / "shop-7.ab"
+    other = Path.home() / "orch-wt" / "shop-7-login"
+    for d in (mine, tests, other):
+        d.mkdir(parents=True)
+        (d / "settings").write_text("planted", encoding="utf-8")
+    look = "; ".join(f"cat '{d}/settings'; echo x > '{d}/new'" for d in (tests, other))
+    py = f'"{sys.executable}" -c "$FORGE" {own} {own} \'{{"key": "SHOP-7"}}\''
+    out, rc = inside(proj, own, f"FORGE='{FORGE}'; {py}")
+    assert rc == 0 and tickets.load(proj, own)["key"] == "SHOP-7", out
+    out, _ = inside(proj, own, f"{look}; echo x > '{mine}/new'")
+    assert "planted" not in out and (mine / "new").exists(), out
+    assert not (tests / "new").exists() and not (other / "new").exists()
+
+
 @linux
 def test_a_person_binds_a_session_that_runs(proj, new_ticket, inside, monkeypatch):
     """It may work on the ticket from then on, without a new start. (A Mac opens files at the start only.)"""

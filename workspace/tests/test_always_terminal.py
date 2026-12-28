@@ -216,7 +216,7 @@ def test_focus_gets_the_readable_log_of_a_one_step_run(proj):
     log = proj / ".orch" / "run" / "logs" / "t_x-r_1.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     log.write_text("\n".join(CLAUDE_LINES) + "\n", encoding="utf-8")
-    rows = runwatch.log_tail(proj, {"log": str(log.relative_to(proj))}, 20)
+    rows = runwatch.log_tail(proj, {"log": log.relative_to(proj).as_posix()}, 20)
     assert "● Bash(orch ticket show t_1)" in rows and "Reading the ticket." in rows
     assert not any('"type"' in r for r in rows)
 
@@ -225,7 +225,7 @@ def _log(proj):
     log = proj / ".orch" / "run" / "logs" / "t_x-r_1.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     log.write_text("Reading the ticket.\n", encoding="utf-8")
-    return log, {"log": str(log.relative_to(proj))}
+    return log, {"log": log.relative_to(proj).as_posix()}
 
 
 def test_a_log_another_program_holds_for_a_moment_still_shows(proj, monkeypatch):

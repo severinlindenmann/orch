@@ -21,7 +21,8 @@ that; what runs outside for a helper (the network proxy, the GitHub sign-in) ask
 
 What a run may touch besides its ticket never comes from the ticket file, which the helper writes: the record
 says whether its ticket is the Chat (`chat`), and names the folder (`bound`) where orch, outside, notes the
-ticket a person bound the session to. Both lie in the orch home.
+ticket a person bound the session to. The ticket's number, which names folders outside the workspace, is the
+one noted before a limited helper could write the ticket (`ticket_key`). All of it lies in the orch home.
 
 A workspace that leaves the sandbox off has no record: `caller()` looks for a folder that is not there."""
 
@@ -237,6 +238,32 @@ def _noted(d: Path) -> str | None:
         return None
     tid = got.get("ticket") if isinstance(got, dict) else None
     return tid if isinstance(tid, str) else None
+
+
+def ticket_key(root: Path, tid: str) -> str:
+    """The ticket's number (WEB-12) as it was before a limited helper could write the ticket: noted at its
+    first limited start, or when a limited session is bound to it. Folders all workspaces share are opened by
+    it, so a number that is not of this workspace is noted as none (""), for good."""
+    from orch import addons, config, tickets
+
+    p, top = addons.home() / "sandbox-keys.json", config._perm_key(root)
+    with config._writing(p.with_name(".sandbox-keys.lock"), p):
+        try:
+            doc = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+            mine = doc.get(top, {})
+            key = mine.get(tid)
+        except (OSError, ValueError, AttributeError):  # never read as a first start, which would note anew
+            raise Refused(
+                f"{p} cannot be read, so orch does not know which folders belong to the ticket. Close the "
+                "program that holds it, or repair the file by hand."
+            ) from None
+        if not isinstance(key, str):
+            key = str(tickets.load(root, tid).get("key") or "")
+            code = config.workspace_code(root)
+            if not code or not re.fullmatch(re.escape(code) + "-[1-9][0-9]{0,8}", key, re.I):
+                key = ""
+            config._write_private(p, {**doc, top: {**mine, tid: key}})
+    return key
 
 
 def own_tickets(root: Path, rec: dict) -> list[str]:

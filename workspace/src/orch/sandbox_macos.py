@@ -284,7 +284,7 @@ def _closed_notes(common: str, dots: list[str]) -> tuple[list[str], list[str], l
 
 
 def _only_mine(box, key: str) -> bool:
-    """No other ticket has this key: the helper can write its own ticket, and so another one's key into it."""
+    """No other ticket has this key by now: two computers can give the same one, and orch then changes one."""
     want = f'"{key.lower()}"'.encode()
     for p in Path(box.root, ".orch", "tickets").glob("t_*.json"):
         if p.stem == box.tid:
@@ -334,16 +334,10 @@ def _made_before(own: list[str], home: str, projects: list[str]) -> list[str]:
 
 def _own_copies(box, home: str) -> list[str]:
     """Expressions for the ticket's own folders outside the workspace, whether they exist yet or not."""
-    from orch import tickets
-
     out = [f"^{_rx(_real(box.copies))}(/|$)"] if box.copies else []
-    try:
-        key = str(tickets.load(box.root, box.tid).get("key") or "")
-    except Exception:  # noqa: BLE001  no such ticket (the escape tests): no folders of its own
-        return out
-    if re.fullmatch(r"[A-Za-z][A-Za-z0-9]*-[0-9]+", key) and _only_mine(box, key):
+    if box.key and _only_mine(box, box.key):
         for d in _COPIES:
-            out.append(f"^{_rx(_real(os.path.join(home, d)))}/{_any_case(key)}([-.][^/]*)?(/|$)")
+            out.append(f"^{_rx(_real(os.path.join(home, d)))}/{_any_case(box.key)}([-.][^/]*)?(/|$)")
     return out
 
 

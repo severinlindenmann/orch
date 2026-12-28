@@ -86,6 +86,60 @@ def test_a_restart_binds_a_limited_session_only_to_what_orch_noted(limited, monk
     runtoken.end(rec)
 
 
+def _key_at_start(root, tid):
+    """The ticket number the engine of a helper starting now goes by."""
+    box = sandboxrun.box_for(root, "r_key12345", tid, "claude", root)
+    box.end()
+    return box.key
+
+
+def test_a_helper_cannot_take_another_tickets_number(limited):
+    """The Mac engine opens ~/orch-wt/<number> and ~/.orch-test/<number>, which all workspaces share."""
+    root, own = limited.root, limited.own
+    key = tickets.load(root, own)["key"]
+    assert _key_at_start(root, own) == key
+    free = key.split("-")[0] + "-4000"
+    for other in ("SHOP-7", tickets.load(root, limited.other)["key"], free, None):
+        _write_ticket(root, own, key=other)
+        assert _key_at_start(root, own) == key, other
+
+
+def test_a_number_that_is_none_of_this_workspace_opens_nothing_for_good(limited):
+    root, own = limited.root, limited.own
+    key = tickets.load(root, own)["key"]
+    _write_ticket(root, own, key="SHOP-7")  # as it could come from another computer
+    assert _key_at_start(root, own) == ""
+    _write_ticket(root, own, key=key)
+    assert _key_at_start(root, own) == ""
+
+
+def test_a_note_of_the_numbers_nobody_can_read_stops_the_start(limited):
+    from orch import addons, workspace_move
+
+    note = addons.home() / "sandbox-keys.json"
+    assert note.name in workspace_move.FOLDER_KEYED
+    note.write_text("{", encoding="utf-8")
+    with pytest.raises(Refused, match="cannot be read"):
+        _key_at_start(limited.root, limited.own)
+    assert note.read_text(encoding="utf-8") == "{"
+
+
+def test_a_bound_session_changes_neither_the_number_nor_the_conversation(limited, monkeypatch):
+    """From the binding on the session writes that ticket too, before the ticket's own first start."""
+    root, other = limited.root, limited.other
+    key = tickets.load(root, other)["key"]
+    tid = tickets.ensure_session(root, "empty", "human:t")
+    rec = _live(root, tid)
+    runs.set_process_fields(root, tid, rec["run"], session="another-one")
+    monkeypatch.setattr(runs_live, "send", lambda *a, **k: None)
+    monkeypatch.setattr(sessions, "_is_open", lambda *a: True)
+    sessions.bind(root, "empty", 1, other, "human:t")
+    assert not tickets.load(root, other).get("sessions")
+    _write_ticket(root, other, key="SHOP-7")
+    runtoken.end(rec)
+    assert _key_at_start(root, other) == key
+
+
 def test_only_the_real_chat_has_the_chats_commands(limited):
     root = limited.root
     limits = sandbox.effective(root, None)

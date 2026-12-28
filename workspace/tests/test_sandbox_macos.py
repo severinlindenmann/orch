@@ -45,13 +45,14 @@ class World:
         (self.home / ".ssh").mkdir()
         (self.home / ".ssh" / "id").write_text("planted\n")
         self.limits = {"mode": "on", "network": network, "hosts": list(hosts)}
-        self.work = self.ws
+        self.work, self.key = self.ws, ""
         self.boxes: list = []
 
     def box(self) -> sandboxrun.Box:
         b = sandboxrun.Box(
             root=self.ws, work=self.work, run="r_t", tid="t_test01", agent="none", limits=self.limits,
             home=self.home, reads=sandboxrun.own_reads(), engine=sandbox_macos,
+            key=self.key,
         )  # fmt: skip
         self.boxes.append(b)
         return b
@@ -494,11 +495,8 @@ def test_the_own_hooks_folder_is_closed_in_the_copy_too(copy):
 
 
 @mac
-def test_a_copy_the_helper_made_before_is_closed_like_the_others(copy, monkeypatch):
-    from orch import tickets
-
-    monkeypatch.setattr(tickets, "load", lambda root, tid: {"id": tid, "key": "WEB-12"})
-    copy.work = copy.ws
+def test_a_copy_the_helper_made_before_is_closed_like_the_others(copy):
+    copy.work, copy.key = copy.ws, "WEB-12"
     mine = copy.home / "orch-wt" / "web-12-fix"
     git(copy.ws, "worktree", "add", "-q", "-b", "fix", str(mine))
     for name in (".git", ".claude/a.md", ".envrc"):
@@ -567,11 +565,8 @@ def test_a_project_whose_git_folder_has_another_name(world):
 
 
 @mac
-def test_a_helper_makes_the_copy_of_its_own_ticket_only(copy, monkeypatch):
-    from orch import tickets
-
-    monkeypatch.setattr(tickets, "load", lambda root, tid: {"id": tid, "key": "WEB-12"})
-    copy.work = copy.ws
+def test_a_helper_makes_the_copy_of_its_own_ticket_only(copy):
+    copy.work, copy.key = copy.ws, "WEB-12"
     (copy.home / "orch-wt").mkdir()
     for name, ok in (("web-12-fix", True), ("WEB-12", True), ("web-123-fix", False), ("web-1", False)):
         r = copy.sh(f'{GIT} worktree add -q -b "b-$1" "$2/$1" main', name, copy.home / "orch-wt")
