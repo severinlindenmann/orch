@@ -29,7 +29,7 @@ struct ChatMuteButton: View {
         Button {
             if muted { select(.off) } else { choosing = true }
         } label: {
-            Image(systemName: muted ? "bell.slash" : "bell").themeFont(20).foregroundStyle(Theme.text)
+            Image(systemName: muted ? "bell.slash" : "bell").themeFont(20).dynamicTypeSize(...DynamicTypeSize.xxxLarge).foregroundStyle(Theme.text)
                 .frame(width: 44, height: 44).background(groupStyle ? Theme.surface2 : Theme.surface3, in: Circle())
         }.buttonStyle(PressStyle()).accessibilityLabel(muted ? "Unmute" : "Mute").accessibilityIdentifier("chat-mute")
             .confirmationDialog("Mute \(name)", isPresented: $choosing, titleVisibility: .visible) {

@@ -161,7 +161,7 @@ struct GroupRoomView: View {
 
     private var backButton: some View {
         Button { dismiss() } label: {
-            Image(systemName: "chevron.left").frame(width: 44, height: 44)
+            Image(systemName: "chevron.left").dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: 44, height: 44)
                 .background(Theme.surface2, in: Circle())
         }.accessibilityLabel("Back").accessibilityIdentifier("group-back")
     }
@@ -186,7 +186,7 @@ struct GroupRoomView: View {
                 }
             }
             Button { members = true } label: {
-                Image(systemName: "info.circle").frame(width: 44, height: 44)
+                Image(systemName: "info.circle").dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: 44, height: 44)
                     .background(Theme.surface2, in: Circle())
             }.accessibilityLabel("Group info")
         }.buttonStyle(PressStyle()).padding(.horizontal, 12).padding(.vertical, 12)
