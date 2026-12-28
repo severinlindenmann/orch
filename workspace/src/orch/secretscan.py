@@ -2027,6 +2027,31 @@ def _leaves(doc, path: str = "", top: bool = True):
             yield from _leaves(v, f"{path}[{i}]" if len(doc) > 1 else path, False)  # one item: no number
 
 
+# `next_page_token`: where the next page of a list starts, no secret
+_PAGING_NAME = re.compile(r"(?i)(?:page|next|sync|cursor|continuation|resume|start|delta)[_.-]?token\Z")
+
+
+def _named(doc, path: str = "", name: str = "", top: bool = True):
+    """(field, "name: value") for every text under a field whose name only ever holds a secret (password,
+    client_secret), however deep: such a value is often known by its name alone (ORCH-6565). Under a password name
+    a number and a plain word count too; under any other name they say something else (`tokens: 5200`,
+    `token: missing`)."""
+    if isinstance(doc, dict):
+        for k, v in doc.items():
+            if top and k in _ALLOW_FIELDS and isinstance(v, str) and _ALLOW_TOKEN.fullmatch(v):
+                continue
+            k = str(k)
+            strong = _strong_name(k) and _PAGING_NAME.search(k) is None
+            yield from _named(v, f"{path}.{k}" if path else k, k if strong else name, False)
+    elif isinstance(doc, (list, tuple)):
+        for i, v in enumerate(doc, 1):
+            yield from _named(v, f"{path}[{i}]" if len(doc) > 1 else path, name, False)
+    elif name and (
+        type(doc) in (int, str) if _password_name(name) else isinstance(doc, str) and not _word_text(doc.strip())
+    ):
+        yield path, f"{name}: {doc}"
+
+
 _POSITION = re.compile(r"\[(\d+)\]")
 
 
@@ -2074,7 +2099,7 @@ def refuse_if_secret_in(
     Fails closed when the scan itself breaks. verb: what did not happen ("sent"; "saved" for evidence).
     strict (local evidence writes): saved keys that cannot be compared refuse too; only sends skip that
     comparison with a note (contracts/secrets.md)."""
-    leaves = list(_leaves(body))
+    leaves = [*_leaves(body), *_named(body)]
     if not leaves:
         return
     starts: list[tuple[int, str]] = []  # (first line in the joined text, field)
