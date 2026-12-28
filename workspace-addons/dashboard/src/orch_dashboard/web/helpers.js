@@ -121,7 +121,7 @@
     ['time', 'At a set time'], ['signin', 'Its account is logged out'], ['review', 'For a review'], ['other', 'For something else']];
   const WAIT_NOTE = n => n === 1 ? 'it starts by itself when it has room' : 'they start by themselves when it has room';
   const FIELD_WORD = {title: 'the title', owner: 'the owner', due: 'the due day', note: 'the note', summary: 'the summary',
-    status: 'the status', done_when: 'the Done when line'};
+    status: 'the status', done_when: 'the Done when line', waiting_on: 'what it waits for', superseded_by: 'the ticket that replaces it'};
 
   /* Due dates (G1). `due` is "YYYY-MM-DD" (a day) or "YYYY-MM-DDTHH:MM" (local wall time, no zone). Only a due with a
      time gets words here: "Due 18:30" (today), "Due Mon 16 Nov, 18:30" (within a week), "Due 14 Nov 2026, 18:30" (further),
@@ -244,6 +244,7 @@
     if (/^Asked\b/.test(text)) return 'Asked a question';
     if (/^Answered q\d+/.test(text)) return 'Answered a question';
     if ((m = /^(?:Patched status \(status|Status) \w+ -> (\w+)/.exec(text))) return 'Moved to ' + (STATUS_WORD[m[1]] || m[1]);
+    if ((m = /^Patched ([a-z_, ]+?)(?: \(status \w+ -> \w+\))?$/.exec(text))) return historyLine({text: 'Edited ' + m[1]}, checklist);
     if (/^Summary/.test(text)) return 'Updated the summary';
     if ((m = /^Added (?:task|check)[:\s]+(.+)$/i.exec(text))) return 'Added a task: ' + m[1];
     if ((m = /^Finished a (?:task|step)[:\s]+(.+)$/i.exec(text))) return 'Finished a task: ' + m[1];
