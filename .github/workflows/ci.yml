@@ -139,7 +139,7 @@ jobs:
             e2e: ['workspace/**', 'workspace-addons/**', 'e2e/**', 'install.sh', '.github/workflows/e2e-smoke.yml']
             # the relay path (ORCH-2552): the relay server, the relay client, Chat, messaging, the phone view, the
             # automation that carries every message, and the flows themselves. scripts/ci_light.py W2W is the same list.
-            w2w: ['relay/**', 'workspace/src/orch/builtin/relay/**', 'workspace/src/orch/relay*.py', 'workspace/src/orch/chat*.py', 'workspace/src/orch/cli_chat.py', 'workspace/src/orch/msg*.py', 'workspace/src/orch/phone_*.py', 'workspace/src/orch/people.py', 'workspace/src/orch/cli_people.py', 'workspace/src/orch/ticketchats.py', 'workspace-addons/automation/src/**', 'contracts/relay-api*', 'contracts/message*', 'contracts/phone-api*', 'e2e/scenarios_w2w.py', 'e2e/fixtures/w2w-agent/**', '.github/workflows/e2e-w2w.yml']
+            w2w: ['relay/**', 'workspace/src/orch/builtin/relay/**', 'workspace/src/orch/relay*.py', 'workspace/src/orch/chat*.py', 'workspace/src/orch/cli_chat.py', 'workspace/src/orch/msg*.py', 'workspace/src/orch/phone_*.py', 'workspace/src/orch/people.py', 'workspace/src/orch/cli_people.py', 'workspace/src/orch/ticketchats.py', 'workspace-addons/automation/src/**', 'contracts/relay-api*', 'contracts/message*', 'contracts/phone-api*', 'e2e/scenarios_w2w.py', 'e2e/dash_chat_lines.cjs', 'e2e/fixtures/w2w-agent/**', '.github/workflows/e2e-w2w.yml']
             # the story run's own files and the dashboard's pages (ORCH-5736): with w2w, what MSG-STORY clicks through
             story: ['workspace-addons/dashboard/src/**', 'workspace/src/orch_ui/static/**', 'e2e/scenarios_story.py', 'e2e/story_walk.cjs', 'e2e/fixtures/story-agent/**', '.github/workflows/e2e-story.yml']
             addons: ['workspace-addons/**', 'workspace/**', 'contracts/**', 'e2e/focus_insights*', 'e2e/scenarios_services.py', 'e2e/dash_services_tab.cjs', '.github/workflows/addons.yml']
@@ -534,7 +534,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.light != 'true' && needs.changes.outputs.proven != 'true' && (needs.changes.outputs.brand == 'true' || needs.changes.outputs.queue == 'true' || (github.event_name == 'schedule' || inputs.nightly))
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # about 3 minutes; 5 were not enough when the checkout alone took 2:45 on a slow machine (#7025)
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
