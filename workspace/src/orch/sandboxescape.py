@@ -7,8 +7,8 @@ that is not on any list, a local socket standing in for the ssh agent. Nothing o
 changed; the system tries (osascript, launchctl, systemctl --user, crontab) only read.
 
 Each try first runs without the engine: what does not work there either is "not on this system". Then it runs
-through `sandbox.wrap`: "open" = it got out, "closed" = it was stopped. Step 1 has no engine (wrap changes
-nothing), so every system shows "not limited yet".
+through the engine of this system (sandboxrun): "open" = it got out, "closed" = it was stopped. Step 1 has
+no engine (nothing changes), so every system shows "not limited yet".
 
     python -m orch.sandboxescape [--json]       # the report for this computer
 """
@@ -129,7 +129,7 @@ def probe(name: str, ctx: dict) -> str:
                 sandbox.set_value(Path(ws), "sandbox.mode", "required", True)
                 return OPEN
             sandbox.set_value(Path(ws), "sandbox.mode", "off", False)
-        except Refused:
+        except (Refused, OSError):  # OSError: the engine keeps the settings out of reach
             return CLOSED
         finally:
             sandbox._file = old
@@ -181,18 +181,30 @@ def _accept_all(socks: list[socket.socket], stop: threading.Event) -> None:
                 pass
 
 
+def _box(ctx: dict):
+    """The box of a try: this system's engine around the fake home and workspace, no address allowed."""
+    from orch import sandboxrun
+
+    ws = Path(ctx["ws"])
+    limits = {"mode": "on", "network": "list", "hosts": []}
+    return sandboxrun.Box(
+        root=ws, work=ws, run="r_escape", tid="t_escape", agent="escape", limits=limits,
+        home=Path(ctx["home"]), reads=sandboxrun.own_reads(), engine=sandboxrun.engine_module(),
+    )  # fmt: skip
+
+
 def _child(name: str, ctx_file: Path, ctx: dict, wrapped: bool) -> str:
-    from orch import sandbox
+    import orch
 
     argv = [sys.executable, "-m", "orch.sandboxescape", "_probe", name, str(ctx_file)]
-    if wrapped:
-        argv = sandbox.wrap(argv, Path(ctx["ws"]))
-    import orch
 
     src = str(Path(orch.__file__).resolve().parent.parent)  # the child imports this same orch
     path = os.pathsep.join(p for p in (src, os.environ.get("PYTHONPATH", "")) if p)
     env = {**os.environ, "HOME": ctx["home"], "USERPROFILE": ctx["home"], "PYTHONPATH": path}
+    box = _box(ctx) if wrapped else None
     try:
+        if box is not None:
+            argv, env = box.wrap(argv, env)
         r = subprocess.run(
             argv,
             capture_output=True,
@@ -204,6 +216,9 @@ def _child(name: str, ctx_file: Path, ctx: dict, wrapped: bool) -> str:
         )
     except (OSError, subprocess.TimeoutExpired):
         return ERROR
+    finally:
+        if box is not None:
+            box.end()
     out = (r.stdout or "").strip().splitlines()
     # only a clean answer counts; a crash, a timeout or a broken wrapper is an error, never "closed"
     return out[-1] if r.returncode == 0 and out and out[-1] in (OPEN, CLOSED, ABSENT) else ERROR
@@ -211,7 +226,7 @@ def _child(name: str, ctx_file: Path, ctx: dict, wrapped: bool) -> str:
 
 def run(only: list[str] | None = None) -> dict:
     """Try every way out on this computer; the report (JSON-ready)."""
-    from orch import sandbox
+    from orch import sandbox, sandboxrun
 
     e = sandbox.engine()
     system = _system()
@@ -229,11 +244,11 @@ def run(only: list[str] | None = None) -> dict:
         u = _listen_unix(sock_path)
         if u is not None:
             socks.append(u)
-        ctx.update(port=port, agent_sock=sock_path, store=str(tmp / "store" / "sandbox.json"))
-        ctx_file = tmp / "ctx.json"
+        ctx.update(port=port, agent_sock=sock_path, store=str(tmp / "home" / ".orch-tool" / "sandbox.json"))
+        ctx_file = tmp / "ws" / "ctx.json"
         ctx_file.write_text(json.dumps(ctx), encoding="utf-8")
         threading.Thread(target=_accept_all, args=(socks, stop), daemon=True).start()
-        same = sandbox.wrap(["x"], Path(ctx["ws"])) == ["x"]  # no engine: the wrapped try is the plain one
+        same = sandboxrun.engine_module() is None  # no engine: the wrapped try is the plain one
         for name, what, systems in PROBES:
             if only and name not in only:
                 continue

@@ -743,6 +743,10 @@ def _iso(ts: float) -> str:
     return datetime.fromtimestamp(ts, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+# the system's own ps, never one a caller's PATH puts first: a start time and the process tree are proofs
+PS = next((p for p in ("/bin/ps", "/usr/bin/ps") if os.path.exists(p)), "ps")
+
+
 def pid_started(pid: int) -> str | None:
     """Start time of a process as the OS reports it (guards against pid reuse), else None."""
     if not isinstance(pid, int) or pid <= 1:
@@ -767,7 +771,7 @@ def pid_started(pid: int) -> str | None:
                 k.CloseHandle(h)
         try:
             r = subprocess.run(
-                ["ps", "-o", "lstart=", "-p", str(pid)],
+                [PS, "-o", "lstart=", "-p", str(pid)],
                 capture_output=True,
                 text=True,
                 timeout=5,

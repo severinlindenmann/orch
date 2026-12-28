@@ -65,6 +65,9 @@ A ticket can only narrow it: `orch config set sandbox.network off --ticket <id>`
 again). A helper may make it stricter; only a person loosens it, in a terminal of their own. While it is on, every start
 says what it limits, and "Not limited yet" until the part for that system is built; `python -m orch.sandboxescape` shows
 which ways out are open on this computer.
+While it is on, a helper's orch commands work for its own ticket only: it reads other tickets, but changes no other
+ticket or setting, makes no new ticket, starts no helper, sends nothing to another workspace, calls no add-on and cannot
+answer its own question. It may make the sandbox of its own ticket stricter.
 Any number of helpers may work at once. To allow fewer, run `orch config set workspace.live_max 3`
 (2 to 20; `none` is no limit again; while a number is set, Settings > Limits shows it too): the next start waits in line
 until one is finished.

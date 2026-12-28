@@ -6,10 +6,22 @@ from __future__ import annotations
 
 import json
 import os
+import types
 
 import pytest
 
-from orch import config, runs, runs_prompt, sandbox, sandboxescape, settingrules, tickets, workspace_move
+from orch import (
+    config,
+    runs,
+    runs_prompt,
+    runtoken,
+    sandbox,
+    sandboxescape,
+    sandboxrun,
+    settingrules,
+    tickets,
+    workspace_move,
+)
 from orch.errors import Refused
 
 H = ("--by", "agent:helper")
@@ -149,15 +161,16 @@ def test_looser(s, than, want):
 def test_a_running_session_is_not_bound_to_a_stricter_ticket(proj, new_ticket):
     """Judged by what the session was started with, not by what the workspace says now."""
     a = new_ticket("strict")
-    sandbox.check_bind(proj, {}, a, "helper")  # off: as before
+    sandbox.check_bind(proj, "r_s", a, "helper")  # off: as before
     sandbox.set_value(proj, "sandbox.mode", "on", True)
     with pytest.raises(Refused, match="looser sandbox than this ticket allows"):
-        sandbox.check_bind(proj, {}, a, "helper")  # it began before the sandbox was switched on
-    rec = {"sandbox_limits": sandbox.effective(proj, a)}
-    sandbox.check_bind(proj, rec, a, "helper")
+        sandbox.check_bind(proj, "r_s", a, "helper")  # it began before the sandbox was switched on
+    rec = runtoken.mint(proj, "r_s", "t_session", "claude", sandbox.effective(proj))
+    sandbox.check_bind(proj, "r_s", a, "helper")
     sandbox.set_value(proj, "sandbox.network", "off", True, a)
     with pytest.raises(Refused, match="looser sandbox than this ticket allows"):
-        sandbox.check_bind(proj, rec, a, "helper")
+        sandbox.check_bind(proj, "r_s", a, "helper")
+    runtoken.end(rec)
 
 
 def test_a_run_takes_no_further_turn_once_required_cannot_be_kept(proj, new_ticket):
@@ -246,7 +259,6 @@ def test_the_start_line_says_what_is_limited_and_that_it_is_not_yet(proj, new_ti
 def test_every_engine_says_not_limited_yet():
     for p in ("darwin", "linux", "win32"):
         assert sandbox.engine(p)["limits"] is False
-    assert sandbox.wrap(["a", "b"], None) == ["a", "b"]
 
 
 def test_required_refuses_the_start(proj, new_ticket):
@@ -352,9 +364,10 @@ def test_a_broken_engine_is_an_error_never_limited(proj, monkeypatch):
         "linux" if sys.platform.startswith("linux") else sys.platform,
         {"system": "Test", "engine": "broken", "limits": True},
     )
-    monkeypatch.setattr(
-        sandbox, "wrap", lambda argv, root, tid=None: [sys.executable, "-c", "raise SystemExit(3)"]
+    broken = types.SimpleNamespace(
+        wrap=lambda box, argv, env: ([sys.executable, "-c", "raise SystemExit(3)"], env), end=lambda box: None
     )
+    monkeypatch.setattr(sandboxrun, "engine_module", lambda platform=None: broken)
     report = sandboxescape.run(only=["read_ssh", "read_netrc"])
     assert [r["result"] for r in report["probes"]] == [sandboxescape.ERROR] * 2
     assert report["errors"] == 2 and not report["limited"] and report["verdict"] == "not limited yet"
