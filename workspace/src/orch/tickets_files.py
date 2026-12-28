@@ -162,7 +162,13 @@ def _attach_file(
             hint=f"orch ticket attach <ticket> --name {name} < {shlex.quote(str(given))}\n"
             "Then give the path it prints with --file.",
         )
-    if rel is None or ".." in rel.parts:
+    if rel is None:  # ORCH-6532: no command reads it from there, but the way on is always named
+        raise Refused(
+            outside,
+            hint="A file you made for this ticket goes in the folder `orch ticket artifacts-dir <ticket>` "
+            "prints.\nThen give that path with --file.",
+        )
+    if ".." in rel.parts:
         raise inside
     cur = src_base
     for part in rel.parts:
