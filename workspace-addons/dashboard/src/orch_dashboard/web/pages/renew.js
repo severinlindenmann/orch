@@ -42,10 +42,10 @@ function renewDone(body, actions, item, answer, d) {
   done.focus();
 }
 
-function renewFailed(body, actions, text, retry) {
+function renewFailed(body, actions, text, retry, cancel) {
   body.replaceChildren(h('div', {className:'banner error', role:'alert'}, h('p', {className:'grow'}, text)));
   const again = button('Try again', 'primary', retry);
-  actions.replaceChildren(again);
+  actions.replaceChildren(cancel, again);
   again.focus();
 }
 
@@ -116,7 +116,7 @@ function renewLogin(item) {
     if (a.state === 'done') { ended = true; renewDone(body, actions, item, a, d); return; }
     if (a.state === 'failed' || a.state === 'stopped' || a.state === 'none') {
       ended = true;
-      renewFailed(body, actions, 'The sign-in did not finish. Nothing was changed.', begin);
+      renewFailed(body, actions, 'The sign-in did not finish. Nothing was changed.', begin, cancel);
       return;
     }
     if (a.link) link = a.link;
@@ -130,7 +130,7 @@ function renewLogin(item) {
     showWaiting();
     const r = await renewCall('logins.renew', {name:item.name});
     if (!d.open) return;
-    if (!r.ok) { ended = true; renewFailed(body, actions, r.text, begin); return; }
+    if (!r.ok) { ended = true; renewFailed(body, actions, r.text, begin, cancel); return; }
     if (r.answer.state === 'link' && r.answer.link) showLink(r.answer.link);
     stop();
     timer = setTimeout(tick, RENEW_POLL_MS);

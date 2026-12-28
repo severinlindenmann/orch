@@ -253,6 +253,8 @@ try {
     await both('group-again', async (w) => {
       must((await mine.count()) === 1, `${w}: the group text of the earlier browser shows once (${await mine.count()})`);
       must((await whose('Monday works for me.')) === 'mine', `${w}: and it is mine`);
+      const bare = await page.locator('#b-thread .msg-row').evaluateAll((l) => l.filter((r) => !r.querySelector('.thread-line-text, .msg-files, .msg-pic, a, button')).length);
+      must(bare === 0, `${w}: no empty bubble for a ticket that was opened (${bare})`);
     });
   });
   must(!errors.length, 'no page errors: ' + errors.join(' | '));

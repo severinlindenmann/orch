@@ -140,7 +140,8 @@ function reportDrawn(doc = document, win = window) {
 }
 // The checks' own names are ids; the good news line reads them as plain words.
 const REPORT_NAMES = {clock_skew:'Clock', dead_lock_holder:'Locks', diag_dropped:'Problem log', disk_low:'Disk space', hook_lines_missing:'Helper reminders',
-  no_heartbeat:'Helper heartbeat', run_gone_ticket_working:'Running helper', ticket_op_refused:'Ticket changes', waiting_for_permission:'Permissions'};
+  no_heartbeat:'Helper heartbeat', run_gone_ticket_working:'Running helper', ticket_op_refused:'Ticket changes', waiting_for_permission:'Permissions',
+  addon_terminal_env:'Add-ons', idle_working_no_question:'Stopped helpers', workspace_folder_moved:'Workspace folder', relay_refused:'Refused messages', relay_unhandled:'Arrived messages', relay_unreachable:'Relay connection'};
 const reportName = id => REPORT_NAMES[id] || capitalise(String(id || '').replace(/_/g, ' '));
 // ORCH-4020 (owner picked draft C): the health check is about the whole workspace, not about the report, so it
 // stands apart and is sorted by what to do. Each problem says in one line what to do, with at most one button; a

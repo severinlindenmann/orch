@@ -29,6 +29,9 @@ case $KP in "~/"*) KP=$HOME/${KP#"~/"};; esac
 [ -f "$KP" ] || { echo "ASC key not found: $KP (set ASC_KEY_PATH)" >&2; exit 1; }
 export ASC_KEY_PATH=$KP ASC_KEY_ID=$KEY_ID ASC_ISSUER_ID=$ISS
 D=$(mktemp -d "${TMPDIR:-/tmp}/tf-XXXXXX")
+# ORCH-4240: every phone release carries the feel check in "What to test", after the release's own words.
+{ cat "$WTT"; echo; cat "$HERE/feel-check.txt"; } > "$D/what-to-test.txt"
+WTT=$D/what-to-test.txt
 [ -d "$WT" ] || git -C "$REPO" worktree add -q --detach "$WT" "$SHA"
 git -C "$WT" checkout -q --detach "$SHA"
 BN=$(uv run --quiet --with-requirements "$HERE/testflight-requirements.txt" python "$HERE/tf-next-build.py")

@@ -282,3 +282,13 @@ test('a pending clear says what is proposed in words, not empty quotes', () => {
   assert.equal(text.includes('“”'), false);
   assert.equal(/Proposed tags: *$/.test(text), false);
 });
+
+// ORCH-6531: the × of a tag was a grey button of the browser, because no style knew its class
+test('the tags and their remove buttons have a style in the master library', async () => {
+  const {L, click} = cardEnv({icon: null, color: null, set_by: null}, {ws_name: '', ws_description: ''}, PROPOSAL);
+  await click('pf-suggest');
+  const x = all(L.profileCard()).find(e => e.attrs['data-lk'] === 'tag-del');
+  assert.equal(x.attrs['aria-label'], 'Remove bills');
+  const css = fs.readFileSync(path.join(__dirname, '../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
+  for (const name of ['lk-tags', x.attrs.class || x.attrs.className || x.className]) assert.ok(css.includes('.' + name + '{'), name + ' has no style');
+});
