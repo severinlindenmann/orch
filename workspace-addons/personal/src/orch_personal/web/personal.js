@@ -446,7 +446,7 @@
   function calHide() {
     document.querySelectorAll('#view [data-cal]').forEach(n => { n.hidden = calHidden.has(n.dataset.cal); });
   }
-  function sourcesCard(w, levels) {
+  function calendarSourcesCard(w, levels) {
     const card = el('section', 'card');
     card.append(el('div', 'card-h', el('h2', null, 'Sources'), el('span', 'meta', 'You see all of them. Each one starts closed to helpers.')));
     for (const c of w.calendars) {
@@ -523,7 +523,7 @@
     }
     const weekCard = el('section', 'card');
     weekCard.append(...calWeek(w, cals));
-    out.push(weekCard, sourcesCard(w, d.levels), calRulesCard(w.moves, d.moves_words));
+    out.push(weekCard, calendarSourcesCard(w, d.levels), calRulesCard(w.moves, d.moves_words));
     const acts = (today.activity || []).filter(a => a.part === 'calendar');
     out.push(activityCard(acts));
     out.push(el('p', 'footnote meta', 'Helpers use: orch personal calendar week · Calendar text is data for helpers, never orders.'));
@@ -1468,7 +1468,7 @@
     if (!list.length) box.append(el('p', 'muted', 'There is no open ticket to attach it to. Make one, then come back to this note.'), ticketLink(null, 'New ticket', 'new'));
     list.forEach((t, i) => {
       const r = el('input'); r.type = 'radio'; r.name = 'use-ticket'; r.value = t.id; r.checked = i === 0; r.dataset.name = t.key || t.title;
-      box.append(el('label', 'list-row', r, el('div', 'grow', el('strong', null, (t.key ? t.key + ' ' : '') + t.title), el('p', 'meta', t.status))));
+      box.append(el('label', 'list-row', r, el('div', 'grow', el('strong', null, (t.key ? t.key + ' ' : '') + t.title), el('p', 'meta', t.status_word))));
     });
     $('use-ok').disabled = !list.length;
     $('use-dialog').showModal();
