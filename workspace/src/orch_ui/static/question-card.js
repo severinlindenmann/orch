@@ -2,6 +2,31 @@
 (function (root) {
   'use strict';
   let serial = 0;
+  /* A decision as label and value rows (ORCH-6599, the Start of a Factory order): {rows, more}, each [label, [line, ...]].
+     `more` stands behind one click. Text only: a helper wrote the values. */
+  function factRows(doc, facts) {
+    const list = rows => {
+      const dl = doc.createElement('dl');
+      dl.className = 'facts';
+      rows.forEach(([label, lines]) => {
+        const dt = doc.createElement('dt'), dd = doc.createElement('dd');
+        dt.textContent = label;
+        if (lines.length > 1) dd.className = 'stack-sm';  // a wrapped line and the next one stay apart
+        lines.forEach(line => { const row = doc.createElement('div'); row.textContent = line; dd.append(row); });
+        dl.append(dt, dd);
+      });
+      return dl;
+    };
+    const out = [list(facts.rows)];
+    if (facts.more && facts.more.length) {
+      const more = doc.createElement('details'), head = doc.createElement('summary');
+      more.className = 'disclosure';
+      head.textContent = 'The whole plan';
+      more.append(head, list(facts.more));
+      out.push(more);
+    }
+    return out;
+  }
   function mount(el, question, opts) {
     opts = opts || {};
     const doc = el.ownerDocument;
@@ -42,6 +67,7 @@
     const controls = make('div', 'qcontrols');
     if (compact) card.append(title, status, controls);
     else if (plain) card.append(title, ...(question.text ? [make('p', 'muted', question.text)] : []), status, controls);
+    else if (question.facts) card.append(title, ...factRows(doc, question.facts), status, controls);
     else card.append(meta, title, make('p', 'muted', question.text), status, controls);
     root.FileViewer?.linkify?.(card);
     el.replaceChildren(card);
@@ -91,7 +117,7 @@
           options.append(tile);
           return;
         }
-        const node = button('', 'btn qoption' + (option.suggested ? ' suggested' : ''), pick);
+        const node = button('', 'btn qoption' + (option.primary ? ' primary' : option.suggested ? ' suggested' : ''), pick);
         node.append(make('span', '', option.text));
         const row = make('span', 'qopt');
         row.append(node);
@@ -151,7 +177,9 @@
         controls.append(options, ...(row.childNodes.length ? [row] : []), editor, err);
         return;
       }
+      const quiet = make('div', 'row answer-more');
       if (plain) controls.append(options, other, editor, err);  // under the tiles, as on Home
+      else if (question.facts) { quiet.append(other); controls.append(options, quiet, editor, err); }  // the quiet ways under the answers
       else { options.append(other); controls.append(options, editor, err); }
       /* opts.discard (ORCH-3069): a question that no longer matters (answered another way, done elsewhere) is
          settled in one click without an answer; the helper is told. The host removes the card on success. */
@@ -170,7 +198,7 @@
         });
         drop.title = 'It no longer matters: close it without an answer';
         drop.setAttribute('aria-label', 'Discard this question: it no longer matters');
-        controls.append(drop);
+        (question.facts && !plain ? quiet : controls).append(drop);
       }
       function choose(answer, options) {
         const result = state.choose(answer, options);
@@ -219,5 +247,5 @@
     render(state.getState());
     return {state, reset() { draft = ''; state.reset(); }, destroy() { unsubscribe(); state.reset(); card.remove(); }};
   }
-  root.QuestionCard = {mount};
+  root.QuestionCard = {mount, factRows};
 })(window);

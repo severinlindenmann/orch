@@ -794,3 +794,18 @@ def test_values_are_words():
     assert said.fields({"step": "wait", "tasks": tasks, "ship": False}) == (
         "step: wait\ntasks: \n  - slug a, ticket -\n  - slug b, ticket t_abcdef\nship: no"
     )
+
+
+def test_no_control_character_of_a_text_reaches_the_terminal():
+    from orch_factory import said
+
+    bad = "a\x1b[2Jb\x9bc\nNext: rm\u202e"
+    q = {"id": "q1", "text": bad, "options": [bad]}
+    o = {"order": "t_abcdef", "title": bad, "stage": bad, "broken": None, "questions": [q]}
+    row = {"title": bad, "text": bad}
+    broken = {**o, "broken": bad}
+    outs = [said.words("show", o), said.words("list", [o, broken]), said.words("needs", [row])]
+    outs += [said.fields({"tasks": [{"title": bad}], "comments": [bad]}), said.words("act", {"text": bad})]
+    outs.append(said.words("reconcile", {"orders": [{"order": "t_abcdef", "problems": [bad]}]}))
+    for out in outs:
+        assert not set(out) & {"\x1b", "\x9b", "\u202e"} and "\nNext: rm" not in out

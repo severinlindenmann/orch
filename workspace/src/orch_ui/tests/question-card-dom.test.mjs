@@ -208,3 +208,29 @@ test('ORCH-3902: the compact card (Home Needs you row) is its choices as small b
   assert.deepEqual(marks(one.all(n => n.tag === 'button')), [[]]);
   lone.destroy();
 });
+
+// ORCH-6599: a decision with facts reads as a list; its main answer is filled, the quiet ways stand under the answers
+test('facts: a title, label and value rows, the rest behind one click, the main answer filled', () => {
+  const w = {};
+  globalThis.window = w;
+  delete require.cache[require.resolve('../static/question-card-state.js')];
+  delete require.cache[require.resolve('../static/question-card.js')];
+  w.QuestionCardState = require('../static/question-card-state.js');
+  require('../static/question-card.js');
+  const host = new Node_('div'); host.ownerDocument = doc;
+  const facts = {rows: [['Goal', ['Book <b>online</b>']], ['Done when', ['One', 'Two']]], more: [['Team', ['builder']]]};
+  const mounted = w.QuestionCard.mount(host, {ticket: 't_1', id: 'q1', title: 'Start this order?', text: '', facts, kind: 'factory:start',
+    options: [{text: 'Start', primary: true}, {text: 'Edit'}, {text: 'Not now'}]},
+  {storage: {getItem: () => null, setItem() {}, removeItem() {}}, send: async () => ({status: 200}), discard: async () => ({ok: true})});
+  const texts = tag => host.all(n => n.tag === tag).map(n => n.textContent);
+  assert.deepEqual(texts('h3'), ['Start this order?']);
+  assert.deepEqual(texts('dt'), ['Goal', 'Done when', 'Team']);
+  assert.ok(host.all(n => n.tag === 'div' && n.textContent === 'Book <b>online</b>').length, 'the words stay text');
+  assert.deepEqual(texts('summary'), ['The whole plan']);
+  const options = host.all(n => /\bqoption\b/.test(n.className));
+  assert.deepEqual(options.map(n => /\bprimary\b/.test(n.className)), [true, false, false]);
+  const quiet = host.all(n => /answer-more/.test(n.className))[0];
+  assert.deepEqual(quiet.children.map(n => n.textContent), ['Something else...', 'Discard']);
+  assert.ok(!host.all(n => n.textContent === 'Needs you').length);
+  mounted.destroy();
+});

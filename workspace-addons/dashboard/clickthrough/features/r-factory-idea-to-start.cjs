@@ -78,7 +78,13 @@ module.exports = {
     }
     await answer.click();
     const card = page.locator('dialog[open]');
-    must(/Start 'Opening hours page'\?/.test(await card.innerText()), 'the answer card does not ask to start the run');
+    // ORCH-6599: a short list, not one long sentence; the rest stands behind one press
+    const asked = await card.innerText();
+    must(/Start this order\?/.test(asked) && ['Takes', 'Goal', 'Done when', 'Asks you'].every(x => asked.includes(x)) && !/~\d|Done means:/.test(asked), 'the start is not a short list: ' + asked);
+    await shot('start');
+    await card.getByText('The whole plan').click();
+    await card.getByText('Time limit').waitFor({ timeout: 5000 });
+    await shot('start-whole-plan');
     await card.getByRole('button', { name: 'Start', exact: true }).click();
     let started = false;
     for (let i = 0; i < 40 && !started; i++) {   // the answer waits out its undo time first

@@ -2074,10 +2074,11 @@ function ticketQuestion(t, q, next = false) {
   const card = q.card && typeof q.card === 'object' ? q.card : null;
   const words = clean(window.DashHelpers.questionWords ? window.DashHelpers.questionWords(q.text) : q.text);
   const ideas = array(q.ideas).filter(x => typeof x === 'string' && x.trim());
+  const facts = q.kind === 'factory:start' ? window.DashHelpers.factoryStartFacts?.(clean(q.text)) : null;  // ORCH-6599
   const request = requestInfo(q), theirs = request ? requestWords(q) : '';
   return h('section', {className:next ? 'card next-step next-question' : 'ticket-question'},
     h('div', {className:'meta ticket-eyeline'}, ticketEyeline(clean((card && card.title) || q.title || ''), words, next), ticketPhone(q)),
-    h('h2', {}, request ? clean(request.title) : words), theirs ? h('p', {className:'preserve-lines', 'data-plain':q.kind === 'relay:answer' ? null : '', 'data-key':'request-words-' + q.id}, clean(theirs)) : null, request ? requestWhole(q) : null, typeof questionCommandRows === 'function' && !request ? questionCommandRows(q.text, 'question-' + q.id) : null, typeof q.arrived === 'string' && q.arrived ? h('p', {className:'meta', 'data-key':'arrived-' + q.id}, q.arrived) : null, card || ideas.length ? null : ticketQuestionFacts(q), card ? ticketCardShown(t, q, card) : ideas.length ? ticketIdeasShown(t, q, ideas) : snapshot ? h('p', {className:'meta'}, 'Waiting for an answer') : h('div', {'data-key':'question-' + q.id, 'data-question':q.id, 'data-ticket':t.id}),
+    h('h2', {}, request ? clean(request.title) : facts ? facts.title : words), facts ? window.QuestionCard.factRows(document, facts) : null, theirs ? h('p', {className:'preserve-lines', 'data-plain':q.kind === 'relay:answer' ? null : '', 'data-key':'request-words-' + q.id}, clean(theirs)) : null, request ? requestWhole(q) : null, typeof questionCommandRows === 'function' && !request ? questionCommandRows(q.text, 'question-' + q.id) : null, typeof q.arrived === 'string' && q.arrived ? h('p', {className:'meta', 'data-key':'arrived-' + q.id}, q.arrived) : null, card || ideas.length ? null : ticketQuestionFacts(q), card ? ticketCardShown(t, q, card) : ideas.length ? ticketIdeasShown(t, q, ideas) : snapshot ? h('p', {className:'meta'}, 'Waiting for an answer') : h('div', {'data-key':'question-' + q.id, 'data-question':q.id, 'data-ticket':t.id}),
     card || ideas.length || snapshot || request ? null : ticketAfterAnswer(t));
 }
 // ORCH-4722: what the person should know for the answer (`orch ask --fact`; the names of the tasks a won't-do
@@ -3902,7 +3903,10 @@ function mountQuestion(host, q, context = {}) {
     if (fresh) { mutation++; accept(fresh); }
     return fresh;
   };
-  const mounted = window.QuestionCard.mount(host, {...q, title:clean(q.title), text:clean(q.text)}, {
+  // ORCH-6599: the Start of a Factory order as a short list of facts, Start filled; Home's one-line row stays as it is
+  const facts = q.kind === 'factory:start' && context.compact !== true ? window.DashHelpers.factoryStartFacts?.(clean(q.title)) : null;
+  const start = facts ? {facts, title:facts.title, options:array(q.options).map(o => ({...o, primary:o.text === 'Start'}))} : {};
+  const mounted = window.QuestionCard.mount(host, {...q, title:clean(q.title), text:clean(q.text), ...start}, {
     plain:context.plain === true,
     compact:context.compact === true,
     fill:context.fill === true,

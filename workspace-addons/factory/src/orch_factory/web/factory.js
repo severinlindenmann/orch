@@ -990,6 +990,8 @@
     if (!array(data.decisions).length) decisions.append(meta('Your helper has not decided anything on its own yet.'));
     view.append(group('grid-2', grants, card('Always asks you', list(alwaysAsks))), decisions);
   }
+  // ORCH-6599: the draft as a normal page (the kit's one safe Markdown view: HTML stays text)
+  const draftText = text => window.FileViewer?.renderMd ? window.FileViewer.renderMd(text) : node('p', text, 'preserve-lines');
   function draftTabs(order, selected) {
     const nav = node('nav', null, 'f-tabs'); nav.setAttribute('aria-label', 'Draft versions');
     for (const d of array(order.drafts)) if (validVersion(d.v)) {
@@ -1155,7 +1157,7 @@
           if (serial !== request) return;
           showNoticesNow(homeData, order, draft);
           // an empty draft says so in words, never an empty box (bug hunt 17 Nov)
-          const body = typeof draft.text === 'string' && draft.text.trim() ? node('pre', draft.text, 'card f-draft') : card('This draft is empty', meta('Nothing has been written in this version yet.'));
+          const body = typeof draft.text === 'string' && draft.text.trim() ? group('card f-draft', draftText(draft.text)) : card('This draft is empty', meta('Nothing has been written in this version yet.'));
           draw = () => view.append(toOrder(heading(order.title, 'Draft · version ' + version, orderLink(order)), order), draftTabs(order, version), ...questionCards(order), body, ...(draft.truncated ? [meta('This draft is too long to show in full here. The end is cut off.')] : []), ...(draftWaiting(order) ? [draftActions(order)] : order.phase === 'draft' ? draftState(order) : []));
         } else {
           // ORCH-5055: while there is no draft from your helper yet, the page shows your own words (version 1)

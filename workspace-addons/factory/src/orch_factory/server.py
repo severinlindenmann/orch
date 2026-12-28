@@ -38,6 +38,8 @@ KIT_FILES = (
     "widgets.js",
     "results.css",
     "results.js",
+    "fileviewer.css",
+    "fileviewer.js",
 )
 WEB_FILES = ("index.html", "factory.css", "factory.js")
 PLAIN = "text/plain; charset=utf-8"
