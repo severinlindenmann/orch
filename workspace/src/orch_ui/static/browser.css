@@ -2,8 +2,8 @@
    top (what you see, how old the picture is, Stop), the tabs when there are two or more, up to three cards of what
    the browser stopped, then the picture scaled to the box. Connection lost: the last picture stays, greyed. */
 .bview{display:flex;flex-direction:column;min-width:0;border:1px solid var(--border);border-radius:var(--r2);background:var(--surface);overflow:hidden}
-.bview-bar{display:flex;align-items:center;gap:var(--s2);min-height:var(--s7);padding:var(--s1) var(--s1) var(--s1) var(--s3);border-bottom:1px solid var(--border)}
-.bview-say{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bview-bar{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:var(--s2);min-height:var(--s7);padding:var(--s1) var(--s1) var(--s1) var(--s3);border-bottom:1px solid var(--border)}
+.bview-say{flex:1 1 var(--s5);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bview-age{flex:none;white-space:nowrap}
 .bview-tabs{display:flex;gap:var(--s1);margin:0;padding:var(--s1) var(--s3);list-style:none;overflow-x:auto;border-bottom:1px solid var(--border)}
 .bview-tab{flex:none;max-width:calc(var(--s9) * 4);padding:var(--s1) var(--s2);border-radius:var(--r1);font-size:var(--fs-meta);color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
