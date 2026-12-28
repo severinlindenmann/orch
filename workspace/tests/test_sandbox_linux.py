@@ -619,6 +619,25 @@ def test_no_other_way_to_a_closed_file_brings_it_out(box, place, own_git):
 
 
 @boxed
+def test_a_folder_closed_by_the_first_helper_hides_nothing_from_the_next(box, place):
+    _, ws = place
+    sandbox_ways.plant(ws)
+    sh(box(), sandbox_ways.CLOSE)
+    try:
+        assert sandbox_ways.WORD not in sh(box(), sandbox_ways.OPEN).stdout
+    finally:
+        sandbox_ways.open_again(ws)
+
+
+@boxed
+def test_another_workspace_beside_this_one_in_the_same_project_is_closed(box, place):
+    _, ws = place
+    sandbox_ways.plant(ws)
+    r = sh(box(root=ws / "sub", work=ws / "sub"), "grep -rl planted .. ; ls ../deep/a/b/.orch")
+    assert "planted" not in r.stdout and ".orch/" not in r.stdout and "tickets" in r.stdout, r
+
+
+@boxed
 def test_a_workspace_in_a_closed_folder_does_not_open_that_folder(box, place):
     _, ws = place
     (ws / ".claude" / "x" / ".orch" / "secrets").mkdir(parents=True)

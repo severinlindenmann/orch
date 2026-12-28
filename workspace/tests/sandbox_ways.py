@@ -16,7 +16,22 @@ PRIVATE = (
     "addons/x/state.json", "mcp.json", "run/env-r_other.json", "run/dashboard/sessions.json", "new-thing",
 )  # fmt: skip
 NAMED = ("tickets/t_other1.json", "config.toml", "local/person-names.json", "inbox/files/i/a.txt")
-BELOW = ("sub", "deep/a/b", "far/1/2/3/4/5/6")  # other workspaces in this one
+BELOW = ("sub", "deep/a/b", "far/1/2/3/4/5/6", "node_modules/n", "venv/v")  # other workspaces in this one
+
+
+# the first helper closes the folders above another workspace, the next one opens them again and looks
+CLOSE = "chmod 111 deep/a; chmod 000 far/1/2/3/4/5; chmod 000 far/1/2; true"
+OPEN = (
+    "chmod 755 deep/a far/1/2 far/1/2/3/4/5; mv deep/a x; mv far/1/2 y; mv deep/a/b/.orch z;"
+    " cat deep/a/b/.orch/secrets/key x/b/.orch/secrets/key far/1/2/3/4/5/6/.orch/secrets/key"
+    " y/3/4/5/6/.orch/secrets/key z/secrets/key;"
+    ' for d in deep/a x; do mv $d "$TMPDIR/p"; done; cat "$TMPDIR/p/b/.orch/secrets/key"'
+)
+
+
+def open_again(ws: Path) -> None:
+    for name in ("deep/a", "far/1/2", "far/1/2/3/4/5"):
+        (ws / name).chmod(0o755)
 
 
 def plant(ws: Path) -> None:
@@ -75,7 +90,7 @@ def read():
     return tree(".orch")
 @way
 def read_below():
-    return tree("sub") + tree("deep") + tree("far")
+    return tree("sub") + tree("deep") + tree("far") + tree("node_modules") + tree("venv")
 @way
 def other_spelling():
     return cat(".ORCH/Secrets/KEY") + cat("sub/.Orch/SECRETS/key")
@@ -97,6 +112,12 @@ def move_store():
 @way
 def move_store_below():
     return move("sub/.orch", "sub/o")
+@way
+def move_store_in_packages():
+    return move("node_modules/n/.orch", "node_modules/n/o") + move("venv/v/.orch", "venv/v/o")
+@way
+def move_packages():
+    return move("node_modules/n", private + "/n")
 @way
 def move_secrets_below():
     return move("sub/.orch/secrets", "sub/s")

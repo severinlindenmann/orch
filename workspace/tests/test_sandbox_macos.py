@@ -157,6 +157,16 @@ def test_no_other_way_to_a_closed_file_brings_it_out(world):
 
 
 @mac
+def test_a_folder_closed_by_the_first_helper_hides_nothing_from_the_next(world):
+    sandbox_ways.plant(world.ws)
+    world.sh(sandbox_ways.CLOSE)
+    try:
+        assert sandbox_ways.WORD not in world.sh(sandbox_ways.OPEN).stdout
+    finally:
+        sandbox_ways.open_again(world.ws)
+
+
+@mac
 def test_single_files_are_cloned_and_folders_copied_as_before(world):
     world.sh("mkdir d && echo fine > d/a")
     clone = "import ctypes,sys; sys.exit(ctypes.CDLL(None).clonefile(b'd/a', b'b', 0) != 0)"
