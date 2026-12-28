@@ -3,6 +3,9 @@ command or changes helpers, add-ons, relay, publish, updates or settings is the 
 signed in (the sign-in link, their own password or the relay)."""
 
 import json
+import os
+import subprocess
+import sys
 
 import pytest
 
@@ -430,3 +433,44 @@ def test_the_owner_answers_every_card(live, monkeypatch, door):  # noqa: F811
     body = {"op": "answer", "args": CARD_ARGS["answer"](tid, ids["setup"])}
     st, _, text = req(port, "POST", "/api/act", body, **kw)
     assert b"Only the owner" not in text and any("answer" in argv for argv in calls), (st, text)
+
+
+# ---- #7023: the owner's own sign-in changes what the Manager may do; nobody else's does ----
+
+MANAGER_SETS = {
+    "manager.limit": ({"dollars": 4}, "limit"),
+    "manager.may": ({"task": "questions", "level": "ask"}, "task_questions"),
+    "manager.always": ({"line": "del", "on": False}, "always"),
+}
+
+
+@pytest.mark.parametrize("op", sorted(MANAGER_SETS))
+@pytest.mark.parametrize("door,right", [("relay", "owner"), ("password", "owner"), ("relay", "member")])
+def test_the_owner_sets_the_manager_from_their_own_sign_in(live, monkeypatch, op, door, right):  # noqa: F811
+    """The people list is on and the orch command really runs: its own check says who the owner is."""
+    from orch import config, people, signin
+
+    root, start, _calls = live
+    path = os.pathsep.join(p for p in sys.path if p)
+
+    def real(argv, **k):
+        """The page's own words and environment; only how the core is found differs (it is not installed here)."""
+        words = argv[argv.index("manager") :]
+        k["env"] = {**k["env"], "PYTHONPATH": path}
+        k.pop("check", None)
+        return subprocess.run([sys.executable, "-m", "orch", *words], check=False, **k)
+
+    monkeypatch.setattr(actions, "_run", real)
+    people.turn_on(root, "Severin", by="human:t")
+    monkeypatch.setattr(signin, "person", lambda r, pid: {"name": "Sev", "owner": True})
+    port = start()
+    args, key = MANAGER_SETS[op]
+    person = "rp_sev01" if door == "relay" else "p_1a2b3c4d5e6f"
+    cookie, page = _relay_signin(monkeypatch, right, door=door, person=person)
+    st, _, body = req(port, "POST", "/api/act", {"op": op, "args": args}, cookie=cookie, page=page)
+    table = config.read(root).get("manager") or {}
+    if right == "owner":
+        assert st == 200, body
+        assert any(k.startswith(key) for k in table), table
+    else:
+        assert st == 403 and b"Only the owner" in body and not table
