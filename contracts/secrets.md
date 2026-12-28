@@ -297,6 +297,10 @@ of this workspace's own stored keys: the same detection as the phone view (`work
   Local evidence writes (`orch check done`, `orch check run`, evidence files) are not sends: they stay strict and refuse
   before the ticket changes or a file is copied, `orch could not compare the evidence with your saved keys, so nothing was
   saved: <reason and way out>`. A readable store with no keys is not unreadable.
+- A text or list sent or saved with named fields (messages, ticket writes, evidence) is also judged by the name of its
+  field (ORCH-6565): `{"client_secret": "<value>"}` is read as `password: <value>`, each line of the value alone and
+  however deep it lies. Plain words and counts under a token or key name (`token: missing`, `tokens: 5200`) and paging
+  names (`next_page_token`) are no secret.
 - Every scan (`orch secret scan`, sends, ticket writes, evidence, the phone view) reads three values as no secret
   (ORCH-2710, ORCH-2806): a printf conversion (`n_tokens=%d`, `tokens: %d (max %d)`, `token='%s'`; a compiled
   program is full of such log strings), a list of ticket ids after a label that is no password or one-time-code
