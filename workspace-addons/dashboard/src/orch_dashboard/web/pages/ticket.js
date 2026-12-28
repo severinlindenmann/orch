@@ -2075,11 +2075,11 @@ async function sandboxAct(op, args, done) {
   if (r.ok) render(); else await sandboxLook(args.ticket);
 }
 function ticketStopped(t) {
-  const rows = array(sandboxOf(t)?.stopped), open = new Map(questions(t).map(q => [q.id, q]));
+  const rows = array(sandboxOf(t)?.stopped);
   if (snapshot || !rows.length || t.status === 'done') return null;
   const row = x => {
-    const q = open.get(x.question) || {}, key = 'sandbox-' + x.question;
-    const say = (answer, done) => sandboxAct('answer', {ticket:t.id, question:x.question, digest:q.digest, answer}, done);
+    const key = 'sandbox-' + x.question;
+    const say = (answer, done) => sandboxAct('answer', {ticket:t.id, question:x.question, digest:x.digest, answer}, done);
     const no = word => ticketButton(word, 'ghost sm', () => say("Don't allow", 'Not allowed. The helper goes on without it.'), {'data-key':key + '-no'});
     const folder = x.kind === 'folder', name = x.state === 'changed' ? 'A request that was changed' : sandboxName(x);
     const facts = x.state === 'changed' ? 'Its words are not the ones orch wrote, so it can’t be allowed. Your helper can ask again.'
@@ -2103,7 +2103,7 @@ function ticketAllowed(t) {
   if (snapshot || !rows.length || t.status === 'done') return null;
   return h('section', {className:'story-section', 'data-key':'sandbox-allowed-' + t.id}, h('div', {className:'section-head'}, h('h2', {}, 'Allowed for this ticket'), h('span', {className:'meta'}, 'Ends when the ticket is done')),
     h('div', {className:'card'}, rows.map(x => h('div', {className:'card-row', role:'group', 'aria-label':sandboxName(x), 'data-key':'sandbox-held-' + x.question}, h('div', {className:'grow'}, h('h3', {}, sandboxName(x)),
-      h('p', {className:'meta'}, (x.kind === 'folder' ? clean(x.shown) + ' · look only' : 'Internet') + ' · allowed by ' + (name(x.by) || 'you') + ' at ' + time(x.at))),
+      h('p', {className:'meta'}, (x.kind === 'folder' ? clean(x.shown) + ' · look only' : 'Internet') + ' · allowed by ' + (name(x.by) || 'you') + ', ' + time(x.at))),
       ticketButton('Take back', 'ghost sm', () => sandboxAct('answer.take_back', {ticket:t.id, question:x.question}, x.kind === 'folder' ? 'Taken back. A helper that works now keeps it until it stops.' : 'Taken back'), {'data-key':'sandbox-back-' + x.question})))));
 }
 // ORCH-4722: what the person should know for the answer (`orch ask --fact`; the names of the tasks a won't-do

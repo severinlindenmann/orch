@@ -1311,8 +1311,7 @@ def answer(
         if q.get("kind") == "sandbox:allow":  # ORCH-4383: it opens something for a helper
             from orch import sandbox_allow
 
-            proved = person or (person_click and via == "phone")
-            sandbox_allow.check_answer(root, tid, q, text, by, proved)
+            sandbox_allow.check_answer(root, tid, q, text, by, person)  # `via` is a word, never a proof
         ownerpick.refuse_card(q, person and str(by).startswith("human:"))
         if not ran and _claims_ran(q, text, decision):
             from orch import runcard

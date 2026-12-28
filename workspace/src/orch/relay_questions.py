@@ -1092,8 +1092,9 @@ def _note_group_refusal(root: Path, msg: dict, why: str, asked: dict | None = No
     chat_groups.note_answer_refused(root, asked, msg, why)
 
 
-# another workspace's work starts or goes on here, or words leave to it: only a person who may start work
-PERSON_KINDS = ("relay:allow", "relay:request", "relay:answer", "relay:loop")
+# another workspace's work starts or goes on here, words leave to it, or a helper's sandbox opens
+# (ORCH-4383): only a person who may start work
+PERSON_KINDS = ("relay:allow", "relay:request", "relay:answer", "relay:loop", "sandbox:allow")
 
 
 def _phone_action(root: Path, asked: dict | None) -> str:
@@ -1221,6 +1222,8 @@ def _apply_answer_checked(root: Path, msg: dict, final: bool = False) -> tuple[s
             by,
             via,
             expected_question_digest=digest,
+            # ORCH-4383: a paired phone (its envelope, not a word in it); a draft keeps its own card answer
+            person=via == "phone" and _phone_action(root, asked) == "allow",
         )
     except LockBusy:
         raise  # ORCH-4802: not refused, only busy: the answer waits for the next pull

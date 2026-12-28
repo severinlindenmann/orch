@@ -26,9 +26,9 @@ function page({snapshot = false, answer = {ok:true}, whole = null} = {}) {
   return c;
 }
 const ticket = (stopped, allowed = []) => ({id:'t_a00001', revision:4, status:'waiting', sandbox:{stopped, allowed},
-  questions:[{id:'q1', kind:'sandbox:allow', digest:'d1'}, {id:'q2', kind:'sandbox:allow', digest:'d2'}, {id:'q3', text:'Which one?'}]});
-const FOLDER = {question:'q1', kind:'folder', what:'/Users/anna/Pictures/Shop photos', shown:'Pictures/Shop photos', why:'Two photos.', state:'ok'};
-const ADDRESS = {question:'q2', kind:'address', what:'photos.example.com', shown:'photos.example.com', why:'Cover pictures.', state:'ok'};
+  questions:[{id:'q1', kind:'sandbox:allow', digest:'newer'}, {id:'q2', kind:'sandbox:allow', digest:'newer'}, {id:'q3', text:'Which one?'}]});
+const FOLDER = {question:'q1', kind:'folder', what:'/Users/anna/Pictures/Shop photos', shown:'Pictures/Shop photos', why:'Two photos.', state:'ok', digest:'d1'};
+const ADDRESS = {question:'q2', kind:'address', what:'photos.example.com', shown:'photos.example.com', why:'Cover pictures.', state:'ok', digest:'d2'};
 
 test('one card for all places; each is allowed on its own, with the digest the page showed', async () => {
   const c = page(), t = ticket([FOLDER, ADDRESS]), card = c.ticketStopped(t);
@@ -58,7 +58,7 @@ test('a refused Allow looks again, and what it found stands until the ticket cha
 });
 test('what is allowed has Take back; a shared copy and a finished ticket show neither', async () => {
   const held = [{...FOLDER, by:'human:Anna', at:'2026-12-28T12:31:00Z'}], c = page(), box = c.ticketAllowed(ticket([], held));
-  assert.match(text(box), /^Allowed for this ticketEnds when the ticket is doneFolder “Shop photos”Pictures\/Shop photos · look only · allowed by Anna at 12:31Take back$/);
+  assert.match(text(box), /^Allowed for this ticketEnds when the ticket is doneFolder “Shop photos”Pictures\/Shop photos · look only · allowed by Anna, 12:31Take back$/);
   await buttons(box)[0].onclick();
   assert.deepEqual(c.calls, [{op:'answer.take_back', args:{ticket:'t_a00001', question:'q1'}}]);
   assert.equal(page({snapshot:true}).ticketAllowed(ticket([], held)), null);

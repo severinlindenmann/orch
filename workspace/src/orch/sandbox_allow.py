@@ -233,7 +233,7 @@ def ask(
         item = {"kind": "address", "what": what, "why": _why(why)}
     mine = [(q, i) for q in t.get("questions") or [] if (i := item_of(q))]
     same = [q for q, i in mine if (i["kind"], _fold(i["what"])) == (item["kind"], _fold(what))]
-    if any(q.get("answer") == NO for q in same):
+    if any(q.get("answer") == NO and not (q.get("decision") or {}).get("replaced_by") for q in same):
         raise Refused(f"The person said no to {what} on this ticket. Go on without it.")
     open_ = [q for q, _ in mine if q.get("answer") is None]
     if old := next((q for q in same if q in open_), None):
@@ -292,6 +292,12 @@ def after_answer(root: Path, tid: str, q: dict, by: str) -> None:
         return [*rows, row]
 
     _change(root, tid, change)
+
+
+def changed(root: Path, tid: str, old: str, q: dict, by: str) -> None:
+    """The person answered again (review.change): what the old answer opened ends, the new one counts."""
+    _change(root, tid, lambda rows: [r for r in rows if r["question"] != old])
+    after_answer(root, tid, q, by)
 
 
 def take_back(root: Path, tid: str, qid: str, by: str) -> dict:

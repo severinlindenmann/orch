@@ -932,8 +932,9 @@ def _mark_sandbox(root: Path, t: dict) -> None:
         view = sandbox_allow.view(root, t)
     except Exception:  # noqa: BLE001 - an older orch, or a file that cannot be read: the question itself still shows
         return
-    if view:
-        t["sandbox"] = view
+    if view:  # each row with the digest of the question it shows: the click is bound to what was seen
+        digests = {q.get("id"): q.get("digest") for q in t.get("questions") or [] if isinstance(q, dict)}
+        t["sandbox"] = {**view, "stopped": [{**x, "digest": digests.get(x["question"])} for x in view["stopped"]]}
 
 
 def _mark_unmerged(t: dict) -> None:

@@ -230,3 +230,52 @@ def test_the_box_gets_the_allowed_folders(proj, tid, home, monkeypatch):
         assert box.looks == (home / "Pictures" / "Shop photos",)
     finally:
         box.end()
+
+
+def test_a_word_that_says_phone_is_no_proof(proj, tid):
+    from orch import review
+
+    q = ask(proj, tid, host="photos.example.com")
+    with pytest.raises(Refused, match="only a person"):
+        say(proj, tid, q, via="phone", person=False)
+    with pytest.raises(Refused, match="only a person"):
+        review.decide(proj, tid, q["id"], "ok", sandbox_allow.YES, by=ME, via="phone")
+    assert not sandbox_allow.allowed(proj, tid)
+
+
+def test_the_review_card_answers_and_changes_it_too(proj, tid):
+    from orch import review
+
+    def hosts():
+        return [r["what"] for r in sandbox_allow.allowed(proj, tid)]
+
+    q = ask(proj, tid, host="photos.example.com")
+    review.decide(proj, tid, q["id"], "ok", sandbox_allow.YES, by=ME, via="dashboard", person=True)
+    assert hosts() == ["photos.example.com"]
+    with pytest.raises(Refused, match="only a person"):
+        review.change(proj, tid, q["id"], "no", by=ME, via="phone")
+    no = review.change(proj, tid, q["id"], "no", by=ME, via="dashboard", person=True)
+    assert no["answer"] == sandbox_allow.NO and hosts() == []
+    with pytest.raises(Refused, match="said no"):
+        ask(proj, tid, host="photos.example.com")
+    again = review.change(proj, tid, no["id"], "ok", sandbox_allow.YES, by=ME, via="dashboard", person=True)
+    assert hosts() == ["photos.example.com"]
+    sandbox_allow.take_back(proj, tid, again["id"], ME)
+    assert hosts() == []
+
+
+def test_from_outside_only_a_paired_phone_answers_it(proj, tid, monkeypatch):
+    from orch import relay
+
+    q = ask(proj, tid, host="photos.example.com")
+    asked = {"ticket": tid, "question_id": q["id"], "question_digest": tickets.question_digest(q)}
+    assert relay._phone_action(proj, asked) == "allow"  # the people list asks for "start work"
+    monkeypatch.setattr(relay, "_answer_asked", lambda root, msg: (asked, ""))
+
+    def sent(frm):
+        msg = {"id": "m1", "from": frm, "body": {"answer": sandbox_allow.YES, "answered_by": f"human:{frm}"}}
+        return relay._apply_answer(proj, msg)[0]
+
+    for frm in ("sub_1", "ws_other"):
+        assert "only a person" in sent(frm) and not sandbox_allow.allowed(proj, tid)
+    assert "answered" in sent("ph_1") and sandbox_allow.allowed(proj, tid)
