@@ -682,13 +682,19 @@ function relayCode(rc){
  const host=String(rc.origin||'').replace(/^https?:\/\//,'');
  if(rc.state==='ready')return panel("Your relay's code",el('div',{class:'form-body'},el('div',{class:'copy-wrap'},el('pre',{class:'copy-box',id:'relay-code'},rc.fingerprint),button('Copy',()=>copy(rc.fingerprint))),
   el('p',{},'Before your relay connects with another relay, you and its admin read your codes to each other on a call.'),
+  // #6101: the name partners see; its address until the admin gives one.
+  el('div',{class:'row'},el('p',{class:'grow',id:'relay-name'},'Partners see this relay as ',el('strong',{},rc.name||host)),button('Change name',()=>relayNameSheet(rc,host),'outline')),
   // ORCH-3778: one quiet line at the bottom, no raw http:// address (owner rule: no Details toggles).
-  el('p',{class:'meta muted'},'Partners reach it at '+(rc.name&&rc.name!==host?rc.name+' ('+host+')':host)+'. Back up the database and the master key together: the keys are kept in the database.')));
+  el('p',{class:'meta muted'},'Partners reach it at '+host+'. Back up the database and the master key together: the keys are kept in the database.')));
  const cmd='orch-relay admin keys new --confirm-lost';
  return panel("Your relay's code",el('div',{class:'form-body'},el('p',{class:'voice-status'},el('span',{class:'chip danger'},'Keys lost'),' This relay cannot show its code: its keys are missing or the master key cannot open them.'),
   el('p',{},'Restore the database and the master key from the same backup. If there is no backup, run this on the server. New keys give this relay a new code: every relay it was connected with must connect again.'),
   el('div',{class:'copy-wrap'},el('pre',{class:'copy-box'},cmd),button('Copy',()=>copy(cmd)))));
 }
+function relayNameSheet(rc,host){let d;
+ const f=form(async f=>{const n=f.elements.relayName.value.trim();await api('/relay-card','PUT',{name:n||null});await orch.close(d);toast('Name saved.');await route();focusMain()},
+  field('Name partners see',input('relayName',rc.name===host?'':rc.name,{maxLength:80,placeholder:'e.g. Acme AG',autocomplete:'off'}),'Leave it empty to show the address, '+host+'. Partners you are connected with see a new name within a day.'),el('div',{class:'actions'},submit('Save')));
+ d=sheet('Name of this relay',f);f.elements.relayName.focus()}
 async function signaturesPage(v){
  const [data,rc]=await Promise.all([api('/signing-keys'),api('/relay-card').catch(()=>null)]);if(v!==epoch)return;const rows=data.workspaces||[];const on=!!data.require_signed;
  const sigAct=(w,path,label,busyLabel,done,cls,key)=>button(label,async()=>{await api('/signing-keys/'+enc(w.workspace)+'/'+path,'POST',{key_id:key.key_id,kind:key.kind});toast(done);await route();focusMain()},cls,busyLabel);
