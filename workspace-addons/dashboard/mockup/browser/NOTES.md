@@ -43,7 +43,7 @@ picture; the product gets the real pictures from the browser add-on's stream.
   one line (`../home/home.html?browser=asks`): "The helper needs you in its browser. <words> · <ticket>" with "Open
   the browser".
 
-## Signed-in sites (ORCH-4537, Linux: the workspace's one browser; replaces the ORCH-1845 draft)
+## Signed-in sites (ORCH-4537, Linux and macOS: the workspace's one browser; replaces the ORCH-1845 draft)
 - browser.html: card "Signed-in sites · N" under "The shared browser": a line per site with "Forget sign-in" (one
   click, the line goes), then "Forget all", which asks once more in place ("You would sign in again on every site.",
   Forget all in the danger style, Cancel). `?signin=sure` shows that.
