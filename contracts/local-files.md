@@ -227,6 +227,10 @@ prompt = "stdin"            # optional: the task goes on stdin instead of the co
   (`permissions.json`), the sign-in for spare computers (`spare-signin.json`, set by a person with `python -m orch.spare use`)
   and add-on consent already live per machine in the orch home, so a committed `config.toml` or
   `addons.json` cannot raise them or switch add-ons on.
+- **Helper sandbox** (ORCH-4379, off by default): `sandbox.json` in the orch home, keyed by the workspace's real path:
+  `{mode: off|on|required, network: open|list|off, hosts: [...], tickets: {<ticket id>: {mode?, network?}}}`. A ticket's entry
+  only narrows. A file that cannot be read refuses every start. A run that began with the sandbox on carries `sandbox` (the
+  start line) and `sandbox_limits` on its run record; with it off nothing is written.
 - Already-tracked orch files that are not shared with the team (shared: `.orch/.gitignore`, `workspace.toml`; the
   list is `TEAM_FILES` in core, every other file under `.orch` is private): `orch private` lists them (the personal
   files by name, the rest as "N other orch files"); `orch private move` (a person only) runs `git rm --cached` on them,
