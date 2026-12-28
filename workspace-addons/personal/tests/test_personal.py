@@ -294,6 +294,8 @@ def test_parts_that_cannot_be_added_say_why(cli):
     code, d = jrun(cli, "add", "nonsense")
     assert code == 2 and "no part called nonsense" in d["error"]
     assert jrun(cli, "remove", "notes")[0] == 0  # never added: nothing to turn off, no error
+    code, out = jrun(cli, "remove", "nonsense")
+    assert code != 0 and "There is no part called nonsense" in str(out)
 
 
 @pytest.mark.parametrize("body", ["{broken", "[]", '"text"', '{"parts": []}', '{"parts": {"notes": 5}}'])
