@@ -17,7 +17,7 @@ w.Element.prototype.checkVisibility??=function(){return this.getClientRects().le
 w.sessionStorage.setItem('orch_admin','demo');
 w.eval(read('workspace-addons/dashboard/mockup/relay/portal-demo.js'));
 w.eval(read('relay/web/kit.js'));
-w.eval(source+`\nwindow.testPortal={route,ticketLabel,plainError,WS_STATE,refreshVisible,refreshAllowed,deliveryLabel,workspaceSheet,networkStatus,phoneState,phoneStatus,phoneKey,phoneSheet,newPhoneSheet,versionLine,personSheet,receiverLine,signOut,get loading(){return pageLoading},get refreshing(){return refreshRunning}};`);
+w.eval(source+`\nwindow.testPortal={route,ticketLabel,plainError,WS_STATE,refreshVisible,refreshAllowed,deliveryLabel,workspaceSheet,networkStatus,phoneState,phoneStatus,phoneKey,phoneSheet,newPhoneSheet,addPersonSheet,versionLine,personSheet,receiverLine,signOut,get loading(){return pageLoading},get refreshing(){return refreshRunning}};`);
 const api=w.testPortal;
 const settle=async()=>{for(let i=0;i<50;i++){await new Promise(r=>setImmediate(r));if(!api.loading&&!api.refreshing)return}throw Error('Page did not settle')};
 const go=async key=>{w.history.replaceState(null,'','#'+key);await api.route();await settle()};
@@ -449,8 +449,25 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
   await go('overview');
   check('ORCH-5668 overview: the new reports of every page are counted',()=>assert.match(d.querySelector('#needs').textContent,/3 new problem reports/));
   w.fetch=real}
+ // ORCH-6528: "Needs you" with rows and the review panel end after their last row.
+ await go('overview');check('ORCH-6528 no stray word after the rows of Needs you',()=>{const n=d.querySelector('#needs');assert.ok(n.querySelector('.needs-row'));assert.deepEqual([...n.childNodes].filter(x=>x.nodeType===3).map(x=>x.data),[])});
+ w.portalDemo.workspaces[0].pending={rev:9,description:'A new text',tags:null};await go('overview');click(d.querySelector('#needs [data-review]'));
+ check('ORCH-6528 no stray word in the review panel',()=>{const r=d.querySelector('#reviews');assert.ok(r.children.length);assert.deepEqual([...r.childNodes].filter(x=>x.nodeType===3).map(x=>x.data),[])});
+ w.portalDemo.workspaces[0].pending=null;click(byText(dlg(),'button','Close'));await wait();
+ {const real=w.fetch;w.fetch=async(url,opts={})=>opts.method==='POST'&&/\/workspaces$/.test(String(url))?{status:200,ok:true,text:async()=>JSON.stringify({prompt:'CONNECT ONCE',group:'g_work'})}:real(url,opts);
+  await go('add');const f=app().querySelector('form');f.elements.name.value='New one';f.elements.group.value='g_work';f.requestSubmit();await wait();await settle();const shown=()=>d.querySelector('#install-prompt')?.textContent;assert.equal(shown(),'CONNECT ONCE');
+  d.activeElement?.blur();w.dispatchEvent(new w.Event('focus'));await wait();await settle();
+  check('ORCH-6528 the connect text is still there after coming back to the window',()=>assert.equal(shown(),'CONNECT ONCE'));w.fetch=real}
+ await go('people');api.addPersonSheet();{const f=dlg().querySelector('form');f.elements.name.value='Clara Close';f.requestSubmit();await wait();await settle();assert.ok(dlg().querySelector('.copy-box'));click(byText(dlg(),'button','Close'));await wait();await settle()}
+ check('ORCH-6528 a person added and closed with Close is in the list',()=>assert.match(text(),/Clara Close/));
+ await go('groups');click(app().querySelector('tbody tr td'));await wait();
+ {const box=()=>d.querySelector('.toasts')?.parentElement;w.orch.toast('Saved');const inPanel=box()===dlg();click(byText(dlg(),'button','Close'));await wait();
+  check('ORCH-6528 a message lies in the open panel, and back on the page when it closes',()=>{assert.ok(inPanel,'in the panel');assert.equal(box(),d.body)})}
+ // A held opening motion keeps the panel's own coordinates: the message inside would lie off the screen.
+ check('ORCH-6528 no panel holds its opening motion after the end',()=>{const rules=read('relay/web/style.css').match(/dialog\.(?:sheet|dialog)\[data-state=opening\]\{[^}]*\}/g);assert.equal(rules.length,2);for(const r of rules)assert.match(r,/ backwards\}$/)});
  let finish;w.fetch=(...args)=>new Promise(resolve=>{finish=()=>resolve(demoFetch(...args))});const late=api.route();api.signOut();w.fetch=demoFetch;finish();await late;
  check('PFX-04 sign out clears key and late requests cannot restore content',()=>{assert.equal(w.sessionStorage.getItem('orch_admin'),null);assert.ok(d.querySelector('[name=token]'));assert.equal(d.querySelector('[name=token]').value,'');assert.equal(d.querySelector('dialog[open]'),null)});
+ click(d.querySelector('#skip-link'));check('ORCH-6528 Skip to content goes to the sign-in title',()=>assert.equal(d.activeElement.textContent,'Sign in'));
  check('ORCH-3049 the version is gone after sign out',()=>assert.equal(d.querySelector('#ver').textContent,''));
  check('ORCH-3748 a ticket shows by title or key, never by its raw id; script errors never show their raw text',()=>{
   assert.equal(api.ticketLabel({ticket:'t_demo09'}),'');assert.equal(api.ticketLabel({ticket:'ORCH-12'}),'ORCH-12');
