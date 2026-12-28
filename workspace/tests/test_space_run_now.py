@@ -434,3 +434,17 @@ def test_a_start_that_went_through_leaves_nothing_on_the_line(proj, sent):
     spaces_work.run_now(proj, sp["id"], [{"item": "d1"}], BY)
     s = spaces.load(proj, sp["id"])
     assert "line" not in s and not any(spaces_work.FREE_WORDS in x["text"] for x in s["log"])
+
+
+def test_taking_one_out_names_the_waits_it_still_has(proj, run, sent):
+    sp = space(proj)
+    for t in ("A", "B", "C"):
+        todo(proj, sp, t)
+    items = [{"item": "d1"}, {"item": "d2", "after": "d1"}, {"item": "d3", "after": "d1"}]
+    rows = ids(spaces_work.run_now(proj, sp["id"], items, BY)["items"])
+    tickets.wait(proj, rows["d2"]["ticket"], "2099-01-01T08:00:00Z", None, BY, also=True)
+    code, out, err = run("space", "unrun", sp["name"], rows["d2"]["key"], "--by", BY)
+    assert code == 0, err
+    assert f"{rows['d2']['key']} still waits until" in out and "starts later" in out
+    code, out, err = run("space", "unrun", sp["name"], rows["d3"]["key"], "--json", "--by", BY)
+    assert code == 0 and json.loads(out)["waits"] == {}

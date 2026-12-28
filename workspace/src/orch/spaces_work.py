@@ -649,12 +649,14 @@ def start_or_line(root: Path, tid: str, by: str, agent: str | None = None) -> st
 def take_out(root: Path, ref, item: str, by: str) -> dict:
     """Take a ticket out of Run now before it starts: off the space's line, or its after-wait cleared (it is
     back in To do, in its stage). Tickets that wait for this one are taken out too. A helper already working
-    is stopped with Stop, not here. Returns {"taken": [keys]}."""
+    is stopped with Stop, not here. Returns {"taken": [keys], "waits": {key: words}}: a taken ticket that
+    still waits for something else (a time, a pull request: `orch wait --also`) starts when that is there."""
     from orch import startwhen
 
     sp = spaces.resolve(root, ref)
     t = _member(root, sp, item)
     taken: list[str] = []
+    waits: dict[str, str] = {}
     with send_lock(root, sp["id"]):
         sp = spaces.load(root, sp["id"])
         todo = [t["id"]]
@@ -676,7 +678,10 @@ def take_out(root: Path, ref, item: str, by: str) -> dict:
                 tickets.wait(root, cur, None, f"ticket:{ref}", by, clear=True)  # its other waits stay
                 hit = True
             if hit:
-                taken.append(_key(root, cur))
+                key = _key(root, cur)
+                taken.append(key)
+                if more := tickets.active_waits(tickets.load(root, cur)):
+                    waits[key] = " and ".join(tickets.wait_words(w, root) for w in more)
                 for o in spaces.tickets_of(root, sp["id"]):  # the ones that wait for this one go too
                     for ow in spaces.ticket_waits(o):
                         other = startwhen._load(root, str(ow.get("ref") or ""))
@@ -684,4 +689,4 @@ def take_out(root: Path, ref, item: str, by: str) -> dict:
                             todo.append(o["id"])
     if not taken:
         raise Refused(f"{spaces._key(t)} does not wait in Run now.")
-    return {"taken": taken}
+    return {"taken": taken, "waits": waits}
