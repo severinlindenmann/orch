@@ -240,7 +240,9 @@ test('the page says which part still loads, and since when an old copy is (ORCH-
   assert.match(one.title, /What you see there is from .+\. The rest of the page is up to date\./);
   assert.equal(ctx.lateNote([{part:'logins', words:'Logins', since:null}, {part:'signins', words:'Logins', since:null}, {part:'runs', words:'Helpers at work', since:null}]).word,
     'Still loading: Logins and 1 more');
-  assert.match(ctx.lateNote([{part:'all', words:'', since:at}]).word, /^Last updated \S/);
+  const whole = ctx.lateNote([{part:'all', words:'', since:at}]);
+  assert.equal(whole.word, 'Loading new changes');
+  assert.match(whole.title, /^The page is from \S/);
 });
 test('while offline the Start and Try again buttons are off and come back with the connection', () => {
   const {ctx, connection} = pageContext();

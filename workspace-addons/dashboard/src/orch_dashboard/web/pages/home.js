@@ -897,11 +897,11 @@ function paintSlowNote() {
 // restart or a quiet time the page shows the copy of before at once. The note says so until the new copy is here.
 function lateNote(late) {
   const list = array(late), whole = list.find(p => p.part === 'all'), at = v => window.UI?.stamp ? window.UI.stamp(new Date(v)) : new Date(v).toTimeString().slice(0, 5);
-  if (whole) return {word:'Last updated ' + at(whole.since), title:'orch is reading what changed since. It shows here by itself.'};
+  if (whole) return {word:'Loading new changes', title:'The page is from ' + at(whole.since) + '. What changed since shows here by itself.'};
   if (!list.length) return null;
   const names = [...new Set(list.map(p => clean(p.words)))], since = list.map(p => p.since).filter(Boolean).sort()[0];
   return {word:'Still loading: ' + names[0] + (names.length > 1 ? ' and ' + (names.length - 1) + ' more' : ''),
-    title:(since ? 'What you see there is from ' + at(since) + '. ' : '') + 'The rest of the page is up to date.'};
+    title:(names.length > 1 ? names.join(', ') + '. ' : '') + (since ? 'What you see there is from ' + at(since) + '. ' : '') + 'The rest of the page is up to date.'};
 }
 globalThis.window?.addEventListener?.('orch:state', e => slowNote('late', snapshot ? null : lateNote(e.detail?.late)));
 function paintSlowBox(box, note) {

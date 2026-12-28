@@ -189,6 +189,7 @@ Home: the question is body text; answering moves the card out, the next one in, 
 - `home.html?late=part`: one part of the page takes too long. The page is there, that part shows what it said last, and
   the top bar says "Still loading: Settings" (two or more: "Still loading: Settings and 1 more").
 - `home.html?late=all`: right after a restart, an update or a long quiet time the page shows the copy of before at once
-  and says "Last updated 22:14" until the new one is there, by itself.
+  and says "Loading new changes" until the new one is there, by itself.
+- On a phone a long name ends with an ellipsis: the top bar stays one line, so the page never moves down.
 - Both use the calm word of ORCH-3772 (small amber dot, longer words in the hover text), never a banner.
 - `home.html?slow`: Health says "Slow: Settings, 15 s" for 15 minutes when a part took more than 10 seconds.

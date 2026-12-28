@@ -16,7 +16,7 @@ $ orch stop
 
 **Never stuck** (ORCH-6428): the page does not wait for its slowest part. Each part has a time limit; a part that takes
 longer shows what it said last, and the top bar says "Still loading: <part>". Right after a restart, an update or a
-change of the add-ons the page shows the copy of before at once with "Last updated <time>", then the new one by itself.
+change of the add-ons the page shows the copy of before at once with "Loading new changes", then the new one by itself.
 A part or an answer that took more than 10 seconds is named in Health on Home for 15 minutes; `orch dashboard health`
 says the same in the terminal.
 
