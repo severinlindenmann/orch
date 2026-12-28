@@ -523,7 +523,7 @@ function copiesCard(settings) {
   const mode = copiesModeOf(settings), on = mode !== 'off', busy = settingsBusy.has('copies');
   const disk = settings.copies_disk, off = snapshot || busy, noCopies = settings.copies_possible === false;
   const cap = h('select', {className:'input copies-max', 'aria-label':'Most copies at the same time', 'data-key':'settings-copies-max', disabled:off},
-    [1, 2, 3, 4, 5, 6, 8, 10, 20].map(n => h('option', {value:String(n)}, String(n))));
+    [...new Set([1, 2, 3, 4, 5, 6, 8, 10, 20, settings.copies_max || 3])].sort((a, b) => a - b).map(n => h('option', {value:String(n)}, String(n))));
   cap.value = String(settings.copies_max || 3);
   const setup = copySetupEditing && !snapshot
     ? h('div', {className:'copies-setup-edit'}, h('input', {type:'text', className:'input copies-setup', maxLength:500, value:settings.copy_setup || '', placeholder:'For example: install the packages', 'aria-label':'Get each working copy ready with', 'data-key':'settings-copy-setup', disabled:busy}),

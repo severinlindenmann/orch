@@ -120,7 +120,8 @@ def test_no_copy_is_offered_from_a_hidden_folder(proj, run, tid, helper, tmp_pat
     f.parent.mkdir(parents=True)
     f.write_text("x\n", encoding="utf-8")
     code, _, err = run("check", "done", tid, "c1", "--file", str(f))
-    assert code == 2 and "must be inside" in err and "Next:" not in err
+    assert code == 2 and "must be inside" in err
+    assert "ticket attach" not in err  # the way on is named (ORCH-6532), a copy of this file is not
 
 
 CARD = ("--plan", "The plan", "--file", "plan.md")
