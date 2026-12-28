@@ -151,7 +151,8 @@ def same(root: Path, folder: Path, entry: dict) -> bool:
     """The files the command runs hold the same in this copy of the workspace; one the copy lacks runs
     nothing."""
     top = root.resolve()
-    return all(
-        _content(os.path.join(folder, f)) in ("missing", _content(os.path.join(top, f)))
-        for f in _files(top, entry, relative=True)
-    )
+    for f in _files(top, entry, relative=True):
+        there = _content(os.path.join(folder, f))
+        if there == "unreadable" or there not in ("missing", _content(os.path.join(top, f))):
+            return False
+    return True
