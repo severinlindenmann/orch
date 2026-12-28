@@ -397,7 +397,10 @@ class Computer:
         try:
             with self._state() as st:  # what a crash leaves behind tells the next start what ran
                 st["seen"][rid].update({"running": m, "body": body})
-                st["tickets"][tid] = {"ends_ms": body["allow"]["ends_ms"], "until": body["ok"]["until"]}
+                # every login this ticket ever got: its work folder may hold it
+                got = {*st["tickets"].get(tid, {}).get("given", []), *body["args"].get("logins", [])}
+                a, ok = body["allow"], body["ok"]
+                st["tickets"][tid] = {"ends_ms": a["ends_ms"], "until": ok["until"], "given": sorted(got)}
             return self._run_now(m, body, had)
         finally:
             with self._lock:
@@ -436,7 +439,12 @@ class Computer:
             return self._answer(m, "cancelled", o.why)
         # every stored login, not only the named ones: an earlier command may have left one in the work folder
         values = sorted((v.encode() for v in had.values()), key=len, reverse=True)
-        given = [v.encode() for v in logins.values()] if o.cut or o.why else []
+        got = (
+            self._read("state.json").get("tickets", {}).get(tid, {}).get("given", [])
+            if o.cut or o.why
+            else []
+        )
+        given = [had[n].encode() for n in got if n in had]
         out, err = (_hide(x, values, given) for x in (o.out, o.err))
         cut = o.cut or max(len(out), len(err)) > wire.OUT_MOST
         out, err = out[: wire.OUT_MOST], err[: wire.OUT_MOST]

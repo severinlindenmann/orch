@@ -315,6 +315,9 @@ def test_cut_output_does_not_tell_the_first_letters_of_a_login_the_command_does_
     c.set_login("PGPASSWORD", "hunter2-long")
     _, (_, out, _, _) = ask(c, ws, pub, ws.request(pub["seal"], ws.body("x")))
     assert out == b"guess hunt"
+    ask(c, ws, pub, ws.request(pub["seal"], ws.body("x", logins=["PGPASSWORD"])))
+    _, (_, out, _, _) = ask(c, ws, pub, ws.request(pub["seal"], ws.body("cat what the last one kept")))
+    assert out == b"guess "
 
 
 @pytest.mark.parametrize("how", [{"cut": True}, {"why": "timeout", "exit": None}])
