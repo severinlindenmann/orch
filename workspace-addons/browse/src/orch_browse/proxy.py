@@ -216,6 +216,9 @@ class OpenFilter(Filter):
 class _Server(socketserver.ThreadingTCPServer):
     daemon_threads = True
     allow_reuse_address = False
+    # Connections that may wait. A page opens dozens at once; before Python 3.15 only 5 may wait, and on a busy
+    # computer the system resets the rest (ORCH-6553). Each one still meets every check when its turn comes.
+    request_queue_size = 128
     filter: Filter
 
 

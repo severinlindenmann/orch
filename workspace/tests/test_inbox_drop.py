@@ -102,6 +102,31 @@ def test_a_put_item_dropped_again_stays_on_its_ticket(proj):
     assert all((_row(proj, x["id"])["ticket"] or {}).get("id") == tid for x in again["items"])
 
 
+@pytest.mark.parametrize("source, frm", [("computer", ""), ("phone", "ph_anna")])
+def test_the_same_file_and_words_go_on_a_second_ticket(proj, source, frm):
+    """ORCH-6547: one price list for two tickets. The second time the page said "Kept in the Inbox", yet it
+    was in no Inbox and on no second ticket: orch took it for a repeat of the first."""
+    one, two = _ticket(proj, "Kitchen"), _ticket(proj, "Bathroom")
+
+    def hand_in(batch):
+        ids = []
+        for kw in ({"files": [("prices.txt", b"tap 40\n")]}, {"text": "please compare"}):  # one call each
+            r = inbox_drop.drop(proj, source=source, frm=frm, batch=batch, by=ME, **kw)
+            ids += [x["id"] for x in r["items"]]
+        return ids
+
+    first = hand_in("b_first000")
+    inbox_drop.put(proj, ["b_first000"], one, how="person", by=ME)
+    second = hand_in("b_second00")
+    assert not set(first) & set(second)
+    assert hand_in("b_second00") == second, "a retry of the same drop is the same item"
+    r = inbox_drop.put(proj, ["b_second00"], two, how="person", by=ME)
+    assert sorted(r["put"]) == sorted(second)
+    assert (proj / ".orch" / "tickets" / two / "artifacts" / "prices.txt").read_bytes() == b"tap 40\n"
+    assert hand_in("b_second00") == second and inbox_drop.listing(proj)["counts"]["waiting"] == 0
+    assert {(_row(proj, m)["ticket"] or {}).get("id") for m in first} == {one}
+
+
 def test_limits_per_source_and_size(proj, monkeypatch):
     with pytest.raises(Refused, match="over 25 MB"):
         inbox_drop.drop(proj, [("big.bin", b"x" * (inbox_drop.FILE_MAX + 1))], by=ME)

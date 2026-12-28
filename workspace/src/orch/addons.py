@@ -973,7 +973,9 @@ def run_uv(args: list[str]) -> None:
     uv = _which_uv()
     if not uv:
         raise Refused("uv is not installed. Run the orch install script first.")
-    r = subprocess.run([uv, *args], text=True, capture_output=True)
+    # compiled while installing, not at the first start (ORCH-6518); the person's setting wins
+    env = {"UV_COMPILE_BYTECODE": "1", **os.environ}
+    r = subprocess.run([uv, *args], env=env, text=True, capture_output=True)
     if r.returncode != 0:
         raise Refused(f"uv failed: {(r.stderr or r.stdout).strip()[-600:]}")
 

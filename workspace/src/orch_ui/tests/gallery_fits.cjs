@@ -57,6 +57,7 @@ const MEASURE = () => {
   for (const p of all('F15', '#chat-work .chat-pick')) if (box(p).top < box(p.parentElement).top) bad.F15.push('the @ list stands above its sample');
   for (const s of all('F16', '.ui-native-select')) if (box(s).width > 2 || box(s).height > 2) bad.F16.push(`the hidden list under "${s.getAttribute('aria-label') || s.name}" is ${Math.round(box(s).width)} x ${Math.round(box(s).height)} px`);
   for (const t of all('F17', '.result[data-size=sm] .result-prtitle')) if (box(t).bottom > box(t.closest('.result-body')).bottom + 1) bad.F17.push(`"${words(t)}" is cut by ${Math.round(box(t).bottom - box(t.closest('.result-body')).bottom)} px`);
+  inside('F18', '#g-narrow-tile .wall-acts :is(a,.btn)', '.wall-tile');   // a pinned tile beside an open pane (ORCH-6559)
   return bad;
 };
 

@@ -75,6 +75,13 @@ def test_every_account_full_says_when_the_first_starts_again_and_no_impossible_f
     assert "ben starts again first" in near.look(full3(), ws, starts, at=AT).text
 
 
+def test_an_account_filled_by_starts_on_their_way_is_counted_too(ws):
+    """ORCH-6527: three accounts, no start has room, and one of them reads 97%: "Both accounts are full" was wrong."""
+    rows = [acc("anna", 97, active=True), acc("ben", 100), acc("TEAMCO", 100, back=LATER)]
+    got = near.look(rows, ws, {"account": None, "rooms": 0, "until": SOON}, at=AT)
+    assert got.all_full and got.text.startswith("All 3 accounts are full. ")
+
+
 def test_every_account_full_names_the_fix_that_is_possible(ws):
     off = [*full3(), acc("dora", on=False)]
     assert near.look(off, ws, moves=True, at=AT).fix == "turn another account on with orch usage on dora"

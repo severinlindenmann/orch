@@ -181,7 +181,7 @@
   const fileRows = () => S.rows.filter(r => r.type === 'file').map(r => r.f);
 
   // ---- marking the words found (nodes only, never innerHTML)
-  const words = () => fold(S.q).split(/\s+/).filter(Boolean);
+  const words = () => fold(S.q).split(/[\s"“”„«»]+/).filter(Boolean);  // quote marks are not looked for (index.QUOTES)
   function marked(text, ws, cls) {
     const span = el('span', cls), f = fold(text); let at = 0;
     if (f.length !== text.length) { span.textContent = text; return span; }  // folding changed the length: no marks
@@ -743,6 +743,7 @@
     }
     if (params.get('view') === 'grid' || params.get('view') === 'list') S.view = S.userView = params.get('view');
     if (params.get('q')) { S.q = params.get('q'); q.value = S.q; }
+    else if (q.value) S.q = q.value;  // typed while the page was still loading
     await draw();
     if (params.get('pane')) pane(params.get('pane'));
     if (params.get('pick')) { const r = S.rows.find(x => x.type === 'file' && x.f.name === params.get('pick')); if (r) { select(r.key); if (phone()) pane('preview'); } }

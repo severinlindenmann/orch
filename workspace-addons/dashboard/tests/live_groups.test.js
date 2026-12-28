@@ -179,3 +179,8 @@ test('ORCH-1755: the Manager (a session without a ticket) takes screenshots: kep
     Object.assign(global, saved);
   }
 });
+
+test('a hint longer than the message box stays on one line on a phone, not cut through its second line (ORCH-6547)', () => {
+  const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
+  assert.match(css, /\.live-msg textarea::placeholder\{[^}]*white-space:nowrap;overflow:hidden;text-overflow:ellipsis\}/);
+});

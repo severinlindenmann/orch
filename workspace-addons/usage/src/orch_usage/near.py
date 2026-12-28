@@ -127,14 +127,16 @@ def _raise_words(row: dict, w: _Win) -> str:
 def _all_full(
     accounts: list[dict],
     fulls: list[dict],
+    count: int,
     root: Path,
     at: datetime,
     moves: bool,
     until: datetime | None,
 ) -> Near:
-    """Nobody has room: when the first one starts again, and only a fix that gives room now."""
+    """Nobody has room: when the first one starts again, and only a fix that gives room now. `count`: every account
+    that takes work, also one that only the starts on their way fill (its own number is still under 100%)."""
     back = _first_back(fulls, at)
-    text = onebox.many_full(len(fulls)) + "."
+    text = onebox.many_full(count) + "."
     if until:  # one account per helper: the start's own judgement of the time
         first = next((r for r in fulls if _back(r, at) == until), None)
         back = (until, first)
@@ -172,7 +174,7 @@ def look(
     fulls = [a for a in takers if _full(a, at)]
     until = onebox.to_time(starts["until"]) if starts and not starts["account"] else None
     if len(fulls) > 1 and (until or len(fulls) == len(takers)):
-        return _all_full(accounts, fulls, root, at, moves or starts is not None, until)
+        return _all_full(accounts, fulls, len(takers), root, at, moves or starts is not None, until)
     if starts and starts["account"]:
         about = [a for a in takers if a.get("id") == starts["account"]] if starts["rooms"] == 1 else []
     elif starts or moves:

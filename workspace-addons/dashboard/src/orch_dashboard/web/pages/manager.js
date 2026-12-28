@@ -214,7 +214,9 @@ function managerPage() {
   const notice = mgNotice(d), needs = mgArr(d.needs), filled = !String(notice?.innerHTML || '').includes('btn primary');
   const tile = (key, label, ...value) => h('div', {className:'stat-tile', 'data-key':'mgr-n-' + key}, h('span', {className:'stat-label'}, label), ...value);
   const tab = route().tab || 'tasks';
-  return fragment(heading(MG_NAME, mgSub(d), {actions:fragment(live ? h('button', {type:'button', className:'btn outline', 'data-mgr':'talk', 'data-key':'mgr-talk', disabled:mgUi.busy.has('talk')}, mgUi.busy.has('talk') ? 'Opening…' : 'Talk to it') : null, mgSwitch(d))}), notice,
+  // ORCH-6547: the tool is not signed in or cannot be reached: Talk to it is off and the shared sentence says why (a click did nothing)
+  const out = live && window.LiveNew?.signedOut?.() && !liveBarNewOpen(state.sessions, 'manager');
+  return fragment(heading(MG_NAME, mgSub(d), {actions:fragment(live ? h('button', {type:'button', className:'btn outline', 'data-mgr':'talk', 'data-key':'mgr-talk', disabled:mgUi.busy.has('talk') || !!out}, mgUi.busy.has('talk') ? 'Opening…' : 'Talk to it') : null, mgSwitch(d))}), out ? window.LiveNew.signInFor('mgr-sign-in') : null, notice,
     h('div', {className:'mgr-stats' + (d.on ? '' : ' is-off'), 'data-key':'mgr-stats'},
       tile('needs', 'Needs you', h('span', {className:'stat-value'}, String(needs.length))),
       tile('done', 'Done lately', h('span', {className:'stat-value'}, String(d.done || 0))),
