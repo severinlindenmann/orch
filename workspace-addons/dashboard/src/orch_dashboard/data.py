@@ -934,7 +934,10 @@ def _mark_sandbox(root: Path, t: dict) -> None:
         return
     if view:  # each row with the digest of the question it shows: the click is bound to what was seen
         digests = {q.get("id"): q.get("digest") for q in t.get("questions") or [] if isinstance(q, dict)}
-        t["sandbox"] = {**view, "stopped": [{**x, "digest": digests.get(x["question"])} for x in view["stopped"]]}
+        t["sandbox"] = {
+            **view,
+            "stopped": [{**x, "digest": digests.get(x["question"])} for x in view["stopped"]],
+        }
 
 
 def _mark_unmerged(t: dict) -> None:

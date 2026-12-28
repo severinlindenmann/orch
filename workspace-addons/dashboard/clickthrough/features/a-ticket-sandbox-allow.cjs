@@ -46,9 +46,8 @@ module.exports = {
       const swipe = page.locator('.swipe-card:not([aria-hidden])').first();
       await swipe.getByText('cards.example.com').first().waitFor({ timeout: 20000 });
       await act('review.answer', async () => {
-        await page.getByRole('button', { name: /Allow for this ticket/ }).first().click();
-        const send = page.locator('.swipe-bar').getByRole('button', { name: /^(Send|Use|Answer|OK)/ }).first();
-        if (await send.isVisible().catch(() => false) && await send.isEnabled()) await send.click({ timeout: 3000 }).catch(() => {});
+        await swipe.getByText('Allow for this ticket').first().click();
+        await page.getByRole('button', { name: /Use Allow for this ticket/ }).click();
       });
       await open('#ticket/' + id);
       await held.waitFor({ timeout: 20000 });

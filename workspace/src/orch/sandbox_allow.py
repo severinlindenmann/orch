@@ -104,7 +104,8 @@ def never(root: Path, path: str) -> str | None:
     if _inside(home, path):
         return "Holds your whole home folder. Allow a folder inside it."
     parts = [x for x in _fold(path).replace("\\", "/").split("/") if x]
-    if any(x.startswith(".") for x in parts):
+    below = _fold(path)[len(_fold(home)) :] if _inside(path, home) else _fold(path)
+    if any(x.startswith(".") for x in below.replace("\\", "/").split("/")):
         return "Holds keys or settings of this computer. A ticket can’t be allowed to open it."
     if _inside(path, home):
         rel = [x for x in _fold(path)[len(_fold(home)) :].replace("\\", "/").split("/") if x]
