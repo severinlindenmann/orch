@@ -546,6 +546,20 @@ def test_sync_all_scans_once_for_multiple_contacts(dm, monkeypatch):
         assert chat.dm_read(root, ws)["messages"][0]["text"] == ws
 
 
+def test_a_stopped_text_says_why_on_the_command_line(dm, monkeypatch, capsys):
+    """ORCH-6537: it said only "Not sent."; the reason (here a key in the text) names what to do."""
+    from orch import cli_chat
+
+    root, _ = dm
+
+    def stopped(*a, **k):
+        raise Refused("The message has a GitHub token in its text, so nothing was sent. Remove it and send again.")
+
+    monkeypatch.setattr(relay, "send_text", stopped)
+    cli_chat.dispatch(cli.build_parser(show_all=True).parse_args(["chat", "send", WS, "the key"]), root)
+    assert "Not sent: The message has a GitHub token in its text" in capsys.readouterr().out
+
+
 def test_retry_cli_client_id(dm, monkeypatch, capsys):
     import json
 

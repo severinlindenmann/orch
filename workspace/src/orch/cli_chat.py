@@ -632,6 +632,8 @@ def _dispatch_dm(args, root):
             client_id=args.client_id,
         )
         text = {"sending": "Sending…", "delivered": "Delivered.", "failed": "Not sent."}[data["state"]]
+        if data["state"] == "failed" and data.get("error"):
+            text = f"Not sent: {data['error']}"  # ORCH-6537: why, and what to do
     else:
         return False
     _out(args, data, text)

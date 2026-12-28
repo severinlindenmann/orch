@@ -421,6 +421,15 @@ test('ORCH-5122: a text and a task the relay refused say Not sent with the reaso
   assert.match(view, /Task you handed over · from ticket ORCH-7/); assert.match(view, /badge needs[^}]*}[^\]]*Not sent/);
   assert.doesNotMatch(view, /Waiting for/);
 });
+test('ORCH-6537: a text orch stopped says why, it does not send the person to the connection', () => {
+  const c = context(), why = 'The message has a GitHub token in its text at column 12, so nothing was sent. Remove it and send again.';
+  vm.runInContext(`chatDm.threads.set('${WS}', {messages:[{id:'m1', at:'2026-12-28T09:00:00Z', by:'you', text:'the key', state:'failed', error:${JSON.stringify(why)}}]});`, c);
+  let view = JSON.stringify(c.chatDmThread());
+  assert.match(view, /Not sent: The message has a GitHub token in its text/); assert.doesNotMatch(view, /Check the connection/); assert.match(view, /Try again/);
+  vm.runInContext(`chatDm.threads.get('${WS}').messages[0].error = ''`, c);
+  view = JSON.stringify(c.chatDmThread());
+  assert.match(view, /Not sent\. Check the connection\./);  // nobody knows why: as before
+});
 // ORCH-3471 (owner, 16 Dec): a text from another workspace that orch sorted gets the same line with Move as a phone text
 test('ORCH-3471: a sorted text from a workspace shows where it went with Move, in place of Picked up; ours never', () => {
   const c = context();
