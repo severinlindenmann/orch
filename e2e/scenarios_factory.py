@@ -458,8 +458,12 @@ def _a22_body(e, H, M):
     host, member = H, M
     hroot = H.w.root
 
-    def fac(*args, data=None, ok=True):
-        rc, out, err = H.w.sh(["orch", "factory", *args, *(["--file", "-"] if data is not None else []), "--json"], input=data)
+    def fac(*args, data=None, ok=True, person=False):
+        cmd = ["orch", "factory", *args, *(["--file", "-"] if data is not None else []), "--json"]
+        if person:  # an ask adds the other workspace to a chat: a person at a terminal, a name in --by is no proof (ORCH-6481)
+            rc, out, err = e.at_terminal(cmd, cwd=H.w.root, env=H.w.env)
+        else:
+            rc, out, err = H.w.sh(cmd, input=data)
         if ok:
             check(rc == 0, f"orch factory {' '.join(map(str, args))[:70]} exit {rc}: {(err or out).strip()[-300:]}")
             return json.loads(out)
@@ -497,13 +501,17 @@ def _a22_body(e, H, M):
 
     before = len(inbox())
     # test 6: a password in a picture: the whole ask is refused and nothing leaves
-    text = fac("ask", order, "1", who, "--item", "2", "--by", "human:tester", ok=False)
+    text = fac("ask", order, "1", who, "--item", "2", "--by", "human:tester", ok=False, person=True)
     check("password" in text.lower() or "key" in text.lower(), f"the refusal does not say what was found: {text[:200]}")
     check(len(inbox()) == before, "something reached the other workspace although a picture held a secret")
     asks = [t for t in _json_of(H.o("ticket", "list", "--all", "--json", by=None)[1]) if (t.get("ext") or {}).get("factory", {}).get("role") == "ask"]
     check(not asks, "an ask ticket was made although nothing could be sent")
-    # test 1: ask with the first item only
-    res = fac("ask", order, "1", who, "--item", "0", "--by", "human:tester")
+    # a script that only writes a person's name is a helper's call: refused, and nothing leaves
+    text = fac("ask", order, "1", who, "--item", "0", "--by", "human:tester", ok=False)
+    check("A helper cannot add a workspace" in text, f"a script with a person's name was not refused as a helper: {text[:200]}")
+    check(len(inbox()) == before, "something reached the other workspace although no person asked")
+    # test 1: a person asks with the first item only
+    res = fac("ask", order, "1", who, "--item", "0", "--by", "human:tester", person=True)
     check(res["state"] in ("delivered", "queued") and res["items"] == 1 and res["pictures"] == 1, f"ask result: {res}")
     def _arrived():  # delivery takes longer on a loaded machine: wait for the card and the question, do not read once
         got = inbox()
@@ -523,7 +531,7 @@ def _a22_body(e, H, M):
     # the other side answers; the answer lands on the ask, never on the stop
     M.w.o("relay", "group", "answer", question["id"], "Keep the date visible", by=None)
     H.w.o("relay", "inbox", by=None)
-    sub = next(t for t in _json_of(H.o("ticket", "list", "--all", "--json", by=None)[1]) if (t.get("ext") or {}).get("factory", {}).get("role") == "ask")
+    sub = _json_of(H.o("ticket", "show", res["ticket"], "--json", by=None)[1])
     got = next(q for q in sub["questions"] if q.get("kind") is None)
     check(got.get("answer") == "Keep the date visible" and str(got.get("answered_by", "")).startswith("agent:"), f"answer on the ask: {got}")
     # a person decides: the ask is closed
