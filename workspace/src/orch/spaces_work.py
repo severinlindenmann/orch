@@ -330,7 +330,11 @@ def _picked(agent: str | None) -> dict:
 
 
 def _entry(tid: str, by: str, model: str | None, agent: str | None) -> dict:
-    """One place in the line. `agent` only when the person picked a tool: an older orch does not know it."""
+    """One place in the line. `agent` only when the person picked a tool: an older orch does not know it.
+    The background pass starts it later with no helper tool around it, so who asked is settled here: asked for
+    from inside a helper it is the helper's, whatever name came with it, and counts toward the daily limit."""
+    if by.startswith("human:") and (tool := tickets.agent_tool()):
+        by = f"agent:{tool}"  # as runs._pending_add_locked does for the workspace's own line
     return {
         "ticket": tid,
         "by": by,
@@ -340,8 +344,9 @@ def _entry(tid: str, by: str, model: str | None, agent: str | None) -> dict:
     }
 
 
-def _put_in_line(root: Path, sid: str, entries: list[dict], by: str) -> None:
-    """Add tickets to the space's line (after the ones there; one already in it keeps its place)."""
+def _put_in_line(root: Path, sid: str, entries: list[dict], by: str, *, say: bool = True) -> None:
+    """Add tickets to the space's line (after the ones there; one already in it keeps its place).
+    say=False: no line in the space's history (run_now says at its end which ones wait)."""
     if not entries:
         return
 
@@ -355,7 +360,7 @@ def _put_in_line(root: Path, sid: str, entries: list[dict], by: str) -> None:
         s["line"] = _line(s) + new
 
     keys = ", ".join(_key(root, e["ticket"]) for e in entries)
-    spaces.update(root, sid, fn, by, f"{keys} {FREE_WORDS}")
+    spaces.update(root, sid, fn, by, f"{keys} {FREE_WORDS}" if say else None)
 
 
 def _drop_from_line(root: Path, sid: str, ids: set[str], by: str, text: str | None) -> list[str]:
@@ -435,7 +440,9 @@ def run_now(root: Path, ref, items, by: str, *, model: str | None = None, agent:
     checked first: one that cannot run refuses the whole call and nothing changes. Then each to-do becomes a
     ticket; one with an "after" waits until that one is finished (Review or Done: the start-when wait, woken
     by the background pass); the others start while the space has room and the rest wait for a free helper
-    (the space's line, started by start_line). A start that fails on the way puts that one in the line too.
+    (the space's line, started by start_line). A start that fails on the way leaves that one in the line too.
+    Every one that does not wait for another is on the line before the first start and leaves it after its
+    own: a call stopped on the way (the dashboard's time limit) leaves no ticket behind that nothing starts.
     Returns {"items": [{"item", "ticket", "key", "made", "state": started|line|after, "after"?, "why"?}]}."""
     from orch import modelpick, startwhen
 
@@ -444,7 +451,6 @@ def run_now(root: Path, ref, items, by: str, *, model: str | None = None, agent:
     sp = spaces.resolve(root, ref)
     spaces._open(sp)
     want = _parse_items(sp, items)
-    out: list[dict] = []
     with send_lock(root, sp["id"]):
         sp = spaces.load(root, sp["id"])  # again under the lock
         spaces._open(sp)
@@ -467,11 +473,17 @@ def run_now(root: Path, ref, items, by: str, *, model: str | None = None, agent:
                 tids[x["item"].casefold()] = tid
             else:
                 tids[x["item"].casefold()] = f["ticket"]["id"]
+            if x["after"] is None:
+                entry = _entry(tids[x["item"].casefold()], by, model, agent)
+                _put_in_line(root, sp["id"], [entry], by, say=False)
         sp = spaces.load(root, sp["id"])
-        line: list[dict] = []
-        for x in want:
+        waits: list[str] = []  # the keys that stay on the line, for the history
+
+        rows: dict[str, dict] = {}
+        # the waits first: they take no time, a start does
+        for x in sorted(want, key=lambda x: x["after"] is None):
             tid = tids[x["item"].casefold()]
-            row = {
+            row = rows[x["item"]] = {
                 "item": x["item"],
                 "ticket": tid,
                 "key": _key(root, tid),
@@ -491,24 +503,26 @@ def run_now(root: Path, ref, items, by: str, *, model: str | None = None, agent:
                             tickets.set_model(root, tid, model, by)
                 except Refused as e:  # cannot happen for a fresh chain; said in its row, never half silent
                     row.update(state="line", why=str(e))
-                    line.append(_entry(tid, by, model, agent))
-                out.append(row)
+                    _put_in_line(root, sp["id"], [_entry(tid, by, model, agent)], by, say=False)
+                    waits.append(row["key"])
                 continue
             if not _has_room(root, sp):
                 row.update(state="line")
-                line.append(_entry(tid, by, model, agent))
-                out.append(row)
+                waits.append(row["key"])
                 continue
             try:
                 runs.start(root, tid, by, model=model, agent=agent, addons_win=True)
                 row.update(state="started")
             except runs.Busy as e:  # the workspace's own line has it now; it starts from there
                 row.update(state="line", why=str(e))
-            except Refused as e:
+            except Refused as e:  # it keeps its place in the space's line
                 row.update(state="line", why=str(e))
-                line.append(_entry(tid, by, model, agent))
-            out.append(row)
-        _put_in_line(root, sp["id"], line, by)
+                waits.append(row["key"])
+                continue
+            _drop_from_line(root, sp["id"], {tid}, by, None)
+        out = [rows[x["item"]] for x in want]
+        if waits:
+            spaces.update(root, sp["id"], lambda s: None, by, f"{', '.join(waits)} {FREE_WORDS}")
     started = [r["key"] for r in out if r["state"] == "started"]
     with contextlib.suppress(Exception):
         if started:
@@ -635,12 +649,14 @@ def start_or_line(root: Path, tid: str, by: str, agent: str | None = None) -> st
 def take_out(root: Path, ref, item: str, by: str) -> dict:
     """Take a ticket out of Run now before it starts: off the space's line, or its after-wait cleared (it is
     back in To do, in its stage). Tickets that wait for this one are taken out too. A helper already working
-    is stopped with Stop, not here. Returns {"taken": [keys]}."""
+    is stopped with Stop, not here. Returns {"taken": [keys], "waits": {key: words}}: a taken ticket that
+    still waits for something else (a time, a pull request: `orch wait --also`) starts when that is there."""
     from orch import startwhen
 
     sp = spaces.resolve(root, ref)
     t = _member(root, sp, item)
     taken: list[str] = []
+    waits: dict[str, str] = {}
     with send_lock(root, sp["id"]):
         sp = spaces.load(root, sp["id"])
         todo = [t["id"]]
@@ -662,7 +678,10 @@ def take_out(root: Path, ref, item: str, by: str) -> dict:
                 tickets.wait(root, cur, None, f"ticket:{ref}", by, clear=True)  # its other waits stay
                 hit = True
             if hit:
-                taken.append(_key(root, cur))
+                key = _key(root, cur)
+                taken.append(key)
+                if more := tickets.active_waits(tickets.load(root, cur)):
+                    waits[key] = " and ".join(tickets.wait_words(w, root) for w in more)
                 for o in spaces.tickets_of(root, sp["id"]):  # the ones that wait for this one go too
                     for ow in spaces.ticket_waits(o):
                         other = startwhen._load(root, str(ow.get("ref") or ""))
@@ -670,4 +689,4 @@ def take_out(root: Path, ref, item: str, by: str) -> dict:
                             todo.append(o["id"])
     if not taken:
         raise Refused(f"{spaces._key(t)} does not wait in Run now.")
-    return {"taken": taken}
+    return {"taken": taken, "waits": waits}
