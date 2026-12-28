@@ -1668,7 +1668,7 @@ def test_init_again_keeps_an_old_workspace_as_it_was(proj, run):
 
 
 def test_a_slow_import_check_is_asked_once_more(proj, monkeypatch):
-    """ORCH-6531: on a busy computer the check ran out of time, and init left the reminder out and blamed the install."""
+    """ORCH-6531: on a busy computer the check ran out of time and init blamed the install."""
     import subprocess
 
     from orch import reminder_settings

@@ -380,7 +380,7 @@ def ticket_line(root, tid: str, name: str, kept: bool, who: str) -> None:
 
 
 def _typed_here(what: str) -> None:
-    """At a terminal these commands wait for typed text: say so, never stand still without a word (ORCH-6531)."""
+    """At a terminal these commands wait for typed text: say so (ORCH-6531)."""
     if term.is_terminal(sys.stdin):
         end = "Ctrl-Z and Enter" if sys.platform == "win32" else "Ctrl-D"
         print(f"Paste {what} here, then press Enter and {end}.", file=sys.stderr)
