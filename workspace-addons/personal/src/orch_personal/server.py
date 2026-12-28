@@ -628,6 +628,8 @@ def _upload_finish(root: Path, who: api.Who, args: dict) -> dict:
 
 def _open_tickets(root: Path) -> list[dict]:
     """Open tickets for Use in a ticket: read straight from the ticket files (plain JSON, R1.3), newest first."""
+    from orch.tickets import STATUS_WORDS
+
     rows = []
     for f in (root / ".orch" / "tickets").glob("t_*.json"):
         try:
@@ -642,6 +644,7 @@ def _open_tickets(root: Path) -> list[dict]:
                 "key": str(t.get("key") or ""),
                 "title": str(t.get("title") or "")[:120],
                 "status": str(t.get("status") or ""),
+                "status_word": STATUS_WORDS.get(str(t.get("status") or ""), str(t.get("status") or "")),
                 "updated": str(t.get("updated_at") or t.get("created_at") or ""),
             }
         )
