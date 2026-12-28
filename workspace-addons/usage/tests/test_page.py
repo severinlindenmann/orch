@@ -2,6 +2,7 @@
 
 import json
 import re
+import socket
 import threading
 import urllib.error
 import urllib.request
@@ -606,3 +607,22 @@ def test_signed_out_helper_tool_is_one_sentence(monkeypatch, tmp_path):
         assert page._signed_out(tmp_path) is None
     monkeypatch.setattr(health, "last", lambda root: None)
     assert page._signed_out(tmp_path) is None
+
+
+def test_a_whole_page_of_requests_may_wait_for_the_server(tmp_path):
+    """The page opens about a dozen connections at once. While the switching loop keeps the process busy nobody takes
+    them, and with Python's own limit (5 before 3.15) macOS reset the rest: a page without its script (ORCH-6540)."""
+    srv = server.make_server(tmp_path, 0, gather=dict, read=lambda root, argv: {})
+    waiting = []  # the server listens and takes nothing yet
+    try:
+        for _ in range(40):
+            waiting.append(socket.create_connection(("127.0.0.1", srv.server_port), timeout=5))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        for s in waiting:
+            s.sendall(b"GET /kit/frame.js HTTP/1.0\r\nHost: 127.0.0.1:%d\r\n\r\n" % srv.server_port)
+        assert [s.recv(12) for s in waiting] == [b"HTTP/1.0 200"] * 40
+        srv.shutdown()
+    finally:
+        for s in waiting:
+            s.close()
+        srv.server_close()
