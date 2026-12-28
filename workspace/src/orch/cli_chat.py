@@ -282,10 +282,12 @@ def dispatch(args, root: Path) -> bool:
             data = Path(args.file).read_bytes()
             macheld.refuse_if_held(root, data, "The call")  # mac.md §2.1: its card goes to the phone
             raw = json.loads(data.decode("utf-8"))
-        except (OSError, ValueError) as e:
-            raise Refused(
-                f"orch cannot read {args.file} as JSON ({e}). Check the file and try again."
-            ) from None
+        except FileNotFoundError:
+            raise Refused(f"There is no file {args.file}. Check the name and try again.") from None
+        except OSError:
+            raise Refused(f"orch cannot open {args.file}. Check that it is a file you may read.") from None
+        except ValueError as e:  # the place in the file helps whoever wrote it
+            raise Refused(f"{args.file} is not valid JSON ({e}). Correct it and try again.") from None
         r = inbox_points.take(root, raw)
         _out(args, r, inbox_points.text(r))
     elif args.sub == "daily":
