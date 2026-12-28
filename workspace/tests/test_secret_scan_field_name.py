@@ -22,6 +22,14 @@ EXAMPLES = Path(__file__).resolve().parents[2] / "contracts" / "examples"
         {"password": {"value": PW}},
         {"password": ["none", PW]},
         {"password": 48213377},
+        # what the automatic security review of this change found
+        {"SYNC_TOKEN": PW},
+        {"restart_token": PW},
+        {"start_token": PW},
+        {"password": "\n\n" + PW},
+        {"api_key": "see the line below\n" + PW},
+        {"password for admin": PW},
+        {"Password (prod)": PW},
     ],
 )
 def test_a_value_known_by_its_field_name_is_not_sent(body):
@@ -44,7 +52,8 @@ def test_the_refusal_names_the_field():
         {"password": "<your password>"},
         {"password": None, "has_password": True},
         {"tokens": 5200, "max_tokens": 4096, "usage": {"tokens": "5200"}},
-        {"next_page_token": "Xk29fLq8" + "Zr7Pw3NbQ"},
+        {"next_page_token": "Xk29fLq8" + "Zr7Pw3NbQ", "nextSyncToken": "Xk29fLq8" + "Zr7Pw3NbQ"},
+        {"api_key": "read from the vault\nand never written down"},
         {"summary": "The new key for the door is under the mat", "title": "Secret santa"},
         {"secret": "none", "token": "missing", "api_key": "not set", "private_key": "see ticket ORCH-12"},
         {"token": "ora_" + "A" * 22},
