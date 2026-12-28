@@ -57,8 +57,8 @@ def test_a_push_to_a_held_branch_is_refused(repo, cmd):
 
 def test_the_folder_of_the_command_counts(repo, tmp_path):
     root, clone = repo
-    assert pushhold.verdict(root, f"git -C {clone} push", tmp_path) == WHY
-    assert pushhold.verdict(root, f"cd {clone} && git push", tmp_path) == WHY
+    assert pushhold.verdict(root, f"git -C '{clone}' push", tmp_path) == WHY
+    assert pushhold.verdict(root, f"cd '{clone}' && git push", tmp_path) == WHY
 
 
 @pytest.mark.parametrize(
