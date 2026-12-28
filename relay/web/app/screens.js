@@ -170,7 +170,7 @@
       <div class="actions">${mode === 'button' ? '<button type="button" class="btn outline sm" data-install-go>Install</button>' : ''}<button type="button" class="btn ghost sm" data-install-no>Not now</button></div></div>`;
   }
   const INSTALL_NO = 'orch.app.install-no';
-  function installDismissed() { try { return localStorage.getItem(INSTALL_NO) === '1'; } catch (_) { return true; } }
+  function installDismissed() { if (V.installHidden) return true; try { return localStorage.getItem(INSTALL_NO) === '1'; } catch (_) { return true; } }
   function installDismiss() { try { if (!SHARED) localStorage.setItem(INSTALL_NO, '1'); } catch (_) { /* private window */ } V.installHidden = true; }
 
   // ---- a chat: a workspace's own conversation, with the open questions of its tickets as cards ----

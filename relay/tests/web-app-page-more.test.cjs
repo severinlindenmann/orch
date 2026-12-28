@@ -14,7 +14,7 @@ const read = (f) => fs.readFileSync(path.join(WEB, f), 'utf8');
 // the order of api.rs app_js(); the last line hands the test what it looks at
 const PARTS = ['core', 'data', 'feed', 'cards-v2', 'cards', 'signin', 'screens', 'more', 'offline', 'main'];
 const SRC = `${read('app/rules.js')}\n;\n(function () {\n'use strict';\n${PARTS.map((p) => read('app/' + p + '.js')).join('\n')}
-;window.__app = { P, D, V, S, speak, cut, startWeb, startRec, stopRec, sendText, recEnd: () => finishRec(rec), draftOf: (c) => drafts[c], moreClick, openView, answerQ, ticketPane, F, H, needsItems, needsHtml, ticketsShown, ticketsHtml, unreadOf, chatsHtml, hiddenHereHtml, hereSync, readUndoEnd, render, refresh, get DEV() { return DEV; } };\n})();\n`;
+;window.__app = { P, D, V, S, speak, cut, startWeb, startRec, stopRec, sendText, recEnd: () => finishRec(rec), draftOf: (c) => drafts[c], moreClick, openView, answerQ, ticketPane, F, H, needsItems, needsHtml, ticketsShown, ticketsHtml, unreadOf, chatsHtml, hiddenHereHtml, hereSync, readUndoEnd, render, refresh, blobUrl, blobsDrop, groupPane, installRow, installDismiss, keepFocus, setShared: (v) => { SHARED = v; }, get DEV() { return DEV; } };\n})();\n`;
 
 // Anything on the page: takes every call, keeps what is set on it.
 function el() {
@@ -42,7 +42,7 @@ function idb(kept) {
 // One page load. `net(path, opts)` answers every request (a thrown error = no connection); `local` is what the
 // browser kept in localStorage, `kept` in IndexedDB; `mic()` hands out a microphone. Returns the page's own state,
 // what it asked the relay, every line it showed at the bottom (toasts), the players and the page's parts by selector.
-function load({ net, local = {}, kept = {}, mic, tab }) {
+function load({ net, local = {}, kept = {}, mic, tab, blobAgain }) {
   const calls = [], toasts = [], audios = [], byId = {};
   const one = (k) => (byId[k] = byId[k] || el());
   let shown = '';
@@ -65,8 +65,8 @@ function load({ net, local = {}, kept = {}, mic, tab }) {
     fetch: async (p, o = {}) => { calls.push({ path: p, method: o.method || 'GET', headers: o.headers || {} }); return net(p, o); },
   };
   ctx.window = ctx;
-  vm.runInNewContext(SRC, ctx);
-  return { app: ctx.__app, calls, toasts, audios, one, body: ctx.document.body };
+  vm.runInNewContext(blobAgain ? SRC.replace(/BLOB_AGAIN = \d+/, 'BLOB_AGAIN = ' + blobAgain) : SRC, ctx);
+  return { ctx, app: Object.assign(ctx.__app, { groupsOf: ctx.OrchWebRules.groupsOf }), calls, toasts, audios, one, body: ctx.document.body };
 }
 const settle = async (until, what) => {
   for (let i = 0; i < 400; i++) { if (until()) return; await tick(5); }
@@ -508,4 +508,15 @@ test('relay admin page: stopping one old browser link says "1 old browser link s
   assert.strictEqual(await said(1), '1 old browser link stopped');
   assert.strictEqual(await said(3), '3 old browser links stopped');
   assert.strictEqual(await said(0), '0 old browser links stopped');
+});
+
+// ---- the full test of 28 Dec (ORCH-6537) ----
+test('a shared computer: Not now on the install row takes it away, and nothing is kept for the next person', async () => {
+  const local = {};
+  const { app } = await signedIn({ local, net: relay() });
+  app.setShared(true); app.V.installPrompt = { prompt() {} };
+  assert.match(app.installRow(), /Install orch on this device/);
+  app.installDismiss();
+  assert.strictEqual(app.installRow(), '', 'the click does something');
+  assert.ok(!Object.keys(local).some((k) => /install/.test(k)), 'a shared computer keeps nothing');
 });
