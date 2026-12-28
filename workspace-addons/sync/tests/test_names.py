@@ -25,7 +25,7 @@ NAMES = [
     "Отчёт.txt",
     "🎉 Fest 👨‍👩‍👧 ❤️.txt",
     "Fotos März/Bild ä 1.txt",
-    "AC／DC： Live.txt",  # the wide signs a download puts in place of / and :
+    "AC／DC： Live.txt",  # the wide forms a download puts in place of / and :
     "-ä.txt",
     "x" * 251 + ".txt",
     "ü" * 125 + ".txt",
