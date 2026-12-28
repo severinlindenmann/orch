@@ -2,7 +2,7 @@
 (addons.yml, sync-windows), where they meet what Linux never shows: the locale's cp1252 as the default text
 encoding, Git for Windows' system core.autocrlf=true and Windows paths.
 
-1. The Backup page builds from a real sync (view.build hides a failing status behind "Can't read sync status").
+1. The Backup page builds from a real sync (view.build hides a failing status behind "Can't read the backup status").
 2. A state file and a workspace folder with an accented letter ('Í') read back as written.
 3. With core.autocrlf=true, ticket files keep their exact bytes (CRLF too) and a second pass finds nothing new.
 """
