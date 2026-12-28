@@ -45,7 +45,8 @@ class FakeGH:
         return self.views.get(url)
 
     def files(self, url):
-        return self.file_map.get(url, ["workspace/src/orch/x.py"])
+        got = self.file_map.get(url, ["workspace/src/orch/x.py"])
+        return {"files": [{"path": p} for p in got]} if isinstance(got, list) else got
 
     def inside(self, url, head, base):
         return self.holders.get(url, [])
@@ -611,3 +612,77 @@ def test_a_base_branch_without_a_queue_still_asks(proj, role, linked, queue_on):
     ub.set_bases(proj, "develop,next")
     two_passes(proj, FakeGH({PR: view(base="next")}, files=WORKFLOW))
     assert len(questions(proj, linked)) == 1
+
+
+# ---------------------------------------------------------------- the merge queue's stricter check (#6948)
+
+MOVED_AWAY = {"path": "docs/old-ci.yml", "changeType": "RENAMED", "previousPath": ".github/workflows/ci.yml"}
+MANY = [{"path": f"docs/{n}.md"} for n in range(100)]
+
+
+@pytest.mark.parametrize(
+    "seen, named",
+    [
+        ({"files": [MOVED_AWAY]}, True),
+        ({"files": [{"path": "docs/a.md", "changeType": "RENAMED"}]}, False),  # its old path is not known
+        ({"files": MANY}, False),  # GitHub's list ends here: a workflow could be in the rest
+        ({"files": [{"path": "CODEOWNERS"}]}, False),
+        ({"files": [{"path": ".github/CODEOWNERS"}]}, False),
+        ({"files": [{"path": "docs/CODEOWNERS"}]}, False),
+    ],
+)
+def test_what_the_code_owner_merges_is_asked_never_merged(proj, role, linked, seen, named):
+    ub.set_merge(proj, "on")
+    gh = FakeGH({PR: view()}, files={PR: seen})
+    _, res = two_passes(proj, gh)
+    assert gh.merged == [] and res["asked"]
+    (q,) = tickets.load(proj, linked)["questions"]
+    assert PR in q["text"] and ("workflow file" in q["text"]) is named  # says so only when it is one
+
+
+def test_a_long_list_that_was_read_whole_is_merged(proj, role, linked):
+    ub.set_merge(proj, "on")
+    gh = FakeGH({PR: view()}, files={PR: {"files": [*MANY, {"path": "docs/x.md"}], "filesWhole": True}})
+    two_passes(proj, gh)
+    assert gh.merged
+
+
+def test_files_of_another_commit_decide_nothing(proj, role, linked):
+    ub.set_merge(proj, "on")
+    gh = FakeGH({PR: view()}, files={PR: {"files": [{"path": "a.py"}], "headRefOid": "f" * 40}})
+    _, res = two_passes(proj, gh)
+    assert gh.merged == [] and not res["asked"] and "did not list the files" in " ".join(res["errors"])
+
+
+def _files_read(monkeypatch, listed, whole, count=None):
+    """GitHub.files with gh scripted: `listed` is gh's own list, `whole` the pull request's own one."""
+    count = len(whole or listed) if count is None else count
+    head = {"headRefOid": HEAD, "baseRefName": "develop", "changedFiles": count}
+
+    def gh(exe, args, timeout):
+        if args[0] == "api":
+            out = "\n".join(json.dumps(f) for f in whole or [])
+            return type("P", (), {"returncode": 0 if whole else 1, "stdout": out, "stderr": ""})()
+        out = json.dumps({**head, "files": listed})
+        return type("P", (), {"returncode": 0, "stdout": out, "stderr": ""})()
+
+    monkeypatch.setattr(ub, "_gh", lambda: "/fake/gh")
+    monkeypatch.setattr(ub.ghmerge, "_gh_plain", gh)
+    return ub.GitHub().files(PR)
+
+
+def test_the_old_path_of_a_renamed_file_and_the_rest_of_a_long_list_are_read(monkeypatch):
+    old = ".github/workflows/ci.yml"
+    row = {"filename": "docs/old-ci.yml", "previous_filename": old, "status": "renamed"}
+    got = _files_read(monkeypatch, [{"path": "docs/old-ci.yml", "changeType": "RENAMED"}], [row])
+    assert got["files"] == [MOVED_AWAY] and ub.ghmerge.owner_change(got)
+    rows = [{"filename": f["path"], "previous_filename": None, "status": "modified"} for f in MANY]
+    more = _files_read(monkeypatch, MANY, [*rows, {**rows[0], "filename": ".github/workflows/x.yml"}])
+    assert len(more["files"]) == 101 and ub.ghmerge.owner_change(more)
+    plain = _files_read(monkeypatch, MANY, [*rows, {**rows[0], "filename": "docs/y.md"}])
+    assert not ub.ghmerge.owner_change(plain)
+
+
+def test_a_list_github_did_not_give_is_read_again_and_one_too_long_asks_a_person(monkeypatch):
+    assert _files_read(monkeypatch, MANY, None, count=150) is None  # the next pass reads it again
+    assert ub.ghmerge.owner_change(_files_read(monkeypatch, MANY, None, count=5000))
