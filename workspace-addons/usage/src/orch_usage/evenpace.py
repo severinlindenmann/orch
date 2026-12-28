@@ -118,7 +118,8 @@ def line(a: dict, use: SubscriptionUse, memory: dict, at: datetime) -> dict | No
         "id": a["id"],
         "used": round(used, 1),
         "stop": cap,
-        "resets_at": use.windows["week"].resets_at,
+        # orch's own form: the switcher says +00:00, sometimes with fractions, which store.to_time cannot read
+        "resets_at": store.utc_text(datetime.fromisoformat(use.windows["week"].resets_at)),
         "hours_left": round(hours, 1),
         "needed_per_hour": round(needed, 2),
         "real_per_hour": round(real, 2),
