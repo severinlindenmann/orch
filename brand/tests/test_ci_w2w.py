@@ -9,7 +9,10 @@ Plain text over the workflow files (no YAML package), like test_ci_queue_skip.py
 import importlib.util
 import re
 import subprocess
+from collections import Counter
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 WF = ROOT / ".github" / "workflows"
@@ -17,7 +20,8 @@ CI = (WF / "ci.yml").read_text(encoding="utf-8")
 W2W = (WF / "e2e-w2w.yml").read_text(encoding="utf-8")
 FLOWS = ["MSG-A", "MSG-B", "MSG-C", "MSG-D", "MSG-E", "MSG-F", "MSG-G", "MSG-H"]  # H: the new format to phones
 CHAT = ["MSG-CHAT", "MSG-CTX"]  # ORCH-5124: a chat between two workspaces stays a chat; MSG-CTX: ORCH-6422
-CLICK = ["MSG-CHAT-UI"]  # ORCH-6422: the same chat through two dashboards, in a browser
+# in a browser: ORCH-6422 the same chat through two dashboards; ORCH-5126 a result on the ticket that asked for it
+CLICK = ["MSG-CHAT-UI", "MSG-P"]
 # ORCH-2835: relay fan-out flows with no browser (e2e/scenarios_fanout.py); MSG-N: ORCH-2872; MSG-O: ORCH-5607
 FANOUT = ["MSG-K", "MSG-L", "MSG-N", "MSG-O"]
 HARD = ["MSG-CLOCK", "MSG-NIGHT"]  # real-life trouble on the phone side (e2e/scenarios_hard.py), no browser
@@ -150,6 +154,23 @@ def test_every_flow_runs_in_exactly_one_part():
     registered = {m for p in (ROOT / "e2e").glob("scenarios_*.py")
                   for m in re.findall(r'scenario\("(MSG-[A-Z0-9-]+)"', p.read_text(encoding="utf-8"))}
     assert registered == set(ran) | elsewhere, registered ^ (set(ran) | elsewhere)
+
+
+def test_no_two_scenarios_share_an_id():
+    """#6956: two flows were called MSG-O; the second took the place of the first, which never ran."""
+    ids = Counter(
+        m
+        for p in (ROOT / "e2e").glob("scenarios_*.py")
+        for m in re.findall(r'^@\w*scenario\("([^"]+)"', p.read_text(encoding="utf-8"), re.MULTILINE)
+    )
+    assert len(ids) > 100 and [s for s, n in ids.items() if n > 1] == []
+    spec = importlib.util.spec_from_file_location("e2e_lib_ids", ROOT / "e2e" / "lib.py")
+    lib = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lib)
+    first = lib.scenario("MSG-O")(lambda e: "first")
+    with pytest.raises(ValueError, match="two scenarios are called MSG-O"):
+        lib.scenario("MSG-O")(lambda e: "second")
+    assert lib.REGISTRY["MSG-O"]["fn"] is first
 
 
 def test_the_flows_exist_and_run_sh_builds_the_relay_for_them():

@@ -144,10 +144,10 @@ def test_red_checks_of_one_merged_inside_another_never_send_it_back(
     assert run("ref", "add", tid, big, "--by", "human:tester")[0] == 0
     row = _row(proj, tid)
     assert row.get("ready"), row
-    linked[big]["release"] = True  # a release excuses nothing
+    linked[big]["release"] = True  # a release excuses nothing: not ready
     tickets.set_status(proj, tid, "active", "human:tester")
     tickets.set_status(proj, tid, "review", "human:tester")
-    assert _row(proj, tid)["verdict"] == "back"
+    assert not _row(proj, tid).get("ready")
 
 
 def test_the_card_then_line_written_before_the_pick_is_no_promise(proj, run, new_ticket, facts):

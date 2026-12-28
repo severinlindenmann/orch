@@ -534,7 +534,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.light != 'true' && needs.changes.outputs.proven != 'true' && (needs.changes.outputs.brand == 'true' || needs.changes.outputs.queue == 'true' || (github.event_name == 'schedule' || inputs.nightly))
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # about 3 minutes; 5 were not enough when the checkout alone took 2:45 on a slow machine (#7025)
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

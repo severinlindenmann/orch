@@ -13,6 +13,7 @@ name: e2e-w2w
 # ORCH-2872: MSG-N (a workspace takes another workspace's orch.msg/2 with its envelope, and the fan-out copies).
 # MSG-CLOCK and MSG-NIGHT (e2e/scenarios_hard.py): a wrong clock, a computer asleep for a night, two answers in one second.
 # ORCH-5607: MSG-O (Accept tapped on a review round from a device: the ticket leaves Review).
+# ORCH-5126: MSG-P (a handed-over task's result on the asking ticket, also in its dashboard).
 on:
   workflow_call:
 permissions:
@@ -32,7 +33,7 @@ jobs:
           - part: 1
             flows: MSG-A,MSG-B,MSG-C,MSG-F,MSG-G,MSG-H
           - part: 2
-            flows: MSG-D,MSG-E,MSG-K,MSG-L,MSG-N,MSG-O,MSG-CHAT,MSG-CHAT-UI,MSG-CLOCK,MSG-CTX,MSG-NIGHT
+            flows: MSG-D,MSG-E,MSG-K,MSG-L,MSG-N,MSG-O,MSG-P,MSG-CHAT,MSG-CHAT-UI,MSG-CLOCK,MSG-CTX,MSG-NIGHT
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-uv
