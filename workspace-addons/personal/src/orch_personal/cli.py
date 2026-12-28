@@ -959,7 +959,7 @@ def main(argv=None) -> int:
     s = p(m, "rules", help="what helpers may do with meetings")
     s.add_argument("--read", choices=store.READ)
     s.add_argument("--write", choices=store.WRITE)
-    for part, noun in (("mail", "mail"), ("messages", "chats")):
+    for part, noun in (("mail", "mails"), ("messages", "chats")):
         x = sub.add_parser(
             part, help=f"{noun} that need you; helpers draft replies, never send"
         ).add_subparsers(dest="sub", required=True)
