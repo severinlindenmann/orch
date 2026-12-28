@@ -550,6 +550,7 @@ class Scheduler:
             "n": n + 1,
             "at": fmt(now + timedelta(minutes=RETRY_MINUTES[n])),
             "runs": len(_runs(t)),
+            "status": (t or {}).get("status"),
         }
         w = (t or {}).get("waiting_on") or {}
         if (t or {}).get("status") == "waiting" and w.get("kind") == "external":
@@ -590,6 +591,12 @@ class Scheduler:
             here = t.get("status") in ("open", "ready", "active") or (
                 t.get("status") == "waiting" and (over or same)
             )
+            # with sync on, only what this computer did starts a helper by itself: a wait set here, and a status
+            # that is still the one of the failed start or was set here since
+            if over:
+                here = here and syncapproval.wait_here(self.root, tid, w)
+            elif t.get("status") != plan.get("status"):
+                here = here and syncapproval.status_here(self.root, t)
             if not startrule.ask(
                 "retry",
                 t,
@@ -604,6 +611,7 @@ class Scheduler:
                 continue  # fail() planned the next try or asked
             fresh = orchcli.ticket(self.root, tid) or t
             going = {**plan, "going": True, "hist": others(fresh), "runs": len(_runs(fresh))}
+            going["status"] = fresh.get("status")
             update_state(self.root, tid, **{RETRY: going if res == "started" else None})
             if over:
                 self._wait_over(t, w, res)
