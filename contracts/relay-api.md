@@ -53,6 +53,8 @@ rules, who checks what and the error codes are in `msgsig.md` (vectors: `vectors
 server reads to know orch with this relay's return address (`mcp-return.md`). Nothing is stored.
 **MCP sign-in answer** (ORCH-4621): the page `GET /mcp/return/<workspace>/<server>` and the workspace's
 `/v1/mcp/returns` (say which answer it waits for, fetch it, drop it): `mcp-return.md` section 6. Only in memory.
+**Shared MCP servers** (ORCH-5189, not built yet): `/v1/mcp/shared/<server>` and the field `mcp_shared` of
+`GET /v1/refresh`: `mcp-shared.md`.
 
 **Relay partners** (relay to relay, ORCH-3383 on): the relay's own keys, its card at `GET /.well-known/orch-relay`
 (public, no sign-in) and the admin routes `GET`/`PUT /admin/api/relay-card` and `POST /admin/api/relay-keys/new` are in

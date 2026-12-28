@@ -1,0 +1,20 @@
+{
+  "jsonrpc": "2.0",
+  "id": 7,
+  "result": {
+    "resultType": "complete",
+    "content": [
+      {
+        "type": "text",
+        "text": "The relay admin must sign in to crm again. Go on without it."
+      }
+    ],
+    "isError": true,
+    "_meta": {
+      "io.severin.orch/mcp-shared": {
+        "call": "mc_k3v9q2m7x1c8b4n6",
+        "code": "signin_needed"
+      }
+    }
+  }
+}

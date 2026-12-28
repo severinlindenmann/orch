@@ -122,3 +122,7 @@ Limiting that to the owner is a GitHub setting (a tag rule for the release tags,
 something this folder can do. A manual workflow run tests the build and packaging without publishing
 from a branch. Relay releases do not replace the repository's latest app release. Publish works the same way with
 `publish-vVERSION` tags (`publish-release` workflow, `publish-latest.json`).
+
+After a relay or publish release, bring the list of checksums that ships with orch up to date (`orch server setup` with
+flags installs from it) and send the changed file as a pull request:
+`cd workspace-addons/fleet && uv run python ../../scripts/gen_fleet_releases.py`. Until then setup installs the version before.

@@ -1,0 +1,23 @@
+{
+  "path": "/v1/mcp/shared/tasks",
+  "headers": {
+    "authorization": "Bearer example-relay-key",
+    "x-orch-workspace": "ws_abc1234567",
+    "x-orch-version": "108",
+    "content-type": "application/json",
+    "accept": "application/json, text/event-stream",
+    "mcp-protocol-version": "2025-11-25",
+    "mcp-session-id": "mcs_Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-Ab3-xyz"
+  },
+  "message": {
+    "jsonrpc": "2.0",
+    "id": "a-1",
+    "method": "tools/call",
+    "params": {
+      "name": "add_task",
+      "arguments": {
+        "text": "Call back"
+      }
+    }
+  }
+}
