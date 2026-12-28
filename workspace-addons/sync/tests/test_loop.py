@@ -197,7 +197,7 @@ def test_a_pass_that_could_not_save_its_state_shows_its_reason(on, monkeypatch, 
 
 
 def test_a_pass_beside_a_running_one_hides_no_real_reason(on, monkeypatch, capsys):
-    """ORCH-6542: the core's gate refuses the second pass in its own words, which were not step.BUSY: the status
+    """ORCH-6542: the core refuses the second pass in its own words, which were not step.BUSY: the status
     said "Problem: orch is already syncing" until the next pass, in place of the file that waits for the person."""
     from orch import syncgate
     from test_step import configure, save

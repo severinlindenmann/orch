@@ -983,8 +983,8 @@ def apply(root, old, new, state, merges=None):
     repo.git(root, "update-index", "--refresh", allowed_codes=(0, 1))
 
 
-# Another pass runs: not a problem of this one. The words of the core's gate (orch.syncgate), which refuses before
-# this add-on's own lock does (ORCH-6542); a test holds the real gate and compares.
+# Another pass runs: not a problem of this one. The words the core (orch.syncgate) refuses with, before this
+# add-on's own lock does (ORCH-6542); a test holds the core's lock and compares.
 BUSY = "orch is already syncing. Try again in a moment."
 
 
