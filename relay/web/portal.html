@@ -1276,7 +1276,7 @@ for(const event of ['pointerdown','keydown','input','change'])document.addEventL
 window.addEventListener('scroll',()=>{activity++},{passive:true});
 function refreshAllowed(){
  return !!token&&!pageLoading&&!document.hidden&&lastRoute!==null&&!hashState().params.get('open')&&
-  !document.querySelector('dialog[open],.more-menu [aria-expanded=true],[aria-busy=true],[data-busy]')&&
+  !document.querySelector('#install-prompt,dialog[open],.more-menu [aria-expanded=true],[aria-busy=true],[data-busy]')&& // the connect text is shown only once: it stays until the person leaves
   ![...app.querySelectorAll('form')].some(f=>f.getClientRects().length)&&
   !app.contains(document.activeElement)&&!document.body.classList.contains('menu-open');
 }

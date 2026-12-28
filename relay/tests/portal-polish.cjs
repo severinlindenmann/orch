@@ -454,6 +454,10 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
  w.portalDemo.workspaces[0].pending={rev:9,description:'A new text',tags:null};await go('overview');click(d.querySelector('#needs [data-review]'));
  check('ORCH-6528 no stray word in the review panel',()=>{const r=d.querySelector('#reviews');assert.ok(r.children.length);assert.deepEqual([...r.childNodes].filter(x=>x.nodeType===3).map(x=>x.data),[])});
  w.portalDemo.workspaces[0].pending=null;click(byText(dlg(),'button','Close'));await wait();
+ {const real=w.fetch;w.fetch=async(url,opts={})=>opts.method==='POST'&&/\/workspaces$/.test(String(url))?{status:200,ok:true,text:async()=>JSON.stringify({prompt:'CONNECT ONCE',group:'g_work'})}:real(url,opts);
+  await go('add');const f=app().querySelector('form');f.elements.name.value='New one';f.elements.group.value='g_work';f.requestSubmit();await wait();await settle();const shown=()=>d.querySelector('#install-prompt')?.textContent;assert.equal(shown(),'CONNECT ONCE');
+  d.activeElement?.blur();w.dispatchEvent(new w.Event('focus'));await wait();await settle();
+  check('ORCH-6528 the connect text is still there after coming back to the window',()=>assert.equal(shown(),'CONNECT ONCE'));w.fetch=real}
  let finish;w.fetch=(...args)=>new Promise(resolve=>{finish=()=>resolve(demoFetch(...args))});const late=api.route();api.signOut();w.fetch=demoFetch;finish();await late;
  check('PFX-04 sign out clears key and late requests cannot restore content',()=>{assert.equal(w.sessionStorage.getItem('orch_admin'),null);assert.ok(d.querySelector('[name=token]'));assert.equal(d.querySelector('[name=token]').value,'');assert.equal(d.querySelector('dialog[open]'),null)});
  check('ORCH-3049 the version is gone after sign out',()=>assert.equal(d.querySelector('#ver').textContent,''));
