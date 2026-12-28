@@ -84,6 +84,9 @@ test('above the message box of Chat: never on Send, as wide as the box', () => {
   // a red line over the box (the helper is not signed in) stays readable: above both, still as wide as the box
   assert.equal(place([rect(VH - 16 - 190, 190), box(VH - 16 - 126, 126)], {wide}), 206 + 8 + 'px');
   assert.deepEqual(wide, {left:'260px', right:'40px', fit:true});
+  // at 1280x800 the two are 205 px high, more than a quarter of the screen: cleared all the same, as the page's own box
+  assert.equal(place([box(VH - 16 - VH / 4 - 5, VH / 4 + 5), box(VH - 16 - 126, 126)], {wide}), 16 + VH / 4 + 5 + 8 + 'px');
   const chat = fs.readFileSync(path.join(__dirname, '../src/orch_dashboard/web/pages/chat.js'), 'utf8');
+  assert.match(chat, /className:'chat-composer-area', 'data-toast-clear':banner \? 'box' : null/);
   assert.match(chat, /className:'chat-box-host'[^]{0,300}'data-toast-clear':'box'/);
 });
