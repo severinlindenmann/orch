@@ -577,8 +577,6 @@ def _load() -> tuple[float, int] | None:
 
 
 def _check_lock() -> Path:
-    from orch import addons
-
     return addons.home() / "check-before-merge.lock"
 
 
