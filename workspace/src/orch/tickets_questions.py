@@ -1243,13 +1243,21 @@ def answered_on(device: str | None):
 def answer_words(q: dict) -> str:
     """A question's answer as a helper reads it (ORCH-6503): with a pick or an approval the person's typed
     words are stored apart (decision.words) and can overrule it, so they are said with it, on one line.
-    Words that already are the answer (a change, their own words) are not said twice."""
+    Words that already are the answer (a change, their own words) are not said twice; a key of a known make
+    typed in them is not repeated."""
     answer, d = q.get("answer"), q.get("decision")
     words = d.get("words") if isinstance(d, dict) else None
     text = words.get("text") if isinstance(words, dict) else None
     said = " ".join(text.split()) if isinstance(text, str) else ""
-    if not said or said.rstrip(".") in " ".join(str(answer).split()):
+    # whole matches only: "no" is inside "Deploy now" and must still be said
+    shown = {" ".join(str(x).split()).rstrip(".") for x in (answer, *((d or {}).get("changes") or []))}
+    if not said or said.rstrip(".") in shown:
         return str(answer)
+    from orch import keepkey, secretscan
+
+    for kind, rx in secretscan.PATTERNS:
+        if kind in keepkey.ANSWER_NAMES:
+            said = rx.sub(lambda m: "[key]" if secretscan._random_piece(m[0]) else m[0], said)  # noqa: SLF001
     return f"{answer} (in their words: {said})"
 
 

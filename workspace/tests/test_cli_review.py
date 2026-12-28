@@ -1258,6 +1258,12 @@ def test_words_typed_with_a_pick_reach_the_helper_everywhere(tk, run, person_gra
 
 
 def test_words_that_are_the_answer_are_not_said_twice():
-    q = {"answer": "Send back for changes: Shorter title.", "decision": {"words": {"text": "Shorter title."}}}
+    d = {"changes": ["Shorter title."], "words": {"text": "Shorter title."}}
+    q = {"answer": "Send back for changes: Shorter title.", "decision": d}
     assert tickets.answer_words(q) == q["answer"]
+    q = {"answer": "Use Deploy now", "decision": {"changes": [], "words": {"text": "no"}}}
+    assert tickets.answer_words(q) == "Use Deploy now (in their words: no)"
+    fake = "sk-ant-api03-" + "aB3dE5gH7jK9mN1pQ" * 4
+    q = {"answer": "B", "decision": {"words": {"text": f"use {fake} for it"}}}
+    assert tickets.answer_words(q) == "B (in their words: use [key] for it)"
     assert tickets.answer_words({"answer": "Yes"}) == "Yes"
