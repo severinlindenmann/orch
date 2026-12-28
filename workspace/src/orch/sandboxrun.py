@@ -1,0 +1,148 @@
+"""One sandboxed helper process (ORCH-4379, plan ORCH-4110): the one place where a start is limited.
+
+`box_for` is asked before every process of a helper run (each turn of a one-step run, a live session). Off:
+None, and the start goes on exactly as without this module. Else a Box: it mints the run's token (runtoken),
+and `wrap` turns the command and the environment into the limited ones, in this order:
+
+    1. sandbox_env.clean(box, argv, env)     -> (argv, env)   clean start (ORCH-4380)
+    2. the token's file is named in the environment
+    3. <engine module>.wrap(box, argv, env)  -> (argv, env)   sandbox_macos (ORCH-4381), sandbox_linux (4382)
+
+A module that is not there yet is skipped; an engine is used for real runs only once ENGINES says `limits`.
+`end` calls each module's `end(box)`, last one first. A module that cannot do its part raises OSError with one
+plain sentence: then nothing is started and the ticket says why. It never lets the helper start without it."""
+
+from __future__ import annotations
+
+import contextlib
+import importlib
+import importlib.util
+import os
+import stat
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from orch import runtoken, sandbox
+
+_OPEN: list[Box] = []  # of this process: ended by end_all whatever happened
+
+
+def _module(name: str):
+    return importlib.import_module(f"orch.{name}") if importlib.util.find_spec(f"orch.{name}") else None
+
+
+def engine_module(platform: str | None = None):
+    """This system's engine, once its file exists; None until then."""
+    name = sandbox.engine(platform).get("module")
+    return _module(name) if name else None
+
+
+@dataclass
+class Box:
+    root: Path  # the workspace
+    work: Path  # where the helper works: the workspace, or the ticket's own copy
+    run: str
+    tid: str
+    agent: str
+    limits: dict  # {"mode", "network", "hosts"}: fixed for this process
+    home: Path  # the person's home folder (the escape tests give a fake one)
+    reads: tuple[Path, ...] = ()  # besides system folders, what orch itself needs to read inside
+    engine: object | None = None  # the module that limits, None: nothing does yet
+    clean: object | None = None
+    token: Path | None = None  # the token's file
+    record: dict = field(default_factory=dict)  # runtoken's record
+    copies: Path | None = None  # the ticket's folder for copies of single projects (worktrees.group_for)
+    state: dict = field(default_factory=dict)  # what a module keeps between wrap and end, under its own name
+
+    def wrap(self, argv: list[str], env: dict) -> tuple[list[str], dict]:
+        argv, env = list(argv), dict(env)
+        if self.clean is not None:
+            argv, env = self.clean.clean(self, argv, env)
+        if self.token is not None:
+            env[runtoken.TOKEN_ENV] = str(self.token)
+        if self.engine is not None:
+            argv, env = self.engine.wrap(self, argv, env)
+        return argv, env
+
+    def started(self, pid: int) -> None:
+        with contextlib.suppress(OSError):  # the token alone still says which run it is
+            runtoken.started(self.record, pid)
+
+    def end(self) -> None:
+        for m in (self.engine, self.clean):
+            if m is not None:
+                with contextlib.suppress(Exception):
+                    m.end(self)
+        if self.copies is not None:
+            from orch import sandbox_copies
+
+            with contextlib.suppress(Exception):
+                sandbox_copies.mend_notes(self.root)
+        if self.record:
+            runtoken.end(self.record)
+        if self in _OPEN:
+            _OPEN.remove(self)
+
+
+def projects(root: Path) -> list[Path]:
+    """The git projects one folder down in a workspace that is none itself: a helper works in them too. One
+    that cannot be looked into starts nothing: a helper could have closed it to keep it off this list."""
+    own = root / ".git"  # an empty folder only holds the name while a helper works here (sandbox_linux)
+    if os.path.lexists(own) and not (own.is_dir() and not any(own.iterdir())):
+        return []
+    out = []
+    for p in sorted(root.iterdir()):
+        if p.name.startswith(".") or p.is_symlink():
+            continue
+        try:
+            if stat.S_ISDIR((p / ".git").lstat().st_mode):
+                out.append(p)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError as e:
+            raise OSError(
+                f"No helper started: orch cannot look into {p} ({e.strerror}). Open it for your account "
+                f"(chmod u+rwx), then start the ticket again."
+            ) from None
+    return out
+
+
+def own_reads() -> tuple[Path, ...]:
+    """Where this orch and its Python lie: a helper calls orch inside its sandbox."""
+    import orch
+
+    found = (Path(orch.__file__).resolve().parent.parent, Path(sys.prefix), Path(sys.base_prefix))
+    return tuple(dict.fromkeys(p.resolve() for p in found))
+
+
+def box_for(root: Path, run: str, tid: str, agent: str, work: Path) -> Box | None:
+    """The box of the helper process about to start; None while the sandbox is off. Refused when it is
+    `required` and this computer cannot limit helpers."""
+    limits = sandbox.effective(root, tid)
+    if limits["mode"] == "off":
+        return None
+    sandbox.check_start(root, tid)
+    limits = {k: limits[k] for k in ("mode", "network", "hosts")}
+    from orch import addons, worktrees
+
+    on = sandbox.engine()["limits"]
+    d = addons.home()
+    mine = (d / "sandbox.json", d / "sandbox-runs" / f"{run}.json", runtoken.token_path(run))
+    box = Box(
+        root=Path(root), work=Path(work), run=run, tid=tid, agent=agent, limits=limits, home=Path.home(),
+        copies=worktrees.group_for(Path(root), tid) if on else None,
+        engine=engine_module() if on else None, clean=_module("sandbox_env"),
+        reads=(*own_reads(), *mine),
+        token=runtoken.token_path(run), record=runtoken.mint(root, run, tid, agent, limits),
+    )  # fmt: skip
+    _OPEN.append(box)
+    if on and box.engine is None:
+        box.end()
+        raise OSError("orch's sandbox for this system is missing from this install. Next: orch update")
+    return box
+
+
+def end_all() -> None:
+    for box in list(_OPEN):
+        box.end()

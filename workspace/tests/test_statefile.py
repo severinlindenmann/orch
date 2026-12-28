@@ -148,7 +148,7 @@ def test_lock_raises_the_callers_error(tmp_path):
 def test_lock_of_a_dead_holder_is_taken_at_once(tmp_path, monkeypatch):
     lock = tmp_path / ".lock"
     lock.write_bytes(b"999999 2020-01-01T00:00:00Z dead")
-    monkeypatch.setattr(procs, "owner_dead", lambda text: text.startswith("999999"))
+    monkeypatch.setattr(procs, "owner_dead", lambda text, age=None: text.startswith("999999"))
     with statefile.locked(lock, wait=1.0):
         assert lock.read_bytes().startswith(f"{os.getpid()} ".encode())
     assert not lock.exists()

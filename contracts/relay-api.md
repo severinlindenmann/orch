@@ -1354,6 +1354,9 @@ code: `relay/src/mac.rs`, `relay/src/macsig.rs`. The other contracts that belong
 check). Test examples: `vectors/msgsig-v2-p256.json`, `vectors/mac-seal-v1.json`, `vectors/mac-check-v1.json`
 (made by `scripts/gen_mac_vectors.py`).
 
+The computer in a customer's network (network reach) uses the same post office with routes of its own under
+`/v1/reach/`: `reach.md` (the messages) and `reach-link.md` (joining, routes, log).
+
 **A Mac is a device of kind `computer`.** It is stored with the phones and browsers (`ph_…` id, tied to one person
 `rp_…` from the start) and shown as "Mac" on the admin page. It never joins the chat feed: its list of workspaces is
 always empty, so it is in no `phones` list of `GET /v1/refresh`, gets no fan-out, no push and no subscriber event.

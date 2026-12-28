@@ -36,6 +36,7 @@ refusals = lazy("orch.refusals")
 relay = lazy("orch.relay")
 review = lazy("orch.review")
 runs_live = lazy("orch.runs_live")
+runtoken = lazy("orch.runtoken")
 services = lazy("orch.services")
 term = lazy("orch.term")
 tickets = lazy("orch.tickets")
@@ -2427,6 +2428,7 @@ def run(args: argparse.Namespace) -> None:
         from orch import chat
 
         chat.guard(root, args)  # the Chat helper's role is enforced here (every command, init too)
+    runtoken.guard(root, args)
     args.orch_root = root  # (after the guard: not an option) JSON output shows tickets as provable here
 
     if cmd == "init":
@@ -3175,6 +3177,7 @@ def _main(argv: list[str] | None, watchdog) -> int:
 
     try:
         root = _find_root()  # an invalid ORCH_ROOT is refused here, before anything is read or written
+        runtoken.enter(root, argv)  # ORCH-4379: a helper with the sandbox on; any other caller: nothing
         diag.bind(root, "cli")  # the debug log: one trace per invocation (joins an inherited TRACEPARENT)
         diag.new_trace(os.environ.get("TRACEPARENT"))
         from orch import holders
@@ -3190,6 +3193,7 @@ def _main(argv: list[str] | None, watchdog) -> int:
         parser = build_parser(show_all, lines, on, command=None if help_requested else argv[0])
         if argv and argv[0] not in parser._subparsers._group_actions[0].choices:
             root = _addon_dir_root(argv[1:], root)  # `orch dashboard --dir <ws> status` from anywhere
+            runtoken.enter(root, argv, addon=True)
         if (
             argv
             and not _core_only(argv[0])

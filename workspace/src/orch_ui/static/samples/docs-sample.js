@@ -2800,6 +2800,88 @@ window.DOCS_SAMPLE = {
    "background": true
   },
   {
+   "id": "network-reach",
+   "icon": "target",
+   "title": "Network reach",
+   "one": "A helper runs single commands on a computer in a customer's network, with their written ok.",
+   "steps": [
+    {
+     "who": "you",
+     "text": "Add the customer with their written ok"
+    },
+    {
+     "who": "other",
+     "text": "The customer's person joins their Linux computer with your code"
+    },
+    {
+     "who": "you",
+     "text": "Compare the two codes by phone"
+    },
+    {
+     "who": "you",
+     "text": "Allow it for one ticket",
+     "detail": "It ends with the ticket or after 7 days."
+    },
+    {
+     "who": "helper",
+     "text": "Runs a command there",
+     "branch": [
+      {
+       "if": "The address is in the ok and on the customer's list",
+       "then": "It runs in a closed sandbox"
+      },
+      {
+       "if": "Not allowed, over or switched off",
+       "then": "Refused, nothing runs",
+       "stop": true
+      }
+     ]
+    },
+    {
+     "who": "orch",
+     "text": "Checks the output for secrets and keeps it on this computer",
+     "end": true
+    }
+   ],
+   "good": [
+    "The customer can switch it off at any time; a running command stops at once.",
+    "Every command is written down here, at the relay and in a text file on the customer's computer."
+   ],
+   "related": [
+    "helper-run"
+   ],
+   "tech": {
+    "cmds": [
+     [
+      "orch network-reach status",
+      "customers, what is allowed, the last commands"
+     ],
+     [
+      "orch network-reach allow <ticket>",
+      "allow it for one ticket"
+     ],
+     [
+      "orch network-reach end <ticket>",
+      "end it now"
+     ]
+    ],
+    "files": [
+     [
+      ".orch/local/network-reach/",
+      "the written oks, and what came back"
+     ]
+    ],
+    "live": [
+     "self"
+    ]
+   },
+   "group": "addon",
+   "addon": "network-reach",
+   "on": true,
+   "running": false,
+   "background": false
+  },
+  {
    "id": "personal",
    "icon": "lock",
    "title": "Personal",
