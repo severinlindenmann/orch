@@ -918,7 +918,22 @@ def _shape_ticket(
     _mark_wait_workspace(root, t)
     _mark_wait_unreceived(root, t)
     _mark_unmerged(t)
+    _mark_sandbox(root, t)
     return t
+
+
+def _mark_sandbox(root: Path, t: dict) -> None:
+    """ORCH-4383: `sandbox` on a ticket whose helper was stopped at a folder or an address, or that a person allowed
+    one: {"stopped": [...], "allowed": [...]}, looked up by the core now, never from the ticket's file."""
+    t.pop("sandbox", None)
+    try:
+        from orch import sandbox_allow
+
+        view = sandbox_allow.view(root, t)
+    except Exception:  # noqa: BLE001 - an older orch, or a file that cannot be read: the question itself still shows
+        return
+    if view:
+        t["sandbox"] = view
 
 
 def _mark_unmerged(t: dict) -> None:
@@ -3554,6 +3569,7 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         for t in tickets:
             t.pop("wait_workspace", None)
             t.pop("wait_unreceived", None)
+            t.pop("sandbox", None)  # folders of this computer
     kinds = link_kinds(raw) if with_addons else []
     if with_settings:
         _KINDS[str(root)] = kinds  # a click's answer shapes its ticket's links the same way

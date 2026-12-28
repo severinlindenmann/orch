@@ -56,6 +56,7 @@ SERVICES = {
 WEB = (80, 443)
 MAX_OPEN = 256  # connections at a time
 MAX_HEAD = 64 * 1024
+LOOK = 1.0  # seconds an answer about what a person allowed the ticket counts
 WAIT = 30  # seconds for a request to arrive, and for an address to answer
 _CHUNK = 64 * 1024
 _TOKEN = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+\Z")
@@ -251,6 +252,8 @@ def _split(target: str, port: int | None) -> tuple[str, int]:
 class Proxy:
     def __init__(self, r: Rules, sock: Path | None = None, box=None):
         self.rules, self.sock, self.port, self.box = r, sock, 0, box
+        self._lent: tuple[float, frozenset] = (0.0, frozenset())  # when looked up, what a person allowed
+        self._mine = threading.local()  # .lent: this connection's address, open only while it is allowed
         self.refused: dict[str, int] = {}  # "host:port" -> how often, for whoever wants to say it
         self._live: set[socket.socket] = set()
         self._lock, self._closed = threading.Lock(), False
@@ -334,7 +337,9 @@ class Proxy:
             up, first, name = way
             for s in (c, up):
                 s.settimeout(None)
-            back = threading.Thread(target=self._pump, args=(up, c), daemon=True)
+            lent = getattr(self._mine, "lent", None)
+            still = (lambda: self._allowed(*lent)) if lent else None
+            back = threading.Thread(target=self._pump, args=(up, c, still), daemon=True)
             back.start()
             if name:
                 first = first or c.recv(_CHUNK)
@@ -346,7 +351,7 @@ class Proxy:
                 return
             if first:
                 up.sendall(first)
-            self._pump(c, up)
+            self._pump(c, up, still)
             back.join()
         except (OSError, RuntimeError):
             pass
@@ -356,9 +361,11 @@ class Proxy:
                     self._drop(s)
 
     @staticmethod
-    def _pump(a: socket.socket, b: socket.socket) -> None:
+    def _pump(a: socket.socket, b: socket.socket, still=None) -> None:
         try:
             while data := a.recv(_CHUNK):
+                if still is not None and not still():
+                    raise OSError("taken back")
                 b.sendall(data)
         except OSError:
             for s in (a, b):  # broken: both ways end
@@ -461,8 +468,27 @@ class Proxy:
         return "\r\n".join(out).encode("latin-1") + b"\r\n\r\n" + rest
 
     def _check(self, host: str, port: int) -> None:
-        if not self.rules.allows(host, port):
+        if self.rules.allows(host, port):
+            return
+        if not self._allowed(host, port):
             self._refuse(host, port)
+        self._mine.lent = (host, port)
+
+    def _allowed(self, host: str, port: int) -> bool:
+        """Did a person allow this ticket the address (ORCH-4383)? Asked again every LOOK seconds: a yes
+        opens and Take back closes while the helper works. Never this computer itself (names_own)."""
+        if self.box is None:
+            return False
+        at, got = self._lent
+        if time.monotonic() - at > LOOK or not at:
+            from orch import sandbox_allow
+
+            try:
+                got = sandbox_allow.addresses(self.box.root, self.box.tid)
+            except Exception:  # noqa: BLE001  cannot tell: nothing more than the rules
+                got = frozenset()
+            self._lent = (time.monotonic(), got)
+        return (_name(host), port) in got
 
     def _refuse(self, host: str, port: int) -> None:
         with self._lock:
@@ -472,7 +498,8 @@ class Proxy:
         raise _No(
             403,
             f"orch's sandbox does not let this helper reach {host}:{port}. Do not try another way: ask the "
-            "person on your ticket (orch ask) to allow this address.",
+            f'person on your ticket to allow this address: orch ask <ticket> "<why>" --address {host}'
+            + ("" if port in WEB else f":{port}"),
         )
 
     def _named(self, c: socket.socket, data: bytes, host: str, port: int) -> bytes | None:

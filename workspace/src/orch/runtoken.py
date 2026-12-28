@@ -293,7 +293,7 @@ COMMANDS: dict[tuple[str, str | None], tuple[str, frozenset[str], tuple[str, ...
             OWN,
             "id text option recommend because if_wait fact idea due said take_back in_conversation preview "
             "scope kind action check draft link plan choose run changes undo login then why need ok suggest "
-            "before ref describe group after file ci_shots open merge release",
+            "before ref describe group after file ci_shots open merge release folder address",
             "id",
         ),
         ("review", "wait"): (OWN, "ticket question timeout", "ticket"),

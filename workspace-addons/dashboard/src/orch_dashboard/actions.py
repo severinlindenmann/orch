@@ -204,6 +204,12 @@ def _answer(a):
     )
 
 
+def _allow_take_back(a):
+    """ORCH-4383: Take back on what a ticket was allowed: `orch answer <ticket> <q> --take-back`."""
+    _only(a, ("ticket", "question"))
+    return ["answer", _tid(a.get("ticket")), _qid(a.get("question"))], ["--take-back"], []
+
+
 def _discard(a):
     """ORCH-3069: Discard on an open question card: `orch answer <ticket> <q> --discard` (the person only).
     ORCH-5522: with the digest of the question as the card showed it, as an answer has: one changed since is refused."""
@@ -3108,6 +3114,7 @@ OPS = {
     "app.domain.remove": _app_domain("remove"),
     "answer": _answer,
     "question.discard": _discard,
+    "answer.take_back": _allow_take_back,
     "review.answer": _review_answer,
     "card.run": _card_run,
     "card.term": _card_term,

@@ -628,7 +628,7 @@ def _wrap(box, exe: str, argv: list[str], env: dict) -> tuple[list[str], dict]:
     for p in box.reads:
         if own is None or not Path(p).is_relative_to(own):  # those of the orch home are in the private one
             view.read(p)
-    for p in clean.get("reads") or ():
+    for p in (*(clean.get("reads") or ()), *box.looks):
         view.read(p)
     view.read(os.path.realpath(sys.executable))
     view.real(sys.executable)

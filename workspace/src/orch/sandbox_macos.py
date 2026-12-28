@@ -349,7 +349,7 @@ def profile(
     reads = [
         *program,
         *_links(sys.executable),
-        *(_real(p) for p in (*box.reads, tools)),
+        *(_real(p) for p in (*box.reads, *box.looks, tools)),
     ]  # a link and its end
     reads += [
         _real(os.path.join(home, t))

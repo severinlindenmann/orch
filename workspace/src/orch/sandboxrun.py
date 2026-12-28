@@ -53,6 +53,7 @@ class Box:
     token: Path | None = None  # the token's file
     record: dict = field(default_factory=dict)  # runtoken's record
     copies: Path | None = None  # the ticket's folder for copies of single projects (worktrees.group_for)
+    looks: tuple[Path, ...] = ()  # folders a person allowed this ticket to look into (sandbox_allow)
     state: dict = field(default_factory=dict)  # what a module keeps between wrap and end, under its own name
 
     def wrap(self, argv: list[str], env: dict) -> tuple[list[str], dict]:
@@ -124,7 +125,7 @@ def box_for(root: Path, run: str, tid: str, agent: str, work: Path) -> Box | Non
         return None
     sandbox.check_start(root, tid)
     limits = {k: limits[k] for k in ("mode", "network", "hosts")}
-    from orch import addons, worktrees
+    from orch import addons, sandbox_allow, worktrees
 
     on = sandbox.engine()["limits"]
     d = addons.home()
@@ -134,6 +135,7 @@ def box_for(root: Path, run: str, tid: str, agent: str, work: Path) -> Box | Non
         copies=worktrees.group_for(Path(root), tid) if on else None,
         engine=engine_module() if on else None, clean=_module("sandbox_env"),
         reads=(*own_reads(), *mine),
+        looks=tuple(sandbox_allow.folders(root, tid)) if on else (),
         token=runtoken.token_path(run), record=runtoken.mint(root, run, tid, agent, limits),
     )  # fmt: skip
     _OPEN.append(box)

@@ -73,6 +73,12 @@ is freed only by its age (5 minutes), as nobody can see from outside whether its
 While it is on, a helper's orch commands work for its own ticket only: it reads other tickets, but changes no other
 ticket or setting, makes no new ticket, starts no helper, sends nothing to another workspace, calls no add-on and cannot
 answer its own question. It may make the sandbox of its own ticket stricter.
+A helper that needs a closed folder or address asks for it with `orch ask <ticket> "<why>" --folder <path>` (or
+`--address <name>`) and goes on with its other steps. The ticket shows what it was stopped at. **Allow for this ticket**
+is a person's click only (someone who may start work); it holds for that ticket until it is done, and **Take back** ends it
+(`orch answer <ticket> <question> --take-back`). A folder is to look only and opens when the helper starts next; an address
+opens and closes at once. Hidden folders, your home folder as a whole, folders of the system and orch workspaces can't be
+allowed. What the helper knows can also be sent to an address you allow.
 While it is on, a helper also starts clean: only listed environment settings, a private folder of its own as home and
 settings folder (your instructions, skills and plain settings copied in, never back; plugins stay out), and your
 subscription's sign-in without the part that renews it (orch passes a renewed one on). It never gets your GitHub

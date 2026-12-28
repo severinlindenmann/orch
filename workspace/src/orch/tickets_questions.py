@@ -1308,6 +1308,11 @@ def answer(
                 "This card waits for the owner; only they answer it. Wait for it with: orch review wait <id>"
             )
         _refuse_owner_only(q, person_click)
+        if q.get("kind") == "sandbox:allow":  # ORCH-4383: it opens something for a helper
+            from orch import sandbox_allow
+
+            proved = person or (person_click and via == "phone")
+            sandbox_allow.check_answer(root, tid, q, text, by, proved)
         ownerpick.refuse_card(q, person and str(by).startswith("human:"))
         if not ran and _claims_ran(q, text, decision):
             from orch import runcard
@@ -1420,6 +1425,10 @@ def answer(
         managerrights.after_answer(root, tid, q, by)
         if isinstance(res, tuple):
             res = (tickets.load(root, tid), q)
+    if isinstance(q, dict) and q.get("kind") == "sandbox:allow":
+        from orch import sandbox_allow
+
+        sandbox_allow.after_answer(root, tickets.resolve(root, tid), q, by)
     return res
 
 

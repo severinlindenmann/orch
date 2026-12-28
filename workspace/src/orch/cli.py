@@ -1450,6 +1450,16 @@ def _remaining_parsers(sub, common):
         help="when the answer is needed (a time; without a zone it is this computer's local time)",
     )
     x.add_argument(
+        "--folder",
+        metavar="PATH",
+        help="with the sandbox on: ask to look into this closed folder for this ticket; the text says why",
+    )
+    x.add_argument(
+        "--address",
+        metavar="NAME",
+        help="with the sandbox on: ask to reach this closed address for this ticket; the text says why",
+    )
+    x.add_argument(
         "--said",
         metavar="REF",
         help="quote the person on the card: a chat message id (m_...), history:<time of their line> or "
@@ -1565,6 +1575,11 @@ def _remaining_parsers(sub, common):
         "--discard",
         action="store_true",
         help="settle a question that no longer matters, without an answer (the person only)",
+    )
+    x.add_argument(
+        "--take-back",
+        action="store_true",
+        help="end what your Allow for this ticket opened (a folder or an address)",
     )
     x.add_argument("--via", default="cli", metavar="WORD", help="where the answer comes from (default cli)")
     x.add_argument(
@@ -2133,6 +2148,14 @@ def _run_ask(args: argparse.Namespace, root: Path, by) -> None:
     if (args.preview or args.scope) and not args.phone:
         raise Refused("--preview and --scope go with --phone.")
     card = cli_review.has_card_flags(args)
+    place = args.folder is not None or args.address is not None  # ORCH-4383: a closed folder or address
+    if place and (
+        card or args.option or args.recommend or args.because or args.kind or args.action or args.idea
+        or args.fact or args.if_wait or args.check or args.said or args.due or args.preview or args.scope
+    ):  # fmt: skip
+        raise Refused(
+            'orch words this question itself: orch ask <ticket> "<why>" --folder <path>, nothing more.'
+        )
     if card and args.because is not None:
         # ORCH-6331: helpers write a card's reason as --because, like a plain question's: it is --why
         if args.why is not None:
@@ -2163,7 +2186,7 @@ def _run_ask(args: argparse.Namespace, root: Path, by) -> None:
         raise Refused("--ci-shots goes with a card, e.g. --draft TITLE --ci-shots <pull request address>.")
     if args.release and not args.merge:
         raise Refused("--release goes with --merge.")
-    if not args.kind and not args.action:  # an add-on's or orch's own question words itself
+    if not (args.kind or args.action or place):  # an add-on's or orch's own question words itself
         cardkinds.refuse_bad_question(args.text or "", list(args.option or []), bool(card))
         if tickets.agent_actor(by()):  # ORCH-5931: Review never fills up without end
             from orch import worklimits
@@ -2177,6 +2200,13 @@ def _run_ask(args: argparse.Namespace, root: Path, by) -> None:
             by(),
             from_ticket=_asking_ticket(root),  # ORCH-5659: a card names the asking helper's ticket too
         )
+    elif place:
+        from orch import sandbox_allow
+
+        t, q = sandbox_allow.ask(
+            root, args.id, args.text, by(), path=args.folder, host=args.address,
+            from_ticket=_asking_ticket(root),
+        )  # fmt: skip
     else:
         t, q = tickets.ask(
             root,
@@ -2324,6 +2354,12 @@ def _run_answer(args: argparse.Namespace, root: Path) -> None:
     # ORCH-582: a draft is answered only with the signed-in dashboard's one-time person grant
     granted = ownerpick.person_granted(root, who)  # always used up, so no child inherits it
     person = ownerpick.is_draft_card(shown_q) and granted
+    if (shown_q or {}).get("kind") == "sandbox:allow":  # ORCH-4383: a name in --by or --via is no proof
+        person = granted or ownerpick.person_here(root, who, take=False)
+        if not person:
+            raise Refused(
+                "This opens something for a helper: only a person answers it, signed in on the dashboard."
+            )
     t, q = tickets.answer(
         root,
         args.id,
@@ -2565,6 +2601,13 @@ def run(args: argparse.Namespace) -> None:
         _run_ask_take_back(args, root, by)
     elif cmd == "ask":
         _run_ask(args, root, by)
+    elif cmd == "answer" and args.take_back:
+        from orch import sandbox_allow
+
+        if args.answer is not None or args.discard:
+            raise Refused("--take-back goes alone: orch answer <ticket> q3 --take-back")
+        row = sandbox_allow.take_back(root, args.id, args.question, tickets.acting_by(args))
+        _out(args, row, f"Took back: {row['what']}. The ticket's helper cannot use it any more.")
     elif cmd == "answer" and args.discard:
         _run_answer_discard(args, root)
     elif cmd == "answer":

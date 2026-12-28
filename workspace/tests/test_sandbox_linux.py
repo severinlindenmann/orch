@@ -225,6 +225,21 @@ def test_a_helper_reads_and_writes_its_workspace_and_nothing_else_of_the_home(bo
 
 
 @boxed
+def test_an_allowed_folder_is_open_to_look_only(box, place):
+    home, _ws = place
+    shop = home / "Pictures" / "Shop ü"
+    shop.mkdir(parents=True)
+    (shop / "a.txt").write_text("front\n", encoding="utf-8")
+    (shop.parent / "private.txt").write_text("planted", encoding="utf-8")
+    assert sh(box(), f"cat '{shop}/a.txt'").returncode  # closed before
+    b = box()
+    b.looks = (shop,)
+    r = sh(b, f"cat '{shop}/a.txt'; ls '{shop.parent}'; echo x > '{shop}/new'; rm '{shop}/a.txt'")
+    assert r.stdout == "front\nShop ü\n" and r.returncode, r
+    assert [p.name for p in shop.iterdir()] == ["a.txt"]
+
+
+@boxed
 @pytest.mark.parametrize(
     "script",
     [

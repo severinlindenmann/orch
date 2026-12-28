@@ -3,6 +3,7 @@ with sandbox-exec around small programs, in a made-up home and workspace. On oth
 run."""
 
 import contextlib
+import dataclasses
 import json
 import os
 import re
@@ -110,6 +111,21 @@ def test_a_helper_reads_and_writes_the_workspace_and_nothing_else_of_the_home(wo
     assert world.sh('ls "$1"', world.home).returncode
     assert world.sh('echo x > "$1/new"', world.home).returncode and not (world.home / "new").exists()
     assert world.sh("cat .orch/secrets/key").returncode
+
+
+@mac
+def test_an_allowed_folder_is_open_to_look_only(world, monkeypatch):
+    shop = world.home / "Pictures" / 'Shop "ü'
+    shop.mkdir(parents=True)
+    (shop / "a.txt").write_text("front\n")
+    (shop.parent / "private.txt").write_text("planted\n")
+    assert world.sh('cat "$1/a.txt"', shop).returncode  # closed before
+    plain = world.box
+    monkeypatch.setattr(world, "box", lambda: dataclasses.replace(plain(), looks=(shop,)))
+    r = world.sh('ls "$1" && cat "$1/a.txt" && echo x > "$1/new"', shop)
+    assert r.stdout == "a.txt\nfront\n" and r.returncode and not (shop / "new").exists()
+    assert world.sh('rm "$1/a.txt"', shop).returncode and (shop / "a.txt").exists()
+    assert world.sh('cat "$1/../private.txt"', shop).returncode and world.sh('ls "$1/.."', shop).returncode
 
 
 @mac
