@@ -303,6 +303,7 @@ function fieldSections(t) {
 async function saveAddonField(t, addon, field, value) {
   const result = await act('ticket.field', {ticket:t.id, addon, field, value:String(value), if_revision:(ticketOf(t.id) || t).revision});
   if (!result.ok) window.orch.toast(changeError(result), 'error');
+  return result.ok;
 }
 function startAddonField(control) {
   const t = ticketOf(control.dataset.ticket), host = control.parentElement;
@@ -336,8 +337,15 @@ function startAddonField(control) {
   input.setAttribute('aria-label', f.title);
   host.replaceChildren(input, el('span', 'hint', 'Enter saves · Esc cancels'));
   input.focus();
-  let done = false;
-  const finish = save => { if (done) return; done = true; end(save ? input.value.trim() : null); };
+  let done = false, kept = null;
+  const finish = async save => {
+    if (done) return;
+    done = true;
+    kept?.(); kept = null;
+    const value = input.value.trim();
+    if (save && value !== beforeText && !await saveAddonField(t, a.name, f.key, value) && (kept = keepTyped(host, key))) { done = false; return; }
+    end(null);
+  };
   input.addEventListener('keydown', event => {
     if (event.key === 'Enter') { event.preventDefault(); finish(true); }
     else if (event.key === 'Escape') { event.preventDefault(); finish(false); }
@@ -3657,6 +3665,16 @@ async function saveField(t, field, value) {
     return;
   }
   window.orch.toast(changeError(result), 'error');
+  return {failed:true};  // ORCH-6592: the box stays open with what was typed
+}
+// ORCH-6592: a save that failed leaves the box open with the typed words (Enter tries again, Esc keeps the old value).
+// Its lock goes when the page with the box is left. -> false when that page is gone already.
+function keepTyped(host, key) {
+  if (host.isConnected === false) return false;
+  const left = () => { if (host.isConnected !== false) return; locks.delete(key); stop(); };
+  const stop = () => window.removeEventListener('hashchange', left);
+  window.addEventListener('hashchange', left);
+  return stop;
 }
 // ORCH-4312: a text refused for one password or token keeps its box open under the same offer as New ticket (draft
 // A, ORCH-3022): one press keeps the value as a key for this ticket and saves [key name] in its place. Remove it myself
@@ -3727,15 +3745,17 @@ function startInline(control, typed = null) {
     const lines = input.value.split('\n'), from = lines.slice(0, typed.line - 1).reduce((a, l) => a + l.length + 1, 0);
     input.setSelectionRange?.(from, from + (lines[typed.line - 1] || '').length);
   }
-  let done = false;
+  let done = false, kept = null;
   const finish = async save => {
     if (done) return;
     done = true;
+    kept?.(); kept = null;
     const value = MULTILINE.includes(field) ? input.value : input.value.trim();
     if (save && field === 'title' && !value && before) window.orch.toast('A ticket needs a title. The old one is kept.', 'error');  // ORCH-185: never restore it silently
     else if (save && value !== before) {
       const refused = await saveField(t, field, value);
-      if (refused) { keepInline(t, field, host, key, value, refused); return; }  // ORCH-4312: the lock stays with the offer
+      if (refused?.failed && (kept = keepTyped(host, key))) { done = false; return; }
+      if (refused?.keepKey) { keepInline(t, field, host, key, value, refused); return; }  // ORCH-4312: the lock stays with the offer
     }
     locks.delete(key);
     // O-08: a row picked from + Add is only held open while its box is; saved, it shows by its value
