@@ -1012,3 +1012,22 @@ def test_last_time_says_stopped_when_the_helper_run_was_stopped(ws):
 
 def test_last_time_says_done_when_the_helper_run_ended_well(ws):
     assert _finished_helper_repeat(ws, 0) == ("Done \u00b7 Mon 08:30", ["Done in 30 min"])
+
+
+@pytest.mark.parametrize(
+    ("hidden", "name"),
+    [({"general": True}, "Chat"), ({"manager": True}, "Manager"), (None, "A deleted ticket")],
+)
+def test_recent_starts_name_a_run_whose_ticket_is_in_no_list(ws, monkeypatch, hidden, name):
+    """Automation starts the helper that answers in Chat: that run belongs to Chat's own hidden ticket, which no list
+    holds. Its row showed no name at all (full test, 28 Dec); the same for a ticket deleted since."""
+    from orch_automation import orchcli
+
+    if hidden:
+        add_ticket(ws, "t_hidden01", title="General", **hidden)
+    monkeypatch.setattr(orchcli, "tickets", lambda root: [])  # like core: a hidden ticket is in no list
+    runner.history(ws, "t_hidden01", "2026-11-04T08:00:00Z", 70, 0)
+    v = build(ws, T(9))
+    check(v)
+    (row,) = blocks(v, "table", "Recent starts")[0]["rows"]
+    assert row["cells"]["ticket"] == name and "link" not in row

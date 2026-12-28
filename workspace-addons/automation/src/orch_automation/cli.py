@@ -557,12 +557,12 @@ def _run(args, root: Path) -> int:
         print(json.dumps(build(root)))
     elif args.cmd == "act" and args.proof_target:
         try:
-            print(json.dumps(actions.review(root, args.verb, args.target)))
+            print(json.dumps(actions.review(root, args.verb, _target(root, args.target))))
         except actions.Bad as e:
             raise Refused(str(e)) from None
     elif args.cmd == "act":
         try:
-            res = actions.act(root, args.verb, args.target, args.by, args.value)
+            res = actions.act(root, args.verb, _target(root, args.target), args.by, args.value)
         except actions.Bad as e:
             raise Refused(str(e)) from None
         out(res, res["text"])
@@ -764,6 +764,11 @@ def _script(args, root: Path, out) -> int:
         out({"ticket": t["id"], "exit": worst, "scripts": dict(results)}, "\n".join(lines))
         return 0 if worst == 0 else 1
     return 0
+
+
+def _target(root: Path, ref: str) -> str:
+    """The ticket id `act` works on: the pages send the id, a person or a helper may type the ticket's number."""
+    return ref if ref == actions.WORKSPACE_TARGET or actions.TID.fullmatch(ref) else _role_ticket(root, ref)["id"]
 
 
 def _role_ticket(root: Path, ref: str) -> dict:
