@@ -379,7 +379,7 @@ def result_text(
     """The answer for the sender: old and new version and the self-check, or why it failed."""
     old = old or "the old version"
     if not ok:
-        return f"The update did not finish: {reason or 'unknown reason'}. Still on {old}."
+        return f"The update did not finish: {(reason or 'unknown reason').rstrip('.')}. Still on {old}."
     return f"Updated orch: {old} -> {new or 'the newest version'}. {_selfcheck(since)}"
 
 

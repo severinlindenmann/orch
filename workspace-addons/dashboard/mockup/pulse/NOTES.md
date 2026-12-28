@@ -13,3 +13,5 @@
   (`UI.pageEmpty`) when nothing happened in 3 h and nothing waits.
 - The parts the page is made of are in the master kit: `UI.pulseTrace`, `UI.pulseLegend`, `UI.actRow`, `.chip-row`,
   `.since-line` (gallery "Pulse").
+- Who works comes from the same record as Live (ORCH-6585): a helper that sits still is "Idle" at once (a plain pill, no beat) and
+  All helpers says "Nobody is working, 1 is idle" (or "1 helper working, 1 idle", "No helper is working").

@@ -1672,6 +1672,8 @@ html:has(>body[data-live-layer=full]){overflow:hidden}
 body[data-live-bar]:not([data-live-layer]) .page{padding-bottom:calc(var(--s8) + var(--s5))}
 html:has(>body[data-live-bar]:not([data-live-layer])){scroll-padding-bottom:calc(var(--s8) + var(--s5))}
 body[data-live-bar] iframe.embed.embed-shell{height:calc(100vh - var(--topbar-height) - var(--s8) - 1px)}
+/* any add-on's frame ends above the Live bar: a message at its bottom (Undo) can be pressed (ORCH-6585) */
+@media(min-width:721px){body[data-live-bar] iframe.embed:not(.embed-loading){height:calc(100vh - var(--topbar-height) - var(--s8) - 1px)}}
 @media(max-width:720px){
   .lbar{left:0;gap:var(--s1);padding:var(--s1) var(--s3)}
   .lbar-cnt,.lbar-home{min-height:var(--touch)}
@@ -3760,6 +3762,10 @@ dialog .actions .actions-note{flex:1;min-width:0}
 .done-list li{display:flex;align-items:center;gap:12px;min-height:48px}
 .done-list li+li{border-top:1px solid var(--border)}
 .banner.slim{align-items:center;padding:8px 16px;min-height:48px}
+/* An add-on page a person may look at but not change (ORCH-6586, kit/frame.js): one sentence on top says who can, and
+   the buttons that would only refuse are not there. */
+html:not([data-not-owner]) .owner-note{display:none}
+html[data-not-owner] [data-owner-act]{display:none!important}
 .banner.slim strong{color:var(--text);font-weight:500}
 .banner.slim .spinner,.banner.slim .run-ic{flex:none}
 .banner.slim .banner-now{margin-left:8px}

@@ -27,7 +27,7 @@ LOCK = ".lock"
 LOCK_STALE = 30  # seconds after which a lock left by a crashed add is broken
 GENERAL_OF = 100  # tickets that decide which lessons every start reads
 REVIEW_DAYS = 90  # a lesson nobody added, edited or reviewed for this long is flagged outdated
-ARCHIVE = "archive"  # lessons that left: fixed at the source, merged, or no longer used
+ARCHIVE = "archive"  # lessons that left: deleted, fixed at the source, merged, or no longer used
 
 _ID = re.compile(r"l_[a-z0-9]{6}")
 # what a stored lesson may hold as who (a tolerant reader: what older versions wrote stays readable)
@@ -511,13 +511,19 @@ def review(root: Path, lid: str, by: str) -> dict:
         return next(r for r in load(root)["lessons"] if r["id"] == lid)
 
 
-def remove(root: Path, lid: str) -> str:
+def remove(root: Path, lid: str, by: str) -> bool:
+    """Off the list and out of every start text, kept in the archive so a wrong click can be taken back (ORCH-6585).
+    A file that cannot be read is really deleted, by its id (the only way orch deletes it): False, no way back."""
     p = lessons_dir(root) / f"{lid}.md"
     if not _ID.fullmatch(lid or "") or not (p.is_file() or p.is_symlink()):
         raise Refused(f"No lesson {lid}. See them: orch lessons list")
     with _locked(root):
         if not (p.is_file() or p.is_symlink()):
             raise Refused(f"No lesson {lid}. See them: orch lessons list")
-        p.unlink()  # a file that cannot be read is removed by its id too (the only way orch deletes it)
+        row = _parse(p)
+        if row is None:
+            p.unlink()
+        else:
+            _archive(root, row, "deleted", by)
         sync_agents_text(root)
-    return lid
+    return row is not None
