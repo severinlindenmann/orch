@@ -123,6 +123,27 @@ test("csv: quotes, newlines in cells, row cap", () => {
   assert.deepStrictEqual(P.parseCsv("x\ty", "\t", 10).rows, [["x", "y"]]);
 });
 
+test("a table of a Swiss or German Excel: semicolons, tabs and Windows letters make real columns (ORCH-6583)", () => {
+  assert.strictEqual(P.tableSep("Name;Betrag\r\nAnna;120,50\r\nJürg;95,00\r\n", "csv"), ";");
+  assert.strictEqual(P.tableSep("Name;Betrag, CHF\nAnna;120\n", "csv"), ";");
+  assert.strictEqual(P.tableSep('"Müller; Söhne",Betrag\n"a;b",3\n', "csv"), ",");
+  assert.strictEqual(P.tableSep("Name,Note\nAnna,one; two; three\n", "csv"), ",");
+  assert.strictEqual(P.tableSep("Name\tBetrag\nAnna\t120\n", "csv"), "\t");
+  assert.strictEqual(P.tableSep("Name, first, last\tCHF\nKeller, Anna, Dr\t5\n", "tsv"), "\t");
+  assert.strictEqual(P.tableSep("Name;Betrag\nAnna;120\n", "tsv"), ";");
+  assert.strictEqual(P.tableSep("Name", "csv"), ",");
+  assert.strictEqual(P.tableSep("", "csv"), ",");
+  const windows = Uint8Array.from("J\xfcrg;\x80 95", (c) => c.charCodeAt(0));
+  assert.strictEqual(P.textOf(windows), "Jürg;€ 95");
+  const utf8 = new TextEncoder().encode("\ufeffJürg");
+  assert.strictEqual(P.textOf(utf8), "Jürg");
+  assert.strictEqual(P.textOf(new TextEncoder().encode("J\ufffdrg")), "J\ufffdrg"); // spoilt before: not made worse
+  assert.strictEqual(P.textOf(new TextEncoder().encode("abcü").subarray(0, 4), true), "abc"); // cut inside the ü
+  const mixed = new Uint8Array([...new TextEncoder().encode("Zürich "), 0xfc]);
+  assert.strictEqual(P.textOf(mixed), "Zürich \ufffd"); // one broken letter does not spoil the others
+  assert.deepStrictEqual(P.numberCols([["a", "b", "c", "d"], ["x", "1'200.50", "12.03.2026", ""], ["y", "95", "1", "7 %"]]), [false, true, false, true]);
+});
+
 test("crc32 matches the zip reference value", () => {
   assert.strictEqual(P.crc32(new TextEncoder().encode("123456789")), 0xcbf43926);
 });

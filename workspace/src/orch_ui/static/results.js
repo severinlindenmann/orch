@@ -175,7 +175,7 @@
   function parseData(text) { try { const v = JSON.parse(text); return v && typeof v === 'object' ? v : null; } catch (e) { return null; } }
   function parseRows(item) {
     if (item.rows) return item.rows;
-    const out = [[]]; let cell = '', q = false; const s = String(item.text || ''), sep = item.sep || (s.split('\n')[0].includes('\t') ? '\t' : ',');
+    const out = [[]]; let cell = '', q = false; const s = String(item.text || ''), sep = item.sep || UI.tableSep?.(s, item.name) || ',';
     for (let i = 0; i < s.length; i++) {
       const c = s[i];
       if (q) { if (c === '"' && s[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') q = false; else cell += c; }

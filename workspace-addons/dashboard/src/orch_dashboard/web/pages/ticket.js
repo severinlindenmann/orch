@@ -482,7 +482,7 @@ const shownThumb = (t, kind, file) => snapshot || !window.FileViewer?.thumb ? nu
 function previewText(t, kind, file, text) {
   const FV = window.FileViewer;
   if (/\.(csv|tsv)$/i.test(file.name) && FV?.parseDelimited) {
-    const rows = text.split('\n').slice(0, 7).join('\n'), data = FV.parseDelimited(rows, /\.tsv$/i.test(file.name) ? '\t' : ',');
+    const rows = text.split('\n').slice(0, 7).join('\n'), data = FV.parseDelimited(rows, window.UI?.tableSep?.(rows, file.name) || ',');
     const cols = array(data.columns).slice(0, 4), cut = row => cols.map((_, i) => String(array(row)[i] ?? '').slice(0, 24));
     return h('table', {className:'mini-table', 'data-key':'preview-table'}, h('thead', {}, h('tr', {}, cols.map(c => h('th', {}, String(c).slice(0, 24))))),
       h('tbody', {}, array(data.rows).slice(0, 5).map(r => h('tr', {}, cut(r).map(c => h('td', {}, c))))));
@@ -513,10 +513,11 @@ function ticketPreviewTile(t, file, kind = 'artifacts') {
     if (!r.ok) return null;
     const mime = (r.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
     if (picture) return ['image/png', 'image/jpeg', 'image/webp'].includes(mime) ? {blob:await r.blob()} : null;
-    const reader = r.body.getReader(), decoder = new TextDecoder();
-    let text = '';
-    try { while (text.length < 2048) { const part = await reader.read(); if (part.done) break; text += decoder.decode(part.value, {stream:true}); } }
+    const reader = r.body.getReader(), bytes = [];
+    let cut = true;
+    try { while (bytes.length < 2048) { const part = await reader.read(); if (part.done) { cut = false; break; } bytes.push(...part.value.subarray(0, 8192)); } }
     finally { await reader.cancel(); }
+    const text = window.UI.textOf(new Uint8Array(bytes), cut);
     return {text:text.slice(0, 2048).split('\n').slice(0, 14).join('\n')};
   }).catch(() => null));
   // A finished preview is drawn at once: the page redraws often, and a tile filled later would be thrown away.
