@@ -440,12 +440,12 @@ def copies_mode(root: Path | None) -> str:
 
 
 def copies_max(root: Path | None) -> int:
+    """The person's own number. Unless one is set: as many as helpers may work at once (auto_max), at least
+    DEFAULT_COPIES_MAX. ORCH-6539: 7 helpers with 3 copies refused the fourth its copy again and again."""
     v = _copies_get(root, "copies_max")
-    return (
-        v
-        if isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= MAX_COPIES_MAX
-        else DEFAULT_COPIES_MAX
-    )
+    if isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= MAX_COPIES_MAX:
+        return v
+    return min(MAX_COPIES_MAX, max(DEFAULT_COPIES_MAX, auto_max(root)))
 
 
 def copy_setup(root: Path | None) -> str | None:
