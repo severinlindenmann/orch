@@ -847,6 +847,7 @@ struct ConversationView: View {
                     if scrolledQuestion != model.focusedQuestion { focusQuestion(model.focusedQuestion, proxy: proxy) }
                 }
         }
+        .environment(\.underDayHeading, true)
     }
     /// A tap on a picture, file or preview in the conversation: `id` is a blob id, or the id of a topic attachment / question preview.
     private func openArtifact(_ id: String) { openArtifact(id, in: resolved) }

@@ -271,6 +271,13 @@ enum ChatBuilder {
         return "\(workspaceName) reads this after its current step"
     }
 
+    /// Under a day heading the heading says the day, so the bubble says the time (ORCH-6572). Without one, `timeText`.
+    static func bubbleTime(_ iso: String, underDayHeading: Bool, now: Date = Date()) -> String {
+        guard underDayHeading else { return timeText(iso, now: now) }
+        guard let d = SharedISO.iso.date(from: String(iso.prefix(while: { $0 != "~" }))) else { return "" }
+        return ShellTime.clock(d)
+    }
+
     /// Display time: "9:41" today, otherwise a short date.
     static func timeText(_ iso: String, now: Date = Date(), calendar: Calendar = .current) -> String {
         guard let d = SharedISO.iso.date(from: String(iso.prefix(while: { $0 != "~" }))) else { return "" }
