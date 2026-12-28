@@ -121,9 +121,13 @@ def run(args) -> int:
         nxt = SAVED
         return _emit(args, {"lesson": row, "next": nxt}, nxt)
     if cmd == "rm":
-        store.remove(root, args.id)
-        nxt = "Removed. Helpers no longer see it from their next start."
-        return _emit(args, {"removed": args.id, "next": nxt}, nxt)
+        nxt = "Lesson deleted. Helpers no longer see it from their next start."
+        out = {"removed": args.id, "next": nxt}
+        if store.remove(root, args.id, _actor(args.by)):
+            nxt += f" Bring it back: orch lessons restore {args.id}"
+            # the page's message after the click gets Undo (contracts/addon-manifest.md, Undo after an act)
+            out |= {"next": nxt, "undo": {"verb": "restore", "target": args.id}}
+        return _emit(args, out, nxt)
     if cmd == "review":
         row = store.review(root, args.id, _actor(args.by))
         nxt = "Marked as still true. Edit or remove the others flagged outdated: orch lessons list"
@@ -211,6 +215,7 @@ def main(argv=None) -> int:
     s.add_argument("--by")
     s = p("rm")
     s.add_argument("id")
+    s.add_argument("--by")
     s = p("review")
     s.add_argument("id")
     s.add_argument("--by")
@@ -218,7 +223,7 @@ def main(argv=None) -> int:
     # ORCH-3614: one page of 50 per view (the dashboard asks for page k); 1,000+ lessons never go out at once
     s.add_argument("--page", type=int, default=1)
     s = p("act")
-    s.add_argument("verb", choices=("edit", "rm", "use"))
+    s.add_argument("verb", choices=("edit", "rm", "restore", "use"))
     s.add_argument("target")
     s.add_argument("--value")
     s.add_argument("--by")

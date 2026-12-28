@@ -548,7 +548,10 @@ def _front(text: str) -> dict | None:
             return out
         k, sep, v = ln.partition(":")
         if sep and k.strip() and not ln.startswith((" ", "\t")):
-            out[k.strip()] = v.strip()
+            v = v.strip()
+            if len(v) > 1 and v[0] == v[-1] and v[0] in "\"'":  # New skill writes name: "weekly-report"
+                v = v[1:-1]
+            out[k.strip()] = v
     return None
 
 

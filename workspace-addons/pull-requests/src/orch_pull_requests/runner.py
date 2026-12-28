@@ -3060,7 +3060,7 @@ def _wake(root: Path, tid: str, text: str) -> str:
 
 def admit(root: Path, gh, url: str) -> dict:
     """What `queue add` checks before an entry goes in line: an open, ready pull request into an allowed base
-    branch, without changes requested, added by the login the queue merges with. Returns {base, login}."""
+    branch, without changes requested, added by the login the queue merges with. Returns {base, login, title}."""
     v = gh.pr(url)
     if v is None:
         from orch import prwait
@@ -3092,6 +3092,8 @@ def admit(root: Path, gh, url: str) -> dict:
             f"switch gh to it (gh auth switch --user {want}) and try again."
         )
     out = {"base": b, "login": me}
+    if v.get("title"):  # the page names it at once, GitHub is read again only every minute
+        out["title"] = str(v["title"])[:200]
     fix = _fix_target(v.get("labels"))
     if fix is not None:
         out["fix_release"] = fix  # checked alone and ahead of the line (ORCH-552)

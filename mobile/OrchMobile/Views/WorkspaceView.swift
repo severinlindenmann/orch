@@ -65,7 +65,7 @@ struct WorkspaceView: View {
                 Section {
                     NavigationLink(value: ChatRoute.groupHistory) {
                         HStack(spacing: 12) {
-                            Image(systemName: "checkmark.circle").themeFont(20).foregroundStyle(Theme.muted).frame(width: 24).accessibilityHidden(true)
+                            Image(systemName: "checkmark.circle").themeFont(20).dynamicTypeSize(...DynamicTypeSize.xxxLarge).foregroundStyle(Theme.muted).frame(width: 24).accessibilityHidden(true)
                             Text("Finished groups").themeFont(17, .semibold)
                             Spacer()
                             Text("\(finished)").themeFont(15).foregroundStyle(Theme.muted)
@@ -164,7 +164,7 @@ struct WorkspaceView: View {
 
     private func topicLabel(_ topic: TopicSummary, away: Bool) -> some View {
         ChatRowLabel(badgeName: topic.title, title: topic.title, status: WorkspaceChatsRules.status(topic, away: away),
-                     preview: ChatsRowRules.preview(topic.lastLine),   // "Getting started…" is the status line above, said once
+                     preview: topic.isStarting ? "" : ChatsRowRules.preview(topic.lastLine),   // "Getting started…" is the status line above, said once
                      at: topic.lastAt, unread: topic.unread)
     }
 
@@ -254,11 +254,13 @@ struct ChatRowLabel: View {
                         Text(status.words).themeFont(14).foregroundStyle(tone(status.tone))
                     }.lineLimit(1)
                 }
-                HStack(alignment: .top, spacing: 8) {
-                    Text(preview).themeFont(15).foregroundStyle(Theme.muted)
-                        .lineLimit(ChatsRowRules.detailLines(typeSize.isAccessibilitySize))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    ShellBadge(count: unread)
+                if !preview.isEmpty || unread > 0 {
+                    HStack(alignment: .top, spacing: 8) {
+                        Text(preview).themeFont(15).foregroundStyle(Theme.muted)
+                            .lineLimit(ChatsRowRules.detailLines(typeSize.isAccessibilitySize))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        ShellBadge(count: unread)
+                    }
                 }
             }.frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(.leading)
         }.contentShape(Rectangle())

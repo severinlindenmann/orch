@@ -215,7 +215,7 @@ def test_a_start_that_stops_names_the_last_log_line(cli, fake, clock, ws):
     fake.start, fake.start_dies = dies_and_writes, True
     code, out = jrun(cli, "start", "web")
     assert code == 0 and "did not stay running" in out["next"]
-    assert "Its log ends with: getcwd: Operation not permitted" in out["next"]
+    assert "Its log ends with: getcwd: Operation not permitted. " in out["next"]
     assert "out of Documents, Desktop" in out["next"] and "orch services log web" in out["next"]
 
 
@@ -1197,3 +1197,12 @@ def test_a_helper_cannot_make_a_service_start_at_login(cli, ws, fake, monkeypatc
     assert jrun(cli, "auto", "web", "off")[0] == 0
     monkeypatch.delenv(marker)
     assert jrun(cli, "auto", "web", "on")[0] == 0 and fake.entries["web"]["auto"]
+
+
+def test_orch_6527_help_shows_no_inner_word_of_a_hidden_command(capsys):
+    from orch_services import cli
+
+    with pytest.raises(SystemExit) as e:
+        cli.main(["--help"])
+    assert e.value.code == 0
+    assert "SUPPRESS" not in capsys.readouterr().out

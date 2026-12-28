@@ -208,6 +208,14 @@ test('a chip in the quiet line shortens with an ellipsis instead of being cut of
   assert.match(css, /\.mrow-sub \.chip\{[^}]*text-overflow:ellipsis/);
 });
 
+test('on the phone a switch and its word go under the text as one pair, with room to the edge (ORCH-6542)', () => {
+  const css = require('node:fs').readFileSync(require.resolve('../../../workspace/src/orch_ui/static/widgets.css'), 'utf8');
+  const phone = css.split('\n').find(l => l.startsWith('@media(max-width:600px)') && l.includes('.acc-li>.switch-text')) || '';
+  assert.match(phone, /\.li-row:has\(~\.switch-text\)\{flex:1 1 100%/);
+  assert.match(phone, /\.switch-text\{margin:0 0 var\(--s3\) auto\}/);
+  assert.match(phone, /~\.switch\{margin:0 var\(--s4\) var\(--s3\) 0\}/);
+});
+
 test('after a refresh that puts a new row on top, "…" opens the menu of the row it stands in, with its state now (ORCH-5476)', () => {
   // the page merges a redraw into the rows it shows (app.js sync): the old nodes stay, with their handlers, and get
   // the new texts and attributes

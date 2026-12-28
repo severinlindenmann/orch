@@ -535,7 +535,7 @@ def _why_stopped(root: Path, drv, spec, since: float) -> str:
     if not lines:
         return ""
     last = lines[-1].strip()[:200]
-    out = f" Its log ends with: {last}"
+    out = f" Its log ends with: {last}{'' if last.endswith(('.', '!', '?')) else '.'}"
     if drv.name == "launchd" and any("Operation not permitted" in ln for ln in lines):
         out += (
             " macOS did not let it use its folder: move the workspace or the program out of Documents, Desktop, "
@@ -1260,7 +1260,7 @@ def main(argv=None) -> int:
     for verb in ("restart", "remove"):
         p(verb).add_argument("id")
     p("status")
-    sub.add_parser("watch", help=argparse.SUPPRESS)
+    sub.add_parser("watch")  # no help text: argparse then leaves it out of the list
     for name in ("auto", "important"):
         s = p(name)
         s.add_argument("id")

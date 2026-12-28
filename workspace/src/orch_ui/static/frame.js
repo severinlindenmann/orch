@@ -11,12 +11,18 @@
   // Touch sizes follow the window, never the frame (W-001, W-006): beside the Focus panel a framed page is narrower
   // than a phone while the window is a wide one with a mouse. The dashboard says which it is ({type:'orch.window',
   // wide}); the kit's 44 px touch rules stand down for html[data-window=wide]. Asked once at the start, told again
-  // when the window changes. Only the parent's word counts, and it only sets this one mark.
+  // when the window changes. Only the parent's word counts, and it only sets these marks.
+  // ORCH-6586: owner false: this person may look, not change. html[data-not-owner] hides what is marked
+  // [data-owner-act] and shows the page's .owner-note; the page hears 'orch:owner' and draws again.
   if (framed) {
     window.addEventListener('message', function (e) {
       if (e.source !== window.parent || !e.data || e.data.type !== 'orch.window') return;
       if (e.data.wide === true) document.documentElement.setAttribute('data-window', 'wide');
       else document.documentElement.removeAttribute('data-window');
+      var not = e.data.owner === false, root = document.documentElement;
+      if (not === root.hasAttribute('data-not-owner')) return;
+      if (not) root.setAttribute('data-not-owner', ''); else root.removeAttribute('data-not-owner');
+      window.dispatchEvent(new Event('orch:owner'));
     });
     try { window.parent.postMessage({orch: 'frame-window'}, location.protocol + '//' + location.host); } catch (e) { /* opened on its own */ }
   }
