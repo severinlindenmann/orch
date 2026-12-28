@@ -83,6 +83,69 @@ final class FullTestPhoneUITests: XCTestCase {
         XCTAssertTrue(any(app, "chat-search").waitForExistence(timeout: 10))
     }
 
+    private let largest = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+
+    /// Settings > Voice at the largest letters: "Auto (long answers)" broke into nine lines and stood over the rows below.
+    func testVoiceSettingsRowsDoNotStandOnEachOther() {
+        let app = launch(["-startTab", "settings"] + largest)
+        let voice = any(app, "voice-settings")
+        XCTAssertTrue(voice.waitForExistence(timeout: 20)); app.reveal(voice); voice.tap()
+        let menu = app.buttons["voice-replies-menu"], german = app.switches["I speak Swiss German"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 10)); XCTAssertTrue(german.exists)
+        sleep(1)
+        snap(app, "voice-settings")
+        XCTAssertLessThanOrEqual(menu.frame.maxY, german.frame.minY + 1, "\(menu.frame) over \(german.frame)")
+        XCTAssertGreaterThanOrEqual(menu.frame.minY, app.navigationBars.firstMatch.frame.maxY - 1, "\(menu.frame) over the bar")
+    }
+
+    /// New ticket by voice at the largest letters: Edit left no line of the words to see.
+    func testTheWordsCanBeSeenWhileEditingAtTheLargestLetters() {
+        let app = launch(["-fakeVoice", "YES", "-openNewChat", "YES"] + largest)
+        let mic = any(app, "nt-mic")
+        XCTAssertTrue(mic.waitForExistence(timeout: 20)); app.reveal(mic); mic.tap()
+        let done = app.buttons["nt-done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 10)); sleep(3); app.reveal(done); done.tap()
+        let edit = app.buttons["nt-edit"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 15)); app.reveal(edit); edit.tap()
+        let field = app.textViews["nt-edit-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10)); sleep(1)
+        snap(app, "edit-largest")
+        let seen = field.frame.intersection(app.frame)
+        XCTAssertGreaterThan(seen.isNull ? 0 : seen.height, 60, "one line of the words at least, \(field.frame)")
+    }
+
+    /// Cancel throws the comments away, but the pin stayed painted on a PDF (not on a page or a picture).
+    func testCancelTakesThePinOffThePDF() throws {
+        let app = launch(["-m3Host", "viewer-pdf"])
+        let comment = app.buttons["artifact-comment"]
+        XCTAssertTrue(comment.waitForExistence(timeout: 20)); sleep(1)
+        XCTAssertGreaterThanOrEqual(app.buttons["artifact-details"].frame.height, 44, "Details is large enough for a finger")
+        comment.tap()
+        XCTAssertTrue(app.buttons["artifact-add-pin"].waitToTap(timeout: 10)); app.buttons["artifact-add-pin"].tap()
+        let text = any(app, "pin-text")
+        XCTAssertTrue(text.waitForExistence(timeout: 10)); text.tap(); text.typeText("Shorter please")
+        app.buttons["pin-save"].tap()
+        XCTAssertTrue(app.buttons["pin-chip-1"].waitForExistence(timeout: 10)); sleep(1)
+        snap(app, "pdf-pinned")
+        XCTAssertGreaterThan(try greenInTheMiddle(app, from: app.buttons["pin-chip-1"].frame.maxY + 8, to: app.buttons["artifact-cancel-comments"].frame.minY - 20), 5, "the pin is there")
+        app.buttons["artifact-cancel-comments"].tap()
+        XCTAssertTrue(app.buttons["artifact-looks-good"].waitForExistence(timeout: 10)); sleep(2)
+        snap(app, "pdf-cancelled")
+        XCTAssertEqual(try greenInTheMiddle(app, from: app.buttons["artifact-details"].frame.maxY + 8, to: app.buttons["artifact-looks-good"].frame.minY - 20), 0, "no pin is left")
+    }
+    /// How many points of the screen's middle line have the green of a pin.
+    private func greenInTheMiddle(_ app: XCUIApplication, from: CGFloat, to: CGFloat) throws -> Int {
+        let shot = try XCTUnwrap(app.screenshot().image.cgImage), scale = CGFloat(shot.width) / app.frame.width
+        let height = Int(to - from)
+        let cut = try XCTUnwrap(shot.cropping(to: CGRect(x: (app.frame.midX - 6) * scale, y: from * scale, width: 1, height: CGFloat(height) * scale)))
+        var out = [UInt8](repeating: 0, count: height * 4)
+        let c = try XCTUnwrap(CGContext(data: &out, width: 1, height: height, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+                                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        c.interpolationQuality = .none
+        c.draw(cut, in: CGRect(x: 0, y: 0, width: 1, height: height))
+        return stride(from: 0, to: out.count, by: 4).filter { Int(out[$0 + 1]) > Int(out[$0]) + 60 }.count
+    }
+
     /// "Finished groups" in Older messages stood on black, the days above on the ground of the app.
     func testOlderMessagesHaveOneGround() throws {
         let app = launch(["-open", "general:ws_pilatus001"])

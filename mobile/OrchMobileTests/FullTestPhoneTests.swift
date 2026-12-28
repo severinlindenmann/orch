@@ -36,6 +36,13 @@ import XCTest
         }
     }
 
+    /// A round button has one size at every text size: its arrow stood over the edge at the largest one.
+    func testTheArrowStaysInsideItsButton() throws {
+        let button = JumpToLatestButton(count: 0).padding(20)
+        XCTAssertEqual(try picture(button, .xxxLarge), try picture(button, .accessibility5))
+        XCTAssertNotEqual(try picture(button, .large), try picture(button, .xxxLarge), "it still grows with the letters")
+    }
+
     /// From six workspaces on a row has one line. At the largest letters "Needs your OK" was cut in the middle.
     func testASlimWorkspaceRowSaysAllOfItAtTheLargestLetters() async throws {
         let model = await ready()
