@@ -129,7 +129,14 @@
   }
   function setConn(c, wait) { F.conn = c; F.retryAt = wait ? Date.now() + wait : 0; connRender(); }
   let drawSoon = null;
-  const redraw = () => { if (!drawSoon) drawSoon = setTimeout(() => { drawSoon = null; if (DEV && D.loaded && document.body.dataset.state === 'app') { mergeV2Tickets(); render(); } }, 60); };
+  // A press (mouse button or finger down) is a click only when it ends on the element it began on: a new item that drew
+  // the page in between swallowed it (issue 5907). The drawing waits for the end of the press, at most PRESS_MOST; the
+  // click of a finger comes a moment after its pointerup. main.js listens.
+  const PRESS_MOST = 2000;
+  let press = 0;
+  const pressStart = () => { press = Date.now(); };
+  const pressEnd = () => { const p = press; setTimeout(() => { if (press === p) press = 0; }, 50); };
+  const redraw = () => { if (!drawSoon) drawSoon = setTimeout(() => { drawSoon = null; if (press && Date.now() - press < PRESS_MOST) return redraw(); if (DEV && D.loaded && document.body.dataset.state === 'app') { mergeV2Tickets(); render(); } }, 60); };
   // One catch-up at a time: a second caller waits for the one already running. Each page is drawn as it comes
   // (ORCH-3341: a feed of 11 585 items took 40 s to read, and the list stayed empty that long).
   function feedCatchUp() {

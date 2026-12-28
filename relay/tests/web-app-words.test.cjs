@@ -12,7 +12,7 @@ const vm = require('vm');
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'web', 'app', f), 'utf8');
 const PARTS = ['core', 'data', 'feed', 'cards-v2', 'cards', 'signin', 'screens', 'more', 'offline', 'main']; // api.rs app_js()
 const SRC = `${read('rules.js')}\n;\n(function () {\n'use strict';\n${PARTS.map((p) => read(p + '.js')).join('\n')}
-;window.__app = { P, D, V, go, bubble, composerHtml, lines, outboxFlush, reachable, refresh };\n})();\n`;
+;window.__app = { P, D, V, go, bubble, composerHtml, lines, outboxFlush, reachable, redraw, refresh };\n})();\n`;
 // The pages' own timers end with the tests; else Node would wait for them for ever.
 const timers = new Set();
 let over = false;
@@ -299,4 +299,25 @@ test('signed out by the person: a reload shows the plain sign-in', async () => {
   const next = load({ net: async () => ({ ok: false, status: 401, headers: new Headers(), json: async () => ({}), body: null }), local });
   await settle(() => next.state(), 'the start');
   assert.strictEqual(next.state(), 'signin');
+});
+
+// Issue 5907: a new item drew the pane between the press and its release, and the click went nowhere
+test('a new item does not draw the page while a button is pressed, only right after, and a lost release holds it no longer than 2 seconds', async () => {
+  const page = load({ net: relay().net });
+  await settle(() => page.state() === 'app' && page.app.D.loaded, 'the app');
+  const list = page.one('#b-list'), fire = (t) => (page.on[t] || []).forEach((h) => h({ target: el() }));
+  const drawn = () => list.innerHTML !== 'before';
+  await tick(50); // what the start still draws
+  list.innerHTML = 'before';
+  fire('pointerdown');
+  page.app.redraw();
+  await tick(100);
+  assert.ok(!drawn(), 'drawn during the press');
+  fire('pointerup');
+  await settle(drawn, 'the drawing after the press');
+  list.innerHTML = 'before';
+  fire('pointerdown'); // its release never comes (the window lost it)
+  page.app.redraw();
+  await tick(2300);
+  assert.ok(drawn(), 'a lost release stops the drawing for good');
 });
