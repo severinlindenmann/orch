@@ -60,6 +60,9 @@ Blocked tools (a read-only Drive): exact names, as the server lists them. Adding
 the server's list and refuses a call to it, the same for every helper tool; for a hard limit give the server a sign-in
 with fewer rights.
 
+A server of the relay admin: `orch mcp block <name>` lists its tools, `orch mcp block <name> <tool>` keeps one from helpers
+here (only a person takes it back, with `--none`). A server "signed in by your relay admin" needs no sign-in here.
+
 A server a helper adds waits for a person's OK. The relay admin's servers come with `orch relay refresh`; a workspace
 server cannot take their name. Never write a key into `.orch/mcp.json`: the sign-in is the only way a key reaches it.
 
