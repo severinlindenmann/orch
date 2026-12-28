@@ -125,4 +125,14 @@ async function runNow({ page, open, reload, act, must, orch, shot }, sid) {
   await reload();
   must(await page.locator('li.plan-row', { hasText: extra }).locator('[data-key^="row-unrun-"]').count() === 0, 'the row still waits after its x');
   must(await page.locator('[data-key="run-now-waiting"] li').count() === 1, 'the box still lists the row after its x');
+
+  // the forms wait for a day too (ORCH-6495): x takes out only the wait for the bus, so the toast does not say it is not started
+  const formsId = JSON.parse(orch('space', 'show', sid, '--json')).rows.find(r => String(r.title || '').includes(forms)).id;
+  orch('wait', formsId, '--until', '2099-01-01T09:00', '--also');
+  await reload();
+  await page.locator('.ui-toast').waitFor({ state: 'detached', timeout: 15000 });
+  await act('space.unrun', () => page.locator('li.plan-row', { hasText: forms }).locator('[data-key^="row-unrun-"]').click());
+  const said = page.locator('.ui-toast', { hasText: 'Taken out of Run now' });
+  await said.waitFor({ timeout: 15000 });
+  must(!/not started/.test(await said.innerText()), 'the toast says it is not started, but it still waits for a day');
 }

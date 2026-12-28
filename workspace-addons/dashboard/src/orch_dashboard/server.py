@@ -1980,7 +1980,12 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             t_wait = time.perf_counter()
             rev = str(state.get("rev") or "")
             # X-Orch-Boot: which run of the dashboard this is (a lost click's "unknown" from another run = forgotten)
-            hdr = {"X-State-Age-Ms": str(int(age * 1000)), "X-Orch-Boot": self.server.act_ids.boot}
+            hdr = {
+                "X-State-Age-Ms": str(int(age * 1000)),
+                # ORCH-6431: how long this copy misses a change already (0: it holds everything); Review says it
+                "X-State-Behind-Ms": str(int(self.server.state_cache.behind() * 1000)),
+                "X-Orch-Boot": self.server.act_ids.boot,
+            }
             have = parse_qs(query).get("have", [""])[0]
             if (
                 rev and not fresh and have == rev
@@ -3640,6 +3645,24 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             hdr.update({"Content-Encoding": "gzip", "Vary": "Accept-Encoding"})
         self._send(200, body, "application/json", hdr)
 
+    def _decided_already(self, body) -> bool:
+        """A refused answer to a card that is decided already (answered elsewhere, taken back, out of Review): the
+        page says so and goes on (ORCH-6431), and the copy that still showed it is put right for every page."""
+        a = body.get("args")
+        if body.get("op") not in actions.CARD_OPS or not isinstance(a, dict):
+            return False
+        tid, key = a.get("ticket"), a.get("key" if body.get("op") == "review.answer" else "question")
+        if not (isinstance(tid, str) and actions.TID.fullmatch(tid) and isinstance(key, str)):
+            return False
+        from .data import card_closed
+
+        if not card_closed(self.root, tid, key):
+            return False
+        cache = getattr(self.server, "state_cache", None)
+        if cache is not None:
+            threading.Thread(target=cache.follow_cards, args=([tid],), daemon=True).start()
+        return True
+
     def _act_run(self, body, op_name, session: bool):
         self._act_log(f"{op_name} start")
         if getattr(self.server, "state_cache", None) is not None:
@@ -3726,6 +3749,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 hdr = {"X-Orch-Keep-Key": str(extra["keep_key"])}
                 if isinstance(extra.get("keep_part"), int):  # ORCH-4312: which part of an epic holds it
                     hdr["X-Orch-Keep-Part"] = str(extra["keep_part"])
+            if self._decided_already(body):
+                hdr = {**(hdr or {}), "X-Orch-Decided": "1"}
             return self._send(code, text.encode(), "text/plain; charset=utf-8", hdr)
         tid = (body.get("args") or {}).get("ticket") if isinstance(body.get("args"), dict) else None
         if isinstance(extra, dict) and body.get("op") in ("ticket.new", "ticket.paste"):

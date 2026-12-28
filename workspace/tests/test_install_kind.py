@@ -1035,6 +1035,7 @@ def test_snapshot_folder_name_is_short_and_old_long_names_still_verify(tws):
 
 _PS_STUBS = r"""
 param([string]$Script, [string]$Mode)
+function Invoke-RestMethod { "stub: uv's installer" }
 function powershell {
     [Console]::Error.WriteLine("stub: uv's own installer could not finish")
     $global:LASTEXITCODE = 7
@@ -1309,7 +1310,8 @@ def test_install_ps1_takes_a_per_user_lock_and_holds_it_to_the_end():
     assert "[IO.FileShare]::None" in _PS and 'Join-Path $lockDir "install.lock"' in _PS
     assert "Another orch install is running for this user. Waiting" in _PS
     assert "run the install line again" in _PS.split("did not end in 10 minutes")[1][:200]
-    assert _PS.rstrip().endswith("} finally {\n    $installLock.Dispose()\n}")
+    last = _PS.rstrip().rsplit("} finally {\n", 1)[1]
+    assert last.endswith("    $installLock.Dispose()\n}") and last.count("\n}") == 1
     # the lock comes before anything is downloaded or replaced
     assert (
         _PS.index("$installLock = [IO.File]::Open")

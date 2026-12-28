@@ -40,6 +40,9 @@ FULL_MOST = 15.0
 # every 20 s): the watcher stops looking and no build starts, until the next request (ORCH-2507: a forgotten tab
 # on a busy workspace kept one processor at 100% for hours, one full build after the other for nobody).
 ATTENTION = 60.0
+# ORCH-6431: a look at every file comes seconds apart on a big workspace. The few tickets with a card on Review are
+# looked at this often in between (one stat each), so an answer given elsewhere leaves the open pages at once.
+CARD_LOOK = 0.5
 
 
 class Revisions:
@@ -68,6 +71,10 @@ class Revisions:
         # rests QUIET_FACTOR times a look even while files change: helpers at work change some file every few
         # seconds, and looks at REST_FACTOR alone were a tenth of a processor for a tab nobody used.
         self.idle = None
+        # set by the state cache: the tickets with a card on Review, and what to call when some of them changed
+        self.cards = None
+        self.on_cards = None
+        self.card_marks = {}
 
     def _folders_mark(self):
         """The times of the folders the last full look went through and of the settings files: a few dozen stats."""
@@ -329,11 +336,8 @@ class Revisions:
             with contextlib.suppress(Exception):
                 idle = bool(self.idle and self.idle())
             rest = max(0.25, (QUIET_FACTOR if quiet >= QUIET_LOOKS or idle else REST_FACTOR) * took)
+            self._pause(rest)
             with self.condition:
-                if not self.clients or self.closed:
-                    self.thread = None
-                    return
-                self.condition.wait(rest)
                 # nobody asks: no look and no build until the next request (touch) or a newly opened page (join)
                 while self.clients and not self.closed and self._unwatched():
                     self.resting = True
@@ -342,6 +346,37 @@ class Revisions:
                 if not self.clients or self.closed:
                     self.thread = None
                     return
+
+    def _cards_moved(self):
+        """The tickets with a card whose file changed since the last such look, or that are new in the list."""
+        marks = {}
+        for tid in self.cards():
+            with contextlib.suppress(OSError):
+                st = os.stat(self.root / ".orch" / "tickets" / f"{tid}.json", follow_symlinks=False)
+                marks[tid] = (st.st_mtime_ns, st.st_size, st.st_ino)
+        before, self.card_marks = self.card_marks, marks
+        return [t for t, m in marks.items() if before.get(t) != m]
+
+    def _pause(self, rest):
+        """The rest between two looks at every file; the tickets with a card are looked at meanwhile."""
+        end = time.monotonic() + rest
+        while True:
+            if self.cards is not None:
+                moved = []
+                try:
+                    moved = self._cards_moved()
+                    if moved:
+                        self.on_cards(moved)
+                except Exception:  # noqa: BLE001 - the watcher keeps running; the next look tries these again
+                    for tid in moved:
+                        self.card_marks.pop(tid, None)
+            left = end - time.monotonic()
+            with self.condition:
+                if not self.clients or self.closed or left <= 0:
+                    return
+                told = self.condition.wait(left if self.cards is None else min(left, CARD_LOOK))
+            if told:  # a new copy was stored: look at every file again
+                return
 
     def publish(self, rev):
         """The state cache stored a new copy: the open pages fetch it now."""

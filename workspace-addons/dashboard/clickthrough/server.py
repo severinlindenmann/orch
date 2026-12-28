@@ -470,7 +470,25 @@ MCP = standin_mcp()
 from orch import mcpapps, pagelaunch
 from orch.pagesession import SELF
 
+from orch_dashboard import state_cache
 from orch_dashboard.server import make_server
+
+
+def slow_build(*args, _build=state_cache.load_state, **kw):
+    """A page build made slow on purpose (ORCH-6431): while <home>/slow-build holds a number, a build reads the files
+    first and hands its copy over only that many seconds later, as on a big workspace. Removing the file ends it."""
+    state, began = _build(*args, **kw), time.monotonic()
+    while True:
+        try:
+            secs = float((D / "slow-build").read_text())
+        except (OSError, ValueError):
+            return state
+        if time.monotonic() - began >= secs:
+            return state
+        time.sleep(0.2)
+
+
+state_cache.load_state = slow_build
 
 
 def app_server(root, server, method, params):
