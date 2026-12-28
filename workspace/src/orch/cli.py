@@ -3158,9 +3158,10 @@ def _main(argv: list[str] | None, watchdog) -> int:
             and argv[0] not in parser._subparsers._group_actions[0].choices
         ):
             if argv[0] in addons.active(root) or argv[0] in addons.discover():
-                code = addons.dispatch(root, argv[0], _one_folder(argv[1:], root))
-                if code == 2:  # refused by the add-on's own program, which printed why
-                    refusals.count(root, argv[0], None)  # its next word may be the person's
+                with refusals.handed(argv[0]) as said:
+                    code = addons.dispatch(root, argv[0], _one_folder(argv[1:], root))
+                    if code == 2:  # refused by the add-on's own program, which printed why
+                        refusals.count(root, argv[0], None, said=said())  # nothing handed: the name alone
                 return code
             outside = {} if addons.in_workspace(root) else addons.outside_manifests()
             if argv[0] in outside:  # a fleet server's shared orch, from /root (ORCH-4477)
