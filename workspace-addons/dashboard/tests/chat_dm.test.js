@@ -214,6 +214,27 @@ test('an accepted send shows Delivered at once and refreshes in the background',
   finishReload();
 });
 
+test('ORCH-6537: words sent while another text is still going out come back to the box, they are never dropped', async () => {
+  const c = context(); let finish; const sent = [];
+  c.window.orchAct = (op, a) => op === 'chat.send_ws' ? (sent.push(a.text), new Promise(resolve => { finish = resolve; })) : Promise.resolve({ok:true});
+  const retry = c.chatDmSend('the first one');          // Try again on a text that did not go out: the box does not know
+  const r = await c.chatBoxSend(WS, {text:'the second one', files:[]});
+  assert.equal(r.ok, false, 'the box puts the words back');
+  assert.match(r.text, /Still sending the last message\. Send this one in a moment\./);
+  assert.deepEqual(sent, ['the first one']);
+  finish({ok:true, state:{chat_dm_result:{id:'m_accepted0000000a', by:'you', text:'the first one', state:'delivered'}}});
+  await retry;
+  const second = c.chatBoxSend(WS, {text:'the second one', files:[]});
+  finish({ok:true, state:{chat_dm_result:{id:'m_accepted0000000b', by:'you', text:'the second one', state:'delivered'}}});
+  assert.equal((await second).ok, true);
+  assert.deepEqual(sent, ['the first one', 'the second one']);
+});
+test('ORCH-6537: words to a workspace that takes no texts any more come back to the box', async () => {
+  const c = context(); c.window.orchAct = async () => assert.fail('nothing goes out');
+  vm.runInContext('chatDm.contacts[0].can.chat = false', c);
+  assert.equal((await c.chatBoxSend(WS, {text:'are you there', files:[]})).ok, false);
+});
+
 // Issue 865 (c): Contacts -> Send a message opens the conversation with the name, never an empty "Workspace" pane.
 test('opening a workspace before the contacts load shows its name and a loading line', () => {
   const c = context();
