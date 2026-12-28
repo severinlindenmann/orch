@@ -696,6 +696,24 @@ def fail_reason_since(home: Path, offset: object) -> str:
     return default
 
 
+def last_failure(home: Path, hours: float = 24) -> str:
+    """Why the newest change that finished in the background failed; "" when it worked, or is long ago."""
+    from datetime import datetime, timedelta
+
+    try:
+        data = log_path(home).read_bytes()[-1_000_000:]
+        at = data.rfind(b" RESULT ")
+        stamp = data[max(0, at - 19) : max(0, at)].decode("ascii", "replace")
+        if not data[at:].startswith(b" RESULT fail:"):
+            return ""
+        if datetime.now() - datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S") > timedelta(hours=hours):
+            return ""
+        offset = log_path(home).stat().st_size - len(data) + at
+    except (OSError, ValueError):
+        return ""
+    return fail_reason_since(home, offset)
+
+
 def log_path(home: Path) -> Path:
     return home / "finish.log"
 
