@@ -1332,6 +1332,7 @@ def _private(args, root: Path) -> None:
         return
     if args.state == "move":
         who = _actor(args)
+        config.person_only(who, "takes files out of the team repo")
         moved = harness.move_to_private(root, who)
         if args.json:
             print(json.dumps({"moved": len(moved)}))

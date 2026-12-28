@@ -10,7 +10,7 @@ import pytest
 from conftest import seal_append
 from jsonschema import Draft202012Validator, FormatChecker
 
-from orch import cli_record, config, hider, pagelaunch
+from orch import cli_record, config, hider, pagelaunch, tickets
 from orch import home as orch_home
 from orch.errors import Refused
 from orch.record import RecordWriter, record_dir
@@ -292,6 +292,31 @@ BAD_DELETE = {
 def _untouched(ws):
     assert _detail(ws, RUN_A).is_dir() and _detail(ws, RUN_B).is_dir() and _detail(ws, RUN_C).is_dir()
     assert _changes(ws) == []
+
+
+@pytest.mark.parametrize("mark", ["--by", "ORCH_RUN", "CLAUDECODE", "no terminal"])
+def test_a_helper_never_deletes_the_detail(ws, rec, run, monkeypatch, mark):
+    """Issue 6082: only the description said so. A name in --by does not make a helper the person."""
+    if mark == "no terminal":
+        monkeypatch.setattr(tickets, "attended", lambda: False)
+    elif mark != "--by":
+        monkeypatch.setenv(mark, "r_helper1" if mark == "ORCH_RUN" else "1")
+    by = "agent:claude" if mark == "--by" else "human:pat"
+    for ticket in (rec[0], "t_nothere1"):  # refused before anything else
+        code, out, _ = run("record", "delete-detail", ticket, "--json", "--by", by)
+        assert code == 2 and _answer(out)["code"] == "needs_person", out
+    _untouched(ws)
+
+
+@pytest.mark.parametrize("at_terminal", [True, False])
+def test_a_person_and_the_page_still_delete_the_detail(ws, rec, run, monkeypatch, person_grant, at_terminal):
+    """The page has no terminal: its signed-in session hands a one-time grant."""
+    monkeypatch.setattr(tickets, "attended", lambda: at_terminal)
+    if not at_terminal:
+        person_grant(ws)
+    by = () if at_terminal else ("--by", "human:pat")
+    code, out, err = run("record", "delete-detail", rec[0], "--json", *by)
+    assert code == 0 and json.loads(out)["deleted"] == 2, out + err
 
 
 @pytest.mark.parametrize("ticket", ["t_nothere1", "../x", "T_ABCDEF"])

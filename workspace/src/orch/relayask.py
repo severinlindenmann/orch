@@ -164,6 +164,11 @@ def _is_helper() -> bool:
     return (_WHO.get() or tickets.current_actor()).startswith("agent:")
 
 
+def by_person() -> bool:
+    """The relay command that runs now is a person's own, by the proof of `asked_by`."""
+    return not _is_helper()
+
+
 def refuse_helper_send(root: Path, ticket: str | None, reply_to: str | None) -> None:
     """orch itself refuses, not only an instruction to the helper: while a request waits for an OK, was
     declined or was picked as Answer only, a helper sends nothing for that ticket, nothing that answers one
