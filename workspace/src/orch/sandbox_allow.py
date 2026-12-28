@@ -173,7 +173,7 @@ def words(item: dict) -> tuple[str, list[str]]:
         home = _account()
         shown = what[len(home) :].lstrip("/\\") if _inside(what, home) else what
         text = f"May your helper look into the folder “{os.path.basename(what)}” for this ticket?"
-        facts = [shown, "Look only: it can’t change or delete anything there."]
+        facts = [shown, "Look only: it can’t change or delete anything there. It opens when the helper starts next."]
     else:
         text = f"May your helper reach the address {what} for this ticket?"
         facts = ["Internet: what the helper knows from this ticket can also be sent there."]
