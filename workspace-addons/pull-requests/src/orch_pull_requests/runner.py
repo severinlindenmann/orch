@@ -2530,9 +2530,13 @@ class Runner:
         if state == OUT and self.asked_out(e["url"]):  # it leaves as asked: no helper is woken for it
             self.settle(e, ASKED, f"{e['url']} was taken out of the merge queue", "")
             return
-        extra = (
-            {"red_head": e["head"]} if state == OUT and status == "checks failed" and e.get("head") else {}
-        )
+        extra = {}
+        if (
+            state == OUT and status not in NO_WAKE and e.get("head")
+        ):  # sent back: the page says so (ORCH-6599)
+            extra = {"back_head": e["head"], "back_for": status}
+            if status == "checks failed":
+                extra["red_head"] = e["head"]
         # merged is a fact about the pull request; every other verdict is only for the entry that was looked at
         only = e.get("id") if state == OUT else None
         row = store.set_state(self.root, e["url"], state, line, entry=only, **extra)

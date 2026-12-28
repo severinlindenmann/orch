@@ -49,7 +49,8 @@ DAYS = 14  # the charts' span
 CHIPS = 30  # pull requests shown in one stage of a merge queue
 RECENT_GROUPS = 12  # the bars under "Merged lately"
 # the State column is the tab: one word per kind, its colour; the detail sits in "What is going on"
-TONE = {"Checks failed": "bad", "Has a conflict": "warn", "Ready to merge": "good"}
+SENT_BACK = "Sent back"  # out of the merge queue by the queue itself, and somebody must repair it (ORCH-6599)
+TONE = {SENT_BACK: "bad", "Checks failed": "bad", "Has a conflict": "warn", "Ready to merge": "good"}
 
 
 def _key(url) -> str:
@@ -120,6 +121,26 @@ def repair_note(tk: dict | None, runs: dict[str, str] | None) -> str:
     if tk["id"] in runs:
         return f"A helper is running on {key}, maybe not on this check."
     return f"No helper running on {key}. Open the ticket to fix it."
+
+
+RED_NAMES = re.compile(r"^Checks of #\d+ failed(?: again after one rerun)?: ([^.;]+)")
+
+
+def back_reason(entry: dict) -> str:
+    """Why the merge queue sent it back, in one short sentence; the ticket's history has the queue's full words."""
+    why = _clean(entry.get("why"))
+    if entry.get("red_head"):
+        names = RED_NAMES.match(why)
+        return f"Its checks were red: {names[1].strip()}." if names else "Its checks were red."
+    if entry.get("back_for") == "conflict":
+        return f"It has a conflict with {_clean(entry.get('base')) or 'its base branch'}."
+    return why if why.endswith(".") else f"{why}."
+
+
+def back_note(entry: dict, tk: dict | None, runs: dict[str, str] | None) -> str:
+    """The reason and what to do; a helper on its ticket, or no ticket at all, is said instead of "Repair it."."""
+    idle = bool(tk) and runs is not None and tk["id"] not in runs
+    return f"{back_reason(entry)} {'Repair it.' if idle else repair_note(tk, runs)}"
 
 
 def _runs(root) -> dict[str, str] | None:
@@ -550,7 +571,7 @@ def build(
     now = time.time() if now is None else now
     entries = _entries(root)
     qrows = _queue_rows(entries)
-    sent_back = [e for e in entries if e.get("red_head")]
+    sent_back = [e for e in entries if e.get("red_head") or e.get("back_head")]
     owner, ids, keys = _tickets(root, data, qrows + sent_back)
     owner = {_key(u): t for u, t in owner.items()}
     repos = sorted(data["repos"].items(), key=lambda kv: kv[0].lower())
@@ -572,10 +593,10 @@ def build(
     queued_for = {_key(q["url"]): q.get("ticket") for q in reversed(qrows)}  # the first entry of each wins
     runs: list = []  # the live helper runs, read once and only when a red pull request with a ticket needs them
 
-    def repair(tk: dict | None) -> str:
+    def live(tk: dict | None) -> dict[str, str] | None:
         if tk and not runs:
             runs.append(_runs(root))
-        return repair_note(tk, runs[0] if tk else None)
+        return runs[0] if tk else None
 
     seen = {_key(r["url"]) for r in every}
     for q in qrows:  # in the queue but not read from a ticket's links: still shown, with what the queue knows
@@ -592,15 +613,14 @@ def build(
         if q is None:
             back = None
             if r.get("status") != "draft":  # the queue's verdict, also before GitHub is read again
-                back = store.red_for(entries, r["url"], r.get("head_sha") or "")
+                back = store.back_for(entries, r["url"], r.get("head_sha") or "")
             if back:
                 if tk is None and (tid := ids.get(str(back.get("ticket") or ""))):
                     tk = {"id": tid, "key": keys.get(tid, tid)}
-                order, state = NEEDS, "Checks failed"
-                note = f"{_clean(back.get('why'))} {repair(tk)}"
+                order, state, note = NEEDS, SENT_BACK, back_note(back, tk, live(tk))
             else:
                 failed = r.get("status") == "checks failed"
-                order, state, note = _pr_state(r, repair(tk) if failed else "", tk is not None)
+                order, state, note = _pr_state(r, repair_note(tk, live(tk)) if failed else "", tk is not None)
             key, waited = (order, 0, -(r.get("number") or 0)), None
         else:
             state, note, waited = q["state"], q["note"], q["in_line"]

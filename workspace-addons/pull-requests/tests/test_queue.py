@@ -452,6 +452,9 @@ def test_a_pull_request_that_conflicts_with_its_base_leaves_with_what_to_do(ws):
     row = store.read(ws)[0]
     assert states(ws) == {1: "out"} and calls == [] and not gh.groups
     assert "conflicts with develop" in row["why"] and "by hand" in row["why"]
+    assert (
+        row["back_head"] and row["back_for"] == "conflict"
+    )  # the page says Sent back for this commit (ORCH-6599)
 
 
 def test_a_fork_is_never_built_on_a_branch_and_a_person_merges_it(ws):
