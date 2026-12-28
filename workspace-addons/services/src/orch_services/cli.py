@@ -1290,6 +1290,10 @@ def main(argv=None) -> int:
     try:
         return run(args)
     except Refused as e:
+        with contextlib.suppress(Exception):  # the core counts it with its words and its command (#6821)
+            from orch import refusals
+
+            refusals.hand(e, ap, argv)
         return _fail(args, str(e))
     except BrokenPipeError:  # the reader went away (orch ... | head): as before
         raise

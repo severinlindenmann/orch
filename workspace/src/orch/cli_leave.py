@@ -65,6 +65,7 @@ def add_parsers(sub, common) -> None:
     p.add_argument(
         "--clean", action="store_true", help="remove old run logs and other data past its limit now"
     )
+    p.add_argument("--dry-run", action="store_true", help="with --clean: only say what would go")
     p.add_argument("--due", action="store_true", help=argparse.SUPPRESS)  # only when today's pass is not done
     p = dsub.add_parser("remove-temp", parents=[common], help="delete temp folders your own mktemp made")
     p.add_argument("paths", nargs="+")
@@ -1075,7 +1076,15 @@ def _doctor_sub(args, root: Path) -> None:
     elif cmd == "data":
         from orch import datalimits
 
+        if args.dry_run:
+            res = datalimits.dry_run(root)
+            _out(args, res, datalimits.dry_run_text(res))
+            return
         if args.clean:
+            if args.due:  # the background pass: everything else on the computer goes first
+                from orch import hostslots
+
+                hostslots.lower_priority()
             res = datalimits.clean(root, only_due=args.due)
             _out(args, res or {"busy": True}, datalimits.clean_text(res))
             return

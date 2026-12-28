@@ -117,11 +117,17 @@ def test_one_part_that_fails_never_stops_the_others(ws, monkeypatch):
 
 
 def test_the_record_loses_details_but_keeps_its_run_files(ws, monkeypatch):
-    seen = {}
+    seen, hows = {}, []
+    for status in ("active", "waiting", "dropped"):
+        t = tickets.create(ws, status, "human:owner")
+        path = ws / ".orch" / "tickets" / f"{t['id']}.json"
+        path.write_text(json.dumps(json.loads(path.read_text(encoding="utf-8")) | {"status": status}))
+    held = {t["id"] for t in tickets.list_all(ws) if t["status"] != "dropped"}
 
-    def fake(root, now, keep, most, fold, details_only=False, live=frozenset()):
+    def fake(root, now, keep, most, fold, details_only=False, live=frozenset(), **how):
         seen.update(keep=keep, most=most, details_only=details_only, live=live)
-        return {"delete_detail": ["r_1"], "freed_mb": 2.0}
+        hows.append(how)
+        return {"delete_detail": ["r_1"], "freed_mb": 2.0, "files": 7}
 
     (ws / ".orch" / "record" / "detail").mkdir(parents=True)
     monkeypatch.setattr(record, "apply_retention", fake)
@@ -132,7 +138,41 @@ def test_the_record_loses_details_but_keeps_its_run_files(ws, monkeypatch):
     doc = datalimits.clean(ws)
     assert seen == {"keep": 30, "most": 2048, "details_only": True, "live": {"r_11111111"}}
     assert doc["parts"]["record"] == {"count": 1, "freed_mb": 2.0}
+    assert hows == [{"held": held}] and len(held) == 2  # worked on, and waiting
+    first = min(held)  # its claimed run is its newest one: no older one stays for it
+    runs.record_path(ws, first).write_text(json.dumps({"ticket": first, "run": "r_22222222"}))
+    datalimits.clean(ws)
+    assert hows.pop() == {"held": held - {first}} and "r_22222222" in seen["live"]
     assert cli_record.prune_details(ws, "2026-12-25T00:00:00Z")["freed_mb"] == 2.0
+    datalimits.clean(ws, now=time.time() + 2 * DAY, only_due=True)
+    assert callable(hows[-1]["rest"])  # the background pass leaves the computer room
+
+
+def test_the_background_pass_rests_as_long_as_it_works(monkeypatch):
+    clock, slept = [0.0], []
+    monkeypatch.setattr(datalimits.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(datalimits.time, "sleep", slept.append)
+    rest = datalimits._rester()
+    for _ in range(3):
+        clock[0] += 0.1
+        rest()
+    assert slept == [pytest.approx(0.2)]
+
+
+def test_a_dry_run_says_how_many_and_how_much_and_removes_nothing(ws, run, monkeypatch):
+    log = _log(ws, "t_aaaaaa-r_11111111.log", 100, 3 * MB)
+    asked = []
+
+    def fake(*a, dry_run=False, **how):
+        asked.append(dry_run)
+        return {"delete_detail": ["r_1", "r_2"], "freed_mb": 5.5, "files": 7}
+
+    (ws / ".orch" / "record" / "detail").mkdir(parents=True)
+    monkeypatch.setattr(record, "apply_retention", fake)
+    code, out, _ = run("doctor", "data", "--clean", "--dry-run")
+    assert code == 0 and "Nothing was removed." in out
+    assert "temp files: 1 (3.0 MB)" in out and "details of old runs: 2 runs, 7 files (5.5 MB)" in out
+    assert asked == [True] and log.exists() and datalimits.last(ws) is None
 
 
 def test_once_a_day_and_one_at_a_time(ws, monkeypatch):
