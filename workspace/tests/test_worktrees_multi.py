@@ -631,6 +631,22 @@ def test_at_the_limit_copy_make_says_the_limit(ws, monkeypatch):
         worktrees.make_project_copy(ws, b, "app")
 
 
+def test_a_closed_tickets_kept_copy_takes_no_place(ws, monkeypatch):
+    """ORCH-6434: a Done ticket's copy with uncommitted changes stays, so closing a ticket freed no place."""
+    a, b = ws.tids
+    monkeypatch.setattr(config, "copies_max", lambda root: 1)
+    config.set_copies_mode(ws, "always")
+    _start(ws, a)
+    folder, _, _ = worktrees.make_project_copy(ws, a, "app")
+    (folder / "new.txt").write_text("not committed\n")
+    tickets.set_status(ws, a, "done", "human:test")
+    runs.release(ws, a)
+    worktrees.sweep(ws)
+    assert (folder / "new.txt").is_file() and worktrees.count(ws) == 1  # kept, and still shown
+    _start(ws, b)
+    assert worktrees.make_project_copy(ws, b, "app")[1]
+
+
 def test_copy_make_makes_a_missing_folder_for_a_helper_that_kept_running(ws):
     t = ws.tids[0]
     _start(ws, t)

@@ -29,6 +29,11 @@ SERVER_OPS = {
     "logins.replace",
     "relay.connect",
     "relay.web_app",
+    "spare.add",
+    "spare.off",
+    "spare.on",
+    "spare.remove",
+    "spare.use",
     "update.note.dismiss",
     "update.check.dismiss",
 }

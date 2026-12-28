@@ -136,6 +136,9 @@ In more words:
   your workspace something and has no answer yet, the next line you type is its answer: it lands on that ticket
   and its helper goes on. The conversation says "Added to <ticket>" under the line, with Move to undo it. Two
   waiting tickets are a guess, so the line stays a chat line.
+- **A pure hello stays in Chat** (ORCH-6430). A line that only greets ("Hello", "Guten Morgen") answers nothing,
+  so it never lands on a ticket just because that ticket waits. Any other line goes as above; a hello with a
+  reply link still lands where the question came from.
 - **An answer comes back to where it was asked.** You ask from a ticket: the answer lands on the ticket. You ask
   from Chat, or with `orch relay send --no-ticket`: the answer lands in Chat, under your question ("Answers your
   message"). When a person asked, they read it there; when a helper asked, the Chat helper gets it. It never
@@ -295,6 +298,8 @@ to Chat.
 A task another workspace hands over (`delegate`, `start`) asks the same way (ORCH-6254): "<workspace> asks this
 workspace to do something", with **Do it** and **Decline**. "Always" is not on it: that is the rule in Settings
 below. A group's task and a phone command keep their own card.
+What they write on that ticket before Do it stands on the same waiting task (ORCH-6417): no second card, no second
+ticket, and it starts nothing. After Do it the helper gets the task and the lines; after Decline they read Declined.
 
 
 Three choices, each a tile that says what happens, nothing preselected. Only a person's answer counts.
@@ -328,7 +333,10 @@ often the talk went on by itself (`body.hops`: one more than what it answers; 0 
 answered on the ticket). A reply to a message of ours counts on also when the sender says nothing, and a text their
 person wrote starts at 0. More than twice: no helper starts. The ticket shows their words with **Go on** and
 **Stop here**; only a person answers. Until then the message is held as a request is, and orch refuses what a helper
-that already runs there sends that workspace for the ticket. Go on starts the helper and the count again. After Stop
+that already runs there sends that workspace for the ticket. Go on starts the helper and the count again, in both
+workspaces: the helper's next message says 0, so the other workspace starts again too and its person need not press
+Go on as well (ORCH-6416; an older orch there still counts on). A talk that already waits there keeps waiting for its
+own person. After Stop
 here nobody is told and helpers stay refused until a person writes on the ticket. In Chat there is no card: their
 line shows, no helper starts, and the person's next message there goes on. A standing allow does not start a handed-over task that is past that count:
 it asks. A new request past it waits in the Inbox when that workspace may give tasks here.

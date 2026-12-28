@@ -3892,3 +3892,96 @@ def test_the_release_note_names_what_needed_a_second_try(tmp_path, capsys, monke
         prs=pr("MERGED"),
     )
     assert "\nGreen only on the second try: e2e (2/2), mobile / test." in notes[-1]
+
+
+# ---- ORCH-6436: a run that was only cancelled is not red
+def _off_jobs(*extra):
+    return {
+        "77": [
+            {**job("mobile / test (1/2)", "cancelled"), "databaseId": 601},
+            {**job("workspace / test (ubuntu-latest, 1/2)"), "databaseId": 602},
+            job("gate", "failure"),
+            *extra,
+        ]
+    }
+
+
+def test_a_cancelled_release_run_drops_the_release_and_opens_no_ticket(tmp_path, capsys):
+    out = go(
+        tmp_path,
+        capsys,
+        state={"release": in_testing()},
+        runs=_red_ci_runs(),
+        jobs=_off_jobs(),
+        called_off=[601],
+    )
+    assert not any(d.startswith(("ticket:", "rerun:")) for d in out["did"])
+    assert out["state"]["release"] is None and not out["state"].get("skip_sha")
+    assert out["state"]["cancelled_sha"] == DEV
+    assert "cancelled, not red" in out["lines"][-1]
+
+
+def test_the_same_commit_cancelled_twice_waits_for_develop_to_move(tmp_path, capsys):
+    out = go(
+        tmp_path,
+        capsys,
+        state={"release": in_testing(), "cancelled_sha": DEV},
+        runs=_red_ci_runs(),
+        jobs=_off_jobs(),
+        called_off=[601],
+    )
+    assert out["state"]["skip_sha"] == DEV
+    assert not any(d.startswith("ticket:") for d in out["did"])
+
+
+@pytest.mark.parametrize(
+    "extra, off",
+    [
+        ([{**job("brand", "failure"), "databaseId": 603}], [601, 603]),  # something really failed
+        ([{**job(WIN12, "cancelled"), "databaseId": 604}], [601]),  # no cancel note: a time limit
+        (
+            [{**job("brand", "cancelled"), "databaseId": 605, "steps": [{"conclusion": "failure"}]}],
+            [601, 605],
+        ),
+    ],
+)
+def test_a_cancel_next_to_anything_else_stays_red(tmp_path, extra, off):
+    w = world(tmp_path, runs=_red_ci_runs(), jobs=_off_jobs(*extra), called_off=off)
+    assert rk.run_state(w, "ci.yml", DEV, None, ("workflow_dispatch",), {})[0] == "red"
+
+
+def test_a_cancel_still_ending_other_jobs_is_pending(tmp_path):
+    w = world(
+        tmp_path,
+        runs=_red_ci_runs(),
+        jobs=_off_jobs(job("brand", None, "in_progress")),
+        called_off=[601],
+    )
+    assert rk.run_state(w, "ci.yml", DEV, None, ("workflow_dispatch",), {})[0] == "pending"
+
+
+def test_a_cancelled_develop_push_opens_no_ticket(tmp_path):
+    runs = {"ci.yml": [run(G1, "push", conclusion="cancelled", rid=77)]}
+    w = world(tmp_path, runs=runs, jobs=_off_jobs(), called_off=[601])
+    assert rk.develop_red(w, {}, "ORCH-79") == [] and w.did == []
+
+
+@pytest.mark.parametrize(
+    "rec, real",
+    [
+        (None, False),
+        ({"phase": "cancelled"}, False),
+        ({"phase": "cancelled", "last": True}, True),
+        ({"phase": "stopped"}, True),
+        ({"phase": "gave-up"}, True),
+    ],
+)
+def test_only_a_hang_the_keeper_gave_up_on_is_a_real_red(rec, real):
+    assert rk.cihang.gave_up({"hung": {"7": rec} if rec else {}}, 7) is real
+
+
+def test_a_failed_job_is_red_without_any_cancel_note_being_read(tmp_path, monkeypatch):
+    jobs = _off_jobs({**job("brand", "failure"), "databaseId": 603})
+    w = world(tmp_path, runs=_red_ci_runs(), jobs=jobs)
+    monkeypatch.setattr(rk.cicancel, "called_off", lambda w, job_id: None)
+    assert rk.run_state(w, "ci.yml", DEV, None, ("workflow_dispatch",), {})[0] == "red"

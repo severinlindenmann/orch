@@ -3,6 +3,10 @@
 One line per decision, newest first. Agents never reopen a decision without the owner (AGENTS.md R9.5).
 Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 
+- 2026-12-27 (ORCH-6376; owner on ORCH-4531, 18 Dec: "right now full access"): **a person can let the browser open every
+  site** with one switch, All sites; the list is kept and counts again when it is off. Only a person turns it on, a helper asks
+  with one card. This is for the walled browser (macOS and Windows), which still only reads and keeps this computer, the
+  local network and cloud metadata addresses closed; Linux's shared browser (ORCH-4535) opens every site anyway.
 - 2026-12-27 (ORCH-5187, owner answer on q1): **the actions the CI workflows run are protected like the workflows.**
   Every pull request that changes a file in `.github/actions/` waits for the owner's Merge click.
 - 2026-12-27 (ORCH-6224, owner approved questions 1 and 3 on ORCH-6222): **a space set to Sort and start starts helpers
@@ -118,6 +122,9 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   a person at a terminal chooses the sign-in and its account (`python -m orch.spare use`), kept in the orch home and
   never in `.orch/config.toml`. The session there works without asking, whatever the workspace's permission mode is;
   the person says yes to that in the same step (`workspace/src/orch/spare_auto.py`).
+- 2026-12-27 (ORCH-6409): **spare computers are set up on the dashboard, Settings > Spare computers**, not with a
+  new orch command. Only the signed-in owner; adding a computer, choosing the sign-in and switching on take the
+  one-time person grant, so a helper stays refused. Off keeps the chosen sign-in.
 - 2026-12-22 (ORCH-4719, owner picked the full version): **a refused command prints the command that works** on its
   own `Next:` line, in the command line only; people also see the refusal's text (dashboard, phone), so
   no new command goes into it. Refusals are counted over all workspaces of a computer (`orch diag refusals`), with
@@ -650,6 +657,8 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
   types in Chat to another workspace for no ticket is a chat line there (no ticket, no card, no helper; Move makes
   a ticket), or the answer to the one ticket that waits for it; an answer never makes a ticket. A helper's text, a
   file and a handed-over task stay requests with their card. No switch (`docs/relay.md`).
+- 2026-12-27 (ORCH-6430, owner): **only a pure hello stays in Chat.** A greeting and nothing else never lands on
+  the ticket that waits for that workspace; every other line goes as before. A program decides, no model.
 - 2026-12-25 (ORCH-4698, concept ORCH-4685): **the seven parts of the owner's script are tasks of the Manager, and
   none is built or run twice.** Account question, hung git, To do runs low, the watchdog, and from add-ons
   (`[[manager_task]]`) the Health card, the daily summary and the account order. Each has its own level. A job that had

@@ -193,7 +193,13 @@ def test_a_pasted_list_is_read_as_it_would_be_stored():
     assert not any(c["entry"] in ("docs.python.org", "example.com") for c in read["changed"])
     assert [r["entry"] for r in read["refused"]] == ["10.0.0.1", "localhost"]
     assert all(r["why"] for r in read["refused"])
-    assert nc.norm_many(["  ", "", None]) == {"sites": [], "changed": [], "refused": [], "repeats": 0}
+    assert nc.norm_many(["  ", "", None]) == {
+        "sites": [],
+        "changed": [],
+        "refused": [],
+        "repeats": 0,
+        "all": False,
+    }
 
 
 def test_a_wildcard_means_the_site_and_every_part_of_it():

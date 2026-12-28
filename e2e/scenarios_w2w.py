@@ -1163,7 +1163,8 @@ def flow_chat_ui(e):
         made = {ws: sorted(t["title"] for t in n.tickets(ws) if t["id"] in _real(n, ws) - at[ws]) for ws in (P, F)}
         check(not made[P] and not made[F], f"typed lines made tickets: {made}")
         check(not _request_cards(n, P) and not _request_cards(n, F), "typed lines made a New request card")
-        check(all(len(n.log(ws, "prompt")) == runs[ws] for ws in (P, F)), "a typed line started a helper")
+        ran = {ws: [ln[-600:] for ln in n.log(ws, "prompt")[runs[ws]:]] for ws in (P, F)}
+        check(not ran[P] and not ran[F], f"a typed line started a helper: {ran}")  # the end says what it was for
         check("New request" not in a["home"] and "New request" not in b["home"], "Home shows a New request card")
         theirs = [ln for ln in b["lines"] if ln["text"] in (lines[0], lines[2])]
         check(all("Chat" in ln["sorted"] and "Move" in ln["sorted"] for ln in theirs),

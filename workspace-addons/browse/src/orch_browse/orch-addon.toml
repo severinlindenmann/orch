@@ -32,7 +32,6 @@ tell = "Read the web pages it needs in the workspace's browser and name each sou
 [about]
 group = "helper"
 can = "Let helpers use web pages"
-until = "Helpers use no web pages"
 
 [rule_area]
 id = "web"
