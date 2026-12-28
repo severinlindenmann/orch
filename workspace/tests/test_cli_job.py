@@ -223,6 +223,26 @@ def test_a_quiet_job_is_lost_and_the_late_event_is_refused(live):
     assert STORED.is_valid(events[-1])
 
 
+def test_a_silent_job_reads_as_lost_without_a_next_entry(live, monkeypatch):
+    """#6084: it stayed "running" in the list for ever when it never wrote again."""
+    root, run, _ = live
+    job, done = start(root, quiet_minutes=1), start(root, quiet_minutes=1)
+    send(root, done, type="end", status="ok")
+    before = stream_file(root, run, job).read_bytes()
+
+    def states():
+        rows = {r["job"]: r["state"] for r in jobs.list_jobs(root)["jobs"]}
+        assert jobs.show_job(root, job)["job"]["state"] == rows[job]
+        return rows
+
+    assert states() == {job: "running", done: "ok"}
+    late = datetime.now(UTC) + timedelta(minutes=2)
+    monkeypatch.setattr(jobs, "_now", lambda: late.strftime("%Y-%m-%dT%H:%M:%SZ"))
+    assert states() == {job: "lost", done: "ok"}, "an ended job stays as it ended"
+    assert stream_file(root, run, job).read_bytes() == before, "reading writes nothing"
+    refused("ended", send, root, job, type="log", text="late")
+
+
 def test_progress_in_the_same_second_replaces_the_last(live):
     root, run, _ = live
     job = start(root)

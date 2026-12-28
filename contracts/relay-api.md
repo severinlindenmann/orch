@@ -55,7 +55,7 @@ server reads to know orch with this relay's return address (`mcp-return.md`). No
 `/v1/mcp/returns` (say which answer it waits for, fetch it, drop it): `mcp-return.md` section 6. Only in memory.
 
 **Relay partners** (relay to relay, ORCH-3383 on): the relay's own keys, its card at `GET /.well-known/orch-relay`
-(public, no sign-in) and the admin routes `GET /admin/api/relay-card` and `POST /admin/api/relay-keys/new` are in
+(public, no sign-in) and the admin routes `GET`/`PUT /admin/api/relay-card` and `POST /admin/api/relay-keys/new` are in
 `relay-partners.md`.
 
 ## Workspace API

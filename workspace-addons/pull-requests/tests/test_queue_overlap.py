@@ -64,6 +64,27 @@ def test_the_next_group_is_checked_on_top_of_the_running_one(ws, world):
     nothing_left_behind(ws, world)
 
 
+def test_a_merged_group_is_written_down_while_the_one_on_top_still_runs(ws, world):
+    seen: dict = {}
+    inner = overlapping(world, seen)
+
+    def waiter(u, before_merge, merge=True, stop=None):
+        if stop is not None:  # the group on top: its checks still run when the first one has merged
+            end = time.monotonic() + 8
+            while time.monotonic() < end and [states(ws).get(n) for n in (1, 2)] != ["merged"] * 2:
+                time.sleep(0.01)
+            seen["early"] = [states(ws).get(n) for n in (1, 2)]
+        return inner(u, before_merge, merge, stop)
+
+    logs: list[str] = []
+    add(ws, 1, 2, 3, 4)
+    make(ws, world, waiter=waiter, logs=logs).run()
+    assert seen["early"] == ["merged", "merged"]
+    assert states(ws) == {1: "merged", 2: "merged", 3: "merged", 4: "merged"}
+    assert len([x for x in logs if x.startswith("Merged ")]) == 4  # each written down once
+    nothing_left_behind(ws, world)
+
+
 def test_a_red_group_stops_the_one_on_top_and_costs_it_no_try(ws, world):
     world.bad = {1}
     seen: dict = {}

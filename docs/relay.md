@@ -505,6 +505,8 @@ ticket. At most 500 texts a day are taken per link. A workspace that got a new k
 
 The same on the server: `orch-relay admin partners list|invite|accept|confirm|pause|resume|remove|block|log`, and for
 links `partners links <id>`, `partners link <id> <workspace id> both|send|receive`, `partners unlink <id> <link id>`.
+The name partners see for your relay is its address until you set one: `orch-relay admin name set <name>` (`name clear`
+puts the address back). Partners you are connected with see a new name within a day.
 The partner log (who did what, never content) is on the partner's panel and as CSV. Contract:
 `contracts/relay-partners.md`.
 

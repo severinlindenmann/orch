@@ -21,7 +21,7 @@ from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from orch import counts_memo, inventory, record
+from orch import counts_days, counts_memo, inventory, record
 from orch.errors import Refused
 
 SUBCOMMANDS = ("tail", "query", "counts", "settings", "delete-detail", "hook")
@@ -943,9 +943,9 @@ def prune(root: Path, fold, now: str | None = None) -> dict:
 
 
 def prune_details(root: Path, now: str, live: frozenset[str] = frozenset(), **how) -> dict:
-    """Retention for the detail folders only, with the effective settings (ORCH-5937): the run files stay,
-    because the counts are built from them and no code folds them into counts/<day>.json yet. `how`: held,
-    dry_run and rest of record.apply_retention."""
+    """The daily retention, with the effective settings (ORCH-5937): the detail folders, and the run files
+    of old runs that nothing here reads any more, each folded into counts/<day>.json first (#6658,
+    counts_days.py), so the counts stay the same. `how`: held, dry_run and rest of record.apply_retention."""
     from orch import config
 
     if not how.get("dry_run"):
@@ -955,9 +955,10 @@ def prune_details(root: Path, now: str, live: frozenset[str] = frozenset(), **ho
         now,
         config.record_keep_days(root),
         config.record_max_mb(root),
-        lambda _run, _events: None,
+        lambda run, events: counts_days.fold(root, run_model(run, events, root=root), events[0]["at"]),
         details_only=True,
         live=live,
+        may_go=counts_days.may_go(root, lambda run, read: not _problems(run, read)),
         **how,
     )
 
@@ -1294,7 +1295,8 @@ def counts(root: Path, args) -> dict:
     models = []
     drain_spooled(root)
     seen: dict = {}  # what each agent tool's collector reports, asked once per tool
-    summaries, unavailable = _summaries(root, _known(root), args.ticket)
+    known = _known(root)
+    summaries, unavailable = _summaries(root, known, args.ticket)
     flagged = {p["run"] for p in unavailable}
     for run, summary in summaries.items():
         if not day_from <= summary["day"] <= day_to:  # outside the window: only its first line (_since)
@@ -1305,6 +1307,9 @@ def counts(root: Path, args) -> dict:
         )
         model["first"] = summary["first"]
         models.append(model)
+    folded, day_problems = counts_days.read(root, day_from, day_to, known, args.ticket)
+    models += folded
+    unavailable += [p for r in day_problems for p in _problems(None, r)]
     since, meta_problem = _since(root, models)
     unavailable += meta_problem
     runs = [m for m in models if day_from <= m["day"] <= day_to]

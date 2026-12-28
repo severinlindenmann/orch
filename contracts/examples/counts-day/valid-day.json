@@ -11,7 +11,21 @@
     "mcp",
     "key"
    ],
-   "partial": false
+   "partial": false,
+   "first": "2026-11-15T09:12:00Z",
+   "used": [
+    {
+     "kind": "skill",
+     "name": "invoice-export",
+     "source": "workspace",
+     "action": null,
+     "version": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+     "result": "ok",
+     "uses": 1,
+     "first": "2026-11-15T09:12:04Z",
+     "last": "2026-11-15T09:12:04Z"
+    }
+   ]
   }
  ],
  "items": [
