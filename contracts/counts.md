@@ -20,6 +20,11 @@ while the run file is the very file it was read from (device, inode, size, chang
 with no pending writes; deleting it changes nothing but the time the next answer takes. A run is counted on the UTC day
 it started.
 
+A day file holds each folded run once, under its id, with what it used (`runs[].used`: equal uses as one line with their
+number, first and last time) and what its tool could report (`sees`, as known on the day of the fold), so the answer is the
+same before and after a fold (#6658). `items` are the day's totals. A run whose file is still there is read from that file,
+never from its day. A day file orch cannot read is listed in `unavailable` (`run: null`).
+
 ## Denominators and "unknown / not seen"
 
 Every run writes, in its `run.state starting` event, `data.sees`: the kinds its agent tool can report (skill, tool, mcp,

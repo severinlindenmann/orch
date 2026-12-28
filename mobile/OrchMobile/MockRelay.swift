@@ -58,9 +58,12 @@ actor MockRelay: RelayAPI {
                                       kind: "result", title: view.title, text: "A new version.", replyTo: nil, at: Self.now(), key: "DT-2", ticketView: view))
     }
     func setOffline(_ v: Bool) { offline = v }
-    /// Test hook (ORCH-5517): a settings change equal to this one is slow and then refused; every other one is saved.
-    private var slowRefusedSettings: SettingsPatch?
-    func refuseSettingsSlowly(_ p: SettingsPatch?) { slowRefusedSettings = p }
+    /// Test hooks (ORCH-5517, #6358): settings changes equal to one of these are slow, and then refused or saved; every
+    /// other one is saved at once. The same for a refused Mute all.
+    private var slowRefusedSettings: [SettingsPatch] = [], slowSavedSettings: [SettingsPatch] = [], slowRefusedMuteAll = false
+    func refuseSettingsSlowly(_ p: SettingsPatch...) { slowRefusedSettings = p }
+    func saveSettingsSlowly(_ p: SettingsPatch...) { slowSavedSettings = p }
+    func refuseMuteAllSlowly() { slowRefusedMuteAll = true }
     func setSpeechMode(_ m: SpeechMode) { speechMode = m }
     private(set) var speechRequests: [(id: String, lang: String?)] = []
     private var answered: [String: String] = [:]
@@ -1287,6 +1290,10 @@ actor MockRelay: RelayAPI {
     }
     func muteAll(_ mute: Mute) async throws -> PhoneSettings {
         try await check()
+        if slowRefusedMuteAll {
+            try? await Task.sleep(for: latency * 3)
+            throw Self.invalid("mute")
+        }
         phoneSettings.muteAllUntil = mute.wire
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "mockPersistMuteAll") {
@@ -1329,10 +1336,11 @@ actor MockRelay: RelayAPI {
     func updateSettings(_ p: SettingsPatch) async throws -> PhoneSettings {
         try await check()
         guard p.isValid else { throw Self.invalid("settings") }
-        if p == slowRefusedSettings {
+        if slowRefusedSettings.contains(p) {
             try? await Task.sleep(for: latency * 3)
             throw Self.invalid("settings")
         }
+        if slowSavedSettings.contains(p) { try? await Task.sleep(for: latency * 6) }
         if let v = p.speak { phoneSettings.speak = v }
         if let v = p.swissGerman { phoneSettings.swissGerman = v }
         if let v = p.ttsCapUsd { phoneSettings.ttsCapUsd = v }
