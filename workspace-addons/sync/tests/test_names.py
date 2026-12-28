@@ -308,7 +308,7 @@ def test_a_question_about_such_a_file_can_be_answered(root, capsys):
     save(root)
     name = "👨‍👩‍👧 Bericht ä.pdf"
     put(root, name, data=b"%PDF-1.7 x")
-    assert run(root)["paused"]["files"] == [f"{FOLDER}/{name}"]
+    assert success(root)["waiting"] == [f"{FOLDER}/{name}"]
     row = needs.rows(root)[0]
     include = next(a for a in row["actions"] if a["label"] == "Include it")
     target = include["args"]["target"] if "args" in include else include["target"]

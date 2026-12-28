@@ -223,7 +223,8 @@ def findings(root, path, data):
     person allowed exactly these bytes at exactly this path (records "file")."""
     approved = cli.read(root, "checked-files")
     hashed = hashlib.sha256(data).hexdigest()
-    allowed = records.ok(root, "file", f"{path}:{hashed}", approved.get(path))
+    key = f"{path}:{hashed}"  # an earlier version that was included before a newer one (answer_waiting)
+    allowed = any(records.ok(root, "file", key, approved.get(k)) for k in (path, key))
     return [f for f in scan.scan_blob(path, data) if f.code != "cannot-check" or not allowed]
 
 
@@ -254,6 +255,73 @@ def unchecked(root, path):
     return "incoming" if mine is None else "here"
 
 
+ASKED = 5  # one question names this many waiting files; the others are asked about next
+
+
+def waiting(root, state):
+    """The files of the last pass that still wait because they cannot be checked (step._hold_unchecked): gone,
+    included, left out or readable by now drops out. ORCH-6567."""
+    out = []
+    listed = state.get("waiting")
+    for path in listed if isinstance(listed, list) else []:
+        if not isinstance(path, str) or not paths.ARTIFACT.fullmatch(path):
+            continue
+        try:
+            live = repo.safe(root, path)
+            if repo.is_link(live) or not live.is_file():
+                continue
+            data = live.read_bytes()
+            found = findings(root, path, data)
+        except (OSError, ValueError):
+            continue
+        if found and all(f.code == "cannot-check" for f in found) and not left_out(root, path, data):
+            out.append(path)
+    return out
+
+
+def group_key(files):
+    """Names one question's files, so its answer never covers a file it did not name."""
+    return "waiting:" + hashlib.sha256("\n".join(files).encode("utf-8", "surrogateescape")).hexdigest()[:16]
+
+
+def waiting_files(root, target):
+    """The waiting files a button means: one by its path, or the ones its question named."""
+    held = waiting(root, cli.read(root, "state"))
+    if target in held:
+        return [target]
+    named = held[:ASKED]
+    return named if named and target == group_key(named) else []
+
+
+def answer_waiting(root, files, include, *, now=None):
+    """A person's answer for waiting files: these bytes may go into the copy, or they stay on this computer."""
+    from . import step
+
+    now = now or datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    with step.step_lock(root):
+        if verified_pause(root, cli.read(root, "state")):
+            raise repo.Refused("Sync is paused: answer that first")
+        name = "checked-files" if include else "left-out"
+        entries = cli.read(root, name)
+        for path in files:
+            data = left_bytes(root, path)
+            hashed = hashlib.sha256(data).hexdigest()
+            fields = {"path": path, "sha256": hashed}
+            if include:
+                if any(f.code != "cannot-check" for f in findings(root, path, data)):
+                    raise repo.Refused("This file contains a secret or cannot be accepted; edit it first")
+                # the copy, and the other computer, may still hold the version included before: it stays allowed
+                before = entries.get(path)
+                if isinstance(before, dict) and isinstance(before.get("target"), str):
+                    entries[before["target"]] = before
+                entries[path] = records.make(root, "file", f"{path}:{hashed}", fields)
+            else:
+                fields["why"] = "cannot-check"
+                entries[path] = records.make(root, "left-out", f"{path}:{hashed}", fields)
+        step.write(root, f"run/sync/{name}.json", step.encoded(entries))
+    return step.run_once(root, "included a file" if include else "left a file out", now=now)
+
+
 def local_decisions(doc, local):
     """A chosen remote ticket with what only this machine decides taken from its own copy: the key and old
     keys (ext.sync) and Done (a peer's Done never becomes Done here by a choice). The peer's other fields
@@ -277,6 +345,9 @@ def resolve(root, path, keep, args=None, *, now=None):
     from . import step
 
     now = now or datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    state = cli.read(root, "state")
+    if keep == "mine" and not verified_pause(root, state) and path in waiting(root, state):
+        return answer_waiting(root, [path], True, now=now)
     with step.step_lock(root):
         state = cli.read(root, "state")
         paused = state["paused"] = verified_pause(root, state)

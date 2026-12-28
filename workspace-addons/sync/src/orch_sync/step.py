@@ -433,7 +433,32 @@ def _file_id(root, path):
     return info.st_dev, info.st_ino
 
 
-def stage(root, head, index, state, now):
+def _hold_unchecked(root, index, old, theirs):
+    """ORCH-6567: a new or changed file that cannot be checked for passwords waits by itself: it keeps the version
+    of the last copy (or none), everything else goes on. Returns the waiting paths. A file with a found password,
+    and one the other computer changed too (`theirs`), stays in: validate_tree pauses the pass as before."""
+    rows = entries(root, repo.git(root, "write-tree", index=index).stdout.decode().strip())
+    by_oid = {}
+    for path, entry in rows.items():
+        new = old.get(path) != entry and (path, entry[1]) not in _CLEAN
+        if new and paths.ARTIFACT.fullmatch(path) and path not in theirs:
+            by_oid.setdefault(entry[1], []).append(path)
+    held = []
+    for oid_, data in blobs(root, by_oid, sizes(root, by_oid)):
+        for path in by_oid[oid_]:
+            found = pause.findings(root, path, data)
+            if found and all(f.code == "cannot-check" for f in found):
+                held.append(path)
+    for path in held:
+        if path in old:
+            mode, obj = old[path]
+            repo.git(root, "update-index", "--add", "--cacheinfo", f"{mode},{obj},{path}", index=index)
+        else:
+            repo.git(root, "update-index", "--force-remove", "--", path, index=index)
+    return sorted(held)
+
+
+def stage(root, head, index, state, now, theirs=frozenset()):
     old = entries(root, head)
     repo.git(root, "read-tree", head or "--empty")
     _read_tree_cached(root, head, index)
@@ -544,6 +569,7 @@ def stage(root, head, index, state, now):
     _add_all(root, index, to_add)
     for path, copy in shown.items():
         put(root, index, path, copy)
+    state["waiting"] = _hold_unchecked(root, index, old, theirs)
     # Purge only excluded folders whose ticket JSON was never tracked in HEAD.
     excluded = {
         p
@@ -1151,6 +1177,7 @@ def _run(root, reason, now, remote_allowed):
         started = oid(root, "HEAD")  # for the history line: what this pass changed
         for attempt in range(2):
             head, remote, offline = oid(root, "HEAD"), None, False
+            theirs = set()  # what the other computer changed since the common copy
             url = settings.get("remote")
             if network:
                 if not url:
@@ -1185,6 +1212,8 @@ def _run(root, reason, now, remote_allowed):
                             repo.git(root, "merge-base", head, remote, allowed_codes=(0, 1)) if head else None
                         )
                         base = (common.stdout.decode().strip() or None) if common else None
+                        before, after = entries(root, base), entries(root, remote)
+                        theirs = {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)}
                         checked_ref = remote
                         if pause.choices(root, remote):
                             with tempfile.TemporaryDirectory(dir=repo.local_dir(root)) as folder:
@@ -1246,7 +1275,7 @@ def _run(root, reason, now, remote_allowed):
                             _count_removed(root, now, head, pending["new"])
                             head = pending["new"]
                         repo.safe(root, "run/sync/pending.json").unlink()
-                    tree = stage(root, head, index, state, now)
+                    tree = stage(root, head, index, state, now, theirs)
                     if network:
                         check_unsent(root, tree, url, state)
                     if not head or tree != oid(root, head + "^{tree}"):

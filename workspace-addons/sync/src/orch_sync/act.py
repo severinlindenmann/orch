@@ -76,10 +76,14 @@ def _syncing(root):
 
 
 def _not_synced(root, state):
-    """[{name, why}]: what the last step kept here (state.skipped) and the files a person left out."""
-    from .pause import left_out_names
+    """[{name, why}]: the files that wait for a person, what the last step kept here (state.skipped) and the files
+    a person left out."""
+    from .pause import left_out_names, verified_pause, waiting
 
-    out = []
+    why = cli.WHY_ERROR["cannot-check"]
+    if not verified_pause(root, state):  # paused: nothing is saved, so "everything else" would not be true
+        why = f"waits for you on Home: it {why}. Everything else is saved"
+    out = [{"name": Path(p).name[:120], "why": why} for p in waiting(root, state)]
     for line in state.get("skipped") if isinstance(state.get("skipped"), list) else []:
         if not isinstance(line, str):
             continue
@@ -487,6 +491,18 @@ def act(root, settings, args):
             "paused": bool(result.get("paused")),
             "text": "Kept your version." if verb == "keep-mine" else "Kept the other version.",
         }
+    if verb in ("include", "leave-out"):
+        from .pause import answer_waiting, verified_pause, waiting_files
+
+        files = [] if verified_pause(root, cli.read(root, "state")) else waiting_files(root, target)
+        if files:
+            result = answer_waiting(root, files, verb == "include")
+            done = "Included." if verb == "include" else "Left out. It stays on this computer."
+            if verb == "leave-out" and len(files) > 1:
+                done = "Left out. They stay on this computer."
+            return {"paused": bool(result.get("paused")), "text": done}
+        if target.startswith("waiting:"):
+            raise repo.Refused("The waiting files changed: look at the question again")
     if verb == "include":
         from .pause import resolve, unchecked
 

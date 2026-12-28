@@ -112,24 +112,23 @@ def test_secret_blocks_commit(root, path, secret):
 
 
 @pytest.mark.parametrize("data", [b"PK\x03\x04archive", b"\x00\xffuncheckable"])
-def test_cannot_check_blocks(root, data):
+def test_cannot_check_stays_out_until_a_person_says_so(root, data):
     configure(root)
     save(root)
     save(root, ART, data)
-    assert "cannot-check" in run(root)["last_error"]
-    assert step.oid(root, "HEAD") is None
+    assert success(root)["waiting"] == [ART]
+    assert tracked(root) == {TICKET}
 
 
 def test_a_file_sync_cannot_look_into_is_kept_before_the_first_sync(root):
-    """ORCH-3079: a workspace whose first sync meets a presentation (a zip) waits for the person's "keep my
-    file". With nothing synced yet there is no HEAD, and that answer was refused ("Sync could not update its
-    copy of the files"), so the first sync never happened."""
+    """ORCH-3079, ORCH-6567: a presentation (a zip) met by the first sync stays out until the person's "keep my
+    file"; the rest of that first sync goes through."""
     from orch_sync import pause
 
     configure(root)
     save(root)
     save(root, ART, b"PK\x03\x04archive")
-    assert run(root)["paused"]["files"] == [ART] and step.oid(root, "HEAD") is None
+    assert success(root)["waiting"] == [ART] and tracked(root) == {TICKET}
     state = pause.resolve(root, ART, "mine")
     assert state["paused"] is None and state["last_error"] is None
     assert tracked(root) == {TICKET, ART}
