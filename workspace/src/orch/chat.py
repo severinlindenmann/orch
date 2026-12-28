@@ -1972,8 +1972,16 @@ def dm_conversation(root: Path, ws: str, by: str | None = None) -> dict:
     rows = [dict(m) for m in data["messages"]]
     mine = {m["id"]: m for m in rows if isinstance(m.get("id"), str)}
     sent = {m["relay_id"]: m for m in rows if isinstance(m.get("relay_id"), str)}
+    # ORCH-6537: a text on its way does not know its relay id yet: the relay's record of it is the same text
+    going = [m for m in rows if m.get("state") == "sending" and "relay_id" not in m]
     for e in extra:
         known = mine.get(e["id"]) or sent.get(e["id"])
+        if known is None and e.get("by") == "person":
+            known = next(
+                (m for m in going if m.get("text") == e.get("text") and str(m.get("at")) <= str(e["at"])), None
+            )
+            if known is not None:
+                going.remove(known)
         if known is not None:  # the same message: only what the relay's records add to it
             if (
                 known.get("by") == ws

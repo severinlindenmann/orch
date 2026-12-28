@@ -1032,6 +1032,31 @@ def test_the_conversation_adds_what_the_relay_records_to_the_stored_thread(dm, m
     assert chat.dm_conversation(root, WS)["messages"] == stored  # no relay records: the thread still reads
 
 
+def test_a_text_on_its_way_stands_once_in_the_conversation(dm, monkeypatch):
+    """ORCH-6537: while a send runs (some seconds when the relay is away, for good when it was stopped half way) the
+    stored line does not know its relay id yet: the relay's record of it is the same text, not a second one."""
+    from orch import relay_view
+
+    root, _ = dm
+    line = {"at": "2026-12-28T14:20:05Z", "by": "you", "text": "Is it dry?"}
+    stored = [
+        {**line, "id": "m_aaaaaaaaaaaaaaaa", "at": "2026-12-28T14:10:00Z", "state": "delivered"},
+        {**line, "id": "m_bbbbbbbbbbbbbbbb", "state": "sending"},
+    ]
+    net.write_json(chat._dm_path(root, WS), {"schema": "orch.chat-dm/1", "ws": WS, "messages": stored}, True)
+    waits = {"label": "Not sent yet", "tone": "warn"}
+    mine = {"by": "person", "text": "Is it dry?"}
+    extra = [
+        {**mine, "id": "m_older00000000000", "at": "2026-12-28T14:15:00Z"},  # said before: a text of its own
+        {**mine, "id": "m_rrrrrrrrrrrrrrrr", "at": "2026-12-28T14:20:06Z", "status": waits},
+        {**mine, "id": "m_ssssssssssssssss", "at": "2026-12-28T14:20:07Z", "by": "helper"},
+    ]
+    monkeypatch.setattr(relay_view, "thread", lambda r, ws: extra)
+    msgs = chat.dm_conversation(root, WS)["messages"]
+    assert [m["id"][:7] for m in msgs] == ["m_aaaaa", "m_older", "m_bbbbb", "m_sssss"]
+    assert msgs[2]["state"] == "sending" and msgs[2]["status"] == waits
+
+
 def test_a_stored_message_that_got_a_ticket_says_which_helper_run_took_it(dm, monkeypatch):
     """ORCH-2552 (found by the flow MSG-G): since ORCH-2575 a workspace's new text gets a ticket of its own.
     Chat named that ticket ("Picked up · ORCH-9") but dropped which helper run took it for every message the
