@@ -40,18 +40,21 @@ def missing_tests(w, rel: dict) -> list[str]:
     return [wf for wf, _ in w.cfg.workflows if wf in rel.get("to_start", ())]
 
 
-def _made(w, rk, wf: str, rel: dict) -> bool:
-    """GitHub lists a run of `wf` on the test branch that this release's start made."""
+def _made(w, rk, wf: str, rel: dict) -> dict | None:
+    """The first run of `wf` GitHub lists on the test branch since this release's start: the one that start
+    made (a later one was started by somebody else)."""
     try:
         rows = w.runs(wf, "workflow_dispatch", rel["test_branch"])
     except (Refused, subprocess.TimeoutExpired) as e:
         raise NoAnswer(f"could not look for the run of {wf}: {e}") from None  # unknown: never start blind
     since = rk.ts(rel.get("dispatched_at"))
-    return any(
-        r.get("headSha") == rel["sha"]
-        and (not since or ((at := rk.ts(r.get("createdAt"))) is not None and at >= since - SKEW))
+    mine = [
+        r
         for r in rows
-    )
+        if r.get("headSha") == rel["sha"]
+        and (not since or ((at := rk.ts(r.get("createdAt"))) is not None and at >= since - SKEW))
+    ]
+    return min(mine, key=lambda r: str(r.get("createdAt")), default=None)
 
 
 def start(w, st: dict, rel: dict) -> list[str]:
@@ -67,8 +70,10 @@ def start(w, st: dict, rel: dict) -> list[str]:
         for pause in (0, *PAUSES):
             rk.sleep(pause)
             try:
-                if wf in tried and _made(w, rk, wf, rel):
-                    break  # made although no answer came: judged as the newest run, never as the keeper's own
+                if wf in tried and (run := _made(w, rk, wf, rel)):
+                    # made although no answer came: judged by its id, but never counted as the keeper's own
+                    named[wf] = run.get("databaseId")
+                    break
                 if wf not in tried:
                     tried.append(wf)
                 if wf == rk.PROGRAMS:
@@ -90,9 +95,9 @@ def start(w, st: dict, rel: dict) -> list[str]:
                 f"the next pass starts what is missing: {left}"
             ]
         rel["to_start"].remove(wf)
-    ids = [named.get(wf) for wf, _ in w.cfg.workflows]
-    if ids and all(ids):  # gh named every run: only these are judged (else, as before: the newest)
-        rel["runs"] = ids
+        ids = [named.get(x) for x, _ in w.cfg.workflows]
+        if ids and all(ids):  # every run is known: only these are judged (else, as before: the newest)
+            rel["runs"] = ids  # set before the program build, which may stay unanswered for passes
     for k in ("to_start", "tried", "named"):
         rel.pop(k, None)
     names = " and ".join(rk._wf_name(wf) for wf, _ in w.cfg.workflows)

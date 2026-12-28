@@ -94,7 +94,7 @@ def test_a_run_that_was_made_although_no_answer_came_is_not_started_again(tmp_pa
     rk.pass_once(w, st, "ORCH-79", None)
     one_of_each(w)
     assert w.starts == BOTH and "to_start" not in st["release"]
-    assert "runs" not in st["release"]  # not every run named: the newest are judged
+    assert st["release"]["runs"] == [101, 102]  # the run found again is judged by its id too
     assert st["own_runs"] == [101]  # an unnamed run is never counted as the keeper's own (ORCH-5297)
 
 
@@ -123,6 +123,31 @@ def test_when_github_cannot_be_asked_for_the_run_none_is_started_blind(tmp_path)
     rk.pass_once(w, st, "ORCH-79", None)
     one_of_each(w)
     assert w.starts == BOTH
+
+
+def test_the_test_runs_are_pinned_while_the_program_build_stays_unanswered(tmp_path):
+    w, st = Hub(tmp_path, {rk.PROGRAMS: ["lost"] * 8}), {}
+    w.cfg.servers, w.sim["programs"] = ["relay"], True
+    rk.pass_once(w, st, "ORCH-79", None)
+    assert st["release"]["to_start"] == [rk.PROGRAMS] and st["release"]["runs"] == [101, 102]
+    newer = {**w.made("e2e.yml")[0], "databaseId": 999, "status": "completed", "conclusion": "failure"}
+    w.sim["runs"]["e2e.yml"].append({**newer, "createdAt": "2999-01-01T00:00:00+00:00"})
+    lines = rk.pass_once(w, st, "ORCH-79", None)
+    assert st["release"]["runs"] == [101, 102] and "ci pending, e2e pending" in lines[-1]
+
+
+def test_a_run_somebody_else_started_later_is_not_taken_for_the_lost_one(tmp_path):
+    w, st = Hub(tmp_path, {"e2e.yml": ["made"]}), {}
+    listed = w.runs
+
+    def with_a_later_one(workflow, event, branch="develop"):
+        rows = listed(workflow, event, branch)
+        later = [{**r, "databaseId": 999, "createdAt": "2999-01-01T00:00:00+00:00"} for r in rows]
+        return later + rows
+
+    w.runs = with_a_later_one
+    rk.pass_once(w, st, "ORCH-79", None)
+    assert st["release"]["runs"] == [101, 102]
 
 
 @pytest.mark.parametrize("plan", [{"e2e.yml": ["no"]}, {"e2e.yml": ["lost", "no"]}])
