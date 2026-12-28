@@ -55,6 +55,7 @@ from orch import (
     procs,
     runhooks,
     runs,
+    startnote,
     startrule,
     termserver,
     tickets,
@@ -967,6 +968,11 @@ def _queue_for_slot(
     with runs.locked(root, tid):
         items = runs._pending_read(root, tid)
         mine = [i for i in items if i.get("via") == "slots" and not i.get("delivered_at")]
+        noted = startnote.line(root, tid, mine)
+        if noted != mine:  # what a helper wrote there itself is no start, and none of it is added to this one
+            items = [i for i in items if i not in mine] + noted
+            runs._pending_write(root, tid, items)
+            mine = noted
         want = PRIORITIES.index(priority)
         made = False
         if by not in MANAGED and any(i.get("own") for i in mine):
@@ -1007,6 +1013,7 @@ def _queue_for_slot(
                     i["start"], changed = {**kept, **start}, True
         if changed:
             runs._pending_write(root, tid, items)
+        startnote.queued(root, tid, mine)
     if kept_now:  # said once on the ticket; the line's own files are no change a dashboard page looks for
         with contextlib.suppress(Exception):  # the start is in line already: a note never undoes it
             tickets.log(root, tid, START_KEPT, "orch")
@@ -1060,9 +1067,14 @@ def start_live(
             **({"retry_of": retry_of} if retry_of else {}),  # ORCH-3992: a live retry is the only one too
         )  # fmt: skip
     run = rec["run"]
+    try:
+        startnote.began(root, tid, rec, credit, subscription)
+    except BaseException:
+        runs.release(root, tid, run)
+        raise
     runs.keep_subscription(root, tid, run, subscription, by)  # ORCH-4396: before plan() builds the command
     work = runs.workdir_for(root, rec, tid)  # a separate copy of the folder, or the workspace itself
-    trust_start_folders(root, tid, name, work, (runs.read(root, tid) or {}).get("subscription"))
+    trust_start_folders(root, tid, name, work, subscription)
     hooks_path = runs.run_dir(root) / f"hooks-{run}.json"
     try:
         hooks = adapters.hooks_doc(name, run, root)
@@ -3701,11 +3713,15 @@ def waiting_line(
     return [(w[-1], PRIORITIES[w[0]]) for w in sorted(waiting)]
 
 
-def leave_line(root: Path, tid: str) -> bool:
+def leave_line(root: Path, tid: str, unnoted: bool = False) -> bool:
     """Take the ticket out of the line for a free helper place (ORCH-2295): its queued start is removed, so
-    nothing starts it by itself. A person's own waiting messages stay. True when it stood in line."""
+    nothing starts it by itself. A person's own waiting messages stay. True when it stood in line.
+    unnoted: only when orch noted none of it, so a helper wrote it (startnote)."""
     with runs.locked(root, tid):
         items = runs._pending_read(root, tid)
+        if unnoted and startnote.line(root, tid, [i for i in items if i.get("via") == "slots"]):
+            return False
+        startnote.queued(root, tid, [])
         keep = [i for i in items if i.get("delivered_at") or i.get("via") != "slots"]
         if len(keep) == len(items):
             return False
@@ -3753,6 +3769,13 @@ def start_waiting(root: Path, quick: bool = False) -> list[str]:
     for tid in sorted((tid for tid, _ in line), key=lambda t: t not in chats):
         items = [i for i in runs.undelivered(root, tid) if i.get("via") == "slots"]
         if not items or runs.snapshot(root, tid).held:
+            continue
+        try:
+            items = startnote.line(root, tid, items)
+            if not items:
+                leave_line(root, tid, unnoted=True)
+                continue
+        except (runs.Refused, OSError):  # the note cannot be read now: it stays in line
             continue
         by = line_by(items[0])
         if by in MANAGED:

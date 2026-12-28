@@ -255,6 +255,11 @@ prompt = "stdin"            # optional: the task goes on stdin instead of the co
   `{<workspace>: {<ticket>: "WEB-12"}}`, noted once: at the ticket's first start with the sandbox on, or when such a session
   is bound to it. On a Mac only this number opens `~/orch-wt/<number>...` and `~/.orch-test/<number>...`, never `key` in the
   ticket file. "" (a number that is not of this workspace) opens nothing. One that cannot be read refuses the start.
+- **How a start was asked for** (ORCH-6575): `helper-starts.json` in the orch home, keyed like `sandbox.json`:
+  `{<workspace>: {<ticket>: {line?: [the queued starts of the pending file], run?: {run, at, by, agent, mode, start_opts,
+  retry_of, prepare, credit, subscription}}}}`. Names and words only, never a key's value. While the sandbox is on for the
+  workspace or one of its tickets, a start from the line and a run take their key, account, extra permissions and who asked
+  from here alone; a queued start that is not noted is removed. `run` is written only then and goes after 14 days.
 - **Clean start** (ORCH-4380): only while a helper with the sandbox on works. `orch-box-<pid>-<random>/` (0700) in the
   system's temporary folder is its home, settings and temporary folder; deleted when its process ends, and one of a killed
   wrapper at the next start. In the orch home: `sandbox-signin-<hash>` and `.tried` beside it (a lock and the time of the last

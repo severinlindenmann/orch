@@ -32,6 +32,7 @@ from orch import (
     procs,
     sandbox,
     sessionmode,
+    startnote,
     startrule,
     tickets,
 )
@@ -81,7 +82,9 @@ def plan(
     folder = runs.workdir_for(root, runs.read(root, tid), tid)
     if a["from_settings"] and (why := config.agent_copy_refused(root, name, folder)):  # ORCH-6495
         raise runs.Refused(why)
-    subscription = (runs.read(root, tid) or {}).get("subscription") if not prepare else None
+    subscription = (
+        startnote.trusted(root, tid, runs.read(root, tid)).get("subscription") if not prepare else None
+    )
     if sid:
         from orch import acctrun
 
@@ -622,7 +625,7 @@ def start(
         from orch import acctrun
 
         # the ticket's last run on a subscription: tried first, so a resumed conversation stays on its account
-        before = (runs.read(root, tid) or {}).get("subscription")
+        before = startnote.trusted(root, tid, runs.read(root, tid)).get("subscription")
         wanted = picked.pop("subscriptions")
         subscription, said_sub = acctrun.pick(name, wanted, root, previous=before)
         notes += said_sub
@@ -727,6 +730,8 @@ def start(
     def tell_began(run: str) -> None:
         """ORCH-5433: only now, never at the question: a start that waits in line is asked about again."""
         used = credit or subscription or {}
+        # it began: its place in line is over; a prepare run leaves a waiting Start there
+        startnote.over(root, tid, prepare=_prepare)
         startask.began(
             root, tid, run, name, tells, account=used.get("account"),
             key=subscription["key"] if subscription else None, why=other_why, retry_of=_retry_of,
@@ -815,6 +820,7 @@ def start(
     mode_notes = notes[said:]
     notes += copy_notes
     try:
+        startnote.began(root, tid, rec, credit, subscription)
         if mode_notes or no_live:
             # why this run has no screen to open, on its record: the ticket page says it and a problem report
             # carries it (ORCH-2391: the words were only printed by the start, lost for a start from a page)
@@ -1007,6 +1013,8 @@ def _drop_prepare_slot(root: Path, tid: str) -> None:
         ]  # fmt: skip
         if len(keep) != len(items):
             runs._pending_write(root, tid, keep)
+            left = [i for i in keep if i.get("via") == "slots" and not i.get("delivered_at")]
+            startnote.queued(root, tid, startnote.line(root, tid, left))
 
 
 def _start_pressed(root: Path, tid: str) -> str | None:
@@ -1538,7 +1546,8 @@ def _wrap(
             root, tid, run, agent_pid=proc.pid, agent_pid_started=runs.pid_started(proc.pid)
         )
 
-    credit = rec.get("credit") if isinstance(rec.get("credit"), dict) else None
+    credit = startnote.trusted(root, tid, rec).get("credit")
+    credit = credit if isinstance(credit, dict) else None
     key = None
     if credit is not None:  # a run on an API key (keystart.py): the key goes to each turn's process only
         from orch import keystart
@@ -1612,7 +1621,8 @@ def _wrap(
         sid = new_session or adapters.parse_session(name, out, root)
         from orch import acctrun
 
-        on = (runs.read(root, tid) or {}).get("subscription")  # saved where this run's account keeps them
+        # saved where this run's account keeps them
+        on = startnote.trusted(root, tid, runs.read(root, tid)).get("subscription")
         unsaved = flags.get("hung") or acctrun.transcript_exists(name, on, sid or "", root, work) is False
         if sid and new_session and unsaved:
             sid = None  # orch chose the id, but the tool never saved that conversation: never resume it
@@ -1849,7 +1859,8 @@ def wrap_live(root: Path, run: str, tid: str, name: str, argv: list[str], new_se
         import signal
 
         signal.signal(signal.SIGINT, signal.SIG_IGN)  # Escape/^C belong to the agent, not to this wrapper
-    credit = rec.get("credit") if isinstance(rec.get("credit"), dict) else None
+    credit = startnote.trusted(root, tid, rec).get("credit")
+    credit = credit if isinstance(credit, dict) else None
     meter = box = None
     try:
         work = runs.workdir_for(root, rec, tid)

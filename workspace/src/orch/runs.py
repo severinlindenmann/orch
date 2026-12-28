@@ -1885,9 +1885,15 @@ def _retry_start(root: Path, tid: str, rec: dict, at: float) -> bool:
     """A start that only ran out of time is started again ONCE on its own (ORCH-3658): never a retry, a
     prepare run or Chat. True when the new start is going (the ticket stays Working) or waits in line for a
     free helper place (ORCH-5512), else False (it waits as before)."""
+    from orch import startnote
+
+    st = start_state(rec, at)
+    try:
+        rec = startnote.trusted(root, tid, rec)
+    except Refused:
+        return False
     if rec.get("retry_of") or rec.get("prepare") or tickets.is_general(root, tid):
         return False
-    st = start_state(rec, at)
     # ORCH-3992: the first start's API credit, model, --allow, fresh and priority, not only its tool and mode
     opts = rec.get("start_opts") if isinstance(rec.get("start_opts"), dict) else {}
     credit = rec.get("credit") if isinstance(rec.get("credit"), dict) else opts.get("credit")

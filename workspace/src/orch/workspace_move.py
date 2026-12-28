@@ -40,6 +40,7 @@ FOLDER_KEYED = (
     "sandbox.json",
     "sandbox-allow.json",
     "sandbox-keys.json",
+    "helper-starts.json",
 )
 
 

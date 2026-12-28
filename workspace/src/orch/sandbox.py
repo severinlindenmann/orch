@@ -185,6 +185,12 @@ def effective(root: Path | None, tid: str | None = None) -> dict:
     return _effective(_mine(root) if root is not None else {}, tid)
 
 
+def any_on(root: Path) -> bool:
+    """The sandbox is on for the workspace or for one of its tickets."""
+    mine = _mine(root)
+    return any(d.get("mode", "off") != "off" for d in (mine, *mine.get("tickets", {}).values()))
+
+
 def limiting(root: Path | None, tid: str | None = None) -> bool:
     """Is a helper of this ticket limited here: the sandbox is not off and this system has an engine?"""
     if not engine()["limits"]:
