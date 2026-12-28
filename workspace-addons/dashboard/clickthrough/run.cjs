@@ -318,6 +318,14 @@ function tools(page, srv, rec, shots = null) {
       await page.waitForTimeout(250);
     }
   };
+  const fullPage = async () => {
+    await page.waitForFunction(() => location.hash !== '#new', null, { timeout: 15000 }).catch(() => {});
+    if (!(await page.locator('[data-setup]').waitFor({ timeout: 3000 }).then(() => true, () => false))) return;
+    const full = page.locator('[data-key="setup-full"]'), wait = page.locator('[data-key="setup-wait"]');
+    if (await wait.isVisible()) await wait.click();
+    await full.click({ timeout: 60000 });
+    await page.locator('[data-setup]').waitFor({ state: 'detached', timeout: 10000 });
+  };
   const t = {
     page, ids: srv.ids, base: srv.base,
     /** the demo workspace folder (in the throw-away home) */
@@ -370,7 +378,9 @@ function tools(page, srv, rec, shots = null) {
      *  that one 422 is no error */
     mayRefuse(op, why) { rec.mayRefuse.set(op, why); },
     /** run fn and wait for the action `op` it sends; returns {status, text}. `refused: true` = a 4xx is the expected answer */
-    async act(op, fn, { refused = false, timeout = 60000 } = {}) {
+    // ORCH-6421: a new ticket opens on its set-up view; a click-through that is about something else gets the normal
+    // page at once, as a person does with Full page (setup: true keeps the set-up view)
+    async act(op, fn, { refused = false, timeout = 60000, setup = false } = {}) {
       if (refused) rec.refusedOk.add(op);
       const before = rec.ops.length;
       await fn();
@@ -382,6 +392,7 @@ function tools(page, srv, rec, shots = null) {
           if (refused && ok(hit.status)) throw new Error(`${op} was expected to be refused, but went through`);
           await page.waitForTimeout(200);
           await caughtUp();  // the change counts as made once the page holds the ticket as changed
+          if (op === 'ticket.new' && !refused && !setup) await fullPage();
           return hit;
         }
         await page.waitForTimeout(100);

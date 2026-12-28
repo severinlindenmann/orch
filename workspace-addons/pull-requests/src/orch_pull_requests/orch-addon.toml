@@ -113,3 +113,14 @@ status = true                              # its line in `orch status`
 label = "Merge queue runner"
 fails = "the merge queue runner is not running while pull requests wait"
 args = ["queue", "check"]
+
+# What it can do for a new ticket (ORCH-6421, contracts/addon-manifest.md "Offers for a new ticket")
+[[offer]]
+id = "open"
+name = "Pull request"
+say = "The change goes in as a pull request. You merge it."
+when = "Code, an app or a website of this workspace is to be fixed, built or changed."
+not_when = "A text, a plan, research, a question, or a cause is only to be found. A request too vague to know that code changes."
+examples = ["The login page is blank on Safari, please fix", "Füge auf der Einstellungsseite einen Dunkelmodus hinzu"]
+words = ["pull request", "open a pr"]
+tell = "Deliver the change as a pull request linked on this ticket. Do not merge it: the person merges."

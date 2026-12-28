@@ -349,7 +349,7 @@ def parse(text: str, short: list[dict]) -> tuple[dict | None, int, str] | None:
     return None if t is None else (t, score, why)
 
 
-def _run(argv: list[str]) -> str:
+def _run(argv: list[str], timeout: float = TIMEOUT) -> str:
     """Run the answer command in an empty temporary folder: the tool reads no project settings or hooks.
     The environment says no agent is running (a helper's own session must not count it as its own)."""
     argv = [adapters.direct_program(argv[0]), *argv[1:]]
@@ -364,7 +364,7 @@ def _run(argv: list[str]) -> str:
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=TIMEOUT,
+            timeout=timeout,
             check=False,
         )
     if res.returncode != 0:
@@ -372,7 +372,9 @@ def _run(argv: list[str]) -> str:
     return res.stdout[:ANSWER_MAX]
 
 
-def ask(root: Path, text: str, model: str | None = None) -> tuple[str, float | None]:
+def ask(
+    root: Path, text: str, model: str | None = None, timeout: float | None = None
+) -> tuple[str, float | None]:
     """(answer, dollars or None) from the workspace's agent on its small model (or `model`), no tools."""
     name = adapters.chosen(root)
     got = adapters.answer_argv(name, text, root, **({"model": model} if model else {}))
@@ -382,7 +384,7 @@ def ask(root: Path, text: str, model: str | None = None) -> tuple[str, float | N
             "cannot guess tickets with it. Turn guessing off: orch config set workflow.sort off"
         )
     argv, fmt = got
-    out = _run(argv)
+    out = _run(argv, **({"timeout": timeout} if timeout else {}))
     if fmt == "text":
         return out, None
     try:

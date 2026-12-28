@@ -37,6 +37,7 @@ Lives inside the add-on's top-level Python package, next to `__init__.py`
 | `setup` | The command after `orch <name>` (e.g. `["setup"]`) that orch runs once the add-on is turned on in a workspace and after every update, so what it needs (a download) is there before its first use. stdin is empty; its last output line is shown (`<name>: …`); a failure never fails the add or the update. A command only a person may run refuses in a helper's shell and says how a person does it |
 | `[[run_card]]` | At most 8. The add-on's own commands a run card (`orch ask <ticket> "..." --run "orch <name> ..."`) may run for the signed-in person with one click (ORCH-1749): `args` (the command after `orch <name>`, word for word; a word is literal or a slot: `{folder}` = one value, at most 200 characters, not starting with `-` (a slot named `folder` is shown on the card as its full path, and a card refuses a hidden folder in the home folder or the workspace's `.orch/`: ORCH-1911); `{part:notes\|meetings}` = one of these), `changes` (the add-on's words for what it changes, ≤ 120, may name its slots: `Turns on {part}`), optional `undo` (words after `orch <name>`, may use the slots). The card runs `orch <name> <args> --by human:<who>` (so the add-on takes `--by`); the add-on still checks the person itself. Any other `orch <name> ...` stays refused on a card |
 | `starts_waiting` | `true` = while it is on, the add-on starts a ticket once the ticket or pull request it waits on is finished (it calls `orch run tend --wakes`). With no such add-on on, the CLI and the pages say that the ticket waits and how to start it, never that it starts by itself (ORCH-5105) |
+| `[[offer]]` | At most 6 (ORCH-6421). What the add-on can do for a new ticket, so orch can choose it while the ticket is being written (Offers for a new ticket, below) |
 | `recommended` | `true` = `orch init --recommended` turns it on (the core names no add-on; it reads this key) |
 | `docs` | JSON file inside the add-on folder with the add-on's pages on the dashboard's Documentation page (`docs-pages.md`): flows, states and the commands behind them. Checked when the manifest is read; a bad file refuses the add-on |
 | `gitignore` | Lines kept out of git (own block of `.git/info/exclude`, never the team `.gitignore`), added by `orch addon add`, removed by `orch addon remove`: relative paths inside the workspace, no leading `/`, no `..`, no `\`, no drive letter |
@@ -65,6 +66,26 @@ Lives inside the add-on's top-level Python package, next to `__init__.py`
 | `api-credits` | A file inside the add-on folder that lists the API credits it spends on: one `[[credit]]` table each with `name`, `label`, `provider`, `key` (where the key lives: `pass:<vault>/<item>` or `orch:<name>`, never the key), `unit` (`$`, `tokens`, `calls`), `spend` (`report` or `log:<file>`), optional `balance`. The same file a skill names with `metadata: api-credits`. A broken file hides only its credits (shown by `orch skill credits`), never the add-on |
 
 All paths are relative to the manifest's folder and must stay inside it (no `..`, no absolute paths, no symlink leaving it).
+
+## Offers for a new ticket (`[[offer]]`, ORCH-6421)
+
+A person writes one sentence on New ticket. While the ticket gets its title and tasks, orch chooses what fits from the
+offers of the add-ons that are **on**, the workspace's own skills and five ways of working (talk it through first is the chat's). An offer is data: no
+add-on code runs to list or choose it, and an add-on that is off is never named.
+
+| Key | Meaning |
+|---|---|
+| `id` | One short word. On a ticket it is `<add-on>.<id>` |
+| `name` (≤ 40), `say` (≤ 120) | What the person reads: the name, and in one sentence what they get |
+| `when` (≤ 200), `not_when` (≤ 200, optional) | When it fits and when it does not. This decides how often it is chosen wrongly |
+| `examples` | Two requests as a person writes them, best in two languages |
+| `words` | Optional, ≤ 24. Words that ask for it plainly. Without an AI login only these choose |
+| `tell` (≤ 300) | The one instruction the helper reads |
+| `yes` (≤ 120) | Needed when it leaves the workspace, goes to other people, costs extra or happens by itself: the line the person reads about what waits for their yes |
+| `holds` | Needs `yes`. At most 12 commands after `orch <name>` (each also behind `act`, wherever options stand) that a helper on this ticket cannot run before that yes. It asks with `orch ticket choices <ticket> --ask <offer> "<what is ready>"` |
+
+The words are copied onto the ticket (`choices` in ticket.schema.json), so removing the add-on changes no ticket.
+Examples: Automation (`repeat`), Relay (`workspace`), Publish (`link`, `answers`), Browser (`read`), Files (`find`), Personal (`mail`).
 
 ## Install and activation
 

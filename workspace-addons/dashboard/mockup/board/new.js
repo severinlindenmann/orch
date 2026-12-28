@@ -1,5 +1,5 @@
 // New ticket, option A (ORCH-2162, owner 25 Nov): files in a row under the request, parts as short rows, the helper
-// as a short list (only the helpers this workspace has, names only), Save ticket and Start now side by side.
+// as a short list (only the helpers this workspace has, names only), one button Create ticket (ORCH-6421); the rest is folded under More.
 (()=>{
 const $=s=>document.querySelector(s),files=[],mk=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!=null)n.textContent=text;return n};
 function chip(f,remove){const li=mk('li','new-ticket-file'),main=mk('button','new-ticket-file-main');main.type='button';if(/^image\//.test(f.type||'')){const img=mk('img','thumbnail');img.alt='';img.src=URL.createObjectURL(f);main.append(img)}else{const k=mk('span','new-ticket-file-kind',((f.name.match(/\.([a-z0-9]{1,4})$/i)||[])[1]||'file').toUpperCase());k.setAttribute('aria-hidden','true');main.append(k)}main.append(mk('span','',f.name),mk('span','meta',f.size<1e6?Math.max(1,Math.round(f.size/1000))+' KB':(f.size/1e6).toFixed(1)+' MB'));const x=mk('button','btn ghost xs new-ticket-file-remove','Remove');x.type='button';x.setAttribute('aria-label','Remove '+f.name);x.onclick=remove;li.append(main,x);return li}
@@ -9,7 +9,7 @@ $('#attach-btn').onclick=()=>$('#attachments').click();
 $('#attachments').onchange=e=>addFiles(e.target.files);const form=$('#ticket-form');form.addEventListener('dragover',e=>e.preventDefault());form.addEventListener('drop',e=>{e.preventDefault();addFiles(e.dataTransfer.files)});
 // the lines under the buttons name the helper picked on the right
 // ORCH-3743 (R7.5): the lines say "Your helper", never the tool's name; Save says first what it costs
-function sayWhat(){const who='Your helper';$('[data-save-line]').textContent='Saving costs about $0.50: your helper writes a short plan. The work does not start.';$('[data-start-line]').textContent=who+' begins at once. This uses paid helper time.';$('[data-plan-note]').textContent=who+' waits for your OK before work begins.'}
+function sayWhat(){const who='Your helper';$('[data-save-line]').textContent='orch sets it up and starts it. You can change, stop or delete it there.';$('[data-plan-note]').textContent=who+' waits for your OK before work begins.'}
 document.querySelectorAll('[name=helper]').forEach(r=>r.onchange=sayWhat);
 UI.date($('#due-date'),$('#date-toggle'),$('#date-picker'));
 // Keep the shared calendar, but host it as a popover within this modal form.
@@ -52,16 +52,14 @@ epicAdd.onclick=()=>{const box=mk('div','new-ticket-step'),row=mk('div','new-tic
 form.addEventListener('reset',()=>{files.length=0;renderFiles();$('#file-error').textContent='';epicList.replaceChildren();renumberEpic()});
 })();
 
-// ORCH-1852: Save ticket (filled) is the default, also Enter with Cmd or Ctrl; Start now is the explicit, outlined
-// choice beside it. Preview "No helper" (?helper=none): no Start now, no Helper box, Optional takes the right column,
-// the plan choice moves there and the line under Save says nothing starts, with a link to set one up.
+// ORCH-6421: one button, Create ticket (also Cmd or Ctrl + Enter); orch sets the ticket up and starts it there
+// (../ticket/ticket-setup.html). Preview "No helper" (?helper=none): Save ticket, the line says that nothing starts.
 (()=>{
-const $=s=>document.querySelector(s),form=$('#ticket-form'),start=$('[data-start]'),button=$('[data-helper]');if(!form||!start||!button)return;
-start.onclick=()=>{form.dataset.intent='start';form.requestSubmit()};
+const $=s=>document.querySelector(s),form=$('#ticket-form'),button=$('[data-helper]');if(!form||!button)return;
 form.addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)){e.preventDefault();form.requestSubmit()}});
 const save=$('[data-save-line]'),saveText=save.textContent;
-function helper(none){document.body.dataset.helper=none?'none':'ready';button.setAttribute('aria-pressed',none);$('[data-start-cell]').hidden=none;$('[data-helper-row]').hidden=none;form.classList.toggle('no-helper',none);
-  const plan=$('#plan-label');if(none){$('#more .new-ticket-check').after(plan);$('[data-plan-note]').textContent='When it starts, the helper waits for your OK before work begins.';save.textContent='Goes to Tickets. No helper is set up yet, so nothing starts. ';const a=document.createElement('a');a.className='new-ticket-link';a.href='../settings/settings-helper.html';a.textContent='Set up a helper';save.append(a)}else{$('[data-start-cell]').append(plan);save.textContent=saveText;document.querySelector('[name=helper]:checked')?.dispatchEvent(new Event('change'))}
+function helper(none){document.body.dataset.helper=none?'none':'ready';button.setAttribute('aria-pressed',none);$('#save-btn').textContent=none?'Save ticket':'Create ticket';$('[data-helper-row]').hidden=none;form.classList.toggle('no-helper',none);
+  const plan=$('#plan-label');if(none){$('#more .new-ticket-check').after(plan);$('[data-plan-note]').textContent='When it starts, the helper waits for your OK before work begins.';save.textContent='Goes to Tickets. No helper is set up yet, so nothing starts. ';const a=document.createElement('a');a.className='new-ticket-link';a.href='../settings/settings-helper.html';a.textContent='Set up a helper';save.append(a)}else{save.textContent=saveText;document.querySelector('[name=helper]:checked')?.dispatchEvent(new Event('change'))}
   const u=new URL(location.href);if(none)u.searchParams.set('helper','none');else u.searchParams.delete('helper');try{history.replaceState(null,'',u)}catch{}}
 button.onclick=()=>helper(document.body.dataset.helper!=='none');
 const state0=new URLSearchParams(location.search).get('helper');helper(state0==='none'||state0==='badsettings');

@@ -64,7 +64,7 @@ TOP_KEYS = frozenset(
     "before_start_required ticket_text "
     "api-credits setup run_card event_formats merge_queue chat_notes about permissions min_orch "
     "home_card ticket_panel commands outside_workspace rule_area starts_waiting "
-    "read_commands watch manager_task replaces mcp_server".split()
+    "read_commands watch manager_task replaces mcp_server offer".split()
 )
 # [permissions] (ORCH-4320): what an add-on says it uses outside its own folder, shown on the add card and
 # marked when an update adds one. Declared, not enforced: an add-on runs as the person.
@@ -1929,6 +1929,11 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
     _check_mcp_server(m)
     _check_run_card(m)
     _check_chat_notes(m)
+    if "offer" in m:  # ORCH-6421: what it can do for a new ticket
+        from orch import offers
+
+        if bad := offers.problem(m["offer"]):
+            raise _bad(bad)
     rc = m.get("read_commands")
     if rc is not None and not (
         isinstance(rc, list)
@@ -3342,6 +3347,11 @@ def dispatch(root: Path, name: str, argv: list[str]) -> int:
     m = discover().get(name)
     if m is None:
         raise Refused(f"The {name} add-on is turned on here but is not installed. Run: orch addon add {name}")
+    if m.get("offer"):  # ORCH-6421: what waits for the person's yes on a new ticket
+        from orch import choices, tickets
+
+        asking = os.environ.get("ORCH_TICKET") if os.environ.get("ORCH_RUN") else None
+        choices.hold(root, name, lines, tickets.current_actor(), asking)
     env = _child_env(root, name)
     # -P: the folder we run in is never put on the import path (a planted module there cannot take over)
     cmd = command(m, *argv)
