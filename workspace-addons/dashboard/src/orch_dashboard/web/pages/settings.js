@@ -1300,8 +1300,8 @@ function settingsPage() {
   const home = settingsTab === 'home', inDetail = settingsTab === 'addons' && !!detailAddon;
   const pageName = home ? 'Add-ons' : phoneAddon && settingsTab === 'phone' ? phoneAddon.dashboard.label : (typeof SH_TAB_NAMES === 'object' && SH_TAB_NAMES[settingsTab]) || SETTINGS_PAGE_NAMES[settingsTab] || '';
   // the tabs under their four headings (ORCH-5016): the add-on list and an add-on's own page belong to All add-ons
-  const tabShown = id => !(id === 'signin' && snapshot) && !(id === 'inbox' && (snapshot || typeof inboxSettingsPanel !== 'function'));
-  const groups = (typeof SH_GROUPS === 'object' ? SH_GROUPS : [['', ['home', 'inbox', 'agent', 'rules', 'limits', 'general', 'people', 'signin', 'notify', 'copies', 'problems', 'about']]])
+  const tabShown = id => !((id === 'signin' || id === 'computers') && snapshot) && !(id === 'inbox' && (snapshot || typeof inboxSettingsPanel !== 'function'));
+  const groups = (typeof SH_GROUPS === 'object' ? SH_GROUPS : [['', ['home', 'inbox', 'agent', 'rules', 'limits', 'computers', 'general', 'people', 'signin', 'notify', 'copies', 'problems', 'about']]])
     .map(([name, ids]) => [name, ids.filter(tabShown).flatMap(id => id === 'home' && phoneAddon ? [id, 'phone'] : [id])]).filter(g => g[1].length);
   const current = settingsTab === 'addons' ? 'home' : settingsTab;
   const tabNames = typeof SH_TAB_NAMES === 'object' ? SH_TAB_NAMES : {home:'Add-ons'};
@@ -1338,6 +1338,7 @@ function settingsPage() {
     panel('rules', settingsTab === 'rules' && typeof settingsRulesPage === 'function' ? settingsRulesPage(settings) : []),
     // ORCH-4150: Limits (pages/settings-limits.js); ORCH-5017: every cap sits on Limits
     panel('limits', settingsTab === 'limits' && typeof settingsLimitsPage === 'function' ? settingsLimitsPage(settings) : []),
+    snapshot ? null : panel('computers', settingsTab === 'computers' && typeof settingsSparePage === 'function' ? settingsSparePage() : []),
     panel('notify', settingsTab === 'notify' && typeof settingsNotifyPage === 'function' ? settingsNotifyPage(settings) : []),
     panel('copies', copiesCard(settings)),
     panel('problems', [diagCard(settings, false), typeof reportTicketsCard === 'function' ? reportTicketsCard(settings) : null]),
@@ -1354,7 +1355,7 @@ function settingsPage() {
   ));
 }
 // The page names of Settings (layout M): the home's rows lead to these.
-const SETTINGS_PAGE_NAMES = {general:'This workspace', signin:'Sign-in', people:'People', agent:'Your helper', rules:'What helpers may do', limits:'Limits', safety:'Safety rules', notify:'Notifications', copies:'Working copies', problems:'Report a problem', addons:'Add-ons', inbox:'Inbox', about:'About & updates'};
+const SETTINGS_PAGE_NAMES = {general:'This workspace', signin:'Sign-in', people:'People', agent:'Your helper', rules:'What helpers may do', limits:'Limits', computers:'Spare computers', safety:'Safety rules', notify:'Notifications', copies:'Working copies', problems:'Report a problem', addons:'Add-ons', inbox:'Inbox', about:'About & updates'};
 // ---- About & updates (Settings): the installed release, the newest one, what changed, one Update button, the steps.
 // Data: GET /api/update-info (orch asks its install source; nothing is sent). The click runs a detached `orch update`.
 // The phase comes from update.js ("orch-update-state" events).
@@ -2572,10 +2573,11 @@ function repeatsDialog(only = null, addonName = null) {
     h('fieldset', {className:'repeat-block'}, h('legend', {}, 'How often'), freq, rowsHost, summary,
       outside ? h('p', {className:'meta', 'data-key':'repeat-set-by-helper'}, 'Set by your helper: ' + outside + '. Change it with the options above.') : null));
   if (!ticket.options.length) fields.append(stateNote('No open tickets yet', 'A repeat needs a ticket to start from. Make one first.', 'empty', {label:'New ticket', onClick:async () => { await window.orch.close(d); location.hash = '#new'; }}));
-  const copy = button('Run once now', 'ghost', async () => {
+  // ORCH-6418: Start now, as on the page of the repeats and on the ticket, and it does the same (before: Run once now, a copy)
+  const once = button('Start now', 'ghost', async () => {
     if (!ticket.value) return;
-    const result = await act('addon.act', {addon:addonName || route().id, verb:'copy', target:ticket.value});
-    window.orch.toast(result.ok ? 'Ticket copied.' : result.text || 'That did not work. Try again.', result.ok ? 'ok' : 'error');
+    const result = await act('addon.act', {addon:addonName || route().id, verb:'run', target:ticket.value});
+    window.orch.toast(result.ok ? clean(result.data?.text || 'Run started.') : result.text || 'That did not work. Try again.', result.ok ? 'ok' : 'error');
     if (result.ok) await window.orch.close(d);
     if (route().kind === 'addon') await loadAddon(route().id);
   });
@@ -2595,7 +2597,7 @@ function repeatsDialog(only = null, addonName = null) {
   });
   sure.append(h('p', {className:'grow'}, 'Delete this repeat? It stops repeating. The ticket and its history stay.'), keep, yes);
   if (had) { actions.prepend(remove, h('span', {className:'grow', 'aria-hidden':'true'})); actions.append(save); d.append(fields, sure, actions); }
-  else { actions.append(copy, save); d.append(fields, actions); }
+  else { actions.append(once, save); d.append(fields, actions); }
   refreshReplace();
   window.orch.open(d);
 }

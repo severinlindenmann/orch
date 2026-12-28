@@ -327,10 +327,10 @@ def _switch(paths, root: Path, tid: str | None) -> bool:
 
 def signins(root: Path) -> dict:
     """GET /api/browse/signins: {"on", "shared", "sites"} of the workspace's one browser (ORCH-4537). shared False:
-    this computer has none (a Mac, Windows). No sites key when they cannot be read, so the page says so."""
+    this computer has none (Windows). No sites key when they cannot be read, so the page says so."""
     if not _on(root):
         return {"on": False, "shared": False, "sites": []}
-    shared = _part("shared") if sys.platform.startswith("linux") else None
+    shared = _part("shared") if sys.platform in ("linux", "darwin") else None
     if shared is None:
         return {"on": True, "shared": False, "sites": []}
     try:

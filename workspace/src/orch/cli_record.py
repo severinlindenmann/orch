@@ -933,12 +933,14 @@ def prune(root: Path, fold, now: str | None = None) -> dict:
     return record.apply_retention(root, when, config.record_keep_days(root), config.record_max_mb(root), fold)
 
 
-def prune_details(root: Path, now: str, live: frozenset[str] = frozenset()) -> dict:
+def prune_details(root: Path, now: str, live: frozenset[str] = frozenset(), **how) -> dict:
     """Retention for the detail folders only, with the effective settings (ORCH-5937): the run files stay,
-    because the counts are built from them and no code folds them into counts/<day>.json yet."""
+    because the counts are built from them and no code folds them into counts/<day>.json yet. `how`: held,
+    dry_run and rest of record.apply_retention."""
     from orch import config
 
-    drain_spooled(root)
+    if not how.get("dry_run"):
+        drain_spooled(root)
     return record.apply_retention(
         root,
         now,
@@ -947,6 +949,7 @@ def prune_details(root: Path, now: str, live: frozenset[str] = frozenset()) -> d
         lambda _run, _events: None,
         details_only=True,
         live=live,
+        **how,
     )
 
 

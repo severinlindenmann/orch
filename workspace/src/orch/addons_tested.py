@@ -31,7 +31,7 @@ def _fetch_tested(r: str, at: str) -> str | None:
     from urllib.request import urlopen
 
     url = f"https://raw.githubusercontent.com/{m[1]}/{m[2]}/{at}/{_TESTED_PATH}"
-    for wait in (1, 3, None):
+    for wait in (2, 4, 8, 16, 32, None):  # as install.ps1: a short outage of the host passes (ORCH-6359)
         try:
             with urlopen(url, timeout=10) as resp:  # noqa: S310 (fixed https host)
                 text = resp.read(512 * 1024).decode("utf-8", "replace")

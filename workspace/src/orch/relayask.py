@@ -456,13 +456,23 @@ def tell_working(root: Path) -> None:
     for r in waiting:
         mid, tid = r["id"], r["ticket"]
         try:
-            closed = tickets.load(root, tid).get("status") in tickets.CLOSED
+            t = tickets.load(root, tid)
         except (Refused, OSError, ValueError, KeyError):
-            closed = True  # its ticket is gone
-        if not closed and _has_read(root, tid, mid, r.get("run")):
+            over[mid] = tid  # its ticket is gone
+            continue
+        closed = t.get("status") in tickets.CLOSED
+        # ORCH-6417: a line on a task they handed over goes with the task: kept until that is finished
+        on_task = bool(((t.get("ext") or {}).get("relay") or {}).get("message"))
+        if on_task and r.get("run") and t.get("status") in ("review", "done"):
+            _tell_state(root, mid, tid, "done", "Done")
+            if f"{mid}/done" not in relay.receipts(root)["given"] and _message_here(root, mid):
+                continue  # a file was busy: asked again on the next pass
+        elif not closed and _has_read(root, tid, mid, r.get("run")):
             _tell_state(root, mid, tid, "working", "Working on it")
             if f"{mid}/working" not in relay.receipts(root)["given"] and _message_here(root, mid):
                 continue  # a file was busy: asked again on the next pass
+            if on_task:
+                continue
         elif not closed:
             continue
         over[mid] = tid
@@ -650,6 +660,7 @@ def apply_answers(root: Path) -> list[str]:
     decided: dict[str, tuple[str, str | None]] = {}
     cards: dict[str, tuple[dict, dict]] = {}
     old_always: set[str] = set()
+    turned_down: dict[str, str] = {}  # a line on a task the person declined: its ticket
     for r in held:
         try:
             t = history.shown_ticket(root, tickets.load(root, r["ticket"]))
@@ -661,10 +672,20 @@ def apply_answers(root: Path) -> list[str]:
             q = review.applies_now(t, q)  # changed before it took effect: the newest answer
         if t.get("status") in ("done", "dropped"):
             decided[r["id"]] = ("drop", "the ticket was closed")
+            if (
+                q is not None
+                and q.get("kind") == "relay:allow"
+                and relay.allow_choice(q.get("answer")) == "no"
+            ):
+                turned_down[r["id"]] = t["id"]
         elif r["id"] in (((t.get("ext") or {}).get("relay") or {}).get("left") or []):
             decided[r["id"]] = ("drop", "the person moved it")  # ORCH-5582
         elif q is None or q.get("taken_back"):
             decided[r["id"]] = ("drop", "its question is gone")
+        elif q.get("kind") == "relay:allow":  # ORCH-6417: a line on a task that waits goes on with the task
+            if relay._waiting_task(root, t) is None:
+                decided[r["id"]] = ("go", None)
+                cards[r["id"]] = (t, q)
         elif q.get("answer") is None:
             continue
         elif not str(q.get("answered_by") or "").startswith("human:"):
@@ -723,6 +744,8 @@ def apply_answers(root: Path) -> list[str]:
                 lambda tk, line=line: tickets.add_history(tk, "agent:relay", line, "relay"),
                 by=tickets.SYSTEM,
             )
+    for mid, tid in turned_down.items():
+        _tell_state(root, mid, tid, "declined", relay.DECLINED)
     declined: set[str] = set()
     for mid, (what, _) in decided.items():
         if what in ("go", "answer") and cards[mid][1].get("kind") != relay_space.LOOP_KIND:

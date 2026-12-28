@@ -61,7 +61,10 @@
   }
   function waitWords(t, all, stamp, startsWaits) {
     const head = oneWaitWords(t, all, stamp, startsWaits), more = head && moreWaitWords(t, all, stamp, startsWaits);
-    return more ? head + ', or ' + more : head;
+    if (more) return head + ', or ' + more;
+    // ORCH-6418: a workspace that is off: say so, and that nothing is lost. One that runs says Delivered in seconds.
+    const off = typeof t?.wait_unreceived === 'string' && Date.now() - Date.parse(t.wait_unreceived) > 60000;
+    return head && off && t.waiting_on?.kind === 'external' ? head + ', which has not received this yet. It arrives by itself when that workspace runs again' : head;
   }
   /* ORCH-5705: every wait a Waiting ticket keeps, the shown one (waiting_on) first. Several (`orch wait --also`,
      ORCH-4656) are in `waits` and any one of them starts it; a question or a held start is no such wait (the core's

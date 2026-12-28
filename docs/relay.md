@@ -136,6 +136,9 @@ In more words:
   your workspace something and has no answer yet, the next line you type is its answer: it lands on that ticket
   and its helper goes on. The conversation says "Added to <ticket>" under the line, with Move to undo it. Two
   waiting tickets are a guess, so the line stays a chat line.
+- **A pure hello stays in Chat** (ORCH-6430). A line that only greets ("Hello", "Guten Morgen") answers nothing,
+  so it never lands on a ticket just because that ticket waits. Any other line goes as above; a hello with a
+  reply link still lands where the question came from.
 - **An answer comes back to where it was asked.** You ask from a ticket: the answer lands on the ticket. You ask
   from Chat, or with `orch relay send --no-ticket`: the answer lands in Chat, under your question ("Answers your
   message"). When a person asked, they read it there; when a helper asked, the Chat helper gets it. It never
@@ -295,6 +298,8 @@ to Chat.
 A task another workspace hands over (`delegate`, `start`) asks the same way (ORCH-6254): "<workspace> asks this
 workspace to do something", with **Do it** and **Decline**. "Always" is not on it: that is the rule in Settings
 below. A group's task and a phone command keep their own card.
+What they write on that ticket before Do it stands on the same waiting task (ORCH-6417): no second card, no second
+ticket, and it starts nothing. After Do it the helper gets the task and the lines; after Decline they read Declined.
 
 
 Three choices, each a tile that says what happens, nothing preselected. Only a person's answer counts.

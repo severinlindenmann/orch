@@ -73,7 +73,9 @@ def test_a_helper_lists_signins_but_never_forgets_one(ws, capsys, monkeypatch):
 # ------------------------------------------------------------------ the idle close
 
 
-def test_the_browser_stays_open_while_a_person_controls_also_with_their_page_away(ws, folder):  # noqa: F811
+def test_the_browser_stays_open_while_a_person_controls_also_with_their_page_away(ws, folder, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(realbrowser, "mac", lambda: False)  # a Mac's window never closes for being idle
+
     async def go():
         server = shared.Server(ws, folder, service=True)
         closed = []

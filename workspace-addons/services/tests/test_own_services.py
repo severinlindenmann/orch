@@ -115,3 +115,17 @@ def test_the_core_leaves_services_stop_to_the_addon(ws, monkeypatch):
     monkeypatch.setattr(addons, "active", lambda root: ["services"])
     monkeypatch.setenv("CLAUDECODE", "1")
     service_guard.command(ws, "services", "stop")
+
+
+def test_a_refusal_goes_to_the_count_with_its_words_and_command(cli, ws, tmp_path, monkeypatch):
+    """A repeated-refusal report names the refused command (#6821)."""
+    from orch import refusals
+
+    left = tmp_path / "refusal"
+    left.touch()
+    monkeypatch.setenv(refusals.HAND, str(left))
+    monkeypatch.setenv("ORCH_ADDON", "services")
+    assert cli("remove", "no-such-one")[0] == 2
+    said = json.loads(left.read_text(encoding="utf-8"))
+    assert said["typed"] == "orch services remove …" and len(said["text"]) > 20
+    assert "no-such-one" not in str(said)

@@ -2113,6 +2113,7 @@ from orch.tickets_status import (  # noqa: E402, F401
     STOPPED_TEXT,
     STUCK_HOURS,
     WAITING_NO_REASON,
+    _asked_from_outside,
     _check_not_too_early,
     _check_pr_wait,
     _check_proof,
