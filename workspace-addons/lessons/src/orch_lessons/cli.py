@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -226,4 +227,8 @@ def main(argv=None) -> int:
     try:
         return run(args)
     except Refused as e:
+        with contextlib.suppress(Exception):  # the core counts it with its words and its command (#6821)
+            from orch import refusals
+
+            refusals.hand(e, ap, argv)
         return _fail(args, str(e), getattr(e, "hint", ""))

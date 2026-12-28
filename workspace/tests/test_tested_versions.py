@@ -87,15 +87,18 @@ def test_an_orch_without_a_list_has_none_and_no_answer_is_refused(monkeypatch):
 
         monkeypatch.setattr("urllib.request.urlopen", urlopen)
 
-    monkeypatch.setattr(addons_tested.time, "sleep", lambda s: None)
+    waits = []
+    monkeypatch.setattr(addons_tested.time, "sleep", waits.append)
     answer(HTTPError("u", 404, "no", {}, None))
     assert FETCH(SRC, "main") is None
     assert asked == ["https://raw.githubusercontent.com/a/b/main/workspace/tested-versions.txt"]
     assert FETCH("https://git.example/a/b", "main") is None and len(asked) == 1
     for bad in (URLError("off"), HTTPError("u", 503, "busy", {}, None)):
         answer(bad)
+        waits.clear()
         with pytest.raises(Refused, match="nothing was changed"):
             FETCH(SRC, "main")
+        assert waits == [2, 4, 8, 16, 32]  # as install.ps1: waits out a short outage of the host
 
 
 def _install_part(tmp_path, code, helps="--build-constraints", body="pillow==1.0"):

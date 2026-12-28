@@ -25,8 +25,8 @@ mkdir -p "$OUT"
 # The slot: held by this shell ($$), so it is free again when the run ends in any way.
 slot=(python3 "$HERE/slot.py")
 nowait=(); [ "${WINVM_NO_WAIT:-}" = 1 ] && nowait=(--no-wait)
-# The dispatcher's runs wait at most WINVM_SLOT_WAIT seconds (default 2 h, then the commit counts as failed), so a
-# clone someone forgot to remove never holds it forever; a run by hand waits for its turn.
+# The dispatcher's runs wait at most WINVM_SLOT_WAIT seconds (default 2 h), so a clone someone forgot to remove never
+# holds its loop forever: exit 75, "try later", never a failed commit (ORCH-6493). A run by hand waits for its turn.
 [ "${WINVM_KIND:-manual}" = manual ] || nowait+=(--max "${WINVM_SLOT_WAIT:-7200}")
 if ! "${slot[@]}" take --who "${WINVM_WHO:-run of ${COMMIT:0:10} ($(id -un))}" --kind "${WINVM_KIND:-manual}" \
     --hold-pid $$ --clone "$NAME" ${nowait[@]+"${nowait[@]}"}; then
@@ -70,7 +70,7 @@ stamp() { echo "STEP $1 $((SECONDS - $2))s" | tee -a "$OUT/timings.txt"; }
 # A clone left behind by a crashed run of this lane is removed first (it is ours: same name).
 winvm ls | grep -q "^$NAME " && { winvm stop "$NAME" >/dev/null 2>&1 || true; winvm rm "$NAME"; }
 # The host allows one remotely created clone: when another one holds the slot (a helper's own clone), wait for it
-# instead of failing the commit in 0 min (ORCH-4097); WINVM_SLOT_WAIT seconds (default 2 h), then it counts as failed.
+# instead of failing the commit in 0 min (ORCH-4097); WINVM_SLOT_WAIT seconds (default 2 h), then exit 75 (try later).
 t=$SECONDS; tg=""
 while ! made="$(winvm create "$NAME" "$CPUS" "$MEM" 2>&1)"; do
   echo "$made"
@@ -80,7 +80,7 @@ while ! made="$(winvm create "$NAME" "$CPUS" "$MEM" 2>&1)"; do
     echo "the host is full (host guard): waiting for room"; sleep "${WINVM_SLOT_PAUSE:-60}"; continue
   fi
   case "$made" in *"limit of"*"reached"*) ;; *) exit 1 ;; esac
-  [ $((SECONDS - t)) -lt "${WINVM_SLOT_WAIT:-7200}" ] || { echo "no free Windows VM slot after ${WINVM_SLOT_WAIT:-7200}s"; exit 1; }
+  [ $((SECONDS - t)) -lt "${WINVM_SLOT_WAIT:-7200}" ] || { echo "no free Windows VM slot after ${WINVM_SLOT_WAIT:-7200}s"; exit 75; }
   echo "the Windows VM slot is taken by another clone: waiting"
   sleep "${WINVM_SLOT_PAUSE:-60}"
 done
@@ -107,7 +107,8 @@ winvm ssh "$NAME" "Set-Date -Date ([DateTime]::new(1970,1,1,0,0,0,[DateTimeKind]
 winvm ssh "$NAME" 'New-Item -ItemType Directory -Force C:\ci | Out-Null'
 winvm push "$NAME" "$OUT/src.zip" C:/ci/src.zip
 set +e; winvm run "$NAME" "$HERE/setup.ps1" | tee "$OUT/setup.log"; prc=${PIPESTATUS[0]}; set -e
-[ $prc -eq 0 ] || { guard_stopped setup; exit $prc; }
+# Never setup's own code: it runs the tested source, and 75-78 mean "try later" to the dispatcher.
+[ $prc -eq 0 ] || { guard_stopped setup; echo "setup failed (exit $prc)"; exit 1; }
 stamp setup $t
 
 t=$SECONDS; set +e

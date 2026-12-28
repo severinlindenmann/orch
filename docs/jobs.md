@@ -60,8 +60,8 @@ read it from input). `start` needs neither.
 A job is `running`, then ends as `ok`, `failed` or `cancelled`. A step that is `done`, `failed` or `skipped` cannot
 change again.
 
-**Lost:** if a running job was quiet for 10 minutes (`--quiet-minutes`, 1 to 240), orch marks it `lost` when its next
-entry arrives, and refuses that entry. A job that never writes again stays `running` in the list.
+**Lost:** a running job that was quiet for 10 minutes (`--quiet-minutes`, 1 to 240) shows as `lost`. An entry that
+comes after that is refused: start a new job.
 
 | What | Limit |
 |---|---|

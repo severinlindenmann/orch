@@ -125,8 +125,12 @@ def waits_of(item: dict, ticket: dict | None = None, waited_by: list[str] | None
         return out("result")
     if ck.get("kind") == "stuck":
         return out("work", "work stopped")
-    if item.get("new_request"):  # starts no work until the person says Work on it
-        return out("can_wait")
+    if item.get("new_request"):  # starts no work here until the person says Do it
+        r = (ticket.get("ext") or {}).get("relay") or {}
+        if not str(r.get("from") or "").startswith("ws_"):
+            return out("can_wait")
+        # ORCH-6418: but the workspace that asked waits for the answer
+        return out("work", f"{r.get('from_name') or 'another workspace'} waits")
     if ck.get("kind") == "put_live" or item.get("asked_by") in _ORCH_HOLDS:
         return out("work", "holds a release")
     others = [k for k in waited_by or [] if isinstance(k, str) and k]

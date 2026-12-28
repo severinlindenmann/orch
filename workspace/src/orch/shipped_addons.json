@@ -122,6 +122,7 @@
    "script list",
    "fix-failed status"
   ],
+  "reads_record": false,
   "recommended": true,
   "requires": [],
   "run": "orch_automation",
@@ -192,26 +193,31 @@
    "label": "Browser",
    "order": 45,
    "panel": "browser",
-   "subtitle": "Each ticket that needs the web gets its own fresh browser, closed when the work is done."
+   "subtitle": "Watch the web pages helpers have open, and say which sites may open."
   },
-  "description": "Helpers use web pages in a browser (Linux: one shared, signed-in browser); it downloads a browser program.",
+  "description": "Helpers use web pages in a browser (Linux and macOS: one shared, signed-in browser); it downloads a browser program.",
   "docs": "docs.json",
   "docs_pages": [
    {
     "good": [
      "One browser per ticket, deleted at the end: no sign-in, cookie or history stays behind.",
      "No AI call in the filter: a program decides each connection and writes it to the ticket's network log.",
-     "On Linux helpers use the shared browser instead: see the next page."
+     "On Linux and macOS without locked mode helpers use the shared browser instead: see the next page."
     ],
     "icon": "eye",
     "id": "browse",
-    "one": "On macOS and Windows a helper reads web pages in its own private browser; only the sites you allow open, or all sites.",
+    "one": "On Windows, and everywhere in locked mode, each ticket gets a private browser that only reads.",
     "related": [
      "helper-run",
      "questions",
      "safety"
     ],
     "steps": [
+     {
+      "detail": "Helpers normally use the shared browser there, where every site opens. Locked mode closes it, keeps its logins for later, and gives each ticket this browser instead. Only a person turns it on or off. On Windows helpers always have this browser.",
+      "text": "On Linux and macOS you turn on Locked mode on the Browser page",
+      "who": "you"
+     },
      {
       "detail": "Only a person runs the download. Until the add-on is on, helpers do not see it. The browser is a separate program (an .exe on Windows); a company computer that blocks new programs blocks this add-on, and the rest of orch works without it.",
       "text": "You turn the add-on on and download the browser once",
@@ -265,15 +271,11 @@
      "cmds": [
       [
        "orch browse open <address>",
-       "start the ticket's browser and open a page; orch browse look shows it again"
+       "start the ticket's browser and open a page"
       ],
       [
-       "orch browse click <n>",
-       "click element n (links, tabs, show more)"
-      ],
-      [
-       "orch browse close",
-       "close it; its temporary profile is deleted"
+       "orch browse look | click <n> | close",
+       "the page again; click element n; close it and delete its profile"
       ],
       [
        "orch browse sites add <ticket> <site>",
@@ -286,6 +288,10 @@
       [
        "orch browse setup",
        "download the browser once (a person only)"
+      ],
+      [
+       "orch browse locked on",
+       "locked mode on (off turns it off; a person only)"
       ]
      ],
      "files": [
@@ -300,23 +306,28 @@
       [
        ".orch/addons/browse/shots/",
        "pictures a helper saved of a page"
+      ],
+      [
+       "<orch home>/browse/<workspace>/locked.json",
+       "whether locked mode is on"
       ]
      ],
      "live": [
       "self"
      ]
     },
-    "title": "Browser on macOS and Windows"
+    "title": "Browser that only reads"
    },
    {
     "good": [
-     "On a Mac the browser is a window on that computer; watch and control in the dashboard work on Linux.",
+     "Locked mode on the Browser page turns this browser off: each ticket then gets one that only reads listed sites.",
+     "On a Mac the browser is a minimised window on that computer, and you use it there; a page that opens a tab by itself brings it to the front.",
      "Files of the computer and the browser's settings pages do not open in it, for you or a helper.",
      "No AI call in any of this: a program decides who has the browser."
     ],
     "icon": "eye",
     "id": "browse-shared",
-    "one": "On Linux a workspace keeps one browser that stays signed in; helpers use it, you watch or take control.",
+    "one": "On Linux and macOS a workspace keeps one browser that stays signed in; on Linux you watch or take control.",
     "related": [
      "browse",
      "safety"
@@ -424,7 +435,8 @@
     "npx"
    ],
    "platforms": [
-    "linux"
+    "linux",
+    "darwin"
    ]
   },
   "name": "browse",
@@ -437,6 +449,7 @@
    "rules past",
    "view"
   ],
+  "reads_record": false,
   "recommended": false,
   "requires": [],
   "rule_area": {
@@ -571,6 +584,7 @@
    "setup-check",
    "remote status"
   ],
+  "reads_record": false,
   "recommended": true,
   "requires": [],
   "run": "orch_dashboard",
@@ -724,6 +738,7 @@
    "schema",
    "view"
   ],
+  "reads_record": true,
   "recommended": false,
   "requires": [],
   "run": "orch_factory",
@@ -872,6 +887,7 @@
   "read_commands": [
    "status"
   ],
+  "reads_record": false,
   "recommended": false,
   "requires": [],
   "run": "orch_files",
@@ -1032,6 +1048,7 @@
   "read_commands": [
    "server status"
   ],
+  "reads_record": false,
   "recommended": false,
   "requires": [],
   "run": "orch_fleet",
@@ -1152,6 +1169,7 @@
    "needs",
    "setup"
   ],
+  "reads_record": false,
   "recommended": true,
   "requires": [],
   "run": "orch_focus",
@@ -1299,6 +1317,7 @@
    "list",
    "view"
   ],
+  "reads_record": false,
   "recommended": true,
   "requires": [],
   "run": "orch_lessons",
@@ -1478,6 +1497,7 @@
    "rule show",
    "view"
   ],
+  "reads_record": false,
   "recommended": true,
   "requires": [],
   "rule_area": {
@@ -1621,6 +1641,7 @@
    "status",
    "parts"
   ],
+  "reads_record": false,
   "recommended": false,
   "requires": [],
   "run": "orch_personal",
@@ -1891,6 +1912,7 @@
    "queue snapshot",
    "queue local-checks"
   ],
+  "reads_record": false,
   "recommended": false,
   "requires": [],
   "run": "orch_pull_requests",
@@ -2168,6 +2190,7 @@
    "needs",
    "view"
   ],
+  "reads_record": false,
   "recommended": false,
   "requires": [],
   "run": "orch_services",
@@ -2425,6 +2448,7 @@
    "rules now",
    "rules past"
   ],
+  "reads_record": false,
   "recommended": false,
   "replaces": {
    "insights": {
@@ -2584,6 +2608,7 @@
    "view",
    "copy status"
   ],
+  "reads_record": false,
   "recommended": false,
   "requires": [],
   "run": "orch_sync",
@@ -2710,6 +2735,7 @@
   },
   "agents_block": "skills/orch-usage/AGENTS-block.md",
   "background": true,
+  "before_answer": "gateway_policy",
   "before_start": true,
   "before_start_required": "only_keys",
   "chat_notes": [
@@ -2867,6 +2893,7 @@
    "rules now",
    "rules past"
   ],
+  "reads_record": false,
   "recommended": false,
   "replaces": {
    "insights": {

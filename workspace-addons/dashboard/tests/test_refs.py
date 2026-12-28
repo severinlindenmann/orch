@@ -265,7 +265,6 @@ def test_link_type_is_an_allowlist_and_the_domain_is_the_registrable_part():
 def test_reference_ops_reach_core_for_all_four_kinds(ws, tmp_path):
     import sys
 
-    pytest.importorskip("cryptography")  # the real CLI runs in a subprocess; this venv may lack the core deps
     command = tmp_path / "orch-core"
     src = Path(__file__).resolve().parents[3] / "workspace" / "src"
     command.write_text(

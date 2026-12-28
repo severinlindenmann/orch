@@ -61,9 +61,9 @@ TOP_KEYS = frozenset(
     "schema orch_api name version description run skill agents_block ticket_ext background dashboard "
     "ticket_view recommended gitignore runs_agents requires needs leave page ticket_links "
     "ticket_fields acts ticket_ext_inert selfcheck setup_check checks_own_stop before_start docs "
-    "before_start_required ticket_text "
+    "before_start_required before_answer ticket_text "
     "api-credits setup run_card event_formats merge_queue chat_notes about permissions min_orch "
-    "home_card ticket_panel commands outside_workspace rule_area starts_waiting "
+    "home_card ticket_panel commands outside_workspace rule_area starts_waiting reads_record "
     "read_commands watch manager_task replaces mcp_server".split()
 )
 # [permissions] (ORCH-4320): what an add-on says it uses outside its own folder, shown on the add card and
@@ -1961,6 +1961,7 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
         "checks_own_stop",
         "before_start",
         "starts_waiting",
+        "reads_record",
         "ticket_text",
     ):
         if not isinstance(m.setdefault(key, False), bool):
@@ -1969,6 +1970,10 @@ def parse_manifest(file: Path, core: bool = False) -> dict:
         key = m["before_start_required"]
         if not m["before_start"] or not isinstance(key, str) or not SWITCH_RE.fullmatch(key):
             raise _bad("before_start_required names one of its own settings and needs before_start = true")
+    if "before_answer" in m:
+        key = m["before_answer"]
+        if not m["before_start"] or not isinstance(key, str) or not SWITCH_RE.fullmatch(key):
+            raise _bad("before_answer names one of its own settings and needs before_start = true")
     gi = m.setdefault("gitignore", [])
     ok_gi = (
         isinstance(gi, list)
@@ -2807,10 +2812,7 @@ def not_on_message(root: Path, name: str) -> str:
 
         state, old = orch_home.binding_check(root)
         if state == "moved":
-            return (
-                f"This folder was moved here from {old}, so its add-ons are off. Turn them on again: run "
-                f"{orch_home.MOVE_HERE} yourself in a terminal in this folder."
-            )
+            return orch_home.moved_words(old)
         if state == "copy":
             return (
                 f"This folder is a copy of {old}, so {name} is off here. Work in {old}, or turn it on here "
@@ -3346,7 +3348,12 @@ def dispatch(root: Path, name: str, argv: list[str]) -> int:
     # -P: the folder we run in is never put on the import path (a planted module there cannot take over)
     cmd = command(m, *argv)
     if any(line[0] in ("start", "restart") for line in lines):
-        return _start_detached(root, name, cmd, env)
+        code = _start_detached(root, name, cmd, env)
+        if code == 0 and m.get("background"):
+            from orch import services
+
+            services.note_started(root, name)  # in the list of what runs, as after `orch start` (#6761)
+        return code
     # the verb too is read behind options (`act --json on`)
     verbs = [v[0] for line in lines if line[0] == "act" for v in service_guard.addon_lines(line[1:])]
     for verb in verbs:

@@ -65,22 +65,12 @@ def ident(port: int, challenge: str) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-ANSWER_WAIT = 10.0
-
-
-def _wait_answer(port: int, pid: object) -> None:
-    """Until the new server answers /ready at all (at most ANSWER_WAIT s, while the server pid from the ready file
-    lives; on Windows the started process can be a launcher with another pid): a slow computer can take more than
-    one 2-second try for its first answer. Any answer ends the wait at once, so a wrong nonce or pid is still
-    refused right away by the check that follows."""
-    end = time.monotonic() + ANSWER_WAIT
-    while (
-        time.monotonic() < end
-        and valid_pid(pid)
-        and alive(pid)
-        and ident(port, secrets.token_hex(16)) is None
-    ):
-        time.sleep(0.25)
+ANSWER_WAIT = 10.0  # s: how long a stop or a sign-in link asks a busy, recorded dashboard again
+# A start of a new server: for its port (the ready file), then for its first answer. The first start on Windows after
+# `orch addon add` or `orch update` reads everything for the first time and answered only after more than 12 s
+# (ORCH-6462). An answer, right or wrong, ends the wait at once.
+READY_WAIT = 30.0
+FIRST_ANSWER_WAIT = 60.0
 
 
 SLOW = "slow"  # the process is the recorded one, but its server gave no answer in time (busy computer)
@@ -113,10 +103,10 @@ def _is_ours(root: Path, pid: int, port: int, nonce: str, started: str | None) -
     return _check(root, pid, port, nonce, started) is True
 
 
-def _is_ours_patient(root: Path, rec: dict) -> bool | str:
-    """_check, asked again while the server only answers slowly (at most ANSWER_WAIT s): a stop never signals a
-    process whose server did not prove the nonce."""
-    end = time.monotonic() + ANSWER_WAIT
+def _is_ours_patient(root: Path, rec: dict, wait: float | None = None) -> bool | str:
+    """_check, asked again while the server only answers slowly (at most `wait` s, default ANSWER_WAIT): a stop
+    never signals a process whose server did not prove the nonce."""
+    end = time.monotonic() + (ANSWER_WAIT if wait is None else wait)
     while True:
         got = _check(root, rec["pid"], rec["port"], rec["nonce"], rec["started"])
         if got != SLOW or time.monotonic() >= end:
@@ -301,7 +291,7 @@ def start(root: Path, port: int | None = None) -> dict:
         runfiles.remove(ready)
         raise
     try:
-        end = time.time() + 15
+        end = time.time() + READY_WAIT
         info = None
         while info is None:
             info = runfiles.read_json(ready)
@@ -309,13 +299,17 @@ def start(root: Path, port: int | None = None) -> dict:
                 if proc.poll() is not None:
                     raise RuntimeError("The dashboard did not start. See .orch/run/dashboard/server.log")
                 if time.time() > end:
-                    raise RuntimeError("The dashboard did not start within 15 seconds.")
+                    raise RuntimeError(f"The dashboard did not start within {READY_WAIT:.0f} seconds.")
                 time.sleep(0.1)
         pid, bound = info.get("pid"), info.get("port")
         started = runfiles.proc_start(pid) if valid_pid(pid) else None
-        if isinstance(bound, int):
-            _wait_answer(bound, pid)
-        if not isinstance(bound, int) or not _is_ours(root, pid, bound, nonce, started):
+        rec = {"pid": pid, "port": bound, "nonce": nonce, "started": started}
+        ours = isinstance(bound, int) and _is_ours_patient(root, rec, FIRST_ANSWER_WAIT)
+        if ours == SLOW:  # silence says nothing about who has the port: never "something else"
+            raise RuntimeError(
+                f"The dashboard did not answer within {FIRST_ANSWER_WAIT:.0f} seconds; try again: orch start"
+            )
+        if ours is not True:
             raise RuntimeError(f"Something else answers on port {bound}; the dashboard was not started.")
     except RuntimeError:
         if proc.poll() is None:
@@ -494,8 +488,8 @@ def workspace_dashboards(root: Path) -> list[int] | None:
     return sorted(set(out))
 
 
-# s: a start is over by then (15 s for the ready file, then its answer); an older file is a leftover
-START_WAIT = 60.0
+# s: a start is over by then (the ready file, then the first answer); an older file is a leftover
+START_WAIT = READY_WAIT + FIRST_ANSWER_WAIT + 15
 
 
 def _starting(cmd: str, root: Path) -> bool:

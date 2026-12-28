@@ -38,7 +38,9 @@ elif cmd == "stop":
     f.unlink(missing_ok=True)
     print(json.dumps({"stopped": was}))
 elif cmd == "status":
-    print(json.dumps({"running": f.exists()}))
+    on = {"pid": int(os.environ["TEST_ALIVE_PID"]), "url": "http://127.0.0.1:18420"} if f.exists() else {}
+    print(json.dumps({"running": f.exists(), **on}))
+    sys.exit(0 if on else 1)
 """
 
 
@@ -173,6 +175,53 @@ def test_a_crashed_service_with_a_fresh_heartbeat_is_not_running(svc, proj, run)
     beat.touch()  # a loop started by hand: running, with no pid to name
     out = run("status")[1]
     assert "not running" not in out and "running" in out and "pid" not in out, out
+
+
+def test_a_service_started_by_its_own_command_counts_as_running(svc, proj, run):
+    """#6761: `orch hello start` (and `restart`) wrote nothing into the list of running services, so status,
+    the health check and Home said "not running" while it ran, and an update never restarted it."""
+    from orch import needs
+
+    assert run("hello", "start")[0] == 0
+    row = services.workspace_rows(proj)[0]
+    assert row["running"] is True and row["pid"] == os.getpid(), row
+    assert row["since"] and row["url"] == "http://127.0.0.1:18420"
+    assert "not running" not in run("status")[1]
+    assert not any(r["id"] == "core:down:hello" for r in needs.core_rows(proj))
+    entry = json.loads(services.running_path().read_text(encoding="utf-8"))
+    assert run("start")[0] == 0  # the same record as `orch start` writes, and still one
+    again = json.loads(services.running_path().read_text(encoding="utf-8"))
+    assert [set(e) for e in entry] == [set(e) for e in again] and len(again) == 1
+
+
+def test_a_restart_by_its_own_command_takes_the_new_process_into_the_list(svc, proj, run):
+    """#6761: `orch dashboard restart` ended the listed process, and the new one was in no list."""
+    assert run("start")[0] == 0
+    entries = json.loads(services.running_path().read_text(encoding="utf-8"))
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])
+    gone.wait()
+    entries[0]["pid"] = gone.pid  # the process the restart ended
+    services.running_path().write_text(json.dumps(entries), encoding="utf-8")
+    services.note_started(proj, "hello")
+    rows = json.loads(services.running_path().read_text(encoding="utf-8"))
+    assert [e["pid"] for e in rows] == [os.getpid()]
+
+
+def test_its_own_start_never_lists_what_does_not_run_or_waits_for_another_start(svc, proj, run, monkeypatch):
+    services.note_started(proj, "hello")  # never started: its status says so
+    assert services.running() == []
+    (proj / "fail.txt").touch()
+    assert run("hello", "start")[0] == 2 and services.running() == []
+    (proj / "fail.txt").unlink()
+
+    @contextlib.contextmanager
+    def busy(timeout=180.0):
+        assert timeout <= 10
+        raise addons.Refused("Another orch start or stop is still running.")
+        yield
+
+    monkeypatch.setattr(services, "locked", busy)
+    assert run("hello", "start")[0] == 0  # it runs: a busy list never turns the start into a failure
 
 
 def test_start_outside_a_workspace_is_refused(proj, run, tmp_path, monkeypatch):
@@ -499,6 +548,8 @@ def test_adding_two_addons_leaves_no_older_files_warning(svc, proj, run, tmp_pat
             f.write_bytes(f.read_bytes())
 
     monkeypatch.setattr(addons, "run_uv", reinstall)
+    # the detached restart helper waits for this process to end, so it would outlive the test
+    monkeypatch.setattr(addons, "_restart_later", lambda *a, **k: None)
     names = {"hello": "orch_hello", "quiet": "orch_quiet"}
     for name in ("alpha", "beta"):
         folder = make_addon(tmp_path / name, name=name)

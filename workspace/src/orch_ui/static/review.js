@@ -88,13 +88,14 @@ const waitsLine=(group,cards)=>{const keys=[...new Set((cards||[]).map(c=>c.key)
  if(group==='result')return !cards.length?'No result waits.':!keys.length?'Finished work for you to look at.':(keys.length>3?keys.slice(0,3).join(', ')+' and '+(keys.length-3)+' more':andList(keys))+'.';
  if(group==='can_wait')return cards.length?'Nothing else waits on these.':'Nothing is put off.';
  if(!cards.length)return 'Nothing holds up work.';
- const prs=new Set(),tickets=new Set(),tasks=new Set(),parts=[];const many=new Map();let release=false,stopped=0;
- cards.forEach((c,i)=>{const h=String(c.holds||''),w=h.replace(/^holds /,'');if(h==='holds a release')release=true;else if(h==='work stopped')stopped++;else if(h==='holds a task')tasks.add(c.key||i);else if(/^#[0-9]+$/.test(w))prs.add(w);else if(/^[0-9]+ tickets$/.test(w))many.set(c.key||i,parseInt(w,10));else if(h.startsWith('holds '))tickets.add(w)});
+ const prs=new Set(),tickets=new Set(),tasks=new Set(),asked=new Set(),parts=[];const many=new Map();let release=false,stopped=0;
+ cards.forEach((c,i)=>{const h=String(c.holds||''),w=h.replace(/^holds /,'');if(h==='holds a release')release=true;else if(h==='work stopped')stopped++;else if(h.endsWith(' waits'))asked.add(h.slice(0,-6));else if(h==='holds a task')tasks.add(c.key||i);else if(/^#[0-9]+$/.test(w))prs.add(w);else if(/^[0-9]+ tickets$/.test(w))many.set(c.key||i,parseInt(w,10));else if(h.startsWith('holds '))tickets.add(w)});
  const nt=tickets.size+[...many.values()].reduce((a,b)=>a+b,0);
  if(release)parts.push('releases');
  if(prs.size)parts.push(prs.size===1?'pull request '+[...prs][0]:prs.size+' pull requests');
  if(nt)parts.push(nt===1&&tickets.size?[...tickets][0]:nt+' waiting tickets');
  if(tasks.size)parts.push('open tasks on '+(tasks.size===1?'1 ticket':tasks.size+' tickets'));
+ if(asked.size)parts.push(asked.size===1?(n=>n==='another workspace'?n:'the workspace '+n)([...asked][0]):asked.size+' other workspaces');
  if(stopped)parts.push('stopped work');
  const s=andList(parts);return s?s[0].toUpperCase()+s.slice(1)+'.':'Answer these first.'};
 const PLAIN_LANE={choice:'holds_up',stuck:'holds_up',link:'click',run:'help'};

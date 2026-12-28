@@ -865,6 +865,76 @@ pub async fn retry_notes(app: &AppState) {
     }
 }
 
+/// Partners' cards are read again this often (seconds).
+pub const CARDS_EVERY: i64 = 86400;
+
+/// #6101: once a day (called by the idle sweep) read every connected partner's card at its address again, so a new
+/// name of theirs shows here. Only a card with the pinned keys, relay id and address and a higher `seq` replaces
+/// the stored one (contract section 3); anything else changes nothing and the next day looks again.
+pub async fn refresh_cards(app: &AppState, at: i64) {
+    let rows: Vec<Row> = {
+        let c = app.db.lock().unwrap();
+        let last = c
+            .query_row("SELECT v FROM meta WHERE k='partner_cards_at'", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .optional()
+            .ok()
+            .flatten()
+            .and_then(|v| v.parse::<i64>().ok());
+        // a clock that stepped back looks again at once
+        if last.is_some_and(|l| (0..CARDS_EVERY).contains(&(at - l))) {
+            return;
+        }
+        let read = c
+            .execute(
+                "INSERT INTO meta(k,v) VALUES('partner_cards_at',?1) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
+                [at.to_string()],
+            )
+            .and_then(|_| {
+                c.prepare(&format!("SELECT {COLS} FROM partners WHERE state='active'"))?
+                    .query_map([], row(&app.key))?
+                    .collect::<rusqlite::Result<_>>()
+            });
+        match read {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::warn!("partner cards: {e}");
+                return;
+            }
+        }
+    };
+    for r in rows {
+        let Some(have) = r.card else { continue };
+        let Ok(body) = fetch_served(&have.origin).await else {
+            continue;
+        };
+        let Ok(new) = relaycard::verify_card(
+            &body,
+            &Expect {
+                origin: Some(&have.origin),
+                relay_id: Some(&r.relay_id),
+                allow_loopback_http: test_loopback(),
+                ..Default::default()
+            },
+        ) else {
+            continue;
+        };
+        if new.sign_key != r.sign_key || new.box_key != have.box_key || new.seq <= have.seq {
+            continue;
+        }
+        let sealed = crypto::seal(&app.key, &card_aad(&r.id), &body);
+        let c = app.db.lock().unwrap();
+        // the row may have ended or been replaced while we asked
+        if let Err(e) = c.execute(
+            "UPDATE partners SET card=?2 WHERE id=?1 AND state='active' AND sign_key=?3",
+            params![r.id, sealed, r.sign_key.to_vec()],
+        ) {
+            tracing::warn!("partner cards: {e}");
+        }
+    }
+}
+
 /// Send a signed state note (or accept) and record how it went on the partner row.
 async fn deliver(app: &AppState, id: &str, n: Note) -> bool {
     let typ = n.typ;

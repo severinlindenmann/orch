@@ -18,6 +18,7 @@ from orch import (
     dispatcher,
     keystore,
     msgtrust,
+    renew,
     runs,
     runs_live,
     spare,
@@ -144,6 +145,44 @@ def test_only_a_person_at_a_terminal_chooses(setup, monkeypatch, capsys):
     assert spare_auto.settings(proj) == want
     assert "without asking first" in capsys.readouterr().err
     assert spare.main(["use", "--off"]) == 0 and spare_auto.settings(proj) is None
+
+
+def test_off_keeps_the_choice_and_only_a_person_switches_on(setup, monkeypatch, capsys):
+    _, proj, _, _ = setup
+    spare_auto.choose(proj, None)
+    assert spare_auto.settings(proj) is None and spare_auto.saved(proj)["on"] is False
+    monkeypatch.chdir(proj)
+    monkeypatch.setenv("ORCH_ROOT", str(proj))
+
+    assert spare.main(["use", "--on"]) == spare.RC_HOLD and spare_auto.settings(proj) is None
+    monkeypatch.setattr(msgtrust, "_is_tty", lambda: True)
+    monkeypatch.setattr("sys.stdin", io.StringIO("y\n"))
+    assert spare.main(["use", "--on"]) == 0
+    assert spare_auto.settings(proj)["key"] == "spare-key"
+
+
+def test_the_dashboards_grant_stands_for_the_terminal_but_never_for_a_helper(setup, monkeypatch, capsys):
+    _, proj, _, _ = setup
+    monkeypatch.chdir(proj)
+    monkeypatch.setenv("ORCH_ROOT", str(proj))
+    use = ["use", "spare-key", "second", "--base", "other"]
+
+    def hand_over():
+        env = {}
+        renew.hand_over(env, renew.GRANT_ENV, renew.grant(proj))
+        for k, v in env.items():
+            monkeypatch.setenv(k, v)
+
+    hand_over()
+    with monkeypatch.context() as m:
+        m.setattr(tickets, "agent_tool", lambda *a, **kw: "some tool")
+        assert spare.main(use) == spare.RC_HOLD
+    assert spare_auto.settings(proj)["base"] == "main"
+
+    hand_over()
+    assert spare.main(use) == 0 and spare_auto.settings(proj)["base"] == "other"
+    assert "[y/N]" not in capsys.readouterr().err
+    assert spare.main(use) == spare.RC_HOLD  # the grant was used up
 
 
 @pytest.mark.parametrize(
