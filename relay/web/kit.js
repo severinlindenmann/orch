@@ -66,6 +66,12 @@
   const overlayState = new WeakMap();
   const loading = new WeakMap();
   const toastQueue = [];
+  /* Messages sit in the top open panel: behind an open one, Undo and Dismiss could not be pressed. */
+  const placeToasts = () => {
+    const host=document.querySelector('.toasts'), to=[...document.querySelectorAll('dialog[open]:not([data-state=closing])')].pop()||document.body;
+    if(!host||host.parentElement===to) return;
+    [...host.children].forEach(item=>{if(item.dataset.state==='opening')item.dataset.state='open';});to.append(host);
+  };
   const drainToasts = () => {
     const host=document.querySelector('.toasts');
     while(host && host.children.length<2 && toastQueue.length) toastQueue.shift()();
@@ -82,6 +88,7 @@
     toast(text, kind='info') {
       let host = document.querySelector('.toasts');
       if (!host) {host=document.createElement('div');host.className='toasts';host.setAttribute('role','group');host.setAttribute('aria-label','Notifications');document.body.append(host);}
+      placeToasts();
       const item=document.createElement('div');item.className=`toast ${kind==='error'?'error':''}`;item.dataset.state='opening';item.setAttribute('role',kind==='error'?'alert':'status');
       const mark=document.createElement('span');mark.innerHTML=window.icon?.(kind==='ok'?'check':kind==='error'?'stop':'note',16)||'';
       const copy=document.createElement('span');copy.className='grow';copy.textContent=text;
@@ -119,13 +126,13 @@
       if(typeof dialog==='string') dialog=document.querySelector(dialog);
       if(!dialog || dialog.open) return;
       overlayState.set(dialog,{trigger:document.activeElement,overflow:document.body.style.overflow});document.body.style.overflow='hidden';
-      dialog.dataset.state='opening';dialog.showModal();
+      dialog.dataset.state='opening';dialog.showModal();placeToasts();
       dialog.oncancel=e=>{e.preventDefault();api.close(dialog);};
     },
     async close(dialog) {
       if(typeof dialog==='string') dialog=document.querySelector(dialog);
       if(!dialog?.open || dialog.dataset.state==='closing') return;
-      dialog.dataset.state='closing';await wait(reduce()?0:200);dialog.close();delete dialog.dataset.state;
+      dialog.dataset.state='closing';placeToasts();await wait(reduce()?0:200);dialog.close();delete dialog.dataset.state;
       const state=overlayState.get(dialog);document.body.style.overflow=document.querySelector('dialog[open]')?'hidden':(state?.overflow==='hidden'?'':state?.overflow||'');state?.trigger?.focus();
     },
     async resolve(row, focusTarget) {
