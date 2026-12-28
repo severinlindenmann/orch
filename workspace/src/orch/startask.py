@@ -20,6 +20,7 @@ import tomllib
 from pathlib import Path
 
 from orch import addons, config, history, tickets
+from orch.errors import Refused
 
 TIMEOUT = 15.0  # seconds; an add-on may switch an account before it answers
 BEGAN_TIMEOUT = 5.0  # seconds to take note of a start that began; the helper is at work already
@@ -181,6 +182,73 @@ def must_answer(root: Path, name: str, m: dict) -> bool:
     except ValueError:  # not TOML, or not UTF-8
         return key.encode() in raw
     return isinstance(table, dict) and table.get(key) is True
+
+
+class NoSignIn(Refused):
+    """A short answer has no sign-in it may use now (for_answer): nothing was started."""
+
+
+def _answer_askers(root: Path) -> dict[str, dict]:
+    """The add-ons to ask before a short answer: each names a setting of its own (manifest `before_answer`),
+    and counts while that is set in `.orch/config.toml`. Raises NoSignIn when the file cannot be read but may
+    set it."""
+    named = {n: m for n, m in askers(root).items() if m.get("before_answer")}
+    if not named:
+        return {}
+    try:
+        raw = config.path(root).read_bytes()
+    except FileNotFoundError:
+        return {}
+    except OSError:
+        raise NoSignIn("orch could not read .orch/config.toml. Try again.") from None
+    try:
+        doc = tomllib.loads(raw.decode("utf-8-sig"))
+    except ValueError:  # not TOML, or not UTF-8
+        if any(m["before_answer"].encode() in raw for m in named.values()):
+            raise NoSignIn("orch could not read .orch/config.toml. Look at it: orch doctor") from None
+        return {}
+    return {n: m for n, m in named.items() if isinstance(doc.get(n), dict) and doc[n].get(m["before_answer"])}
+
+
+def for_answer(root: Path, agent: str) -> dict | None:
+    """The model gateway a short answer without tools runs through (keystart.check's credit), or None for the
+    tool's own sign-in (ORCH-6478, #5817). An add-on that decides this for helper starts is asked the same
+    question with `answer: true`. Nothing waits in line for it, so a no, no answer and a key that cannot be
+    used refuse it (NoSignIn, with the reason): it never goes through another sign-in in silence."""
+    from orch import adapters, keystart
+
+    for name, m in _answer_askers(root).items():
+        req = {
+            "schema": "orch.before-start/1",
+            "ticket": "",
+            "title": "",
+            "manager": False,
+            "chat": False,
+            "ext": {},
+            "by": "agent:orch",
+            "agent": agent,
+            "agents": [agent],
+            "providers": adapters.providers([agent], root),
+            "chosen": {"agent": True, "model": False},
+            "answer": True,
+        }
+        ans = _ask(root, name, m, req)
+        if ans is None:
+            raise NoSignIn(f"{name} did not answer, and no helper starts here without its answer.")
+        if ans["go"] is False:
+            raise NoSignIn(_clean(ans.get("why"), WHY_MAX) or f"{name} says this work has to wait.")
+        if not ans.get("keyname"):
+            continue
+        try:
+            credit = keystart.check(
+                root, agent, {"account": ans.get("account"), "key": ans["keyname"], "why": ""}, picked=True
+            )
+        except Refused as e:
+            raise NoSignIn(str(e)) from None
+        if credit.get("via") != "gateway":
+            raise NoSignIn(f"The key {credit['key']} is not a gateway key.")
+        return credit
+    return None
 
 
 def ask(

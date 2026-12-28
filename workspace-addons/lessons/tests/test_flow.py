@@ -390,3 +390,17 @@ def test_1500_lessons_are_matched_and_merged_fast(ws):
     index.fitting("part5 room5 tool5 topic5")
     index.twins(rows[3]["text"], 3)
     assert time.perf_counter() - t < 2
+
+
+def test_a_refusal_goes_to_the_count_with_its_words_and_command(cli, ws, tmp_path, monkeypatch):
+    """A repeated-refusal report names the refused command (#6821)."""
+    from orch import refusals
+
+    left = tmp_path / "refusal"
+    left.touch()
+    monkeypatch.setenv(refusals.HAND, str(left))
+    monkeypatch.setenv("ORCH_ADDON", "lessons")
+    assert cli("restore", "l_older1")[0] == 2
+    said = json.loads(left.read_text(encoding="utf-8"))
+    assert said["typed"] == "orch lessons restore …" and len(said["text"]) > 10
+    assert "l_older1" not in str(said)

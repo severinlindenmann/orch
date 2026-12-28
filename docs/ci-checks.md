@@ -202,7 +202,9 @@ On a pull request and a release, a check runs only when the change touches files
 keeper's manual `ci` run with `windows=true`; a manual run on any branch but main counts every file changed since
 main as changed, so its paths filter sees the whole release, #2559). On a push to develop and at night there is no merge left to stop: a
 red part there (known red aside) opens the release keeper's red-develop ticket, to be fixed by a pull request first
-in the queue.
+in the queue. A run that was only cancelled (nothing failed, and GitHub's note says who or what called it off) is
+not red: no ticket and no second try. A release's test runs are then dropped and the next pass takes the newest
+green develop; the same commit cancelled twice waits for develop to move (ORCH-6436).
 
 The phone suite runs for the files the phone reads (filter `mobile` in `ci.yml`): `mobile/`, the vectors, the schemas
 of blocks, look, message and chat groups, the message and ticket examples, the JSON files of `contracts/review/` and
@@ -360,6 +362,9 @@ release pull request, the develop head once a night after 01:00 UTC, then the ne
 pushed while the clone was busy are skipped. A failed run is run once more before it counts. The result goes on
 the commit as the status `windows (winvm)`, and a failed one on develop opens the red-develop ticket
 (`releasekeeper.winvm_red`).
+A busy VM is never a red (ORCH-6493): when another run or clone holds the one VM slot for 2 hours
+(`WINVM_SLOT_WAIT`), `run.sh` ends with exit 75 before anything ran; the commit keeps a pending status "Windows VM
+busy, try later", gets no re-run, and the dispatcher runs it again after the same pause as for a full host.
 A full host is never a red (ORCH-4373): the host's guard refuses a start that would book more than 40 of 48 GB or
 36 vCPUs and pauses (15 % free memory) or stops (5 %) test clones. `run.sh` waits up to 30 minutes for room, then
 ends with exit 76 (start refused) or 77 (clone found paused or stopped after a failed step); the commit keeps a

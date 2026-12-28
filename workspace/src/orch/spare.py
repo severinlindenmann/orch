@@ -805,6 +805,20 @@ def stop_on_term() -> None:
 # ------------------------------------------------------------------ the command line
 
 
+def room_line(c: dict) -> tuple[bool, str]:
+    """(it takes a session now, what it says about itself or why it takes none), asked over ssh now."""
+    seen = look(c)
+    no = no_room(c, seen)
+    if not seen.get("ok"):
+        return False, str(no)
+    mem = "" if seen["mem_gb"] is None else f", {seen['mem_gb']:.0f} GB memory free"
+    facts = (
+        f"{seen['sessions']} of {c['sessions']} sessions, load {seen['load']:g} on {seen['cores']} "
+        f"cores, {seen['disk_gb']:.0f} GB disk free{mem}"
+    )
+    return not no, f"no room: {no} · {facts}" if no else facts
+
+
 def _list() -> int:
     computers, notes = load()
     for n in notes:
@@ -813,17 +827,8 @@ def _list() -> int:
         print("No spare computer is set up.\nNext: python -m orch.spare add <name> <ssh host>")
         return 0
     for c in computers:
-        seen = look(c)
-        no = no_room(c, seen)
-        if seen.get("ok"):
-            mem = "" if seen["mem_gb"] is None else f", {seen['mem_gb']:.0f} GB memory free"
-            facts = (
-                f"{seen['sessions']} of {c['sessions']} sessions, load {seen['load']:g} on {seen['cores']} "
-                f"cores, {seen['disk_gb']:.0f} GB disk free{mem}"
-            )
-            print(f"{c['name']} ({c['ssh']}): " + (f"no room: {no}" if no else "has room") + f" · {facts}")
-        else:
-            print(f"{c['name']} ({c['ssh']}): {no}")
+        free, line = room_line(c)
+        print(f"{c['name']} ({c['ssh']}): " + ("has room · " if free else "") + line)
     print("Next: python -m orch.spare run -- <command...> < prompt")
     return 0
 
@@ -845,7 +850,8 @@ def main(argv: list[str] | None = None) -> int:
     u.add_argument("account", nargs="?", help="its label in Usage; its limit is checked before each start")
     u.add_argument("--project", help="which project, in a workspace of several")
     u.add_argument("--base", help="the branch the work starts from and goes into")
-    u.add_argument("--off", action="store_true", help="send nothing by itself any more")
+    u.add_argument("--off", action="store_true", help="send nothing by itself; the choice is kept")
+    u.add_argument("--on", action="store_true", help="send again with the sign-in chosen before")
     sub.add_parser("list", help="each spare computer and its room now")
     r = sub.add_parser("run", help="run a helper's command there, from this folder's last commit")
     r.add_argument("--name", help="the job's name (default: this folder's name)")
@@ -859,14 +865,18 @@ def main(argv: list[str] | None = None) -> int:
 
             root = cli._find_root()
             choice = {k: getattr(args, k) for k in ("key", "account", "project", "base")}
-            spare_auto.choose(root, None if args.off else choice)
+            if args.on and not args.off:
+                spare_auto.switch_on(root)
+            else:
+                spare_auto.choose(root, None if args.off else choice)
             print("Off: orch sends nothing by itself." if args.off else "Saved.")
             print("Next: python -m orch.spare list")
             return 0
         if args.cmd == "add":
-            from orch import msgtrust
+            from orch import cli, msgtrust
 
-            msgtrust.require_person("add a spare computer")  # the keys go there
+            # the keys go there: a person, at a terminal or through the dashboard's signed-in page
+            msgtrust.require_person("add a spare computer", cli._find_root())
             c = add({"name": args.name, "ssh": args.ssh, "sessions": args.sessions})
             print(f"Added {c['name']} ({c['ssh']}, {c['sessions']} sessions at once).")
             print("Next: python -m orch.spare list")

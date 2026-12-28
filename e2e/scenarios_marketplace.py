@@ -57,7 +57,11 @@ def _browser(e, *args: str, timeout: int) -> dict:
     cache = next((str(c) for c in (real / "Library/Caches/ms-playwright", real / ".cache/ms-playwright") if c.is_dir()), "")
     env = {**e.env, "PW_DIR": pw, **({"PLAYWRIGHT_BROWSERS_PATH": cache} if cache else {})}
     rc, out, err = e.sh([node, str(Path(__file__).parent / "mkt_dash.cjs"), *args], env=env, timeout=timeout)
-    check(rc == 0 and out.strip(), f"browser half mkt_dash.cjs failed: {(err or out)[-600:]}")
+    if rc != 0 or not out.strip():
+        said = (err or out)[-4000:]
+        print(said, flush=True)  # the whole report: the scenario's reason line is cut short
+        add = next((x[11:] for x in said.splitlines() if x.startswith("ADD-FAILED ")), "")  # ORCH-6466
+        raise Fail(f"browser half mkt_dash.cjs failed: {add or said[-600:]}")
     return json.loads(out.strip().splitlines()[-1])
 
 

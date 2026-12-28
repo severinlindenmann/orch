@@ -35,6 +35,7 @@ import re
 import subprocess
 import sys
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 from orch import record
@@ -237,6 +238,35 @@ def record_writer(root):
         off = record.RecordOff("Recording is off until key hiding is ready.")
         off.cause = type(e).__name__
         raise off from None
+
+
+def run_end(root, rec: dict, state: str) -> None:
+    """Write the end of a run (`run.state`: done, failed or stopped) into its record (#6658). Only when the
+    run has one: a run that recorded nothing stays "not measured". Never stops or holds up the end itself."""
+    run, agent = str(rec.get("run")), str(rec.get("agent"))
+    try:
+        if not (record.record_dir(root) / "runs" / f"{run}.jsonl").is_file():
+            return
+        line = {
+            "run": run,
+            "session": None,
+            "agent": "main",
+            "parent": None,
+            "at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "ticket": rec["ticket"],
+            "harness": agent if re.fullmatch(r"[a-z][a-z0-9-]{0,31}", agent) else "generic",
+            "coverage": "full",
+            "via": "core",
+            "kind": "run.state",
+            "text": state.capitalize(),
+            "used": None,
+            "outcome": None,
+            "detail": None,
+            "data": {"state": state},
+        }
+        record_writer(root).append(line, lock_wait=1.0)
+    except Exception:  # noqa: BLE001, S110 - the run is over all the same; its last line then says when
+        pass
 
 
 def hook(root, text: str, environ=None, *, too_large: bool = False, before_write=lambda: None) -> dict | None:

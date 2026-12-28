@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import errno
 import json
 import os
@@ -190,6 +191,14 @@ def _index(args, root: Path) -> int:
     return 0
 
 
+def _hand(e: Exception, parser: argparse.ArgumentParser, argv: list[str] | None) -> None:
+    """The core counts this refusal with its words and its command (#6821)."""
+    with contextlib.suppress(Exception):
+        from orch import refusals
+
+        refusals.hand(e, parser, argv)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         prog="orch files", description="Every file in this workspace, found fast."
@@ -248,6 +257,7 @@ def main(argv=None) -> int:
                 "Files could not write its search list: the disk is probably full. Free some disk space (empty "
                 "the trash, delete large files you no longer need), then try again."
             )
+        _hand(error, parser, argv)
         if getattr(args, "json", False):
             print(json.dumps({"error": said}))
         else:

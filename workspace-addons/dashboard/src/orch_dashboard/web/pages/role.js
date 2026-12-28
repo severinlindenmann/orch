@@ -242,7 +242,7 @@ function roleSchedulePanel(t, data) {
       roleSettingRow('Runs by itself', [h('strong', {}, paused ? 'Paused' : 'On'), h('p', {className:'meta'}, paused ? 'It will not run until you turn it on.' : hold ? hold.why : 'Nobody has to start it.')],
         sw(!paused, clean(t.title) + ' on or paused', 'role-switch', () => roleAct(t, 'toggle')), 'on'),
       roleSettingRow('Repeats', repeats, null, 'repeats'),
-      roleSettingRow('Next runs', next, paused ? null : hold ? roleHoldButton(t, hold, 'role-schedule-start', 'outline sm') : ticketButton('Run now', 'outline sm', () => roleAct(t, 'run'), {'data-key':'role-schedule-run'}), 'next'),
+      roleSettingRow('Next runs', next, paused ? null : hold ? roleHoldButton(t, hold, 'role-schedule-start', 'outline sm') : ticketButton('Start now', 'outline sm', () => roleAct(t, 'run'), {'data-key':'role-schedule-run'}), 'next'),
       roleSettingRow('Quick check first', [h('strong', {}, sc.quick === 'on' ? 'On' : 'Off'),
         h('p', {className:'meta'}, sc.quick === 'none' ? 'Nothing to check is set up for this role yet.' : 'It looks whether anything changed. If not, the run is skipped and costs nothing.')],
         sw(sc.quick === 'on', 'Quick check first', 'role-quick', () => roleAct(t, 'quick', fresh().quick === 'on' ? 'off' : 'on'), sc.quick === 'none'), 'quick'),
@@ -308,7 +308,7 @@ function roleHeader(t, run, data, openQs, menu, tabs) {
     running ? (typeof liveFocusButton === 'function' ? liveFocusButton(t, true) : null) : null,
     running ? ticketButton('Stop this run', 'ghost sm', () => act('run.stop', {ticket:t.id}), {'data-key':'role-stop'}) : null,
     hold ? roleHoldButton(t, hold, 'role-start-automation') : null,
-    !running && !paused ? ticketButton('Run now', 'outline sm', () => roleAct(t, 'run'), {'data-key':'role-run-now'}) : null,
+    !running && !paused ? ticketButton('Start now', 'outline sm', () => roleAct(t, 'run'), {'data-key':'role-run-now'}) : null,
     paused ? ticketButton('Turn on', 'primary sm', () => roleAct(t, 'on'), {'data-key':'role-turn-on'}) : !running ? ticketButton('Pause', 'ghost sm', () => roleAct(t, 'off'), {'data-key':'role-pause'}) : null,
     menu].filter(Boolean);  // Properties on small screens: in Actions (ORCH-2155)
   return h('section', {className:'strip strip-plain ticket-strip ticket-heading', 'data-key':'ticket-strip-' + t.id},

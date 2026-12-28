@@ -69,6 +69,9 @@ class Server(ThreadingHTTPServer):
     allow_reuse_address = False
     allow_reuse_port = False
     daemon_threads = True
+    # connections that may wait to be taken. Before Python 3.15 only 5: two browsers that load a page with many
+    # files at once fill that, the system resets the next ones and the page opens without its buttons (#7000)
+    request_queue_size = 128
 
     def server_bind(self):
         exclusive(self.socket)

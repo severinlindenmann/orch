@@ -263,3 +263,21 @@ test('"there" means every folder Playwright names, and at least one', () => {
   assert.equal(spare.browserThere(plan, f => f === '/b/chromium-1'), false);
   assert.equal(spare.browserThere('', () => true), false);
 });
+
+// Issue 6180: `extra-power run -- node .../run.cjs` copies the checkout without .git, and orch knew no newest commit
+test('a copy without git history gets a commit of its own, a checkout is left alone', t => {
+  const repo = temp(t), git = (...a) => spawnSync('git', ['-C', repo, ...a], { encoding: 'utf8' });
+  fs.writeFileSync(path.join(repo, 'a.txt'), 'a');
+  spareMac.gitIfNone(repo);
+  const made = git('rev-parse', '--verify', 'HEAD');
+  assert.equal(made.status, 0, made.stderr);
+  assert.equal(git('ls-files').stdout.trim(), 'a.txt');
+  fs.writeFileSync(path.join(repo, 'b.txt'), 'b');
+  spareMac.gitIfNone(repo);
+  assert.equal(git('rev-parse', 'HEAD').stdout, made.stdout);
+  assert.equal(git('ls-files').stdout.trim(), 'a.txt', 'nothing is added to a checkout');
+  const tree = temp(t);   // a worktree: .git is a file
+  fs.writeFileSync(path.join(tree, '.git'), 'gitdir: /elsewhere\n');
+  spareMac.gitIfNone(tree);
+  assert.equal(fs.readFileSync(path.join(tree, '.git'), 'utf8'), 'gitdir: /elsewhere\n');
+});

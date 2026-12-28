@@ -12,7 +12,8 @@
       "additionalProperties": false,
       "properties": {
         "schema": { "const": "orch.before-start/1" },
-        "ticket": { "type": "string", "description": "Ticket id (t_…)." },
+        "ticket": { "type": "string", "description": "Ticket id (t_…); empty with `answer`." },
+        "answer": { "const": true, "description": "One short answer without tools, no helper start (manifest `before_answer`, ORCH-6478): the answer may name a model gateway (account and keyname) or refuse. Nothing waits in line for it, so the add-on holds and switches nothing." },
         "key": { "type": ["string", "null"] },
         "title": { "type": "string" },
         "parent": { "type": ["string", "null"] },

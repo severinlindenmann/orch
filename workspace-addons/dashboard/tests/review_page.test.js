@@ -1095,6 +1095,11 @@ test('ORCH-5059: three numbers over the cards on a wide page; none for one card,
   const tiles = c => { c.window.UI = {...c.window.UI, review:reviewKit.UI.review}; const t = c.reviewWaitsTiles(); return t ? nodes(t).filter(n => n.attrs?.['data-review-tile']).map(n => n.attrs['data-review-tile'] + ':' + text(n)) : null; };
   assert.deepEqual(tiles(ctx({review:{cards:[ask(1, WAIT('work')), ask(2, WAIT('can_wait')), ask(3, WAIT('can_wait'))]}})),
     ['work:Work waits1Answer these first.', 'result:Results to look at0No result waits.', 'can_wait:Can wait2Nothing else waits on these.']);
+  // ORCH-6418: another workspace that asked waits
+  const asks = (...names) => tiles(ctx({review:{cards:[...names.map((x, i) => ask(i + 1, WAIT('work', x + ' waits'))), ask(9, WAIT('can_wait'))]}}))[0];
+  assert.equal(asks('Studio'), 'work:Work waits1The workspace Studio.');
+  assert.equal(asks('Studio', 'Archive'), 'work:Work waits22 other workspaces.');
+  assert.equal(asks('another workspace'), 'work:Work waits1Another workspace.');
   assert.equal(tiles(ctx({review:{cards:[ask(1, WAIT('work'))]}})), null);
   assert.equal(tiles(ctx({review:{cards:[ask(1), ask(2)]}})), null);
 });

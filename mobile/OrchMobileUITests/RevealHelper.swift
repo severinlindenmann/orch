@@ -21,8 +21,8 @@ extension XCUIApplication {
     /// centre: a box half under the bottom edge is "hittable", but a tap near its edge lands in the system gesture area.
     func revealWhole(_ element: XCUIElement, margin: CGFloat = 44) {
         for _ in 0..<8 {
-            let f = element.frame
-            if element.exists, f.minY > 0, f.maxY < frame.maxY - margin { return }
+            // Ask for the frame only of a row that is there: a lazy list has not drawn a row further down yet, and reading its frame fails the test.
+            if element.exists, element.frame.minY > 0, element.frame.maxY < frame.maxY - margin { return }
             swipeUp()
         }
     }

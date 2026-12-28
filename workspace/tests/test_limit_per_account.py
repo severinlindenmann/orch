@@ -317,3 +317,17 @@ def test_a_new_limit_after_the_account_had_room_has_its_own_time(proj, new_ticke
     _budget(proj, now, [{"week_used": 3.0, "active": True}])
     limitstop.note(proj, tid, {"until": now + 3600}, now)
     assert limitstop.due(proj, now + 2 * 3600) == [tid]
+
+
+@pytest.mark.parametrize(("ahead", "goes_on"), [(1, True), (3600, False)])
+def test_numbers_written_a_moment_after_the_stop_was_timed_still_count(
+    proj, new_ticket, claude, ahead, goes_on
+):
+    """ORCH-6457: the stop takes its time, waits for the lock, and the Usage add-on writes meanwhile. A file
+    one second ahead counted as unknown, so the 5-hour stop kept the old week's end. An hour ahead is a wrong
+    clock."""
+    tid, now = new_ticket(), time.time()
+    limitstop.note(proj, tid, {"until": now + 2 * 86400}, now - 7200)
+    _budget(proj, now, [{"week_used": 3.0, "active": True}], at=_iso(now + ahead))
+    limitstop.note(proj, tid, {"until": now + 3600}, now)
+    assert limitstop.due(proj, now + 2 * 3600) == ([tid] if goes_on else [])

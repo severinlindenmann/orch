@@ -289,6 +289,23 @@ def test_tickets_that_must_not_start_are_skipped(proj, calm, monkeypatch):
     assert [c["ticket"] for c in dispatcher.candidates(proj)] == [keep]
 
 
+def test_a_kept_open_ticket_starts_only_with_a_task_left(proj, calm):
+    """#5826: a standing ticket (kept open, all its tasks done or none) sat in To do and got a helper that
+    had nothing to do. With a task left there is work, and without the mark nothing changes."""
+    _on(proj)
+    done = [{"id": "c1", "text": "Apply the card", "done": True}, {"id": "c2", "text": "No", "wont_do": True}]
+    kept = _ticket(proj, "Usage rules", "ready", kept_open=True, checklist=done)
+    bare = _ticket(proj, "Kept, no tasks", "ready", kept_open=True)
+    left = [*done, {"id": "c3", "text": "One more", "done": False}]
+    work = _ticket(proj, "Kept, a task left", "ready", kept_open=True, checklist=left)
+    plain = _ticket(proj, "Not kept", "ready", checklist=done)
+    assert [c["ticket"] for c in dispatcher.candidates(proj)] == [work, plain]
+    for tid in (kept, bare):
+        assert dispatcher.why_not(proj, tickets.load(proj, tid)) == dispatcher.KEPT_OPEN
+    tickets.set_kept_open(proj, kept, False, "human:tester")
+    assert kept in [c["ticket"] for c in dispatcher.candidates(proj)]
+
+
 def test_the_budget_start_follows_the_one_number(proj, calm, starts):
     """ORCH-4530: Helpers working at once (workspace.auto_max, default 3) is the budget start's number too. A
     workspace that had the budget start's own number keeps it until the person saves the one number."""

@@ -105,6 +105,16 @@ def wait_here(root, tid, wait):
         return False
 
 
+def status_here(root, ticket):
+    """Did this computer put the ticket in the status it has (ORCH-5298)? Core's rule (history.status_here).
+    Without the core, any trace of sync says no. Never raises (an error is a no)."""
+    try:
+        core = _core()
+        return not sync_on(root) if core is None else core.status_here(root, ticket)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def question_here(root, tid, question):
     """May this automation question start a run on this computer (ORCH-5175, ORCH-5298)? Core's rules, on the
     ticket as it is stored: with sync on, an open question only when it was asked on this computer

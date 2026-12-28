@@ -153,14 +153,73 @@ final class PhonePicksTests: XCTestCase {
         XCTAssertEqual(model.tapProblem?.text, TapRules.settingNotSaved)
     }
 
-    func testTapRulesTakeBackOnlyTheRefusedFields() {
-        var before = PhoneSettings(); before.speak = .auto; before.swissGerman = false
-        var now = before; now.swissGerman = true; now.speak = .never
-        let out = TapRules.takenBack(SettingsPatch(swissGerman: true), from: now, to: before)
-        XCTAssertEqual(out.swissGerman, false); XCTAssertEqual(out.speak, .never, "another change stays")
-        var later = now; later.ttsCapUsd = 30
-        XCTAssertEqual(TapRules.takenBack(SettingsPatch(ttsCapUsd: 20), from: later, to: before).ttsCapUsd, 30,
-                       "a newer value of the same setting is not undone")
+    /// #6358, 1: tap on (slow), tap off, both refused. It ended on "on" although the relay never took it.
+    func testTwoRefusedChangesOfOneSettingEndOnWhatTheRelayHas() async throws {
+        let model = await ready()
+        let mock = try XCTUnwrap(model.mock)
+        let was = model.settings.swissGerman
+        let there = SettingsPatch(swissGerman: !was), back = SettingsPatch(swissGerman: was)
+        await mock.refuseSettingsSlowly(there, back)
+        let first = Task { await model.updateSettings(there) }
+        await until(1) { model.settings.swissGerman != was }
+        let second = Task { await model.updateSettings(back) }
+        await until(1) { model.settings.swissGerman == was }
+        await first.value; await second.value
+        XCTAssertEqual(model.settings.swissGerman, was, "the relay never took a change")
+    }
+
+    /// #6358, 2: the answer to one change says nothing about another that is still on its way.
+    func testAnAnswerDoesNotMoveAChangeStillOnItsWay() async throws {
+        let model = await ready()
+        let mock = try XCTUnwrap(model.mock)
+        let was = model.settings.swissGerman
+        let slow = SettingsPatch(swissGerman: !was)
+        await mock.saveSettingsSlowly(slow)
+        let first = Task { await model.updateSettings(slow) }
+        await until(1) { model.settings.swissGerman != was }
+        await model.updateSettings(SettingsPatch(speak: .never))
+        XCTAssertEqual(model.settings.swissGerman, !was, "still on its way: it does not jump back")
+        await first.value
+        XCTAssertEqual(model.settings.swissGerman, !was)
+        XCTAssertEqual(model.settings.speak, .never)
+    }
+
+    /// #6358, 3: a refused Mute all put the whole settings back, a change saved meanwhile too.
+    func testARefusedMuteAllTakesBackOnlyItself() async throws {
+        let model = await ready()
+        let mock = try XCTUnwrap(model.mock)
+        await mock.refuseMuteAllSlowly()
+        let first = Task { await model.muteAll(.forever) }
+        await until(1) { model.isMutedAll() }
+        await model.updateSettings(SettingsPatch(speak: .never))
+        XCTAssertTrue(model.isMutedAll(), "the answer to the other change does not unmute")
+        await first.value
+        XCTAssertFalse(model.isMutedAll(), "the refused mute goes back")
+        XCTAssertEqual(model.settings.speak, .never, "the saved change stays")
+        XCTAssertEqual(model.tapProblem?.text, TapRules.muteNotSaved)
+    }
+
+    func testTheSettingsLineKeepsEveryChangeApart() {
+        var line = SettingsLine()
+        let on = line.tap { $0.swissGerman = true }, cap = line.tap { $0.ttsCapUsd = 30 }
+        XCTAssertTrue(line.shown.swissGerman); XCTAssertEqual(line.shown.ttsCapUsd, 30)
+        // the second is answered first; the first one's answer was written before it and still has the old cap
+        var both = PhoneSettings(); both.ttsCapUsd = 30; both.swissGerman = true
+        XCTAssertTrue(line.saved(cap, whole: both))
+        var early = PhoneSettings(); early.swissGerman = true
+        XCTAssertTrue(line.saved(on, whole: early))
+        XCTAssertEqual(line.shown, both, "an answer that comes late undoes nothing")
+
+        let off = line.tap { $0.swissGerman = false }
+        line.read(early)
+        XCTAssertFalse(line.shown.swissGerman, "a read does not move a change on its way")
+        XCTAssertTrue(line.refused(off))
+        XCTAssertEqual(line.shown, early, "refused: what the relay said last")
+
+        let old = line.tap { $0.speak = .never }
+        line = SettingsLine()   // signed out
+        XCTAssertFalse(line.saved(old, whole: both)); XCTAssertFalse(line.refused(old))
+        XCTAssertEqual(line.shown, PhoneSettings(), "an answer for the old pairing shows nothing")
     }
 
     func testTapRulesApplyAPatchAndAGroupMute() {

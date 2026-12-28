@@ -4,6 +4,7 @@ a next step (R2.7) and refuses with exit 2 and one plain sentence."""
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import getpass
 import json
@@ -833,6 +834,14 @@ def _inbox(root: Path, who: api.Who, args) -> int:
     raise Refused(f"Unknown command {part} {sub}.")
 
 
+def _hand(e: Exception, parser: argparse.ArgumentParser, argv: list[str] | None) -> None:
+    """The core counts this refusal with its words and its command (#6821)."""
+    with contextlib.suppress(Exception):
+        from orch import refusals
+
+        refusals.hand(e, parser, argv)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="orch personal")
     ap.add_argument("--dir", default=os.environ.get("ORCH_ROOT", "."))
@@ -1013,4 +1022,5 @@ def main(argv=None) -> int:
     try:
         return run(args)
     except Refused as e:
+        _hand(e, ap, argv)
         return _fail(args, str(e))

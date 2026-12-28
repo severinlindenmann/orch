@@ -455,7 +455,16 @@ def _started(tickets: list[dict], runs: list[dict], state: dict | None = None) -
         last = parse(((t.get("ext") or {}).get("automation") or {}).get("last_run")) or parse(
             ((state or {}).get(t["id"]) or {}).get("last_run")  # a wake-up started with Start now has no ext
         )
-        done = [parse(r["at"]) for r in runs if r.get("ticket") == t["id"]]
+        mine = [r for r in runs if r.get("ticket") == t["id"]]
+        # #6623: a repeat that comes due while its run still works moves last_run on and starts nothing. The run that
+        # began last is the state's: with its finished line it is listed already, else the row has its own time
+        cur = ((state or {}).get(t["id"]) or {}).get("current_run") or {}
+        began = parse(cur.get("at"))
+        if last and began and began <= last and _repeats(t, True) and not group_of(t):
+            if any(r.get("run") == cur.get("run") for r in mine):
+                continue
+            last = began
+        done = [parse(r["at"]) for r in mine]
         if last and not any(d >= last for d in done):
             out.append((last, t))
     return out
@@ -821,8 +830,8 @@ def build(root: Path, now: datetime | None = None) -> dict:
             "days": days,
         }
         # the week strip sits above the stable table, and only with two or more schedules (one needs no calendar)
-        # ORCH-5387: none while paused, its times would promise starts that do not happen
-        blocks += [week, *tables] if len(sched_rows) >= 2 and not held else tables
+        # ORCH-5387, #6600: none while paused or stopped, its times would promise starts that do not happen
+        blocks += [week, *tables] if len(sched_rows) >= 2 and pid and not held else tables
         found = roles_table(root, tickets)
         if found:
             blocks.append(found)

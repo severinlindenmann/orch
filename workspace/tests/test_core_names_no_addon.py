@@ -80,7 +80,7 @@ ALLOW = {
     "orch/chatmeter.py": {"usage": _TOKENS},
     "orch/keystart.py": {"usage": _TOKENS},
     "orch/livespend.py": {"usage": _TOKENS},
-    "orch/record.py": {"usage": _TOKENS},
+    "orch/record_schema.py": {"usage": _TOKENS},
     "orch/usage.py": {"usage": _TOKENS},
     "orch/cli_look.py": {"services": _KEY},
     "orch/diag_collect.py": {"services": _KEY},

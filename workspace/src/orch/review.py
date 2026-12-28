@@ -2027,7 +2027,13 @@ def _merge_first(root: Path, tid: str, q: dict, d: dict, by: str, via: str) -> N
 
     retry = ghmerge.RETRY_PHONE if via == "phone" else None  # the relay inbox waits for this answer
     try:
-        got = ghmerge.merge(url, q["action"].get("head"), retry_for=retry)
+        # ORCH-6405: the person's review is added only when this card told them
+        got = ghmerge.merge(
+            url,
+            q["action"].get("head"),
+            add_review=ghmerge.card_says_review(q.get("card")),
+            retry_for=retry,
+        )
     except ghmerge.OwnPullRequest as e:
         _own_pull_request(root, tid, url, e, by, via)
         return
@@ -2154,7 +2160,10 @@ def tend_releases(
                 actions.append(row)
                 continue
             try:
-                done = merge_with(url, head, excused=excused[1]) if excused else merge_with(url, head)
+                extra = {"excused": excused[1]} if excused else {}
+                if ghmerge.card_says_review(q.get("card")):
+                    extra["add_review"] = True  # ORCH-6405: only what the card says
+                done = merge_with(url, head, **extra)
                 d = _bare("approve", "Merge", [], _note(None))
                 d["summary"] = f"Merged by itself: {row['why'].replace('is green', 'was green')}."
                 line = (f"merged already on GitHub ({done['login']}): {url}" if done.get("already")
@@ -2662,16 +2671,18 @@ def stack(root: Path, only: str | None = None) -> list[dict]:
     by_id = {t.get("id"): t for t in shown if isinstance(t, dict)}
     waited = attention.waited_on(_waiting_rows(root, stored)) if out else {}
     for r in out:
-        asked = next(
+        q = next(
             (
-                q.get("asked_by")
+                q
                 for q in (by_id.get(r["ticket"]) or {}).get("questions") or []
                 if isinstance(q, dict) and q.get("id") == r["key"]
             ),
-            None,
+            {},
         )
+        # ORCH-6418: a task another workspace hands over asks as its request does
+        new = {"new_request": True} if q.get("kind") == "relay:allow" else {}
         r["waits"] = attention.waits_of(
-            {**r, "asked_by": asked}, by_id.get(r["ticket"]), waited.get(r["ticket"])
+            {**r, "asked_by": q.get("asked_by"), **new}, by_id.get(r["ticket"]), waited.get(r["ticket"])
         )
     # grouped: the ticket (round) with the longest-waiting card first, then its tasks in checklist order,
     # cards without a task last; inside a group oldest first
