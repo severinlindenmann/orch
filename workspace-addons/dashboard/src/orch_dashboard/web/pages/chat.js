@@ -1382,9 +1382,11 @@ function chatDmSelect(ws) {
   chatFocus('[data-key="chat-title"]'); chatDmMarkRead(ws);
 }
 // Who wrote a line of a workspace conversation (O-26): you, the other workspace, this workspace's helper, or this
-// workspace when an older line of the sent log does not say who.
+// workspace when an older line of the sent log does not say who. ORCH-6586: a text another person of this workspace
+// wrote says their name.
 function chatDmWho(m, title) {
-  if (m.by === 'you' || m.by === 'person') return {mine:true, name:'You', helper:false};
+  const H = window.DashHelpers, wrote = m.by === 'you' && typeof m.who === 'string' && H?.historyWho && !snapshot ? clean(H.historyWho(m.who, state?.me, state)) : '';
+  if (m.by === 'you' || m.by === 'person') return {mine:true, name:wrote || 'You', helper:false};
   if (m.by === 'helper') return {mine:true, name:CHAT_HELPER, helper:true};
   if (m.by === 'workspace') return {mine:true, name:chatWorkspace(), helper:true};
   // ORCH-2458: their text says who wrote it (wrote: person | helper); a person's long text stays as written.
@@ -1433,7 +1435,7 @@ function chatDmLine(m, prev, c, title, last, byId) {
       chatText('strong', '', m.task.title), m.task.note ? chatText('p', '', m.task.note) : null)),
     status && (warn || status.label !== 'Sent') ? chatText('span', warn ? 'badge needs' : 'badge', status.label) : null) : null;
   return h('article', {className:'thread-line chat-message' + (who.mine ? ' chat-out' : '') + (grouped ? ' cont' : ''), 'data-key':key},
-    who.mine ? chatAvatar(who.helper ? 'Helper' : 'You', who.helper) : chatAvatar(c || title),
+    who.mine ? chatAvatar(who.helper ? 'Helper' : who.name, who.helper) : chatAvatar(c || title),
     h('div', {className:'thread-line-body'}, grouped ? null : h('div', {className:'thread-line-head'}, who.name, chatText('span', 'meta', at ? time(at) : '')),
       typeof m.text === 'string' && m.text ? chatBody(m.text, {helper:who.helper, who:who.name, when:at ? time(at) : '', key, cut:m.cut, status:who.mine ? status : null, note:m.note, detail:m.detail}) : null,
       m.file ? chatDmFile(m, who.mine) : null,

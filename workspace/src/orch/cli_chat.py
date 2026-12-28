@@ -589,10 +589,16 @@ def _add_dm_parsers(sub, common):
     p.add_argument("--retry", help="replace a failed message")
 
 
-def _dm_line(m: dict) -> str:
-    """One message of a workspace conversation as a line: its words, or the file or task it carried."""
+def _dm_line(m: dict, root=None, me: str = "") -> str:
+    """One message of a workspace conversation as a line: its words, or the file or task it carried. A text that
+    another person of this workspace wrote starts with their name (ORCH-6586)."""
     said = m.get("text") or (m.get("file") or {}).get("name") or (m.get("task") or {}).get("title") or ""
-    return f"{m['by']}: {said}"
+    who = m["by"]
+    if who == "you" and isinstance(m.get("who"), str) and m["who"] != me:
+        from orch import people
+
+        who = people.show(root, m["who"]).removeprefix("human:")
+    return f"{who}: {said}"
 
 
 def _ws_name(root, ws):
@@ -616,7 +622,8 @@ def _dispatch_dm(args, root):
         if args.sync:
             chat.dm_sync(root, args.workspace, getattr(args, "by", None))
         data = chat.dm_conversation(root, args.workspace, getattr(args, "by", None))
-        text = "\n".join(_dm_line(m) for m in data["messages"]) or "No messages."
+        me = tickets.current_actor(getattr(args, "by", None))
+        text = "\n".join(_dm_line(m, root, me) for m in data["messages"]) or "No messages."
     elif args.sub == "sync":
         data = (
             chat.dm_sync(root, args.workspace, getattr(args, "by", None))
