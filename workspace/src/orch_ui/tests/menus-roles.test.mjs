@@ -154,6 +154,21 @@ test('a top-layer menu fits the content viewport beside a reserved desktop scrol
   assert.equal(Number.parseFloat(pop.style.left) + pop.offsetWidth, 1257);
 });
 
+test('a top-layer menu with data-end ends at its button, and starts at it where that leaves the window (ORCH-6492)', () => {
+  const fs = require('node:fs'), vm = require('node:vm');
+  const source = fs.readFileSync(new URL('../static/components.js', import.meta.url), 'utf8');
+  const pop = {offsetWidth:320, scrollHeight:160, matches:() => true, style:{}, dataset:{}};
+  let at = null;
+  const UI = {};
+  vm.runInNewContext(source.match(/UI.placeMenu=d=>.*?;\n/)[0], {
+    UI, $:sel => sel.includes('summary') ? {getBoundingClientRect:() => at} : pop, layerFloor:() => 800,
+    document:{documentElement:{clientWidth:1280, getBoundingClientRect:() => ({width:1280})}},
+  });
+  const left = (l, r) => { at = {left:l, right:r, top:240, bottom:276}; UI.placeMenu({dataset:{end:''}}); return pop.style.left; };
+  assert.equal(left(1124, 1256), '936px');  // room to its left: both end at 1256
+  assert.equal(left(88, 220), '88px');      // no room there: it would start at -100
+});
+
 test('ORCH-5752: a redraw that takes the marks off gets the roles back, and no second set of listeners', () => {
   const {body, redraw} = load();
   const d = details(pop('menu-pop', {}, 'Rename'));
