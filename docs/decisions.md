@@ -737,3 +737,6 @@ Older decisions: `owner-decisions.md` (4 Nov 2026) and `owner-plan.md`.
 - 2026-12-27 (ORCH-6352, owner): **what the person marked as read leaves Needs you, unanswered.** Read all on a workspace
   and Mark as read on a ticket take its entries off the list and out of the red number, on this phone or in this browser
   only. The question stays open everywhere; a new or changed one comes back. Only opening a ticket takes nothing away.
+- 2026-12-27 (ORCH-6421, owner approved draft R on ORCH-6356): **a new ticket needs only the person's words; orch chooses
+  the rest and starts by itself.** orch writes title and tasks, chooses what fits (add-ons bring their own offers),
+  shows it and starts after 10 seconds. The person only takes out or adds. Nothing goes to other people before their yes.

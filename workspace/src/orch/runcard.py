@@ -105,6 +105,54 @@ OTHER_OPS: dict[tuple[str, ...], int] = {
 NAMES_MAX = 5  # plain names after the shape; the number is the fewest it needs
 
 
+RUN_CARD_WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,31}|--[a-z][a-z0-9-]{0,30}")
+RUN_CARD_SLOT = re.compile(
+    r"\{([a-z][a-z0-9_]{0,15})(?::([A-Za-z0-9][A-Za-z0-9_.-]{0,31}(?:\|[A-Za-z0-9][A-Za-z0-9_.-]{0,31}){0,11}))?\}"
+)
+
+
+def manifest_problem(m: dict, text_ok) -> str | None:
+    """Why the [[run_card]] of a manifest is not valid, or None; `text_ok` is the manifest's text rule.
+    Its rows are the exact `orch <name> ...` commands a run card may run for the person: `args` words are
+    literal or a slot, {name} (one value) or {name:a|b} (one of these); `changes` (the add-on's words, may
+    name a slot) and optional `undo` (words after orch <name>)."""
+    rc = m.get("run_card", [])
+    if not isinstance(rc, list) or len(rc) > 8:
+        return "run_card has at most 8 entries"
+    bad = "a [[run_card]] entry needs args (the command after orch <name>), changes and optionally undo"
+    for row in rc:
+        if not isinstance(row, dict) or set(row) - {"args", "changes", "undo"}:
+            return bad
+        args, undo = row.get("args"), row.get("undo", [])
+        if (
+            not isinstance(args, list)
+            or not 1 <= len(args) <= 8
+            or not isinstance(undo, list)
+            or len(undo) > 8
+        ):
+            return bad
+        slots = set()
+        for a in args:
+            if not isinstance(a, str):
+                return bad
+            if (s := RUN_CARD_SLOT.fullmatch(a)) and s.group(1) not in slots:
+                slots.add(s.group(1))
+            elif not RUN_CARD_WORD.fullmatch(a):
+                return bad
+        for a in undo:
+            if not isinstance(a, str) or not (
+                RUN_CARD_WORD.fullmatch(a) or ((s := RUN_CARD_SLOT.fullmatch(a)) and s.group(1) in slots
+                                               and not s.group(2))
+            ):  # fmt: skip
+                return "a [[run_card]] undo uses plain words and the slots its args name"
+        if not text_ok(row.get("changes"), 120) or any(
+            n not in slots for n in re.findall(r"\{([^}]*)\}", row["changes"])
+        ):
+            return "a [[run_card]] changes is one plain sentence that names only its own slots"
+    m["run_card"] = rc
+    return None
+
+
 def _other_op(argv: list[str]) -> bool:
     """True when the command is one of OTHER_OPS followed by plain names only (no flags, no paths)."""
     for shape, least in OTHER_OPS.items():
