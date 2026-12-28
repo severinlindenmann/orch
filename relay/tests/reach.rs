@@ -168,10 +168,13 @@ impl Computer {
     }
 
     fn env(&self, purpose: &str, signed: &Value) -> Value {
-        let signed = serde_json::to_vec(signed).unwrap();
-        let sig = self.sign(&orch_relay::macsig::signature_input(purpose, &signed));
+        self.env_of(purpose, &serde_json::to_vec(signed).unwrap())
+    }
+
+    fn env_of(&self, purpose: &str, signed: &[u8]) -> Value {
+        let sig = self.sign(&orch_relay::macsig::signature_input(purpose, signed));
         json!({"envelope": {"sig_v": 2, "key_id": orch_relay::macsig::key_id(&self.pub33()),
-            "signed": b64(&signed), "sig": b64(&sig)}})
+            "signed": b64(signed), "sig": b64(&sig)}})
     }
 
     async fn answer(&self, t: &T, ws: &str, reply_to: &str, more: Value) -> (u16, Value) {
@@ -456,6 +459,69 @@ async fn the_key_check_goes_both_ways_and_a_sealed_file_only_to_its_workspace() 
     assert_eq!(s, 201, "{v}");
     assert_eq!(get(&b).await.unwrap().status(), 404);
     assert_eq!(get(&a).await.unwrap().bytes().await.unwrap().to_vec(), data);
+}
+
+#[tokio::test]
+async fn a_computer_cannot_fill_the_relay_with_key_check_steps() {
+    let t = start().await;
+    let a = Side::new(&t, "Pilatus").await;
+    let c = joined(&t, &a).await;
+    let path = "/v1/reach/computer/results";
+    let step = || {
+        json!({"v": 1, "id": mid("rk_"), "from": c.id, "to": a.w.id, "type": "reach_check",
+            "round": mid("kr_"), "step": "commit", "value": b64(&[5u8; 32]), "created_ms": now() * 1000})
+    };
+    // blanks around the fields are not stored
+    let mut padded = serde_json::to_vec(&step()).unwrap();
+    padded.splice(1..1, vec![b' '; 2000]);
+    let (s, v) = c
+        .call(&t, "POST", path, Some(c.env_of("msg", &padded)))
+        .await;
+    assert_eq!((s, v["error"].as_str()), (422, Some("bad_field")), "{v}");
+
+    let first = step();
+    assert_eq!(
+        c.call(&t, "POST", path, Some(c.env("msg", &first))).await.0,
+        201
+    );
+    for _ in 1..20 {
+        assert_eq!(
+            c.call(&t, "POST", path, Some(c.env("msg", &step())))
+                .await
+                .0,
+            201
+        );
+    }
+    let (s, v) = c.call(&t, "POST", path, Some(c.env("msg", &step()))).await;
+    assert_eq!((s, v["error"].as_str()), (429, Some("rate_limited")), "{v}");
+    // the same bytes again are no new step
+    assert_eq!(
+        c.call(&t, "POST", path, Some(c.env("msg", &first))).await.0,
+        200
+    );
+    // a minute later the ones that wait still count
+    let sql = |q: &str| t.app.db.lock().unwrap().execute(q, []).unwrap();
+    sql("UPDATE mac_counts SET at=at-61");
+    assert_eq!(
+        c.call(&t, "POST", path, Some(c.env("msg", &step())))
+            .await
+            .0,
+        429
+    );
+    sql("DELETE FROM mac_msgs WHERE kind='rcheck'");
+    assert_eq!(
+        c.call(&t, "POST", path, Some(c.env("msg", &step())))
+            .await
+            .0,
+        201
+    );
+    // the workspace's own steps and the answers to its requests are not held back
+    let m = a.body(&c.id, "reach.run");
+    assert_eq!(a.send(&t, &m).await.0, 201);
+    let (s, v) = c
+        .answer(&t, &a.w.id, m["id"].as_str().unwrap(), json!({}))
+        .await;
+    assert_eq!(s, 201, "{v}");
 }
 
 #[tokio::test]

@@ -983,6 +983,9 @@ fn store_answer(
         None => {}
     }
     let tx = c.unchecked_transaction()?;
+    if !result {
+        mac::step_room(&c, "rcheck", &me.id, &me.ws, &signed)?;
+    }
     let mut old = vec![];
     let reply = m.get("reply_to").and_then(Value::as_str);
     let status = m.get("status").and_then(Value::as_str);

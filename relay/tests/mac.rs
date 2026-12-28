@@ -1305,6 +1305,21 @@ async fn the_key_check_travels_before_the_tick() {
     assert_eq!(s, 201, "{v}");
     let items = results(&t, &w, 0).await;
     assert_eq!(items[0]["kind"], "check");
+    // 20 steps a minute and no more, so they cannot fill the relay
+    for n in 1..=20 {
+        let mut m = m.clone();
+        m["id"] = json!(format!("mk_{}", mq()));
+        let env = mac.env("msg", &serde_json::to_vec(&m).unwrap());
+        let (s, v) = mac
+            .call(
+                &t,
+                "POST",
+                "/v1/computer/results",
+                Some(json!({"envelope": env})),
+            )
+            .await;
+        assert_eq!(s, if n < 20 { 201 } else { 429 }, "{v}");
+    }
     // the workspace's answer (mac.check) goes to the Mac without a tick and uncounted; other actions need the tick
     assert_eq!(
         send(

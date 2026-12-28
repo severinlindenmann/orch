@@ -94,7 +94,11 @@ def _state(root: Path):
     with statefile.locked(folder(root) / ".state.lock", wait=30, error=Refused):
         st = load(root)
         yield st
-        statefile.write_json(folder(root) / "state.json", st, fsync=True)
+        _save(root, st)
+
+
+def _save(root: Path, st: dict) -> None:
+    statefile.write_json(folder(root) / "state.json", st, fsync=True)
 
 
 # ------------------------------------------------------------------ the relay and this side's keys
@@ -443,6 +447,7 @@ def _end_all(root: Path, st: dict, name: str) -> None:
     for tid, a in st["allows"].items():
         if a["customer"] == name and a["ended_ms"] is None:
             _end(root, st, tid)
+    _save(root, st)  # over here, also when the relay does not answer what comes next
 
 
 def end(root: Path, tid: str) -> str:
@@ -515,7 +520,8 @@ def _send(root: Path, st: dict, c: dict, action: str, body: dict, rec: dict, ope
     }  # fmt: skip
     r = {**rec, "action": action, "computer": c["computer"], "at_ms": now, "state": "open", "posted": False}
     r.update({"open_until_ms": now + open_ms + AFTER_MS, "envelope": _envelope(root, "msg", m)})
-    st["requests"][rid] = r  # noted before the first try: only these bytes are ever sent
+    st["requests"][rid] = r
+    _save(root, st)  # on disk before the first try: cut off here, only these bytes are ever sent again
     _post(root, rid, r)
     return rid
 

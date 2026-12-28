@@ -417,6 +417,38 @@ def test_allowing_a_ticket_again_does_not_lose_its_running_command(world, ended_
     )
 
 
+def test_cut_off_while_it_sends_the_workspace_still_knows_the_command(world, monkeypatch):
+    world.customer()
+    tid = world.ticket()
+    ws.allow(world.root, tid, None, 7, "Anna")
+    real = world.fake.for_workspace
+
+    def cut_off(root, method, path, body=None, timeout=45):
+        got = real(root, method, path, body, timeout)
+        if path.endswith("/requests"):
+            raise KeyboardInterrupt  # it got there, and this program ends before it hears so
+        return got
+
+    monkeypatch.setattr(ws, "_call", cut_off)
+    with pytest.raises(KeyboardInterrupt):
+        ws.run(world.root, tid, "r_4f8a2c", "true", ["db.intern:5432"])
+    monkeypatch.setattr(ws, "_call", real)
+    with pytest.raises(Refused, match="still open"):
+        ws.run(world.root, tid, "r_4f8a2c", "true", ["db.intern:5432"])
+
+
+@pytest.mark.parametrize("what", [ws.remove, ws.new_code])
+def test_the_allows_end_here_also_when_the_relay_is_away(world, what):
+    world.customer()
+    tid = world.ticket()
+    ws.allow(world.root, tid, None, 7, "Anna")
+    world.fake.offline = True
+    with pytest.raises(Refused):
+        what(world.root, "Muster AG")
+    assert ws.load(world.root)["allows"][tid]["ended_ms"]
+    assert "Muster AG" in ws.load(world.root)["customers"]
+
+
 def test_a_removed_computer_switches_off(world):
     c = world.customer()
     ws.remove(world.root, "Muster AG")

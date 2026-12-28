@@ -49,6 +49,7 @@ A workspace call carries the workspace's token as always. A computer's call carr
 The relay admin sees every reach computer and the whole log at `GET /admin/api/reach`.
 
 Limits: commands count like a Mac's requests (30 a minute and 300 a day per computer); a `reach.end` never uses that up.
+A computer's step of the key check has at most 1 KB; 20 a minute are taken and 20 may wait for the workspace, else `429`.
 The log is kept for 400 days, longer than a written ok can last.
 
 ## 3. The key check

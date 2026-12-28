@@ -1385,6 +1385,44 @@ pub(crate) fn count_free(c: &Connection, ws: &str, mac: &str) -> MRes<()> {
     Ok(())
 }
 
+/// Steps of one computer to one workspace that nobody took yet. A real check has two, five times an hour at most.
+const STEPS_WAITING: i64 = 20;
+/// A step has a few short fields; blanks around them would be stored too.
+const STEP_BYTES: usize = 1024;
+
+/// Room for a step of the key check from a computer. It answers no request, so without this one computer could
+/// fill the disk for everybody. Counted apart from the workspace's own steps, so it cannot use those up.
+pub(crate) fn step_room(
+    c: &Connection,
+    kind: &str,
+    from: &str,
+    ws: &str,
+    signed: &[u8],
+) -> Result<(), ApiError> {
+    if signed.len() > STEP_BYTES {
+        return Err(sig_refused(SigError::BadField("size")));
+    }
+    let t = now();
+    let waiting: i64 = c.query_row(
+        "SELECT COUNT(*) FROM mac_msgs WHERE to_addr=?1 AND kind=?2 AND from_addr=?3",
+        params![ws, kind, from],
+        |r| r.get(0),
+    )?;
+    let minute: i64 = c.query_row(
+        "SELECT COALESCE(SUM(n),0) FROM mac_counts WHERE kind='step' AND ws=?1 AND mac=?2 AND at>?3",
+        params![ws, from, t - 60],
+        |r| r.get(0),
+    )?;
+    if waiting >= STEPS_WAITING || minute >= FREE_PER_MINUTE {
+        return Err(limited("Too many key check steps."));
+    }
+    c.execute(
+        "INSERT INTO mac_counts(at,kind,ws,mac,n) VALUES(?1,'step',?2,?3,1)",
+        params![t, ws, from],
+    )?;
+    Ok(())
+}
+
 pub(crate) fn exact_keys(
     m: &Map<String, Value>,
     required: &[&str],
@@ -2105,6 +2143,9 @@ fn store_answer(
     }
     let mut gone: Vec<String> = vec![];
     let tx = c.unchecked_transaction()?;
+    if kind == "check" {
+        step_room(&c, kind, &mac.id, &to, &signed)?;
+    }
     if let Some(reply) = &reply_to {
         // one answer per request, to the workspace that sent it to this Mac
         let n = c.execute(
