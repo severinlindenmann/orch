@@ -94,6 +94,26 @@ def _sides(root, path):
     return (str(title)[:80] if isinstance(title, str) and title.strip() else None), here, there
 
 
+def file_key(path):
+    return hashlib.sha256(path.encode()).hexdigest()[:24]
+
+
+def _clickable(path):
+    """Can a button name this file as it is? A page sends one short line without hidden characters (a family emoji
+    has some between its people); any other file is named by its key (file_of)."""
+    from .act import hidden_char
+
+    return len(path) <= 400 and not any(hidden_char(c) for c in path)
+
+
+def file_of(root, target):
+    """The path a button of a row means."""
+    if not target.startswith("file:"):
+        return target
+    paused = pause.verified_pause(root, cli.read(root, "state")) or {"files": []}
+    return next((p for p in paused["files"] if f"file:{file_key(p)}" == target), target)
+
+
 def _needs_move(root):
     """True when this workspace's orch files are kept in the team repository (sync can't start then)."""
     from . import repo
@@ -312,7 +332,8 @@ def rows(root):
         for path in paused["files"]:
             if path in clash_paths:
                 continue
-            key = hashlib.sha256(path.encode()).hexdigest()[:24]
+            key = file_key(path)
+            target = path if _clickable(path) else f"file:{key}"
             if isinstance(case.get(path), str):
                 out.append(
                     row(
@@ -355,7 +376,7 @@ def rows(root):
                 leave = action(
                     "Leave it out",
                     "leave-out",
-                    path,
+                    target,
                     review={
                         "title": f"Leave {Path(path).name} out of sync?",
                         "body": "It stays on this computer only.",
@@ -371,7 +392,7 @@ def rows(root):
                 include = action(
                     "Include it",
                     "include",
-                    path,
+                    target,
                     review={
                         "title": f"Include {Path(path).name} in sync?",
                         "body": "It could not be checked for passwords or keys. Include it only if you know "
@@ -387,7 +408,7 @@ def rows(root):
                     action(
                         "Keep mine",
                         "keep-mine",
-                        path,
+                        target,
                         review={
                             "title": f"Keep your version of “{name}”?",
                             "body": "The change from the other computer is set aside.",
@@ -399,7 +420,7 @@ def rows(root):
                     action(
                         "Keep theirs",
                         "keep-theirs",
-                        path,
+                        target,
                         review={
                             "title": f"Keep the other computer’s version of “{name}”?",
                             "body": "The change made here is set aside.",
@@ -416,7 +437,7 @@ def rows(root):
                         action(
                             "Delete them",
                             "delete-them",
-                            path,
+                            target,
                             review={
                                 "title": f"Delete {'these ' + str(n) + ' files' if n > 1 else 'this file'}?",
                                 "body": "They are removed on every computer that syncs."

@@ -1,6 +1,7 @@
 """`orch sync act <verb> -- <target>`: what the dashboard's Sync card and Needs rows run (one generic add-on op)."""
 
 import json
+import os
 import shlex
 import subprocess
 from datetime import UTC, datetime, timedelta
@@ -227,25 +228,28 @@ def refused(root, capsys, *args):
     return answer(capsys)["error"]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows itself refuses these names")
 def test_a_file_name_sync_cannot_send_is_shown_never_silently_missing(root, capsys):
-    """R1.6: a ticket's file named with an umlaut or & stays here, and the Sync card says so (rename to sync it)."""
+    """R1.6: a ticket's file with a name Windows refuses stays here, and the Sync card says so (rename to sync it)."""
     configure(root)
     save(root)
     capsys.readouterr()
     folder = "tickets/t_abc123/artifacts"
-    for name in ("Grüße an Müller.pdf", "Q&A.txt", "Fotos März/Bild 1.jpg", "notes.txt", "x.pem", ".tmp-1"):
+    for name in ("Müller: Plan.pdf", "Was?.txt", "Fotos*/Bild 1.jpg", "notes.txt", "x.pem", ".tmp-1"):
         save(root, f"{folder}/{name}", b"text")
     save(root, f"{folder}/.git/HEAD", b"ref")
     state = success(root)
     assert tracked(root) == {TICKET, f"{folder}/notes.txt"}
     assert sorted(state["skipped"]) == sorted(
-        f"{folder}/{n}: {paths.ODD_NAME}" for n in ("Grüße an Müller.pdf", "Q&A.txt", "Fotos März/Bild 1.jpg")
-    )  # never the key file, the temp file or a .git folder: those stay here quietly
+        [f"{folder}/{n}: {paths.ODD_NAME}" for n in ("Müller: Plan.pdf", "Was?.txt", "Fotos*/Bild 1.jpg")]
+        + [f"{folder}/x.pem: {paths.KEPT_NAME}"]
+    )  # never the temp file or a .git folder: those stay here quietly
     capsys.readouterr()
     assert sync(root, "status", "sync") == 0
     card = answer(capsys)
-    assert {r["name"] for r in card["not_synced"]} == {"Grüße an Müller.pdf", "Q&A.txt", "Bild 1.jpg"}
-    assert all("rename it" in r["why"] for r in card["not_synced"])
+    why = {r["name"]: r["why"] for r in card["not_synced"]}
+    assert set(why) == {"Müller: Plan.pdf", "Was?.txt", "Bild 1.jpg", "x.pem"}
+    assert all("rename it" in text for name, text in why.items() if name != "x.pem")
     assert card["counts"] == {"tickets": 1, "files": 1, "bytes": card["counts"]["bytes"]}
     assert card["shown"] == "synced"
 

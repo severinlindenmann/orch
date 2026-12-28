@@ -644,7 +644,7 @@ function syncStatusLine(card) {
     label = h('a', {href:'#home', 'data-key':'sync-paused-link'}, text);
     label.addEventListener('click', event => { event.preventDefault(); location.hash = '#home'; requestAnimationFrame(() => { const n = document.getElementById('needs-you'); if (n) { n.scrollIntoView({block:'start'}); n.focus({preventScroll:true}); } }); });
   }
-  const n = array(card.not_synced).length;
+  const n = array(card.not_synced).length + (card.not_synced_more || 0);
   const skipped = n ? h('button', {type:'button', className:'sync-skipped', 'aria-controls':'sync-details', 'data-key':'sync-skipped'}, n + (n === 1 ? ' file not synced' : ' files not synced')) : null;
   skipped?.addEventListener('click', () => { syncUi.details = true; render(); });
   return h('span', {className:'sync-status-line', 'data-key':'sync-status-line'},
@@ -744,7 +744,7 @@ function syncPageNeeds(card) {
   return h('section', {className:'card', 'data-key':'sync-page-needs'}, h('header', {className:'card-h'}, h('h3', {}, paused || card.public ? 'Needs you' : 'Left out'), syncStatusLine(card)),
     paused ? h('div', {className:'card-row'}, syncPausedHelp(card)) : null,
     card.public ? h('p', {className:'card-row'}, SYNC_PUBLIC + ' Choose what to do in Backup settings.') : null,
-    card.last_error || notSynced.length ? h('div', {className:'sync-details', 'data-key':'sync-details'}, h('ul', {}, card.last_error ? h('li', {'data-key':'sync-last-error'}, syncLastError(card)) : null, notSynced.map((f, i) => h('li', {'data-key':'sync-not-synced-' + i}, 'Not synced: ' + f.name + (f.why ? ' (' + f.why + ')' : ''))))) : null);
+    card.last_error || notSynced.length ? h('div', {className:'sync-details', 'data-key':'sync-details'}, h('ul', {}, card.last_error ? h('li', {'data-key':'sync-last-error'}, syncLastError(card)) : null, notSynced.map((f, i) => h('li', {'data-key':'sync-not-synced-' + i}, 'Not synced: ' + f.name + (f.why ? ' (' + f.why + ')' : ''))), card.not_synced_more ? h('li', {'data-key':'sync-not-synced-more'}, 'And ' + card.not_synced_more + ' more') : null)) : null);
 }
 // The add-on is off: what the card knew is dropped, the 15 s status look stops (ORCH-960), and turning it on again
 // offers "On this computer only" in the review line (wasOff).
@@ -820,7 +820,7 @@ function syncCard(settings) {
     }))) : null;
   const notSynced = array(card?.not_synced);
   const details = card && card.mode !== 'off' && (card.last_error || notSynced.length) ? h('div', {className:'sync-details', id:'sync-details', 'data-key':'sync-details'},
-    h('ul', {}, card.last_error ? h('li', {'data-key':'sync-last-error'}, syncLastError(card)) : null, notSynced.map((f, i) => h('li', {'data-key':'sync-not-synced-' + i}, 'Not synced: ' + f.name + (f.why ? ' (' + f.why + ')' : ''))))) : null;
+    h('ul', {}, card.last_error ? h('li', {'data-key':'sync-last-error'}, syncLastError(card)) : null, notSynced.map((f, i) => h('li', {'data-key':'sync-not-synced-' + i}, 'Not synced: ' + f.name + (f.why ? ' (' + f.why + ')' : ''))), card.not_synced_more ? h('li', {'data-key':'sync-not-synced-more'}, 'And ' + card.not_synced_more + ' more') : null)) : null;
   const status = card && card.mode !== 'off' ? syncStatusLine(card) : null;
   const retry = () => { const b = button('Try again', 'outline sm', () => { syncUi.failed = false; render(); return syncLoad(); }); b.dataset.key = 'sync-unread-retry'; return b; };
   const unread = card ? null : syncUi.failed
@@ -940,13 +940,18 @@ function copyChooseBody(copy) {
       h('div', {className:'row'}, copyButton('Cancel', 'quiet', 'copy-cancel', () => { copyUi.choose = null; copyUi.error = ''; render(); }),
         copyButton(copy.on ? 'Use this folder' : 'Turn on', 'primary', 'copy-turn-on', copyTurnOn, !copyFolder())))];
 }
+// Which files those are: the first five by name (a copy made by an older orch has only the number).
+function copyLeftNames(copy) {
+  const names = array(copy.left_out_names).slice(0, 5), more = copy.left_out - names.length;
+  return names.length ? ': ' + names.join(', ') + (more > 0 ? ' and ' + more + ' more' : '') : '';
+}
 function copyOnBody(copy) {
   const row = (key, title, says, action) => h('div', {className:'card-row set-item', 'data-key':key}, h('div', {className:'grow'}, h('h3', {}, title), h('p', {className:'meta'}, says)), action || null);
   const copying = copy.shown === 'copying', problem = copy.shown === 'problem', damaged = !!copy.key_damaged;
   const show = () => copyButton('Show code', 'outline sm', 'copy-code-show', copyShowCode);
   const days = Math.floor((now() - new Date(copy.last_ok)) / 864e5);
   const last = copy.last_ok ? capitalise(time(copy.last_ok)) + (problem && days > 1 ? ', ' + days + ' days ago' : '') + ' · ' + Number(copy.files || 0).toLocaleString('en-US') + (copy.files === 1 ? ' file' : ' files') + ' · ' + syncSize(copy.bytes) + '. The last 14 days stay.' : '';
-  const left = copy.last_ok && copy.left_out ? ' Left out: ' + copy.left_out + (copy.left_out === 1 ? ' file' : ' files') + ' that may be a key or a link.' : '';
+  const left = copy.last_ok && copy.left_out ? ' Left out: ' + copy.left_out + (copy.left_out === 1 ? ' file' : ' files') + ' that may be a key or a link' + copyLeftNames(copy) + '.' : '';
   return [
     problem ? h('div', {className:'sync-warn', role:'alert', 'data-key':'copy-problem'}, h('p', {}, String(copy.problem || 'The copy was not made. Try again.')),
       // ORCH-5508: a damaged key never gets better by trying again; the way on is the folder choice (a new copy, a new code)
