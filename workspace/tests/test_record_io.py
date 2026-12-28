@@ -325,7 +325,8 @@ from orch.collect_execjson import _hash, detail_name
 from orch.errors import Refused
 from orch.hider import Hider, NoHiderError
 from orch.phone_view import redact
-from orch.record_files import MAX_INPUT, file_ok""".splitlines()
+from orch.record_files import MAX_INPUT, file_ok
+from orch.record_schema import SCHEMA as _SCHEMA""".splitlines()
 )
 SAFE_EXCEPTIONS = {
     "ValueError",
