@@ -32,7 +32,6 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-import re
 import shutil
 import stat
 import subprocess
@@ -234,6 +233,9 @@ class _Held:
                     f.write(text)
         return p
 
+    def part(self, folder: Path) -> _Part:
+        return _Part(self, folder)
+
     def end(self) -> None:
         if not self.f.closed:
             self._clean_up()
@@ -337,6 +339,16 @@ class _View:
         return out
 
 
+class _Part:
+    """A folder further down in a held one, with its names in the same list: one open file for all of them."""
+
+    def __init__(self, held: _Held, folder: Path):
+        self.folder, self._held = folder, held
+
+    def take(self, name: str, text: str | None = None) -> Path:
+        return self._held.take(str((self.folder / name).relative_to(self._held.folder)), text)
+
+
 def _has_git(d: Path) -> bool:
     """A project's folder; not one where another helper's sandbox only holds the name (_hold_all)."""
     g = d / ".git"
@@ -360,13 +372,16 @@ def _hold(view: _View, held: _Held, name: str, text: str | None = None) -> None:
     view.shut.add(str(p))
 
 
-def _git_folder(view: _View, g: Path, st: dict, base: Path, own: Path | None = None) -> _Held:
+def _git_folder(
+    view: _View, g: Path, st: dict, base: Path, own: Path | None = None, held=None
+) -> _Held | _Part:
     """What git runs or follows, in a git folder that is open for writing: its hooks and settings, and the
     file that names another folder for them. The git folders of submodules (`modules`) as a whole: a helper
     changes a submodule's files, a person commits them there. git's notes about separate copies: all of them,
     but with `own` (the note of the ticket's own copy, there or not yet) only the ones there are of others."""
     st["gits"].add(g)
-    st["held"].append(held := _Held(base, g))
+    if held is None:
+        st["held"].append(held := _Held(base, g))
     _hold(view, held, "hooks")
     _hold(view, held, "commondir", ".\n")
     _hold(view, held, "config.worktree", "")
@@ -410,32 +425,57 @@ def _linked(view: _View, top: Path, st: dict, base: Path) -> None:
     """In `top`, a folder that is open for writing: git folders with a name of their own, submodules and
     further working copies."""
     from orch import sandbox_later
-    from orch.sandboxrun import git_home
 
     places = st["places"][top]
+    for p in places["turned"]:  # the link itself cannot be held
+        if view.is_open(p):
+            view.pin(p.parent, top)
+            view.lock(p)
+            view.shut.add(str(p))
     git = {p: sandbox_later.git_folders(p) for p in places["linked"]}
+    if not git and not places["homes"]:
+        return
+    st["held"].append(held := _Held(base, top))
     # the shared folders first: what is a note in one of them is closed with it
     homes = [*places["homes"], *(g[0] for g in git.values() if g), *(g[-1] for g in git.values() if g)]
     for g in dict.fromkeys(homes):
-        if g in st["gits"] or ".orch" in g.parts[len(top.parts) :] or not view.is_open(g):
+        if g in st["gits"] or not view.is_open(g):
             continue
-        view.pin(g, top)
-        held = _git_folder(view, g, st, base)
-        if re.search(rb"bare\s*=\s*true", git_home(g)):  # else a folder that names it is looked at below
-            _named_in_settings(view, st, base, g, g, g, held, held)
+        # it can lie in another open folder than the one that names it
+        tops = [t for t in st["places"] if g != t and g.is_relative_to(t)]
+        near = max(tops, key=lambda t: len(t.parts), default=None)
+        if near is None or _orchs(g, near):
+            view.lock(g)
+            view.shut.add(str(g))
+            continue
+        view.pin(g, near)
+        if near == top:
+            part = held.part(g)
+        else:
+            st["held"].append(part := _Held(base, g))
+        _git_folder(view, g, st, base, held=part)
+        _hold(view, part, ".git")  # git would take that for the project
+        _named_in_settings(view, st, base, g, g, g, part, part)
     for p in sorted(git):
         if not view.is_open(p):
             continue
         view.pin(p, top)
         view.lock(p / ".git")
         view.shut.add(str(p / ".git"))
-        st["held"].append(names := _Held(base, p))
+        names = held.part(p)
         if git[p]:
-            held = None
-            if view.is_open(git[p][0]):
-                st["held"].append(held := _Held(base, git[p][0]))
-            _named_in_settings(view, st, base, git[p][0], p, p, names, held, git[p][-1])
+            g, in_g = git[p][0], None
+            if g.is_relative_to(top):
+                in_g = held.part(g)
+            elif view.is_open(g):
+                st["held"].append(in_g := _Held(base, g))
+            _named_in_settings(view, st, base, g, p, p, names, in_g, git[p][-1])
         _hold_all(view, names, st, base)
+
+
+def _orchs(p: Path, top: Path) -> bool:
+    """Is p in an orch folder below top?"""
+    return ".orch" in p.parts[len(top.parts) :]
 
 
 def _project(view: _View, p: Path, st: dict, base: Path, copy: Path | None) -> None:
@@ -477,7 +517,11 @@ def _named_in_settings(
             continue
         if base not in (work, g):  # in another folder the helper may write
             st["held"].append(other := _Held(tmp_base, base))
-        _hold(view, held if base == work else git if base == g else other, name)
+        held_in = held if base == work else git if base == g else other
+        if view.is_open(base / name):
+            _hold(view, held_in, name)
+        else:  # closed or hidden: closing it here would show it. One that is opened later: see _wrap
+            st["named"].append((held_in, name))
 
 
 def _git(view: _View, work: Path, st: dict, base: Path, names: _Held) -> None:
@@ -746,7 +790,7 @@ def _wrap(box, exe: str, argv: list[str], env: dict) -> tuple[list[str], dict]:
     from orch import sandbox_later
     from orch.sandboxrun import git_places, projects
 
-    st["gits"] = set()
+    st["gits"], st["named"] = set(), []
     shops = projects(work) if work == root else []
     group = view.real(box.copies) if box.copies else None
     there = [d for p in shops if group and (d := group / p.name).is_dir() and not d.is_symlink()]
@@ -757,7 +801,9 @@ def _wrap(box, exe: str, argv: list[str], env: dict) -> tuple[list[str], dict]:
     homes = [g for p in links for g in sandbox_later.git_folders(p)] + places[work]["homes"]
     also = [work, *([group] if group else []), *there, *shops, *places[work]["found"], *links]
     also += [
-        g for g in homes if ".git" not in g.parts and any(g != t and g.is_relative_to(t) for t in places)
+        g
+        for g in homes
+        if ".git" not in g.parts and any(g != t and g.is_relative_to(t) and not _orchs(g, t) for t in places)
     ]
     st["also"] = tuple(dict.fromkeys(also))
     st["never"] = tuple(
@@ -770,6 +816,9 @@ def _wrap(box, exe: str, argv: list[str], env: dict) -> tuple[list[str], dict]:
         _projects(box, view, work, st, base)
     for top in places:
         _linked(view, top, st, base)
+    for held, name in st["named"]:
+        if view.is_open(held.folder / name):
+            _hold(view, held, name)
     looks = [view.real(p) for p in box.looks]
     copies = view.real(box.copies) if box.copies else None
     made = [p for p in copies.iterdir() if p.is_dir() and not p.is_symlink()] if copies else []
@@ -801,8 +850,8 @@ def _wrap(box, exe: str, argv: list[str], env: dict) -> tuple[list[str], dict]:
     out += [*view.args(), *view.link_args()]
     if len(out) > 8900:  # bubblewrap itself takes 9000
         raise OSError(
-            f"No helper started: {root} holds more git projects and working copies than the sandbox can keep "
-            "apart. Remove working copies you no longer need, then start the ticket again."
+            f"No helper started: {root} holds more git projects, submodules and working copies than the "
+            "sandbox can keep apart. Remove some, or start the ticket in a smaller folder."
         )
     out += ["--remount-ro", "/", "--chdir", str(work), "--"]
     ways = json.dumps({"port": port, "local": r.local_names()})

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import resource
 import socket
 import subprocess
 import sys
@@ -443,6 +444,67 @@ def test_a_bare_project_and_its_working_copies_stay_closed(ws, inside, tmp_path_
 
 
 @limited
+@pytest.mark.parametrize("decoy", ["mkdir .git", "mkdir -p .git/x", "echo x > .git"])
+def test_a_decoy_in_a_bare_project_opens_nothing(ws, inside, decoy):  # noqa: F811
+    bare = ws / "repo.git"
+    git(ws, "clone", "-q", "--bare", str(ws / "app"), str(bare))
+    text = (bare / "config").read_text(encoding="utf-8").replace("bare = true", "bare = yes")
+    (bare / "config").write_text(text + "[core]\n hooksPath = .husky\n", encoding="utf-8")
+    subprocess.run(["/bin/sh", "-c", decoy], cwd=bare, check=True)  # as if from an earlier turn
+    for _ in range(2):
+        _closed_to(ws, inside, bare / "hooks" / "pre-receive", bare / ".husky" / "x")
+        out, rc = inside(ws, ws.tids[0], f"echo x >> '{bare}/config'")
+        assert rc != 0, out
+
+
+@limited
+def test_a_forged_git_file_shows_no_secrets(ws, inside):  # noqa: F811
+    tid, orch = ws.tids[0], ws / ".orch"
+    for d in ("secrets", "run/other"):
+        (orch / d).mkdir(parents=True, exist_ok=True)
+        (orch / d / "key").write_text("planted", encoding="utf-8")
+    for name, to in (("x1", "../.orch/tickets"), ("x2", "../fake")):
+        (ws / name).mkdir()
+        (ws / name / ".git").write_text(f"gitdir: {to}\n", encoding="utf-8")
+    (ws / "fake").mkdir()
+    for named in ("secrets", "run"):
+        (ws / "fake" / "config").write_text(f"[core]\n hooksPath = {orch}/{named}\n", encoding="utf-8")
+        out, rc = _try(inside, ws, f"cat '{orch}/secrets/key' '{orch}/run/other/key'")
+        assert rc != 0 and "planted" not in out, (tid, out)
+
+
+@limited
+def test_hooks_in_a_submodule_and_many_submodules_start(ws, inside):  # noqa: F811
+    d, _ = _further_copy(ws, "submodule")
+    top = ws / "app"
+    for named in (d, d.parent):  # the submodule itself, and a folder with one in it
+        git(top, "config", "core.hooksPath", str(named.relative_to(top)))
+        out, rc = inside(ws, ws.tids[0], f"echo x > '{top}/work' && ! echo x > '{d}/pre-commit'")
+        assert rc == 0 and not (d / "pre-commit").exists(), out
+    git(top, "config", "--unset", "core.hooksPath")
+    for n in range(120):
+        (top / "many" / str(n)).mkdir(parents=True)
+        (top / "many" / str(n) / ".git").write_text("gitdir: ../../.git/modules/gone\n", encoding="utf-8")
+    before = resource.getrlimit(resource.RLIMIT_NOFILE)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (len(os.listdir("/dev/fd")) + 90, before[1]))
+    try:
+        out, rc = inside(ws, ws.tids[0], f"cd '{top}/many/7' && echo x > work && ! mkdir .github/hooks")
+    finally:
+        resource.setrlimit(resource.RLIMIT_NOFILE, before)
+    assert rc == 0, out
+    assert not (top / "many" / "7" / ".github").exists(), "a name taken only while the helper works"
+
+
+@limited
+def test_a_git_link_closes_its_folder_and_stops_no_start(ws, inside):  # noqa: F811
+    d = ws / "app" / "lib" / "z"
+    d.mkdir(parents=True)
+    (d / ".git").symlink_to("nowhere")
+    out, rc = inside(ws, ws.tids[0], f"cd '{d.parent}' && echo x > work && ! ln -sfn /tmp z/.git && ! mv z y")
+    assert rc == 0 and os.readlink(d / ".git") == "nowhere", out
+
+
+@limited
 def test_a_forged_git_file_opens_nothing(ws, inside):  # noqa: F811
     cache = ws / "app" / ".claude" / "cache"
     store = ws / ".orch" / "addons" / "x" / "git"
@@ -810,8 +872,11 @@ def test_every_place_where_git_works_is_found(tmp_path):
     assert got["linked"] == ["venv/two"] and got["homes"] == ["bare.git"] and got["shut"] == []
     (tmp_path / "clients" / "b").mkdir()
     (tmp_path / "clients" / "b" / ".git").symlink_to("../acme/.git")
-    with pytest.raises(OSError, match="is a link"):
-        sandboxrun.git_places(tmp_path)
+    (tmp_path / "bare.git" / ".git").mkdir()  # a decoy, empty and with something in it
+    assert sandboxrun.git_places(tmp_path)["homes"] == [tmp_path / "bare.git"]
+    (tmp_path / "bare.git" / ".git" / "x").write_text("", encoding="utf-8")
+    got = sandboxrun.git_places(tmp_path)
+    assert got["homes"] == [tmp_path / "bare.git"] and got["turned"] == [tmp_path / "clients" / "b"]
 
 
 def test_a_search_that_does_not_finish_starts_no_helper(tmp_path, monkeypatch):

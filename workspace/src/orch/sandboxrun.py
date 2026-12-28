@@ -157,29 +157,27 @@ def git_places(root: Path) -> dict[str, list[Path]]:
     """Where git works below this folder, however far down, by what a helper cannot take away: `found`: a .git
     folder lies in it (but for those projects() names); `linked`: its .git is a file (submodules, further
     working copies, projects that keep their git folder elsewhere); `homes`: git folders with another name
-    (bare ones too), known by their settings file, which stays closed; `shut`: nobody can look into it."""
+    (bare ones too), known by their settings file, which stays closed, whatever else lies in them; `turned`:
+    its .git is a link, which cannot be kept closed by itself; `shut`: nobody can look into it."""
     known = set(projects(root))
-    out: dict[str, list[Path]] = {"found": [], "linked": [], "homes": [], "shut": []}
+    out: dict[str, list[Path]] = {"found": [], "linked": [], "homes": [], "turned": [], "shut": []}
     for d, inside in _look(root, (".git", ".orch")):
         if inside is None:
             out["shut"].append(d)
         if inside is None or d == root:
             continue
+        if home := git_home(d):  # first: a helper could put a .git into it
+            out["homes"].append(d)
         if ".git" in inside:
-            out["found"] += [d] if d not in known else []
+            held = home and not any((d / ".git").iterdir())  # only the name, while a helper works here
+            out["found"] += [d] if d not in known and not held else []
             continue
         with contextlib.suppress(FileNotFoundError, NotADirectoryError, PermissionError):
             mode = (d / ".git").lstat().st_mode
             if stat.S_ISLNK(mode):
-                raise OSError(
-                    f"No helper started: {d / '.git'} is a link, and the sandbox cannot keep a link closed. "
-                    "Put the real folder there, then start the ticket again."
-                )
-            if stat.S_ISREG(mode):
+                out["turned"].append(d)
+            elif stat.S_ISREG(mode):
                 out["linked"].append(d)
-                continue
-        if git_home(d):
-            out["homes"].append(d)
     return out
 
 

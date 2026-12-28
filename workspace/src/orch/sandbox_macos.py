@@ -423,9 +423,10 @@ def _orch_rules(root: str, run: str, tids: list[str], tops: list[str], others: l
 
 def profile(
     box, *, private: str, tools: str, port: int, local_ports=(), program=(), tty: str | None = None,
-    hold=lambda folder: None,
+    hold=lambda folder, inside: None,
 ) -> str:  # fmt: skip
-    """`hold` is given each folder in which the name .github must be taken while the helper works."""
+    """`hold` is given a folder and the folders in it in which the name .github must be taken while the helper
+    works."""
     home, root, work = _real(box.home), _real(box.root), _real(box.work)
     if _under(home, root) or _under(home, work):
         raise OSError(
@@ -433,7 +434,7 @@ def profile(
             "into a folder of its own, or: orch config set sandbox.mode off"
         )
     from orch import runtoken, sandbox_later
-    from orch.sandboxrun import git_home, git_places, plain_store, projects, stores
+    from orch.sandboxrun import git_places, plain_store, projects, stores
 
     plain_store(Path(root, ".orch"))
     shops = [_real(p) for p in projects(Path(root))]
@@ -457,13 +458,16 @@ def profile(
     # a helper could make .github with hooks in it, and macOS cannot tell that from an empty one
     tops = list(dict.fromkeys((root, work, *shops, *mine, *deep)))
     open_tops = list(dict.fromkeys((work, *mine)))
-    links = [*here["linked"], *(str(p) for t in mine if t != work for p in git_places(Path(t))["linked"])]
+    there = [git_places(Path(t)) for t in mine if t != work]
+    links = [*here["linked"], *(str(p) for x in there for p in x["linked"])]
+    turned = [*here["turned"], *(str(p) for x in there for p in x["turned"])]
     tops = list(dict.fromkeys((*tops, *links)))
     # git folders with a name of their own, but for those handled above
     named = [str(g) for p in links for g in sandbox_later.git_folders(Path(p))]
     homes = [
         g for g in dict.fromkeys((*here["homes"], *named))
-        if any(g != t and _under(g, t) for t in open_tops) and not any(_under(g, c) for c in commons)
+        if any(g != t and _under(g, t) and "/.orch/" not in g[len(t) :] + "/" for t in open_tops)
+        and not any(_under(g, c) for c in commons)
     ]  # fmt: skip
     # where this helper may write, and the projects there
     also = [
@@ -477,19 +481,20 @@ def profile(
     ]
     closed = _closed(tops, [*ours, *mine, *shops, *deep, *links], home, also)
     closed += [os.path.join(p, ".git") for p in links]
-    closed += [os.path.join(g, n) for g in homes for n in (*_GIT_LATER, "worktrees")]
-    for g in map(Path, here["homes"]):
-        if re.search(rb"bare\s*=\s*true", git_home(g)):  # else a folder that names it was looked at
-            closed += [
-                str(d / n) for d, n in sandbox_later.named_in_settings(g, g, g, tuple(map(Path, also)))
-            ]
+    closed += [os.path.join(g, n) for g in homes for n in (*_GIT_LATER, "worktrees", ".git")]
+    closed += turned  # their .git is a link
+    never = tuple(Path(f(os.path.join(home, d))) for d in _COPIES for f in (str, _real))
+    for g in map(Path, homes):
+        closed += [
+            str(d / n) for d, n in sandbox_later.named_in_settings(g, g, g, tuple(map(Path, also)), never)
+        ]
     fixed = [*ours, *shops, *mine, *(os.path.join(p, ".github") for p in tops)]
     for p in deep:  # nor a folder above one: its name could be given to another
         while p != root:
             fixed.append(p)
             p = os.path.dirname(p)
-    for p in (*links, *homes):  # nor their git folders, and the folders above
-        while any(p != t and _under(p, t) for t in open_tops):
+    for p in (*links, *homes, *named, *turned):  # nor their git folders, and the folders above
+        while any(p != t and _under(p, t) for t in (*open_tops, *write)):
             fixed.append(p)
             p = os.path.dirname(p)
     places = list(dict.fromkeys([root, work, *mine, *(_real(p) for p in box.looks)]))
@@ -500,8 +505,8 @@ def profile(
         while p not in places and (p := os.path.dirname(p)) not in places:
             fixed.append(p)
     for p in tops:
-        if any(_under(p, w) for w in write):
-            hold(p)
+        if p not in links and any(_under(p, w) for w in write):
+            hold(p, [x for x in links if _under(x, p)] if p in open_tops else [])
     copies = " ".join(f'(regex #"{r}")' for r in own)
     reads = [
         *program,
@@ -662,11 +667,12 @@ def wrap(box, argv: list[str], env: dict) -> tuple[list[str], dict]:
             (p / ".git" / "worktrees").mkdir(exist_ok=True)
     held = mine["held"] = []
 
-    def hold(top: str) -> None:
+    def hold(top: str, inside: list[str]) -> None:
         # until the last helper there ends
         held.append(names := sandbox_linux._Held(sandbox_linux._base(), Path(top)))
-        if not os.path.lexists(os.path.join(top, ".github")):
-            names.take(".github")
+        for d in (top, *inside):
+            if not os.path.lexists(os.path.join(d, ".github")):
+                names.take(os.path.relpath(os.path.join(d, ".github"), top))
 
     folder = Path(tempfile.mkdtemp(prefix="orch-limits-"))  # outside the helper's reach but for `tools`
     mine["folder"] = str(folder)

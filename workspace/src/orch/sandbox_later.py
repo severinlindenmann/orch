@@ -3,6 +3,7 @@ that says which these are, for both engines (sandbox_macos, sandbox_linux). It o
 
 from __future__ import annotations
 
+import contextlib
 import os
 import sys
 import unicodedata
@@ -114,8 +115,14 @@ def git_folders(d: Path) -> tuple[Path, ...]:
         own = _real(d / where)
         if word != "gitdir" or not where or not own.is_dir():
             return ()
-        note = own / "commondir"
-        common = _real(own / note.read_text(encoding="utf-8").strip()) if note.is_file() else own
+        common = own
+        with contextlib.suppress(FileNotFoundError):
+            common = _real(own / (own / "commondir").read_text(encoding="utf-8").strip())
+    except PermissionError as e:
+        raise OSError(
+            f"No helper started: orch cannot read {e.filename}. Open it for your account (chmod u+rwx), "
+            "then start the ticket again."
+        ) from None
     except (OSError, ValueError):
         return ()
     return tuple(dict.fromkeys((common if common.is_dir() else own, own)))
@@ -139,18 +146,25 @@ def _elsewhere(p: Path, work: Path, also, never, key: str) -> tuple[Path, str] |
     """(folder, first name) to close for a place in `work` or another folder the helper may write. Refused
     where closing it would close a whole project or folder the helper works with, or orch's own folder, whose
     private parts are hidden by what lies over it."""
-    base = max(
-        (b for b in (work, *also) if _below(p, b) is not None), key=lambda b: len(b.parts), default=None
-    )
+    known = (work, *also)
+    linked = {f for f in also if (f / ".git").is_file()}
+    # a submodule itself lies in the folder around it
+    bases = [b for b in known if (n := _below(p, b)) or (n is not None and b not in linked)]
+    base = max(bases, key=lambda b: len(b.parts), default=None)
     if base is None:
         if any(_below(p, n) is not None for n in never):
             raise _refused(key, p)
         return None
-    names, known = _below(p, base), (work, *also)
-    while names and any(_below(f, base / names[0]) is not None for f in known):
+    names = _below(p, base)
+    way = [*map(_same, names)]
+    while len(names) > 1 and any(_below(f, base / names[0]) is not None for f in known):
         base, names = base / names[0], names[1:]  # a folder above a project: it cannot be moved either
-    if not names or _same(names[0]) == ".orch":
+    if not names or ".orch" in way[: len(way) - len(names) + 1]:
         raise _refused(key, p)
-    if base != work and os.path.lexists(base / names[0] / ".git"):
+    place = base / names[0]
+    # hooks that are a submodule, or have one in them, are closed with it; a project or an open folder is not
+    if any(_below(f, place) is not None and f not in linked for f in known):
+        raise _refused(key, p)
+    if base != work and (place / ".git").is_dir():
         raise _refused(key, p)
     return base, names[0]
