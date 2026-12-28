@@ -4,7 +4,7 @@ import json
 import os
 import time
 
-from orch_dashboard.events import Revisions
+from orch_dashboard.events import FULL_MOST, Revisions
 
 
 def _ws(tmp_path):
@@ -188,7 +188,9 @@ def test_a_file_changed_in_place_is_still_seen(tmp_path):
         time.sleep(1.5)
         before = rev.seen
         _touch(root / ".orch" / "tickets" / "t_aaaaaa.json", '{"id": "t_aaaaaa", "title": "by hand"}')
-        end = time.monotonic() + 5
+        # what the watcher promises, not how fast this computer is: the next full look comes after 100 times one
+        # look, FULL_MOST at the latest (a look of 0.05 s on a busy computer already passed the 5 s waited here)
+        end = time.monotonic() + FULL_MOST + 15
         while rev.seen == before and time.monotonic() < end:
             time.sleep(0.05)
         assert rev.seen != before

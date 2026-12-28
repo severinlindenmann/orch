@@ -36,9 +36,10 @@ FIXTURE = (
 )
 # shows the screen, then writes the first key it gets to a file and says "answered"
 SHOW = (
+    # raw first: setraw throws away a key that came before it, and the test answers as soon as it sees the screen
     "import sys, termios, tty\n"
-    "sys.stdout.write(open(sys.argv[1], encoding='utf-8').read().replace('\\n', '\\r\\n')); sys.stdout.flush()\n"
     "tty.setraw(0)\n"
+    "sys.stdout.write(open(sys.argv[1], encoding='utf-8').read().replace('\\n', '\\r\\n')); sys.stdout.flush()\n"
     "k = sys.stdin.read(1)\n"
     "open(sys.argv[2], 'w').write(k)\n"
     "sys.stdout.write('\\x1b[2J\\x1b[Hanswered\\r\\n'); sys.stdout.flush()\n"
