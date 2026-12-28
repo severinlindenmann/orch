@@ -121,9 +121,8 @@ try {
   must(await until(async () => (await top()) > 1000), 'the chat opens at its end');
   // the answer is held until the pictures are taken: a busy computer cannot miss the loading line (ORCH-6460)
   let release; Object.assign(line, { hold: new Promise((ok) => { release = ok; }), only: '/v1/phone/messages' });
-  // up again each time, as a person would: a redraw at the wrong moment can swallow one scroll
-  const scrollUp = () => pane.evaluate((el) => new Promise((done) => { el.scrollTop = 200; requestAnimationFrame(() => requestAnimationFrame(() => { el.scrollTop = 0; done(); })); }));
-  must(await until(async () => { if ((await page.locator('[data-older]').innerText()) === 'Loading earlier messages…') return true; await scrollUp(); return false; }), 'the row says that it loads');
+  await pane.evaluate((el) => { el.scrollTop = 0; });
+  must(await until(async () => (await page.locator('[data-older]').innerText()) === 'Loading earlier messages…'), 'the row says that it loads');
   for (const [w, h] of [[1920, 1080], [1280, 800], [390, 844]]) { await page.setViewportSize({ width: w, height: h }); await pane.evaluate((el) => { el.scrollTop = 0; }); await page.screenshot({ path: OUT + `/badline-2b-loading-${w}.png` }); }
   release(); Object.assign(line, { hold: null, only: null });
   must(await until(async () => (await shown('Off')).join('|') === off.join('|')), 'scrolling up brings the older ones back, in order');
