@@ -90,6 +90,16 @@ echo "$made"
 th=$SECONDS
 while ! started="$(winvm start "$NAME" 2>&1)"; do
   echo "$started"
+  # A slow boot on a busy host (ORCH-6529: a small clone answered only after 7 to 14 min): the clone runs on, so
+  # keep asking it for WINVM_BOOT_WAIT seconds; still silent is the host, not the commit (exit 78, counted).
+  case "$started" in *"sshd not reachable"*)
+    tb=$SECONDS
+    until winvm ssh "$NAME" exit >/dev/null 2>&1; do
+      [ $((SECONDS - tb)) -lt "${WINVM_BOOT_WAIT:-1200}" ] || HOST_RC=$HOST_SLOW host_full "$NAME did not finish booting"
+      echo "$NAME is still booting: waiting"; sleep "${WINVM_SLOT_PAUSE:-60}"
+    done
+    break ;;
+  esac
   guard_said "$started" || exit 1
   # No room for this size: go on with a small clone rather than test nothing (ORCH-6529, 4 GB free for days).
   if [ "${MEM%G}" -gt "${SMALL_MEM%G}" ]; then

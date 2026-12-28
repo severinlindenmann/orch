@@ -329,6 +329,7 @@ case $1 in
          if [ $n -le "${GUARD_REFUSE:-0}" ]; then
            echo "vm-guard: no room to start o1127: memory: VMs book 36 GB, o1127 needs 8, budget is 40 GB. Stop a test VM first: w82 (4 GB)." >&2
            echo "winvm: not started: no room on the host (see above)" >&2; exit 1; fi
+         if [ -n "${SLOW_BOOT:-}" ]; then echo "winvm: sshd not reachable on port 2202 after 300s" >&2; exit 1; fi
          if [ $n -le "${OTHER_FAIL:-0}" ]; then echo "winvm: vm-guard log: ssh did not come up" >&2; exit 1; fi
          echo "o1127 started" ;;
   run) case " $* " in *" --detach "*) echo "job j42 started" ;; *setup.ps1*) exit ${SETUP_RC:-0} ;; esac; exit 0 ;;
@@ -340,6 +341,7 @@ case $1 in
           stuck) sleep 1; echo "....... [ 91%]"; echo "winvm: job j42 still running after 540s"; exit 124 ;;
         esac
         echo "42 passed"; exit 0 ;;
+  ssh) if [ "$3" = exit ] && [ $(bump pings) -le "${SLOW_BOOT:-0}" ]; then exit 255; fi; exit 0 ;;
   *) exit 0 ;;
 esac
 """
@@ -385,6 +387,21 @@ def test_a_clone_asked_for_small_is_never_made_bigger(tmp_path):
     r, _ = _guard_run(tmp_path, GUARD_REFUSE="1", WINVM_MEM="2G", WINVM_CPUS="1")
     assert r.returncode == 0, r.stdout + r.stderr
     assert [c for c in (tmp_path / "calls").read_text().splitlines() if c.startswith("create")] == ["create o1127 1 2G"]
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
+def test_a_clone_that_boots_slowly_is_waited_for(tmp_path):
+    r, _ = _guard_run(tmp_path, SLOW_BOOT="2")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert r.stdout.count("o1127 is still booting: waiting") == 2
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
+def test_a_clone_that_never_finishes_booting_is_host_busy_not_a_failure(tmp_path):
+    r, out = _guard_run(tmp_path, SLOW_BOOT="99", WINVM_BOOT_WAIT="0")
+    assert r.returncode == 78, r.stdout + r.stderr
+    assert "did not finish booting" in (out / "host-full.txt").read_text()
+    assert "setup.ps1" not in (tmp_path / "calls").read_text()
 
 
 @pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
