@@ -1061,11 +1061,14 @@ def cmd_loop(args, root: Path) -> int:
         finally:
             if srv:
                 srv.shutdown()
+                srv.server_close()
             if not updated:
                 service.forget(root, nonce)
         if updated:  # new code installed: the same process (pid, start time, record) runs it from the start
             print(f"orch monitor: new code installed, starting again {api.iso(time.time())}", flush=True)
             sys.stdout.flush()
+            if srv:  # on the same port: orch and the dashboard keep the page's address from the start (ORCH-6527)
+                os.environ["ORCH_PREFERRED_PORT"] = str(srv.server_address[1])
             try:
                 os.execv(sys.executable, [sys.executable, *sys.orig_argv[1:]])
             except OSError as e:
