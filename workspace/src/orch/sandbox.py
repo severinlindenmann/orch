@@ -132,6 +132,22 @@ def workspace(root: Path | None) -> dict:
     return _workspace(_mine(root) if root is not None else {})
 
 
+def listed(root: Path) -> dict:
+    """For the list of all settings: {} while it was left at its default, or there is no orch home that could
+    hold it, so that list stays as it was. A file that cannot be read says so."""
+    try:
+        _file()
+    except Refused:
+        return {}
+    try:
+        s = workspace(root)
+    except Refused:
+        return dict.fromkeys(KEYS, "cannot be read")
+    if s == DEFAULT:
+        return {}
+    return {k: ",".join(v) if isinstance(v := s[k.split(".", 1)[1]], list) else v for k in KEYS}
+
+
 def _stricter(key: str, a: str, b: str) -> str:
     order = MODES if key == "mode" else NETWORKS
     return a if order.index(a) >= order.index(b) else b
