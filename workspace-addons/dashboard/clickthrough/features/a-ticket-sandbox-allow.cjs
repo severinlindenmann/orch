@@ -4,7 +4,7 @@
 module.exports = {
   name: 'Ticket: Allow for this ticket, Take back',
   covers: ['answer', 'answer.take_back', 'review.answer'],
-  async run({ page, open, reload, act, until, must, orch, orchAsPerson }) {
+  async run({ page, open, reload, act, until, must, orch, orchAsPerson, shot }) {
     const id = JSON.parse(orchAsPerson('ticket', 'new', 'Add photos of the new shop', '--json')).id;
     orchAsPerson('config', 'set', 'sandbox.network', 'list');
     orchAsPerson('config', 'set', 'sandbox.mode', 'on');
@@ -21,6 +21,7 @@ module.exports = {
       must(/May your helper use these for this ticket\?/.test(await card.innerText()), 'one card asks for both');
       const folder = card.locator('[data-key="sandbox-q1"]'), address = card.locator('[data-key="sandbox-q2"]');
       must(/can’t find this folder/.test(await folder.innerText()), 'the folder that is not there says so');
+      await shot('asked', null, [[1280, 900], [1920, 1080], [390, 844]]);
       await folder.getByRole('button', { name: 'Check again' }).click();
       must(await folder.getByRole('button', { name: 'Allow for this ticket' }).count() === 0, 'a missing folder cannot be allowed');
       await act('answer', () => folder.getByRole('button', { name: 'Don’t allow' }).click());
@@ -33,6 +34,7 @@ module.exports = {
       await reload();
       await held.waitFor({ timeout: 20000 });
       must(/photos\.example\.com/.test(await held.innerText()), 'what is allowed stands after a reload');
+      await shot('allowed', null, [[1280, 900], [1920, 1080], [390, 844]]);
       await act('answer.take_back', () => held.getByRole('button', { name: 'Take back' }).click());
       await held.waitFor({ state: 'detached', timeout: 15000 });
       await reload();
@@ -45,6 +47,7 @@ module.exports = {
       await open('#review?card=' + encodeURIComponent(review));
       const swipe = page.locator('.swipe-card:not([aria-hidden])').first();
       await swipe.getByText('cards.example.com').first().waitFor({ timeout: 20000 });
+      await shot('review', null, [[1280, 900], [1920, 1080], [390, 844]]);
       await act('review.answer', async () => {
         await swipe.getByText('Allow for this ticket').first().click();
         await page.getByRole('button', { name: /Use Allow for this ticket/ }).click();

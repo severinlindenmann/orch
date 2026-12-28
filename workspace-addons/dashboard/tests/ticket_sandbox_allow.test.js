@@ -33,7 +33,7 @@ const ADDRESS = {question:'q2', kind:'address', what:'photos.example.com', shown
 test('one card for all places; each is allowed on its own, with the digest the page showed', async () => {
   const c = page(), t = ticket([FOLDER, ADDRESS]), card = c.ticketStopped(t);
   assert.match(text(card), /use these for this ticket\?orch stopped it at 2 places/);
-  assert.match(text(card), /Folder “Shop photos”Pictures\/Shop photos · look only, it can’t change or delete anything/);
+  assert.match(text(card), /Folder “Shop photos”Pictures\/Shop photos · look only, it can’t change or delete anything · opens when the helper starts next/);
   assert.match(text(card), /Address photos\.example\.comInternet · what the helper knows from this ticket can also be sent there/);
   await buttons(card)[2].onclick();
   await buttons(card)[1].onclick();

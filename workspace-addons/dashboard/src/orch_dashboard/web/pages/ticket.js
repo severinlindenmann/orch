@@ -2080,15 +2080,15 @@ function ticketStopped(t) {
   const row = x => {
     const key = 'sandbox-' + x.question;
     const say = (answer, done) => sandboxAct('answer', {ticket:t.id, question:x.question, digest:x.digest, answer}, done);
-    const no = word => ticketButton(word, 'ghost sm', () => say("Don't allow", 'Not allowed. The helper goes on without it.'), {'data-key':key + '-no'});
+    const no = word => ticketButton(word, 'ghost sm', () => say("Don't allow", 'Not allowed. The helper goes on without it.'), {'data-key':key + '-no', 'aria-label':word + ': ' + name});
     const folder = x.kind === 'folder', name = x.state === 'changed' ? 'A request that was changed' : sandboxName(x);
     const facts = x.state === 'changed' ? 'Its words are not the ones orch wrote, so it can’t be allowed. Your helper can ask again.'
       : x.state === 'never' ? clean(x.note)
       : x.state === 'gone' ? clean(x.shown) + ' · orch can’t find this folder any more. Was it moved, or is its disk unplugged?'
-      : folder ? clean(x.shown) + ' · look only, it can’t change or delete anything'
+      : folder ? clean(x.shown) + ' · look only, it can’t change or delete anything · opens when the helper starts next'
       : 'Internet · what the helper knows from this ticket can also be sent there';
-    const buttons = x.state === 'ok' ? [ticketButton('Allow for this ticket', 'outline sm', () => say('Allow for this ticket', folder ? 'Allowed. It opens when the helper starts next.' : 'Allowed for this ticket'), {'data-key':key + '-yes'}), no('Don’t allow')]
-      : x.state === 'gone' ? [ticketButton('Check again', 'outline sm', () => sandboxLook(t.id), {'data-key':key + '-again'}), no('Don’t allow')]
+    const buttons = x.state === 'ok' ? [ticketButton('Allow for this ticket', 'outline sm', () => say('Allow for this ticket', folder ? 'Allowed. It opens when the helper starts next.' : 'Allowed for this ticket'), {'data-key':key + '-yes', 'aria-label':'Allow for this ticket: ' + name}), no('Don’t allow')]
+      : x.state === 'gone' ? [ticketButton('Check again', 'outline sm', () => sandboxLook(t.id), {'data-key':key + '-again', 'aria-label':'Check again: ' + name}), no('Don’t allow')]
       : [no('OK, hide this')];
     return h('div', {className:'card-row', role:'group', 'aria-label':name, 'data-key':key}, h('div', {className:'grow'}, h('h3', {}, name), h('p', {className:'meta'}, facts),
       h('p', {className:'meta'}, x.state === 'never' || x.state === 'changed' ? 'Your helper goes on without it.' : 'Your helper says: “' + clean(x.why) + '”')), h('div', {className:'actions'}, buttons));
@@ -2104,7 +2104,7 @@ function ticketAllowed(t) {
   return h('section', {className:'story-section', 'data-key':'sandbox-allowed-' + t.id}, h('div', {className:'section-head'}, h('h2', {}, 'Allowed for this ticket'), h('span', {className:'meta'}, 'Ends when the ticket is done')),
     h('div', {className:'card'}, rows.map(x => h('div', {className:'card-row', role:'group', 'aria-label':sandboxName(x), 'data-key':'sandbox-held-' + x.question}, h('div', {className:'grow'}, h('h3', {}, sandboxName(x)),
       h('p', {className:'meta'}, (x.kind === 'folder' ? clean(x.shown) + ' · look only' : 'Internet') + ' · allowed by ' + (name(x.by) || 'you') + ', ' + time(x.at))),
-      ticketButton('Take back', 'ghost sm', () => sandboxAct('answer.take_back', {ticket:t.id, question:x.question}, x.kind === 'folder' ? 'Taken back. A helper that works now keeps it until it stops.' : 'Taken back'), {'data-key':'sandbox-back-' + x.question})))));
+      ticketButton('Take back', 'ghost sm', () => sandboxAct('answer.take_back', {ticket:t.id, question:x.question}, x.kind === 'folder' ? 'Taken back. A helper that works now keeps it until it stops.' : 'Taken back'), {'data-key':'sandbox-back-' + x.question, 'aria-label':'Take back: ' + sandboxName(x)})))));
 }
 // ORCH-4722: what the person should know for the answer (`orch ask --fact`; the names of the tasks a won't-do
 // question is about), as the Review card and the phone show it.
