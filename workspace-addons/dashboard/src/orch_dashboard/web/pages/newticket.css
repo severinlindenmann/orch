@@ -13,6 +13,7 @@
   align-self: flex-start; padding: 0; border: 0; background: transparent;
   color: var(--brand); text-decoration: underline; cursor: pointer; font-size: inherit;
 }
+.new-ticket .new-ticket-draft strong { color: var(--text); }
 .new-ticket-file-error { white-space: pre-line; margin: 0; }
 .new-ticket-file-error:empty, .new-ticket-files:empty { display: none; }
 .new-ticket-preview { max-height: 65vh; overflow: auto; }
