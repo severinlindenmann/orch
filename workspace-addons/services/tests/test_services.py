@@ -215,7 +215,7 @@ def test_a_start_that_stops_names_the_last_log_line(cli, fake, clock, ws):
     fake.start, fake.start_dies = dies_and_writes, True
     code, out = jrun(cli, "start", "web")
     assert code == 0 and "did not stay running" in out["next"]
-    assert "Its log ends with: getcwd: Operation not permitted" in out["next"]
+    assert "Its log ends with: getcwd: Operation not permitted. " in out["next"]
     assert "out of Documents, Desktop" in out["next"] and "orch services log web" in out["next"]
 
 
