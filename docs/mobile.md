@@ -80,6 +80,8 @@ saved; a failed save stops setup and asks for a new invitation.
 ## Install
 TestFlight: `.github/workflows/testflight.yml` (by hand or a tag `mobile-v*`) builds and uploads the app; details in
 `mobile/scripts/README-testflight.md`. For development, an Xcode build to the Simulator. The APNs key stays on the VPS.
+Smoothness budgets: `mobile/OrchMobileTests/PerfBudgets.swift` caps the counted work of each everyday moment; CI fails over it.
+Each phone release: run the feel check (`mobile/scripts/feel-check.txt`, also in "What to test") on the TestFlight build.
 
 ## Not included
 Android, iPad layout, more than one relay per phone.
