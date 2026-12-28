@@ -887,8 +887,8 @@ def test_a_red_group_whose_rerun_github_refuses_is_red_as_it_ended():
     assert not v.green and not v.retried and "lint FAILURE" in v.why and src.n == 3
 
 
-def _stopped_group(monkeypatch, brand, gate=True, after="SUCCESS", other=None):
-    """Group #7019 (27 Dec): brand ended at its time limit, gate failed over it, and GitHub called the whole
+def _stopped_group(monkeypatch, brand, final=True, after="SUCCESS", other=None):
+    """Group #7019 (27 Dec): brand ended at its time limit, final failed over it, and GitHub called the whole
     run "cancelled". Run 66 is an older one of the same commit that run 77 replaced."""
     monkeypatch.setattr(prwait.shutil, "which", lambda name: "/fake/gh")
     src, reran, clock = prwait.Live(PR), [], [0.0]
@@ -899,7 +899,7 @@ def _stopped_group(monkeypatch, brand, gate=True, after="SUCCESS", other=None):
 
     def look():
         src.last = [row("brand", after if reran else brand), row("light", "SUCCESS")]
-        src.last += [row("gate", after if reran else "FAILURE")] if gate else []
+        src.last += [row("final", after if reran else "FAILURE")] if final else []
         src.last += [row("contracts", other)] if other else []
         return src.last, ""
 
@@ -912,20 +912,20 @@ def _stopped_group(monkeypatch, brand, gate=True, after="SUCCESS", other=None):
     monkeypatch.setattr(prwait, "_run", gh)
     src.look, src.view = look, lambda: {"headRefOid": HEAD}
     src.head_runs = lambda head: [{**ended, "id": 77}, {**ended, "id": 66}]
-    src.is_draft, src.required = lambda: False, lambda: ["gate"] if gate else []
+    src.is_draft, src.required = lambda: False, lambda: ["final"] if final else []
     src.take, src.say = lambda kind, what: True, lambda text: None
     src.sleep = lambda secs: clock.append(clock.pop() + secs)
     src.elapsed = lambda: clock[0]
     return prwait.wait(src, queue=True), reran
 
 
-@pytest.mark.parametrize(("brand", "gate"), [("CANCELLED", True), ("TIMED_OUT", True), ("CANCELLED", False)])
-def test_a_group_with_only_a_cancelled_or_timed_out_job_runs_it_once_more(monkeypatch, brand, gate):
+@pytest.mark.parametrize(("brand", "final"), [("CANCELLED", True), ("TIMED_OUT", True), ("CANCELLED", False)])
+def test_a_group_with_only_a_cancelled_or_timed_out_job_runs_it_once_more(monkeypatch, brand, final):
     """#7025: no run of the group had "failed", so nothing ran again and its pull request left the queue with
     nothing to fix. The older, replaced run is left alone."""
-    v, reran = _stopped_group(monkeypatch, brand, gate)
+    v, reran = _stopped_group(monkeypatch, brand, final)
     assert reran == ["77"]
-    assert v.green and v.retried == (["brand", "gate"] if gate else ["brand"])
+    assert v.green and v.retried == (["brand", "final"] if final else ["brand"])
 
 
 def test_a_group_with_a_real_failure_beside_the_cancelled_job_is_still_red(monkeypatch):

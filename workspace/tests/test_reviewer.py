@@ -343,7 +343,7 @@ def _row(url, base="develop", at="2026-12-26T18:01:41Z"):
 def test_red_checks_of_one_merged_inside_a_linked_green_one_do_not_go_back(
     proj, run, new_ticket, facts, on, monkeypatch, red
 ):
-    """#6866: the draft's gate stays red on purpose, the other one's only job was cancelled; both reached
+    """#6866: a draft's final check stays red on purpose, the other's only job was cancelled; both reached
     develop inside #20, whose checks count."""
     big = {**facts["facts"], "url": BIG, "number": 20, "files": facts["facts"]["files"][:1]}
     facts["facts"].update(green=False, inside=[BIG], **red)
@@ -386,7 +386,7 @@ def test_pr_facts_names_the_pull_request_a_red_one_was_merged_inside(monkeypatch
     data = {
         "number": 12, "state": "MERGED", "mergedAt": "2026-12-26T18:01:43Z", "files": [],
         "baseRefName": "develop", "headRefName": "copilot/x", "headRefOid": "a" * 40,
-        "statusCheckRollup": [{"name": "gate", "status": "COMPLETED", "conclusion": "FAILURE"}],
+        "statusCheckRollup": [{"name": "final", "status": "COMPLETED", "conclusion": "FAILURE"}],
     }  # fmt: skip
 
     def gh(_gh, args, timeout):

@@ -131,7 +131,7 @@ def test_an_unmerged_pull_request_is_missing_work_not_unsure(proj, run, new_tick
 def test_red_checks_of_one_merged_inside_another_never_send_it_back(
     proj, run, new_ticket, facts, monkeypatch
 ):
-    """#6866: a draft's gate is red on purpose; the one it was merged inside counts, when it is linked."""
+    """#6866: a draft's final check is red on purpose; a linked one it was merged inside counts."""
     big = "https://github.com/acme/app/pull/20"
     facts.update(green=False, inside=[big])
     tid = _ticket(proj, run, new_ticket)
