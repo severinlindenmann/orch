@@ -363,6 +363,9 @@ release pull request, the develop head once a night after 01:00 UTC, then the ne
 pushed while the clone was busy are skipped. A failed run is run once more before it counts. The result goes on
 the commit as the status `windows (winvm)`, and a failed one on develop opens the red-develop ticket
 (`releasekeeper.winvm_red`).
+When the host has no room for that size, a 2 CPU, 4 GB clone runs a fixed **short set** instead (start, add-on
+install, processes, paths; `tests.ps1`), without the CLI smoke and the standard-user install. The status text then
+says `SHORT SET only`: a green one is not the full Windows check.
 A busy VM is never a red (ORCH-6493): when another run or clone holds the one VM slot for 2 hours
 (`WINVM_SLOT_WAIT`), `run.sh` ends with exit 75 before anything ran; the commit keeps a pending status "Windows VM
 busy, try later", gets no re-run, and the dispatcher runs it again after the same pause as for a full host.
