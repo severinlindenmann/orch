@@ -231,8 +231,8 @@ async function onePage({ o, door, g, width, engine, parts }) {
     page.on('console', m => { if (m.type() === 'error' && !(looking && /^Refused to apply a stylesheet/.test(m.text()))) heard.push(['console error', m.text()]); });
     // WebKit reports a page that only looks whether it may read a closed frame; the page itself goes on
     page.on('pageerror', e => { if (!/^Blocked a frame .* from accessing a frame/.test(e.message)) heard.push(['console error', `uncaught: ${e.message}`]); });
-    page.on('requestfailed', r => { if (!/abort|cancel/i.test(r.failure()?.errorText || '')) heard.push(['failed request', `${r.method()} ${r.url().replace(base, '/')} ${r.failure()?.errorText || ''}`]); });
-    page.on('response', r => { if (r.status() >= 400) heard.push(['failed request', `${r.request().method()} ${r.url().replace(base, "/")} answered ${r.status()}`]); });
+    page.on('requestfailed', r => { if (!/abort|cancel/i.test(r.failure()?.errorText || '')) heard.push(['failed request', `${r.method()} ${r.url().replace(base.replace(/\/$/, ''), '')} ${r.failure()?.errorText || ''}`]); });
+    page.on('response', r => { if (r.status() >= 400) heard.push(['failed request', `${r.request().method()} ${r.url().replace(base.replace(/\/$/, ''), '')} answered ${r.status()}`]); });
     const address = what.replace(/\{(\w+)\}/g, (all, k) => { if (!o.env || !o.env.ids[k]) throw new Error(`this environment has no {${k}}`); return o.env.ids[k]; });
     await page.goto(base.replace(/\/$/, '') + '/' + address.replace(/^\//, ''), { waitUntil: 'load', timeout: 45000 });
     await page.waitForTimeout(500);
