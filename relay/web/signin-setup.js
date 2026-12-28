@@ -75,7 +75,8 @@
     finally { b.disabled = false }
   });
   $('[data-copy]').addEventListener('click', async e => {
-    try { await navigator.clipboard.writeText(codes.join('\n')); e.currentTarget.textContent = 'Copied' } catch { e.currentTarget.textContent = 'Select the codes and copy them' }
+    const b = e.currentTarget; // gone from the event after the wait
+    try { await navigator.clipboard.writeText(codes.join('\n')); b.textContent = 'Copied' } catch { b.textContent = 'Select the codes and copy them' }
   });
   $('[data-saved]').addEventListener('click', () => show('done'));
 })();
