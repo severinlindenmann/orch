@@ -388,4 +388,4 @@ def test_cli_session_stop_and_end_and_run_interrupt(proj, run, monkeypatch):
     assert code == 0 and "Ended the Empty helper" in out and "History" in out
     monkeypatch.setattr(runs_live, "session_exists", lambda root, t: False)
     code, out, err = run("run", "interrupt", tid)
-    assert code == 2 and "no step to stop" in (out + err)
+    assert code == 2 and "Nothing is running right now, so there is nothing to stop." in (out + err)
