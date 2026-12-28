@@ -531,3 +531,28 @@ def test_orch_6527_the_restarting_page_comes_back_by_itself(monkeypatch, tmp_pat
     )
     out = subprocess.run([node, str(run)], check=False, capture_output=True, text=True, timeout=30)
     assert out.stdout.strip() == "reloaded after 4", out.stderr
+
+
+def test_orch_6586_the_restarting_page_looks_like_orch_in_one_piece():
+    """It was one black line on white. Now it is the kit's own page, and it asks for no file (the server is away)."""
+    import base64
+    import hashlib
+    import re
+
+    page, csp = selfupdate.PAGE.decode(), selfupdate.PAGE_CSP
+    assert "orch is restarting</h1>" in page and "This page comes back by itself." in page and 'class="brand-mark"' in page
+    assert "<link" not in page and " src=" not in page and "url(" not in page and "@import" not in page
+    look = re.search(r"<style>(.*?)</style>", page, re.DOTALL).group(1)
+    assert "style-src 'sha256-" + base64.b64encode(hashlib.sha256(look.encode()).digest()).decode() + "'" in csp
+    for starts in selfupdate._LOOK.values():  # a renamed rule in the kit would silently drop out of the page
+        for start in starts or ("  --bg:",):
+            assert "\n" + start in "\n" + look, start
+
+
+def test_orch_6586_an_older_kit_still_gets_a_page_that_comes_back(monkeypatch, tmp_path):
+    import orch_ui
+
+    monkeypatch.setattr(orch_ui, "__file__", str(tmp_path / "__init__.py"))
+    page, csp = selfupdate._restarting()
+    assert b"comes back by itself" in page and selfupdate.MARK.encode() in page and b"<script>" in page
+    assert "style-src" not in csp and "script-src 'sha256-" in csp
