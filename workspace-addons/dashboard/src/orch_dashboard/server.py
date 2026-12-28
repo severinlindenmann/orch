@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from functools import partial
+from functools import partial, wraps
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
@@ -51,6 +51,7 @@ from .data import (
     patch_settings,
 )
 from .events import Revisions
+from .parts import Waiting
 from .state_cache import StateCache
 from .views import ViewPuller
 
@@ -732,6 +733,20 @@ BROWSE_SCREEN = {
     "/api/browse/screen/input": ({"stream", "n", "data"}, 48 * 1024),
     "/api/browse/screen/act": ({"stream", "action", "epoch"}, 1024),
 }
+
+
+def _timed(answer):
+    """Health names a page answer that takes too long, or never comes (parts.Waiting, ORCH-6428)."""
+
+    @wraps(answer)
+    def timed(self):
+        waiting = getattr(getattr(self, "server", None), "waiting", None)
+        if waiting is None:
+            return answer(self)
+        with waiting.on(self.path.partition("?")[0]):
+            return answer(self)
+
+    return timed
 
 
 class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
@@ -1631,6 +1646,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         host = (self.headers.get("Host") or "").strip().lower()
         return origin.lower() in (f"http://{host}", f"https://{host}")
 
+    @_timed
     def do_GET(self):
         self._t_in = time.perf_counter()  # the speed chip's ping says how long this request was in here
         self._trace()
@@ -1980,7 +1996,12 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             t_wait = time.perf_counter()
             rev = str(state.get("rev") or "")
             # X-Orch-Boot: which run of the dashboard this is (a lost click's "unknown" from another run = forgotten)
-            hdr = {"X-State-Age-Ms": str(int(age * 1000)), "X-Orch-Boot": self.server.act_ids.boot}
+            hdr = {
+                "X-State-Age-Ms": str(int(age * 1000)),
+                # ORCH-6431: how long this copy misses a change already (0: it holds everything); Review says it
+                "X-State-Behind-Ms": str(int(self.server.state_cache.behind() * 1000)),
+                "X-Orch-Boot": self.server.act_ids.boot,
+            }
             have = parse_qs(query).get("have", [""])[0]
             if (
                 rev and not fresh and have == rev
@@ -3640,6 +3661,24 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             hdr.update({"Content-Encoding": "gzip", "Vary": "Accept-Encoding"})
         self._send(200, body, "application/json", hdr)
 
+    def _decided_already(self, body) -> bool:
+        """A refused answer to a card that is decided already (answered elsewhere, taken back, out of Review): the
+        page says so and goes on (ORCH-6431), and the copy that still showed it is put right for every page."""
+        a = body.get("args")
+        if body.get("op") not in actions.CARD_OPS or not isinstance(a, dict):
+            return False
+        tid, key = a.get("ticket"), a.get("key" if body.get("op") == "review.answer" else "question")
+        if not (isinstance(tid, str) and actions.TID.fullmatch(tid) and isinstance(key, str)):
+            return False
+        from .data import card_closed
+
+        if not card_closed(self.root, tid, key):
+            return False
+        cache = getattr(self.server, "state_cache", None)
+        if cache is not None:
+            threading.Thread(target=cache.follow_cards, args=([tid],), daemon=True).start()
+        return True
+
     def _act_run(self, body, op_name, session: bool):
         self._act_log(f"{op_name} start")
         if getattr(self.server, "state_cache", None) is not None:
@@ -3726,6 +3765,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                 hdr = {"X-Orch-Keep-Key": str(extra["keep_key"])}
                 if isinstance(extra.get("keep_part"), int):  # ORCH-4312: which part of an epic holds it
                     hdr["X-Orch-Keep-Part"] = str(extra["keep_part"])
+            if self._decided_already(body):
+                hdr = {**(hdr or {}), "X-Orch-Decided": "1"}
             return self._send(code, text.encode(), "text/plain; charset=utf-8", hdr)
         tid = (body.get("args") or {}).get("ticket") if isinstance(body.get("args"), dict) else None
         if isinstance(extra, dict) and body.get("op") in ("ticket.new", "ticket.paste"):
@@ -3763,7 +3804,13 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             state = self.server.state_cache.patch_click(tid)
         if state is None:
             look = self.server.state_cache.look()  # before the read: a change during it makes the copy stale
-            state = load_state(self.root, orch_bin=self.orch_bin, fresh=True, with_settings=True)
+            state = load_state(
+                self.root,
+                orch_bin=self.orch_bin,
+                fresh=True,
+                with_settings=True,
+                parts=self.server.state_cache.parts_now(fresh=True),
+            )
             self.server.state_cache.invalidate(state, look)  # before the reply's own keys are added
         self._send_state(state, reply)
 
@@ -4168,6 +4215,7 @@ def make_server(
     srv.frame_passes = framepass.FramePasses()
     srv.revisions = Revisions(root)
     srv.state_cache = StateCache(root, orch_bin, srv.revisions)
+    srv.waiting = Waiting(srv.state_cache.note_slow)
     srv.act_ids = actids.ActIds()
     srv.root = root  # warm() reads every ticket for /api/tickets once the first state is built (ORCH-523)
     srv.puller = puller  # ... and pulls each add-on tab's view once (warm_views)
@@ -4185,7 +4233,7 @@ def make_server(
             other.page_port = srv.page_port
             other.frame_passes = srv.frame_passes
             other.revisions, other.state_cache = srv.revisions, srv.state_cache
-            other.act_ids = srv.act_ids
+            other.act_ids, other.waiting = srv.act_ids, srv.waiting
             srv.remote_servers.append(other)
     srv.remote_server = srv.remote_servers[0] if srv.remote_servers else None
     if orch_bin == actions.SELF:  # the real server: the automatic update looks once a minute (off by default)

@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageFile
 
 from orch import linkpreview, look, net, publish
 from orch.errors import Refused
@@ -214,6 +214,23 @@ def test_a_dropped_connection_or_a_hostile_picture_still_gives_the_link(proj, se
     monkeypatch.setattr(net, "call", gone)
     r = share(proj, "c.pdf")
     assert r["link"] and r["preview"]["on"] is False
+
+
+def test_a_frame_that_is_no_png_of_the_right_size_is_never_unpacked(monkeypatch):
+    """#5909: the frame comes from the server; only a PNG of the card's size is read."""
+    assert linkpreview.picture(photo(), "thumbnail", frame())
+    other = photo((W, H), "BMP")
+    small = photo((W, H - 1), "PNG")
+    raw, load = photo((20, 20)), ImageFile.ImageFile.load
+
+    def loaded(self):
+        if self.format != "JPEG":
+            pytest.fail(f"a {self.format} frame of {self.size} was unpacked")
+        return load(self)
+
+    monkeypatch.setattr(ImageFile.ImageFile, "load", loaded)
+    assert linkpreview.picture(raw, "thumbnail", other) is None
+    assert linkpreview.picture(raw, "thumbnail", small) is None
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS reads HEIC and PDF by itself")

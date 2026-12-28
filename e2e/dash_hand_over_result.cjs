@@ -1,4 +1,4 @@
-// MSG-O browser half (ORCH-5126): after a handed-over task came back, the asking workspace's dashboard like a person
+// MSG-P browser half (ORCH-5126): after a handed-over task came back, the asking workspace's dashboard like a person
 // sees it.
 // usage: PW_DIR=<node_modules holding playwright> node dash_hand_over_result.cjs <dashboard url> <sign-in link>
 //          <ticket id> <the other workspace's id> [shots dir]

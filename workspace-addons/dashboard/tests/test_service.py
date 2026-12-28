@@ -413,6 +413,77 @@ def test_start_port_is_kept_across_restarts_and_moves_a_running_one(ws, capsys):
         service.stop(ws)
 
 
+def _stuck_copy(ws, port: int) -> subprocess.Popen:
+    """What a server that was ended at a bad moment can leave on Linux: a copy with the same command line and the
+    same listening socket that has every signal blocked (ORCH-6496). Only SIGKILL ends it."""
+    code = (
+        "import signal, socket, time\n"
+        "signal.pthread_sigmask(signal.SIG_BLOCK, signal.valid_signals())\n"
+        f"s = socket.socket(); s.bind(('127.0.0.1', {port})); s.listen()\n"
+        "print('ready', flush=True); time.sleep(120)\n"
+    )
+    args = ["-m", "orch_dashboard", "--dir", str(ws.resolve()), "serve"]
+    p = subprocess.Popen([sys.executable, "-c", code, *args], stdout=subprocess.PIPE, text=True)
+    assert p.stdout.readline() == "ready\n"
+    return p
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX signals")
+@pytest.mark.parametrize("by", ["stop", "start"])
+def test_a_stuck_copy_that_ignores_the_stop_signal_gives_its_port_back(ws, monkeypatch, by):
+    """'Port 56869 is held by an old dashboard of this workspace', and a restart did not help either."""
+    from orch import procs
+
+    monkeypatch.setattr(service, "EXIT_WAIT", 0.5)
+    free = procs.wait_port_free
+    monkeypatch.setattr(procs, "wait_port_free", lambda port, timeout=5.0: free(port, 0.5))
+    port = _free_port()
+    p = _stuck_copy(ws, port)
+    try:
+        if by == "stop":
+            assert service.stop(ws) == "stopped"
+        else:
+            assert service.start(ws, port=port)["port"] == port
+        assert p.wait(timeout=5) == -9
+    finally:
+        p.kill()
+        p.wait()
+        p.stdout.close()
+        service.stop(ws)
+
+
+def test_a_process_that_took_the_number_of_a_stopped_one_is_never_killed(ws, monkeypatch, kills):
+    monkeypatch.setattr(service, "EXIT_WAIT", 0.0)
+    monkeypatch.setattr(service, "workspace_dashboards", lambda root: [4242])
+    monkeypatch.setattr(service, "_gone", lambda *a: False)  # still there when the wait is over ...
+    monkeypatch.setattr(service.runfiles, "proc_start", lambda pid: "then")
+    ours = iter([True, False])  # ... but by then it is another program
+    monkeypatch.setattr(service, "_dashboard_of", lambda root, pid: next(ours))
+    service.end_others(ws)
+    assert [sig for pid, sig in kills if pid == 4242] in ([15], [])  # [] on Windows: no POSIX signal there
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX")
+def test_the_server_starts_programs_in_one_way_only(ws):
+    """On Linux Python has two ways (posix_spawn and vfork). Used side by side in a server that is ended just
+    then, they left a stuck copy that kept the port (ORCH-6496)."""
+    code = (
+        "import subprocess, sys\n"
+        "from orch_dashboard import cli\n"
+        "ways = []\n"
+        "sys.addaudithook(lambda ev, a: ways.append(ev) if ev == 'os.posix_spawn' else None)\n"
+        "def make_server(*a, **k):\n"
+        "    subprocess.run([sys.executable, '-c', ''], check=True)\n"
+        "    print('ways', ways)\n"
+        "    raise SystemExit(0)\n"
+        "cli.make_server = make_server\n"
+        "cli.main(sys.argv[1:])\n"
+    )
+    cmd = [sys.executable, "-c", code, "--dir", str(ws), "serve", "--port", str(_free_port())]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False)
+    assert r.stdout.strip() == "ways []", r.stdout + r.stderr
+
+
 def test_a_kept_port_that_is_taken_is_an_error_not_another_port(ws, monkeypatch, capsys):
     from orch import procs
 

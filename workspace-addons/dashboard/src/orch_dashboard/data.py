@@ -247,12 +247,13 @@ def _by_worker(orch_bin: str, args: list[str], root: Path, timeout: float, env: 
         from orch import readworker
     except ImportError:
         return _MISS
+    began = time.monotonic()
     try:
         got = readworker.run(root, args, timeout=timeout, environ=env)
     except Exception:  # noqa: BLE001 - the command gets its chance
         return _MISS
-    if got is None:
-        return _MISS
+    if got is None:  # over its whole time: a second try as a command only doubled the wait (ORCH-6428)
+        return None if time.monotonic() - began >= timeout else _MISS
     READS["worker"] += 1
     code, out = got
     try:
@@ -1543,22 +1544,32 @@ def load_places(root: Path) -> dict | None:
     return p if isinstance(p, dict) else None
 
 
-def add_spend(root: Path, tickets: list[dict], background: bool = False) -> None:
-    """`spend` {cost, seconds} on tickets a helper worked on: helper time and money at list price, read from the
-    helpers' conversation files by the core (cached per file). Left out of snapshots (ORCH-189)."""
+def read_spend(root: Path, tickets: list[dict]) -> dict | None:
+    """{ticket id: {cost, seconds}}: helper time and money at list price, read from the helpers' conversation files
+    by the core (cached per file). Changes no ticket: a build may go on without it (parts.py)."""
     try:
         from orch import usage
-    except ImportError:
-        return
-    try:
-        got = usage.spend(root, tickets)
-    except (OSError, TypeError, ValueError):
+
+        return usage.spend(root, tickets)
+    except (ImportError, OSError, TypeError, ValueError):
+        return None
+
+
+def put_spend(tickets: list[dict], got: dict | None) -> None:
+    """`spend` on the tickets a helper worked on. Left out of snapshots (ORCH-189)."""
+    if got is None:
         return
     for t in tickets:
         t.pop("spend", None)
         if t.get("id") in got:
             t["spend"] = got[t["id"]]
-    add_range(root, tickets, background)
+
+
+def add_spend(root: Path, tickets: list[dict], background: bool = False) -> None:
+    got = read_spend(root, tickets)
+    put_spend(tickets, got)
+    if got is not None:
+        add_range(root, tickets, background)
 
 
 def _range_now(root: Path) -> str:
@@ -1864,6 +1875,10 @@ def _dm_mark(root: Path) -> str:
     return hashlib.sha256(repr(sorted(rows)).encode()).hexdigest()[:16] if rows else ""
 
 
+def _inbox_state(root: Path) -> dict:
+    return {"waiting": _inbox_waiting(root)}
+
+
 def _inbox_waiting(root: Path) -> int:
     try:
         from orch import inbox_drop
@@ -2150,6 +2165,7 @@ def add_link_views(tickets: list[dict], kinds: list[dict]) -> None:
                 ln["view"] = refs.describe(ln, kinds)
                 ln["view"].update(
                     shown_type=shown_type(ln["view"].get("label"), ln["url"], refs),
+                    known=refs.site(ln["url"]) is not None,  # the own site of a tool orch knows (#6853)
                     **dict(zip(("host_head", "domain"), host_parts(ln["url"]))),
                 )
 
@@ -3460,6 +3476,67 @@ def _patch_one(root: Path, orch_bin: str | None, state: dict, tid: str) -> tuple
     return out, (None if hidden else (before, t))
 
 
+REVIEW_CARD = re.compile(r"core:(?:q:(t_[a-z0-9]{6,16}):(q[0-9]{1,4})|review:(t_[a-z0-9]{6,16}))")
+
+
+def _open_cards(state: dict) -> dict[str, set[str]]:
+    """{ticket: {question id or "review"}}: what this copy says waits for the person (its Review cards and its count)."""
+    out: dict[str, set[str]] = {}
+    for c in (state.get("review") or {}).get("cards") or []:
+        m = REVIEW_CARD.fullmatch(str(c.get("id") or "")) if isinstance(c, dict) else None
+        if m:
+            out.setdefault(m[1] or m[3], set()).add(m[2] or "review")
+    needs = (state.get("counts") or {}).get("needs_you")
+    for i in (needs.get("items") if isinstance(needs, dict) else None) or []:
+        if isinstance(i, dict) and isinstance(i.get("ticket"), str) and isinstance(i.get("question"), str):
+            out.setdefault(i["ticket"], set()).add(i["question"])
+    return out
+
+
+def card_tickets(state: dict | None) -> list[str]:
+    """The tickets with a card on Review in this copy."""
+    return list(_open_cards(state)) if state else []
+
+
+def card_closed(root: Path, tid: str, key: str) -> bool:
+    """Is this card decided already, by its ticket file: the question answered or taken back, the result out of
+    Review? False when the file cannot say (a build says then)."""
+    return bool(_closed_keys(root, tid, {key}))
+
+
+def _closed_keys(root: Path, tid: str, keys: set[str]) -> set[str]:
+    path = root / ".orch" / "tickets" / f"{tid}.json"
+    t = None if path.is_symlink() else _load(path)
+    if not isinstance(t, dict) or not isinstance(t.get("status"), str):
+        return set()
+    done = {
+        q.get("id")
+        for q in t.get("questions") or []
+        if isinstance(q, dict) and (q.get("answer") is not None or q.get("taken_back"))
+    }
+    if t["status"] != "review":
+        done.add("review")
+    return keys & done
+
+
+def closed_cards(root: Path, state: dict, only: list[str] | None = None) -> list[str]:
+    """The tickets whose card this copy still shows although it is decided (ORCH-6431: a copy built from files read
+    minutes ago brought answered cards back). Reads only the few tickets that have a card; `only`: of these."""
+    cards = _open_cards(state)
+    return [t for t, keys in cards.items() if (only is None or t in only) and _closed_keys(root, t, keys)]
+
+
+def without_cards(state: dict, tids: list[str]) -> dict:
+    """The copy without the Review cards of these tickets, reading nothing. Its numbers follow with the next build."""
+    if not tids:
+        return state
+    review = state.get("review") or {}
+    ids = [(c, REVIEW_CARD.fullmatch(str(c.get("id") or ""))) for c in review.get("cards") or []]
+    cards = [c for c, m in ids if not (m and (m[1] or m[3]) in tids)]
+    out = {**state, "review": {**review, "cards": cards}}
+    return {**out, "rev": state_rev(out)}
+
+
 def catch_up(root: Path, orch_bin: str | None, state: dict) -> dict | None:
     """The copy with what changed outside a click read in (state_cache: while clicks hold the full build back); None
     when it holds everything already."""
@@ -3494,11 +3571,35 @@ def load_state(
     with_addons: bool = True,
     fresh: bool = False,
     with_settings: bool = False,
+    parts=None,
 ) -> dict:
-    """with_addons=False (snapshots by default): no add-on tabs, no ticket rows, `ext` dropped from tickets.
+    """parts (the running dashboard): a parts.Build, each part with a time limit and its last known value
+    (ORCH-6428); without it every part is waited for.
+    with_addons=False (snapshots by default): no add-on tabs, no ticket rows, `ext` dropped from tickets.
     One look at the ticket files serves every read of this build (ORCH-1621)."""
     with _reuse_index():
-        return _load_state(root, orch_bin, with_addons, fresh, with_settings)
+        if parts is not None:
+            return _load_state(root, orch_bin, with_addons, fresh, with_settings, parts)
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            return _load_state(root, orch_bin, with_addons, fresh, with_settings, _AllParts(pool))
+
+
+class _AllParts:
+    """The parts of a build that waits for every one of them (a snapshot): side by side, no limit."""
+
+    held = None
+
+    def __init__(self, pool):
+        self.pool = pool
+
+    def start(self, name, fn, *args, default=None, beside=False):
+        return self.pool.submit(fn, *args)
+
+    def now(self, name, fn, *args, default=None):
+        return fn(*args)
+
+    def late(self) -> list:
+        return []
 
 
 def _index_first(root: Path, orch_bin) -> None:
@@ -3514,39 +3615,51 @@ def _index_first(root: Path, orch_bin) -> None:
         ticketindex.broken(root)
 
 
-def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_settings: bool) -> dict:
+def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_settings: bool, parts) -> dict:
     from .actions import actor_name, computer_user, computer_user_before
+    from .parts import Late
 
-    _index_first(root, orch_bin)
-    # The independent `orch ... --json` reads run side by side; .result() in the old order raises as before.
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        # the live page holds open and recent tickets only (ORCH-522); a snapshot keeps every ticket
-        f_tickets = pool.submit(load_live_tickets if with_settings else load_tickets, root, orch_bin)
-        f_raw = pool.submit(run_orch, orch_bin, ["addon", "list", "--json"], root)
-        f_needs = pool.submit(run_orch, orch_bin, ["needs", "--json"], root) if with_addons else None
-        f_parked = pool.submit(load_parked, root, orch_bin) if with_settings else None
-        # the cards and decisions are for the live page only (a snapshot is shared and carries none)
-        f_review = pool.submit(load_review, root, orch_bin) if with_settings else None
-        f_general = pool.submit(load_general, root) if with_addons else None
-        f_sessions = pool.submit(load_sessions, root) if with_settings else None
-        f_chat = pool.submit(load_chat, root, orch_bin) if with_addons else None
-        f_ticket_chats = pool.submit(load_ticket_chats, root, orch_bin) if with_addons else None
-        f_services = pool.submit(load_services, root, orch_bin) if with_addons else None
-        f_groups = pool.submit(mobile.load_groups, root, orch_bin) if with_addons else None
-        f_look = pool.submit(look.load_look, root, orch_bin, fresh) if with_settings else None
-        f_settings = pool.submit(load_settings, root, orch_bin) if with_settings else None
-    got = f_tickets.result()
+    go, now = parts.start, parts.now
+    now("index", _index_first, root, orch_bin)
+    # The independent reads run side by side; .result() waits for each, at most its limit (parts.py).
+    # the live page holds open and recent tickets only (ORCH-522); a snapshot keeps every ticket
+    f_tickets = go(
+        "tickets", load_live_tickets if with_settings else load_tickets, root, orch_bin, default=([], 0, {})
+    )
+    f_raw = go("addon_rows", run_orch, orch_bin, ["addon", "list", "--json"], root)
+    f_needs = go("needs", run_orch, orch_bin, ["needs", "--json"], root) if with_addons else None
+    f_parked = go("parked", load_parked, root, orch_bin, default=[]) if with_settings else None
+    # the cards and decisions are for the live page only (a snapshot is shared and carries none)
+    no_review = {"failed": True, "cards": [], "answered": [], "accepted": []}
+    f_review = go("review", load_review, root, orch_bin, default=no_review) if with_settings else None
+    f_general = go("general", load_general, root) if with_addons else None
+    f_sessions = go("session_rows", load_sessions, root, default=[]) if with_settings else None
+    f_chat = go("chat", load_chat, root, orch_bin) if with_addons else None
+    f_ticket_chats = go("ticket_chats", load_ticket_chats, root, orch_bin) if with_addons else None
+    f_services = go("services", load_services, root, orch_bin, default=[]) if with_addons else None
+    f_groups = go("groups", mobile.load_groups, root, orch_bin) if with_addons else None
+    # beside the build: it asks the connected servers, and the other workspaces for their numbers
+    f_look = go("look", look.load_look, root, orch_bin, fresh, beside=True) if with_settings else None
+    f_settings = go("settings", load_settings, root, orch_bin) if with_settings else None
+    try:
+        got = f_tickets.result()
+    except Late:  # the copy the page shows stays as it is until they are read
+        state = {**parts.held, "late": parts.late()}
+        return {**state, "rev": state_rev(state)}
     tickets, skipped = got[0], got[1]
     counts = got[2] if len(got) > 2 else ticket_counts(tickets)
     raw = f_raw.result()
-    addons = load_addons(root, orch_bin, raw) if with_addons else []
+    addons = load_addons(root, orch_bin, raw or []) if with_addons else []
+    if raw is None and parts.held:  # not read in time: the tabs stay, they do not go and come back
+        addons = parts.held.get("addons") or []
     if not with_addons:
         for t in tickets:
             t.pop("ext", None)
             t.pop("repeat", None)  # read from an add-on's ext block (_mark_repeat): add-on content
         _drop_addon_names(tickets)
     else:
-        add_spend(root, tickets, background=with_settings)
+        put_spend(tickets, now("spend", read_spend, root, tickets))
+        add_range(root, tickets, background=with_settings)
     _shape_refs(root, tickets, with_settings)
     if (
         not with_settings
@@ -3564,22 +3677,17 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
     ticket_chats = f_ticket_chats.result() if f_ticket_chats else None
     services = f_services.result() if f_services else []
     sessions = f_sessions.result() if f_sessions else []
-    runs = load_runs(root, orch_bin, tickets, fresh, extra=[x["id"] for x in sessions]) if with_addons else {}
+    ids = [x["id"] for x in sessions]
+    runs = (
+        now("runs", load_runs, root, orch_bin, tickets, fresh, False, ids, default={}) if with_addons else {}
+    )
     groups = f_groups.result() if f_groups else None
     settings = f_settings.result() if f_settings else None
-    logins = load_logins(root) if with_settings else None
-    line = start_line(root) if with_settings else None
-    signins = load_signins(root) if with_settings else []
-    counted = load_counts(
-        tickets,
-        runs,
-        root,
-        needs if isinstance(needs, list) else None,
-        logins=logins,
-        services=services,
-        line=line,
-        signins=signins,
-    )
+    logins = now("logins", load_logins, root) if with_settings else None
+    line = now("start_line", start_line, root) if with_settings else None
+    signins = now("signins", load_signins, root, default=[]) if with_settings else []
+    rows = needs if isinstance(needs, list) else None
+    counted = now("counts", load_counts, tickets, runs, root, rows, logins, services, line, signins)
     look_ = _with_own_needs(f_look.result() if f_look else None, counted)
     state = {
         "workspace": root.name,
@@ -3597,10 +3705,12 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         "tickets": ticket_rows_view(tickets) if with_settings else tickets,
         # every ticket's count per status, finished ones too (the live rows above are open and recent only)
         "ticket_counts": counts,
-        "spaces": load_spaces(root),  # ORCH-4223: Show menu and Space chips on the Tickets page
+        "spaces": now(
+            "spaces", load_spaces, root, default=[]
+        ),  # ORCH-4223: Show menu and Space chips on the Tickets page
         "skipped": skipped,
         # ORCH-5108: the ticket files no list can show, for the banner on Home and Tickets; live page only
-        "broken_files": load_broken_files(root) if with_settings else [],
+        "broken_files": now("broken_files", load_broken_files, root, default=[]) if with_settings else [],
         "addons": addons,
         "general": general,  # snapshots carry no phone chat
         # Chat (former General): helper name, today's texts with cards, the strip counts, the History list.
@@ -3608,7 +3718,7 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         # Chats page (team chat step 1): tickets with chat lines or an open question, newest first, unread counts
         "ticket_chats": ticket_chats,
         # ORCH-4002: the number beside Inbox in the menu (live page only; a shared copy has no Inbox)
-        "inbox": {"waiting": _inbox_waiting(root)} if with_settings else None,
+        "inbox": now("inbox", _inbox_state, root) if with_settings else None,
         # the page looks at the contacts for its Chat number when this changes; live page only
         "dm_mark": _dm_mark(root) if with_settings else None,
         "needs": needs if isinstance(needs, list) else [],
@@ -3623,7 +3733,7 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         # Sessions without a ticket (ORCH-364): empty helper, chat helper, plain terminal, Manager; live page only
         "sessions": shape_sessions(sessions, runs),
         # ORCH-818: the permission row of the Start choice and the pane header's mode; live page only
-        "session_modes": load_session_modes(root, sessions) if with_settings else None,
+        "session_modes": now("session_modes", load_session_modes, root, sessions) if with_settings else None,
         "groups": groups,  # group chats; snapshots carry none
         "look": look_,  # the live page only, never a snapshot
         # ORCH-5105: false = nothing here starts a waiting ticket, so the pages say how to start it
@@ -3645,6 +3755,10 @@ def _load_state(root: Path, orch_bin, with_addons: bool, fresh: bool, with_setti
         # Home: the computer's record of the add-ons that are on is damaged (ORCH-5696); live page only
         "addon_record": addon_record(root) if with_settings else None,
     }
+    if with_settings:
+        state["late"] = parts.late()  # ORCH-6428: the parts that still load; the page shows their last value
+        if parts.held and any(x["part"] == "session_rows" and not x["since"] for x in state["late"]):
+            state["sessions"] = parts.held.get("sessions") or []
     add_warmth(root, tickets, state["runs"])
     if (
         with_settings

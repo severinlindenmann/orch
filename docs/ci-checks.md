@@ -180,7 +180,7 @@ always run (a manual run has none of them). A skipped check is green for the fin
 | Windows install as a standard user | | with the Windows parts ¹ | runs | runs | required, in the release check |
 | CLI smoke, Windows + macOS | required (R3.4) | required, always | | | required |
 | e2e smoke (5 minutes) | required (R3.4) | required, always | | | required |
-| workspace-to-workspace flows MSG-A to MSG-G on a local relay (`e2e-w2w` workflow, two jobs at once, each under 7 minutes; ORCH-2552, ORCH-6347) | required when it touches the relay path (R3.4) | required when it touches the relay path | runs when it touches the relay path, also when proven (it writes the build cache) | in the full e2e | required |
+| workspace-to-workspace flows MSG-A to MSG-G, and the Chat through two dashboards, on a local relay (`e2e-w2w` workflow, two jobs at once, each under 7 minutes; ORCH-2552, ORCH-6347) | required when it touches the relay path (R3.4) | required when it touches the relay path | runs when it touches the relay path, also when proven (it writes the build cache) | in the full e2e | required |
 | story run MSG-STORY: one ticket from New ticket to Done across two workspaces, by clicks in both dashboards, at 1280 and 390 (`e2e-story` workflow, one job, about 6 minutes, 11 when the build cache is gone; ORCH-5736) | shown when it touches the relay path or the dashboard | not run | | in the full e2e (part `long`) | shown |
 | add-on suites (with `sync-windows`: the Backup add-on's Windows tests on a GitHub Windows runner, ORCH-3869) | in light (changed add-ons only) | required, always | runs unless proven | | required |
 | browser wall (the browser add-on's network wall in a closed Linux test world, `browse-wall` workflow, ORCH-4971) | | required, when it touches what the wall reads ⁴ | runs when it touches what the wall reads, unless proven | runs, always | required, always |
@@ -444,6 +444,9 @@ ci.yml's `route` job (`scripts/mac_route.py`) decides once per run:
   release keeper's test runs (`release-test/...` branches) always run on GitHub's machines, whatever the setting.
   Beside them the keeper starts `release-programs.yml`: it only builds the relay and publish programs, with no
   cache and no tests, and is the only hand-started run whose program a release may deploy (ORCH-5297).
+  Each of these starts carries a one-time id (input `keeper_id`, shown in the run's name): when GitHub gave no
+  answer or named no run, the keeper takes only a run with that id, never one matched on branch and commit
+  (ORCH-6497). A workflow without the input is started again instead.
 - **Offline = GitHub by itself**: the route reads the runner list with the repository secret
   `MAC_RUNNER_STATUS_TOKEN` (a fine-grained token for this repository only, "Administration: read"; it lives in
   GitHub, never on the Mac). No secret, no answer or no online runner with the label `orch-mac`: GitHub's machines.

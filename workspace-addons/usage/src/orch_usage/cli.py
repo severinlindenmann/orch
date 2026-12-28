@@ -1445,9 +1445,9 @@ def _loop_cmd(args, root: Path) -> int:
 
     cmd = args.cmd
     if cmd == "run":
-        import signal
+        from orch.procs import end_on_stop_signal
 
-        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        end_on_stop_signal()
         if args.once:
             from . import sentence
 
