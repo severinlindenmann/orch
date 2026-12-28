@@ -1869,7 +1869,7 @@ class Runner:
             localcheck.record(self.root, mode="local", sha=sha, local=localcheck.BROKEN, secs=0.0,
                              line=localcheck.KNOWN, built_at=built)  # fmt: skip
         elif mode == "local":  # the local check decides before the group pull request exists (localcheck.py)
-            res = self.local_check(repo, sha, on, labels=label)
+            res = self.local_check(repo, sha, on, labels=label, room=localcheck.helper_room)
             if res.verdict == localcheck.RED:
                 return self._local_red(repo, base, sha, inside, res, built)
             if res.verdict == localcheck.GREEN:
@@ -1886,14 +1886,14 @@ class Runner:
                     self.retry(inside, "the local check's result could not be posted on GitHub", count=False)
                     return []
                 local = res
-            else:  # broken: this group is checked on GitHub as before
+            else:  # broken, or no room on this computer: this group is checked on GitHub as before
                 here = self.apart(inside, res)
                 if here:  # this branch is not used (tidy deletes it); a row of its own, no group is counted
                     localcheck.record(self.root, mode="apart", sha=sha, local=localcheck.BROKEN, secs=res.secs,
                                      line=res.line, built_at=built)  # fmt: skip
                     return self.group(here, alone)
                 self.log(f"Local check of {sha[:12]}: {res.line}; this group is checked on GitHub.")
-                localcheck.record(self.root, mode="local", sha=sha, local=localcheck.BROKEN, secs=res.secs,
+                localcheck.record(self.root, mode="local", sha=sha, local=res.verdict, secs=res.secs,
                                  line=res.line, built_at=built)  # fmt: skip
         elif mode == "shadow":  # next to GitHub's run; GitHub's verdict decides
             shadow = _Shadow(self, repo, sha, on, label)
@@ -2042,7 +2042,7 @@ class Runner:
         return LABEL
 
     def local_check(self, repo: str, sha: str, on: str, labels: str = "", **how) -> localcheck.Result:
-        """how: localcheck.run's options of a side-by-side check (wait, stop, low)."""
+        """how: localcheck.run's options (side by side: wait, stop, low; the check that decides: room)."""
         try:
             git = self.make_git(repo)
         except Refused as e:
@@ -2053,13 +2053,27 @@ class Runner:
         if res.times:
             self.log(f"Local check on {sha[:12]}: {res.times}")
         localcheck.keep_pattern(self.root, res.pattern)
+        if res.again:
+            self.tried_again(sha, res.again)
         # A GitHub-only handoff says all in its line; saving it pushed the outputs of red runs out of the newest
         # OUTPUT_KEEP within hours (groups 5168 and 5189 of 15 Dec were gone by the next morning, ORCH-1124).
-        if res.verdict != localcheck.GREEN and res.out and not localcheck.github_only(res.verdict, res.line):
+        # A green one has an output only when a test needed its second try.
+        if res.out and not localcheck.github_only(res.verdict, res.line):
             saved = localcheck.save_output(self.root, sha, res.out)
             if saved:
                 self.log(f"Its output: {saved}")
         return res
+
+    def tried_again(self, sha: str, tests: list[str]) -> None:
+        """Tests that passed only on their second try are written down, and one that does it often gets a ticket."""
+        self.log(f"Local check on {sha[:12]}: passed on the second try: {', '.join(tests)}")
+        try:
+            localcheck.record(self.root, mode="again", sha=sha, tests=tests)
+            tid = localcheck.again_ticket(self.root, BY)
+            if tid:
+                self.log(f"Made the ticket {tid} for tests that pass only on the second try.")
+        except Exception as e:  # noqa: BLE001 - the verdict stands whatever happens to the count
+            self.log(f"The second tries of {sha[:12]} were not counted ({e.__class__.__name__}: {e})")
 
     def _post_local(self, repo: str, sha: str, line: str) -> bool:
         """A green local check: the develop rule's required checks as commit statuses, the queue's mark last (it
