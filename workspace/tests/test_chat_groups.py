@@ -2381,6 +2381,27 @@ def test_a_failed_group_delegate_leaves_nobody_in_the_group(proj, run, rel, host
     assert st["hosted"]["grp_" + host]["members"][HOME]["left_at"]  # rolled back
 
 
+def test_a_group_delegate_counts_and_stops_like_a_plain_one(proj, run, rel, host, monkeypatch):
+    from orch import relay_space
+
+    assert run("relay", "group", "add", host, "Home")[0] == 0  # the person brought them in
+    monkeypatch.setenv("CLAUDECODE", "1")
+    for n, sends in ((1, True), (3, False)):
+        tickets.apply_op(
+            proj,
+            host,
+            lambda t, n=n: relay_space.count(t.setdefault("ext", {}).setdefault("relay", {}), HOME, n),
+            by=tickets.SYSTEM,
+        )
+        before = len(rel.sent)
+        code, _, err = run("relay", "delegate", "Home", "Task", "--text", "x", "--ticket", host, "--group")
+        if sends:
+            d = sent(rel, type="delegate")[-1]
+            assert code == 0 and d["body"]["group"] and d["body"]["hops"] == n + 1, err
+        else:
+            assert code == 2 and "waits for your person" in err and len(rel.sent) == before
+
+
 def test_one_pushed_approval_per_delegate_and_member_fields_are_shape_checked(proj, run, rel, grp):
     host, gid, d = grp
     qm = mid("homeq2")

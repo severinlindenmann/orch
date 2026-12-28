@@ -3,17 +3,24 @@ import Foundation
 import UIKit
 #endif
 
-// Read all (ORCH-6215): every chat of one workspace is read. On this phone at once; the person's other devices hear of
+// Read all (ORCH-6215): every chat of one workspace is read; Mark as read (ORCH-6352) does the same for one chat. Both take
+// the entries out of Needs you, and answer nothing. On this phone at once; the person's other devices hear of
 // it when the Undo is over, because a read mark never moves back there.
 
 /// One Read all that can still be taken back: the marks as they were and as Read all set them.
 struct ReadAllUndo {
     let workspace: String
+    /// Mark as read on one ticket: only its notifications go.
+    let chat: ConversationID?
     let before: [String: String]
     let after: [String: String]
     let chats: Set<String>
     /// What an earlier Read all still had to tell of these chats: Undo leaves that to be told.
     let waiting: [String: Int]
+    /// When it was tapped: a notification that came later stays.
+    var at = Date()
+    /// The entries it took out of Needs you.
+    let needs: [NeedsRead.Mark]
 }
 
 extension ReadState {
@@ -37,11 +44,28 @@ extension AppModel {
     /// Marks every chat of the workspace read, its Spaces' and group chats too. False = nothing was unread.
     @discardableResult
     func readAll(_ workspace: String) -> Bool {
-        endReadAllUndo()
         guard let summary = allWorkspaceSummaries.first(where: { $0.id == workspace }) else { return false }
         var chats = ([summary.general.unread > 0 ? summary.general.id : nil] + summary.topics.map { $0.unread > 0 ? $0.id : nil }).compactMap { $0 }
         chats += spaceChats.filter { $0.hasPrefix(workspace + "|") }
             .map { ConversationID.topic(workspace: workspace, ticket: String($0.dropFirst(workspace.count + 1))) }.filter { unread($0) > 0 }
+        return takeRead(workspace, chats: chats, only: nil)
+    }
+
+    /// Marks one ticket (or a General chat) read, by the person's own tap. Opening a ticket is not this: it reads the
+    /// chat's lines (`markRead`) and leaves an open question on Needs you. False = there was nothing to read.
+    @discardableResult
+    func markAsRead(_ id: ConversationID) -> Bool {
+        let chat = resolve(id)
+        return takeRead(chat.workspace, chats: unread(chat) > 0 ? [chat] : [], only: chat)
+    }
+    func canMarkAsRead(_ id: ConversationID) -> Bool {
+        let chat = resolve(id)
+        return unread(chat) > 0 || needsYou.of(chat.workspace, chat: chat).count > 0
+    }
+
+    private func takeRead(_ workspace: String, chats: [ConversationID], only: ConversationID?) -> Bool {
+        endReadAllUndo()
+        let needs = needsYou.of(workspace, chat: only).marks
         let before = readState
         var r = before, waiting: [String: Int] = [:]
         let news = TicketNewsRules.unseen(settings.ticketNews)
@@ -51,18 +75,19 @@ extension AppModel {
             if let last = ReadRules.readUpTo(items.map { ($0.id, $0.at, $0.incoming) }, atBottom: true) { r.markRead(key, upTo: last) }
             if case .general = id, let seq = items.compactMap(\.seq).max() { r.markSequenceRead(key, upTo: seq) }
         }
-        for g in groups.groups where g.key.host == workspace {
+        for g in groups.groups where g.key.host == workspace && (only == nil || (g.ticket != nil && g.ticket == only?.ticket)) {
             let key = GroupRoomRules.readKey(g), items = GroupRoomRules.readItems(g)
             guard before.unread(key, in: items) > 0, let last = items.filter(\.incoming).map(\.at).max() else { continue }
             r.markRead(key, upTo: last)
             if let t = g.ticket { let k = ReadState.ticketKey(workspace, t); waiting[k] = waiting[k] ?? news[k] ?? 0 }   // the same chat (ORCH-3018)
         }
-        guard r != before || !waiting.isEmpty else { return false }
+        guard r != before || !waiting.isEmpty || !needs.isEmpty else { return false }
         haptic(.tick)
         let after = r.seen.filter { before.seen[$0.key] != $0.value }
-        readAllUndo = ReadAllUndo(workspace: workspace, before: before.seen, after: after, chats: Set(waiting.keys),
-                                  waiting: readAllWaiting.filter { waiting[$0.key] != nil })
+        readAllUndo = ReadAllUndo(workspace: workspace, chat: only, before: before.seen, after: after, chats: Set(waiting.keys),
+                                  waiting: readAllWaiting.filter { waiting[$0.key] != nil }, needs: needs)
         setReadState(r)
+        if !needs.isEmpty { needsRead.add(needs) }
         readAllWaiting.merge(waiting) { _, new in new }   // kept on disk: told also when the app ends right now
         readAllTimer = Task { [weak self, readAllDelay] in
             try? await Task.sleep(for: readAllDelay)
@@ -78,6 +103,7 @@ extension AppModel {
         readAllTimer?.cancel(); readAllTimer = nil; readAllUndo = nil
         haptic(.light)
         setReadState(readState.takingBack(u))
+        needsRead.remove(u.needs)
         readAllWaiting = readAllWaiting.filter { !u.chats.contains($0.key) }.merging(u.waiting) { _, old in old }
     }
 
@@ -85,7 +111,8 @@ extension AppModel {
     private func endReadAllUndo() {
         guard let u = readAllUndo else { return }
         readAllTimer?.cancel(); readAllTimer = nil; readAllUndo = nil
-        PushClear.clear(workspace: u.workspace)
+        guard let chat = u.chat else { return PushClear.clear(workspace: u.workspace) }
+        if let ticket = chat.ticket { PushClear.clear(workspace: u.workspace, ticket: ticket, upTo: u.at) }
     }
 
     /// Tells the workspaces and the relay, one chat after the other. What does not get through (no connection, a busy

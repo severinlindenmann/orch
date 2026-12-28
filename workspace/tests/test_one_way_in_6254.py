@@ -7,7 +7,7 @@ import pytest
 from test_relay_client import PEER, connect, msg
 from test_requests_on_phone import phone  # noqa: F401 - the fixture: a paired phone
 
-from orch import inbox_drop, people, relay, relay_space, relayask, runs, tickets
+from orch import inbox_drop, people, relay, relay_space, relayask, review, runs, tickets
 from orch.errors import Refused
 
 ME = "human:tester"
@@ -80,10 +80,60 @@ def test_the_third_pass_by_itself_waits_for_the_person(proj, run, rel, monkeypat
     code, _, err = run("relay", "send", PEER, "Bern?", "--ticket", tid)
     if said == "Go on":
         assert "m_loop000000000003" in waiting and code == 0, err
-        assert not rel.sent[-1]["body"].get("hops")  # the person said so: it counts from 0
+        assert rel.sent[-1]["body"]["hops"] == 0  # the person said so: it counts from 0, there too
+        (proj / "list.txt").write_text("Bern")
+        code, _, err = run("relay", "send", PEER, "--file", "list.txt", "--ticket", tid)
+        assert code == 0 and rel.sent[-1]["type"] == "file" and rel.sent[-1]["body"]["hops"] == 0, err
     else:
         assert "m_loop000000000003" not in waiting and code == 2 and "waits for your person" in err
         assert tickets.load(proj, tid)["status"] not in ("done", "dropped")
+
+
+@pytest.mark.parametrize("said, waits", [(0, False), (None, True), (False, True), (3, True)])
+def test_go_on_in_the_other_workspace_starts_the_count_here_too(proj, run, rel, monkeypatch, said, waits):
+    """ORCH-6416, the receiving side: their helper answers our second pass after their person's Go on."""
+    tid, asked = _our_ticket(proj, run, rel)
+    _, ours = _exchange(proj, run, rel, monkeypatch, "m_goon000000000001", asked)
+    assert ours["body"]["hops"] == 2
+    body = {"text": "Bern?", "via": "helper", **({} if said is None else {"hops": said})}
+    rel.inbox.append(msg("m_goon000000000002", "text", body, reply_to=ours["id"]))
+    run("relay", "inbox")
+    cards = [q for q in tickets.load(proj, tid)["questions"] if q["kind"] == relay_space.LOOP_KIND]
+    assert bool(cards) is waits
+    if waits:
+        return
+    assert "m_goon000000000002" in [r["id"] for r in relay.pickups(proj, waiting=True)]
+    # and the stop comes back: ours says 1, theirs 2, ours 3, so what they send past that waits here
+    monkeypatch.setenv("CLAUDECODE", "1")
+    code, _, err = run("relay", "send", PEER, "Yes", "--ticket", tid, "--reply-to", "m_goon000000000002")
+    assert code == 0 and rel.sent[-1]["body"]["hops"] == 1, err
+    monkeypatch.delenv("CLAUDECODE")
+    _, ours = _exchange(proj, run, rel, monkeypatch, "m_goon000000000003", rel.sent[-1]["id"], hops=2)
+    assert ours["body"]["hops"] == 3
+    last = {"text": "More?", "via": "helper", "hops": 4}
+    rel.inbox.append(msg("m_goon000000000004", "text", last, reply_to=ours["id"]))
+    run("relay", "inbox")
+    (q,) = [q for q in tickets.load(proj, tid)["questions"] if q["kind"] == relay_space.LOOP_KIND]
+    assert q["answer"] is None
+
+
+def test_a_said_0_frees_no_talk_that_waits_here(proj, run, rel):
+    tid, qid, asked = _waiting_talk(proj, run, rel)
+    said = {"text": "Go on?", "via": "helper", "hops": 0}
+    rel.inbox.append(msg("m_wait000000000003", "text", said, reply_to=asked))
+    run("relay", "inbox")
+    assert relay.pickups(proj, waiting=True) == [] and relay_space.waits(proj, tid, PEER) == 3
+    (q,) = tickets.load(proj, tid)["questions"]  # still the one card, still open; the new message is held too
+    assert q["id"] == qid and q["answer"] is None
+    assert next(r for r in relay.pickups(proj) if r["id"] == "m_wait000000000003")["hold"] == qid
+
+
+def test_a_first_message_says_no_count(proj, run, rel, monkeypatch):
+    connect(run, rel)
+    tid = tickets.create(proj, "Backups", ME)["id"]
+    monkeypatch.setenv("CLAUDECODE", "1")
+    code, _, err = run("relay", "send", PEER, "Which disks?", "--ticket", tid)
+    assert code == 0 and "hops" not in rel.sent[-1]["body"], err
 
 
 def test_their_persons_reply_starts_the_count_again(proj, run, rel, monkeypatch):
@@ -223,3 +273,96 @@ def test_an_answer_to_another_question_needs_the_right_to_start_work(proj, run, 
     assert relay_space.waits(proj, tid, PEER) == 3
     monkeypatch.setattr(people, "answer_still_ok", lambda *a, **k: True)
     assert relay_space.waits(proj, tid, PEER) == 0
+
+
+@pytest.mark.parametrize("talk_waits", [True, False])
+@pytest.mark.parametrize("kind", ["text", "file"])
+def test_a_helpers_move_keeps_the_count_and_the_wait(proj, run, rel, kind, talk_waits):
+    tid, asked = _our_ticket(proj, run, rel)
+    mid, hops = "m_move000000000001", 3 if talk_waits else 2
+    body = {"text": "More?", "via": "helper", "hops": hops}
+    if kind == "file":
+        body |= {"name": "list.txt", "size": 1, "blob_id": "b_none", "sha256": "0" * 64}
+    rel.inbox.append(msg(mid, kind, body, reply_to=asked))
+    run("relay", "inbox")
+    other = tickets.create(proj, "Disks", ME)["id"]
+    relay.move_peer(proj, mid, other, "agent:claude")
+    rec = next(r for r in relay.pickups(proj) if r["id"] == mid)
+    cards = [q for q in tickets.load(proj, other)["questions"] if q["kind"] == relay_space.LOOP_KIND]
+    if talk_waits:
+        assert rec["hold"] == cards[0]["id"] and rec not in relay.pickups(proj, waiting=True)
+        with pytest.raises(Refused, match="waits for your person"):
+            relay_space.next_hops(proj, PEER, other, None)
+    else:
+        assert not cards and rec in relay.pickups(proj, waiting=True)
+        assert relay_space.next_hops(proj, PEER, other, None) == 3
+
+
+def test_a_persons_move_lets_a_waiting_message_go(proj, run, rel):
+    _waiting_talk(proj, run, rel)
+    other = tickets.create(proj, "Disks", ME)["id"]
+    relay.move_peer(proj, "m_wait000000000001", other, ME)
+    assert [r["id"] for r in relay.pickups(proj, waiting=True)] == ["m_wait000000000001"]
+    assert relay_space.next_hops(proj, PEER, other, None) is None  # no talk with them on this ticket yet
+
+
+def test_a_helpers_move_after_go_on_asks_nothing_again(proj, run, rel):
+    tid, qid, _ = _waiting_talk(proj, run, rel)
+    tickets.answer(proj, tid, qid, "Go on", ME, "dashboard")
+    relay.apply_request_answers(proj)
+    other = tickets.create(proj, "Disks", ME)["id"]
+    relay.move_peer(proj, "m_wait000000000001", other, "agent:claude")
+    assert not tickets.load(proj, other)["questions"]
+    assert relay_space.next_hops(proj, PEER, other, None) == 1  # counts from the start again
+
+
+def _changed(proj, tid, qid, to):
+    return review.change(proj, tid, qid, "ok", to, by=ME, via="dashboard")["id"]
+
+
+@pytest.mark.parametrize("applied", [True, False])
+def test_the_newest_answer_on_the_card_counts(proj, run, rel, applied):
+    tid, qid, _ = _waiting_talk(proj, run, rel)
+    tickets.answer(proj, tid, qid, "Go on", ME, "dashboard")
+    if applied:
+        relay.apply_request_answers(proj)
+    newer = _changed(proj, tid, qid, "Stop here")
+    relay.apply_request_answers(proj)
+    assert relay_space.waits(proj, tid, PEER) == 3
+    if not applied:  # changed before it took effect: nothing starts
+        assert relay.pickups(proj, waiting=True) == []
+    _changed(proj, tid, newer, "Go on")
+    assert relay_space.waits(proj, tid, PEER) == 0
+
+
+@pytest.mark.parametrize("kind", ["ack", "working", "note"])
+def test_a_status_note_starts_no_helper_and_leaves_the_count(proj, run, rel, kind):
+    tid, asked = _our_ticket(proj, run, rel)
+    body = {"text": "Please also check Bern", "via": "helper", "update": {"kind": kind}}
+    rel.inbox.append(msg("m_note000000000001", "text", body, reply_to=asked))
+    run("relay", "inbox")
+    assert relay.pickups(proj) == [] and runs.undelivered(proj, tid) == []
+    assert relay_space._count_of(proj, tid, PEER) is None
+
+
+def test_a_helpers_start_request_counts_on_and_obeys_the_stop(proj, run, rel, monkeypatch):
+    tid, asked = _our_ticket(proj, run, rel)
+    _exchange(proj, run, rel, monkeypatch, "m_start00000000001", asked)
+    monkeypatch.setenv("CLAUDECODE", "1")
+    start = ("relay", "start", PEER, "weekly-report", "Run it", "--ticket", tid)
+    code, _, err = run(*start)
+    assert code == 0, err
+    assert rel.sent[-1]["type"] == "start" and rel.sent[-1]["body"]["hops"] == 2
+    monkeypatch.delenv("CLAUDECODE")
+
+    def op(t):
+        relay_space.count(t.setdefault("ext", {}).setdefault("relay", {}), PEER, 3)
+
+    tickets.apply_op(proj, tid, op, by=tickets.SYSTEM)
+    monkeypatch.setenv("CLAUDECODE", "1")
+    sent = len(rel.sent)
+    code, _, err = run(*start)
+    assert code == 2 and "waits for your person" in err and len(rel.sent) == sent
+    monkeypatch.delenv("CLAUDECODE")
+    code, _, err = run(*start)  # the person's own start is theirs to send
+    assert code == 0 and not rel.sent[-1]["body"].get("hops"), err

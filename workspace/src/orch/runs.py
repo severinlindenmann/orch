@@ -111,6 +111,14 @@ def chat_poke_path(root: Path) -> Path:
     return run_dir(root) / "chat.poke"
 
 
+def wake_path(root: Path) -> Path:
+    """Touched when a person's answer lets a helper start that only the automation's pass starts (Do it on
+    another workspace's request or task, Go on, ORCH-6311) or a ticket another workspace asked for is finished
+    (its result goes back, ORCH-6418): the loop makes that pass now, not a minute later.
+    Only a nudge, as above: the pass decides everything as always, and finds the answer without it too."""
+    return run_dir(root) / "wake"
+
+
 def record_path(root: Path, tid: str) -> Path:
     tickets.ticket_path(root, tid)  # id shape check
     return run_dir(root) / "tickets" / f"{tid}.json"
@@ -580,12 +588,22 @@ def _new_record(
 # ---------------------------------------------------------------- pending input
 
 
-def _pending_read(root: Path, tid: str) -> list[dict]:
+def _pending_read(root: Path, tid: str, change: bool = False) -> list[dict]:
+    """change: read to write it back. A file that is there but cannot be read right now (antivirus, OneDrive,
+    a Windows sharing violation) is tried again and then raises, so what waits in it is never saved over."""
     out = []
-    try:
-        lines = pending_path(root, tid).read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return out
+    for n in range(5):
+        try:
+            lines = pending_path(root, tid).read_text(encoding="utf-8").splitlines()
+            break
+        except FileNotFoundError:
+            return out
+        except OSError:
+            if not change:
+                return out
+            if n == 4:
+                raise
+            time.sleep(0.05)
     for line in lines:
         try:
             item = json.loads(line)
@@ -740,6 +758,7 @@ def _pending_add_locked(
     *,
     phone: str | None = None,
     starts: bool = True,
+    wake: dict | None = None,
 ) -> dict:
     if kind not in PENDING_KINDS:
         raise Refused(f"Input kind must be one of: {', '.join(PENDING_KINDS)}.")
@@ -751,7 +770,7 @@ def _pending_add_locked(
         raise Refused(f"The text must be 1 to {limit} characters.")
     if pid is not None and not re.fullmatch(r"p_[a-z0-9]{6,32}", pid):
         raise Refused("An input id looks like p_ followed by 6 to 32 lowercase letters or digits.")
-    items = _pending_read(root, tid)
+    items = _pending_read(root, tid, True)
     if pid and any(i["id"] == pid for i in items):
         return next(i for i in items if i["id"] == pid)  # same id twice = once
     tool = tickets.agent_tool()
@@ -771,6 +790,8 @@ def _pending_add_locked(
     item["human"] = starts and not tool and _human_author(by, via, kind, item.get("phone"))
     if via:
         item["via"] = via
+    if wake:
+        item["wake"] = wake
     if via == "slots":
         # ORCH-4023: "at" has whole seconds and a file's mtime can be equal too (coarse clock), so two starts
         # queued in the same moment stood in line by their random ticket ids; seq keeps the order they came in
@@ -801,12 +822,14 @@ def pending_add(
     *,
     phone: str | None = None,
     starts: bool = True,
+    wake: dict | None = None,
 ) -> dict:
     """Queue input for a ticket (under the ticket's run lock) and flag a running claim. phone: the sender's
     phone id, passed only by the relay's phone-text path. starts=False: a line for the helper's next run that
-    never starts one itself, also when a person's click made it (a discarded question, ORCH-3443)."""
+    never starts one itself, also when a person's click made it (a discarded question, ORCH-3443). wake: a
+    helper must be started for it (ORCH-6255: orch.toread, which asks who may)."""
     with locked(root, tid):
-        item = _pending_add_locked(root, tid, by, kind, text, via, pid, phone=phone, starts=starts)
+        item = _pending_add_locked(root, tid, by, kind, text, via, pid, phone=phone, starts=starts, wake=wake)
         rec = read(root, tid)
         if rec and not rec.get("pending"):
             rec["pending"] = True
@@ -832,7 +855,7 @@ def unsend_input(root: Path, tid: str, item_id: str) -> dict:
     ticket's run lock: read meanwhile (or not there) means refuse, never a half-removed message. Returns the
     removed item (its text goes back into the person's message box)."""
     with locked(root, tid):
-        items = _pending_read(root, tid)
+        items = _pending_read(root, tid, True)
         item = next((i for i in items if i["id"] == item_id), None)
         if item is None:
             raise Refused("There is no waiting message with that id. It may already be gone.")
@@ -850,7 +873,7 @@ def unsend_input(root: Path, tid: str, item_id: str) -> dict:
 
 
 def mark_delivered_locked(root: Path, tid: str, ids: list[str]) -> None:
-    items = _pending_read(root, tid)
+    items = _pending_read(root, tid, True)
     for i in items:
         if i["id"] in ids and not i.get("delivered_at"):
             i["delivered_at"] = tickets.now()
@@ -867,7 +890,7 @@ def undeliver(root: Path, tid: str, ids: list[str]) -> bool:
     if not ids:
         return False
     with locked(root, tid):
-        items = _pending_read(root, tid)
+        items = _pending_read(root, tid, True)
         for i in items:
             if i["id"] in ids:
                 i.pop("delivered_at", None)
@@ -894,6 +917,12 @@ def notify_working(root: Path) -> None:
         if (relay._v3_path(root)).is_file():
             relay.send_working(root)
     except Exception:  # noqa: BLE001 - nothing here may break a run
+        pass
+    try:  # ORCH-6311: a workspace whose request a helper here just read hears Working
+        from orch import relayask
+
+        relayask.tell_working_soon(root)
+    except Exception:  # noqa: BLE001 - as above
         return
 
 
@@ -1958,6 +1987,20 @@ def footer(root: Path, argv_by: str | None, tid_hint: str | None = None) -> str 
     if not rec or rec["run"] != run:
         return None
     ticket = tickets.load(root, tid)
+    said = (_news_line(root, tid, rec, ticket, argv_by), _input_waits_line(root, tid, rec, ticket))
+    return "\n".join(line for line in said if line) or None
+
+
+def _input_waits_line(root: Path, tid: str, rec: dict, ticket: dict) -> str | None:
+    """ORCH-6369: said after every command while input waits that would refuse the finish, so the helper reads
+    it before that. After the news line, which marks what it showed whole as read."""
+    if rec.get("stop_requested") or not unread_for_finish(root, tid):
+        return None
+    return f"New input waits for you: orch run input {ticket.get('key') or tid}"
+
+
+def _news_line(root: Path, tid: str, rec: dict, ticket: dict, argv_by: str | None) -> str | None:
+    run = rec["run"]
     if tickets.revision(ticket) <= rec.get("seen_revision", 0):
         renew(root, tid, run)
         return None

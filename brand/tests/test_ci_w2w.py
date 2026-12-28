@@ -113,7 +113,7 @@ def test_the_local_group_check_sends_the_same_files_to_github():
         assert light.github_only(["docs/x.md", f]) == [f], f
 
 
-def test_the_workflow_is_one_read_only_job_with_no_secrets_and_no_phone_walk():
+def test_the_workflow_is_one_read_only_matrix_with_no_secrets_and_no_phone_walk():
     head, body = W2W.split("\njobs:\n", 1)
     assert head.endswith("\non:\n  workflow_call:\npermissions:\n  contents: read")  # called only; reads the code
     assert "secrets" not in W2W.replace("no secrets", "") and "${{ inputs" not in W2W
@@ -121,11 +121,32 @@ def test_the_workflow_is_one_read_only_job_with_no_secrets_and_no_phone_walk():
     job = _job(W2W, "flows")
     assert "runs-on: ubuntu-latest" in job and "macos" not in W2W and "mobile.yml" not in W2W
     assert re.search(r"^    timeout-minutes: \d+", job, re.MULTILINE)
-    assert f"run: e2e/run.sh {','.join(FLOWS + FANOUT + CHAT + HARD)} --mode local\n" in job
+    assert "run: e2e/run.sh ${{ matrix.flows }} --mode local\n" in job
     # the servers' build comes from the cache; only a run on develop writes it
     assert re.search(r"uses: Swatinem/rust-cache@[0-9a-f]{40}\s+#", job)
     assert "shared-key: e2e-w2w" in job
-    assert "save-if: ${{ github.ref == 'refs/heads/develop' }}" in job
+    # two parts read the cache, only the first writes it
+    assert "save-if: ${{ github.ref == 'refs/heads/develop' && matrix.part == 1 }}" in job
+
+
+def _parts() -> list[list[str]]:
+    found = re.findall(r"^          - part: (\d+)\n            flows: (\S+)$", _job(W2W, "flows"), re.MULTILINE)
+    assert [n for n, _ in found] == ["1", "2"], found
+    return [flows.split(",") for _, flows in found]
+
+
+def test_every_flow_runs_in_exactly_one_part():
+    ran = [f for part in _parts() for f in part]
+    assert sorted(ran) == sorted(FLOWS + CHAT + FANOUT + HARD)  # none missing, none twice, none new
+    first = _parts()[0]
+    assert first.index("MSG-C") < first.index("MSG-F")  # F needs the standing allow C gives
+    # a new flow cannot be forgotten: every MSG scenario is in a part, or named here with why not
+    elsewhere = {"MSG-I", "MSG-J", "MSG-M", "MSG-CTX", "MSG-CHAT-UI", "MSG-MOVE", "MSG-WEB-APP", "MSG-STORY",
+                 "MSG-SIM", "MSG-IN1", "MSG-IN2", "MSG-IN3", "MSG-IN4", "MSG-IN5", "MSG-IN6",
+                 "MSG-IN7"}  # nightly or by hand
+    registered = {m for p in (ROOT / "e2e").glob("scenarios_*.py")
+                  for m in re.findall(r'scenario\("(MSG-[A-Z0-9-]+)"', p.read_text(encoding="utf-8"))}
+    assert registered == set(ran) | elsewhere, registered ^ (set(ran) | elsewhere)
 
 
 def test_the_flows_exist_and_run_sh_builds_the_relay_for_them():

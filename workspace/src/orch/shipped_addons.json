@@ -178,9 +178,8 @@
  },
  "browse": {
   "about": {
-   "can": "Let helpers read the web pages you allowed",
-   "group": "helper",
-   "until": "Helpers read no web pages"
+   "can": "Let helpers use web pages",
+   "group": "helper"
   },
   "acts": {},
   "agents_block": "skills/orch-browse/AGENTS-block.md",
@@ -193,19 +192,20 @@
    "label": "Browser",
    "order": 45,
    "panel": "browser",
-   "subtitle": "Each ticket that needs the web gets its own fresh browser, closed when the work is done."
+   "subtitle": "Watch the web pages helpers have open, and say which sites may open."
   },
-  "description": "Helpers read allowed web pages in a private browser per ticket; it downloads a browser program (.exe on Windows).",
+  "description": "Helpers use web pages in a browser (Linux and macOS: one shared, signed-in browser); it downloads a browser program.",
   "docs": "docs.json",
   "docs_pages": [
    {
     "good": [
      "One browser per ticket, deleted at the end: no sign-in, cookie or history stays behind.",
-     "No AI call in the filter: a program decides each connection and writes it to the ticket's network log."
+     "No AI call in the filter: a program decides each connection and writes it to the ticket's network log.",
+     "On Linux and macOS without locked mode helpers use the shared browser instead: see the next page."
     ],
     "icon": "eye",
     "id": "browse",
-    "one": "A helper reads public web pages in its own private browser per ticket; only sites you allow open.",
+    "one": "On Windows, and everywhere in locked mode, each ticket gets a private browser that only reads.",
     "related": [
      "helper-run",
      "questions",
@@ -213,12 +213,17 @@
     ],
     "steps": [
      {
+      "detail": "Helpers normally use the shared browser there, where every site opens. Locked mode closes it, keeps its logins for later, and gives each ticket this browser instead. Only a person turns it on or off. On Windows helpers always have this browser.",
+      "text": "On Linux and macOS you turn on Locked mode on the Browser page",
+      "who": "you"
+     },
+     {
       "detail": "Only a person runs the download. Until the add-on is on, helpers do not see it. The browser is a separate program (an .exe on Windows); a company computer that blocks new programs blocks this add-on, and the rest of orch works without it.",
       "text": "You turn the add-on on and download the browser once",
       "who": "you"
      },
      {
-      "detail": "The workspace's list holds for every ticket; a ticket can have extra sites of its own. Add, paste, search and remove on the Browser page under Allowed sites. Only a person changes a list: a helper asks on the ticket when a site is missing.",
+      "detail": "The workspace's list holds for every ticket; a ticket can have extra sites. Change it on the Browser page under Allowed sites. The switch All sites on top lets any site open while the list rests. Only a person changes these; a helper asks on the ticket.",
       "text": "You add the sites that may open: for every ticket, or for one",
       "who": "you"
      },
@@ -230,17 +235,17 @@
      {
       "branch": [
        {
-        "if": "the site is not on the list, or a check fails",
+        "if": "the site is not allowed, or a check fails",
         "stop": true,
-        "then": "it is stopped and named as not loaded"
+        "then": "it is stopped and named; the helper can ask you with one card: this site, or all sites"
        },
        {
-        "if": "the site is on the list and every check passes",
+        "if": "the site is allowed and every check passes",
         "then": "orch lets the connection through"
        }
       ],
       "decision": true,
-      "detail": "Only sites on the list, only ports 80 and 443, and never this computer, the local network or cloud metadata, also after a redirect. A missing or damaged list allows nothing; there is no way around the filter.",
+      "detail": "Only sites on the list (any site while All sites is on), only ports 80 and 443, and never this computer, the local network or cloud metadata, also after a redirect. A missing or damaged list allows nothing; there is no way around the filter.",
       "text": "The network filter checks every connection",
       "who": "orch"
      },
@@ -250,7 +255,7 @@
       "who": "orch"
      },
      {
-      "detail": "It only reads: forms that send, logging in, password fields, uploads and downloads are stopped. The helper never works around that with another browser or a script; it says on the ticket what it could not do.",
+      "detail": "It only reads, also with All sites on: forms that send, logging in, password fields, uploads and downloads are stopped. The helper never works around that with another browser or a script; it says on the ticket what it could not do.",
       "text": "The helper reads, clicks links, tabs and show more, or types a search",
       "who": "helper"
      },
@@ -268,24 +273,24 @@
        "start the ticket's browser and open a page"
       ],
       [
-       "orch browse look",
-       "the page again: text and numbered elements"
-      ],
-      [
-       "orch browse click <n>",
-       "click element n (links, tabs, show more)"
-      ],
-      [
-       "orch browse close",
-       "close it; its temporary profile is deleted"
+       "orch browse look | click <n> | close",
+       "the page again; click element n; close it and delete its profile"
       ],
       [
        "orch browse sites add <ticket> <site>",
-       "allow a site for one ticket; with --workspace in place of the ticket: for every ticket"
+       "allow a site for one ticket (--workspace: for every ticket); \"*\" means all sites"
+      ],
+      [
+       "orch browse ask-site <site> \"<why>\"",
+       "a helper asks you for a site, or for all sites"
       ],
       [
        "orch browse setup",
        "download the browser once (a person only)"
+      ],
+      [
+       "orch browse locked on",
+       "locked mode on (off turns it off; a person only)"
       ]
      ],
      "files": [
@@ -300,31 +305,41 @@
       [
        ".orch/addons/browse/shots/",
        "pictures a helper saved of a page"
+      ],
+      [
+       "<orch home>/browse/<workspace>/locked.json",
+       "whether locked mode is on"
       ]
      ],
      "live": [
       "self"
      ]
     },
-    "title": "Browser"
+    "title": "Browser that only reads"
    },
    {
     "good": [
-     "On a Mac the browser is a window on that computer; watch and control in the dashboard work on Linux.",
+     "Locked mode on the Browser page turns this browser off: each ticket then gets one that only reads listed sites.",
+     "On a Mac the browser is a minimised window on that computer, and you use it there; a page that opens a tab by itself brings it to the front.",
      "Files of the computer and the browser's settings pages do not open in it, for you or a helper.",
      "No AI call in any of this: a program decides who has the browser."
     ],
     "icon": "eye",
     "id": "browse-shared",
-    "one": "On Linux a workspace can keep one browser that stays signed in; you watch it in the dashboard, or take control.",
+    "one": "On Linux and macOS a workspace keeps one browser that stays signed in; on Linux you watch or take control.",
     "related": [
      "browse",
      "safety"
     ],
     "steps": [
      {
-      "detail": "All tickets share this browser and every sign-in in it. It runs on a screen of its own that nothing outside this computer can reach.",
-      "text": "A helper opens a page in the workspace's one browser",
+      "detail": "Through its browser tools or orch browse. All tickets share this browser and every sign-in in it. Every website opens; only cloud metadata addresses are blocked.",
+      "text": "A helper opens a page in its own tab of the workspace's one browser",
+      "who": "helper"
+     },
+     {
+      "detail": "A download goes to the ticket's files. Its tabs close when its run ends; at most 12 tabs are open. At a sign-in or a robot check it asks you to take over, and waits up to 30 minutes.",
+      "text": "Reads, fills in, chooses, uploads and downloads",
       "who": "helper"
      },
      {
@@ -349,13 +364,26 @@
      },
      {
       "detail": "Your sign-in stays, and helpers can use it. The ticket says who controlled the browser from when to when, never what was typed.",
-      "end": true,
       "text": "Closes your pages, lets helpers in and notes it on the ticket",
       "who": "orch"
+     },
+     {
+      "detail": "A site you never signed in to can show up too. Forget all deletes the browser's folder. It never closes while you control it. A first sign-in from a new computer may bring extra checks, or lock the account.",
+      "end": true,
+      "text": "Under Signed-in sites you forget one sign-in, or all of them",
+      "who": "you"
      }
     ],
     "tech": {
      "cmds": [
+      [
+       "orch browse open <address>",
+       "a page in the run's own tab"
+      ],
+      [
+       "orch browse ask-person \"<why>\"",
+       "the helper asks you to take over, and waits"
+      ],
       [
        "orch browse real status",
        "whether the shared browser runs and can be shown"
@@ -363,6 +391,10 @@
       [
        "orch browse real stop",
        "close it; every sign-in stays"
+      ],
+      [
+       "orch browse signins [forget <site> | forget --all]",
+       "the signed-in sites; only a person forgets one"
       ]
      ],
      "files": [
@@ -388,6 +420,24 @@
   "home_card": [],
   "leave": false,
   "manager_task": [],
+  "mcp_server": {
+   "args": [
+    "real",
+    "mcp"
+   ],
+   "blocked_tools": [
+    "browser_run_code_unsafe",
+    "browser_run_code"
+   ],
+   "name": "orch-browser",
+   "needs": [
+    "npx"
+   ],
+   "platforms": [
+    "linux",
+    "darwin"
+   ]
+  },
   "name": "browse",
   "needs": false,
   "orch_api": 1,
@@ -402,7 +452,7 @@
   "requires": [],
   "rule_area": {
    "id": "web",
-   "label": "Web pages helpers may read",
+   "label": "Web pages helpers may use",
    "now": [
     "rules",
     "now"

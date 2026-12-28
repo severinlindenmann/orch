@@ -484,13 +484,26 @@ def refuse_secret_in_evidence(root: Path, evidence: list) -> None:
 
 
 def check_done(
-    root: Path, tid: str, cid: str, evidence: list[str], by: str, proves: list[str] | None = None
+    root: Path,
+    tid: str,
+    cid: str,
+    evidence: list[str],
+    by: str,
+    proves: list[str] | None = None,
+    summary: str | None = None,
 ) -> tuple[dict, dict]:
-    """`proves`: quoted parts of Done when this finished task shows; the evidence decides, not the wording."""
+    """`proves`: quoted parts of Done when this finished task shows; the evidence decides, not the wording.
+    `summary`: the line typed with the command; it only picks the words of a refusal."""
     proved = [q for q in (_clean_covers(p) for p in proves or []) if q]
     ticket = tickets.load(root, tid)  # a missing ticket is reported before anything else
     if not evidence:
         name = ticket.get("key") or tid
+        if (summary or "").strip():  # ORCH-6368: a summary is added to evidence, it never is evidence
+            raise Refused(
+                "A task is done only with evidence, and a summary alone is not evidence. Add what shows it, "
+                f'for example orch check done {name} {cid} --summary "what came out" --note "what you did" '
+                "(or --file, --url, --command, --pr, --commit)."
+            )
         raise Refused(
             "A task is done only with evidence. Say what shows it, for example "
             f'orch check done {name} {cid} --note "what you did" or --file <file> '

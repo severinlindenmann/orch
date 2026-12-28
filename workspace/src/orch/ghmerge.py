@@ -913,6 +913,94 @@ def release_problem(url: str, head: str) -> str | None:
     return None
 
 
+# ORCH-6405: a Merge click adds the person's review only when the card said so. These words on the card are
+# the permission: card_says_review() is what review asks before it lets merge() add a review.
+APPROVE_WORDS = "Your click also approves this exact version on GitHub."
+CI_WHY = (
+    "It changes a CI workflow, so GitHub waits for you to approve it: your click approves "
+    "this exact version and merges it with your own GitHub login."
+)
+RELEASE_WHY = " When you allowed it in Settings, it merges by itself once every check is green."
+CODEOWNERS = (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS")  # GitHub reads the first of these
+
+
+def card_says_review(card) -> bool:
+    """True when this merge card tells the person that their click approves the change."""
+    if not isinstance(card, dict):
+        return False
+    pv = card.get("preview")
+    paras = pv.get("paras") if isinstance(pv, dict) else None
+    # exactly where and as orch writes them: a text that only contains or continues them does not count
+    first = isinstance(paras, list) and paras[:1] == [APPROVE_WORDS]
+    return first or card.get("why") in (CI_WHY, CI_WHY + RELEASE_WHY)
+
+
+def _owned(pattern: str) -> re.Pattern:
+    """One CODEOWNERS path pattern as a regex. Generous on purpose: a card that names a review GitHub
+    then does not want costs nothing, a missed one makes the click fail."""
+    body = pattern.rstrip("/")
+    anchored = "/" in body
+    parts = re.split(r"(\*\*/|\*\*|\*|\?)", body.lstrip("/"))
+    wild = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}
+    rx = "".join(wild.get(x) or re.escape(x) for x in parts)
+    tail = "/.*" if pattern.endswith("/") else "(?:/.*)?"
+    return re.compile(("" if anchored else "(?:.*/)?") + rx + tail)
+
+
+def owned_by_someone(codeowners: str, names: list[str]) -> bool:
+    """True when a line of this CODEOWNERS text that names an owner matches one of the files."""
+    for line in codeowners.splitlines():
+        words = line.split("#", 1)[0].split()
+        if len(words) > 1 and any(_owned(words[0]).fullmatch(n) for n in names):
+            return True
+    return False
+
+
+def review_wanted(url: str, head: str) -> bool:
+    """Whether GitHub may want the person's review for this pull request, so its Merge card has to say
+    that the click gives it: GitHub says a review is required, or a changed file is one the base branch's
+    CODEOWNERS names (a rule set asks for that review without saying so). CI files are not asked here
+    (workflow_check). Read-only. Anything that cannot be read counts as yes."""
+    repo, num = _parts(url)
+    gh = shutil.which("gh")
+    if gh is None or not SHA.fullmatch(str(head or "")):
+        return True
+    try:
+        v = _gh_plain(gh, ["pr", "view", url, "--json", "reviewDecision,baseRefName"], 15)
+        pr = json.loads(v.stdout) if v.returncode == 0 else {}
+        base = pr.get("baseRefName")
+        if pr.get("reviewDecision") == "REVIEW_REQUIRED" or not SAFE_NAME.fullmatch(str(base or "")):
+            return True
+        for path in CODEOWNERS:
+            got = _gh_plain(
+                gh,
+                [
+                    "api",
+                    f"repos/{repo}/contents/{path}?ref={base}",
+                    "-H",
+                    "Accept: application/vnd.github.raw",
+                ],
+                20,
+            )
+            if got.returncode == 0:
+                break
+            if "Not Found" not in f"{got.stderr}{got.stdout}":
+                return True
+        else:
+            return False  # no CODEOWNERS: no file has an owner
+        jq = ".[] | {filename, previous_filename} | @json"
+        r = _gh_plain(
+            gh, ["api", "--paginate", f"repos/{repo}/pulls/{num}/files?per_page=100", "--jq", jq], 60
+        )
+        rows = [json.loads(x) for x in r.stdout.split("\n") if x.strip()] if r.returncode == 0 else []
+        names = [n for f in rows for n in (f.get("filename"), f.get("previous_filename")) if n]
+        if not names or len(rows) >= FILES_MOST:
+            return True
+        return owned_by_someone(got.stdout, names)
+    except (Refused, ValueError, AttributeError):
+        return True
+
+
 def head_of(url: str) -> str:
     """The newest commit of an open pull request, read when the card is made: the click merges exactly it."""
     _parts(url)
@@ -954,14 +1042,15 @@ def _unfinished_checks(gh: str, url: str, excused: frozenset = frozenset(), head
 def merge(
     url: str,
     head: str,
-    add_review: bool = True,
+    add_review: bool = False,
     excused: frozenset = frozenset(),
     retry_for: int | None = None,
 ) -> dict:
     """Merge the pull request at `url` as the person signed in to gh, only while its newest commit is still
     `head` (what the card showed). Returns {"login", "already"}: already is True when it was merged before (a
-    second click, or a retry after a crash), which is not an error. add_review False (`orch ref merge`): the
-    person's review is never added; where the branch rules want one, GitHub refuses and says so. excused:
+    second click, or a retry after a crash), which is not an error. add_review True only for a card that
+    said the click approves (card_says_review, ORCH-6405); else, and for `orch ref merge`, the person's
+    review is never added: where the branch rules want one, GitHub refuses and says so. excused:
     (check name, conclusion) pairs that may be red (only the release keeper's named exceptions, ORCH-178).
     ORCH-1415: while GitHub gives no answer the whole merge is tried again from the start; new tries start
     for RETRY_FOR seconds (retry_for: other seconds, a phone answer). A try that merged before its answer got
@@ -986,6 +1075,11 @@ def _login_of(gh: str, repo: str) -> str:
     if who.returncode != 0 or not re.fullmatch(r"[A-Za-z0-9-]{1,39}", login):
         raise Refused(NO_GH)
     return login
+
+
+def _policy_refused(done) -> bool:
+    """gh did not merge because of the branch rules (a missing review reads like this, without its name)."""
+    return done.returncode != 0 and "base branch policy prohibits" in f"{done.stderr}{done.stdout}"
 
 
 def _merge_once(url: str, head: str, add_review: bool, excused: frozenset) -> dict:
@@ -1018,10 +1112,10 @@ def _merge_once(url: str, head: str, add_review: bool, excused: frozenset) -> di
     # branch protection) asks for the code owner's review without GitHub saying REVIEW_REQUIRED: the decision
     # comes back empty, so a CI workflow change (ORCH-305: always the code owner's) is approved as well
     # (ORCH-314: the owner's click on #1343 failed with "the base branch policy prohibits the merge").
-    refused = ""
-    if add_review and (
-        review == "REVIEW_REQUIRED" or (review == "" and workflow_check(url, head, own=True) is not None)
-    ):
+    reviewed, refused = False, ""
+
+    def approve() -> str:
+        """Add the person's review on this commit; GitHub's reason when it did not take it."""
         if author.lower() == login.lower():  # GitHub refuses an author's own review (ORCH-1118)
             diag.log("ghmerge.own_pull_request", "info", repo=repo, number=num)
             raise OwnPullRequest(OWN_PR, base)
@@ -1031,12 +1125,30 @@ def _merge_once(url: str, head: str, add_review: bool, excused: frozenset) -> di
              "-f", "event=APPROVE", "-f", f"body={REVIEW_BODY}"],
             15,
         ))  # fmt: skip
-        if got.returncode != 0:  # #1764: else the person only sees "base branch policy prohibits the merge"
-            refused = _first_line(got.stderr or got.stdout)
-            diag.log("ghmerge.review_failed", "warn", repo=repo, number=num, rc=got.returncode)
-    done = _answered(_gh(gh, ["pr", "merge", url, "--merge", "--match-head-commit", head], 25))
-    if done.returncode != 0 and _view(gh, url, env_own=True)[0] == "MERGED":
-        return {"login": login, "already": True}  # an earlier try landed, GitHub only showed it late
+        if got.returncode == 0:
+            return ""
+        # #1764: else the person only sees "base branch policy prohibits the merge"
+        diag.log("ghmerge.review_failed", "warn", repo=repo, number=num, rc=got.returncode)
+        return _first_line(got.stderr or got.stdout) or "no reason given"
+
+    def merge_now():
+        """(gh's answer, True when it is merged already: an earlier try landed, GitHub only showed it late)"""
+        out = _answered(_gh(gh, ["pr", "merge", url, "--merge", "--match-head-commit", head], 25))
+        return out, out.returncode != 0 and _view(gh, url, env_own=True)[0] == "MERGED"
+
+    if add_review and (
+        review == "REVIEW_REQUIRED" or (review == "" and workflow_check(url, head, own=True) is not None)
+    ):
+        reviewed, refused = True, approve()
+    done, landed = merge_now()
+    # ORCH-5187: the code owner's review can be wanted for any file CODEOWNERS names (#6947 changed only that
+    # list), and only GitHub's refusal says so: the click's review is added then, and the merge tried again.
+    if add_review and review == "" and not reviewed and not landed and _policy_refused(done):
+        refused = approve()
+        if not refused:
+            done, landed = merge_now()
+    if landed:
+        return {"login": login, "already": True}
     if done.returncode != 0 and refused:
         raise MergeFailed(
             f"GitHub did not add your review ({refused}), so it did not merge it: "

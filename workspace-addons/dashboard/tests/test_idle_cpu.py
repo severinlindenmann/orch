@@ -131,6 +131,14 @@ def test_the_watcher_looks_less_often_while_nothing_changes(tmp_path, monkeypatc
     monkeypatch.setattr(events, "ATTENTION", 60)
     rev = Slow(_ws(tmp_path))
     rev.on_change = lambda _tid: None
+    # the rests the watcher asks for, by the number of looks before each
+    rests, wait = {}, rev.condition.wait
+
+    def noted(timeout=None):
+        rests[len(rev.looks)] = timeout
+        return wait(timeout)
+
+    rev.condition.wait = noted
     assert rev.join()
     try:
         # about 3 s when a 20 ms sleep takes 20 ms; the deadline only stops a watcher that never rests short
@@ -144,10 +152,11 @@ def test_the_watcher_looks_less_often_while_nothing_changes(tmp_path, monkeypatc
         (rev.root / ".orch" / "tickets" / "t_bbbbbb.json").write_text("{}")
         n = len(rev.looks)
         assert _until(lambda: len(rev.looks) >= n + 3, 60)
-        after = rev.looks[n + 2] - rev.looks[n + 1]  # the look after the one that saw the change
-        cost = rev.took[n + 1]
-        assert after < events.QUIET_FACTOR * cost, (
-            f"after a change the next look comes sooner ({after:.2f} s after a look of {cost:.3f} s)"
+        # the rest after the look that followed the one that saw the change. What the watcher asked for, not when
+        # the next look came: on a loaded runner the wait overshot by 0.2 s and the gap looked like a quiet rest
+        asked, cost = rests[n + 2], rev.took[n + 1]
+        assert asked < events.QUIET_FACTOR * cost, (
+            f"after a change the next look comes sooner ({asked:.2f} s asked after a look of {cost:.3f} s)"
         )
     finally:
         rev.leave()

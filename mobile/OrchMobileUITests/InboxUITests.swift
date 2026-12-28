@@ -33,7 +33,9 @@ final class InboxUITests: XCTestCase {
         app.buttons["inbox-tile-m_ib00000000000002"].tap()
         XCTAssertTrue(any["inbox-selected-b_kitchen00000001"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.staticTexts["inbox-selected-b_kitchen00000001"].label, "2 of 4 selected")
-        XCTAssertEqual(main.label, "Put 2 on PIL-412 Kitchen offer Meier")
+        XCTAssertFalse(main.exists, "items picked: the card has no buttons (ORCH-6362)")
+        XCTAssertFalse(app.buttons["inbox-other-b_kitchen00000001"].exists)
+        XCTAssertEqual(app.staticTexts["inbox-bar-words"].label, "2 picked, for PIL-412 Kitchen offer Meier")
         let bar = app.buttons["inbox-bar-put"]
         XCTAssertTrue(bar.waitForExistence(timeout: 5))
         XCTAssertEqual(bar.label, "Put 2 on PIL-412")
@@ -42,6 +44,7 @@ final class InboxUITests: XCTestCase {
         bar.tap()
         let undo = app.buttons["inbox-undo"]
         XCTAssertTrue(undo.waitForExistence(timeout: 5), "Undo after Put")
+        XCTAssertTrue(main.waitForExistence(timeout: 5))
         XCTAssertEqual(main.label, "Put all 2 on PIL-412 Kitchen offer Meier", "the two put items left the waiting ones")
         snap(app, "03-put-with-undo")
         undo.tap()
@@ -52,7 +55,7 @@ final class InboxUITests: XCTestCase {
     func testAnItemOpensWithTimePlaceAndCameraAndPlusOffersTheWays() {
         let app = launch()
         let open = app.buttons["inbox-open-m_ib00000000000001"]
-        XCTAssertTrue(open.waitForExistence(timeout: 20))
+        XCTAssertTrue(open.waitToTap(timeout: 20))
         open.tap()
         XCTAssertTrue(app.descendants(matching: .any)["inbox-item-details"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["iPhone 17"].exists)

@@ -191,6 +191,9 @@ def gather(root: Path, now: float | None = None) -> dict | None:
         if t["id"] not in shown and t.get("status") in ("ready", "open"):
             with contextlib.suppress(Exception):
                 why = dispatcher.why_not(root, t, {x["id"] for x in line})
+                if why == getattr(dispatcher, "KEPT_OPEN", ""):
+                    unlisted.append(t)  # a standing ticket with nothing to do is no work (Tickets: Ongoing)
+                    continue
         rows.append(
             {
                 "id": t["id"],

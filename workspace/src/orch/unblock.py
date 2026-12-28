@@ -18,12 +18,11 @@ helpers' login may not merge. Each pass
      and at most one such question a day goes to the owner;
   4. for a stuck one, in this order: into a base branch a merge queue merges into = one line on its ticket to
      put it in that queue, never merged here (#1809: merges went past the queue) and never a question
-     (ORCH-6343: the queue checks a workflow file too and shows its own Merge card); a workflow file in it
-     (or GitHub refused the merge for one) = one question to the owner on its ticket; no room in the merge
-     limit = one line on its ticket with when the next place frees; otherwise it is merged on the
-     checked commit as `orch ref wait --merge` merges (with
-     the merge switch `github.unblock_merge` off, the default, it is only reported). Each is said once per
-     commit;
+     (ORCH-6343: the queue checks a workflow file too and shows its own Merge card); a workflow file or an
+     action it runs in it (or GitHub refused the merge for one) = one question to the owner on its ticket; no
+     room in the merge limit = one line on its ticket with when the next place frees; otherwise it is merged
+     on the checked commit as `orch ref wait --merge` merges (with the merge switch `github.unblock_merge`
+     off, the default, it is only reported). Each is said once per commit;
   5. a pass that did or said something writes one note on the role ticket.
 
 Each pass first takes back its own open question when its pull request is merged, closed, a draft, inside
@@ -52,7 +51,7 @@ CLOSED_AGAIN = 24 * 3600  # a closed pull request can be reopened: asked about a
 FINISHED = ("done", "dropped")
 MAX_MERGES = 3  # merges per pass: each waits for the pause between two merges (ghlimit.PAUSE_SECS)
 DEFAULT_BASES = ("develop",)
-WORKFLOW_DIR = ".github/workflows/"
+OWNED_DIRS = (ghmerge.WORKFLOW_DIR, ghmerge.ACTIONS_DIR)  # GitHub holds a change here for the code owner
 WORKFLOW_REFUSED = re.compile(r"workflow", re.IGNORECASE)
 NEVER_BASE = re.compile(r"^(main|master|release/.*)$")
 BASE_RE = re.compile(r"^[A-Za-z0-9._/-]{1,100}$")
@@ -431,8 +430,8 @@ def _ask_owner(root: Path, item: dict, mins: int, doubt: bool = False) -> bool:
     )
     text = (
         f"Pull request {_num(item['url'])} passed its checks {_ago(mins)} ago but changes a GitHub "
-        f"workflow file, which the helpers' GitHub login may not merge. {check}Please open it and merge it "
-        f"on GitHub: {item['url']}"
+        f"workflow file or an action it runs, which the helpers' GitHub login may not merge. {check}Please "
+        f"open it and merge it on GitHub: {item['url']}"
     )
     try:
         tickets.ask(root, item["ticket"], text, list(OPTIONS), OPTIONS[0], BY)
@@ -520,7 +519,7 @@ def _pass(root: Path, role_id: str, role_key: str, dry: bool, now: float, gh) ->
         if files is None:
             res["errors"].append(f"GitHub did not list the files of {_num(url)}")
             continue
-        if any(f.startswith(WORKFLOW_DIR) for f in files):
+        if any(f.startswith(OWNED_DIRS) for f in files):
             if not dry and _ask_owner(root, item, mins, doubt=others is None):
                 told["asked"] = now
                 if others is None:

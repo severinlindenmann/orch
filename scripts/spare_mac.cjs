@@ -74,6 +74,12 @@ function gitFolder(repo = REPO) {
   git('commit', '-q', '--allow-empty', '-m', 'copy of the checkout');
 }
 
+/** A copy sent with `extra-power run` itself has no .git, and nothing says it is on the spare Mac (issue 6180: orch then
+ *  knows no newest commit, so there is no Update button). A checkout has one, also a worktree: it is left alone. */
+function gitIfNone(repo = REPO) {
+  if (!fs.existsSync(path.join(repo, '.git'))) gitFolder(repo);
+}
+
 /** More work waiting than processors. */
 const busy = (load = os.loadavg()[0], cpus = os.cpus().length) => load > cpus;
 
@@ -194,6 +200,6 @@ async function main(argv) {
   return run(['node', 'scripts/spare_mac.cjs', 'pytest', folder, ...words], { big });
 }
 
-module.exports = { FROM, NOT_RUN, REPO, busy, extraPower, gitFolder, left, onSpareMac, place, run, sendFiles, takeFile, wholeFolder };
+module.exports = { FROM, NOT_RUN, REPO, busy, extraPower, gitFolder, gitIfNone, left, onSpareMac, place, run, sendFiles, takeFile, wholeFolder };
 
 if (require.main === module) main(process.argv.slice(2)).then(c => process.exit(c), e => { console.error(e.message); process.exit(1); });

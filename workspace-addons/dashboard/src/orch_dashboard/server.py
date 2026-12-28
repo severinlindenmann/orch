@@ -721,6 +721,8 @@ BROWSE_PERSON = {
 BROWSE_OWN = {
     "/api/browse/sites": ({"scope", "ticket", "add", "remove", "check"}, 400 * 1024),
     "/api/browse/open": ({"address"}, 4096),
+    "/api/browse/locked": ({"on"}, 256),  # ORCH-4538
+    "/api/browse/signins": ({"site", "all"}, 1024),  # forget a sign-in (ORCH-4537)
 }
 
 
@@ -1808,7 +1810,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             "/api/browse/state",
             "/api/browse/list",
             "/api/browse/sites",
-        ):  # the browser's live view (ORCH-1493); the allowed sites (O-21)
+            "/api/browse/signins",
+        ):  # the browser's live view (ORCH-1493); the allowed sites (O-21); the signed-in sites (ORCH-4537)
             if not (self._frame or self._same_origin()):
                 return self._send(403, b"forbidden", "text/plain")
             if not (self._frame or self._signed_in()):  # someone's browser: the sign-in, always
@@ -1833,6 +1836,13 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
                     if screen := screenview.state(self.root):
                         doc["screen"] = screen
                 body = json.dumps(doc).encode()
+                return self._send(200, body, "application/json", {"Cache-Control": "no-store"})
+            if path == "/api/browse/signins":  # where the person is signed in: the owner's alone
+                if self._frame or self._other_person():
+                    return self._send(403, b"forbidden", "text/plain")
+                from . import browseview
+
+                body = json.dumps(browseview.signins(self.root)).encode()
                 return self._send(200, body, "application/json", {"Cache-Control": "no-store"})
             if (
                 path == "/api/browse/sites"
@@ -2243,6 +2253,21 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             )
         if path == "/api/places":  # ORCH-4249: the person's other workspaces, for the switcher
             return relaylogin.places_get(self)
+        if path == "/api/spare":  # ORCH-6409: Settings > Spare computers, the owner's own session only
+            from . import spareops
+
+            doc = {"owner_only": True}
+            if self._owner_session():
+                try:
+                    doc = spareops.status(self.root, check="check=1" in self.path.partition("?")[2])
+                except Exception as e:  # noqa: BLE001  never "none yet" for a list that was not read
+                    print(
+                        f"dashboard: spare computers could not be read ({type(e).__name__})", file=sys.stderr
+                    )
+                    return self._send(503, b"The list could not be read.", "text/plain; charset=utf-8")
+            return self._send(
+                200, json.dumps(doc).encode(), "application/json", {"Cache-Control": "no-store"}
+            )
         if path == "/api/allowed":  # ORCH-3274: the commands helpers may run without asking here, read only
             from orch import runonce
 
@@ -2437,7 +2462,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             static = name == "kit/gallery.html" or name.startswith("kit/samples/")
             return self._send_static(got[0], got[1], csp=GALLERY_CSP if static else None, query=query)
         if re.fullmatch(
-            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|serversignin|start|ticketchat|helperchats|chatwork|chatlive|chatfiles|chatapp|chatappcard|chatat|onechat|chatfollow|inbox|webhooks|spaces|spacechat|pulse|manager|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|settings-recorded|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|pinned|role|results-feed|livevoice|search|addons|addon-places|addon-own|queue|owneronly|livescreen|livebrowse|liveterm)\.js",
+            r"pages/(home|tickets|ticket|newticket|settings|chat|report|desktop)\.(js|css)|pages/(review|docs|renew|serversignin|start|ticketchat|helperchats|chatwork|chatlive|chatfiles|chatapp|chatappcard|chatat|onechat|chatfollow|inbox|webhooks|spaces|spacechat|pulse|manager|rules|rules-name|live|soft|addon-add|settings-home|settings-limits|settings-recorded|settings-spare|live-layer|live-history|live-start|live-end|live-model|live-perm|livebar|livesessions|livegroups|livewall|livechat|livestopped|livepinned|pinned|role|results-feed|livevoice|search|addons|addon-places|addon-own|queue|owneronly|livescreen|browsesignins|livebrowse|liveterm)\.js",
             name,
         ):  # the page modules
             return self._send_static(web_file(name), TYPES["." + name.rsplit(".", 1)[1]], query=query)
@@ -2956,8 +2981,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         self._send(code, text.encode(), "application/json" if code == 200 else "text/plain; charset=utf-8")
 
     def _browse_own(self, path: str):
-        """POST /api/browse/sites {scope, ticket, add, remove, check} and /api/browse/open {address} (O-20, O-21):
-        the same checks as taking over a browser: the action fence, the person's own session, never an add-on
+        """POST /api/browse/sites {scope, ticket, add, remove, check}, /api/browse/open {address} (O-20, O-21) and
+        /api/browse/locked {on} (ORCH-4538): the same checks as taking over a browser: the action fence, the person's own session, never an add-on
         frame, JSON only, a size cap, exactly these fields. Only a person changes which sites may open."""
         why = self._fence()
         if why:
@@ -2971,7 +2996,7 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
         if (
             self._other_person()
         ):  # which sites open is a setting, the browser runs on this computer (ORCH-4980)
-            said = actions.OWNER_ONLY if path == "/api/browse/sites" else actions.BROWSE_OWNER_ONLY
+            said = actions.BROWSE_OWNER_ONLY if path == "/api/browse/open" else actions.OWNER_ONLY
             return self._send(403, said.encode(), "text/plain; charset=utf-8")
         if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
             return self._refuse_type()
@@ -2989,6 +3014,10 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
 
         if path == "/api/browse/open":
             code, text = browseview.open_own(self.root, body["address"])
+        elif path == "/api/browse/locked":
+            code, text = browseview.locked_change(self.root, body, self.orch_bin)
+        elif path == "/api/browse/signins":
+            code, text = browseview.signins_forget(self.root, body, self.orch_bin)
         else:
             code, text = browseview.sites_change(self.root, body, self.orch_bin)
         self._send(

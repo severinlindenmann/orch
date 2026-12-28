@@ -26,7 +26,7 @@ struct SpacesBlock: View {
     }
 
     var body: some View {
-        let holds = model.needsYou.holds.filter { $0.conversation.workspace == workspaceId }
+        let holds = model.needsOpen.holds.filter { $0.conversation.workspace == workspaceId }
         let reachable = model.presence(of: workspaceId).isOnline
         Section {
             Self.heading("Spaces")

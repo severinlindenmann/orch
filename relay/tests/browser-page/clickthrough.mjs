@@ -328,6 +328,19 @@ async function oneFilledPerPage(browser, stage) {
   await wsV2(ws3, { to: 'person', chat: chatB, ticket: tB, kind: 'state', subtype: 'ticket', state: { ticket_view: view('Second server test', 'active', 1, 3), rev: 2, at: nowZ() } });
   await pv.waitForFunction(() => { const d = document.querySelector('.qcard details[data-fold]'); return d && !d.dataset.before; }); // drawn again
   must(await card1.getByText('Roll back if a check fails.').isVisible(), 'and stays open when the page is drawn again');
+  // a new item that comes while the mouse button is down must not swallow the click (issue 5907)
+  const summary = await card1.getByText('Details').boundingBox();
+  await pv.mouse.move(summary.x + 5, summary.y + 5);
+  await pv.evaluate(() => { document.querySelector('.qcard details[data-fold]').dataset.before = '1'; });
+  await pv.mouse.down();
+  await wsV2(ws3, { to: 'person', chat: chatB, ticket: tB, kind: 'state', subtype: 'ticket', state: { ticket_view: view('Second server test', 'active', 1, 3), rev: 3, at: nowZ() } });
+  await pv.waitForTimeout(800);
+  must(await pv.evaluate(() => !!document.querySelector('.qcard details[data-fold]').dataset.before), 'nothing is drawn while the button is down');
+  await pv.mouse.up();
+  await pv.waitForFunction(() => { const d = document.querySelector('.qcard details[data-fold]'); return d && !d.dataset.before; }); // the new item is drawn now
+  must(!(await card1.getByText('Roll back if a check fails.').isVisible()), 'a click closes Details also when a new item came during the press');
+  await card1.getByText('Details').click();
+  must(await card1.getByText('Roll back if a check fails.').isVisible(), 'and the next one opens it again');
   await pv.screenshot({ path: OUT + '/feed-request-1280.png' });
   await card1.getByRole('button', { name: /Start work/ }).click();
   await card1.locator('[data-settled=answered]').waitFor();
@@ -375,7 +388,9 @@ async function oneFilledPerPage(browser, stage) {
   must(true, 'Open ticket opens the ticket');
   await pv.setViewportSize({ width: 1280, height: 800 });
   await card3.getByRole('button', { name: 'Accept', exact: true }).click();
-  await card3.locator('[data-chosen]', { hasText: 'Accept' }).waitFor();
+  const said3 = pv.locator('#b-thread .sys-line', { hasText: 'You accepted this' });
+  await said3.waitFor();
+  must(await said3.count() === 1 && await card3.locator('[data-chosen], [data-settled]').count() === 0, 'Accept is one line of the chat, and the card does not repeat it (ORCH-6358)');
   must((await inboxOf(ws3)).some((m) => m.subtype === 'answer' && m.reply_to === rv.id && m.answer.option === 'accept'), 'the workspace still gets the wire word accept');
   // ORCH-5666: Ask for changes asks for the words first, then sends them beside the choice
   const rv2 = await wsV2(ws3, { to: 'person', chat: chatB, ticket: tB, seq: ++seqB, kind: 'request', subtype: 'review', summary: 'Is this done? Third server test', request: { options: [{ id: 'accept', label: 'accept' }, { id: 'changes', label: 'changes' }], respondents: ['human:owner'] }, body: { question_id: 'review-2', review: true } });
@@ -385,7 +400,9 @@ async function oneFilledPerPage(browser, stage) {
   must(!(await inboxOf(ws3)).some((m) => m.reply_to === rv2.id), 'Ask for changes without words sends nothing');
   await card4.locator('textarea').fill('Use the new price.');
   await card4.getByRole('button', { name: 'Ask for changes' }).click();
-  await card4.locator('[data-chosen]', { hasText: 'Ask for changes' }).waitFor();
+  const said4 = pv.locator('#b-thread .msg-row.mine', { hasText: 'Use the new price.' });
+  await said4.waitFor();
+  must(await said4.count() === 1 && await card4.locator('[data-chosen], [data-settled]').count() === 0, 'the changes asked for are my message, once (ORCH-6358)');
   must((await inboxOf(ws3)).some((m) => m.subtype === 'answer' && m.reply_to === rv2.id && m.answer.option === 'changes' && m.answer.text === 'Use the new price.'), 'the workspace gets the words with the choice');
   // read marks: the browser sent its own (seen in the phone's feed); the dashboard's mark shows here
   let bm = [];

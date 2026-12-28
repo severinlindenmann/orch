@@ -136,6 +136,9 @@ In more words:
   your workspace something and has no answer yet, the next line you type is its answer: it lands on that ticket
   and its helper goes on. The conversation says "Added to <ticket>" under the line, with Move to undo it. Two
   waiting tickets are a guess, so the line stays a chat line.
+- **A pure hello stays in Chat** (ORCH-6430). A line that only greets ("Hello", "Guten Morgen") answers nothing,
+  so it never lands on a ticket just because that ticket waits. Any other line goes as above; a hello with a
+  reply link still lands where the question came from.
 - **An answer comes back to where it was asked.** You ask from a ticket: the answer lands on the ticket. You ask
   from Chat, or with `orch relay send --no-ticket`: the answer lands in Chat, under your question ("Answers your
   message"). When a person asked, they read it there; when a helper asked, the Chat helper gets it. It never
@@ -266,7 +269,11 @@ A plain text from another workspace starts work by itself (#2051, no setup): cor
 from them, or we sent them a message about it),
 else to the ticket of the message it answers, as queued input framed as outside data, and records it in
 `.orch/run/relay/pickups.json`; the automation host starts one helper run per ticket and records the run on each
-message (`orch relay pickups`). Status updates and group copies are not passed on.
+message (`orch relay pickups`). Everything a helper must be started for (such a text, an allowed task, a webhook call,
+an answer, a text or ticket from the phone, a person's own words) waits in one list, the ticket's input (ORCH-6255,
+`orch.toread`): it is there before the message counts as handled, and one look per pass starts one helper for all of
+a ticket. For one release orch still reads the older lists and writes them along, so going back a version loses and
+repeats nothing. Status updates and group copies are not passed on.
 Two kinds of text reach no ticket and still make none (ORCH-5124, "A chat line, a request, an answer" above): the
 answer (`reply_to`) to a text this workspace sent for no ticket lands in Chat (a person asked: it stays a line of
 the conversation, no pickup; a helper asked: the Chat ticket, rule `chat`, "answer to a message sent with no
@@ -291,11 +298,14 @@ to Chat.
 A task another workspace hands over (`delegate`, `start`) asks the same way (ORCH-6254): "<workspace> asks this
 workspace to do something", with **Do it** and **Decline**. "Always" is not on it: that is the rule in Settings
 below. A group's task and a phone command keep their own card.
+What they write on that ticket before Do it stands on the same waiting task (ORCH-6417): no second card, no second
+ticket, and it starts nothing. After Do it the helper gets the task and the lines; after Decline they read Declined.
 
 
 Three choices, each a tile that says what happens, nothing preselected. Only a person's answer counts.
 
-- **Do it**: a helper here does the work; the other workspace gets the summary and files at Review. Their new
+- **Do it**: a helper here does the work, started at once while the automation runs (pause, daily cap and helper limit
+  hold it back as always); the other workspace gets the summary and files at Review. Their new
   messages on this ticket go to the helper too. After it one quiet line on the ticket links to the rule below.
 - **Answer only**: a helper starts on the ticket, takes on no work and hands its answer in with
   `orch relay draft <ticket> "<answer>"` (at most 1800 characters). That makes a second card (`relay:answer`) with
@@ -323,7 +333,10 @@ often the talk went on by itself (`body.hops`: one more than what it answers; 0 
 answered on the ticket). A reply to a message of ours counts on also when the sender says nothing, and a text their
 person wrote starts at 0. More than twice: no helper starts. The ticket shows their words with **Go on** and
 **Stop here**; only a person answers. Until then the message is held as a request is, and orch refuses what a helper
-that already runs there sends that workspace for the ticket. Go on starts the helper and the count again. After Stop
+that already runs there sends that workspace for the ticket. Go on starts the helper and the count again, in both
+workspaces: the helper's next message says 0, so the other workspace starts again too and its person need not press
+Go on as well (ORCH-6416; an older orch there still counts on). A talk that already waits there keeps waiting for its
+own person. After Stop
 here nobody is told and helpers stay refused until a person writes on the ticket. In Chat there is no card: their
 line shows, no helper starts, and the person's next message there goes on. A standing allow does not start a handed-over task that is past that count:
 it asks. A new request past it waits in the Inbox when that workspace may give tasks here.
@@ -336,9 +349,10 @@ Cards asked before this keep their words: Work on it = Do it; No, just answer th
 only, so that answer also waits for Send. A phone's Discard from an older app still closes the question and tells
 nobody.
 
-**The asking ticket shows one state**: Waiting for an OK in <workspace>, Working, Answered, Done, Declined or Could
-not be delivered (history, `orch ticket show` and the conversation). It comes from `body.request_state`
-(contracts/relay-api.md, "Where a request stands"). An older workspace on either side sends and shows no state: the
+**The asking ticket shows one state**: Waiting for an OK in <workspace>, Accepted, not started yet, Working, Answered,
+Done, Declined or Could not be delivered (history, `orch ticket show` and the conversation). Working comes only once a
+helper there has read the request (ORCH-6311): until then a yes, by the person or by their rule, reads Accepted. It
+comes from `body.request_state` (contracts/relay-api.md, "Where a request stands"). An older workspace on either side sends and shows no state: the
 texts still arrive and the lines stay as before (On their ticket, Delivered).
 
 Answers land on the asking ticket (ORCH-3932): `orch relay send` to another workspace from a ticket's helper run

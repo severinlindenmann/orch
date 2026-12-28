@@ -38,6 +38,7 @@ HUMAN_ONLY = {
     "relay group add",  # a person adds a workspace to a chat (helpers are refused: they use ask-add)
     "ticket changes",  # a person sends a Review ticket back (agents are refused)
     "run own-passes",  # ORCH-5761: the background service asks this once a minute, nobody types it
+    "run to-read",  # ORCH-6255: the background service asks this what waits for a helper, nobody types it
     "run history",  # a person reads or continues an earlier chat (Focus; agents are refused to continue)
     "run take-back",  # a person takes back a waiting message (agents are refused)
     "run continue",  # ORCH-3272: a person's Send in a stopped helper's chat (agents are refused)

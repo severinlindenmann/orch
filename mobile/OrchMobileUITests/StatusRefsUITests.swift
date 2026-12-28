@@ -46,15 +46,18 @@ final class StatusRefsUITests: XCTestCase {
         app.reveal(q3)
         q3.tap()
         let info = el(app, "chat-info")
-        XCTAssertTrue(info.waitForExistence(timeout: 10)); info.tap()
-        XCTAssertTrue(app.buttons["info-media"].waitForExistence(timeout: 10)); app.buttons["info-media"].tap()
+        XCTAssertTrue(info.waitToTap(timeout: 10)); info.tap()
+        XCTAssertTrue(app.buttons["info-media"].waitToTap(timeout: 10)); app.buttons["info-media"].tap()
         let tab = app.buttons["info-tab-links"]
         XCTAssertTrue(tab.waitForExistence(timeout: 10))
         XCTAssertTrue(tab.label.hasPrefix("Links"), tab.label)
         tab.tap()
-        // The Results section (draft 02, 2.6) sits above the references and the list is lazy: scroll down to them.
-        for _ in 0..<4 where !el(app, "info-ref-ref0").exists { app.swipeUp() }
-        XCTAssertTrue(el(app, "info-ref-ref0").waitForExistence(timeout: 5), "web address card")
+        // The web address is also a link the ticket shared, so it stands once, as that link, under the references (ORCH-6362).
+        let webAddress = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "info-item-link|https://docs.pilatus.ch/board-q3"))
+        for _ in 0..<4 where !webAddress.firstMatch.exists { app.swipeUp() }
+        XCTAssertTrue(webAddress.firstMatch.waitForExistence(timeout: 5), "web address card")
+        XCTAssertEqual(webAddress.count, 1, "the web address stands once")
+        XCTAssertFalse(el(app, "info-ref-ref0").exists, "and not a second time as a reference")
         let ticketRow = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Rename field X in ingestion job")).firstMatch
         for _ in 0..<3 where !ticketRow.exists { app.swipeUp() }
         XCTAssertTrue(ticketRow.waitForExistence(timeout: 5), "ticket row with title (key behind Details)")

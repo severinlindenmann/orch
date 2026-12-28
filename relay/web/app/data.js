@@ -5,6 +5,8 @@
 
   // without a connection nothing is known to be online: the kept copy shows when each was last seen (ORCH-4144)
   function reachable(w) { return !P.offline && !!(w && w.last_seen && relayNow() - Date.parse(w.last_seen) <= FRESH_MS); }
+  // Known to be away (ORCH-6362): without a connection of its own this page knows nothing about the computer.
+  const awayNow = (w) => !P.offline && !!w && !reachable(w);
   function wsById(id) { return D.ws.find((w) => w.id === id); }
   function tById(id) { return D.tickets.find((t) => t.id === id); }
   // Questions with no ticket in the list (a ticket proposal, or a ticket older than the newest 100) go to the

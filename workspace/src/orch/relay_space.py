@@ -24,11 +24,15 @@ LOOP_KIND = "relay:loop"
 def passed(root: Path, msg: dict) -> int:
     """ORCH-6254: how often the talk a received message is part of went on by itself: what it says (body.hops)
     or, when it answers a message of ours, one more than ours said (a sender with an older orch says nothing).
-    A message their person wrote starts the count again."""
+    A message their person wrote starts the count again, and so does a said 0: a person there let the talk go
+    on (ORCH-6416). Like body.via it is the sender's word: it never frees a talk that waits here (waits)."""
     from orch import relay_view
 
     body = msg.get("body") if isinstance(msg.get("body"), dict) else {}
     if relay_view.wrote(body) == "person":
+        return 0
+    said = body.get("hops")
+    if isinstance(said, int) and not isinstance(said, bool) and said == 0:
         return 0
     n, rt = hops(body), msg.get("reply_to")
     if isinstance(rt, str) and rt:
@@ -36,6 +40,15 @@ def passed(root: Path, msg: dict) -> int:
         if mine is not None and mine.get("to") == msg.get("from"):
             n = max(n, hops(mine) + 1)
     return n
+
+
+def moved(root: Path, msg: dict, old: str, tid: str) -> int:
+    """The count of a message a helper moves from ticket `old` to `tid`: moving it frees nothing. As if it
+    arrived now, plus a talk that waits where it was; a person who acted there since has let it go."""
+    frm = msg["from"]
+    if _count_of(root, old, frm) == -1:
+        return waits(root, tid, frm)
+    return max(passed(root, msg), waits(root, old, frm), waits(root, tid, frm))
 
 
 def too_often(n: int) -> bool:
@@ -49,11 +62,12 @@ def looped(root: Path, msg: dict) -> bool:
     return too_often(passed(root, msg))
 
 
-def next_hops(root: Path, to: str, ticket: str | None, reply_to: str | None) -> int:
+def next_hops(root: Path, to: str, ticket: str | None, reply_to: str | None) -> int | None:
     """body.hops of a message a helper sends the workspace `to`: one more than what it answers (the newest one
-    this ticket got from them, else the one `reply_to` names). 0: it answers nothing from them, or a person
-    did something on the ticket since (then this is their talk, not one that runs by itself). Refused while
-    the talk waits for the person, or was stopped by them."""
+    this ticket got from them, else the one `reply_to` names). 0: a person did something on the ticket since
+    (then this is their talk, not one that runs by itself); the message says so, so the other side starts
+    again too (ORCH-6416). None: it answers nothing from them, the message says nothing. Refused while the
+    talk waits for the person, or was stopped by them."""
     from orch import relay
 
     seen = next((r for r in relay.pickups(root) if r.get("id") == reply_to), {}) if reply_to else {}
@@ -64,9 +78,11 @@ def next_hops(root: Path, to: str, ticket: str | None, reply_to: str | None) -> 
         with contextlib.suppress(Refused, OSError, ValueError, KeyError, TypeError):
             msg = relay.load_message(root, reply_to)
             at, tid = str(seen.get("at") or msg.get("created_at") or ""), seen.get("ticket") or ticket
-            if msg.get("from") == to and at and not (tid and _person_since(root, tid, at)):
-                counts = [passed(root, msg)]
-    if not counts or max(counts) < 0:
+            if msg.get("from") == to and at:
+                counts = [-1 if tid and _person_since(root, tid, at) else passed(root, msg)]
+    if not counts:
+        return None
+    if max(counts) < 0:
         return 0
     n = max(counts)
     if too_often(n):  # a helper that already runs would else go on with them past the card
@@ -124,12 +140,15 @@ def _recent(at) -> bool:
 def _person_since(root: Path, tid: str, at: str) -> bool:
     """A person who may decide here wrote or answered on the ticket since: not a Decline or Stop here, and on
     the card of a talk that waits only a Go on that counts (relayask.choice)."""
-    from orch import history, relay, relayask, runs, tickets
+    from orch import history, relay, relayask, review, runs, tickets
 
     with contextlib.suppress(Refused, OSError, ValueError, KeyError):
         if runs.person_wrote_since(root, tid, at):
             return True
-        for q in history.shown_ticket(root, tickets.load(root, tid)).get("questions") or []:
+        t = history.shown_ticket(root, tickets.load(root, tid))
+        for q in t.get("questions") or []:
+            if review.applies_now(t, q) is not q:
+                continue  # they changed this answer: the newer one is in the list too
             by, said = str(q.get("answered_by") or ""), str(q.get("answer") or "")
             if not by.startswith("human:") or str(q.get("answered_at") or "") < at:
                 continue

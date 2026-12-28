@@ -571,3 +571,62 @@ def test_pages_of_an_html_file_are_taken_one_by_one(tmp_path, monkeypatch):
     monkeypatch.setattr(cli_shot, "capture", lambda pipe, url, *a: seen.append(url) or b"png")
     cli_shot.shoot(str(page), [390], tmp_path, "m", None, 1, pages=[("home", "/"), ("needs", "/needs")])
     assert seen == [page.as_uri() + "#/", page.as_uri() + "#/needs"]
+
+
+def test_scale_sets_the_picture_scale_and_not_the_layout_width(tmp_path, monkeypatch):
+    # ORCH-6402: print pages are laid out 552 wide and pictured 3.125 times as large
+    pipes = fake_browser(monkeypatch)
+    cli_shot.shoot("http://h/", [552], tmp_path, "n", None, 1, scale=3.125)
+    cli_shot.shoot("http://h/", [552], tmp_path, "m", None, 1)
+    metrics = [
+        next(p for m, p, _ in pipe.calls if m == "Emulation.setDeviceMetricsOverride") for _, pipe in pipes
+    ]
+    assert [(p["width"], p["deviceScaleFactor"]) for p in metrics] == [(552, 3.125), (552, 1)]
+
+
+def test_scale_is_between_1_and_4():
+    assert cli_shot.parse_scale("3.125") == 3.125
+    for bad in ("0.5", "5", "nan", "abc", ""):
+        with pytest.raises(Refused):
+            cli_shot.parse_scale(bad)
+
+
+@pytest.mark.skipif(not _has_browser(), reason="no Chrome or Chromium here")
+def test_a_scaled_picture_keeps_the_bottom_of_the_page(tmp_path, monkeypatch):
+    if os.name == "nt" and _REAL_USERPROFILE:
+        monkeypatch.setenv("USERPROFILE", _REAL_USERPROFILE)
+    # ORCH-6402: the whole asked height is pictured, down to the last row, at the asked scale
+    f = tmp_path / "p.html"
+    f.write_text(
+        "<!doctype html><body style='margin:0'>"
+        "<div style='position:absolute;left:0;top:312px;width:276px;height:8px;background:#000'></div>"
+    )
+    png = cli_shot.shoot(str(f), [552], tmp_path, "p", 320, 5, scale=3.125)[0].read_bytes()
+    assert struct.unpack(">II", png[16:24]) == (1725, 1000)
+    last = _rows(png)[-1]
+    assert sum(1 for p in last if max(p[:3]) < 30) in (862, 863)  # half the width
+
+
+def _rows(png: bytes) -> list[list[bytes]]:
+    """Every row of a PNG as pixels, its filters undone (no image library needed)."""
+    w, h = struct.unpack(">II", png[16:24])
+    bpp = 3 if png[25] == 2 else 4
+    data, i = b"", 8
+    while i < len(png):
+        n = struct.unpack(">I", png[i : i + 4])[0]
+        if png[i + 4 : i + 8] == b"IDAT":
+            data += png[i + 8 : i + 8 + n]
+        i += 12 + n
+    raw, stride = zlib.decompress(data), w * bpp
+    prev, rows = bytearray(stride), []
+    for y in range(h):
+        at = y * (stride + 1)
+        kind, row = raw[at], bytearray(raw[at + 1 : at + 1 + stride])
+        for x in range(stride):
+            a, b, c = row[x - bpp] if x >= bpp else 0, prev[x], prev[x - bpp] if x >= bpp else 0
+            p = a + b - c
+            paeth = min((a, b, c), key=lambda v: abs(p - v))
+            row[x] = (row[x] + (0, a, b, (a + b) // 2, paeth)[kind]) & 0xFF
+        rows.append([bytes(row[x : x + bpp]) for x in range(0, stride, bpp)])
+        prev = row
+    return rows

@@ -246,6 +246,14 @@ def test_what_waits_is_read_from_facts_not_from_the_card_kind():
     assert attention.waits_of({"card_kind": {"kind": "put_live", "lane": "click"}})["group"] == "work"
     assert attention.waits_of({"card_kind": {"kind": "stuck", "lane": "holds_up"}})["holds"] == "work stopped"
     assert attention.waits_of({**ask, "new_request": True}, open_step)["group"] == "can_wait"
+    # ORCH-6418: but another workspace that asked waits for the answer; a phone's own request does not
+    theirs = {"ext": {"relay": {"from": "ws_reports001", "from_name": "Reports"}}}
+    request = {**ask, "new_request": True}
+    assert attention.waits_of(request, theirs)["group"] == "work"
+    assert attention.waits_of(request, theirs)["holds"] == "Reports waits"
+    del theirs["ext"]["relay"]["from_name"]
+    assert attention.waits_of(request, theirs)["holds"] == "another workspace waits"
+    assert attention.waits_of(request, {"ext": {"relay": {"from": "ph_x"}}})["group"] == "can_wait"
     # a result to look at is its own group, also with an open step
     for lane in ("look", "proposed"):
         assert attention.waits_of({"card_kind": {"kind": "document", "lane": lane}}, open_step) == {

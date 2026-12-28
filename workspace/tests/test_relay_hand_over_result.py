@@ -10,6 +10,7 @@ passed on to Chat, once.
 import json
 import time
 
+import pytest
 from fakes import WS
 
 PEER = "ws_reports001"
@@ -451,3 +452,99 @@ def test_the_chat_helper_may_send_the_answer_its_prompt_names(proj, run, rel, mo
         and "update" not in m["body"]
     ]
     assert len(back) == 1 and back[0]["body"]["text"] == "Yes, here."
+
+
+# -- ORCH-6414: what is written on a handed-over ticket names the hand-over
+
+
+def _said(rel, type_="text"):
+    """What this workspace wrote to Reports (no receipt, no allow)."""
+    return [m for m in rel.sent if m["type"] == type_ and m["to"] == PEER and "update" not in m["body"]]
+
+
+def test_a_question_back_on_a_handed_over_ticket_names_the_hand_over(proj, run, rel):
+    """Before, it named only our own ticket: a workspace with two tickets waiting on us could not tell which
+    one was meant, and the question became a new request there."""
+    connect(run, rel)
+    tid = _taken(proj, run, rel)
+    f = proj / "sample.md"
+    f.write_text("# Sample\n")
+    assert run("relay", "send", PEER, "Which size, A3 or A2?", "--ticket", tid)[0] == 0
+    assert run("relay", "send", PEER, "--file", str(f), "--ticket", tid)[0] == 0
+    (text,), (file,) = _said(rel), _said(rel, "file")
+    assert text["reply_to"] == file["reply_to"] == HAND_OVER
+    assert text["ticket"] == file["ticket"] == tid
+
+
+def test_only_the_workspace_that_handed_it_over_gets_that_link(proj, run, rel):
+    connect(run, rel)
+    tid = _taken(proj, run, rel)
+    row = {**rel.snapshot["workspaces"]["workspaces"][0], "id": OTHER, "name": "Contoso"}
+    rel.snapshot["workspaces"]["workspaces"].append(row)
+    assert run("relay", "refresh")[0] == 0
+    assert run("relay", "send", OTHER, "Can you help with this?", "--ticket", tid)[0] == 0
+    own = json.loads(run("ticket", "new", "Ours", "--json")[1])["id"]
+    assert run("relay", "send", PEER, "Another matter: is the plan ready?", "--ticket", own)[0] == 0
+    assert (
+        run("relay", "send", PEER, "About your note", "--ticket", tid, "--reply-to", "m_note000000000001")[0]
+        == 0
+    )
+    # a ticket file that only claims a hand-over names nothing
+    forged = {"from": PEER, "message": "m_neverreceived001"}
+    assert run("ext", "set", own, "relay", json.dumps(forged))[0] == 0
+    assert run("relay", "send", PEER, "And this one?", "--ticket", own)[0] == 0
+    links = [m.get("reply_to") for m in rel.sent if m["type"] == "text" and "update" not in m["body"]]
+    assert links == [None, None, "m_note000000000001", None]
+
+
+# -- ORCH-6418: small findings of the walk with three workspaces
+
+
+@pytest.mark.parametrize("status", ["review", "done", "dropped"])
+def test_a_finished_hand_over_asks_for_a_pass_now(proj, run, rel, status):
+    """Its result waited for the automation's next round, up to a minute."""
+    from orch import runs
+
+    connect(run, rel)
+    tid = _taken(proj, run, rel)
+    runs.wake_path(proj).unlink(missing_ok=True)
+    assert run("ticket", "status", tid, "active")[0] == 0 and not runs.wake_path(proj).exists()
+    assert run("ticket", "status", tid, status)[0] == 0
+    assert runs.wake_path(proj).exists()
+
+
+def test_an_own_ticket_asks_for_no_pass(proj, run, rel):
+    from orch import runs
+
+    connect(run, rel)
+    own = json.loads(run("ticket", "new", "Ours", "--json")[1])["id"]
+    assert run("ticket", "status", own, "review")[0] == 0
+    assert not runs.wake_path(proj).exists()
+
+
+def test_a_handed_over_task_holds_up_the_workspace_that_sent_it(proj, run, rel):
+    from orch import review
+
+    connect(run, rel)
+    rel.inbox.append(msg(HAND_OVER, "delegate", {"title": "Write the release notes", "text": "x"}))
+    run("relay", "inbox")
+    (card,) = review.stack(proj)
+    assert card["waits"] == {"group": "work", "name": "Work waits", "holds": "Reports waits"}
+
+
+def test_a_wait_on_a_workspace_knows_whether_it_received_the_task(proj, run, rel):
+    from orch import relay_view, tickets
+
+    connect(run, rel)
+    tid, mid = _handed(run)
+    assert run("wait", tid, "--on", "external:Reports")[0] == 0
+    off = lambda: relay_view.not_received(proj, tickets.load(proj, tid))  # noqa: E731
+    sent = next(e for e in relay_view._sent(proj) if e["id"] == mid)
+    assert off() == sent["at"], "since when: the page counts the minute"
+    assert run("wait", tid, "--on", "external:the printer")[0] == 0
+    assert not off(), "only a wait on that workspace"
+    assert run("wait", tid, "--on", "external:Reports")[0] == 0
+    ack = {"text": "Delivered", "update": {"kind": "ack"}}
+    rel.inbox.append(msg("m_ack0000000000002", "text", ack, reply_to=mid))
+    run("relay", "inbox")
+    assert not off(), "it has it"

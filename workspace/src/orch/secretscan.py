@@ -1788,7 +1788,8 @@ def find_in_diff(diff: str, root: Path | None = None, *, whole: bool = False) ->
     as a file scan reads its file (is_code, is_markup, is_style by the name): in code, pages, style sheets and
     docs only the added and removed lines, in every other file (.env, YAML, JSON, shell) the unchanged ones
     too. The code of a test file (is_test) is left out: its passwords are made up. The attributes of a page's
-    tags are read as code, as in a .vue file. A hunk is as long as its header says, so an added line that
+    tags are read as code, as in a .vue file. The line of the file git shows behind a hunk's second @@ is
+    read as the file's code too. A hunk is as long as its header says, so an added line that
     looks like a header stays a line of its file. Every other line (headers, commit marks, anything
     unreadable) is read as text.
 
@@ -1840,6 +1841,8 @@ def find_in_diff(diff: str, root: Path | None = None, *, whole: bool = False) ->
         if m is None or not in_diff:
             continue
         olds, news = (int(g) if g is not None else 1 for g in m.groups())
+        if is_code(name):  # what git writes behind the second @@ is a line of the file too (ORCH-6457)
+            scan([rest.pop()], name, cut=m.end())
         before: list[int] = []  # the file's old text
         after: list[int] = []  # and its new one
         while i < len(lines) and (olds > 0 or news > 0) and lines[i][:1] in ("+", "-", " ", "\\"):
