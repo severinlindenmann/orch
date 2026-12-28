@@ -8,6 +8,7 @@ test_ci_queue_skip.py, plus the dispatcher's pick order.
 
 import datetime as dt
 import importlib.util
+import os
 import re
 import shutil
 import subprocess
@@ -238,7 +239,7 @@ def test_a_taken_vm_slot_waits_instead_of_failing_the_commit(tmp_path):
     (tmp_path / "creates").write_text("-100")
     r = subprocess.run(["bash", str(ROOT / "e2e" / "winvm" / "run.sh"), "HEAD", str(tmp_path / "out2")],
                        env={**env, "WINVM_SLOT_WAIT": "0"}, capture_output=True, text=True, timeout=120)
-    assert r.returncode != 0 and "no free Windows VM slot" in r.stdout
+    assert r.returncode == 75 and "no free Windows VM slot" in r.stdout  # busy, not a failed commit (ORCH-6493)
 
 
 @pytest.mark.skipif(not shutil.which("git"), reason="needs git")
@@ -330,7 +331,7 @@ case $1 in
            echo "winvm: not started: no room on the host (see above)" >&2; exit 1; fi
          if [ $n -le "${OTHER_FAIL:-0}" ]; then echo "winvm: vm-guard log: ssh did not come up" >&2; exit 1; fi
          echo "o1127 started" ;;
-  run) case " $* " in *" --detach "*) echo "job j42 started" ;; esac; exit 0 ;;
+  run) case " $* " in *" --detach "*) echo "job j42 started" ;; *setup.ps1*) exit ${SETUP_RC:-0} ;; esac; exit 0 ;;
   wait) n=$(bump waits)
         case "${GUARD_TESTS:-}" in
           stop) echo stopped > "$HOME/state"; echo "ssh: connect to host: Connection refused" >&2; exit 255 ;;
@@ -496,3 +497,46 @@ def test_a_start_that_fails_for_another_reason_is_a_failure_not_host_full(tmp_pa
     r, out = _guard_run(tmp_path, OTHER_FAIL="1")
     assert r.returncode == 1, r.stdout + r.stderr
     assert not (out / "host-full.txt").exists() and "waiting for room" not in r.stdout
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
+def test_a_slot_held_past_the_wait_ends_with_the_busy_exit_code(tmp_path):
+    # ORCH-6493: 6dd098a8 waited 2 h for the slot, no test ran, and it went red.
+    held = tmp_path / "slot" / "holder"
+    held.mkdir(parents=True)
+    (held / "holder.json").write_text('{"who": "a helper", "pid": %d, "since": 0}' % os.getpid())
+    r, _ = _guard_run(tmp_path, WINVM_KIND="develop", WINVM_SLOT_WAIT="0")
+    assert r.returncode == 75, r.stdout + r.stderr
+    assert "the Windows VM slot is busy" in r.stdout
+    assert not (tmp_path / "calls").exists()  # nothing was started
+
+
+@pytest.mark.parametrize("rcs", [[75], [1, 75]])
+def test_a_busy_vm_slot_is_try_later_and_never_hides_a_real_failure(monkeypatch, tmp_path, rcs):
+    d = _dispatch()
+    monkeypatch.setenv("WINVM_OUT", str(tmp_path))
+    monkeypatch.setenv("WINVM_SELF_UPDATE", "0")
+    monkeypatch.setenv("WINVM_HOST_FULL_MAX", "1")  # a busy slot is never counted against the commit
+    monkeypatch.setattr(sys, "argv", ["dispatch.py", "--once"])
+    monkeypatch.setattr(d, "runner_mode", lambda: "winvm")
+    monkeypatch.setattr(d, "release_heads", lambda: [])
+    monkeypatch.setattr(d, "develop_head", lambda: "abc123")
+    monkeypatch.setattr(d, "status_of", lambda sha: "")
+    monkeypatch.setattr(d, "others_waiting", lambda: False)
+    posts, left = [], list(rcs)
+    monkeypatch.setattr(d, "post", lambda sha, state, text: posts.append((state, text)))
+    monkeypatch.setattr(d, "attempt", lambda *a: d.outcome_of(left.pop(0), a[1], 0))
+    assert d.main() == 0
+    assert not left
+    state, text = posts[-1]
+    if rcs == [75]:
+        assert state == "pending" and "VM busy, try later" in text
+    else:
+        assert state == "failure" and "the re-run found the Windows VM busy" in text
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not shutil.which("bash"), reason="run.sh is a bash script")
+def test_a_setup_that_exits_with_a_try_later_code_is_still_a_failure(tmp_path):
+    # ORCH-6493: setup runs the tested source in the VM; its exit code never reaches the dispatcher as 75-78.
+    r, _ = _guard_run(tmp_path, SETUP_RC="75")
+    assert r.returncode == 1, r.stdout + r.stderr

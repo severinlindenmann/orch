@@ -16,6 +16,8 @@ develop and the dispatcher starts itself again on it. A copy left on an old comm
 a merged fix and turned develop red (WINVM_SELF_UPDATE=0 turns it off; a branch or local changes are left alone).
 Only release pull requests develop -> main of this repository count (public repository: never a fork).
 The release keeper reads a failed status on develop like a red develop run (releasekeeper.winvm_red).
+A busy VM slot is never a red either (ORCH-6493): run.sh gives up after its wait (exit 75) before anything ran, so
+the commit keeps a 'pending' status "Windows VM busy, try later" like a full host, and is never counted.
 A full host is never a red (ORCH-4373): when the host guard refuses, pauses or stops the clone (run.sh exit 76/77), the
 commit keeps a 'pending' status that says "host full, try later", gets no re-run and no failure, and the dispatcher
 picks nothing for WINVM_HOST_FULL_PAUSE seconds (default 30 min); then the commit runs again. A clone stopped mid-run
@@ -45,13 +47,15 @@ REPO = "severinlindenmann/orch"
 CONTEXT = "windows (winvm)"
 VARIABLE = "WINDOWS_RUNNER"
 NIGHTLY_HOUR_UTC = 1
+SLOT_BUSY_RC = slot.BUSY  # run.sh: the VM slot stayed taken for the whole wait, nothing of the commit ran
 HOST_FULL_RC = 76  # run.sh: the host guard refused to start the clone (the tested code cannot cause that)
 HOST_STOPPED_RC = 77  # run.sh: the clone was found paused or stopped after a failed step (counted, see main)
 HOST_SLOW_RC = 78  # run.sh: the tests were still moving at the time limit (counted like 77: slow code looks the same)
 HOST_FULL = "host full"
 HOST_STOPPED = "host stopped"
 HOST_SLOW = "host slow"
-TRY_LATER = (HOST_FULL, HOST_STOPPED, HOST_SLOW)
+SLOT_BUSY = "slot busy"
+TRY_LATER = (SLOT_BUSY, HOST_FULL, HOST_STOPPED, HOST_SLOW)
 COUNTED = (HOST_STOPPED, HOST_SLOW)
 HERE = Path(__file__).resolve().parent
 TOKEN_VARS = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
@@ -202,6 +206,8 @@ def run(sha: str, why: str, repo_dir: Path, out_root: Path) -> tuple[str, str]:
 
 
 def outcome_of(rc: int, why: str, mins: int) -> tuple[str, str]:
+    if rc == SLOT_BUSY_RC:
+        return SLOT_BUSY, f"{why}: Windows VM busy, try later (another run or clone held it for the whole wait)"
     if rc == HOST_FULL_RC:
         return HOST_FULL, f"{why}: host full, try later (the host guard refused to start the Windows VM)"
     if rc == HOST_STOPPED_RC:
@@ -265,7 +271,7 @@ def main() -> int:
         st = json.loads(state_file.read_text()) if state_file.exists() else {}
         rest = st.get("host_full_until", 0) - time.time()
         if rest > 0:  # the host was full: no pick (and no gh call) until the pause is over
-            print(f"the Windows host was full: next pick in {round(rest / 60)} min", flush=True)
+            print(f"the Windows VM was not free: next pick in {round(rest / 60)} min", flush=True)
             if a.once or a.dry_run:
                 return 0
             time.sleep(min(rest, 60))
@@ -299,7 +305,8 @@ def main() -> int:
                 post(sha, "pending", f"{why}: failed once, running again")
                 outcome, text = attempt(sha, why, repo_dir, out_root)
                 if outcome in TRY_LATER:  # the first, real failure stands: a full host on the re-run never hides it
-                    outcome, text = "failure", f"{why}: failed, and the re-run found the host full"
+                    found = "Windows VM busy" if outcome == SLOT_BUSY else "host full"
+                    outcome, text = "failure", f"{why}: failed, and the re-run found the {found}"
                 else:
                     text += " (after one re-run)"
             stops = st.setdefault("host_stopped", {})  # per commit, kept until that commit has a final result
