@@ -274,3 +274,37 @@ def test_after_an_update_or_an_addon_change_the_last_page_shows_at_once(ws, monk
     finally:
         go.set()
         cache.close()
+
+
+def test_a_copy_kept_because_the_tickets_are_late_is_not_a_full_build(ws, hang, quick_limits, monkeypatch):
+    """It is the copy from before: not saved for the next start, and no request takes it for a new build."""
+    cache, saved = _cache(ws), []
+    try:
+        _in_time(cache.get)
+        monkeypatch.setattr(cache, "_save_soon", lambda *a: saved.append(a))
+        hang.add("tickets")
+        built = cache.built_began
+        state, _age = _in_time(cache.fresh)
+        assert "tickets" in _late(state)
+        assert cache.built_began == built and saved == []
+    finally:
+        cache.close()
+
+
+@pytest.mark.parametrize("name", ["settings", "tickets"])
+def test_a_clicks_answer_leaves_a_late_reading_running(ws, hang, quick_limits, name):
+    """The late part's value in that answer is the old one: its reading still counts, none is started beside it."""
+    cache = _cache(ws)
+    try:
+        _in_time(cache.get)
+        hang.add(name)
+        _in_time(cache.fresh)
+        run = cache.parts.known[name].run
+        assert run is not None and not run.done.is_set()
+        state = _in_time(
+            lambda: data.load_state(ws, None, with_settings=True, parts=cache.parts_now(fresh=True))
+        )
+        cache.invalidate(state)
+        assert cache.parts.known[name].run is run
+    finally:
+        cache.close()

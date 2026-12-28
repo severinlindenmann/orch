@@ -413,6 +413,8 @@ class StateCache:
         return max(SAFETY_AGE, (IDLE_SAFETY_COST if self.idle() else SAFETY_COST) * self.took)
 
     def _store(self, state, sig, began=None, addons=None, gen=None):
+        if any(x.get("part") == "tickets" for x in state.get("late") or []):
+            began = None  # the copy held before, not a build: never saved, nothing takes it for a new one
         with self.lock:
             if gen is not None and gen != self.gen:
                 return

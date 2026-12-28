@@ -110,10 +110,18 @@ class Parts:
 
     def learn(self, state: dict, before: dict | None) -> None:
         """A click changed these parts of the copy: their last value is what the click left, and a reading begun
-        before it no longer counts."""
+        before it no longer counts. A part a whole answer (before: None) names as late keeps its reading: its value
+        there is the old one. With the tickets late the whole answer is the copy held before."""
+        late = {x.get("part") for x in state.get("late") or []} if before is None else set()
+        if "tickets" in late:
+            return
         with self.lock:
             for name, part in self.known.items():
-                if name in state and (before is None or state[name] is not before.get(name)):
+                if (
+                    name not in late
+                    and name in state
+                    and (before is None or state[name] is not before.get(name))
+                ):
                     part.has, part.value, part.wall = True, state[name], time.time()
                     part.began = time.monotonic()
                     part.run = part.unread = None
