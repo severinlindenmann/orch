@@ -606,3 +606,28 @@ def test_signed_out_helper_tool_is_one_sentence(monkeypatch, tmp_path):
         assert page._signed_out(tmp_path) is None
     monkeypatch.setattr(health, "last", lambda root: None)
     assert page._signed_out(tmp_path) is None
+
+
+def test_a_message_never_covers_save_and_a_form_opens_whole(tmp_path):
+    """ORCH-6527: a message from a form before stayed on screen and lay over the Save bar (1280x800), and Add a helper
+    tool opened with its lower half and its Add button under the window's edge. Runs the page's own functions."""
+    import shutil
+    import subprocess
+
+    js = (Path(page.__file__).parent / "web" / "usage.js").read_text(encoding="utf-8")
+    assert "'data-toast-clear': ''" in js[js.index("bar.node = h(") : js.index("$('content').append(bar.node)")]
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("no node here")
+    funcs = [re.search(rf"  function {n}\(.*?\n  }}\n", js, re.S).group(0) for n in ("updateBar", "openForm")]
+    run = tmp_path / "run.js"
+    run.write_text(
+        "const said = []; const window = {UI: {toastPlace: () => said.push('message moved')}};"
+        "const drawBar = () => said.push('bar drawn');"
+        "const host = {replaceChildren() {}, querySelector: () => ({focus: () => said.push('focus')}),"
+        " scrollIntoView: () => said.push('form in view')};\n"
+        + "\n".join(funcs)
+        + "\nupdateBar(); openForm(host, []); console.log(said.join(', '));"
+    )
+    out = subprocess.run([node, str(run)], capture_output=True, text=True, timeout=30)
+    assert out.stdout.strip() == "bar drawn, message moved, focus, form in view", out.stderr
