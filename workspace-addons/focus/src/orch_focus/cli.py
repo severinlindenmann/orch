@@ -4,6 +4,7 @@ Focus needs on this computer: tmux on a Mac and on Linux, ORCH-2482)."""
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import re
 import sys
@@ -60,6 +61,7 @@ def _ticket_id(root: Path, ref: str) -> tuple[str | None, str | None]:
 
 def _open(args, root: Path) -> int:
     def refuse(text: str) -> int:
+        _hand_words(getattr(args, "hand", None), text)
         print(
             json.dumps({"error": text}) if args.json else f"Refused: {text}",
             file=None if args.json else sys.stderr,
@@ -113,11 +115,30 @@ def _setup(args, root: Path) -> int:
         print(json.dumps({"ready": True, "installed": "tmux"}) if args.json else "ready (tmux installed).")
         return 0
     text = f"No helper starts until tmux is installed: {runs_live.tmux_how()}"
+    _hand_words(getattr(args, "hand", None), text)
     print(
         json.dumps({"error": text}) if args.json else f"Refused: {text}",
         file=None if args.json else sys.stderr,
     )
     return 2
+
+
+def _hand(e: Exception, parser: argparse.ArgumentParser, argv: list[str] | None) -> None:
+    """The core counts this refusal with its words and its command (#6821)."""
+    with contextlib.suppress(Exception):
+        from orch import refusals
+
+        refusals.hand(e, parser, argv)
+
+
+def _hand_words(hand, text: str) -> None:
+    """A refusal that is only words: raised and caught, so the count can tell which are orch's own (#6821)."""
+    if hand is None:
+        return
+    try:
+        raise ValueError(text)
+    except ValueError as e:
+        hand(e)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -137,8 +158,11 @@ def main(argv: list[str] | None = None) -> int:
         "--json", action="store_true"
     )
     args = ap.parse_args(argv)
+    args.hand = lambda e: _hand(e, ap, argv)
     root = find_workspace(Path(args.dir))
     if root is None:
-        print("No orch workspace here (no .orch/ folder). Run `orch init` first.", file=sys.stderr)
+        text = "No orch workspace here (no .orch/ folder). Run `orch init` first."
+        _hand_words(args.hand, text)
+        print(text, file=sys.stderr)
         return 2
     return {"open": _open, "setup": _setup}.get(args.cmd, _needs)(args, root)

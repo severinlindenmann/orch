@@ -727,6 +727,23 @@ def _view() -> dict:
     return {"schema": "orch.addon-view/1", "generated_at": now, "blocks": []}
 
 
+def _hand(e: Exception, parser: argparse.ArgumentParser, argv: list[str] | None) -> None:
+    """The core counts this refusal with its words and its command (#6821)."""
+    with contextlib.suppress(Exception):
+        from orch import refusals
+
+        refusals.hand(e, parser, argv)
+
+
+def _words(options: argparse.ArgumentParser) -> argparse.ArgumentParser:
+    """The command words Browse reads by hand, as a parser: only these stay in a counted command (#6821)."""
+    ap = argparse.ArgumentParser(prog="orch browse", add_help=False, parents=[options])
+    own = {"setup", "sites", "ask-site", "signins", "real"}
+    ap.add_argument("command", choices=sorted(BROWSER_CMDS | SHARED_ONLY | own))
+    ap.add_argument("action", choices=["add", "remove", "list", "forget"])
+    return ap
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv or argv[0] in ("-h", "--help", "help"):
@@ -774,8 +791,9 @@ def main(argv: list[str] | None = None) -> int:
                 code, out = _browser(root, tid, cmd, rest)
                 out = "\n".join([*told, out])
             else:
-                code, out = 2, f"Unknown command {cmd!r}.\n\n{USAGE}"
+                raise Refused(f"Unknown command {cmd!r}.\n\n{USAGE}")
     except Refused as e:
+        _hand(e, _words(p), argv)
         code, out = 2, str(e)
     print(out)
     return code
