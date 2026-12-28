@@ -1,6 +1,6 @@
 //! Shared MCP servers with one sign-in of the relay admin (ORCH-5190, contracts/mcp-shared.md; admin routes in
 //! relay-api.md "Shared MCP servers"). Here: the servers, their one sign-in (a fixed key or a team account), which
-//! workspaces are ticked, renewal and Sign out. Passing calls is ORCH-5191; until then no workspace sees any of it.
+//! workspaces are ticked, renewal and Sign out. Its tools are in mcptools.rs, passing calls on in mcpcall.rs.
 //!
 //! - A new server is off until the admin turns it on. Its own tables: nothing a group or a link gives reaches them.
 //! - At rest the sign-in and the client are sealed with the master key, the AAD names the server AND its address: a
@@ -79,7 +79,9 @@ pub fn init(c: &Connection) -> rusqlite::Result<()> {
             client BLOB, updated_at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS mcp_shared_ws(name TEXT NOT NULL, ws TEXT NOT NULL, at INTEGER NOT NULL,
             PRIMARY KEY(name, ws));",
-    )
+    )?;
+    crate::mcptools::init(c)?;
+    crate::mcpcall::init(c)
 }
 
 // ---------- what is kept ----------
@@ -116,12 +118,12 @@ fn aad(what: &str, name: &str, url: &str) -> String {
     format!("mcpshared-{what}:{name}:{url}")
 }
 
-fn seal<T: Serialize>(key: &Key, what: &str, name: &str, url: &str, v: &T) -> Vec<u8> {
+pub(crate) fn seal<T: Serialize>(key: &Key, what: &str, name: &str, url: &str, v: &T) -> Vec<u8> {
     let plain = serde_json::to_vec(v).unwrap_or_default();
     crypto::seal(key, &aad(what, name, url), &plain)
 }
 
-fn open<T: serde::de::DeserializeOwned>(
+pub(crate) fn open<T: serde::de::DeserializeOwned>(
     key: &Key,
     what: &str,
     name: &str,
@@ -184,7 +186,42 @@ pub fn ticked(c: &Connection, name: &str) -> rusqlite::Result<Vec<String>> {
         .collect()
 }
 
-/// A workspace that is deleted, unlinked or linked again has no tick any more.
+pub fn is_ticked(c: &Connection, name: &str, ws: &str) -> rusqlite::Result<bool> {
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM mcp_shared_ws WHERE name=?1 AND ws=?2)",
+        [name, ws],
+        |r| r.get(0),
+    )
+}
+
+/// The refresh field `mcp_shared` (contract section 1): the servers ticked for this workspace, and only their labels.
+pub fn for_ws(c: &Connection, ws: &str) -> rusqlite::Result<Value> {
+    let rows: Vec<(String, String)> = c
+        .prepare(
+            "SELECT s.name,s.label FROM mcp_shared s JOIN mcp_shared_ws w ON w.name=s.name
+             WHERE w.ws=?1 ORDER BY s.name",
+        )?
+        .query_map([ws], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let one = |(n, l): (String, String)| (n, json!({ "label": l }));
+    Ok(Value::Object(rows.into_iter().map(one).collect()))
+}
+
+/// The address and the sign-in kept now, if there is such a server.
+pub(crate) fn place(
+    c: &Connection,
+    name: &str,
+) -> rusqlite::Result<Option<(String, Option<String>)>> {
+    c.query_row(
+        "SELECT url,signin_id FROM mcp_shared WHERE name=?1",
+        [name],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .optional()
+}
+
+/// A workspace that is deleted, unlinked or linked again has no tick any more. Whoever calls this calls
+/// `mcpcall::look_again` after the commit, so that calls under way end too.
 pub fn forget_ws(c: &Connection, ws: &str) -> rusqlite::Result<()> {
     c.execute("DELETE FROM mcp_shared_ws WHERE ws=?1", [ws])
         .map(|_| ())
@@ -200,7 +237,8 @@ fn list(c: &Connection, key: &Key) -> rusqlite::Result<Value> {
         let Some(s) = read(c, &name)? else { continue };
         let kept = s.kept(key);
         let mut v = json!({"name": name, "label": label, "url": s.url, "on": s.on, "updated_at": updated,
-            "workspaces": ticked(c, &name)?, "signed_in": "no", "own_client": null});
+            "workspaces": ticked(c, &name)?, "signed_in": "no", "own_client": null,
+            "tools": crate::mcptools::summary(c, key, &name, &s.url)?});
         if let Some(cl) = s.client(key).filter(|cl| cl.how == "own") {
             v["own_client"] = json!({"id": cl.id, "issuer": cl.issuer});
         }
@@ -225,7 +263,7 @@ fn list(c: &Connection, key: &Key) -> rusqlite::Result<Value> {
     Ok(json!({ "items": items }))
 }
 
-fn say(c: &Connection, who: &str, what: &str) {
+pub(crate) fn say(c: &Connection, who: &str, what: &str) {
     crate::webapp::history(c, "mcp", who, what);
 }
 
@@ -309,6 +347,12 @@ pub struct Live {
     lanes: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Lane>>>>,
     /// tests put a fake outside in
     pub web: Mutex<Option<Arc<dyn Web>>>,
+    /// the same for passing calls on
+    pub dial: Mutex<Option<Arc<dyn crate::mcpwire::Dial>>>,
+    /// when the relay last tried its daily look at a server's tools
+    pub looked: Mutex<HashMap<String, i64>>,
+    /// calls and sessions under way (mcpcall.rs)
+    pub calls: crate::mcpcall::Live,
 }
 
 #[derive(Default)]
@@ -319,6 +363,8 @@ struct Lane {
     again_at: i64,
     /// the last renewal because the server said `401`
     asked_at: i64,
+    /// the admin was told that the server does not take this sign-in
+    told: bool,
 }
 
 struct Pending {
@@ -456,6 +502,13 @@ pub struct Access {
     pub signin_id: String,
 }
 
+impl Access {
+    /// The secret alone.
+    pub(crate) fn bare(&self) -> &str {
+        self.value.strip_prefix("Bearer ").unwrap_or(&self.value)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Why {
     NotThere,
@@ -480,7 +533,7 @@ fn bearer(token: &str, id: &str) -> Access {
     }
 }
 
-/// What is kept now: the access, and the account when it is one.
+/// What is kept now, also of a server that is off: the access, and the account when it is one.
 fn now_kept(app: &AppState, name: &str) -> Result<(Access, Option<Account>), Why> {
     let c = app.db.lock().unwrap();
     let s = read(&c, name).map_err(|e| {
@@ -488,9 +541,6 @@ fn now_kept(app: &AppState, name: &str) -> Result<(Access, Option<Account>), Why
         Why::Unreachable
     })?;
     let s = s.ok_or(Why::NotThere)?;
-    if !s.on {
-        return Err(Why::Stopped);
-    }
     let id = s.signin_id.clone().unwrap_or_default();
     match s.kept(&app.key) {
         None => Err(Why::SigninNeeded),
@@ -511,6 +561,17 @@ fn now_kept(app: &AppState, name: &str) -> Result<(Access, Option<Account>), Why
 
 /// The sign-in for one call, renewed first when it is about to end.
 pub async fn access(app: &AppState, name: &str) -> Result<Access, Why> {
+    let on = read(&app.db.lock().unwrap(), name).map(|s| s.map(|s| s.on));
+    match on {
+        Ok(Some(true)) => access_even_off(app, name).await,
+        Ok(Some(false)) => Err(Why::Stopped),
+        Ok(None) => Err(Why::NotThere),
+        Err(_) => Err(Why::Unreachable),
+    }
+}
+
+/// The same for the admin's look at the tools, which comes before a new server is turned on.
+pub(crate) async fn access_even_off(app: &AppState, name: &str) -> Result<Access, Why> {
     let (now_good, account) = now_kept(app, name)?;
     // one that cannot be renewed is used until it really ends
     let early = if account.as_ref().is_some_and(|a| a.renewal.is_some()) {
@@ -561,6 +622,43 @@ pub fn hidden(app: &AppState, name: &str) -> Vec<String> {
     out
 }
 
+/// Take every one of these texts out of all names and texts of `v` (contract 4.4). The longest goes first, so none
+/// leaves a part of another one behind.
+pub(crate) fn hide(v: &mut Value, secrets: &[String]) {
+    let mut by_len: Vec<&str> = secrets.iter().map(String::as_str).collect();
+    by_len.retain(|s| !s.is_empty());
+    by_len.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    hide_in(v, &by_len);
+}
+
+fn hide_in(v: &mut Value, secrets: &[&str]) {
+    let clean = |t: &mut String| {
+        for s in secrets {
+            if t.contains(s) {
+                *t = t.replace(s, "[hidden]");
+            }
+        }
+    };
+    match v {
+        Value::String(t) => clean(t),
+        Value::Array(a) => a.iter_mut().for_each(|x| hide_in(x, secrets)),
+        Value::Object(o) => {
+            let odd = |k: &String| secrets.iter().any(|s| k.contains(s));
+            if o.keys().any(odd) {
+                let all = std::mem::take(o).into_iter();
+                *o = all
+                    .map(|(mut k, x)| {
+                        clean(&mut k);
+                        (k, x)
+                    })
+                    .collect();
+            }
+            o.values_mut().for_each(|x| hide_in(x, secrets));
+        }
+        _ => {}
+    }
+}
+
 /// Renews on a task of its own: it finishes also when the helper that caused it is gone.
 async fn renew(app: &AppState, name: &str, used: Access, asked: bool) -> Result<Access, Why> {
     let (app, name) = (app.clone(), name.to_string());
@@ -584,10 +682,12 @@ async fn renew_now(app: &AppState, name: &str, used: Access, asked: bool) -> Res
         return Ok(current);
     }
     let Some(mut a) = account else {
+        tell_refused(app, name, &mut lane);
         return Err(Why::SigninNeeded); // a fixed key cannot be renewed
     };
     if asked {
         if now() < lane.asked_at + PAUSE {
+            tell_refused(app, name, &mut lane);
             return Err(Why::SigninNeeded); // refused right after a renewal
         }
         lane.asked_at = now();
@@ -599,6 +699,8 @@ async fn renew_now(app: &AppState, name: &str, used: Access, asked: bool) -> Res
     let Some(right) = a.renewal.clone() else {
         if over {
             ended(app, name, &current.signin_id, false);
+        } else {
+            tell_refused(app, name, &mut lane);
         }
         return Err(Why::SigninNeeded); // one `401` alone does not throw away what may still work
     };
@@ -637,6 +739,17 @@ async fn renew_now(app: &AppState, name: &str, used: Access, asked: bool) -> Res
             lane.again_at = now() + PAUSE;
             Err(Why::Unreachable)
         }
+    }
+}
+
+/// The notice for the admin, once per sign-in: the server refuses it although it was just renewed or cannot be.
+fn tell_refused(app: &AppState, name: &str, lane: &mut Lane) {
+    if !std::mem::replace(&mut lane.told, true) {
+        say(
+            &app.db.lock().unwrap(),
+            "relay",
+            &format!("The shared server {name} does not accept its sign-in: sign in again"),
+        );
     }
 }
 
@@ -735,6 +848,7 @@ pub fn spawn(app: AppState) {
     tokio::spawn(async move {
         loop {
             tick(&app).await;
+            crate::mcpcall::sweep(&app);
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs(60)) => {}
                 _ = app.stopping() => return,
@@ -752,8 +866,15 @@ async fn no_store(mut r: axum::response::Response) -> axum::response::Response {
 }
 
 pub fn admin_router() -> Router<AppState> {
+    use crate::{mcpcall, mcptools};
     const ONE: &str = "/admin/api/mcp-shared/:name";
     Router::new()
+        .route("/admin/api/mcp-shared-log", get(mcpcall::admin_log))
+        .route(
+            &format!("{ONE}/tools"),
+            get(mcptools::admin_get).put(mcptools::admin_put),
+        )
+        .route(&format!("{ONE}/tools/look"), post(mcptools::admin_look))
         .route("/admin/api/mcp-shared", get(admin_list))
         .route(ONE, put(admin_put).delete(admin_delete))
         .route(&format!("{ONE}/on"), put(admin_on))
@@ -856,6 +977,7 @@ async fn admin_put(
                     old = drop_signin(&tx, &app.key, w, false)?;
                     tx.execute("UPDATE mcp_shared SET client=NULL WHERE name=?1", [&name])?;
                     tx.execute("DELETE FROM mcp_shared_ws WHERE name=?1", [&name])?;
+                    crate::mcptools::forget(&tx, &name)?;
                 }
                 tx.execute(
                     "UPDATE mcp_shared SET label=?2, url=?3, updated_at=?4 WHERE name=?1",
@@ -871,6 +993,7 @@ async fn admin_put(
             }
         }
         tx.commit()?;
+        crate::mcpcall::look_again(&app, &c);
         let under_way = if moved {
             app.mcp_shared.take(&name, None)
         } else {
@@ -897,9 +1020,11 @@ async fn admin_delete(
         let had = ticked(&tx, &name)?;
         tx.execute("DELETE FROM mcp_shared WHERE name=?1", [&name])?;
         tx.execute("DELETE FROM mcp_shared_ws WHERE name=?1", [&name])?;
+        crate::mcptools::forget(&tx, &name)?;
         say(&tx, "admin", &format!("Shared server {name} removed"));
         store::bump_and_hint(&tx, &app.key, &had)?;
         tx.commit()?;
+        crate::mcpcall::look_again(&app, &c);
         app.mcp_shared.lanes.lock().unwrap().remove(&name);
         (s.kept(&app.key), app.mcp_shared.take(&name, None))
     };
@@ -936,6 +1061,7 @@ async fn admin_on(
         say(&tx, "admin", &format!("Shared server {name} {what}"));
     }
     tx.commit()?;
+    crate::mcpcall::look_again(&app, &c);
     answer(&app, &c)
 }
 
@@ -987,6 +1113,7 @@ fn set_tick(app: AppState, h: HeaderMap, name: String, ws: String, give: bool) -
             store::bump_and_hint(&tx, &app.key, std::slice::from_ref(&ws))?;
         }
         tx.commit()?;
+        crate::mcpcall::look_again(&app, &c);
         answer(&app, &c)?
     };
     app.notify.notify_waiters();
@@ -1027,6 +1154,7 @@ fn keep(
     }
     say(&tx, "admin", &format!("Shared server {name} {what}"));
     tx.commit()?;
+    crate::mcpcall::look_again(app, c);
     Ok(s.kept(&app.key))
 }
 
@@ -1402,6 +1530,7 @@ async fn admin_signout(
             say(&tx, "admin", &format!("Shared server {name} signed out"));
         }
         tx.commit()?;
+        crate::mcpcall::look_again(&app, &c);
         (old, app.mcp_shared.take(&name, None))
     };
     end_taken(&app, under_way);

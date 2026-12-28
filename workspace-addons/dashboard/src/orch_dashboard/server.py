@@ -1026,7 +1026,8 @@ class Handler(ReadsWholeBody, BaseHTTPRequestHandler):
             return True
         if local and path == "/ready" and self.nonce:
             # orch's start/stop check: answered only with a proof of the start secret, no data. Before the
-            # sign-in: that look reads the key folders, and a starting server is asked again and again
+            # sign-in: that look reads the key folders and imports more of orch, and a starting server is asked
+            # again and again (ORCH-6518: beside the first build on a fresh Windows PC an answer waited in it)
             return True
         if self._signed_in() or getattr(self, "_frame", None) or self._frame_static(path):
             return True

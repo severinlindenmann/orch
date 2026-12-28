@@ -54,6 +54,7 @@ HOST_SLOW_RC = 78  # run.sh: the tests were still moving at the time limit (coun
 HOST_FULL = "host full"
 HOST_STOPPED = "host stopped"
 HOST_SLOW = "host slow"
+SHORT = "SHORT SET only"  # in the text of a result from a small clone
 SLOT_BUSY = "slot busy"
 TRY_LATER = (SLOT_BUSY, HOST_FULL, HOST_STOPPED, HOST_SLOW)
 COUNTED = (HOST_STOPPED, HOST_SLOW)
@@ -202,10 +203,10 @@ def run(sha: str, why: str, repo_dir: Path, out_root: Path) -> tuple[str, str]:
         rc = subprocess.run(["bash", str(HERE / "run.sh"), sha, str(out)], env=env, stdin=subprocess.DEVNULL,
                             stdout=log, stderr=subprocess.STDOUT).returncode
     mins = round((time.monotonic() - t0) / 60)
-    return outcome_of(rc, why, mins)
+    return outcome_of(rc, why, mins, (out / "short-set.txt").exists())
 
 
-def outcome_of(rc: int, why: str, mins: int) -> tuple[str, str]:
+def outcome_of(rc: int, why: str, mins: int, short: bool = False) -> tuple[str, str]:
     if rc == SLOT_BUSY_RC:
         return SLOT_BUSY, f"{why}: Windows VM busy, try later (another run or clone held it for the whole wait)"
     if rc == HOST_FULL_RC:
@@ -214,6 +215,10 @@ def outcome_of(rc: int, why: str, mins: int) -> tuple[str, str]:
         return HOST_STOPPED, f"{why}: host full, try later (the host guard paused or stopped the Windows VM)"
     if rc == HOST_SLOW_RC:
         return HOST_SLOW, f"{why}: host busy, try later (the tests were still running at the time limit)"
+    if short:  # a small clone (run.sh): never read as the full check
+        word = "passed" if rc == 0 else f"failed (exit {rc})"
+        return ("success" if rc == 0 else "failure",
+                f"{why}: {SHORT} {word} (start, add-ons, processes, paths), small VM, {mins} min")
     if rc == 0:
         return "success", f"{why}: passed in {mins} min on a fresh Windows VM"
     return "failure", f"{why}: failed (exit {rc}) in {mins} min on a fresh Windows VM"
@@ -303,10 +308,13 @@ def main() -> int:
             outcome, text = attempt(sha, why, repo_dir, out_root)
             if outcome == "failure":  # a test that failed by chance does not count: one re-run before it says failure
                 post(sha, "pending", f"{why}: failed once, running again")
+                first = text
                 outcome, text = attempt(sha, why, repo_dir, out_root)
                 if outcome in TRY_LATER:  # the first, real failure stands: a full host on the re-run never hides it
                     found = "Windows VM busy" if outcome == SLOT_BUSY else "host full"
                     outcome, text = "failure", f"{why}: failed, and the re-run found the {found}"
+                elif outcome == "success" and SHORT in text and SHORT not in first:  # it never ran what failed
+                    outcome, text = "failure", f"{why}: failed, and the re-run could only do the short set"
                 else:
                     text += " (after one re-run)"
             stops = st.setdefault("host_stopped", {})  # per commit, kept until that commit has a final result

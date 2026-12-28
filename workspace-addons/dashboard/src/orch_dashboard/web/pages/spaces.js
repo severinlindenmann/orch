@@ -774,25 +774,31 @@ async function spAttach(sid, id, kind, files) {
   await spDo(op, args, (list.length === 1 ? list[0].name : list.length + ' files') + ' added to ' + what, undefined, sid);
   spUi.busy.delete('files:' + id); render();
 }
-async function spAddTask(sid) {
+// ORCH-6543: Enter takes the words (and the pictures pasted with them) at once and frees the box; tasks typed while one
+// is still being saved wait in line, so each stays its own task and the order stays.
+let spAddLine = Promise.resolve();
+function spAddTask(sid) {
   const input = document.querySelector('[data-sp-add-in="' + sid + '"]'), to = document.querySelector('[data-sp-add-to="' + sid + '"]');
   const text = String(input?.value || '').trim();
   if (!text) { input?.focus(); return; }
-  if (spUi.adding) return;
-  spUi.adding = true;
-  try { await spAddOne(sid, input, to, text); } finally { spUi.adding = false; }
+  const stage = to?.value || 'next', files = spUi.addFiles;
+  input.value = ''; spUi.addFiles = []; spUi.addStage = stage;
+  if (files.length) render();
+  input.focus();
+  spAddLine = spAddLine.then(() => spAddOne(sid, text, stage, files)).catch(() => {});
 }
-async function spAddOne(sid, input, to, text) {
-  const stage = to?.value || 'next', files = spUi.addFiles.map(f => f.file);
-  const list = files.length ? await spReadFiles(files) : [];
-  if (!list) return;
-  input.value = '';
-  const r = await spDo('space.todo', {space:sid, text, stage, ...(list.length ? {files:list} : {})}, 'Added to ' + spStageWord(stage) + (list.length ? ' with ' + (list.length === 1 ? 'a file' : list.length + ' files') : ''));
-  if (!r) { input.value = text; return; }
-  spUi.addFiles.forEach(f => f.url && URL.revokeObjectURL(f.url)); spUi.addFiles = [];
-  spUi.addStage = stage;
+async function spAddOne(sid, text, stage, files) {
+  const list = files.length ? await spReadFiles(files.map(f => f.file)) : [];
+  const r = list && await spDo('space.todo', {space:sid, text, stage, ...(list.length ? {files:list} : {})}, 'Added to ' + spStageWord(stage) + (list.length ? ' with ' + (list.length === 1 ? 'a file' : list.length + ' files') : ''));
+  const box = () => document.querySelector('[data-sp-add-in="' + sid + '"]');
+  if (!r) {  // refused: the words and pictures come back, in front of what was typed since
+    const input = box();
+    if (input) { input.value = [text, input.value].filter(Boolean).join(' '); spUi.addFiles = [...files, ...spUi.addFiles]; render(); }
+    return;
+  }
+  files.forEach(f => f.url && URL.revokeObjectURL(f.url));
   render();
-  document.querySelector('[data-sp-add-in="' + sid + '"]')?.focus();
+  if (!document.activeElement || document.activeElement === document.body) box()?.focus();
 }
 function spEditDialog(sid) {
   const sp = spUi.data.get(sid);

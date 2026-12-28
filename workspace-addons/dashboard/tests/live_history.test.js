@@ -61,6 +61,28 @@ test('the layer shows the History button and the list in the pane, and the page 
   assert.match(source, /fetch\('\/api\/sessions\/' \+ encodeURIComponent\(id\)\)/);
 });
 
+test('Chat and Terminal lead back out of History (ORCH-6547)', () => {
+  const chat = fs.readFileSync(path.join(dir, 'pages/livechat.js'), 'utf8');
+  const listeners = [], repaints = [], open = new Set(['t_a']), views = [];
+  const c = {window:{addEventListener() {}}, document:{addEventListener:(k, f) => { if (k === 'click') listeners.push(f); }, querySelectorAll:() => []},
+    liveHistOpen:open, liveHistRepaint:f => repaints.push(f), LIVE_CHAT_PLACES:'#live-dock', liveViewSet:(id, v) => views.push(id + ' ' + v), liveLayerFill() {}};
+  vm.createContext(c);
+  vm.runInContext(chat.slice(chat.lastIndexOf("if (typeof window === 'object' && typeof document === 'object'")), c);
+  const click = view => {
+    const b = {dataset:{session:'t_a', liveView:view}, closest:() => null};
+    listeners.forEach(f => f({target:{closest:q => q.includes('button[data-live-view]') ? b : null}}));
+  };
+  click('chat');
+  assert.equal(open.has('t_a'), false, 'History is closed');
+  assert.equal(repaints.length, 1);
+  assert.match(repaints[0], /data-live-view="chat"/, 'the keyboard stays on the button');
+  open.add('t_a'); click('term');
+  assert.equal(open.has('t_a'), false);
+  assert.deepEqual(views, ['t_a chat', 't_a term']);
+  click('chat');
+  assert.equal(repaints.length, 2, 'without History nothing is drawn again');
+});
+
 test('the empty line says why nothing earlier is kept and the one in use still shows', () => {
   assert.match(H.liveHistEmptyLine([{}]), /same conversation/, 'one session in use: it goes on with it');
   assert.match(H.liveHistEmptyLine([]), /keeps no conversation/, 'nothing kept at all: the helper keeps none');

@@ -9,10 +9,12 @@ import re
 import threading
 from concurrent.futures import Future
 from functools import partial
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from importlib import resources
 from pathlib import Path
 from urllib.parse import unquote
+
+from orch.httpaccept import PageServer
 
 from . import pageapi
 from .store import Refused
@@ -270,18 +272,16 @@ class Handler(BaseHTTPRequestHandler):
 
 def make_server(
     root: Path, port: int = 0, budget: float | None = None, first: float | None = None
-) -> ThreadingHTTPServer:
+) -> PageServer:
     """Bind 127.0.0.1 (port 0 = any free port); the caller owns the lifetime."""
     answers = Answers(budget, first)
-    srv = ThreadingHTTPServer(
-        ("127.0.0.1", port), partial(Handler, root=Path(root).resolve(), answers=answers)
-    )
+    srv = PageServer(("127.0.0.1", port), partial(Handler, root=Path(root).resolve(), answers=answers))
     srv.daemon_threads = True
     srv.answers = answers
     return srv
 
 
-def warm(srv: ThreadingHTTPServer, root: Path) -> None:
+def warm(srv: PageServer, root: Path) -> None:
     """Build the home answer once in the background as the page server starts, so the first open of the Factory
     page finds a good answer instead of a first build (ORCH-3584: it read the whole record and showed the "may not
     show the latest" banner). One build, no repeat."""
@@ -289,7 +289,7 @@ def warm(srv: ThreadingHTTPServer, root: Path) -> None:
     srv.answers._start("home", lambda: pageapi.home(root))
 
 
-def serve_in_thread(srv: ThreadingHTTPServer) -> threading.Thread:
+def serve_in_thread(srv: PageServer) -> threading.Thread:
     thread = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.2}, daemon=True)
     thread.start()
     return thread
