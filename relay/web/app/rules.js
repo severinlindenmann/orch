@@ -306,7 +306,10 @@
       const lines = x.msgs.map((m) => {
         const b = m.body, by = b.by;
         const sender = by === 'you' ? ((b.origin && (mine.has(b.origin.from) || b.origin.from === 'dashboard')) ? 'you' : 'other') : by && by !== x.host ? 'member:' + by : 'host:' + x.host;
-        return { id: m.id, at: m.created_at, seq: b.group.seq == null ? null : b.group.seq, sender, text: b.text || '', ...(b.origin && b.origin.id ? { origin: b.origin.id } : {}), event: b.group_event || null, task: b.task || null, quiet: !!(b.update && ['ack', 'working', 'note'].includes(b.update.kind)), to: m.to, from: m.from };
+        // the files the host shared with the group (chat-groups.md, shared_files): only those it names
+        const ids = Array.isArray(b.shared_files) ? b.shared_files : [], atts = b.ticket_view && Array.isArray(b.ticket_view.attachments) ? b.ticket_view.attachments : [];
+        const files = atts.filter((a) => a && a.blob_id && ids.includes(a.blob_id)).map((a) => ({ blob_id: a.blob_id, name: a.name || a.title, size: a.size, ...(a.mime ? { mime: a.mime } : {}) }));
+        return { id: m.id, at: m.created_at, seq: b.group.seq == null ? null : b.group.seq, sender, text: b.text || '', ...(b.origin && b.origin.id ? { origin: b.origin.id } : {}), event: b.group_event || null, task: b.task || null, ...(files.length ? { files } : {}), quiet: !!(b.update && ['ack', 'working', 'note'].includes(b.update.kind)), to: m.to, from: m.from };
       });
       const lastText = [...lines].reverse().find((l) => !l.quiet && !l.event && l.text);
       const who = (l) => (l.sender === 'you' ? 'You' : l.sender === 'other' ? 'Someone else' : names[l.sender.split(':')[1]] || 'Workspace');

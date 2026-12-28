@@ -30,7 +30,7 @@ const headless = require('./headless.cjs'); // the keychain options (ORCH-615)
 process.env.FOCUS_SHOTS_SETTLE_MS = process.env.FOCUS_SHOTS_SETTLE_MS || '2500';
 const FOCUS_PARTS = 2;
 const PARTS = ['all', 'pages', ...Array.from({ length: FOCUS_PARTS }, (_, i) => `focus-${i + 1}`)];
-const DASH_TESTS = ['dash_lessons', 'dash_run_now', 'dash_allow_script', 'dash_sync_card', 'dash_page_health', 'dash_same_numbers', 'dash_live_room', 'dash_focus_summary_label', 'dash_more_below', 'dash_chat_read_once', 'dash_helper_row', 'dash_usage_work'];
+const DASH_TESTS = ['dash_lessons', 'dash_run_now', 'dash_allow_script', 'dash_sync_card', 'dash_page_health', 'dash_same_numbers', 'dash_live_room', 'dash_focus_summary_label', 'dash_more_below', 'dash_chat_read_once', 'dash_helper_row', 'dash_usage_work', 'dash_at_once'];
 
 const argv = process.argv.slice(2);
 const part = argv[0] === '--part' ? argv[1] : argv.length ? null : 'all';
@@ -129,6 +129,8 @@ async function screens() {
   if (await run([path.join(__dirname, '../workspace/src/orch_ui/tests/review_keyboard.cjs')]) !== 0) return false;
   at('Split card head (ORCH-3092): the title breaks no word beside wide controls, at 320, 390, 617, 1280 and 1920');
   if (await run([path.join(__dirname, '../workspace/src/orch_ui/tests/card_head_split.cjs')]) !== 0) return false;
+  at('The shared components fit (ORCH-6513): nothing cut off or out of reach in the gallery, at 320, 390, 1280 and 1920');
+  if (await run([path.join(__dirname, '../workspace/src/orch_ui/tests/gallery_fits.cjs')]) !== 0) return false;
   at('Add-on menu icons (ORCH-2463): every allowed icon name draws');
   if (await run([path.join(__dirname, '../workspace/src/orch_ui/tests/icons_draw.cjs')]) !== 0) return false;
   return true;

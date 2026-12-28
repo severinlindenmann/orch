@@ -33,7 +33,7 @@
     try { u = new URL(s); } catch (_) { return {ok: false, why: 'This is not a web address.'}; }
     if (u.protocol !== 'https:' && u.protocol !== 'http:') return {ok: false, why: 'Only web addresses (https:// or http://) can be saved.'};
     if (u.username || u.password) return {ok: false, why: 'Remove the name and password from the address.'};
-    if (!u.hostname) return {ok: false, why: 'This is not a web address.'};
+    if (!u.hostname || u.hostname.includes('%')) return {ok: false, why: 'This is not a web address.'};  // Chrome writes a space as %20
     const path = u.pathname.replace(/\/+$/, '');
     return {ok: true, url: u.protocol + '//' + u.host + path};
   }

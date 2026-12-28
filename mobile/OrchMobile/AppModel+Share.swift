@@ -57,6 +57,9 @@ extension AppModel {
         store.setContext(shareContext(phone: c.phoneId))
         keepInboxThumbs(store)   // ORCH-4005: the Inbox tab's previews of this phone's own pictures
         SharedDropSender.confirm(store) { self.dropAnswer(for: $0) }
+        let ids = workspaces.isEmpty ? pairedWorkspaces.map(\.id) : workspaces.map(\.id)
+        // ORCH-4240: TestFlight builds, when turned on: the report after a freeze is one more drop
+        if PerfLog.enabled { await FreezeReports.queueIfDue(store, workspaces: ids) }
         guard !store.pending().isEmpty else { return }
         guard !sendingDrops else { sendDropsAgain = true; return }
         sendingDrops = true
@@ -74,7 +77,6 @@ extension AppModel {
         #else
         let upload: SharedDropSender.Upload? = nil
         #endif
-        let ids = workspaces.isEmpty ? pairedWorkspaces.map(\.id) : workspaces.map(\.id)
         var passes = 0
         repeat {
             sendDropsAgain = false

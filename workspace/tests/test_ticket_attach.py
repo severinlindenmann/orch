@@ -424,7 +424,11 @@ def test_attach_keeps_an_original_only_when_asked_and_only_what_it_says(proj, ru
 
 
 @pytest.mark.parametrize(
-    "hint", ["x.exe", "setup.msi", "run.bat", "a.pptm", "a.docm", "a.xlsm", "a.doc", "a.xls", "A.EXE"]
+    "hint",
+    [
+        *("x.exe", "setup.msi", "run.bat", "a.pptm", "a.docm", "a.xlsm", "a.doc", "a.xls", "A.EXE"),
+        *("a.webloc", "a.website", "a.RDP", "a.tool", "a.application", "a.pyzw", "a.mst", "a.accdb"),
+    ],
 )
 def test_attach_originals_still_refuses_what_runs_when_opened(proj, run, hint):
     tid = _new(run)
@@ -445,6 +449,7 @@ def test_attach_originals_still_refuses_what_runs_when_opened(proj, run, hint):
         ("export.zip", b"PK\x03\x04rest"),
         ("data.parquet", b"PAR1\x00\x01binary\xffPAR1"),
         ("conf.xml", b"<a/>"),
+        ("disk.iso", b"\x00CD001\xff"),
     ],
 )
 def test_attach_originals_keeps_any_other_type_byte_for_byte(proj, run, hint, data):

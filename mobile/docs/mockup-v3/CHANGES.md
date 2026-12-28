@@ -314,6 +314,12 @@ On a workspace's screen the row with Dashboard and the pinned pages stands right
 as the mockup already draws it. It never stands between General chat and the other chats. General chat stays the first
 chat.
 
+## 28 Dec Send the smoothness report after a freeze (ORCH-4240, test builds only)
+
+**Settings**, at the end under "Test build" (only in TestFlight builds, so not drawn in the mockup): below "Share smoothness
+report" the switch **Send it after a freeze**, off until the person turns it on, with "At most once a day, to the Inbox of
+Marketing, through your relay." On, with more than one workspace, a line **Workspace** picks which one.
+
 ## 28 Dec Small faults of the full test (ORCH-6552)
 
 Nothing new on a page; what was wrong now follows what the mockup already says.

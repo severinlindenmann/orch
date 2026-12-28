@@ -1665,3 +1665,30 @@ def test_init_again_keeps_an_old_workspace_as_it_was(proj, run):
     from orch import checkfiles
 
     assert not checkfiles.present(proj)  # only `orch checks init` changes what it checks
+
+
+def test_a_slow_import_check_is_asked_once_more(proj, monkeypatch):
+    """ORCH-6531: on a busy computer the check ran out of time and init blamed the install."""
+    import subprocess
+
+    from orch import reminder_settings
+
+    asked = []
+
+    def slow_once(argv, **kw):
+        asked.append(kw["timeout"])
+        if len(asked) == 1:
+            raise subprocess.TimeoutExpired(argv, kw["timeout"])
+        return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+    monkeypatch.setattr(reminder_settings.subprocess, "run", slow_once)
+    assert reminder_settings.can_import(proj) is True
+    assert len(asked) == 2 and asked[1] > asked[0]
+
+    def never(argv, **kw):
+        asked.append(1)
+        raise subprocess.TimeoutExpired(argv, kw["timeout"])
+
+    asked.clear()
+    monkeypatch.setattr(reminder_settings.subprocess, "run", never)
+    assert reminder_settings.can_import(proj) is False and len(asked) == 2  # it does not go on for ever

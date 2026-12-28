@@ -275,6 +275,17 @@ def test_always_off_and_the_cap(repo):
     assert worktrees.count(repo) == 1
 
 
+def test_the_copy_limit_follows_helpers_working_at_once_until_a_person_sets_it(repo):
+    """ORCH-6539: 7 helpers at once with 3 copies refused the fourth helper its copy again and again."""
+    assert config.copies_max(repo) == 3
+    config.set_auto_max(repo, "1")
+    assert config.copies_max(repo) == 3  # never under the old default
+    config.set_auto_max(repo, "7")
+    assert config.copies_max(repo) == 7
+    config.set_copies_max(repo, "2")  # a person's own number stays
+    assert config.copies_max(repo) == 2
+
+
 def test_settings_validate_and_live_per_machine_not_in_the_workspace(repo):
     with pytest.raises(Refused):
         config.set_copies_mode(repo, "sometimes")

@@ -21,6 +21,20 @@ test('only web addresses are saved, in one form', () => {
   }
 });
 
+// ORCH-6531: Chrome does not refuse spaces in the name of a computer, it writes them as %20: "not an address" was saved
+test('words with spaces are no web address, also in a browser that writes them as %20', () => {
+  const real = globalThis.URL;
+  globalThis.URL = class extends real {
+    constructor(s) { const spaced = /^https?:\/\/[^/?#]* /.test(s); super(spaced ? 'https://stand-in' : s); if (spaced) this.words = s.replace(/^https?:\/\//, '').replace(/ /g, '%20'); }
+    get hostname() { return this.words || super.hostname; }
+    get host() { return this.words || super.host; }
+  };
+  try {
+    assert.deepEqual(P.address('not an address'), {ok: false, why: 'This is not a web address.'});
+    assert.equal(P.address('https://ws.example.ch/my folder').ok, true);
+  } finally { globalThis.URL = real; }
+});
+
 test('local addresses are known as local and never passed on', () => {
   for (const u of ['http://127.0.0.1:64381', 'http://localhost:8790', 'http://a.localhost', 'http://127.1.2.3']) assert.equal(P.isLocal(u), true, u);
   for (const u of ['https://ws-orch.internal.severin.io', 'http://10.20.0.14:8790', 'https://127.0.0.1.evil.example']) assert.equal(P.isLocal(u), false, u);
