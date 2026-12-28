@@ -261,7 +261,7 @@ def _sums_line(text: str, filename: str) -> str | None:
 
 
 def _download(sysm: System, url: str, sums_url: str, filename: str, pin: str, dest: Path, what: str) -> str:
-    """dest holds the checked file: its checksum equals the pin in the fleet file AND the release's own list."""
+    """dest holds the checked file: its checksum equals the pin (fleet file or shipped list) AND the release's own list."""
     if _checked(dest, pin):
         return "ok"
     dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -272,7 +272,7 @@ def _download(sysm: System, url: str, sums_url: str, filename: str, pin: str, de
         if listed is None:
             raise Refused(f"The release of {what} lists no checksum for {filename}. Nothing was installed.")
         if listed != pin:
-            raise Refused(f"The checksum of {what} in the fleet file differs from the release's own list. "
+            raise Refused(f"The checksum pinned for {what} differs from the release's own list. "
                           "Nothing was installed: check which one is right.")  # fmt: skip
         got = Path(tmp) / filename
         sysm.fetch(url, got)
@@ -284,31 +284,35 @@ def _download(sysm: System, url: str, sums_url: str, filename: str, pin: str, de
     return "changed"
 
 
+def source(name: str, version: str, arch: str) -> tuple[str, str, str]:
+    """(address, address of the release's own checksum list, file name) of relay, publish or Kiri."""
+    if name == "kiri":  # one SHA256SUMS for all its files
+        filename = f"kiri_{version}_{DEB_ARCH[arch]}.deb"
+        base = f"{KIRI_RELEASES}/v{version}"
+        return f"{base}/{filename}", f"{base}/SHA256SUMS", filename
+    filename = f"orch-{name}-linux-{arch}"  # orch releases have one .sha256 per file ("<hex>  <name>")
+    base = f"{RELEASES}/{name}-v{version}/{filename}"
+    return base, base + ".sha256", filename
+
+
 def server_binary(name: str, release: dict, sysm: System, cache: Path = DOWNLOADS) -> tuple[Path, str]:
     """orch-relay or orch-publish at the pinned version for this processor."""
-    arch = sysm.arch()
+    arch, version = sysm.arch(), release["version"]
     pin = _pin(name, release["sha256"], arch)
-    tag = f"{name}-v{release['version']}"
-    filename = f"orch-{name}-linux-{arch}"
-    base = f"{RELEASES}/{tag}/{filename}"
-    dest = cache / f"{tag}-{arch}"
-    # orch releases have one .sha256 per file ("<hex>  <name>"); Kiri has one SHA256SUMS for all its files
-    return dest, _download(sysm, base, base + ".sha256", filename, pin, dest, f"{name} {release['version']}")
+    url, sums_url, filename = source(name, version, arch)
+    dest = cache / f"{name}-v{version}-{arch}"
+    return dest, _download(sysm, url, sums_url, filename, pin, dest, f"{name} {version}")
 
 
 def kiri_package(release: dict, sysm: System, cache: Path = DOWNLOADS) -> tuple[Path, str]:
     arch = sysm.arch()
-    deb_arch = DEB_ARCH.get(arch)
-    if deb_arch is None:
+    if arch not in DEB_ARCH:
         raise Refused(f"Kiri has no package for this server's processor ({arch}).")
     pin = _pin("kiri", release["sha256"], arch)
     version = release["version"]
-    filename = f"kiri_{version}_{deb_arch}.deb"
+    url, sums_url, filename = source("kiri", version, arch)
     dest = cache / filename
-    base = f"{KIRI_RELEASES}/v{version}"
-    return dest, _download(
-        sysm, f"{base}/{filename}", f"{base}/SHA256SUMS", filename, pin, dest, f"Kiri {version}"
-    )
+    return dest, _download(sysm, url, sums_url, filename, pin, dest, f"Kiri {version}")
 
 
 # --- backup before an upgrade, and the update policy ------------------------------------------------------------
