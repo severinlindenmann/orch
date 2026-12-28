@@ -3004,9 +3004,18 @@ if (typeof window === 'object' && window.addEventListener) window.addEventListen
   const a = typeof ticketSpaceAdded === 'object' ? ticketSpaceAdded : null;
   if (a?.seen && (location.hash || '').split('?')[0] !== a.seen) ticketSpaceAdded = null;
 });
+// ORCH-6585: a replaced ticket leads to the one that replaces it. One that is not in the live list (finished long ago) is
+// read once, as the ticket page reads it; until then, or when it cannot be read, the link says "another ticket".
+function ticketReplacedBy(t) {
+  const ref = String(t.superseded_by), other = ticketOf(ref), at = ticketMovedBy(t, 'dropped')?.at;
+  if (!other && !snapshot && !fullMissing.has(ref)) loadFullTicket(ref);
+  const words = other ? [window.DashHelpers.ticketKey(other), clean(other.title || '')].filter(Boolean).join(' ') : 'another ticket';
+  return ['Replaced by ', !other && snapshot ? words : h('a', {href:href(other?.id || ref), 'data-key':'ticket-replaced-by'}, words), at ? ' · ' + time(at) : ''];
+}
 // W-028: "Your turn: look at the result." in the header is a link that jumps to Looks good / Send back under the result.
 const YOUR_TURN = 'Your turn: look at the result.';
 function ticketTurnSentence(t, m) {
+  if (t.status === 'dropped' && t.superseded_by) return ticketReplacedBy(t);
   const text = String(m.sentence || ''), at = text.indexOf(YOUR_TURN);
   if (snapshot || t.status !== 'review' || at < 0) return ticketPrepareSentence(m);
   const jump = h('a', {className:'link-quiet', href:href(t.id), 'data-key':'ticket-turn-jump'}, YOUR_TURN);

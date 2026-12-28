@@ -612,6 +612,20 @@ test('ORCH-6585: a helper that stopped halfway is named, with Continue helper, n
   assert.doesNotMatch(page({}, ctx({state:{runs:{t_one:{running:true}}}})).line, /stopped/);
 });
 
+test('ORCH-6585: a replaced ticket names the ticket that replaces it, with a link; one that is not here is read once', () => {
+  const old = {...base, status:'dropped', superseded_by:'t_new', history:[{at:'2026-11-14T11:05:00Z', by:'human:Anna', text:'Status open -> dropped'}]};
+  const read = [], fullMissing = new Set(), here = {t_new:{id:'t_new', key:'STU-174', title:'New price list'}};
+  const line = (t, more) => { const all = nodes(ctx({state:{runs:{}}, fullMissing, loadFullTicket:id => read.push(id), ticketOf:() => undefined, ...more}).detail(t)); return {text:text(keyed(all, 'ticket-sentence')), link:keyed(all, 'ticket-replaced-by')}; };
+  const known = line(old, {ticketOf:id => here[id]});
+  assert.match(known.text, /^Replaced by STU-174 New price list · \S/);
+  assert.equal(known.link.attrs.href, '#ticket/t_new'); assert.equal(text(known.link), 'STU-174 New price list');
+  assert.deepEqual(read, []);
+  const away = line(old);
+  assert.match(away.text, /^Replaced by another ticket/); assert.equal(away.link.attrs.href, '#ticket/t_new'); assert.deepEqual(read, ['t_new']);
+  fullMissing.add('t_new'); line(old); assert.equal(read.length, 1, 'never asked again and again');
+  assert.doesNotMatch(line({...old, superseded_by:null}).text, /Replaced/);
+});
+
 test("ORCH-3735: Won't do and Done tickets show Reopen, never Start helper or the paid-time line", () => {
   for (const status of ['dropped', 'done']) {
     for (const sessions of [[], [{id:'s'}]]) {
