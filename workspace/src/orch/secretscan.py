@@ -2027,42 +2027,6 @@ def _leaves(doc, path: str = "", top: bool = True):
             yield from _leaves(v, f"{path}[{i}]" if len(doc) > 1 else path, False)  # one item: no number
 
 
-# `next_page_token`: where the next page of a list starts, no secret. The whole name: SYNC_TOKEN is one
-_PAGING_NAME = re.compile(
-    r"(?i)(?:next|prev|previous)?[_.-]?(?:page|cursor|continuation)[_.-]?token|next[_.-]?sync[_.-]?token"
-)
-
-
-_COUNT = re.compile(r"\d{1,4}|\d{1,3}(?:[.,']\d{3}){1,4}")  # `tokens: "5200"`, "1,250,000"
-
-
-def _named(doc, path: str = "", name: str = "", top: bool = True):
-    """(field, "label: line") for every line of text under a field whose name only ever holds a secret
-    (password, client_secret), however deep: such a value is often known by its name alone (ORCH-6565). Under a
-    password name a number and a plain word count too; under any other name they say something else
-    (`tokens: 5200`, `token: missing`)."""
-    if isinstance(doc, dict):
-        for k, v in doc.items():
-            if top and k in _ALLOW_FIELDS and isinstance(v, str) and _ALLOW_TOKEN.fullmatch(v):
-                continue
-            k = str(k)
-            strong = _strong_name(k) and _PAGING_NAME.fullmatch(k) is None
-            yield from _named(v, f"{path}.{k}" if path else k, k if strong else name, False)
-    elif isinstance(doc, (list, tuple)):
-        for i, v in enumerate(doc, 1):
-            yield from _named(v, f"{path}[{i}]" if len(doc) > 1 else path, name, False)
-    elif name and type(doc) in (int, str):
-        password = _password_name(name)
-        if type(doc) is int and not password:
-            return
-        # a label every rule knows, not the raw name (`password for admin`), and before each line: a line is
-        # judged by what stands on it
-        counts = name.lower().endswith("tokens")
-        for line in map(str.strip, str(doc).splitlines()):
-            if line and (password or not (_word_text(line) or counts and _COUNT.fullmatch(line))):
-                yield path, f"{'password' if password else 'token'}: {line}"
-
-
 _POSITION = re.compile(r"\[(\d+)\]")
 
 
@@ -2110,7 +2074,9 @@ def refuse_if_secret_in(
     Fails closed when the scan itself breaks. verb: what did not happen ("sent"; "saved" for evidence).
     strict (local evidence writes): saved keys that cannot be compared refuse too; only sends skip that
     comparison with a note (contracts/secrets.md)."""
-    leaves = [*_leaves(body), *_named(body)]
+    from orch import secretfields
+
+    leaves = [*_leaves(body), *secretfields.named(body)]
     if not leaves:
         return
     starts: list[tuple[int, str]] = []  # (first line in the joined text, field)

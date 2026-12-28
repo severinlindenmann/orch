@@ -1998,7 +1998,7 @@ def test_the_persons_proof_reaches_the_add_on_that_runs_their_click(proj, monkey
     assert click("off") == 3  # only a person's button gets it
     for odd in ("", "x", "999999", "9" * 40, "-1"):
         monkeypatch.setenv("ORCH_PERSON_GRANT_FD", odd)
-        assert addons._persons_proof() == {}
+        assert renew.hand_on(m["acts"], ["on"]) == {}
 
 
 def test_read_commands_of_a_manifest_are_checked(tmp_path):

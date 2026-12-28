@@ -3310,7 +3310,7 @@ def _dispatch_outside(name: str, m: dict, argv: list[str]) -> int:
 def dispatch(root: Path, name: str, argv: list[str]) -> int:
     """`orch <name> <args>`: refused unless active here, then `python -m <run> <args>` in a subprocess. An
     add-on's `outside_workspace` words also run where the folder is no workspace (ORCH-4479)."""
-    from orch import service_guard
+    from orch import renew, service_guard
 
     if name not in active(root) and not in_workspace(root):
         m = outside_manifests().get(name)
@@ -3345,27 +3345,13 @@ def dispatch(root: Path, name: str, argv: list[str]) -> int:
             _people_only(name, m["acts"][verb], verb, argv)
     if "refresh" in verbs and "refresh" in m.get("acts", {}):
         return _refresh(root, name, cmd, env, argv)
-    for_people = any(m.get("acts", {}).get(v, {}).get("who") == "people" for v in verbs)
-    proof = _persons_proof() if for_people else {}
     try:
-        return subprocess.run(cmd, cwd=root, env=env, **proof).returncode
+        return subprocess.run(cmd, cwd=root, env=env, **renew.hand_on(m.get("acts", {}), verbs)).returncode
     finally:
         if argv[:1] not in (["needs"], ["view"]):
             from orch import needs
 
             needs.ask_again(root, name)  # the command may have settled what it said it needs (ORCH-5741)
-
-
-def _persons_proof() -> dict:
-    """The pipe with the signed-in person's one-time proof (renew.hand_over), for the add-on that runs their
-    click: a child gets no descriptor by itself, so the add-on only got its number (ORCH-6615)."""
-    from orch import renew
-
-    fd = os.environ.get(renew.GRANT_ENV + "_FD", "")
-    try:
-        return {"pass_fds": (int(fd),)} if fd.isdecimal() and stat.S_ISFIFO(os.fstat(int(fd)).st_mode) else {}
-    except (OSError, OverflowError):  # closed already: the command that needs the proof refuses
-        return {}
 
 
 def _start_detached(root: Path, name: str, cmd: list[str], env: dict[str, str]) -> int:

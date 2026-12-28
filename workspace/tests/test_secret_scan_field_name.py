@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from orch import secretscan
+from orch import secretfields, secretscan
 from orch.errors import Refused
 
 PW = "hunter2" + "xyz"  # a made-up password, built at run time
@@ -79,5 +79,5 @@ def test_no_message_example_is_refused_for_a_field_name(monkeypatch):
         return out
 
     now = said()
-    monkeypatch.setattr(secretscan, "_named", lambda doc: ())
+    monkeypatch.setattr(secretfields, "named", lambda doc: ())
     assert now == said()
