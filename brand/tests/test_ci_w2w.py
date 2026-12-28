@@ -16,7 +16,8 @@ WF = ROOT / ".github" / "workflows"
 CI = (WF / "ci.yml").read_text(encoding="utf-8")
 W2W = (WF / "e2e-w2w.yml").read_text(encoding="utf-8")
 FLOWS = ["MSG-A", "MSG-B", "MSG-C", "MSG-D", "MSG-E", "MSG-F", "MSG-G", "MSG-H"]  # H: the new format to phones
-CHAT = ["MSG-CHAT"]  # ORCH-5124: a chat between two workspaces stays a chat (no browser; the two with one run nightly)
+CHAT = ["MSG-CHAT", "MSG-CTX"]  # ORCH-5124: a chat between two workspaces stays a chat; MSG-CTX: ORCH-6422
+CLICK = ["MSG-CHAT-UI"]  # ORCH-6422: the same chat through two dashboards, in a browser
 # ORCH-2835: relay fan-out flows with no browser (e2e/scenarios_fanout.py); MSG-N: ORCH-2872; MSG-O: ORCH-5607
 FANOUT = ["MSG-K", "MSG-L", "MSG-N", "MSG-O"]
 HARD = ["MSG-CLOCK", "MSG-NIGHT"]  # real-life trouble on the phone side (e2e/scenarios_hard.py), no browser
@@ -121,7 +122,9 @@ def test_the_workflow_is_one_read_only_matrix_with_no_secrets_and_no_phone_walk(
     job = _job(W2W, "flows")
     assert "runs-on: ubuntu-latest" in job and "macos" not in W2W and "mobile.yml" not in W2W
     assert re.search(r"^    timeout-minutes: \d+", job, re.MULTILINE)
-    assert "run: e2e/run.sh ${{ matrix.flows }} --mode local\n" in job
+    assert 'e2e/run.sh ${{ matrix.flows }} --mode local | tee' in job
+    assert "shell: bash" in job and "MSG-CHAT-UI +SKIP" in job  # a red run stays red through tee; no silent skip
+    assert "uses: ./.github/actions/playwright-chromium" in job
     # the servers' build comes from the cache; only a run on develop writes it
     assert re.search(r"uses: Swatinem/rust-cache@[0-9a-f]{40}\s+#", job)
     assert "shared-key: e2e-w2w" in job
@@ -137,11 +140,11 @@ def _parts() -> list[list[str]]:
 
 def test_every_flow_runs_in_exactly_one_part():
     ran = [f for part in _parts() for f in part]
-    assert sorted(ran) == sorted(FLOWS + CHAT + FANOUT + HARD)  # none missing, none twice, none new
+    assert sorted(ran) == sorted(FLOWS + CHAT + CLICK + FANOUT + HARD)  # none missing, none twice, none new
     first = _parts()[0]
     assert first.index("MSG-C") < first.index("MSG-F")  # F needs the standing allow C gives
     # a new flow cannot be forgotten: every MSG scenario is in a part, or named here with why not
-    elsewhere = {"MSG-I", "MSG-J", "MSG-M", "MSG-CTX", "MSG-CHAT-UI", "MSG-MOVE", "MSG-WEB-APP", "MSG-STORY",
+    elsewhere = {"MSG-I", "MSG-J", "MSG-M", "MSG-MOVE", "MSG-WEB-APP", "MSG-STORY",
                  "MSG-SIM", "MSG-IN1", "MSG-IN2", "MSG-IN3", "MSG-IN4", "MSG-IN5", "MSG-IN6",
                  "MSG-IN7"}  # nightly or by hand
     registered = {m for p in (ROOT / "e2e").glob("scenarios_*.py")
@@ -151,7 +154,7 @@ def test_every_flow_runs_in_exactly_one_part():
 
 def test_the_flows_exist_and_run_sh_builds_the_relay_for_them():
     text = (ROOT / "e2e" / "scenarios_w2w.py").read_text(encoding="utf-8")
-    for s in FLOWS + CHAT:
+    for s in FLOWS + CHAT + CLICK:
         assert f'@scenario("{s}", local_only=True)' in text, s
     fan = (ROOT / "e2e" / "scenarios_fanout.py").read_text(encoding="utf-8")
     for s in FANOUT:
