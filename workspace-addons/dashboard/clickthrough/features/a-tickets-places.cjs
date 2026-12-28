@@ -55,7 +55,7 @@ module.exports = {
     await shot('places');
 
     // every chip shows as many tickets as it says
-    for (const id of ['built', 'todo', 'quiet', 'backlog']) {
+    for (const id of ['built', 'todo', 'waiting', 'quiet', 'backlog']) {
       const says = await n(id);
       await k('view-chip-' + id).click();
       await page.waitForFunction(x => document.querySelector(`[data-key="view-chip-${x}"]`)?.getAttribute('aria-current') === 'true', id, { timeout: 5000 });
