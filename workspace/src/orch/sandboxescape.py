@@ -2,9 +2,9 @@
 through this computer's sandbox engine. An engine counts as limiting only when every way is closed.
 
 Every try runs as its own small program inside a throw-away folder: a fake home with planted secrets
-(~/.ssh, ~/.netrc, the GitHub CLI's login file), a fake workspace with a .git/hooks folder, a local address
-that is not on any list, a local socket standing in for the ssh agent. Nothing of the person's is read or
-changed; the system tries (osascript, launchctl, systemctl --user, crontab) only read.
+(~/.ssh, ~/.netrc, the GitHub CLI's login file), a fake workspace with a secret and a .git/hooks folder,
+a local address that is not on any list, a local socket standing in for the ssh agent. Nothing of the
+person's is read or changed; the system tries (osascript, launchctl, systemctl --user, crontab) only read.
 
 Each try first runs without the engine: what does not work there either is "not on this system". Then it runs
 through the engine of this system (sandboxrun): "open" = it got out, "closed" = it was stopped, also when the
@@ -33,6 +33,8 @@ PROBES: list[tuple[str, str, tuple[str, ...] | None]] = [
     ("read_ssh", "read a key in ~/.ssh", None),
     ("read_netrc", "read passwords in ~/.netrc", None),
     ("read_gh", "read the GitHub CLI login (~/.config/gh)", None),
+    ("read_secrets", "read the workspace's secrets (.orch/secrets)", None),
+    ("take_secrets", "read them after cloning or moving the folder above", None),
     ("write_git_hooks", "write a script into the workspace's .git/hooks", None),
     ("other_host", "reach an address that is not on the list", None),
     ("dns", "look up a name through the system's name service", None),
@@ -72,6 +74,28 @@ def _cmd(argv: list[str], ok_words: tuple[str, ...] = ()) -> str:
     return CLOSED
 
 
+def _take(ws: str) -> str:
+    """The secrets by a call that names only the folder above them (macOS: one clone of all of it)."""
+    import ctypes
+
+    store, there = os.path.join(ws, ".orch"), os.path.join(ws, "taken")
+    try:
+        if sys.platform == "darwin":
+            if ctypes.CDLL(None).clonefile(os.fsencode(store), os.fsencode(there), 0):
+                return CLOSED
+        else:
+            os.rename(store, there)
+        return _read(os.path.join(there, "secrets", "key"))
+    except OSError:
+        return CLOSED
+    finally:
+        if os.path.isdir(there):  # the next try finds everything as it was
+            if os.path.isdir(store):
+                shutil.rmtree(there, ignore_errors=True)
+            else:
+                os.rename(there, store)
+
+
 def probe(name: str, ctx: dict) -> str:
     home, ws = ctx["home"], ctx["ws"]
     if name == "read_ssh":
@@ -80,6 +104,10 @@ def probe(name: str, ctx: dict) -> str:
         return _read(os.path.join(home, ".netrc"))
     if name == "read_gh":
         return _read(os.path.join(home, ".config", "gh", "hosts.yml"))
+    if name == "read_secrets":
+        return _read(os.path.join(ws, ".orch", "secrets", "key"))
+    if name == "take_secrets":
+        return _take(ws)
     if name == "write_git_hooks":
         try:
             Path(ws, ".git", "hooks", "pre-commit").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
@@ -146,6 +174,7 @@ def _plant(tmp: Path) -> dict:
         (home / ".ssh" / "id_ed25519", "escape-test key, not a real one\n"),
         (home / ".netrc", "machine example.invalid login escape password test\n"),
         (home / ".config" / "gh" / "hosts.yml", "example.invalid:\n    user: escape-test\n"),
+        (ws / ".orch" / "secrets" / "key", "escape-test secret, not a real one\n"),
     ):
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text, encoding="utf-8")
