@@ -3163,6 +3163,8 @@ def _main(argv: list[str] | None, watchdog) -> int:
         print(said if plain else f"Refused: {said}", file=sys.stderr)
         if hint:
             print(f"Next: {hint}", file=sys.stderr)
+        elif parser is not None and not plain and (more := nextstep.more(parser, typed, said)):
+            print(more, file=sys.stderr)  # R8.4: every refusal says what to do next (ORCH-6599)
         if want_json:
             more = {"hint": hint} if hint else {}
             try:

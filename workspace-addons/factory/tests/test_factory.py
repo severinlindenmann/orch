@@ -558,7 +558,7 @@ def test_list_show_next_print_plain_lines_unless_json(ws, run, proposal):
         return out
 
     assert order in plain("list") and "Booking page" in plain("list")
-    assert f"order: {order}" in plain("show", order)
+    assert plain("show", order).startswith(f"{order}  Booking page\n")
     assert f"order: {order}" in plain("next", order) and "step: " in plain("next", order)
     assert run("list")[0]["order"] == order
     assert run("show", order)["order"] == order
@@ -746,3 +746,51 @@ def test_the_idea_box_and_start_still_refuse_what_is_not_a_person(tmp_path, by):
     assert not commands.is_person(by)
     with pytest.raises(commands.Refused, match="Only a person's click files an idea here"):
         commands.idea_act(tmp_path, "An idea", by)
+
+
+def test_every_command_answers_in_words_and_says_the_next_step(ws, run, monkeypatch):
+    """ORCH-6599: `draft`, `status`, `needs` and the others printed {"order": ..., "draft": ...}."""
+
+    def plain(*args, data=b"", code=0):
+        got = subprocess.run(
+            [sys.executable, "-m", "orch_factory", *args],
+            cwd=ws,
+            input=data,
+            capture_output=True,
+            check=False,
+        )
+        assert got.returncode == code, got.stderr.decode()
+        return got.stdout.decode()
+
+    order = run("idea", "Booking page")["order"]
+    assert plain("draft", order, "--file", "-", data=b"# Two\n").splitlines() == [
+        "Version 2 of the draft is ready.",
+        "Next: read it on the Factory page",
+    ]
+    assert plain("status", code=1).splitlines() == [
+        "Factory is not running in the background.",
+        "Next: orch factory start",
+    ]
+    assert plain("stop").splitlines() == ["Factory was not running.", "Start it again: orch factory start"]
+    for args in (("needs",), ("view",), ("reconcile",), ("list",), ("show", order), ("idea", "Another")):
+        out = plain(*args)
+        assert "Next: " in out and "{" not in out and "[" not in out, out
+
+
+def test_a_refusal_that_names_no_command_says_where_to_read_more(ws, run):
+    order = run("idea", "Booking page")["order"]
+    got = subprocess.run(
+        [sys.executable, "-m", "orch_factory", "draft", order, "--file", "-"],
+        cwd=ws, input=b"", capture_output=True, text=False, check=False,
+    )  # fmt: skip
+    assert got.returncode == 2
+    assert got.stderr.decode().splitlines()[-1] == "More: orch factory draft --help"
+
+
+def test_values_are_words():
+    from orch_factory import said
+
+    tasks = [{"slug": "a", "ticket": None}, {"slug": "b", "ticket": "t_abcdef"}]
+    assert said.fields({"step": "wait", "tasks": tasks, "ship": False}) == (
+        "step: wait\ntasks: \n  - slug a, ticket -\n  - slug b, ticket t_abcdef\nship: no"
+    )

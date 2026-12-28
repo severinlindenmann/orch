@@ -90,10 +90,10 @@ def test_conn_subcommand_not_built(proj, run, sub):
     assert code == 2 and f"`orch conn {sub}` is not built yet." in err
 
 
-def test_conn_without_subcommand_lists_them(proj, run):
+def test_conn_without_subcommand_names_what_exists(proj, run):
     code, _, err = run("conn")
     assert code == 2
-    assert "Subcommands: list, show, allow." in err
+    assert "not built yet" in err and "Next: see the connected services: orch mcp list" in err
 
 
 def test_conn_dispatch_ignores_other_commands(proj):
