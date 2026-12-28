@@ -17,7 +17,7 @@ w.Element.prototype.checkVisibility??=function(){return this.getClientRects().le
 w.sessionStorage.setItem('orch_admin','demo');
 w.eval(read('workspace-addons/dashboard/mockup/relay/portal-demo.js'));
 w.eval(read('relay/web/kit.js'));
-w.eval(source+`\nwindow.testPortal={route,ticketLabel,plainError,WS_STATE,refreshVisible,refreshAllowed,deliveryLabel,workspaceSheet,networkStatus,phoneState,phoneStatus,phoneKey,phoneSheet,newPhoneSheet,versionLine,personSheet,receiverLine,signOut,get loading(){return pageLoading},get refreshing(){return refreshRunning}};`);
+w.eval(source+`\nwindow.testPortal={route,ticketLabel,plainError,WS_STATE,refreshVisible,refreshAllowed,deliveryLabel,workspaceSheet,networkStatus,phoneState,phoneStatus,phoneKey,phoneSheet,newPhoneSheet,addPersonSheet,versionLine,personSheet,receiverLine,signOut,get loading(){return pageLoading},get refreshing(){return refreshRunning}};`);
 const api=w.testPortal;
 const settle=async()=>{for(let i=0;i<50;i++){await new Promise(r=>setImmediate(r));if(!api.loading&&!api.refreshing)return}throw Error('Page did not settle')};
 const go=async key=>{w.history.replaceState(null,'','#'+key);await api.route();await settle()};
@@ -449,6 +449,11 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
   await go('overview');
   check('ORCH-5668 overview: the new reports of every page are counted',()=>assert.match(d.querySelector('#needs').textContent,/3 new problem reports/));
   w.fetch=real}
+ // ORCH-6528: "Needs you" with rows and the review panel end after their last row.
+ await go('overview');check('ORCH-6528 no stray word after the rows of Needs you',()=>{const n=d.querySelector('#needs');assert.ok(n.querySelector('.needs-row'));assert.deepEqual([...n.childNodes].filter(x=>x.nodeType===3).map(x=>x.data),[])});
+ w.portalDemo.workspaces[0].pending={rev:9,description:'A new text',tags:null};await go('overview');click(d.querySelector('#needs [data-review]'));
+ check('ORCH-6528 no stray word in the review panel',()=>{const r=d.querySelector('#reviews');assert.ok(r.children.length);assert.deepEqual([...r.childNodes].filter(x=>x.nodeType===3).map(x=>x.data),[])});
+ w.portalDemo.workspaces[0].pending=null;click(byText(dlg(),'button','Close'));await wait();
  let finish;w.fetch=(...args)=>new Promise(resolve=>{finish=()=>resolve(demoFetch(...args))});const late=api.route();api.signOut();w.fetch=demoFetch;finish();await late;
  check('PFX-04 sign out clears key and late requests cannot restore content',()=>{assert.equal(w.sessionStorage.getItem('orch_admin'),null);assert.ok(d.querySelector('[name=token]'));assert.equal(d.querySelector('[name=token]').value,'');assert.equal(d.querySelector('dialog[open]'),null)});
  check('ORCH-3049 the version is gone after sign out',()=>assert.equal(d.querySelector('#ver').textContent,''));

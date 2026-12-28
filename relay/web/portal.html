@@ -183,7 +183,7 @@ function renderReviews(){const box=reviewSheet&&reviewSheet.isConnected?reviewSh
  reviewSheet.querySelector('h2').textContent='Needs your OK · '+items.length;
  // A handled change keeps its place in the list, so its result line shows where the card was.
  box.replaceChildren(...workspaces.filter(w=>hasChange(w)||reviewNotes[w.id]).map(w=>hasChange(w)?reviewCard(w):note(w.id)),
- items.length?null:el('p',{class:'meta muted'},'Nothing left to review.'))}
+ ...(items.length?[]:[el('p',{class:'meta muted'},'Nothing left to review.')]))}
 // ORCH-3440 (overview A): one "Needs you" list, one line each with what it is about and one button.
 let newProblems=0,newestProblem='',problemsError=null,peopleCount=null,oldLinks={count:0};
 async function stopOldLinks(){if(!await confirmDialog('Stop all old browser links now?','Every browser that signed in with a link is signed out now. People sign in with their relay account where the workspace has the Web app on.','Stop old links'))return;const r=await api('/old-browser-links/stop','POST');oldLinks={count:0,ended:true};const n=r.stopped||0;toast(n+(n===1?' old browser link stopped':' old browser links stopped'));await route()}
@@ -208,7 +208,7 @@ function oldLinksRow(rows){if(oldLinks.count&&!oldLinks.ended)rows.push([oldLink
 function updateBanner(){const b=refreshDraft?refreshDraft.root.querySelector('#needs'):$('#needs');if(!b)return;const rows=needsRows();
  b.replaceChildren(el('div',{class:'card-h'},el('h2',{},'Needs you'),el('span',{class:'count'},String(rows.length))),...rows.map(([t,line,act])=>el('div',{class:'card-row needs-row'},el('div',{class:'grow'},el('h3',{},t),line?el('p',{class:'meta muted'},line):null),act)),
   // ORCH-5655: reports that could not be read are not "nothing": say so, with Try again.
-  problemsError?el('div',{class:'card-row needs-row','data-load-error':'problems'},el('div',{class:'grow'},el('h3',{},'Problem reports could not be loaded'),el('p',{class:'meta muted'},plainError(problemsError))),button('Try again',()=>route(),'outline sm')):rows.length?null:el('div',{class:'card-row'},el('p',{class:'meta muted'},'Nothing needs you.')))}
+  ...(problemsError?[el('div',{class:'card-row needs-row','data-load-error':'problems'},el('div',{class:'grow'},el('h3',{},'Problem reports could not be loaded'),el('p',{class:'meta muted'},plainError(problemsError))),button('Try again',()=>route(),'outline sm'))]:rows.length?[]:[el('div',{class:'card-row'},el('p',{class:'meta muted'},'Nothing needs you.'))]))}
 function hasChange(w){const p=w.pending;if(!p)return false;const dd=p.description!==null&&p.description!==undefined&&p.description!==w.description,tt=p.tags&&JSON.stringify(p.tags)!==JSON.stringify(w.tags||[]);return !!(dd||tt)}
 function feedRow(m,n){return el('div',{class:'card-row feed'},el('span',{class:'feed-icon'},uiIcon('send')),el('div',{},el('h3',{},readable(m).split('\n')[0]+(n>1?' ×'+n:'')),el('p',{},name(m.from)+' → '+name(m.to)),el('p',{},ago(m.created_at)+' · '+(typeLabel[m.type]||'Update'))))}
 let networkRules=[];
