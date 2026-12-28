@@ -3658,7 +3658,9 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
         states, noted = [], []
         tbr = rel.get("test_branch") or "develop"  # develop: a release dispatched before ORCH-1475
         for wf, _ in w.cfg.workflows:
-            key = None if rel.get("runs") else (rel.get("keys") or {}).get(wf)
+            rid = (rel.get("named") or {}).get(wf)
+            own = rel.get("runs") or ([rid] if rid else None)
+            key = None if own else (rel.get("keys") or {}).get(wf)
             try:
                 s_, r_, n_ = run_state(
                     w,
@@ -3669,7 +3671,7 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
                     known,
                     tbr,
                     strict=True,
-                    own=rel.get("runs"),
+                    own=own,
                     mark=releasestart.marker(key) if key else None,
                 )
             except (Refused, subprocess.TimeoutExpired) as e:

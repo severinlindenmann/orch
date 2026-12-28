@@ -117,9 +117,9 @@ def start(w, st: dict, rel: dict) -> list[str]:
             ]
         rel["to_start"].remove(wf)
         ids = [named.get(x) for x, _ in w.cfg.workflows]
-        if ids and all(ids):  # every run is known by id: only these are judged (else by their one-time ids)
+        if ids and all(ids):  # every run is known by id: only these are judged (else each by what proves it)
             rel["runs"] = ids  # set before the program build, which may stay unanswered for passes
-    for k in ("to_start", "tried", "named"):
+    for k in ("to_start", "tried"):  # named stays: a run named by id is judged by it even when another is not
         rel.pop(k, None)
     names = " and ".join(rk._wf_name(wf) for wf, _ in w.cfg.workflows)
     count = len(rel.get("unreleased") or [])

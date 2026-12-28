@@ -24,7 +24,7 @@ class Hub(rk.World):
     def __init__(self, tmp_path, plan=None):
         sim = {"heads": {"develop": DEV, "main": MAIN, "unreleased": UN3}, "last_release": 30, "runs": {}}
         sim["takes_id"] = True
-        self.unnamed = False  # gh prints no run address at a start
+        self.unnamed: set[str] = set()  # workflows whose start gh answers without a run address
         super().__init__(None, cfg(tmp_path), sim, known=KNOWN)
         self.plan = {k: list(v) for k, v in (plan or {}).items()}
         self.starts: list[str] = []
@@ -74,7 +74,7 @@ class Hub(rk.World):
         if how == "made":
             return subprocess.CompletedProcess(argv, 1, "", EOF_AFTER)
         url = f"https://github.com/{self.cfg.repo}/actions/runs/{rid}\n"
-        return subprocess.CompletedProcess(argv, 0, "" if self.unnamed else url, "")
+        return subprocess.CompletedProcess(argv, 0, "" if wf in self.unnamed else url, "")
 
 
 @pytest.fixture(autouse=True)
@@ -205,7 +205,7 @@ def test_a_workflow_without_the_id_input_is_started_again_after_a_lost_answer(tm
 
 def test_a_run_gh_did_not_name_is_judged_by_its_one_time_id(tmp_path):
     w, st = Hub(tmp_path), {}
-    w.unnamed = True
+    w.unnamed = set(BOTH)
     rk.pass_once(w, st, "ORCH-79", None)
     assert "runs" not in st["release"] and st["release"]["keys"]["ci.yml"] != st["release"]["keys"]["e2e.yml"]
     by_hand(w, "e2e.yml", at="2999-01-01T00:00:00+00:00")  # newer, green, without the id
@@ -221,3 +221,12 @@ def test_the_release_workflows_show_the_one_time_id_in_their_run_name(wf):
     assert releasestart.DECLARES_ID.search(text)
     name = next(x for x in text.splitlines() if x.startswith("run-name:"))
     assert f"format(' {releasestart.marker('{0}')}', inputs.{releasestart.ID_INPUT})" in name
+
+
+def test_a_run_named_by_id_stays_pinned_when_another_one_was_not_named(tmp_path):
+    w, st = Hub(tmp_path), {}
+    w.sim["takes_id"], w.unnamed = False, {"e2e.yml"}
+    rk.pass_once(w, st, "ORCH-79", None)
+    by_hand(w, "ci.yml", at="2999-01-01T00:00:00+00:00")
+    lines = rk.pass_once(w, st, "ORCH-79", None)
+    assert "ci pending, e2e pending" in lines[-1]
