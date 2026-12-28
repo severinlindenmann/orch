@@ -97,10 +97,10 @@ def known(e, ok: bool, ticket: str, what: str) -> str:
     return "" if ok and not what else (f" [now works, drop the marker: {ticket} {what}]" if ok else f" [known break {ticket}: {what}]")
 
 
-def _allow(n: Net, word: str) -> dict | None:
+def _allow(n: Net, word: str, title: str = "") -> dict | None:
     """Fernscout's person answers the one waiting allow card (None: no card waits, the task was allowed
-    before with Always)."""
-    waiting = [t for t in n.tickets(F) if t["status"] == "waiting"
+    before with Always). title: of this task alone; another flow may have left a card of its own open (MSG-N)."""
+    waiting = [t for t in n.tickets(F) if t["status"] == "waiting" and title in t["title"]
                and any(q.get("kind") == "relay:allow" and q.get("answer") is None for q in t.get("questions") or [])]
     if not waiting:
         return None
@@ -151,7 +151,7 @@ def _hand_over(n: Net, ticket: str, title: str, *checks: str, word: str = "Do it
     mid = e.orchj(M, "relay", "delegate", i[F], title, "--text", f"Details for: {title}", *args, "--ticket", ticket,
                   by="agent:e2e")["id"]
     n.tick(F)
-    _allow(n, word)
+    _allow(n, word, title)
     n.tick(F)  # the allowed task becomes Fernscout's ticket and its helper works it
     return mid, _copy(n, mid)
 
