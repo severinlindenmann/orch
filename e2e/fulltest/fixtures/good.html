@@ -1,0 +1,17 @@
+<!doctype html>
+<!-- walk.test.cjs: what looks like a fault to a program and is none. look.cjs must stay silent on every line of it. -->
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>no faults</title></head>
+<body style="margin:0;font:16px/20px sans-serif">
+<div style="position:sticky;top:0;height:50px;background:white">A bar that stays on top</div>
+<div title="the whole text" style="width:120px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">shortened on purpose with three dots</div>
+<div title="the whole text" style="width:140px;padding-bottom:12px;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2">two lines are shown and the lines after them are kept in the page but never painted at all</div>
+<p style="margin:0">the line right under the two</p>
+<div style="width:140px;overflow:auto;white-space:nowrap">a long line that a person can scroll to its end</div>
+<details><summary style="min-height:24px">A closed fold</summary><div style="height:4px;overflow:hidden">words in a closed fold</div></details>
+<span style="position:absolute;width:1px;height:1px;overflow:hidden">for screen readers only</span>
+<code>undefined</code>
+<div style="height:120px;overflow:auto"><div style="height:600px"></div><button style="height:30px">Reached by scrolling the box</button></div>
+<label style="display:inline-block;padding:8px"><input type="checkbox" style="opacity:0;position:absolute"> pressed through its label</label>
+<div style="height:1500px"></div>
+<button style="height:30px">Reached by scrolling the page</button>
+</body></html>

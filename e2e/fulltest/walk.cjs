@@ -12,7 +12,8 @@
 //
 // An address is "<where>:<what>": where is the workspace (left out: the first one), "lea" (the first workspace, as the
 // person who may only write), relay, relay-admin, publish, publish-admin or design; {question} and the like are the
-// sample ids of the environment. Writes <out>/walk.json and <out>/pictures/. Exit 0 also with problems: a walk reports.
+// sample ids of the environment. Writes <out>/walk-<…>.json and <out>/pictures/;
+// walks into one folder (Chromium and WebKit side by side) are read together by kit.sh draft. Exit 0 also with problems: a walk reports.
 //
 // One walk is one browser at a time. At most FULLTEST_WALKS (4) walks run at once on this computer; the next one waits.
 'use strict';
@@ -189,9 +190,10 @@ async function main() {
   } finally { if (design) design.close(); }
   const doc = { schema: 'orch.fulltest-walk/1', area: o.area, commit: o.commit, engines: o.engines, widths: o.widths, started: new Date(began).toISOString(),
     seconds: Math.round((Date.now() - began) / 1000), place_in_line: mine, load: os.loadavg().map(n => Math.round(n * 10) / 10), by_hand: byHand, pages, parts };
-  fs.writeFileSync(path.join(o.out, 'walk.json'), JSON.stringify(doc, null, 1));
+  const file = path.join(o.out, `walk-${began}-${process.pid}.json`);   // several walks may write into one folder
+  fs.writeFileSync(file, JSON.stringify(doc, null, 1));
   const n = Object.values(parts).reduce((s, p) => s + p.problems.length, 0);
-  console.log(`${pages.length} pages in ${doc.seconds} s, ${n} problems to look at, load ${doc.load[0]}: ${path.join(o.out, 'walk.json')}`);
+  console.log(`${pages.length} pages in ${doc.seconds} s, ${n} problems to look at, load ${doc.load[0]}: ${file}`);
   if (byHand.length) console.log(`by hand, no address: ${byHand.join(', ')}`);
 }
 

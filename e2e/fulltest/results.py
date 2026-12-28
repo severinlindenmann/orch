@@ -47,6 +47,11 @@ def read(path: Path, schema: str) -> dict:
     return d
 
 
+def one_kind(text: str) -> str:
+    """The same words in another width: the numbers outside quotes differ (cut off by 14 px, by 84 px)."""
+    return "".join(s if i % 2 else re.sub(r"\d+", "#", s) for i, s in enumerate(re.split(r'("[^"]*")', text)))
+
+
 def alike(text: str) -> str:
     """The words of a problem without what differs from one place to the next: quoted names, numbers, extra spaces."""
     return " ".join(re.sub(r"\d+([.:,]\d+)*", "#", re.sub(r"\"[^\"]*\"?", '""', text)).lower().split()).rstrip(".")
@@ -66,7 +71,7 @@ def draft(walk: dict, by: str, parts: dict) -> dict:
         groups: dict = {}
         for x in seen.get("problems", []):
             # a rule names its element; elsewhere the words themselves say which place it is
-            key = (x["kind"], alike(x["text"]) if x["kind"] == "UX rule" else x["text"])
+            key = (x["kind"], alike(x["text"]) if x["kind"] == "UX rule" else one_kind(x["text"]))
             groups.setdefault(key, []).append(x)
         for (kind, _), xs in groups.items():
             where = [{"address": x["address"], "engine": x["engine"], "width": x["width"]} for x in xs]
@@ -76,8 +81,25 @@ def draft(walk: dict, by: str, parts: dict) -> dict:
     return out
 
 
+def together(walks: list[dict]) -> dict:
+    """The walks of one folder as one: an area can be walked in pieces, a browser or a width each."""
+    first = walks[0]
+    if len({(w["area"], w["commit"]) for w in walks}) > 1:
+        raise Bad("The walks in this folder are of different areas or commits. Walk one of them into another folder.")
+    out = {**first, "parts": {}}
+    for w in walks:
+        for pid, p in w["parts"].items():
+            q = out["parts"].setdefault(pid, {**p, "pictures": [], "problems": [], "notes": []})
+            for k in ("pictures", "problems", "notes"):
+                q[k] = q[k] + [v for v in p[k] if v not in q[k]]
+    return out
+
+
 def draft_command(folder: Path, by: str, parts: dict) -> int:
-    walk = read(folder / "walk.json", WALK)
+    found = sorted(folder.glob("walk-*.json"))
+    if not found:
+        raise Bad(f"There is no walk in {folder}. Make one: kit.sh walk <env> --out {folder}.")
+    walk = together([read(p, WALK) for p in found])
     if not walk["area"]:
         raise Bad("This walk names no area; walk again with --area.")
     path = folder / f"{walk['area']}.json"
