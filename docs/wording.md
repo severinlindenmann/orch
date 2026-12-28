@@ -73,6 +73,9 @@ The same thing has the same name on the dashboard, in Focus, on the phone and on
 | a login that stopped working | Needs renewing | - | Expired, Login ended |
 | a login whose check never passed here (a helper tool found but never signed in; ORCH-3402, ORCH-3732) | Not signed in yet ("Codex is not signed in yet. Helpers start no new work until you sign in." on every page; button Sign in) | `orch logins` | Stopped working, Needs renewing, Expired, Logged out, Open a terminal |
 | a login check that is new or changed and runs only after the person's click (owner, ORCH-4858) | Allow (button); "Not allowed yet"; "waits for you to allow it" | `orch checks approve` | Approve, Approved |
+| a connected service that waits for the person's OK on the Skills page (owner, ORCH-6599) | Allow (button, under the whole address or program); "Waits for a person's OK" | `orch mcp ok` | Approve, Approved |
+| the person's order of subscriptions stays instead of the one by pace (owner, ORCH-6599) | Keep my order (button); then "Your order stays." with Undo | `orch usage pace off` | - |
+| a pull request the merge queue took out of its line, not changed since (owner, ORCH-6599) | Sent back (State), with the reason in "What is going on" | `orch pull-requests queue` | - |
 | a connection that does not answer | Cannot be reached | - | Offline, Not answering |
 | a connection the helper tool did not test this time (ORCH-3154; never a warning) | Not checked | - | Unknown, Skipped |
 | start a new login for a tool | Renew (button) | - | Re-authenticate, Log in again |

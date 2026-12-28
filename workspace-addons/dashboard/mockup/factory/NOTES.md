@@ -90,3 +90,10 @@ existed says "This page does not exist". Try again stays where trying again can 
 your own words) and only the sections that hold something. One line names the rest: "Stages, time and budget, team,
 changes, activity and pauses show here once the draft is there." With the draft ready, Drafts takes the place of Your idea
 and the line ends "once the run is planned." From Running on, every section shows as before.
+
+## The start of an order and the draft (28 Dec, ORCH-6599)
+The question that starts an order is a short list: Takes, Goal, Done when, Asks you, Not included, Unsure. "Goes to
+another workspace" stands there too when a task is handed over, with every file. Tasks, team, time limit and what goes live
+are behind "The whole plan". Start is filled, Edit and Not now beside it, "Something else…" and Discard quiet under them
+(kit: `QuestionCard` with `facts`, shown in the gallery). A draft opens as a normal page (kit: `FileViewer.renderMd`), never
+with its raw marks.

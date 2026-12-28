@@ -311,7 +311,7 @@ under the ticket's Details; set with `orch ticket set <ticket> pull-requests.mer
   out by someone does not count as sent back; meta the typical wait today). Then one compact `table` `Open pull
   requests` with tabs by State (`filter`), the first 15 under All (`fold`): # (opens GitHub), Pull request (opens the
   ticket, else GitHub), What is going on (the place in line, the queue's reason, failed check names; the short
-  repository name first when there are several), Ticket (opens the ticket), State (one word per kind: Checks failed red,
+  repository name first when there are several), Ticket (opens the ticket), State (one word per kind: Sent back red, Checks failed red,
   Has a conflict yellow, Being checked, In line, Checks running, Ready to merge green, Draft ...), In line for. Order:
   what needs someone first, then the queue in its order, then the rest, drafts last; queued pull requests no ticket
   links still show. A footnote on what the merge queue does; the empty state; and a notice with Start reading when

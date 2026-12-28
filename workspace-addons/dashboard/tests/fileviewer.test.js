@@ -184,6 +184,12 @@ test('ORCH-5663: a link inside bold, bold inside a link and an address with brac
   assert.equal(bad.textContent, 'bad bad');
 });
 
+test('a line no rule takes is still shown once: the page never hangs on it (ORCH-6599)', () => {
+  const v = markdownDom();
+  assert.equal(v.renderMd('# a\u2028b').textContent, 'ab');
+  for (const odd of ['# ', '```', '- ', '1. ', '>', '#\u00a0', '- \u2029x', '# \u2028']) v.renderMd('before\n' + odd + '\nafter');
+});
+
 test('a browser without a PDF viewer: the words stand on the page colour, not on the white of the paper (ORCH-6547)', () => {
   const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../../workspace/src/orch_ui/static/fileviewer.css'), 'utf8');
   assert.match(css, /\.fv-frame>\.fv-fallback\{[^}]*min-height:100%[^}]*background:var\(--surface\)/);

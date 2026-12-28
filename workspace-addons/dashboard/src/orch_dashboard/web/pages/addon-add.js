@@ -90,7 +90,7 @@ function ajSay(v) {
 
 // --- the page ---
 // phase: idle | pick | confirm | job. picked: the names ticked. job: the last job read. open: the dialog is shown.
-const aj = {phase:'idle', picked:new Set(), job:null, d:null, title:null, live:null, sending:false, err:'', skew:0,
+const aj = {phase:'idle', one:'', picked:new Set(), job:null, d:null, title:null, live:null, sending:false, err:'', skew:0,
   polling:false, timer:0, tick:0, since:0, down:false, gaveUp:false, said:''};
 const AJ_SEEN = 'orch-addon-job-seen';
 const ajSeen = () => { try { return localStorage.getItem(AJ_SEEN) || ''; } catch (_) { return ''; } };
@@ -268,12 +268,16 @@ function ajPaintDialog() {
       acts(ajBtn('ghost', 'Cancel', 'addon-job-cancel', ajClose), ajBtn('primary', n ? 'Add ' + ajCount(n) : 'Add add-ons', 'addon-job-go', () => { if (n && !busy) { aj.phase = 'confirm'; aj.err = ''; ajPaint(); } }, !n || busy))];
   } else if (aj.phase === 'confirm') {
     const plan = ajPlan([...aj.picked], rows), n = plan.list.length, by = new Map(rows.map(r => [r.name, r]));
-    parts = [head(n === 1 ? 'Add ' + ajLabel(plan.list[0], labels) + '?' : 'Add these ' + n + ' add-ons?'),
-      h('ul', {className:'consent-list', 'data-key':'addon-job-consent'}, plan.list.map(name => { const r = by.get(name) || {name}; return h('li', {}, settingsText('strong', {}, ajLabel(name, labels)), settingsText('span', {}, ajConsent(r)),
-        plan.why[name] ? settingsText('span', {}, 'Added because ' + plan.why[name] + ' needs it.') : null); })),
-      settingsText('p', {className:'meta'}, 'This takes about a minute. orch restarts once at the end.'), ajErr(),
-      acts(ajBtn('ghost', 'Back', 'addon-job-back', () => { aj.phase = 'pick'; aj.err = ''; ajPaint(); }, aj.sending),
-        ajBtn('primary', n === 1 ? 'Yes, add it' : 'Yes, add them', 'addon-job-go', () => ajStart(plan.list), aj.sending || busy || !n))];
+    const one = aj.one && plan.list.includes(aj.one) ? ajLabel(aj.one, labels) : '';  // ORCH-6599: asked for by its own Turn on
+    const list = h('ul', {className:'consent-list', 'data-key':'addon-job-consent'}, plan.list.map(name => { const r = by.get(name) || {name}; return h('li', {}, name === aj.one ? null : settingsText('strong', {}, ajLabel(name, labels)), settingsText('span', {}, ajConsent(r)),
+      plan.why[name] ? settingsText('span', {}, 'Added because ' + plan.why[name] + ' needs it.') : null); }));
+    const more = one ? ajBtn('', 'Choose more add-ons', 'addon-job-more', () => { aj.one = ''; aj.phase = 'pick'; aj.err = ''; ajPaint(); }, aj.sending) : null;
+    if (more) more.className = 'link-quiet';
+    parts = [head(one ? 'Turn on ' + one + '?' : n === 1 ? 'Add ' + ajLabel(plan.list[0], labels) + '?' : 'Add these ' + n + ' add-ons?'),
+      one ? settingsText('p', {'data-key':'addon-job-what'}, (by.get(aj.one) || {}).description || '') : null, list,
+      settingsText('p', {className:'meta'}, 'This takes about a minute. orch restarts once at the end.'), more ? h('p', {}, more) : null, ajErr(),
+      acts(one ? ajBtn('ghost', 'Cancel', 'addon-job-cancel', ajClose, aj.sending) : ajBtn('ghost', 'Back', 'addon-job-back', () => { aj.phase = 'pick'; aj.err = ''; ajPaint(); }, aj.sending),
+        ajBtn('primary', one ? 'Turn on ' + one : n === 1 ? 'Yes, add it' : 'Yes, add them', 'addon-job-go', () => ajStart(plan.list), aj.sending || busy || !n))];
   } else {
     const v = ajViewNow();
     if (!v) { parts = [head('Add add-ons'), acts(ajBtn('outline', 'Close', 'addon-job-close', ajClose))]; }
@@ -303,16 +307,17 @@ function ajPaint() {
   render();
 }
 // Open the dialog: on the job when one should be shown, else on the pick list (it reads the add-ons again first).
-// pick: an add-on already ticked when the window opens (its Turn on on the All add-ons page, ORCH-3903)
-// ask: straight to what turning it on does and its Yes (Home's Turn on Usage, ORCH-4795)
-function addonCatalog(show, pick = null, ask = false) {
+// pick: the add-on whose own Turn on was pressed (All add-ons, Settings, Home): the window asks about this one only,
+// with a link to the whole list (ORCH-6599)
+function addonCatalog(show, pick = null) {
   if (snapshot) return;
   if (aj.d) return;
   const showJob = show === 'job' || ajLive(aj.job);
   aj.phase = showJob ? 'job' : 'pick';
   if (!showJob) { aj.picked.clear(); aj.err = ''; if (aj.job) ajMarkSeen(aj.job.id); }  // a new pick closes the last run
   if (!showJob && typeof pick === 'string' && /^[a-z][a-z0-9-]{1,31}$/.test(pick)) aj.picked.add(pick);
-  if (!showJob && ask && ajRows().some(r => r.name === pick)) aj.phase = 'confirm';
+  aj.one = !showJob && aj.picked.has(pick) && ajRows().some(r => r.name === pick) ? pick : '';
+  if (aj.one) aj.phase = 'confirm';
   const {d} = dialog('Add add-ons', 'dialog sheet-phone ui-bottom-close', 'settings-other');
   aj.d = d; aj.title = d.querySelector('h2'); aj.title.tabIndex = -1;
   aj.live = h('p', {className:'sr-only', role:'status', 'aria-live':'polite', 'data-key':'addon-job-say'});
