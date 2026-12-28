@@ -129,6 +129,7 @@ pub fn router(app: AppState) -> Router {
         .merge(crate::problems::admin_router())
         .merge(crate::signin::admin_router())
         .merge(crate::mac::admin_router())
+        .merge(crate::mcpshared::admin_router())
         .route("/admin/api/workspaces", get(list_ws).post(add_ws))
         .route(
             "/admin/api/workspaces/:id",
@@ -668,6 +669,8 @@ async fn del_ws(
         "DELETE FROM signin_codes WHERE workspace=?1",
         // its own keys of shared model gateways (gateways.rs)
         "DELETE FROM gateway_keys WHERE ws=?1",
+        // its ticks for shared MCP servers with a team sign-in (mcpshared.rs)
+        "DELETE FROM mcp_shared_ws WHERE ws=?1",
     ] {
         tx.execute(sql, [&id])?;
     }
@@ -1182,6 +1185,11 @@ fn save_shared(app: &AppState, kind: &str, name: &str, value: &Value) -> Res<i64
         [name],
         |r| r.get(0),
     )?;
+    if kind == "mcp" && crate::mcpshared::has(&c, name)? {
+        return Err(conflict(
+            "A shared server with a team sign-in has this name. Remove it first or take another name.",
+        ));
+    }
     // ORCH-3729: the item, its default groups and the hint go together or not at all
     let tx = c.unchecked_transaction()?;
     let ver = shared::put_item(&tx, &app.key, kind, name, value)?;
