@@ -92,7 +92,11 @@ async function dash(base, launch, dir, plan) {
       await dlg.getByRole('button', { name: /^Add \d+ add-ons?$/ }).click();
       await dlg.getByRole('button', { name: 'Yes, add it' }).click();
       await dlg.locator('h2', { hasText: /add-ons? (is|are) on/ }).waitFor({ timeout: RUN })
-        .catch(async () => { throw new Error(`${a.name}: the add did not finish:\n` + (await dlg.innerText()).slice(0, 400)); });
+        .catch(async () => {
+          // the window can be gone (the page loaded again, ORCH-6457): say so, with what the page shows instead
+          const said = await dlg.innerText({ timeout: 2000 }).catch(async () => 'its window is gone; the page shows: ' + await page.locator('main').innerText({ timeout: 2000 }).catch(() => 'nothing'));
+          throw new Error(`${a.name}: the add did not finish:\n` + said.slice(0, 400));
+        });
       await dlg.getByRole('button', { name: 'Close' }).click();
     }
     step.added = true;
