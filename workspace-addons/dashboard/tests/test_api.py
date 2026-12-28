@@ -417,7 +417,6 @@ def test_artifact_list_from_the_real_core_for_a_ticket_with_only_artifacts(tmp_p
 
     from orch_dashboard import ticketfiles
 
-    pytest.importorskip("cryptography")  # the real CLI runs in a subprocess; this venv may lack the core deps
     command = tmp_path / "orch-core"
     src = Path(__file__).resolve().parents[3] / "workspace" / "src"
     command.write_text(
@@ -1066,7 +1065,6 @@ def test_links_with_no_publish_server_at_the_saved_address_come_in_time(ws, monk
     import socket
     import time
 
-    pytest.importorskip("cryptography")  # the core's publish needs it; this venv may lack the core deps
     from orch import publish
     from orch.errors import Refused
 
