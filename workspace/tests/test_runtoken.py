@@ -108,6 +108,21 @@ def test_a_chat_that_was_there_before_the_sandbox_stays_the_chat(proj):
     assert sandbox.chat_id(proj) == chat
 
 
+def test_a_stop_ends_the_helper_and_no_program_its_record_names(limited, monkeypatch):
+    root, own = limited.root, limited.own
+    noted = _live(root, own)
+    ended = []
+    monkeypatch.setattr(runs, "_running", lambda pid, started: isinstance(pid, int))
+    monkeypatch.setattr(runs, "kill_tree", lambda pid: ended.append(pid) or True)
+    monkeypatch.setattr(runs, "_end_pids", lambda *a: None)
+    others = {"pid": 4242, "pid_started": "x", "agent_pid": 4243, "agent_pid_started": "x"}
+    rec = {**runs.read(root, own), **others}
+    runs._stop_leftovers(root, own, rec)
+    runs_live._close(root, rec, interrupt=False)
+    assert ended == [os.getpid(), os.getpid()]
+    runtoken.end(noted)
+
+
 def test_it_works_its_own_ticket(limited):
     r, own = limited.run, limited.own
     assert r("check", "add", own, "A step")[0] == 0

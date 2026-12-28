@@ -1946,6 +1946,9 @@ def _retry_in_line(root: Path, tid: str, run: str) -> bool:
 def _stop_leftovers(root: Path, tid: str, rec: dict) -> None:
     """What is left of the start: its wrapper (only when the pid is the one recorded with its start time: a
     reused pid is never killed) and a live run's terminal session (exact name)."""
+    from orch import runtoken
+
+    rec = runtoken.with_processes(root, tid, rec)
     pid = rec.get("pid")
     if isinstance(pid, int) and rec.get("pid_started") and _running(pid, rec["pid_started"]):
         with contextlib.suppress(Exception):

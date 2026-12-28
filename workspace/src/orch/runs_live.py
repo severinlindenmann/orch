@@ -2935,6 +2935,9 @@ def _close(root: Path, rec: dict, interrupt: bool) -> None:
     now = runs.read(root, tid)
     if now and now["run"] != run:
         return  # a new run took over meanwhile: it is not ours to stop
+    from orch import runtoken
+
+    rec = runtoken.with_processes(root, tid, rec)
     # ORCH-2502: everything the run started (the tool's MCP servers, their browsers), read before the
     # terminal is closed: once the tool is gone nothing says any more whose they were
     tree: list[int] = []

@@ -130,6 +130,13 @@ def processes(root: Path, tid: str) -> dict:
     return {k: rec[k] for k in _PIDS if k in rec}
 
 
+def with_processes(root: Path, tid: str, rec: dict) -> dict:
+    """The run record of the workspace, which a limited helper can write, with the processes orch noted for
+    that helper outside its reach: these are ended at a stop, never others the record names."""
+    known = processes(root, tid)
+    return {**{k: v for k, v in rec.items() if k not in _PIDS}, **known} if known else rec
+
+
 def _write(rec: dict) -> None:
     from orch import config
 
