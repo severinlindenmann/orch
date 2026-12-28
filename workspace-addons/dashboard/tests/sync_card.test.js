@@ -777,3 +777,46 @@ test('ORCH-5508: a damaged key names the way on (a new copy from the folder choi
   assert.match(text(byKey(card(), 'copy-review')), /You see your new recovery code next/);
   assert.equal(text(byKey(card(), 'copy-turn-on')), 'Use this folder');
 });
+
+// ORCH-6542: after Save the page showed the OLD choice again, beside "Saved.", until the new status was read.
+test('Save keeps the new choice on the page until the new status is there', async () => {
+  const seen = [];  // what a redraw at that moment shows; the page redraws at any time, also while the status is read
+  const look = () => seen.push(vm.runInContext('syncNow().where', c));
+  const {c, ui, toasts} = context({answers:{set:{mode:'local'}, status:() => { look(); return {...BASE, mode:'local', remote:null}; }}});
+  ui.card = {...BASE, mode:'off', remote:null, shown:'never'}; ui.draft = {where:'local', addr:'', every:'15'};
+  c.render = look;
+  await c.syncSave();
+  assert.deepEqual([...new Set(seen)], ['local'], 'never the old choice');
+  assert.equal(ui.card.mode, 'local');
+  assert.equal(ui.draft, null);
+  assert.equal(ui.busy, false);
+  assert.deepEqual(toasts.map(([t]) => t), ['Saved.']);
+});
+
+// ORCH-6542: "Review it now" opened Home at its top; the row it means is the last one there, out of sight.
+test('Review it now goes to the row of the backup on Home, once Home is drawn', async () => {
+  const {c, ui} = context({settings:{...ON}});
+  ui.card = {...BASE, shown:'paused', paused_needs:1, last_error:'Not synced: tickets/t_awwgkw/artifacts/a.zip: cannot-check'};
+  c.window.scrollY = 0;
+  for (const key of ['sync-paused-button', 'sync-paused-link']) {
+    const went = [], waits = [], first = {focus:o => { went.push(['focus', o.preventScroll]); c.document.activeElement = first; }};
+    let drawn = false, top = 700;
+    const row = {scrollIntoView:o => went.push(['scroll', o.block]), querySelector:() => first, contains:n => n === first, getBoundingClientRect:() => ({top})};
+    c.document.activeElement = null;
+    c.document.querySelector = q => drawn && q.includes('data-need-row^="sync:"') ? row : null;
+    c.setTimeout = fn => { waits.push(fn); return 1; };
+    await click(byKey(c.syncCard(ON), key));
+    waits.shift()();
+    assert.equal(c.location.hash, '#home');
+    assert.deepEqual(went, [], 'Home is not drawn yet');
+    drawn = true;
+    waits.shift()(); waits.shift()();
+    assert.deepEqual(went, [['scroll', 'center'], ['focus', true]], key);
+    top = 900;  // an add-on card came in above it
+    waits.shift()(); waits.shift()();
+    assert.deepEqual(went.slice(2), [['scroll', 'center']], 'the page follows the row');
+    c.document.activeElement = {};
+    waits.shift()();
+    assert.equal(waits.length, 0, 'the person went on: the page stays where it is');
+  }
+});

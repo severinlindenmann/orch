@@ -528,3 +528,45 @@ def test_another_projects_open_pull_requests_are_not_on_the_page(prws):
     assert table["meta"] == "3 open · 2 repositories"
     linked = next(r for r in table["rows"] if r["links"]["num"] == other + "/pull/3")
     assert linked["cells"]["ticket"] == "DM-2"
+
+
+def test_a_pull_request_the_queue_just_merged_is_not_open_any_more(prws):
+    """GitHub is read once a minute: until then the page listed a merged pull request as "Ready to merge. Not in the
+    merge queue." under its own "Merged lately" (full test, 28 Dec)."""
+    from orch_pull_requests import store
+
+    poll_two = FakeGitHub({"acme/app": [gql_pr(1), gql_pr(2)]})
+    add_ticket(prws, "t_aaaaa1", [{"url": PR.format(1)}, {"url": PR.format(2)}])
+    poll.once(prws, fetch=poll_two)
+    _queue(prws, 1, ticket="t_aaaaa1")
+    store.claim(prws, store.read(prws))
+    store.set_state(prws, PR.format(1), store.MERGED, "Merged")
+    (table,) = [
+        b for b in valid(view.build(prws, running=True, queue_alive=True))["blocks"] if b["type"] == "table"
+    ]
+    assert [r["cells"]["num"] for r in table["rows"]] == ["#2"] and table["meta"] == "1 open"
+
+
+def test_a_queued_pull_request_shows_its_title_before_github_is_read_again(prws):
+    """Until the next read its row said "#7" twice (full test, 28 Dec): adding it reads the title, and now keeps it."""
+    from orch_pull_requests import runner, store
+
+    class Gh:
+        gh = None
+
+        def pr(self, _url):
+            return {
+                "state": "OPEN",
+                "isDraft": False,
+                "baseRefName": "develop",
+                "title": "Round tax per line",
+            }
+
+        def login(self):
+            return "bot"
+
+    store.add(prws, PR.format(7), None, "agent:t", **runner.admit(prws, Gh(), PR.format(7)))
+    (table,) = [
+        b for b in valid(view.build(prws, running=True, queue_alive=True))["blocks"] if b["type"] == "table"
+    ]
+    assert table["rows"][0]["cells"]["pr"] == "Round tax per line"

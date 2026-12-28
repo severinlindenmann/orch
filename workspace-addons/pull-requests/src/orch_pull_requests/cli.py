@@ -346,7 +346,8 @@ def _page_cmd(args, root: Path) -> int:
         return 0
     if args.cmd == "poll":
         got = poll.once(root)
-        text = f"Read {len(got['repos'])} repositories; {len(got['refreshed'])} tickets updated."
+        n, m = len(got["repos"]), len(got["refreshed"])
+        text = f"Read {n} repositor{'y' if n == 1 else 'ies'}; {m} ticket{'' if m == 1 else 's'} updated."
         if got.get("skipped"):
             text = got["skipped"]
         for repo, why in got["errors"].items():
