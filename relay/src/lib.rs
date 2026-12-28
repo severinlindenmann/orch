@@ -34,6 +34,7 @@ pub mod pins;
 pub mod places;
 pub mod problems;
 pub mod push;
+pub mod reach;
 pub mod relaycard;
 pub mod rules;
 pub mod shared;
@@ -108,6 +109,7 @@ pub fn purge_run(app: &state::AppState, at: i64, pause: Duration) -> PurgeRun {
     });
     let gone = std::cell::RefCell::new(Vec::new());
     let _ = hold(&|c| {
+        reach::purge(c, at);
         *gone.borrow_mut() = mac::purge(c, at);
         Ok(0)
     });

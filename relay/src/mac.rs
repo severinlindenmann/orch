@@ -97,7 +97,7 @@ const SESSION_ACTIONS: [&str; 2] = ["mac.control", "mac.screen_read"];
 const RESULT_STATUS: [&str; 5] = ["done", "refused", "failed", "expired", "cancelled"];
 const DECIDED: [&str; 4] = ["rule", "once", "always", "off"];
 
-static UPLOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(8);
+pub(crate) static UPLOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(8);
 
 // ---------- limits ----------
 
@@ -189,9 +189,9 @@ impl IntoResponse for MacErr {
     }
 }
 
-type MRes<T> = Result<T, MacErr>;
+pub(crate) type MRes<T> = Result<T, MacErr>;
 
-fn err(status: StatusCode, code: &'static str, m: impl Into<String>) -> ApiError {
+pub(crate) fn err(status: StatusCode, code: &'static str, m: impl Into<String>) -> ApiError {
     ApiError {
         status,
         code,
@@ -207,7 +207,7 @@ fn not_reachable() -> ApiError {
     )
 }
 
-fn sig_refused(e: SigError) -> ApiError {
+pub(crate) fn sig_refused(e: SigError) -> ApiError {
     let status = match e {
         SigError::Replayed => StatusCode::CONFLICT,
         SigError::WrongSender => StatusCode::FORBIDDEN,
@@ -263,7 +263,7 @@ pub fn blob_dir(app: &AppState) -> std::path::PathBuf {
     app.cfg.data_dir.join("mac-blobs")
 }
 
-fn blob_path(app: &AppState, id: &str) -> std::path::PathBuf {
+pub(crate) fn blob_path(app: &AppState, id: &str) -> std::path::PathBuf {
     blob_dir(app).join(id)
 }
 
@@ -322,7 +322,7 @@ pub fn stray_files(c: &Connection, dir: &std::path::Path, at: i64) -> Vec<String
         .collect()
 }
 
-async fn delete_files(app: &AppState, ids: Vec<String>) {
+pub(crate) async fn delete_files(app: &AppState, ids: Vec<String>) {
     for id in ids {
         let _ = tokio::fs::remove_file(blob_path(app, &id)).await;
     }
@@ -463,19 +463,16 @@ fn computer_token(c: &Connection, h: &HeaderMap) -> Res<String> {
     }
 }
 
-/// A Mac call: token, the Mac still signed in for its person, and a fresh signature by its sign key over the call.
-fn computer_auth(
+/// The `X-Orch-Mac-Sig` of a call: fresh, by this sign key, over exactly this call, and taken once.
+pub(crate) fn signed_call(
     app: &AppState,
     c: &Connection,
     h: &HeaderMap,
     method: &Method,
     uri: &Uri,
     body: &[u8],
-) -> Res<Mac> {
-    let id = computer_token(c, h)?;
-    let Some(mac) = mac_row(c, &id)? else {
-        return Err(unauthorized());
-    };
+    sign_key: &[u8],
+) -> Res<()> {
     let Some((t, sig)) = parse_sig_header(h) else {
         return Err(bad_proof("Every call of a Mac carries X-Orch-Mac-Sig."));
     };
@@ -495,7 +492,7 @@ fn computer_auth(
         body,
         t,
     );
-    if !macsig::verify_raw(&mac.sign_key, &text, &sig) {
+    if !macsig::verify_raw(sign_key, &text, &sig) {
         return Err(bad_proof("The call's signature does not match."));
     }
     let n = c.execute(
@@ -509,6 +506,23 @@ fn computer_auth(
             "This call was already made once.",
         ));
     }
+    Ok(())
+}
+
+/// A Mac call: token, the Mac still signed in for its person, and a fresh signature by its sign key over the call.
+fn computer_auth(
+    app: &AppState,
+    c: &Connection,
+    h: &HeaderMap,
+    method: &Method,
+    uri: &Uri,
+    body: &[u8],
+) -> Res<Mac> {
+    let id = computer_token(c, h)?;
+    let Some(mac) = mac_row(c, &id)? else {
+        return Err(unauthorized());
+    };
+    signed_call(app, c, h, method, uri, body, &mac.sign_key)?;
     crate::idle::note_contact(c, "phones", &mac.id);
     c.execute(
         "UPDATE phones SET last_seen=?2, idle_warned_at=NULL, orch_version=COALESCE(?3, orch_version) WHERE id=?1",
@@ -575,7 +589,7 @@ fn token_chars(v: &Value, min: usize, max: usize) -> Option<String> {
 }
 
 /// The device's name as the person sees it: plain printable text, 1 to 60 characters.
-fn device_name(v: &Value) -> Option<String> {
+pub(crate) fn device_name(v: &Value) -> Option<String> {
     let s = v.as_str()?.trim();
     let ok = !s.is_empty()
         && s.chars().count() <= 60
@@ -790,7 +804,10 @@ async fn signin_token(State(app): State<AppState>, body: Bytes) -> Res<Json<Valu
 
 /// A signed seal-key statement: the exact keys, a 65-byte seal key, `created_ms` > 0. `who` is `("device", ph_…)`
 /// or `("ws", ws_…)`. Returns the statement and its created_ms.
-fn read_statement(signed: &[u8], who: (&str, &str)) -> Result<(Map<String, Value>, i64), ApiError> {
+pub(crate) fn read_statement(
+    signed: &[u8],
+    who: (&str, &str),
+) -> Result<(Map<String, Value>, i64), ApiError> {
     let m = msgsig::read_strict_json(signed)
         .map_err(|_| sig_refused(SigError::BadJson("statement")))?;
     let want: &[&str] = if who.0 == "ws" {
@@ -850,7 +867,7 @@ pub fn ws_statement_ok(env: &Value, key: &[u8; 32], ws: &str) -> bool {
 }
 
 /// Keep a newer statement (`created_ms` higher), take the same bytes again, refuse an older one (no rollback).
-fn keep_statement(old: Option<(String, i64)>, env: &Value, ms: i64) -> Res<bool> {
+pub(crate) fn keep_statement(old: Option<(String, i64)>, env: &Value, ms: i64) -> Res<bool> {
     match old {
         Some((o, oms))
             if oms > ms
@@ -1164,12 +1181,12 @@ pub fn valid_mid(s: &str, prefix: &str) -> bool {
 
 /// The `sealed` part: `{"inline": "<base64url>"}` or `{"blob_id", "size", "sha256"}`. Inline bytes are checked here;
 /// a file is checked against the stored upload by the caller.
-enum Sealed {
+pub(crate) enum Sealed {
     Inline(usize),
     Blob(String, i64, String),
 }
 
-fn read_sealed(v: &Value) -> Result<Sealed, ApiError> {
+pub(crate) fn read_sealed(v: &Value) -> Result<Sealed, ApiError> {
     let bad = || sig_refused(SigError::BadField("sealed"));
     let o = v.as_object().ok_or_else(bad)?;
     if o.len() == 1 {
@@ -1213,7 +1230,12 @@ fn read_sealed(v: &Value) -> Result<Sealed, ApiError> {
 }
 
 /// A file named in a message: uploaded by the sender, same size and hash, not named by another message yet.
-fn claim_blob(c: &Connection, s: &Sealed, sender: &str, msg_id: &str) -> Res<Option<String>> {
+pub(crate) fn claim_blob(
+    c: &Connection,
+    s: &Sealed,
+    sender: &str,
+    msg_id: &str,
+) -> Res<Option<String>> {
     let Sealed::Blob(id, size, sha) = s else {
         return Ok(None);
     };
@@ -1246,7 +1268,7 @@ fn claim_blob(c: &Connection, s: &Sealed, sender: &str, msg_id: &str) -> Res<Opt
 }
 
 /// Count one request against the limits, or say how long to wait.
-fn count_request(c: &Connection, ws: &str, mac: &str) -> MRes<()> {
+pub(crate) fn count_request(c: &Connection, ws: &str, mac: &str) -> MRes<()> {
     let l = limits(c);
     let t = now();
     let window = |sql: &str, p: &[&dyn rusqlite::ToSql]| -> rusqlite::Result<(i64, Option<i64>)> {
@@ -1343,7 +1365,7 @@ fn count_session(c: &Connection, ws: &str, mac: &str) -> MRes<()> {
 /// The key check and cancel are outside the request limits, but have their own small one per pair and direction.
 pub const FREE_PER_MINUTE: i64 = 20;
 
-fn count_free(c: &Connection, ws: &str, mac: &str) -> MRes<()> {
+pub(crate) fn count_free(c: &Connection, ws: &str, mac: &str) -> MRes<()> {
     let t = now();
     let (n, first): (i64, Option<i64>) = c.query_row(
         "SELECT COALESCE(SUM(n),0), MIN(at) FROM mac_counts WHERE kind='free' AND ws=?1 AND mac=?2 AND at>?3",
@@ -1363,7 +1385,7 @@ fn count_free(c: &Connection, ws: &str, mac: &str) -> MRes<()> {
     Ok(())
 }
 
-fn exact_keys(
+pub(crate) fn exact_keys(
     m: &Map<String, Value>,
     required: &[&str],
     optional: &[&str],
@@ -1377,7 +1399,7 @@ fn exact_keys(
     Ok(())
 }
 
-fn int_field(m: &Map<String, Value>, k: &'static str) -> Result<i64, ApiError> {
+pub(crate) fn int_field(m: &Map<String, Value>, k: &'static str) -> Result<i64, ApiError> {
     m.get(k)
         .and_then(Value::as_i64)
         .filter(|n| *n > 0)
@@ -1480,6 +1502,9 @@ async fn ws_request(
         .into());
     }
     let Some(mac) = mac_row(&c, to)? else {
+        if crate::reach::is_mine(&c, to, &ws)? {
+            return Err(crate::reach::wrong_kind().into());
+        }
         return Err(not_reachable().into());
     };
     if !reachable(&c, &mac, &ws, action != "mac.check")? {
@@ -2133,14 +2158,14 @@ fn store_answer(
 
 // ---------- sealed files ----------
 
-struct UploadSlot {
+pub(crate) struct UploadSlot {
     key: String,
 }
 
 static SENDER_UPLOADS: std::sync::Mutex<Option<HashMap<String, usize>>> =
     std::sync::Mutex::new(None);
 
-fn take_upload(sender: &str) -> Res<UploadSlot> {
+pub(crate) fn take_upload(sender: &str) -> Res<UploadSlot> {
     let mut g = SENDER_UPLOADS.lock().unwrap_or_else(|e| e.into_inner());
     let m = g.get_or_insert_with(HashMap::new);
     let n = m.entry(sender.to_string()).or_insert(0);
@@ -2179,10 +2204,10 @@ fn bytes_today(c: &Connection, sender: &str) -> rusqlite::Result<(i64, Option<i6
     )
 }
 
-const MAX_SEALED_FILE: usize = MAX_PLAIN_FILE + SEAL_OVERHEAD + 4;
+pub(crate) const MAX_SEALED_FILE: usize = MAX_PLAIN_FILE + SEAL_OVERHEAD + 4;
 
 /// Store one sealed file of `sender` (the relay seals it again at rest). `is_ws` says which side counts it.
-async fn upload(
+pub(crate) async fn upload(
     app: &AppState,
     sender: &str,
     is_ws: bool,
@@ -2263,13 +2288,13 @@ async fn upload(
 }
 
 /// Hand a file to the addressee of the stored message that names it (while that message is stored).
-async fn download(app: &AppState, me: &str, id: &str) -> Res<Response> {
+pub(crate) async fn download(app: &AppState, me: &str, id: &str) -> Res<Response> {
     {
         let c = app.db.lock().unwrap();
         let ok: bool = c.query_row(
             "SELECT EXISTS(SELECT 1 FROM mac_blobs b JOIN mac_msgs m ON m.id=b.named_by
              WHERE b.id=?1 AND m.blob_id=?1 AND m.to_addr=?2 AND m.from_addr=b.uploader
-               AND (m.kind!='req' OR (m.status IS NULL AND m.answered=0 AND m.taken_at IS NULL AND m.expires_ms>?3)))",
+               AND (m.kind NOT IN ('req','rreq') OR (m.status IS NULL AND m.answered=0 AND m.taken_at IS NULL AND m.expires_ms>?3)))",
             params![id, me, now() * 1000],
             |r| r.get(0),
         )?;

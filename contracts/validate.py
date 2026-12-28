@@ -3124,6 +3124,8 @@ def kind_reach():
                          ("reach-result", "result"), ("reach-result-body", "result_body")):
         check = _w("reach", name)
         _examples(folder, lambda d, check=check: _msgs(check, d))
+    link = _w("reach-link", "check")
+    _examples("reach-check", lambda d: _msgs(link, d))
     _core_clean("reach")
 
 

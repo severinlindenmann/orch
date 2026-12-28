@@ -35,6 +35,10 @@
   "tier": "built-in",
   "why": "Keeps the computer safe; refuses helper starts when it is full"
  },
+ "network-reach": {
+  "tier": "orch",
+  "why": "Only for work in a customer's network, with their written ok"
+ },
  "personal": {
   "tier": "orch",
   "why": "Private sources; only on request"
