@@ -82,6 +82,34 @@ def _in_time(fn, seconds=ANSWER):
     return got["value"]
 
 
+def _warm_copy(cache):
+    """Every part has a value first, also on a busy machine."""
+    _in_time(cache.get)
+    until = time.monotonic() + 20
+    while cache.state["late"] and time.monotonic() < until:
+        time.sleep(0.05)
+        cache.fresh()
+    assert cache.state["late"] == []
+
+
+def test_slow_tickets_do_not_hide_another_part_that_hangs(ws, hang, quick_limits, monkeypatch):
+    """Group #7166 was red: with the tickets over their limit the build ended without a look at the parts beside
+    them. The hanging one was not named, kept its working place and was started once more by every build."""
+    cache = _cache(ws)
+    try:
+        _warm_copy(cache)
+        monkeypatch.setattr(cache.parts, "again", lambda: None)  # only the builds of this test
+        hang.update({"tickets", "chat"})
+        state, _age = _in_time(cache.fresh)
+        assert {"tickets", "chat"} <= _late(state).keys()
+        run = cache.parts.known["chat"].run
+        state, _age = _in_time(cache.fresh)
+        assert {"tickets", "chat"} <= _late(state).keys(), "still named while both hang"
+        assert cache.parts.known["chat"].run is run, "not started a second time"
+    finally:
+        cache.close()
+
+
 def test_every_part_of_a_build_has_a_limit_and_a_name(ws, monkeypatch):
     seen, real = [], parts.Build.start
     monkeypatch.setattr(
@@ -97,13 +125,7 @@ def test_every_part_of_a_build_has_a_limit_and_a_name(ws, monkeypatch):
 def test_the_page_loads_while_one_part_hangs(ws, hang, quick_limits, name):
     cache = _cache(ws)
     try:
-        first, _age = _in_time(cache.get)
-        until = time.monotonic() + 20
-        while (
-            cache.state["late"] and time.monotonic() < until
-        ):  # a busy machine: every part has a value first
-            time.sleep(0.05)
-            cache.fresh()
+        _warm_copy(cache)
         first = cache.state
         hang.add(name)
         state, _age = _in_time(cache.fresh)
@@ -111,6 +133,12 @@ def test_the_page_loads_while_one_part_hangs(ws, hang, quick_limits, name):
         same = {k for k in first if k not in ("now", "rev", "late")}
         assert {k: state[k] for k in same} == {k: first[k] for k in same}, "the last known values"
         if name != "look":  # read beside the build, its last value is no news
+            # A busy machine: this build may not have asked for it. The parts read after the tickets wait for the
+            # next build when the tickets are late, and one whose last reading was slow rests as long as that took.
+            until = time.monotonic() + 20
+            while name not in _late(state) and time.monotonic() < until:
+                time.sleep(0.05)
+                state, _age = _in_time(cache.fresh)
             assert name in _late(state)
         began = time.monotonic()
         _in_time(cache.fresh)  # it still hangs: the next build does not wait for it again
