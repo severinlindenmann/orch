@@ -221,6 +221,8 @@ def test_the_release_workflows_show_the_one_time_id_in_their_run_name(wf):
     assert releasestart.DECLARES_ID.search(text)
     name = next(x for x in text.splitlines() if x.startswith("run-name:"))
     assert f"format(' {releasestart.marker('{0}')}', inputs.{releasestart.ID_INPUT})" in name
+    # the id can never write "(nightly)" or "(catch-up)" into the name, which other readers trust
+    assert "inputs.keeper_id && !contains(inputs.keeper_id, '(') && format(" in name
 
 
 def test_a_run_named_by_id_stays_pinned_when_another_one_was_not_named(tmp_path):
@@ -230,3 +232,26 @@ def test_a_run_named_by_id_stays_pinned_when_another_one_was_not_named(tmp_path)
     by_hand(w, "ci.yml", at="2999-01-01T00:00:00+00:00")
     lines = rk.pass_once(w, st, "ORCH-79", None)
     assert "ci pending, e2e pending" in lines[-1]
+
+
+def test_a_run_found_by_its_one_time_id_is_pinned_so_a_copy_never_replaces_it(tmp_path):
+    w, st = Hub(tmp_path), {}
+    w.unnamed = set(BOTH)
+    rk.pass_once(w, st, "ORCH-79", None)
+    rk.pass_once(w, st, "ORCH-79", None)
+    assert st["release"]["named"] == {"ci.yml": 101, "e2e.yml": 102}
+    copy = w.made("e2e.yml")[0]["displayTitle"]
+    w.sim["runs"]["e2e.yml"].clear()  # the real run was deleted
+    by_hand(w, "e2e.yml", at="2999-01-01T00:00:00+00:00", title=copy)
+    assert "e2e none" in rk.pass_once(w, st, "ORCH-79", None)[-1]
+
+
+def test_a_full_list_of_manual_runs_is_refused_never_judged(tmp_path):
+    w = rk.World(None, cfg(tmp_path), None, known=KNOWN)
+    asked = []
+    w._runs = lambda wf, event, branch, limit=10: asked.append(limit) or [{}] * n
+    n = rk.HAND_RUNS_MAX - 1
+    assert len(w.started_by_hand("e2e.yml", BRANCH)) == n and asked == [rk.HAND_RUNS_MAX]
+    n = rk.HAND_RUNS_MAX
+    with pytest.raises(rk.Refused, match="too many manual runs"):
+        w.started_by_hand("e2e.yml", BRANCH)

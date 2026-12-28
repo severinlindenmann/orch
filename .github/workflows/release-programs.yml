@@ -1,5 +1,5 @@
 name: release-programs
-run-name: ${{ github.workflow }}${{ inputs.keeper_id && format(' [keeper {0}]', inputs.keeper_id) || '' }}
+run-name: ${{ github.workflow }}${{ inputs.keeper_id && !contains(inputs.keeper_id, '(') && format(' [keeper {0}]', inputs.keeper_id) || '' }}
 # The relay and publish programs of one release commit, for the deploy the release keeper prepares (ORCH-5297). The
 # keeper starts it on its release-test/<n>-<commit> branch beside the test runs, and takes a hand-started program
 # only from the run of this workflow it started itself (workspace/src/orch/releasekeeper.py, built_run).

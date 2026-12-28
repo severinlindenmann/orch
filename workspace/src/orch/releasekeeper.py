@@ -163,6 +163,7 @@ TEST_TIMEOUT_H = 4  # dispatched runs that have not finished after this: say it 
 TEST_BRANCH = redrun.TEST_BRANCH
 # Builds the server programs of the commit on the test branch, with no cache and no tests (ORCH-5297): the
 # only hand-started workflow whose program a release may deploy.
+HAND_RUNS_MAX = 100  # manual runs read on one test branch; a release makes one or two
 PROGRAMS = "release-programs.yml"
 OWN_RUNS_KEPT = 60  # ids of the keeper's own test runs kept in the state: far past the days GitHub lists
 KEEP_STAGED = 2  # newest prepared programs kept per server (rollback)
@@ -1393,6 +1394,16 @@ class World:
             ]
         rows = self._runs(workflow, event, branch)
         return [r for r in rows if not is_orch_nightly(r)] if event == "workflow_dispatch" else rows
+
+    def started_by_hand(self, workflow: str, branch: str) -> list[dict]:
+        """Every manual run of the workflow on the release's test branch. Refused when the list is full: the
+        keeper's own run could be cut off and a later copy of its one-time id be taken for it (ORCH-6497)."""
+        if self.sim is not None:
+            return self.runs(workflow, "workflow_dispatch", branch)
+        rows = self._runs(workflow, "workflow_dispatch", branch, HAND_RUNS_MAX)
+        if len(rows) >= HAND_RUNS_MAX:
+            raise Refused(f"too many manual runs of {workflow} on {branch} to tell which one is the keeper's")
+        return rows
 
     def _runs(self, workflow: str, event: str, branch: str, limit: int = 10) -> list[dict]:
         return (
@@ -2686,17 +2697,15 @@ def run_state(
     branch: str = "develop",
     strict: bool = False,
     own=None,
-    mark: str | None = None,
 ) -> tuple[str, dict | None, list[str]]:
     """(green / red / cancelled / pending / none, the run, known-red jobs that failed) for the newest run on
     `sha` of the given events (created after `since`). Judged job by job: a known-red job and the roll-up job
     do not count, so the run's own conclusion (red through them) is not the signal. `strict`: a failed read of
     the jobs is Refused, never judged (see World.jobs). `own` (the ids of the runs the keeper started for this
     release): only those runs are looked at, so a run somebody else started on the same branch decides nothing
-    (ORCH-5297). `mark` (releasestart.marker, when the start named no id): only runs whose name carries it,
-    the first of them (ORCH-6497). A develop push whose waiting phone suite another push replaced, with
-    nothing else red, is "none": not red, and not green either, because the phone suite never ran on it
-    (ORCH-6346). "cancelled": nothing failed, the run was only called off (cicancel.py, ORCH-6436)."""
+    (ORCH-5297). A develop push whose waiting phone suite another push replaced, with nothing else red, is
+    "none": not red, and not green either, because the phone suite never ran on it (ORCH-6346). "cancelled":
+    nothing failed, the run was only called off (cicancel.py, ORCH-6436)."""
     mine = [
         r
         for e in events
@@ -2704,12 +2713,11 @@ def run_state(
         if r.get("headSha") == sha
         and r.get("event") in events
         and (own is None or own_run(r, own))
-        and (mark is None or mark in str(r.get("displayTitle") or ""))
         and (since is None or (ts(r.get("createdAt")) or since) >= since)
     ]
     if not mine:
         return "none", None, []
-    r = (min if mark else max)(mine, key=lambda x: str(x.get("createdAt")))  # a later marked run is a copy
+    r = max(mine, key=lambda x: str(x.get("createdAt")))
     jobs = w.jobs(r.get("databaseId"), strict) if strict else w.jobs(r.get("databaseId"))
     if not jobs:  # no job list: the run as a whole
         if r.get("status") != "completed":
@@ -3658,10 +3666,16 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
         states, noted = [], []
         tbr = rel.get("test_branch") or "develop"  # develop: a release dispatched before ORCH-1475
         for wf, _ in w.cfg.workflows:
-            rid = (rel.get("named") or {}).get(wf)
-            own = rel.get("runs") or ([rid] if rid else None)
-            key = None if own else (rel.get("keys") or {}).get(wf)
+            named = rel.get("named") or {}
             try:
+                if not rel.get("runs") and not named.get(wf) and (rel.get("keys") or {}).get(wf):
+                    # found by its one-time id once, then pinned: a run that copies the id later, or takes
+                    # the place of a deleted one, decides nothing (ORCH-6497)
+                    found = releasestart.made(w, sys.modules[__name__], wf, rel)
+                    named = rel["named"] = {**named, wf: (found or {}).get("databaseId")}
+                    own = [named[wf]] if named[wf] else []
+                else:
+                    own = rel.get("runs") or ([named[wf]] if named.get(wf) else None)
                 s_, r_, n_ = run_state(
                     w,
                     wf,
@@ -3672,7 +3686,6 @@ def _pass(w: World, st: dict, role: str, hold: str | None) -> list[str]:
                     tbr,
                     strict=True,
                     own=own,
-                    mark=releasestart.marker(key) if key else None,
                 )
             except (Refused, subprocess.TimeoutExpired) as e:
                 # GitHub did not answer: say that, never "pending"; the test branch stays (ORCH-3381)

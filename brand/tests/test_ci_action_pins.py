@@ -160,7 +160,7 @@ def test_the_run_a_release_program_comes_from_only_builds():
         "actions/upload-artifact",
     ], "a new step here can reach the program a release deploys: no cache, no tests, no action of this repo"
     assert "cache" not in code.lower()
-    assert code.count("inputs.keeper_id") == 2  # the run's name only (ORCH-6497): no step reads an input
+    assert code.count("inputs.keeper_id") == 3  # the run's name only (ORCH-6497): no step reads an input
     assert re.search(
         r"^on:\n  workflow_dispatch:\n    inputs:\n      keeper_id:\n        description: .+\n        default: \"\"\n"
         r"permissions:\n  contents: read\njobs:$",

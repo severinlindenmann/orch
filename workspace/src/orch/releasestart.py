@@ -52,7 +52,7 @@ def missing_tests(w, rel: dict) -> list[str]:
     return [wf for wf, _ in w.cfg.workflows if wf in rel.get("to_start", ())]
 
 
-def _made(w, rk, wf: str, rel: dict) -> dict | None:
+def made(w, rk, wf: str, rel: dict) -> dict | None:
     """The run of `wf` this release's start made: on the test branch and commit, since the start, and with
     that start's one-time id in its name. The first such one: a later one can only be a copy. None without an
     id: branch and commit alone do not say who started a run."""
@@ -60,7 +60,7 @@ def _made(w, rk, wf: str, rel: dict) -> dict | None:
     if not key:
         return None
     try:
-        rows = w.runs(wf, "workflow_dispatch", rel["test_branch"])
+        rows = w.started_by_hand(wf, rel["test_branch"])
     except (Refused, subprocess.TimeoutExpired) as e:
         raise NoAnswer(f"could not look for the run of {wf}: {e}") from None  # unknown: never start blind
     since = rk.ts(rel.get("dispatched_at"))
@@ -88,7 +88,7 @@ def start(w, st: dict, rel: dict) -> list[str]:
         for pause in (0, *PAUSES):
             rk.sleep(pause)
             try:
-                if wf in tried and (run := _made(w, rk, wf, rel)):
+                if wf in tried and (run := made(w, rk, wf, rel)):
                     # made although no answer came: judged by its id, but never counted as the keeper's own
                     named[wf] = run.get("databaseId")
                     break
