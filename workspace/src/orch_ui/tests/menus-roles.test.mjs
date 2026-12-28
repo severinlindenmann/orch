@@ -212,6 +212,43 @@ test('Escape the page closes an open menu with is taken: neither the menu nor th
   assert.equal(e.defaultPrevented, true);
 });
 
+// ORCH-6543: Safari gives a pressed button no keyboard focus; it goes to the page's <main tabindex=-1> around it. The menu
+// took that for leaving and closed between press and release, so no choice in a menu did anything.
+const opened = () => {
+  const {body, redraw, press, keys} = load();
+  const d = details(pop('menu-pop', {}, 'Waiting', 'Move'));
+  const main = new N('main').append(d), other = new N('button');
+  body.append(main, other);
+  redraw();
+  d.open = true;
+  d.listeners.toggle.forEach(f => f());
+  const leave = to => d.listeners.focusout.forEach(f => f({target: d.children[0], relatedTarget: to}));
+  const tab = () => keys.forEach(f => f({key: 'Tab', target: d.children[0], preventDefault() {}, stopImmediatePropagation() {}}));
+  return {d, main, other, press, leave, tab, item: d.children[1].children[0]};
+};
+
+test('a press on a menu item keeps the menu open when the focus goes to the page around it', () => {
+  const m = opened();
+  m.press(m.item);
+  m.leave(m.main);
+  assert.equal(m.d.open, true);
+});
+
+test('the focus leaving with Tab, a press outside or a jump to another place still closes the menu', () => {
+  const byTab = opened();
+  byTab.press(byTab.d.children[0]);
+  byTab.tab();
+  byTab.leave(byTab.main);
+  assert.equal(byTab.d.open, false);
+  const outside = opened();
+  outside.press(outside.other);
+  assert.equal(outside.d.open, false);
+  const jump = opened();
+  jump.press(jump.item);
+  jump.leave(jump.other);
+  assert.equal(jump.d.open, false);
+});
+
 // ORCH-4699: the Manager's three tabs draw into one panel. Pressing the tab that is open already hid it, and nothing
 // drew it again.
 const tabs = (...panels) => {

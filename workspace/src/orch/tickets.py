@@ -1199,6 +1199,7 @@ _FIELD_WORDS = {
     "summary": "summary",
     "status": "status",
     "waiting_on": "wait",
+    "superseded_by": "ticket that replaces it",
 }
 
 

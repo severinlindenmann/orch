@@ -1855,9 +1855,17 @@ def inbox_drop(root: Path, orch_bin: str | None, args, session: bool = False) ->
     tid = _tid(args["ticket"]) if args.get("ticket") is not None else None
     text = args.get("text")
     text = _text(text, "text", empty=True) if text is not None else ""
-    files = attachments("ticket.attach", {"files": args["files"]}) if args.get("files") else []
+    given = args.get("files") or []
+    if not isinstance(given, list):
+        raise BadRequest("Those files could not be read.")
+    files, refused = [], []
+    for f in given:  # ORCH-6543: one refused file never takes the good ones of the same drop with it
+        try:
+            files += attachments("ticket.attach", {"files": [f]})
+        except BadRequest as e:
+            refused.append(str(e))
     if not text.strip() and not files:
-        raise BadRequest("Drop a file or write something.")
+        raise BadRequest(refused[0] if refused else "Drop a file or write something.")
     if not orch_bin:
         raise Unavailable("The orch command is not available here.")
     if orch_bin == SELF and not session:
@@ -1868,7 +1876,7 @@ def inbox_drop(root: Path, orch_bin: str | None, args, session: bool = False) ->
         calls.append((["--text-stdin"], text.encode("utf-8")))  # on stdin, never in the argv (ORCH-4172 L1)
     for name, raw in files:
         calls.append(([f"--stdin={name}"], raw))
-    out: dict = {"batch": group, "items": [], "failed": []}
+    out: dict = {"batch": group, "items": [], "failed": refused}
     for flags, raw in calls:
         r = None
         try:
