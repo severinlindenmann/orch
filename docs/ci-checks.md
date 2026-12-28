@@ -111,6 +111,11 @@ lines, instead of after a 16 minute group run. The full set runs **once per merg
 files the group touches. A push to develop whose files equal a green queue group (`scripts/ci_proven.py`: a merge
 commit with the tree of its second parent, and a green `ci` run of that parent on an `orch-queue/` branch) runs no
 suite again. Contracts, publish, relay, mobile and the dashboard pictures still follow their paths on a pull request.
+The local check of a queue group runs no sample of the workspace tests (ORCH-6563). Most of them drive the command
+line, so the tests a change of workspace code can break cannot be told from its imports (28 Dec: `tickets_files.py`
+broke `test_refusals.py` and develop). A group that changes anything under `workspace/` except test files, or a
+contract, ends "GitHub only", where every test runs. The local check runs the changed test files, the test files that
+import them and those that name a changed file outside `workspace/` (an add-on: every one that reads `workspace-addons/`).
 With the queue setting `group_check = shadow` (ORCH-1124) GitHub checks and decides every group as before, and the
 local check runs next to it on the same group commit; `orch pull-requests queue local-checks [--hours N]` shows how
 often both gave the same verdict and why a group was not compared. The side-by-side check is extra work for this
@@ -124,7 +129,7 @@ group 3953 of 4 Dec was red on GitHub in three Windows parts only).
 With the queue setting `group_check = local` (ORCH-1124) the queue checks a group with the local check on this Mac
 instead: its group pull request carries `orch-group-check: local`, ci.yml and rules.yml skip it only while the repository variable `GROUP_CHECK` is `local` (set it with the queue setting; unset, a pull request body alone skips nothing, ORCH-1124), and the push to
 develop runs the full set because a skipped group run proves nothing. Pull requests only GitHub can check (servers,
-phone app, Windows parts) then run in groups of their own, so they no longer send the others to GitHub.
+phone app, workspace code, contracts, Windows parts) then run in groups of their own, so they no longer send the others to GitHub.
 
 Why: 18 Nov, nearly every pull request ran the full set: 365 `ci` runs for 62 merges (5.9 per merge), GitHub ran
 about two full runs at once, pull requests waited up to two hours and the queue merged about one an hour.
