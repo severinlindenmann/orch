@@ -460,6 +460,9 @@ let passed=0;const check=(name,fn)=>{fn();passed++;console.log('PASS '+name)};
   check('ORCH-6528 the connect text is still there after coming back to the window',()=>assert.equal(shown(),'CONNECT ONCE'));w.fetch=real}
  await go('people');api.addPersonSheet();{const f=dlg().querySelector('form');f.elements.name.value='Clara Close';f.requestSubmit();await wait();await settle();assert.ok(dlg().querySelector('.copy-box'));click(byText(dlg(),'button','Close'));await wait();await settle()}
  check('ORCH-6528 a person added and closed with Close is in the list',()=>assert.match(text(),/Clara Close/));
+ await go('groups');click(app().querySelector('tbody tr td'));await wait();
+ {const box=()=>d.querySelector('.toasts')?.parentElement;w.orch.toast('Saved');const inPanel=box()===dlg();click(byText(dlg(),'button','Close'));await wait();
+  check('ORCH-6528 a message lies in the open panel, and back on the page when it closes',()=>{assert.ok(inPanel,'in the panel');assert.equal(box(),d.body)})}
  let finish;w.fetch=(...args)=>new Promise(resolve=>{finish=()=>resolve(demoFetch(...args))});const late=api.route();api.signOut();w.fetch=demoFetch;finish();await late;
  check('PFX-04 sign out clears key and late requests cannot restore content',()=>{assert.equal(w.sessionStorage.getItem('orch_admin'),null);assert.ok(d.querySelector('[name=token]'));assert.equal(d.querySelector('[name=token]').value,'');assert.equal(d.querySelector('dialog[open]'),null)});
  check('ORCH-3049 the version is gone after sign out',()=>assert.equal(d.querySelector('#ver').textContent,''));
