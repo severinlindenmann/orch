@@ -2513,8 +2513,15 @@ class Runner:
         extra = (
             {"red_head": e["head"]} if state == OUT and status == "checks failed" and e.get("head") else {}
         )
-        row = store.set_state(self.root, e["url"], state, line, **extra)
-        if row is None and state == OUT and _state(self.root, e["url"]) in FINISHED:
+        # merged is a fact about the pull request; every other verdict is only for the entry that was looked at
+        only = e.get("id") if state == OUT else None
+        row = store.set_state(self.root, e["url"], state, line, entry=only, **extra)
+        now = store.find(store.read(self.root), e["url"]) if row is None and state == OUT else None
+        if now and only and now.get("id") != only and now.get("state") not in FINISHED:
+            # taken out and added again while the runner looked at it (#6339): the new entry gets a look of its own
+            self.log(f"{e['url']} was added to the merge queue again meanwhile; it is looked at anew.")
+            return
+        if now and now.get("state") in FINISHED:
             # it ended while the runner looked at it (someone took it out, or it merged): that ending stands.
             # Before, its helper was woken and a Done ticket opened again with a reason the queue never kept
             self.log(f"{e['url']} had left the merge queue already; its helper is not woken.")
