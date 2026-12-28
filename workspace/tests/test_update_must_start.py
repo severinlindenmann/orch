@@ -243,6 +243,63 @@ def test_the_windows_finisher_asks_the_same(env, tmp_path, broken):
         assert winfinish.fail_reason_since(tmp_path, 0) == words
 
 
+@posix
+def test_a_disk_that_fills_during_the_check_is_named(env, monkeypatch):
+    asked = []
+
+    def starts(py, home, beat):
+        asked.append(1)
+        if len(asked) > 1:
+            raise OSError(28, "No space left on device")
+        return {"orch": {}, "addons": {}}
+
+    monkeypatch.setattr(winfinish, "starts", starts)
+    _uv_installs(monkeypatch, env)
+    with pytest.raises(Refused, match="The disk is full - orch is still the old version"):
+        addons._install_tool([])
+    assert (env / "orch.txt").read_text() == "echo old\n"
+
+
+@posix
+def test_a_power_loss_during_the_put_back_heals_later(env):
+    _cut_off(env)
+    state = env.parent / "orch-workspace.orch-backup-bin" / "state.json"
+    taken = state.with_name("state.json.taken")
+    state.rename(taken)
+    os.utime(taken)  # whoever took it has only just started
+    assert orch_entry.put_back_unfinished() is False
+    os.utime(taken, (time.time() - 3600,) * 2)
+    assert orch_entry.put_back_unfinished() is True
+    assert (env / "orch.txt").read_text() == "echo old\n"
+
+
+@posix
+def test_the_windows_finisher_changes_nothing_when_it_cannot_check(env, tmp_path):
+    (tmp_path / "file").write_text("")  # no folder for the check can be made below a file
+    job = {
+        "py": str(env / "bin" / "python"),
+        "uv": [sys.executable, "-c", "raise SystemExit('nothing may be replaced')"],
+        "free": [],
+        "wait": 5,
+        "uv_timeout": 30,
+        "registry": [str(tmp_path / "addons.json"), "[]"],
+        "then": [],
+        "backup": {"env": str(env), "bins": []},
+        "services": [],
+        "stop_delay": 0,
+        "log": str(tmp_path / "finish.log"),
+        "done": "orch updated",
+        "pending": str(tmp_path / "file" / "finish.pending"),
+    }
+    (tmp_path / "finish.py").write_text(winfinish.FINISHER, encoding="utf-8")
+    (tmp_path / "job.json").write_text(json.dumps(job))
+    r = subprocess.run([sys.executable, "-I", str(tmp_path / "finish.py"), str(tmp_path / "job.json")])
+    log = (tmp_path / "finish.log").read_text(encoding="utf-8-sig")
+    assert r.returncode == 1, log
+    assert "RESULT fail:" in log and "nothing may be replaced" not in log
+    assert (env / "orch.txt").read_text() == "echo old\n"
+
+
 def test_the_automatic_update_does_not_take_the_same_broken_version_again(tmp_path, monkeypatch):
     reason = "The new version of orch does not start on this computer - orch is still the old version."
     monkeypatch.setattr(autoupdate, "_fail_reason", lambda root: reason)

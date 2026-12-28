@@ -87,6 +87,14 @@ def _state_file(bak):
     return _os.path.join(bak + "-bin", "state.json")
 
 
+def still_at_work(state):
+    # the update lives: its copy is not one a cut off update left behind
+    try:
+        _os.utime(_state_file(state["bak"]))
+    except (OSError, TypeError):
+        pass
+
+
 def _drop(path):
     if _os.path.islink(path) or _os.path.isfile(path):
         _os.remove(path)
@@ -181,7 +189,14 @@ def put_back_unfinished(env):
     bak = str(env) + ".orch-backup"
     if _os.name == "nt":
         return False
+    mine = _state_file(bak) + ".taken"
     try:
+        # whoever took the copy over was cut off too (a second power loss): take it again
+        if (
+            not _os.path.exists(_state_file(bak))
+            and _time.time() - _os.stat(mine).st_mtime >= UNFINISHED_AFTER
+        ):
+            _os.rename(mine, _state_file(bak))
         age = _time.time() - _os.stat(_state_file(bak)).st_mtime
         with open(_state_file(bak), encoding="utf-8") as f:
             state = _json.load(f)
@@ -189,8 +204,8 @@ def put_back_unfinished(env):
             return False
         if [state["env"], state["bak"]] != [str(env), bak]:
             return False
-        mine = _state_file(bak) + ".taken"
         _os.rename(_state_file(bak), mine)  # two orch commands at once: only one of them moves the folders
+        _os.utime(mine)  # from now: how long the one who took it has been at work
         if restore_tool(state):
             return True
         _os.rename(mine, _state_file(bak))
@@ -214,10 +229,11 @@ _LOAD_SERVER = (
 )
 
 
-def starts(py, home):
+def starts(py, home, beat=lambda: None):
     # {"orch": {command: why not}, "addons": {module: why not}}, "" = it starts. It runs in a folder of its
     # own with a copy of orch's settings, so a new version can write or convert nothing of the person's (its
-    # database, settings, tickets) before it has shown that it starts.
+    # database, settings, tickets) before it has shown that it starts. `beat` runs before each command: a slow
+    # computer must not look like an update that died.
     _os.makedirs(str(home), exist_ok=True)
     base = _tempfile.mkdtemp(prefix="start-check-", dir=str(home))
     try:
@@ -231,6 +247,7 @@ def starts(py, home):
         env.update(ORCH_HOME=own, ORCH_HOME_STRICT="1", NO_COLOR="1")
 
         def run(argv):
+            beat()
             try:
                 r = _subprocess.run(
                     [str(py), *argv],
@@ -286,7 +303,14 @@ def no_start_reason(words, restored):
     return words + " - " + STILL_OLD + "."
 
 
-FULL_WORDS = ("no space left", "os error 28)", "os error 112)", "not enough space", "disk quota")
+FULL_WORDS = (
+    "no space left",
+    "disk is full",
+    "os error 28)",
+    "os error 112)",
+    "not enough space",
+    "disk quota",
+)
 
 
 def full_disk(detail):

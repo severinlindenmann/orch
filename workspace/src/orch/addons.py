@@ -1278,7 +1278,7 @@ def _install_tool(entries: list[dict], why: str = "") -> list[dict]:
                 run_uv(_tool_args(rest))  # once more without them; a second failure is a real one
                 entries = rest
             if kept:  # the old orch goes only when the new one starts
-                problem = winfinish.start_problem(before, winfinish.starts_now(plan["env"], home()))
+                problem = winfinish.start_problem(before, winfinish.starts_now(plan["env"], home(), kept))
         except BaseException as e:
             restored = winfinish.restore_tool(kept) if kept else plan is None
             if not isinstance(e, Exception):  # stopped (Ctrl-C): the old orch is back, the stop goes on

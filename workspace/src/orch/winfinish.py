@@ -494,7 +494,12 @@ def reinstall_once(last):
         return 1
     busy()
     if job.get("py") and job.get("backup") and not started_before:
-        started_before.append(starts(job["py"], os.path.dirname(job["pending"])))
+        try:
+            started_before.append(starts(job["py"], os.path.dirname(job["pending"]), busy))
+        except OSError as e:  # no room for the check's own folder: nothing is replaced yet
+            say("could not check how orch starts: " + str(e)[:300])
+            result("fail: " + plain_reason(str(e), True))
+            return 1
         busy()
     kept = None
     if left_over:  # never copy a half-replaced orch over the good copy
@@ -524,7 +529,16 @@ def reinstall_once(last):
     if r.returncode == 0:
         problem = None
         if kept and started_before:  # the old orch goes only when the new one starts (ORCH-6576)
-            problem = start_problem(started_before[0], starts(job["py"], os.path.dirname(job["pending"])))
+            try:
+                after = starts(job["py"], os.path.dirname(job["pending"]), busy)
+                problem = start_problem(started_before[0], after)
+            except OSError as e:  # not checked is not passed: the old orch comes back
+                say("could not check that the new orch starts: " + str(e)[:300])
+                restored = put_back(kept)
+                if not restored:
+                    stand_in()
+                result("fail: " + plain_reason(str(e), restored))
+                return 1
             busy()
         if problem is None:
             discard_backup(kept)
@@ -675,12 +689,13 @@ class Busy(RuntimeError):
     """Another finisher is still at work."""
 
 
-def starts_now(env: Path, home: Path) -> dict:
+def starts_now(env: Path, home: Path, kept: dict | None = None) -> dict:
     """keepold.starts() of the orch in this tool folder (ORCH-6576)."""
     from orch.errors import Refused
 
     try:
-        return starts(env / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python"), home)
+        py = env / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+        return starts(py, home, lambda: keepold.still_at_work(kept))
     except OSError as e:  # no room for the check's own folder: a full disk
         raise Refused(plain_reason(str(e), True)) from e
 
