@@ -331,10 +331,13 @@ async function oneFilledPerPage(browser, stage) {
   // a new item that comes while the mouse button is down must not swallow the click (issue 5907)
   const summary = await card1.getByText('Details').boundingBox();
   await pv.mouse.move(summary.x + 5, summary.y + 5);
+  await pv.evaluate(() => { document.querySelector('.qcard details[data-fold]').dataset.before = '1'; });
   await pv.mouse.down();
   await wsV2(ws3, { to: 'person', chat: chatB, ticket: tB, kind: 'state', subtype: 'ticket', state: { ticket_view: view('Second server test', 'active', 1, 3), rev: 3, at: nowZ() } });
   await pv.waitForTimeout(800);
+  must(await pv.evaluate(() => !!document.querySelector('.qcard details[data-fold]').dataset.before), 'nothing is drawn while the button is down');
   await pv.mouse.up();
+  await pv.waitForFunction(() => { const d = document.querySelector('.qcard details[data-fold]'); return d && !d.dataset.before; }); // the new item is drawn now
   must(!(await card1.getByText('Roll back if a check fails.').isVisible()), 'a click closes Details also when a new item came during the press');
   await card1.getByText('Details').click();
   must(await card1.getByText('Roll back if a check fails.').isVisible(), 'and the next one opens it again');

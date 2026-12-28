@@ -610,8 +610,8 @@ test('reloadFor waits for the answer from the end of the reload, however slow th
       } };
   };
   const t = p => tools(p, { dir: '/tmp/x', base: 'http://127.0.0.1:1', ids: {} }, { pages: new Set() });
-  const slow = page({ reload: 400, answers: [['/api/state', 0], ['/session/me?x=1', 300]] });
-  const got = await t(slow).reloadFor('/session/me', 0.35);
+  const slow = page({ reload: 1200, answers: [['/api/state', 0], ['/session/me?x=1', 100]] });
+  const got = await t(slow).reloadFor('/session/me', 1);
   assert.equal(got.url(), 'http://127.0.0.1:1/session/me?x=1');
   assert.equal(slow.seen.size, 0, 'it stops listening');
   const never = page({ reload: 0, answers: [['/api/state', 0]] });
