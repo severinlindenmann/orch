@@ -21,6 +21,84 @@ HTTPServer((os.environ["HOST"], int(os.environ["PORT"])), H).serve_forever()
 const DOCKERFILE: &str =
     "FROM python:3.12-slim\nWORKDIR /srv\nCOPY main.py .\nCMD [\"python\", \"main.py\"]\n";
 
+/// Removes this test process's app containers when a test ends, also when it fails: a container left
+/// behind holds a port from 18100 on, which every other publish test uses (#6161). Only this server
+/// instance's containers (its data folder) are touched. Made from a test server: before one exists, the
+/// sweep would use the default instance, a real installation's (/var/lib/orch-publish).
+struct Cleanup;
+
+fn cleanup(_server: &T) -> Cleanup {
+    Cleanup
+}
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        std::thread::spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(orch_publish::runner::sweep_containers(&Default::default()))
+        })
+        .join()
+        .ok();
+    }
+}
+
+/// How many running containers the app has on the engine.
+fn containers_of(app: &str) -> usize {
+    let o = std::process::Command::new("docker")
+        .env(
+            "DOCKER_HOST",
+            format!(
+                "unix://{}",
+                std::env::var("ORCH_PUBLISH_ENGINE_SOCKET")
+                    .unwrap_or("/run/kiri/docker.sock".into())
+            ),
+        )
+        .args([
+            "ps",
+            "-q",
+            "--filter",
+            &format!("label=orch.publish.app={app}"),
+        ])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&o.stdout)
+        .split_whitespace()
+        .count()
+}
+
+#[tokio::test]
+#[ignore = "needs a container engine"]
+async fn container_of_a_failed_test_is_removed() {
+    std::env::set_var("ORCH_PUBLISH_SANDBOX", "container");
+    let failed = tokio::spawn(async {
+        let t = setup_with(|c| c.health_secs = 60);
+        let _clean = cleanup(&t);
+        let ws = t.workspace("A", all_rights()).await;
+        let toml = "name = \"cfail\"\nstack = \"python\"\nstart = \"python main.py\"\nhealth = \"/health\"\npublic = true\n";
+        let r = t
+            .api(
+                &ws,
+                "PUT",
+                "/v1/apps/cfail",
+                bundle(&[("app.toml", toml), ("main.py", PY)]),
+            )
+            .await;
+        assert_eq!(r.status, 200, "{}", r.text());
+        assert_eq!(containers_of("cfail"), 1);
+        panic!("a test that fails with its app running");
+    })
+    .await;
+    let why = failed.unwrap_err().into_panic();
+    assert_eq!(
+        why.downcast_ref::<&str>(),
+        Some(&"a test that fails with its app running")
+    );
+    assert_eq!(containers_of("cfail"), 0, "container left behind");
+}
+
 #[tokio::test]
 #[ignore = "needs a container engine"]
 async fn container_python_and_docker_apps_deploy_redeploy_stop() {
@@ -30,6 +108,7 @@ async fn container_python_and_docker_apps_deploy_redeploy_stop() {
         c.health_secs = 60;
         c.build_secs = 600;
     });
+    let _clean = cleanup(&t);
     let ws = t.workspace("A", basic_rights()).await;
     let py_toml =
         "name = \"cpy\"\nstack = \"python\"\nstart = \"python main.py\"\nhealth = \"/health\"\n";
@@ -127,6 +206,7 @@ async fn container_idle_app_sleeps_and_wakes_on_request() {
         c.idle_secs = 2;
         c.sleep_sweep_secs = 1;
     });
+    let _clean = cleanup(&t);
     let ws = t.workspace("A", all_rights()).await;
     let toml = "name = \"nap\"\nstack = \"python\"\nstart = \"python main.py\"\nhealth = \"/health\"\npublic = true\n";
     let r = t
@@ -186,6 +266,7 @@ async fn container_request_during_the_sleep_stop_keeps_the_woken_app() {
         c.idle_secs = 1;
         c.sleep_sweep_secs = 1;
     });
+    let _clean = cleanup(&t);
     let ws = t.workspace("A", all_rights()).await;
     let toml = "name = \"race\"\nstack = \"python\"\nstart = \"python main.py\"\nhealth = \"/health\"\npublic = true\n";
     let r = t
@@ -241,6 +322,7 @@ async fn container_build_cannot_aim_the_cleanup_at_another_folder() {
         c.health_secs = 60;
         c.build_secs = 600;
     });
+    let _clean = cleanup(&t);
     let ws = t.workspace("A", basic_rights()).await;
     let victim = t.dir.path().join("victim");
     std::fs::create_dir_all(&victim).unwrap();
@@ -289,6 +371,7 @@ async fn container_limits_awake_and_backup_of_one_app() {
         c.idle_secs = 1;
         c.backup_min_free_mb = 0;
     });
+    let _clean = cleanup(&t);
     let ws = t.workspace("A", all_rights()).await;
     // counts in a SQLite file, and says which memory limit it sees
     let src = r#"import os, sqlite3, threading, time
