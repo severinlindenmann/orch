@@ -191,8 +191,9 @@ def test_a_file_from_the_mac_is_no_order_text(ws):
 HAND_ON = """
 import json, os, sys
 from pathlib import Path
-from orch import addons, tickets
+from orch import addons, home, tickets
 addons.real_home = lambda: Path(os.environ["HOME"])
+home.install_kind = lambda: "normal"
 from orch_factory import orchcli
 from orch_factory.store import Refused
 tickets.attended = lambda: sys.argv[2] == "terminal"
@@ -222,6 +223,15 @@ def test_real_core_takes_the_persons_proof_factory_hands_on(
 ):
     """ORCH-6481: the command factory starts has no terminal. A person's proof reaches the real core all the same (it
     then only misses the relay connection); without one it is a helper's call."""
+    # As a normal install in the test's own fake HOME: a source-tree run hands out no proof for a workspace outside
+    # .orch-test, so the person's case could never pass.
+    main = "from orch.cli import main\n"
+    real_orch.write_text(
+        real_orch.read_text().replace(
+            main, "from orch import home\nhome.install_kind = lambda: 'normal'\n" + main
+        )
+    )
+    monkeypatch.setenv("ORCH_HOME", str(Path(os.environ["HOME"]) / ".orch-tool"))
     tid = commands.orchcli.call(ws, "ticket", "new", "Ask Design", write=True)["id"]
     monkeypatch.setenv("PYTHONPATH", f"{REPO / 'workspace/src'}:{REPO / 'workspace-addons/factory/src'}")
     if helper:
