@@ -97,6 +97,7 @@ async function dash(base, launch, dir, plan) {
       await dlg.getByRole('button', { name: 'Yes, add it' }).click();
       await dlg.locator('h2', { hasText: /add-ons? (is|are) on/ }).waitFor({ timeout: RUN })
         .catch(async () => {
+          // the window can be gone (the page loaded again, ORCH-6457): addReport waits for no element
           const r = await addReport(page, a.name, loads - before);
           await shoot(page, dir, `${a.name}-add-failed`).catch(() => {});
           console.error(r.full + (out.errors.length ? `\npage errors: ${out.errors.join(' | ').slice(0, 400)}` : ''));

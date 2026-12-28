@@ -570,13 +570,19 @@ def test_with_all_sites_on_the_persons_own_browser_opens_any_site(real_browse, s
     assert len(opened) == 1
 
 
-@pytest.mark.parametrize("path", ["/api/browse/sites", "/api/browse/open"])
+@pytest.mark.parametrize("path", ["/api/browse/sites", "/api/browse/open", "/api/browse/locked"])
 def test_only_a_persons_own_session_changes_sites_or_opens_a_browser(real_browse, server, ws, path):
-    body = (
-        {"scope": "workspace", "ticket": None, "add": "example.com", "remove": [], "check": False}
-        if path.endswith("sites")
-        else {"address": "example.com"}
-    )
+    body = {
+        "/api/browse/sites": {
+            "scope": "workspace",
+            "ticket": None,
+            "add": "example.com",
+            "remove": [],
+            "check": False,
+        },
+        "/api/browse/open": {"address": "example.com"},
+        "/api/browse/locked": {"on": True},
+    }[path]
     port = server()
     assert post(port, path, body, secret="wrong")[0] == 403
     assert post(port, path, body, origin="http://evil.example")[0] == 403
@@ -588,6 +594,41 @@ def test_only_a_persons_own_session_changes_sites_or_opens_a_browser(real_browse
         for kw in ({"secret": "wrong"}, {"origin": "http://evil.example"}):
             assert post(port, path, {**body, "add": "*"}, **kw)[0] == 403
         assert real_browse.all_sites(ws) is None
+
+
+def test_locked_mode_is_switched_through_the_one_command(real_browse, server, ws, monkeypatch):
+    import importlib
+    from types import ModuleType
+
+    package = importlib.import_module("orch_browse")
+    realbrowser = importlib.import_module("orch_browse.realbrowser")
+    state = {"on": False}
+    shared = ModuleType(
+        "orch_browse.shared"
+    )  # a stand-in: the real one needs websockets, not in this environment
+    shared.Refused = type("Refused", (Exception,), {})
+    shared.locked = lambda _root: state["on"]
+    shared.set_locked = lambda _root, on: state.update(on=on) or True
+    monkeypatch.setitem(sys.modules, "orch_browse.shared", shared)
+    monkeypatch.setattr(package, "shared", shared, raising=False)
+    ran = _sites_through_the_cli(monkeypatch, ws)
+    port = server()
+    monkeypatch.setattr(realbrowser, "supported", lambda: False)
+    assert json.loads(get(port, "/api/browse/sites")[1])["locked"] is None  # no shared browser: no switch
+    assert post(port, "/api/browse/locked", {"on": True})[0] == 404 and ran == []
+    monkeypatch.setattr(realbrowser, "supported", lambda: True)
+    assert json.loads(get(port, "/api/browse/sites")[1])["locked"] is False
+    assert post(port, "/api/browse/locked", {"on": "yes"})[0] == 400
+    code, text = post(port, "/api/browse/locked", {"on": True})
+    assert (code, json.loads(text)) == (200, {"locked": True})
+    assert ran[-1][-4:-1] == ["locked", "on", "--by"] and ran[-1][-1].startswith("human:")
+
+    def busy(_root, _on):
+        raise shared.Refused("The browser is still closing.")
+
+    monkeypatch.setattr(shared, "set_locked", busy)
+    code, text = post(port, "/api/browse/locked", {"on": True})
+    assert code == 409 and "has not ended yet" in text
 
 
 def test_open_a_browser_only_on_an_allowed_site(real_browse, server, ws, monkeypatch):
@@ -663,7 +704,15 @@ def test_the_owner_reads_the_signed_in_sites(real_browse, server, ws, monkeypatc
     monkeypatch.setattr(browseview.sys, "platform", "linux")
     port = server()
     code, text = get(port, "/api/browse/signins")
-    assert code == 200 and json.loads(text) == {"on": True, "shared": True, "sites": ["example.com"]}
+    assert code == 200 and json.loads(text) == {
+        "on": True,
+        "shared": True,
+        "locked": False,
+        "sites": ["example.com"],
+    }
+    with monkeypatch.context() as m:  # locked mode: that browser is off, its logins are kept (ORCH-4538)
+        m.setattr(browseview, "locked", lambda _r: True)
+        assert json.loads(get(port, "/api/browse/signins")[1])["locked"] is True
     assert "/api/browse/signins" not in framepass.ALL_ROOT_PATHS  # no add-on page reads it
     monkeypatch.setattr(browseview.sys, "platform", "win32")
     assert json.loads(get(port, "/api/browse/signins")[1]) == {"on": True, "shared": False, "sites": []}
