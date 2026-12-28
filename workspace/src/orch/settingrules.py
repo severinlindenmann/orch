@@ -40,6 +40,7 @@ RULES: dict[str, tuple[str, str, str]] = {
     # What orch runs or does with your own rights, also after the helper that set it is gone (ORCH-5172)
     "workflow.copy_setup": (PERSON, "the command that prepares a new copy", ""),
     "workflow.copies": (STRICTER, "how often tickets get their own copy", "copies"),
+    "workflow.copies_max": (STRICTER, "the most separate copies at once", "more"),
     "github.unblock": (STRICTER, "the Merge unblocker", "named"),
     "github.unblock_merge": (STRICTER, "merging blocked pull requests with your GitHub login", "on"),
     "github.unblock_bases": (STRICTER, "the branches merged into with your GitHub login", "subset"),
@@ -130,6 +131,7 @@ def _current(root: Path, key: str):
         "workspace.ios_builds": lambda: config.ios_builds(root),
         "workflow.copy_setup": lambda: config.copy_setup(root),
         "workflow.copies": lambda: config.copies_mode(root),
+        "workflow.copies_max": lambda: config.copies_max(root),
         "github.unblock": lambda: unblock.role(root),
         "github.unblock_merge": lambda: unblock.merge_on(root),
         "github.unblock_bases": lambda: ",".join(unblock.bases(root)),
