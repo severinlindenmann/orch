@@ -114,13 +114,14 @@ struct NotificationBanner: View {
 
 struct MuteAllBanner: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
     var body: some View {
         TimelineView(.everyMinute) { context in
             if model.isMutedAll(now: context.date) {
                 HStack(spacing: 8) {
                     Image(systemName: "bell.slash").foregroundStyle(Theme.muted).accessibilityHidden(true)
                     Text(MuteRules.mutedText(model.settings.muteAllUntil, now: context.date))
-                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .lineLimit(ChatsRowRules.detailLines(typeSize.isAccessibilitySize)).minimumScaleFactor(0.7)
                     Spacer(minLength: 0)
                     Button("Unmute") { Task { await model.muteAll(.off) } }
                         .foregroundStyle(Theme.brand).frame(minHeight: 44).buttonStyle(PressStyle())

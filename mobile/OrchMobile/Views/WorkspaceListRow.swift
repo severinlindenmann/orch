@@ -51,7 +51,7 @@ struct WorkspaceListRow: View, Equatable {
                                     .labelStyle(.titleAndIcon).accessibilityElement(children: .combine).accessibilityIdentifier("unreachable-\(summary.id)")
                             }
                             previewText(line, needsYou: asks)
-                                .lineLimit(unreachable || slim ? 1 : ChatsRowRules.detailLines(typeSize.isAccessibilitySize, 2))
+                                .lineLimit(ChatsRowRules.detailLines(typeSize.isAccessibilitySize, unreachable || slim ? 1 : 2))
                         }.frame(maxWidth: .infinity, alignment: .leading)
                         ShellBadge(count: summary.unread, muted: muted).padding(.top, 2)
                     }
