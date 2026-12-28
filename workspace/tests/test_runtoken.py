@@ -287,13 +287,13 @@ def test_the_record_lies_in_the_accounts_own_orch_home_too(limited, monkeypatch,
     assert not there.exists()
 
 
-def test_an_add_ons_own_dir_is_checked_too(limited, monkeypatch, tmp_path_factory):
-    """`orch <add-on> --dir <workspace>` typed in a test folder, where a limited helper is let through."""
+def test_an_add_on_is_checked_with_its_own_dir(limited, monkeypatch, tmp_path_factory):
+    """`orch <add-on> --dir <workspace>` typed in a test folder: refused, whatever names the workspace."""
     real, seen = tmp_path_factory.mktemp("real"), []
     (real / ".orch").mkdir()
-    monkeypatch.setattr(runtoken, "enter", lambda root, argv: seen.append(root))
+    monkeypatch.setattr(runtoken, "enter", lambda root, argv, addon=False: seen.append((root, addon)))
     limited.run("automation", "--dir", str(real), "status")
-    assert seen == [limited.root, real]
+    assert seen == [(limited.root, False), (real, True)]
 
 
 def test_a_test_folder_is_let_through_but_not_a_link_to_a_workspace(limited, monkeypatch):
@@ -308,6 +308,8 @@ def test_a_test_folder_is_let_through_but_not_a_link_to_a_workspace(limited, mon
     monkeypatch.setenv("ORCH_HOME", str(account / ".orch-test" / "home"))
     runtoken.enter(ws, ["update"])  # orch's own tests
     assert runtoken._NOW is None
+    with pytest.raises(Refused, match="not the workspace"):
+        runtoken.enter(ws, ["automation", "--root", str(limited.root)], addon=True)
     monkeypatch.setenv("ORCH_HOME", str(account / ".orch-tool"))
     with pytest.raises(Refused, match="not the workspace"):
         runtoken.enter(ws, ["status"])  # with the person's own orch home

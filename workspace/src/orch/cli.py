@@ -3148,7 +3148,7 @@ def _main(argv: list[str] | None, watchdog) -> int:
         parser = build_parser(show_all, lines, on, command=None if help_requested else argv[0])
         if argv and argv[0] not in parser._subparsers._group_actions[0].choices:
             root = _addon_dir_root(argv[1:], root)  # `orch dashboard --dir <ws> status` from anywhere
-            runtoken.enter(root, argv)  # the workspace it really works on
+            runtoken.enter(root, argv, addon=True)
         if (
             argv
             and not _core_only(argv[0])

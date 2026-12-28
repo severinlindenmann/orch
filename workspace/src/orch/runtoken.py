@@ -240,7 +240,7 @@ READ, OWN = "read", "own"  # READ: any ticket, nothing changes. OWN: only the ru
 # (command, sub-command): (kind, the arguments it takes, the ones that name the ticket). Checked against the
 # parser by test_runtoken, so a renamed argument cannot slip out of the list.
 COMMANDS: dict[tuple[str, str | None], tuple[str, frozenset[str], tuple[str, ...]]] = {
-    k: (kind, frozenset(allowed.split()), tuple(names.split()))
+    k: (kind, frozenset(allowed.replace("/", " ").split()), tuple(names.split()))
     for k, (kind, allowed, names) in {
         ("ticket", "show"): (READ, "id", ""),
         ("ticket", "list"): (READ, "status all pinned ext search waiting blocked", ""),
@@ -305,7 +305,7 @@ COMMANDS: dict[tuple[str, str | None], tuple[str, frozenset[str], tuple[str, ...
         # the run's own hooks and its reading of new input
         ("run", "input"): (OWN, "ticket", "ticket"),
         ("run", "event"): (OWN, "ticket kind run session_id", "ticket"),
-        ("run", "session"): (OWN, "ticket agent", "ticket"),
+        ("run", "session"): (OWN, "ticket/agent", "ticket"),
         ("run", "done"): (OWN, "ticket", "ticket"),
         ("run", "release"): (OWN, "ticket run", "ticket"),
         ("run", "status"): (READ, "ticket", ""),
@@ -337,8 +337,9 @@ def _no(rec: dict, what: str) -> Refused:
     )
 
 
-def enter(root: Path, argv: list[str]) -> None:
-    """Before anything of a command runs (cli._main), an add-on's command included."""
+def enter(root: Path, argv: list[str], addon: bool = False) -> None:
+    """Before anything of a command runs (cli._main), an add-on's command included (addon: not
+    even from a test folder, for an add-on may read the workspace from words of its own)."""
     global _NOW
     _NOW = rec = caller()
     if rec is None:
@@ -350,7 +351,7 @@ def enter(root: Path, argv: list[str]) -> None:
         os.environ.pop(k, None)
     os.environ[resident.OFF] = "1"  # the workspace's permanent process is never a child of a limited run
     if str(Path(root).resolve()) != rec["root"]:
-        if _test_folder(Path(root)):
+        if not addon and _test_folder(Path(root)):
             _NOW = None
             return
         raise _no(rec, f"{root} is not the workspace of this run.")
